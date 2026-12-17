@@ -38,8 +38,7 @@
     opacity: 1;
   }
 }
-.scroll-stage::before,
-.scroll-stage::after {
+.scroll-stage::before {
   content: "";
   position: absolute;
   left: 0;
@@ -48,8 +47,6 @@
   z-index: 2;
   opacity: 0;
   transition: opacity 260ms var(--ease-soft);
-}
-.scroll-stage::before {
   top: 0;
   height: 28px;
   background: linear-gradient(
@@ -60,49 +57,31 @@
     transparent 100%
   );
 }
-.scroll-stage::after {
-  bottom: 0;
-  height: 40px;
-  background: linear-gradient(
-    to top,
-    var(--surface) 0%,
-    color-mix(in oklab, var(--surface) 86%, transparent) 30%,
-    color-mix(in oklab, var(--surface) 44%, transparent) 66%,
-    transparent 100%
-  );
-}
-.scroll-stage[data-scroll-top="true"]::before,
-.scroll-stage[data-scroll-bottom="true"]::after {
+.scroll-stage[data-scroll-top="true"]::before {
   opacity: 1;
 }
-/* On translucent stages, replace solid surface fade bars with alpha edge masks so no opaque bands appear. */
-:root:not([data-stage-glass="off"]):not([data-tier="mobile"]) .scroll-stage::before,
-:root:not([data-stage-glass="off"]):not([data-tier="mobile"]) .scroll-stage::after {
+/* Fade only when more messages continue under the dock. Keep the last line fully opaque at rest. */
+.scroll-stage[data-scroll-bottom="true"] > .scroll,
+.companion-stream-wrap[data-scroll-bottom="true"] > .companion-stream-scroll {
+  --thread-dock-fade:
+    #000 calc(100% - 72px), rgb(0 0 0 / 0.8) calc(100% - 54px), rgb(0 0 0 / 0.3) calc(100% - 32px),
+    rgb(0 0 0 / 0.05) calc(100% - 12px), transparent 100%;
+}
+:root:not([data-stage-glass="off"]):not([data-tier="mobile"]) .scroll-stage::before {
   display: none;
 }
 :root:not([data-stage-glass="off"]):not([data-tier="mobile"]) .scroll-stage[data-scroll-top="true"] > .scroll {
   --scroll-mask-top: 22px;
 }
-:root:not([data-stage-glass="off"]):not([data-tier="mobile"]) .scroll-stage[data-scroll-bottom="true"] > .scroll {
-  --scroll-mask-bottom: 28px;
-}
-:root:not([data-stage-glass="off"]):not([data-tier="mobile"])
-  .scroll-stage:is([data-scroll-top="true"], [data-scroll-bottom="true"])
-  > .scroll {
-  -webkit-mask-image: linear-gradient(
+.scroll-stage:is([data-scroll-top="true"], [data-scroll-bottom="true"]) > .scroll {
+  --thread-mask: linear-gradient(
     to bottom,
     transparent 0,
     #000 var(--scroll-mask-top, 0px),
-    #000 calc(100% - var(--scroll-mask-bottom, 0px)),
-    transparent 100%
+    var(--thread-dock-fade, #000 100%)
   );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    #000 var(--scroll-mask-top, 0px),
-    #000 calc(100% - var(--scroll-mask-bottom, 0px)),
-    transparent 100%
-  );
+  -webkit-mask-image: var(--thread-mask);
+  mask-image: var(--thread-mask);
 }
 .scroll {
   flex: 1;
@@ -4427,36 +4406,42 @@ button.compact-pill:active {
   }
 }
 
+/* Layout centers the target. The keyboard owns transform and the composer owns translate
+   on the dock, so entrance and press feedback stay entirely on its children. */
 .jump-dock {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 12px;
+  inset-inline: 0;
+  bottom: 4px;
   display: flex;
   justify-content: center;
   pointer-events: none;
   z-index: 4;
+}
+.jump-target {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border-radius: var(--radius-pill);
   opacity: 0;
   visibility: hidden;
-  transform: translateY(8px) scale(0.96);
+  transform: translateY(6px) scale(0.94);
   transition:
-    opacity 160ms var(--ease-expo),
-    transform 200ms var(--ease-expo),
-    visibility 0s linear 200ms;
+    opacity var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-expo),
+    visibility 0s linear var(--motion-surface);
 }
-.jump-dock[data-visible="true"] {
+.jump-dock[data-visible="true"] > .jump-target {
   opacity: 1;
   visibility: visible;
-  transform: translateY(0) scale(1);
-  transition:
-    opacity 180ms var(--ease-expo),
-    transform 220ms var(--ease-expo),
-    visibility 0s linear 0s;
-}
-.jump-dock[data-visible="true"] > .jump {
   pointer-events: auto;
+  transform: none;
+  transition-delay: 0s;
 }
-.jump-dock[data-visible="false"] > .jump {
+.jump-dock[data-visible="false"] .jump {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -4485,9 +4470,45 @@ button.compact-pill:active {
     border-color var(--motion-feedback) var(--ease-standard),
     transform 180ms var(--ease-expo);
 }
-.jump-dock > .jump {
-  position: static;
+.jump-target > .jump {
+  position: relative;
+  bottom: auto;
   margin: 0;
+  height: 36px;
+  min-width: 36px;
+  justify-content: center;
+  padding: 0 11px;
+  white-space: nowrap;
+}
+.jump-target > .jump:not(:has(.jump-caption)) {
+  width: 36px;
+  border-radius: var(--radius-round);
+  padding: 0;
+}
+.jump-caption {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jump-target .jump-pulse {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  box-shadow: 0 0 0 2px var(--raised);
+}
+.jump.is-att .jump-pulse {
+  background: var(--status-attention);
+}
+:root[data-glass="off"] .jump-target > .jump {
+  background: var(--raised);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .jump-target > .jump {
+    background: var(--raised);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 @media (hover: hover) and (pointer: fine) {
   .jump:hover {
@@ -7641,7 +7662,7 @@ button.compact-pill:active {
   .q-answered-sum .chv,
   .collapsible,
   .collapsible-inner,
-  .jump-dock,
+  .jump-target,
   .jump,
   .msg-acts,
   .copy-btn .copy-ic,

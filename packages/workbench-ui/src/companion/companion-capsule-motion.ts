@@ -5,6 +5,7 @@
 // geometry so simultaneous keyboard lift on tablets composes cleanly at 60/120fps.
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { getActiveCssZoom } from "../shell/context.ts";
+import { findDockThread, threadContentHeight } from "../shell/dock-thread.ts";
 import { getKeyboardState } from "../shell/keyboard.ts";
 import {
   bumpComposerMorphCount,
@@ -337,9 +338,11 @@ export function useCompanionCapsuleMotion(
     // and pinned `.companion-stream-inner` messages gliding in 1:1 physical lockstep with the blooming capsule.
     const dock = composer.closest<HTMLElement>(".dock");
     const stage = composer.closest<HTMLElement>(".companion-talk-stage");
-    const scroller = stage?.querySelector<HTMLElement>(".companion-stream-scroll") ?? null;
-    const scrollInner = scroller?.querySelector<HTMLElement>(":scope > .companion-stream-inner") ?? null;
-    const jumpPill = stage?.querySelector<HTMLElement>(".companion-stream-jump-pill") ?? null;
+    const {
+      scroller,
+      scrollInner,
+      floatingPills: [jumpPill],
+    } = findDockThread(stage);
     const dockAbove: HTMLElement[] = [];
     if (dock && composer.parentElement?.classList.contains("dock-in")) {
       let node = composer.previousElementSibling;
@@ -357,7 +360,7 @@ export function useCompanionCapsuleMotion(
     const scrollTopBefore = scroller?.scrollTop ?? 0;
     const gap =
       expanded && pinned && scrollInner && scroller
-        ? Math.max(0, scroller.clientHeight + growthPx - scrollInner.offsetHeight)
+        ? Math.max(0, scroller.clientHeight + growthPx - threadContentHeight(scroller, scrollInner))
         : 0;
     const shift = expanded ? Math.max(0, growthPx - gap) : 0;
     const origDockMarginTop = dock?.style.marginTop ?? "";
@@ -481,6 +484,7 @@ export function useCompanionCapsuleMotion(
         shift > 0.5 &&
         pinned &&
         scroller &&
+        scroller.dataset.pin !== "reading" &&
         composer.isConnected &&
         !opts?.skipScrollScrollers?.has(scroller)
       ) {

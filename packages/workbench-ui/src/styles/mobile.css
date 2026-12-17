@@ -467,14 +467,6 @@
 }
 /* Fade the messages themselves behind the floating controls. A single mask
    keeps moving text out of the system status bar and preserves the backdrop. */
-.app[data-tier="mobile"] .conv .scroll-stage::after {
-  display: none;
-}
-.app[data-tier="mobile"] .conv .scroll-stage[data-scroll-bottom="true"] > .scroll {
-  --thread-dock-fade:
-    #000 calc(100% - 42px), rgb(0 0 0 / 0.85) calc(100% - 30px), rgb(0 0 0 / 0.25) calc(100% - 12px), transparent;
-  mask-image: linear-gradient(to bottom, var(--thread-dock-fade));
-}
 .app[data-tier="mobile"][data-mob-top-floating="true"] .conv .scroll-stage > .scroll {
   -webkit-mask-image: linear-gradient(
     to bottom,
@@ -545,8 +537,7 @@
   .mob-top
   :is(.mob-scope-pill, .mob-ibtn.glass, .mob-gcluster, .mob-title-btn, .mob-title-static, .mob-hub-title),
 :root[data-tier="mobile"][data-overlay-open="true"] .mob-bnav,
-:root[data-tier="mobile"][data-kb-animating="true"]
-  :is(.mob-bnav, .jump, .conv-findbar, .conv-history-pill, .companion-stream-jump-pill),
+:root[data-tier="mobile"][data-kb-animating="true"] :is(.mob-bnav, .jump, .conv-findbar, .conv-history-pill),
 .app[data-tier="mobile"]:is([data-settings="on"], [data-right-sheet="on"], [data-palette="on"], [data-onboarding="on"])
   .mob-top
   :is(.mob-scope-pill, .mob-ibtn.glass, .mob-gcluster, .mob-title-btn, .mob-title-static, .mob-hub-title),

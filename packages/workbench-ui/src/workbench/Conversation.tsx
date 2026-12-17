@@ -79,6 +79,7 @@ import {
 } from "./draft-orch-model.ts";
 import { FollowUpQueue, type QueueOptimisticLaunch } from "./FollowUpQueue.tsx";
 import { HostChip, useWorkspaceHostSource } from "./HostChip.tsx";
+import { JumpToLatest } from "./JumpToLatest.tsx";
 import { agentKey, diffKey, goalKey, graphKey, wtDiffKey } from "./keys.ts";
 import {
   buildAgentAuthMenuItems,
@@ -130,11 +131,11 @@ import {
   type ThreadSelectionQuote,
 } from "./ThreadSelectionBar.tsx";
 import { originalInput, TurnRecord } from "./TurnRecord.tsx";
+import { canNestedScrollConsumeY } from "./thread-touch.ts";
 import { hasRichUserMarkdown } from "./UserMessageContent.tsx";
 import { useAuthorizedSubmission } from "./use-draft-submission.ts";
 import { useObserveAgent } from "./use-observed-agents.ts";
 import {
-  canNestedScrollConsumeY,
   type ThreadReadingAnchor,
   threadScrollScale,
   useThreadArrivals,
@@ -432,6 +433,27 @@ function entryHasItemId(entry: Entry, itemId: string): boolean {
   if (entry.k === "delegation") return entry.items.some((it) => it.id === itemId);
   if (entry.k === "subagent") return entry.items.some((it) => it.id === itemId);
   return false;
+}
+
+// Count each new reply once. Streaming edits, tools and history prepends are not new messages.
+function useUnseenReplies(agentId: string, entries: readonly Entry[], fresh: Set<string>, reading: boolean) {
+  const [count, setCount] = useState(0);
+  const previous = useRef({ agentId, fresh, reading });
+  useEffect(() => {
+    const prev = previous.current;
+    previous.current = { agentId, fresh, reading };
+    if (!reading || !prev.reading || prev.agentId !== agentId) {
+      setCount(0);
+      return;
+    }
+    if (fresh === prev.fresh || !fresh.size) return;
+    let added = 0;
+    for (const entry of entries) {
+      if (entry.k === "prose" && fresh.has(entry.id) && !prev.fresh.has(entry.id)) added++;
+    }
+    if (added) setCount((n) => n + added);
+  }, [agentId, entries, fresh, reading]);
+  return reading ? count : 0;
 }
 
 function resolveEntryIdForTurn(entries: readonly Entry[], items: readonly Item[], turnId: string): string | null {
@@ -1527,6 +1549,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   }, [activeOptId, agentId, conv?.status, hidden]);
 
   const { freshIds, prependedIds } = useThreadArrivals(agentId, convReady, entryIds, Boolean(conv?.cached));
+  const unseenReplies = useUnseenReplies(
+    agentId,
+    entries,
+    freshIds,
+    !pinned && convReady && !conv?.cached && !conv?.hasNewer,
+  );
 
   const stop = useCallback(async () => {
     const r = await runCommand(api.host, "agent.stop", { agentId });
@@ -4949,7 +4977,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         ) : (
           readNotice
         )}
-        <div className="scroll" ref={scrollRef} data-pin={pinned ? "latest" : "reading"}>
+        <div className="scroll" ref={scrollRef} data-pin={pinned && !conv?.hasNewer ? "latest" : "reading"}>
           <div
             className="col"
             ref={colRef}
@@ -5362,6 +5390,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                     type="button"
                     className="btn xs primary"
                     disabled={returningLatest || !live}
+                    onPointerDown={(event) => event.preventDefault()}
                     onClick={() => void handleReturnToLatest()}
                   >
                     {returningLatest ? <span className="spin" /> : <Icon name="down" cls="xs" />}
@@ -5397,19 +5426,15 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             </div>
           </div>
         ) : null}
-        <div className="jump-dock" key={agentId} data-visible={jumpVisible ? "true" : "false"}>
-          <button
-            type="button"
-            className={`jump${executing ? " is-live" : ""}${needsAttentionJump ? " is-att" : ""}`}
-            tabIndex={jumpVisible ? 0 : -1}
-            aria-hidden={!jumpVisible || undefined}
-            onClick={jumpToLatest}
-          >
-            {running || needsAttentionJump ? <span className="jump-pulse" aria-hidden="true" /> : null}
-            <Icon name="down" cls="xs" />
-            <span>{jumpLabel}</span>
-          </button>
-        </div>
+        <JumpToLatest
+          key={agentId}
+          visible={jumpVisible}
+          label={jumpLabel}
+          unseen={unseenReplies}
+          executing={executing}
+          attention={needsAttentionJump}
+          onJump={jumpToLatest}
+        />
         <ThreadSelectionBar
           containerRef={stageRef}
           scrollRef={scrollRef}

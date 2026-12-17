@@ -132,8 +132,7 @@
     transparent,
     rgb(0 0 0 / 0.12) calc(var(--talk-clearance) * 0.78),
     black var(--talk-fade),
-    black calc(100% - 12px),
-    transparent
+    var(--thread-dock-fade, black 100%)
   );
   -webkit-mask-image: var(--talk-mask);
   mask-image: var(--talk-mask);

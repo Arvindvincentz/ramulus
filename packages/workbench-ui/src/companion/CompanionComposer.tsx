@@ -119,8 +119,6 @@ export interface CompanionComposerProps {
   onClearMatter: () => void;
   stageContexts?: readonly CompanionStageContextItem[];
   onRegisterDropIngest?: ((ingest: ((files: FileList | readonly File[]) => void) | null) => void) | undefined;
-  /** On phones, follow the latest turn when sending so opening the keyboard preserves history. */
-  onJumpToLatest?: (() => void) | undefined;
   onSend: (input: {
     text: string;
     matterId: string | null;
@@ -175,7 +173,6 @@ export const CompanionComposer = memo(function CompanionComposer({
   onClearMatter,
   stageContexts = [],
   onRegisterDropIngest,
-  onJumpToLatest,
   onSend,
 }: CompanionComposerProps) {
   const api = useShell();
@@ -216,10 +213,6 @@ export const CompanionComposer = memo(function CompanionComposer({
     if (!capsuleExpandStateRef.current.mobileVisuallyCompact) return;
     foldedCaretLock.onExpand();
   }, [foldedCaretLock]);
-  const handleDesktopCapsuleExpand = useCallback(() => {
-    onJumpToLatest?.();
-    foldedCaretLock.onExpand();
-  }, [foldedCaretLock, onJumpToLatest]);
   const {
     box: composerRef,
     compact,
@@ -781,7 +774,7 @@ export const CompanionComposer = memo(function CompanionComposer({
     enabled: companionCapsuleEnabled,
     forceExpanded: companionCapsuleForceExpanded,
     resetKey: companion.companionId,
-    onExpand: handleDesktopCapsuleExpand,
+    onExpand: foldedCaretLock.onExpand,
   });
   const mobileVisuallyCompact =
     isMobile && compact && voiceDictation.phase === "idle" && !hasExplicitMaterials && !hasReference && !composerError;
@@ -899,7 +892,6 @@ export const CompanionComposer = memo(function CompanionComposer({
         }
 
         const sendMode = overrideMode ?? (running ? primaryHow : "queue");
-        if (isMobile) onJumpToLatest?.();
         const pending = onSend({
           text: composedText || (readyAttachments[0]?.name ?? "Attachment"),
           matterId: activeMatter?.matterId ?? null,
@@ -952,9 +944,7 @@ export const CompanionComposer = memo(function CompanionComposer({
       clearDraft,
       disabled,
       composerVersion,
-      isMobile,
       onClearReplyQuote,
-      onJumpToLatest,
       onSend,
       companion.companionId,
       editorExpanded,

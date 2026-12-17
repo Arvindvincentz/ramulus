@@ -679,6 +679,59 @@ describe("Conversation stream surface", () => {
     client.dispose();
   });
 
+  it("keeps a detached Chat reader in place when the compact editor expands and follows on send", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0, streamIntervalMs: 2 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth")?.get;
+    const measure = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains("composer") ? 360 : (width?.call(this) ?? 0);
+    });
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      fireEvent.click(await screen.findByRole("treeitem", { name: /复核主题预设对比度，Codex/ }));
+      await waitFor(() => expect(store.getState().conversations["a-theme"]?.status).toBe("ready"));
+      const editor = await screen.findByRole("textbox", { name: "消息输入" });
+      const thread = editor.closest<HTMLElement>(".conv")!;
+      const scroll = thread.querySelector<HTMLElement>(".scroll")!;
+      const jump = thread.querySelector<HTMLButtonElement>(".jump-target")!;
+      const composer = editor.closest<HTMLElement>(".composer")!;
+      expect(composer.dataset.compact).toBe("auto");
+      Object.defineProperties(scroll, { clientHeight: { value: 400 }, scrollHeight: { value: 1200 } });
+      scroll.scrollTop = 800;
+      fireEvent.wheel(scroll, { deltaY: -355 });
+      scroll.scrollTop = 445;
+      fireEvent.scroll(scroll);
+      expect(scroll.dataset.pin).toBe("reading");
+      expect(jump.disabled).toBe(false);
+      act(() => editor.focus());
+      await waitFor(() => expect(composer.dataset.expanded).toBe("true"));
+      fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "Follow up" }));
+      expect(scroll.dataset.pin).toBe("reading");
+      expect(scroll.scrollTop).toBe(445);
+      expect(fireEvent.pointerDown(jump)).toBe(false);
+      expect(document.activeElement).toBe(editor);
+      // A different client adds a turn. Its streaming reply counts once and leaves our draft in place.
+      await act(async () => {
+        await client.command("agent.send", { agentId: "a-theme", text: "Remote turn", mentions: [], mode: "queue" });
+      });
+      await waitFor(() => expect(jump.textContent).toContain("1 条新消息"));
+      await waitFor(() => expect(store.getState().conversations["a-theme"]?.turns.at(-1)?.status).toBe("completed"));
+      expect(jump.textContent).toContain("1 条新消息");
+      expect(scroll.scrollTop).toBe(445);
+      expect(scroll.dataset.pin).toBe("reading");
+      fireEvent.click(within(thread).getByRole("button", { name: "发送" }));
+      await waitFor(() => expect(scroll.dataset.pin).toBe("latest"));
+      expect(jump.disabled).toBe(true);
+    } finally {
+      measure.mockRestore();
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("shows optimistic user bubble and 0s live timer immediately on Send before Host responds", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const command = client.command.bind(client);

@@ -187,46 +187,21 @@
   --companion-mask-top: 14px;
 }
 
-:root:not([data-tier="mobile"]) .companion-stream-wrap[data-scroll-bottom="true"] > .companion-stream-scroll,
-.companion-stream-wrap.has-backdrop[data-scroll-bottom="true"] > .companion-stream-scroll {
-  --companion-mask-bottom: 36px;
-}
-
 :root:not([data-tier="mobile"])
   .companion-stream-wrap:is([data-scroll-top="true"], [data-scroll-bottom="true"])
   > .companion-stream-scroll,
 .companion-stream-wrap.has-backdrop:is([data-scroll-top="true"], [data-scroll-bottom="true"])
   > .companion-stream-scroll {
-  -webkit-mask-image: linear-gradient(
+  --stream-mask: linear-gradient(
     to bottom,
     transparent 0px,
     rgb(0 0 0 / 0.28) calc(var(--companion-mask-top, 0px) * 0.28),
     rgb(0 0 0 / 0.72) calc(var(--companion-mask-top, 0px) * 0.62),
     #000 var(--companion-mask-top, 0px),
-    #000 calc(100% - var(--companion-mask-bottom, 0px)),
-    rgb(0 0 0 / 0.94) calc(100% - var(--companion-mask-bottom, 0px) * 0.83),
-    rgb(0 0 0 / 0.78) calc(100% - var(--companion-mask-bottom, 0px) * 0.66),
-    rgb(0 0 0 / 0.5) calc(100% - var(--companion-mask-bottom, 0px) * 0.5),
-    rgb(0 0 0 / 0.22) calc(100% - var(--companion-mask-bottom, 0px) * 0.36),
-    rgb(0 0 0 / 0.06) calc(100% - var(--companion-mask-bottom, 0px) * 0.22),
-    transparent calc(100% - var(--companion-mask-bottom, 0px) * 0.1),
-    transparent 100%
+    var(--thread-dock-fade, #000 100%)
   );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0px,
-    rgb(0 0 0 / 0.28) calc(var(--companion-mask-top, 0px) * 0.28),
-    rgb(0 0 0 / 0.72) calc(var(--companion-mask-top, 0px) * 0.62),
-    #000 var(--companion-mask-top, 0px),
-    #000 calc(100% - var(--companion-mask-bottom, 0px)),
-    rgb(0 0 0 / 0.94) calc(100% - var(--companion-mask-bottom, 0px) * 0.83),
-    rgb(0 0 0 / 0.78) calc(100% - var(--companion-mask-bottom, 0px) * 0.66),
-    rgb(0 0 0 / 0.5) calc(100% - var(--companion-mask-bottom, 0px) * 0.5),
-    rgb(0 0 0 / 0.22) calc(100% - var(--companion-mask-bottom, 0px) * 0.36),
-    rgb(0 0 0 / 0.06) calc(100% - var(--companion-mask-bottom, 0px) * 0.22),
-    transparent calc(100% - var(--companion-mask-bottom, 0px) * 0.1),
-    transparent 100%
-  );
+  -webkit-mask-image: var(--stream-mask);
+  mask-image: var(--stream-mask);
 }
 
 :root[data-appearance="dark"] .companion-stream-wrap {
@@ -507,56 +482,8 @@
   }
 }
 
-.companion-stream-jump-pill {
-  position: absolute;
+.app:not([data-tier="mobile"]) .companion-talk-stage:not([data-empty="true"]) .jump-dock {
   bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: var(--z-sticky);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 13px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--raised) 96%, transparent);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid color-mix(in oklab, var(--border) 92%, var(--text) 6%);
-  box-shadow:
-    0 1px 2px rgb(15 20 30 / 0.05),
-    0 4px 12px -4px rgb(15 20 30 / 0.11),
-    inset 0 1px 0 var(--glass-pill-rim);
-  contain: layout style;
-  font-size: var(--text-caption);
-  font-weight: 500;
-  color: var(--text);
-  animation: companion-doc-fade var(--motion-surface) var(--ease-spring);
-  transition:
-    transform var(--motion-feedback) var(--ease-spring),
-    border-color var(--motion-feedback) var(--ease-standard),
-    background var(--motion-feedback) var(--ease-standard);
-}
-
-.app:not([data-tier="mobile"]) .companion-talk-stage:not([data-empty="true"]) .companion-stream-jump-pill {
-  bottom: 24px;
-}
-
-:root[data-appearance="dark"] .companion-stream-jump-pill {
-  background: color-mix(in srgb, var(--raised) 92%, transparent);
-  border-color: color-mix(in oklab, var(--border) 94%, var(--text) 6%);
-  box-shadow:
-    0 2px 6px rgb(0 0 0 / 0.34),
-    0 8px 18px -6px rgb(0 0 0 / 0.52),
-    inset 0 1px 0 var(--glass-pill-rim);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .companion-stream-jump-pill:hover {
-    transform: translateX(-50%) translateY(-1px);
-    border-color: color-mix(in oklab, var(--brand-accent) 36%, var(--border));
-    background: var(--raised);
-  }
 }
 
 .companion-empty-chat {
@@ -2917,7 +2844,6 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .companion-stream-jump-pill,
   .companion-composer-notices .companion-offline-banner,
   .companion-notice,
   .companion-art-modal,
@@ -2934,7 +2860,6 @@
   }
 }
 
-:root[data-glass="off"] .companion-stream-jump-pill,
 :root[data-glass="off"] .companion-composer-notices .companion-offline-banner,
 :root[data-glass="off"] .companion-notice,
 :root[data-glass="off"] .companion-art-modal,
@@ -2956,8 +2881,7 @@
   }
   .companion-choice-pill,
   .companion-ref-pill,
-  .companion-stream-pager-pill,
-  .companion-stream-jump-pill {
+  .companion-stream-pager-pill {
     min-height: 44px;
   }
 }
@@ -2968,8 +2892,7 @@
 
 :root[data-pointer="coarse"] .companion-choice-pill,
 :root[data-pointer="coarse"] .companion-ref-pill,
-:root[data-pointer="coarse"] .companion-stream-pager-pill,
-:root[data-pointer="coarse"] .companion-stream-jump-pill {
+:root[data-pointer="coarse"] .companion-stream-pager-pill {
   min-height: 44px;
 }
 
@@ -3214,8 +3137,7 @@
   .companion-empty-chat,
   .companion-empty-aura,
   :root:not([data-page-hidden="true"]) .companion-vrow[data-fresh="true"] .companion-msg.is-companion,
-  .companion-stream-pager-dots > span,
-  .companion-stream-jump-pill {
+  .companion-stream-pager-dots > span {
     animation: none;
   }
   .companion-stream-pager-dots > span {

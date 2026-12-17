@@ -1769,6 +1769,44 @@ describe("Companion mode UX overhaul regressions", () => {
     expect(scroll.scrollTop).toBeGreaterThanOrEqual(1300);
   });
 
+  it("keeps the Companion reading position through focus and draft edits, then follows a submitted message", async () => {
+    const { CompanionTalkView } = await import("./CompanionTalkView.tsx");
+    const { host } = mountWithShell(() => <CompanionTalkView />);
+    await waitFor(() => expect(host.getState().companionConversations?.["companion-ramulus"]?.status).toBe("ready"));
+    const scroll = document.querySelector<HTMLElement>(".companion-stream-host .companion-stream-scroll")!;
+    const editor = document.querySelector<HTMLElement>(".companion-composer .composer-editor")!;
+    const jump = document.querySelector<HTMLButtonElement>(".companion-stream-wrap .jump-target")!;
+    let top = 800;
+    Object.defineProperties(scroll, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1200 },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => {
+          top = Math.min(value, 800);
+        },
+      },
+    });
+    fireEvent.scroll(scroll);
+    top = 445;
+    fireEvent.scroll(scroll);
+    expect(scroll.dataset.pin).toBe("reading");
+    expect(jump.disabled).toBe(false);
+    act(() => editor.focus());
+    fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "Follow up about that earlier answer" }));
+    await waitFor(() =>
+      expect(document.querySelector(".companion-composer")?.getAttribute("data-companion-expanded")).toBe("true"),
+    );
+    expect(fireEvent.pointerDown(jump)).toBe(false);
+    expect(document.activeElement).toBe(editor);
+    expect(scroll.scrollTop).toBe(445);
+    expect(scroll.dataset.pin).toBe("reading");
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".companion-composer .send.morph")!);
+    await waitFor(() => expect(scroll.dataset.pin).toBe("latest"));
+    expect(scroll.scrollTop).toBe(800);
+    expect(jump.disabled).toBe(true);
+  });
+
   it("omits the floating top-right search/export toolbar in CompanionTalkView while preserving Cmd+F search", async () => {
     const { CompanionTalkView } = await import("./CompanionTalkView.tsx");
     const ctx = mountWithShell(() => <CompanionTalkView />, "zh-CN");

@@ -8,6 +8,7 @@ import { ShellContext, useTabHidden } from "../shell/context.ts";
 import { getKeyboardState } from "../shell/keyboard.ts";
 import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { isTabSwitchShortcut } from "../state/shortcuts.ts";
+import { canNestedScrollConsumeY, observeThreadTouch } from "./thread-touch.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
 
 const REATTACH_PX = 24;
@@ -92,32 +93,6 @@ function computeJumpThresholds(clientHeight: number): { showPx: number; hidePx: 
   const showPx = clientHeight > 0 ? Math.min(140, Math.max(72, Math.round(clientHeight * 0.2))) : 120;
   const hidePx = Math.min(40, Math.max(28, Math.round(showPx * 0.35)));
   return { showPx, hidePx };
-}
-
-/**
- * Returns true if a nested scrollable element inside `scroller` (such as a tool output log,
- * code block, or table) can still scroll in the requested vertical direction and will consume
- * the gesture before it reaches the outer thread scroller.
- */
-export function canNestedScrollConsumeY(target: EventTarget | null, scroller: HTMLElement, deltaY: number): boolean {
-  if (typeof Element === "undefined" || typeof getComputedStyle !== "function") return false;
-  let node: Element | null =
-    target instanceof Element
-      ? target
-      : target && "parentElement" in target
-        ? ((target as Node).parentElement ?? null)
-        : null;
-  while (node && node !== scroller) {
-    if (node.scrollHeight > node.clientHeight + 1) {
-      const ovY = getComputedStyle(node).overflowY;
-      if (ovY === "auto" || ovY === "scroll" || ovY === "overlay") {
-        if (deltaY < 0 && node.scrollTop > 0.5) return true;
-        if (deltaY > 0 && node.scrollTop + node.clientHeight < node.scrollHeight - 0.5) return true;
-      }
-    }
-    node = node.parentElement;
-  }
-  return false;
 }
 
 interface ScrollBookmark {
@@ -276,11 +251,6 @@ export function useThreadScroll({
   const prependRafRef = useRef<number | null>(null);
   const jumpShowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prependAnchorRef = useRef<PrependAnchor | null>(null);
-  const touchYRef = useRef<number | null>(null);
-  const touchXRef = useRef<number | null>(null);
-  const touchStartYRef = useRef<number | null>(null);
-  const touchStartXRef = useRef<number | null>(null);
-  const touchDismissedKbRef = useRef(false);
   const lastUpwardIntentRef = useRef(0);
   const lastDownwardIntentRef = useRef(0);
   const programmaticWriteAtRef = useRef(0);
@@ -1226,62 +1196,6 @@ export function useThreadScroll({
       }
     };
 
-    const onTouchStart = (e: TouchEvent) => {
-      const touch = e.touches[0];
-      touchYRef.current = touch?.clientY ?? null;
-      touchXRef.current = touch?.clientX ?? null;
-      touchStartYRef.current = touch?.clientY ?? null;
-      touchStartXRef.current = touch?.clientX ?? null;
-      touchDismissedKbRef.current = false;
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      const touch = e.touches[0];
-      const y = touch?.clientY;
-      const x = touch?.clientX;
-      if (y === undefined || touchYRef.current === null) return;
-      const dy = y - touchYRef.current;
-      const dx = x !== undefined && touchXRef.current !== null ? x - touchXRef.current : 0;
-      // Ignore horizontal-dominant gestures (table/code swipe or edge swipe-back) and nested scrollers.
-      if (Math.abs(dy) >= Math.abs(dx)) {
-        // Dragging finger down (dy > 0) scrolls viewport up (scrollDeltaY < 0); dragging up scrolls down.
-        const scrollDeltaY = -dy;
-        if (!canNestedScrollConsumeY(e.target, el, scrollDeltaY)) {
-          if (dy > 2) detachByUser();
-          else if (dy < -2) markDownwardIntent();
-        }
-      }
-      // Interactive scroll-down-to-dismiss-keyboard when dragging downward through messages.
-      if (
-        !touchDismissedKbRef.current &&
-        touchStartYRef.current !== null &&
-        touchStartXRef.current !== null &&
-        x !== undefined
-      ) {
-        const scrollDismiss = shellRef.current?.ui?.getState?.().prefs.scrollDismissKeyboard ?? true;
-        if (scrollDismiss && getKeyboardState().open) {
-          const dyFromStart = y - touchStartYRef.current;
-          const dxFromStart = Math.abs(x - touchStartXRef.current);
-          const hasSelection = Boolean(globalThis.getSelection?.()?.toString().trim());
-          if (!hasSelection && dyFromStart > 28 && dyFromStart > dxFromStart * 1.3) {
-            touchDismissedKbRef.current = true;
-            const active = document.activeElement as HTMLElement | null;
-            active?.blur?.();
-          }
-        }
-      }
-      touchYRef.current = y;
-      if (x !== undefined) touchXRef.current = x;
-    };
-
-    const onTouchEnd = () => {
-      touchYRef.current = null;
-      touchXRef.current = null;
-      touchStartYRef.current = null;
-      touchStartXRef.current = null;
-      touchDismissedKbRef.current = false;
-    };
-
     const onPointerDown = (e: PointerEvent) => {
       // Only detect desktop scrollbar drag for mouse pointers on actually scrollable threads.
       if (e.pointerType !== "mouse") return;
@@ -1462,12 +1376,13 @@ export function useThreadScroll({
         // A preview can fold and be replaced between scroll events. Only the
         // distance from the previous bottom can be attributed to an unobserved
         // gesture. Wheel, touch, keyboard and scrollbar intent still win immediately.
-        const inferredUp = movedUp && !isProgrammatic && prevMaxTop - top > DETACH_PX;
+        const layoutMoving = isKeyboardAnimating() || isComposerMorphing();
+        const inferredUp = movedUp && !isProgrammatic && !layoutMoving && prevMaxTop - top > DETACH_PX;
         const userMovedUp = upwardIntent || (scrollbarDraggingRef.current && movedUp) || inferredUp;
         if (userMovedUp && (gap > DETACH_PX || (upwardIntent && gap > REATTACH_PX))) {
           stickyRef.current = false;
           updatePinned(false);
-        } else if (!userMovedUp && !isKeyboardAnimating() && (gap > DETACH_PX || contentGrew)) {
+        } else if (!userMovedUp && !layoutMoving && (gap > DETACH_PX || contentGrew)) {
           const incrementalAnchor = gap > 0 && gap <= computeStreamAnchorPx(ch);
           chaseToBottom(incrementalAnchor, false, sh, ch);
         }
@@ -1483,10 +1398,11 @@ export function useThreadScroll({
 
     el.addEventListener("click", onDisclosure, true);
     el.addEventListener("wheel", onWheel, { passive: true });
-    el.addEventListener("touchstart", onTouchStart, { passive: true });
-    el.addEventListener("touchmove", onTouchMove, { passive: true });
-    el.addEventListener("touchend", onTouchEnd, { passive: true });
-    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    const stopTouch = observeThreadTouch(el, {
+      dismissKeyboard: () => shellRef.current?.ui?.getState?.().prefs.scrollDismissKeyboard ?? true,
+      onUp: detachByUser,
+      onDown: markDownwardIntent,
+    });
     el.addEventListener("pointerdown", onPointerDown, { passive: true });
     el.addEventListener("scroll", onScroll, { passive: true });
     keyHost.addEventListener("keydown", onKeyDown, { passive: true });
@@ -1498,10 +1414,7 @@ export function useThreadScroll({
       disclosureRef.current = null;
       el.removeEventListener("click", onDisclosure, true);
       el.removeEventListener("wheel", onWheel);
-      el.removeEventListener("touchstart", onTouchStart);
-      el.removeEventListener("touchmove", onTouchMove);
-      el.removeEventListener("touchend", onTouchEnd);
-      el.removeEventListener("touchcancel", onTouchEnd);
+      stopTouch();
       el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("scroll", onScroll);
       keyHost.removeEventListener("keydown", onKeyDown);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { findDockThread, threadContentHeight } from "../shell/dock-thread.ts";
 import { getKeyboardState, type KeyboardState, subscribeKeyboard } from "../shell/keyboard.ts";
 import {
   bumpComposerMorphCount,
@@ -39,20 +40,6 @@ function isDismissing(kb: KeyboardState) {
 function milliseconds(value: string) {
   const time = value.trim();
   return Number.parseFloat(time) * (time.endsWith("ms") ? 1 : 1000);
-}
-
-function findScrollCompanion(box: HTMLElement) {
-  const stage = box.closest<HTMLElement>(".conv, .companion-talk-stage, .mob-create-stage");
-  if (!stage) return { scrollInner: null, floatingPills: [] as HTMLElement[] };
-  const scrollInner = stage.querySelector<HTMLElement>(
-    ":scope > .scroll-stage > .scroll > .col, :scope > .companion-stream-wrap > .companion-stream-scroll > .companion-stream-inner, :scope > .mob-create-scroll > .mob-create-body",
-  );
-  const floatingPills = [
-    ...stage.querySelectorAll<HTMLElement>(
-      ":scope > .scroll-stage > :is(.jump-dock, .conv-fork-dock, .conv-history-bar), :scope > .companion-stream-wrap > .companion-stream-jump-pill",
-    ),
-  ];
-  return { scrollInner, floatingPills };
 }
 
 /** Collect all visible siblings sitting above `.composer` inside `.dock-in` (e.g. `.queue-strip`, `.qdock`, `.goal-dock`, `.outbox-bar`, `.companion-composer-notices`). */
@@ -557,8 +544,9 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     const dock = composer.closest<HTMLElement>(".dock");
     const shiftTarget = dock ?? composer;
     const dockAbove = dock ? findDockAboveSiblings(composer) : [];
-    const { scrollInner, floatingPills } = findScrollCompanion(composer);
-    const scroller = scrollInner?.parentElement ?? null;
+    const { scroller, scrollInner, floatingPills } = findDockThread(
+      composer.closest<HTMLElement>(".conv, .companion-talk-stage, .mob-create-stage"),
+    );
     const pinned = Boolean(
       scroller &&
         (scroller.dataset.pin === "latest" ||
@@ -571,7 +559,10 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     const growth = (fullHeight - rest.height) / zoom;
     const gap =
       pinned && scrollInner && scroller
-        ? Math.max(0, scroller.clientHeight + (expanded || reuseFold ? growth : 0) - scrollInner.offsetHeight)
+        ? Math.max(
+            0,
+            scroller.clientHeight + (expanded || reuseFold ? growth : 0) - threadContentHeight(scroller, scrollInner),
+          )
         : 0;
     const shift = Math.max(0, growth - gap);
     const layoutPreShift = Math.max(0, growth - shift);
@@ -756,8 +747,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       }
     }
 
-    // 3. Glide ALL bottom-anchored floating stage pills (`.jump-dock`, `.conv-fork-dock`, `.conv-history-bar`,
-    //    `.companion-stream-jump-pill`) in 1:1 lockstep with the composer rim across long, partial, and short threads.
+    // 3. Move the jump, fork and history controls in lockstep with the rim.
     if (floatingPills.length > 0 && travelCss >= 1) {
       const pillFrames = along([tangent], (open) => ({
         translate: `0 ${(layoutPreShift - travelCss * open).toFixed(2)}px`,

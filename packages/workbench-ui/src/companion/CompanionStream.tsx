@@ -48,6 +48,7 @@ import { Disclosure } from "../ui/Disclosure.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { writeClipboardText } from "../workbench/actions.tsx";
+import { JumpToLatest } from "../workbench/JumpToLatest.tsx";
 import { openWebLink } from "../workbench/model/web-links.ts";
 import { type LightboxImageItem, useImageLightbox } from "../workbench/rich/ImageLightbox.tsx";
 import {
@@ -68,9 +69,11 @@ import {
   ThreadSelectionBar,
   type ThreadSelectionQuote,
 } from "../workbench/ThreadSelectionBar.tsx";
+import { observeThreadTouch } from "../workbench/thread-touch.ts";
 import { hasRichUserMarkdown, UserMessageContent } from "../workbench/UserMessageContent.tsx";
 import { useMessageTap } from "../workbench/use-message-tap.ts";
 import { useNow } from "../workbench/use-now.ts";
+import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
 import {
   CompanionArtifactPreviewModal,
   classifyCompanionArtifactPreview,
@@ -815,7 +818,7 @@ export interface CompanionStreamProps {
   activeSearchMsgId?: string | null | undefined;
   /** When true, CompanionTalkView renders the shared full-stage ambient backdrop behind both stream and composer. */
   stageHandlesBackdrop?: boolean | undefined;
-  /** Registers an imperative jump-to-latest callback so PetComposer capsule expansion can lock to the latest turn. */
+  /** Resume following the live tail when the user submits a message. */
   onRegisterJumpToLatest?: ((fn: (() => void) | null) => void) | undefined;
 }
 
@@ -1319,7 +1322,7 @@ export const CompanionStream = memo(function CompanionStream({
       lastPinSnapRef.current = null;
       return;
     }
-    if (isKeyboardAnimating()) return;
+    if (isKeyboardAnimating() || isComposerMorphing()) return;
     const el = scrollRef.current;
     if (!el) return;
     const prev = lastPinSnapRef.current;
@@ -1394,11 +1397,14 @@ export const CompanionStream = memo(function CompanionStream({
     return () => ro.disconnect();
   }, [hasNewer, scrollAnchorSeq, syncScrollEdges, tabHidden]);
 
-  // Track unseen incoming messages while scrolled up & auto mark-read when viewing tail
+  // A final page of requested history is still a baseline, even though hasNewer flips to false.
+  const pagingRef = useRef(hasNewer);
   useEffect(() => {
+    const wasPaging = pagingRef.current;
+    pagingRef.current = hasNewer;
     const tailSeq = messages.at(-1)?.seq ?? 0;
     if (tailSeq <= 0) return;
-    if (atBottom && !hasNewer) {
+    if (atBottom && !hasNewer && scrollAnchorSeq === null) {
       setUnseenCount(0);
       lastSeenTailSeqRef.current = Math.max(lastSeenTailSeqRef.current, tailSeq);
       if (
@@ -1411,6 +1417,8 @@ export const CompanionStream = memo(function CompanionStream({
         lastMarkedReadSeqRef.current = tailSeq;
         void onMarkRead(tailSeq);
       }
+    } else if (hasNewer || wasPaging || scrollAnchorSeq !== null) {
+      lastSeenTailSeqRef.current = Math.max(lastSeenTailSeqRef.current, tailSeq);
     } else if (tailSeq > lastSeenTailSeqRef.current && lastSeenTailSeqRef.current > 0) {
       const newlyArrived = messages.filter((r) => r.seq > lastSeenTailSeqRef.current && r.role === "companion").length;
       if (newlyArrived > 0) {
@@ -1418,7 +1426,17 @@ export const CompanionStream = memo(function CompanionStream({
       }
       lastSeenTailSeqRef.current = tailSeq;
     }
-  }, [atBottom, hasNewer, onMarkRead, overlayCovered, companion.lastReadSeq, tabHidden, messages, windowForeground]);
+  }, [
+    atBottom,
+    hasNewer,
+    onMarkRead,
+    overlayCovered,
+    companion.lastReadSeq,
+    tabHidden,
+    messages,
+    scrollAnchorSeq,
+    windowForeground,
+  ]);
 
   const jumpToMessageById = useCallback(
     (messageId: string) => {
@@ -1432,11 +1450,17 @@ export const CompanionStream = memo(function CompanionStream({
     [items, virtualizer],
   );
 
-  // Honor active in-conversation search navigation
+  // Navigate once per selected result. Streaming edits must not replay an old search jump.
+  const navigatedResult = useRef<string | null>(null);
   useEffect(() => {
-    if (!activeSearchMsgId || items.length === 0) return;
+    if (!activeSearchMsgId) {
+      navigatedResult.current = null;
+      return;
+    }
+    if (activeSearchMsgId === navigatedResult.current) return;
     const idx = items.findIndex((it) => it.kind === "message" && it.message.messageId === activeSearchMsgId);
     if (idx >= 0) {
+      navigatedResult.current = activeSearchMsgId;
       virtualizer.scrollToIndex(idx, { align: "center" });
     }
   }, [activeSearchMsgId, items, virtualizer]);
@@ -1520,6 +1544,19 @@ export const CompanionStream = memo(function CompanionStream({
     [hasNewer, loadNewer, loadingNewer],
   );
 
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || tabHidden) return;
+    return observeThreadTouch(el, {
+      dismissKeyboard: () => api.ui.getState().prefs.scrollDismissKeyboard,
+      onUp: () => {
+        if (!atBottomRef.current || el.scrollTop <= 0) return;
+        atBottomRef.current = false;
+        setAtBottom(false);
+      },
+    });
+  }, [api.ui, tabHidden]);
+
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -1534,7 +1571,12 @@ export const CompanionStream = memo(function CompanionStream({
     const kbWriteAt = Number(el.dataset.kbScrollWriteAt || 0);
     const now = Date.now();
     const isProgrammatic = now - programmaticScrollAtRef.current <= 120 || (kbWriteAt > 0 && now - kbWriteAt <= 160);
-    const nearBottom = distFromBottom < 68 || ((grewWithoutUpwardScroll || isProgrammatic) && atBottomRef.current);
+    const nearBottom =
+      !hasNewer &&
+      (distFromBottom <= 2 ||
+        (atBottomRef.current &&
+          (distFromBottom <= 24 || (scrollDelta >= -0.5 && (grewWithoutUpwardScroll || isProgrammatic)))));
+    atBottomRef.current = nearBottom;
     setAtBottom(nearBottom);
     if (nearBottom) setUnseenCount(0);
     prevScrollHeightRef.current = curSh;
@@ -1592,21 +1634,35 @@ export const CompanionStream = memo(function CompanionStream({
     virtualizer,
   ]);
 
-  const jumpToLatest = useCallback(() => {
-    setUnseenCount(0);
-    if (hasNewer) {
-      void reload(true);
-      return;
-    }
-    setAtBottom(true);
-    atBottomRef.current = true;
-    const el = scrollRef.current;
-    if (!el || el.clientHeight <= 0 || isKeyboardAnimating()) return;
-    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
-    if (maxTop - el.scrollTop <= 1) return;
-    programmaticScrollAtRef.current = Date.now();
-    el.scrollTop = el.scrollHeight;
-  }, [hasNewer, reload]);
+  const jumpToLatest = useCallback(
+    (smooth = false) => {
+      const el = scrollRef.current;
+      if (scrollAnchorSeq !== null) setScrollAnchorSeq(null);
+      if (hasNewer) {
+        // The end of the current page is not the tail. Pin once the fresh window arrives.
+        setAtBottom(true);
+        void reload(true);
+        return;
+      }
+      if (
+        smooth &&
+        el &&
+        el.scrollHeight - el.clientHeight - el.scrollTop > 2 &&
+        !prefersReducedMotion() &&
+        !isKeyboardAnimating() &&
+        !isComposerMorphing()
+      ) {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+        return;
+      }
+      setAtBottom(true);
+      atBottomRef.current = true;
+      if (!el || el.clientHeight <= 0 || isKeyboardAnimating()) return;
+      programmaticScrollAtRef.current = Date.now();
+      el.scrollTop = el.scrollHeight;
+    },
+    [hasNewer, reload, scrollAnchorSeq, setScrollAnchorSeq],
+  );
 
   useEffect(() => {
     if (!onRegisterJumpToLatest) return;
@@ -1945,7 +2001,7 @@ export const CompanionStream = memo(function CompanionStream({
         ref={scrollRef}
         className={`companion-stream-scroll${isEmpty ? " is-empty" : ""}`}
         data-shell-swipe={mobileHeader ? "reading" : undefined}
-        data-pin={atBottom ? "latest" : "reading"}
+        data-pin={atBottom && !hasNewer && scrollAnchorSeq === null ? "latest" : "reading"}
         onScroll={handleScroll}
       >
         <div ref={innerRef} className={`companion-stream-inner${isEmpty ? " is-empty" : ""}`}>
@@ -2225,30 +2281,12 @@ export const CompanionStream = memo(function CompanionStream({
         </div>
       </div>
 
-      {!atBottom ? (
-        <button
-          type="button"
-          className={`companion-stream-jump-pill${unseenCount > 0 ? " has-unseen" : ""}`}
-          onClick={() => {
-            setUnseenCount(0);
-            if (hasNewer) {
-              void reload(true);
-            } else if (scrollRef.current) {
-              scrollRef.current.scrollTo({
-                top: scrollRef.current.scrollHeight,
-                behavior: "smooth",
-              });
-            }
-          }}
-        >
-          <Icon name="arrowDown" cls="xs" />
-          <span>
-            {unseenCount > 0
-              ? t("companion.stream.jumpNewCount", { n: unseenCount })
-              : t("companion.stream.jumpLatest")}
-          </span>
-        </button>
-      ) : null}
+      <JumpToLatest
+        visible={!atBottom || hasNewer}
+        label={t("conv.jumpLatest")}
+        unseen={unseenCount}
+        onJump={() => jumpToLatest(true)}
+      />
 
       <ThreadSelectionBar
         containerRef={wrapRef}

@@ -240,9 +240,6 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const registerJumpToLatest = useCallback((fn: (() => void) | null) => {
     jumpToLatestRef.current = fn;
   }, []);
-  const jumpToLatest = useCallback(() => {
-    jumpToLatestRef.current?.();
-  }, []);
 
   const handleStageDragEnter = useCallback((e: DragEvent<HTMLDivElement>) => {
     if (!hasDraggedFiles(e)) return;
@@ -396,14 +393,17 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
       mode: "queue" | "steer";
       attachments: AttachmentRef[];
       refs: CompanionMessageRef[];
-    }) =>
-      stream.sendMessage({
+    }) => {
+      // Focus may be a follow-up about an older turn. Only a send opts back into following.
+      jumpToLatestRef.current?.();
+      return stream.sendMessage({
         text,
         matterId: matterId ?? undefined,
         mode,
         attachments: attachments.length > 0 ? attachments : undefined,
         refs: refs.length > 0 ? refs : undefined,
-      }),
+      });
+    },
     [stream.sendMessage],
   );
 
@@ -719,7 +719,6 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
         onClearMatter={handleClearMatter}
         stageContexts={stageContexts}
         onRegisterDropIngest={registerDropIngest}
-        onJumpToLatest={jumpToLatest}
         onSend={handleSend}
       />
 
