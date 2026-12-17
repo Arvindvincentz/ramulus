@@ -1944,6 +1944,7 @@ export const CompanionStream = memo(function CompanionStream({
       <div
         ref={scrollRef}
         className={`companion-stream-scroll${isEmpty ? " is-empty" : ""}`}
+        data-shell-swipe={mobileHeader ? "reading" : undefined}
         data-pin={atBottom ? "latest" : "reading"}
         onScroll={handleScroll}
       >

@@ -646,62 +646,13 @@
   min-height: 44px;
 }
 
-.companion-list-add-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 36px;
-  padding: 0 10px 0 8px;
-  margin-top: 2px;
-  border-radius: var(--radius-nav);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  color: var(--secondary);
-  cursor: pointer;
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    color var(--motion-feedback) var(--ease-standard),
-    transform var(--motion-feedback) var(--ease-spring);
-}
-
-.companion-list-add-btn:active {
-  transform: scale(0.985);
-}
-
-.companion-list-add-ic {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-round);
-  display: inline-grid;
-  place-items: center;
-  background: color-mix(in srgb, var(--text) 6%, transparent);
-  color: var(--secondary);
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    color var(--motion-feedback) var(--ease-standard);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .companion-list-add-btn:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
-  .companion-list-add-btn:hover .companion-list-add-ic {
-    background: color-mix(in oklab, var(--brand-accent) 14%, transparent);
-    color: var(--brand-accent);
-  }
-}
-
 @media (hover: none), (pointer: coarse) {
-  .sbb .row.companion-row,
-  .companion-switcher-pop .row.companion-row {
+  .sbb .row.companion-row {
     padding-right: 40px;
   }
 }
 
-:root[data-pointer="coarse"] .sbb .row.companion-row,
-:root[data-pointer="coarse"] .companion-switcher-pop .row.companion-row {
+:root[data-pointer="coarse"] .sbb .row.companion-row {
   padding-right: 40px;
 }
 
@@ -812,33 +763,6 @@
   padding: 4px 10px 6px;
   font-size: var(--text-caption);
   color: var(--tertiary);
-}
-
-.companion-switcher-pop {
-  padding: 8px 10px 12px;
-}
-
-.companion-switcher-pop .sh {
-  padding: 10px 6px 5px;
-  gap: 6px;
-  font-size: var(--text-caption);
-  font-weight: 600;
-  color: var(--secondary);
-}
-
-.companion-switcher-pop .row.companion-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 56px;
-  padding: 7px 10px 7px 8px;
-  border-radius: var(--radius-control);
-  text-align: left;
-}
-
-.companion-switcher-pop .row.companion-row[aria-current="page"] {
-  background: var(--selection);
 }
 
 .companion-sb-empty {
@@ -3413,7 +3337,6 @@
   .companion-pin-act,
   .companion-row,
   .companion-row-acts,
-  .companion-list-add-btn,
   .companion-cfg-preset-chip,
   .companion-species-card,
   .companion-colorway-btn,

@@ -227,7 +227,7 @@ function mobilePostClosePatch(
     const nextKey = activeKey(nextGroup);
     if (!nextKey || isCompanionHomeTabKey(nextKey)) {
       return {
-        mobileView: "hub",
+        mobileView: nextKey?.startsWith("companion-talk:") && st.mobileReturnTab !== "companion" ? "detail" : "hub",
         mobileTab: "companion",
         mobileReturnTab: null,
         rightSheet: false,
@@ -769,8 +769,6 @@ export function createShellApi(o: {
         current.dest === dest &&
         (dest !== "workbench" || nextWs === current.ws) &&
         (dest !== "companion" || !tabCompanionId || tabCompanionId === currentCompanionId);
-      const isCompanionHomeTab =
-        dest === "companion" && (key.startsWith("companion-talk:") || key.startsWith("companion-empty:"));
       const computeNextGroup = (g: Group, state: UiState): Group => {
         if (allowSplit && normalizedSplit) {
           const target = (opt.paneId && findPane(g, opt.paneId)) || focusedPane(g);
@@ -830,7 +828,15 @@ export function createShellApi(o: {
           rightSheet: false,
           browsing: null,
           mobileTab: mobileTabForDest(dest),
-          mobileView: isCompanionHomeTab ? "hub" : "detail",
+          mobileView: key.startsWith("companion-empty:") ? "hub" : "detail",
+          ...(dest === "companion"
+            ? {
+                mobileReturnTab:
+                  isMobile && s.dest === "companion" && s.mobileView === "hub" && !isCompanionHomeTabKey(key)
+                    ? ("companion" as const)
+                    : null,
+              }
+            : {}),
           ...(ws && ws !== s.ws && !keepCurrentGroup ? { ws, inspectedWorktreeId: null } : {}),
           ...(matchedCompanion
             ? {
@@ -1363,6 +1369,11 @@ export function createShellApi(o: {
         s.set(() => ({ dest: "workbench", mobileTab: "workbench", mobileReturnTab: null, rightSheet: false }));
         return true;
       }
+      if (s.mobileTab === "companion" && s.mobileView === "hub" && typeof window !== "undefined") {
+        const event = new CustomEvent("ramulus:companion-inbox-back", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      }
       // 1. Plans detail views restore their overview tab before popping back to More Hub.
       if (s.dest === "plans") {
         const overviewKey = "plans:overview";
@@ -1373,14 +1384,13 @@ export function createShellApi(o: {
           return true;
         }
       }
-      // 1.5. Companion secondary tabs return smoothly to the active Companion's Talk hub.
-      if (s.dest === "companion") {
+      // A secondary Companion view returns to its conversation, then Back reveals the inbox.
+      if (s.dest === "companion" && s.mobileView === "detail" && s.mobileReturnTab !== "companion") {
         const pid = companionScopeId(s);
         const talkKey = pid !== "-" ? `companion-talk:${pid}` : null;
         const curKey = api.activeKey();
-        if (talkKey && curKey && curKey !== talkKey) {
-          updateGroup((g) => openTab(g, talkKey), "companion");
-          s.set(() => ({ mobileTab: "companion", mobileView: "hub", rightSheet: false, companionView: "talk" }));
+        if (talkKey && curKey && !isCompanionHomeTabKey(curKey)) {
+          api.openTab(talkKey, { dest: "companion" });
           return true;
         }
       }

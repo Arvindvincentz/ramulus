@@ -28,10 +28,10 @@ import {
   useState,
 } from "react";
 import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
-import { companionIdOfTabKey } from "../companion/keys.ts";
+import { companionIdOfTabKey, openCompanionViewTab } from "../companion/keys.ts";
 import { useCompanionSummary } from "../companion/use-companion.ts";
 import { useComputerDestStore } from "../destinations/computer/store.ts";
-import { openConnectionPopover } from "../host/ConnectionControls.tsx";
+import { ConnectionTag, openConnectionPopover } from "../host/ConnectionControls.tsx";
 import { RemoteStartSurface } from "../host/RemoteStartSurface.tsx";
 import {
   buildConnectionGuidance,
@@ -89,13 +89,12 @@ import { EmptyState } from "../ui/EmptyState.tsx";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
 import { ErrorBoundary } from "../ui/errors.tsx";
 import { LanguageBottomSheet } from "../ui/LanguagePicker.tsx";
-import { deferredSurface } from "../ui/lazy-chunk.tsx";
+import { deferredSurface, SurfacePending } from "../ui/lazy-chunk.tsx";
 import { foldSubmenu, MenuBody, type MenuItem } from "../ui/overlays.tsx";
 import { PullToRefresh } from "../ui/PullToRefresh.tsx";
 import { type SwipeAction, SwipeableRow } from "../ui/SwipeableRow.tsx";
 import { TranslucencySlider } from "../ui/TranslucencySlider.tsx";
 import { useLongPress } from "../ui/use-long-press.ts";
-import { usePresence } from "../ui/use-presence.ts";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import {
   agentMenuItems,
@@ -690,9 +689,59 @@ function openMobileScopeSheet(api: ShellApi, anchor: HTMLElement, mode: "scope" 
   });
 }
 
-const DrawerCompanions = deferredSurface(() =>
+const InboxCompanions = deferredSurface(() =>
   import("../companion/CompanionList.tsx").then((m) => ({ default: m.CompanionList })),
 );
+const EmptyCompanionInbox = deferredSurface(() =>
+  import("../companion/CompanionCreateWizard.tsx").then((m) => ({ default: m.CompanionEmptySanctuary })),
+);
+
+/** Keep the scroll container and its filter intact while reading a conversation or previewing Back. */
+function CompanionInbox({ visible, peeking }: { visible: boolean; peeking: boolean }) {
+  const t = useT();
+  const { dests } = useShell();
+  const count = useHostTree((s) => (s.allCompanions ?? s.companions ?? []).length);
+  const conn = useConnectionOverview();
+  // Warm the lazy UI while the user chooses a portrait. Thread data stays
+  // unopened until they pick one.
+  useEffect(() => {
+    if (visible && count && conn.phase !== "no_host") dests.companion.preload?.();
+  }, [count, conn.phase, dests, visible]);
+  const lastFocused = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!visible || !lastFocused.current?.isConnected) return;
+    lastFocused.current.focus({ preventScroll: true });
+    lastFocused.current = null;
+  }, [visible]);
+  return (
+    <section
+      className="mob-hub mob-companion-inbox"
+      onFocusCapture={(event) => {
+        const target = event.target;
+        lastFocused.current = target.matches(".companion-pin-tile:focus-visible, .companion-row:focus-visible")
+          ? target
+          : null;
+      }}
+      data-alone={count === 1 || undefined}
+      aria-label={t("rail.companion")}
+      hidden={!visible && !peeking}
+      inert={!visible}
+      aria-hidden={!visible || undefined}
+    >
+      <div className="mob-hub-scroll mob-companion-list">
+        {conn.phase === "no_host" ? (
+          <RemoteStartSurface variant="mobile" />
+        ) : count > 0 ? (
+          <InboxCompanions inbox />
+        ) : conn.isDegraded ? (
+          <MobileConnectionBanner hasLocalView={false} pending={<SurfacePending />} />
+        ) : (
+          <EmptyCompanionInbox inbox />
+        )}
+      </div>
+    </section>
+  );
+}
 
 function MobileDemoBadge({ synthetic }: { synthetic?: boolean | undefined }) {
   const api = useShell();
@@ -715,65 +764,6 @@ function MobileDemoBadge({ synthetic }: { synthetic?: boolean | undefined }) {
   ) : null;
 }
 
-function MobileCompanionDrawer({
-  synthetic,
-  updateSlot,
-}: {
-  synthetic?: boolean | undefined;
-  updateSlot?: Ref<HTMLSpanElement> | undefined;
-}) {
-  const api = useShell();
-  const t = useT();
-  const open = useUi((s) => s.sheet);
-  const presence = usePresence(open, 220);
-  useEffect(() => {
-    // Resolve the list while reading Talk so the first opening frame has rows.
-    void DrawerCompanions.preload();
-  }, []);
-  const close = useCallback(() => {
-    api.ui.getState().set(() => ({ sheet: false, browsing: null }));
-  }, [api.ui]);
-  if (!presence.mounted) return null;
-
-  return (
-    <div className="mob-companion-overlay" data-state={presence.state} inert={!open}>
-      <button
-        type="button"
-        tabIndex={-1}
-        className="mob-companion-scrim"
-        aria-label={t("shell.closeNav")}
-        onClick={close}
-      />
-      <aside
-        id="companion-navigation"
-        className="mob-companion-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("companion.switcher.label")}
-      >
-        <div className="mob-companion-drawer-head">
-          <h2>{t("rail.companion")}</h2>
-          <MobileDemoBadge synthetic={synthetic} />
-          <span className="update-slot" ref={updateSlot} />
-          <button
-            type="button"
-            className="ibtn"
-            data-act="close-companions"
-            aria-label={t("shell.closeNav")}
-            onClick={close}
-          >
-            <Icon name="x" />
-          </button>
-        </div>
-        <div className="mob-companion-list">
-          <DrawerCompanions onNavigate={close} drawer />
-        </div>
-        <MobileNavActions selectedTab="companion" drawer />
-      </aside>
-    </div>
-  );
-}
-
 export function MobileTopBar({
   companionTalk,
   updateSlot,
@@ -792,7 +782,7 @@ export function MobileTopBar({
   floating?: boolean | undefined;
 }) {
   const mobileView = useUi((s) => s.mobileView);
-  if (companionTalk) return <MobileCompanionDrawer updateSlot={updateSlot} synthetic={synthetic} />;
+  if (companionTalk) return null;
   if (mobileView === "hub") {
     return (
       <MobileHubTopBar
@@ -831,10 +821,9 @@ function MobileHubTopBar({
   const workspaces = useHostTree((s) => s.workspaces);
   const connection = useHostTree((s) => s.connection);
   const hostSources = useHostTree((s) => s.hostSources);
-  const selectedCompanionRef = useUi((s) => s.selectedCompanionRef);
-  const companionSummary = useCompanionSummary(selectedCompanionRef);
-  const hasMultipleCompanions = useHostTree((s) => (s.allCompanions ?? s.companions ?? []).length > 1);
+  const hasCompanions = useHostTree((s) => (s.allCompanions ?? s.companions ?? []).length > 0);
   const conn = useConnectionOverview();
+  const needsHost = mobileTab === "companion" && conn.phase === "no_host";
   const fleet = resolveFleetSummary(conn, hostSources);
   const cloudAcct = useCloudAccountState();
   const cloudUser = activeCloudUser(cloudAcct);
@@ -877,9 +866,6 @@ function MobileHubTopBar({
     createWs?.branch && !sameCrumbName(createWs.name, createWs.branch)
       ? `${createBaseName} · ${createWs.branch}`
       : createBaseName;
-  const companionName = companionSummary.companion
-    ? companionSummary.name.trim() || t("rail.companion")
-    : t("companion.space");
   const showHostPill = fleet.total >= 2;
   const floatingHub = floating ?? mobileTopBarFloats("hub", mobileTab, null, false);
   if (mobileTab === "create" && submission?.sending && submission.command.type === "agent.create") {
@@ -941,28 +927,12 @@ function MobileHubTopBar({
           <span className="ell">{createTargetLabel}</span>
           <Icon name="down" cls="xs" />
         </button>
-      ) : mobileTab === "companion" && hasMultipleCompanions ? (
-        <button
-          type="button"
-          className="mob-scope-pill"
-          aria-haspopup="dialog"
-          aria-label={`${companionName} · ${t("companion.switcher.label")}`}
-          onClick={(e) => {
-            const anchor = e.currentTarget;
-            triggerHaptic(api.platform, api.ui, "selection");
-            void import("../companion/CompanionList.tsx").then((m) => m.openCompanionSwitcher(api, anchor));
-          }}
-        >
-          <CompanionAvatar appearance={companionSummary.appearance} state={companionSummary.pose} size={20} />
-          <span className="ell">{companionName}</span>
-          <Icon name="down" cls="xs" />
-        </button>
       ) : (
         <h1 className="mob-hub-title">
           {mobileTab === "computer"
             ? t("computer.dest.title")
             : mobileTab === "companion"
-              ? companionName
+              ? t("rail.companion")
               : mobileTab === "create"
                 ? t("mobile.tab.create")
                 : t("mobile.moreTitle")}
@@ -971,8 +941,9 @@ function MobileHubTopBar({
       <MobileDemoBadge synthetic={synthetic} />
       <span className="mob-top-sp" />
       <span className="update-slot" ref={updateSlot} />
+      {needsHost ? <ConnectionTag compact /> : null}
       <div className="mob-gcluster">
-        {(mobileTab === "companion" || mobileTab === "create") && dest.right ? (
+        {mobileTab === "create" && dest.right ? (
           <button
             type="button"
             className="mob-ibtn"
@@ -987,18 +958,39 @@ function MobileHubTopBar({
             <Icon name="panelR" cls="sm" />
           </button>
         ) : null}
-        <button
-          type="button"
-          className="mob-ibtn"
-          aria-label={t("shell.search")}
-          onClick={() => api.openPalette("command")}
-        >
-          <Icon name="search" cls="sm" />
-        </button>
-        {mobileTab !== "more" ? (
+        {mobileTab === "companion" ? (
+          hasCompanions &&
+          (!conn.isDegraded || hostSources?.some((source) => source.connection === "live")) && (
+            <button
+              type="button"
+              className="mob-ibtn"
+              aria-label={t("companion.create.title")}
+              onClick={() => {
+                triggerHaptic(api.platform, api.ui, "selection");
+                void import("../companion/CompanionCreateWizard.tsx").then(({ openCompanionCreateWizard }) =>
+                  openCompanionCreateWizard(api, {
+                    onCreated: (companionId) => openCompanionViewTab(api, "talk", { companionId }),
+                  }),
+                );
+              }}
+            >
+              <Icon name="newChat" cls="sm" />
+            </button>
+          )
+        ) : (
+          <button
+            type="button"
+            className="mob-ibtn"
+            aria-label={t("shell.search")}
+            onClick={() => api.openPalette("command")}
+          >
+            <Icon name="search" cls="sm" />
+          </button>
+        )}
+        {mobileTab !== "more" && !needsHost ? (
           <MobileHostButton conn={conn} dotTone={dotTone} fleet={showHostPill ? fleet : undefined} />
         ) : null}
-        {!cloudDisabled ? (
+        {mobileTab !== "companion" && !cloudDisabled ? (
           <button
             type="button"
             className={`mob-ibtn mob-acct-btn${cloudUser ? " is-signed-in" : ""}`}
@@ -1773,6 +1765,9 @@ export function MobileHubOverlay({ peeking = false }: { peeking?: boolean }) {
   const mobileTab = useUi((s) => s.mobileTab);
   const mobileView = useUi((s) => s.mobileView);
   const returnTab = useUi((s) => s.mobileReturnTab ?? mobileTabForDest(s.dest));
+  if (mobileTab === "companion") {
+    return <CompanionInbox visible={mobileView === "hub"} peeking={peeking} />;
+  }
   if (mobileView !== "hub" && !peeking) return null;
   const visibleTab = mobileView === "hub" ? mobileTab : returnTab;
   if (visibleTab === "workbench") return <MobileWorkbenchHub peeking={peeking && mobileView !== "hub"} />;
@@ -2462,7 +2457,7 @@ const MobileAgentCard = memo(function MobileAgentCard({
   );
 });
 
-function MobileConnectionBanner({ hasLocalView }: { hasLocalView: boolean }) {
+function MobileConnectionBanner({ hasLocalView, pending = null }: { hasLocalView: boolean; pending?: ReactNode }) {
   const api = useShell();
   const t = useT();
   const locale = useLocale();
@@ -2471,11 +2466,12 @@ function MobileConnectionBanner({ hasLocalView }: { hasLocalView: boolean }) {
 
   const { phase, isBusy, isDegraded, graceElapsed, manualRetrying, displayName, statusText, lastSyncedAt, localCtrl } =
     conn;
-  if (!isDegraded || phase === "local_starting") return null;
+  if (!isDegraded) return null;
+  if (phase === "local_starting") return pending;
   if (hasLocalView && (phase === "connecting" || phase === "reconnecting" || phase === "device_offline")) {
     return null;
   }
-  if ((phase === "connecting" || phase === "reconnecting") && !graceElapsed && !manualRetrying) return null;
+  if ((phase === "connecting" || phase === "reconnecting") && !graceElapsed && !manualRetrying) return pending;
 
   const storageIssue =
     phase === "local_failed" ? localCtrl.status?.operation?.steps.find((step) => step.failure)?.failure : undefined;
@@ -3826,7 +3822,7 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
   );
 }
 
-function MobileNavActions({ selectedTab, drawer = false }: { selectedTab: MobileTabId; drawer?: boolean }) {
+function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
   const api = useShell();
   const t = useT();
   const destId = useUi((s) => s.dest);
@@ -3861,8 +3857,11 @@ function MobileNavActions({ selectedTab, drawer = false }: { selectedTab: Mobile
   }, [agents, workspaces]);
 
   const companionPose = companionSummary.pose;
-  const companionDotTone =
-    companionSummary.blockingCount > 0 ? "att" : companionSummary.unreadCount > 0 ? "companion" : null;
+  const companionDotTone = companionSummary.allCompanions.some((item) => item.blockingCount > 0)
+    ? "att"
+    : companionSummary.allCompanions.some((item) => item.unreadCount > 0)
+      ? "companion"
+      : null;
 
   const selectTab = (tab: MobileTabId) => {
     triggerHaptic(api.platform, api.ui, "selection");
@@ -3909,18 +3908,22 @@ function MobileNavActions({ selectedTab, drawer = false }: { selectedTab: Mobile
       <button
         type="button"
         className="mob-btab"
+        aria-label={t("mobile.tab.companion")}
         aria-current={selectedTab === "companion" ? "page" : undefined}
         onClick={() => selectTab("companion")}
       >
         <span className="mob-btab-ic mob-btab-companion">
-          {companionSummary.configured && !drawer ? (
+          {companionSummary.configured ? (
             <CompanionAvatar appearance={companionSummary.appearance} state={companionPose} size={22} />
           ) : (
             <Icon name="companion" cls="sm" />
           )}
           {companionDotTone ? <span className="mob-btab-dot" data-tone={companionDotTone} aria-hidden="true" /> : null}
         </span>
-        <span>{t(drawer ? "rail.companion" : "mobile.tab.companion")}</span>
+        <span className="mob-companion-label">
+          <span>{t("mobile.tab.companion")}</span>
+          <span>{t("rail.companion.short")}</span>
+        </span>
       </button>
 
       <button

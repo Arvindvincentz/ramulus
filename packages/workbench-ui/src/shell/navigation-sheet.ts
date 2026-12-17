@@ -22,7 +22,6 @@ const rightToggleFocus = [
   ".mob-top button:not(:disabled)",
 ];
 const sheetFocus = [
-  ".mob-companion-drawer [data-act=close-companions]",
   '.sb .row[aria-current="true"]',
   ".sb .row",
   ".sb button:not(:disabled)",
@@ -38,7 +37,7 @@ const rightSheetFocus = [
   ".rb",
   ".mob-insp-sheet",
 ];
-const sheetControls = `.mob-companion-drawer :is(button,input):not(:disabled), ${leftToggleSelector}, .rail button:not(:disabled), .sb input:not(:disabled), .sb button:not(:disabled), .sb [tabindex="0"]`;
+const sheetControls = `${leftToggleSelector}, .rail button:not(:disabled), .sb input:not(:disabled), .sb button:not(:disabled), .sb [tabindex="0"]`;
 
 export function useNavigationSheet(
   sheet: boolean,

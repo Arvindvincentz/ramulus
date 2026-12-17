@@ -12,6 +12,8 @@ In New Agent, start on the empty background away from the composer. In a convers
 | Portrait tablet with a sheet open | Dismiss the right sheet from its surface or backdrop | Dismiss the left sheet from its surface or backdrop |
 | Phone, central + page | Return to the Workbench list, keeping the draft | Open the bottom Inspector for the draft workspace |
 | Phone, conversation or New Agent detail | Follow the detail back action | Open the bottom Inspector if available |
+| Phone, Companion inbox | Close an exposed action | Swipe a conversation row to reveal Pin and, when available, Mark as read |
+| Phone, Companion conversation | Return to the inbox and retain the draft | Open the Companion inspector |
 | Phone, Workbench list | Pull an Agent card toward the Stage to drag it | Reveal card actions. In single-workspace mode pull from the right edge outside a card for the workspace Inspector |
 | Phone, More | Stay in More | Stay in More |
 | Phone, Plans overview and History | Move to the previous section if present | Move to the next section if present |

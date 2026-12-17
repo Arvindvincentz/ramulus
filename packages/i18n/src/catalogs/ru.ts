@@ -4760,7 +4760,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "ob.companion.offlineNote":
     "Host сейчас не в сети; после подключения вы сможете сохранить облик спутника на странице Companion.",
   "ob.companion.pvDesktopCap": "Нажмите на спутника в предпросмотре, чтобы поздороваться.",
-  "ob.companion.pvMobileCap": "На смартфоне: закреплён на плавающей нижней панели для быстрого доступа в дороге",
+  "ob.companion.pvMobileCap": "Нажмите Companion на нижней панели и выберите собеседника.",
   "ob.companion.bubbleActive": "1 изменение ждёт проверки",
   "ob.companion.bubbleSleep": "Тихо отдыхает…",
   "ob.companion.sumOn": "{name} ({species})",
@@ -8985,6 +8985,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "companion.panel.noSkills": "Skill пока не найдены.",
   "companion.panel.errorTitle": "Не удалось отобразить панель",
   "companion.panel.noFilterMatches": "Нет подходящих файлов",
+  "companion.inbox.start": "Начать чат",
+  "companion.inbox.search": "Поиск компаньонов",
   "companion.list.filterPlaceholder": "Фильтр Companion…",
   "companion.stream.today": "Сегодня",
   "companion.stream.yesterday": "Вчера",

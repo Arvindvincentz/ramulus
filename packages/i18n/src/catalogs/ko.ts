@@ -4621,7 +4621,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "ob.companion.offlineNote":
     "현재 Host가 오프라인입니다. 연결되면 Companion 페이지에서 파트너 모습을 저장할 수 있습니다.",
   "ob.companion.pvDesktopCap": "미리보기에서 파트너를 클릭해 인사해 보세요.",
-  "ob.companion.pvMobileCap": "모바일: 이동 중에도 빠르게 확인할 수 있도록 하단 플로팅 바에 자리합니다",
+  "ob.companion.pvMobileCap": "하단 메뉴의 Companion을 눌러 대화할 상대를 선택하세요.",
   "ob.companion.bubbleActive": "검토 대기 중인 변경 사항 1건",
   "ob.companion.bubbleSleep": "조용히 쉬는 중…",
   "ob.companion.sumOn": "{name} ({species})",
@@ -8733,6 +8733,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "companion.panel.noSkills": "아직 발견된 Skill이 없습니다.",
   "companion.panel.errorTitle": "패널을 렌더링할 수 없습니다",
   "companion.panel.noFilterMatches": "일치하는 파일이 없습니다",
+  "companion.inbox.start": "채팅 시작",
+  "companion.inbox.search": "동반자 검색",
   "companion.list.filterPlaceholder": "Companion 필터링…",
   "companion.stream.today": "오늘",
   "companion.stream.yesterday": "어제",

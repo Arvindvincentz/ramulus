@@ -42,8 +42,6 @@ export function resolveSwipe(c: SwipeContext, rightward: boolean): SwipeKind | n
     if (c.rightShown) return null;
     if (c.hub === "workbench")
       return c.singleWorkspace && c.fromRight && !rightward && c.canOpenRight ? "open-right" : null;
-    if (c.hub === "companion" && c.canOpenLeft && rightward && c.fromLeft && !c.reserved && !c.leftShown)
-      return "open-left";
     if (c.hub && c.hub !== "create") return null;
     if (!rightward && c.canOpenRight && (reading || c.fromRight)) return "open-right";
     if (rightward && !c.reserved && (reading || c.fromLeft)) return c.hub ? "create-back" : "mobile-back";
@@ -61,7 +59,7 @@ export function resolveSwipe(c: SwipeContext, rightward: boolean): SwipeKind | n
 }
 
 export function swipeStart(target: Element): SwipeContext["start"] | null {
-  if (target.closest(".drawer-scrim, .rsheet-scrim, .mob-companion-scrim")) return "scrim";
+  if (target.closest(".drawer-scrim, .rsheet-scrim")) return "scrim";
   if (
     target.closest(
       "input, textarea, select, button, a, label, summary, [role=button], [role=slider], [role=tab], [contenteditable]:not([contenteditable=false]), .dock, .xterm, .cm-editor, pre, code, table, canvas, video, audio, iframe, .swipe-row, .rsheet, [data-computer-swipe-lock=true], [data-swipe-ignore=true], [data-drag-armed=true], [data-gesture-lock=horizontal], [data-gesture-lock=all], .resizer, .divider",
@@ -69,7 +67,7 @@ export function swipeStart(target: Element): SwipeContext["start"] | null {
   )
     return null;
   if (target.closest(".rb")) return "right";
-  if (target.closest(".sb, .mob-companion-drawer")) return "left";
+  if (target.closest(".sb")) return "left";
   if (target.closest("[data-shell-swipe=reading]")) return "reading";
   return target.closest(".stage") ? "stage" : "other";
 }

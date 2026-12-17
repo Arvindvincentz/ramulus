@@ -4663,7 +4663,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "ob.companion.offlineNote":
     "Host is offline right now; once connected you can save your companion look from the Companion page.",
   "ob.companion.pvDesktopCap": "Click your companion in the preview to say hello.",
-  "ob.companion.pvMobileCap": "Mobile: nestled in the floating bottom bar for quick check-ins on the go",
+  "ob.companion.pvMobileCap": "Tap Companion in the bottom bar and choose who to chat with.",
   "ob.companion.bubbleActive": "1 change waiting for review",
   "ob.companion.bubbleSleep": "Resting quietly…",
   "ob.companion.sumOn": "{name} ({species})",
@@ -8882,6 +8882,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "companion.panel.noSkills": "No Skills discovered yet.",
   "companion.panel.errorTitle": "Panel couldn’t render",
   "companion.panel.noFilterMatches": "No matching files",
+  "companion.inbox.start": "Start a chat",
+  "companion.inbox.search": "Search Companions",
   "companion.list.filterPlaceholder": "Filter Companions…",
   "companion.stream.today": "Today",
   "companion.stream.yesterday": "Yesterday",

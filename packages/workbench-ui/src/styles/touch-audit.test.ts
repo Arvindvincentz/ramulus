@@ -180,7 +180,6 @@ describe("Phase 2 touch CSS guard & hover isolation audit", () => {
     const sheets = {
       "styles/thread.css": ["ctx-pop", "ctx-bundle-panel", "att-view", "model-view", "ap-view", "pp-view", "tpk-view"],
       "workbench/context-inspector.css": ["ctxi-pop"],
-      "companion/companion-shell.css": ["companion-switcher-pop"],
       "styles/mobile.css": ["mob-scope-sheet-body", "mob-tabs-list"],
       "styles/workbench.css": ["conn-pop-body"],
       "styles/rich.css": ["snippet-panel"],

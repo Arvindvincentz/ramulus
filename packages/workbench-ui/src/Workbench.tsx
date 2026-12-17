@@ -997,23 +997,16 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       api.openTab(`agent:${matched?.id ?? agentId}`, { dest: "workbench" });
     },
     (companion) => {
-      if ("dataEpoch" in companion) {
-        ui.getState().set(() => ({
-          selectedCompanionRef: toCompanionRef(companion),
-          companionView: "talk",
-          dest: "companion",
-        }));
-      } else if (companion.companionId) {
-        const matched = findDeepLinkCompanion(store, companion.companionId, companion.hostId);
-        if (matched) {
-          ui.getState().set(() => ({
-            selectedCompanionRef: toCompanionRef(matched),
-            companionView: "talk",
-            dest: "companion",
-          }));
-        }
+      const matched =
+        "dataEpoch" in companion
+          ? companion
+          : companion.companionId && findDeepLinkCompanion(store, companion.companionId, companion.hostId);
+      if (!matched) {
+        api.go("companion");
+        return;
       }
-      api.go("companion");
+      ui.getState().set(() => ({ selectedCompanionRef: toCompanionRef(matched) }));
+      openCompanionViewTab(api, "talk", { companionId: matched.companionId });
     },
     (scheduleId) => {
       if (scheduleId) {

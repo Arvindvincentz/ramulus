@@ -4680,7 +4680,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "ob.companion.offlineNote":
     "現在 Host がオフラインです。接続後に Companion ページからパートナーの外見を保存できます。",
   "ob.companion.pvDesktopCap": "プレビュー内のパートナーをクリックしてあいさつしてみましょう。",
-  "ob.companion.pvMobileCap": "モバイル: 下部フローティングバーに常駐し、外出先でもすぐ様子を確認できます",
+  "ob.companion.pvMobileCap": "下部の Companion をタップして、話したい相手を選びます。",
   "ob.companion.bubbleActive": "1 件の変更がレビュー待ちです",
   "ob.companion.bubbleSleep": "静かに休んでいます…",
   "ob.companion.sumOn": "{name}（{species}）",
@@ -8879,6 +8879,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "companion.panel.noSkills": "Skill はまだ見つかっていません。",
   "companion.panel.errorTitle": "パネルを表示できませんでした",
   "companion.panel.noFilterMatches": "一致するファイルがありません",
+  "companion.inbox.start": "チャットを始める",
+  "companion.inbox.search": "コンパニオンを検索",
   "companion.list.filterPlaceholder": "Companion を絞り込む…",
   "companion.stream.today": "今日",
   "companion.stream.yesterday": "昨日",

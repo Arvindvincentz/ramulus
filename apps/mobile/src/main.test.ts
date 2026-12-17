@@ -414,6 +414,36 @@ describe("@ramulus/mobile", () => {
       expect(chromeRemoveSpy).toHaveBeenCalledTimes(3);
     });
 
+    it("retires startup safe-area values when rotation moves the system bar to another edge", async () => {
+      const root = document.documentElement.style;
+      root.setProperty("--safe-area-inset-right", "48px");
+      let rotate: ListenerFn | undefined;
+      setCapacitorPlugins({
+        RamulusNativeChrome: {
+          getSafeAreaInsets: vi.fn(async () => ({ top: 24, right: 48, bottom: 0, left: 0 })),
+          addListener: vi.fn((name: string, fn: ListenerFn) => {
+            if (name === "safeAreaChanged") rotate = fn;
+            return { remove: vi.fn() };
+          }),
+        },
+      });
+      const dispose = installMobileLifecycleHooks({});
+      try {
+        await flushMicrotasks();
+        expect(root.getPropertyValue("--sar-native")).toBe("48px");
+        expect(root.getPropertyValue("--safe-area-inset-right")).toBe("");
+        rotate?.({ insets: { top: 24, right: 0, bottom: 48, left: 0 } });
+        expect(root.getPropertyValue("--sar-native")).toBe("0px");
+        expect(root.getPropertyValue("--sab-native")).toBe("48px");
+        rotate?.({ insets: { top: 24, right: 0, bottom: 0, left: 48 } });
+        expect(root.getPropertyValue("--sal-native")).toBe("48px");
+        expect(root.getPropertyValue("--sab-native")).toBe("0px");
+      } finally {
+        dispose();
+        root.removeProperty("--safe-area-inset-right");
+      }
+    });
+
     it("bridges SafeArea initial insets and live updates to :root --sa*-native variables", async () => {
       let onChanged: ListenerFn | undefined;
       const removeSpy = vi.fn();

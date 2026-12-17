@@ -97,6 +97,14 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
 
     ui.getState().set(() => ({ dest: "companion" }));
     expect(shouldSuppressActiveTarget(true, ui.getState(), "companion-1", { companionId: "companion-1" })).toBe(true);
+    ui.getState().set(() => ({ mobileTab: "companion", mobileView: "hub" }));
+    expect(shouldSuppressActiveTarget(true, ui.getState(), "companion-1", { companionId: "companion-1" }, true)).toBe(
+      false,
+    );
+    ui.getState().set(() => ({ mobileView: "detail" }));
+    expect(shouldSuppressActiveTarget(true, ui.getState(), "companion-1", { companionId: "companion-1" }, true)).toBe(
+      true,
+    );
 
     ui.getState().set(() => ({ dest: "plans" }));
     expect(shouldSuppressActiveTarget(true, ui.getState(), "companion-1", { scheduleId: "sched-1" })).toBe(true);

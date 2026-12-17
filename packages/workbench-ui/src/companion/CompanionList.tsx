@@ -1,4 +1,4 @@
-// Companion sidebar list & mobile switcher: ramulbot-inspired Pinned Companion portrait showcase
+// Companion sidebar and phone inbox: ramulbot-inspired Pinned Companion portrait showcase
 // with optimistic FLIP pin-switching choreography + serene Host-grouped rows,
 // preserving each Companion's scoped Workbench window group (`companion@<companionId>`) on switch.
 import { companionCopyItems } from "../model/entity-copy.ts";
@@ -8,11 +8,11 @@ import type { CompanionSummary } from "@ramulus/core";
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import type { ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { SidebarFilter } from "../shell/TreeRow.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
+import { closeAllSwipeableRows, type SwipeAction, SwipeableRow } from "../ui/SwipeableRow.tsx";
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import { openCompanionCreateWizard } from "./CompanionCreateWizard.tsx";
 import { useLiveCompanionPose } from "./companion-motion.ts";
@@ -150,8 +150,12 @@ function HostStatusLabel({ group }: { group: HostCompanionGroup }) {
   );
 }
 
-function usePreview(companion: CompanionSummary, hostName: string) {
+function usePreview(companion: CompanionSummary, hostName: string, inbox: boolean) {
   const t = useT();
+  const { host } = useShell();
+  useEffect(() => {
+    if (inbox) host.restoreCachedCompanionDraft?.(companion.companionId);
+  }, [inbox, host, companion.companionId]);
   const draft = useCompanionSlice(
     companion.companionId,
     (s) => s.companionDrafts?.[companion.companionId]?.text.trim() ?? "",
@@ -264,7 +268,7 @@ function rowMenu(
   return items;
 }
 
-function useCompanionOpener(onNavigate?: () => void) {
+function useCompanionOpener(inbox: boolean) {
   const api = useShell();
   const { selectCompanion } = useCompanionsDirectory();
   const { openPanel } = useCompanionActions();
@@ -275,18 +279,19 @@ function useCompanionOpener(onNavigate?: () => void) {
   ) => {
     triggerHaptic(api.platform, api.ui, "selection");
     selectCompanion(toCompanionRef(companion));
-    if (view) {
-      openCompanionViewTab(api, view, { companionId: companion.companionId });
+    if (inbox) closeAllSwipeableRows();
+    if (view || inbox) {
+      openCompanionViewTab(api, view ?? "talk", {
+        companionId: companion.companionId,
+        ...(inbox ? { matterSlug: null } : {}),
+      });
     } else if (api.ui.getState().dest !== "companion") {
       api.go("companion");
-    } else if (onNavigate) {
-      openCompanionViewTab(api, "talk", { companionId: companion.companionId });
     }
     if (panel) {
       openPanel(panel);
       api.setRight(true);
     }
-    onNavigate?.();
   };
 }
 
@@ -304,21 +309,21 @@ function CompanionBadge({ companion, className = "" }: { companion: CompanionSum
 
 /** Portrait tile inside the top Pinned Showcase shelf (inspired by ramulbot's starred showcase). */
 function CompanionPinTile({
+  inbox,
   companion,
   hostName,
   showHost,
   active,
   pinBusy,
   onTogglePin,
-  onNavigate,
 }: {
   companion: CompanionSummary;
+  inbox: boolean;
   hostName: string;
   showHost: boolean;
   active: boolean;
   pinBusy: boolean;
   onTogglePin: (companion: CompanionSummary, nextPinned: boolean) => void;
-  onNavigate?: (() => void) | undefined;
 }) {
   const api = useShell();
   const t = useT();
@@ -328,7 +333,7 @@ function CompanionPinTile({
     active ? state.companionTurns?.[companion.companionId] : undefined,
   );
   const pose = useLiveCompanionPose(companion.companionId, status.pose, turns ?? []);
-  const open = useCompanionOpener(onNavigate);
+  const open = useCompanionOpener(inbox);
   const { setPrimary, pauseCompanion, resumeCompanion, resetSession, markRead, deleteCompanion } =
     useCompanionActions();
   const palette = resolveCompanionPalette(companion.appearance);
@@ -384,6 +389,11 @@ function CompanionPinTile({
         className="companion-pin-tile"
         aria-current={active ? "page" : undefined}
         aria-label={[companion.name, t("companion.list.pinned"), statusText].filter(Boolean).join(" · ")}
+        aria-description={
+          [showHost ? hostName : null, companion.unreadCount > 0 ? t("shell.unread") : null]
+            .filter(Boolean)
+            .join(" · ") || undefined
+        }
         onClick={() => open(companion)}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -397,7 +407,8 @@ function CompanionPinTile({
             motion={active ? "hero" : "calm"}
             appearance={companion.appearance}
             state={active ? pose : status.pose}
-            size={58}
+            glow={inbox}
+            size={inbox ? 80 : 58}
           />
           <span className="companion-pin-corner-star" aria-hidden="true">
             <PinStarIcon filled size={10} />
@@ -411,6 +422,8 @@ function CompanionPinTile({
           </span>
           {status.announce ? (
             <CompanionStatusLabel status={status} className="companion-pin-status" />
+          ) : inbox ? (
+            <PinnedPreview companion={companion} hostName={hostName} showHost={showHost} />
           ) : subText ? (
             <span className="companion-pin-sub">{subText}</span>
           ) : null}
@@ -448,31 +461,61 @@ function CompanionPinTile({
   );
 }
 
+function PinnedPreview({
+  companion,
+  hostName,
+  showHost,
+}: {
+  companion: CompanionSummary;
+  hostName: string;
+  showHost: boolean;
+}) {
+  const t = useT();
+  const preview = usePreview(companion, hostName, true);
+  if (!preview && !showHost)
+    return (
+      <span className="companion-pin-start">
+        <Icon name="comment" cls="sm" />
+        {t("companion.inbox.start")}
+      </span>
+    );
+  return (
+    <span className="companion-pin-sub" data-tone={preview?.tone}>
+      {showHost && preview?.tone !== "draft" ? (
+        hostName
+      ) : (
+        <>
+          {preview?.label && <b>{preview.label}</b>}
+          {preview?.text}
+        </>
+      )}
+    </span>
+  );
+}
+
 function CompanionRow({
-  drawer,
+  inbox,
   companion,
   hostName,
   active,
   isPinned,
   pinBusy,
   onTogglePin,
-  onNavigate,
 }: {
   companion: CompanionSummary;
   hostName: string;
   active: boolean;
-  drawer: boolean;
+  inbox: boolean;
   isPinned: boolean;
   pinBusy: boolean;
   onTogglePin: (companion: CompanionSummary, nextPinned: boolean) => void;
-  onNavigate?: (() => void) | undefined;
 }) {
   const api = useShell();
   const t = useT();
   const locale = useLocale();
   const status = useCompanionStatus(companion);
-  const preview = usePreview(companion, hostName);
-  const open = useCompanionOpener(onNavigate);
+  const preview = usePreview(companion, hostName, inbox);
+  const open = useCompanionOpener(inbox);
   const { setPrimary, pauseCompanion, resumeCompanion, resetSession, markRead, deleteCompanion } =
     useCompanionActions();
   const palette = resolveCompanionPalette(companion.appearance);
@@ -509,7 +552,7 @@ function CompanionRow({
   const timeLabel = !status.announce
     ? formatCompactActivityTime(companion.latestMessage?.createdAt ?? companion.latestActivityAt, locale, t)
     : "";
-  return (
+  const row = (
     <div
       className="companion-row-wrap"
       data-companion-motion-id={companionMotionKey(companion)}
@@ -519,8 +562,18 @@ function CompanionRow({
       <button
         type="button"
         className="row companion-row"
+        data-leaf=""
         aria-current={active ? "page" : undefined}
         aria-label={[companion.name, statusText].filter(Boolean).join(" · ")}
+        aria-description={
+          [
+            isPinned ? t("companion.list.pinned") : null,
+            companion.unreadCount > 0 ? t("shell.unread") : null,
+            preview?.text,
+          ]
+            .filter(Boolean)
+            .join(" · ") || undefined
+        }
         onClick={() => open(companion)}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -532,26 +585,26 @@ function CompanionRow({
             companionId={companion.companionId}
             appearance={companion.appearance}
             state={status.pose}
-            size={drawer ? 56 : 34}
+            size={inbox ? 56 : 34}
           />
+          {inbox ? <CompanionBadge companion={companion} /> : null}
         </span>
         <span className="companion-row-copy">
           <span className="companion-row-top">
             <span className="companion-row-name">{companion.name}</span>
-            {drawer && isPinned ? (
+            {inbox && isPinned ? (
               <Icon name="pin" cls="xs" />
-            ) : companion.isPrimary && !drawer ? (
+            ) : companion.isPrimary && !inbox ? (
               <span className="companion-row-primary-mark" title={t("companion.primary.badge")} aria-hidden="true">
                 <Icon name="spark" cls="xs" />
               </span>
             ) : null}
-            {status.announce && !(drawer && companion.blockingCount > 0) ? (
+            {status.announce ? (
               <CompanionStatusLabel status={status} className="companion-row-status" />
-            ) : timeLabel && !(drawer && active) ? (
+            ) : timeLabel ? (
               <span className="companion-row-time num">{timeLabel}</span>
             ) : null}
-            <CompanionBadge companion={companion} />
-            {drawer && active ? <Icon name="check" cls="sm companion-selected" /> : null}
+            {!inbox ? <CompanionBadge companion={companion} /> : null}
           </span>
           <span className="companion-row-preview" data-tone={preview?.tone ?? "empty"}>
             {preview ? (
@@ -599,6 +652,7 @@ function CompanionRow({
       <button
         type="button"
         className="ibtn sm companion-row-touch-more"
+        data-swipe-ignore="true"
         aria-label={`${companion.name} · ${t("common.more")}`}
         aria-haspopup="menu"
         onClick={(e) => {
@@ -610,34 +664,86 @@ function CompanionRow({
       </button>
     </div>
   );
+  if (!inbox) return row;
+  const actions: SwipeAction[] = [];
+  if (companion.unreadCount > 0) {
+    actions.push({
+      id: "read",
+      label: t("companion.list.markRead"),
+      icon: "check",
+      onTrigger: () =>
+        void markRead(companion.companionId, 0).then((outcome) => {
+          if (outcome.error) api.overlays.toast(outcome.error, { kind: "err" });
+        }),
+    });
+  }
+  actions.push({
+    id: "pin",
+    label: t(isPinned ? "companion.list.unpin" : "companion.list.pin"),
+    icon: "pin",
+    tone: "accent",
+    disabled: pinBusy,
+    onTrigger: () => {
+      if (!pinBusy) onTogglePin(companion, !isPinned);
+    },
+  });
+  return (
+    <SwipeableRow
+      id={`inbox:${companionMotionKey(companion)}`}
+      rightActions={actions}
+      onHaptic={(cue) => triggerHaptic(api.platform, api.ui, cue)}
+    >
+      {row}
+    </SwipeableRow>
+  );
 }
 
 interface FlipSnapshot {
   rects: Map<string, DOMRect>;
-  movedId: string | null;
+  movedId: string;
   movedToPinned: boolean;
 }
 
-/** Companion sidebar list & mobile switcher. `onNavigate` closes the containing sheet or popover after a pick. */
-export function CompanionList({
-  onNavigate,
-  inPopover = false,
-  drawer = false,
-}: {
-  onNavigate?: () => void;
-  inPopover?: boolean;
-  drawer?: boolean;
-}) {
+// On a phone the same portrait moves between a row and a tile. Animate
+// the avatar itself so neither label has to stretch into the other layout.
+function pinMotionNode(item: HTMLElement, moving: boolean, inbox: boolean) {
+  if (!inbox) return item;
+  if (moving) return item.querySelector<HTMLElement>(".companion-pin-face, .companion-row-av") ?? item;
+  return item.closest<HTMLElement>(".swipe-row") ?? item;
+}
+
+function motionId(item: HTMLElement) {
+  return item.dataset.companionMotionId
+    ? `companion:${item.dataset.companionMotionId}`
+    : `host:${item.dataset.hostMotionId}`;
+}
+
+/** Sidebar and phone inbox share the same previews, actions and pin transitions. */
+export function CompanionList({ inbox = false }: { inbox?: boolean }) {
   const api = useShell();
   const t = useT();
   const { allCompanions, hostGroups, primaryCompanion, selectedCompanion } = useCompanionsDirectory();
   const { togglePin } = useCompanionActions();
+  const locale = useLocale();
   const [query, setQuery] = useState("");
   const [pendingPins, setPendingPins] = useState<Record<string, boolean>>({});
   const pinOpRevRef = useRef<Map<string, number>>(new Map());
   const listRef = useRef<HTMLDivElement>(null);
   const flipSnapshotRef = useRef<FlipSnapshot | null>(null);
   const needle = query.trim().toLowerCase();
+
+  // Back first dismisses the row action or search, before leaving the inbox.
+  useEffect(() => {
+    if (!inbox) return;
+    const handleBack = (event: Event) => {
+      if (listRef.current?.querySelector(".swipe-row[data-swipe-open]")) closeAllSwipeableRows();
+      else if (query) setQuery("");
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener("ramulus:companion-inbox-back", handleBack);
+    return () => window.removeEventListener("ramulus:companion-inbox-back", handleBack);
+  }, [inbox, query]);
 
   // Reconcile optimistic pin overrides once authoritative Host state reflects the target value.
   useEffect(() => {
@@ -663,21 +769,25 @@ export function CompanionList({
     [pendingPins],
   );
 
-  const captureFlipSnapshot = useCallback((movedId: string, movedToPinned: boolean) => {
-    const root = listRef.current;
-    if (!root || prefersReducedMotion()) {
-      flipSnapshotRef.current = null;
-      return;
-    }
-    const rects = new Map<string, DOMRect>();
-    for (const el of root.querySelectorAll<HTMLElement>("[data-companion-motion-id], [data-host-motion-id]")) {
-      const key = el.dataset.companionMotionId
-        ? `companion:${el.dataset.companionMotionId}`
-        : `host:${el.dataset.hostMotionId}`;
-      rects.set(key, el.getBoundingClientRect());
-    }
-    flipSnapshotRef.current = { rects, movedId: `companion:${movedId}`, movedToPinned };
-  }, []);
+  const captureFlipSnapshot = useCallback(
+    (movedId: string, movedToPinned: boolean) => {
+      const root = listRef.current;
+      if (!root || needle) {
+        flipSnapshotRef.current = null;
+        return;
+      }
+      const rects = new Map<string, DOMRect>();
+      const movingKey = `companion:${movedId}`;
+      if (!prefersReducedMotion()) {
+        for (const item of root.querySelectorAll<HTMLElement>("[data-companion-motion-id], [data-host-motion-id]")) {
+          const key = motionId(item);
+          rects.set(key, pinMotionNode(item, key === movingKey, inbox).getBoundingClientRect());
+        }
+      }
+      flipSnapshotRef.current = { rects, movedId: movingKey, movedToPinned };
+    },
+    [inbox, needle],
+  );
 
   const handleTogglePin = useCallback(
     (companion: CompanionSummary, nextPinned: boolean) => {
@@ -686,42 +796,36 @@ export function CompanionList({
       triggerHaptic(api.platform, api.ui, "selection");
       captureFlipSnapshot(companionMotionKey(companion), nextPinned);
       setPendingPins((prev) => ({ ...prev, [companion.companionId]: nextPinned }));
-      void togglePin(companion.companionId, nextPinned)
-        .then((res) => {
-          if (pinOpRevRef.current.get(companion.companionId) !== rev) return;
-          if (!res || res.error) {
-            captureFlipSnapshot(companionMotionKey(companion), !nextPinned);
-            setPendingPins((prev) => {
-              const next = { ...prev };
-              delete next[companion.companionId];
-              return next;
-            });
-          }
-        })
-        .catch(() => {
-          if (pinOpRevRef.current.get(companion.companionId) !== rev) return;
-          captureFlipSnapshot(companionMotionKey(companion), !nextPinned);
-          setPendingPins((prev) => {
-            const next = { ...prev };
-            delete next[companion.companionId];
-            return next;
-          });
-          api.overlays.toast(t("companion.list.pinFailed"), { kind: "err" });
+      const rollback = (message = t("companion.list.pinFailed")) => {
+        if (pinOpRevRef.current.get(companion.companionId) !== rev) return;
+        captureFlipSnapshot(companionMotionKey(companion), !nextPinned);
+        setPendingPins((prev) => {
+          const next = { ...prev };
+          delete next[companion.companionId];
+          return next;
         });
+        api.overlays.toast(message, { kind: "err" });
+      };
+      void togglePin(companion.companionId, nextPinned).then(
+        (outcome) => {
+          if (outcome.error) rollback(outcome.transportUnknown ? outcome.error : undefined);
+        },
+        () => rollback(),
+      );
     },
     [api.overlays, api.platform, api.ui, captureFlipSnapshot, t, togglePin],
   );
 
   const active = selectedCompanion ?? primaryCompanion;
   const isActive = (p: CompanionSummary) =>
-    Boolean(active && sameCompanionRef(toCompanionRef(active), toCompanionRef(p)));
-  const showSearch = allCompanions.length >= 3;
+    Boolean(!inbox && active && sameCompanionRef(toCompanionRef(active), toCompanionRef(p)));
+  const showSearch = allCompanions.length >= 3 || Boolean(query);
   const groups = useMemo(
     () => hostGroups.filter((g) => g.companions.length > 0 || g.connection === "live"),
     [hostGroups],
   );
   const multiHost = groups.length > 1;
-  const singleDrawerHost = drawer && !multiHost && groups[0]?.connection === "live" ? groups[0] : null;
+  const showHostHeader = !inbox || multiHost || groups[0]?.connection !== "live";
 
   const pinnedCompanions = useMemo(() => {
     if (needle) return [];
@@ -732,10 +836,14 @@ export function CompanionList({
         list.push({ companion: p, hostName: group.hostName });
       }
     }
-    // Keep Primary Companion leading in the pinned showcase if pinned, otherwise preserve Host/registry order.
-    list.sort((a, b) => Number(b.companion.isPrimary) - Number(a.companion.isPrimary));
+    // Configuration timestamps change when a thread is read. Keep phone pins in stable slots.
+    list.sort(
+      (a, b) =>
+        Number(b.companion.isPrimary) - Number(a.companion.isPrimary) ||
+        (inbox ? a.companion.name.localeCompare(b.companion.name, locale) : 0),
+    );
     return list;
-  }, [effectivePinned, groups, needle]);
+  }, [effectivePinned, groups, inbox, locale, needle]);
 
   const pinnedKeySet = useMemo(
     () => new Set(pinnedCompanions.map((item) => companionMotionKey(item.companion))),
@@ -753,12 +861,21 @@ export function CompanionList({
     if (!snap) return;
     flipSnapshotRef.current = null;
     const root = listRef.current;
-    if (!root || prefersReducedMotion()) return;
-
-    for (const el of root.querySelectorAll<HTMLElement>("[data-companion-motion-id], [data-host-motion-id]")) {
-      const key = el.dataset.companionMotionId
-        ? `companion:${el.dataset.companionMotionId}`
-        : `host:${el.dataset.hostMotionId}`;
+    if (!root) return;
+    const items = [...root.querySelectorAll<HTMLElement>("[data-companion-motion-id], [data-host-motion-id]")];
+    if (inbox && snap.movedToPinned) {
+      items.find((item) => motionId(item) === snap.movedId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+    if (!snap.rects.size || prefersReducedMotion()) return;
+    const style = getComputedStyle(root);
+    // A production stylesheet may serialize 300ms as .3s.
+    const time = style.getPropertyValue("--motion-sheet").trim();
+    const duration = Number.parseFloat(time) * (time.endsWith("ms") ? 1 : 1000);
+    const easing = style.getPropertyValue("--ease-expo").trim();
+    for (const item of items) {
+      const key = motionId(item);
+      const moving = key === snap.movedId;
+      const el = pinMotionNode(item, moving, inbox);
       const prev = snap.rects.get(key);
       if (!prev || typeof el.animate !== "function") continue;
       const next = el.getBoundingClientRect();
@@ -766,7 +883,23 @@ export function CompanionList({
       const dy = prev.top + prev.height / 2 - (next.top + next.height / 2);
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
 
-      if (key === snap.movedId) {
+      if (moving && inbox && duration > 0 && easing) {
+        const wrap = item.closest<HTMLElement>(".swipe-row") ?? item;
+        wrap.dataset.pinMoving = "true";
+        const scale = next.width > 0 ? prev.width / next.width : 1;
+        const slide = el.animate(
+          [{ transform: `translate3d(${dx}px, ${dy}px, 0) scale(${scale})` }, { transform: "none" }],
+          { duration, easing },
+        );
+        const clear = () => {
+          delete wrap.dataset.pinMoving;
+        };
+        slide.addEventListener("finish", clear, { once: true });
+        slide.addEventListener("cancel", clear, { once: true });
+        item
+          .querySelector<HTMLElement>(".companion-pin-copy, .companion-row-copy")
+          ?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.3 }, { opacity: 1 }], { duration });
+      } else if (moving) {
         const sx = next.width > 0 ? clamp(prev.width / next.width, 0.78, 1.24) : 1;
         const sy = next.height > 0 ? clamp(prev.height / next.height, 0.78, 1.24) : 1;
         el.style.zIndex = "4";
@@ -802,14 +935,13 @@ export function CompanionList({
         });
       }
     }
-  }, [layoutSignature]);
+  }, [inbox, layoutSignature]);
 
   const visibleGroups = useMemo(
     () =>
       groups.flatMap((group) => {
         const companions = group.companions.filter((p) => {
-          if (!drawer && !needle && pinnedKeySet.has(companionMotionKey(p))) return false;
-          if (!needle) return true;
+          if (!needle) return !pinnedKeySet.has(companionMotionKey(p));
           return (
             p.name.toLowerCase().includes(needle) ||
             p.slug.toLowerCase().includes(needle) ||
@@ -817,39 +949,51 @@ export function CompanionList({
           );
         });
         if (needle && companions.length === 0) return [];
-        if (drawer && !needle) {
-          companions.sort((a, b) => Number(effectivePinned(b)) - Number(effectivePinned(a)));
+        if (inbox && !needle) {
+          const recent = (item: CompanionSummary) => item.latestMessage?.createdAt ?? item.latestActivityAt ?? 0;
+          companions.sort((a, b) => recent(b) - recent(a) || a.name.localeCompare(b.name, locale));
         }
         // Single-Host setup where every Companion is currently pinned in the showcase above: keep sidebar clean.
-        if (!multiHost && companions.length === 0 && group.companions.length > 0) return [];
+        if ((!multiHost || inbox) && companions.length === 0 && group.companions.length > 0) return [];
         return [{ group, companions }];
       }),
-    [drawer, effectivePinned, groups, multiHost, needle, pinnedKeySet],
+    [inbox, groups, locale, multiHost, needle, pinnedKeySet],
   );
 
   return (
-    <div ref={listRef} className="companion-list">
+    <div
+      ref={listRef}
+      className="companion-list"
+      data-mixed={
+        (inbox && allCompanions.some(effectivePinned) && allCompanions.some((p) => !effectivePinned(p))) || undefined
+      }
+    >
       {showSearch ? (
-        <SidebarFilter label={t("companion.list.filterPlaceholder")} value={query} onChange={setQuery} />
+        <SidebarFilter
+          label={t(inbox ? "companion.inbox.search" : "companion.list.filterPlaceholder")}
+          value={query}
+          onChange={setQuery}
+          resultsRef={listRef}
+        />
       ) : null}
 
-      {drawer && needle && visibleGroups.length === 0 ? (
+      {inbox && needle && visibleGroups.length === 0 ? (
         <p role="status" className="companion-host-empty">
           {t("companion.search.noMatches")}
         </p>
       ) : null}
-      {!drawer && pinnedCompanions.length > 0 ? (
+      {pinnedCompanions.length > 0 ? (
         <ul className="companion-pin-shelf" aria-label={t("companion.list.pinned")}>
           {pinnedCompanions.map(({ companion: p, hostName }) => (
             <CompanionPinTile
+              inbox={inbox}
               key={`pin:${companionMotionKey(p)}`}
               companion={p}
               hostName={hostName}
               showHost={multiHost}
               active={isActive(p)}
-              pinBusy={false}
+              pinBusy={inbox && p.companionId in pendingPins}
               onTogglePin={handleTogglePin}
-              onNavigate={onNavigate}
             />
           ))}
         </ul>
@@ -858,11 +1002,11 @@ export function CompanionList({
       {visibleGroups.map(({ group, companions }) => (
         <section
           key={group.hostId}
-          data-host-motion-id={group.hostId}
+          data-host-motion-id={inbox ? undefined : group.hostId}
           className="sb-section companion-host"
           aria-label={group.hostName}
         >
-          {!singleDrawerHost ? (
+          {showHostHeader ? (
             <div className="sh">
               <span className="t">{group.hostName}</span>
               <HostStatusLabel group={group} />
@@ -873,8 +1017,12 @@ export function CompanionList({
                 data-tip={t("companion.list.newOnHost", { host: group.hostName })}
                 disabled={group.connection !== "live"}
                 onClick={() => {
-                  onNavigate?.();
-                  openCompanionCreateWizard(api, { hostId: group.hostId });
+                  openCompanionCreateWizard(api, {
+                    hostId: group.hostId,
+                    ...(inbox
+                      ? { onCreated: (companionId: string) => openCompanionViewTab(api, "talk", { companionId }) }
+                      : {}),
+                  });
                 }}
               >
                 <Icon name="plus" cls="xs" />
@@ -886,14 +1034,13 @@ export function CompanionList({
               {companions.map((p) => (
                 <CompanionRow
                   key={companionMotionKey(p)}
-                  drawer={drawer}
+                  inbox={inbox}
                   companion={p}
                   hostName={group.hostName}
                   active={isActive(p)}
                   isPinned={effectivePinned(p)}
-                  pinBusy={false}
+                  pinBusy={inbox && p.companionId in pendingPins}
                   onTogglePin={handleTogglePin}
-                  onNavigate={onNavigate}
                 />
               ))}
             </div>
@@ -904,38 +1051,6 @@ export function CompanionList({
           )}
         </section>
       ))}
-
-      {(singleDrawerHost || (inPopover && visibleGroups.length === 0)) && !needle ? (
-        <button
-          type="button"
-          className="companion-list-add-btn"
-          onClick={() => {
-            onNavigate?.();
-            openCompanionCreateWizard(api, {
-              ...(singleDrawerHost ? { hostId: singleDrawerHost.hostId } : {}),
-              onCreated: () => openCompanionViewTab(api, "talk"),
-            });
-          }}
-        >
-          <span className="companion-list-add-ic" aria-hidden="true">
-            <Icon name="plus" cls="xs" />
-          </span>
-          <span>{t("companion.create.title")}</span>
-        </button>
-      ) : null}
     </div>
-  );
-}
-
-/** Phone and narrow layouts: the header capsule opens the same list as a popover sheet. */
-export function openCompanionSwitcher(api: ShellApi, anchor: HTMLElement) {
-  api.overlays.popover(
-    anchor,
-    (close) => (
-      <div className="companion-switcher-pop" role="dialog" aria-label={api.t("companion.switcher.label")}>
-        <CompanionList onNavigate={close} inPopover />
-      </div>
-    ),
-    { role: "dialog", side: "bottom", align: "center" },
   );
 }

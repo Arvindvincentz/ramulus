@@ -58,10 +58,9 @@ describe("Workbench horizontal navigation", () => {
       expect(directions({ tier, hub, fromRight: true })).toEqual([null, null]);
     }
     expect(directions({ tier, start: "stage", planOverview: true })).toEqual(["plan-section", "plan-section"]);
-    expect(directions({ tier, hub: "companion", fromLeft: true })).toEqual(["open-left", null]);
+    expect(directions({ tier, hub: "companion", fromLeft: true })).toEqual([null, null]);
     expect(directions({ tier, hub: "companion", fromLeft: true, reserved: true })).toEqual([null, null]);
     expect(directions({ tier, hub: "companion", fromLeft: true, canOpenLeft: false })).toEqual([null, null]);
-    expect(directions({ tier, hub: "companion", start: "left", leftShown: true })).toEqual([null, "close-left"]);
     expect(directions({ tier, start: "stage", planOverview: true, fromLeft: true })).toEqual(["mobile-back", null]);
     expect(directions({ tier, settings: true, fromLeft: true })).toEqual(["settings-back", null]);
   });

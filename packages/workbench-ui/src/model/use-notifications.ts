@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useResolvedLocale, useT } from "../i18n.tsx";
 import type { WorkbenchNotificationPayload, WorkbenchPlatform } from "../platform.ts";
+import { useFormTier } from "../shell/context.ts";
 import { activeKey as groupActiveKey } from "../state/layout.ts";
 import { type NotificationPrefs, type UiState, type UiStore, useUi } from "../state/ui-store.ts";
 import { isWindowInForeground } from "./window-foreground.ts";
@@ -185,13 +186,14 @@ export function shouldSuppressActiveTarget(
   uiState: UiState,
   primaryCompanionId: string | null | undefined,
   target: { agentId?: string | null; companionId?: string | null; scheduleId?: string | null },
+  phone = false,
 ): boolean {
   if (!inForeground) return false;
   if (target.agentId) {
     const activeKey = resolveActiveDestTabKey(uiState, "workbench");
     if (activeKey === `agent:${target.agentId}`) return true;
   }
-  if (target.companionId) {
+  if (target.companionId && !(phone && uiState.mobileView === "hub")) {
     const activeCompanionId = uiState.selectedCompanionRef?.companionId ?? primaryCompanionId ?? null;
     if (uiState.dest === "companion" && (!activeCompanionId || activeCompanionId === target.companionId)) {
       return true;
@@ -358,7 +360,9 @@ export function useAgentNotifications(
     const key = resolveActiveDestTabKey(s, "plans");
     return key?.startsWith("schedule:") ? key.slice("schedule:".length) : null;
   });
-  const inCompanionDest = useUi((s) => s.dest === "companion");
+  // The phone inbox covers its cached conversation. Only an open thread can clear its alerts.
+  const phone = useFormTier() === "mobile";
+  const inCompanionDest = useUi((s) => s.dest === "companion" && (!phone || s.mobileView === "detail"));
   const resolvedActiveCompanionId = inCompanionDest ? (activeCompanionId ?? primaryCompanionId ?? null) : null;
 
   useEffect(() => {
@@ -523,11 +527,17 @@ export function useAgentNotifications(
         continue;
       }
       if (
-        shouldSuppressActiveTarget(inForeground, uiState, primaryCompanionId, {
-          agentId: n.agentId,
-          companionId: n.companionId,
-          scheduleId: n.scheduleId,
-        })
+        shouldSuppressActiveTarget(
+          inForeground,
+          uiState,
+          primaryCompanionId,
+          {
+            agentId: n.agentId,
+            companionId: n.companionId,
+            scheduleId: n.scheduleId,
+          },
+          phone,
+        )
       ) {
         continue;
       }
@@ -566,7 +576,7 @@ export function useAgentNotifications(
         notifPrefs,
       );
     }
-  }, [connection, emitOrCoalesce, notifPrefs, notifications, openTarget, primaryCompanionId, ui]);
+  }, [connection, emitOrCoalesce, notifPrefs, notifications, openTarget, phone, primaryCompanionId, ui]);
 
   // 2. Client-side Host disconnect / unauthorized alert watcher (a disconnected Host cannot emit SSE about itself).
   useEffect(() => {

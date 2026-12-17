@@ -3,7 +3,7 @@
 // or @ramulus/companion (315 KB 10-language species/colorway/pat-line catalog).
 
 import { binaryFilePreview, type CompanionRef } from "@ramulus/core";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { CompanionActivityLabel, turnActivityItems } from "../companion/CompanionActivityLabel.tsx";
 import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
 import { useCompanionPhase } from "../companion/companion-ref.ts";
@@ -165,6 +165,14 @@ export function CompanionTabRender({ tabKey, paneId, hidden }: { tabKey: string;
   const type = keyType(tabKey);
   const tabCompanionId = companionIdOfTabKey(tabKey);
   const { companion, companionRef, companions } = useActiveCompanion(tabCompanionId);
+  // An inbox visit should not mount a never-opened thread or run its data hooks.
+  // Once revealed, keep it alive under the list just like other Stage tabs.
+  const phone = useFormTier() === "mobile";
+  const [revealed, setRevealed] = useState(!phone || !hidden);
+  if (!revealed) {
+    if (phone && hidden) return null;
+    setRevealed(true);
+  }
 
   if (isBorrowedWorkbenchTabKey(tabKey)) {
     return <WorkbenchTabRender tabKey={tabKey} paneId={paneId} {...(hidden !== undefined ? { hidden } : {})} />;

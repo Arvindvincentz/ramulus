@@ -10,16 +10,16 @@ export const PLAN_DESTS: { id: DestId; label: MessageKey; desc: MessageKey }[] =
 
 export const MOBILE_CREATE_TARGET = "mobile-create";
 
-/** A restored desktop layout may still say "detail". The selected pane,
- * not the previous viewport's navigation mode, determines the Talk header. */
+/** Only an open conversation owns the floating phone header. A cached Talk tab may sit behind the list. */
 export function isMobileCompanionTalk(
-  state: Pick<UiState, "dest" | "mobileTab">,
+  state: Pick<UiState, "dest" | "mobileTab" | "mobileView">,
   activeKey: string | null,
   split: boolean,
 ): boolean {
   return (
     state.dest === "companion" &&
     state.mobileTab === "companion" &&
+    state.mobileView === "detail" &&
     !split &&
     !!activeKey?.startsWith("companion-talk:")
   );
@@ -27,19 +27,17 @@ export function isMobileCompanionTalk(
 
 /** Whether the active mobile Hub owns the viewport (full overlay) vs embeds live <Stage> below a strip. */
 export function mobileHubCoversStage(mobileView: "hub" | "detail", mobileTab: MobileTabId): boolean {
-  return mobileView === "hub" && (mobileTab === "workbench" || mobileTab === "create" || mobileTab === "more");
+  return mobileView === "hub" && mobileTab !== "computer";
 }
 
 /** Whether the mobile top bar floats as translucent Liquid Glass over scrollable content. */
 export function mobileTopBarFloats(
   mobileView: "hub" | "detail",
-  mobileTab: MobileTabId,
+  _mobileTab: MobileTabId,
   activeKey: string | null,
   isMobileSplit: boolean,
 ): boolean {
-  if (mobileView === "hub") {
-    return mobileHubCoversStage(mobileView, mobileTab) || mobileTab === "companion" || mobileTab === "computer";
-  }
+  if (mobileView === "hub") return true;
   if (isMobileSplit || !activeKey) return false;
   return (
     activeKey.startsWith("agent:") ||

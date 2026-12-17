@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   memo,
   type ReactNode,
+  type RefObject,
   type PointerEvent as RPointerEvent,
   useContext,
   useRef,
@@ -421,6 +422,7 @@ export function SidebarFilter({
   cls = "",
   disabled = false,
   title,
+  resultsRef,
 }: {
   label: string;
   value: string;
@@ -428,6 +430,7 @@ export function SidebarFilter({
   cls?: string;
   disabled?: boolean;
   title?: string;
+  resultsRef?: RefObject<HTMLElement | null>;
 }) {
   const t = useT();
   const placeholder = label.endsWith("…") || label.endsWith("...") ? label : `${label}…`;
@@ -443,9 +446,11 @@ export function SidebarFilter({
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;
-          const sbb = (e.currentTarget.closest(".sb") ?? document).querySelector<HTMLElement>(
-            '.sbb:not([data-sb-active="false"])',
-          );
+          const sbb =
+            resultsRef?.current ??
+            (e.currentTarget.closest(".sb") ?? document).querySelector<HTMLElement>(
+              '.sbb:not([data-sb-active="false"])',
+            );
           if (e.key === "ArrowDown") {
             const r = [...(sbb?.querySelectorAll<HTMLElement>(".row") ?? [])].find(
               (node) => !node.closest("[inert], [aria-hidden='true']"),

@@ -357,82 +357,51 @@
   }
 }
 
-/* The phone drawer shares the main destination switcher and the Companion list.
-   It is a peer of the stage so it never moves the transcript or the keyboard. */
-.mob-companion-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: var(--z-drawer);
-  display: flex;
-  isolation: isolate;
-  --drawer-travel: calc(-100% - 28px);
-}
-.mob-companion-scrim {
-  position: absolute;
-  inset: 0;
-  background: var(--overlay-backdrop);
-  transition: opacity var(--motion-overlay) var(--ease-standard);
-}
-.mob-companion-drawer {
-  position: relative;
-  touch-action: pan-y pinch-zoom;
-  width: min(calc(100% - 44px), calc(344px + var(--sal)));
-  min-width: 0;
-  padding: var(--mob-top-pad-t) 12px max(10px, var(--sab-eff)) calc(12px + var(--sal));
-  display: flex;
-  flex-direction: column;
-  border-radius: 0 var(--radius-dialog) var(--radius-dialog) 0;
-  background: var(--glass-sheen-sheet), var(--glass-sheet);
-  -webkit-backdrop-filter: var(--glass-blur-sheet);
-  backdrop-filter: var(--glass-blur-sheet);
-  box-shadow: var(--elevation-overlay);
-  transition: transform var(--motion-overlay) var(--ease-expo);
-}
-.mob-companion-overlay[data-state="closing"] .mob-companion-scrim {
-  opacity: 0;
-}
-.mob-companion-overlay[data-state="closing"] .mob-companion-drawer {
-  transform: translateX(var(--drawer-travel));
-}
-@starting-style {
-  .mob-companion-scrim {
-    opacity: 0;
-  }
-  .mob-companion-drawer {
-    transform: translateX(var(--drawer-travel));
-  }
-}
-.mob-companion-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 0 10px 10px;
-}
-.mob-companion-drawer-head h2 {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
+/* The inbox uses the same full-height scroll surface and safe areas as the other phone tabs. */
+.app[data-mobile-tab="companion"] > .mob-top[data-mode="hub"] .mob-hub-title {
+  background: none;
+  padding-inline: 5px;
+  border: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   font-size: var(--text-heading);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-bold);
 }
-.mob-companion-drawer .ibtn {
-  width: 44px;
-  height: 44px;
-  flex: none;
+.mob-companion-inbox[hidden] {
+  display: none;
 }
-.mob-companion-list {
-  min-height: 0;
-  flex: 1;
-  overflow: hidden auto;
-  touch-action: pan-y pinch-zoom;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
+/* Keep the scrollable hit area clear of the floating header and bottom tabs. */
+.app[data-tier="mobile"] .mob-companion-inbox .mob-companion-list {
+  container: inbox / inline-size;
+  margin-block: calc(var(--mob-top-total) - 6px) calc(var(--mob-bnav-h) + var(--sab-eff) + 6px);
+  padding-block: 12px 22px;
+  scroll-padding-block: 12px;
+  --inbox-fade: linear-gradient(to bottom, transparent, #000 11px, #000 calc(100% - 12px), transparent);
+  -webkit-mask-image: var(--inbox-fade);
+  mask-image: var(--inbox-fade);
 }
-.mob-companion-list .sb-filter {
+.app[data-tier="mobile"][data-kb-open] .mob-companion-inbox .mob-companion-list {
+  margin-bottom: var(--kb-inset, 0px);
+}
+
+.mob-companion-inbox .companion-list {
+  width: 100%;
+  max-width: 600px;
+  margin-inline: auto;
+  gap: 12px;
+}
+.mob-companion-inbox .companion-list .sb-filter {
   min-height: 44px;
-  margin-inline: 4px;
-  padding-inline: 12px;
+  padding-inline: 14px;
+  gap: 8px;
   border-radius: var(--radius-pill);
+  color: var(--secondary);
+  background: color-mix(in oklab, var(--text) 5%, transparent);
+  border: 1px solid transparent;
+}
+.mob-companion-inbox .sb-filter input {
+  font-size: max(16px, var(--text-nav));
 }
 .mob-companion-list .sh {
   display: flex;
@@ -442,23 +411,155 @@
   color: var(--secondary);
   font-size: var(--text-meta);
 }
+/* Portraits share a baseline. Keep the menu, count and star in separate
+   corners so the centre of the face always opens the conversation. */
+.mob-companion-list .companion-pin-shelf {
+  --pin-columns: 3;
+  --pin-size: clamp(64px, 22cqw, 82px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 0;
+  padding: 0 0 4px;
+}
+.mob-companion-list .companion-pin-shelf:has(+ .companion-host) {
+  border-bottom: 1px solid var(--hairline);
+}
+.mob-companion-list .companion-pin-shelf:has(> :nth-child(2):last-child),
+.mob-companion-list .companion-pin-shelf:has(> :nth-child(4):last-child) {
+  --pin-columns: 2;
+  --pin-size: 80px;
+}
+.mob-companion-list .companion-pin-item {
+  flex: 0 0 calc(100% / var(--pin-columns));
+  max-width: 186px;
+  min-width: 0;
+}
+.mob-companion-list .companion-pin-item:only-child {
+  flex-basis: 100%;
+  --pin-size: 94px;
+  max-width: 230px;
+}
+.mob-companion-inbox[data-alone] .companion-pin-item:only-child {
+  --pin-size: 108px;
+  margin-top: min(8dvh, 68px);
+}
+.mob-companion-list .companion-pin-tile {
+  height: 100%;
+  padding: 12px 5px 16px;
+  gap: 7px;
+}
+.mob-companion-list .companion-pin-face,
+.mob-companion-list .companion-pin-face .companion-avatar {
+  width: var(--pin-size);
+  height: var(--pin-size);
+}
+.mob-companion-list .companion-pin-copy {
+  gap: 4px;
+}
+.mob-companion-list .companion-pin-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  font-size: var(--text-control);
+  max-width: 100%;
+  line-height: var(--leading-control);
+}
+.mob-companion-list .companion-pin-item:only-child .companion-pin-name {
+  font-size: var(--text-title);
+}
+.mob-companion-list .companion-pin-sub,
+.mob-companion-list .companion-pin-status {
+  font-size: var(--text-caption);
+  max-width: 100%;
+}
+.mob-companion-list .companion-pin-start {
+  display: none;
+}
+.mob-companion-inbox[data-alone] .companion-pin-start {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: 8px;
+  color: var(--brand-accent);
+  background: var(--selection);
+  font-size: var(--text-nav);
+  font-weight: var(--weight-medium);
+  border-radius: var(--radius-pill);
+  padding: 8px 15px;
+}
+.mob-companion-list .companion-pin-sub[data-tone="draft"] b {
+  color: var(--brand-accent);
+  font-weight: var(--weight-medium);
+}
+.mob-companion-list .companion-pin-act.is-unpin,
+.mob-companion-list .companion-row-acts {
+  display: none;
+}
+.mob-companion-list .companion-pin-act.is-more {
+  top: 0;
+  right: max(0px, calc(50% - var(--pin-size) / 2 - 26px));
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  padding: 0 0 14px 14px;
+}
+.mob-companion-list .companion-pin-act.is-more .i {
+  width: 17px;
+  height: 17px;
+}
+.mob-companion-list .companion-pin-unread-badge {
+  left: 0;
+  right: auto;
+  top: 2px;
+}
+.mob-companion-list .companion-pin-corner-star {
+  right: 3px;
+  bottom: 2px;
+  width: 21px;
+  height: 21px;
+}
+.mob-companion-list .companion-pin-face .companion-wait-badge {
+  display: none;
+}
+.mob-companion-list [data-pin-moving] {
+  z-index: var(--z-sticky);
+  overflow: visible;
+}
 .mob-companion-list .row.companion-row {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 6px;
-  padding: 8px 44px 8px 3px;
-  min-height: 72px;
+  gap: 12px;
+  padding: 10px 44px 10px 8px;
+  min-height: 76px;
   min-width: 0;
   text-align: left;
   border-radius: var(--radius-card);
+  transition:
+    background-color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-spring);
+}
+.mob-companion-list .row.companion-row:active {
+  background: var(--chrome-selection);
+  transform: scale(var(--press-scale-row));
 }
 .mob-companion-list .companion-row-av {
   width: 56px;
   height: 56px;
 }
-.mob-companion-list .companion-row-acts {
-  display: none;
+.mob-companion-list .companion-row-av .companion-row-badge {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.mob-companion-list .companion-row-copy {
+  gap: 5px;
 }
 .mob-companion-list .companion-row-touch-more {
   display: inline-flex;
@@ -467,77 +568,124 @@
   top: auto;
   transform: none;
 }
-.mob-companion-list .companion-row[aria-current="page"] {
-  background: var(--chrome-selection);
-  color: var(--selection-text);
+.mob-companion-list .ibtn:is(.companion-row-touch-more, .companion-pin-act, .companion-host-add) {
+  width: 44px;
+  height: 44px;
+  flex: none;
 }
-.mob-companion-list .companion-list-add-btn {
-  min-height: 48px;
-  font-size: var(--text-nav);
-  color: var(--brand-accent);
+.mob-companion-list .ibtn:is(.companion-row-touch-more, .companion-pin-act, .companion-host-add)::after {
+  inset: 0;
 }
 .mob-companion-list .companion-row-touch-more .i {
   width: 18px;
   height: 18px;
 }
-/* This button is already 44px. The shared small-button hit extension would
-   create horizontal overflow and cause the list to claim the close swipe. */
-.mob-companion-list .companion-row-touch-more.ibtn.sm::after {
-  inset: 0;
-}
 .mob-companion-list .companion-row-name {
-  flex: 0 1 auto;
   font-size: var(--text-title);
-}
-.mob-companion-list .companion-row-top > :is(.companion-row-time, .companion-status, .companion-selected) {
-  margin-inline-start: auto;
 }
 .mob-companion-list .companion-row-preview {
   font-size: var(--text-meta);
 }
-.mob-companion-list .companion-selected {
-  color: var(--brand-accent);
+.mob-companion-list .companion-row-preview-text {
+  line-height: var(--leading-control);
 }
-.app[data-companion-talk] .mob-companion-drawer .mob-bnav {
-  flex: none;
-  width: calc(100% + 16px);
-  margin-inline: -8px;
-  grid-template-columns: repeat(2, minmax(44px, 1fr)) 44px repeat(2, minmax(44px, 1fr));
-  min-height: 54px;
-  border: none;
-  border-top: 1px solid var(--hairline);
-  background: none;
-  box-shadow: none;
-  border-radius: 0;
-  backdrop-filter: none;
-  padding: 6px 0 0;
+.mob-companion-list .companion-row-top > :is(.companion-row-time, .companion-status) {
+  margin-inline-start: auto;
+  font-size: var(--text-caption);
 }
-.mob-companion-drawer .mob-btab > span:last-child {
-  padding-inline: 0;
+.mob-companion-list .companion-status-word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-/* The drawer stays phone-width in landscape, even when the main navigation
-   has enough width to place its icons next to the text. */
-.app[data-companion-talk] .mob-companion-drawer .mob-btab {
-  flex-direction: column;
-  gap: 2px;
-  font-size: var(--text-micro);
-}
-@media (max-height: 500px) {
-  .mob-companion-drawer-head {
-    padding-block: 0;
-  }
+@container inbox (width < 326px) {
   .mob-companion-list .row.companion-row {
-    min-height: 60px;
-    padding-block: 2px;
+    gap: 8px;
+    padding-inline-start: 2px;
+  }
+  .mob-companion-list .companion-pin-name {
+    font-size: var(--text-meta);
   }
 }
-.mob-companion-drawer .mob-btab[aria-current] {
-  background: none;
-  box-shadow: none;
+@container inbox (width >= 350px) {
+  .mob-companion-list .companion-pin-shelf:is(:has(> :nth-child(4):last-child), :has(> :nth-child(7))) {
+    --pin-columns: 4;
+    --pin-size: clamp(60px, 17cqw, 80px);
+  }
+}
+@container inbox (width >= 500px) {
+  .mob-companion-list .companion-pin-shelf:has(> :nth-child(5)) {
+    --pin-columns: 5;
+    --pin-size: clamp(64px, 14cqw, 80px);
+  }
+}
+@container inbox (width >= 570px) {
+  .mob-companion-list .companion-pin-shelf:has(> :nth-child(6)) {
+    --pin-columns: 6;
+    --pin-size: clamp(64px, 11cqw, 75px);
+  }
+}
+/* Give pinned portraits and ordinary chats their own columns when the
+   keyboard or system bars leave very little height in landscape. Keep
+   search in place while its results replace the portraits. */
+@media (max-height: 500px) {
+  @container inbox (width >= 520px) {
+    .mob-companion-inbox .companion-list[data-mixed] {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+      grid-template-rows: auto 1fr;
+      gap: 4px 18px;
+      align-items: start;
+      max-width: 840px;
+      padding-top: 0;
+      > .sb-filter {
+        grid-column: 1;
+        margin: 0;
+      }
+      > .companion-pin-shelf {
+        grid-column: 1;
+        --pin-columns: 3;
+        border: 0;
+        margin-top: 6px;
+      }
+      > .companion-pin-shelf:has(> :nth-child(2):last-child) {
+        --pin-columns: 2;
+      }
+      > .companion-pin-shelf:has(> :nth-child(4):last-child) {
+        --pin-columns: 2;
+      }
+      > .companion-host {
+        grid-column: 2;
+        padding-inline-start: 16px;
+        border-inline-start: 1px solid var(--hairline);
+      }
+      > .companion-host:first-of-type,
+      > [role="status"] {
+        grid-column: 2;
+        grid-row: 1 / 3;
+      }
+      .row.companion-row {
+        min-height: 62px;
+        padding-block: 3px;
+        gap: 9px;
+      }
+    }
+  }
+  @container inbox (width >= 734px) {
+    .mob-companion-inbox .companion-list[data-mixed] > .companion-pin-shelf:has(> :nth-child(4):last-child) {
+      --pin-columns: 4;
+    }
+  }
+  .mob-companion-inbox .mob-companion-list .companion-pin-shelf .companion-pin-item {
+    --pin-size: 58px;
+    margin-top: 0;
+  }
+  .mob-companion-list .companion-pin-tile {
+    padding-block: 6px 10px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mob-companion-drawer,
-  .mob-companion-scrim,
+  .mob-companion-list .row.companion-row,
   .companion-mobile-portrait,
   .companion-mobile-control,
   .companion-mobile-identity {

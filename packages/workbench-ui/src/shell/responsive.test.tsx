@@ -290,12 +290,13 @@ describe("responsive shell transitions and mobile-native UX", () => {
   it("uses the active Talk key after restoring a desktop group and keeps detail tabs and splits distinct", () => {
     const restored = { dest: "companion", mobileTab: "companion", mobileView: "detail" } as const;
     expect(isMobileCompanionTalk(restored, "companion-talk:ramulus", false)).toBe(true);
+    expect(isMobileCompanionTalk({ ...restored, mobileView: "hub" }, "companion-talk:ramulus", false)).toBe(false);
     expect(isMobileCompanionTalk(restored, "companion-talk:ramulus", true)).toBe(false);
     expect(isMobileCompanionTalk(restored, "companion-settings:ramulus", false)).toBe(false);
     expect(isMobileCompanionTalk({ ...restored, mobileTab: "more" }, "companion-talk:ramulus", false)).toBe(false);
   });
 
-  it("returns from Companion Talk to the Workbench hub and its selected tab on Android Back", async () => {
+  it("opens the inbox first and unwinds Talk → inbox → Workbench on Android Back", async () => {
     await preloadCompanionSurfaces();
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
@@ -306,7 +307,32 @@ describe("responsive shell transitions and mobile-native UX", () => {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       fireEvent.click(await screen.findByRole("button", { name: "Companion" }));
-      await screen.findByRole("button", { name: "切换 Companion" });
+      const pin = await screen.findByRole("button", { name: /^Ramulus · 已置顶/ });
+      expect(document.querySelector(".companion-talk-stage")).toBeNull();
+      expect(document.querySelector(".app")?.getAttribute("data-mobile-view")).toBe("hub");
+      expect(screen.queryByRole("button", { name: "工作区与详情" })).toBeNull();
+      fireEvent.click(pin);
+      await screen.findByRole("button", { name: "返回" });
+      const toInbox = new CustomEvent("ramulus:back-navigation", { cancelable: true });
+      fireEvent(window, toInbox);
+      expect(toInbox.defaultPrevented).toBe(true);
+      expect(await screen.findByRole("button", { name: /^Ramulus · 已置顶/ })).toBe(pin);
+      const list = document.querySelector<HTMLElement>(".mob-companion-list")!;
+      const search = within(list).getByRole("textbox", { name: "搜索伙伴" }) as HTMLInputElement;
+      fireEvent.change(search, { target: { value: "Owl" } });
+      expect(list.querySelector(".companion-pin-shelf")).toBeNull();
+      list.scrollTop = 87;
+      fireEvent.keyDown(search, { key: "Enter" });
+      const talkBack = await screen.findByRole("button", { name: "返回" });
+      expect(document.querySelector(".app")?.getAttribute("data-mobile-view")).toBe("detail");
+      fireEvent.click(talkBack);
+      expect(document.querySelector(".mob-companion-list")).toBe(list);
+      expect(list.scrollTop).toBe(87);
+      expect(search.value).toBe("Owl");
+      fireEvent(window, new CustomEvent("ramulus:back-navigation", { cancelable: true }));
+      expect(search.value).toBe("");
+      expect(list.querySelectorAll(".companion-row")).toHaveLength(2);
+      expect(document.querySelector(".app")?.getAttribute("data-mobile-view")).toBe("hub");
       const back = new CustomEvent("ramulus:back-navigation", { cancelable: true });
       fireEvent(window, back);
       expect(back.defaultPrevented).toBe(true);
@@ -314,6 +340,55 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(app.dataset.mobileTab).toBe("workbench");
       expect(app.dataset.mobileView).toBe("hub");
       expect(screen.getByRole("button", { name: "工作台" }).getAttribute("aria-current")).toBe("page");
+    } finally {
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("opens the notified Companion directly and returns through the inspector to the inbox", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { treeCacheKey: null });
+    try {
+      setViewport(390, 844);
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      const target = store.getState().companions.find((p) => p.name.includes("Otter"))!;
+      fireEvent(
+        window,
+        new CustomEvent("ramulus:notification-click", {
+          detail: { companionId: target.companionId, hostId: target.hostId },
+        }),
+      );
+      const inspector = await screen.findByRole("button", { name: "工作区与详情" });
+      expect(
+        document.querySelector(".companion-talk-stage[data-phone-talk]")?.getAttribute("data-companion-space"),
+      ).toBe(target.companionId);
+      fireEvent.click(inspector);
+      await screen.findByRole("button", { name: "关闭右侧栏" });
+      const back = () => fireEvent(window, new CustomEvent("ramulus:back-navigation", { cancelable: true }));
+      back();
+      expect(document.querySelector(".app")?.getAttribute("data-mobile-view")).toBe("detail");
+      expect(document.querySelector(".mob-insp-sheet.is-on")).toBeNull();
+      back();
+      const inbox = await screen.findByRole("region", { name: "伙伴" });
+      fireEvent.click(within(inbox).getByRole("button", { name: /^Ramulus · 已置顶/ }));
+      await screen.findByRole("button", { name: "返回" });
+      const scroll = document.querySelector(".companion-talk-stage[data-phone-talk] .companion-stream-scroll")!;
+      const swipe = (cancel: boolean) => {
+        const finger = (clientX: number) => ({ identifier: 47, clientX, clientY: 340 });
+        fireEvent.touchStart(scroll, { touches: [finger(76)] });
+        fireEvent.touchMove(scroll, { touches: [finger(281)], changedTouches: [finger(281)] });
+        fireEvent[cancel ? "touchCancel" : "touchEnd"](scroll, { touches: [], changedTouches: [finger(281)] });
+      };
+      swipe(true);
+      expect(document.querySelector(".app")?.getAttribute("data-mobile-view")).toBe("detail");
+      swipe(false);
+      expect(document.querySelector(".app")?.getAttribute("data-mobile-view")).toBe("hub");
+      expect(inbox.hasAttribute("hidden")).toBe(false);
     } finally {
       setViewport(prevW, prevH);
       store.stop();
@@ -394,29 +469,29 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(document.querySelector(".mob-bnav-wrap.is-hidden")).toBeNull();
 
       // Switch across Companion, standalone (+) Create primary page, and More without hook-order crashes
-      // Companion renders the live Companion Talk/Sanctuary directly without a redundant substrip or Coming Soon gate.
       fireEvent.click(screen.getByRole("button", { name: "Companion" }));
       expect(app?.dataset.mobileTab).toBe("companion");
       expect(document.querySelector(".mob-substrip")).toBeNull();
-      expect(document.querySelector('[data-companion-coming-soon="true"]')).toBeNull();
-      await waitFor(() => expect(document.querySelector(".companion-talk-stage, .companion-sanctuary")).toBeTruthy());
-
-      // A single Talk pane moves the same destinations into its left drawer.
-      if (document.querySelector(".companion-talk-stage")) {
-        expect(document.querySelector(".mob-bnav-wrap")).toBeNull();
-        const toggle = await screen.findByRole("button", { name: "切换 Companion" });
-        const inspector = screen.getByRole("button", { name: "工作区与详情" });
-        // Both header controls are visible. Closing the inspector should return
-        // focus to the right button even though navigation comes first in the DOM.
-        for (const button of [toggle, inspector]) {
-          Object.defineProperty(button, "getClientRects", { value: () => [button.getBoundingClientRect()] });
-        }
-        fireEvent.click(inspector);
-        fireEvent.click(await screen.findByRole("button", { name: "关闭右侧栏" }));
-        await waitFor(() => expect(document.activeElement).toBe(inspector));
-        fireEvent.click(toggle);
-        await waitFor(() => expect(document.querySelector(".mob-companion-drawer .mob-bnav")).toBeTruthy());
+      const inbox = await screen.findByRole("region", { name: "伙伴" });
+      const buddy = await within(inbox).findByRole("button", { name: /^Owl · 代码审阅 · 处理中/ });
+      expect(app?.dataset.mobileView).toBe("hub");
+      expect(document.querySelector(".mob-bnav-wrap.is-hidden")).toBeNull();
+      expect(document.querySelector(".stage")?.hasAttribute("inert")).toBe(true);
+      fireEvent.click(buddy);
+      const backToList = await screen.findByRole("button", { name: "返回" });
+      expect(document.querySelector(".mob-bnav-wrap, .mob-companion-drawer")).toBeNull();
+      expect(app?.dataset.mobileView).toBe("detail");
+      expect(document.querySelector(".companion-mobile-identity")?.textContent).toMatch(/Owl|处理中/);
+      const inspector = screen.getByRole("button", { name: "工作区与详情" });
+      for (const button of [backToList, inspector]) {
+        Object.defineProperty(button, "getClientRects", { value: () => [button.getBoundingClientRect()] });
       }
+      fireEvent.click(inspector);
+      fireEvent.click(await screen.findByRole("button", { name: "关闭右侧栏" }));
+      await waitFor(() => expect(document.activeElement).toBe(inspector));
+      fireEvent.click(backToList);
+      await waitFor(() => expect(inbox.hasAttribute("hidden")).toBe(false));
+      expect(app?.dataset.mobileView).toBe("hub");
       // Centered (+) tab opens the standalone primary Create page with bottom nav intact
       fireEvent.click(screen.getByRole("button", { name: "新建" }));
       expect(app?.dataset.mobileTab).toBe("create");

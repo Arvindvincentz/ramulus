@@ -376,6 +376,8 @@ export interface HostStore {
   reconcileCompanionOutbox?(companionId: string, commandId?: string): Promise<CompanionOutboxItem[]>;
   retryCompanionOutboxItem?(companionId: string, commandId: string): Promise<CompanionOutboxItem>;
   dismissCompanionOutboxItem?(companionId: string, commandId: string): Promise<void>;
+  /** Restore only the local draft for an inbox preview, without opening or observing a thread. */
+  restoreCachedCompanionDraft?(companionId: string): void;
   saveCompanionDraft?(
     companionId: string,
     draft: Omit<CompanionLocalDraft, "companionId" | "updatedAt"> & { updatedAt?: number },
@@ -6719,7 +6721,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
 
   // These local reads can outlive the HTTP page or a same-scope snapshot.
   // New reads, cancellation and scope purges invalidate the previous owner.
-  function hydrateCompanionDetails(companionId: string, scope: CacheScope) {
+  function hydrateCompanionDetails(companionId: string, scope: CacheScope, draftOnly = false) {
     const read = { draftChanged: false };
     companionDetailReads.set(companionId, read);
     const hydrate = async <T>(value: T | Promise<T | null> | null | undefined, project: (v: T) => HostState) => {
@@ -6746,7 +6748,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               ? state
               : { ...state, companionDrafts: { ...state.companionDrafts, [companionId]: draft } },
         ),
-      !state.companionMatters?.[companionId] &&
+      !draftOnly &&
+        !state.companionMatters?.[companionId] &&
         hydrate(
           cache.peekCompanionMatters?.(scope, companionId) ?? cache.getCompanionMatters?.(scope, companionId),
           (data) =>
@@ -6754,7 +6757,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               ? state
               : { ...state, companionMatters: { ...state.companionMatters, [companionId]: data.matters } },
         ),
-      !state.companionHotMemory?.[companionId] &&
+      !draftOnly &&
+        !state.companionHotMemory?.[companionId] &&
         hydrate(
           cache.peekCompanionHotMemory?.(scope, companionId) ?? cache.getCompanionHotMemory?.(scope, companionId),
           (memory) =>
@@ -7907,6 +7911,13 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       const scope = currentScope();
       if (scope) await cache.deleteCompanionOutboxItem?.(scope, commandId);
       setCompanionOutboxInState(companionId, null, commandId);
+    },
+    restoreCachedCompanionDraft(companionId) {
+      const scope = currentScope();
+      if (!scope || disposed || options.isCurrentCacheScope?.() === false) return;
+      if (state.companionDrafts?.[companionId] || companionDetailReads.has(companionId)) return;
+      if (!state.companions.some((item) => item.companionId === companionId)) return;
+      hydrateCompanionDetails(companionId, scope, true);
     },
     async saveCompanionDraft(companionId, draft) {
       const pending = companionDetailReads.get(companionId);

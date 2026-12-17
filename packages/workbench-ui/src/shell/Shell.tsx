@@ -76,7 +76,7 @@ import {
   type FormTier,
   FormTierContext,
   getSidebarResizeBounds,
-  MobileCompanionNavigation,
+  MobileCompanionBack,
   RAIL,
   RB_FLOOR,
   resolveDisplayScale,
@@ -296,15 +296,9 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   useSyncShellFormTier(api, seats.tier);
   const key = useActiveKey();
   const isMobileSplit = useUi((s) => (api.dests[s.dest].Single ? false : panes(api.group(s).root).length > 1));
-  const companionTalk = seats.compact && isMobileCompanionTalk({ dest: destId, mobileTab }, key, isMobileSplit);
-  // Restored groups can come from a different form factor. Align Back,
-  // gestures and the toolbar with the active tab before the first paint.
-  useLayoutEffect(() => {
-    if (!seats.compact || destId !== "companion" || mobileTab !== "companion" || isMobileSplit || !key) return;
-    const view = companionTalk || key.startsWith("companion-empty:") ? "hub" : "detail";
-    if (mobileView !== view) ui.getState().set(() => ({ mobileView: view }));
-  }, [seats.compact, destId, mobileTab, isMobileSplit, key, companionTalk, mobileView, ui]);
-  const hasLeftSheet = seats.left === "sheet" || companionTalk;
+  const companionTalk =
+    seats.compact && isMobileCompanionTalk({ dest: destId, mobileTab, mobileView }, key, isMobileSplit);
+  const hasLeftSheet = seats.left === "sheet";
   const { root, rememberOpener } = useNavigationSheet(
     hasLeftSheet && sheet,
     seats.right !== "dock" && !!dest.right && rightSheet,
@@ -319,10 +313,6 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const leftOn = seats.leftDocked;
   const rightOn = seats.right === "dock" ? seats.rightDocked : !!dest.right && rightSheet;
   const leftShown = seats.left === "dock" ? leftOn : hasLeftSheet && sheet;
-  const openCompanionNavigation = useCallback(() => {
-    rememberOpener();
-    ui.getState().set(() => ({ sheet: true, rightSheet: false, browsing: null }));
-  }, [rememberOpener, ui]);
   const showSidebarDock = !railVisible && !seats.compact && Boolean(sidebar.SidebarBody);
   const sidebarDockDocked = showSidebarDock && seats.left === "dock" && leftOn;
   const lastLeftWRef = useRef<number>(Math.max(SB_FLOOR, sbwPref));
@@ -939,7 +929,8 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     if (seats.right === "dock" && rightSheet) ui.getState().set(() => ({ rightSheet: false }));
   }, [seats.right, rightSheet, ui]);
 
-  useNavHistory(destId, key);
+  // The inbox owns one navigation entry. Opening individual chats uses the local detail stack.
+  useNavHistory(destId, seats.compact && destId === "companion" ? null : key);
   useShortcuts(seats, rightOn, rememberOpener);
 
   // Wire Desktop native menu actions, webview forwarded shortcuts & notification click deep-links.
@@ -1140,7 +1131,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
           planOverview: (destId === "plans" && (!key || key === "plans:overview")) || destId === "history",
           leftShown,
           rightShown: rightOn,
-          canOpenLeft: seats.compact ? companionTalk : !!dest.SidebarBody,
+          canOpenLeft: !seats.compact && !!dest.SidebarBody,
           canOpenRight: !!dest.right,
           start,
           fromRight,
@@ -1845,7 +1836,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               (!touchDrag &&
                 ((!seats.compact && (sheet || (seats.right === "sheet" && rightOn))) ||
                   mobileCoversStage ||
-                  (seats.compact && (rightOn || (companionTalk && sheet)))))
+                  (seats.compact && rightOn)))
                 ? true
                 : undefined
             }
@@ -1854,13 +1845,13 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               <ConnectionTag compact />
             ) : null}
             {!seats.compact ? <LocalHostRecoveryBanner /> : null}
-            <MobileCompanionNavigation.Provider value={companionTalk ? openCompanionNavigation : null}>
+            <MobileCompanionBack.Provider value={companionTalk ? api.goBackMobile : null}>
               <KeepAliveStage
                 animateModeSwitch={!seats.compact}
                 compact={seats.compact}
                 covered={seats.compact && mobileCoversStage && !swipingBack}
               />
-            </MobileCompanionNavigation.Provider>
+            </MobileCompanionBack.Provider>
           </main>
           {seats.compact ? (
             <>
@@ -2437,7 +2428,7 @@ function toggleLeft(api: ReturnType<typeof useShell>, seats: Seats, onOpen: () =
     }
     return;
   }
-  if (seats.left === "hub" && !isMobileCompanionTalk(s, api.activeKey(), panes(api.group(s).root).length > 1)) {
+  if (seats.left === "hub") {
     s.set((x) => ({ mobileView: x.mobileView === "hub" ? "detail" : "hub", rightSheet: false }));
     return;
   }

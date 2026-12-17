@@ -23,7 +23,7 @@ import { useConnectionOverview } from "../host/use-connection-state.ts";
 import { useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import { MobileCompanionNavigation, useShell, useTabHidden } from "../shell/context.ts";
+import { MobileCompanionBack, useShell, useTabHidden } from "../shell/context.ts";
 import { panes } from "../state/layout.ts";
 import { useUi } from "../state/ui-store.ts";
 import { computerKey } from "../workbench/keys.ts";
@@ -82,9 +82,9 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const dropIngestRef = useRef<((files: FileList | readonly File[]) => void) | null>(null);
   const jumpToLatestRef = useRef<(() => void) | null>(null);
 
-  const openNavigation = useContext(MobileCompanionNavigation);
+  const backToInbox = useContext(MobileCompanionBack);
   const hidden = useTabHidden();
-  const mobileHeader = !!openNavigation && !hidden;
+  const mobileHeader = !!backToInbox && !hidden;
   const { allCompanions, primaryCompanion, connectionForHost } = useCompanionsDirectory();
   const summaryState = useCompanionSummary(companionRef);
   const { setView, resumeCompanion, openMatter, configure } = useCompanionActions();
@@ -512,7 +512,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           }
         />
       ) : null}
-      {mobileHeader && openNavigation ? (
+      {mobileHeader && backToInbox ? (
         <MobileCompanionHeader
           key={companion.companionId}
           companion={companion}
@@ -523,7 +523,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           quiet={summaryState.quiet}
           voice={voice}
           messages={visibleMessages}
-          onOpenNavigation={openNavigation}
+          onBack={backToInbox}
           onSearch={openSearchBar}
         />
       ) : null}

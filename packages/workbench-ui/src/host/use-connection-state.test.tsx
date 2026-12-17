@@ -432,6 +432,8 @@ describe("Mobile & Tablet connection guidance UI", () => {
       expect(tag?.dataset.phase).toBe("no_host");
       expect(tag?.querySelector(".spin")).toBeNull();
       expect(tag?.textContent).toContain("尚未连接 Host");
+      expect(document.querySelector(".mob-companion-inbox .mob-nohost-card")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "创建新 Companion" })).toBeNull();
 
       fireEvent.click(tag as HTMLButtonElement);
       const pop = await waitFor(() => document.querySelector<HTMLElement>(".pop.conn-pop"));
@@ -461,6 +463,59 @@ describe("Mobile & Tablet connection guidance UI", () => {
       client.dispose();
     }
   });
+
+  it.each(["reconnecting", "unauthorized", "live"] as const)(
+    "only offers the empty Companion wizard after a live directory (%s)",
+    async (connection) => {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const client = createFixtureClient({ script: false, latencyMs: 0 });
+      const base = createHostStore(client, { treeCacheKey: null });
+      const store = wrapStoreState(base, () => ({
+        host: null,
+        allCompanions: [],
+        companions: [],
+        connection,
+        hostSources: [
+          {
+            key: "host-inbox",
+            reference: "host:inbox",
+            host: null,
+            name: "Studio",
+            local: false,
+            enabled: true,
+            path: connection === "live" ? "lan" : null,
+            observations: [],
+            observedAt: Date.now(),
+            capabilities: ["read", "operate"],
+            authorization: null,
+            paths: ["lan"],
+            mode: "auto",
+            connection,
+            error: null,
+            rttMs: null,
+          },
+        ],
+      }));
+      try {
+        setViewport(390, 844);
+        render(<Workbench store={store} platform={createMobileMockPlatform()} storageKey={null} autoOnboard={false} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Companion" }));
+        const inbox = await screen.findByRole("region", { name: "伙伴" });
+        if (connection === "live") {
+          expect(await within(inbox).findByRole("button", { name: "开始创建 Companion" })).toBeTruthy();
+        } else {
+          expect(inbox.querySelector(".mob-conn-banner,.surface-pending")).toBeTruthy();
+          expect(inbox.querySelector(".companion-sanctuary")).toBeNull();
+          expect(screen.queryByRole("button", { name: "创建新 Companion" })).toBeNull();
+        }
+      } finally {
+        setViewport(width, height);
+        base.stop();
+        client.dispose();
+      }
+    },
+  );
 
   it("hides floating ConnectionTag on mobile when remote Host is live and healthy", async () => {
     const prevW = window.innerWidth;
@@ -499,7 +554,7 @@ describe("Mobile & Tablet connection guidance UI", () => {
       );
       await waitFor(() => expect(baseStore.getState().connection).toBe("live"));
 
-      // Switch to Companion tab where Stage is visible: healthy remote Host must NOT float an overlay pill on mobile
+      // The inbox keeps a healthy remote Host in its header without a floating status pill.
       fireEvent.click(screen.getByRole("button", { name: "Companion" }));
       await waitFor(() => expect(document.querySelector(".stage")).toBeTruthy());
       expect(document.querySelector(".stage > .conn-tag")).toBeNull();

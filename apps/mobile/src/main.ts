@@ -1683,6 +1683,14 @@ export function installMobileLifecycleHooks(options: MobileLifecycleOptions = {}
     }
     const insets = extractSafeAreaInsets(payload);
     if (!insets) return;
+    // NativeChrome seeds these CSS fallbacks before the bridge is ready.
+    // Retire them on handoff. Otherwise max() retains the old navigation
+    // bar edge after a rotation even when its live inset returns to zero.
+    if (nativeChrome && typeof document !== "undefined") {
+      for (const edge of ["top", "right", "bottom", "left"]) {
+        document.documentElement.style.removeProperty(`--safe-area-inset-${edge}`);
+      }
+    }
     setNativeSafeAreaInsets(insets);
     options.onSafeAreaChange?.(insets);
   };

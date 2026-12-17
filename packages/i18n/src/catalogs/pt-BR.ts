@@ -4730,7 +4730,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "ob.companion.offlineNote":
     "O Host está offline no momento; assim que conectar, você poderá salvar o visual do seu companheiro na página Companion.",
   "ob.companion.pvDesktopCap": "Clique no seu companheiro na prévia para dar oi.",
-  "ob.companion.pvMobileCap": "Mobile: acomodado na barra inferior flutuante para checagens rápidas em qualquer lugar",
+  "ob.companion.pvMobileCap": "Toque em Companion na barra inferior e escolha com quem conversar.",
   "ob.companion.bubbleActive": "1 alteração aguardando revisão",
   "ob.companion.bubbleSleep": "Descansando em silêncio…",
   "ob.companion.sumOn": "{name} ({species})",
@@ -8952,6 +8952,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "companion.panel.noSkills": "Nenhuma Skill descoberta ainda.",
   "companion.panel.errorTitle": "Não foi possível renderizar o painel",
   "companion.panel.noFilterMatches": "Nenhum arquivo correspondente",
+  "companion.inbox.start": "Iniciar conversa",
+  "companion.inbox.search": "Buscar companheiros",
   "companion.list.filterPlaceholder": "Filtrar Companions…",
   "companion.stream.today": "Hoje",
   "companion.stream.yesterday": "Ontem",

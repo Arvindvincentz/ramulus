@@ -36,6 +36,7 @@ import {
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import { CompanionEmptyEmblem } from "./CompanionEmptyArt.tsx";
 import { COMPANION_BACKDROP_PRESETS } from "./companion-backdrop.ts";
+import { openCompanionViewTab } from "./keys.ts";
 import { useCompanionActions, useCompanionSummary, useCompanionsDirectory, usePatReaction } from "./use-companion.ts";
 
 const PERM_OPTIONS: readonly PermissionMode[] = ["read-only", "ask", "auto", "full"];
@@ -794,7 +795,7 @@ export function openCompanionCreateWizard(
   );
 }
 
-export function CompanionEmptySanctuary() {
+export function CompanionEmptySanctuary({ inbox = false }: { inbox?: boolean } = {}) {
   const api = useShell();
   const t = useT();
   const conn = useConnectionOverview();
@@ -813,7 +814,16 @@ export function CompanionEmptySanctuary() {
           </div>
           <h2>{t("companion.empty.title")}</h2>
           <p className="companion-sanctuary-lead">{t("companion.empty.lead")}</p>
-          <button type="button" className="btn primary" onClick={() => openCompanionCreateWizard(api)}>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() =>
+              openCompanionCreateWizard(
+                api,
+                inbox ? { onCreated: (companionId) => openCompanionViewTab(api, "talk", { companionId }) } : undefined,
+              )
+            }
+          >
             <Icon name="plus" cls="xs" />
             <span>{t("companion.empty.cta")}</span>
           </button>

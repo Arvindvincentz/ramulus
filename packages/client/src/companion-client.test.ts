@@ -948,6 +948,54 @@ describe("HostClient CompanionRoutes, MediaFetchScheduler, CompanionStreamPhase,
     );
   });
 
+  it.each(["restore", "edit", "clear", "purge"] as const)(
+    "restores inbox drafts from the active cache only (%s)",
+    async (action) => {
+      const companionId = "companion-h";
+      const fetch = vi.fn(async () => new Response(null, { status: 500 }));
+      const cache = createClientCacheStorage({ disableIdb: true });
+      const getDraft = vi.fn(async () => ({
+        companionId,
+        text: "saved draft",
+        mode: "queue" as const,
+        matterId: null,
+        updatedAt: 1,
+      }));
+      cache.getCompanionDraft = getDraft;
+      const matters = vi.spyOn(cache, "getCompanionMatters");
+      const memory = vi.spyOn(cache, "getCompanionHotMemory");
+      const store = createHostStore(createHostClient({ baseUrl: "https://host.local", fetch }), {
+        cache,
+        cachedTree: makeSnapshot("h"),
+        grantId: "grant-a",
+      });
+      try {
+        store.restoreCachedCompanionDraft?.("missing");
+        store.restoreCachedCompanionDraft?.(companionId);
+        store.restoreCachedCompanionDraft?.(companionId);
+        if (action === "edit")
+          await store.saveCompanionDraft?.(companionId, { text: "edited", mode: "queue", matterId: null });
+        if (action === "clear") await store.clearCompanionDraft?.(companionId);
+        if (action === "purge") await cache.purgeAll();
+        await Promise.resolve();
+        expect(getDraft).toHaveBeenCalledExactlyOnceWith(
+          { hostId: "h", dataEpoch: "ep-1", grantId: "grant-a" },
+          companionId,
+        );
+        expect(store.getState().companionDrafts?.[companionId]?.text).toBe(
+          action === "restore" ? "saved draft" : action === "edit" ? "edited" : undefined,
+        );
+        expect(store.getCompanionConversation?.(companionId)).toBeUndefined();
+        expect(fetch).not.toHaveBeenCalled();
+        expect(memory).not.toHaveBeenCalled();
+        expect(matters).not.toHaveBeenCalled();
+      } finally {
+        store.dispose?.();
+        cache.close();
+      }
+    },
+  );
+
   it.each([
     ["snapshot", "restore", "saved draft"],
     ["messages", "restore", "saved draft"],

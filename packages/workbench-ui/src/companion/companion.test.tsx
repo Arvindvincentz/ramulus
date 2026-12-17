@@ -291,7 +291,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
   });
 
   it("replaces the name with the public phase and keeps tool details out of the conversation", async () => {
-    const openNavigation = vi.fn();
+    const backToInbox = vi.fn();
     const search = vi.fn();
     function Header() {
       const companion = useHostTree((s) => s.companions[0]);
@@ -324,7 +324,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
             quiet={false}
             voice={voice}
             messages={[]}
-            onOpenNavigation={openNavigation}
+            onBack={backToInbox}
             onSearch={search}
           />
         </>
@@ -338,8 +338,11 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     expect(pill.textContent).toBe("思考中");
     expect(ctx.container.textContent).not.toMatch(/Private detail|A tool label/);
     expect(ctx.container.querySelector(".companion-mobile-portrait .companion-avatar")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "切换 Companion" }));
-    expect(openNavigation).toHaveBeenCalledOnce();
+    const back = screen.getByRole("button", { name: "返回" });
+    expect(back.querySelector('svg[data-ic="back"]')).toBeTruthy();
+    expect(back.getAttribute("aria-haspopup")).toBeNull();
+    fireEvent.click(back);
+    expect(backToInbox).toHaveBeenCalledOnce();
     const inspector = screen.getByRole("button", { name: "工作区与详情" });
     expect(inspector.getAttribute("data-act")).toBe("toggle-right");
     expect(inspector.querySelector('svg[data-ic="panelR"]')).not.toBeNull();
@@ -420,6 +423,65 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
       pose: "running",
       labelValues: { n: 2 },
     });
+  });
+
+  it("recovers a rejected inbox pin and keeps pinned search results unique", async () => {
+    const ctx = mountWithShell(() => <CompanionList inbox />);
+    const shelf = await screen.findByRole("list", { name: "已置顶" });
+    expect(shelf.querySelectorAll(".companion-pin-item")).toHaveLength(1);
+    const rowCount = () => ctx.container.querySelectorAll(".companion-row").length;
+    expect(rowCount()).toBe(2);
+    const command = vi.spyOn(ctx.host, "command").mockRejectedValueOnce(new Error("Pin rejected"));
+    const pin = async () => {
+      fireEvent.click(ctx.container.querySelector(".companion-row-touch-more")!);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "置顶伙伴" }));
+    };
+    await pin();
+    expect(await screen.findByText("切换置顶失败")).toBeTruthy();
+    expect(command).toHaveBeenCalledWith(
+      "companion.configure",
+      expect.objectContaining({ patch: { pinned: true } }),
+      undefined,
+    );
+    expect(rowCount()).toBe(2);
+    await pin();
+    await waitFor(() => expect(shelf.querySelectorAll(".companion-pin-item")).toHaveLength(2));
+    expect(rowCount()).toBe(1);
+    const name = shelf.querySelectorAll(".companion-pin-name")[1]!.textContent;
+    const search = screen.getByRole("textbox", { name: "搜索伙伴" });
+    fireEvent.change(search, { target: { value: name } });
+    expect(screen.queryByRole("list", { name: "已置顶" })).toBeNull();
+    expect(rowCount()).toBe(1);
+    expect(ctx.container.querySelector(".companion-row-name")?.textContent).toBe(name);
+    fireEvent.change(search, { target: { value: "nothing-matches" } });
+    expect(screen.getByText("无匹配").getAttribute("role")).toBe("status");
+    fireEvent.change(search, { target: { value: "" } });
+    expect(ctx.container.querySelectorAll(".companion-pin-item")).toHaveLength(2);
+    await waitFor(() => expect(ctx.host.getState().companions.find((c) => c.name === name)?.pinned).toBe(true));
+    fireEvent.click(ctx.container.querySelectorAll(".companion-pin-act.is-more")[1]!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "取消置顶" }));
+    await waitFor(() => expect(rowCount()).toBe(2));
+    expect(ctx.openTab).not.toHaveBeenCalled();
+  });
+
+  it("keeps the swipe action local to a conversation, including cancellation", async () => {
+    const ctx = mountWithShell(() => <CompanionList inbox />);
+    await screen.findByRole("list", { name: "已置顶" });
+    const row = ctx.container.querySelector<HTMLElement>(".companion-list .swipe-row")!;
+    const content = row.querySelector(".swipe-content")!;
+    function swipe(id: number, cancel: boolean) {
+      const p = { pointerId: id, pointerType: "touch", isPrimary: true, clientX: 235, clientY: 90 };
+      fireEvent.pointerDown(content, p);
+      fireEvent.pointerMove(content, { ...p, clientX: 163 });
+      fireEvent[cancel ? "pointerCancel" : "pointerUp"](content, { ...p, clientX: 163 });
+    }
+    swipe(32, true);
+    expect(row.dataset.swipeOpen).toBeUndefined();
+    swipe(33, false);
+    expect(row.dataset.swipeOpen).toBe("right");
+    fireEvent.click(within(row).getByRole("button", { name: "置顶伙伴" }));
+    await waitFor(() => expect(ctx.container.querySelectorAll(".companion-pin-item")).toHaveLength(2));
+    expect(ctx.openTab).not.toHaveBeenCalled();
   });
 
   it("lists Companions by Host with status and previews, switches Companions, renders Workbench-native Crumb/TopActions, and reuses Workbench FilesPanel in CompanionPanel", async () => {
