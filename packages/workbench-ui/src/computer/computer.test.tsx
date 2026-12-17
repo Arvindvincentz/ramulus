@@ -17,7 +17,7 @@ import {
 } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createRef, StrictMode, useEffect } from "react";
+import { createRef, StrictMode, useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { createFixtureClient } from "../fixtures/index.ts";
@@ -3708,6 +3708,163 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(resolve).not.toHaveBeenCalled();
     expect(fresh.value).toBe("New task");
     expect(command).toHaveBeenCalledOnce();
+  });
+
+  async function liveStatusHarness() {
+    let api: ShellApi | undefined;
+    const id = "cs-fx-1";
+    const readers = vi.fn();
+    const streams: Parameters<ReturnType<typeof createFixtureClient>["computer"]["connectStream"]>[1][] = [];
+    const hint = () => streams.at(-1)?.onControl?.({ type: "live.status.changed" });
+    let feedback: string | null = null;
+    let reject = false;
+    let release!: () => void;
+    let hold = false;
+    let hide!: (value: boolean) => void;
+    function Tab() {
+      const [hidden, setHidden] = useState(false);
+      hide = setHidden;
+      return (
+        <TabVisibilityContext.Provider value={hidden}>
+          <ComputerTabView sessionId={id} />
+        </TabVisibilityContext.Provider>
+      );
+    }
+    const { unmount } = render(
+      <TestHarness
+        onReady={(next) => {
+          api = next;
+        }}
+        customizeClient={(client) => {
+          const connect = client.computer.connectStream.bind(client.computer);
+          client.computer.connectStream = (...args) => {
+            streams.push(args[1]);
+            return connect(...args);
+          };
+          const read = client.computer.getLiveLoopStatus!.bind(client.computer);
+          client.computer.getLiveLoopStatus = async (...args) => {
+            readers();
+            if (reject) throw Object.assign(new Error("Denied"), { status: 403 });
+            const snapshot = await read(...args);
+            if (hold)
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+            return feedback
+              ? { ...snapshot, state: "speaking" as const, lastTranscript: feedback, lastAssistantText: feedback }
+              : snapshot;
+          };
+        }}
+      >
+        <Tab />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+    const computer = api!.host.client.computer;
+    await act(async () => {
+      await computer.updateSettings({
+        ...DEFAULT_COMPUTER_SETTINGS,
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+      });
+      await computer.transferMode(id, { mode: "live", liveSubMode: "guide" });
+    });
+    const running = () => screen.getByTestId("computer-live-loop-toggle").getAttribute("data-running");
+    await waitFor(() => expect(readers).toHaveBeenCalled());
+    await computer.startLiveLoop!(id, { provider: "standard_agent" });
+    hold = true;
+    readers.mockClear();
+    hint();
+    expect(readers).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(release).toBeTypeOf("function"));
+    return {
+      computer,
+      id,
+      hint,
+      readers,
+      running,
+      streams,
+      hide,
+      unmount,
+      readGate: () => release,
+      resume: () => {
+        hold = false;
+      },
+      reply: (text: string) => {
+        feedback = text;
+      },
+      deny: () => {
+        reject = true;
+      },
+    };
+  }
+
+  it("publishes confirmed Live runs while every status request overlaps another hint", async () => {
+    const { computer, id, hint, readers, running, readGate, unmount } = await liveStatusHarness();
+    const overlap = async () => {
+      const release = readGate();
+      hint();
+      await act(async () => release());
+      await waitFor(() => expect(readGate()).not.toBe(release));
+    };
+    // A different run started while the first response was in flight. Do
+    // not let a second superseded read confirm the previous generation.
+    await computer.stopLiveLoop!(id);
+    await computer.startLiveLoop!(id, { provider: "standard_agent" });
+    await overlap();
+    expect(running()).toBe("false");
+    await overlap();
+    expect(running()).toBe("false");
+    await overlap();
+    expect(running()).toBe("true");
+    expect(readers).toHaveBeenCalledTimes(4);
+    unmount();
+    await act(async () => readGate()());
+    expect(readers).toHaveBeenCalledTimes(4);
+  });
+
+  it("refreshes Live on a control hint, suppresses a superseded GET and blocks further hints after denial", async () => {
+    const { computer, id, hint, readers, running, streams, hide, unmount, readGate, resume, reply, deny } =
+      await liveStatusHarness();
+    await computer.stopLiveLoop!(id);
+    for (let i = 0; i < 50; i++) hint();
+    expect(readers).toHaveBeenCalledTimes(1);
+    const stale = readGate();
+    await act(async () => stale());
+    expect(readers).toHaveBeenCalledTimes(2);
+    expect(running()).toBe("false");
+    await waitFor(() => expect(readGate()).not.toBe(stale));
+    resume();
+    await act(async () => readGate()());
+    expect(running()).toBe("false");
+
+    await computer.startLiveLoop!(id, { provider: "standard_agent" });
+    hint();
+    await waitFor(() => expect(running()).toBe("true"), { timeout: 500 });
+    const feedback = "A first reply";
+    reply(feedback);
+    hint();
+    await waitFor(() => expect(screen.getByTestId("computer-live-whisper").textContent).toBe(feedback), {
+      timeout: 500,
+    });
+    const oldStream = streams.at(-1)!;
+    readers.mockClear();
+    act(() => hide(true));
+    hint();
+    expect(readers).not.toHaveBeenCalled();
+    act(() => hide(false));
+    expect(readers).toHaveBeenCalledTimes(1);
+    expect(streams.at(-1)).not.toBe(oldStream);
+    oldStream.onControl?.({ type: "live.status.changed" });
+    expect(readers).toHaveBeenCalledTimes(1);
+    deny();
+    await act(async () => hint());
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+    readers.mockClear();
+    hint();
+    expect(readers).not.toHaveBeenCalled();
+    unmount();
+    hint();
+    expect(readers).not.toHaveBeenCalled();
   });
 
   it("retries an unknown Live status without starting a runner, then notices a start from another client", async () => {

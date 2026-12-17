@@ -517,6 +517,17 @@ export const ComputerLiveRunnerStatus = z.object({
   responsesReceived: z.number().int().nonnegative().optional(),
   lastCaptureMs: z.number().nonnegative().optional(),
   firstFeedbackMs: z.number().nonnegative().optional(),
+  /** Per-run input counts. Estimated serial matches are a subset of matched.
+   * Missing includes ambiguous, expired and unanswered completed inputs. */
+  feedbackCoverage: z
+    .object({
+      matched: z.number().int().nonnegative(),
+      estimated: z.number().int().nonnegative(),
+      missing: z.number().int().nonnegative(),
+      cancelled: z.number().int().nonnegative(),
+      pending: z.number().int().nonnegative(),
+    })
+    .optional(),
   /** Up to 64 recent samples per series. Missing series have no measurement. */
   timings: z
     .object({
@@ -1148,6 +1159,8 @@ export const ComputerControlBatchResult = z.object({
 export type ComputerControlBatchResult = z.infer<typeof ComputerControlBatchResult>;
 
 export const ComputerControlEnvelope = z.discriminatedUnion("type", [
+  // Host → viewer only. Re-read status with the viewer's own authorization.
+  z.object({ type: z.literal("live.status.changed") }),
   // Private duplex audio on the authenticated Computer connection. A channel
   // exists only for one operator, media subscriber and Live generation.
   z.object({ type: z.literal("live.audio.open"), liveRunId: Id, channelId: Id }),

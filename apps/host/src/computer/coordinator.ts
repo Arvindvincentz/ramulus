@@ -428,6 +428,11 @@ interface SemanticAction {
   expectedGeometryEpoch?: number;
 }
 
+interface InspectRead {
+  scope: string;
+  baseline?: { revision: number; snapshotId: string };
+}
+
 interface EmergencyStopAttempt {
   sessionId: string;
   reason: string | undefined;
@@ -463,6 +468,7 @@ export class ComputerCoordinator {
   private readonly inFlightControllers = new Map<string, Set<AbortController>>();
   private readonly agentActionTimestamps = new Map<string, number[]>();
   private readonly inspectRevisions = new Map<string, number>();
+  private readonly inspectReads = new Map<string, InspectRead>();
   private readonly sensitiveTokensBySession = new Map<string, Set<string>>();
   private readonly reviewTokensBySession = new Map<string, Set<string>>();
   private readonly secureFocus = new Set<string>();
@@ -485,6 +491,7 @@ export class ComputerCoordinator {
   private readonly telemetry: ComputerLoopTelemetryStore;
   readonly liveCredentials: ComputerLiveCredentialsStore;
   readonly liveRunner: ComputerLiveRunnerManager;
+  private readonly liveStatusListeners = new Map<string, (status: ComputerLiveRunnerStatus) => void>();
   private readonly liveStarts = new Map<string, AbortController>();
   private readonly lastActivityBySession = new Map<string, number>();
   private readonly closingSessions = new Set<string>();
@@ -524,6 +531,7 @@ export class ComputerCoordinator {
   };
 
   private readonly onPermissionsChangedListener = (permissions?: DaemonPermissionsStatus) => {
+    this.inspectReads.clear();
     this.permissionsCache.clear();
     if (this.closed || this.platform !== "darwin" || !permissions) return;
     if (permissions.screen_recording === false || permissions.accessibility === false) {
@@ -719,6 +727,7 @@ export class ComputerCoordinator {
     if (this.closed) return;
     this.targetsCache.clear();
     this.permissionsCache.clear();
+    this.inspectReads.clear();
     this.syncBlackoutToDaemon(this.getSettings());
     if (typeof this.ipc.subscribeTargets === "function") {
       void this.ipc
@@ -732,6 +741,7 @@ export class ComputerCoordinator {
 
   private ipcGeneration = 0;
   private readonly onIpcDisconnectedListener = () => {
+    this.inspectReads.clear();
     this.ipcGeneration++;
     this.privacySync = null;
     if (!this.closed) this.retireLiveSessions({ kind: "local-operator", actorId: "system" }, "daemon_disconnected");
@@ -785,6 +795,7 @@ export class ComputerCoordinator {
       ...(options.liveCredentialsEnvFilePath !== undefined ? { envFilePath: options.liveCredentialsEnvFilePath } : {}),
     });
     this.liveRunner = new ComputerLiveRunnerManager({
+      onStatusChange: (status) => this.liveStatusListeners.get(status.sessionId)?.(status),
       bridge: {
         getSession: (sessionId, actor) => this.getSession(sessionId, actor),
         getSettings: () => this.getSettings(),
@@ -825,6 +836,7 @@ export class ComputerCoordinator {
           this.sessionCache.set(ev.session.id, ev.session);
         } else if (ev.type === "computer.session.removed") {
           this.sessionCache.delete(ev.sessionId);
+          this.inspectReads.delete(ev.sessionId);
         }
       });
     }
@@ -842,6 +854,7 @@ export class ComputerCoordinator {
   }
 
   private invalidateSettingsCache(): void {
+    this.inspectReads.clear();
     this.cachedSettings = null;
     this.cachedSensitivePatterns = null;
   }
@@ -1779,6 +1792,7 @@ export class ComputerCoordinator {
     }
 
     this.inspectRevisions.delete(sessionId);
+    this.inspectReads.delete(sessionId);
     this.sensitiveTokensBySession.delete(sessionId);
     this.reviewTokensBySession.delete(sessionId);
     this.secureFocus.delete(sessionId);
@@ -2127,6 +2141,8 @@ export class ComputerCoordinator {
   ): Promise<ComputerControlEnvelope | ComputerInputResult | { ok: true }> {
     const session = this.getSession(sessionId, actor);
 
+    if (envelope.type === "live.status.changed")
+      throw new ComputerError(400, "bad_request", "Only the Host can invalidate Live status");
     if (envelope.type === "stream.ping") return { type: "stream.pong", id: envelope.id };
 
     if (envelope.type === "emergency_stop") {
@@ -2343,11 +2359,10 @@ export class ComputerCoordinator {
     let axDiff: unknown;
 
     if (wantAx) {
-      const prevRev = this.inspectRevisions.get(session.id) ?? 0;
       const inspected = await this.inspect(
         session.id,
         {
-          since: prevRev,
+          since: "latest",
           screenshot: wantFrame ? this.getSettings().advanced.agentScreenshotFormat : "none",
         },
         actor,
@@ -2383,7 +2398,9 @@ export class ComputerCoordinator {
       }
     }
 
-    if (frameSeq === undefined) {
+    // Only an actual inline screenshot needs a Host-issued frame anchor.
+    // A tree-only or failed observation must not advance the vision fence.
+    if (frameSeq === undefined && frameBase64) {
       const prev = this.latestFrameAnchors.get(session.id);
       frameSeq = (prev?.frameSeq ?? 0) + 1;
       captureTsUs = this.now() * 1000;
@@ -2401,7 +2418,7 @@ export class ComputerCoordinator {
     return {
       damageSettledMs: Math.max(0, Math.round((tDone - tStart) * 100) / 100),
       observe: {
-        frameSeq,
+        ...(frameSeq !== undefined ? { frameSeq } : {}),
         ...(captureTsUs !== undefined ? { captureTsUs } : {}),
         geometryEpoch,
         ...(width !== undefined && width > 0 ? { width } : {}),
@@ -2716,6 +2733,35 @@ export class ComputerCoordinator {
     }
   }
 
+  private inspectScope(session: ComputerSession, actor: ComputerActor): string {
+    const { target } = session;
+    // Only compare identity and authorization. Lease expiry renewals, window
+    // titles, and the optional screenshot encoding do not change the AX view.
+    return JSON.stringify([
+      session.targetId,
+      target.kind,
+      target.pid,
+      target.windowId,
+      target.displayId,
+      target.geometryEpoch,
+      target.bounds,
+      target.pixelScale,
+      session.workspaceId,
+      session.agentId,
+      session.mode,
+      session.liveSubMode,
+      session.isolationMode,
+      session.controller.leaseId,
+      session.mode === "live" ? this.liveRunner.getStatus(session.id).liveRunId : null,
+      actor.kind,
+      actor.actorId,
+      actor.liveModel,
+      actor.deviceGrant?.id,
+      actor.agentPrincipal,
+      actor.companionPrincipal,
+    ]);
+  }
+
   async inspect(
     sessionId: string,
     opts: {
@@ -2753,8 +2799,41 @@ export class ComputerCoordinator {
       opts.screenshot ?? (isAutonomousComputerActor(actor) ? settings.advanced.agentScreenshotFormat : "none");
     const protectedAreas = this.protectedAreas(session.target);
     const protectedRead = protectedAreas.length > 0;
-    if (protectedRead || session.mode === "live") await this.ensureLivePrivacy(signal);
-    this.assertSessionViewable(this.getSession(sessionId, actor), actor);
+    const maxElements = opts.maxElements ?? settings.advanced.axMaxElements;
+    const maxDepth = opts.maxDepth ?? settings.advanced.axMaxDepth;
+    const scope = this.inspectScope(session, actor);
+    // Keep the query and caller details out of the per-session cache.
+    const read: InspectRead = {
+      scope: createHash("sha256")
+        .update(JSON.stringify([scope, opts.query || null, maxElements, maxDepth]))
+        .digest("hex"),
+    };
+    // Claim the slot before any await. Concurrent or failed reads have no
+    // baseline, and a late result cannot replace a newer read's safety tables.
+    const previous = this.inspectReads.get(sessionId);
+    this.inspectReads.set(sessionId, read);
+    const baseline = !protectedRead && previous?.scope === read.scope ? previous.baseline : undefined;
+    // Native "latest" is window-scoped. Resolve it and the public numeric
+    // revision only against the last compatible snapshot this caller received.
+    const since =
+      baseline &&
+      (opts.since === "latest" ||
+        opts.since === baseline.snapshotId ||
+        opts.since === baseline.revision ||
+        opts.since === String(baseline.revision))
+        ? baseline.snapshotId
+        : undefined;
+    const assertCurrent = () => {
+      const current = this.getSession(sessionId, actor);
+      this.assertSessionViewable(current, actor);
+      if (this.inspectReads.get(sessionId) !== read || this.inspectScope(current, actor) !== scope) {
+        throw new ComputerError(409, "stale_snapshot", "The selected view changed during inspection.");
+      }
+    };
+    if (protectedRead || session.mode === "live") {
+      await this.ensureLivePrivacy(signal);
+      assertCurrent();
+    }
     const policy = this.privacySync;
     this.touchActivity(sessionId);
 
@@ -2802,9 +2881,9 @@ export class ComputerCoordinator {
               ...(supportsWindowEncoding && screenshotFormat === "jpeg"
                 ? { screenshot_quality: Math.min(95, Math.max(1, settings.advanced.agentJpegQuality)) }
                 : {}),
-              max_elements: opts.maxElements ?? settings.advanced.axMaxElements,
-              max_depth: opts.maxDepth ?? settings.advanced.axMaxDepth,
-              ...(!protectedRead && opts.since !== undefined ? { since: String(opts.since) } : {}),
+              max_elements: maxElements,
+              max_depth: maxDepth,
+              ...(since ? { since } : {}),
               ...(!protectedRead && opts.query ? { query: opts.query } : {}),
             }
           : {
@@ -2824,9 +2903,17 @@ export class ComputerCoordinator {
         );
         const { structured, content } = unwrapAgentToolResult(raw, toolName);
         bounded.throwIfAborted();
-        this.assertSessionViewable(this.getSession(sessionId, actor), actor);
         if (this.privacySync !== policy) {
           throw new ComputerError(409, "privacy_changed", "Screen privacy settings changed.");
+        }
+        assertCurrent();
+        if (
+          isWindowTarget &&
+          ((typeof structured.pid === "number" && structured.pid !== session.target.pid) ||
+            (typeof structured.window_id === "number" && structured.window_id !== session.target.windowId) ||
+            (typeof structured.geometryEpoch === "number" && structured.geometryEpoch !== session.target.geometryEpoch))
+        ) {
+          throw new ComputerError(409, "stale_snapshot", "The driver returned a different window or geometry.");
         }
         const rev = (this.inspectRevisions.get(sessionId) ?? 0) + 1;
         this.inspectRevisions.set(sessionId, rev);
@@ -2847,10 +2934,28 @@ export class ComputerCoordinator {
           : null;
         // An accessibility node can contain an entire document. Never return
         // unlocated text, raw diffs or observations when a mask applies.
-        const diff = protectedRead ? undefined : (structured.diff ?? structured.tree_diff);
         const elements = Array.isArray(structured.elements)
           ? this.normalizeInspectElements(sessionId, structured.elements, session.target.bounds, protectedAreas)
           : undefined;
+        const revision = typeof structured.revision === "number" ? structured.revision : rev;
+        const snapshotId = typeof structured.snapshot_id === "string" ? structured.snapshot_id : undefined;
+        // Delta elements contain only added and changed rows. When a security
+        // check depends on a token or focus, refresh the complete set next time.
+        const sensitive = this.sensitiveTokensBySession.has(sessionId) || this.secureFocus.has(sessionId);
+        const diff = protectedRead || sensitive ? undefined : (structured.diff ?? structured.tree_diff);
+        if (
+          isWindowTarget &&
+          !protectedRead &&
+          !sensitive &&
+          !this.reviewTokensBySession.has(sessionId) &&
+          snapshotId &&
+          snapshotId.toLowerCase() !== "latest" &&
+          elements &&
+          !structured.degraded &&
+          !structured.truncated
+        ) {
+          read.baseline = { revision, snapshotId };
+        }
         const needle = protectedRead ? opts.query?.toLowerCase() : undefined;
         const normalizedElements = needle ? elements?.filter((el) => matchElementText(el, needle)) : elements;
         return {
@@ -2858,9 +2963,13 @@ export class ComputerCoordinator {
           targetId: session.targetId,
           geometryEpoch:
             typeof structured.geometryEpoch === "number" ? structured.geometryEpoch : session.target.geometryEpoch,
-          revision: typeof structured.revision === "number" ? structured.revision : rev,
-          ...(typeof structured.unchanged === "boolean" ? { unchanged: structured.unchanged } : {}),
-          ...(typeof structured.snapshot_id === "string" ? { snapshotId: structured.snapshot_id } : {}),
+          revision,
+          ...(typeof structured.unchanged === "boolean"
+            ? { unchanged: structured.unchanged }
+            : !protectedRead && structured.since_status === "no_change"
+              ? { unchanged: true }
+              : {}),
+          ...(snapshotId ? { snapshotId } : {}),
           appName: session.target.appName,
           ...(normalizedElements !== undefined ? { elements: normalizedElements } : {}),
           ...(!protectedRead && Array.isArray(structured.observations)
@@ -3910,6 +4019,7 @@ export class ComputerCoordinator {
     const lease = this.revokeLeaseInRust({ sessionId: id, reason: "emergency_stop" });
     this.latestFrameAnchors.delete(id);
     this.inspectRevisions.delete(id);
+    this.inspectReads.delete(id);
     this.sensitiveTokensBySession.delete(id);
     this.reviewTokensBySession.delete(id);
     this.secureFocus.delete(id);
@@ -4633,6 +4743,7 @@ export class ComputerCoordinator {
       this.cancelInFlightForSession(sessionId);
       this.latestFrameAnchors.delete(sessionId);
       this.inspectRevisions.delete(sessionId);
+      this.inspectReads.delete(sessionId);
       this.sensitiveTokensBySession.delete(sessionId);
       this.reviewTokensBySession.delete(sessionId);
       this.secureFocus.delete(sessionId);
@@ -4883,17 +4994,18 @@ export class ComputerCoordinator {
           },
           signal,
         );
-        if (res && typeof res.frameBase64 === "string" && res.anchor) {
-          assertFresh();
-          this.latestFrameAnchors.set(sessionId, res.anchor);
-          return {
-            frameBase64: res.frameBase64,
-            mimeType: res.mimeType ?? "image/jpeg",
-            width: res.width,
-            height: res.height,
-            anchor: res.anchor,
-          };
+        if (!res || typeof res.frameBase64 !== "string" || !res.frameBase64 || !res.anchor) {
+          throw new ComputerError(503, "live_capture_failed", "The driver returned no image for the selected target.");
         }
+        assertFresh();
+        this.latestFrameAnchors.set(sessionId, res.anchor);
+        return {
+          frameBase64: res.frameBase64,
+          mimeType: res.mimeType ?? "image/jpeg",
+          width: res.width,
+          height: res.height,
+          anchor: res.anchor,
+        };
       } catch (err) {
         // Only old drivers lack this method. A denied, failed or cancelled
         // masked capture must never turn into a second screenshot request.
@@ -4907,6 +5019,13 @@ export class ComputerCoordinator {
       actor,
       signal,
     );
+    // This legacy fallback delivers only the image. Never diff against an
+    // accompanying accessibility tree that the caller did not receive.
+    if (this.inspectReads.get(sessionId)?.baseline?.revision === inspected.revision)
+      this.inspectReads.delete(sessionId);
+    if (!inspected.screenshotBase64) {
+      throw new ComputerError(503, "live_capture_failed", "The driver returned no image for the selected target.");
+    }
     const prevSeq = this.latestFrameAnchors.get(sessionId)?.frameSeq ?? 0;
     assertFresh();
     const anchor: ComputerFrameAnchor = {
@@ -4917,7 +5036,7 @@ export class ComputerCoordinator {
     };
     this.latestFrameAnchors.set(sessionId, anchor);
     return {
-      frameBase64: inspected.screenshotBase64 ?? "",
+      frameBase64: inspected.screenshotBase64,
       mimeType: inspected.screenshotMime ?? "image/jpeg",
       width: inspected.width ?? Math.max(1, Math.round(session.target.bounds.width)),
       height: inspected.height ?? Math.max(1, Math.round(session.target.bounds.height)),
@@ -5072,6 +5191,48 @@ export class ComputerCoordinator {
       });
     });
     return status;
+  }
+
+  /** One watcher per media fanout. Never retain or forward transcript, audio or frame data. */
+  watchLiveStatus(sessionId: string, notify: () => void): () => void {
+    // A viewer reads the initial snapshot itself. Avoid invalidations for
+    // frame counters, PCM chunks, outgoing instructions or partial deltas.
+    const projection = (status: ComputerLiveRunnerStatus) =>
+      JSON.stringify([
+        status.liveRunId,
+        status.running,
+        status.state,
+        status.effectiveProvider,
+        status.firstFeedbackMs,
+        !!status.lastAssistantText,
+        status.responsesReceived,
+        status.actionsExecuted,
+      ]);
+    let previous = projection(this.liveRunner.getStatus(sessionId));
+    let timer: NodeJS.Timeout | undefined;
+    let lastSent = -Infinity;
+    const emit = () => {
+      timer = undefined;
+      lastSent = performance.now();
+      notify();
+    };
+    const changed = (status: ComputerLiveRunnerStatus) => {
+      const key = projection(status);
+      if (key === previous) return;
+      // stop() retires the run before emitting its final idle notification.
+      const current = this.liveRunner.getStatus(sessionId);
+      if (current.liveRunId !== status.liveRunId && (current.liveRunId || status.state !== "idle")) return;
+      previous = key;
+      if (timer) return;
+      const delay = 150 - (performance.now() - lastSent);
+      if (delay > 0) timer = setTimeout(emit, delay).unref();
+      else emit();
+    };
+    this.liveStatusListeners.set(sessionId, changed);
+    return () => {
+      clearTimeout(timer);
+      if (this.liveStatusListeners.get(sessionId) === changed) this.liveStatusListeners.delete(sessionId);
+    };
   }
 
   getLiveLoopStatus(sessionId: string, actor: ComputerActor): ComputerLiveRunnerStatus {
@@ -5333,6 +5494,7 @@ export class ComputerCoordinator {
     this.sessionStreams.clear();
     this.sessionCache.clear();
     this.activeRecording = null;
+    this.inspectReads.clear();
     this.inspectRevisions.clear();
     this.sensitiveTokensBySession.clear();
     this.reviewTokensBySession.clear();
@@ -5923,6 +6085,7 @@ export class ComputerCoordinator {
 
   private cancelInFlightForSession(sessionId: string): void {
     this.lastLiveAction.delete(sessionId);
+    this.inspectReads.delete(sessionId);
     const set = this.inFlightControllers.get(sessionId);
     if (!set) return;
     for (const ctrl of set) {

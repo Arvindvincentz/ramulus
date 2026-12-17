@@ -27,6 +27,7 @@ import type {
   EffectiveLiveRunnerProvider,
   LiveCredentialSlot,
 } from "./live-credentials.ts";
+import { LiveFeedback, type LiveFeedbackRef } from "./live-feedback.ts";
 import { LiveTimingWindow } from "./telemetry.ts";
 
 export type LiveRealtimeProviderKind = "openai_realtime" | "gemini_live" | "open_vlm";
@@ -67,7 +68,7 @@ export interface LiveRealtimeActionEvent {
   reason?: string | undefined;
 }
 
-export type LiveRealtimeOutputEvent =
+type LiveRealtimePayload =
   | { type: "connected"; sessionId: string; provider: LiveRealtimeProviderKind; model: string }
   | {
       type: "audio_delta";
@@ -92,6 +93,8 @@ export type LiveRealtimeOutputEvent =
   | { type: "interrupted"; reason: LiveRealtimeInterruptReason; source: "client" | "server" }
   | { type: "error"; code: string; message: string; retryable?: boolean | undefined }
   | { type: "closed"; code?: number | undefined; reason?: string | undefined };
+
+export type LiveRealtimeOutputEvent = LiveRealtimePayload & LiveFeedbackRef;
 
 export interface LiveRealtimeToolDefinition {
   name: string;
@@ -122,7 +125,7 @@ export interface LiveRealtimeSession {
   readonly state: "connecting" | "open" | "closing" | "closed";
   sendVideoFrame(frame: LiveRealtimeVideoFrame): Promise<void>;
   sendAudioChunk(chunk: LiveRealtimeAudioChunk): Promise<void>;
-  sendText(text: string, opts?: { endOfTurn?: boolean }): Promise<void>;
+  sendText(text: string, opts?: { endOfTurn?: boolean; requestId?: string }): Promise<void>;
   sendToolResult(result: LiveRealtimeToolResultInput): Promise<void>;
   interrupt(reason: LiveRealtimeInterruptReason): Promise<void>;
   onEvent(listener: (event: LiveRealtimeOutputEvent) => void): () => void;
@@ -482,6 +485,7 @@ class WsRealtimeSession implements LiveRealtimeSession {
   #previousSample: number | null = null;
   #samplePhase = 1;
   #responseId: string | null = null;
+  readonly #requestIds = new Map<string, string>();
   readonly #retiredResponses = new Set<string>();
 
   constructor(config: LiveRealtimeSessionConfig, ws: WebSocket) {
@@ -530,14 +534,15 @@ class WsRealtimeSession implements LiveRealtimeSession {
     });
   }
 
-  #retireResponse() {
-    if (!this.#responseId) return;
-    this.#retiredResponses.add(this.#responseId);
+  #retireResponse(id = this.#responseId) {
+    if (!id) return;
+    this.#requestIds.delete(id);
+    this.#retiredResponses.add(id);
     if (this.#retiredResponses.size > 128) {
       const first = this.#retiredResponses.values().next().value;
       if (first) this.#retiredResponses.delete(first);
     }
-    this.#responseId = null;
+    if (this.#responseId === id) this.#responseId = null;
   }
 
   #emit(ev: LiveRealtimeOutputEvent): void {
@@ -682,10 +687,26 @@ class WsRealtimeSession implements LiveRealtimeSession {
     const response = msg.response as Record<string, unknown> | undefined;
     const responseId =
       typeof msg.response_id === "string" ? msg.response_id : typeof response?.id === "string" ? response.id : null;
-    if (responseId && this.#retiredResponses.has(responseId)) return;
+    if (responseId && (responseId.length > 256 || this.#retiredResponses.has(responseId))) return;
+    const metadata = response?.metadata as Record<string, unknown> | undefined;
+    const token = metadata?.ramulus_request;
+    const known = responseId ? this.#requestIds.get(responseId) : undefined;
+    const requestId =
+      known ??
+      (typeof token === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(token)
+        ? token
+        : undefined);
+    const ref = { responseId: responseId ?? undefined, requestId };
     switch (type) {
       case "response.created":
         this.#responseId = responseId;
+        if (responseId && requestId && !known) {
+          if (this.#requestIds.size >= 64) {
+            const oldest = this.#requestIds.keys().next().value;
+            if (oldest) this.#requestIds.delete(oldest);
+          }
+          this.#requestIds.set(responseId, requestId);
+        }
         break;
       case "session.created":
         break;
@@ -702,6 +723,7 @@ class WsRealtimeSession implements LiveRealtimeSession {
       case "response.output_audio.delta": {
         if (typeof msg.delta === "string" && msg.delta) {
           this.#emit({
+            ...ref,
             type: "audio_delta",
             pcm16Base64: msg.delta,
             sampleRateHz: this.#outputSampleRateHz,
@@ -715,7 +737,7 @@ class WsRealtimeSession implements LiveRealtimeSession {
       case "response.text.delta":
       case "response.output_text.delta": {
         if (typeof msg.delta === "string" && msg.delta) {
-          this.#emit({ type: "transcript_delta", role: "assistant", delta: msg.delta });
+          this.#emit({ ...ref, type: "transcript_delta", role: "assistant", delta: msg.delta });
         }
         break;
       }
@@ -765,15 +787,15 @@ class WsRealtimeSession implements LiveRealtimeSession {
         const entry = this.#activeCalls.get(callId);
         const toolName = (typeof msg.name === "string" && msg.name) || entry?.toolName || "unknown";
         const rawArgs = typeof msg.arguments === "string" ? msg.arguments : (entry?.argsBuffer ?? "");
-        this.#emit({ type: "action", phase: "ready", callId, toolName, args: parseArgsObject(rawArgs) });
+        this.#emit({ ...ref, type: "action", phase: "ready", callId, toolName, args: parseArgsObject(rawArgs) });
         break;
       }
       case "response.done": {
         const responseObj = msg.response as Record<string, unknown> | undefined;
-        if (!responseId || responseId === this.#responseId) this.#responseId = null;
+        this.#retireResponse(responseId);
         if (responseObj?.status === "cancelled") {
           this.#cancelCalls("server_cancelled");
-          this.#emit({ type: "interrupted", reason: "user_cancel", source: "server" });
+          this.#emit({ ...ref, type: "interrupted", reason: "user_cancel", source: "server" });
         } else if (responseObj?.status === "failed" || responseObj?.status === "incomplete") {
           const details = responseObj?.status_details as { error?: { code?: string; message?: string } } | undefined;
           this.#emit({
@@ -783,7 +805,7 @@ class WsRealtimeSession implements LiveRealtimeSession {
             retryable: false,
           });
         } else {
-          this.#emit({ type: "turn_complete" });
+          this.#emit({ ...ref, type: "turn_complete" });
         }
         break;
       }
@@ -1037,13 +1059,17 @@ class WsRealtimeSession implements LiveRealtimeSession {
     });
   }
 
-  async sendText(text: string, opts?: { endOfTurn?: boolean }): Promise<void> {
+  async sendText(text: string, opts?: { endOfTurn?: boolean; requestId?: string }): Promise<void> {
     if (this.provider === "openai_realtime") {
       this.#sendJson({
         type: "conversation.item.create",
         item: { type: "message", role: "user", content: [{ type: "input_text", text }] },
       });
-      if (opts?.endOfTurn !== false) this.#sendJson({ type: "response.create" });
+      if (opts?.endOfTurn !== false)
+        this.#sendJson({
+          type: "response.create",
+          ...(opts?.requestId ? { response: { metadata: { ramulus_request: opts.requestId } } } : {}),
+        });
       return;
     }
     if (this.provider === "gemini_live") {
@@ -1206,7 +1232,7 @@ interface ActiveLiveLoop {
   realtimeSession: LiveRealtimeSession | null;
   unsubscribeRealtime: (() => void) | null;
   pumpTimer: NodeJS.Timeout | null;
-  pumpInFlight: boolean;
+  pump: AbortController | null;
   stopping: boolean;
   failingOver: boolean;
   transcriptTurnBuf: string;
@@ -1220,7 +1246,7 @@ interface ActiveLiveLoop {
   lastSentAt?: number;
   consecutiveFailures: number;
   timings: LiveTimingWindow;
-  inputStarted?: number;
+  feedback: LiveFeedback;
   pendingChange?: { time: number; digest: string; epoch: number };
   lastFrame: {
     frameBase64: string;
@@ -1269,6 +1295,9 @@ export class ComputerLiveRunnerManager {
   private readonly onStatusChange: ComputerLiveRunnerManagerOptions["onStatusChange"];
   private readonly onAudioOutput: ComputerLiveRunnerManagerOptions["onAudioOutput"];
   private readonly loops = new Map<string, ActiveLiveLoop>();
+  // A paused or replaced run can still be unwinding a native capture or socket write.
+  // Keep just the newest wake-up for this session, never a queue of frames.
+  private readonly visionInFlight = new Map<string, { resume?: () => void }>();
 
   constructor(options: ComputerLiveRunnerManagerOptions) {
     this.bridge = options.bridge;
@@ -1288,7 +1317,9 @@ export class ComputerLiveRunnerManager {
 
   getStatus(sessionId: string): ComputerLiveRunnerStatus {
     const loop = this.loops.get(sessionId);
-    return loop ? cloneStatus(loop.status) : defaultIdleStatus(sessionId);
+    if (!loop) return defaultIdleStatus(sessionId);
+    loop.status.feedbackCoverage = loop.feedback.coverage();
+    return cloneStatus(loop.status);
   }
 
   getLatestFrame(sessionId: string): ActiveLiveLoop["lastFrame"] {
@@ -1377,6 +1408,8 @@ export class ComputerLiveRunnerManager {
     loop.status.lastFrameSeq = frame.anchor.frameSeq;
     let resultRecorded = false;
     let answered = false;
+    let requestId: string | undefined;
+    const register = () => (requestId ??= loop.feedback.begin("standard", started));
     return {
       frame,
       assertCurrent,
@@ -1384,6 +1417,7 @@ export class ComputerLiveRunnerManager {
       accepted: () => {
         if (!this.isCurrent(loop) || resultRecorded) return;
         resultRecorded = true;
+        if (!turn.signal.aborted) register();
         loop.status.framesSent++;
         loop.status.instructionsSent = (loop.status.instructionsSent ?? 0) + 1;
         this.emitStatus(loop);
@@ -1395,11 +1429,10 @@ export class ComputerLiveRunnerManager {
         this.emitStatus(loop);
       },
       responded: () => {
-        if (!this.isCurrent(loop) || answered || turn.signal.aborted) return;
+        if (!this.isCurrent(loop) || answered || turn.signal.aborted || (resultRecorded && !requestId)) return;
         answered = true;
         loop.status.responsesReceived = (loop.status.responsesReceived ?? 0) + 1;
-        loop.status.firstFeedbackMs = Math.round(performance.now() - started);
-        loop.status.timings = loop.timings.record("feedback", performance.now() - started);
+        this.recordFeedback(loop, loop.feedback.standard(register()));
         this.emitStatus(loop);
       },
     };
@@ -1434,11 +1467,11 @@ export class ComputerLiveRunnerManager {
         await this.interrupt(sessionId, "vad_speech_onset");
       if (this.activeRun(sessionId, input.liveRunId).realtimeSession !== rt)
         throw this.makeError(409, "live_provider_changed", "The connection changed.");
+      const requestId = loop.feedback.begin(rt.provider === "openai_realtime" ? "tagged" : "text");
       try {
-        loop.inputStarted = performance.now();
-        await rt.sendText(input.text, { endOfTurn: true });
+        await rt.sendText(input.text, { endOfTurn: true, ...(rt.provider === "openai_realtime" ? { requestId } : {}) });
       } catch {
-        delete loop.inputStarted;
+        loop.feedback.miss(requestId);
         loop.status.sendFailures = (loop.status.sendFailures ?? 0) + 1;
         throw this.makeError(503, "outcome_unknown", "Unable to confirm delivery of the Live instruction.");
       }
@@ -1452,20 +1485,19 @@ export class ComputerLiveRunnerManager {
     return cloneStatus(loop.status);
   }
 
-  private firstFeedback(loop: ActiveLiveLoop): void {
-    if (loop.inputStarted === undefined) return;
-    const elapsed = performance.now() - loop.inputStarted;
-    delete loop.inputStarted;
+  private recordFeedback(loop: ActiveLiveLoop, elapsed: number | undefined): void {
+    if (elapsed === undefined) return;
     loop.status.firstFeedbackMs = Math.round(elapsed);
     loop.status.timings = loop.timings.record("feedback", elapsed);
   }
 
   markSpeechStart(sessionId: string, runId: string) {
     const loop = this.loops.get(sessionId);
-    if (loop && loop.status.liveRunId === runId && this.canPump(loop)) loop.inputStarted = performance.now();
+    if (loop && loop.status.liveRunId === runId && this.canPump(loop)) loop.feedback.begin("speech");
   }
 
   private emitStatus(loop: ActiveLiveLoop): void {
+    loop.status.feedbackCoverage = loop.feedback.coverage();
     try {
       this.onStatusChange?.(cloneStatus(loop.status));
     } catch {
@@ -1576,7 +1608,7 @@ export class ComputerLiveRunnerManager {
       realtimeSession: null,
       unsubscribeRealtime: null,
       pumpTimer: null,
-      pumpInFlight: false,
+      pump: null,
       stopping: false,
       failingOver: false,
       transcriptTurnBuf: "",
@@ -1589,6 +1621,7 @@ export class ComputerLiveRunnerManager {
       lastFrame: null,
       consecutiveFailures: 0,
       timings: new LiveTimingWindow(),
+      feedback: new LiveFeedback(),
     };
 
     this.bridge.getSession(sessionId, loop.actor);
@@ -1690,6 +1723,7 @@ export class ComputerLiveRunnerManager {
     provider: LiveRealtimeProviderKind,
   ): void {
     loop.unsubscribeRealtime?.();
+    loop.feedback.newConnection();
     loop.unsubscribeRealtime = rtSession.onEvent((event) => {
       if (!this.isCurrent(loop) || !loop.status.running || loop.realtimeSession !== rtSession) return;
       if (loop.status.state === "paused" && event.type !== "closed") return;
@@ -1702,33 +1736,34 @@ export class ComputerLiveRunnerManager {
           break;
         }
         case "audio_delta": {
-          this.firstFeedback(loop);
-          const channel = loop.audio;
+          const encoded = event.pcm16Base64 || event.opusBase64;
           if (
-            channel &&
-            loop.status.liveRunId &&
-            event.pcm16Base64 &&
-            event.pcm16Base64.length <= 1_048_576 &&
-            (event.channels ?? 1) === 1 &&
-            event.sampleRateHz >= 8000 &&
-            event.sampleRateHz <= 48000
-          ) {
-            const bytes = Buffer.from(event.pcm16Base64, "base64");
-            if (bytes.length % 2 === 0) {
-              try {
-                for (let i = 0; i < bytes.length; i += 4096) {
-                  channel.send({
-                    type: "live.audio.output",
-                    liveRunId: loop.status.liveRunId,
-                    channelId: channel.channelId,
-                    seq: channel.seq++,
-                    sampleRateHz: event.sampleRateHz,
-                    pcm16: bytes.subarray(i, i + 4096).toString("base64"),
-                  });
-                }
-              } catch {
-                this.resetAudio(loop, "closed");
+            !encoded ||
+            encoded.length > 1_048_576 ||
+            (event.channels ?? 1) !== 1 ||
+            !Number.isInteger(event.sampleRateHz) ||
+            event.sampleRateHz < 8000 ||
+            event.sampleRateHz > 48000
+          )
+            break;
+          const bytes = Buffer.from(encoded, "base64");
+          if (!bytes.length || (event.pcm16Base64 && bytes.length % 2) || bytes.toString("base64") !== encoded) break;
+          this.recordFeedback(loop, loop.feedback.first(event));
+          const channel = loop.audio;
+          if (channel && loop.status.liveRunId && event.pcm16Base64) {
+            try {
+              for (let i = 0; i < bytes.length; i += 4096) {
+                channel.send({
+                  type: "live.audio.output",
+                  liveRunId: loop.status.liveRunId,
+                  channelId: channel.channelId,
+                  seq: channel.seq++,
+                  sampleRateHz: event.sampleRateHz,
+                  pcm16: bytes.subarray(i, i + 4096).toString("base64"),
+                });
               }
+            } catch {
+              this.resetAudio(loop, "closed");
             }
           }
           loop.status.audioChunksReturned = (loop.status.audioChunksReturned ?? 0) + 1;
@@ -1747,7 +1782,7 @@ export class ComputerLiveRunnerManager {
           break;
         }
         case "transcript_delta": {
-          if (event.role === "assistant" && event.delta.trim()) this.firstFeedback(loop);
+          if (event.role === "assistant" && event.delta.trim()) this.recordFeedback(loop, loop.feedback.first(event));
           if (event.final) {
             loop.transcriptTurnBuf = "";
             loop.status.lastTranscript = event.delta.trim().slice(0, 2000) || loop.status.lastTranscript;
@@ -1771,7 +1806,6 @@ export class ComputerLiveRunnerManager {
               this.failLoop(loop, "live_tool_limit");
               break;
             }
-            this.firstFeedback(loop);
           }
           if (event.phase === "begin") {
             loop.pendingCalls.add(event.callId);
@@ -1802,7 +1836,7 @@ export class ComputerLiveRunnerManager {
           // A provider can cancel its previous response while the user is
           // still speaking. Only a hard takeover suspends the whole session.
           if (event.source === "client") break;
-          this.cancelTurn(loop);
+          this.cancelTurn(loop, event.reason === "barge_in", event.requestId);
           if (event.reason === "physical_preempt" || event.reason === "emergency_stop") {
             loop.status.state = "paused";
             this.stopVisionPump(loop);
@@ -1813,12 +1847,15 @@ export class ComputerLiveRunnerManager {
           break;
         }
         case "turn_complete": {
+          const result = loop.feedback.complete(event);
+          if (!result) break;
+          this.recordFeedback(loop, result.elapsed);
           loop.status.responsesReceived = (loop.status.responsesReceived ?? 0) + 1;
           loop.transcriptTurnBuf = "";
           if (loop.status.state === "speaking" || loop.status.state === "acting") {
             loop.status.state = "listening";
-            this.emitStatus(loop);
           }
+          this.emitStatus(loop);
           break;
         }
         case "error": {
@@ -1914,26 +1951,24 @@ export class ComputerLiveRunnerManager {
     this.stopVisionPump(loop);
     if (loop.status.effectiveProvider === "standard_agent") return;
     const intervalMs = Math.max(66, Math.round(1000 / loop.maxFps));
-    const scheduleNext = () => {
-      if (!this.canPump(loop) || loop.failingOver) {
-        return;
-      }
-      loop.pumpTimer = setTimeout(() => {
-        loop.pumpTimer = null;
-        void tick();
-      }, intervalMs);
-      loop.pumpTimer.unref?.();
-    };
+    const pump = new AbortController();
+    loop.pump = pump;
+    const active = () => !pump.signal.aborted && !loop.failingOver && this.canPump(loop);
     const tick = async () => {
-      if (!this.canPump(loop) || loop.pumpInFlight) {
+      if (!active()) return;
+      const pending = this.visionInFlight.get(loop.sessionId);
+      if (pending) {
+        pending.resume = tick;
         return;
       }
-      loop.pumpInFlight = true;
+      const flight: { resume?: () => void } = {};
+      this.visionInFlight.set(loop.sessionId, flight);
+      const started = performance.now();
       try {
-        await this.pumpSingleFrame(loop);
-        loop.consecutiveFailures = 0;
+        await this.pumpSingleFrame(loop, pump.signal);
+        if (active()) loop.consecutiveFailures = 0;
       } catch (error) {
-        if (!this.canPump(loop) || loop.failingOver) return;
+        if (!active()) return;
         const reason = error as { code?: string; status?: number };
         if (reason.code !== "live_send_failed") loop.status.captureFailures = (loop.status.captureFailures ?? 0) + 1;
         if (
@@ -1945,8 +1980,19 @@ export class ComputerLiveRunnerManager {
           this.failLoop(loop, reason.code ?? "live_capture_failed");
         }
       } finally {
-        loop.pumpInFlight = false;
-        scheduleNext();
+        this.visionInFlight.delete(loop.sessionId);
+        if (flight.resume) {
+          queueMicrotask(flight.resume);
+        } else if (active()) {
+          // Pace from this capture's start. A slow frame consumes its budget
+          // and yields to the event loop once, without replaying missed ticks.
+          const wait = Math.max(0, Math.ceil(started + intervalMs - performance.now()));
+          loop.pumpTimer = setTimeout(() => {
+            loop.pumpTimer = null;
+            void tick();
+          }, wait);
+          loop.pumpTimer.unref?.();
+        }
       }
     };
     // Kick initial capture right away without blocking `start()`.
@@ -1956,6 +2002,8 @@ export class ComputerLiveRunnerManager {
   }
 
   private stopVisionPump(loop: ActiveLiveLoop): void {
+    loop.pump?.abort("live_vision_stopped");
+    loop.pump = null;
     if (loop.pumpTimer) {
       clearTimeout(loop.pumpTimer);
       loop.pumpTimer = null;
@@ -1977,16 +2025,10 @@ export class ComputerLiveRunnerManager {
     );
   }
 
-  private async pumpSingleFrame(loop: ActiveLiveLoop): Promise<void> {
-    if (!this.canPump(loop)) return;
+  private async pumpSingleFrame(loop: ActiveLiveLoop, signal: AbortSignal): Promise<void> {
     const started = performance.now();
-    const frame = await this.bridge.getAiVisionFrame(
-      loop.sessionId,
-      { maxEdge: loop.maxEdge },
-      loop.actor,
-      loop.abort.signal,
-    );
-    if (!this.canPump(loop)) return;
+    const frame = await this.bridge.getAiVisionFrame(loop.sessionId, { maxEdge: loop.maxEdge }, loop.actor, signal);
+    if (signal.aborted || !this.canPump(loop)) return;
 
     loop.status.lastCaptureMs = Math.round(performance.now() - started);
     loop.status.timings = loop.timings.record("capture", performance.now() - started);
@@ -2025,10 +2067,11 @@ export class ComputerLiveRunnerManager {
           anchor: frame.anchor,
         })
         .catch(() => {
+          if (signal.aborted) return;
           loop.status.sendFailures = (loop.status.sendFailures ?? 0) + 1;
           throw this.makeError(503, "live_send_failed", "Realtime screen delivery failed.");
         });
-      if (!this.canPump(loop) || rt !== loop.realtimeSession) return;
+      if (signal.aborted || !this.canPump(loop) || rt !== loop.realtimeSession) return;
       loop.status.framesSent += 1;
       loop.lastSentAt = this.now();
       loop.lastDigest = digest;
@@ -2043,12 +2086,13 @@ export class ComputerLiveRunnerManager {
   private async handleRealtimeAction(
     loop: ActiveLiveLoop,
     rtSession: LiveRealtimeSession,
-    event: LiveRealtimeActionEvent,
+    event: LiveRealtimeActionEvent & LiveFeedbackRef,
     turn: AbortController,
   ): Promise<void> {
     if (!this.canPump(loop) || loop.realtimeSession !== rtSession) {
       return;
     }
+    this.recordFeedback(loop, loop.feedback.first(event));
     loop.status.state = "acting";
     this.emitStatus(loop);
 
@@ -2375,7 +2419,8 @@ export class ComputerLiveRunnerManager {
     loop.cancelledCalls.add(id);
   }
 
-  private cancelTurn(loop: ActiveLiveLoop): void {
+  private cancelTurn(loop: ActiveLiveLoop, keepSpeech = false, requestId?: string): void {
+    loop.feedback.cancel(keepSpeech, requestId);
     this.resetAudio(loop, "clear");
     delete loop.pendingChange;
     for (const callId of loop.pendingCalls) this.ignoreCall(loop, callId);
@@ -2396,7 +2441,7 @@ export class ComputerLiveRunnerManager {
     if (correction && loop.status.state !== "acting" && loop.status.state !== "speaking") {
       return cloneStatus(loop.status);
     }
-    this.cancelTurn(loop);
+    this.cancelTurn(loop, correction);
     loop.status.state = correction ? "listening" : "paused";
     if (!correction) {
       this.stopVisionPump(loop);
@@ -2444,6 +2489,8 @@ export class ComputerLiveRunnerManager {
     loop.unsubscribeRealtime = null;
     const rt = loop.realtimeSession;
     loop.realtimeSession = null;
+    loop.feedback.cancel();
+    loop.status.feedbackCoverage = loop.feedback.coverage();
     const snapshot = cloneStatus(loop.status);
     this.emitStatus(loop);
     if (rt) await rt.close("live_runner_stopped").catch(() => {});

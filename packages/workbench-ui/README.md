@@ -156,6 +156,8 @@ Starting or restarting sharing leaves the microphone off. Enable it from the Liv
 
 While viewing, use **Start Live** in the top controls. The Live toolbar, captions and instruction field appear below the window only during sharing. On short screens, use the keyboard button to open the instruction field. **Stop Live** returns to viewing and removes the toolbar. During recovery the last frame stays available for reference. Retry checks the connection without starting Live.
 
+Visible Live views refresh on the first response or a change in runner state. The view combines changes received during a status request into one follow-up read. If notifications keep arriving, two consecutive reads that agree on the run and sharing state let the view show the newer result while it continues to refresh. Hidden views stop reading and fetch the current state when shown again.
+
 During Live sharing, open **Controls → Connection & quality → Live stream telemetry** on desktop or **More actions** in the touch gesture dock. Diagnostics temporarily make room by hiding the instruction field and collapsing the gesture dock. Emergency stop clears the last frame and the loading indicator. Inspecting the session status remains possible.
 
 Computer settings keep action speed separate from confirmation. Instructions and memory contain only text the operator enters. They are saved locally per Host, data epoch, grant and workspace and apply at the next explicit Live start. Clearing memory preserves earlier conversations and their attachments.

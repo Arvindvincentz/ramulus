@@ -460,6 +460,38 @@ describe("Live provider wire protocol on loopback", () => {
     await client.close();
   });
 
+  it("carries only a fresh token across OpenAI create, deltas and completion", async () => {
+    const { send, connecting, received } = await receiver("openai_realtime");
+    send({ type: "session.updated", session: { id: "test-session" } });
+    const client = await connecting;
+    const events: LiveRealtimeOutputEvent[] = [];
+    client.onEvent((event) => events.push(event));
+    const requestId = "f0b8cf38-c38a-4fba-9eeb-c068ce329954";
+    await client.sendText("Inspect the report", { requestId });
+    await vi.waitFor(() =>
+      expect(received.at(-1)).toEqual({
+        type: "response.create",
+        response: { metadata: { ramulus_request: requestId } },
+      }),
+    );
+    const response = { id: "r1", metadata: { ramulus_request: requestId } };
+    send({ type: "response.created", response });
+    send({ type: "response.output_text.delta", response_id: "r1", delta: "one" });
+    send({ type: "response.done", response: { id: "r1", status: "completed" } });
+    send({ type: "response.done", response });
+    send({ type: "response.output_text.delta", response_id: "r1", delta: "late" });
+    send({ type: "response.output_text.delta", response_id: "r2", delta: "two" });
+    send({ type: "response.done", response: { ...response, id: "r2" } });
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "turn_complete", responseId: "r2" }));
+    expect(events).toMatchObject([
+      { type: "transcript_delta", responseId: "r1", requestId, delta: "one" },
+      { type: "turn_complete", responseId: "r1", requestId },
+      { type: "transcript_delta", responseId: "r2", delta: "two" },
+      { type: "turn_complete", responseId: "r2", requestId },
+    ]);
+    await client.close();
+  });
+
   it("waits for Gemini setup and keeps the image, mono PCM, captions and voice response in the negotiated format", async () => {
     const { send, connecting, received } = await receiver("gemini_live");
     expect(received[0]).toMatchObject({
@@ -529,7 +561,10 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     expect(check).toHaveBeenCalledTimes(2);
   });
 
-  function liveHarness(factory?: LiveRealtimeAdapterFactory) {
+  function liveHarness(
+    factory?: LiveRealtimeAdapterFactory,
+    env: NodeJS.ProcessEnv = { OPEN_VLM_ENDPOINT_URL: "ws://fake.invalid" },
+  ) {
     const ipc = new FakeIpcClient();
     const { repo } = createFakeRepo();
     const handles: MockRealtimeHandle[] = [];
@@ -538,7 +573,7 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       ipc: ipc as unknown as PersistentIpcClient,
       dataDir: null,
       platform: "darwin",
-      liveCredentialsEnv: { OPEN_VLM_ENDPOINT_URL: "ws://fake.invalid" },
+      liveCredentialsEnv: env,
       liveCredentialsEnvFilePath: null,
       liveAdapterFactory:
         factory ??
@@ -579,6 +614,97 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     await coordinator.getAiVisionFrame(id, { forceFresh: true }, HUMAN_ACTOR);
     expect(spy.mock.calls.at(-1)?.[0]).not.toHaveProperty("streamId");
     coordinator.unregisterSessionStream(id);
+  });
+
+  describe("realtime frame cadence", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("spends capture and send time inside the period, skipping missed ticks after a stall", async () => {
+      vi.useFakeTimers();
+      const { coordinator, ipc, handles, open } = liveHarness();
+      const { id } = await open();
+      const start = performance.now();
+      const times: number[] = [];
+      const original = ipc.aiVisionFrame.bind(ipc);
+      vi.spyOn(ipc, "aiVisionFrame").mockImplementation(async (params) => {
+        times.push(performance.now() - start);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return original(params);
+      });
+      await coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
+      const write = vi.spyOn(handles[0]!.session, "sendVideoFrame").mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, times.length === 2 ? 420 : 20));
+      });
+      await vi.advanceTimersByTimeAsync(670);
+      expect(times).toEqual([0, 200]);
+      await vi.advanceTimersByTimeAsync(205);
+      expect(times).toEqual([0, 200, 671, 871]);
+      expect(write).toHaveBeenCalledTimes(3);
+      await coordinator.stopLiveLoop(id, HUMAN_ACTOR);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(times).toHaveLength(4);
+      expect(write).toHaveBeenCalledTimes(3);
+    });
+
+    it.each(["resume", "restart"])("waits for a retired capture before %s and discards its pixels", async (mode) => {
+      vi.useFakeTimers();
+      const { coordinator, handles, open } = liveHarness();
+      const { id } = await open();
+      const gate = deferred<void>();
+      const original = coordinator.getAiVisionFrame.bind(coordinator);
+      const capture = vi.spyOn(coordinator, "getAiVisionFrame").mockImplementationOnce(async (...args) => {
+        const frame = await original(...args);
+        await gate.promise;
+        return frame;
+      });
+      const start = () => coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
+      await start();
+      await vi.advanceTimersByTimeAsync(0);
+      if (mode === "restart") await start();
+      else {
+        for (let i = 0; i < 3; i++) {
+          await coordinator.liveRunner.interrupt(id);
+          coordinator.liveRunner.resume(id);
+        }
+      }
+      await vi.advanceTimersByTimeAsync(500);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture.mock.calls[0]?.[3]?.aborted).toBe(true);
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(capture).toHaveBeenCalledTimes(3);
+      expect(handles.flatMap((handle) => handle.frames.map((frame) => frame.anchor?.frameSeq))).toEqual([102, 103]);
+      expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({ framesCaptured: 2, captureFailures: 0 });
+    });
+
+    it("ignores a retired socket error, preserves the static heartbeat and stays idle in standard mode", async () => {
+      vi.useFakeTimers();
+      const { coordinator, ipc, handles, open } = liveHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      const gate = deferred<void>();
+      const capture = vi.spyOn(ipc, "aiVisionFrame");
+      await coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
+      const write = vi.spyOn(handles[0]!.session, "sendVideoFrame").mockImplementationOnce(async () => {
+        await gate.promise;
+        throw new Error("retired");
+      });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(write).toHaveBeenCalledOnce();
+      await coordinator.liveRunner.interrupt(id);
+      coordinator.liveRunner.resume(id);
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({ framesSent: 1, sendFailures: 0 });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR).framesSent).toBe(2);
+      await coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+      capture.mockClear();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(capture).not.toHaveBeenCalled();
+    });
   });
 
   it("suppresses unchanged pixels despite advancing frame IDs and shuts down on a permission denial", async () => {
@@ -909,6 +1035,198 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     await expect(queued).rejects.toBeDefined();
     expect(ipc.rpcCalls.filter((x) => x.method === "input.pointer")).toHaveLength(1);
     expect(coordinator.getSession(id).preempted).toBe(true);
+  });
+
+  async function feedbackRun(keyed = false) {
+    const { coordinator, handles, open } = liveHarness(undefined, keyed ? { OPENAI_API_KEY: "test-token" } : undefined);
+    const { id } = await open();
+    const { liveRunId } = await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+    const rt = handles[0]!;
+    const sent = vi.spyOn(rt.session, "sendText");
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const send = async (commandId: string) => {
+      await coordinator.sendLiveInstruction(id, { liveRunId: liveRunId!, text: "Question", commandId }, HUMAN_ACTOR);
+      return sent.mock.calls.at(-1)?.[1]?.requestId;
+    };
+    return { coordinator, id, rt, now, send, status: () => coordinator.getLiveLoopStatus(id, HUMAN_ACTOR) };
+  }
+
+  it.each([false, true])("correlates interleaved feedback once per request, reversed = %s", async (reversed) => {
+    const { rt, now, send, status } = await feedbackRun(true);
+    const a = await send("private-command-A");
+    now.mockReturnValue(80);
+    const b = await send("private-command-B");
+    expect(a).toHaveLength(36);
+    expect(b).not.toBe(a);
+    expect(a).not.toContain("private-command");
+    const first = { responseId: "one", requestId: reversed ? b : a };
+    const second = { responseId: "two", requestId: reversed ? a : b };
+    now.mockReturnValue(120);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "Yes", ...first });
+    rt.emit({ type: "audio_delta", pcm16Base64: "AQA=", sampleRateHz: 24000, ...first });
+    rt.emit({ type: "turn_complete", ...first });
+    rt.emit({ type: "turn_complete", ...first });
+    now.mockReturnValue(240);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "Second", responseId: second.responseId });
+    now.mockReturnValue(500);
+    rt.emit({ type: "turn_complete", ...second });
+    expect(status()).toMatchObject({
+      responsesReceived: 2,
+      firstFeedbackMs: reversed ? 240 : 160,
+      timings: { feedback: { samples: 2, p50Ms: reversed ? 40 : 120, p95Ms: reversed ? 240 : 160 } },
+      feedbackCoverage: { matched: 2, estimated: 0, pending: 0, cancelled: 0, missing: 0 },
+    });
+    expect(JSON.stringify(status())).not.toContain(a);
+    expect(JSON.stringify(status())).not.toContain("private-command");
+  });
+
+  it.each([false, true])("ignores previous response tails across the next input, tagged = %s", async (tagged) => {
+    const { rt, now, send, status } = await feedbackRun(tagged);
+    const a = await send("first");
+    const first = tagged ? { requestId: a, responseId: "one" } : {};
+    now.mockReturnValue(35);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "First", ...first });
+    now.mockReturnValue(80);
+    const b = await send("second");
+    now.mockReturnValue(100);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: " tail", ...first });
+    rt.emit({ type: "turn_complete", ...(tagged ? { responseId: "one" } : {}) });
+    if (tagged) {
+      rt.emit({ type: "turn_complete" });
+      rt.emit({ type: "interrupted", source: "server", reason: "user_cancel", ...first });
+      rt.emit({ type: "turn_complete", responseId: "unrelated" });
+      rt.emit({ type: "transcript_delta", role: "assistant", delta: "unrelated" });
+    }
+    expect(status().feedbackCoverage).toMatchObject({ matched: 1, pending: 1, missing: 0, cancelled: 0 });
+    now.mockReturnValue(230);
+    rt.emit({
+      type: "transcript_delta",
+      role: "assistant",
+      delta: "Second",
+      ...(tagged ? { requestId: b, responseId: "two" } : {}),
+    });
+    expect(status().timings?.feedback).toEqual({ samples: 2, p50Ms: 35, p95Ms: 150 });
+  });
+
+  it("waits for a transport boundary after a weak cancellation, then resumes serial measurement", async () => {
+    const { coordinator, id, rt, now, send, status } = await feedbackRun();
+    await send("first");
+    await coordinator.liveRunner.interrupt(id, "physical_preempt");
+    coordinator.liveRunner.resume(id);
+    now.mockReturnValue(80);
+    await send("second");
+    now.mockReturnValue(120);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "stale" });
+    rt.emit({ type: "turn_complete" });
+    expect(status().feedbackCoverage).toMatchObject({ cancelled: 1, matched: 0, pending: 1 });
+    now.mockReturnValue(240);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "fresh" });
+    expect(status().timings?.feedback).toEqual({ samples: 1, p50Ms: 160, p95Ms: 160 });
+  });
+
+  it("bounds pending inputs and rejects an answer that lacks the echoed token", async () => {
+    const { rt, send, status } = await feedbackRun(true);
+    for (let i = 0; i < 66; i++) await send(`input-${i}`);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "unlabelled", responseId: "unknown" });
+    rt.emit({ type: "turn_complete", responseId: "unknown" });
+    expect(status().feedbackCoverage).toMatchObject({ matched: 0, missing: 2, pending: 64 });
+    expect(status().timings?.feedback).toBeUndefined();
+  });
+
+  it("accepts only usable feedback and recovers after an ambiguous, merged weak turn", async () => {
+    const { rt, now, send, status } = await feedbackRun();
+    await send("one");
+    now.mockReturnValue(80);
+    await send("two");
+    now.mockReturnValue(120);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "merged" });
+    rt.emit({ type: "turn_complete" });
+    rt.emit({ type: "turn_complete" });
+    expect(status().responsesReceived).toBe(1);
+    expect(status().feedbackCoverage).toMatchObject({ missing: 2, matched: 0, pending: 0 });
+    expect(status().timings?.feedback).toBeUndefined();
+    now.mockReturnValue(300);
+    await send("three");
+    now.mockReturnValue(350);
+    rt.emit({ type: "action", phase: "begin", callId: "partial", toolName: "computer_annotate" });
+    now.mockReturnValue(400);
+    rt.emit({ type: "action", phase: "cancelled", callId: "partial", toolName: "computer_annotate" });
+    rt.emit({ type: "action", phase: "ready", callId: "queued", toolName: "computer_annotate" });
+    rt.emit({ type: "action", phase: "cancelled", callId: "queued", toolName: "computer_annotate" });
+    await Promise.resolve();
+    now.mockReturnValue(420);
+    for (const pcm16Base64 of ["", "AQ==", "???"]) rt.emit({ type: "audio_delta", pcm16Base64, sampleRateHz: 24000 });
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: " " });
+    rt.emit({ type: "transcript_delta", role: "user", delta: "user" });
+    expect(status().firstFeedbackMs).toBeUndefined();
+    now.mockReturnValue(520);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "visible" });
+    rt.emit({ type: "turn_complete" });
+    now.mockReturnValue(560);
+    await send("four");
+    now.mockReturnValue(680);
+    rt.emit({ type: "audio_delta", pcm16Base64: "AQA=", sampleRateHz: 24000 });
+    rt.emit({ type: "turn_complete" });
+    expect(status()).toMatchObject({
+      firstFeedbackMs: 120,
+      timings: { feedback: { samples: 2, p50Ms: 120, p95Ms: 220 } },
+      feedbackCoverage: { matched: 2, estimated: 2, missing: 2, pending: 0 },
+    });
+  });
+
+  it("never attributes cancelled, expired or prior-generation replies to a fresh instruction", async () => {
+    const { coordinator, id, rt, now, send, status } = await feedbackRun(true);
+    const requestId = await send("aborted");
+    await coordinator.liveRunner.interrupt(id, "physical_preempt");
+    coordinator.liveRunner.resume(id);
+    now.mockReturnValue(120);
+    const expired = await send("expired");
+    now.mockReturnValue(120_121);
+    expect(status().feedbackCoverage).toMatchObject({ cancelled: 1, missing: 1, pending: 0 });
+    const current = await send("current");
+    now.mockReturnValue(120_151);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "a", responseId: "one", requestId });
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "b", responseId: "two", requestId: expired });
+    expect(status().timings?.feedback).toBeUndefined();
+    now.mockReturnValue(120_321);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "c", responseId: "three", requestId: current });
+    expect(status().timings?.feedback).toEqual({ samples: 1, p50Ms: 200, p95Ms: 200 });
+    await coordinator.stopLiveLoop(id, HUMAN_ACTOR);
+    await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+    rt.emit({ type: "turn_complete", responseId: "three", requestId: current });
+    expect(status()).toMatchObject({
+      responsesReceived: 0,
+      feedbackCoverage: { matched: 0, pending: 0, missing: 0, cancelled: 0 },
+    });
+    expect(status().firstFeedbackMs).toBeUndefined();
+  });
+
+  it("does not time a merged Standard steer against only the newest instruction", async () => {
+    const { coordinator, open } = liveHarness();
+    const { id } = await open();
+    const { liveRunId } = await coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const input = async () => {
+      const capture = await coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
+      capture.accepted();
+      return capture;
+    };
+    const a = await input();
+    now.mockReturnValue(80);
+    const b = await input();
+    now.mockReturnValue(120);
+    b.responded();
+    a.responded();
+    expect(coordinator.liveRunner.getStatus(id).firstFeedbackMs).toBeUndefined();
+    now.mockReturnValue(160);
+    const c = await input();
+    now.mockReturnValue(320);
+    c.responded();
+    c.responded();
+    expect(coordinator.liveRunner.getStatus(id)).toMatchObject({
+      feedbackCoverage: { matched: 1, estimated: 1, missing: 2, pending: 0 },
+      timings: { feedback: { samples: 1, p50Ms: 160, p95Ms: 160 } },
+    });
   });
 
   it("accepts realtime text once for the initiating operator and run, including concurrent delivery retries", async () => {

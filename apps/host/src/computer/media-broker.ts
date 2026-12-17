@@ -114,6 +114,10 @@ const HTTP_KEEPALIVE_PACKET = encodeComputerStreamPacket(
   COMPUTER_STREAM_PACKET_CONTROL,
   textEncoder.encode('{"type":"ping"}'),
 );
+const LIVE_STATUS_CHANGED_PACKET = encodeComputerStreamPacket(
+  COMPUTER_STREAM_PACKET_CONTROL,
+  textEncoder.encode(JSON.stringify({ type: "live.status.changed" } satisfies ComputerControlEnvelope)),
+);
 const RELAY_LITE_NOTICE_PACKET = encodeComputerStreamPacket(
   COMPUTER_STREAM_PACKET_CONTROL,
   textEncoder.encode(JSON.stringify({ type: "stream.relay_lite", active: true, maxFps: 0.5, audioMuted: true })),
@@ -163,6 +167,7 @@ interface SessionFanout {
   opening: Promise<void> | null;
   unsubscribeMedia: (() => void) | null;
   subscribers: Set<SessionSubscriber>;
+  stopLiveStatus?: () => void;
   announcedActors: Map<number, AnnouncedAgentCursor>;
   lastRecoveryIdrAt: number;
   recoveryIdrTimer: NodeJS.Timeout | null;
@@ -803,6 +808,7 @@ export class MediaBroker {
     // must not race a separate, unobserved closeStream for this fanout.
     const fanout = this.fanouts.get(sessionId);
     this.fanouts.delete(sessionId);
+    fanout?.stopLiveStatus?.();
     const checks: Promise<boolean>[] = [];
     const native = this.ipc.helloInfo()?.capabilities?.media;
     let nativeAccess = reason === "emergency_stop" && Boolean(native?.directWs || native?.rustWebrtc);
@@ -1369,7 +1375,12 @@ export class MediaBroker {
       }
       return Promise.resolve();
     }
-    if (envelope.type === "live.audio.output" || envelope.type === "live.audio.state") return Promise.resolve();
+    if (
+      envelope.type === "live.status.changed" ||
+      envelope.type === "live.audio.output" ||
+      envelope.type === "live.audio.state"
+    )
+      return Promise.resolve();
     if (envelope.type === "stream.telemetry") {
       this.applyDirectLimit(sessionId, subscriber, envelope);
       return Promise.resolve();
@@ -2356,6 +2367,16 @@ export class MediaBroker {
       };
       this.fanouts.set(sessionId, fanout);
     }
+    const viewers = fanout.subscribers;
+    fanout.stopLiveStatus ??= this.coordinator.watchLiveStatus(sessionId, () => {
+      for (const viewer of viewers) {
+        try {
+          viewer.onPacket(LIVE_STATUS_CHANGED_PACKET);
+        } catch {
+          // A disconnected viewer must not block other viewers or the runner.
+        }
+      }
+    });
     fanout.subscribers.add(subscriber);
     if (fanout.subscribers.size > 1) this.syncViewerLimits(fanout);
     // Replay recently active Agent cursor identities so late-joining viewers immediately show name badges.
@@ -2498,6 +2519,7 @@ export class MediaBroker {
     if (fanout.subscribers.size > 0) this.syncViewerLimits(fanout);
     if (fanout.subscribers.size === 0) {
       this.fanouts.delete(sessionId);
+      fanout.stopLiveStatus?.();
       if (fanout.recoveryIdrTimer) {
         clearTimeout(fanout.recoveryIdrTimer);
         fanout.recoveryIdrTimer = null;
@@ -2538,6 +2560,7 @@ export class MediaBroker {
     }
     for (const fanout of [...this.fanouts.values()]) {
       this.fanouts.delete(fanout.sessionId);
+      fanout.stopLiveStatus?.();
       if (fanout.recoveryIdrTimer) {
         clearTimeout(fanout.recoveryIdrTimer);
         fanout.recoveryIdrTimer = null;

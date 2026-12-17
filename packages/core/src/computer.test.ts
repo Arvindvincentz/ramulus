@@ -28,6 +28,7 @@ import {
   ComputerLiveAnnotationKind,
   ComputerLiveModeTransferRequest,
   ComputerLiveOverlayUpsertRequest,
+  ComputerLiveRunnerStatus,
   ComputerLiveSettings,
   ComputerLiveSubMode,
   ComputerLoopTelemetryEntry,
@@ -900,5 +901,17 @@ describe("computer dual-mode live contracts", () => {
         reason: "physical_preempt",
       }),
     ).toMatchObject({ type: "session.mode_changed", mode: "live", liveSubMode: "guide", preempted: true });
+  });
+});
+
+describe("Live first-feedback coverage", () => {
+  it("keeps legacy status valid and excludes correlation IDs from the public aggregate", () => {
+    const schema = ComputerLiveRunnerStatus.pick({ feedbackCoverage: true });
+    expect(schema.parse({})).toEqual({});
+    const coverage = { matched: 2, estimated: 1, missing: 4, cancelled: 1, pending: 3 };
+    expect(schema.parse({ feedbackCoverage: { ...coverage, requestId: "private", responseId: "private" } })).toEqual({
+      feedbackCoverage: coverage,
+    });
+    expect(schema.safeParse({ feedbackCoverage: { ...coverage, pending: -1 } }).success).toBe(false);
   });
 });

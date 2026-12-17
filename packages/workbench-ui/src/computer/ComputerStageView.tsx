@@ -231,7 +231,7 @@ export function ComputerStageView({
         : null;
   const [captionExpanded, setCaptionExpanded] = useState(false);
   const [statusUnknown, setStatusUnknown] = useState(false);
-  const retryLiveStatus = useRef<(() => void) | null>(null);
+  const liveStatusReader = useRef<{ retry(): void; invalidate(): void } | null>(null);
   const [busyControl, setBusyControl] = useState(false);
   const [busyHandoff, setBusyHandoff] = useState(false);
   const [busyRecord, setBusyRecord] = useState(false);
@@ -492,6 +492,8 @@ export function ComputerStageView({
     // magnification and pan must not become the new action coordinate space.
     if (changed) updateZoomPan(1, 0, 0);
     if (changed || sessionClosed || denied) {
+      setLiveLoop(null);
+      setStatusUnknown(false);
       stopTracker.retire();
       setStopDelivery(null);
       if (prevSessionIdRef.current !== sessionId) clearSessionThumbnail(prevSessionIdRef.current);
@@ -514,9 +516,7 @@ export function ComputerStageView({
     setImePillOpen(false);
     setImeDraft("");
     setLease(null);
-    setLiveLoop(null);
     setCaptionExpanded(false);
-    setStatusUnknown(false);
     setStreamBargeInActive(false);
     if (streamBargeInTimerRef.current) {
       clearTimeout(streamBargeInTimerRef.current);
@@ -877,6 +877,10 @@ export function ComputerStageView({
         },
         onControl: (envMsg) => {
           if (!active) return;
+          if (envMsg.type === "live.status.changed") {
+            liveStatusReader.current?.invalidate();
+            return;
+          }
           if (envMsg.type === "live.audio.output" || envMsg.type === "live.audio.state") {
             liveAudioRef.current?.receive(envMsg);
             return;
@@ -1489,48 +1493,88 @@ export function ComputerStageView({
   const currentLiveSubMode: ComputerLiveSubMode = session?.liveSubMode ?? liveSettings.defaultSubMode ?? "guide";
   const liveClient = computer as typeof computer & ComputerLiveLoopClientExt;
 
-  // A picker or another client can start the runner after this view first
-  // reads "idle". Keep one request at a time while this Live view is visible.
-  useEffect(() => {
-    if (!isLiveSession || stopped) {
+  // Keep polling for older Hosts, idle views and lost hints. Only a fresh
+  // authorized read can supply status, including after a different client
+  // stops or replaces a run while the previous GET is still in flight.
+  useLayoutEffect(() => {
+    if (!isLiveSession || stopped || !canView) {
       setStatusUnknown(false);
       setLiveLoop(null);
       return;
     }
     const getStatus = liveClient.getLiveLoopStatus;
-    if (!streamActive || busyLiveLoop || typeof getStatus !== "function") return;
+    if (!streamActive || busyLiveLoop || busyModeTransfer || typeof getStatus !== "function") return;
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reading = false;
+    let dirty = false;
+    let blocked = false;
+    let superseded: Pick<ComputerLiveRunnerStatus, "running" | "liveRunId" | "startedAt"> | undefined;
     const pull = async () => {
       if (reading || ac.signal.aborted) return;
       reading = true;
+      dirty = false;
       clearTimeout(timer);
       try {
         const next = await getStatus(sessionId, ac.signal);
-        if (!ac.signal.aborted) {
-          setLiveLoop(next);
-          setStatusUnknown(false);
+        if (ac.signal.aborted || activeViewRef.current !== viewKey) return;
+        const previous = superseded;
+        superseded = undefined;
+        if (next.sessionId === sessionId) {
+          // A slow link can overlap every read with a new hint. Drop the first
+          // such snapshot, then publish only a follow-up that confirms the same
+          // run and sharing state. Keep refreshing until the hints settle.
+          const { running, liveRunId, startedAt } = next;
+          const confirmed =
+            previous?.running === running && previous.liveRunId === liveRunId && previous.startedAt === startedAt;
+          if (dirty) superseded = { running, liveRunId, startedAt };
+          if (!dirty || confirmed) {
+            setLiveLoop(next);
+            setStatusUnknown(false);
+          }
         }
       } catch (err) {
         if (ac.signal.aborted) return;
-        setStatusUnknown(true);
-        // Do not keep issuing unsupported or unauthorized requests.
+        superseded = undefined;
         const status = (err as { status?: number } | null)?.status;
-        if (status === 401 || status === 403 || status === 404 || status === 501) return;
+        blocked = isViewerDenied(err) || status === 501;
+        if (blocked) setLiveLoop(null);
+        if (blocked || !dirty) setStatusUnknown(true);
       } finally {
         reading = false;
       }
-      if (!ac.signal.aborted) timer = setTimeout(pull, LIVE_LOOP_POLL_MS);
+      if (ac.signal.aborted || blocked) return;
+      if (dirty) void pull();
+      else timer = setTimeout(pull, LIVE_LOOP_POLL_MS);
     };
-    retryLiveStatus.current = () => void pull();
+    liveStatusReader.current = {
+      invalidate() {
+        if (blocked) return;
+        if (reading) dirty = true;
+        else void pull();
+      },
+      retry() {
+        blocked = false;
+        void pull();
+      },
+    };
     void pull();
     return () => {
-      retryLiveStatus.current = null;
+      liveStatusReader.current = null;
       ac.abort();
       clearTimeout(timer);
     };
-  }, [busyLiveLoop, isLiveSession, liveClient.getLiveLoopStatus, sessionId, stopped, streamActive]);
+  }, [
+    busyLiveLoop,
+    busyModeTransfer,
+    canView,
+    isLiveSession,
+    liveClient.getLiveLoopStatus,
+    sessionId,
+    stopped,
+    streamActive,
+    viewKey,
+  ]);
 
   const task = useLiveTask({
     session,
@@ -1549,7 +1593,9 @@ export function ComputerStageView({
       !busyModeTransfer &&
       !busyLiveLoop
     ),
-    onStatus: setLiveLoop,
+    // Instruction receipts can predate a newer response or an external
+    // restart. Never treat the late receipt as a new status projection.
+    onStatus: () => liveStatusReader.current?.invalidate(),
   });
 
   // Live speech is never keyboard input. Only the explicit IME dictation
@@ -1757,6 +1803,7 @@ export function ComputerStageView({
       try {
         voice.cancel();
         const next = await liveClient.stopLiveLoop(sessionId);
+        if (activeViewRef.current !== viewKey || next.sessionId !== sessionId || stopTracker.current) return;
         setLiveLoop(next);
         triggerHaptic(api.platform, api.ui, "light");
       } catch (err) {
@@ -1774,6 +1821,7 @@ export function ComputerStageView({
         maxFps: liveSettings.aiVisionMaxFps,
         maxEdge: liveSettings.aiVisionMaxEdge,
       });
+      if (activeViewRef.current !== viewKey || next.sessionId !== sessionId || stopTracker.current) return;
       setLiveLoop(next);
       if (!next.running || next.state === "error") {
         api.overlays.toast(t("computer.wizard.liveStartFailed"), { kind: "err" });
@@ -1795,6 +1843,8 @@ export function ComputerStageView({
     liveLoop?.running,
     liveSettings.aiVisionMaxEdge,
     liveSettings.aiVisionMaxFps,
+    stopTracker,
+    viewKey,
     api,
     session?.workspaceId,
     sessionId,
@@ -2343,7 +2393,7 @@ export function ComputerStageView({
       aria-description={liveWarning ?? undefined}
       onClick={() => {
         if (statusUnknown) {
-          retryLiveStatus.current?.();
+          liveStatusReader.current?.retry();
           return;
         }
         if (isLiveSession) void handleToggleLiveLoop();

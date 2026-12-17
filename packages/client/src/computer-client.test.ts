@@ -297,6 +297,15 @@ describe("ComputerClient REST & stream negotiation", () => {
     });
     expect(rtts).toEqual([rtt]);
     controls.length = 0;
+    createdWs.emitMessage(
+      encodeComputerStreamPacket(
+        COMPUTER_STREAM_PACKET_CONTROL,
+        new TextEncoder().encode(JSON.stringify({ type: "live.future.unknown" })),
+      ),
+    );
+    sendReply({ type: "live.status.changed" });
+    expect(controls).toEqual([{ type: "live.status.changed" }]);
+    controls.length = 0;
 
     createdWs.emitMessage(makeMediaPacket(1, 7));
     createdWs.emitMessage(

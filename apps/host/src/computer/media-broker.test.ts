@@ -395,6 +395,47 @@ describe("Emergency stop media revocation", () => {
   });
 });
 
+describe("Computer Live status invalidation", () => {
+  it("sends only coalesced Host hints on the authorized session, never transcripts or viewer echoes", async () => {
+    const setup = await setupBroker();
+    const { coordinator, actor, session, ipc } = setup;
+    const settings = coordinator.getSettings();
+    coordinator.updateSettings({ ...settings, live: { ...settings.live, enabled: true } }, actor);
+    await coordinator.transferMode(session.id, { mode: "live", liveSubMode: "guide" }, actor);
+    const other = { ...TARGET, id: "win-2", pid: 2001, windowId: 202 };
+    vi.spyOn(ipc, "listTargets").mockResolvedValue({ targets: [TARGET, other] });
+    ipc.emit("targets.changed", { targets: [TARGET, other], geometryEpoch: 1 });
+    const second = await coordinator.openSession({ targetId: other.id }, actor);
+    const ws = await (await listenForViewers(setup))();
+    const unrelated = await (await listenForViewers({ ...setup, session: second }))();
+    const received: unknown[][] = [[], []];
+    for (const [index, viewer] of [ws, unrelated].entries()) {
+      viewer.on("message", (data) => {
+        const packet = decodeComputerStreamPacket(new Uint8Array(data as Buffer));
+        if (packet?.packetType !== COMPUTER_STREAM_PACKET_CONTROL) return;
+        // Inspect the wire bytes without the SDK schema stripping unknown fields.
+        const msg = JSON.parse(new TextDecoder().decode(packet.payload));
+        if (msg.type.startsWith("live.")) received[index]!.push(msg);
+      });
+    }
+    const hint = { type: "live.status.changed" } as const;
+    await expect(coordinator.dispatchControl(session.id, hint, actor)).rejects.toMatchObject({ code: "bad_request" });
+    ws.send(JSON.stringify(hint));
+    await coordinator.liveRunner.start(session.id, { provider: "standard_agent" }, actor);
+    for (let i = 0; i < 75; i++) {
+      expect(coordinator.pushLiveTranscript(session.id, { text: `private ${i}` })).toBe(true);
+    }
+    await coordinator.liveRunner.interrupt(session.id);
+    coordinator.liveRunner.resume(session.id);
+    await coordinator.liveRunner.stop(session.id);
+    await vi.waitFor(() => expect(received).toEqual([[hint, hint], []]));
+    expect(coordinator.getLiveLoopStatus(session.id, actor).running).toBe(false);
+    await setup.broker.closeSession(session.id);
+    await coordinator.liveRunner.start(session.id, { provider: "standard_agent" }, actor);
+    expect(received).toEqual([[hint, hint], []]);
+  });
+});
+
 describe("Computer Live audio channel", () => {
   it("tears down the original viewer and invalidates its unused tickets on a confirmed window switch", async () => {
     const setup = await setupBroker();

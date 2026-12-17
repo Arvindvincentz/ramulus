@@ -209,6 +209,8 @@ Emergency stop targets one session or all open sessions on that Host within the 
 
 Emergency stop invalidates outstanding media tickets, disconnects viewers and blocks new inspections, waits and captures. The session status stays available. An operator can resume the session and explicitly start a new Live run.
 
+Visible Live viewers refresh status on the Host-only `live.status.changed` media control message. It carries no session data. The Host coalesces transitions within 150 ms and excludes frame and audio counters. Each refresh uses the viewer’s authorized status endpoint. Older clients ignore the message and a 1.5-second poll covers older Hosts or missed events.
+
 Live status identifies the active run, provider and any fallback. In Standard mode, a human operator sends a text instruction or final transcript with a single protected image. The Host checks the workspace, Agent, target, owner, image capability and run before preparing the attachment and again before native dispatch. The image becomes part of the conversation. Command receipts cover admission. Delivery and first response have independent counters. A running turn uses steering, so a late correction cannot silently enter the follow-up queue.
 
 For a protected turn the Host keeps the title derived from the user's text. It skips a separate native title-generation request that could include the image. The new-frame count measures images handed to the Agent. Native runtimes can include earlier images when they send conversation history to their provider.
@@ -216,6 +218,12 @@ For a protected turn the Host keeps the title derived from the user's text. It s
 When a mask applies, inspection and post-action observations omit accessibility elements that intersect the mask or lack reliable bounds. A text area can contain an entire document. Unfiltered diffs and observations are withheld. Use individual actions on visible controls. The Host rejects batch and script execution on those targets with `blackout_blocked` because their results can contain arbitrary window text. Protected recordings require the driver's `protectedRecording` capability.
 
 Realtime setup waits for the provider's acknowledgement. One authenticated Computer connection for the initiating operator can subscribe to model speech and supply 16 kHz mono PCM16. The OpenAI adapter converts it to 24 kHz. Dictation session metadata alone grants no Computer rights. An interruption cancels previous model actions and clears playback while the correction continues. Manual takeover requires a human resume. Emergency stop retires the run. Resuming the desktop after emergency stop requires a separate Live start to share again.
+
+Realtime vision measures the frame period from the start of each capture. Capture and delivery share that budget. Each session has at most one capture or send in flight and skips elapsed periods. After a pause or reconnect, a retired frame cannot update the new run. Identical pixels on the same display and geometry are suppressed for up to three seconds. Faster updates of changing content can increase bandwidth.
+
+The Host measures feedback at the first nonblank assistant text, valid audio or tool execution start. Standard mode uses the runtime's first response callback. Random request metadata can associate a provider response with a specific text input. We count unambiguous serial responses without such metadata as estimates. Ambiguous or expired inputs are missing. These timings exclude rendering and speaker latency.
+
+For window inspections, numeric revisions and `latest` resolve to the last compatible native snapshot for the same session, caller, target, view and privacy settings. A missing or incompatible baseline requests the full tree. AX-only observations omit the frame sequence and capture time so an inspection cannot advance the screen action fence.
 
 Live actions use an automated lease. Only a human can authorize Act or change targets. A target change revokes previous viewers and returns the Workbench to Guide. On transfer, background steering checks the original Agent, running turn and background-capable window. A successful transfer on its own records no task completion.
 

@@ -1283,6 +1283,239 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     });
   });
 
+  describe("window inspection baselines", () => {
+    const operator = { kind: "local-operator", actorId: "local-operator" } as const;
+    async function fixture(target = SAMPLE_TARGET) {
+      const reads: Record<string, unknown>[] = [];
+      const capture = vi.fn(
+        async (args: Record<string, unknown>, snapshot_id: string): Promise<Record<string, unknown>> => ({
+          snapshot_id,
+          elements: [],
+          ...(args.since ? { since_status: "no_change", tree_diff: "no change" } : {}),
+        }),
+      );
+      const daemon = await startFakeDaemon({
+        targets: [target, FOREGROUND_ONLY_TARGET],
+        async onRpc(method, params) {
+          if (method === "privacy.blackout.sync") return { ok: true };
+          if (method === "ai.vision.frame")
+            return {
+              frameBase64: "AQID",
+              width: 640,
+              height: 400,
+              mimeType: "image/jpeg",
+              anchor: { frameSeq: 17, geometryEpoch: 1, captureTsUs: Date.now() * 1000 },
+            };
+          if (method !== "agent.tool" || params.name !== "get_window_state") return;
+          const args = params.args as Record<string, unknown>;
+          reads.push(args);
+          return { structuredContent: await capture(args, `s${(40 + reads.length).toString(16).padStart(8, "0")}`) };
+        },
+      });
+      const { host, ipc } = await startHostServer(daemon);
+      const computer = host.computer;
+      const { id } = await computer.openSession({ targetId: SAMPLE_TARGET.id }, operator);
+      const lease = computer.takeControl(id, operator);
+      const observe = (observedFrameSeq?: number) =>
+        computer.dispatchInput(
+          id,
+          {
+            leaseId: lease.id,
+            action: { kind: "click", nx: 0.4, ny: 0.3, geometryEpoch: 1 },
+            observeAfter: { mode: "ax_diff" },
+            ...(observedFrameSeq !== undefined ? { observedFrameSeq } : {}),
+          },
+          operator,
+        );
+      return { computer, id, daemon, ipc, reads, capture, observe, lease };
+    }
+
+    it("returns native AX changes without minting a frame or replaying an acknowledged input", async () => {
+      const { computer, id, daemon, reads, capture, observe } = await fixture({
+        ...SAMPLE_TARGET,
+        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      });
+      const { anchor } = await computer.getAiVisionFrame(id, {}, operator);
+      const rows = Array.from({ length: 80 }, (_, i) => ({
+        element_token: `s00000029:${i}`,
+        role: i ? "AXButton" : "AXWindow",
+        label: i === 16 ? "Legend top" : `Chart row ${i}`,
+        frame: { x: 5, y: 8 * i, width: 90, height: 7 },
+      }));
+      // The native elements view sends a textual tree_diff and only changed rows.
+      const changed =
+        'since s00000029: 0 added, 1 changed, 0 removed. Use element_tokens s0000002a:N for + and ~ rows and unchanged rows; - ids are from s00000029.\n~ [16] AXButton "Legend right" [id=row16]';
+      const unchanged =
+        "no change since s0000002a. Rows and indices are as before; use snapshot_id s0000002b in element_tokens (s0000002b:N).";
+      capture
+        .mockResolvedValueOnce({ snapshot_id: "s00000029", elements: rows })
+        .mockResolvedValueOnce({
+          snapshot_id: "s0000002a",
+          since_status: "diff",
+          tree_diff: changed,
+          elements: [{ ...rows[16], element_token: "s0000002a:16", label: "Legend right" }],
+        })
+        .mockResolvedValueOnce({
+          snapshot_id: "s0000002b",
+          since_status: "no_change",
+          tree_diff: unchanged,
+          elements: [],
+        })
+        .mockRejectedValueOnce(new Error("capture failed"));
+      const first = await observe(anchor.frameSeq);
+      expect(first.observe).not.toHaveProperty("frameSeq");
+      expect(first.observe).not.toHaveProperty("captureTsUs");
+      expect(first.observe?.axDiff).toHaveLength(80);
+      const update = await observe(anchor.frameSeq);
+      const stable = await observe(anchor.frameSeq);
+      expect(update.observe?.axDiff).toBe(changed);
+      expect(stable.observe?.axDiff).toBe(unchanged);
+      const bytes = [first, update, stable].map((r) => Buffer.byteLength(JSON.stringify(r.observe?.axDiff)));
+      expect(bytes[1]).toBeLessThan(bytes[0]! / 40);
+      expect(bytes[2]).toBeLessThan(bytes[0]! / 40);
+      const failed = await observe(anchor.frameSeq);
+      expect(failed.status).toBe("confirmed");
+      expect(failed.observe).not.toHaveProperty("frameSeq");
+      expect(failed.observe).not.toHaveProperty("axDiff");
+      await observe(anchor.frameSeq);
+      expect(reads.map((r) => r.since)).toEqual([undefined, "s00000029", "s0000002a", "s0000002b", undefined]);
+      expect(daemon.rpcCalls.filter((r) => r.method === "input.pointer")).toHaveLength(5);
+      expect(daemon.rpcCalls.filter((r) => r.method === "ai.vision.frame")).toHaveLength(1);
+    });
+
+    it("matches public revisions and native IDs only within the current actor, lease, scope and session", async () => {
+      const { computer, id, reads, lease, capture } = await fixture();
+      const view = { query: "chart", maxElements: 40, maxDepth: 6 };
+      const first = await computer.inspect(id, view, operator);
+      const second = await computer.inspect(id, { ...view, since: first.revision }, operator);
+      expect(second.unchanged).toBe(true);
+      await computer.inspect(id, { ...view, since: second.snapshotId! }, operator);
+      await computer.inspect(id, { ...view, since: String(first.revision) }, operator);
+      await computer.inspect(id, { ...view, since: "latest", maxDepth: 5 }, operator);
+      await computer.inspect(id, { ...view, since: "latest", maxDepth: 5, maxElements: 39 }, operator);
+      await computer.inspect(id, { ...view, since: "latest", maxDepth: 5, maxElements: 39, query: "title" }, operator);
+      await computer.inspect(id, { since: "latest" }, operator);
+      await computer.inspect(id, { since: "latest" }, { ...operator, actorId: "another" });
+      await computer.inspect(id, { since: "latest" }, operator);
+      computer.releaseControl(id, lease.id, operator);
+      await computer.inspect(id, { since: "latest" }, operator);
+      const other = await computer.openSession({ targetId: SAMPLE_TARGET.id }, operator);
+      await computer.inspect(other.id, { since: "latest" }, operator);
+      expect(reads.slice(0, 3).map((r) => r.since)).toEqual([undefined, first.snapshotId, second.snapshotId]);
+      for (const request of reads.slice(3)) expect(request).not.toHaveProperty("since");
+      capture.mockResolvedValueOnce({
+        snapshot_id: "s000000aa",
+        since_status: "expired",
+        elements: [{ element_token: "s000000aa:1", role: "AXButton" }],
+      });
+      const full = await computer.inspect(id, { since: "latest" }, operator);
+      expect(full.elements).toHaveLength(1);
+      expect(full).not.toHaveProperty("diff");
+      await computer.inspect(id, { since: String(full.revision) }, operator);
+      expect(reads.at(-1)?.since).toBe("s000000aa");
+    });
+
+    it("ignores late reads and invalidates across geometry, permission, reconnect and privacy changes", async () => {
+      const { computer, id, daemon, ipc, reads, capture } = await fixture();
+      const read = () => computer.inspect(id, { since: "latest" }, operator);
+      let finish!: (result: Record<string, unknown>) => void;
+      capture.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const late = read();
+      await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
+      const newer = await read();
+      finish({ snapshot_id: "s00000029", elements: [] });
+      await expect(late).rejects.toMatchObject({ code: "stale_snapshot" });
+      await read();
+      expect(reads.map((r) => r.since)).toEqual([undefined, undefined, newer.snapshotId]);
+      daemon.setTargets([{ ...SAMPLE_TARGET, geometryEpoch: 2 }]);
+      await computer.refreshSessionTarget(id);
+      await read();
+      ipc.emit("permissions.changed", { accessibility: true, screen_recording: true });
+      await read();
+      ipc.emit("connected", ipc.helloInfo()!);
+      await read();
+      const settings = computer.getSettings();
+      const rect = { id: "secret", displayId: null, nx: 0, ny: 0, nw: 0.2, nh: 0.2 };
+      computer.updateSettings({ ...settings, live: { ...settings.live, customRedactedRects: [rect] } }, operator);
+      capture.mockResolvedValueOnce({ snapshot_id: "s000000bb", tree_diff: "private", elements: [] });
+      expect(await read()).not.toHaveProperty("diff");
+      computer.updateSettings(settings, operator);
+      await computer.inspect(id, { since: "s000000bb" }, operator);
+      for (const request of reads.slice(3)) expect(request).not.toHaveProperty("since");
+    });
+
+    it("never treats an empty image as a frame or a reason to bypass masked capture", async () => {
+      const { computer, id, ipc, reads, observe } = await fixture();
+      const real = await computer.getAiVisionFrame(id, {}, operator);
+      vi.spyOn(ipc, "aiVisionFrame").mockResolvedValueOnce({
+        ...real,
+        frameBase64: "",
+        anchor: { ...real.anchor, frameSeq: 999 },
+      });
+      await expect(computer.getAiVisionFrame(id, {}, operator)).rejects.toMatchObject({ code: "live_capture_failed" });
+      expect(reads).toHaveLength(0);
+      expect((await observe(real.anchor.frameSeq)).status).toBe("confirmed");
+    });
+
+    it("starts with a full view when switching windows or reconnecting", async () => {
+      const { computer, id, ipc, reads } = await fixture();
+      const read = () => computer.inspect(id, { since: "latest" }, operator);
+      await read();
+      await computer.transferMode(id, { mode: "background", targetId: FOREGROUND_ONLY_TARGET.id }, operator);
+      await read();
+      expect(reads[1]?.window_id).toBe(FOREGROUND_ONLY_TARGET.windowId);
+      ipc.emit("disconnected", null);
+      await read();
+      for (const request of reads) expect(request).not.toHaveProperty("since");
+    });
+
+    it("does not reuse a background snapshot in Live or accept an unexpected window response", async () => {
+      const { computer, id, reads, capture } = await fixture();
+      const settings = computer.getSettings();
+      computer.updateSettings({ ...settings, live: { ...settings.live, enabled: true } }, operator);
+      const read = () => computer.inspect(id, { since: "latest" }, operator);
+      await read();
+      await computer.transferMode(id, { mode: "live" }, operator);
+      const live = await read();
+      expect(reads[1]).not.toHaveProperty("since");
+      await read();
+      expect(reads[2]?.since).toBe(live.snapshotId);
+      capture.mockResolvedValueOnce({
+        window_id: FOREGROUND_ONLY_TARGET.windowId,
+        snapshot_id: "s00000044",
+        elements: [],
+      });
+      await expect(read()).rejects.toMatchObject({ code: "stale_snapshot" });
+      await read();
+      expect(reads.at(-1)).not.toHaveProperty("since");
+    });
+
+    it("keeps password and review guards on full reads and skips incomplete baselines", async () => {
+      const { computer, id, capture, reads } = await fixture();
+      const read = () => computer.inspect(id, { since: "latest" }, operator);
+      capture
+        .mockResolvedValueOnce({
+          snapshot_id: "s00000029",
+          elements: [{ element_token: "s00000029:0", role: "AXSecureTextField", focused: true, value: "private" }],
+        })
+        .mockResolvedValueOnce({
+          snapshot_id: "s0000002a",
+          elements: [{ element_token: "s0000002a:0", role: "AXButton", label: "Delete" }],
+        })
+        .mockResolvedValueOnce({ snapshot_id: "s0000002b", elements: [], truncated: true })
+        .mockResolvedValueOnce({ snapshot_id: "s0000002c", elements: [], degraded: true })
+        .mockResolvedValueOnce({ elements: [] });
+      expect(JSON.stringify(await read())).not.toContain("private");
+      for (let n = 0; n < 5; n++) await read();
+      for (const request of reads) expect(request).not.toHaveProperty("since");
+    });
+  });
+
   it("keeps obscured accessibility text out of inspect, waits and post-action reports", async () => {
     const secret = "TEST-BATCH-474";
     const button = { token: "visible", role: "AXButton", label: "Details", nx: 0.5, ny: 0.6, nw: 0.2, nh: 0.1 };
