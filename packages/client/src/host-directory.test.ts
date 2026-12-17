@@ -1323,6 +1323,55 @@ it("routes readAgentContextBundle, scopes fork/carried_context items & Agent for
   });
 });
 
+it("keeps Live target selection tied to the original Host across disconnect, removal and re-pairing", async () => {
+  const row = { ...source("studio"), enabled: true };
+  const network = vi.fn(async () => new Response(null, { status: 404 }));
+  const store = createHostDirectoryStore(
+    createHostClient({ baseUrl: "https://local.invalid", fetch: network }),
+    () => network,
+    {
+      initialHosts: [row],
+    },
+  );
+  cleanup.push(() => store.dispose?.());
+  const client = store.directory.computerForHost!("studio")!;
+  const opts = { mode: "live", liveSubMode: "guide" } as const;
+  await expect(client.openSession("window:1", { ...opts, hostKey: "local" })).rejects.toMatchObject({
+    code: "cross_host_resource",
+  });
+  await store.directory.connect("studio", false);
+  await expect(client.openSession("window:1", opts)).rejects.toMatchObject({ code: "host_disconnected" });
+  await store.directory.remove("studio");
+  await expect(store.client.computer.openSession("window:1", { ...opts, hostKey: "studio" })).rejects.toMatchObject({
+    code: "host_resource_missing",
+  });
+  await store.directory.add(source("studio", "replacement").binding);
+  await expect(client.openSession("window:1", opts)).rejects.toMatchObject({ code: "host_resource_missing" });
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("keeps a workspace on the primary Host from being routed to an Agent on another Host", async () => {
+  const network = vi.fn(async () => new Response(null, { status: 404 }));
+  const store = createHostDirectoryStore(
+    createHostClient({ baseUrl: "https://local.invalid", fetch: network }),
+    () => network,
+    {
+      initialHosts: ["primary", "other"].map((id) => ({ ...source(id), enabled: true })),
+      remoteOnly: true,
+    },
+  );
+  cleanup.push(() => store.dispose?.());
+  const workspaceId = store.getState().workspaces.find((w) => w.hostId === "primary")!.id;
+  const agentId = `${store.getState().hostSources!.find((host) => host.key === "other")!.reference}~agent`;
+  await expect(store.client.computer.openSession("window:1", { hostKey: "other", workspaceId })).rejects.toMatchObject({
+    code: "cross_host_resource",
+  });
+  await expect(
+    store.client.computer.openSession("window:1", { mode: "live", workspaceId, agentId }),
+  ).rejects.toMatchObject({ code: "cross_host_resource" });
+  expect(network).not.toHaveBeenCalled();
+});
+
 it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSession, and bidirectional clipboard to the owning remote Host", async () => {
   const b64u = (bytes: Uint8Array) =>
     btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))
@@ -1334,6 +1383,7 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
 
   const localCalls: string[] = [];
   const remoteCalls: string[] = [];
+  const openedSessions: unknown[] = [];
   let remoteClipboardText = "initial-remote-secret";
 
   const localClient = createHostClient({
@@ -1492,6 +1542,7 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
       });
     }
     if (url.pathname === "/api/computer/sessions" && init?.method === "POST") {
+      openedSessions.push(JSON.parse(String(init.body)));
       return Response.json({ ...remoteSession, id: "cs-remote-2" }, { status: 201 });
     }
     if (url.pathname === "/api/computer/sessions/cs-remote-1/emergency-stop") {
@@ -1572,6 +1623,17 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
   // 3. openSession({ hostKey }) via root store.client.computer routes cleanly to the remote Host
   const openedViaHostKey = await store.client.computer.openSession("display:2", { hostKey: remoteKey });
   expect(openedViaHostKey.id).toContain("~cs-remote-2");
+  const live = { mode: "live", workspaceId: "w1", agentId: "a1" } as const;
+  const prefix = owningSource!.reference;
+  for (const opts of [
+    { ...live, hostKey: remoteKey },
+    { ...live, workspaceId: `${prefix}~w1`, agentId: `${prefix}~a1` },
+  ]) {
+    const session = await store.client.computer.openSession("display:2", opts);
+    expect(session.id).toBe(`${prefix}~cs-remote-2`);
+    expect(openedSessions.at(-1)).toEqual({ targetId: "display:2", ...live });
+  }
+  expect(localCalls).not.toContain("/api/computer/sessions");
 
   // 4. Bidirectional clipboard routes unscoped session ID strictly to owning remote Host
   const writeRes = await store.client.computer.writeClipboard!(scopedSess.id, "hello from iPhone");

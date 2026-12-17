@@ -4031,6 +4031,13 @@ export function createHostDirectoryStore(
         return src ? scopeComputerSession(sess, src) : sess;
       },
       async openSession(targetId, opts, signal) {
+        // A picker can outlive a pairing. The same key can now identify a new grant.
+        if (entries.get(entry.key) !== entry) {
+          throw new HostRequestError(404, "host_resource_missing", "Please reopen this Host resource");
+        }
+        if (opts?.hostKey != null && opts.hostKey !== entry.key) {
+          throw new HostRequestError(400, "cross_host_resource", "Resources belong to different Hosts");
+        }
         return computerClient.openSession(targetId, { ...opts, hostKey: entry.key }, signal);
       },
       async updateSession(sessionId, patch, signal) {
@@ -4350,33 +4357,24 @@ export function createHostDirectoryStore(
       return resolved.source ? scopeComputerSession(sess, resolved.source) : sess;
     },
     async openSession(targetId, opts, signal) {
-      const defaultEntry = primaryEntry();
-      let targetEntry = opts?.hostKey ? (entries.get(opts.hostKey) ?? defaultEntry) : defaultEntry;
-      let rawWsId = opts?.workspaceId;
-      let rawAgentId = opts?.agentId;
-      if (typeof rawWsId === "string" && rawWsId.includes("~")) {
-        const res = route(rawWsId);
-        if (opts?.hostKey && res.entry !== targetEntry) {
-          throw new HostRequestError(400, "cross_host_resource", "Resources belong to different Hosts");
-        }
-        targetEntry = res.entry;
-        rawWsId = res.value;
+      const { hostKey, ...restOpts } = opts ?? {};
+      const selected = hostKey == null ? undefined : entries.get(hostKey);
+      if (hostKey != null && !selected) {
+        throw new HostRequestError(404, "host_resource_missing", "Please reopen this Host resource");
       }
-      if (typeof rawAgentId === "string" && rawAgentId.includes("~")) {
-        const res = route(rawAgentId);
-        if ((opts?.hostKey || targetEntry !== defaultEntry) && res.entry !== targetEntry) {
-          throw new HostRequestError(400, "cross_host_resource", "Resources belong to different Hosts");
-        }
-        targetEntry = res.entry;
-        rawAgentId = res.value;
+      const workspace = opts?.workspaceId?.includes("~") ? route(opts.workspaceId) : undefined;
+      const agent = opts?.agentId?.includes("~") ? route(opts.agentId) : undefined;
+      const targetEntry = selected ?? workspace?.entry ?? agent?.entry ?? primaryEntry();
+      if ((workspace && workspace.entry !== targetEntry) || (agent && agent.entry !== targetEntry)) {
+        throw new HostRequestError(400, "cross_host_resource", "Resources belong to different Hosts");
       }
-      const { hostKey: _hostKey, ...restOpts } = opts ?? {};
+      assertConnected(targetEntry);
       const sess = await targetEntry.store.client.computer.openSession(
         targetId,
         {
           ...restOpts,
-          ...(rawWsId !== undefined ? { workspaceId: rawWsId } : {}),
-          ...(rawAgentId !== undefined ? { agentId: rawAgentId } : {}),
+          ...(workspace && { workspaceId: workspace.value }),
+          ...(agent && { agentId: agent.value }),
         },
         signal,
       );
