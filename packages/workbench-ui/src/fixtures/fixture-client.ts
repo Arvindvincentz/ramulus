@@ -3095,7 +3095,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           ...(cmd.attachments?.length ? { attachments: cmd.attachments } : {}),
         });
         simulateReply(turn, cmd.text);
-        return null;
+        return { agentId: a.id, turnId: turn.id };
       }
       case "agent.followUp.continue": {
         const a = agentOf(cmd.agentId);

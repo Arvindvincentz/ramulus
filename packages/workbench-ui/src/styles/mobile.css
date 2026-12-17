@@ -4902,14 +4902,25 @@ button.mob-title-btn:active {
   backdrop-filter: none;
 }
 
+/* WebKit can clamp a neighboring scroll view against the composer's minimum
+   during grid layout, before its controls have a height. Keep the folded row
+   (including both borders) in flow and cover the temporary negative dock margin. */
+.app[data-tier="mobile"] .composer[data-compact="auto"] {
+  --composer-rest-pad: 4px;
+  min-height: max(
+    44px,
+    calc(var(--composer-rest-control) + 2 * (var(--composer-rest-pad) + 1px)),
+    var(--composer-morph-height, 0px)
+  );
+}
+
 /* Sculpted "smaller-to-larger" resting capsule: subtly inset horizontally and slim at rest
    so focusing blooms smoothly outward and upward into the full-width 2-row composer card. */
 .app[data-tier="mobile"]
   .composer[data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials]) {
-  min-height: 44px;
   align-content: center;
   margin-inline: 8px;
-  padding: 4px 6px 4px 7px;
+  padding: var(--composer-rest-pad) 6px var(--composer-rest-pad) 7px;
   column-gap: 4px;
 }
 

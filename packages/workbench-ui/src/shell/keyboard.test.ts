@@ -1794,7 +1794,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
     }
   });
 
-  it("preserves pinned .col keyboard transform on programmatic threadScrollWriteAt and virtScrollWriteAt scrolls", () => {
+  it.each(["scroll", "reading", "pending"])("respects a reader interrupting a keyboard lift via %s", (signal) => {
     const app = document.createElement("div");
     app.className = "app";
     app.dataset.tier = "mobile";
@@ -1870,12 +1870,23 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       scroller.dispatchEvent(new Event("scroll"));
       expect(col.style.transform).not.toBe("");
 
-      // An unstamped genuine user scroll cancels the transform immediately.
-      delete scroller.dataset.threadScrollWriteAt;
-      delete scroller.dataset.virtScrollWriteAt;
-      delete scroller.dataset.kbScrollWriteAt;
-      scroller.dispatchEvent(new Event("scroll"));
+      // A drag can change pin state inside the write window, or even before
+      // its first scroll event is delivered to the keyboard controller.
+      if (signal === "scroll") {
+        delete scroller.dataset.threadScrollWriteAt;
+        delete scroller.dataset.virtScrollWriteAt;
+        delete scroller.dataset.kbScrollWriteAt;
+      } else {
+        scroller.dataset.pin = "reading";
+      }
+      scroller.scrollTop = 1150;
+      if (signal !== "pending") {
+        scroller.dispatchEvent(new Event("scroll"));
+        expect(col.style.transform).toBe("");
+      }
+      controller.apply(mkKb({ inset: 320, rawHeight: 320, open: true, phase: "open" }), 1, false, false);
       expect(col.style.transform).toBe("");
+      expect(scroller.scrollTop).toBe(1150);
     } finally {
       controller.dispose();
     }
@@ -1910,7 +1921,7 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
     });
     Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => scrollerCh });
     Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 4000 });
-    // User tapped compact capsule while scrolled far up (scrollTop=200 vs maxTop=3300): data-pin flipped to "latest".
+    // An explicit jump to latest was requested far above the tail (scrollTop=200 vs maxTop=3300).
     scroller.scrollTop = 200;
 
     const controller = createKeyboardMotionController({

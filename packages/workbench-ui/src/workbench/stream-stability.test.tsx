@@ -206,6 +206,24 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(metrics.getTop()).toBe(700);
     expect(row.getBoundingClientRect().top).toBe(10);
     expect(ctrl.readingEntryId).toBe("current-message");
+
+    // Once the prepend has settled, only a shift above the bookmark needs compensation.
+    act(() => {
+      vi.advanceTimersByTime(300);
+      messageTop += 44;
+      metrics.set({ scrollHeight: 1_944 });
+      for (const observer of MockResizeObserver.instances) observer.trigger();
+    });
+    expect(row.getBoundingClientRect().top).toBe(10);
+    const write = vi.spyOn(scroller, "scrollTop", "set");
+    act(() => {
+      metrics.set({ scrollHeight: 2_000 });
+      for (const observer of MockResizeObserver.instances) observer.trigger();
+      // The user moved before the next scroll event. The old bookmark is stale.
+      metrics.set({ scrollTop: 724, scrollHeight: 2_020 });
+      for (const observer of MockResizeObserver.instances) observer.trigger();
+    });
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("preserves ongoing upward scroll momentum across prepend settling without yanking or aborting the anchor", () => {
@@ -385,6 +403,16 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     act(() => vi.advanceTimersByTime(4000));
     expect(metrics.getTop()).toBe(2000);
     expect(ctrl.pinned).toBe(true);
+
+    // A closing preview clamps scrollTop a little. Its replacement can grow the
+    // thread again before the browser delivers that scroll event.
+    act(() => {
+      vi.advanceTimersByTime(500);
+      metrics.set({ scrollTop: 1998, scrollHeight: 2466 });
+      fireEvent.scroll(scrollEl);
+    });
+    expect(ctrl.pinned).toBe(true);
+    expect(metrics.getTop()).toBe(2066);
   });
 
   it("attaches ResizeObserver and scroll listeners after cold-boot early-return mounts .scroll/.col", () => {
@@ -657,6 +685,193 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     act(() => {
       fireEvent.pointerUp(window);
     });
+  });
+
+  function renderPreviewThread() {
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    const turn: Turn = {
+      id: "t-preview",
+      agentId: "a-preview",
+      status: "running",
+      index: 1,
+      startedAt: 0,
+      endedAt: null,
+      message: null,
+    };
+    let ctrl!: ReturnType<typeof useThreadScroll>;
+    function Harness({ running, pendingSend }: { running: boolean; pendingSend: boolean }) {
+      ctrl = useThreadScroll({ agentId: turn.agentId, ready: true, windowTurns: running ? [turn] : [], pendingSend });
+      return (
+        <div ref={ctrl.scrollRef}>
+          <div ref={ctrl.colRef}>
+            <div className="turn-group">
+              <div className="proc-spotlight" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+    const view = ({ hidden = false, running = true, pendingSend = false } = {}) => (
+      <TabVisibilityContext.Provider value={hidden}>
+        <Harness running={running} pendingSend={pendingSend} />
+      </TabVisibilityContext.Provider>
+    );
+    const { rerender } = render(view());
+    const scroller = ctrl.scrollRef.current!;
+    const column = ctrl.colRef.current!;
+    const metrics = mockScrollMetrics(scroller, { clientHeight: 440, scrollHeight: 1440 });
+    Object.defineProperty(column.firstElementChild, "offsetHeight", { value: 220 });
+    const resize = (blockSize: number) => {
+      const observer = MockResizeObserver.instances.find((ro) => ro.targets.has(column))!;
+      const entry: ResizeObserverEntry = {
+        target: column,
+        borderBoxSize: [{ blockSize, inlineSize: scroller.clientWidth }],
+        contentBoxSize: [],
+        contentRect: column.getBoundingClientRect(),
+        devicePixelContentBoxSize: [],
+      };
+      act(() => observer.cb([entry], observer as unknown as ResizeObserver));
+      return scroller.style.getPropertyValue("--thread-preview-space");
+    };
+    resize(1440);
+    return { column, scroller, metrics, resize, view, rerender, controller: () => ctrl };
+  }
+
+  it("uses automatic preview space for incoming lines without saving manual close animations", () => {
+    const { column, scroller, metrics, resize, view, rerender } = renderPreviewThread();
+    // During a manual close, the preview and the full log briefly overlap.
+    const closing = document.createElement("div");
+    closing.className = "tool-out-collapse";
+    closing.dataset.open = "false";
+    Object.defineProperty(closing, "offsetHeight", { value: 32 });
+    column.append(closing);
+    resize(1522);
+    closing.remove();
+    expect(resize(1490)).toBe("");
+    expect(resize(1334)).toBe("156px");
+    expect(resize(1404)).toBe("86px");
+    metrics.set({ clientWidth: 480 });
+    expect(resize(1500)).toBe("");
+    resize(1550);
+    expect(resize(1480)).toBe("70px");
+    rerender(view({ running: false }));
+    expect(scroller.style.getPropertyValue("--thread-preview-space")).toBe("");
+  });
+
+  it("preserves a nearby reader across tab switches and stop, then consumes reserved space on the next send", () => {
+    const { scroller, metrics, resize, controller, view, rerender } = renderPreviewThread();
+    resize(1540);
+    expect(resize(1384)).toBe("156px");
+    act(() => {
+      fireEvent.wheel(scroller, { deltaY: -11 });
+      metrics.set({ scrollHeight: 1540, scrollTop: 1089 });
+      fireEvent.scroll(scroller);
+    });
+    rerender(view({ hidden: true }));
+    expect(scroller.style.getPropertyValue("--thread-preview-space")).toBe("156px");
+    rerender(view());
+    resize(1384);
+    expect(scroller.scrollTop).toBe(1089);
+    expect(controller().pinned).toBe(false);
+
+    // The last 76px of live status can disappear together with a stop.
+    // Model the browser clamping before the column observer gets its turn.
+    rerender(view({ running: false }));
+    metrics.set({ scrollTop: 1024, scrollHeight: 1464 });
+    fireEvent.scroll(scroller);
+    metrics.set({ scrollHeight: 1540 });
+    expect(resize(1308)).toBe("232px");
+    expect(scroller.scrollTop).toBe(1089);
+    rerender(view({ running: false, pendingSend: true }));
+    act(() => {
+      metrics.set({ scrollTop: 1100 });
+      fireEvent.wheel(scroller, { deltaY: 12 });
+    });
+    expect(controller().pinned).toBe(true);
+    expect(resize(1441)).toBe("99px");
+    rerender(view());
+    expect(resize(1480)).toBe("60px");
+    rerender(view({ running: false }));
+    expect(scroller.style.getPropertyValue("--thread-preview-space")).toBe("");
+  });
+
+  it("keeps a nearby reader in range when the keyboard hides and reveals folded tool output", () => {
+    const { scroller, metrics, resize, controller } = renderPreviewThread();
+    resize(1440);
+    expect(resize(1284)).toBe("156px");
+    act(() => {
+      fireEvent.wheel(scroller, { deltaY: -11 });
+      metrics.set({ scrollTop: 989 });
+      fireEvent.scroll(scroller);
+    });
+    bumpKeyboardMotionCount(1);
+    try {
+      metrics.set({ clientHeight: 260 });
+      expect(resize(1284)).toBe("156px");
+    } finally {
+      bumpKeyboardMotionCount(-1);
+    }
+    // Streaming lines still consume the space while the keyboard is open.
+    expect(resize(1344)).toBe("96px");
+    metrics.set({ clientHeight: 440 });
+    resize(1344);
+    expect(scroller.scrollTop).toBe(989);
+    expect(controller().pinned).toBe(false);
+  });
+
+  it("preserves a fractional reading anchor across repeated virtual thread resizes", () => {
+    vi.useFakeTimers();
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    let ctrl!: ReturnType<typeof useThreadScroll>;
+    let messageTop = 500;
+    function Harness() {
+      ctrl = useThreadScroll({
+        agentId: "a-virtual-resize",
+        ready: true,
+        offsetForAnchor: (anchor) => messageTop - anchor.offset,
+      });
+      return (
+        <div ref={ctrl.scrollRef} data-thread-virtualized="true">
+          <div ref={ctrl.colRef}>
+            <div data-find-entry="message" />
+          </div>
+        </div>
+      );
+    }
+    render(<Harness />);
+    const el = ctrl.scrollRef.current!;
+    const row = el.querySelector<HTMLElement>("[data-find-entry]")!;
+    const metrics = mockScrollMetrics(el, { clientHeight: 500, scrollHeight: 2000 });
+    vi.spyOn(el, "scrollTop", "set").mockImplementation((top) => metrics.set({ scrollTop: Math.round(top) }));
+    vi.spyOn(el, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 780, 500));
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, messageTop - el.scrollTop, 780, 100),
+    );
+    act(() => {
+      for (const ro of MockResizeObserver.instances) ro.trigger();
+      fireEvent.wheel(el, { deltaY: -1000 });
+      metrics.set({ scrollTop: 500 });
+      fireEvent.scroll(el);
+      vi.advanceTimersByTime(250);
+    });
+    for (const width of [552, 780, 552, 780]) {
+      act(() => {
+        // During rotation a virtual row correction can report its scroll
+        // after the width changed but before the viewport observer runs.
+        el.dataset.virtScrollWriteAt = String(Date.now());
+        vi.advanceTimersByTime(500);
+        metrics.set({ scrollTop: el.scrollTop + 12 });
+        metrics.set({ clientWidth: width });
+        messageTop = width === 552 ? 539.5 : 500;
+        fireEvent.scroll(el);
+        for (const ro of MockResizeObserver.instances) ro.trigger();
+        expect(el.dataset.restoringAnchor).toBe("true");
+        fireEvent.scroll(el);
+        vi.advanceTimersByTime(200);
+      });
+      expect(el.dataset.restoringAnchor).toBeUndefined();
+      expect(el.scrollTop).toBe(Math.round(messageTop));
+    }
   });
 
   it("keeps a manually opened summary below floating chrome without detaching for short disclosures", () => {
@@ -1468,6 +1683,80 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(mobileEst).toBeGreaterThan(desktopEst * 1.4);
   });
 
+  it("preserves pending scroll travel and every row correction in a batched history prepend", () => {
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    const scroller = document.createElement("div");
+    document.body.append(scroller);
+    mockScrollMetrics(scroller, { clientHeight: 500, scrollHeight: 4000 });
+    scroller.scrollTo = (arg: ScrollToOptions | number = {}, y?: number) => {
+      scroller.scrollTop = typeof arg === "number" ? (y ?? 0) : (arg.top ?? 0);
+    };
+    const entries = Array.from({ length: 60 }, (_, i) => ({
+      k: "note" as const,
+      id: String(i),
+      item: {
+        kind: "note" as const,
+        id: String(i),
+        agentId: "batch",
+        turnId: "t",
+        order: i,
+        createdAt: i,
+        text: "History",
+      },
+    }));
+    const scrollRef = { current: scroller };
+    const view = (start: number) => (
+      <I18nProvider i18n={createI18n("en")}>
+        <ShellContext.Provider value={{ ui: createUiStore(null) } as ShellApi}>
+          <ThreadView
+            entries={entries.slice(start)}
+            actions={{ agent: { id: "batch" } } as ThreadActions}
+            meta={{
+              unresolvedTurnId: null,
+              checkingTurn: null,
+              restorableTurnId: null,
+              requestErrors: {},
+              pendingRequests: new Set(),
+            }}
+            freshIds={new Set()}
+            scrollRef={scrollRef}
+          />
+        </ShellContext.Provider>
+      </I18nProvider>
+    );
+    const { rerender } = render(view(10), { container: scroller });
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+
+    // The browser moved again before delivering the next scroll event.
+    scroller.scrollTop = 184;
+    rerender(view(0));
+    const estimate = estimateUnitHeight({ kind: "single", key: entries[0]!.id, entry: entries[0]! });
+    const top = 184 + 10 * estimate;
+    expect(scroller.scrollTop).toBe(top);
+    const rows = Array.from(scroller.querySelectorAll(".thread-vrow")).slice(0, 3);
+    expect(rows).toHaveLength(3);
+    const observer = MockResizeObserver.instances.find((ro) => rows.every((row) => ro.targets.has(row)));
+    if (!observer) throw new Error("Missing thread row observer");
+    const deltas = [-18, -21.75, 4];
+    const batch = rows.map(
+      (target, i): ResizeObserverEntry => ({
+        target,
+        borderBoxSize: [{ blockSize: estimate + deltas[i]!, inlineSize: scroller.clientWidth }],
+        contentBoxSize: [],
+        contentRect: target.getBoundingClientRect(),
+        devicePixelContentBoxSize: [],
+      }),
+    );
+    act(() => observer.cb(batch, observer as unknown as ResizeObserver));
+    expect(scroller.scrollTop).toBeCloseTo(top - 18 - 21.75 + 4);
+    fireEvent.scroll(scroller);
+    const measured = scroller.scrollTop;
+    const next = { ...batch[2]!, borderBoxSize: [{ blockSize: estimate + 10, inlineSize: scroller.clientWidth }] };
+    act(() => observer.cb([next], observer as unknown as ResizeObserver));
+    expect(scroller.scrollTop).toBeCloseTo(measured + 6);
+  });
+
   it("starts paginated threads at the tail and keeps the reply in flow while a worktree card awaits measurement", () => {
     globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
     const cjkText = "这是一段用于测试手机端 H5 中文换行的长回复内容。".repeat(12);
@@ -1549,6 +1838,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     const ui = createUiStore(null);
 
+    let paneWidth = 390;
     function Harness() {
       const overlays = useOverlays();
       const scrollRef = useRef<HTMLDivElement>(null);
@@ -1571,16 +1861,16 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
             ref={(node) => {
               scrollRef.current = node;
               if (node) {
-                Object.defineProperty(node, "clientWidth", { value: 390, configurable: true });
+                Object.defineProperty(node, "clientWidth", { get: () => paneWidth, configurable: true });
                 Object.defineProperty(node, "clientHeight", { value: 600, configurable: true });
                 Object.defineProperty(node, "scrollHeight", { value: 6_000, configurable: true });
                 node.getBoundingClientRect = () =>
                   ({
                     top: 0,
                     left: 0,
-                    right: 390,
+                    right: paneWidth,
                     bottom: 600,
-                    width: 390,
+                    width: paneWidth,
                     height: 600,
                     x: 0,
                     y: 0,
@@ -1593,10 +1883,10 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
                 }) as typeof node.scrollTo;
               }
             }}
-            style={{ width: 390, height: 600, overflow: "auto" }}
+            style={{ width: paneWidth, height: 600, overflow: "auto" }}
           >
             <ThreadView
-              entries={entries}
+              entries={entries.slice()}
               actions={actions}
               meta={meta}
               freshIds={new Set()}
@@ -1609,7 +1899,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
       );
     }
 
-    const { container } = render(
+    const view = () => (
       <I18nProvider i18n={i18n}>
         <UiContext.Provider value={ui}>
           <OverlayProvider>
@@ -1618,8 +1908,9 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
             </HostProvider>
           </OverlayProvider>
         </UiContext.Provider>
-      </I18nProvider>,
+      </I18nProvider>
     );
+    const { container, rerender } = render(view());
     const reply = container.querySelector('[data-find-entry="p-11"]')?.closest<HTMLElement>(".thread-vrow");
     expect(reply).toBeTruthy();
     expect(container.querySelector('[data-thread-virtualized="true"]')).toBeTruthy();
@@ -1631,8 +1922,23 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(reply?.style.transform).toBe("");
     expect(container.querySelector('[data-find-entry="u-0"]')).toBeNull();
     const first = container.querySelector<HTMLElement>(".thread-vrow")!;
-    expect(Number.parseFloat(first.style.marginTop)).toBeGreaterThan(0);
-    expect(first.parentElement?.style.paddingBottom).toBe("0px");
+    expect(first.style.marginTop).toBe("");
+    const list = first.closest<HTMLElement>(".thread-vlist")!;
+    expect(Number.parseFloat(list.style.paddingTop)).toBeGreaterThan(0);
+    expect(list.style.paddingBottom).toBe("0px");
+    // WebKit can clamp to a partially committed window when a keyboard resize
+    // unmounts the first few rows. Keep their extent until padding catches up.
+    expect(Number.parseFloat(list.style.minHeight)).toBeGreaterThan(Number.parseFloat(list.style.paddingTop));
+    expect(list.style.height).toBe("");
+
+    // Rebuilding measurements at another width cannot replace unseen rows
+    // with new estimates before a single actual measurement has arrived.
+    rerender(view());
+    const before = list.style.paddingTop;
+    paneWidth = 780;
+    rerender(view());
+    expect(container.querySelector(".thread-vlist")).toBe(list);
+    expect(list.style.paddingTop).toBe(before);
 
     store.stop();
     client.dispose();

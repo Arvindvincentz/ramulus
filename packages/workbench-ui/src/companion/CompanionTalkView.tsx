@@ -240,7 +240,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const registerJumpToLatest = useCallback((fn: (() => void) | null) => {
     jumpToLatestRef.current = fn;
   }, []);
-  const handleCompactExpand = useCallback(() => {
+  const jumpToLatest = useCallback(() => {
     jumpToLatestRef.current?.();
   }, []);
 
@@ -719,7 +719,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
         onClearMatter={handleClearMatter}
         stageContexts={stageContexts}
         onRegisterDropIngest={registerDropIngest}
-        onCompactExpand={handleCompactExpand}
+        onJumpToLatest={jumpToLatest}
         onSend={handleSend}
       />
 

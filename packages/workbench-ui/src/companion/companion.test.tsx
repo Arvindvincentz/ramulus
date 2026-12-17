@@ -1733,6 +1733,42 @@ describe("Companion mode UX overhaul regressions", () => {
     await waitFor(() => expect(onConfigPerm).toHaveBeenCalledWith("auto"));
   });
 
+  it("stays in Companion history on phone focus and follows the new message on send", async () => {
+    const { CompanionTalkView } = await import("./CompanionTalkView.tsx");
+    const ctx = mountWithShell(() => (
+      <FormTierContext.Provider value="mobile">
+        <CompanionTalkView />
+      </FormTierContext.Provider>
+    ));
+    await waitFor(() => {
+      const companionId = ctx.host.getState().companions[0]?.companionId;
+      expect(companionId && ctx.host.getState().companionConversations?.[companionId]?.messages.length).toBeGreaterThan(
+        0,
+      );
+    });
+    expect(ctx.container.querySelector(".companion-composer[data-compact=auto]")).toBeTruthy();
+    const scroll = ctx.container.querySelector<HTMLElement>(".companion-stream-scroll")!;
+    const editor = ctx.container.querySelector<HTMLElement>(".composer-editor")!;
+    Object.defineProperties(scroll, {
+      clientHeight: { configurable: true, value: 500 },
+      scrollHeight: { configurable: true, value: 1800 },
+    });
+    await waitFor(() => {
+      scroll.scrollTop = 900;
+      fireEvent.scroll(scroll);
+      expect(scroll.dataset.pin).toBe("reading");
+    });
+    act(() => editor.focus());
+    await waitFor(() => expect(editor.closest(".composer")?.getAttribute("data-expanded")).toBe("true"));
+    expect(scroll.dataset.pin).toBe("reading");
+    expect(scroll.scrollTop).toBe(900);
+    fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "接着检查" }));
+    await waitFor(() => expect(editor.textContent).toBe("接着检查"));
+    fireEvent.click(ctx.container.querySelector(".composer .send.morph")!);
+    await waitFor(() => expect(scroll.dataset.pin).toBe("latest"));
+    expect(scroll.scrollTop).toBeGreaterThanOrEqual(1300);
+  });
+
   it("omits the floating top-right search/export toolbar in CompanionTalkView while preserving Cmd+F search", async () => {
     const { CompanionTalkView } = await import("./CompanionTalkView.tsx");
     const ctx = mountWithShell(() => <CompanionTalkView />, "zh-CN");

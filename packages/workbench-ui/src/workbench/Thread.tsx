@@ -15,7 +15,7 @@ import {
   type TurnCheckpoint,
 } from "@ramulus/core";
 import { formatList, formatNumber, joinLocalizedClauses, type MessageKey } from "@ramulus/i18n/runtime";
-import { elementScroll, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
+import { elementScroll, observeElementOffset, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import {
   createContext,
   Fragment,
@@ -57,6 +57,7 @@ const LazyComposioConnectCards = deferredSurface(() =>
 );
 
 import type { MenuItem } from "../ui/overlays.tsx";
+import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { writeClipboardText } from "./actions.tsx";
 import { CarriedContextCard, ForkMarker } from "./CarriedContextCard.tsx";
 import { CodemodeRow } from "./CodemodeRow.tsx";
@@ -141,7 +142,7 @@ import {
 import type { WorkspacePathCandidate } from "./rich/workspace-href.ts";
 import { ThreadIcon, type ThreadIconKind } from "./ThreadIcons.tsx";
 import { useNow } from "./use-now.ts";
-import { useSettledActivity } from "./use-settled-activity.ts";
+import { LIVE_MIN_DWELL_MS, useSettledActivity } from "./use-settled-activity.ts";
 import { type ThreadReadingAnchor, threadScrollScale } from "./use-thread-scroll.ts";
 import {
   primeVoiceConfig,
@@ -1491,6 +1492,28 @@ function ToolJsonInput({ text }: { text: string }) {
   return <pre className="tool-in">{text}</pre>;
 }
 
+/** Keep brief steps on their status line. A settled step drops the preview in
+ * the reply's layout pass, while explicit disclosure still animates normally. */
+function LiveStepPreview({
+  startedAt,
+  open,
+  className,
+  children,
+}: {
+  startedAt: number;
+  open: boolean;
+  className: string;
+  children: ReactNode;
+}) {
+  const [delay] = useState(() => Math.max(0, LIVE_MIN_DWELL_MS - Math.max(0, Date.now() - startedAt)));
+  const ready = useDelayedPending(true, delay);
+  return (
+    <Collapsible open={ready && open} className={className}>
+      {children}
+    </Collapsible>
+  );
+}
+
 type ToolRowProps = {
   item: ToolCallItem;
   actions: ThreadActions;
@@ -1767,15 +1790,15 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
         )}
         {expandable ? <Icon name="chev" cls="chv xs" /> : null}
       </button>
-      <Collapsible open={tail.length > 0} className="tail-collapse">
-        {shownTail.length ? (
+      {running && live && shownTail.length > 0 ? (
+        <LiveStepPreview startedAt={item.createdAt} open={tail.length > 0} className="tail-collapse">
           <div className="tool-tail" aria-live="off">
             {shownTail.map((l) => (
               <div key={l.offset}>{hasAnsiCodes(l.text) ? stripAnsiCodes(l.text) : l.text}</div>
             ))}
           </div>
-        ) : null}
-      </Collapsible>
+        </LiveStepPreview>
+      ) : null}
       {imageArtifactSources.length > 0 ? (
         <div className="tool-artifacts">
           <ImageGallery sources={imageArtifactSources} />
@@ -2036,8 +2059,8 @@ const ThinkBody = memo(function ThinkBody({
           <Icon name="chev" cls="chv xs" />
         </span>
       </button>
-      <Collapsible open={livePeek.length > 0} className="peek-collapse">
-        {shownPeek.length > 0 ? (
+      {live && shownPeek.length > 0 ? (
+        <LiveStepPreview startedAt={item.createdAt} open={livePeek.length > 0} className="peek-collapse">
           <div className="think-peek" aria-live="off">
             <div className="think-peek-lines">
               {shownPeek.map((l) => (
@@ -2047,8 +2070,8 @@ const ThinkBody = memo(function ThinkBody({
               ))}
             </div>
           </div>
-        ) : null}
-      </Collapsible>
+        </LiveStepPreview>
+      ) : null}
       <Collapsible open={o} className="act-collapse">
         <div className="act-body">
           <ThinkStreamBody text={item.text} streaming={live} animateInitial={fresh && live} actions={actions} />
@@ -2064,8 +2087,8 @@ const ThinkBody = memo(function ThinkBody({
  *   frontier step(s) (zero redundant wrapper for single tools, zero 30-row tower).
  * - On click: expands directly into the flat chronological timeline of Think / ToolRow / DiffRow
  *   steps (maximum 2 clicks to any output/diff/reasoning; zero second-level StepCluster nesting).
- * - On settle: keeps the exact same component & key in place, smoothly tucks the spotlight shut
- *   (or keeps open if the user was reading an expanded step inside it).
+ * - On settle: replace the automatic preview in the same layout pass as the incoming reply.
+ *   Keep the timeline open if the reader expanded a step inside the preview.
  */
 function ProcessGroup({
   e,
@@ -2166,10 +2189,6 @@ function ProcessGroup({
     const last = e.steps[e.steps.length - 1];
     return last ? [last] : [];
   }, [e.steps, showSpotlight]);
-  const lastSpotlightRef = useRef(spotlightSteps);
-  if (spotlightSteps.length > 0) lastSpotlightRef.current = spotlightSteps;
-  // When expanding into the full step list (`open === true`), hand off immediately without duplicating the spotlight row.
-  const renderedSpotlight = open ? [] : spotlightSteps.length > 0 ? spotlightSteps : lastSpotlightRef.current;
 
   const archivedPlan = useMemo(() => {
     for (let i = e.steps.length - 1; i >= 0; i--) {
@@ -2269,14 +2288,8 @@ function ProcessGroup({
           <Icon name="chev" cls="chv xs" />
         </span>
       </button>
-      {!open ? (
-        <Collapsible open={showSpotlight} className="spotlight-collapse">
-          {renderedSpotlight.length > 0 ? (
-            <div className="proc-spotlight">
-              {renderedSpotlight.map((step) => renderStep(step, !seenSteps.has(step.id)))}
-            </div>
-          ) : null}
-        </Collapsible>
+      {spotlightSteps.length > 0 ? (
+        <div className="proc-spotlight">{spotlightSteps.map((step) => renderStep(step, !seenSteps.has(step.id)))}</div>
       ) : null}
       <Collapsible open={open} className="act-collapse">
         <div className="act-body proc-body">
@@ -4570,30 +4583,59 @@ const VirtualizedThreadUnits = forwardRef<
     return defaultInitialVirtualRect();
   }, [mountedScrollEl, scrollRef]);
 
-  const widthBucketRef = useRef(threadWidthBucket(initialRect.width));
+  // Rebuilding the list (e.g. when the top inset changes) must not silently
+  // re-estimate the entire offscreen prefix at a new width. Only measured rows
+  // can compensate the reader for their height changes.
+  const estimateBucket = threadWidthBucket(initialRect.width);
+  const widthBucketRef = useRef(estimateBucket);
   const liveWidth = (mountedScrollEl ?? scrollRef.current)?.clientWidth ?? 0;
-  widthBucketRef.current = threadWidthBucket(liveWidth > 0 ? liveWidth : initialRect.width);
+  widthBucketRef.current = liveWidth > 0 ? threadWidthBucket(liveWidth) : estimateBucket;
 
   const estimateUnit = useCallback(
     (index: number) => {
       const u = units[index];
       if (!u) return 64;
-      const bucket = widthBucketRef.current;
-      const cached = THREAD_ROW_HEIGHT_CACHE.get(threadHeightCacheKey(agentIdRef.current, bucket, u.key));
+      const cached = THREAD_ROW_HEIGHT_CACHE.get(threadHeightCacheKey(agentIdRef.current, estimateBucket, u.key));
       if (cached !== undefined) return cached;
-      return estimateUnitHeight(u, bucket);
+      return estimateUnitHeight(u, estimateBucket);
     },
-    [units],
+    [units, estimateBucket],
   );
 
   const getItemKey = useCallback((index: number) => units[index]?.key ?? index, [units]);
+  const firstKey = units[0]?.key;
+  const previousFirstKey = useRef(firstKey);
+  const observedTop = useRef<number | null>(null);
+  const pendingTravel = useRef(0);
+  const observeOffset = useCallback<typeof observeElementOffset>((instance, notify) => {
+    observedTop.current = null;
+    pendingTravel.current = 0;
+    return observeElementOffset(instance, (top, scrolling) => {
+      observedTop.current = top;
+      pendingTravel.current = 0;
+      notify(top, scrolling);
+    });
+  }, []);
   const scrollToFn = useCallback<typeof elementScroll>(
     (offset, options, instance) => {
       const scroller = scrollRef.current;
       if (scroller) scroller.dataset.virtScrollWriteAt = String(Date.now());
-      elementScroll(offset, options, instance);
+      // A page can arrive after the browser moved but before its scroll event.
+      // Carry just that unreported motion through the prepend and its measurement
+      // corrections until the next native read. Explicit navigation owns its target.
+      if (pinned || options.behavior) {
+        observedTop.current = null;
+        pendingTravel.current = 0;
+      } else if (scroller && previousFirstKey.current !== firstKey && observedTop.current !== null) {
+        pendingTravel.current = Math.max(0, scroller.scrollTop) - Math.max(0, observedTop.current);
+        observedTop.current = null;
+      } else if (options.adjustments) {
+        // A correction is already reflected in the virtual offset before its scroll event.
+        observedTop.current = null;
+      }
+      elementScroll(offset + pendingTravel.current, options, instance);
     },
-    [scrollRef],
+    [firstKey, pinned, scrollRef],
   );
   const measureRowElement = useCallback(
     (
@@ -4631,7 +4673,11 @@ const VirtualizedThreadUnits = forwardRef<
       // Preserve fractional line heights so the spacer matches the rows it replaces as the window moves.
       const unitKey = (el as HTMLElement).dataset?.unitKey;
       if (unitKey) {
-        setCachedUnitHeight(threadHeightCacheKey(agentIdRef.current, widthBucketRef.current, unitKey), rawHeight);
+        // TanStack can rebuild estimates between rows of one ResizeObserver delivery.
+        // Publishing a height before resizeItem compares it with the old estimate
+        // would erase that row's scroll correction. Keep the whole batch consistent.
+        const key = threadHeightCacheKey(agentIdRef.current, widthBucketRef.current, unitKey);
+        queueMicrotask(() => setCachedUnitHeight(key, rawHeight));
       }
       return rawHeight;
     },
@@ -4697,8 +4743,12 @@ const VirtualizedThreadUnits = forwardRef<
     // a competing top-row anchor yank against `useThreadScroll`.
     anchorTo: pinned ? "start" : "end",
     scrollEndThreshold: -1,
+    observeElementOffset: observeOffset,
     scrollToFn,
   });
+  useLayoutEffect(() => {
+    previousFirstKey.current = firstKey;
+  }, [firstKey]);
 
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
     const scroller = scrollRef.current;
@@ -4779,15 +4829,20 @@ const VirtualizedThreadUnits = forwardRef<
   const vItems = liveItems.length > 0 ? liveItems : lastValidItemsRef.current.filter((vi) => vi.index < units.length);
   const totalHeight = liveItems.length > 0 ? liveTotalSize : Math.max(liveTotalSize, lastTotalSizeRef.current);
 
-  // Only the unmounted ranges need virtual spacing. Keep the contiguous window in normal flow so
-  // lazy cards, expanding tools and streaming prose push their siblings down before ResizeObserver runs.
+  // WebKit can clamp scrollTop as rows leave the DOM, before their replacement
+  // padding lands. Keep the virtual extent on the persistent list throughout
+  // the swap. A minimum still lets streaming rows grow before measurement.
   const first = vItems[0];
   const last = vItems.at(-1);
   const before = first ? first.start - scrollMargin : 0;
   const after = last ? Math.max(0, totalHeight - (last.end - scrollMargin)) : totalHeight;
   const tailRevealStart = Math.max(0, units.length - 4);
   return (
-    <div ref={listRef} className="thread-vlist" style={{ paddingBottom: after }}>
+    <div
+      ref={listRef}
+      className="thread-vlist"
+      style={{ minHeight: totalHeight, paddingTop: Math.max(0, before), paddingBottom: after }}
+    >
       {vItems.map((vi) => {
         const unit = units[vi.index];
         if (!unit) return null;
@@ -4808,7 +4863,7 @@ const VirtualizedThreadUnits = forwardRef<
             data-tail-reveal={tailSlot}
             ref={virtualizer.measureElement}
             // A held prepend correction on iOS can make the first offset negative.
-            style={vi === first ? { marginTop: before } : undefined}
+            style={vi === first && before < 0 ? { marginTop: before } : undefined}
           >
             <ThreadUnitContent
               unit={unit}

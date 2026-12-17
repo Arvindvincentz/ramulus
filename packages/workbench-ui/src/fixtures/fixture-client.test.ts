@@ -404,6 +404,7 @@ describe("fixture client", () => {
     expect(sendRes.status).toBe("accepted");
 
     const after = await client.conversation("a-fork-carry");
+    expect(sendRes.result).toMatchObject({ agentId: "a-fork-carry", turnId: after.turns.at(-1)?.id });
     const injectedItem = after.items.find((i) => i.id === itemId);
     expect(injectedItem?.kind === "carried_context" && injectedItem.deliveryStatus).toBe("injected");
 

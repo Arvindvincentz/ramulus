@@ -117,6 +117,19 @@
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--text) 18%, transparent) transparent;
 }
+/* Keep the space left by a transient preview outside the measured column.
+   Incoming lines consume it first. A short answer releases the remainder once. */
+.conv .scroll::after {
+  content: "";
+  display: block;
+  height: var(--thread-preview-space, 0px);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .conv .scroll[data-pin="latest"]:not([data-hold-preview])::after {
+    transition: height var(--motion-sheet) var(--ease-standard);
+  }
+}
 .scroll::-webkit-scrollbar {
   width: 8px;
   height: 0;
@@ -480,8 +493,7 @@
   overflow: visible;
 }
 .tail-collapse > .collapsible-inner,
-.peek-collapse > .collapsible-inner,
-.spotlight-collapse > .collapsible-inner {
+.peek-collapse > .collapsible-inner {
   transform: none;
 }
 .fork-marker {
@@ -542,7 +554,7 @@
 .m.user:first-child {
   margin-top: 0;
 }
-/* Contain the virtual window's leading margin and each message's own margins separately. */
+/* Contain negative iOS prepend offsets and each message's own margins separately. */
 .thread-vlist,
 .thread-vrow {
   display: flow-root;
@@ -2398,6 +2410,15 @@ button.compact-pill:active {
   flex-direction: column;
   gap: 2px;
 }
+/* Share the three-line preview budget across parallel steps. Expanded output
+   remains available on each step, including while its siblings finish. */
+.proc-spotlight:has(> :nth-child(2)) :is(.tool-tail, .think-peek-lines) {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.proc-spotlight:has(> :nth-child(2)) :is(.tool-tail, .think-peek-lines) > :not(:last-child) {
+  display: none;
+}
 .proc-body {
   min-width: 0;
   max-width: 100%;
@@ -2418,10 +2439,16 @@ button.compact-pill:active {
 }
 :root[data-pointer="coarse"] {
   --thread-hit-size: 44px;
+  --thread-live-height: 34px;
 }
 @media (pointer: coarse) {
   :root {
     --thread-hit-size: 44px;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  :root {
+    --thread-live-height: 34px;
   }
 }
 
@@ -3623,7 +3650,17 @@ button.compact-pill:active {
   font-size: var(--text-meta);
   color: var(--secondary);
   margin: 10px 0 4px;
-  min-height: 28px;
+  /* Match the single-line footer including its margins and taller touch actions. */
+  min-height: var(--thread-live-height, 28px);
+}
+/* The virtual row wrappers keep adjacent margins from collapsing. Count the
+   preceding message's bottom margin toward the live strip's 10px gap, just
+   as in a short thread, so the reply footer can take over in place. */
+.thread-vrow:has(> .m.prose) + .thread-vrow > .live {
+  margin-top: 0;
+}
+.thread-vrow:has(> .turn-group) + .thread-vrow > .live {
+  margin-top: 4px;
 }
 .live b {
   color: var(--text);
@@ -5682,6 +5719,10 @@ button.compact-pill:active {
   margin-top: 6px;
   flex-wrap: nowrap;
   min-width: 0;
+}
+/* Switching the 30px send button to the 32px stop button must not move the reader. */
+.conv .cbar {
+  min-height: 32px;
 }
 .cbar .l,
 .cbar .r {
@@ -8095,6 +8136,9 @@ button.fv-wt-pill:active {
   }
   .m {
     margin-bottom: 14px;
+  }
+  .proc-spotlight {
+    margin-bottom: 2px;
   }
   .m.user {
     margin-top: 18px;

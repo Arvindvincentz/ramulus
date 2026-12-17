@@ -816,7 +816,14 @@ export function stabilizeStreamingMarkdownWithMeta(src: string): {
     }
   }
   if (openFenceChar) {
-    return { text: `${out}\n${openFenceChar.repeat(openFenceLen)}`, syntheticFenceClosed: true };
+    // A closing fence may arrive a character at a time. Complete its prefix
+    // in place so it never flashes as an extra line of code before disappearing.
+    const fence = openFenceChar.repeat(openFenceLen);
+    const last = lines.at(-1) ?? "";
+    const marker = last.replace(/^[ \t]{0,3}/, "");
+    const partial = marker.length < openFenceLen && fence.startsWith(marker);
+    const body = partial ? out.slice(0, out.length - last.length) : `${out}\n`;
+    return { text: body + fence, syntheticFenceClosed: true };
   }
   if (mathOpen) {
     return { text: `${out}\n$$`, syntheticFenceClosed: false };

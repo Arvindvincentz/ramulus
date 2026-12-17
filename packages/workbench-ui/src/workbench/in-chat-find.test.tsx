@@ -304,9 +304,11 @@ describe("ThreadViewHandle virtualized scrollToEntry, find attributes & auto-exp
                     const rows = Array.from(node.querySelectorAll<HTMLElement>(".thread-vrow"));
                     const first = rows[0];
                     if (!first) return 0;
-                    const before = Number.parseFloat(first.style.marginTop);
-                    const after = Number.parseFloat(first.parentElement!.style.paddingBottom);
-                    return before + rows.reduce((height, row) => height + row.offsetHeight, 0) + after;
+                    const list = first.parentElement!.style;
+                    const before = Number.parseFloat(list.paddingTop) + Number.parseFloat(first.style.marginTop || "0");
+                    const after = Number.parseFloat(list.paddingBottom);
+                    const content = before + rows.reduce((height, row) => height + row.offsetHeight, 0) + after;
+                    return Math.max(Number.parseFloat(list.minHeight), content);
                   },
                 });
                 Object.defineProperty(node, "offsetHeight", { value: 400, configurable: true });

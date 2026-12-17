@@ -174,6 +174,39 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     expect(miss).toBe(-1);
   });
 
+  it("opens a compact draft without leaving the message being read", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      fireEvent.click(await screen.findByText("完善仓库 Wiki 工作台"));
+      const input = await screen.findByRole("textbox", { name: "消息输入" });
+      const composer = input.closest<HTMLElement>(".composer")!;
+      const scroller = composer.closest(".conv")!.querySelector<HTMLElement>(".scroll")!;
+      Object.defineProperty(composer, "clientWidth", { configurable: true, value: 350 });
+      Object.defineProperties(scroller, {
+        clientHeight: { configurable: true, value: 500 },
+        scrollHeight: { configurable: true, value: 1800 },
+      });
+      composer.closest<HTMLElement>(".app")!.dataset.tier = "mobile";
+      await waitFor(() => expect(composer.dataset.compact).toBe("auto"));
+      act(() => input.blur());
+      await waitFor(() => expect(composer.dataset.expanded).toBeUndefined());
+      fireEvent.wheel(scroller, { deltaY: -400 });
+      scroller.scrollTop = 900;
+      fireEvent.scroll(scroller);
+      expect(scroller.dataset.pin).toBe("reading");
+      act(() => input.focus());
+      await waitFor(() => expect(composer.dataset.expanded).toBe("true"));
+      expect(scroller.dataset.pin).toBe("reading");
+      expect(scroller.scrollTop).toBe(900);
+    } finally {
+      cleanup();
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("keeps phone tools in a single strip with voice, Live, queue and stop alongside the draft", async () => {
     const prevWidth = window.innerWidth;
     const prevHeight = window.innerHeight;

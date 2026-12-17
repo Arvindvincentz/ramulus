@@ -752,6 +752,7 @@ describe("useCompactComposer responsive sizing", () => {
       expect(isComposerMorphing()).toBe(true);
       // Margin hold belongs to `.dock` (NOT `.composer`) so `.queue-strip` & `.goal-dock` are never overlapped.
       expect(dock.style.marginTop).toBe("-56px");
+      expect(composer.style.getPropertyValue("--composer-morph-height")).toBe("100px");
       expect(composer.style.marginTop).toBe("");
       // Middle surface slice suppresses boxShadow so drop shadows never triple-stack during morph.
       const surfaces = composer.querySelectorAll<HTMLElement>(".composer-surface");
@@ -777,6 +778,7 @@ describe("useCompactComposer responsive sizing", () => {
       act(() => animations.get(upper)?.onfinish?.());
       expect(isComposerMorphing()).toBe(false);
       expect(dock.style.marginTop).toBe("");
+      expect(composer.style.getPropertyValue("--composer-morph-height")).toBe("");
     } finally {
       if (original) Object.defineProperty(Element.prototype, "animate", original);
       else Reflect.deleteProperty(Element.prototype, "animate");

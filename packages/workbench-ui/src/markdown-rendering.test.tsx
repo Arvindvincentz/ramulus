@@ -9,7 +9,12 @@ import { buildQuoteExcerpt } from "./companion/companion-reply-quote.ts";
 import { createFixtureClient } from "./fixtures/index.ts";
 import { HostProvider } from "./host.tsx";
 import { I18nProvider } from "./i18n.tsx";
-import { Markdown, parseMarkdown, stabilizeStreamingMarkdown } from "./markdown.tsx";
+import {
+  Markdown,
+  parseMarkdown,
+  stabilizeStreamingMarkdown,
+  stabilizeStreamingMarkdownWithMeta,
+} from "./markdown.tsx";
 import { stripMarkdownLine } from "./markdown-extensions.ts";
 import { webPlatform } from "./platform.ts";
 import { createShellApi, type ShellApi } from "./shell/api.ts";
@@ -225,6 +230,23 @@ describe("CJK-friendly Markdown emphasis, strikethrough & inline math", () => {
 });
 
 describe("Hardened stabilizeStreamingMarkdown across soft wraps, multi-backticks, bullets, and tables", () => {
+  it.each(["```", "~~~~", "````"])("keeps a partial closing %s off the last code line", (fence) => {
+    const body = `${fence}ts\nconst n = 1;\n`;
+    for (let length = 0; length < fence.length; length++) {
+      const partial = fence.slice(0, length);
+      expect(stabilizeStreamingMarkdownWithMeta(body + partial)).toEqual({
+        text: body + fence,
+        syntheticFenceClosed: true,
+      });
+    }
+    expect(stabilizeStreamingMarkdownWithMeta(body + fence).syntheticFenceClosed).toBe(false);
+    // Once more input disambiguates the prefix, preserve actual code verbatim.
+    const literal = `${body}  ${fence.slice(0, 2)}value`;
+    expect(stabilizeStreamingMarkdown(literal)).toBe(`${literal}\n${fence}`);
+    const indented = `${body}    ${fence[0]}`;
+    expect(stabilizeStreamingMarkdown(indented)).toBe(`${indented}\n${fence}`);
+  });
+
   it("stabilizes multi-line bold, triple-star emphasis, multi-backtick code spans, asterisk bullets, and table cells", () => {
     expect(stabilizeStreamingMarkdown("First **bold\nsecond")).toBe("First **bold\nsecond**");
     expect(stabilizeStreamingMarkdown("First **bold\nsecond**")).toBe("First **bold\nsecond**");

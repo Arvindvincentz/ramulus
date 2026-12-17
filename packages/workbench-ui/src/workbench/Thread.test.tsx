@@ -1125,12 +1125,40 @@ describe("Conversation stream surface", () => {
       });
       expect(container.querySelector(".live .ti-chrono-rotor")).toBe(rotor);
       expect(container.querySelector(".live .shine")).toBe(label);
+      const reply: Extract<Item, { kind: "agent_message" }> = {
+        id: "reply",
+        agentId: agent.id,
+        turnId: turn.id,
+        order: 4,
+        createdAt: 1400,
+        kind: "agent_message",
+        text: "Ready to review.",
+        streaming: true,
+      };
+      // The first line replaces the automatic preview in the same layout pass.
+      renderItems([...idleItems, reply]);
+      expect(container.querySelector('[data-msg-entry-id="reply"]')).toBeTruthy();
+      expect(container.querySelector(".proc-spotlight")).toBeNull();
+      renderItems(idleItems);
       const runningTool = toolItems.find((it) => it.kind === "tool_call");
       if (!runningTool) throw new Error("Expected running tool");
-      const secondCall = { ...runningTool, id: "tc2", callId: "call-2", order: 3 };
+      const secondCall = {
+        ...runningTool,
+        id: "tc2",
+        callId: "call-2",
+        order: 3,
+        createdAt: Date.now(),
+        output: "indexing",
+      };
       renderItems([...idleItems, secondCall]);
       // Spotlight shifts cleanly to the newly running tool tc2 while the group stays compact.
       expect(container.querySelector('.proc-spotlight .tool-wrap[data-find-entry="tc2"]')).toBeTruthy();
+      expect(container.querySelector(".tool-tail")).toBeNull();
+      act(() => vi.advanceTimersByTime(LIVE_MIN_DWELL_MS + 50));
+      expect(container.querySelector(".tool-tail")?.textContent).toBe("indexing");
+      renderItems([...idleItems, { ...secondCall, status: "completed" }]);
+      expect(container.querySelector(".tool-tail")).toBeNull();
+      renderItems([...idleItems, secondCall]);
       const header = container.querySelector<HTMLButtonElement>(".turn-group > .work-head");
       if (!header) throw new Error("Expected process group header");
       // First click expands full flat timeline; second click explicitly collapses (hiding spotlight too).
@@ -1144,16 +1172,6 @@ describe("Conversation stream surface", () => {
       renderItems([...idleItems, secondCall]);
       expect(header.getAttribute("aria-expanded")).toBe("false");
 
-      const reply: Extract<Item, { kind: "agent_message" }> = {
-        id: "reply",
-        agentId: agent.id,
-        turnId: turn.id,
-        order: 4,
-        createdAt: 1400,
-        kind: "agent_message",
-        text: "Ready to review.",
-        streaming: true,
-      };
       renderItems([...idleItems, reply]);
       const replyStatus = screen.getByRole("status", { name: "正在回复" });
       expect(replyStatus.querySelector(".live-digest, .el, .shine")).toBeNull();
