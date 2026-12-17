@@ -45,8 +45,10 @@ import {
   EXIT_UNKNOWN,
   EXIT_USAGE,
 } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry, FlagDoc } from "../framework/registry.ts";
 import { cliLocale, cliText } from "../i18n.ts";
+import { terminalText } from "../terminal-text.ts";
 
 const INPUT_LEASE_FLAG: FlagDoc = {
   name: "lease-id",
@@ -699,6 +701,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "display windows",
+    flags: [{ name: "id", aliases: ["display"], type: "string", description: "Resource ID" }],
     summary: "List windows currently positioned on a display",
     usage: "ramulus computer display windows <displayId> [--json]",
     requiredCapabilities: ["computer.observe"],
@@ -872,6 +875,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "clipboard read",
+    flags: [{ name: "session", aliases: ["target", "id"], type: "string", description: "Session ID or target" }],
     summary: "Read text or image metadata from the Computer session clipboard (human operator only)",
     usage: "ramulus computer clipboard read <session> [--json]",
     requiredCapabilities: ["computer.observe"],
@@ -963,6 +967,8 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "inspect",
+    view: "summary",
+    examples: ["ramulus computer inspect <sessionId> --query Save --max-elements 10"],
     summary: "Inspect target AX tree (or diff --since <rev>) and optionally save screenshot to temp file",
     usage:
       "ramulus computer inspect <target> [--since <rev>] [--query <q>] [--screenshot none|jpeg|png] [--max-elements <n>] [--max-depth <n>] [--json]",
@@ -1005,6 +1011,48 @@ export function registerComputerCommands(registry: CommandRegistry): void {
         const clean = writePrivateScreenshot(res.sessionId, res, ssRaw);
         return {
           data: clean,
+          summary: () => {
+            const { sessionId, targetId, revision, geometryEpoch, screenshotPath, unchanged, snapshotId } = clean;
+            const all = clean.elements ?? [];
+            const elements = all.slice(0, maxElements ?? 10).map((e) => ({
+              token: e.token,
+              role: e.role,
+              name: e.isPassword ? "[sensitive]" : preview(e.title || e.label || ""),
+              enabled: e.enabled,
+              focused: e.focused,
+            }));
+            const truncated = all.length > elements.length;
+            const data = {
+              sessionId,
+              targetId,
+              revision,
+              geometryEpoch,
+              snapshotId,
+              unchanged,
+              elements,
+              total: all.length,
+              truncated,
+              screenshotPath,
+              hasDiff: clean.diff != null,
+            };
+            return {
+              data,
+              text: [
+                `session=${sessionId} target=${targetId} rev=${revision} epoch=${geometryEpoch} elements=${elements.length}/${all.length}`,
+                ...elements.map((e) =>
+                  [e.token, e.role, e.name, e.enabled === false ? "disabled" : "", e.focused ? "focused" : ""]
+                    .filter(Boolean)
+                    .join("  "),
+                ),
+                ...(truncated ? [`--max-elements ${all.length}`] : []),
+                ...(unchanged ? ["unchanged"] : []),
+                ...(data.hasDiff ? ["diff · --full --json"] : []),
+                ...(screenshotPath ? [screenshotPath] : []),
+              ]
+                .map(terminalText)
+                .join("\n"),
+            };
+          },
           renderText: () =>
             `session=${clean.sessionId} target=${clean.targetId} rev=${clean.revision} epoch=${clean.geometryEpoch} elements=${clean.elements?.length ?? 0}${clean.screenshotPath ? ` screenshot=${clean.screenshotPath}` : ""}`,
         };
@@ -1097,6 +1145,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "control take",
+    flags: [{ name: "session", aliases: ["target", "id"], type: "string", description: "Session ID or target" }],
     summary: "Acquire an input lease for one Computer target",
     usage: "ramulus computer control take <target-or-session> [--json]",
     mutating: true,
@@ -2039,6 +2088,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "record stop",
+    flags: [{ name: "session", aliases: ["target", "id"], type: "string", description: "Session ID or target" }],
     inputSchema: recordingTarget,
     summary: cliText(
       "Stop recording with the start sessionId and report the MP4 path and measured FPS",
@@ -2082,6 +2132,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "session list",
+    view: "list",
     summary: "List active Computer sessions on this Host",
     usage: "ramulus computer session list [--json]",
     requiredCapabilities: ["computer.observe"],
@@ -2090,9 +2141,23 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       try {
         const sessions = await runComputer(() => target.client.computer.listSessions());
         return {
-          data: sessions,
-          renderText: () =>
-            sessions
+          ...listing(
+            sessions,
+            parsed,
+            env,
+            target.label,
+            (s) => ({
+              id: s.id,
+              status: s.state,
+              mode: s.mode,
+              targetId: s.targetId,
+              preempted: s.preempted,
+              title: preview(s.customTitle || s.target.label),
+            }),
+            { line: (s) => [s.id, s.targetId, s.mode, s.preempted ? "preempted" : s.status, s.title].join("  ") },
+          ),
+          renderText: (data) =>
+            (data as typeof sessions)
               .map(
                 (s) =>
                   `${s.id}  ${s.state}${s.mode === "live" ? `  mode=live(${s.liveSubMode ?? "guide"})` : ""}${s.preempted ? "  [preempted]" : ""}  ${s.customTitle || s.target.label}${s.name ? ` [${s.name}]` : ""}  target=${s.targetId}`,
@@ -2306,6 +2371,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "session close",
+    flags: [{ name: "session", aliases: ["target", "id"], type: "string", description: "Session ID or target" }],
     summary: "Close a Computer session and release its streams and control lease",
     usage: "ramulus computer session close <sessionId> [--json]",
     mutating: true,
@@ -2325,6 +2391,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "session resume",
+    flags: [{ name: "session", aliases: ["target", "id"], type: "string", description: "Session ID or target" }],
     summary: "Resume an emergency-stopped Computer session (human operator only)",
     usage: "ramulus computer session resume <sessionId> [--json]",
     mutating: true,

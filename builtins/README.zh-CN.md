@@ -6,7 +6,7 @@
 
 ```text
 builtins/
-├── skills/                         # 15 个自包含内置 Skill（12 个通用 `ramulus-env` Skill + 3 个角色隔离的 `ramulus-companion-*` Skill）
+├── skills/                         # 16 个自包含内置 Skill（13 个通用 `ramulus-env` Skill + 3 个角色隔离的 `ramulus-companion-*` Skill）
 ├── profiles/                       # 5 个可独立复用的内置角色 Profile（PROFILE.md，与全部 5 种 RoleArchetype 一一对应，覆盖日常与工程任务）
 ├── suites/                         # 7 个通用协作范式内置编排 Suite（SUITE.md + orchestration.yaml + 引用优先 `requiresProfiles`/`requiresSkills` + 可选本地覆盖/模板）
 ├── topics/                         # 9 个离线 L3 CLI 帮助主题（`ramulus help <topic>`）
@@ -56,7 +56,7 @@ Ramulus 将 Agent 能力组织为三层可组合包，并配合 Host 级路由�
 | 分类 | 标识（Slug） | 协作模式 | Worktree 策略 | 入口 Profile | 组合引用的 Profile（`requiresProfiles`） | 关键门禁 / Skill / 模板 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `delivery` | `goal-driven` | `hub-spoke` | `optional` | `coordinator` *（引用）* | `coordinator`、`researcher`、`builder`、`reviewer` | 配额 `3/5/12`；门禁：`goal-achieved` |
-| `delivery` | `spec-driven` | `pipeline-dag` | `parallel-writes-require-worktree` | `coordinator` *（引用）* | `coordinator`、`researcher`、`builder`、`reviewer` | `requiresSkills: [ramulus-spec]`；配额 `3/6/12`；`coordinator -> builder` `defaultGate: human`；门禁：`spec-approved`（`requiredProfile: researcher`，`humanApprovalRequired: true`）、`spec-verified`（`requiredProfile: reviewer`） |
+| `delivery` | `spec-driven` | `pipeline-dag` | `parallel-writes-require-worktree` | `coordinator` *（引用）* | `coordinator`、`researcher`、`builder`、`reviewer` | `requiresSkills: [ramulus-spec]`；配额 `3/6/13`；`coordinator -> builder` `defaultGate: human`；门禁：`spec-approved`（`requiredProfile: researcher`，`humanApprovalRequired: true`）、`spec-verified`（`requiredProfile: reviewer`） |
 | `delivery` | `parallel-fanout` | `worktree-fanout` | `parallel-writes-require-worktree` | `coordinator` *（引用）* | `coordinator`、`researcher`、`builder`、`reviewer` | 配额 `3/6/12`；门禁：`tracks-delivered`、`review-signoff`；模板：`AGENTS.md` |
 | `delivery` | `pipeline` | `pipeline-dag` | `optional` | `coordinator` *（引用）* | `coordinator`、`researcher`、`builder`、`reviewer` | 配额 `2/4/8`；门禁：`verification-passed` |
 | `knowledge` | `council` | `council` | `none` | `coordinator` *（引用）* | `coordinator`、`researcher`、`reviewer`、`writer` | 配额 `2/6/10`；`coordinator -> writer` `defaultGate: human`；门禁：`council-verified` |
@@ -75,14 +75,15 @@ Ramulus 将 Agent 能力组织为三层可组合包，并配合 Host 级路由�
 | `reviewer` | `critic` | `read-only` | `quality` | `preferHeterogeneousFrom: [builder, writer]` | 独立审查与审计员：审查 diff、测试、安全与架构风险边界、文稿与事实出处 |
 | `writer` | `chronicler` | `workspace` | `knowledge` | — | 写作者与编辑：起草、润色、总结并翻译文章、技术文档、备忘录、邮件与提案 |
 
-## 15 个内置 Skill（`builtins/skills/`）
+## 16 个内置 Skill（`builtins/skills/`）
 
-### 12 个通用 `ramulus-env` 系统 Skill
+### 13 个通用 `ramulus-env` 系统 Skill
 
 自动暂存至每个 Agent 私有的 `<skillsRoot>/ramulus-env/.skills/` 目录（恒定 `O(1)` 提示词开销，不修改用户主目录或仓库）：
 
 - `ramulus-browser`（`browser`）：内置浏览器审查、导航、DOM/控制台/网络读取与页面捕获
 - `ramulus-computer`（`computer`）：优先后台操作已有窗口、无障碍树审查、批量 GUI 操作、QuickJS 脚本、等待、人工接管与 MP4 录屏，macOS 可指定 HiDPI 屏幕或窗口，最高请求 120 FPS
+- `ramulus-computer-live`（按可用性提供）在用户明确要求时进行实时引导和协作。
 - `ramulus-core`（`core`）：身份自查、`context --json`、CLI 自省、规范退出码与退出码 6 回执恢复
 - `ramulus-genui`（`genui`）：遵循 Ramulus 主题系统的交互式内联 HTML 卡片（`::genui{...}`）
 - `ramulus-help`（`help`）：只读产品概念指南（工作模型、原生能力与 Ramulus 能力边界、多 Host）

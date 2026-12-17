@@ -4,14 +4,17 @@
 import type { Receipt } from "@ramulus/core";
 import type { HelpTopic } from "@ramulus/profile/topics";
 import type { z } from "zod";
-import { cliName } from "../i18n.ts";
+import { cliName, cliText } from "../i18n.ts";
 import { flagBool, type ParseArgvOptions, type ParsedArgs, parseArgv } from "./args.ts";
+import { completionScript } from "./completion.ts";
 import { CliError, EXIT_USAGE } from "./envelope.ts";
+import { listLimit, type Summary } from "./output.ts";
 
 export interface FlagDoc {
   name: string;
   aliases?: readonly string[];
   type: "string" | "boolean" | "integer" | "string[]";
+  choices?: readonly string[];
   required?: boolean;
   description: string;
 }
@@ -19,7 +22,8 @@ export interface FlagDoc {
 export interface CommandOutcome {
   data: unknown;
   receipt?: Receipt | null;
-  quietValue?: string | null;
+  quietValue?: string | null | (() => string);
+  summary?: () => Summary;
   hostId?: string | null;
   dataEpoch?: string | null;
   warnings?: readonly string[];
@@ -48,6 +52,7 @@ export interface CommandDef {
   operatorOnly?: boolean;
   requiredCapabilities?: readonly string[];
   inputSchema?: z.ZodType;
+  view?: "summary" | "list";
   handler: (ctx: CommandContext) => Promise<CommandOutcome | void>;
 }
 
@@ -73,6 +78,8 @@ const CATEGORY_LABELS: Record<FamilyDef["category"], string> = {
 };
 
 const GLOBAL_FLAGS = new Set([
+  "full",
+  "output-version",
   "json",
   "quiet",
   "q",
@@ -87,7 +94,7 @@ const GLOBAL_FLAGS = new Set([
 ]);
 
 function withCliName(text: string, command = cliName()): string {
-  return text.replace(/\bramulus\b(?![-:])/g, command);
+  return text.replace(/(?<![./])\bramulus\b(?![-:.])/g, command);
 }
 
 function collectCommandFlagOptions(cmd: CommandDef): ParseArgvOptions {
@@ -138,10 +145,27 @@ function suggestFlag(flag: string, candidates: readonly string[]): string | null
 }
 
 function validateCommandFlags(cmd: CommandDef, parsed: ParsedArgs): void {
-  if (!cmd.flags?.length) return;
+  if (cmd.view === "list") listLimit(parsed);
+  // An explicit but incomplete selector must not silently fall back to another target.
+  for (const name of [
+    "host",
+    "hosts",
+    "workspace",
+    "target-host",
+    "target-workspace",
+    "executor",
+    "agent",
+    "project",
+    "session",
+    "command-id",
+  ]) {
+    if (parsed.flags.get(name)?.some((v) => v === true || (typeof v === "string" && !v.trim()))) {
+      throw new CliError({ exitCode: EXIT_USAGE, code: "missing_value", message: `--${name} <value>` });
+    }
+  }
   const allowed = new Set<string>(GLOBAL_FLAGS);
   const cmdFlagNames: string[] = [];
-  for (const f of cmd.flags) {
+  for (const f of cmd.flags ?? []) {
     const primary = f.name.replace(/^--+/, "");
     allowed.add(primary);
     if (primary) cmdFlagNames.push(primary);
@@ -158,12 +182,18 @@ function validateCommandFlags(cmd: CommandDef, parsed: ParsedArgs): void {
     if (!allowed.has(flag)) {
       const full = cmd.subcommand ? `ramulus ${cmd.family} ${cmd.subcommand}` : `ramulus ${cmd.family}`;
       const suggestion = suggestFlag(flag, cmdAllowed) ?? suggestFlag(flag, allAllowed);
-      const validList = cmdFlagNames.map((n) => `--${n}`).join(", ");
+      const validList =
+        cmdFlagNames
+          .slice(0, 6)
+          .map((n) => `--${n}`)
+          .join(", ") + (cmdFlagNames.length > 6 ? ", …" : "");
       throw new CliError({
         exitCode: EXIT_USAGE,
         code: "unknown_flag",
         message: `Unknown flag "--${flag}" for \`${full}\`.${suggestion ? ` Did you mean "--${suggestion}"?` : ""}`,
-        hint: `Valid flags: ${validList}. Run \`${full} --help\` to inspect supported flags.`,
+        hint: validList
+          ? `Valid flags: ${validList}. Run \`${full} --help\` to inspect supported flags.`
+          : `Run \`${full} --help --full\` to inspect supported flags.`,
       });
     }
   }
@@ -205,6 +235,14 @@ export class CommandRegistry {
 
   register(def: CommandDef): void {
     if (!this.families.has(def.family)) throw new Error(`Missing CLI family declaration: ${def.family}`);
+    if (def.view === "list")
+      def = {
+        ...def,
+        flags: [
+          ...(def.flags ?? []),
+          { name: "limit", type: "integer", description: "Maximum results (default 10 in summary mode)" },
+        ],
+      };
     this.commands.push(def);
   }
 
@@ -252,6 +290,12 @@ export class CommandRegistry {
   suggest(token: string, candidates: readonly string[]): string | null {
     let best: { word: string; dist: number } | null = null;
     for (const word of candidates) {
+      const verb = word.split(" ").at(-1) ?? word;
+      if (
+        /^(delete|remove|rm|reset|revoke|forget|cleanup|uninstall|clear|destroy|erase)$/.test(verb) &&
+        levenshtein(token.split(" ").at(-1) ?? token, verb) > 1
+      )
+        continue;
       const dist = levenshtein(token.toLowerCase(), word.toLowerCase());
       if (dist <= 2 && (!best || dist < best.dist)) best = { word, dist };
     }
@@ -259,7 +303,30 @@ export class CommandRegistry {
   }
 
   /** H0 Root Help */
-  async renderRootHelp(env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  async renderRootHelp(full = false, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+    if (!full) {
+      const t = (en: string, zh: string) => cliText(en, zh, env);
+      return [
+        `${cliName(env)} <command> [options]`,
+        "",
+        t("Projects, Workspaces & Git Worktrees", "项目、工作区与 Git 工作树"),
+        `  status                 ${t("Check Host health", "查看 Host 状态")}`,
+        `  context                ${t("Show my workspace and permissions", "查看当前工作区和权限")}`,
+        `  workspace locate       ${t("Find the workspace for this directory", "定位当前目录所属的工作区")}`,
+        `  worktree ps            ${t("See active work and pending decisions", "查看工作进度和待处理事项")}`,
+        "",
+        t("Agents, Recursive Delegation & Graph", "Agent、委派与任务图"),
+        `  agent list             ${t("Find an Agent", "查找 Agent")}`,
+        `  agent send <id> "…"    ${t("Send a follow-up", "追加消息")}`,
+        `  assignment list        ${t("Check delegated work", "查看已委派的任务")}`,
+        `  history search "…"     ${t("Search past sessions", "搜索历史会话")}`,
+        "",
+        `  commands [family]      ${t("Browse the catalog", "浏览命令目录")}`,
+        `  <command> --help       ${t("Show usage and examples", "查看用法与示例")}`,
+        `  --help --full          ${t("All command groups and options", "全部命令组与选项")}`,
+        `  --json --output-version 2   ${t("Request a summary where supported", "在支持的命令中获取精简结果")}`,
+      ].join("\n");
+    }
     const { HELP_TOPICS } = await import("@ramulus/profile/topics");
     const lines = [
       "ramulus — Ramulus Workbench & Agent Orchestration CLI",
@@ -268,7 +335,9 @@ export class CommandRegistry {
       "  ramulus [global flags] <family> [subcommand] [args...]",
       "",
       "Global Flags:",
-      "  --json                 Structured JSON output envelope (recommended for Agents)",
+      "  --json                 Structured JSON output (original contract by default)",
+      "  --output-version 1|2   Original output or opt-in summaries",
+      "  --full                 Expand a summary or show complete help",
       "  --quiet, -q            Minimal output (primary IDs/values only)",
       "  --host <local|alias>   Target a specific Host (forbidden in Pinned Agent Mode)",
       "  --hosts <a,b>          Query multiple Hosts (read-only commands)",
@@ -308,7 +377,7 @@ export class CommandRegistry {
   }
 
   /** H1 Family Help */
-  renderFamilyHelp(familyName: string, command = cliName()): string {
+  renderFamilyHelp(familyName: string, full = false, env: NodeJS.ProcessEnv = process.env): string {
     const fam = this.resolveFamily(familyName);
     if (!fam) {
       const suggestion = this.suggest(familyName, [...this.families.keys()]);
@@ -319,6 +388,36 @@ export class CommandRegistry {
       });
     }
     const cmds = this.listCommands(fam.name);
+    if (!full && cmds.length >= 10) {
+      const rows: string[] = [];
+      let line = "";
+      for (const c of cmds) {
+        const name = c.subcommand || "(default)";
+        if (line.length + name.length > 66) {
+          rows.push(`  ${line}`);
+          line = "";
+        }
+        line += (line ? " · " : "") + name;
+      }
+      rows.push(`  ${line}`);
+      const examples = cmds
+        .flatMap((c) => c.examples?.slice(0, 1) ?? [])
+        .filter((e) => !e.includes("\n"))
+        .slice(0, 2);
+      return withCliName(
+        [
+          `ramulus ${fam.name}`,
+          ...examples.map((e) => `  ${e}`),
+          "",
+          cliText("Subcommands:", "子命令", env),
+          ...rows,
+          "",
+          `ramulus ${fam.name} <command> --help    ${cliText("Usage and examples", "用法与示例", env)}`,
+          `ramulus ${fam.name} --help --full         ${cliText("Descriptions and permissions", "说明与权限", env)}`,
+        ].join("\n"),
+        cliName(env),
+      );
+    }
     const lines = [
       `ramulus ${fam.name} — ${fam.summary}`,
       "",
@@ -331,31 +430,73 @@ export class CommandRegistry {
       "",
       `Run \`ramulus ${fam.name} <subcommand> --help\` for exact flags and examples.`,
     ];
-    return withCliName(lines.join("\n"), command);
+    return withCliName(lines.join("\n"), cliName(env));
   }
 
   /** H2 Subcommand Help */
-  renderSubcommandHelp(cmd: CommandDef, command = cliName()): string {
+  renderSubcommandHelp(cmd: CommandDef, expanded = false, env: NodeJS.ProcessEnv = process.env): string {
     const full = cmd.subcommand ? `ramulus ${cmd.family} ${cmd.subcommand}` : `ramulus ${cmd.family}`;
     const lines = [`${full} — ${cmd.summary}`];
     if (cmd.description) lines.push("", cmd.description);
-    lines.push("", "Usage:", `  ${cmd.usage ?? `${full} [flags]`}`);
+    if (full === "ramulus agent delegate")
+      lines.push(
+        cliText(
+          "Omit workspace and title in a bound session. Without a parent, specify --executor.",
+          "会话绑定工作区后可省略工作区和标题。没有父 Agent 时请指定 --executor。",
+          env,
+        ),
+      );
+    const brief = !expanded && (cmd.flags?.length ?? 0) >= 10;
+    const usage = cmd.usage ?? full + (cmd.flags?.length ? " [flags]" : "");
+    lines.push("", cliText("Usage:", "用法", env), `  ${brief ? usage.split(" [")[0] : usage}`);
+    if (cmd.view)
+      lines.push(
+        cliText(
+          "  --full for details · --json --output-version 2 for a summary",
+          "  --full 展开详情 · --json --output-version 2 获取摘要",
+          env,
+        ),
+      );
     if (cmd.flags?.length) {
-      lines.push("", "Flags:");
-      for (const f of cmd.flags) {
+      lines.push("", cliText("Flags:", "选项", env));
+      const important = [
+        "mode",
+        "live-sub-mode",
+        "observe-after",
+        "observed-frame-seq",
+        "expected-geometry-epoch",
+        "no-aux",
+        "include-aux",
+        "branch",
+        "file",
+        "workspace",
+        "profile",
+        "permission-mode",
+        "executor",
+        "wait",
+        "new-worktree",
+        "confirm-graph",
+        "limit",
+      ];
+      const flags = brief ? cmd.flags.filter((f) => f.required || important.includes(f.name)) : cmd.flags;
+      for (const f of brief && !flags.length ? cmd.flags.slice(0, 4) : flags) {
         lines.push(`  --${f.name.padEnd(20)} (${f.type}${f.required ? ", required" : ""}) ${f.description}`);
       }
     }
+    if (brief) lines.push(`  ${full} --help --full  ·  ${cliText("All options", "全部选项", env)}`);
     if (cmd.requiredCapabilities?.length) {
-      lines.push("", `Required Agent Capabilities: ${cmd.requiredCapabilities.join(", ")}`);
+      lines.push(
+        "",
+        `${cliText("Required Agent Capabilities:", "所需权限", env)} ${cmd.requiredCapabilities.join(", ")}`,
+      );
     }
     if (cmd.operatorOnly) {
       lines.push("", "Boundary: Local Host operator only (rejected in Pinned Agent Mode).");
     }
     if (cmd.examples?.length) {
-      lines.push("", "Examples:", ...cmd.examples.map((e) => `  ${e}`));
+      lines.splice(1, 0, "", cliText("Examples:", "示例", env), ...cmd.examples.map((e) => `  ${e}`));
     }
-    return withCliName(lines.join("\n"), command);
+    return withCliName(lines.join("\n"), cliName(env));
   }
 
   /** H3 Topic Help */
@@ -395,7 +536,7 @@ export class CommandRegistry {
       properties[f.name] =
         f.type === "string[]"
           ? { type: "array", items: { type: "string" }, description: f.description }
-          : { type: f.type, description: f.description };
+          : { type: f.type, description: f.description, ...(f.choices ? { enum: f.choices } : {}) };
       if (f.required) required.push(f.name);
     }
     return {
@@ -418,6 +559,8 @@ export class CommandRegistry {
       return {
         family: c.family,
         subcommand: c.subcommand,
+        ...(c.view ? { summaryVersion: 2 } : {}),
+        ...(c.examples?.length ? { examples: c.examples } : {}),
         fullCommand: c.subcommand ? `${c.family} ${c.subcommand}` : c.family,
         summary: c.summary,
         mutating: Boolean(c.mutating),
@@ -453,6 +596,8 @@ export class CommandRegistry {
       command: `${cmd.family} ${cmd.subcommand}`.trim(),
       summary: cmd.summary,
       usage: cmd.usage ?? null,
+      examples: cmd.examples ?? [],
+      ...(cmd.view ? { summaryVersion: 2 } : {}),
       mutating: Boolean(cmd.mutating),
       operatorOnly: Boolean(cmd.operatorOnly),
       requiredCapabilities: cmd.requiredCapabilities ?? [],
@@ -461,17 +606,9 @@ export class CommandRegistry {
     };
   }
 
-  renderCompletion(shell: string, command = cliName()): string {
-    const families = [...this.families.keys()].sort().join(" ");
-    if (shell === "zsh") {
-      return `#compdef ${command}\n_ramulus() {\n  local -a families=(${families})\n  _describe 'family' families\n}\ncompdef _ramulus ${command}\n`;
-    }
-    if (shell === "fish") {
-      return this.listFamilies()
-        .map((f) => `complete -c ${command} -n "__fish_use_subcommand" -a "${f.name}" -d ${JSON.stringify(f.summary)}`)
-        .join("\n");
-    }
-    return `_ramulus_completions() {\n  COMPREPLY=($(compgen -W "${families}" -- "\${COMP_WORDS[COMP_CWORD]}"))\n}\ncomplete -F _ramulus_completions ${command}\n`;
+  async renderCompletion(shell: string, command = cliName()): Promise<string> {
+    await Promise.all(this.groups.map((group) => this.loadGroup(group)));
+    return withCliName(completionScript(shell, this.listFamilies(), this.listCommands()), command);
   }
 
   /** Dispatches parsed CLI arguments with 4-level help resolution and fuzzy suggestions. */
@@ -484,6 +621,7 @@ export class CommandRegistry {
     const quiet = flagBool(parsed, "quiet");
     const command = cliName(env);
     const wantHelp = flagBool(parsed, "help");
+    const fullHelp = flagBool(parsed, "full");
     let [rawFirst, rawSecond, ...rest] = parsed.positionals;
 
     const reparseForCommand = (
@@ -507,7 +645,7 @@ export class CommandRegistry {
     }
 
     if (!rawFirst) {
-      const text = await this.renderRootHelp(env);
+      const text = await this.renderRootHelp(fullHelp, env);
       return {
         commandName: "help",
         outcome: { data: { help: text }, renderText: () => text },
@@ -520,7 +658,7 @@ export class CommandRegistry {
       const topics = customDir ? loadHelpTopics(customDir) : HELP_TOPICS;
       if (rawSecond && !topics.some(({ id }) => id === rawSecond) && this.resolveFamily(rawSecond)) {
         await this.loadFamily(rawSecond);
-        const text = this.renderFamilyHelp(rawSecond, command);
+        const text = this.renderFamilyHelp(rawSecond, fullHelp, env);
         return { commandName: `help ${rawSecond}`, outcome: { data: { help: text }, renderText: () => text } };
       }
       const text = this.renderTopicHelp(topics, rawSecond, command);
@@ -559,8 +697,8 @@ export class CommandRegistry {
       if (wantHelp) {
         const text =
           defaultCmd && !hasNamedSubcommands
-            ? this.renderSubcommandHelp(defaultCmd, command)
-            : this.renderFamilyHelp(fam.name, command);
+            ? this.renderSubcommandHelp(defaultCmd, fullHelp, env)
+            : this.renderFamilyHelp(fam.name, fullHelp, env);
         return { commandName: `${fam.name} --help`, outcome: { data: { help: text }, renderText: () => text } };
       }
       if (defaultCmd) {
@@ -576,7 +714,7 @@ export class CommandRegistry {
         });
         return { commandName: fam.name, outcome: res ?? null };
       }
-      const text = this.renderFamilyHelp(fam.name, command);
+      const text = this.renderFamilyHelp(fam.name, fullHelp, env);
       return { commandName: fam.name, outcome: { data: { help: text }, renderText: () => text } };
     }
 
@@ -601,7 +739,7 @@ export class CommandRegistry {
     })();
     if (twoWord && !preferSubOverTwoWord) {
       if (wantHelp) {
-        const text = this.renderSubcommandHelp(twoWord, command);
+        const text = this.renderSubcommandHelp(twoWord, fullHelp, env);
         return {
           commandName: `${fam.name} ${twoWord.subcommand} --help`,
           outcome: { data: { help: text }, renderText: () => text },
@@ -622,7 +760,7 @@ export class CommandRegistry {
 
     if (subCmd) {
       if (wantHelp) {
-        const text = this.renderSubcommandHelp(subCmd, command);
+        const text = this.renderSubcommandHelp(subCmd, fullHelp, env);
         return {
           commandName: `${fam.name} ${subCmd.subcommand} --help`,
           outcome: { data: { help: text }, renderText: () => text },
@@ -664,7 +802,7 @@ export class CommandRegistry {
     // If family has ONLY a default command that accepts positional args (e.g. `schema <family>`, `commands [family]`, `completion <shell>`)
     if (defaultCmd && !hasNamedSubcommands) {
       if (wantHelp) {
-        const text = this.renderSubcommandHelp(defaultCmd, command);
+        const text = this.renderSubcommandHelp(defaultCmd, fullHelp, env);
         return { commandName: `${fam.name} --help`, outcome: { data: { help: text }, renderText: () => text } };
       }
       const resolved = reparseForCommand(defaultCmd, 1);

@@ -1,9 +1,15 @@
-# Recovery and Receipts
+# Recover an unconfirmed operation
 
-- Every Host mutation carries a `commandId` bound to `(authorityId, payloadDigest)`.
-- Pass `--command-id <id>` when scripting explicit retries with the exact original payload; otherwise CLI generates `c-<uuid>` and prints it in the JSON envelope.
-- On **exit code 6 (`outcome_unknown`)**:
-  1. Run `ramulus receipt get <command-id> --json` under the original Host and actor.
-  2. If `status: "accepted"`, adopt the returned IDs — do NOT re-submit.
-  3. If `error.code === "outcome_unknown"`, the external native/Git effect remains unsettled; surface it for explicit reconciliation (`ramulus worktree ops --pending --json` → `ramulus worktree reconcile <opId>`, or `ramulus assignment reconcile <asgnId>`) instead of repeating the write.
-- Admission receipts prove acceptance, not task completion; stop receipts do not guarantee immediate process exit.
+Retain the issuing Host, actor, request payload, returned command ID and resource IDs. If explicitly assigning an idempotency key, keep it bound to the original operation and payload.
+
+On exit 6, set `COMMAND_ID` to the original ID. Stay on the issuing Host with the same authority.
+
+```sh
+"$RAMULUS_CLI_BIN" receipt get "$COMMAND_ID" --json
+```
+
+- **Accepted** — use the returned resource IDs to follow the existing operation. Check any remaining external effect separately.
+- **Rejected** — explain the reason and the allowed recovery path. Never switch credentials to bypass a denial.
+- **Missing or still unknown** — keep the outcome unresolved. Look for the matching operation before using a domain-specific reconciliation command. Do not repeat the write. For a reviewed local Host service change use the original review ID with `host original` when authorized.
+
+Acceptance alone does not prove a task finished. A stop acknowledgement alone does not prove process exit. An expired observation timeout does not cancel work.

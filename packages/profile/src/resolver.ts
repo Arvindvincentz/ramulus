@@ -528,19 +528,19 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const isConfirmGraph = options.graphLaunchMode === "confirm";
   const orchFastPathLine =
     isConfirmGraph && hasBuiltin("ramulus-orchestration") && !isOrchestrationWorker
-      ? '- **Confirm-graph mode:** Stage the full task DAG via `"$RAMULUS_CLI_BIN" assignment apply --input \'{"nodes":[{"key":"k","title":"...","objective":"...","dependsOn":[],"createWorktree":{"branch":"feat/..."}}]}\' --json` (omit `--wait`), summarize the proposed graph briefly, and end your turn — execution begins after the user reviews and confirms.'
+      ? '- **Confirm-graph mode:** Stage the full task DAG via `"$RAMULUS_CLI_BIN" assignment apply --input dag.json --confirm-graph --json` (omit `--wait`), summarize the proposed graph briefly, and end your turn — execution begins after the user reviews and confirms.'
       : isOrchestrationCoordinator && hasBuiltin("ramulus-orchestration")
-        ? '- **Fast-path** (`$RAMULUS_WORKSPACE_ID`/`$RAMULUS_AGENT_ID` set; skip `SKILL.md`/`context`/`--help`): dispatch & await in 1 call via `"$RAMULUS_CLI_BIN" assignment apply --input \'{"nodes":[{"key":"k","title":"...","objective":"...","dependsOn":[],"createWorktree":{"branch":"feat/..."}}]}\' --wait --json` (blocks via SSE and returns inline `latestReport`).'
+        ? "- For authorized work use `agent delegate` for one task or `assignment apply --input dag.json` for a graph. With `--wait --json`, check inline `latestReport` and pending decisions before querying again."
         : isOrchestrationWorker && hasBuiltin("ramulus-orchestration")
-          ? '- **Fast-path:** skip `SKILL.md`/`--help`; end your final reply with ```` ```ramulus-report\\n{"status":"done","summary":"..."}\\n``` ```` (zero extra shell turn) or run `"$RAMULUS_CLI_BIN" agent report --status done|partial|blocked|failed --summary "..." --json`.'
+          ? "- Report once via a final `ramulus-report` JSON block or `agent report`. Include evidence and any outstanding decisions."
           : null;
   const conciseOrchFastPathLine =
     isConfirmGraph && hasBuiltin("ramulus-orchestration") && !isOrchestrationWorker
-      ? "- **Confirm-graph mode:** Stage the task DAG via `assignment apply --input '{\"nodes\":[...]}' --json` (omit `--wait`), summarize briefly, and end your turn so the user can edit & confirm before running."
+      ? "- **Confirm-graph mode:** Stage the task DAG via `assignment apply --input dag.json --confirm-graph --json` (omit `--wait`), summarize briefly, and end your turn so the user can edit & confirm before running."
       : isOrchestrationCoordinator && hasBuiltin("ramulus-orchestration")
-        ? '- **Fast-path:** skip `SKILL.md`/`context`/`--help`; dispatch & await in 1 call via `assignment apply --input \'{"nodes":[{"key":"k","title":"...","objective":"...","dependsOn":[],"createWorktree":{"branch":"feat/..."}}]}\' --wait --json` (inline `latestReport`).'
+        ? "- Use `--wait --json` when supported. Check inline reports and pending decisions."
         : isOrchestrationWorker && hasBuiltin("ramulus-orchestration")
-          ? '- **Fast-path:** skip `SKILL.md`/`--help`; end reply with ```` ```ramulus-report ```` JSON or run `agent report --status done --summary "..." --json`.'
+          ? "- Report once via a final `ramulus-report` JSON block or `agent report`. Include evidence and any outstanding decisions."
           : null;
   const genuiDelivery =
     options.scenario === "companion" && (options.companionRole === "main" || options.companionRole == null)
@@ -618,7 +618,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     : null;
   const refsLine = hasBuiltin("ramulus-core") ? "- Refs: `[Title](ramulus://<kind>/<id>)` (`ramulus-core`)." : null;
   const cliLine = hasAnyBuiltin
-    ? '- CLI: `"$RAMULUS_CLI_BIN"` (`context --json`, `<family> --help`); on exit code 6 (`outcome_unknown`), verify `"$RAMULUS_CLI_BIN" receipt get <command-id> --json` before retrying.'
+    ? '- CLI `"$RAMULUS_CLI_BIN"` · `<command> --help` · summaries `--json --output-version 2`. Exit 6: check `receipt get <command-id> --json` before retrying.'
     : null;
 
   const assemble = (...lines: Array<string | null | undefined>) => {

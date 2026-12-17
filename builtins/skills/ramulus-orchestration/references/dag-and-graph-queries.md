@@ -1,46 +1,45 @@
-# DAGs & Graph Queries
+# Coordinate dependent tasks
 
-- Submit multi-stage dependencies or 2+ parallel sibling tasks atomically with `ramulus assignment apply --input dag.json --json` (also accepts `--input -` for stdin or inline JSON starting with `{` or `[`). Nodes may omit `executor`, `model`, and `effort` to inherit from the parent Agent. Host rejects cycles (`dag_cycle_detected`) before creating any Agent.
-- Dependent assignments stay in `pending_deps` (consuming zero execution slots) until all upstream `dependsOnKeys` complete; upstream `AgentReport` refs are injected automatically into downstream `ContextBundle.refs`.
-- Use `gate: "human"` or `gate: "coordinator"` when a stage requires explicit approval (`ramulus assignment approve <asgnId>`).
-- Wait on a full DAG (including `pending_deps` and cross-Host tasks) via `ramulus assignment wait --coordination <coordinationId> --mode all --timeout 300s --json`.
+Use a graph when dependencies, parallel ownership or review gates matter. A single task can use `agent delegate`. Use the workspace and role policy of the active Suite. Verify support with `assignment apply --help` when the CLI version is uncertain.
 
-## Minimal 2-Node `dag.json` Example
+## Prepare the input
+
+The following example assumes a bound workspace and permission to launch two read-only tasks. Save it as `dag.json` only when this matches the requested work. In a Suite, select the allowed profiles. For parallel writes, give each writer an isolated sibling worktree.
 
 ```json
 {
   "nodes": [
     {
-      "key": "implement",
-      "title": "Implement feature in worktree",
-      "targetWorkspaceId": "w-main",
-      "profile": "builder",
-      "dependsOnKeys": [],
-      "context": {
-        "objective": "Implement the requested change and run unit tests.",
-        "acceptanceCriteria": ["Unit tests pass", "Structured report submitted"]
-      }
+      "key": "inspect",
+      "title": "Trace sign-in",
+      "permissionMode": "read-only",
+      "context": { "objective": "Identify the sign-in entry points and cite files." }
     },
     {
       "key": "review",
-      "title": "Independent review",
-      "targetWorkspaceId": "w-main",
-      "profile": "reviewer",
+      "title": "Review coverage",
       "permissionMode": "read-only",
-      "dependsOnKeys": ["implement"],
-      "context": {
-        "objective": "Review the diff and upstream report against acceptance criteria."
-      }
+      "dependsOnKeys": ["inspect"],
+      "context": { "objective": "Compare the inspected paths with the existing tests." }
     }
   ]
 }
 ```
 
-## Graph Inspection
-- Inspect topology without dumping transcripts:
-  - `ramulus graph tree <rootId> --json`
-  - `ramulus graph dag <coordinationId> --json` (includes `criticalPathIds` and `blockingNodeIds`)
-  - `ramulus graph lineage <agentId> --json`
-  - `ramulus graph impact <targetId> --json`
-  - `ramulus assignment show <assignmentId> --json`
-  - `ramulus agent read <id> --tail 20 --json`
+## Choose one path
+
+**Human graph review.** When required, use the session's confirmed staging mechanism. On a CLI supporting the explicit flag, stage the graph as follows.
+
+```sh
+"$RAMULUS_CLI_BIN" assignment apply --input dag.json --confirm-graph --json
+```
+
+Verify the staged result, summarize it and end the turn for human review. If staging support is uncertain, present the draft without submitting it. Omitting a wait flag alone does not establish review mode.
+
+**Immediate execution.** Only when authorized to launch and wait, on a CLI supporting inline waiting, submit once.
+
+```sh
+"$RAMULUS_CLI_BIN" assignment apply --input dag.json --wait --json
+```
+
+Read the returned task states and reports. For an unresolved dependency, inspect `graph dag` using the returned coordination ID. For a pending gate, identify the designated approver. For an interrupted wait or uncertain receipt, use [compatibility and recovery](compatibility-and-recovery.md). Never run both submission examples for the same graph.

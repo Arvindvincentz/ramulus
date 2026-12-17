@@ -9,8 +9,10 @@ import {
 import { flagBool, flagInt, flagList, flagStr } from "../framework/args.ts";
 import { resolveSingleTarget, resolveTargets } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_ERROR, EXIT_USAGE } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 import { terminalText } from "../terminal-text.ts";
+import { worktreePs } from "./worktree-ps.ts";
 
 export function registerProjectWorkspaceCommands(registry: CommandRegistry): void {
   // ── project ──
@@ -29,6 +31,28 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
       );
       return {
         data: { projects: allProjects, compositeProjects: composites },
+        quietValue: () => allProjects.map((p) => p.id).join("\n"),
+        summary: () => {
+          const items = snaps.flatMap(({ label, snap }) => {
+            const counts = new Map<string, number>();
+            for (const w of snap.workspaces)
+              if (!w.archived) counts.set(w.projectId, (counts.get(w.projectId) ?? 0) + 1);
+            return snap.projects.map((p) => ({
+              id: p.id,
+              hostId: snap.host.id,
+              hostLabel: label,
+              name: preview(p.name),
+              workspaces: counts.get(p.id) ?? 0,
+            }));
+          });
+          return {
+            data: { items, total: items.length, truncated: false },
+            text:
+              items
+                .map((p) => terminalText([p.hostLabel, p.id, p.name, `workspaces=${p.workspaces}`].join("  ")))
+                .join("\n") || "0",
+          };
+        },
         hostId: snaps[0]?.snap.host.id ?? null,
         dataEpoch: snaps[0]?.snap.host.dataEpoch ?? null,
         renderText: () =>
@@ -59,18 +83,24 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
     family: "project",
     subcommand: "",
     summary: "List Projects and Workspaces",
+    view: "summary",
     handler: projectListHandler,
   });
   registry.register({
     family: "project",
     subcommand: "list",
     summary: "List Projects and CompositeProjects",
+    view: "summary",
     handler: projectListHandler,
   });
 
   registry.register({
     family: "project",
     subcommand: "create",
+    flags: [
+      { name: "name", type: "string", description: "Display name" },
+      { name: "group", aliases: ["group-key"], type: "string", description: "Project group key" },
+    ],
     summary: "Create a new Project",
     usage: "ramulus project create <name> [--group <groupKey>] [--json]",
     mutating: true,
@@ -106,6 +136,10 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "project",
     subcommand: "rename",
+    flags: [
+      { name: "project", type: "string", description: "Project ID" },
+      { name: "name", type: "string", description: "Display name" },
+    ],
     summary: "Rename a Project",
     usage: "ramulus project rename <projectId> <newName>",
     mutating: true,
@@ -134,6 +168,11 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "project",
     subcommand: "set-group",
+    flags: [
+      { name: "project", type: "string", description: "Project ID" },
+      { name: "group", aliases: ["group-key"], type: "string", description: "Project group key" },
+      { name: "clear", type: "boolean", description: "Clear the current setting" },
+    ],
     summary: "Set or clear a Project's cross-Host logical groupKey",
     usage: "ramulus project set-group <projectId> <groupKey|--clear>",
     mutating: true,
@@ -201,6 +240,11 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "list",
+    view: "list",
+    flags: [
+      { name: "project", type: "string", description: "Project ID" },
+      { name: "archived", type: "boolean", description: "Include archived entries" },
+    ],
     summary: "List Workspaces (supports --project, --archived, --all-hosts)",
     handler: async ({ parsed, env }) => {
       const projectFilter = flagStr(parsed, "project");
@@ -218,9 +262,16 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
           )
         ).flat();
         return {
-          data: rows,
-          renderText: () =>
-            rows
+          ...listing(rows, parsed, env, projectFilter ?? targets.map((t) => t.label).join(", "), (w) => ({
+            id: w.id,
+            hostId: w.hostId,
+            hostLabel: w.hostLabel,
+            projectId: w.projectId,
+            status: w.archived ? "archived" : (w.branch ?? "—"),
+            title: preview(w.name),
+          })),
+          renderText: (data) =>
+            (data as typeof rows)
               .map((w) => `${w.id.padEnd(18)} ${w.name.padEnd(20)} ${(w.branch ?? "—").padEnd(18)} ${w.path}`)
               .join("\n"),
         };
@@ -233,6 +284,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "locate",
+    flags: [{ name: "path", type: "string", description: "File or directory path" }],
     summary: "Locate owning Project, Workspace, Git repoKey, and sibling Worktrees for a path",
     usage: "ramulus workspace locate [path] [--json]",
     requiredCapabilities: ["workspace.read"],
@@ -264,6 +316,11 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "add",
+    flags: [
+      { name: "path", type: "string", description: "File or directory path" },
+      { name: "project", type: "string", description: "Project ID" },
+      { name: "name", type: "string", description: "Display name" },
+    ],
     summary: "Register an existing local directory as a Workspace",
     usage: "ramulus workspace add <path> [--project <id>] [--name <name>]",
     mutating: true,
@@ -460,6 +517,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "reconcile",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Reconcile an interrupted/fenced workspace creation operation",
     usage: "ramulus workspace reconcile <operationId>",
     mutating: true,
@@ -488,6 +546,10 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "rename",
+    flags: [
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "name", type: "string", description: "Display name" },
+    ],
     summary: "Rename a Workspace",
     mutating: true,
     handler: async ({ parsed, args, env }) => {
@@ -514,6 +576,10 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "move",
+    flags: [
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "project", type: "string", description: "Project ID" },
+    ],
     summary: "Move a Workspace to another Project",
     mutating: true,
     handler: async ({ parsed, args, env }) => {
@@ -540,6 +606,10 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "archive",
+    flags: [
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "restore", type: "boolean", description: "Restore the archived workspace" },
+    ],
     summary: "Archive or restore (--restore) a Workspace",
     mutating: true,
     handler: async ({ parsed, args, env }) => {
@@ -567,6 +637,10 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "files",
+    flags: [
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "path", type: "string", description: "File or directory path" },
+    ],
     summary: "List files in a Workspace directory",
     usage: "ramulus workspace files <workspaceId> [--path <relPath>]",
     requiredCapabilities: ["workspace.read"],
@@ -594,6 +668,10 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "read",
+    flags: [
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "path", type: "string", description: "File or directory path" },
+    ],
     summary: "Read a file from a Workspace through Host projection",
     usage: "ramulus workspace read <workspaceId> --path <relPath>",
     requiredCapabilities: ["workspace.read"],
@@ -619,6 +697,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "changes",
+    flags: [{ name: "workspace", type: "string", description: "Workspace ID" }],
     summary: "List uncommitted Git changes in a Workspace",
     usage: "ramulus workspace changes [workspaceId]",
     requiredCapabilities: ["workspace.read"],
@@ -645,6 +724,11 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "workspace",
     subcommand: "diff",
+    flags: [
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "path", type: "string", description: "File or directory path" },
+      { name: "area", type: "string", description: "unstaged | staged" },
+    ],
     summary: "Read Git diff for a file in a Workspace",
     usage: "ramulus workspace diff <workspaceId> --path <relPath> [--area unstaged|staged]",
     requiredCapabilities: ["workspace.read"],
@@ -665,6 +749,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   });
 
   // ── worktree ──
+  registry.register(worktreePs);
   registry.register({
     family: "worktree",
     subcommand: "list",
@@ -709,6 +794,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
   registry.register({
     family: "worktree",
     subcommand: "status",
+    flags: [{ name: "workspace", type: "string", description: "Workspace ID" }],
     summary: "Alias for `worktree list` showing dirty counts and active agents per worktree",
     usage: "ramulus worktree status [workspaceId] [--json]",
     handler: async (ctx) => {
@@ -728,8 +814,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
     family: "worktree",
     subcommand: "create",
     summary: "Atomically create a sibling Git Worktree and register it as a Workspace",
-    usage:
-      "ramulus worktree create --branch <name> [--workspace <baseWs>] [--from <ref>] [--path <dir>] [--name <title>]",
+    usage: "ramulus worktree create <branch> [--workspace <baseWs>] [--from <ref>] [--path <dir>] [--name <title>]",
     flags: [
       {
         name: "workspace",
@@ -737,7 +822,7 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
         type: "string",
         description: "Source Workspace ID (defaults to RAMULUS_WORKSPACE_ID)",
       },
-      { name: "branch", type: "string", required: true, description: "Branch name to create or check out" },
+      { name: "branch", type: "string", description: "Branch to create or check out (or pass as first argument)" },
       { name: "existing-branch", type: "boolean", description: "Check out an existing branch instead of creating one" },
       {
         name: "from",

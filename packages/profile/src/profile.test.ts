@@ -1527,6 +1527,7 @@ describe("portable package security & export/import round-trip", () => {
     });
     expect(res.adoption.l0Bootstrap).toContain("Confirm-graph mode");
     expect(res.adoption.l0Bootstrap).toContain("omit `--wait`");
+    expect(res.adoption.l0Bootstrap).toContain("--confirm-graph");
     expect(res.summary.l0Tokens).toBeLessThanOrEqual(350);
   });
 });

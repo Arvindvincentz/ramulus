@@ -3,6 +3,7 @@ import { permissionModeAvailable, ScheduleCadence, ScheduleSpec } from "@ramulus
 import { flagBool, flagInt, flagStr, readTextOption } from "../framework/args.ts";
 import { requireHostMethod, resolveSingleTarget } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 
 export function registerPlanRunCommands(registry: CommandRegistry): void {
@@ -34,6 +35,7 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
   registry.register({
     family: "plan",
     subcommand: "list",
+    view: "list",
     summary: "List scheduled Plans",
     usage: "ramulus plan list [--workspace <wsId>] [--json]",
     flags: [{ name: "workspace", type: "string", description: "Filter Plans by Workspace ID" }],
@@ -45,10 +47,17 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
         const snap = await target.client.snapshot();
         const rows = (snap.schedules ?? []).filter((s) => !wsFilter || s.workspaceId === wsFilter);
         return {
-          data: rows,
-          renderText: () =>
-            rows.map((s) => `${s.id}  ${s.enabled ? "ON " : "OFF"}  rev=${s.revision}  ${s.title}`).join("\n") ||
-            "No plans.",
+          ...listing(rows, parsed, env, wsFilter ?? target.label, (s) => ({
+            id: s.id,
+            status: s.enabled ? "on" : "off",
+            title: preview(s.title),
+            revision: s.revision,
+            workspaceId: s.workspaceId,
+          })),
+          renderText: (data) =>
+            (data as typeof rows)
+              .map((s) => `${s.id}  ${s.enabled ? "ON " : "OFF"}  rev=${s.revision}  ${s.title}`)
+              .join("\n") || "No plans.",
         };
       } finally {
         target.close();
@@ -59,6 +68,7 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
   registry.register({
     family: "plan",
     subcommand: "create",
+    view: "summary",
     summary: "Create a scheduled Plan in a Workspace",
     usage:
       "ramulus plan create --title <title> --prompt <text> [--workspace <wsId>] [--cadence hourly|daily|weekdays|weekly] [--hour 9] [--minute 0] [--weekday 1] [--timezone <iana>] [--missed skip|catchup] [--executor <id> | --agent <agentId>] [--disabled]",
@@ -172,7 +182,26 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
           ),
           "plan create",
         );
-        return { data: receipt.result, receipt };
+        const destination = targetSpec.kind === "agent" ? targetSpec.agentId : targetSpec.executor;
+        return {
+          data: receipt.result,
+          receipt,
+          summary: () => ({
+            data: { ...receipt.result, workspaceId, destination, enabled, cadence, timeZone, missedPolicy },
+            text: [
+              receipt.result?.scheduleId,
+              workspaceId,
+              destination,
+              enabled ? "ON" : "OFF",
+              timeZone,
+              JSON.stringify(cadence),
+              receipt.commandId,
+            ]
+              .filter(Boolean)
+              .map((x) => preview(x ?? "", 120))
+              .join(" · "),
+          }),
+        };
       } finally {
         target.close();
       }
@@ -390,6 +419,8 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
   registry.register({
     family: "run",
     subcommand: "list",
+    view: "list",
+    flags: [{ name: "workspace", type: "string", description: "Workspace ID" }],
     summary: "List recent WorkRuns",
     requiredCapabilities: ["schedule.read"],
     handler: async ({ parsed, env }) => {
@@ -399,10 +430,17 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
         const snap = await target.client.snapshot();
         const runs = (snap.runs ?? []).filter((r) => !wsFilter || r.workspaceId === wsFilter);
         return {
-          data: runs,
-          renderText: () =>
-            runs.map((r) => `${r.id}  [${r.status}]  ws=${r.workspaceId}  agent=${r.agentId ?? "—"}`).join("\n") ||
-            "No runs.",
+          ...listing(runs, parsed, env, wsFilter ?? target.label, (r) => ({
+            id: r.id,
+            status: r.status,
+            workspaceId: r.workspaceId,
+            agentId: r.agentId,
+            title: r.agentId ?? r.workspaceId ?? "—",
+          })),
+          renderText: (data) =>
+            (data as typeof runs)
+              .map((r) => `${r.id}  [${r.status}]  ws=${r.workspaceId}  agent=${r.agentId ?? "—"}`)
+              .join("\n") || "No runs.",
         };
       } finally {
         target.close();
@@ -413,6 +451,7 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
   registry.register({
     family: "run",
     subcommand: "cancel",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Cancel a running or queued WorkRun",
     mutating: true,
     requiredCapabilities: ["schedule.trigger"],

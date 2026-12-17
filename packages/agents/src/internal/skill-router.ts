@@ -242,7 +242,7 @@ export async function stageSystemSkillRouter(
     })),
   });
   const digest = hashStageInputs({
-    v: 4,
+    v: 5,
     skillsRoot: options.skillsRoot,
     contentDigest,
     sharedCacheRoot: options.sharedCacheRoot ?? null,
@@ -313,7 +313,7 @@ export async function stageSystemSkillRouter(
     ...(linkedShared ? [] : builtins.map((s) => writeSkillDir(join(hiddenSkillsRoot, s.name), s))),
     writeOwned(
       routerSkillPath,
-      `---\nname: ${SYSTEM_SKILL_ROUTER_NAME}\ndescription: ${JSON.stringify(desc)}\n---\n\n# Ramulus Environment Skills Index\n\n${decisionTree}\n\nBuilt-in Ramulus capability skills staged for this session. When a task matches any capability below, read its \`SKILL.md\` (and any referenced files in its \`references/\` directory) before proceeding:\n\n${indexLines.join("\n")}\n`,
+      `---\nname: ${SYSTEM_SKILL_ROUTER_NAME}\ndescription: ${JSON.stringify(desc)}\n---\n\n# Ramulus Environment Skills Index\n\n${decisionTree}\n\nChoose the matching guide for this task. Reuse guidance already read in this session. Read a reference only when its condition applies. Keep required checks and approvals.\n\n${indexLines.join("\n")}\n`,
       false,
     ),
   ]);

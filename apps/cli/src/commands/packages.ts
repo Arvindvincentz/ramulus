@@ -14,6 +14,7 @@ import {
 import { flagBool, flagStr } from "../framework/args.ts";
 import { isAgentMode, requireHostMethod, resolveSingleTarget } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_AUTH, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 
 function rethrowAuthError(err: unknown): void {
@@ -79,6 +80,7 @@ export function registerPackageCommands(registry: CommandRegistry): void {
   registry.register({
     family: "skills",
     subcommand: "list",
+    view: "list",
     summary: "List available built-in and granted Skills",
     handler: async ({ parsed, env }) => {
       try {
@@ -86,8 +88,13 @@ export function registerPackageCommands(registry: CommandRegistry): void {
         try {
           const skills = await requireHostMethod(target.client, "listSkills")();
           return {
-            data: skills,
-            renderText: () => skills.map((s) => `${s.name.padEnd(26)} [${s.domain}] ${s.description}`).join("\n"),
+            ...listing(skills, parsed, env, target.label, (s) => ({
+              id: s.name,
+              status: s.domain,
+              title: preview(s.description),
+            })),
+            renderText: (data) =>
+              (data as typeof skills).map((s) => `${s.name.padEnd(26)} [${s.domain}] ${s.description}`).join("\n"),
           };
         } finally {
           target.close();
@@ -96,8 +103,13 @@ export function registerPackageCommands(registry: CommandRegistry): void {
         rethrowAuthError(err);
         const skills = defaultProfileCatalog.listSkills();
         return {
-          data: skills,
-          renderText: () => skills.map((s) => `${s.name.padEnd(26)} [${s.domain}] ${s.description}`).join("\n"),
+          ...listing(skills, parsed, env, "builtins", (s) => ({
+            id: s.name,
+            status: s.domain,
+            title: preview(s.description),
+          })),
+          renderText: (data) =>
+            (data as typeof skills).map((s) => `${s.name.padEnd(26)} [${s.domain}] ${s.description}`).join("\n"),
         };
       }
     },
@@ -106,6 +118,11 @@ export function registerPackageCommands(registry: CommandRegistry): void {
   registry.register({
     family: "skills",
     subcommand: "get",
+    view: "summary",
+    examples: [
+      "ramulus skills get ramulus-orchestration",
+      "ramulus skills get ramulus-core --ref recovery-and-receipts.md",
+    ],
     summary: "Read a Skill's SKILL.md or a specific L2 reference file",
     usage: "ramulus skills get <name> [--ref <file.md>] [--json]",
     flags: [{ name: "ref", type: "string", description: "Read a specific references/<file.md> document" }],
@@ -144,7 +161,19 @@ export function registerPackageCommands(registry: CommandRegistry): void {
         }
         return { data: { name: skill.name, ref: refName, content: refBody }, renderText: () => refBody };
       }
-      return { data: skill, renderText: () => skill.entryMarkdown };
+      return {
+        data: skill,
+        summary: () => ({
+          data: { name: skill.name, entryMarkdown: skill.entryMarkdown, references: Object.keys(skill.references) },
+        }),
+        renderText: () =>
+          flagBool(parsed, "full")
+            ? [
+                skill.entryMarkdown,
+                ...Object.entries(skill.references).map(([name, body]) => `## ${name}\n\n${body}`),
+              ].join("\n\n")
+            : skill.entryMarkdown,
+      };
     },
   });
 
@@ -216,8 +245,11 @@ export function registerPackageCommands(registry: CommandRegistry): void {
   registry.register({
     family: "skills",
     subcommand: "import",
+    flags: [
+      { name: "workspace", type: "string", description: "Legacy compatibility option (import uses the Host Library)" },
+    ],
     summary: "Validate and import a portable Skill directory into the Host Library",
-    usage: "ramulus skills import <dir> [--workspace <wsId>] [--json]",
+    usage: "ramulus skills import <dir> [--json]",
     mutating: true,
     requiredCapabilities: ["library.manage"],
     handler: async ({ parsed, args, env }) => {
@@ -268,13 +300,16 @@ export function registerPackageCommands(registry: CommandRegistry): void {
   registry.register({
     family: "profile",
     subcommand: "list",
+    view: "list",
     summary: "List available Role Profile packages (Library + built-in)",
     handler: async ({ parsed, env }) => {
+      let scope = "builtins";
       const byName = new Map(defaultProfileCatalog.listProfiles().map((p) => [p.name, p]));
       try {
         const target = await resolveSingleTarget(parsed, env);
         try {
           if (target.client.listProfiles) {
+            scope = target.label;
             for (const p of await target.client.listProfiles()) byName.set(p.name, p);
           }
         } finally {
@@ -286,9 +321,15 @@ export function registerPackageCommands(registry: CommandRegistry): void {
       }
       const profiles = [...byName.values()];
       return {
-        data: profiles,
-        renderText: () =>
-          profiles
+        ...listing(profiles, parsed, env, scope, (s) => ({
+          id: s.name,
+          status: s.access,
+          source: s.source,
+          archetype: s.archetype,
+          title: preview(s.description),
+        })),
+        renderText: (data) =>
+          (data as typeof profiles)
             .map(
               (p) =>
                 `${p.name.padEnd(20)} [${p.source}${p.access === "read-only" ? "/read-only" : ""}${p.archetype ? `/${p.archetype}` : ""}] ${p.description}`,
@@ -301,6 +342,7 @@ export function registerPackageCommands(registry: CommandRegistry): void {
   registry.register({
     family: "profile",
     subcommand: "show",
+    flags: [{ name: "suite", type: "string", description: "Suite name" }],
     summary: "Inspect a Role Profile package (instructions, access mode, bundled skills & MCP)",
     usage: "ramulus profile show <name> [--suite <suiteName>] [--json]",
     handler: async ({ parsed, args, env }) => {
@@ -377,6 +419,10 @@ export function registerPackageCommands(registry: CommandRegistry): void {
   registry.register({
     family: "profile",
     subcommand: "export",
+    flags: [
+      { name: "out", type: "string", description: "Output file" },
+      { name: "suite", type: "string", description: "Suite name" },
+    ],
     summary: "Export a Role Profile as a self-contained portable directory",
     usage: "ramulus profile export <name> --out <dir> [--suite <suiteName>]",
     handler: async ({ parsed, args, env }) => {
@@ -509,13 +555,16 @@ export function registerPackageCommands(registry: CommandRegistry): void {
   registry.register({
     family: "suite",
     subcommand: "list",
+    view: "list",
     summary: "List available self-contained Orchestration Mode Suites (Library + built-in)",
     handler: async ({ parsed, env }) => {
+      let scope = "builtins";
       const byName = new Map(defaultProfileCatalog.listSuites().map((s) => [s.name, s]));
       try {
         const target = await resolveSingleTarget(parsed, env);
         try {
           if (target.client.listSuites) {
+            scope = target.label;
             for (const s of await target.client.listSuites()) byName.set(s.name, s);
           }
         } finally {
@@ -527,9 +576,15 @@ export function registerPackageCommands(registry: CommandRegistry): void {
       }
       const suites = [...byName.values()];
       return {
-        data: suites,
-        renderText: () =>
-          suites
+        ...listing(suites, parsed, env, scope, (s) => ({
+          id: s.name,
+          status: s.orchestration.mode,
+          source: s.source,
+          title: preview(s.description),
+          entry: s.orchestration.entryProfile,
+        })),
+        renderText: (data) =>
+          (data as typeof suites)
             .map(
               (s) =>
                 `${s.name.padEnd(22)} [${s.source}/${s.category}/${s.orchestration.mode}] entry=${s.orchestration.entryProfile} roles=${suiteAllRoleNames(s).join(",")}`,

@@ -1264,3 +1264,71 @@ describe("CLI orchestration ergonomics & fault tolerance", () => {
     });
   });
 });
+
+describe("progressive orchestration results", () => {
+  it("bounds lists without silently changing old JSON, supports exact scope, and keeps status cheap to read", async () => {
+    const agents = Array.from({ length: 107 }, (_, i) =>
+      makeAgent({
+        id: `a-${i}`,
+        updatedAt: i,
+        title: `test\n${"文".repeat(100)}`,
+        attention: i === 55 ? "approval" : null,
+      }),
+    );
+    const snap = makeSnapshot({ agents });
+    const { env, receivedCommands } = await startMockOrchestrationHost({ getSnapshot: () => snap });
+    const old = await runCli(["agent", "list", "--json"], env);
+    expect(JSON.parse(old.stdout).data).toHaveLength(107);
+    const v2 = { ...env, RAMULUS_CLI_OUTPUT_VERSION: "2" };
+    const brief = await runCli(["agent", "list", "--workspace", "current", "--json"], v2);
+    expect(brief.exitCode, brief.stdout).toBe(0);
+    const r = JSON.parse(brief.stdout);
+    expect(r).toMatchObject({ viewVersion: 2, data: { scope: "current", total: 107, truncated: true } });
+    expect(r.data.items).toHaveLength(10);
+    expect(r.data.items[0].id).toBe("a-55");
+    expect(Buffer.byteLength(brief.stdout)).toBeLessThan(4096);
+    const full = await runCli(["agent", "list", "--json", "--full"], v2);
+    expect(full.stdout).toBe(old.stdout);
+    const q = await runCli(["agent", "list", "--limit", "2", "-q"], env);
+    expect(q.stdout).toBe("a-55\na-106\n");
+    const stats = await runCli(["status", "--json", "--output-version", "2"], env);
+    expect(JSON.parse(stats.stdout).data).toMatchObject({ attention: 1, running: 107 });
+    expect(Buffer.byteLength(stats.stdout)).toBeLessThan(1024);
+    const first = snap.workspaces[0];
+    if (!first) throw Error("fixture");
+    snap.workspaces.push({ ...first, id: "w-other" });
+    const ambiguity = await runCli(["agent", "list", "--workspace", "branch:main", "--json"], env);
+    expect(JSON.parse(ambiguity.stdout).error).toMatchObject({
+      code: "ambiguous_workspace",
+      detail: { candidates: ["w-main", "w-other"] },
+    });
+    expect(receivedCommands).toHaveLength(0);
+  });
+  it("keeps binding defaults, IDs, wait state, and only suggests a read after acceptance", async () => {
+    const { env, receivedCommands } = await startMockOrchestrationHost({
+      getSnapshot: () => makeSnapshot(),
+      onCommand: () => ({ assignmentId: "asgn-new", agentId: "a-child" }),
+    });
+    const result = await runCli(
+      ["agent", "delegate", "Review login", "--permission-mode", "read-only", "--json", "--output-version", "2"],
+      env,
+    );
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      viewVersion: 2,
+      data: { next: ["assignment", "wait", "asgn-new"] },
+      receipt: { status: "accepted", commandId: expect.any(String) },
+    });
+    expect(receivedCommands).toHaveLength(1);
+    expect(receivedCommands[0]).toMatchObject({
+      targetWorkspaceId: "w-main",
+      title: "Review login",
+      context: { objective: "Review login" },
+    });
+    const wait = await runCli(["agent", "wait", "a-coord", "--json", "--output-version", "2"], env);
+    expect(JSON.parse(wait.stdout).data).toMatchObject({
+      wakeReason: "settled",
+      items: [{ id: "a-coord", status: "idle" }],
+    });
+  });
+});

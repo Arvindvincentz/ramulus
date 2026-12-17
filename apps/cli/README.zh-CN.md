@@ -2,7 +2,28 @@
 
 [English](README.md)
 
-`ramulus context` 和 `ramulus agent context` 显示当前委派层级。`ramulus graph tree` 默认显示整棵树，`--depth` 仅限制这次查询展示的层数。
+## 先看摘要，需要时展开
+
+```sh
+ramulus status
+ramulus worktree ps --since 1d
+ramulus agent list --workspace current --limit 5
+ramulus agent delegate --help --full
+```
+
+`worktree ps` 查询所选 Host 上同一仓库的工作树，默认最多显示 10 条。时间筛选基于工作区创建和未归档 Agent 更新，保留活跃或待处理的工作树。可在 `agent list` 和 `worktree ps` 使用 `--workspace branch:main` 选择唯一匹配的工作区。远程目标请显式指定工作区。
+
+日常查看用文本，`--full` 展开详情。脚本默认的 `--json` 保持原有结果。对于声明 `summaryVersion: 2` 的命令，可用 `--json --output-version 2` 或进程变量 `RAMULUS_CLI_OUTPUT_VERSION=2` 请求摘要。确认响应中存在 `viewVersion: 2` 再读取摘要。新列表注意 `total`、`truncated` 和 `omittedAttention`。需要完整字段时使用 `--full --json`，未指定上限的旧列表恢复完整范围。文件、补丁和导出保持原格式。
+
+执行写操作后保存原命令 ID。不要为了改变输出格式重复写入。查阅[任务跟踪](../../docs/site/zh-CN/guides/orchestration.md)了解不同 ID 的用途。
+
+### 兼容说明
+
+用 `ramulus commands agent --json` 查询当前版本支持哪些视图。在已绑定的会话中，`ramulus agent delegate "检查本次改动" --permission-mode read-only --wait` 可继承工作区和父 Agent。没有父 Agent 时需指定 `--executor`。套件要求角色时加上 `--profile`，并确认当前版本支持内联等待。脚本可用 `--output-version 1` 覆盖进程级摘要偏好。支持的列表可用 `-q` 取得 ID，接入管道前请核对范围。
+
+未知选项现在返回退出码 2。没有绑定工作区时，用 `library target --global` 明确指定全局变更。`agent reports` 每次传入一个 ID，或按协调组过滤。用 `skills get <name>` 只读入口，`--ref <file.md>` 读取单篇参考，`--full` 阅读完整指南。
+
+`ramulus context` 和 `ramulus agent context` 显示当前委派层级。`ramulus graph tree --full` 显示整棵树，`--depth` 仅限制这次查询展示的层数。
 
 运行 `ramulus host status --json` 可查看本机服务状态。若需要在 Agent 活跃时零中断安全重启，请运行 `ramulus host restart --when-idle`（使用 `--cancel-deferred` 取消延迟重启）。若需立即执行经审查的服务变更，运行 `ramulus host review <start|stop|restart>` 检查目标，再用 `ramulus host apply <review-id>` 确认执行；可通过 `ramulus host original <review-id> --json` 查询进度或恢复丢失的确认响应。
 
@@ -114,7 +135,7 @@ Agent 软件及账号/保险库命令适用于 `--host local`（通过回环 `Ra
 - **JSON 信封与确定性退出码**：`--json` 在成功时输出 `{ ok: true, schemaVersion: 1, command, hostId, dataEpoch, data, receipt? }`，在失败时输出 `{ ok: false, schemaVersion: 1, command, error }`。退出码（`src/framework/envelope.ts`）：`0` 成功、`1` 错误、`2` 用法/参数校验失败、`3` 认证失败/无权限/违反 Pinned Agent Mode、`4` 资源未找到、`5` 状态冲突/繁忙/限流/等待超时、`6` 结果未知（`outcome_unknown`，重试前必须先运行 `ramulus receipt get <commandId> --json` 核查）。
 - **本地化策略（`src/i18n.ts`）**：面向人类阅读的终端输出会按 `RAMULUS_LOCALE`、`LC_ALL`、`LC_MESSAGES`、`LANG` 解析为英文（`en`，默认）或简体中文（`zh-CN`）；而 `--json`、`--quiet`、机器信封、错误码、退出码以及命令与参数语法无论语言环境如何都严格保持英文与确定性。
 - **Pinned Agent Mode**：CLI 使用 Agent 作用域凭据锁定至签发该凭据的 Host。传入远程 `--host`、`--hosts`、`--all-hosts` 或调用仅限操作者的命令都会返回退出码 `3`。经授权的跨 Host 委派必须经由签发 Host 发起。
-- **33 个命令族（+ `vault` 扩展）**：`version`、`commands`、`schema`、`context`、`receipt`、`status`、`doctor`、`resolve`、`completion`、`skills`、`profile`、`suite`、`project`（别名 `projects`）、`workspace`、`worktree`、`git`、`agent`、`assignment`、`graph`、`computer`、`browser`、`genui`、`plan`、`run`、`terminal`、`library`、`executors`（别名 `agents`）、`extensions`、`host`（`capacity`、`recommend`、`peer`、`pair`、`invite`、`add`、`devices` 及本机服务控制）、`usage`、`companion`、`spec`、`history`，另含 `vault` 扩展（`src/commands/auth-vault-software.ts`，同时承接 `agents`/`executors` 的软件与账号子命令）。
+- **34 个命令族（+ `vault` 扩展）**：`version`、`commands`、`schema`、`context`、`receipt`、`status`、`doctor`、`resolve`、`completion`、`skills`、`profile`、`suite`、`project`（别名 `projects`）、`workspace`、`worktree`、`git`、`agent`、`assignment`、`graph`、`computer`、`browser`、`genui`、`plan`、`run`、`terminal`、`library`、`executors`（别名 `agents`）、`extensions`、`cloud`、`host`（`capacity`、`recommend`、`peer`、`pair`、`invite`、`add`、`devices` 及本机服务控制）、`usage`、`companion`、`spec`、`history`，另含 `vault` 扩展（`src/commands/auth-vault-software.ts`，同时承接 `agents`/`executors` 的软件与账号子命令）。
 
 `ramulus agent wait` 可识别已完成的原生子 Agent（`done`）与进入空闲状态的顶层 Agent；它会先读取当前快照，仅在所等待条件尚未满足时才打开事件流。
 

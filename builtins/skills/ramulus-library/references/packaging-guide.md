@@ -15,5 +15,5 @@
 ```sh
 ramulus skills validate ./my-skill --json
 ramulus profile export reviewer --out ./dist/reviewer --json
-ramulus suite import ./dist/coding --workspace <wsId> --json
+ramulus suite import ./dist/coding --json
 ```

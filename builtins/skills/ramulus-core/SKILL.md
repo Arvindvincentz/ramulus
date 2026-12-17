@@ -1,38 +1,34 @@
 ---
 name: ramulus-core
 version: "1.0.0"
-description: "Ramulus identity, context inspection, CLI self-discovery, Companion avatar creation, exit codes, and idempotent receipt recovery."
+description: "Choose the right Ramulus command, verify an uncertain target, or recover an unconfirmed write."
 domain: core
 ---
 
-# Ramulus Core CLI Discipline
+# Work in the current session
 
-Every Agent launched in Ramulus receives compact scenario-tailored L0 Environment Guidance and a zero-install `ramulus-env` System Skill Router staged inside Host-private directories (never written into user homes or repositories).
+Use native tools for local edits, search, tests and single-tree Git. Use the CLI at `"$RAMULUS_CLI_BIN"` for Host-owned resources. The Host enforces access. Skills grant no permissions.
 
-Use the right tool for the task:
-- **Routine single-workspace code edits, search, local tests, single-tree `git`, `gh`**: use your native execution tools.
-- **Ramulus product state & capabilities** (worktrees, delegation, cross-Host dispatch, Spec, Plans, Design, GenUI, Browser, Computer, History, managed terminals, receipts): consult `ramulus-env` (`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`) and invoke `"$RAMULUS_CLI_BIN"`.
-- Inspect live runtime surfaces (`terminals`, `browsers`, `computers`) at any time via `"$RAMULUS_CLI_BIN" context --json`, and reference them in assignments/reports via `ramulus://terminal/<id>`, `ramulus://browser/<id>`, and `ramulus://computer/<id>`.
+## Start with the missing fact
 
-For Companion artwork, use [Avatar packs](references/avatars.md) to generate local candidates, adjust gaze and framing, and hand off an importable pack.
+- **Known target and supported command** — follow the task Skill. Reuse verified IDs and the current session's binding.
+- **Uncertain identity, scope or live session** — run `"$RAMULUS_CLI_BIN" context --json`. Recheck after a change of Host, workspace or authority. Resolve ambiguity before writing.
+- **Uncertain syntax** — check the exact command's help, for example `"$RAMULUS_CLI_BIN" agent send --help`. For machine discovery, narrow the catalog to the family with `"$RAMULUS_CLI_BIN" commands agent --json`. Check support before using a version-specific flag.
+- **Human reading** — use text. For IDs, receipts, cursors or machine decisions use `--json`. For supported summaries, use `--json --output-version 2` when advertised by the current CLI. Look for `viewVersion: 2`. Check list totals, truncation and omitted attention before drawing conclusions. Request full JSON for all fields. Never replay a write to change output format.
 
-## Workflow
-1. Invoke the Host-matched CLI via `"$RAMULUS_CLI_BIN"` (or `ramulus` when `PATH` is not shadowed by a login shell).
-2. Inspect live identity, permission & access summary, workspace/worktree topology, and peers once via `"$RAMULUS_CLI_BIN" context --json`.
-3. Verify exact command syntax and flags via `"$RAMULUS_CLI_BIN" <family> --help`, `commands [family] --json`, or `schema <family> <subcmd>`. Never guess flags or fabricate IDs.
-4. Load only the specific Skill `SKILL.md` -> `references/*.md` needed for your current task; user Library overrides take precedence over built-ins.
-5. For mutating writes, retain the returned `commandId`. On exit code `6` (`outcome_unknown`), inspect `"$RAMULUS_CLI_BIN" receipt get <command-id> --json` before retrying.
+## Keep writes recoverable
 
-## Authority & Redlines
-- Workspace sessions (`ask`/`auto`/`full`) carry full workspace-scoped Ramulus capabilities; `read-only` blocks mutating routes, terminals, worktrees, and spawns on Host. Host strictly enforces minimal hard redlines (human-only approvals/control-plane routes, `read-only`/domain/Companion isolation fences, zero-trust peer allowlists, and monotonic delegation attenuation).
-- Skills provide guidance only and grant zero authority.
+Keep the original Host, actor, command ID and returned resource IDs. Acceptance and completion are separate. On exit 6, look up the original receipt before considering any retry. Set `COMMAND_ID` to the exact returned ID.
 
-## Exit Codes
-- `0` ok · `1` runtime/network error · `2` invalid args/schema · `3` auth/scope denied (never retry or switch credentials) · `4` resource not found · `5` conflict, quota/fence rejection, or bounded wait timeout (work continues) · `6` outcome unknown (check receipt)
+```sh
+"$RAMULUS_CLI_BIN" receipt get "$COMMAND_ID" --json
+```
 
-## References
-| Need | Read |
-| --- | --- |
-| Actors, Pinned Agent Mode, grant boundaries | [Identity and grants](references/identity-and-grants.md) |
-| Command IDs, exit code 6, receipt recovery | [Recovery and receipts](references/recovery-and-receipts.md) |
-| Canonical `ramulus://` links, entity & native session IDs | [Identifiers and links](references/identifiers-and-links.md) |
+If still unknown, report the uncertainty. Exit 3 requires respecting the access boundary. Never switch credentials, bypass a human decision or change the issuing Host in a pinned session.
+
+## Read only for the matching case
+
+- [Access and pinned sessions](references/identity-and-grants.md)
+- [Unknown results and reconciliation](references/recovery-and-receipts.md)
+- [IDs and clickable links](references/identifiers-and-links.md)
+- [Companion avatar packs](references/avatars.md)

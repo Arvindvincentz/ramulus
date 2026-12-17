@@ -9,6 +9,8 @@ import { createCliRegistry } from "./cli.ts";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const GLOBAL_FLAGS = new Set([
+  "full",
+  "output-version",
   "json",
   "quiet",
   "q",
@@ -99,6 +101,8 @@ describe("Built-in Skills & Suites CLI contract verification", () => {
     const files = [
       ...walkMarkdown(join(repoRoot, "builtins/skills")),
       ...walkMarkdown(join(repoRoot, "builtins/suites")),
+      ...walkMarkdown(join(repoRoot, "builtins/topics")),
+      ...walkMarkdown(join(repoRoot, "builtins/profiles")),
     ];
     expect(files.length).toBeGreaterThan(10);
 
@@ -130,7 +134,10 @@ describe("Built-in Skills & Suites CLI contract verification", () => {
             : null;
 
         // Bare family references (e.g. `ramulus spec` or `ramulus design <subcommand>`) are valid H1 family mentions.
-        if (!second && (tokens.length === 1 || tokens[1]?.startsWith("<") || tokens[1]?.startsWith("["))) {
+        if (
+          !second &&
+          (tokens.length === 1 || tokens[1] === "--help" || tokens[1]?.startsWith("<") || tokens[1]?.startsWith("["))
+        ) {
           continue;
         }
 
@@ -147,9 +154,9 @@ describe("Built-in Skills & Suites CLI contract verification", () => {
           continue;
         }
 
-        if (matched && matched.flags?.length) {
+        if (matched) {
           const allowed = new Set<string>(GLOBAL_FLAGS);
-          for (const f of matched.flags) {
+          for (const f of matched.flags ?? []) {
             allowed.add(f.name.replace(/^--+/, ""));
             for (const a of f.aliases ?? []) allowed.add(a.replace(/^--+/, ""));
           }

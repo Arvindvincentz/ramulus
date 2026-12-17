@@ -24,8 +24,55 @@ Ramulus 为多 Agent 协作提供结构化原语，告别脆弱的手工复制�
 ramulus agent wait a-worker1 a-worker2 --mode all --until settled --timeout 300s --json
 
 # 汇总各子 Worker 的结构化报告
-ramulus agent reports a-worker1 a-worker2 --json
+ramulus agent reports a-worker1 --json
+ramulus agent reports a-worker2 --json
 ```
+
+## 追踪已委派的任务
+
+先看手里有什么 ID，再查当前版本支持哪些命令。
+
+```sh
+ramulus assignment --help
+```
+
+如果通过 npm 启动，请将示例中的 `ramulus` 换成 `ramulus-ai cli`。
+
+### 我有任务 ID
+
+将 `ASSIGNMENT_ID` 设为提交时返回的任务 ID。如果帮助里列出了 `wait`，可以继续等待这项任务。
+
+```sh
+ramulus assignment wait "$ASSIGNMENT_ID"
+```
+
+如果当前版本有 `show`，可以用它查看一次状态。若两个命令都没有，请从可见的任务列表中查找完全匹配的 ID。
+
+```sh
+ramulus assignment list
+```
+
+等待超时后，任务可能仍在运行。遇到审批请求时，需要由用户处理。已有报告时，先核对结论和证据，再判断任务是否完成。
+
+### 我有 Agent ID
+
+同一个 Agent 可以处理多项任务。用 `agent wait` 观察会话状态。要查询某个 Agent 的报告，将 `AGENT_ID` 设为它的 ID。
+
+```sh
+ramulus agent reports "$AGENT_ID"
+```
+
+查询多个独立 Agent 时，分别使用各自的 ID。仅凭 Agent 空闲无法判断某项任务是否成功。
+
+### 提交后没有收到确认
+
+如果命令返回退出码 6，请保持原来的 Host 和身份，将 `COMMAND_ID` 设为原命令 ID，先查询回执。
+
+```sh
+ramulus receipt get "$COMMAND_ID" --json
+```
+
+如果结果仍然未知，保留原 ID，避免重复提交。回执可确认请求是否受理，实际执行结果还需跟踪任务。
 
 ## Coordination Graph 拓扑视图
 

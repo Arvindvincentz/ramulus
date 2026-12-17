@@ -8,6 +8,7 @@ export interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set([
+  "output-version",
   "host",
   "hosts",
   "data-dir",
@@ -351,6 +352,7 @@ export interface ParseArgvOptions {
 }
 
 const GLOBAL_FLAGS_SET = new Set([
+  "full",
   "json",
   "quiet",
   "q",
@@ -404,7 +406,7 @@ export function parseArgv(argv: readonly string[], options?: ParseArgvOptions): 
       add("help", true);
       continue;
     }
-    if (token === "-V" || token === "--version") {
+    if (token === "-V" || (token === "--version" && positionals.length === 0)) {
       add("version", true);
       continue;
     }

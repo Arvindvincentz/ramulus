@@ -12,6 +12,7 @@ import {
 import { flagBool, flagList, flagStr, type ParsedArgs } from "../framework/args.ts";
 import { resolveSingleTarget } from "../framework/client.ts";
 import { CliError, EXIT_AUTH, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
+import { listing } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 import { terminalText } from "../terminal-text.ts";
 
@@ -30,9 +31,16 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
     try {
       const snap = await target.client.snapshot();
       return {
-        data: snap.executors,
-        renderText: () =>
-          snap.executors
+        ...listing(
+          snap.executors,
+          parsed,
+          env,
+          target.label,
+          (e) => ({ id: e.id, status: e.readiness.status, title: e.name, version: e.readiness.version }),
+          { priority: (e) => (e.readiness.status === "ready" ? 1 : 2) },
+        ),
+        renderText: (data) =>
+          (data as typeof snap.executors)
             .map((e) =>
               terminalText(
                 `${e.name.padEnd(16)} ${(READINESS[e.readiness.status] ?? e.readiness.status).padEnd(14)} ${(e.readiness.version ?? "—").padEnd(12)} inject=${e.capabilities.skillInjectionMode ?? "env-only"}`,
@@ -48,12 +56,14 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
     family: "executors",
     subcommand: "",
     summary: "List detected Executors, versions, and Skill injection modes",
+    view: "list",
     handler: listExecutorsHandler,
   });
   registry.register({
     family: "executors",
     subcommand: "list",
     summary: "List detected Executors",
+    view: "list",
     handler: listExecutorsHandler,
   });
   registry.register({
@@ -76,6 +86,15 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
     registry.register({
       family: "executors",
       subcommand: swAction,
+      flags: [
+        { name: "strategy", type: "string", description: "Installation strategy" },
+        {
+          name: "yes",
+          aliases: ["confirm-external"],
+          type: "boolean",
+          description: "Confirm external software management",
+        },
+      ],
       summary: `Managed Agent software action: ${swAction} (local operator only)`,
       operatorOnly: true,
       handler: async ({ parsed, args, env }) => {
@@ -469,6 +488,7 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
   registry.register({
     family: "executors",
     subcommand: "custom-enable",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Enable a registered Custom ACP Agent",
     mutating: true,
     operatorOnly: true,
@@ -495,6 +515,7 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
   registry.register({
     family: "executors",
     subcommand: "custom-disable",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Disable a registered Custom ACP Agent without deleting it",
     mutating: true,
     operatorOnly: true,

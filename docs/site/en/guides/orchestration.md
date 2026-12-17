@@ -24,8 +24,55 @@ A coordinator Agent can spawn specialized child Agents—inside the same Workspa
 ramulus agent wait a-worker1 a-worker2 --mode all --until settled --timeout 300s --json
 
 # Collect structured final reports from completed workers
-ramulus agent reports a-worker1 a-worker2 --json
+ramulus agent reports a-worker1 --json
+ramulus agent reports a-worker2 --json
 ```
+
+## Follow a delegated task
+
+Start with the ID you already have. Check the commands available in your installed CLI.
+
+```sh
+ramulus assignment --help
+```
+
+With the npm launcher, replace `ramulus` with `ramulus-ai cli`.
+
+### I have an assignment ID
+
+Set `ASSIGNMENT_ID` to the ID returned when the task was submitted. If the help lists `wait`, follow the existing task.
+
+```sh
+ramulus assignment wait "$ASSIGNMENT_ID"
+```
+
+If your version has `show`, use it for a one-time check. If neither command is listed, find the exact ID in the visible task list.
+
+```sh
+ramulus assignment list
+```
+
+A timeout leaves the task outstanding. A request for approval needs a human response. If a report is available, read its conclusion and evidence before marking the task complete.
+
+### I have an Agent ID
+
+An Agent can handle multiple tasks. Use `agent wait` to observe its state. To read the reports for one Agent, set `AGENT_ID` to its ID.
+
+```sh
+ramulus agent reports "$AGENT_ID"
+```
+
+For independent Agents, look up each ID separately. An idle Agent alone cannot confirm a particular task succeeded.
+
+### I lost the acknowledgement
+
+If the command exited with code 6, keep the original Host and identity. Set `COMMAND_ID` to the original command ID and look up the receipt before taking further action.
+
+```sh
+ramulus receipt get "$COMMAND_ID" --json
+```
+
+If the outcome remains unknown, keep the original ID and avoid resubmitting the task. A receipt confirms admission or rejection. Follow the task separately to establish the result.
 
 ## Coordination Graph
 

@@ -1,4 +1,5 @@
 // L3 Introspection & diagnostic commands: version, commands, schema, context, receipt, status, doctor, completion.
+
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -12,8 +13,9 @@ import {
 } from "@ramulus/core";
 import { flagBool, flagStr } from "../framework/args.ts";
 import { CliError, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
+import { outputMode } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
-import { cliName, cliProductName } from "../i18n.ts";
+import { cliName, cliProductName, cliText } from "../i18n.ts";
 import { terminalText } from "../terminal-text.ts";
 
 const CLI_VERSION = process.env.RAMULUS_RELEASE_VERSION ?? "0.0.1";
@@ -45,16 +47,53 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
 
   registry.register({
     family: "commands",
+    view: "summary",
+    examples: ["ramulus commands agent", "ramulus commands --full"],
     subcommand: "",
     summary: "List registered commands for machine or human discovery",
     usage: "ramulus commands [family] [--json] [--schema]",
     flags: [{ name: "schema", type: "boolean", description: "Include JSON Schema for command inputs" }],
-    handler: async ({ parsed, args, registry: reg }) => {
+    handler: async ({ parsed, args, registry: reg, env }) => {
       const family = args[0];
       const includeSchema = flagBool(parsed, "schema");
+      if (!family && !includeSchema && outputMode(parsed, env).summary) {
+        const families = reg.listFamilies().map(({ name, aliases, category }) => ({ name, aliases, category }));
+        const groups = new Map<string, string[]>();
+        for (const f of families) {
+          const names = groups.get(f.category) ?? [];
+          names.push(f.name);
+          groups.set(f.category, names);
+        }
+        const text = [
+          ...[...groups.values()].map((names) => names.join(" · ")),
+          "",
+          cliText(
+            "Use commands <family> or commands --full for the full catalog.",
+            "使用 commands <命令族> 查看子命令，或用 commands --full 展开全部。",
+            env,
+          ),
+        ].join("\n");
+        return { data: families, summary: () => ({ data: { families }, text }) };
+      }
       const items = await reg.exportCatalog({ ...(family ? { family } : {}), includeSchema });
       return {
         data: items,
+        ...(family && !includeSchema
+          ? {
+              summary: () => ({
+                data: {
+                  commands: items.map((c) => ({
+                    command: c.fullCommand,
+                    summaryVersion: c.summaryVersion,
+                    operatorOnly: c.operatorOnly,
+                    mutating: c.mutating,
+                    flags: c.flags.map((f) => f.name),
+                  })),
+                },
+                text: reg.renderFamilyHelp(family, false, env),
+              }),
+            }
+          : {}),
         renderText: () => items.map((c) => `${c.fullCommand.padEnd(28)} ${c.summary}`).join("\n"),
       };
     },
@@ -85,6 +124,8 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
 
   registry.register({
     family: "context",
+    view: "summary",
+    examples: ["ramulus context", "ramulus context --offline"],
     subcommand: "",
     summary: "Inspect effective actor, Host, workspace, permission scope, and peers",
     usage: "ramulus context [--offline] [--json]",
@@ -110,6 +151,7 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
         };
         return {
           data: offline,
+          summary: () => ({ data: offline }),
           renderText: () =>
             `mode=${offline.agentMode ? "agent-pinned" : "operator"} host=${offline.hostUrl} agent=${offline.agentId ?? "—"} workspace=${offline.workspaceId ?? "—"}`,
         };
@@ -120,6 +162,62 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
         const ctx = await requireHostMethod(target.client, "context")();
         return {
           data: ctx,
+          summary: () => {
+            const { actor, host, scope, workspaceSummary: ws, runtimeSurfaces: s } = ctx;
+            const data = {
+              actor,
+              host,
+              scope: {
+                workspaceId: scope.workspaceId,
+                projectId: scope.projectId,
+                readOnly: scope.readOnly,
+                projectScope: scope.projectScope,
+                depth: scope.depth,
+                scopeFence: scope.scopeFence,
+                computerScope: scope.computerScope,
+                specId: scope.specId,
+                allowedWorkspaceCount: scope.allowedWorkspaceIds?.length ?? null,
+                allowedPeerHostCount: scope.allowedPeerHostIds?.length ?? null,
+              },
+              workspace: ws && { name: ws.name, branch: ws.branch, siblings: ws.siblingWorktreeCount },
+              peers: ctx.peers.length,
+              surfaces: s && {
+                terminals: s.terminals.length,
+                browsers: s.browsers.length,
+                computers: s.computers.length,
+              },
+            };
+            return {
+              data,
+              text: [
+                [
+                  host.name,
+                  actor.kind,
+                  actor.authorityId,
+                  actor.permissionMode,
+                  scope.readOnly ? "read-only" : null,
+                  scope.scopeFence?.kind,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                [
+                  scope.workspaceId,
+                  ws?.name,
+                  ws?.branch,
+                  scope.projectId,
+                  scope.projectScope,
+                  `depth=${scope.depth ?? "—"}`,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                ...(s
+                  ? [`terminal=${s.terminals.length}  browser=${s.browsers.length}  computer=${s.computers.length}`]
+                  : []),
+              ]
+                .map(terminalText)
+                .join("\n"),
+            };
+          },
           hostId: ctx.host.id,
           dataEpoch: ctx.host.dataEpoch,
           renderText: () =>
@@ -158,7 +256,9 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
 
   registry.register({
     family: "receipt",
+    examples: ["ramulus receipt get <commandId> --json"],
     subcommand: "get",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Fetch durable receipt by original commandId",
     usage: "ramulus receipt get <commandId> [--json]",
     requiredCapabilities: ["receipt.read"],
@@ -196,6 +296,8 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
 
   registry.register({
     family: "status",
+    view: "summary",
+    examples: ["ramulus status", "ramulus status --json --output-version 2"],
     subcommand: "",
     summary: "Show Host status, executor readiness, and workspace count (supports --all-hosts)",
     usage: "ramulus status [--all-hosts | --hosts a,b | --host name] [--json]",
@@ -212,6 +314,33 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
         const first = snapshots[0]?.snapshot;
         return {
           data: snapshots.length === 1 ? first : snapshots.map((s) => ({ label: s.label, ...s.snapshot })),
+          summary: () => {
+            const items = snapshots.map(({ label, snapshot: s }) => ({
+              label,
+              hostId: s.host.id,
+              name: s.host.name,
+              status: s.host.status,
+              version: s.host.version,
+              executors: {
+                ready: s.executors.filter((e) => e.readiness.status === "ready").length,
+                total: s.executors.length,
+              },
+              workspaces: s.workspaces.filter((w) => !w.archived).length,
+              running: s.agents.filter((a) => !a.archived && a.state === "running").length,
+              waiting: s.agents.filter((a) => !a.archived && a.state === "waiting").length,
+              attention: s.agents.filter((a) => !a.archived && a.attention).length,
+            }));
+            return {
+              data: items.length === 1 ? items[0] : items,
+              text: items
+                .map((i) =>
+                  terminalText(
+                    `${i.name} [${i.label}] · ${i.status} · v${i.version} · ${cliText("executors", "执行器", env)} ${i.executors.ready}/${i.executors.total} · ${cliText("workspaces", "工作区", env)} ${i.workspaces} · ${cliText("running", "运行中", env)} ${i.running} · ${cliText("waiting", "等待", env)} ${i.waiting} · ${cliText("attention", "待处理", env)} ${i.attention}`,
+                  ),
+                )
+                .join("\n"),
+            };
+          },
           hostId: first?.host.id ?? null,
           dataEpoch: first?.host.dataEpoch ?? null,
           renderText: () =>
@@ -585,7 +714,7 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
           message: "Supported shells: zsh, bash, fish",
         });
       }
-      const script = reg.renderCompletion(shell, cliName(env));
+      const script = await reg.renderCompletion(shell, cliName(env));
       return { data: { shell, script }, renderText: () => script };
     },
   });

@@ -13,7 +13,7 @@ Use this Skill to recall prior architecture decisions, recurring bug investigati
 - **Loading this Skill grants NO extra permissions.** Every request is enforced by the Host against your active `AgentGrant`.
 - With a `Ramulus-Agent` token, you can only search, read, and export Ramulus sessions inside your `allowedWorkspaceIds` (`agent.observe` or `context.read`).
 - `ramulus history reindex` is strictly operator-only (HTTP 403 / exit code 3 for Agent tokens). Never retry forbidden calls or probe external host directories.
-- Always pass `--json` for structured parsing and never switch `--host` in Pinned Agent Mode.
+- Start with a narrow query and a small page. Use the returned cursor to continue, then request the relevant turn. Use `--json` for parsing and the summary view when only titles or short snippets are needed. Never switch `--host` in Pinned Agent Mode.
 
 ## Read-Only Workflow
 1. Search past conversations (active + archived) by keywords, branch, file paths, or content flags:

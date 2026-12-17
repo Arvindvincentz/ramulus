@@ -17,7 +17,7 @@ Use this Skill to inspect Workspace metadata, Git changes/diffs, locate paths, o
    - Open or reuse a named terminal: `ramulus terminal open --name dev-server --reuse --cmd "pnpm dev" --json`.
    - Send input, control keys, or signals: `ramulus terminal send <termId> --key ctrl-c` or `--signal SIGTERM`.
    - Wait without polling: `ramulus terminal wait <termId> --pattern "Listening on" --from-end --timeout 60s --json`.
-   - Read clean ANSI-stripped output (optionally since last cursor): `ramulus terminal read <termId> --tail 120 --strip-ansi --json`.
+   - Read a bounded tail with `ramulus terminal read <termId> --tail-lines 40 --strip-ansi --json`. Continue from the returned cursor with `--since`. A quiet terminal alone does not prove success.
 4. Always close task-owned temporary terminals when done; never kill user-owned or other tasks' terminals (Host enforces ownership).
 
 ## References

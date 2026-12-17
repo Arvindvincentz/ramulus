@@ -13,6 +13,7 @@ import {
   type BrowserBatchStep,
   BrowserHandoffKind,
   type BrowserSession,
+  type BrowserSnapshotNode,
   BrowserViewportPreset,
   BrowserWaitUntil,
 } from "@ramulus/core";
@@ -27,7 +28,9 @@ import {
 } from "../framework/args.ts";
 import { isAgentMode, resolveSingleTarget, waitUntilHostEvent } from "../framework/client.ts";
 import { CliError, EXIT_AUTH, EXIT_CONFLICT, EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
+import { terminalText } from "../terminal-text.ts";
 
 function nextActionHint(nextAction: Record<string, unknown> | string | undefined): string | null {
   if (typeof nextAction === "string") return nextAction;
@@ -191,6 +194,30 @@ function writePrivateBrowserHar(sessionId: string, har: unknown, outputPath?: st
   return filePath;
 }
 
+function snapshotField(n: BrowserSnapshotNode) {
+  return {
+    ref: n.ref,
+    role: n.role,
+    name: n.sensitive ? "[sensitive]" : preview(n.name || n.selector, 100),
+    disabled: n.disabled,
+    checked: n.checked,
+    focused: n.focused,
+  };
+}
+function snapshotLine(n: BrowserSnapshotNode) {
+  const item = snapshotField(n);
+  return [
+    item.ref.startsWith("@") ? item.ref : `@${item.ref}`,
+    `[${preview(item.role)}]`,
+    item.name,
+    item.disabled ? "disabled" : "",
+    item.checked !== undefined ? `checked=${item.checked}` : "",
+    item.focused ? "focused" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function formatSessionRow(s: BrowserSession): string {
   const label = s.customTitle || s.title || s.url || "New Tab";
   const nameTag = s.name ? ` [${s.name}]` : "";
@@ -320,6 +347,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
   registry.register({
     family: "browser",
     subcommand: "profiles delete",
+    flags: [{ name: "id", aliases: ["profile"], type: "string", description: "Resource ID" }],
     summary: "Delete a custom Browser profile on this Host (human operator only)",
     usage: "ramulus browser profiles delete <profileId> [--json]",
     mutating: true,
@@ -392,6 +420,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
   registry.register({
     family: "browser",
     subcommand: "list",
+    view: "list",
     summary: "List active Host Browser sessions (optionally filtered by Workspace)",
     usage: "ramulus browser list [workspaceId] [--all] [--json]",
     flags: [
@@ -406,8 +435,16 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
       try {
         const sessions = await runBrowser(() => target.client.browser.listSessions(wsId));
         return {
-          data: sessions,
-          renderText: () => sessions.map(formatSessionRow).join("\n") || "No active browser sessions.",
+          ...listing(
+            sessions,
+            parsed,
+            env,
+            wsId ?? target.label,
+            (s) => ({ id: s.id, status: s.state, name: s.name, title: preview(s.customTitle || s.title || s.url) }),
+            { line: (s) => [s.id, s.name, s.status, s.title].filter(Boolean).join("  ") },
+          ),
+          renderText: (data) =>
+            (data as typeof sessions).map(formatSessionRow).join("\n") || "No active browser sessions.",
         };
       } finally {
         target.close();
@@ -569,6 +606,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
     registry.register({
       family: "browser",
       subcommand: dir,
+      flags: [{ name: "session", aliases: ["id"], type: "string", description: "Session ID or target" }],
       summary: `Navigate ${dir} in a Browser session's history`,
       usage: `ramulus browser ${dir} <session> [--json]`,
       mutating: true,
@@ -616,6 +654,8 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
   registry.register({
     family: "browser",
     subcommand: "snapshot",
+    view: "summary",
+    examples: ["ramulus browser snapshot <session>", "ramulus browser snapshot <session> --since <revision>"],
     summary:
       "Capture structured DOM/AX snapshot with @e1 refs, optional incremental --since diff, and optional screenshotPath",
     usage:
@@ -666,13 +706,65 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
         });
         return {
           data: out,
+          summary: () => {
+            const { sessionId, revision, title, diff, viewport, screenshotPath, consoleErrorCount, networkErrorCount } =
+              out;
+            const data = {
+              sessionId,
+              revision,
+              title: preview(title),
+              viewport,
+              screenshotPath,
+              consoleErrorCount,
+              networkErrorCount,
+              ...(diff
+                ? {
+                    diff: {
+                      since: diff.since,
+                      added: diff.added.map(snapshotField),
+                      changed: diff.changed.map(snapshotField),
+                      removedRefs: diff.removedRefs,
+                    },
+                  }
+                : { nodes: out.nodes.map(snapshotField) }),
+            };
+            const lines = diff
+              ? [
+                  ...diff.added.map((n) => `+ ${snapshotLine(n)}`),
+                  ...diff.changed.map((n) => `~ ${snapshotLine(n)}`),
+                  ...diff.removedRefs.map((ref) => `- ${ref}`),
+                ]
+              : out.nodes.map(snapshotLine);
+            return {
+              data,
+              text: [
+                sessionId +
+                  " rev=" +
+                  revision +
+                  " " +
+                  data.title +
+                  (diff
+                    ? " diff=" +
+                      diff.since +
+                      " +" +
+                      diff.added.length +
+                      " ~" +
+                      diff.changed.length +
+                      " -" +
+                      diff.removedRefs.length
+                    : ""),
+                ...lines,
+                ...(screenshotPath ? [screenshotPath] : []),
+              ]
+                .map(terminalText)
+                .join("\n"),
+            };
+          },
           renderText: () => {
             const header = `${out.sessionId} rev=${out.revision} ${out.title || "(untitled)"} (${out.url}) [${out.viewport.width}x${out.viewport.height}]`;
             const body = out.diff
               ? `diff(since=${out.diff.since}): +${out.diff.added.length} ~${out.diff.changed.length} -${out.diff.removedRefs.length}`
-              : out.nodes
-                  .map((n) => `  @${n.ref} [${n.role}] ${n.name || n.selector}${n.sensitive ? " [sensitive]" : ""}`)
-                  .join("\n");
+              : out.nodes.map((n) => `  ${terminalText(snapshotLine(n))}`).join("\n");
             return [header, body, out.screenshotPath ? `screenshot: ${out.screenshotPath}` : ""]
               .filter(Boolean)
               .join("\n");
@@ -832,6 +924,10 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
   registry.register({
     family: "browser",
     subcommand: "click",
+    flags: [
+      { name: "session", aliases: ["id"], type: "string", description: "Session ID or target" },
+      { name: "ref", aliases: ["selector"], type: "string", description: "Element reference or selector" },
+    ],
     summary: "Click an element by @e1 ref or CSS selector",
     usage: "ramulus browser click <session> <@e1|selector> [--json]",
     mutating: true,
@@ -847,7 +943,10 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
           const sid = await resolveBrowserSessionId(target.client.browser, idOrName, env.RAMULUS_WORKSPACE_ID);
           return target.client.browser.act(sid, { op: "click", ...parseRefOrSelector(el) });
         });
-        return { data: res, renderText: () => `clicked ${el} (${res.url})` };
+        return {
+          data: res,
+          renderText: () => terminalText(`click ${el} ok=${res.ok} ${res.url}${res.note ? ` · ${res.note}` : ""}`),
+        };
       } finally {
         target.close();
       }
@@ -858,6 +957,11 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
     registry.register({
       family: "browser",
       subcommand: op,
+      flags: [
+        { name: "session", aliases: ["id"], type: "string", description: "Session ID or target" },
+        { name: "ref", aliases: ["selector"], type: "string", description: "Element reference or selector" },
+        { name: "value", type: "string", description: "Input text" },
+      ],
       summary: `${op === "fill" ? "Replace input value" : "Append text"} on an element by @e1 ref or CSS selector`,
       usage: `ramulus browser ${op} <session> <@e1|selector> <value> [--json]`,
       mutating: true,
@@ -1351,6 +1455,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
   registry.register({
     family: "browser",
     subcommand: "control take",
+    flags: [{ name: "session", aliases: ["id"], type: "string", description: "Session ID or target" }],
     summary: "Acquire an operator input lease for a Browser session",
     usage: "ramulus browser control take <session> [--json]",
     mutating: true,
@@ -1433,6 +1538,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
   registry.register({
     family: "browser",
     subcommand: "close",
+    flags: [{ name: "session", aliases: ["id"], type: "string", description: "Session ID or target" }],
     summary: "Close a Host-managed Browser session",
     usage: "ramulus browser close <session> [--json]",
     mutating: true,

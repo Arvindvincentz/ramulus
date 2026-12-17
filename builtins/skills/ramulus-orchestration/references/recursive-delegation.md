@@ -7,3 +7,11 @@
 - Stopped/interrupted parent Agents cannot spawn new delegations (`parent_interrupted`).
 - Always retain returned `assignmentId`, `coordinationId`, `agentId`, and `commandId`.
 - Use `ramulus agent stop <id> --cascade` or `ramulus assignment cancel <asgnId> --cascade` to halt an entire branch cleanly (including queued/pending downstream assignments).
+
+## Choose a continuation
+
+Use the session's `"$RAMULUS_CLI_BIN"` for command names in this reference. Check the active CLI's exact command help when support is uncertain.
+
+- Use `agent send` for a follow-up to an existing session. Use `agent fork` for a separate branch of work, `agent handoff` to transfer a brief or `agent switch` to change the executor in place.
+- For another Host, verify the target workspace and allowed peer. Delegate through the issuing Host using `--target-host`. Never switch a pinned caller to remote credentials.
+- For active assignments, inspect the task and branch before choosing an update, retry, cancel, merge or cleanup. Do not replay a task with an unknown outcome. Only stop descendants when the requested scope includes them. Verify the actual result after any change.

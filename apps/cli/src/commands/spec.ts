@@ -14,6 +14,7 @@ import {
 import { flagBool, flagInt, flagList, flagStr, type ParsedArgs, readPayloadText } from "../framework/args.ts";
 import { isAgentMode, resolveSingleTarget } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_AUTH, EXIT_ERROR, EXIT_USAGE } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 
 function requireSpecsClient(client: HostClient): NonNullable<HostClient["specs"]> {
@@ -62,6 +63,11 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "list",
+    view: "list",
+    flags: [
+      { name: "scope", type: "string", description: "project | global" },
+      { name: "status", type: "string", description: "active | archived" },
+    ],
     summary: "List Specs across global and project scopes",
     usage: "ramulus spec list [--scope project|global] [--status active|archived]",
     requiredCapabilities: ["spec.read"],
@@ -74,9 +80,24 @@ export function registerSpecCommands(registry: CommandRegistry): void {
         if (scopeFilter) rows = rows.filter((s) => s.scope === scopeFilter);
         if (statusFilter) rows = rows.filter((s) => s.status === statusFilter);
         return {
-          data: rows,
-          renderText: () =>
-            rows.length === 0
+          ...listing(
+            rows,
+            parsed,
+            env,
+            scopeFilter ?? target.label,
+            (s) => ({
+              id: s.id,
+              status: s.status,
+              scope: s.scope,
+              title: preview(s.title),
+              done: s.taskDone,
+              total: s.taskTotal,
+              verify: s.lastVerify?.outcome,
+            }),
+            { line: (s) => [s.id, s.status, `${s.done}/${s.total}`, s.title].join("  ") },
+          ),
+          renderText: (data) =>
+            (data as typeof rows).length === 0
               ? "No Specs found."
               : rows
                   .map(
@@ -94,6 +115,10 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "show",
+    flags: [
+      { name: "spec", type: "string", description: "Spec ID" },
+      { name: "workspace", type: "string", description: "Workspace ID" },
+    ],
     summary: "Show a Spec's metadata, file list, task progress, and last verification verdict",
     usage: "ramulus spec show <specId>",
     requiredCapabilities: ["spec.read"],
@@ -132,6 +157,18 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "create",
+    flags: [
+      { name: "title", type: "string", description: "Title" },
+      { name: "scope", type: "string", description: "project | global" },
+      { name: "global", type: "boolean", description: "Apply globally" },
+      { name: "template", type: "string", description: "Spec template" },
+      { name: "in-repo", type: "boolean", description: "Store in the repository" },
+      { name: "project", type: "string", description: "Project ID" },
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "subpath", type: "string", description: "Repository subdirectory" },
+      { name: "slug", type: "string", description: "Spec slug" },
+      { name: "summary", type: "string", description: "Short summary" },
+    ],
     summary: "Create a new Spec (single-file or standard proposal/design/spec/tasks folder)",
     usage:
       "ramulus spec create <title> [--scope project|global] [--workspace <id>] [--in-repo] [--subpath specs] [--template standard|single] [--summary <text>]",
@@ -175,6 +212,10 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "read",
+    flags: [
+      { name: "spec", type: "string", description: "Spec ID" },
+      { name: "path", type: "string", description: "File or directory path" },
+    ],
     summary: "Read a Markdown file inside a Spec",
     usage: "ramulus spec read <specId> [relPath]",
     requiredCapabilities: ["spec.read"],
@@ -204,6 +245,15 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "save",
+    flags: [
+      { name: "version", type: "string", description: "Expected file version for an update" },
+      { name: "spec", type: "string", description: "Spec ID" },
+      { name: "path", type: "string", description: "File or directory path" },
+      { name: "create", type: "boolean", description: "Create a new file" },
+      { name: "content", type: "string", description: "Inline content" },
+      { name: "file", type: "string", description: "Input file" },
+      { name: "stdin", type: "boolean", description: "Read from stdin" },
+    ],
     summary: "Write or create a Markdown file inside a Spec (honors Planning Boundary)",
     usage: "ramulus spec save <specId> <relPath> (--content <text> | --file <path> | --stdin) [--create]",
     mutating: true,
@@ -282,6 +332,12 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "task",
+    flags: [
+      { name: "spec", type: "string", description: "Spec ID" },
+      { name: "task", type: "string", description: "Task key" },
+      { name: "todo", type: "boolean", description: "Mark unfinished" },
+      { name: "done", type: "boolean", description: "Mark complete" },
+    ],
     summary: "Check or uncheck a Spec checklist task (sub-action: check)",
     usage: "ramulus spec task check <specId> <taskKey> [--done|--todo]",
     mutating: true,
@@ -315,6 +371,10 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "status",
+    flags: [
+      { name: "spec", type: "string", description: "Spec ID" },
+      { name: "status", type: "string", description: "active | archived" },
+    ],
     summary: "Set Spec status (active or archived; archiving is operator-only)",
     usage: "ramulus spec status <specId> <active|archived>",
     mutating: true,
@@ -345,6 +405,17 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "dispatch",
+    flags: [
+      { name: "spec", type: "string", description: "Spec ID" },
+      { name: "mode", type: "string", description: "Dispatch mode" },
+      { name: "target", type: "string", description: "Implementation target" },
+      { name: "task", type: "string[]", description: "Task key" },
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "path", type: "string", description: "File or directory path" },
+      { name: "suite", type: "string", description: "Suite name" },
+      { name: "branch", type: "string", description: "Branch name" },
+      { name: "instructions", type: "string", description: "Task instructions" },
+    ],
     summary: "Launch an Agent for a Spec (revise under Planning Boundary, implement, or verify)",
     usage:
       "ramulus spec dispatch <specId> [--mode implement|verify|revise] [--target worktree_agent|single_agent|suite_dag|draft] [--workspace <id>] [--instructions <text>]",
@@ -386,6 +457,11 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "verify-record",
+    flags: [
+      { name: "spec", type: "string", description: "Spec ID" },
+      { name: "outcome", type: "string", description: "passed | issues_found" },
+      { name: "summary", type: "string", description: "Short summary" },
+    ],
     summary: "Record an independent verification verdict and summary on a Spec",
     usage: 'ramulus spec verify-record <specId> --outcome <passed|issues_found> --summary "<evidence summary>"',
     mutating: true,
@@ -419,6 +495,10 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "delete",
+    flags: [
+      { name: "spec", type: "string", description: "Spec ID" },
+      { name: "delete-files", type: "boolean", description: "Also delete managed files" },
+    ],
     summary: "Delete a Spec record (operator-only; optionally delete managed files)",
     usage: "ramulus spec delete <specId> [--delete-files]",
     mutating: true,
@@ -443,6 +523,11 @@ export function registerSpecCommands(registry: CommandRegistry): void {
   registry.register({
     family: "spec",
     subcommand: "search",
+    flags: [
+      { name: "query", type: "string", description: "Search text" },
+      { name: "scope", type: "string", description: "project | global" },
+      { name: "limit", type: "integer", description: "Result limit" },
+    ],
     summary: "Search Spec Markdown content across visible Specs",
     usage: "ramulus spec search <query> [--scope project|global] [--limit <n>]",
     requiredCapabilities: ["spec.read"],

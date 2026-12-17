@@ -10,6 +10,12 @@ export function registerUsageCommands(registry: CommandRegistry): void {
   registry.register({
     family: "usage",
     subcommand: "summary",
+    view: "summary",
+    flags: [
+      { name: "range", type: "string", description: "Usage period" },
+      { name: "source", type: "string", description: "Usage source" },
+      { name: "refresh", type: "boolean", description: "Refresh usage data" },
+    ],
     summary: "Show token usage, estimated spend, cache efficiency, breakdowns, and live quotas",
     handler: async ({ parsed, env }) => {
       const range = UsageRange.parse(flagStr(parsed, "range") ?? "30d");
@@ -28,6 +34,19 @@ export function registerUsageCommands(registry: CommandRegistry): void {
         const report = await target.client.getUsageSummary({ range, source, tzOffsetMinutes, refresh });
         return {
           data: report,
+          summary: () => ({
+            data: {
+              range: report.range,
+              source: report.source,
+              totals: report.totals,
+              currentMonthCostUsd: report.currentMonthCostUsd,
+              budget: report.budget,
+              budgetAlert: report.budgetAlert,
+              activeDays: report.activeDays,
+              cacheHitRate: report.cacheHitRate,
+              quotas: report.quotas.map((q) => ({ executor: q.executorLabel, status: q.status })),
+            },
+          }),
           renderText: () => {
             const fmtUsd = (n: number) => (n >= 100 ? `$${n.toFixed(1)}` : `$${n.toFixed(2)}`);
             const fmtTok = (n: number) =>
@@ -65,6 +84,11 @@ export function registerUsageCommands(registry: CommandRegistry): void {
   registry.register({
     family: "usage",
     subcommand: "budget",
+    flags: [
+      { name: "clear", type: "boolean", description: "Clear the current setting" },
+      { name: "limit", type: "string", description: "Monthly budget limit" },
+      { name: "warn", type: "string", description: "Budget warning threshold" },
+    ],
     summary: "Inspect or update monthly soft budget alert (--limit <usd> | --clear, --warn <pct>)",
     mutating: true,
     handler: async ({ parsed, env }) => {

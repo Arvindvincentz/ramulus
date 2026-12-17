@@ -1,6 +1,6 @@
 ---
 title: CLI 参考手册与自动化契约
-description: 完整概览 Ramulus 的 33 组 CLI 命令家族、确定性 JSON 信封、0-6 退出码、Pinned Agent Mode 与 ramulus:// URI 规范。
+description: 完整概览 Ramulus 的 34 组 CLI 命令家族、确定性 JSON 信封、0-6 退出码、Pinned Agent Mode 与 ramulus:// URI 规范。
 section: reference
 order: 1
 ---
@@ -10,6 +10,27 @@ order: 1
 [English](../../en/reference/cli.md)
 
 **`ramulus` CLI**（`@ramulus/cli`）是构建在 `@ramulus/client` 之上的一等公民客户端，与桌面端、移动端和 Web/H5 共享同一套 Host HTTP/SSE 契约。它同时支持本地化的人类终端输出（`zh-CN` / `en`）与面向脚本和 Agent 自编排的严格确定性英文 JSON 输出。
+
+## 先看摘要，需要时展开
+
+```sh
+ramulus status
+ramulus worktree ps --since 1d
+ramulus agent list --workspace current --limit 5
+ramulus agent delegate --help --full
+```
+
+`worktree ps` 查询所选 Host 上同一仓库的工作树，默认最多显示 10 条。时间筛选基于工作区创建和未归档 Agent 更新，保留活跃或待处理的工作树。可在 `agent list` 和 `worktree ps` 使用 `--workspace branch:main` 选择唯一匹配的工作区。远程目标请显式指定工作区。
+
+日常查看用文本，`--full` 展开详情。脚本默认的 `--json` 保持原有结果。对于声明 `summaryVersion: 2` 的命令，可用 `--json --output-version 2` 或进程变量 `RAMULUS_CLI_OUTPUT_VERSION=2` 请求摘要。确认响应中存在 `viewVersion: 2` 再读取摘要。新列表注意 `total`、`truncated` 和 `omittedAttention`。需要完整字段时使用 `--full --json`，未指定上限的旧列表恢复完整范围。文件、补丁和导出保持原格式。
+
+执行写操作后保存原命令 ID。不要为了改变输出格式重复写入。查阅[任务跟踪](../guides/orchestration.md)了解不同 ID 的用途。
+
+### 兼容说明
+
+用 `ramulus commands agent --json` 查询当前版本支持哪些视图。在已绑定的会话中，`ramulus agent delegate "检查本次改动" --permission-mode read-only --wait` 可继承工作区和父 Agent。没有父 Agent 时需指定 `--executor`。套件要求角色时加上 `--profile`，并确认当前版本支持内联等待。脚本可用 `--output-version 1` 覆盖进程级摘要偏好。支持的列表可用 `-q` 取得 ID，接入管道前请核对范围。
+
+未知选项现在返回退出码 2。没有绑定工作区时，用 `library target --global` 明确指定全局变更。`agent reports` 每次传入一个 ID，或按协调组过滤。用 `skills get <name>` 只读入口，`--ref <file.md>` 读取单篇参考，`--full` 阅读完整指南。
 
 ## 使用 npm 启动器
 
@@ -47,7 +68,7 @@ ramulus schema <command> --json        # 输出单条命令的精确 JSON Schema
 ramulus completion <zsh|bash|fish>     # 生成 Shell 自动补全脚本
 ```
 
-## 命令家族总览（33 组 + `vault`）
+## 命令家族总览（34 组 + `vault`）
 
 | 分类 | 命令家族 |
 | --- | --- |
@@ -56,7 +77,7 @@ ramulus completion <zsh|bash|fish>     # 生成 Shell 自动补全脚本
 | **Agent 与编排** | `agent`、`assignment`、`graph`、`executors`（别名 `agents`）、`extensions`、`usage` |
 | **内置能力** | `browser`、`computer`、`genui`、`plan`、`run`、`companion`、`spec`、`history` |
 | **资产库与密钥** | `library`、`skills`、`profile`、`suite`、`vault` |
-| **Host 与多设备** | `host`（`status`、`review`、`apply`、`restart --when-idle`、`pair`、`invite`、`add`、`use`、`list`、`devices`、`revoke`、`peer`、`capacity`、`recommend`） |
+| **Host 与多设备** | `cloud`、`host`（`status`、`review`、`apply`、`restart --when-idle`、`pair`、`invite`、`add`、`use`、`list`、`devices`、`revoke`、`peer`、`capacity`、`recommend`） |
 
 ## 确定性 JSON 信封与退出码（0–6）
 

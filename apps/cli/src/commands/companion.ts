@@ -32,6 +32,7 @@ import {
 } from "../framework/args.ts";
 import { resolveSingleTarget } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 import { cliText } from "../i18n.ts";
 import {
@@ -847,6 +848,7 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
   registry.register({
     family: "companion",
     subcommand: "worker list",
+    view: "list",
     summary: "List Companion Worker sessions",
     usage:
       "ramulus companion worker list [--companion <companionId|slug>] [--matter <id>] [--status <status>] [--json]",
@@ -868,9 +870,14 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
         );
         const filtered = statusFilter ? workers.filter((w) => w.status === statusFilter) : workers;
         return {
-          data: filtered,
-          renderText: () =>
-            filtered
+          ...listing(filtered, parsed, env, companionId, (w) => ({
+            id: w.workerId,
+            title: preview(w.title),
+            status: w.status,
+            executor: w.executor,
+          })),
+          renderText: (data) =>
+            (data as typeof filtered)
               .map((w) => `${w.workerId}  [${w.status}]  ${w.executor}  ${w.scratchRelDir}  ${w.title}`)
               .join("\n") || "No workers.",
         };
@@ -1430,6 +1437,7 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
   registry.register({
     family: "companion",
     subcommand: "matter list",
+    view: "list",
     summary: "List Companion Matters",
     usage:
       "ramulus companion matter list [--companion <companionId|slug>] [--status active|blocked|resolved|archived] [--json]",
@@ -1443,9 +1451,15 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
         const matters = await requireCompanionClient(target.client).matters(companionId);
         const filtered = statusFilter ? matters.filter((m) => m.status === statusFilter) : matters;
         return {
-          data: filtered,
-          renderText: () =>
-            filtered.map((m) => `${m.matterId}  [${m.status}]  ${m.slug}  ${m.title}`).join("\n") || "No matters.",
+          ...listing(filtered, parsed, env, companionId, (m) => ({
+            id: m.matterId,
+            status: m.status,
+            title: preview(m.title),
+            slug: m.slug,
+          })),
+          renderText: (data) =>
+            (data as typeof filtered).map((m) => `${m.matterId}  [${m.status}]  ${m.slug}  ${m.title}`).join("\n") ||
+            "No matters.",
         };
       } finally {
         target.close();
@@ -2068,6 +2082,7 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
   registry.register({
     family: "companion",
     subcommand: "watch list",
+    view: "list",
     summary: "List event and filesystem Watch triggers for a Companion",
     usage: "ramulus companion watch list [--companion <companionId|slug>] [--json]",
     flags: [COMPANION_FLAG],
@@ -2079,9 +2094,15 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
         const triggers = await requireCompanionClient(target.client).triggers(companionId);
         const watches = triggers.filter((t) => t.source.type === "ramulus_event" || t.source.type === "filesystem");
         return {
-          data: watches,
-          renderText: () =>
-            watches
+          ...listing(watches, parsed, env, companionId, (w) => ({
+            id: w.triggerId,
+            status: w.enabled ? w.health : "off",
+            title: preview(w.title),
+            slug: w.slug,
+            source: w.source.type,
+          })),
+          renderText: (data) =>
+            (data as typeof watches)
               .map(
                 (w) =>
                   `${w.triggerId}  ${w.enabled ? "ON " : "OFF"}  [${w.source.type}/${w.health}]  ${w.slug}  ${w.title}`,
@@ -2303,6 +2324,7 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
   registry.register({
     family: "companion",
     subcommand: "trigger list",
+    view: "list",
     summary: "List all declarative triggers for a Companion",
     usage: "ramulus companion trigger list [--companion <companionId|slug>] [--json]",
     flags: [COMPANION_FLAG],
@@ -2313,9 +2335,15 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
         const companionId = await resolveCompanionId(target.client, parsed, env);
         const triggers = await requireCompanionClient(target.client).triggers(companionId);
         return {
-          data: triggers,
-          renderText: () =>
-            triggers
+          ...listing(triggers, parsed, env, companionId, (t) => ({
+            id: t.triggerId,
+            status: t.enabled ? t.health : "off",
+            title: preview(t.title),
+            slug: t.slug,
+            source: t.source.type,
+          })),
+          renderText: (data) =>
+            (data as typeof triggers)
               .map(
                 (t) =>
                   `${t.triggerId}  ${t.enabled ? "ON " : "OFF"}  [${t.source.type}/${t.health}]  ${t.slug}  ${t.title}`,
@@ -2555,6 +2583,7 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
   registry.register({
     family: "companion",
     subcommand: "list",
+    view: "list",
     summary: "List all Companions on the target Host",
     usage: "ramulus companion list [--json]",
     requiredCapabilities: ["context.read"],
@@ -2563,9 +2592,22 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
       try {
         const companions = await requireCompanionClient(target.client).list();
         return {
-          data: companions,
-          renderText: () =>
-            companions
+          ...listing(
+            companions,
+            parsed,
+            env,
+            target.label,
+            (p) => ({
+              id: p.companionId,
+              status: p.status,
+              primary: p.isPrimary,
+              slug: p.slug,
+              title: preview(p.name),
+            }),
+            { line: (p) => [p.id, p.primary ? "*" : "", p.status, p.slug, p.title].filter(Boolean).join("  ") },
+          ),
+          renderText: (data) =>
+            (data as typeof companions)
               .map(
                 (p) =>
                   `${p.companionId}  ${p.isPrimary ? "*" : " "}  [${p.status}/${p.nativeSessionState}]  ${p.slug}  ${p.name}  ${p.workspacePath}`,

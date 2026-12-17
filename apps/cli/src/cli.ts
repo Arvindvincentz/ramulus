@@ -1,8 +1,10 @@
 // CLI runner shared by the entry point and in-process callers.
+
 import { commandGroups } from "./command-groups.ts";
 import { flagBool, parseArgv } from "./framework/args.ts";
 import { EXIT_OK, formatErrorEnvelope, formatSuccessEnvelope } from "./framework/envelope.ts";
 import { getObservedHostIdentity, withTrackedHostClients } from "./framework/host-identity.ts";
+import { outputMode, receiptSummary } from "./framework/output.ts";
 import { CommandRegistry } from "./framework/registry.ts";
 import { cliName } from "./i18n.ts";
 
@@ -38,10 +40,13 @@ export async function runCli(
 
   return withTrackedHostClients(async () => {
     try {
+      const mode = outputMode(parsed, env);
       const { commandName, outcome } = await registry.dispatch(parsed, env, argv);
       if (!outcome) {
         return { exitCode: EXIT_OK, stdout: outChunks.join(""), stderr: errChunks.join("") };
       }
+      const summary =
+        mode.summary && (!quiet || json) ? (outcome.summary?.() ?? receiptSummary(outcome, env)) : undefined;
       const observed = getObservedHostIdentity();
       if (json) {
         const envelope = formatSuccessEnvelope({
@@ -49,21 +54,27 @@ export async function runCli(
           hostId: outcome.hostId ?? observed.hostId,
           dataEpoch: outcome.dataEpoch ?? observed.dataEpoch,
           receipt: outcome.receipt ?? null,
-          data: outcome.data,
+          data: summary ? summary.data : outcome.data,
         });
-        emitOut(`${JSON.stringify(envelope, null, 2)}\n`);
+        emitOut(`${summary ? JSON.stringify({ ...envelope, viewVersion: 2 }) : JSON.stringify(envelope, null, 2)}\n`);
       } else if (quiet) {
         if (outcome.quietValue !== undefined) {
-          if (outcome.quietValue) emitOut(`${outcome.quietValue}\n`);
+          const value = typeof outcome.quietValue === "function" ? outcome.quietValue() : outcome.quietValue;
+          if (value) emitOut(`${value}\n`);
         } else if (outcome.receipt?.result) {
           const r = outcome.receipt.result;
-          const primaryVal = r.agentId ?? r.workspaceId ?? r.projectId ?? r.assignmentId ?? Object.values(r)[0];
+          const primaryVal =
+            r.agentId ??
+            r.workspaceId ??
+            r.projectId ??
+            r.assignmentId ??
+            (mode.legacy ? Object.values(r)[0] : undefined);
           if (primaryVal) emitOut(`${primaryVal}\n`);
         } else if (typeof outcome.data === "string") {
           emitOut(`${outcome.data}\n`);
         }
-      } else if (outcome.renderText) {
-        const text = outcome.renderText(outcome.data);
+      } else if (summary?.text !== undefined || outcome.renderText) {
+        const text = summary?.text ?? outcome.renderText?.(outcome.data);
         if (text) emitOut(`${text}\n`);
         for (const w of outcome.warnings ?? []) {
           emitErr(`Warning: ${w}\n`);

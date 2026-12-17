@@ -12,6 +12,7 @@ import {
   GuidanceScenario,
   normalizeAgentIdInput,
   PermissionMode,
+  type Receipt,
   type ReportArtifact,
   type ReportFinding,
   type Snapshot,
@@ -22,6 +23,7 @@ import {
   flagInt,
   flagList,
   flagStr,
+  type ParsedArgs,
   parseDurationMs,
   readJsonInput,
   readPayloadText,
@@ -42,7 +44,11 @@ import {
   EXIT_NOT_FOUND,
   EXIT_USAGE,
 } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
+import { selectWorkspace } from "../framework/workspace-selector.ts";
+import { cliName, cliText } from "../i18n.ts";
+import { terminalText } from "../terminal-text.ts";
 import { formatSearchQualifier } from "./history.ts";
 
 interface RefParseContext {
@@ -560,6 +566,103 @@ function formatInlineReport(report: AgentReport | undefined): InlineReportSummar
   };
 }
 
+function submission(receipt: Receipt, parsed: ParsedArgs, env: NodeJS.ProcessEnv) {
+  const result = receipt.result;
+  const follow = result?.assignmentId
+    ? ["assignment", "wait", result.assignmentId]
+    : result?.coordinationId
+      ? ["assignment", "wait", "--coordination", result.coordinationId]
+      : result?.agentId
+        ? ["agent", "wait", result.agentId]
+        : [];
+  const host = flagStr(parsed, "host");
+  const next = follow.length ? [...(host ? ["--host", host] : []), ...follow] : undefined;
+  const ids = [
+    result?.assignmentId,
+    result?.assignmentIds,
+    result?.coordinationId,
+    result?.agentId,
+    result?.workspaceId,
+    receipt.commandId,
+  ].filter(Boolean);
+  const lines = [terminalText([cliText("Accepted", "已受理", env), ...ids].join(" · "))];
+  if (next?.every((s) => /^[a-zA-Z0-9_.:-]+$/.test(s)))
+    lines.push(`${cliText("Next", "下一步", env)}  ${cliName(env)} ${next.join(" ")}`);
+  return { data: { ...result, commandId: receipt.commandId, next }, text: lines.join("\n") };
+}
+
+function waitView(
+  wait: {
+    wakeReason: string;
+    agents?: Record<string, { state: string; attention: string | null; latestReport?: InlineReportSummary }>;
+    assignments?: Record<
+      string,
+      {
+        status: string;
+        attention: string | null;
+        latestReport: InlineReportSummary | null;
+        toAgentId: string | null;
+        blockerDetail: Assignment["blockerDetail"];
+      }
+    >;
+    pending: string[];
+    settled: string[];
+    questions: ReturnType<typeof formatQuestionSummary>[];
+    attention: unknown[];
+    stalled?: unknown[];
+    coordinationId?: string | null;
+  },
+  env: NodeJS.ProcessEnv,
+  receipt?: Receipt,
+) {
+  const rows = Object.entries(wait.assignments ?? wait.agents ?? {}).map(([id, r]) => ({
+    id,
+    status: "state" in r ? r.state : r.status,
+    attention: r.attention,
+    ...("toAgentId" in r ? { agentId: r.toAgentId, blocker: r.blockerDetail?.kind } : {}),
+    report: r.latestReport && {
+      id: r.latestReport.id,
+      status: r.latestReport.status,
+      summary: preview(r.latestReport.summary, 180),
+    },
+  }));
+  return {
+    data: {
+      ...receipt?.result,
+      commandId: receipt?.commandId,
+      wakeReason: wait.wakeReason,
+      coordinationId: wait.coordinationId,
+      settled: wait.settled,
+      pending: wait.pending,
+      items: rows,
+      questions: wait.questions,
+      attention: wait.attention,
+      stalled: wait.stalled,
+    },
+    text: [
+      [
+        wait.wakeReason,
+        `${cliText("settled", "已结束", env)}=${wait.settled.length}`,
+        `${cliText("pending", "未结束", env)}=${wait.pending.length}`,
+        receipt?.commandId,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      ...rows.map((r) =>
+        [r.id, r.status, r.attention, r.blocker, r.agentId, r.report?.id, r.report?.status, r.report?.summary]
+          .filter(Boolean)
+          .join("  "),
+      ),
+      ...wait.questions.map((q) => `${q.id}  ${q.question}`),
+      ...(wait.wakeReason === "attention"
+        ? [cliText("Check the pending approval or blocker in the Workbench.", "请在工作台查看待审批或阻塞原因。", env)]
+        : []),
+    ]
+      .map(terminalText)
+      .join("\n"),
+  };
+}
+
 function formatQuestionSummary(q: CrossAgentQuestion) {
   return {
     id: q.id,
@@ -855,10 +958,12 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "agent",
     subcommand: "list",
+    examples: ["ramulus agent list --workspace current", "ramulus agent list --state running --limit 5"],
+    view: "list",
     summary: "List Agents (supports --workspace, --state, --archived, --all-hosts)",
     usage: "ramulus agent list [--workspace <wsId>] [--state <state>] [--archived] [--all-hosts] [--json]",
     flags: [
-      { name: "workspace", type: "string", description: "Filter by Workspace ID" },
+      { name: "workspace", type: "string", description: "Filter by Workspace ID, current or branch:<name>" },
       { name: "state", type: "string", description: "Filter by Agent state" },
       { name: "archived", type: "boolean", description: "Include archived Agents" },
     ],
@@ -873,11 +978,12 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           await Promise.all(
             targets.map(async (t) => {
               const snap = await t.client.snapshot();
+              const workspace = wsFilter ? await selectWorkspace(wsFilter, t, env, snap.workspaces) : null;
               return snap.agents
                 .filter(
                   (a) =>
                     (includeArchived || !a.archived) &&
-                    (!wsFilter || a.workspaceId === wsFilter) &&
+                    (!workspace || a.workspaceId === workspace) &&
                     (!stateFilter || a.state === stateFilter),
                 )
                 .map((a) => ({ ...a, hostLabel: t.label, hostId: snap.host.id }));
@@ -885,9 +991,34 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           )
         ).flat();
         return {
-          data: rows,
-          renderText: () =>
-            rows
+          ...listing(
+            rows,
+            parsed,
+            env,
+            wsFilter ?? targets.map((t) => t.label).join(", "),
+            (a) => ({
+              id: a.id,
+              hostId: a.hostId,
+              hostLabel: a.hostLabel,
+              workspaceId: a.workspaceId,
+              status: a.state,
+              attention: a.attention,
+              title: preview(a.title),
+              executor: a.executor,
+              updatedAt: a.updatedAt,
+            }),
+            {
+              priority: (a) =>
+                a.attention || a.state === "failed" ? 0 : a.state === "running" || a.state === "waiting" ? 1 : 2,
+              updated: (a) => a.updatedAt,
+              line: (r) =>
+                [targets.length > 1 ? r.hostLabel : "", r.id, r.attention || r.status, r.title]
+                  .filter(Boolean)
+                  .join("  "),
+            },
+          ),
+          renderText: (data) =>
+            (data as typeof rows)
               .map(
                 (a) =>
                   `${a.id.padEnd(18)} ${a.state.padEnd(11)} ${(a.executor ?? "").padEnd(10)} ${(a.profile ?? "—").padEnd(13)} ${a.title}`,
@@ -972,11 +1103,13 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "agent",
     subcommand: "create",
+    examples: ['ramulus agent create --executor codex "Review the change"'],
+    view: "summary",
     summary: "Create and launch a new Agent (supports --permission-mode, --suite, --profile, --parent)",
     usage:
-      "ramulus agent create --workspace <wsId> --executor <exec> [--model <id>] [--effort <lvl>] [--permission <read-only|ask|auto|full>] [--suite <name>] [--profile <name>] <prompt>",
+      "ramulus agent create --executor <exec> <prompt> [--workspace <wsId>] [--model <id>] [--effort <lvl>] [--permission <read-only|ask|auto|full>] [--suite <name>] [--profile <name>]",
     flags: [
-      { name: "workspace", type: "string", required: true, description: "Target Workspace ID" },
+      { name: "workspace", type: "string", description: "Target Workspace ID (defaults to RAMULUS_WORKSPACE_ID)" },
       { name: "executor", type: "string", required: true, description: "Executor ID (e.g. codex, claude, pi)" },
       {
         name: "model",
@@ -990,6 +1123,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       },
       {
         name: "permission-mode",
+        choices: ["read-only", "ask", "auto", "full"],
         aliases: ["permission"],
         type: "string",
         description: "Permission mode: read-only | ask | auto | full (alias --permission)",
@@ -1038,7 +1172,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         throw new CliError({
           exitCode: EXIT_USAGE,
           code: "missing_argument",
-          message: "Usage: ramulus agent create --workspace <wsId> --executor <exec> <prompt>",
+          message: "Usage: ramulus agent create --executor <exec> <prompt> [--workspace <wsId>]",
         });
       }
       const permRaw = flagStr(parsed, "permission-mode", "permission") ?? "auto";
@@ -1132,7 +1266,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           ),
           "agent create",
         );
-        return { data: receipt.result, receipt };
+        return { data: receipt.result, receipt, summary: () => submission(receipt, parsed, env) };
       } finally {
         target.close();
       }
@@ -1142,6 +1276,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "agent",
     subcommand: "send",
+    examples: ['ramulus agent send <agentId> "Check the empty state"'],
+    view: "summary",
     summary: "Send a message or steer an active Agent",
     usage: "ramulus agent send <agentId> [--mode queue|steer] <text>",
     flags: [
@@ -1151,7 +1287,12 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         type: "string",
         description: "Target Agent ID (or pass as first positional arg)",
       },
-      { name: "mode", type: "string", description: "Delivery mode while running: queue (default) | steer" },
+      {
+        name: "mode",
+        choices: ["queue", "steer"],
+        type: "string",
+        description: "Delivery mode while running: queue (default) | steer",
+      },
       { name: "text", aliases: ["prompt"], type: "string", description: "Message text" },
       { name: "text-file", type: "string", description: "Read message text from file (or - for stdin)" },
       { name: "stdin", type: "boolean", description: "Read message text from stdin" },
@@ -1189,7 +1330,15 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           ),
           "agent send",
         );
-        return { data: receipt.result ?? { agentId: id, sent: true }, receipt };
+        return {
+          data: receipt.result ?? { agentId: id, sent: true },
+          receipt,
+          quietValue: id,
+          summary: () => ({
+            data: { agentId: id, mode, commandId: receipt.commandId, status: receipt.status },
+            text: terminalText([cliText("Accepted", "已受理", env), id, mode, receipt.commandId].join(" · ")),
+          }),
+        };
       } finally {
         target.close();
       }
@@ -1250,12 +1399,14 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "agent",
     subcommand: "wait",
+    examples: ["ramulus agent wait <agentId> --timeout 60s"],
+    view: "summary",
     summary: "Block via Host SSE until Agent(s) settle or request attention (zero polling)",
     usage:
       "ramulus agent wait <agentIds...> [--mode all|any] [--until settled|attention|idle|terminal|any-change] [--ignore-attention] [--timeout 300s] [--json]",
     flags: [
       { name: "agent", type: "string[]", description: "Agent ID(s) to wait for (repeatable or comma-separated)" },
-      { name: "mode", type: "string", description: "Wait mode: all (default) | any" },
+      { name: "mode", choices: ["all", "any"], type: "string", description: "Wait mode: all (default) | any" },
       {
         name: "until",
         type: "string",
@@ -1433,6 +1584,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         if (immediate) {
           return {
             data: { timedOut: false, ...immediate },
+            summary: () => waitView(immediate, env),
             renderText: () => JSON.stringify(immediate),
           };
         }
@@ -1491,6 +1643,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         }
         return {
           data: { timedOut: false, ...waited.result },
+          summary: () => waitView(waited.result, env),
           renderText: () => JSON.stringify(waited.result),
         };
       } finally {
@@ -1612,16 +1765,20 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "agent",
     subcommand: "delegate",
-    summary: "Delegate a bounded task to a same-Workspace, sibling-Worktree, cross-Project, or cross-Host Agent",
+    examples: [
+      'ramulus agent delegate "Review the change" --permission-mode read-only --wait',
+      'ramulus agent delegate "Fix the tests" --new-worktree fix/tests',
+    ],
+    view: "summary",
+    summary: "Delegate one task in this workspace, a worktree or an authorized Host",
     usage:
-      "ramulus agent delegate --workspace <targetWs> --title <t> --objective <obj> [--executor <exec>] [--profile <role>] [--suite <name>] [--coordination <id>] [--model <id>] [--effort <lvl>] [--permission <ask|auto|full>] [--target-host <peer>] [--gate auto|human|coordinator]",
+      "ramulus agent delegate <objective> [--workspace <targetWs>] [--title <t>] [--wait] [--executor <exec>] [--profile <role>] [--suite <name>] [--coordination <id>] [--model <id>] [--effort <lvl>] [--permission <read-only|ask|auto|full>] [--target-host <peer>] [--gate auto|human|coordinator]",
     flags: [
       {
         name: "workspace",
         aliases: ["target-workspace"],
         type: "string",
-        required: true,
-        description: "Target Workspace or sibling Worktree ID (alias --target-workspace)",
+        description: "Target Workspace or sibling Worktree (defaults to RAMULUS_WORKSPACE_ID)",
       },
       {
         name: "executor",
@@ -1662,6 +1819,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       { name: "fast", type: "boolean", description: "Enable fast mode if supported by executor" },
       {
         name: "permission-mode",
+        choices: ["read-only", "ask", "auto", "full"],
         aliases: ["permission"],
         type: "string",
         description: "Permission mode: read-only | ask | auto | full (alias --permission, capped by parent)",
@@ -1875,7 +2033,21 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
             awaitingGraphConfirmation: true,
             hint: "Graph staged for user review and confirmation. Summarize briefly and end your turn without waiting.",
           };
-          return { data: staged, receipt, renderText: () => JSON.stringify(staged) };
+          return {
+            data: staged,
+            receipt,
+            summary: () => ({
+              data: staged,
+              text: [
+                cliText("Staged for review", "已暂存，等待审核", env),
+                receipt.result?.coordinationId,
+                receipt.commandId,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            }),
+            renderText: () => JSON.stringify(staged),
+          };
         }
         if (shouldWait) {
           const assignmentId = typeof receipt.result?.assignmentId === "string" ? receipt.result.assignmentId : "";
@@ -1892,10 +2064,15 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
               callerAgentId: fromAgentId,
             });
             const merged = { ...(receipt.result ?? {}), wait: { timedOut: false, ...waited } };
-            return { data: merged, receipt, renderText: () => JSON.stringify(merged) };
+            return {
+              data: merged,
+              receipt,
+              summary: () => waitView(waited, env, receipt),
+              renderText: () => JSON.stringify(merged),
+            };
           }
         }
-        return { data: receipt.result, receipt };
+        return { data: receipt.result, receipt, summary: () => submission(receipt, parsed, env) };
       } finally {
         target.close();
       }
@@ -2024,6 +2201,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "agent",
     subcommand: "reports",
+    view: "list",
     summary: "Query structured AgentReports (supports --recursive, --coordination, --assignment, --report)",
     usage:
       "ramulus agent reports [agentId] [--recursive] [--coordination <id>] [--assignment <id>] [--report <id>] [--json]",
@@ -2036,6 +2214,16 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     ],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, args, env }) => {
+      if (args.length > 1)
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "too_many_agents",
+          message: cliText(
+            "Pass one Agent ID or use --coordination for the group.",
+            "请提供一个 Agent ID，或用 --coordination 查询整组。",
+            env,
+          ),
+        });
       const rawAgentId = args[0] ?? flagStr(parsed, "agent");
       const agentId = rawAgentId ? normalizeAgentIdInput(rawAgentId) : undefined;
       const coordinationId = flagStr(parsed, "coordination");
@@ -2054,9 +2242,17 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           recursive: flagBool(parsed, "recursive"),
         });
         return {
-          data: reports,
-          renderText: () =>
-            reports.map((r) => `${r.id} [${r.status}] agent=${r.agentId} — ${r.summary}`).join("\n") || "No reports.",
+          ...listing(
+            reports,
+            parsed,
+            env,
+            agentId ?? assignmentId ?? coordinationId ?? target.label,
+            (r) => ({ id: r.id, status: r.status, agentId: r.agentId, title: preview(r.summary, 140) }),
+            { line: (r) => [r.id, r.agentId, r.status, r.title].join("  ") },
+          ),
+          renderText: (data) =>
+            (data as typeof reports).map((r) => `${r.id} [${r.status}] agent=${r.agentId} — ${r.summary}`).join("\n") ||
+            "No reports.",
         };
       } finally {
         target.close();
@@ -2240,6 +2436,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       { name: "fast", type: "boolean", description: "Enable fast mode if supported by executor" },
       {
         name: "permission-mode",
+        choices: ["read-only", "ask", "auto", "full"],
         aliases: ["permission"],
         type: "string",
         description: "Permission mode: read-only | ask | auto | full (alias --permission)",
@@ -2820,6 +3017,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "assignment",
     subcommand: "list",
+    examples: ["ramulus assignment list --limit 5"],
+    view: "list",
     summary: "List delegation Assignments (supports --coordination, --status)",
     usage: "ramulus assignment list [--coordination <id>] [--status <status>] [--json]",
     flags: [
@@ -2837,9 +3036,34 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           (a) => (!cord || a.coordinationId === cord) && (!status || a.status === status),
         );
         return {
-          data: rows,
-          renderText: () =>
-            rows
+          ...listing(
+            rows,
+            parsed,
+            env,
+            cord ?? target.label,
+            (a) => ({
+              id: a.id,
+              status: a.status,
+              hostId: a.targetHostId,
+              workspaceId: a.targetWorkspaceId,
+              title: preview(a.title),
+              agentId: a.toAgent?.agentId,
+              reportId: a.latestReportId,
+              blocker: a.blockerDetail?.kind,
+              coordinationId: a.coordinationId,
+            }),
+            {
+              priority: (a) =>
+                a.blockerDetail || ["blocked", "pending_gate", "failed", "unknown"].includes(a.status)
+                  ? 0
+                  : a.status === "running"
+                    ? 1
+                    : 2,
+              updated: (a) => a.updatedAt,
+            },
+          ),
+          renderText: (data) =>
+            (data as typeof rows)
               .map((a) => `${a.id.padEnd(18)} ${a.status.padEnd(13)} ${a.scope.padEnd(17)} d=${a.depth} ${a.title}`)
               .join("\n") || "No assignments.",
         };
@@ -2900,6 +3124,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "assignment",
     subcommand: "apply",
+    examples: ["ramulus assignment apply --input dag.json --confirm-graph"],
+    view: "summary",
     summary:
       "Atomically validate and launch a task DAG from JSON (`--input dag.json`, `-`, or inline JSON; supports --wait)",
     usage:
@@ -3013,7 +3239,21 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
             awaitingGraphConfirmation: true,
             hint: "Graph staged for user review and confirmation. Summarize briefly and end your turn without waiting.",
           };
-          return { data: staged, receipt, renderText: () => JSON.stringify(staged) };
+          return {
+            data: staged,
+            receipt,
+            summary: () => ({
+              data: staged,
+              text: [
+                cliText("Staged for review", "已暂存，等待审核", env),
+                receipt.result?.coordinationId,
+                receipt.commandId,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            }),
+            renderText: () => JSON.stringify(staged),
+          };
         }
         if (shouldWait) {
           const createdIds = splitIds(
@@ -3033,10 +3273,15 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
               callerAgentId: fromAgentId,
             });
             const merged = { ...(receipt.result ?? {}), wait: { timedOut: false, ...waited } };
-            return { data: merged, receipt, renderText: () => JSON.stringify(merged) };
+            return {
+              data: merged,
+              receipt,
+              summary: () => waitView(waited, env, receipt),
+              renderText: () => JSON.stringify(merged),
+            };
           }
         }
-        return { data: receipt.result, receipt };
+        return { data: receipt.result, receipt, summary: () => submission(receipt, parsed, env) };
       } finally {
         target.close();
       }
@@ -3046,6 +3291,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "assignment",
     subcommand: "wait",
+    examples: ["ramulus assignment wait <assignmentId>"],
+    view: "summary",
     summary: "Block via Host SSE until Assignment(s) or a coordination DAG settle or need attention (zero polling)",
     usage:
       "ramulus assignment wait [assignmentIds...] [--coordination <cordId>] [--mode all|any] [--until settled|attention] [--ignore-attention] [--timeout 300s] [--json]",
@@ -3057,7 +3304,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         description: "Assignment ID(s) to wait for (repeatable or comma-separated)",
       },
       { name: "coordination", type: "string", description: "Wait for all Assignments in this coordination DAG" },
-      { name: "mode", type: "string", description: "Wait mode: all (default) | any" },
+      { name: "mode", choices: ["all", "any"], type: "string", description: "Wait mode: all (default) | any" },
       { name: "until", type: "string", description: "Stop condition: settled (default) | attention" },
       {
         name: "ignore-attention",
@@ -3112,6 +3359,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         });
         return {
           data: { timedOut: false, ...finalRes },
+          summary: () => waitView(finalRes, env),
           renderText: () => JSON.stringify(finalRes),
         };
       } finally {
@@ -3256,6 +3504,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       { name: "fast", type: "boolean", description: "Toggle fast mode" },
       {
         name: "permission-mode",
+        choices: ["read-only", "ask", "auto", "full"],
         aliases: ["permission"],
         type: "string",
         description: "Revised permission mode: read-only | ask | auto | full",
@@ -3389,6 +3638,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "assignment",
     subcommand: "retry",
+    view: "summary",
     summary:
       "Retry a failed, cancelled, unknown, partial, or blocked Assignment in place (supports executor/model/effort/objective overrides and --wait)",
     usage:
@@ -3406,6 +3656,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       { name: "fast", type: "boolean", description: "Enable fast mode if supported by executor" },
       {
         name: "permission-mode",
+        choices: ["read-only", "ask", "auto", "full"],
         aliases: ["permission"],
         type: "string",
         description: "Optional permission mode override (capped by parent)",
@@ -3488,9 +3739,14 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
             callerAgentId,
           });
           const merged = { ...(receipt.result ?? {}), wait: { timedOut: false, ...waited } };
-          return { data: merged, receipt, renderText: () => JSON.stringify(merged) };
+          return {
+            data: merged,
+            receipt,
+            summary: () => waitView(waited, env, receipt),
+            renderText: () => JSON.stringify(merged),
+          };
         }
-        return { data: receipt.result, receipt };
+        return { data: receipt.result, receipt, summary: () => submission(receipt, parsed, env) };
       } finally {
         target.close();
       }
@@ -3764,6 +4020,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "graph",
     subcommand: "tree",
+    examples: ["ramulus graph tree --depth 2"],
+    view: "summary",
     summary: "Query the recursive Agent & Assignment tree (supports --root, --depth)",
     usage: "ramulus graph tree [rootAgentId] [--depth 4] [--archived] [--json]",
     flags: [
@@ -3790,7 +4048,39 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           `${"  ".repeat(indent)}${node.id}  ${node.title} [${node.state}${node.profile ? ` · ${node.profile}` : ""}${node.branch ? ` · ⎇ ${node.branch}` : ""}]`,
           ...node.children.flatMap((c) => render(c, indent + 1)),
         ];
-        return { data: tree, renderText: () => render(tree).join("\n") };
+        return {
+          data: tree,
+          summary: () => {
+            const pending = [{ node: tree, depth: 0 }];
+            const items = [];
+            let total = 0;
+            while (pending.length) {
+              const next = pending.pop();
+              if (!next) break;
+              const { node, depth } = next;
+              total++;
+              if (items.length < 10)
+                items.push({
+                  id: node.id,
+                  state: node.state,
+                  title: preview(node.title),
+                  children: node.children.length,
+                  depth,
+                });
+              for (let k = node.children.length - 1; k >= 0; k--) {
+                const child = node.children[k];
+                if (child) pending.push({ node: child, depth: depth + 1 });
+              }
+            }
+            const truncated = items.length < total;
+            const lines = items.map((n) => terminalText(`${"  ".repeat(n.depth)}${n.id} [${n.state}] ${n.title}`));
+            return {
+              data: { total, items, truncated },
+              text: [...lines, ...(truncated ? [`10/${total} · --full`] : [])].join("\n"),
+            };
+          },
+          renderText: () => render(tree).join("\n"),
+        };
       } finally {
         target.close();
       }
@@ -3800,6 +4090,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "graph",
     subcommand: "dag",
+    view: "summary",
     summary: "Query a coordination DAG with critical path, blockers, and Suite acceptance gates",
     usage: "ramulus graph dag <coordinationId> [--json]",
     flags: [{ name: "coordination", type: "string", description: "Coordination ID (or pass as first positional arg)" }],
@@ -3817,6 +4108,21 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         const dag = await requireHostMethod(target.client, "graphDag")(cordId);
         return {
           data: dag,
+          summary: () => {
+            const { coordinationId, summary, criticalPathIds, blockingNodeIds } = dag;
+            const pendingGates = dag.acceptanceGates.filter((g) => !g.satisfied).map((g) => g.id);
+            return {
+              data: { coordinationId, summary, criticalPathIds, blockingNodeIds, pendingGates },
+              text: [
+                coordinationId,
+                ...Object.entries(summary).map(([key, count]) => `${key}=${count}`),
+                ...blockingNodeIds.map((id) => `blocker=${id}`),
+                ...pendingGates.map((id) => `gate=${id}`),
+              ]
+                .map(terminalText)
+                .join(" · "),
+            };
+          },
           renderText: () =>
             [
               `DAG ${dag.coordinationId} (suite=${dag.suiteName ?? "none"}) · total=${dag.summary.total} running=${dag.summary.running} completed=${dag.summary.completed} blocked=${dag.summary.blocked}`,

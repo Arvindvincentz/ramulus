@@ -15,7 +15,7 @@ Use this skill when inspecting, drafting, revising, implementing, or verifying R
 3. **Host-authorized CLI:** Use `ramulus spec` (which honors `RAMULUS_SPEC_ID`) rather than bypassing Host state.
 
 ## Key Commands
-- List & inspect Specs: `ramulus spec list --json`, `ramulus spec show <spec-id> --json`
+- If the ID is unknown, use `ramulus spec list`. Inspect one Spec with `ramulus spec show <spec-id> --json`. Use `ramulus spec read <spec-id>` for the document.
 - Read & write Spec Markdown: `ramulus spec read <spec-id> [file]`, `ramulus spec save <spec-id> <file> --content "..."`
 - Lightweight 4-rule check: `ramulus spec validate <spec-id> --json`
 - Toggle verified tasks: `ramulus spec task check <spec-id> <task-key> --done|--todo`

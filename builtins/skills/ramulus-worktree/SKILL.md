@@ -10,9 +10,9 @@ domain: worktree
 Each Git Worktree is a first-class Ramulus Workspace sharing a canonical `gitCommonDir` (`repoKey`). Use sibling Worktrees whenever multiple Agents edit code in parallel.
 
 ## Decision Flow
-1. Discover topology & branches first: `ramulus workspace locate --json`, `ramulus worktree list --json`, and `ramulus git branches --json`.
+1. Choose one read. Use `ramulus workspace locate` for an uncertain local path, `ramulus worktree list` for Git topology or `ramulus worktree ps` for progress when available. Add `--since 1d` to focus on recent Agent activity and new workspaces.
 2. **Transfer & continue in a new worktree (default when moving work off Main)**: `ramulus worktree transfer --new-worktree <feat/...> [--carry-changes copy|move] [--prompt <next>] --json` (creates the worktree, carries conversation context & optional dirty changes, and leaves a clickable transfer card in Main).
-3. Or create a standalone/stacked worktree (`ramulus worktree create --branch <feat/...> [--from <ref>] [--carry-changes copy|move] --json`) and delegate parallel workers (`ramulus agent delegate --workspace <wsId> --new-worktree <branch> --title <t> --objective <obj> --json`) then wait via `ramulus agent wait`.
+3. In a bound workspace use `ramulus worktree create <branch>` for an independent checkout. To delegate a new isolated task, use `ramulus agent delegate "Fix the tests" --new-worktree fix/tests --json` directly. For an existing worktree pass its workspace ID instead.
 4. Review cross-worktree output without touching any working tree:
    - `ramulus worktree diff <baseWs> <targetWs> --stat --json`
    - `ramulus worktree check-conflicts <sourceWs> --into <targetWs> --json`

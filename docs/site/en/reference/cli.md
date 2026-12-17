@@ -1,6 +1,6 @@
 ---
 title: CLI Reference & Automation Contract
-description: Complete overview of Ramulus's 33 CLI command families, JSON envelope, deterministic exit codes 0-6, Pinned Agent Mode, and ramulus:// URIs.
+description: Complete overview of Ramulus's 34 CLI command families, JSON envelope, deterministic exit codes 0-6, Pinned Agent Mode, and ramulus:// URIs.
 section: reference
 order: 1
 ---
@@ -10,6 +10,27 @@ order: 1
 [简体中文](../../zh-CN/reference/cli.md)
 
 The **`ramulus` CLI** (`@ramulus/cli`) is a first-class client over `@ramulus/client`—using the exact same Host HTTP/SSE contract as Desktop, Mobile, and Web/H5. It supports both localized human terminal output (`en` / `zh-CN`) and strictly deterministic English JSON envelopes for scripting and Agent self-orchestration.
+
+## Start with a summary
+
+```sh
+ramulus status
+ramulus worktree ps --since 1d
+ramulus agent list --workspace current --limit 5
+ramulus agent delegate --help --full
+```
+
+`worktree ps` shows up to ten worktrees in one repository on the selected Host. The time filter uses workspace creation and unarchived Agent updates, retaining active work and pending attention. Use `--workspace branch:main` with `agent list` or `worktree ps` for a unique match. Choose a remote workspace explicitly.
+
+Use text for quick checks and `--full` for details. Scripts keep the original `--json` result by default. Commands advertising `summaryVersion: 2` support `--json --output-version 2` or the process variable `RAMULUS_CLI_OUTPUT_VERSION=2`. Check for `viewVersion: 2` before consuming a summary. Check `total`, `truncated` and `omittedAttention` on summary lists. Use `--full --json` for all fields and the original list scope when no limit was specified. Files, patches and exports retain their original format.
+
+Keep the original command ID after a write. Never repeat a write to change its output format. See [following a task](../guides/orchestration.md) for the different IDs.
+
+### Compatibility notes
+
+Use `ramulus commands agent --json` to check available views. In a bound session, `ramulus agent delegate "Review the changes" --permission-mode read-only --wait` inherits the workspace and parent. Pass `--executor` when there is no parent. If a Suite requires a role, include `--profile`. Inline waiting requires a version that advertises it. For scripts, `--output-version 1` overrides a process-wide summary preference. Use `-q` for IDs on supported lists. Check the scope before using those IDs in a pipeline.
+
+Unknown options now fail with exit code 2. Use `library target --global` to request a global change outside a bound workspace. Give `agent reports` one ID per invocation or use a coordination filter. Read `skills get <name>` for the entry alone, `--ref <file.md>` for a specific reference or `--full` for the complete guide.
 
 ## Using the npm launcher
 
@@ -35,7 +56,7 @@ ramulus-ai project list --json
 
 ## Four-Level Help & Self-Discovery
 
-Never guess flags—every command is declaratively registered and introspectable:
+Use the installed CLI to check the exact command before relying on a version-specific flag.
 
 ```sh
 ramulus --help                         # H0: Top-level command families
@@ -47,7 +68,7 @@ ramulus schema <command> --json        # Exact JSON Schema for one command
 ramulus completion <zsh|bash|fish>     # Shell tab-completion scripts
 ```
 
-## Command Families (33 Families + `vault`)
+## Command Families (34 Families + `vault`)
 
 | Group | Command Families |
 | --- | --- |
@@ -56,7 +77,7 @@ ramulus completion <zsh|bash|fish>     # Shell tab-completion scripts
 | **Agents & Orchestration** | `agent`, `assignment`, `graph`, `executors` (`agents`), `extensions`, `usage` |
 | **Built-in Capabilities** | `browser`, `computer`, `genui`, `plan`, `run`, `companion`, `spec`, `history` |
 | **Library & Credentials** | `library`, `skills`, `profile`, `suite`, `vault` |
-| **Host & Multi-Device** | `host` (`status`, `review`, `apply`, `restart --when-idle`, `pair`, `invite`, `add`, `use`, `list`, `devices`, `revoke`, `peer`, `capacity`, `recommend`) |
+| **Host & Multi-Device** | `cloud`, `host` (`status`, `review`, `apply`, `restart --when-idle`, `pair`, `invite`, `add`, `use`, `list`, `devices`, `revoke`, `peer`, `capacity`, `recommend`) |
 
 ## Deterministic JSON Envelope & Exit Codes
 

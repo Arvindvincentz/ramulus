@@ -52,6 +52,7 @@ export function registerCloudCommands(registry: CommandRegistry): void {
   registry.register({
     family: "cloud",
     subcommand: "login",
+    flags: [{ name: "no-wait", type: "boolean", description: "Return before login completes" }],
     summary: "Link this Host to a Ramulus Account via RFC 8628 Device Code Flow (ideal for headless Linux/SSH)",
     usage: "ramulus cloud login [--no-wait] [--timeout <sec>] [--json]",
     mutating: true,
@@ -199,6 +200,11 @@ export function registerCloudCommands(registry: CommandRegistry): void {
   registry.register({
     family: "cloud",
     subcommand: "mesh",
+    flags: [
+      { name: "enable", type: "boolean", description: "Enable the target" },
+      { name: "disable", type: "boolean", description: "Disable the target" },
+      { name: "sync", type: "boolean", description: "Synchronize the mesh" },
+    ],
     summary: "Toggle Cloud Peer Mesh discovery for this Host or sync mesh peers now",
     usage: "ramulus cloud mesh [--enable | --disable] [--sync] [--json]",
     mutating: true,
@@ -280,6 +286,7 @@ export function registerCloudCommands(registry: CommandRegistry): void {
   registry.register({
     family: "cloud",
     subcommand: "logout",
+    flags: [{ name: "keep-remote", type: "boolean", description: "Preserve remote session" }],
     summary: "Unbind this Host from its Ramulus Cloud Account and revoke local Vault tokens",
     usage: "ramulus cloud logout [--keep-remote] [--json]",
     mutating: true,

@@ -66,6 +66,10 @@ export function registerHostCommands(registry: CommandRegistry): void {
   registry.register({
     family: "host",
     subcommand: "recommend",
+    flags: [
+      { name: "executor", type: "string", description: "Executor ID" },
+      { name: "preferred-host", type: "string", description: "Preferred Host ID" },
+    ],
     summary: "Get scheduling recommendation across local Host and enabled Peer Hosts",
     usage: "ramulus host recommend [--executor <id>] [--preferred-host <id>] [--json]",
     handler: async ({ parsed, env }) => {
@@ -126,6 +130,11 @@ export function registerHostCommands(registry: CommandRegistry): void {
   registry.register({
     family: "host",
     subcommand: "peer add",
+    flags: [
+      { name: "invitation", type: "string", description: "Invitation or - for stdin" },
+      { name: "stdin", type: "boolean", description: "Read from stdin" },
+      { name: "alias", type: "string", description: "Local alias" },
+    ],
     summary: "Redeem a Peer Host invitation and bind the remote Host (local operator only)",
     usage: "ramulus host peer add --invitation <code|-> [--alias <name>]",
     mutating: true,
@@ -159,6 +168,7 @@ export function registerHostCommands(registry: CommandRegistry): void {
   registry.register({
     family: "host",
     subcommand: "peer enable",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Enable a Peer Host binding (local operator only)",
     mutating: true,
     operatorOnly: true,
@@ -189,6 +199,7 @@ export function registerHostCommands(registry: CommandRegistry): void {
   registry.register({
     family: "host",
     subcommand: "peer disable",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Disable a Peer Host binding (local operator only)",
     mutating: true,
     operatorOnly: true,
@@ -219,6 +230,7 @@ export function registerHostCommands(registry: CommandRegistry): void {
   registry.register({
     family: "host",
     subcommand: "peer remove",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Remove a Peer Host binding (local operator only)",
     mutating: true,
     operatorOnly: true,
@@ -249,6 +261,7 @@ export function registerHostCommands(registry: CommandRegistry): void {
   registry.register({
     family: "host",
     subcommand: "peer test",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Test connectivity and latency to a Peer Host (local operator only)",
     operatorOnly: true,
     handler: async ({ parsed, args, env }) => {
@@ -531,7 +544,17 @@ export function registerHostCommands(registry: CommandRegistry): void {
     },
   });
 
-  const GLOBAL_CLI_FLAGS = new Set(["help", "quiet", "host", "hosts", "all-hosts", "command-id", "timeout"]);
+  const GLOBAL_CLI_FLAGS = new Set([
+    "help",
+    "full",
+    "output-version",
+    "quiet",
+    "host",
+    "hosts",
+    "all-hosts",
+    "command-id",
+    "timeout",
+  ]);
   registry.register({
     family: "host",
     subcommand: "device-permissions",
@@ -601,6 +624,17 @@ export function registerHostCommands(registry: CommandRegistry): void {
     registry.register({
       family: "host",
       subcommand: accessSub,
+      mutating: !["list", "devices"].includes(accessSub),
+      flags:
+        accessSub === "add"
+          ? [
+              { name: "invite-stdin", type: "boolean", description: "Read the invitation from stdin" },
+              { name: "name", type: "string", description: "Device name" },
+              { name: "confirm", type: "string", description: "Confirm a reviewed pairing by ID" },
+            ]
+          : accessSub === "use"
+            ? [{ name: "route", type: "string", description: "auto | lan | tailscale | relay" }]
+            : [],
       summary: `Host device access management: ${accessSub}`,
       operatorOnly: true,
       handler: async ({ args, env, parsed }) => {
@@ -706,6 +740,7 @@ export function registerHostCommands(registry: CommandRegistry): void {
     registry.register({
       family: "host",
       subcommand: svcSub,
+      mutating: ["recover", "review", "apply", "restart", "compact-db"].includes(svcSub),
       summary:
         svcSub === "doctor"
           ? "Diagnose local Host port conflicts, stale locks, and recent logs"

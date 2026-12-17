@@ -1742,7 +1742,7 @@ class EngineSession implements AgentSession {
           "",
           ...buildEngineCapabilityRoutingLines(builtins),
           "",
-          "Call `load_skill` with the exact skill name below (and optional `reference`) before using a capability:",
+          "Use `load_skill` for the matching guide. Reuse guidance already read. Request a named `reference` only when its condition applies. Keep required checks and approvals.",
           ...builtins.map((s) => {
             const refKeys = Object.keys(s.references ?? {}).sort();
             const refSuffix = refKeys.length > 0 ? ` [references: ${refKeys.join(", ")}]` : "";

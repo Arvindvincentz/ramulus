@@ -1,15 +1,26 @@
 ---
 id: orchestration
 order: 4
-title: "Recursive Delegation, Context Handoff & Graph Queries"
-summary: "Multi-level trees, DAG dependencies, reference-first ContextBundle, reports, and SSE wait."
+title: "Delegate work and follow the result"
+summary: "Choose between a single task, a dependency graph and observing existing work."
 relatedFamilies: ["agent", "assignment", "graph"]
 relatedSkills: ["ramulus-orchestration"]
 ---
 
-# Orchestration & Graph Queries
+# Delegate work and follow the result
 
-- Pass compact `ContextBundle` objects with file/diff/report references instead of copying full transcripts across recursive levels.
-- Use `ramulus agent wait <ids...> --mode any|all --until settled|attention --timeout 300s --json` instead of polling loops. Timeout (exit 5) never cancels running work.
-- Inspect live topology via `ramulus graph tree|dag|lineage|impact` and collect structured outcomes via `ramulus agent reports`.
-- Suite packages (`orchestration.yaml`) encode reusable orchestration patterns (e.g. `parallel-fanout`, `pipeline`, `spec-driven`, `council`).
+- Pass a compact `ContextBundle` with file and report references instead of transcripts.
+- One scoped task uses `agent delegate`. Parallel writers need separate worktrees. A Suite can select a role for each task.
+- Several dependent tasks use `assignment apply`. When human graph review is required, stage the graph and wait for the user to confirm before launching.
+- For work already submitted, continue with the returned ID. Check `ramulus assignment --help` for the commands available in this version.
+
+## Which ID do I have?
+
+| ID | Question it answers |
+| --- | --- |
+| Command | Did the Host accept this request? Use `ramulus receipt get` for a lost acknowledgement. |
+| Assignment | How far did this task get? Use `assignment wait` or `assignment show` when available. Older clients can inspect `assignment list`. |
+| Agent | Is this session active or asking for help? Use `agent wait` to observe it. |
+| Coordination | Which tasks depend on one another? Inspect `graph dag`. |
+
+When a report is already present, check its status and evidence first. An approval request, timeout or idle session alone cannot prove success. See `ramulus help recovery` for uncertain writes.

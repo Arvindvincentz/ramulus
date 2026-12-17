@@ -17,13 +17,18 @@ import {
 import { flagBool, flagInt, flagStr, readJsonInput } from "../framework/args.ts";
 import { isAgentMode, requireHostMethod, resolveSingleTarget } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_AUTH, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
+import { cliText } from "../i18n.ts";
+import { terminalText } from "../terminal-text.ts";
 
 export function registerLibraryCommands(registry: CommandRegistry): void {
   // ── library ──
   registry.register({
     family: "library",
     subcommand: "list",
+    view: "list",
+    flags: [{ name: "kind", type: "string", description: "Resource kind" }],
     summary: "List Workspace Library resources (instructions, skills, profiles, suites, mcp, hooks)",
     requiredCapabilities: ["library.read"],
     handler: async ({ parsed, env }) => {
@@ -33,9 +38,14 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
         const snap = await target.client.snapshot();
         const rows = snap.library.filter((e) => !kindFilter || e.resource.kind === kindFilter);
         return {
-          data: rows,
-          renderText: () =>
-            rows
+          ...listing(rows, parsed, env, kindFilter ?? target.label, (e) => ({
+            id: e.id,
+            status: e.resource.kind,
+            title: preview(e.resource.name),
+            targets: e.targets.length,
+          })),
+          renderText: (data) =>
+            (data as typeof rows)
               .map((e) => `${e.id}  [${e.resource.kind.padEnd(11)}]  ${e.resource.name}  targets=${e.targets.length}`)
               .join("\n") || "Library empty.",
         };
@@ -92,6 +102,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "files list",
+    flags: [{ name: "workspace", type: "string", description: "Workspace ID" }],
     summary: "Inspect explicit Agent instruction files (AGENTS.md, CLAUDE.md, GEMINI.md) in a Workspace",
     requiredCapabilities: ["workspace.read"],
     handler: async ({ parsed, args, env }) => {
@@ -117,6 +128,16 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "target",
+    view: "summary",
+    examples: ["ramulus library target <id> --executor <executor> --workspace <workspaceId>"],
+    flags: [
+      { name: "id", type: "string", description: "Resource ID" },
+      { name: "executor", type: "string", description: "Executor ID" },
+      { name: "global", type: "boolean", description: "Apply globally" },
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "inherit", type: "boolean", description: "Restore inherited behavior" },
+      { name: "disable", type: "boolean", description: "Disable the target" },
+    ],
     summary: "Enable, disable, or reset (inherit) a Library entry target for an executor globally or in a workspace",
     usage: "ramulus library target <entryId> --executor <exec> [--workspace <wsId> | --global] [--disable | --inherit]",
     mutating: true,
@@ -132,7 +153,24 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
         });
       }
       const isGlobal = flagBool(parsed, "global");
+      if ((isGlobal && parsed.flags.has("workspace")) || (flagBool(parsed, "inherit") && flagBool(parsed, "disable"))) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "conflicting_flags",
+          message: cliText("Choose one target and one action.", "请选择一个目标和一种操作。", env),
+        });
+      }
       const workspaceId = isGlobal ? null : (flagStr(parsed, "workspace") ?? env.RAMULUS_WORKSPACE_ID ?? null);
+      if (!isGlobal && !workspaceId)
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_workspace",
+          message: cliText(
+            "Choose --workspace <id> or explicitly select --global.",
+            "请用 --workspace <id> 指定工作区，或显式选择 --global。",
+            env,
+          ),
+        });
       const inherit = flagBool(parsed, "inherit");
       const enabled = !flagBool(parsed, "disable");
       const target = await resolveSingleTarget(parsed, env);
@@ -153,7 +191,27 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
           ),
           "library target",
         );
-        return { data: { entryId, workspaceId, executor, enabled, inherit }, receipt };
+        const data = { entryId, workspaceId, executor, enabled, inherit };
+        return {
+          data,
+          receipt,
+          summary: () => ({
+            data,
+            text: terminalText(
+              [
+                entryId,
+                executor,
+                workspaceId ?? cliText("global", "全局", env),
+                inherit
+                  ? cliText("inherit", "继承", env)
+                  : enabled
+                    ? cliText("enabled", "已启用", env)
+                    : cliText("disabled", "已停用", env),
+                receipt.commandId,
+              ].join(" · "),
+            ),
+          }),
+        };
       } finally {
         target.close();
       }
@@ -163,6 +221,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "pause",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Pause a Library entry without losing its Agent target matrix",
     mutating: true,
     requiredCapabilities: ["library.manage"],
@@ -194,6 +253,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "resume",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Resume a paused Library entry",
     mutating: true,
     requiredCapabilities: ["library.manage"],
@@ -225,6 +285,11 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "effective",
+    view: "summary",
+    flags: [
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "executor", type: "string", description: "Executor ID" },
+    ],
     summary: "Preview effective Instructions, Skills, MCP servers, and Hooks for a Workspace and executor",
     usage: "ramulus library effective --workspace <wsId> --executor <exec>",
     requiredCapabilities: ["library.read"],
@@ -238,6 +303,17 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
         const preview = await requireHostMethod(target.client, "libraryEffective")(wsId, executor);
         return {
           data: preview,
+          summary: () => ({
+            data: {
+              workspaceId: wsId,
+              executor,
+              instructionSetId: preview.activeInstructionSetId,
+              instructions: preview.instructionBlocks.length,
+              skills: preview.skills.map((s) => s.name),
+              servers: preview.servers.map((s) => s.name),
+              hooks: preview.hooks.map((s) => s.name),
+            },
+          }),
           renderText: () =>
             `Effective Library for ${executor} in ${wsId} (set=${preview.activeInstructionSetId}):\n` +
             `  Instructions: ${preview.instructionBlocks.length} blocks (${preview.instructionBlocks.reduce((s, b) => s + b.tokens, 0)} tokens)\n` +
@@ -273,6 +349,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
         description: "Do not sync Ramulus built-in Skills to external Agents",
       },
     ],
+    mutating: true,
     handler: async ({ parsed, args, env }) => {
       const action = args[0] ?? "status";
       const target = await resolveSingleTarget(parsed, env);
@@ -338,6 +415,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
     subcommand: "native",
     summary: "Scan or import existing Host Agent native configs (scan | import <executor> <kind> <name>)",
     usage: "ramulus library native [scan | import <executor> <kind> <name>]",
+    mutating: true,
     handler: async ({ parsed, args, env }) => {
       const action = args[0] ?? "scan";
       const target = await resolveSingleTarget(parsed, env);
@@ -378,8 +456,10 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "mcp",
+    flags: [{ name: "id", type: "string", description: "Resource ID" }],
     summary: "Manage MCP health, market discovery, and MCP Router (health | check | market | router)",
     usage: "ramulus library mcp [health|check|market <query>|router [on|off]]",
+    mutating: true,
     handler: async ({ parsed, args, env }) => {
       const action = args[0] ?? "health";
       const target = await resolveSingleTarget(parsed, env);
@@ -434,8 +514,10 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "skill",
+    flags: [{ name: "replace", type: "boolean", description: "Replace an existing installation" }],
     summary: "Discover, install, update Skills or toggle Skill Router (market | probe | install | updates | router)",
     usage: "ramulus library skill [market <q>|probe <src>|install <src>|updates|router [on|off]]",
+    mutating: true,
     handler: async ({ parsed, args, env }) => {
       const action = args[0] ?? "updates";
       const target = await resolveSingleTarget(parsed, env);
@@ -509,6 +591,10 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "hook test",
+    flags: [
+      { name: "id", type: "string", description: "Resource ID" },
+      { name: "workspace", type: "string", description: "Workspace ID" },
+    ],
     summary: "Dry-run a Library Hook against sample stdin JSON and print exit code, stdout, and stderr",
     usage: "ramulus library hook test <entryId> [--workspace <wsId>]",
     handler: async ({ parsed, args, env }) => {
@@ -540,6 +626,10 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "files read",
+    flags: [
+      { name: "workspace", type: "string", description: "Workspace ID" },
+      { name: "file", type: "string", description: "Input file" },
+    ],
     summary: "Read a Workspace's explicit AGENTS.md / CLAUDE.md file",
     requiredCapabilities: ["workspace.read"],
     handler: async ({ parsed, args, env }) => {
@@ -1259,6 +1349,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
       },
     ],
     operatorOnly: true,
+    mutating: true,
     handler: async ({ parsed, env }) => {
       if (isAgentMode(env)) {
         throw new CliError({
@@ -1465,6 +1556,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
     summary: "Show or switch where skills are placed: agent folders ('agents') or shared ~/.agents/skills ('shared')",
     usage: "ramulus library skill where [agents|shared]",
     operatorOnly: true,
+    mutating: true,
     handler: async ({ parsed, args, env }) => {
       if (isAgentMode(env))
         throw new CliError({
@@ -1507,6 +1599,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
     summary: "Show or switch skill delivery mode: symlink ('link') or copy ('copy')",
     usage: "ramulus library skill how [link|copy]",
     operatorOnly: true,
+    mutating: true,
     handler: async ({ parsed, args, env }) => {
       if (isAgentMode(env))
         throw new CliError({
@@ -1547,6 +1640,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
     summary: "Show or toggle automatic 12h updates for unmodified external skills (on|off)",
     usage: "ramulus library skill auto-update [on|off]",
     operatorOnly: true,
+    mutating: true,
     handler: async ({ parsed, args, env }) => {
       if (isAgentMode(env))
         throw new CliError({
@@ -1901,6 +1995,7 @@ export function registerLibraryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "library",
     subcommand: "add",
+    flags: [{ name: "input", type: "string", description: "JSON, file path or - for stdin" }],
     summary: "Add a Library resource from --input <resource.json>",
     mutating: true,
     requiredCapabilities: ["library.manage"],

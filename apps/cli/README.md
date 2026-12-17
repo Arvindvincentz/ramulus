@@ -2,7 +2,28 @@
 
 [简体中文](README.zh-CN.md)
 
-`ramulus context` and `ramulus agent context` show the current delegation depth. `ramulus graph tree` returns the full tree by default. Its `--depth` option limits only the layers shown in that query.
+## Start with a summary
+
+```sh
+ramulus status
+ramulus worktree ps --since 1d
+ramulus agent list --workspace current --limit 5
+ramulus agent delegate --help --full
+```
+
+`worktree ps` shows up to ten worktrees in one repository on the selected Host. The time filter uses workspace creation and unarchived Agent updates, retaining active work and pending attention. Use `--workspace branch:main` with `agent list` or `worktree ps` for a unique match. Choose a remote workspace explicitly.
+
+Use text for quick checks and `--full` for details. Scripts keep the original `--json` result by default. Commands advertising `summaryVersion: 2` support `--json --output-version 2` or the process variable `RAMULUS_CLI_OUTPUT_VERSION=2`. Check for `viewVersion: 2` before consuming a summary. Check `total`, `truncated` and `omittedAttention` on summary lists. Use `--full --json` for all fields and the original list scope when no limit was specified. Files, patches and exports retain their original format.
+
+Keep the original command ID after a write. Never repeat a write to change its output format. See [following a task](../../docs/site/en/guides/orchestration.md) for the different IDs.
+
+### Compatibility notes
+
+Use `ramulus commands agent --json` to check available views. In a bound session, `ramulus agent delegate "Review the changes" --permission-mode read-only --wait` inherits the workspace and parent. Pass `--executor` when there is no parent. If a Suite requires a role, include `--profile`. Inline waiting requires a version that advertises it. For scripts, `--output-version 1` overrides a process-wide summary preference. Use `-q` for IDs on supported lists. Check the scope before using those IDs in a pipeline.
+
+Unknown options now fail with exit code 2. Use `library target --global` to request a global change outside a bound workspace. Give `agent reports` one ID per invocation or use a coordination filter. Read `skills get <name>` for the entry alone, `--ref <file.md>` for a specific reference or `--full` for the complete guide.
+
+`ramulus context` and `ramulus agent context` show the current delegation depth. Use `ramulus graph tree --full` for the full tree. Its `--depth` option limits only the layers shown in that query.
 
 Run `ramulus host status --json` to observe the local service. For a safe zero-interruption restart while Agents are active, run `ramulus host restart --when-idle` (or `--cancel-deferred` to cancel). For an immediate reviewed service change, run `ramulus host review <start|stop|restart>` and inspect the target. Confirm it with `ramulus host apply <review-id>`. Query progress or recover a lost acknowledgement with `ramulus host original <review-id> --json`.
 
@@ -114,7 +135,7 @@ Command families are declared in `src/command-groups.ts`. The CLI loads the requ
 - **JSON envelope & deterministic exit codes:** `--json` emits `{ ok: true, schemaVersion: 1, command, hostId, dataEpoch, data, receipt? }` on success and `{ ok: false, schemaVersion: 1, command, error }` on error. Exit codes (`src/framework/envelope.ts`): `0` success, `1` error, `2` usage/validation, `3` auth/forbidden/pinned-mode violation, `4` not found, `5` conflict/busy/rate-limited/wait-timeout, `6` `outcome_unknown` (inspect `ramulus receipt get <commandId> --json` before retrying).
 - **Locale behavior (`src/i18n.ts`):** Human-facing terminal output localizes to English (`en`, default) or Simplified Chinese (`zh-CN`) from `RAMULUS_LOCALE`, `LC_ALL`, `LC_MESSAGES`, and `LANG`. `--json`, `--quiet`, machine envelopes, error codes, exit codes, and command/flag syntax remain strictly English and deterministic regardless of locale.
 - **Pinned Agent Mode.** The CLI binds to the issuing Host using its scoped Agent credential. A remote `--host`, `--hosts`, `--all-hosts` or operator-only command returns exit code `3`. Authorized delegation goes through the issuing Host.
-- **33 command families (+ `vault` extension):** `version`, `commands`, `schema`, `context`, `receipt`, `status`, `doctor`, `resolve`, `completion`, `skills`, `profile`, `suite`, `project` (alias `projects`), `workspace`, `worktree`, `git`, `agent`, `assignment`, `graph`, `computer`, `browser`, `genui`, `plan`, `run`, `terminal`, `library`, `executors` (alias `agents`), `extensions`, `host` (`capacity`, `recommend`, `peer`, `pair`, `invite`, `add`, `devices`, service controls), `usage`, `companion`, `spec`, and `history`, plus the `vault` extension (`src/commands/auth-vault-software.ts`, alongside `agents`/`executors` software and account subcommands).
+- **34 command families (+ `vault` extension):** `version`, `commands`, `schema`, `context`, `receipt`, `status`, `doctor`, `resolve`, `completion`, `skills`, `profile`, `suite`, `project` (alias `projects`), `workspace`, `worktree`, `git`, `agent`, `assignment`, `graph`, `computer`, `browser`, `genui`, `plan`, `run`, `terminal`, `library`, `executors` (alias `agents`), `extensions`, `cloud`, `host` (`capacity`, `recommend`, `peer`, `pair`, `invite`, `add`, `devices`, service controls), `usage`, `companion`, `spec`, and `history`, plus the `vault` extension (`src/commands/auth-vault-software.ts`, alongside `agents`/`executors` software and account subcommands).
 
 `ramulus agent wait` recognizes completed native subagents (`done`) and idle top-level Agents. It checks the snapshot first and opens an event stream only while the requested condition is outstanding.
 

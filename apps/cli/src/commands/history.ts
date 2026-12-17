@@ -20,6 +20,7 @@ import {
 import { flagBool, flagInt, flagList, flagStr, type ParsedArgs } from "../framework/args.ts";
 import { isAgentMode, resolveSingleTarget } from "../framework/client.ts";
 import { CliError, EXIT_AUTH, EXIT_ERROR, EXIT_USAGE } from "../framework/envelope.ts";
+import { outputMode, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 
 const LIST_SORT_OPTIONS: readonly HistorySortBy[] = ["updated", "created", "turns", "cost"];
@@ -383,6 +384,7 @@ export function registerHistoryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "history",
     subcommand: "list",
+    view: "summary",
     summary: "List Ramulus Agent conversation history with filters and pagination",
     usage:
       "ramulus history list [--bucket all|day|yesterday|week|month|older] [--workspace <id>] [--project <id>] [--branch <name>] [--executor <id>] [--archived|--active] [--has <flag>] [--sort updated|created|turns|cost] [--limit <n>] [--cursor <c>] [--json]",
@@ -418,7 +420,7 @@ export function registerHistoryCommands(registry: CommandRegistry): void {
       const lifecycle = parseLifecycle(parsed);
       const has = parseHasFlags(parsed);
       const sort = parseSort(parsed, LIST_SORT_OPTIONS);
-      const limit = parsePositiveInt(parsed, "limit", 100);
+      const limit = parsePositiveInt(parsed, "limit", 100) ?? (outputMode(parsed, env).summary ? 10 : undefined);
       const cursor = flagStr(parsed, "cursor");
 
       const query: HistorySessionsQuery = {
@@ -440,6 +442,22 @@ export function registerHistoryCommands(registry: CommandRegistry): void {
         const res = await requireHistoryClient(target.client).sessions(query);
         return {
           data: res,
+          summary: () => ({
+            data: {
+              items: res.items.map((s) => ({
+                key: s.key,
+                hostId: s.hostId,
+                agentId: s.agentId,
+                title: preview(s.title),
+                state: s.state,
+                workspaceId: s.workspaceId,
+                updatedAt: s.updatedAt,
+              })),
+              nextCursor: res.nextCursor,
+              hostStates: res.hostStates,
+            },
+          }),
+          quietValue: () => res.items.map((s) => s.key).join("\n"),
           renderText: () => renderSessionTable(res),
         };
       } finally {
@@ -452,6 +470,7 @@ export function registerHistoryCommands(registry: CommandRegistry): void {
   registry.register({
     family: "history",
     subcommand: "search",
+    view: "summary",
     summary: "Full-text search across Ramulus conversation history with structured qualifiers",
     usage:
       "ramulus history search <query> [--q <query>] [--workspace <id>] [--project <id>] [--branch <name>] [--executor <id>] [--archived|--active] [--file <path>] [--has <flag>] [--after <t>] [--before <t>] [--sort relevance|updated|created|turns|cost] [--include-aux|--no-aux] [--limit <n>] [--cursor <c>] [--json]",
@@ -507,7 +526,7 @@ export function registerHistoryCommands(registry: CommandRegistry): void {
       const sort = parseSort(parsed, SEARCH_SORT_OPTIONS);
       const includeAux = flagBool(parsed, "include-aux");
       const noAux = flagBool(parsed, "no-aux");
-      const limit = parsePositiveInt(parsed, "limit", 100);
+      const limit = parsePositiveInt(parsed, "limit", 100) ?? (outputMode(parsed, env).summary ? 10 : undefined);
       const cursor = flagStr(parsed, "cursor");
 
       const hasAnyFilter = Boolean(
@@ -547,6 +566,25 @@ export function registerHistoryCommands(registry: CommandRegistry): void {
         const res = await requireHistoryClient(target.client).search(query);
         return {
           data: res,
+          summary: () => ({
+            data: {
+              hits: res.hits.map((h) => ({
+                key: h.session.key,
+                title: preview(h.session.title),
+                matchCount: h.matchCount,
+                snippet: h.snippets[0] && {
+                  field: h.snippets[0].field,
+                  turnIndex: h.snippets[0].turnIndex,
+                  text: preview(h.snippets[0].text, 160),
+                },
+              })),
+              nextCursor: res.nextCursor,
+              totalHits: res.totalHits,
+              truncated: res.truncated,
+              hostStates: res.hostStates,
+            },
+          }),
+          quietValue: () => res.hits.map((h) => h.session.key).join("\n"),
           renderText: () => renderSearchResults(res),
         };
       } finally {

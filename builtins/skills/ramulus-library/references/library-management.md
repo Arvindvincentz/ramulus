@@ -2,7 +2,7 @@
 
 ## Inspecting Library Resources
 ```sh
-ramulus library list --workspace <wsId> --json
+ramulus library list --json
 ramulus skills list --json
 ramulus profile list --json
 ramulus suite list --json

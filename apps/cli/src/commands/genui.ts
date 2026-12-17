@@ -8,7 +8,6 @@ import {
   type GenuiLib,
   GenuiLib as GenuiLibSchema,
   type GenuiLintIssue,
-  GenuiPublishInput,
   inferGenuiTitleFromHtml,
   lintGenuiHtml,
   normalizeLocalFileUri,
@@ -110,7 +109,7 @@ export function registerGenuiCommands(registry: CommandRegistry): void {
     summary: "Publish a self-contained HTML surface for inline GenUI expression and return its ::genui{...} directive",
     mutating: true,
     requiredCapabilities: ["genui.publish"],
-    inputSchema: GenuiPublishInput,
+    usage: "ramulus genui publish [--file <path> | --stdin | --html <markup>] [--title <title>]",
     flags: [
       {
         name: "title",

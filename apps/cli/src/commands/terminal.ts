@@ -8,6 +8,7 @@ import {
 import { flagBool, flagInt, flagStr, parseDurationMs, readPayloadText } from "../framework/args.ts";
 import { resolveSingleTarget } from "../framework/client.ts";
 import { CliError, EXIT_CONFLICT, EXIT_ERROR, EXIT_USAGE } from "../framework/envelope.ts";
+import { listing, preview } from "../framework/output.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
 
 const SPECIAL_KEY_MAP: Record<string, string> = {
@@ -59,6 +60,7 @@ export function registerTerminalCommands(registry: CommandRegistry): void {
   registry.register({
     family: "terminal",
     subcommand: "list",
+    view: "list",
     summary: "List Host-managed Terminals in a Workspace (or across all visible Workspaces with --all)",
     usage: "ramulus terminal list [workspaceId] [--all] [--running] [--json]",
     flags: [
@@ -89,8 +91,14 @@ export function registerTerminalCommands(registry: CommandRegistry): void {
             : [];
         if (runningOnly) terms = terms.filter((t) => t.running);
         return {
-          data: terms,
-          renderText: () => terms.map(formatTerminalRow).join("\n") || "No open terminals.",
+          ...listing(terms, parsed, env, all ? target.label : (wsId ?? target.label), (t) => ({
+            id: t.id,
+            workspaceId: t.workspaceId,
+            name: t.name,
+            status: t.running ? "running" : "stopped",
+            title: preview(t.customTitle || t.title),
+          })),
+          renderText: (data) => (data as typeof terms).map(formatTerminalRow).join("\n") || "No open terminals.",
         };
       } finally {
         target.close();

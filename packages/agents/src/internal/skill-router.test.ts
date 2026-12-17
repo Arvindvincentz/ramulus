@@ -198,6 +198,7 @@ describe("Skill Router staging", () => {
         join(skillsRoot, SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-core", "references", "exit-codes.md"),
       );
       expect(envMd).toContain(join(skillsRoot, SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-worktree", "SKILL.md"));
+      expect(envMd).toContain("Read a reference only when its condition applies");
 
       // Now stage user router with preserveTopLevel so ramulus-env is preserved while stale dirs are cleaned.
       await stageSkillsWithRouter({

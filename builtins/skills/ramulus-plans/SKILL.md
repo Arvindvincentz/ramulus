@@ -9,8 +9,11 @@ domain: plans
 
 Plans support hourly, daily, weekday and weekly schedules. An enabled Plan can also be run immediately. There is no one-time future cadence.
 
-## Decision Flow
-1. List active plans for your workspace: `ramulus plan list --workspace <wsId> --json`.
+## Choose one action
+
+For a preview, stop after the forecast. A run needs separate authorization. Verify the effective time zone and target before changing a schedule. Use the run ID to track execution.
+
+1. List plans for your workspace: `ramulus plan list --workspace <wsId> --json`.
 2. Forecast next runs for a cadence: `ramulus plan forecast --workspace <wsId> --cadence daily --hour 9 --json`.
 3. Trigger an authorized run: `ramulus plan run <planId> --json` and inspect recent runs via `ramulus run list --workspace <wsId> --json`.
 4. Cancel a queued or running run when needed: `ramulus run cancel <runId> --json`.

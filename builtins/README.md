@@ -6,7 +6,7 @@ Single source of truth for all product-shipped Skills, Profiles, Suites, L3 CLI 
 
 ```text
 builtins/
-├── skills/                         # 15 self-contained built-in Skills (12 general `ramulus-env` Skills + 3 role-disjoint `ramulus-companion-*` Skills)
+├── skills/                         # 16 self-contained built-in Skills (13 general `ramulus-env` Skills + 3 role-disjoint `ramulus-companion-*` Skills)
 ├── profiles/                       # 5 reusable standalone built-in Role Profiles (PROFILE.md, 1:1 across all 5 RoleArchetypes & everyday + engineering work)
 ├── suites/                         # 7 generalized paradigm built-in Orchestration Suites (SUITE.md + orchestration.yaml + reference-first `requiresProfiles`/`requiresSkills` + optional local overrides/templates)
 ├── topics/                         # 9 offline L3 CLI Help Topics (`ramulus help <topic>`)
@@ -56,7 +56,7 @@ Built-in Suites and built-in Profiles **never** hardcode `executor`, `model`, or
 | Category | Slug | Mode | Worktree Policy | Entry Profile | Composed Profiles (`requiresProfiles`) | Key Gates / Skills / Templates |
 | --- | --- | --- | --- | --- | --- | --- |
 | `delivery` | `goal-driven` | `hub-spoke` | `optional` | `coordinator` *(ref)* | `coordinator`, `researcher`, `builder`, `reviewer` | Budgets `3/5/12`; gate: `goal-achieved` |
-| `delivery` | `spec-driven` | `pipeline-dag` | `parallel-writes-require-worktree` | `coordinator` *(ref)* | `coordinator`, `researcher`, `builder`, `reviewer` | `requiresSkills: [ramulus-spec]`; Budgets `3/6/12`; `coordinator -> builder` `defaultGate: human`; gates: `spec-approved` (`requiredProfile: researcher`, `humanApprovalRequired: true`), `spec-verified` (`requiredProfile: reviewer`) |
+| `delivery` | `spec-driven` | `pipeline-dag` | `parallel-writes-require-worktree` | `coordinator` *(ref)* | `coordinator`, `researcher`, `builder`, `reviewer` | `requiresSkills: [ramulus-spec]`; Budgets `3/6/13`; `coordinator -> builder` `defaultGate: human`; gates: `spec-approved` (`requiredProfile: researcher`, `humanApprovalRequired: true`), `spec-verified` (`requiredProfile: reviewer`) |
 | `delivery` | `parallel-fanout` | `worktree-fanout` | `parallel-writes-require-worktree` | `coordinator` *(ref)* | `coordinator`, `researcher`, `builder`, `reviewer` | Budgets `3/6/12`; gates: `tracks-delivered`, `review-signoff`; template: `AGENTS.md` |
 | `delivery` | `pipeline` | `pipeline-dag` | `optional` | `coordinator` *(ref)* | `coordinator`, `researcher`, `builder`, `reviewer` | Budgets `2/4/8`; gate: `verification-passed` |
 | `knowledge` | `council` | `council` | `none` | `coordinator` *(ref)* | `coordinator`, `researcher`, `reviewer`, `writer` | Budgets `2/6/10`; `coordinator -> writer` `defaultGate: human`; gate: `council-verified` |
@@ -75,14 +75,15 @@ Every built-in Profile ships with `category`, `whenToUse`, and clickable `starte
 | `reviewer` | `critic` | `read-only` | `quality` | `preferHeterogeneousFrom: [builder, writer]` | Independent reviewer & auditor: diffs, tests, security/risk boundaries, drafts & factual claims |
 | `writer` | `chronicler` | `workspace` | `knowledge` | — | Writer & editor: drafts, polishes, summarizes & translates articles, docs, memos, emails & proposals |
 
-## 15 Built-in Skills (`builtins/skills/`)
+## 16 Built-in Skills (`builtins/skills/`)
 
-### 12 General `ramulus-env` System Skills
+### 13 General `ramulus-env` System Skills
 
 Staged automatically into every Agent's private `<skillsRoot>/ramulus-env/.skills/` directory (constant `O(1)` prompt overhead, zero user-home or repo mutation):
 
 - `ramulus-browser` (`browser`): built-in browser inspection, navigation, DOM/console/network reads, and capture
 - `ramulus-computer` (`computer`): background-first window control, AX inspection, batched GUI actions, QuickJS scripts, waits, human handoff, MP4 recording with macOS HiDPI display or window selection up to 120 FPS
+- `ramulus-computer-live` (when available) for live guidance and collaboration at the user’s explicit request
 - `ramulus-core` (`core`): identity, `context --json`, CLI introspection, canonical exit codes, exit-code-6 receipt recovery
 - `ramulus-genui` (`genui`): interactive native Ramulus-themed inline HTML surfaces (`::genui{...}`)
 - `ramulus-help` (`help`): read-only product concept guides (work model, native vs. Ramulus boundaries, multi-Host)
