@@ -3049,17 +3049,18 @@ const MarkdownBody = memo(function MarkdownBody({
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (e.pointerType === "touch" || !onOpenFile) return;
       const a = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[data-file-path], a[data-file-href]");
-      if (!a) return;
+      if (!a || (e.relatedTarget instanceof Node && a.contains(e.relatedTarget))) return;
       const target = resolveHoverFileTarget(a);
       if (!target) return;
       const key = `file-chip:${target.targetWs}:${target.filePath}:${target.line ?? ""}`;
       hoverCard.schedule({
+        pointer: e,
         key,
         anchor: a,
         side: "auto",
         size: "default",
         ariaLabel: target.filePath,
-        openDelayMs: 360,
+        group: "reading",
         render: (ctx) => (
           <FileChipHoverPeek
             path={target.filePath}

@@ -2784,12 +2784,13 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                         if (ev.pointerType === "touch" || mat.kind !== "snippet") return;
                         const anchor = ev.currentTarget;
                         hoverCard.schedule({
+                          pointer: ev,
                           key: `snippet-peek:${mat.id}`,
                           anchor,
                           side: "top",
                           size: "default",
                           ariaLabel: mat.name,
-                          openDelayMs: 320,
+                          group: "attachment",
                           render: (ctx) => (
                             <SnippetHoverPeek snippet={mat} onOpenEditor={() => anchor.click()} ctx={ctx} />
                           ),

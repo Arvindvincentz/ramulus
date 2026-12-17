@@ -43,17 +43,19 @@ export const FileChipHoverPeek = memo(function FileChipHoverPeek({
     const text = resource.data?.text;
     if (!text) return null;
     const allLines = text.replace(/\r\n/g, "\n").split("\n");
-    const targetStart = line && line > 0 ? Math.min(line, allLines.length) : 1;
-    const targetEnd = endLine && endLine >= targetStart ? Math.min(endLine, allLines.length) : targetStart;
-    const startIdx = line ? Math.max(0, targetStart - 1 - FILE_PEEK_RADIUS_LINES) : 0;
-    const endIdx = line
+    // A stale reference must not mark an unrelated line at the end of the file.
+    const targetStart = line && line > 0 && line <= allLines.length ? line : null;
+    const targetEnd =
+      targetStart && endLine && endLine >= targetStart ? Math.min(endLine, allLines.length) : targetStart;
+    const startIdx = targetStart ? Math.max(0, targetStart - 1 - FILE_PEEK_RADIUS_LINES) : 0;
+    const endIdx = targetEnd
       ? Math.min(allLines.length, targetEnd + FILE_PEEK_RADIUS_LINES)
       : Math.min(allLines.length, FILE_PEEK_DEFAULT_LINES);
     return {
       totalLines: allLines.length,
       startLine: startIdx + 1,
-      targetStart: line ? targetStart : null,
-      targetEnd: line ? targetEnd : null,
+      targetStart,
+      targetEnd,
       lines: allLines.slice(startIdx, endIdx),
     };
   }, [endLine, line, resource.data?.text]);
@@ -83,7 +85,7 @@ export const FileChipHoverPeek = memo(function FileChipHoverPeek({
       icon={<FileIcon name={baseName} />}
       title={baseName}
       subtitle={<span className="mono">{path}</span>}
-      badge={locLabel ? <span className="hcard-badge num">{locLabel}</span> : undefined}
+      badge={locLabel && slice?.targetStart !== null ? <span className="hcard-badge num">{locLabel}</span> : undefined}
       actions={
         <HoverCardCopyBtn text={fullRef} label={t("hover.copyPath")} onCopy={(txt) => void writeClipboardText(txt)} />
       }

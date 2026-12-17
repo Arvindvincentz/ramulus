@@ -1889,12 +1889,13 @@ const ChangeFileRow = memo(function ChangeFileRow({
         }, HOVER_PREFETCH_DELAY_MS);
         const anchor = event.currentTarget;
         hoverCard.schedule({
+          pointer: event,
           key: `chg-file-peek:${rowWsId}:${file.primary.area}:${file.path}`,
           anchor,
           side: "left",
           size: "wide",
           ariaLabel: file.path,
-          openDelayMs: 380,
+          group: "list",
           render: (ctx) => (
             <ChangeFileHoverPeek
               wsId={rowWsId}
@@ -2257,7 +2258,7 @@ const CommitListRow = memo(function CommitListRow({
     side: "left",
     size: "default",
     ariaLabel: commit.subject,
-    openDelayMs: 380,
+    group: "list",
     render: (ctx) => (
       <CommitHoverPeek
         wsId={ws}

@@ -1821,7 +1821,7 @@ const CLAUDE_APPROVAL_OPTIONS: PermissionOption[] = [
 
 const WIKI_FINAL = `## 第一期 Workbench 范围
 
-已按 \`docs/en/product/phase-1.md:12\` 梳理，Wiki 的工作台页面更新为三部分（预算参考 $12.50，环境变量 \`$HOME\` 保持原样）：
+已按 \`docs/en/product/phase-1.md:6\` 梳理，Wiki 的工作台页面更新为三部分（预算参考 $12.50，环境变量 \`$HOME\` 保持原样）：
 
 > [!TIP]
 > 每条结论都支持点击源码位置（例如 \`packages/core/src/items.ts:42\`）直接分屏定位。

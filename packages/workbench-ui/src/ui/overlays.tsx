@@ -1486,7 +1486,7 @@ function Tooltips() {
         if (tipVisible) setTip((prev) => (prev ? { ...prev, text } : prev));
       } else if (e.type === "keydown") clear();
     };
-    const schedule = (target: EventTarget | null) => {
+    const schedule = (target: EventTarget | null, keyboard = false) => {
       if (lastPointerType === "touch" || Date.now() - lastTouchAt < 800) {
         clear();
         return;
@@ -1501,7 +1501,10 @@ function Tooltips() {
         return;
       }
       // Suppress background tooltips while a HoverCard is open unless hovering a control inside the card itself.
-      if (hoverCard.isOpen() && !el.closest(".hcard")) {
+      if (
+        (!keyboard && el.dataset.tipFile && hoverCard.hasPreviewFor(el)) ||
+        (hoverCard.isOpen() && !el.closest(".hcard"))
+      ) {
         clear();
         return;
       }
@@ -1564,7 +1567,8 @@ function Tooltips() {
       clear();
     };
     const onFocus = (e: FocusEvent) => {
-      if (e.target instanceof HTMLElement && e.target.matches("[data-tip-file]:focus-visible")) schedule(e.target);
+      if (e.target instanceof HTMLElement && e.target.matches("[data-tip-file]:focus-visible"))
+        schedule(e.target, true);
     };
     const onBlur = (e: FocusEvent) => {
       if (activeEl?.dataset.tipFile && activeEl === e.target) clear();

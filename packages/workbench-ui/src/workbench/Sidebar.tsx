@@ -1649,12 +1649,13 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
           if (e.pointerType !== "touch") {
             const anchor = e.currentTarget;
             hoverCard.schedule({
+              pointer: e,
               key: `sb-agent-peek:${agent.id}`,
               anchor,
               side: "right",
               size: "compact",
               ariaLabel: agent.title,
-              openDelayMs: 440,
+              group: "navigation",
               render: (ctx) => (
                 <AgentSidebarHoverPeek agent={agent} onOpen={() => api.openTab(key, { dest: "workbench" })} ctx={ctx} />
               ),
