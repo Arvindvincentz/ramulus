@@ -37,7 +37,8 @@ function probeCapacity(): number {
 }
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const AUTH_AND_EFFORT_TTL_MS = 15 * MINUTE;
+const AUTH_TTL_MS = 15 * MINUTE;
+const DAY = 24 * HOUR;
 
 // Stable across restarts. Two Hosts with the same set of CLIs should not run in lockstep.
 function spread(seed: string, id: string, min: number, max: number): number {
@@ -349,6 +350,7 @@ export class Executors {
     cwd: string,
     model: string,
     callOptions?: ExecutorProbeOptions,
+    refresh = false,
   ): Promise<ModelEffortOptions> {
     const adapter = this.adapter(executor);
     if (!adapter?.modelEffortOptions)
@@ -358,7 +360,7 @@ export class Executors {
     if (this.closed || (status !== "ready" && status !== "partial")) {
       throw new AgentFailure("unsupported", "This Agent is currently unavailable");
     }
-    if (!callOptions) {
+    if (!refresh && !callOptions) {
       const existingModel = info?.readiness.models.find((m) => m.id === model);
       if (existingModel && modelHasKnownEfforts(existingModel)) {
         return {
@@ -381,10 +383,12 @@ export class Executors {
             ...(binaryOverride !== undefined ? { binaryOverride } : {}),
           }
         : undefined;
-    const key = JSON.stringify([executor, model, extraArgs ?? null, binaryOverride ?? null]);
+    // Workspace launches can differ only by credential. Keep the fingerprint in memory.
+    const binding = callOptions && createHash("sha256").update(JSON.stringify(callOptions)).digest("hex");
+    const key = JSON.stringify([executor, model, cwd, binding, this.cacheScope(executor)]);
     const now = this.now();
     const cached = this.effortOptions.get(key);
-    if (cached && cached.expires > now) return cached.result;
+    if (cached && (cached.expires === Infinity || (!refresh && cached.expires > now))) return cached.result;
     if (this.effortReads >= 4) throw new AgentFailure("internal", "Model effort lookup is busy; retry shortly", true);
     this.effortReads++;
     const snapshotIdentity = executorIdentityKey(info ?? undefined);
@@ -392,13 +396,19 @@ export class Executors {
       effortOptions ? adapter.modelEffortOptions(cwd, model, effortOptions) : adapter.modelEffortOptions(cwd, model)
     )
       .then((resolvedEffort) => {
+        const current = this.effortOptions.get(key);
+        if (current?.result !== result) return resolvedEffort;
+        current.expires = this.now() + DAY;
         if (!callOptions && !this.closed && executorIdentityKey(this.infos.get(executor)) === snapshotIdentity) {
           this.applyModelEffortUpdates(executor, { [model]: resolvedEffort }, true);
         }
         return resolvedEffort;
       })
       .catch((error: unknown) => {
-        if (this.effortOptions.get(key)?.result === result) this.effortOptions.delete(key);
+        if (this.effortOptions.get(key)?.result === result) {
+          if (cached && cached.expires > this.now()) this.effortOptions.set(key, cached);
+          else this.effortOptions.delete(key);
+        }
         throw error;
       })
       .finally(() => {
@@ -409,7 +419,7 @@ export class Executors {
       const oldest = this.effortOptions.keys().next();
       if (!oldest.done) this.effortOptions.delete(oldest.value);
     }
-    this.effortOptions.set(key, { expires: now + AUTH_AND_EFFORT_TTL_MS, result });
+    this.effortOptions.set(key, { expires: Infinity, result });
     return result;
   }
 
@@ -553,7 +563,7 @@ export class Executors {
     const next = this.reconcileExecutorInfo(prev, buildInfo(adapter, readiness, this.resolveManifest), scope);
     next.readiness.modelRevision = modelRevision(next.readiness.models);
     if (next.readiness.models.length && !next.readiness.catalogFallback) {
-      next.readiness.catalogExpiresAt = this.now() + this.catalogLifetime(adapter.id);
+      next.readiness.catalogExpiresAt = this.now() + this.catalogLifetime(adapter.id, next.readiness.status);
     }
     if (executorIdentityKey(prev) !== executorIdentityKey(next)) {
       this.abortPrewarm(adapter.id);
@@ -601,8 +611,9 @@ export class Executors {
     return stableExecutorFingerprint(prev) !== stableExecutorFingerprint(next);
   }
 
-  private catalogLifetime(id: string) {
-    return this.cacheTtlMs ?? spread(this.seed, id, 12 * HOUR, 24 * HOUR);
+  private catalogLifetime(id: string, status: Readiness["status"]) {
+    const min = status === "ready" ? DAY : 12 * HOUR;
+    return this.cacheTtlMs ?? spread(this.seed, id, min, 2 * min);
   }
 
   private async installations(onInstalled?: (adapter: AgentAdapter) => void) {
@@ -1002,7 +1013,7 @@ export class Executors {
       const limit = status === "not-installed" ? this.notInstalledCacheTtlMs : this.cacheTtlMs;
       const base = status === "needs-login" || !models.length ? 6 * HOUR : 12 * HOUR;
       const ttl = models.length
-        ? this.catalogLifetime(adapter.id)
+        ? this.catalogLifetime(adapter.id, status)
         : (limit ?? spread(this.seed, adapter.id, base, base * 2));
       // Pre-upgrade records lack a session id. Never apply an old negative result
       // or its backoff to a login with fresh Keychain, XPC and network access.
@@ -1018,7 +1029,7 @@ export class Executors {
         // Do not report a pending check when no background work is scheduled.
         info.readiness = {
           ...info.readiness,
-          status: attempt.probeFailure === "timeout" && age > AUTH_AND_EFFORT_TTL_MS ? "error" : attempt.status,
+          status: attempt.probeFailure === "timeout" && age > AUTH_TTL_MS ? "error" : attempt.status,
           message: null,
           binary: entry.readiness.binary,
           version: entry.readiness.version,
@@ -1027,11 +1038,11 @@ export class Executors {
           ...(attempt.probeFailure ? { probeFailure: attempt.probeFailure } : {}),
           ...(models.length ? { catalogFallback: { reason: attempt.reason, verifiedAt: entry.probedAt } } : {}),
         };
-      } else if (reusable && !entry.recheck && age <= ttl && binaryMatches(entry)) {
+      } else if (reusable && !entry.recheck && age < ttl && binaryMatches(entry)) {
         const readiness = { ...entry.readiness, modelRevision: modelRevision(models) };
         if (models.length) readiness.catalogExpiresAt = entry.probedAt + ttl;
         // Catalog reuse must not extend the lifetime of account details.
-        if (changedLogin || age > AUTH_AND_EFFORT_TTL_MS) delete readiness.auth;
+        if (changedLogin || age > AUTH_TTL_MS) delete readiness.auth;
         info = { ...buildInfo(adapter, readiness, this.resolveManifest), capabilities: entry.capabilities };
         this.hydrated = true;
       } else if (models.length && (status === "ready" || status === "partial")) {
@@ -1262,7 +1273,7 @@ export class Executors {
     if (next.readiness.binary && old.binary && old.binary !== next.readiness.binary) return next;
     if (cached.hidden && old.binary && !next.readiness.binary) return next;
     const sameInstallation = old.binary === next.readiness.binary && old.version === next.readiness.version;
-    const recent = this.now() - cached.probedAt <= Math.min(this.cacheTtlMs ?? Infinity, AUTH_AND_EFFORT_TTL_MS);
+    const recent = this.now() - cached.probedAt <= Math.min(this.cacheTtlMs ?? Infinity, AUTH_TTL_MS);
     const reconciled =
       sameInstallation && nextAuthIndeterminate && prev.auth?.state === "authenticated" && recent
         ? { ...next, auth: prev.auth }

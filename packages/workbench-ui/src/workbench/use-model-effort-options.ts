@@ -1,12 +1,33 @@
+import type { HostState } from "@ramulus/client";
 import type { ModelEffortOptions } from "@ramulus/core";
 import { useCallback, useMemo } from "react";
-import { useHostStore } from "../host.tsx";
+import { useHostStore, useOptionalHostTree } from "../host.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
 
-export function useModelEffortOptions(workspaceId: string, executor: string | undefined, model: string | null) {
+// Keep the previous tiers visible during a background read after the first day.
+const effortCache = { staleTimeMs: 24 * 60 * 60_000, gcTimeMs: 7 * 24 * 60 * 60_000 };
+
+export function useModelEffortOptions(
+  workspaceId: string,
+  executor: string | undefined,
+  model: string | null,
+  enabled = true,
+) {
   const host = useHostStore();
   const read = host.client.modelEffortOptions;
-  const key = read && executor && model ? `effort:${workspaceId}:${executor}:${model}` : null;
+  const resourceKey = (state: HostState) => {
+    if (!read || !executor || !model) return null;
+    const info = state.executors.find((e) => e.id === executor);
+    const bindings = state.executorBindings?.filter((b) => b.executor === executor).map((b) => [b.id, b.updatedAt]);
+    const identity = JSON.stringify([
+      info?.auth?.activeAccountId,
+      info?.readiness.version,
+      info?.readiness.modelRevision,
+      bindings,
+    ]);
+    return `effort:${workspaceId}:${executor}:${model}:${identity}`;
+  };
+  const key = useOptionalHostTree(resourceKey, null);
   const tags = useMemo(() => ["executors", `effort:${workspaceId}`], [workspaceId]);
   const { data, loading, error, refresh } = useHostResource<ModelEffortOptions>(
     host,
@@ -16,15 +37,26 @@ export function useModelEffortOptions(workspaceId: string, executor: string | un
       return read(workspaceId, executor, model, signal);
     },
     {
-      staleTimeMs: 5 * 60_000,
+      ...effortCache,
       tags,
-      enabled: Boolean(key),
+      enabled: enabled && Boolean(key),
     },
   );
   const retry = useCallback(() => {
     void refresh(true);
   }, [refresh]);
+  const refreshNative = async () => {
+    // The manual catalog response may already have moved the selection to a new revision.
+    const current = resourceKey(host.getState());
+    if (!read || !current || !executor || !model) return;
+    await host.resources.read(current, (signal) => read(workspaceId, executor, model, signal, true), {
+      ...effortCache,
+      tags,
+      force: true,
+    });
+  };
   return {
+    refreshNative,
     data: data ?? undefined,
     error,
     pending: loading,

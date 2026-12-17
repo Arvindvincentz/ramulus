@@ -758,7 +758,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     execId ?? executors[0]?.id,
   );
   const catalog = useActiveExecutorCatalog(exec, !hidden, {
-    hydrate: (!!model.modelId && !model.model) || trigger?.kind === "/" || /^\s*\/model\b/i.test(draft),
+    hydrate: true,
   });
   useEnsureDeferredSnapshot(!hidden && (trigger?.kind === "/" || /^\s*\//.test(draft)));
 

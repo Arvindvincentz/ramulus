@@ -802,14 +802,14 @@ describe("work model", () => {
     const h = setup(undefined, adapter);
     const { workspaceId } = await ready(h);
     const app = createApp(h.host);
-    const options = (model: string, id = workspaceId, authenticate = true) =>
+    const options = (model: string, id = workspaceId, authenticate = true, refresh = false) =>
       app.request(`/api/workspaces/${id}/model-effort-options`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           ...(authenticate ? { authorization: `Bearer ${h.host.token}` } : {}),
         },
-        body: JSON.stringify({ executor: "opencode", model }),
+        body: JSON.stringify({ executor: "opencode", model, refresh }),
       });
 
     expect((await options("first", "missing")).status).toBe(404);
@@ -830,6 +830,8 @@ describe("work model", () => {
     await h.host.executors.refresh();
     expect((await options("first")).status).toBe(200);
     expect(read).toHaveBeenCalledTimes(3);
+    expect((await options("first", workspaceId, true, true)).status).toBe(200);
+    expect(read).toHaveBeenCalledTimes(4);
   });
 
   it.each([true, false])(

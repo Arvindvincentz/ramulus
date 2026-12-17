@@ -8297,7 +8297,7 @@ export function createHostDirectoryStore(
         );
       return forecast(value, input, signal);
     },
-    async modelEffortOptions(id, executor, model, signal) {
+    async modelEffortOptions(id, executor, model, signal, refresh) {
       const { entry, value } = route(id);
       const selected = resolve(executor);
       if (selected.entry !== entry)
@@ -8309,7 +8309,7 @@ export function createHostDirectoryStore(
           "model_effort_options_unavailable",
           "Model effort options are unavailable on this Host",
         );
-      return read(value, selected.value, model, signal);
+      return read(value, selected.value, model, signal, refresh);
     },
     async slashCommands(id, opts, signal) {
       const { entry, source, value } = route(id);

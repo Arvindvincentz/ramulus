@@ -508,11 +508,48 @@ describe("Executors discovery and warm cache", () => {
     const due = await snapshot();
     expect(due).toContain("missing");
     expect(due).toContain("login");
-    expect(due.length).toBeGreaterThan(2);
-    expect(due.length).toBeLessThan(adapters.length);
+    expect(due).toHaveLength(2);
+    // 18h since the successful probe. All healthy catalogs are fresh until at least 24h.
+    clock += 6 * hour - 1;
     expect(await snapshot()).toEqual(due);
-    clock += 7 * hour;
+    clock += 12 * hour + 1;
+    const staggered = await snapshot();
+    expect(staggered.length).toBeGreaterThan(2);
+    expect(staggered.length).toBeLessThan(adapters.length);
+    expect(await snapshot()).toEqual(staggered);
+    clock += 12 * hour;
     expect(await snapshot()).toHaveLength(adapters.length);
+  });
+
+  it("reuses effort results for 24 hours per workspace and binding and bypasses learned tiers on refresh", async () => {
+    let clock = 100;
+    const adapter = makeAdapter("opencode", async () => ready());
+    const latest = { efforts: ["low", "high"], defaultEffort: "high" };
+    const read = vi.fn(async () => latest);
+    adapter.modelEffortOptions = read;
+    const host = new Executors([adapter], makeStore().repo, { now: () => clock });
+    await host.refresh();
+    const binding = { env: { PROFILE: "one" } };
+    const lookup = (refresh = false) => host.modelEffortOptions(adapter.id, "/repo", "m1", binding, refresh);
+    await lookup();
+    clock += 24 * 60 * 60_000 - 1;
+    await lookup();
+    expect(read).toHaveBeenCalledTimes(1);
+    await host.modelEffortOptions(adapter.id, "/other", "m1", binding);
+    await host.modelEffortOptions(adapter.id, "/repo", "m1", { env: { PROFILE: "two" } });
+    expect(read).toHaveBeenCalledTimes(3);
+    read.mockRejectedValueOnce(new Error("unavailable"));
+    await expect(lookup(true)).rejects.toThrow("unavailable");
+    expect(await lookup()).toEqual(latest);
+    expect(read).toHaveBeenCalledTimes(4);
+    clock += 1;
+    await Promise.all([lookup(), lookup()]);
+    expect(read).toHaveBeenCalledTimes(5);
+    expect((await host.modelEffortOptions(adapter.id, "/repo", "m1")).efforts).toEqual(["medium"]);
+    await host.modelEffortOptions(adapter.id, "/repo", "m1", undefined, true);
+    expect((await host.modelEffortOptions(adapter.id, "/repo", "m1")).efforts).toEqual(latest.efforts);
+    expect(read).toHaveBeenCalledTimes(6);
+    await host.close();
   });
 
   it("persists failure cooldowns without extending successful timestamps or blocking manual recovery", async () => {

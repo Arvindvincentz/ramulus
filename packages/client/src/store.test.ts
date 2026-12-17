@@ -3135,6 +3135,56 @@ describe("store", () => {
     { id: "m-3", label: "M3", efforts: [], defaultEffort: null, isDefault: false },
   ];
 
+  it("reopens a catalog without a request only for the same grant and model revision", async () => {
+    const cache = createClientCacheStorage({ disableIdb: true });
+    let reads = 0;
+    const open = async (grantId: string, modelRevision: string) => {
+      const exec = { ...compactExec, readiness: { ...compactExec.readiness, modelRevision } };
+      const client = createHostClient({
+        baseUrl: "http://host",
+        fetch: async () => {
+          reads++;
+          return Response.json({ executors: { codex: fullModels }, revisions: { codex: modelRevision } });
+        },
+      });
+      const store = createHostStore(client, { grantId, cache, cachedTree: { ...snapshot, executors: [exec] } });
+      await store.ensureExecutorModels?.("codex");
+      expect(store.getState().executors[0]?.readiness.models).toEqual(fullModels);
+      store.dispose?.();
+    };
+    await open("one", "v1");
+    await open("one", "v1");
+    expect(reads).toBe(1);
+    await open("two", "v1");
+    await open("two", "v2");
+    expect(reads).toBe(3);
+    cache.close?.();
+  });
+
+  it("hydrates a stale catalog before an automatic native probe finishes", async () => {
+    const refresh = deferred<Response>();
+    const exec = { ...compactExec, readiness: { ...compactExec.readiness, catalogExpiresAt: 1 } };
+    const client = createHostClient({
+      baseUrl: "http://host",
+      fetch: async (url) =>
+        String(url).includes("/refresh") ? refresh.promise : Response.json({ executors: { codex: fullModels } }),
+    });
+    const store = createHostStore(client, { cachedTree: { ...snapshot, executors: [exec] } });
+    const pending = store.refreshExecutorModels?.("codex", undefined, "auto");
+    await store.ensureExecutorModels?.("codex");
+    expect(store.getState().executors[0]?.readiness.models).toEqual(fullModels);
+    refresh.resolve(
+      Response.json({
+        ok: true,
+        seq: snapshot.seq,
+        executor: { ...exec, readiness: { ...exec.readiness, modelsOmitted: false, models: fullModels.slice(0, 2) } },
+      }),
+    );
+    await pending;
+    expect(store.getState().executors[0]?.readiness.models).toHaveLength(2);
+    store.dispose?.();
+  });
+
   it("loads only the requested catalog, shares reads and rejects a pre-logout refresh", async () => {
     const stream = eventStream();
     const response = deferred<Response>();

@@ -241,6 +241,18 @@ function ModelPopover(p: ModelPopoverProps) {
         !updated?.readiness.probeFailure &&
         !!updated?.readiness.models.length &&
         (updated?.readiness.status === "ready" || updated?.readiness.status === "partial");
+      if (
+        ok &&
+        updated.capabilities.modelEffortOptions &&
+        updated.readiness.models.some((entry) => entry.id === model)
+      ) {
+        try {
+          await native.refreshNative();
+        } catch {
+          setRefreshFailed(true);
+          return false;
+        }
+      }
       // Native failures live on the projection and clear when background recovery succeeds.
       setRefreshFailed(!updated);
       return ok;
@@ -256,10 +268,11 @@ function ModelPopover(p: ModelPopoverProps) {
   const needsDynamicFetch = Boolean(dynamic && m && !hasKnownEfforts);
   const native = useModelEffortOptions(
     p.workspaceId,
-    needsDynamicFetch ? exec.id : undefined,
-    needsDynamicFetch ? model : null,
+    dynamic ? exec.id : undefined,
+    dynamic ? model : null,
+    needsDynamicFetch,
   );
-  const options = hasKnownEfforts ? m : (native.data ?? (needsDynamicFetch ? undefined : m));
+  const options = native.data ?? (needsDynamicFetch ? undefined : m);
   const effectiveModel = m && options && options !== m ? { ...m, ...options } : m;
   const fastWired = p.fast !== undefined;
   const fastSupported = fastWired && modelSupportsFast(exec, effectiveModel);

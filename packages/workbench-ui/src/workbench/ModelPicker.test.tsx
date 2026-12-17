@@ -1,7 +1,7 @@
 import { createHostStore } from "@ramulus/client";
 import type { ExecutorInfo } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { HostProvider } from "../host.tsx";
@@ -10,6 +10,8 @@ import { ShellContext } from "../shell/context.ts";
 import { buildDeviceEnvironment, DeviceEnvironmentContext } from "../shell/environment.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { ModelChip, type ModelChipProps } from "./ModelPicker.tsx";
+import { useActiveExecutorCatalog } from "./use-executor-catalog.ts";
+import { useModelEffortOptions } from "./use-model-effort-options.ts";
 
 afterEach(() => cleanup());
 
@@ -129,6 +131,82 @@ function Harness({
     </I18nProvider>
   );
 }
+
+describe("model cache expiry", () => {
+  it("rechecks only the visible selection at its deadline without polling", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const refreshExecutorModels = vi.fn(async () => CODEX_EXEC);
+    const live = {
+      ...store,
+      getState: () => ({ ...store.getState(), connection: "live" as const }),
+      refreshExecutorModels,
+    };
+    vi.useFakeTimers();
+    try {
+      const exec = { ...CODEX_EXEC, readiness: { ...CODEX_EXEC.readiness, catalogExpiresAt: Date.now() + 1000 } };
+      const hook = renderHook((enabled: boolean) => useActiveExecutorCatalog(exec, enabled), {
+        initialProps: true,
+        wrapper: ({ children }) => <HostProvider store={live}>{children}</HostProvider>,
+      });
+      hook.rerender(false);
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      hook.rerender(true);
+      await act(() => vi.advanceTimersByTimeAsync(499));
+      expect(refreshExecutorModels).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(refreshExecutorModels).toHaveBeenCalledWith("codex", undefined, "auto");
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(refreshExecutorModels).toHaveBeenCalledTimes(1);
+      hook.unmount();
+    } finally {
+      vi.useRealTimers();
+      store.dispose?.();
+      client.dispose();
+    }
+  });
+
+  it("shows yesterday's dynamic tiers while the daily lookup is pending", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const initial = { efforts: ["low", "high"], defaultEffort: "low" };
+    const latest = { efforts: ["low", "medium", "high"], defaultEffort: "medium" };
+    let resolve!: (value: typeof latest) => void;
+    const promise = new Promise<typeof latest>((done) => {
+      resolve = done;
+    });
+    const read = vi.fn().mockResolvedValueOnce(initial).mockReturnValue(promise);
+    const store = createHostStore({ ...client, modelEffortOptions: read });
+    const open = () =>
+      renderHook(() => useModelEffortOptions("ws", "opencode", "m1"), {
+        wrapper: ({ children }) => <HostProvider store={store}>{children}</HostProvider>,
+      });
+    vi.useFakeTimers();
+    try {
+      const first = open();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(first.result.current.data).toEqual(initial);
+      first.unmount();
+      vi.advanceTimersByTime(24 * 60 * 60_000 - 1);
+      const fresh = open();
+      expect(read).toHaveBeenCalledTimes(1);
+      fresh.unmount();
+      vi.advanceTimersByTime(1);
+      const stale = open();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(stale.result.current.data).toEqual(initial);
+      await act(async () => {
+        resolve(latest);
+      });
+      expect(stale.result.current.data).toEqual(latest);
+      stale.unmount();
+    } finally {
+      vi.useRealTimers();
+      store.dispose?.();
+      client.dispose();
+    }
+  });
+});
 
 describe("<ModelChip> & ModelPopover", () => {
   it("renders tier-tagged trigger chip, switches efforts via stops, and resets to default", () => {
@@ -755,6 +833,55 @@ describe("<ModelChip> & ModelPopover", () => {
       expect(screen.getByRole("menuitemradio").getAttribute("aria-checked")).toBe("true");
       expect(screen.queryByRole("alert")).toBeNull();
       expect(onPick).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      store.dispose?.();
+    }
+  });
+
+  it("refreshes the selected dynamic tiers explicitly and keeps the previous list on failure", async () => {
+    const exec = { ...CODEX_EXEC, capabilities: { ...CODEX_EXEC.capabilities, modelEffortOptions: true } };
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue({ efforts: ["low", "xhigh"], defaultEffort: "low" });
+    const store = createHostStore(
+      {
+        ...fixture,
+        refreshExecutor: async () => ({ ...exec, readiness: { ...exec.readiness, modelRevision: "v2" } }),
+        modelEffortOptions: read,
+      },
+      { cachedTree: { ...(await fixture.snapshot()), executors: [exec] } },
+    );
+    const view = render(
+      <I18nProvider i18n={createI18n("en")}>
+        <HostProvider store={store}>
+          <OverlayProvider>
+            <ModelChip
+              exec={exec}
+              workspaceId="ws-1"
+              modelId="gpt-5-codex"
+              effort="medium"
+              initialView="browse"
+              onPick={vi.fn()}
+            />
+            <OverlayLayer />
+          </OverlayProvider>
+        </HostProvider>
+      </I18nProvider>,
+    );
+    try {
+      fireEvent.click(screen.getByRole("button", { name: /GPT-5-Codex/ }));
+      expect(read).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
+      await screen.findByRole("alert");
+      expect(screen.getByText("GPT-5-Codex", { selector: "b" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      expect(read).toHaveBeenLastCalledWith("ws-1", "codex", "gpt-5-codex", expect.anything(), true);
+      fireEvent.click(screen.getByRole("button", { name: "Reasoning effort" }));
+      await waitFor(() => expect(document.querySelectorAll(".effort-stop")).toHaveLength(2));
     } finally {
       view.unmount();
       store.dispose?.();

@@ -1,5 +1,5 @@
 import { type ExecutorInfo, executorCatalogNeedsRefresh } from "@ramulus/core";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { useOptionalHostStore, useOptionalHostTree } from "../host.tsx";
 import { usePageHidden } from "./use-now.ts";
 
@@ -37,11 +37,20 @@ export function useActiveExecutorCatalog(
   // An explicit open is user input even when the embedding shell reports the page as hidden.
   const active = options.menu ? connected : visible;
   const [phase, setPhase] = useState<"idle" | "loading" | "failed">("idle");
-  const refresh = !!exec && executorCatalogNeedsRefresh(exec, Date.now());
+  const [, checkExpiry] = useReducer((tick: number) => tick + 1, 0);
+  const now = Date.now();
+  const refresh = !!exec && executorCatalogNeedsRefresh(exec, now);
+  // A quiet, visible composer may stay mounted through the entire reuse window.
+  // Wake it once at expiry without polling inactive Agents or starting a full sweep.
+  const deadline =
+    visible && !refresh && (exec?.readiness.catalogExpiresAt ?? 0) > now ? exec?.readiness.catalogExpiresAt : undefined;
+  useEffect(() => {
+    if (deadline === undefined) return;
+    const timer = setTimeout(checkExpiry, Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [deadline]);
   const revision =
-    options.hydrate && exec?.readiness.modelsOmitted && !refresh
-      ? (exec.readiness.modelRevision ?? "pending")
-      : undefined;
+    options.hydrate && exec?.readiness.modelsOmitted ? (exec.readiness.modelRevision ?? "pending") : undefined;
   useEffect(() => {
     if (!active || !store || !id || (!refresh && !revision)) {
       setPhase("idle");
@@ -52,8 +61,11 @@ export function useActiveExecutorCatalog(
     const load = async (allowRetry: boolean) => {
       setPhase("loading");
       try {
-        if (refresh) await store.refreshExecutorModels?.(id, undefined, "auto");
-        else await store.ensureExecutorModels?.(id);
+        // Hydrate the last confirmed list while a slower native recheck runs.
+        await Promise.all([
+          revision ? store.ensureExecutorModels?.(id) : undefined,
+          refresh ? store.refreshExecutorModels?.(id, undefined, "auto") : undefined,
+        ]);
         if (!stopped) setPhase("idle");
       } catch {
         if (stopped) return;
