@@ -20,6 +20,8 @@ Workspace file previews (`GET/HEAD /api/workspaces/:id/file-preview`), uploaded 
 
 Offline speech models transcribe local composer dictation (`POST /api/voice/transcribe`) and uploaded audio attachments through the Host's managed Sherpa-ONNX / whisper.cpp runtime.
 
+The managed Sherpa 2.0.3 runtime uses separate child processes for recognition and synthesis. Each keeps one model for 60 seconds after its last use. The Host serializes requests within each process and creates a fresh recognition stream for every clip. `POST /api/voice/prepare` loads the selected recognizer without sending audio or downloading a model. It requires the same access as transcription. Custom binaries and installations without a compatible Node bridge retain command-line inference.
+
 On an Apple Silicon Mac with macOS 14 or later, Settings › Voice can install the pinned Qwen3-TTS 1.7B CustomVoice MLX 4-bit weights and a dedicated Python environment through Host-managed or system `uv`. An explicit download fetches the runtime and 2.31 GB of model files. The Host resumes interrupted weight transfers and checks both weight files against their SHA-256 digests before activation. Synthesis then runs offline. Starting the Host with Qwen selected or enabling that voice prepares one inference worker in the background. The worker decodes audio incrementally, serves queued paragraphs and normally releases the model after 60 idle seconds. The optional Keep model ready preference retains the worker between readings. Active synthesis cancellation terminates the process. The synthesis endpoint serves 24 kHz mono L16 to streaming callers and WAV to file consumers.
 
 Host service: authorization, transactions, resource ownership, execution composition and persistence.

@@ -252,6 +252,21 @@ catalogs:
     read-excel-file:
       specifier: 9.3.20
       version: 9.3.20
+    sherpa-onnx-darwin-arm64:
+      specifier: 2.0.3
+      version: 2.0.3
+    sherpa-onnx-darwin-x64:
+      specifier: 2.0.3
+      version: 2.0.3
+    sherpa-onnx-linux-arm64:
+      specifier: 2.0.3
+      version: 2.0.3
+    sherpa-onnx-linux-x64:
+      specifier: 2.0.3
+      version: 2.0.3
+    sherpa-onnx-win-x64:
+      specifier: 2.0.3
+      version: 2.0.3
     strip-json-comments:
       specifier: 5.0.3
       version: 5.0.3
@@ -472,6 +487,22 @@ importers:
       esbuild:
         specifier: 'catalog:'
         version: 0.28.2
+    optionalDependencies:
+      sherpa-onnx-darwin-arm64:
+        specifier: 'catalog:'
+        version: 2.0.3
+      sherpa-onnx-darwin-x64:
+        specifier: 'catalog:'
+        version: 2.0.3
+      sherpa-onnx-linux-arm64:
+        specifier: 'catalog:'
+        version: 2.0.3
+      sherpa-onnx-linux-x64:
+        specifier: 'catalog:'
+        version: 2.0.3
+      sherpa-onnx-win-x64:
+        specifier: 'catalog:'
+        version: 2.0.3
 
   apps/mobile:
     dependencies:
@@ -3895,6 +3926,31 @@ packages:
   shebang-regex@3.0.0:
     resolution: {integrity: sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A==}
     engines: {node: '>=8'}
+
+  sherpa-onnx-darwin-arm64@2.0.3:
+    resolution: {integrity: sha512-PuPsSgMvzKYYBG+/CwEZbbtl4kmztravlpN8KmsQy2jWGJ3WjEJ1NkPzUNgEbrq/9s5xnyd20FFlWJXOIcAHoA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  sherpa-onnx-darwin-x64@2.0.3:
+    resolution: {integrity: sha512-ZFSsikOf0xrnvEl8Xj5Z8IpG0hqWGFDy3HwLFagwV1apftVgh/SVXbwQ+pIf0xFRBrAr+SaR3asvoCEc6DxOSg==}
+    cpu: [x64]
+    os: [darwin]
+
+  sherpa-onnx-linux-arm64@2.0.3:
+    resolution: {integrity: sha512-F4cciAFw4rrV39CR6o1yNLG1e/Gcd4Je2wGxi4Q+jl1NJh7VSvE3n4NCz4bQzBlvZWgU8ThhV9ggD6xC5iJWFQ==}
+    cpu: [arm64]
+    os: [linux]
+
+  sherpa-onnx-linux-x64@2.0.3:
+    resolution: {integrity: sha512-cORrflhfgu/vD22UAfU4DvwCjKC6cSmVGM2o2fXnM6O9meN8Mpu5enqb/afIi+Nwweo9eS6YmaQcvmT+L6ia2A==}
+    cpu: [x64]
+    os: [linux]
+
+  sherpa-onnx-win-x64@2.0.3:
+    resolution: {integrity: sha512-UDPUCNmuhWWC0oNMphHjgdRE0M8bVbUFXk9AyyJUuOtubmxhQBLz2sd2v6RWIAXSDh/7GwPbImLqAWI51ITTNQ==}
+    cpu: [x64]
+    os: [win32]
 
   siginfo@2.0.0:
     resolution: {integrity: sha512-ybx0WO1/8bSBLEWXZvEd7gMW3Sn3JFlW3TvX1nREbDLRNQNaeNN8WK0meBwPdAaOI7TtRRRJn/Es1zhrrCHu7g==}
@@ -7456,6 +7512,21 @@ snapshots:
       shebang-regex: 3.0.0
 
   shebang-regex@3.0.0: {}
+
+  sherpa-onnx-darwin-arm64@2.0.3:
+    optional: true
+
+  sherpa-onnx-darwin-x64@2.0.3:
+    optional: true
+
+  sherpa-onnx-linux-arm64@2.0.3:
+    optional: true
+
+  sherpa-onnx-linux-x64@2.0.3:
+    optional: true
+
+  sherpa-onnx-win-x64@2.0.3:
+    optional: true
 
   siginfo@2.0.0: {}
 

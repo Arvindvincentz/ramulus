@@ -20,6 +20,8 @@ The live store keeps the latest Agent reports and explicit assignment references
 
 The Voice API manages Host models for local offline speech-to-text (`transcribeVoiceAudio`), audio attachment extraction, and read-aloud synthesis. For Qwen playback, `streamQwenSpeech` resolves at the first audio packet and supports cancellation while the body is being read. File consumers can use `synthesizeVoiceSpeech` for a complete WAV.
 
+On a compatible Host, `prepareVoiceDictation` resolves to true when the recognizer is ready. The same Host client sends interim and final WAV segments through `transcribeVoiceAudio`. Callers can still submit a complete recording if preparation fails.
+
 Client SDK: typed HTTP/SSE transport, direct/relay connections, commands, read models, projections, unified `ResourceCache`, local-first IndexedDB v2 caching, `ConnectionMonitor`, and receipt matching.
 
 The E2EE sync engine supports installation-scoped Nightly consent, category-filtered pulls with separate cursors, read-only first syncs, independent push authorization, and conflict confirmation tied to the exact remote version. With `distribution: "nightly"`, `createCloudClient` uses `/v1/nightly/sync` and `/v1/nightly/billing/status`. An unsupported server never redirects sync to the Stable/Beta vault. Nightly starts paused, preserves encrypted conflicts across restarts and requires upload consent before sending changes or deletion markers.

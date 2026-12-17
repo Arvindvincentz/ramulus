@@ -208,6 +208,17 @@ export async function buildHost({
     const dependencies = {};
     for (const name of ["better-sqlite3", "node-pty"])
       dependencies[name] = stageAddon(root, source, dir, name, platform);
+    const voice = `sherpa-onnx-${process.platform === "win32" ? "win" : process.platform}-${process.arch}`;
+    const bridge = join(source, "host/node_modules", voice);
+    if (existsSync(bridge)) {
+      const { name, version, license } = json(join(bridge, "package.json"));
+      if (name !== voice || version !== json(join(root, "apps/host/node_modules", voice, "package.json")).version)
+        throw new Error("Stale Host voice bridge");
+      const dest = join(dir, "node_modules", voice);
+      nativeFile(join(bridge, "sherpa-onnx.node"), join(dest, "sherpa-onnx.node"));
+      write(join(dest, "package.json"), { name, version, license, main: "sherpa-onnx.node" });
+      dependencies[voice] = version;
+    }
     notices(root, dir);
     for (const name of ["start.mjs", "README.md", "README.zh-CN.md"])
       copyFileSync(join(import.meta.dirname, name), join(dir, name));

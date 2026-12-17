@@ -789,6 +789,15 @@ export function bundleHostRuntime(resourcesDir: string, options: BundleHostRunti
   for (const pkgName of NATIVE_HOST_PACKAGES) {
     copyHostNativePackage(pkgName, hostRequire, hostNodeModules);
   }
+  // Ship just the Node bridge. Voice models and shared libraries stay in the managed runtime.
+  const voicePackage = `sherpa-onnx-${process.platform === "win32" ? "win" : process.platform}-${process.arch}`;
+  if (JSON.parse(readFileSync(join(hostRoot, "package.json"), "utf8")).optionalDependencies?.[voicePackage]) {
+    const target = join(hostNodeModules, voicePackage);
+    mkdirSync(target, { recursive: true });
+    for (const file of ["package.json", "sherpa-onnx.node"]) {
+      copyFileSync(hostRequire.resolve(`${voicePackage}/${file}`), join(target, file));
+    }
+  }
 
   if (existsSync(join(cliRoot, "src/main.ts"))) {
     esbuild.buildSync({

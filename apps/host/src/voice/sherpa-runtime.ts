@@ -14,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { SherpaRuntimeStatus, VoiceDownloadMirror } from "@ramulus/core";
 import { resolveExecutablesOnPath } from "../runtime/manager.ts";
@@ -496,6 +496,10 @@ export class SherpaRuntimeManager {
     } catch {
       return null;
     }
+  }
+
+  supportsWorker(binary: string): boolean {
+    return dirname(binary) === join(this.#runtimeDir, "bin") && this.#readManagedVersion() === SHERPA_ONNX_VERSION;
   }
 
   getStatus(): SherpaRuntimeStatus {

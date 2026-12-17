@@ -309,6 +309,12 @@ describe("Wave 5 Host Backend", () => {
       });
       expect(httpDel.status).toBe(200);
       expect((await httpDel.json()).deleted).toBe(true);
+      const unprepared = await fetch(h.origin + VoiceRoutes.prepare, {
+        method: "POST",
+        headers: { ...h.operator, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(await unprepared.json()).toEqual({ ok: false });
       const missingModelTranscribe = await fetch(h.origin + VoiceRoutes.transcribe, {
         method: "POST",
         headers: { ...h.operator, "content-type": "application/json" },

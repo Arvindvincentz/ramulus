@@ -1,11 +1,12 @@
 // Multi-engine Speech Synthesis (TTS) for Host:
 // 1. Edge Neural Voices (zero-key default, natural CN/EN mixed pronunciation via msedge-tts)
 // 2. Local Offline Neural TTS (Kokoro v1.1 bilingual / MeloTTS / Piper via managed Sherpa-ONNX)
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LocalTtsModelSpec } from "@ramulus/core";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+import type { SherpaWorker } from "./sherpa-worker.ts";
 import type { VoiceExecFileFn } from "./stt-manager.ts";
 
 export interface SynthesizedSpeech {
@@ -165,7 +166,16 @@ function findFileMatching(dir: string, predicate: (name: string) => boolean): st
   try {
     const entries = readdirSync(dir);
     for (const name of entries) {
-      if (predicate(name)) return join(dir, name);
+      if (!predicate(name)) continue;
+      const path = join(dir, name);
+      // Some Melo archives include a Git LFS pointer beside a usable full-precision model.
+      if (
+        name.endsWith(".onnx") &&
+        statSync(path).size < 1024 &&
+        readFileSync(path, "utf8").startsWith("version https://git-lfs.github.com/spec/")
+      )
+        continue;
+      return path;
     }
   } catch {
     // ignore
@@ -180,13 +190,15 @@ function buildSherpaTtsArgs(input: {
   rate: number;
   speakerId: number;
   outputWavPath: string;
-}): string[] {
+}) {
   const { spec, modelDir, text, rate, speakerId, outputWavPath } = input;
   const clampedRate = Math.min(2.0, Math.max(0.5, Number.isFinite(rate) ? rate : 1.0));
   const lengthScale = (1 / clampedRate).toFixed(3);
   const safeSid = Math.max(0, Math.min(spec.speakerCount - 1, Math.round(speakerId)));
 
   const args: string[] = [];
+  const model: Record<string, unknown> = { numThreads: 2, provider: "cpu" };
+  let ruleFsts = "";
 
   if (spec.kind === "kokoro") {
     const modelFile =
@@ -213,6 +225,14 @@ function buildSherpaTtsArgs(input: {
     const fsts = ["phone-zh.fst", "date-zh.fst", "number-zh.fst"]
       .map((name) => join(modelDir, name))
       .filter((p) => existsSync(p));
+    model.kokoro = {
+      model: modelFile,
+      voices: voicesFile,
+      tokens: tokensFile,
+      lengthScale: Number(lengthScale),
+      lexicon: lexicons.join(","),
+    };
+    ruleFsts = fsts.join(",");
     if (fsts.length > 0) {
       args.push(`--tts-rule-fsts=${fsts.join(",")}`);
     }
@@ -232,13 +252,20 @@ function buildSherpaTtsArgs(input: {
     const fsts = ["phone.fst", "date.fst", "number.fst", "new_heteronym.fst"]
       .map((name) => join(modelDir, name))
       .filter((p) => existsSync(p));
+    model.vits = {
+      model: modelFile,
+      tokens: tokensFile,
+      lengthScale: Number(lengthScale),
+      lexicon: existsSync(lexicon) ? lexicon : "",
+    };
+    ruleFsts = fsts.join(",");
     if (fsts.length > 0) {
       args.push(`--tts-rule-fsts=${fsts.join(",")}`);
     }
   }
 
   args.push(`--sid=${safeSid}`, "--num-threads=2", `--output-filename=${outputWavPath}`, text);
-  return args;
+  return { args, config: { model, ruleFsts, maxNumSentences: 1 }, sid: safeSid };
 }
 
 export async function synthesizeWithSherpaLocal(input: {
@@ -250,11 +277,14 @@ export async function synthesizeWithSherpaLocal(input: {
   speakerId: number;
   execFileFn: VoiceExecFileFn;
   env: NodeJS.ProcessEnv;
+  worker: SherpaWorker;
+  addon: string | null;
+  signal?: AbortSignal | undefined;
 }): Promise<SynthesizedSpeech> {
   const workDir = mkdtempSync(join(tmpdir(), "ramulus-tts-"));
   const outWav = join(workDir, "out.wav");
   try {
-    const args = buildSherpaTtsArgs({
+    const { args, config, sid } = buildSherpaTtsArgs({
       spec: input.spec,
       modelDir: input.modelDir,
       text: input.text,
@@ -262,12 +292,22 @@ export async function synthesizeWithSherpaLocal(input: {
       speakerId: input.speakerId,
       outputWavPath: outWav,
     });
-    await input.execFileFn(input.ttsBin, args, {
-      env: input.env,
-      timeout: LOCAL_TTS_TIMEOUT_MS,
-      maxBuffer: 4 * 1024 * 1024,
-      windowsHide: true,
-    });
+    const generated = input.addon
+      ? await input.worker.run(
+          { addon: input.addon, env: input.env, config },
+          { output: outWav, text: input.text, sid },
+          input.signal,
+        )
+      : null;
+    input.signal?.throwIfAborted();
+    if (generated === null)
+      await input.execFileFn(input.ttsBin, args, {
+        signal: input.signal,
+        env: input.env,
+        timeout: LOCAL_TTS_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+      });
     if (!existsSync(outWav)) {
       throw new Error("Local neural TTS did not produce an audio file");
     }

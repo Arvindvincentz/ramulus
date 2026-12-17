@@ -39,6 +39,13 @@
     "ws": "catalog:",
     "zod": "catalog:"
   },
+  "optionalDependencies": {
+    "sherpa-onnx-darwin-arm64": "catalog:",
+    "sherpa-onnx-darwin-x64": "catalog:",
+    "sherpa-onnx-linux-arm64": "catalog:",
+    "sherpa-onnx-linux-x64": "catalog:",
+    "sherpa-onnx-win-x64": "catalog:"
+  },
   "devDependencies": {
     "@types/better-sqlite3": "catalog:",
     "@types/ws": "catalog:",

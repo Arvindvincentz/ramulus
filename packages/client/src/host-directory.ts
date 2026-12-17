@@ -7932,6 +7932,9 @@ export function createHostDirectoryStore(
       }
       return target.store.client.deleteTtsModel(id, signal);
     },
+    async prepareVoiceDictation(signal) {
+      return (await activePrimaryEntry()?.store.client.prepareVoiceDictation?.(signal)) ?? false;
+    },
     async transcribeVoiceAudio(input, signal) {
       const target = activePrimaryEntry();
       if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");

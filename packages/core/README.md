@@ -46,6 +46,8 @@ The Companion executor defaults to Full access at first setup on a new Host. Sav
 
 Voice contracts cover Host models for local offline speech-to-text (`VoiceSttProvider`, `VoiceTranscribeResult`, `VoiceRoutes.transcribe`) and reply synthesis.
 
+Hosts can advertise `LocalVoiceStatus.incrementalDictation`. Clients that see this flag can call `VoiceRoutes.prepare` before sending speech segments. A missing flag keeps single-upload dictation available with older Hosts.
+
 `VoiceConfig` supplies defaults when loading settings. `VoiceConfigUpdate` carries only the fields being changed, so adjusting a playback preference preserves the active transcription model.
 
 The Host advertises supported offline TTS models in `LocalVoiceStatus.ttsModels`. Qwen CustomVoice uses a named speaker from the shared preset list and an optional delivery instruction saved in the Host voice configuration. The opt-in keep-warm preference applies while Qwen is the selected, enabled local model. The Qwen streaming media type specifies mono signed 16-bit network-order samples at 24 kHz.

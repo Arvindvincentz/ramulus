@@ -1,0 +1,110 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LOCAL_TTS_MODELS } from "@ramulus/core";
+import { afterEach, expect, it, vi } from "vitest";
+import { SherpaWorker } from "./sherpa-worker.ts";
+import { synthesizeWithSherpaLocal } from "./tts-service.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+  vi.useRealTimers();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "voice-child-"));
+  dirs.push(dir);
+  const addon = join(dir, "fixture.cjs");
+  writeFileSync(
+    addon,
+    `
+    let id = 0;
+    module.exports={
+      createOfflineRecognizer(){return {}},
+      createOfflineStream(){return {id:++id}},
+      readWave(path){if(path==="exit")process.exit(1);return path},
+      acceptWaveformOffline(s, path){s.path=path},
+      decodeOfflineStream(_,s){if(s.path==="slow")Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5000)},
+      getOfflineStreamResultAsJson(s){return JSON.stringify({...s,pid:process.pid})}
+    };
+  `,
+  );
+  return { addon, env: process.env, config: { modelConfig: { tokens: "test" } } };
+}
+
+it("reuses a process with fresh streams, isolates queued audio and replaces it on a model change", async () => {
+  const options = fixture();
+  const worker = new SherpaWorker();
+  try {
+    expect(await worker.run(options)).toBe("");
+    const rows = await Promise.all(["a", "b"].map(async (wav) => JSON.parse((await worker.run(options, { wav }))!)));
+    expect(rows[0].pid).toEqual(rows[1].pid);
+    expect(rows.map((r) => [r.id, r.path])).toEqual([
+      [1, "a"],
+      [2, "b"],
+    ]);
+    options.config.modelConfig.tokens = "next";
+    const next = JSON.parse((await worker.run(options, { wav: "new" }))!);
+    expect(next.id).toBe(1);
+    expect(next.pid).not.toBe(rows[0].pid);
+    expect(await worker.run(options, { wav: "exit" })).toBeNull();
+    expect(worker.available).toBe(false);
+  } finally {
+    await worker.close();
+  }
+});
+
+it("honors active cancellation, recovers and releases an idle recognizer", async () => {
+  const options = fixture();
+  const worker = new SherpaWorker();
+  try {
+    await worker.run(options);
+    const cancel = new AbortController();
+    const job = worker.run(options, { wav: "slow" }, cancel.signal);
+    setTimeout(() => cancel.abort(), 70);
+    await expect(job).rejects.toMatchObject({ name: "AbortError" });
+    expect(worker.available).toBe(true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const a = JSON.parse((await worker.run(options, { wav: "recover" }))!);
+    vi.advanceTimersByTime(60_001);
+    const b = JSON.parse((await worker.run(options, { wav: "idle" }))!);
+    expect(a.pid).not.toBe(b.pid);
+  } finally {
+    await worker.close();
+  }
+});
+
+it("falls back to the CLI, skipping a Git LFS model pointer and forwarding cancellation", async () => {
+  const { addon } = fixture();
+  const dir = dirs[0]!;
+  writeFileSync(join(dir, "model.int8.onnx"), "version https://git-lfs.github.com/spec/v1\n");
+  writeFileSync(join(dir, "model.onnx"), "model");
+  writeFileSync(join(dir, "tokens.txt"), "hello");
+  const worker = new SherpaWorker();
+  const signal = new AbortController().signal;
+  try {
+    const result = await synthesizeWithSherpaLocal({
+      worker,
+      addon,
+      signal,
+      env: process.env,
+      ttsBin: "cli",
+      text: "hello",
+      rate: 1,
+      speakerId: 0,
+      modelDir: dir,
+      spec: LOCAL_TTS_MODELS.find((m) => m.id === "vits-melo-tts-zh_en")!,
+      execFileFn: async (_bin, args, opts) => {
+        expect(opts.signal).toBe(signal);
+        expect(args).toContain(`--vits-model=${join(dir, "model.onnx")}`);
+        const output = args.find((a) => a.startsWith("--output-filename="))!.slice("--output-filename=".length);
+        writeFileSync(output, Buffer.alloc(80));
+        return { stdout: "", stderr: "" };
+      },
+    });
+    expect(result.bytes).toHaveLength(80);
+  } finally {
+    await worker.close();
+  }
+});

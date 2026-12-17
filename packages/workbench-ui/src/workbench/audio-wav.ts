@@ -26,9 +26,22 @@ export function downsampleTo16k(samples: Float32Array, inputSampleRate: number):
 
 /** Encodes mono Float32 PCM samples into a standard RIFF/WAVE 16-bit signed PCM Blob. */
 export function encodeWavPcm16(samples: Float32Array, sampleRate = TARGET_SAMPLE_RATE): Blob {
-  const numSamples = samples.length;
-  const dataSize = numSamples * 2;
-  const buffer = new ArrayBuffer(44 + dataSize);
+  const pcm = new Uint8Array(samples.length * 2);
+  const view = new DataView(pcm.buffer);
+  for (let i = 0; i < samples.length; i++) writeSample(view, i, samples[i] ?? 0);
+  return wavFromPcm([pcm], sampleRate);
+}
+
+function writeSample(view: DataView, index: number, raw: number) {
+  const s = Math.max(-1, Math.min(1, raw));
+  view.setInt16(index * 2, s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff), true);
+}
+
+export type PcmBlock = Uint8Array<ArrayBuffer>;
+
+export function wavFromPcm(parts: readonly PcmBlock[], sampleRate = TARGET_SAMPLE_RATE): Blob {
+  const dataSize = parts.reduce((total, part) => total + part.byteLength, 0);
+  const buffer = new ArrayBuffer(44);
   const view = new DataView(buffer);
 
   const writeStr = (offset: number, str: string) => {
@@ -49,13 +62,32 @@ export function encodeWavPcm16(samples: Float32Array, sampleRate = TARGET_SAMPLE
   writeStr(36, "data");
   view.setUint32(40, dataSize, true);
 
-  let offset = 44;
-  for (let i = 0; i < numSamples; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i] ?? 0));
-    view.setInt16(offset, s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff), true);
-    offset += 2;
-  }
-  return new Blob([buffer], { type: "audio/wav" });
+  return new Blob([buffer, ...parts], { type: "audio/wav" });
+}
+
+// Track absolute sample positions so callback boundaries never duplicate or skip a fractional sample.
+// Defer interpolation across a boundary until the next block supplies its first sample.
+function createPcmEncoder(rate: number) {
+  const ratio = rate / TARGET_SAMPLE_RATE;
+  let inputCount = 0;
+  let outputCount = 0;
+  let last = 0;
+  return (samples: Float32Array): PcmBlock => {
+    const end = inputCount + samples.length;
+    const target = Math.floor((end - 1) / ratio) + 1;
+    const bytes = new Uint8Array(Math.max(0, target - outputCount) * 2);
+    const view = new DataView(bytes.buffer);
+    for (let i = 0; outputCount < target; outputCount++, i++) {
+      const pos = outputCount * ratio - inputCount;
+      const low = Math.floor(pos);
+      const fraction = pos - low;
+      const left = low < 0 ? last : (samples[low] ?? 0);
+      writeSample(view, i, Math.fround(left * (1 - fraction) + (samples[low + 1] ?? left) * fraction));
+    }
+    inputCount = end;
+    last = samples[samples.length - 1] ?? last;
+    return bytes;
+  };
 }
 
 export interface WavRecorderStats {
@@ -76,6 +108,7 @@ export interface StartWavRecorderOptions {
   audioContext?: AudioContext | null;
   /** Throttled normalized microphone amplitude callback (`0..1`) for live waveform meters. */
   onLevel?: (level: number) => void;
+  onPcm?: (pcm: PcmBlock, rms: number) => void;
   /** Maximum recording length before auto-stopping (defaults to 5 minutes). */
   maxDurationMs?: number;
   /** Called when `maxDurationMs` is reached so the UI can transition cleanly into transcription. */
@@ -150,7 +183,8 @@ export function startWavRecorder(stream: MediaStream, options: StartWavRecorderO
       sampleRate,
       Math.round((sampleRate * (options.maxDurationMs ?? DEFAULT_MAX_DURATION_MS)) / 1000),
     );
-    const chunks: Float32Array[] = [];
+    const chunks: PcmBlock[] = [];
+    const encode = createPcmEncoder(sampleRate);
     let totalLen = 0;
     let peakLevel = 0;
     let lastEmitAt = 0;
@@ -187,10 +221,10 @@ export function startWavRecorder(stream: MediaStream, options: StartWavRecorderO
       const remaining = maxSamples - totalLen;
       if (remaining > 0) {
         const take = Math.min(input.length, remaining);
-        const copy = new Float32Array(take);
-        copy.set(take === input.length ? input : input.subarray(0, take));
-        chunks.push(copy);
+        const pcm = encode(take === input.length ? input : input.subarray(0, take));
+        chunks.push(pcm);
         totalLen += take;
+        options.onPcm?.(pcm, rms);
       }
       if (totalLen >= maxSamples && !maxTriggered) {
         maxTriggered = true;
@@ -259,15 +293,9 @@ export function startWavRecorder(stream: MediaStream, options: StartWavRecorderO
       async stop(): Promise<Blob> {
         teardown();
         if (totalLen === 0) return new Blob([], { type: "audio/wav" });
-        const merged = new Float32Array(totalLen);
-        let pos = 0;
-        for (const c of chunks) {
-          merged.set(c, pos);
-          pos += c.length;
-        }
+        const blob = wavFromPcm(chunks);
         chunks.length = 0;
-        const pcm16k = downsampleTo16k(merged, sampleRate);
-        return encodeWavPcm16(pcm16k, TARGET_SAMPLE_RATE);
+        return blob;
       },
       abort(): void {
         teardown();

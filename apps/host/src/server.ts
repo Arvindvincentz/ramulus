@@ -9105,7 +9105,7 @@ export function createApp(
       },
     });
   });
-  app.post(VoiceRoutes.transcribe, limitBody(35 * 1024 * 1024), async (c) => {
+  const requireTranscription = (c: Context<HostEnv>) => {
     const accessInfo = c.get("access");
     if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
       return fail(c, 403, "human_only", "Voice transcription requires a human operator");
@@ -9114,6 +9114,16 @@ export function createApp(
     if (g && !g.capabilities.includes("read")) {
       return fail(c, 403, "forbidden", "Device grant does not include read permission");
     }
+    return null;
+  };
+  app.post(VoiceRoutes.prepare, limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const denied = requireTranscription(c);
+    if (denied) return denied;
+    return c.json({ ok: await host.voice.prepareDictation() });
+  });
+  app.post(VoiceRoutes.transcribe, limitBody(35 * 1024 * 1024), async (c) => {
+    const denied = requireTranscription(c);
+    if (denied) return denied;
     if (isMultipart(c)) {
       const form = await c.req.formData().catch(() => null);
       const file = form?.get("file");

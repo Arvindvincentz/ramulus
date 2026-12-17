@@ -22,6 +22,8 @@ Host 目录在工作区树、Agent 详情和会话读取中，为当前会话、
 
 语音 API 负责管理 Host 上用于本地离线语音转文字（`transcribeVoiceAudio`）、音频附件提取与朗读合成的模型。对于 Qwen 朗读播放，`streamQwenSpeech` 会在首个音频包到达时立即 resolve，并支持在读取响应体期间取消。文件消费者可使用 `synthesizeVoiceSpeech` 获取完整的 WAV 文件。
 
+连接兼容的 Host 时，`prepareVoiceDictation` 在识别器就绪后返回 true。客户端使用同一个 Host 连接通过 `transcribeVoiceAudio` 发送预览与定稿用的 WAV 片段。准备失败时仍可提交完整录音。
+
 Client SDK：类型化 HTTP/SSE 传输层、直连与 Relay 连接、命令发送、读模型与投影、统一 `ResourceCache`、本地优先 IndexedDB v2 缓存、`ConnectionMonitor` 以及回执匹配。
 
 E2EE 同步引擎支持按安装隔离的 Nightly 授权、按分类筛选并使用独立游标拉取、只读首次同步、单独授权推送，以及绑定确切远端版本的冲突确认。传入 `distribution: "nightly"` 后，`createCloudClient` 使用 `/v1/nightly/sync` 和 `/v1/nightly/billing/status`。服务器不支持时，客户端不会回退到 Stable/Beta 同步库。Nightly 默认暂停，重启后保留加密的冲突记录，获得上传授权后才会发送更改或删除标记。

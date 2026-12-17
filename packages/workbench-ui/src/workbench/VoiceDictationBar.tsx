@@ -2,14 +2,14 @@
 // - `VoiceDictationButton`: circular composer mic button with starting/listening/transcribing states
 // - `VoiceDictationBar`: concentric recording, live waveform, transcribing, and error-recovery dock
 //   shared by Workbench Composer, Companion Composer, and Settings › Voice live test.
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon, Kbd } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
 import { useDeviceEnvironment } from "../shell/environment.ts";
 import { formatChordText } from "../state/shortcuts.ts";
 import { useShortcutChord } from "../state/ui-store.ts";
-import { formatDictationDuration, type VoiceDictationController } from "./use-voice-dictation.ts";
+import { formatDictationDuration, useVoiceLevels, type VoiceDictationController } from "./use-voice-dictation.ts";
 
 const BAR_SLOTS = [
   { id: "w0", weight: 0.42 },
@@ -87,6 +87,15 @@ export function VoiceDictationBar({
   const isVirtualKb = env.input.keyboardMode === "virtual";
   const audioFileInputRef = useRef<HTMLInputElement>(null);
 
+  const captionRef = useRef<HTMLSpanElement>(null);
+  const levels = useVoiceLevels(voice);
+  useLayoutEffect(() => {
+    const caption = captionRef.current;
+    if (!caption || !voice.interimText) return;
+    if (!compact) caption.scrollLeft = caption.scrollWidth;
+    caption.scrollTop = caption.scrollHeight;
+  }, [voice.interimText, compact]);
+
   if (voice.phase === "idle") return null;
 
   const isListening = voice.phase === "listening";
@@ -116,7 +125,7 @@ export function VoiceDictationBar({
   const waveNode = (
     <span className="voice-wave" aria-hidden="true">
       {BAR_SLOTS.map((slot, idx) => {
-        const lvl = voice.levels[idx] ?? 0;
+        const lvl = levels[idx] ?? 0;
         const scaled = Math.max(0.18, Math.min(1, 0.18 + lvl * slot.weight * 0.92));
         return (
           <span
@@ -143,7 +152,9 @@ export function VoiceDictationBar({
       >
         {showCaption ? (
           <div className={`voice-dock-caption${voice.interimText ? " is-interim" : ""}`}>
-            <span className="voice-dock-caption-text">{statusText}</span>
+            <span ref={captionRef} className="voice-dock-caption-text">
+              {statusText}
+            </span>
           </div>
         ) : null}
         <div className="voice-dock-row">
@@ -240,7 +251,9 @@ export function VoiceDictationBar({
         )}
       </div>
 
-      <span className={`voice-dock-text${voice.interimText ? " is-interim" : ""}`}>{statusText}</span>
+      <span ref={captionRef} className={`voice-dock-text${isListening && voice.interimText ? " is-interim" : ""}`}>
+        {statusText}
+      </span>
 
       {!isError && targetBadge ? (
         <span className="voice-dock-target" title={targetBadge}>

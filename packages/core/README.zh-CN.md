@@ -46,6 +46,8 @@ Companion 设置与 Host 调度共享 `companion.ts` 中的执行器选择规则
 
 语音契约涵盖 Host 本地离线语音转文字模型（`VoiceSttProvider`、`VoiceTranscribeResult`、`VoiceRoutes.transcribe`）以及回复语音合成。
 
+Host 可通过 `LocalVoiceStatus.incrementalDictation` 声明支持增量听写。客户端在此标志开启时可先调用 `VoiceRoutes.prepare`，再分段发送语音。旧版 Host 缺少该标志时仍可整段上传。
+
 加载配置时由 `VoiceConfig` 提供默认值。`VoiceConfigUpdate` 仅携带发生变更的字段，因此调整播放偏好不会覆盖当前启用的转写模型。
 
 Host 在 `LocalVoiceStatus.ttsModels` 中声明支持的离线 TTS 模型。Qwen CustomVoice 使用共享预设列表中的具名音色，并支持保存在 Host 语音配置中的可选表达指令。当 Qwen 是当前选中且启用的本地模型时，可选的常驻预热偏好生效。Qwen 流式媒体类型约定为 24 kHz、单声道、有符号 16 位网络字节序采样。

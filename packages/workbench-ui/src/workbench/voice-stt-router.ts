@@ -226,13 +226,18 @@ export type ResolvedVoicePlan =
       readiness: HostSttReadiness;
     };
 
-export function selectVoicePlanFromStatuses(input: {
+// A missing key means the probe is pending. A null value is a completed, unsuccessful probe.
+function selectVoicePlanFromStatuses(input: {
   candidates: readonly VoiceHostCandidate[];
   primary: VoiceHostCandidate | null;
   statuses: ReadonlyMap<string, LocalVoiceStatus | null>;
   hasBrowserSpeech: boolean;
-}): ResolvedVoicePlan {
+}): ResolvedVoicePlan | { kind: "pending"; key: string } {
   const { candidates, primary, statuses, hasBrowserSpeech } = input;
+  // The owning Host controls the provider even when another Host ranks higher for transcription.
+  if (primary && !statuses.has(primary.key) && candidates.some((c) => c.key === primary.key)) {
+    return { kind: "pending", key: primary.key };
+  }
   const primaryStatus = primary ? (statuses.get(primary.key) ?? null) : null;
   const primaryReadiness = inspectHostSttReadiness(primaryStatus);
 
@@ -250,6 +255,7 @@ export function selectVoicePlanFromStatuses(input: {
   if (primaryReadiness.provider !== "os_dictation") {
     for (const candidate of candidates) {
       if (typeof candidate.client.transcribeVoiceAudio !== "function") continue;
+      if (!statuses.has(candidate.key)) return { kind: "pending", key: candidate.key };
       const st = statuses.get(candidate.key) ?? null;
       if (!st) continue;
       const readiness = inspectHostSttReadiness(st);
@@ -277,6 +283,7 @@ export function selectVoicePlanFromStatuses(input: {
   } | null = null;
   let anyStatus = false;
   for (const candidate of candidates) {
+    if (!statuses.has(candidate.key)) return { kind: "pending", key: candidate.key };
     const st = statuses.get(candidate.key) ?? null;
     if (!st) continue;
     anyStatus = true;
@@ -315,7 +322,7 @@ export function selectVoicePlanFromStatuses(input: {
   };
 }
 
-/** Synchronously checks cached Host voice statuses (returns null if any live candidate cache is cold). */
+/** Stay inside the mic gesture when no missing status could change the selected plan. */
 export function peekVoiceDictationPlan(input: {
   hostStore: HostStore;
   workspaceId?: string | undefined;
@@ -324,29 +331,16 @@ export function peekVoiceDictationPlan(input: {
   hasBrowserSpeech: boolean;
 }): ResolvedVoicePlan | null {
   const { candidates, primary } = resolveVoiceHostCandidates(input);
-  if (candidates.length === 0) {
-    return selectVoicePlanFromStatuses({
-      candidates,
-      primary,
-      statuses: new Map(),
-      hasBrowserSpeech: input.hasBrowserSpeech,
-    });
-  }
   const statuses = new Map<string, LocalVoiceStatus | null>();
   for (const cand of candidates) {
     const cached = peekCachedVoiceStatus(cand.client);
-    if (!cached) return null;
-    statuses.set(cand.key, cached);
+    if (cached) statuses.set(cand.key, cached);
   }
-  return selectVoicePlanFromStatuses({
-    candidates,
-    primary,
-    statuses,
-    hasBrowserSpeech: input.hasBrowserSpeech,
-  });
+  const plan = selectVoicePlanFromStatuses({ candidates, primary, statuses, hasBrowserSpeech: input.hasBrowserSpeech });
+  return plan.kind === "pending" ? null : plan;
 }
 
-/** Fetches (or reuses cached) voice statuses across live candidate Hosts in parallel and resolves the best target. */
+/** Probe in parallel, awaiting only the preferences and higher-priority candidates needed for selection. */
 export async function resolveVoiceDictationPlan(input: {
   hostStore: HostStore;
   workspaceId?: string | undefined;
@@ -356,21 +350,26 @@ export async function resolveVoiceDictationPlan(input: {
   force?: boolean;
 }): Promise<ResolvedVoicePlan> {
   const { candidates, primary } = resolveVoiceHostCandidates(input);
-  const entries = await Promise.all(
-    candidates.map(async (cand) => {
-      const status = await primeHostVoiceStatus(
-        cand.client,
-        input.force !== undefined ? { force: input.force } : undefined,
-      );
-      return [cand.key, status] as const;
-    }),
-  );
-  return selectVoicePlanFromStatuses({
-    candidates,
-    primary,
-    statuses: new Map(entries),
-    hasBrowserSpeech: input.hasBrowserSpeech,
-  });
+  const options = input.force !== undefined ? { force: input.force } : undefined;
+  const probes = new Map<string, Promise<LocalVoiceStatus | null>>();
+  for (const candidate of candidates) {
+    // A backup may still be running after we return, including when a client throws synchronously.
+    probes.set(
+      candidate.key,
+      primeHostVoiceStatus(candidate.client, options).catch(() => null),
+    );
+  }
+  const statuses = new Map<string, LocalVoiceStatus | null>();
+  for (;;) {
+    const plan = selectVoicePlanFromStatuses({
+      candidates,
+      primary,
+      statuses,
+      hasBrowserSpeech: input.hasBrowserSpeech,
+    });
+    if (plan.kind !== "pending") return plan;
+    statuses.set(plan.key, (await probes.get(plan.key)) ?? null);
+  }
 }
 
 /** Pre-warms voice status caches for active candidate Hosts in the background without blocking UI. */

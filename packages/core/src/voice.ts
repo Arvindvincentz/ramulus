@@ -174,6 +174,8 @@ export const VoiceConfigUpdate = voiceConfigFields.partial();
 export type VoiceConfigUpdate = z.infer<typeof VoiceConfigUpdate>;
 
 export const LocalVoiceStatus = z.object({
+  /** Host supports preparing a reusable recognizer before local PCM dictation. */
+  incrementalDictation: z.boolean().optional(),
   config: VoiceConfig,
   models: z.array(LocalSttModelStatus),
   ttsModels: z.array(LocalTtsModelStatus).default([]),
@@ -377,6 +379,7 @@ export const LOCAL_TTS_MODELS: readonly LocalTtsModelSpec[] = [
 ];
 
 export const VoiceRoutes = {
+  prepare: "/api/voice/prepare",
   status: "/api/voice/status",
   config: "/api/voice/config",
   installRuntime: "/api/voice/runtime/install",

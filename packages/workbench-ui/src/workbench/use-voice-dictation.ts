@@ -8,7 +8,7 @@
 // - Diagnoses insecure HTTP, missing model/engine, denied mic, and Chrome cloud `network` errors cleanly
 // - Offers audio-file upload/capture fallback even when plain HTTP blocks live getUserMedia
 import type { VoiceTranscribeResult } from "@ramulus/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostStore } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -22,6 +22,7 @@ import {
   startWavRecorder,
   type WavRecorderHandle,
 } from "./audio-wav.ts";
+import { type IncrementalDictation, startIncrementalDictation } from "./incremental-dictation.ts";
 import {
   invalidateCachedVoiceStatus,
   peekVoiceDictationPlan,
@@ -86,7 +87,7 @@ export interface VoiceDictationController {
   targetModelLabel: string | null;
   isRemoteTarget: boolean;
   elapsedMs: number;
-  levels: readonly number[];
+  meter: ReturnType<typeof createVoiceMeter>;
   interimText: string;
   bargeInActive: boolean;
   silenceWarning: boolean;
@@ -101,6 +102,31 @@ export interface VoiceDictationController {
 
 const WAVE_BAR_COUNT = 15;
 const IDLE_LEVELS: readonly number[] = Object.freeze(new Array<number>(WAVE_BAR_COUNT).fill(0));
+
+// Only waveform consumers need a render for each audio block. Keep the editor and draft
+// subscriptions out of this high-frequency path.
+function createVoiceMeter() {
+  let levels = IDLE_LEVELS;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    snapshot: () => levels,
+    update(value?: number) {
+      levels = value === undefined ? IDLE_LEVELS : [...levels.slice(1), value];
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+export function useVoiceLevels({ meter }: VoiceDictationController) {
+  return useSyncExternalStore(meter.subscribe, meter.snapshot, () => IDLE_LEVELS);
+}
+
 const SILENCE_HINT_AFTER_MS = 4_500;
 const STREAM_WS_HANDSHAKE_TIMEOUT_MS = 1_500;
 const STREAM_WS_FLUSH_TIMEOUT_MS = 1_500;
@@ -323,7 +349,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   const [targetModelLabel, setTargetModelLabel] = useState<string | null>(null);
   const [isRemoteTarget, setIsRemoteTarget] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [levels, setLevels] = useState<readonly number[]>(IDLE_LEVELS);
+  const [meter] = useState(createVoiceMeter);
   const [interimText, setInterimText] = useState("");
   const [bargeInActive, setBargeInActive] = useState(false);
   const [silenceWarning, setSilenceWarning] = useState(false);
@@ -345,6 +371,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   const streamSessionRef = useRef<StreamSessionHandle | null>(null);
   const bargeInTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wavRecorderRef = useRef<WavRecorderHandle | null>(null);
+  const dictationRef = useRef<IncrementalDictation | null>(null);
   const wavMetaRef = useRef<{ candidate: VoiceHostCandidate; language: string; modelLabel: string | null } | null>(
     null,
   );
@@ -361,7 +388,6 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   const listeningSinceRef = useRef<number>(0);
   const hadVoiceActivityRef = useRef(false);
   const hasRealMeterRef = useRef(false);
-  const levelRingRef = useRef<number[]>(new Array<number>(WAVE_BAR_COUNT).fill(0));
   const finishRef = useRef<() => void>(() => {});
 
   const releaseWakeLock = useCallback(() => {
@@ -506,6 +532,8 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         }
       }
 
+      dictationRef.current?.cancel();
+      dictationRef.current = null;
       const wav = wavRecorderRef.current;
       wavRecorderRef.current = null;
       wavMetaRef.current = null;
@@ -550,12 +578,11 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   );
 
   const resetVisuals = useCallback(() => {
-    levelRingRef.current = new Array<number>(WAVE_BAR_COUNT).fill(0);
-    setLevels(IDLE_LEVELS);
+    meter.update();
     setInterimText("");
     setBargeInActive(false);
     setSilenceWarning(false);
-  }, []);
+  }, [meter]);
 
   // Pre-warm Host voice status so clicking Mic starts synchronously inside user activation (critical for Safari/iOS/remote).
   useEffect(() => {
@@ -607,7 +634,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     const id = window.setInterval(() => {
       if (!mountedRef.current) return;
       const elapsed = Math.max(0, Date.now() - startedAtRef.current);
-      setElapsedMs(elapsed);
+      setElapsedMs(Math.floor(elapsed / 1000) * 1000);
       if (hasRealMeterRef.current && !hadVoiceActivityRef.current && elapsed >= SILENCE_HINT_AFTER_MS) {
         setSilenceWarning(true);
       }
@@ -619,18 +646,17 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     };
   }, [acquireWakeLock, phase, releaseWakeLock]);
 
-  const pushAudioLevel = useCallback((rawLevel: number) => {
-    if (!mountedRef.current) return;
-    if (rawLevel > 0.045) {
-      hadVoiceActivityRef.current = true;
-      setSilenceWarning((prev) => (prev ? false : prev));
-    }
-    const prev = levelRingRef.current;
-    const next = prev.slice(1);
-    next.push(rawLevel);
-    levelRingRef.current = next;
-    setLevels(next);
-  }, []);
+  const pushAudioLevel = useCallback(
+    (rawLevel: number) => {
+      if (!mountedRef.current) return;
+      if (rawLevel > 0.045 && !hadVoiceActivityRef.current) {
+        hadVoiceActivityRef.current = true;
+        setSilenceWarning((prev) => (prev ? false : prev));
+      }
+      meter.update(rawLevel);
+    },
+    [meter],
+  );
 
   const failWith = useCallback((errState: VoiceDictationErrorState) => {
     if (!mountedRef.current) return;
@@ -640,7 +666,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   }, []);
 
   const submitRecording = useCallback(
-    (rec: RetainedRecording, sessionId: number) => {
+    (rec: RetainedRecording, sessionId: number, dictation?: IncrementalDictation | null) => {
       const transcribe = rec.candidate.client.transcribeVoiceAudio;
       if (!transcribe) {
         failWith({
@@ -666,15 +692,25 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       setMode("host_model");
       setPhase("transcribing");
 
-      void transcribe(
-        {
-          audioBlob: rec.blob,
-          mime: rec.mime,
-          fileName: rec.fileName,
-          ...(rec.language && rec.language !== "auto" ? { language: rec.language } : {}),
-        },
-        ctrl.signal,
-      )
+      const complete = async () => {
+        if (dictation) {
+          const result = await dictation.finish().catch(() => null);
+          dictation.cancel();
+          if (dictationRef.current === dictation) dictationRef.current = null;
+          ctrl.signal.throwIfAborted();
+          if (result) return result;
+        }
+        return transcribe(
+          {
+            audioBlob: rec.blob,
+            mime: rec.mime,
+            fileName: rec.fileName,
+            ...(rec.language && rec.language !== "auto" ? { language: rec.language } : {}),
+          },
+          ctrl.signal,
+        );
+      };
+      void complete()
         .then((res) => {
           if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
           transcribeAbortRef.current = null;
@@ -984,8 +1020,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       mediaStreamRef.current = stream;
       startedAtRef.current = Date.now();
       hadVoiceActivityRef.current = false;
-      levelRingRef.current = new Array<number>(WAVE_BAR_COUNT).fill(0);
-      setLevels(IDLE_LEVELS);
+      meter.update();
       setElapsedMs(0);
       setSilenceWarning(false);
       setError(null);
@@ -996,7 +1031,21 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       // Prefer direct 16kHz PCM16 WAV capture (zero ffmpeg dependency on Host) on local/LAN/Tailscale when Web Audio is running.
       let ctxForWav = preAudioCtx;
       if (ctxForWav && ctxForWav.state === "suspended" && typeof ctxForWav.resume === "function") {
-        await ctxForWav.resume().catch(() => {});
+        // Some browsers leave resume pending without a trusted gesture. Let MediaRecorder
+        // take over instead of keeping the microphone in "starting" indefinitely.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          ctxForWav.resume().catch(() => {}),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 500);
+          }),
+        ]);
+        clearTimeout(timer);
+        if (!mountedRef.current || sessionSeqRef.current !== sessionId) {
+          closeAudioContextQuietly(ctxForWav);
+          stopMediaStream(stream);
+          return;
+        }
       }
       const canUseWav = !preferCompressedForRelay && (!ctxForWav || ctxForWav.state === "running");
 
@@ -1285,11 +1334,22 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         ? startWavRecorder(stream, {
             audioContext: ctxForWav,
             onLevel: pushAudioLevel,
+            onPcm: (pcm, rms) => dictationRef.current?.append(pcm, rms),
             onMaxDuration: () => finishRef.current(),
           })
         : null;
 
       if (wavRec) {
+        const model = plan.readiness.activeModel;
+        if (
+          plan.status.incrementalDictation &&
+          model?.engine === "sherpa_onnx" &&
+          plan.candidate.client.getRouteKind?.() !== "relay"
+        ) {
+          dictationRef.current = startIncrementalDictation(plan.candidate.client, language, model.id, (text) => {
+            if (mountedRef.current && sessionSeqRef.current === sessionId) setInterimText(text);
+          });
+        }
         hasRealMeterRef.current = true;
         wavRecorderRef.current = wavRec;
         wavMetaRef.current = { candidate: plan.candidate, language, modelLabel };
@@ -1416,6 +1476,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       cleanupHardware,
       detachTrackEndedGuard,
       failWith,
+      meter,
       pushAudioLevel,
       resetVisuals,
       startBrowserRecognition,
@@ -1630,7 +1691,9 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         .then((wavBlob) => {
           stopMediaStream(stoppedStream);
           if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
-          if (wavBlob.size <= 44 || stats.sampleCount === 0 || !meta) {
+          if (wavBlob.size <= 44 || stats.sampleCount === 0 || stats.peakLevel === 0 || !meta) {
+            dictationRef.current?.cancel();
+            dictationRef.current = null;
             failWith({
               code: "empty_audio",
               message: t("chat.dictateEmptyAudio"),
@@ -1652,6 +1715,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
               modelLabel: meta.modelLabel,
             },
             sessionId,
+            dictationRef.current,
           );
         })
         .catch((err) => {
@@ -1851,7 +1915,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     targetModelLabel,
     isRemoteTarget,
     elapsedMs,
-    levels,
+    meter,
     interimText,
     bargeInActive,
     silenceWarning,

@@ -15,7 +15,12 @@ import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { createWorkbenchActions } from "./actions.tsx";
 import { Composer } from "./Composer.tsx";
 import { workbenchDest } from "./index.tsx";
-import { invalidateCachedVoiceStatus, resolveVoiceDictationPlan } from "./voice-stt-router.ts";
+import {
+  invalidateCachedVoiceStatus,
+  notifyVoiceStatusUpdated,
+  peekVoiceDictationPlan,
+  resolveVoiceDictationPlan,
+} from "./voice-stt-router.ts";
 
 function makeVoiceStatus(overrides: Partial<LocalVoiceStatus> = {}): LocalVoiceStatus {
   return {
@@ -147,6 +152,55 @@ describe("Remote & Multi-Host Voice Dictation", () => {
     vi.unstubAllGlobals();
     Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
     Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+  });
+
+  it("starts with a ready local model while a backup is pending, but waits for the owner's preference", async () => {
+    const local = createFixtureClient({ script: false, latencyMs: 0 });
+    const remote = createFixtureClient({ script: false, latencyMs: 0 });
+    const sources = [
+      { key: "local", local: true, enabled: true, connection: "live" },
+      { key: "remote", local: false, enabled: true, connection: "live" },
+    ];
+    const hostStore = {
+      client: local,
+      directory: {
+        clientForHost: (key: string) => (key === "local" ? local : remote),
+        sourceForWorkspace: () => sources[1],
+      },
+      getState: () => ({ connection: "live", hostSources: sources }),
+    } as unknown as ReturnType<typeof createHostStore>;
+    const input = { hostStore, hasBrowserSpeech: true };
+    const owned = { ...input, workspaceId: "remote~w1" };
+    const status = makeVoiceStatus();
+    const getLocal = vi.spyOn(local, "getVoiceStatus").mockResolvedValue(status);
+    let finishRemote!: (value: LocalVoiceStatus) => void;
+    const getRemote = vi.spyOn(remote, "getVoiceStatus").mockReturnValue(
+      new Promise((resolve) => {
+        finishRemote = resolve;
+      }),
+    );
+    try {
+      notifyVoiceStatusUpdated(local, status);
+      expect(peekVoiceDictationPlan(input)).toMatchObject({ kind: "host_model", candidate: { key: "local" } });
+      expect(peekVoiceDictationPlan(owned)).toBeNull();
+      invalidateCachedVoiceStatus(local);
+      const ownerPlan = resolveVoiceDictationPlan(owned);
+      await expect(resolveVoiceDictationPlan(input)).resolves.toMatchObject({
+        kind: "host_model",
+        candidate: { key: "local" },
+      });
+      expect(getLocal).toHaveBeenCalledTimes(1);
+      expect(getRemote).toHaveBeenCalledTimes(1);
+      finishRemote({ ...status, config: { ...status.config, sttProvider: "os_dictation", language: "ja" } });
+      await expect(ownerPlan).resolves.toMatchObject({ kind: "os_dictation", language: "ja" });
+      invalidateCachedVoiceStatus(local);
+      expect(peekVoiceDictationPlan(owned)).toMatchObject({ kind: "os_dictation", language: "ja" });
+      expect(peekVoiceDictationPlan(input)).toBeNull();
+    } finally {
+      finishRemote(status);
+      local.dispose();
+      remote.dispose();
+    }
   });
 
   it("routes STT automatically to a connected Remote Host when Local Host has no model installed", async () => {

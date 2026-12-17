@@ -1014,6 +1014,7 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
         calls.push({ url, method, auth, body });
 
         if (url.endsWith("/api/voice/status")) return Response.json(sampleVoiceStatus);
+        if (url.endsWith("/api/voice/prepare")) return Response.json({ ok: true });
         if (url.endsWith("/api/voice/config")) {
           return Response.json({ ...sampleVoiceConfig, mirror: "cn_mirror", ttsRate: 1.25 });
         }
@@ -1056,6 +1057,7 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
     });
 
     await expect(client.getVoiceStatus!()).resolves.toEqual(sampleVoiceStatus);
+    await expect(client.prepareVoiceDictation!()).resolves.toBe(true);
     await expect(client.updateVoiceConfig!({ mirror: "cn_mirror", ttsRate: 1.25 })).resolves.toEqual({
       ...sampleVoiceConfig,
       mirror: "cn_mirror",
@@ -1088,6 +1090,7 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
 
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       "GET http://127.0.0.1:4317/api/voice/status",
+      "POST http://127.0.0.1:4317/api/voice/prepare",
       "PUT http://127.0.0.1:4317/api/voice/config",
       "POST http://127.0.0.1:4317/api/voice/runtime/install",
       "POST http://127.0.0.1:4317/api/voice/models/sensevoice-small-int8/download",

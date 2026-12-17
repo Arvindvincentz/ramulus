@@ -2138,7 +2138,16 @@
   color: var(--secondary);
   line-height: 1.4;
 }
+.voice-dock:has(> .voice-dock-text.is-interim) {
+  flex-wrap: wrap;
+}
 .voice-dock-text.is-interim {
+  order: -1;
+  flex: 0 0 100%;
+  max-height: 2lh;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
   color: var(--text);
   font-weight: var(--weight-medium);
 }
@@ -2253,6 +2262,12 @@
 .voice-dock-caption.is-interim {
   color: var(--text);
   font-weight: var(--weight-medium);
+}
+.voice-dock-caption.is-interim .voice-dock-caption-text {
+  display: block;
+  max-height: 2lh;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .voice-dock-row {
   display: flex;

@@ -131,27 +131,30 @@ export function pickBestSystemVoice(
 }
 
 /** Splits cleaned speech prose into natural sentence chunks for fast time-to-first-audio and reliable Chromium TTS. */
-function splitSpeechChunks(plain: string, maxChars = 320): string[] {
+export function splitSpeechChunks(plain: string, maxChars = 320, openingChars = maxChars): string[] {
   const trimmed = plain.trim();
   if (!trimmed) return [];
-  if (trimmed.length <= maxChars) return [trimmed];
+  let limit = Math.min(maxChars, openingChars);
 
   const chunks: string[] = [];
   let rest = trimmed;
-  while (rest.length > maxChars) {
-    const slice = rest.slice(0, maxChars);
+  while (rest.length > limit) {
+    const slice = rest.slice(0, limit);
     let cut = -1;
     for (const sep of ["。", "！", "？", ". ", "! ", "? ", "；", "; ", "，", ", ", " "]) {
       const idx = slice.lastIndexOf(sep);
-      if (idx >= Math.floor(maxChars * 0.35)) {
+      if (idx >= Math.floor(limit * 0.35)) {
         cut = idx + sep.length;
         break;
       }
     }
-    if (cut <= 0) cut = maxChars;
+    if (cut <= 0) cut = limit;
+    if (/[\uD800-\uDBFF]/.test(rest[cut - 1] ?? "")) cut++;
     const part = rest.slice(0, cut).trim();
     if (part) chunks.push(part);
     rest = rest.slice(cut).trim();
+    // Grow gradually so synthesis of the next paragraph can keep up with a short first clip.
+    limit = Math.min(maxChars, limit * 2);
   }
   if (rest) chunks.push(rest);
   return chunks;
@@ -436,7 +439,11 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
   const provider = effectiveConfig?.ttsProvider ?? (client?.synthesizeVoiceSpeech ? "edge_neural" : "system");
 
   const useQwen = provider === "local_neural" && effectiveConfig?.ttsLocalModelId === QWEN_TTS_MODEL_ID;
-  let chunks = splitSpeechChunks(plain, useQwen ? 80 : 320);
+  const local = provider === "local_neural";
+  const cjk = detectSpeechLang(plain) !== "en-US";
+  const maxChars = useQwen ? 80 : local && cjk ? 96 : 320;
+  const opening = provider === "system" ? maxChars : cjk ? 32 : 96;
+  let chunks = splitSpeechChunks(plain, maxChars, opening);
   if (useQwen && typeof Intl.Segmenter === "function") {
     const [opening] = new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(plain);
     if (opening && opening.segment.length <= 48 && opening.segment.length < plain.length) {
@@ -469,6 +476,7 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
 
   void (async () => {
     let nextPromise: ReturnType<typeof synthesizeChunk> | null = null;
+    let played = 0;
     try {
       const streamQwenSpeech = client.streamQwenSpeech?.bind(client);
       const isRelayRoute = client.getRouteKind?.() === "relay";
@@ -496,6 +504,7 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
 
           setSpeechState({ id: entryId, loading: false });
           await playBlobAudio(audio.blob, sessionSeq, ctrl.signal);
+          played++;
         }
       }
       if (speechSessionSeq === sessionSeq) {
@@ -513,7 +522,7 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
       }
       // Graceful fallback to repaired language-aware system speechSynthesis.
       onFallback?.();
-      speakWithSystemSpeech(entryId, chunks, effectiveConfig, sessionSeq, onUnsupported);
+      speakWithSystemSpeech(entryId, chunks.slice(played), effectiveConfig, sessionSeq, onUnsupported);
     }
   })();
 }
