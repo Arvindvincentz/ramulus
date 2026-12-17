@@ -368,32 +368,32 @@ export function runNightlyAlert({
   if (event === "schedule") {
     const deadline = nightlyDeadlineStatus(summary[0], now);
     summary.push(
-      `### 08:00 SGT Nightly deadline\n\n- Date: \`${deadline.day}\`\n- Status: \`${deadline.state}\`\n${deadline.row ? `- Evidence: ${deadline.row}\n` : ""}`,
+      `### Scheduled Nightly deadline\n\n- Date: \`${deadline.day}\`\n- Status: \`${deadline.state}\`\n${deadline.row ? `- Evidence: ${deadline.row}\n` : ""}`,
     );
     if (deadline.state === "missed") {
       const body = [
-        `Nightly did not produce a completed scheduled result by 08:00 SGT on ${deadline.day}.`,
+        `Nightly did not produce a completed scheduled result by the deadline for ${deadline.day}.`,
         "",
         "The 14-day evidence table is attached below. Check the Nightly run, qualification, packaging, and public-check jobs before taking manual action.",
         "",
         summary[0],
       ].join("\n");
       recordFailure(body, MISSED_ISSUE_TITLE);
-      summary.push("The 08:00 SGT deadline was missed; the tracking issue was opened or updated.");
+      summary.push("The scheduled deadline was missed. Updated the tracking issue.");
     } else if (deadline.state === "clear") {
       const latestSha = api("commits/main")?.sha || "unknown";
       recordRecovery(
         {
           head_sha: latestSha,
-          run_attempt: "08:00 SGT",
+          run_attempt: "scheduled",
           html_url: `https://github.com/${repo}/actions/workflows/nightly.yml`,
         },
-        "the 08:00 SGT evidence check passed",
+        "the scheduled evidence check passed",
         MISSED_ISSUE_TITLE,
       );
-      summary.push("The 08:00 SGT check found a known Nightly result.");
+      summary.push("The scheduled check found a known Nightly result.");
     } else {
-      throw new Error("Nightly deadline check ran before 08:00 SGT");
+      throw new Error("Nightly deadline check lacks a terminal result");
     }
     if (history) {
       const mainSha = api("commits/main")?.sha;
@@ -589,7 +589,7 @@ if (import.meta.main) {
       rerunFailedJobs: (runId) =>
         runGh(["api", "--method", "POST", `repos/${repo}/actions/runs/${runId}/rerun-failed-jobs`], token),
     });
-    if (output.includes("The 08:00 SGT deadline was missed")) process.exitCode = 1;
+    if (output.includes("The scheduled deadline was missed")) process.exitCode = 1;
   } catch (error) {
     output = `### Nightly recovery alert\n\nStatus processing failed closed: ${String(error.message || "GitHub API error").replace(/[\r\n]/g, " ")}\n`;
     process.exitCode = 1;

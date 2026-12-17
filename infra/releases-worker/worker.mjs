@@ -1,3 +1,4 @@
+import { githubDownloads } from "./nightly-github.mjs";
 // Cloudflare Worker for `releases.ramulus.dev`.
 // Phase 1: serves `channels.json` / `stable.json` / `beta.json` from Cloudflare KV (falling back
 // to the latest GitHub Release if KV has not been populated yet) and 302-redirects `/download/*`
@@ -117,7 +118,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === "/download/stable" || path === "/download/stable/") return Response.redirect("https://ramulus.dev/download/", 302);
-    if (path === "/nightly" || path.startsWith("/nightly/")) return serveNightly(request, env.NIGHTLY_R2);
+    if (path === "/nightly" || path.startsWith("/nightly/")) return serveNightly(request, env.NIGHTLY_STORE ?? githubDownloads());
 
     if (path === "/channels.json" || path === "/stable.json" || path === "/beta.json") {
       const manifest = await readChannels(env);

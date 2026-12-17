@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +15,7 @@ import {
   nightlyOrigin,
   validateManifest,
 } from "../infra/releases-worker/nightly.mjs";
+import { githubDownloads } from "../infra/releases-worker/nightly-github.mjs";
 import webWorker from "../infra/releases-worker/nightly-web.mjs";
 import { hostedNightlyOrigin, webRequired } from "../infra/releases-worker/nightly-web-assets.mjs";
 import worker from "../infra/releases-worker/worker.mjs";
@@ -29,8 +29,9 @@ import {
   withdraw,
 } from "./release-nightly.mjs";
 import { alreadyVerified, buildSequence, requireTrustedRun } from "./release-nightly-cli.mjs";
+import { githubStore } from "./release-nightly-github.mjs";
 import { checkPublicNightly } from "./release-nightly-probe.mjs";
-import { fingerprint, json, localStore, r2Store, sha256 } from "./release-nightly-store.mjs";
+import { fingerprint, json, localStore, sha256 } from "./release-nightly-store.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
 const epoch = Date.parse("2026-12-20T20:12:00.000Z");
@@ -91,7 +92,7 @@ test("Nightly shares a verified pointer for hosted Web, downloads and rollback",
   const { build, root, store, get, bucket } = await fixture(t);
   const { RAMULUS_URLS } = await import("../packages/core/src/official-urls.ts");
   const site = (path, init) =>
-    webWorker.fetch(new Request(new URL(path, RAMULUS_URLS.webAppNightly), init), { NIGHTLY_R2: bucket });
+    webWorker.fetch(new Request(new URL(path, RAMULUS_URLS.webAppNightly), init), { NIGHTLY_STORE: bucket });
   const transport = (url, init) => (new URL(url).origin === hostedNightlyOrigin ? site(url, init) : get(url, init));
   assert.equal(RAMULUS_URLS.webAppNightly, hostedNightlyOrigin);
   assert.equal(RAMULUS_URLS.downloadNightly, nightlyOrigin);
@@ -246,7 +247,7 @@ async function fixture(t) {
     },
   };
   const get = (path, init = {}) =>
-    worker.fetch(new Request(new URL(path, nightlyOrigin), init), { NIGHTLY_R2: bucket });
+    worker.fetch(new Request(new URL(path, nightlyOrigin), init), { NIGHTLY_STORE: bucket });
   return { store, root, build, get, bucket };
 }
 
@@ -381,6 +382,7 @@ test("the read-only Worker pins all platforms, supports resume, language selecti
   const one = await build(1);
   await one.publish();
   const en = await (await get("")).text();
+  assert.ok(en.includes('<a href="https://ramulus.dev/download/">Download stable Ramulus</a>'));
   assert.match(en, /Check &lt;new&gt; UI &amp; updates/);
   assert.match(en, /Download .dmg/);
   assert.match(await (await get("", { headers: { "Accept-Language": "zh-CN" } })).text(), /下载 .dmg/);
@@ -555,88 +557,187 @@ test("a verified reservation survives seven-day cleanup until the artifact retry
   await assert.rejects(expired.publish(), /Unallocated/);
 });
 
-test("R2 requests require a conditional create or literal ETag, verify stored bytes and retry failed cleanup", async (t) => {
-  const { root } = await fixture(t);
-  const objects = new Map();
-  const env = {
-    CLOUDFLARE_ACCOUNT_ID: "f".repeat(32),
-    NIGHTLY_BUCKET: "nightly-trial",
-    AWS_ACCESS_KEY_ID: "unused",
-    AWS_SECRET_ACCESS_KEY: "unused",
-  };
-  assert.throws(() => r2Store({}), /dedicated Nightly/);
-  const store = r2Store(env, (bin, args, options) => {
-    assert.equal(bin, "aws");
-    assert.equal(args[0], "s3api");
-    const get = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
-    assert.equal(get("--bucket"), env.NIGHTLY_BUCKET);
-    assert.equal(get("--endpoint-url"), `https://${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`);
-    assert.equal(options.env.AWS_REQUEST_CHECKSUM_CALCULATION, "when_required");
-    const key = get("--key");
-    const previous = objects.get(key);
-    function fail(stderr) {
-      throw Object.assign(new Error("test error"), { stderr, status: 1 });
-    }
-    switch (args[1]) {
-      case "get-object":
-        if (!previous) fail("(NoSuchKey)");
-        writeFileSync(args.at(-1), previous.bytes);
-        return JSON.stringify({ ETag: previous.tag, Metadata: { sha256: previous.digest } });
-      case "put-object": {
-        if (get("--if-match")) {
-          assert.equal(key, indexKey);
-          if (get("--if-match") !== previous?.tag) fail("(PreconditionFailed)");
-        } else {
-          assert.equal(get("--if-none-match"), "*");
-          if (previous) fail("(412)");
-        }
-        const bytes = readFileSync(get("--body"));
-        const digest = sha256(bytes);
-        assert.equal(get("--metadata"), `sha256=${digest}`);
-        const tag = `"${digest.slice(0, 32)}"`;
-        objects.set(key, { bytes, tag, digest });
-        return JSON.stringify({ ETag: tag });
+test("the distribution repository seals complete prereleases before promoting downloads and Web", async (t) => {
+  assert.throws(() => githubStore({}), /token/);
+  const { build } = await fixture(t);
+  const one = await build(1, { hostedWeb: true });
+  let blob,
+    release,
+    corrupt = false,
+    interrupted = true;
+  const files = new Map();
+  const reply = (data) => Response.json(data);
+  const missing = () => new Response(null, { status: 404 });
+  const cdn = "https://release-assets.githubusercontent.com/";
+  async function transport(input, init) {
+    const url = new URL(input);
+    const { pathname, hostname } = url;
+    if (hostname === "api.github.com" || hostname === "uploads.github.com") {
+      assert.equal(init.headers.authorization, "Bearer scoped");
+      assert.equal(init.redirect, pathname.includes("/releases/assets/") ? "manual" : "error");
+      assert.ok(pathname.startsWith("/repos/ramulus-ai/nightly/"));
+      const path = pathname.slice("/repos/ramulus-ai/nightly/".length);
+      if (path === "commits") return reply([]);
+      if (path === `contents/${indexKey}`) {
+        if (init.method === "GET") return blob ? reply(blob) : missing();
+        const data = JSON.parse(init.body);
+        if (data.sha !== blob?.sha) return new Response(null, { status: 409 });
+        const current = JSON.parse(Buffer.from(data.content, "base64"));
+        if (current.history.length) assert.ok(release.immutable && !release.draft);
+        blob = { encoding: "base64", sha: sha256(data.content).slice(0, 40), content: data.content };
+        return reply({});
       }
-      case "list-objects-v2":
-        return JSON.stringify({
-          Contents: [...objects.keys()].filter((k) => k.startsWith(get("--prefix"))).map((Key) => ({ Key })),
-        });
-      case "delete-object":
-        objects.delete(key);
-        return "";
-      default:
-        throw new Error("Unexpected operation");
+      if (path === "releases") {
+        if (init.method === "GET") return reply(release ? [release] : []);
+        const data = JSON.parse(init.body);
+        assert.ok(data.draft && data.prerelease && data.make_latest === "false");
+        assert.equal(data.tag_name, `v${one.version}`);
+        assert.ok(!release);
+        release = { ...data, id: 42, assets: [] };
+        return reply(release);
+      }
+      if (path === `releases/tags/v${one.version}`) return release?.immutable ? reply(release) : missing();
+      if (path === "releases/42/assets") {
+        assert.equal(hostname, "uploads.github.com");
+        assert.ok(release.draft);
+        const name = url.searchParams.get("name");
+        assert.ok(!files.has(name));
+        const bytes = Buffer.from(await init.body.arrayBuffer());
+        files.set(name, bytes);
+        const asset = {
+          id: files.size,
+          name,
+          state: "uploaded",
+          digest: `sha256:${sha256(bytes)}`,
+          size: bytes.length,
+        };
+        release.assets.push(asset);
+        if (interrupted) {
+          interrupted = false;
+          throw Error("lost upload acknowledgement");
+        }
+        return reply(asset);
+      }
+      if (path.startsWith("releases/assets/"))
+        return Response.redirect(cdn + release.assets[Number(path.split("/").at(-1)) - 1].name);
+      if (path === "releases/42") {
+        if (init.method === "PATCH") {
+          assert.equal(files.size, one.manifest.assets.length + 1);
+          assert.deepEqual(JSON.parse(init.body), { draft: false, prerelease: true, make_latest: "false" });
+          release.draft = false;
+          release.immutable = true;
+        }
+        if (init.method === "DELETE") {
+          release = null;
+          return new Response(null, { status: 204 });
+        }
+        return reply(release);
+      }
+      assert.fail(path);
     }
-  });
-  assert.equal(await store.readIndex(), null);
-  const version = await allocate(store, request(1));
+    assert.equal(init.headers?.authorization, undefined);
+    if (hostname === "raw.githubusercontent.com") {
+      assert.equal(pathname, `/ramulus-ai/nightly/main/${indexKey}`);
+      return new Response(Buffer.from(blob.content, "base64"));
+    }
+    if (hostname === "github.com") {
+      assert.ok(release.immutable);
+      assert.ok(pathname.startsWith(`/ramulus-ai/nightly/releases/download/v${one.version}/`));
+      return Response.redirect(cdn + pathname.split("/").at(-1));
+    }
+    assert.equal(`${url.origin}/`, cdn);
+    const name = pathname.slice(1);
+    const bytes = files.get(name);
+    const range = init.headers?.range;
+    if (range) {
+      const [start, end] = range.slice(6).split("-").map(Number);
+      return new Response(bytes.subarray(start, end + 1), {
+        status: 206,
+        headers: {
+          "content-range": `bytes ${start}-${end}/${bytes.length}`,
+          "content-length": String(end - start + 1),
+        },
+      });
+    }
+    return new Response(corrupt ? Buffer.alloc(bytes.length) : bytes, {
+      headers: { "content-length": String(bytes.length) },
+    });
+  }
+  const fresh = () => githubStore({ NIGHTLY_RELEASE_TOKEN: "scoped" }, transport);
+  const store = fresh();
+  assert.equal(await allocate(store, request(1)), one.version);
   const snapshot = await store.readIndex();
-  await allocate(store, request(2));
-  assert.equal(await store.writeIndex(snapshot.index, snapshot.tag), false);
-  const manifest = join(root, "manifest");
-  const key = buildKey(version, "manifest.json");
-  const bytes = json({ version });
-  await writeFile(manifest, bytes);
-  await store.upload(key, manifest, sha256(bytes));
-  await writeFile(manifest, "stale");
-  await store.upload(key, manifest, sha256("stale"));
-  assert.deepEqual(await store.verify(key, sha256(bytes)), { version });
-  objects.get(key).bytes = Buffer.from("corrupted");
-  await assert.rejects(store.verify(key, sha256(bytes)), /digest mismatch/);
+  assert.equal(await store.writeIndex(snapshot.index, "stale"), false);
+  await assert.rejects(one.publish(store), /acknowledgement/);
+  corrupt = true;
+  await assert.rejects(one.publish(fresh()), /digest mismatch/);
+  assert.equal((await store.readIndex()).index.history.length, 0);
+  corrupt = false;
+  const receipt = await one.publish(fresh());
+  const env = { NIGHTLY_STORE: githubDownloads(transport) };
+  const publicFetch = (url, init) =>
+    (new URL(url).origin === hostedNightlyOrigin ? webWorker : worker).fetch(new Request(url, init), env);
+  await checkPublicNightly(receipt, publicFetch);
+  const edge = new Map();
+  const pending = [];
+  const original = globalThis.caches;
+  t.after(() => {
+    if (original) globalThis.caches = original;
+    else delete globalThis.caches;
+  });
+  globalThis.caches = {
+    default: {
+      match: async (key) => edge.get(key)?.clone(),
+      put: async (key, response) => edge.set(key, response),
+    },
+  };
+  const app = () => webWorker.fetch(new Request(hostedNightlyOrigin), env, { waitUntil: (task) => pending.push(task) });
+  const html = await (await app()).text();
+  await Promise.all(pending);
+  assert.match(html, /ramulus-shell/);
+  assert.equal(edge.size, 1);
+  assert.equal(await (await app()).text(), html);
+  assert.equal(pending.length, 1);
+  const corruptFeed = githubDownloads(async (url, init) => {
+    const result = await transport(url, init);
+    if (url === `${cdn}nightly.yml`)
+      return new Response(Buffer.alloc(files.get("nightly.yml").length), { headers: result.headers });
+    return result;
+  });
+  assert.equal(
+    (await worker.fetch(new Request(`${nightlyOrigin}nightly.yml`), { NIGHTLY_STORE: corruptFeed })).status,
+    503,
+  );
+  corrupt = true;
+  assert.equal((await publicFetch(`${nightlyOrigin}nightly.yml`)).status, 503);
+  corrupt = false;
+  await withdraw(fresh(), one.version, date(2));
+  assert.equal((await app()).status, 503);
+  assert.equal((await publicFetch(`${nightlyOrigin}manifest.json`)).status, 404);
   await assert.rejects(
     prune(
       {
-        ...store,
-        remove: async () => {
+        ...fresh(),
+        remove: () => {
           throw Error("interrupted");
         },
       },
-      date(18),
+      date(10),
     ),
     /interrupted/,
   );
-  assert.equal((await store.readIndex()).index.garbage.length, 2);
-  await prune(store, date(18));
-  assert.deepEqual([...objects.keys()], [indexKey]);
+  assert.equal((await store.readIndex()).index.garbage.length, 1);
+  await prune(fresh(), date(10));
+  assert.equal(release, null);
   assert.equal((await store.readIndex()).index.garbage.length, 0);
+});
+
+test("Nightly download proxy rejects foreign redirect targets and ignored ranges", async () => {
+  const key = buildKey("0.1.2-nightly.1", "web.tar");
+  const args = { range: { offset: 512, length: 12 }, expected: { size: 1024 } };
+  await assert.rejects(
+    githubDownloads(async () => Response.redirect("https://example.org/file")).get(key, args),
+    /origin/,
+  );
+  await assert.rejects(githubDownloads(async () => new Response("abc")).get(key, args), /Incomplete/);
 });

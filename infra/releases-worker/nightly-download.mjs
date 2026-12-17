@@ -78,8 +78,8 @@ async function serve(request, bucket) {
   if (range === null)
     return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${file.size}` } });
   const key = buildKey(manifest.version, name);
-  const object = head ? await bucket.head(key) : await bucket.get(key, range ? { range } : {});
-  if (!object || object.size !== file.size || object.customMetadata?.sha256 !== file.sha256)
+  const object = head ? await bucket.head(key,{expected:file}) : await bucket.get(key, {expected:file,range});
+  if (!object || object.size !== file.size)
     throw new Error("Incomplete build");
   responseHeaders.set("content-length", String(range?.length ?? file.size));
   if (range)

@@ -1,4 +1,4 @@
-// A standard uncompressed tar lets the Web Worker read one file with a single R2 range GET.
+// A standard uncompressed tar lets the Web Worker read one file with a single range GET.
 // The tar and its resource index are covered by the same release receipt as the installers.
 import { execFileSync } from "node:child_process";
 import { lstat, readFile, writeFile } from "node:fs/promises";

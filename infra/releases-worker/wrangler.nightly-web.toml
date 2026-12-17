@@ -6,8 +6,3 @@ preview_urls = false
 routes = [
   { pattern = "nightly.ramulus.app", custom_domain = true }
 ]
-
-# Same private bucket as the releases Worker. No publish credentials or mutation routes.
-[[r2_buckets]]
-binding = "NIGHTLY_R2"
-bucket_name = "ramulus-nightly"

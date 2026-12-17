@@ -12,9 +12,9 @@ Nightly keeps three evidence stages separate:
 
 ## Scheduled checks
 
-`Nightly` starts at 03:23 Singapore time (19:23 UTC on the previous day). It runs the full matrix when `main` advances and runs dependency audits alone when the source is unchanged. The audit-only marker makes that intentional scope visible to qualification and alerts. A missing marker, unexpected job, absent shard or unknown result is incomplete evidence and raises an alert.
+`Nightly` starts at 03:23, 11:23 and 19:23 Singapore time. It runs the full matrix when `main` advances and runs dependency audits alone when the source is unchanged. The audit-only marker makes that intentional scope visible to qualification and alerts. A missing marker, unexpected job, absent shard or unknown result is incomplete evidence and raises an alert.
 
-`Nightly CI Alert` listens for completed Nightly and Nightly Build runs. It also has its own daily 08:00 SGT schedule. The watchdog checks the dated status row and opens or updates **Nightly deadline missed** if no known result was recorded by that time. It closes that issue only after a later deadline check finds a clear result. Status API errors and unknown evidence fail the watchdog job.
+`Nightly CI Alert` listens for completed Nightly and Nightly Build runs. It also has an independent 08:00, 16:00 and 00:00 SGT schedule. The watchdog checks the corresponding slot (the previous evening at midnight) and opens or updates **Nightly deadline missed** if no known result was recorded by that time. It closes that issue only after a later deadline check finds a clear result. Status API errors and unknown evidence fail the watchdog job.
 
 ## Automatic recovery
 
@@ -27,9 +27,9 @@ A failed Nightly Build may be retried automatically up to three total run attemp
 
 Recovery uses GitHub's **Re-run failed jobs** operation. It does not dispatch a new packaging request or allocate a second version. If distribution already succeeded and the public check failed, only the failed public check is eligible for retry. The successful distribution job is preserved. This also lets a pending recovery finish after a later unchanged-source audit-only Nightly run.
 
-Recovery stops when the source is superseded, the exact regression evidence is unavailable or invalid, required API evidence is unknown, or the retry limit is reached. A withdrawn or already distributed build is not sent through distribution again. Review the alert and the R2 publication history before taking any manual recovery action.
+Recovery stops when the source is superseded, the exact regression evidence is unavailable or invalid, required API evidence is unknown, or the retry limit is reached. A withdrawn or already distributed build is not sent through distribution again. Review the alert and the distribution repository index history before taking any manual recovery action.
 
-The 08:00 check also looks back past audit-only runs to the most recent full regression at the current commit. Only failed automatic builds with a known pre-signing failure or a failed public check after verified distribution are eligible. Cancellation, unknown failures, signing failures, and an uncertain index switch require review. A later manual build blocks the scheduled retry. GitHub can omit successful prerequisites on a partial rerun. A missing receipt can be recovered only from an earlier attempt of that same run. A later explicit result takes precedence.
+Each deadline check also looks back past audit-only runs to the most recent full regression at the current commit. Only failed automatic builds with a known pre-signing failure or a failed public check after verified distribution are eligible. Cancellation, unknown failures, signing failures, and an uncertain index switch require review. A later manual build blocks the scheduled retry. GitHub can omit successful prerequisites on a partial rerun. A missing receipt can be recovered only from an earlier attempt of that same run. A later explicit result takes precedence.
 
 For an intentional rebuild of the same commit, select protected distribution and enter the exact live version in `replace_version`. Allocation and publication both require that version to match the current index and its highest published version. A competing switch or withdrawal invalidates the request. Leave the input empty for ordinary recovery.
 

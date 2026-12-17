@@ -117,10 +117,7 @@ jobs:
           BUILD_ANDROID: ${{ vars.NIGHTLY_ANDROID == 'enabled' }}
           BUILD_HOST: ${{ vars.NIGHTLY_STANDALONE == 'enabled' || needs.qualify.outputs.publish != 'true' }}
           SIGN_WINDOWS: ${{ vars.NIGHTLY_SIGN_WINDOWS == 'enabled' }}
-          NIGHTLY_BUCKET: ${{ vars.NIGHTLY_BUCKET }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ needs.qualify.outputs.publish == 'true' && secrets.NIGHTLY_R2_ACCESS_KEY_ID || '' }}
-          AWS_SECRET_ACCESS_KEY: ${{ needs.qualify.outputs.publish == 'true' && secrets.NIGHTLY_R2_SECRET_ACCESS_KEY || '' }}
+          NIGHTLY_RELEASE_TOKEN: ${{ needs.qualify.outputs.publish == 'true' && secrets.NIGHTLY_RELEASE_TOKEN || '' }}
         run: node scripts/release-nightly-cli.mjs plan
 
   already-handled:
@@ -234,10 +231,7 @@ jobs:
           DISTRIBUTE: ${{ needs.plan.outputs.publish }}
           BUILD_INFO: ${{ needs.plan.outputs.info }}
           MANIFEST_DIGEST: ${{ needs.verify.outputs.digest }}
-          NIGHTLY_BUCKET: ${{ vars.NIGHTLY_BUCKET }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_R2_SECRET_ACCESS_KEY }}
+          NIGHTLY_RELEASE_TOKEN: ${{ secrets.NIGHTLY_RELEASE_TOKEN }}
         run: node scripts/release-nightly-cli.mjs distribute "$RUNNER_TEMP/verified"
 
   public-check:
@@ -279,10 +273,7 @@ jobs:
           package-manager-cache: false
       - name: Retire builds older than seven days except the current and recovery builds
         env:
-          NIGHTLY_BUCKET: ${{ vars.NIGHTLY_BUCKET }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_R2_SECRET_ACCESS_KEY }}
+          NIGHTLY_RELEASE_TOKEN: ${{ secrets.NIGHTLY_RELEASE_TOKEN }}
         run: node scripts/release-nightly-cli.mjs prune
 
   alert:

@@ -43,16 +43,16 @@ export function downloadPage(build, chinese) {
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main{max-width:660px;margin:auto;padding:24px clamp(18px,5vw,48px) 56px}nav,li,header,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}nav,li{justify-content:space-between}a{color:var(--indigo);text-underline-offset:4px}header{margin-top:44px;gap:18px}header div{min-width:0}img{width:clamp(54px,12vw,86px);height:auto}h1{font-size:clamp(22px,5vw,34px);letter-spacing:-.04em;line-height:1.2;margin:0 0 6px}h2{font-size:20px;margin:32px 0 12px}p{overflow-wrap:anywhere}ul{list-style:none;padding:0 20px;margin:0;border:1px solid var(--line);border-radius:26px;background:var(--card)}li{padding:16px 0}li+li{border-top:1px solid var(--line)}li a{font-size:14px;font-weight:600;border:1px solid var(--line);padding:9px 15px;text-decoration:none;border-radius:999px}li a:hover{border-color:currentColor}span,small{display:block;color:var(--sub);font-size:14px}footer{margin-top:32px;font-size:14px;gap:12px 22px}code{font-size:.95em}
 @media(max-width:480px){ul{padding:0 14px}li{display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:8px}li a{padding-inline:12px}li strong{font-size:15px}li span{font-size:13px}}
 </style></head><body><main>
-<nav><a href="https://ramulus.dev/">Ramulus</a><a href="?lang=${t("zh-CN", "en")}">${t("简体中文", "English")}</a></nav>
+<nav><a href="https://ramulus.dev/download/">${t("Download stable Ramulus", "下载 Ramulus 正式版")}</a><a href="?lang=${t("zh-CN", "en")}">${t("简体中文", "English")}</a></nav>
 <header>${build ? `<img width="86" height="86" alt="" src="${base}ramulus-app-nightly.png">` : ""}<div><h1>Ramulus Nightly</h1>${build ? `<code>${build.version}</code>` : ""}</div></header>
 ${
   build
     ? `<p>${escape(build.summary)}</p><small>${new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Singapore" }).format(new Date(build.builtAt))} SGT · <a href="https://github.com/ramulus-ai/ramulus/commit/${build.sha}">${build.sha.slice(0, 12)}</a></small>
-<p>${t("Nightly is a test build. It installs alongside Ramulus and keeps its own data. Connecting an existing Host affects live projects.", "Nightly 是测试版，可与 Ramulus 同时安装，数据独立保存。连接已有 Host 后，操作会直接影响真实项目。")}</p>
+<p>${t("Nightly is a development build and may be unstable. It installs alongside Ramulus and keeps its own data. Connecting an existing Host affects live projects.", "Nightly 是开发版，可能不稳定。它可与 Ramulus 同时安装，数据独立保存。连接已有 Host 后，操作会直接影响真实项目。")}</p>
 ${build.hostedWeb ? `<p><a href="${hostedNightlyOrigin}/">${t("Open Ramulus Nightly on the web", "在浏览器中打开 Ramulus Nightly")}</a></p>` : ""}
 ${group("desktop", t("Desktop", "桌面端"))}${group("host", t("Standalone Host", "独立 Host"))}${group("android", "Android")}
 <footer><a href="${base}SHA256SUMS">SHA-256</a><a href="${base}manifest.json">${t("Build manifest", "构建清单")}</a><a href="${base}provenance.json">${t("Build history", "构建来源")}</a><a href="${base}THIRD_PARTY_NOTICES.md">${t("Notices", "第三方声明")}</a><a href="${base}Ramulus-computer-source.tar.gz">${t("Linux driver source", "Linux 驱动源码")}</a></footer>`
-    : `<p>${t("No Nightly build is available yet. You can still download Ramulus.", "暂无可下载的 Nightly 构建。你仍可下载 Ramulus。")}</p><a href="https://ramulus.dev/download/">${t("Download Ramulus", "下载 Ramulus")}</a>`
+    : `<p>${t("No Nightly build is available yet.", "暂无可下载的 Nightly 构建。")}</p>`
 }
 </main></body></html>`;
 }

@@ -18,13 +18,11 @@ Lightweight edge router serving Ramulus's canonical release manifest and stable 
 
 ## Nightly
 
-The Worker reads a **private, dedicated R2 bucket** through the optional `NIGHTLY_R2` binding. Without that binding the download page shows an empty state and the feeds return 404. Nightly requests never consult the official KV data or GitHub Releases.
+Both Workers read the [Nightly distribution repository](https://github.com/ramulus-ai/nightly) without credentials. No R2 or additional Cloudflare write token is required. The publisher reads back each draft asset and checks SHA-256 before publishing an immutable prerelease. It then updates `nightly/index.json` on main using the previous blob SHA as a precondition. The tag belongs to the distribution repository. The manifest and release notes identify the source revision.
 
-- `/nightly/` serves the download page. Choose English with `?lang=en` or Simplified Chinese with `?lang=zh-CN`.
-- `/nightly/manifest.json` and `/nightly/nightly{,-mac,-linux}.yml` resolve through the first published entry in `nightly/index.json`. The Worker checks the recorded manifest digest and the file list. Keep these URLs out of cache rules.
-- `/nightly/builds/<version>/<file>` supports GET, HEAD and single byte ranges. Only retained published builds are visible. Leave the bucket's public development URL and direct custom domains disabled.
-
-After approval, create the bucket, enable the commented binding in [wrangler.toml](wrangler.toml) and set the same bucket name in the protected [Nightly workflow](../../.github/workflows/nightly-build.yml). Limit the S3 API credentials to the dedicated bucket. No write credentials belong in the Worker. Run `node --test scripts/release-nightly.test.mjs scripts/release-channels.test.mjs` from the repository root before deployment.
+- `/nightly/` serves the bilingual download page. The manifest and three update feeds resolve to the current verified build.
+- `/nightly/builds/<version>/<file>` supports GET, HEAD and single byte ranges. The Worker handles GitHub redirects internally. Clients keep checking origin, digests and signatures.
+- Allow for brief cache propagation after rollback. Switching the index leaves direct GitHub downloads accessible until cleanup. Assess removal of the affected release separately for serious incidents.
 
 ## Deploy
 
@@ -32,6 +30,6 @@ After approval, create the bucket, enable the commented binding in [wrangler.tom
 2. Deploy with `wrangler deploy`.
 3. Add `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_RELEASES_KV_NAMESPACE_ID`, and a KV-Write `CLOUDFLARE_API_TOKEN` to the GitHub `release` environment so `.github/workflows/post-release.yml` updates `channels.json` automatically on every published release.
 
-After approval, configure the [separate Web Worker](wrangler.nightly-web.toml) on `nightly.ramulus.app` with the same private bucket. Deploy the Cloud API migration for the independent vault and the exact Nightly OAuth callbacks first. Keep the production and beta Workers unchanged. The Web Worker checks the current release index, manifest digest, `web-assets.json` and the SHA-256 of each range read from `web.tar`. It never extracts the archive. Entry pages are uncached. Only hashed assets can use a retained release. Missing release data yields HTTP 503. Unknown paths yield 404.
+After approval, configure the [separate Web Worker](wrangler.nightly-web.toml) on `nightly.ramulus.app`. Deploy the Cloud API migration for the independent vault and the exact Nightly OAuth callbacks first. Keep the production and beta Workers unchanged. The Web Worker checks the current release index, manifest digest, `web-assets.json` and the SHA-256 of each range read from `web.tar`. It never extracts the archive. Entry pages are uncached. Only hashed assets can use a retained release. Missing release data yields HTTP 503. Unknown paths yield 404.
 
 Run `node scripts/release-nightly-probe.mjs <version> <sha> <manifest-sha256>` from the repository root after a pointer change. It needs no write credentials. It checks all three update feeds, a ranged GET and ETag for every listed object, the hosted PWA identity, invitation and callback routes and an entry chunk. Check the current pointer before withdrawing a failed build. A probe failure cannot authorize changing a newer release.

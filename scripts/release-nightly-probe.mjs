@@ -1,4 +1,4 @@
-// Check the public read paths independently from R2 publisher credentials.
+// Check the public read paths independently from publisher credentials.
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { feeds, nightlyOrigin, validateFeed, validateManifest } from "../infra/releases-worker/nightly.mjs";
@@ -74,7 +74,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(`Public Nightly downloads, feeds and hosted Web verified for ${version} (${sha})`);
       break;
     } catch (error) {
-      if (attempt >= 3) throw error;
+      if (attempt >= 5) throw error;
       await delay(5000 * attempt);
     }
   }

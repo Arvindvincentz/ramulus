@@ -178,7 +178,7 @@ jobs:
   desktop:
     needs: validate
     if: inputs.scope != 'host-npm'
-    environment: ${{ fromJSON(inputs.signing)[matrix.platform] && (inputs.scope == 'nightly' && 'nightly-signing' || 'release-signing') || 'unsigned-build' }}
+    environment: ${{ fromJSON(inputs.signing)[matrix.platform] && (inputs.scope == 'nightly' && matrix.platform != 'mac' && 'nightly-signing' || 'release-signing') || 'unsigned-build' }}
     name: Desktop (${{ matrix.platform }}-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.platform == 'mac' && fromJSON(inputs.signing).mac && 150 || 90 }}

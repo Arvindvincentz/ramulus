@@ -312,13 +312,13 @@ test("the 08:00 SGT deadline check distinguishes missed, clear, pending, and una
     [
       "### Nightly operating status · 14 days · Asia/Singapore",
       "",
-      "| SGT date | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by 08:00 SGT |",
+      "| SGT start | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by deadline |",
       "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
-      `| 2026-12-20 | \`${sha.slice(0, 12)}\` | regression passed | download available | 1m | 10m | 7m | ${state} |`,
+      `| 2026-12-20 03:23 | \`${sha.slice(0, 12)}\` | regression passed | download available | 1m | 10m | 7m | ${state} |`,
     ].join("\n");
   assert.equal(nightlyDeadlineStatus(report("yes"), deadline).state, "clear");
   assert.equal(nightlyDeadlineStatus(report("no"), deadline).state, "missed");
-  assert.equal(nightlyDeadlineStatus(report("pending"), deadline - 1).state, "pending");
+  assert.equal(nightlyDeadlineStatus(report("pending"), deadline).state, "pending");
   assert.throws(() => nightlyDeadlineStatus("Status evidence unavailable", deadline), /unavailable/);
   assert.throws(() => nightlyDeadlineStatus(report("unknown"), deadline), /Unknown/);
 });
@@ -355,9 +355,9 @@ test("the 08:00 SGT watchdog opens an issue for a missed result and closes it af
   const status = (state) =>
     [
       "### Nightly operating status · 14 days · Asia/Singapore",
-      "| SGT date | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by 08:00 SGT |",
+      "| SGT start | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by deadline |",
       "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
-      `| 2026-12-20 | \`${sha.slice(0, 12)}\` | regression passed | download available | 1m | 10m | 7m | ${state} |`,
+      `| 2026-12-20 03:23 | \`${sha.slice(0, 12)}\` | regression passed | download available | 1m | 10m | 7m | ${state} |`,
     ].join("\n");
   const failures = [];
   const recoveries = [];
@@ -904,4 +904,37 @@ test("status separates a verified rehearsal with skipped distribution from the l
   const live = collectNightlyStatus(api, { now });
   assert.match(live, /download available/);
   assert.ok(live.includes(sha));
+});
+
+test("each eight-hour slot has its own evidence, including the SGT midnight deadline", () => {
+  const day = "2026-12-20";
+  const scheduled = ["2026-12-19T19:23:00Z", "2026-12-20T11:25:00Z"].map((created_at, i) =>
+    makeRun({
+      id: i + 1,
+      created_at,
+      run_started_at: created_at,
+      updated_at: new Date(Date.parse(created_at) + 60_000).toISOString(),
+      conclusion: "failure",
+      head_sha: String(i + 1).repeat(40),
+    }),
+  );
+  const midnight = Date.parse("2026-12-20T16:00:00Z");
+  const report = buildNightlyStatusReport({
+    dates: [day, "2026-12-21"],
+    nightlyRuns: scheduled,
+    nightlyJobsByRun: new Map(),
+    now: midnight,
+  });
+  const results = [16, 8, 0].map((hours) => nightlyDeadlineStatus(report, midnight - hours * 3600000));
+  assert.deepEqual(
+    results.map((r) => [r.day, r.state]),
+    [
+      [`${day} 03:23`, "clear"],
+      [`${day} 11:23`, "missed"],
+      [`${day} 19:23`, "clear"],
+    ],
+  );
+  assert.match(results[0].row, /111111111111/);
+  assert.match(results[2].row, /222222222222/);
+  assert.match(results[2].row, /2m/);
 });

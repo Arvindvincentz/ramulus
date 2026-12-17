@@ -136,7 +136,7 @@ test("unified release workflows enforce Draft -> Publish OIDC flow, SLSA attesta
   );
   assert.match(
     packageWorkflow,
-    /environment: \$\{\{ fromJSON\(inputs\.signing\)\[matrix\.platform\] && \(inputs\.scope == 'nightly' && 'nightly-signing'/,
+    /environment: \$\{\{ fromJSON\(inputs\.signing\)\[matrix\.platform\] && \(inputs\.scope == 'nightly' && matrix\.platform != 'mac' && 'nightly-signing'/,
   );
   assert.match(
     packageWorkflow,

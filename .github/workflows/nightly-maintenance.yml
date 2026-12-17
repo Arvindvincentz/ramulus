@@ -33,10 +33,7 @@ jobs:
         env:
           OPERATION: ${{ inputs.operation }}
           WITHDRAW_VERSION: ${{ inputs.version }}
-          NIGHTLY_BUCKET: ${{ vars.NIGHTLY_BUCKET }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_R2_SECRET_ACCESS_KEY }}
+          NIGHTLY_RELEASE_TOKEN: ${{ secrets.NIGHTLY_RELEASE_TOKEN }}
         run: |
           [[ "$OPERATION" == withdraw || "$OPERATION" == prune ]]
           node scripts/release-nightly-cli.mjs "$OPERATION"

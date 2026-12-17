@@ -1,6 +1,3 @@
-// Only the protected publisher uses the R2 S3 API. The download Worker has no
-// mutation endpoint. File uploads are streamed by AWS CLI and read back to disk.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { copyFile, link, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -29,100 +26,6 @@ async function temporary(operation, root = tmpdir()) {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-}
-
-export function r2Store(env = process.env, execute = execFileSync) {
-  const account = env.CLOUDFLARE_ACCOUNT_ID;
-  const bucket = env.NIGHTLY_BUCKET;
-  if (
-    !/^[a-f0-9]{32}$/.test(account || "") ||
-    !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket || "") ||
-    !env.AWS_ACCESS_KEY_ID ||
-    !env.AWS_SECRET_ACCESS_KEY
-  )
-    throw new Error("Configure the dedicated Nightly R2 bucket and its credentials");
-  const invoke = (operation, args) => {
-    try {
-      const stdout = execute(
-        "aws",
-        [
-          "s3api",
-          operation,
-          "--region",
-          "auto",
-          "--endpoint-url",
-          `https://${account}.r2.cloudflarestorage.com`,
-          "--bucket",
-          bucket,
-          "--output",
-          "json",
-          ...args,
-        ],
-        {
-          env: {
-            ...env,
-            AWS_PAGER: "",
-            AWS_REQUEST_CHECKSUM_CALCULATION: "when_required",
-            AWS_RESPONSE_CHECKSUM_VALIDATION: "when_required",
-          },
-          timeout: 600_000,
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-          maxBuffer: 8 * 1024 * 1024,
-        },
-      );
-      return stdout ? JSON.parse(stdout) : {};
-    } catch (error) {
-      if (/\(NoSuchKey\)/.test(error.stderr)) return null;
-      if (/\((?:PreconditionFailed|ConditionalRequestConflict|412)\)/.test(error.stderr)) return false;
-      throw new Error(`R2 ${operation} failed (${error.code ?? error.status ?? "unknown"})`);
-    }
-  };
-  const put = (key, path, digest, tag) =>
-    invoke("put-object", [
-      "--key",
-      key,
-      "--body",
-      path,
-      "--metadata",
-      `sha256=${digest}`,
-      ...(tag ? ["--if-match", tag] : ["--if-none-match", "*"]),
-    ]);
-  const get = (key, path) => invoke("get-object", ["--key", key, path]);
-  return {
-    readIndex: () =>
-      temporary(async (path) => {
-        const result = get(indexKey, path);
-        if (result === null) return null;
-        if (!result?.ETag) throw new Error("Could not read the Nightly index");
-        return { tag: result.ETag, index: validateIndex(JSON.parse(await readFile(path, "utf8"))) };
-      }),
-    writeIndex: (index, tag) =>
-      temporary(async (path) => {
-        const data = json(validateIndex(index));
-        await writeFile(path, data);
-        return Boolean(put(indexKey, path, sha256(data), tag));
-      }),
-    async upload(key, path, digest) {
-      // A failed precondition is a retry only if the full readback agrees.
-      put(key, path, digest);
-    },
-    verify: (key, digest) =>
-      temporary(async (path) => {
-        const result = get(key, path);
-        if (result?.Metadata?.sha256 !== digest || (await fingerprint(path)).sha256 !== digest)
-          throw new Error(`R2 digest mismatch: ${key}`);
-        if (key.endsWith("/manifest.json")) return JSON.parse(await readFile(path, "utf8"));
-      }),
-    async remove(prefix) {
-      const objects = invoke("list-objects-v2", ["--prefix", prefix]);
-      if (!objects) throw new Error("Cannot list expired build");
-      for (const { Key } of objects.Contents ?? []) {
-        if (!Key.startsWith(prefix)) throw new Error("Unexpected R2 prefix");
-        invoke("delete-object", ["--key", Key]);
-      }
-    },
-  };
 }
 
 // A file-backed, offline rehearsal uses the same publication state machine. The

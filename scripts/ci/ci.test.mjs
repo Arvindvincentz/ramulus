@@ -694,7 +694,7 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
 
   // Standalone Nightly workflow owns scheduled full/audit-only regression and staggers macOS jobs.
   const nightly = read("nightly");
-  assert.match(nightly, /schedule:\s+- cron: "23 19 \* \* \*"/);
+  assert.match(nightly, /schedule:\s+- cron: "23 3,11,19 \* \* \*"/);
   assert.match(nightly, /node scripts\/ci\/nightly-plan\.mjs/);
   assert.match(nightly, /node scripts\/ci\/audit-npm\.mjs/);
   assert.match(nightly, /node scripts\/ci\/audit-cargo\.mjs/);
@@ -736,7 +736,7 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   // Nightly alert tracks completed Nightly and Nightly Build runs, and checks out only trusted main.
   const alert = read("ci-nightly-alert");
   assert.match(alert, /workflows: \["Nightly", "Nightly Build"\]/);
-  assert.match(alert, /schedule:\s+- cron: "0 0 \* \* \*"/);
+  assert.match(alert, /schedule:\s+- cron: "0 0,8,16 \* \* \*"/);
   assert.match(alert, /actions: write/);
   assert.match(
     alert,

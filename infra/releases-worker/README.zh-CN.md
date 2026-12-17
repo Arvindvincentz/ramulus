@@ -18,13 +18,11 @@
 
 ## Nightly
 
-Worker 通过可选的 `NIGHTLY_R2` 绑定读取**独立的私有 R2 存储桶**。没有绑定时，下载页显示暂无构建，更新源返回 404。Nightly 请求不会读取正式版 KV 或 GitHub Releases。
+下载和 Web 服务都只读访问 [Nightly 发行仓库](https://github.com/ramulus-ai/nightly)。只在该仓库启用 Nightly 分发，无需 R2 或新的 Cloudflare 写入密钥。发布任务向草稿上传文件，读回核验 SHA-256，公开不可变预发行，再按文件版本有条件地更新主分支的 `nightly/index.json`。标签指向发行仓库，源码提交记录在清单与发行说明中。
 
-- `/nightly/` 提供下载页。通过 `?lang=en` 或 `?lang=zh-CN` 选择英文或简体中文。
-- `/nightly/manifest.json` 和 `/nightly/nightly{,-mac,-linux}.yml` 使用 `nightly/index.json` 的第一条发布记录。Worker 核对清单摘要和文件列表，缓存规则应排除这些地址。
-- `/nightly/builds/<version>/<file>` 支持 GET、HEAD 和单区间字节请求。只有仍然保留的已发布构建可见。保持存储桶公共开发地址和直连自定义域名关闭。
-
-获批后创建存储桶，在 [wrangler.toml](wrangler.toml) 中启用注释的绑定，并给受保护的 [Nightly 工作流](../../.github/workflows/nightly-build.yml) 配置相同桶名。S3 API 凭据仅授权该专用桶。Worker 无需写入凭据。部署前在仓库根目录运行 `node --test scripts/release-nightly.test.mjs scripts/release-channels.test.mjs`。
+- `/nightly/` 提供中英文下载页。`manifest.json` 和三个更新源只读取当前已核验的版本。
+- `/nightly/builds/<version>/<file>` 支持 GET、HEAD 和单区间请求。服务在内部跟随 GitHub 下载跳转，客户端仍按原有域名、摘要和签名校验。
+- 回退后，缓存传播可能有短暂延迟。索引切换不会删除已公开的 GitHub 附件，清理前仍可通过直链下载。针对严重问题，请另行评估移除相应发行的必要性。
 
 ## 部署
 
@@ -32,6 +30,6 @@ Worker 通过可选的 `NIGHTLY_R2` 绑定读取**独立的私有 R2 存储桶**
 2. 使用 `wrangler deploy` 部署。
 3. 在 GitHub 的 `release` 环境配置 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_RELEASES_KV_NAMESPACE_ID` 和具备 KV 写权限的 `CLOUDFLARE_API_TOKEN`，让 `.github/workflows/post-release.yml` 在每次正式发布后自动更新 `channels.json`。
 
-经批准后，将[独立 Web Worker](wrangler.nightly-web.toml) 绑定到 `nightly.ramulus.app` 并使用同一私有桶。先部署独立加密库所需的 Cloud API 迁移及精确匹配的 Nightly OAuth 回调。保留生产和 Beta 站点现有 Worker。Web Worker 核对当前发行索引、清单摘要、`web-assets.json` 及从 `web.tar` 按区间读取的各文件 SHA-256，无需解包。入口页不缓存，只有带内容哈希的资源允许读取保留版本。没有可用发行数据时返回 HTTP 503，未知路径返回 404。
+经批准后，将[独立 Web Worker](wrangler.nightly-web.toml) 绑定到 `nightly.ramulus.app`。先部署独立加密库所需的 Cloud API 迁移及精确匹配的 Nightly OAuth 回调。保留生产和 Beta 站点现有 Worker。Web Worker 核对当前发行索引、清单摘要、`web-assets.json` 及从 `web.tar` 按区间读取的各文件 SHA-256，无需解包。入口页不缓存，只有带内容哈希的资源允许读取保留版本。没有可用发行数据时返回 HTTP 503，未知路径返回 404。
 
 切换指针后从仓库根目录执行 `node scripts/release-nightly-probe.mjs <version> <sha> <manifest-sha256>`，无需写入凭据。它核对三个更新源、每份清单文件的区间 GET 和 ETag、托管 PWA 身份、邀请和回调入口，以及一个入口脚本。探测失败时先核对当前指针，不能据此撤回后来发布的新版本。

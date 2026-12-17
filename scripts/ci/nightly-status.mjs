@@ -14,8 +14,10 @@ import {
 } from "./nightly-qualify.mjs";
 
 const SGT = "Asia/Singapore";
-const SCHEDULE_HOUR = 3;
-const SCHEDULE_MINUTE = 23;
+const slots = ["03:23", "11:23", "19:23"];
+const interval = 8 * 3_600_000;
+// Deadlines are 08:00, 16:00 and midnight SGT respectively.
+const grace = (4 * 60 + 37) * 60_000;
 const STATUS_DAYS = 14;
 
 function sgtDate(value) {
@@ -38,14 +40,19 @@ function recentSgtDates(now) {
   });
 }
 
-function scheduledAt(day) {
-  return Date.parse(
-    `${day}T${String(SCHEDULE_HOUR).padStart(2, "0")}:${String(SCHEDULE_MINUTE).padStart(2, "0")}:00+08:00`,
-  );
+function scheduledAt(slot) {
+  return Date.parse(`${slot.replace(" ", "T")}:00+08:00`);
 }
 
-function deadlineAt(day) {
-  return Date.parse(`${day}T00:00:00Z`);
+function slotFor(time) {
+  const anchor = scheduledAt(`1970-01-01 ${slots[0]}`);
+  const number = Math.floor((time - anchor) / interval);
+  const start = anchor + number * interval;
+  return `${sgtDate(start)} ${slots[number % slots.length]}`;
+}
+
+function deadlineAt(slot) {
+  return scheduledAt(slot) + grace;
 }
 
 function elapsedMs(start, end) {
@@ -180,21 +187,20 @@ export function buildNightlyStatusReport({
   lastWorkingSha,
   now = Date.now(),
 }) {
-  const nightlyByDate = new Map();
+  const bySlot = new Map();
   for (const run of nightlyRuns ?? []) {
     if (run?.event !== "schedule" || run?.head_branch !== "main") continue;
-    const day = sgtDate(run.created_at ?? run.run_started_at);
-    const current = nightlyByDate.get(day);
-    if (!current || Date.parse(run.created_at ?? "") > Date.parse(current.created_at ?? ""))
-      nightlyByDate.set(day, run);
+    const day = slotFor(Date.parse(run.created_at ?? run.run_started_at));
+    const current = bySlot.get(day);
+    if (!current || Date.parse(run.created_at ?? "") > Date.parse(current.created_at ?? "")) bySlot.set(day, run);
   }
 
   const rows = [];
   const delays = [];
   const regressionTimes = [];
   const packagingTimes = [];
-  for (const day of dates) {
-    const run = nightlyByDate.get(day) ?? null;
+  for (const day of dates.flatMap((date) => slots.map((time) => `${date} ${time}`))) {
+    const run = bySlot.get(day) ?? null;
     const attempt = Number(run?.run_attempt ?? 0);
     const jobs = run ? (nightlyJobsByRun.get(`${run.id}.${attempt}`) ?? []) : [];
     const regression = regressionState(run, jobs);
@@ -214,7 +220,7 @@ export function buildNightlyStatusReport({
       delay: formatDuration(delay),
       regressionTime: formatDuration(regressionMs),
       packagingTime: formatDuration(packaging.durationMs),
-      by0800: run
+      byDeadline: run
         ? clearByDeadline(day, run, regression, packaging, now)
         : clearByDeadline(day, null, null, packaging, now),
     });
@@ -226,11 +232,11 @@ export function buildNightlyStatusReport({
     "",
     `Last working SHA from distribution history (check the [current manifest](https://releases.ramulus.dev/nightly/manifest.json) for withdrawals): ${lastWorkingSha ? `\`${lastWorkingSha}\`` : "none in the verified evidence window"}`,
     "",
-    "| SGT date | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by 08:00 SGT |",
+    "| SGT start | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by deadline |",
     "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
     ...rows.map(
       (row) =>
-        `| ${row.day} | \`${row.sha}\` | ${row.regression} | ${row.packaging} | ${row.delay} | ${row.regressionTime} | ${row.packagingTime} | ${row.by0800} |`,
+        `| ${row.day} | \`${row.sha}\` | ${row.regression} | ${row.packaging} | ${row.delay} | ${row.regressionTime} | ${row.packagingTime} | ${row.byDeadline} |`,
     ),
     "",
     `14-day medians: scheduling delay ${medianLabel(delays)} · full regression ${medianLabel(regressionTimes)} · packaging ${medianLabel(packagingTimes)}.`,
@@ -239,9 +245,8 @@ export function buildNightlyStatusReport({
 }
 
 export function nightlyDeadlineStatus(report, now = Date.now()) {
-  const day = sgtDate(now);
-  if (now < deadlineAt(day)) return { day, state: "pending", row: "" };
-  if (/Status evidence unavailable/.test(report)) throw new Error("Nightly status evidence unavailable at 08:00 SGT");
+  const day = slotFor(now - grace);
+  if (/Status evidence unavailable/.test(report)) throw new Error("Nightly status evidence unavailable at deadline");
   const row = String(report)
     .split("\n")
     .find((line) => line.startsWith(`| ${day} |`));

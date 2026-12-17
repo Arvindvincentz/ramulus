@@ -1,3 +1,4 @@
+import { githubDownloads } from "./nightly-github.mjs";
 // One read-only application origin, separate from downloads. Always consult the
 // live index before using a cached catalog, including after a withdrawal.
 import { buildKey, indexKey, validateIndex } from "./nightly.mjs";
@@ -45,7 +46,7 @@ async function catalog(bucket, entry) {
 const navigation = /^\/(?:index\.html|auth\/(?:callback|device)|s\/[\w-]+|invite|app|remote|pair|demo)?\/?$/;
 const missing = () => new Response(null, { status: 404, headers: baseHeaders });
 
-async function serve(request, bucket) {
+async function serve(request, bucket, ctx) {
   if (request.method !== "GET" && request.method !== "HEAD")
     return new Response(null, {status:405, headers:{...baseHeaders,allow:"GET, HEAD"}});
   const path = new URL(request.url).pathname;
@@ -74,20 +75,36 @@ async function serve(request, bucket) {
       ...(hashed ? { "cache-control": "public, max-age=31536000, immutable" } : {}) };
     const key = buildKey(entry.version, current.tar.name);
     const head = request.method === "HEAD";
-    const object = head ? await bucket.head(key) : await bucket.get(key, {range:{offset:file.offset,length:file.size}});
-    if (object?.size !== current.tar.size || object.customMetadata?.sha256 !== current.tar.sha256)
-      throw Error("Invalid Web archive");
-    const body = head ? null : await checked(object, file);
-    if (hashed && request.headers.get("if-none-match") === headers.etag) return new Response(null,{status:304,headers});
-    return new Response(body, { headers: {...headers,"content-length":String(file.size)} });
+    if (hashed && request.headers.get("if-none-match") === headers.etag)
+      return new Response(null, {status:304,headers});
+    // Resolve the live catalog before using any cached bytes. A rollback
+    // cannot expose an entry page or chunk from a withdrawn build.
+    const cache = ctx && !head && globalThis.caches?.default;
+    const cacheKey = new URL("/.nightly-cache/" + file.sha256, request.url).href;
+    const cached = cache && await cache.match(cacheKey).catch(() => null);
+    let body = null;
+    if (cached) {
+      body = await checked(cached, file);
+    } else {
+      const object = head
+        ? await bucket.head(key, {expected:current.tar})
+        : await bucket.get(key, {expected:current.tar, range:{offset:file.offset,length:file.size}});
+      if (object?.size !== current.tar.size) throw Error("Invalid Web archive");
+      if (!head) body = await checked(object, file);
+      if (cache) {
+        const copy = new Response(body, {headers:{"cache-control":"public, max-age=86400"}});
+        ctx.waitUntil(cache.put(cacheKey, copy).catch(() => {}));
+      }
+    }
+    return new Response(body, {headers:{...headers,"content-length":String(file.size)}});
   }
   return missing();
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
-      return await serve(request, env.NIGHTLY_R2);
+      return await serve(request, env.NIGHTLY_STORE ?? githubDownloads(), ctx);
     } catch {
       return new Response(null, { status:503, headers:{...baseHeaders, "retry-after":"60"} });
     }

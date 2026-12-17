@@ -12,7 +12,7 @@
 
 ```mermaid
 flowchart TD
-    A["nightly.yml · 每日或手动"] --> B{"本次通过完整回归？"}
+    A["nightly.yml · 每 8 小时或手动"] --> B{"本次通过完整回归？"}
     B -->|否| C["保留上次可用版本"]
     B -->|是| D["nightly-build.yml · 核验提交和构建记录"]
     D -->|新提交| E["package.yml · 共用打包与校验"]
@@ -23,20 +23,20 @@ flowchart TD
 
 ### 新加坡时间排期
 
-建议保留每日 **03:23 SGT**（`Asia/Singapore`，UTC+8），对应前一日 19:23 UTC，现行表达式为 `23 19 * * *`。这个时间能覆盖凌晨仍在合入的改动，也给早上试用留出回归和打包时间。实际检出的提交由上游运行确定。构建记录保留 UTC 时间戳，运维摘要同时标注新加坡日期和时间。
+每 8 小时检查一次，新加坡时间为 **03:23、11:23、19:23**。GitHub Actions 使用 UTC 表达式 `23 3,11,19 * * *`。每轮以上游触发时的提交为准，构建记录使用 UTC。
 
-[GitHub Actions 定时任务](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)可能延迟甚至漏跑。建议用 **08:00 SGT 能否确认当日结果** 来评估排期。区分无新提交、回归未启动、回归未通过、打包中、打包失败和已可下载，并附上次可用构建的 SHA。连续观察 14 天，分开统计调度延迟、回归耗时和打包耗时。若主要问题是漏跑或排队，先验证独立定时服务能否按原规则补触发同一工作流，并按运行记录去重。
+[GitHub Actions 定时任务](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)可能延迟或漏跑。按计划时段分别跟踪最近 14 天的调度延迟、回归耗时、打包耗时和公网检查。各轮分别在新加坡时间 08:00、16:00 和次日 00:00 检查结果。
 
 ### 完整回归每天跑几次
 
-首期每天只安排**一次可自动触发打包的回归**。[PR 检查](../../../scripts/ci/plan.mjs)按改动影响范围选择任务。[每次向 `main` 推送](../../../.github/workflows/ci.yml)都会触发工作区测试、三端构建和集成冒烟。Nightly 完整矩阵还会在冷缓存下运行类型检查和测试，验证生产版 H5 配对、Windows 和 macOS 上的运行与迁移，以及移动端原生功能。即使当天没有新提交，也保留依赖审计。
+每轮定时任务都可在完整回归通过后触发打包。[PR 检查](../../../scripts/ci/plan.mjs)按改动影响范围选择任务。[每次向 `main` 推送](../../../.github/workflows/ci.yml)都会触发工作区测试、三端构建和集成冒烟。Nightly 完整矩阵还会在冷缓存下运行类型检查和测试，验证生产版 H5 配对、Windows 和 macOS 上的运行与迁移，以及移动端原生功能。即使当天没有新提交，也保留依赖审计。
 
-2026 年 12 月 15 日 03:23 SGT 起的 48 小时内，`main` 上有 27 次推送。按每次推送对应的 CI 创建时间估算，若每天 15:23 加跑一轮，其中 10 次推送可以更早纳入回归，平均等待时间从 10.2 小时降至 5.8 小时。该估算假设准点启动，不含测试耗时。[12 月 15 日](https://github.com/ramulus-ai/ramulus/actions/runs/49566541957)至 17 日的定时任务实际都在 08:00 SGT 之后才启动，应优先解决早上拿不到结果的问题。
+主线没有变化时，只执行依赖审计。同一提交不重复分发。
 
 [12 月 16 日](https://github.com/ramulus-ai/ramulus/actions/runs/49758488594)和 [12 月 17 日](https://github.com/ramulus-ai/ramulus/actions/runs/49946343014)的定时回归都未通过依赖审计，对应提交的主线 CI 均已通过。16 日的生产版 H5 检查也失败了。[PR #127](https://github.com/ramulus-ai/ramulus/pull/127) 修正了当次的审计阈值判断和浏览器导航时序问题。统计时分别记录可复现的产品回归、审计结果、重跑即通过的测试失败和运行器不可用。
 
 - 涉及高风险迁移或桌面运行环境的改动，可在下一次 PR 检查前加上 `test-cross-platform` 标签，覆盖 Windows 和 macOS。生产版配对流程或依赖锁文件变更时，可将对应的冒烟测试或审计加入 CI。阻断试用的问题修复合入后立即复测。
-- 在 14 天观察期内，记录问题首次进入 `main` 和首次被检查发现的时间。如果多次出现只有完整矩阵才能发现、且下午跑一轮能提前发现的阻断问题，再试行 **15:23 SGT** 的第二轮完整回归。补测结果与 [Nightly 基线](../../../scripts/ci/nightly-plan.mjs)和[告警恢复判断](../../../.github/workflows/ci-nightly-alert.yml)分开，既不触发打包，也不能让次日跳过应跑的完整回归。
+- 定时检查以 [Nightly 基线](../../../scripts/ci/nightly-plan.mjs)决定回归范围。[告警工作流](../../../.github/workflows/ci-nightly-alert.yml)独立检查各轮结果。
 
 ### 哪些提交可以打包
 
@@ -44,12 +44,12 @@ flowchart TD
 
 | 回归结果 | 打包行为 |
 | --- | --- |
-| 上游仓库的 `main` 每日例行回归，完整矩阵通过，提交尚未分发 | 为该提交创建一次构建 |
+| 上游仓库的 `main` 定时回归，完整矩阵通过，提交尚未分发 | 为该提交创建一次构建 |
 | 补测、`audit-only`、手动裁剪矩阵、检查失败或取消、来源不明 | 跳过打包，记录原因，保留现有下载 |
 | 手动完整回归通过 | 可指定该次运行补打，沿用相同校验 |
 | 同一提交已分发，或较新的提交已取代它 | 跳过重复事件，禁止旧任务覆盖新版本 |
 
-1. **核验上游运行。** 新增的 `nightly-build.yml` 监听 `workflow_run` 的 `completed` 事件。确认运行及源码提交均来自 `ramulus-ai/ramulus`，再通过 GitHub 核对工作流标识、分支、事件、运行 ID、尝试次数和最终结论。用受信任的完整计划核对每个必需任务，包括全部客户端、测试分片、跨平台和移动检查。证据缺失时停止。只有每日例行回归或明确选作打包依据的手动回归完整通过后，才能更新基线，供下次判断是否需要完整回归。
+1. **核验上游运行。** 新增的 `nightly-build.yml` 监听 `workflow_run` 的 `completed` 事件。确认运行及源码提交均来自 `ramulus-ai/ramulus`，再通过 GitHub 核对工作流标识、分支、事件、运行 ID、尝试次数和最终结论。用受信任的完整计划核对每个必需任务，包括全部客户端、测试分片、跨平台和移动检查。证据缺失时停止。只有定时回归或明确选作打包依据的手动回归完整通过后，才能更新基线，供下次判断是否需要完整回归。
 2. **锁定源码。** 读取上游 `head_sha`，确认它属于上游 `main` 历史。所有打包任务按此 SHA 检出并复核。若回归期间 `main` 从 A 前进到 B，本次只能打 A，B 留给下一次回归。下游工作流的默认 `GITHUB_SHA` 可能已指向 B。
 3. **复用打包。** 把平台构建、原生冒烟、签名校验和校验和生成抽到仅供 `workflow_call` 调用的 `package.yml`。调用方传入已核验的提交、版本、应用身份、目标矩阵和签名策略。从锁定源码重建，避免在有签名权限的任务中执行回归上传的文件。按任务授予所需权限。分发和创建草稿由各自调用方负责。
 4. **独立重试。** 分开记录回归与打包的运行链接、提交和失败阶段。打包失败后可引用原回归运行重试，主线没有新提交时也能补打。若原始证据已过期，重新跑完整回归。打包失败不改变回归结论，也不阻塞正式发版。
@@ -68,7 +68,7 @@ flowchart TD
 
 - 首次构建时为所有平台一次性分配版本。Desktop、内置 Host、CLI 和随包 Web 使用同一版本和 SHA。重试分发复用已校验的原文件。需要重新生成文件时分配新序号，允许跳号，已分发的版本永不覆盖。原生平台的构建号还需满足各自的长度、取值和递增约束。
 - **先限定渠道，再比较版本。** SemVer 将 `0.1.2-nightly.138` 排在 `0.1.2-beta.1` 之后。跨渠道直接取最大值可能把 Nightly 推给 Beta 用户。保留正式标签解析器的范围，单独识别 Nightly，并在 Desktop 和 Host 使用一致的比较规则。
-- Nightly 不创建 `v*` 标签、GitHub Release 或 npm 版本。正式发版按原有 `CI gate`、版本选择、签名和人工发布流程重新构建。现有 `scope=rehearsal` 使用 `0.0.0` 或 `0.0.0-beta.0` 做排演，没有可连续更新的版本号。
+- 只有 [ramulus-ai/nightly](https://github.com/ramulus-ai/nightly/releases) 创建 `vX.Y.Z-nightly.N` 标签和预发行。主仓的正式标签、Latest、npm 版本及审批规则保持不变。
 
 ## 托管 Web 和随包 Web
 
@@ -181,10 +181,10 @@ Nightly 的 [Host 偏好同步](../../../packages/workbench-ui/src/model/use-pre
 
 ## 操作与恢复
 
-08:00 SGT 检查和失败任务的处置方法见[恢复手册](nightly-recovery.md)。分别记录主线最新提交、完整回归、安装包验证、分发、最近一次公网探测通过情况，以及各设备的安装结果。撤回后重新核对当前清单。
+定时检查和失败任务的处置方法见[恢复手册](nightly-recovery.md)。分别记录主线最新提交、完整回归、安装包验证、分发、最近一次公网探测通过情况，以及各设备的安装结果。撤回后重新核对当前清单。
 
 1. **内部排演。** 选择上游 `main` 已完成的完整 [Nightly](../../../.github/workflows/nightly.yml) 回归。在 [Nightly Build](../../../.github/workflows/nightly-build.yml) 填写准确的 `regression_id` 和 `attempt`，保持 `distribute` 关闭。打包成功后下载 `nightly-verified-<版本>`，核对 `provenance.json`、平台清单和 `SHA256SUMS`。使用隔离的测试配置试装无签名产物。证据缺失或回归结果已超过 14 天时，重新跑完整回归。
-2. **获批后配置分发目标。** 在[下载服务](../../../infra/releases-worker/README.zh-CN.md)绑定独立的私有存储桶。设置 `NIGHTLY_BUCKET`、`CLOUDFLARE_ACCOUNT_ID`，在受保护的 `nightly-distribution` 和 `nightly-maintenance` 环境中配置仅授权该桶的 `NIGHTLY_R2_ACCESS_KEY_ID`、`NIGHTLY_R2_SECRET_ACCESS_KEY`。仅允许上游 `main` 使用，维护操作需要评审。发布端使用 AWS CLI v2 的 S3 条件写入。保持 R2 直接公开访问关闭。客户端信任固定 HTTPS 来源，校验文件摘要和相应平台的签名。
-3. **选择签名和分发范围。** 在 `nightly-signing` 中配置 Developer ID 及公证信息。设置 `NIGHTLY_SIGN_WINDOWS=enabled` 可要求 Windows 签名。通过 `NIGHTLY_STANDALONE=enabled` 开放独立 Host 归档，通过 `NIGHTLY_ANDROID=enabled` 启用独立的 [Android 构建](../../../.github/workflows/nightly-android.yml)，使用固定的 Android 签名密钥，并在 `nightly-signing` 环境用 `ANDROID_NIGHTLY_CERT_SHA256` 固定签名证书的小写 SHA-256 摘要。首批分发目标为桌面安装包，Windows 未配置签名时保留无签名策略。完成上述验收且维护者批准后，设置 `NIGHTLY_DISTRIBUTION=enabled`，允许定时分发和明确请求的手动分发。移除该变量即可暂停分发。
+2. **配置独立发行仓库。** 在 `ramulus-ai/nightly` 启用不可变发行并保留 `main` 分支。在主仓受保护的 `nightly-distribution` 和 `nightly-maintenance` 环境中配置 `NIGHTLY_RELEASE_TOKEN`，只授予该发行仓库的 Contents 读写权限。限制为主仓 `main`，维护操作需人工审批。按[下载服务说明](../../../infra/releases-worker/README.zh-CN.md)部署两个只读服务。
+3. **选择签名和分发范围。** macOS 复用 `release-signing` 中的 Developer ID 及公证信息。Android 和可选的 Windows 签名使用 `nightly-signing`。设置 `NIGHTLY_SIGN_WINDOWS=enabled` 可要求 Windows 签名。通过 `NIGHTLY_STANDALONE=enabled` 开放独立 Host 归档，通过 `NIGHTLY_ANDROID=enabled` 启用独立的 [Android 构建](../../../.github/workflows/nightly-android.yml)，使用固定的 Android 签名密钥，并在 `nightly-signing` 环境用 `ANDROID_NIGHTLY_CERT_SHA256` 固定签名证书的小写 SHA-256 摘要。首批分发目标为桌面安装包，Windows 未配置签名时保留无签名策略。完成上述验收且维护者批准后，设置 `NIGHTLY_DISTRIBUTION=enabled`，允许定时分发和明确请求的手动分发。移除该变量即可暂停分发。
 4. **只重试失败阶段。** 以 Nightly Build 工作流的 `100 × run_number + run_attempt` 为构建序号，公开索引额外拒绝过期的序号分配。保持工作流身份稳定。重新触发工作流可用新序号重建指定回归对应的提交。分发失败时，在 14 天的产物有效期内只重跑失败的分发任务。工作流会核对原始清单摘要并复用原始文件。切换后丢失响应时，先核对当前索引再决定是否重试。
 5. **撤回或清理。** 在 [Nightly Maintenance](../../../.github/workflows/nightly-maintenance.yml) 选择 `withdraw` 并填写准确的当前版本，校验上一版文件后切回。没有上一版时，下载页恢复为空状态。保留最高已发布版本及其提交记录，已安装的用户等待更高版本的修复包。`prune` 操作用于重试清理过期文件，启用分发后也会在定时回归通过时执行。保留最近七天的构建、当前版本及上一个可恢复版本。未分发的版本预约在 14 天后过期。回退时切勿重置计数器或删除索引。

@@ -13,7 +13,8 @@ import {
   verifyBuild,
   withdraw,
 } from "./release-nightly.mjs";
-import { r2Store, sha256 } from "./release-nightly-store.mjs";
+import { githubStore } from "./release-nightly-github.mjs";
+import { sha256 } from "./release-nightly-store.mjs";
 import { releaseSummary } from "./release-version.mjs";
 
 const output = (name, value) => {
@@ -33,7 +34,7 @@ export function requireTrustedRun(env) {
     throw new Error("Nightly requires upstream main");
 }
 
-// Use the same namespace before and after public enablement. R2 also fences
+// Use the same namespace before and after public enablement. The index also fences
 // stale reruns, workflow renames and concurrent writes to the public feed.
 export function buildSequence(run, attempt) {
   if (![run, attempt].every((n) => Number.isSafeInteger(n) && n > 0) || attempt >= 100)
@@ -81,7 +82,7 @@ async function plan(env) {
   }
   let version;
   if (publish) {
-    const store = r2Store();
+    const store = githubStore();
     version = await allocate(store, {
       tags,
       sha,
@@ -137,11 +138,11 @@ async function main([operation, dir, inputs], env) {
   if (operation === "plan") return plan(env);
   if (operation === "withdraw") {
     if (env.GITHUB_EVENT_NAME !== "workflow_dispatch") throw new Error("Withdrawal requires explicit dispatch");
-    const restored = await withdraw(r2Store(), env.WITHDRAW_VERSION);
+    const restored = await withdraw(githubStore(), env.WITHDRAW_VERSION);
     summary(`Withdrew ${env.WITHDRAW_VERSION}. ${restored ? `Restored ${restored}` : "No prior download available"}.`);
     return;
   }
-  if (operation === "prune") return prune(r2Store());
+  if (operation === "prune") return prune(githubStore());
   const info = JSON.parse(env.BUILD_INFO);
   nightlyParts(info.version);
   if (
@@ -189,7 +190,7 @@ async function main([operation, dir, inputs], env) {
     sha256(readFileSync(join(dir, "manifest.json"))) !== env.MANIFEST_DIGEST
   )
     throw new Error("Distribution requires a verified artifact from this run");
-  const receipt = await distribute(r2Store(), dir, info);
+  const receipt = await distribute(githubStore(), dir, info);
   summary(
     `Published [${receipt.version}](https://releases.ramulus.dev/nightly/) · ${receipt.sha} · SHA-256 ${receipt.digest}`,
   );
