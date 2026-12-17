@@ -125,6 +125,20 @@
   align-items: center;
   gap: 8px;
   flex: none;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.comp-deck-hero-acts .comp-deck-studio {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (pointer: coarse) {
+  .comp-deck-hero-acts:has(.comp-deck-studio) :is(.btn, .ibtn) {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 
 .comp-deck-refresh {

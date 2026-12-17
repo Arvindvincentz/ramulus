@@ -27,6 +27,14 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
+    // Standalone Host launches do not have an enclosing app bundle to supply
+    // the macOS usage strings for opt-in Studio audio tracks.
+    let info = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("recording-info.plist");
+    println!("cargo:rerun-if-changed={}", info.display());
+    println!(
+        "cargo:rustc-link-arg-bin=ramulus-computer=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+        info.display()
+    );
     emit_sdk_framework_search_path();
     emit_swift_runtime_link_args();
 }

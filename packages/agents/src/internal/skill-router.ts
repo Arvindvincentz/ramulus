@@ -298,6 +298,11 @@ export async function stageSystemSkillRouter(
       `${decisionSteps.length + 1}. **Web pages, local dev servers, DOM \`@eN\` controls, Console/Network/HAR, responsive themes** → **always use \`ramulus-browser\` first** (use \`snapshot\` and \`batch\`; never install Playwright or pixel-click ordinary web pages).`,
     );
   }
+  if (builtins.some((s) => s.name === "ramulus-video-studio")) {
+    decisionSteps.push(
+      `${decisionSteps.length + 1}. **Requested video edits, captions, product tutorials or Studio project exports** → read \`ramulus-video-studio\` for \`computer studio\`. Skip Studio for routine tasks, screenshots and raw capture. Never start recording from an edit request.`,
+    );
+  }
   if (hasComputer) {
     decisionSteps.push(
       `${decisionSteps.length + 1}. **Native apps, OS dialogs and screen recording** → use \`ramulus-computer\`. Match an existing window in \`targets\` and prefer background input. Never substitute the primary display or move windows without permission.`,

@@ -1,0 +1,130 @@
+.vs-quick {
+  container: studio-picker / inline-size;
+  min-width: 0;
+}
+.vs-quick-summary,
+.vs-quick-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  box-shadow: var(--elevation-raised);
+}
+.vs-quick-summary {
+  width: 100%;
+  min-height: 50px;
+  padding-inline: var(--space-4);
+  text-align: start;
+  background: color-mix(in oklab, var(--brand-accent) 8%, var(--raised));
+  border-color: color-mix(in oklab, var(--brand-accent) 36%, var(--border));
+  color: var(--text);
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .vs-quick-summary:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--brand-accent) 13%, var(--raised));
+  }
+}
+.vs-quick-summary > span:first-of-type {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+.vs-quick-summary > span:last-of-type {
+  font-weight: 500;
+  font-size: var(--text-control);
+}
+.vs-quick-summary > .i {
+  color: var(--brand-accent);
+  flex-shrink: 0;
+}
+.vs-quick-summary + .vs-quick-content {
+  margin-block-start: var(--space-2);
+}
+.vs-quick-tools {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.vs-quick-tools .seg button > span,
+.vs-quick-search {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+.vs-quick-tools .seg button > span > span {
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.vs-quick-search {
+  background: var(--inset);
+  border-radius: var(--radius-pill);
+  padding-inline: var(--space-3);
+  flex: 1 1 180px;
+  min-height: 34px;
+  color: var(--secondary);
+}
+.vs-quick-search input {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--text-control);
+  border: none;
+  background: transparent;
+  color: var(--text);
+}
+.vs-quick-search input:focus {
+  outline: none;
+}
+.vs-quick-search:focus-within {
+  box-shadow: var(--focus-glow);
+  outline: 1px solid var(--brand-accent);
+}
+.vs-quick .vs-quick-grid.wiz-opts.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-height: min(30vh, 216px);
+  gap: var(--space-2);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-1);
+  margin-block-start: var(--space-1);
+}
+.vs-quick-grid .wiz-opt.compact {
+  min-width: 0;
+  padding: var(--space-2);
+  gap: var(--space-2);
+}
+.vs-quick-grid .wiz-opt-desc > span {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+.vs-quick-empty {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 62px;
+  color: var(--secondary);
+}
+@container studio-picker (max-width: 515px) {
+  .vs-quick .vs-quick-grid.wiz-opts.grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vs-quick-tools .seg {
+    width: 100%;
+  }
+  .vs-quick-tools .seg button {
+    flex: 1;
+    min-width: 0;
+    padding-inline: var(--space-1);
+  }
+}
+@media (pointer: coarse) {
+  .vs-quick-tools :is(.seg button, .vs-quick-search) {
+    min-height: 44px;
+  }
+}

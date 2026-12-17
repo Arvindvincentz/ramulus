@@ -107,6 +107,35 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     expect(badgePng.readUInt32BE(20)).toBe(32);
   });
 
+  it.each([
+    ["en", "Video Studio"],
+    ["zh-CN", "视频工作室"],
+    ["zh-TW", "影片工作室"],
+  ] as const)("opens the same Studio launcher from the %s file menu and both tray surfaces", (locale, label) => {
+    const open = vi.fn();
+    const menu = buildDesktopMenuTemplate({ platform: "darwin", locale, onAction: vi.fn(), onStudio: open }).flatMap(
+      (top) => (Array.isArray(top.submenu) ? top.submenu : []),
+    );
+    const fileEntry = menu.find((item) => item.label === label);
+    expect(fileEntry?.click).toBe(open);
+    expect(fileEntry?.accelerator).toBeUndefined();
+    const tray = buildTrayMenuTemplate({
+      locale,
+      pendingCount: 0,
+      workbenchClosed: true,
+      onStudio: open,
+      onQuickEntry: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onCheckForUpdates: vi.fn(),
+      onQuit: vi.fn(),
+    });
+    expect(tray.find((item) => item.label === label)?.click).toBe(open);
+    const panel = buildTrayPanelHtml({ dark: true, nonce: "studio", transparent: false, locale });
+    expect(panel).toContain(`id="lbl-studio">${label}</span>`);
+    expect(panel).toContain('dispatch({ kind: "video-studio" })');
+  });
+
   it("renders strict-CSP zero-network Tray Panel and computes clamped multi-platform coordinates", () => {
     const html = buildTrayPanelHtml({
       dark: true,

@@ -75,7 +75,7 @@ function statVersion(size: number, mtimeMs: number): string {
   return `stat:${size}:${Math.trunc(mtimeMs)}`;
 }
 
-async function resolveInside(root: string, rel: string): Promise<{ root: string; abs: string; rel: string }> {
+export async function resolveInside(root: string, rel: string): Promise<{ root: string; abs: string; rel: string }> {
   const norm = normalizeRelativePath(rel);
   if (norm === null) throw new FileAccessError(400, "Path cannot escape the workspace");
   let realRoot: string;
@@ -94,7 +94,10 @@ async function resolveInside(root: string, rel: string): Promise<{ root: string;
  * Resolves a mutation path inside the workspace without requiring the final target to already exist.
  * Rejects empty paths, `.git` paths, and any ancestor symlink escaping the workspace.
  */
-async function resolveMutationTarget(root: string, rel: string): Promise<{ root: string; abs: string; rel: string }> {
+export async function resolveMutationTarget(
+  root: string,
+  rel: string,
+): Promise<{ root: string; abs: string; rel: string }> {
   const norm = normalizeRelativePath(rel);
   if (!norm) throw new FileAccessError(400, "Provide a valid workspace-relative path");
   if (isProtectedPath(norm)) throw new FileAccessError(403, "Cannot directly modify files inside .git");

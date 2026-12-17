@@ -1,0 +1,446 @@
+import {
+  type StudioClip,
+  type StudioTake,
+  type StudioTimeline,
+  studioBackdrop,
+  studioShadow,
+  studioZoomAt,
+} from "@ramulus/core";
+import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../i18n.tsx";
+import { Icon } from "../icons.tsx";
+import { useStudioMedia } from "./studio-media.tsx";
+import { defaultCamera, position } from "./timeline.ts";
+
+type Point = { x: number; y: number };
+export function StudioPreview({
+  workspace,
+  take,
+  clip,
+  timeline,
+  time,
+  seek,
+  playing,
+  setPlaying,
+  next,
+  index,
+  focus,
+  changeFocus,
+  moveCamera,
+  toggle,
+}: {
+  workspace: string;
+  take: StudioTake;
+  clip: StudioClip;
+  timeline: StudioTimeline;
+  time: number;
+  seek: (v: number) => void;
+  playing: boolean;
+  setPlaying: (v: boolean) => void;
+  next: () => void;
+  index: number;
+  focus: boolean;
+  changeFocus: (p: Point) => void;
+  moveCamera: (p: Point) => void;
+  toggle: () => void;
+}) {
+  const t = useT();
+  const screen = useStudioMedia(workspace, take.screen);
+  const camera = useStudioMedia(workspace, take.camera);
+  const mic = useStudioMedia(workspace, take.mic);
+  const system = useStudioMedia(workspace, take.system);
+  const wallpaper = useStudioMedia(workspace, timeline.wallpaper);
+  const video = useRef<HTMLVideoElement>(null);
+  const lens = useRef<HTMLCanvasElement>(null);
+  const tracks = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState(false);
+  const cam: NonNullable<StudioClip["camera"]> = clip.camera ?? defaultCamera;
+  // Edits use an exclusive out point. Show the last kept frame when the playhead sits on that edge.
+  const frame = Math.max(clip.startMs, Math.min(time, clip.endMs - 1));
+  const zoom = studioZoomAt(
+    clip,
+    (frame - clip.startMs) / clip.rate,
+    timeline.motion,
+    timeline.clips[index - 1],
+    timeline.clips[index + 1],
+  );
+  const split = cam.layout === "split" && !!take.camera,
+    full = cam.layout === "fullscreen";
+  const aspect =
+    timeline.aspect === "source"
+      ? take.width / take.height
+      : timeline.aspect === "16:9"
+        ? 16 / 9
+        : timeline.aspect === "9:16"
+          ? 9 / 16
+          : 1;
+  const portrait = aspect < 1;
+  const offset = take.cameraOffsetMs ?? 0;
+  const [cameraEnd, setCameraEnd] = useState(Infinity);
+  const cameraVisible = frame >= offset && frame < cameraEnd + offset;
+  const maxW = split && !portrait ? 0.66 : 1,
+    maxH = split && portrait ? 0.66 : 1;
+  const inset = 1 - (timeline.padding ?? 0.05) * 2;
+  const contentAspect = take.width / take.height;
+  const sw = Math.min(maxW, (maxH * contentAspect) / aspect) * inset;
+  const sh = (sw * aspect) / contentAspect;
+  const outputWidth = timeline.aspect === "source" ? take.width : timeline.aspect === "16:9" ? 1920 : 1080;
+  const w = Math.min(cam.size, 0.92 * Math.min(1, 1 / aspect)) * (1 - (1 - (cam.zoomFactor ?? 0.67)) * zoom.progress);
+  const h = w * aspect;
+  const margin = 0.025 * Math.min(1, 1 / aspect);
+  const dragging = useRef<{ x: number; y: number; pointer: number; start: Point } | null>(null);
+  const [drag, setDrag] = useState<Point>();
+  const movable = !split && !full && !clip.locked;
+  const xy = drag ?? cam;
+  const onDrag = (e: PointerEvent<HTMLVideoElement>) => {
+    if (dragging.current?.pointer !== e.pointerId || !tracks.current) return;
+    const { start } = dragging.current;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 3) return;
+    const rect = tracks.current.getBoundingClientRect();
+    const p = position(e.clientX - dragging.current.x, e.clientY - dragging.current.y, rect);
+    const snap = (v: number, pixels: number) => {
+      const nearest = Math.round(v * 2) / 2;
+      return Math.min(1, Math.max(0, Math.abs(v - nearest) * pixels <= 6 ? nearest : v));
+    };
+    const dx = Math.max(0.01, 1 - w - 2 * margin);
+    const dy = Math.max(0.01, 1 - h - 2 * margin * aspect);
+    return {
+      x: snap((p.x - margin) / dx, dx * rect.width),
+      y: snap((p.y - margin * aspect) / dy, dy * rect.height),
+    };
+  };
+  const lensOn = clip.zoom?.style === "loupe";
+  const paint = useCallback(
+    (source: HTMLVideoElement) => {
+      const canvas = lens.current;
+      if (!canvas || source.readyState < 2) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const f = studioZoomAt(
+        clip,
+        (source.currentTime * 1000 - clip.startMs) / clip.rate,
+        timeline.motion,
+        timeline.clips[index - 1],
+        timeline.clips[index + 1],
+      );
+      const size = (0.33 * Math.min(source.videoWidth, source.videoHeight)) / f.scale;
+      if (size < 1) return;
+      const sx = source.videoWidth * f.x - size / 2,
+        sy = source.videoHeight * f.y - size / 2;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(source, sx, sy, size, size, 0, 0, canvas.width, canvas.height);
+      // The magnifier uses original video pixels. Redact covered pixels in the lens as well.
+      for (const mask of clip.masks ?? []) {
+        const x = ((mask.x * source.videoWidth - sx) / size) * canvas.width;
+        const y = ((mask.y * source.videoHeight - sy) / size) * canvas.height;
+        const width = ((mask.width * source.videoWidth) / size) * canvas.width;
+        const height = ((mask.height * source.videoHeight) / size) * canvas.height;
+        if (mask.kind === "cover") {
+          ctx.fillStyle = "black";
+          ctx.fillRect(Math.floor(x), Math.floor(y), Math.ceil(width) + 1, Math.ceil(height) + 1);
+        } else {
+          ctx.strokeStyle = "gold";
+          ctx.lineWidth = 4;
+          ctx.strokeRect(x, y, width, height);
+        }
+      }
+    },
+    [clip, index, timeline],
+  );
+  const sync = useCallback(
+    (source: HTMLVideoElement) => {
+      for (const el of tracks.current?.querySelectorAll<HTMLMediaElement>("audio,video[data-camera]") ?? []) {
+        const at = source.currentTime - ("camera" in el.dataset ? offset / 1000 : 0);
+        if (at < 0 || at >= el.duration) {
+          el.pause();
+          continue;
+        }
+        if (Math.abs(el.currentTime - at) > (source.paused ? 0.0005 : 0.08)) el.currentTime = at;
+        el.playbackRate = source.playbackRate;
+        if (source.paused) {
+          el.pause();
+          continue;
+        }
+        if (el.paused)
+          void el.play().catch((e) => {
+            if (e?.name !== "AbortError") setFailed(true);
+          });
+      }
+    },
+    [offset],
+  );
+  const timeRef = useRef(frame);
+  timeRef.current = frame;
+  const nextRef = useRef(next);
+  nextRef.current = next;
+  useEffect(() => {
+    const el = video.current;
+    if (!el || !screen?.url) return;
+    if (!playing) {
+      el.pause();
+      if (Math.abs(el.currentTime * 1000 - frame) > 0.5) el.currentTime = frame / 1000;
+      sync(el);
+      paint(el);
+    }
+  }, [frame, playing, screen?.url, sync, paint]);
+  const syncAuxiliary = () => {
+    if (video.current && screen?.url) sync(video.current);
+  };
+  const continuation = useRef<StudioClip | undefined>(undefined);
+  useEffect(() => {
+    const el = video.current;
+    if (!el || !screen?.url || !playing) return;
+    let live = true;
+    setFailed(false);
+    el.playbackRate = clip.rate;
+    const uninterrupted = continuation.current === clip;
+    continuation.current = undefined;
+    if (!uninterrupted && Math.abs(el.currentTime - timeRef.current / 1000) > 0.001)
+      el.currentTime = timeRef.current / 1000;
+    let raf = 0,
+      lastSync = 0;
+    const advance = () => {
+      if (!live) return;
+      live = false;
+      // A split alone must not restart the decoder or cause a gap in the narration.
+      const following = timeline.clips[index + 1];
+      if (!el.ended && following?.take === clip.take && following.startMs === clip.endMs)
+        continuation.current = following;
+      else {
+        el.pause();
+        sync(el);
+      }
+      nextRef.current();
+    };
+    const tick = (now: number) => {
+      if (!live || !playing) return;
+      const ms = el.currentTime * 1000;
+      if (ms >= clip.endMs || el.ended) {
+        advance();
+        return;
+      }
+      if (!el.seeking && ms >= clip.startMs) {
+        seek(ms);
+        paint(el);
+      }
+      if (now - lastSync >= 80) {
+        sync(el);
+        lastSync = now;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    el.addEventListener("ended", advance);
+    if (uninterrupted && !el.paused) {
+      sync(el);
+      raf = requestAnimationFrame(tick);
+    } else {
+      void el
+        .play()
+        .then(() => {
+          if (live) raf = requestAnimationFrame(tick);
+        })
+        .catch((err) => {
+          if (live && err?.name !== "AbortError") {
+            setFailed(true);
+            setPlaying(false);
+          }
+        });
+    }
+    return () => {
+      live = false;
+      el.removeEventListener("ended", advance);
+      if (raf) cancelAnimationFrame(raf);
+      if (!continuation.current) {
+        el.pause();
+        sync(el);
+      }
+    };
+  }, [clip, screen?.url, playing, setPlaying, sync, seek, paint, timeline, index]);
+  const errors = [screen?.error, camera?.error, mic?.error, system?.error, wallpaper?.error].filter(Boolean);
+  const f = focus && clip.zoom && !playing && !clip.locked;
+  return (
+    <div className="vse-viewport">
+      <div
+        ref={tracks}
+        className="vse-output"
+        style={{ aspectRatio: aspect, width: `min(100cqw, ${100 * aspect}cqh)`, background: studioBackdrop(timeline) }}
+      >
+        {wallpaper?.url ? (
+          <img
+            alt=""
+            src={wallpaper.url}
+            className="vse-wallpaper"
+            style={{ filter: `blur(${((timeline.wallpaperBlur ?? 0) * 100) / outputWidth}cqw)` }}
+          />
+        ) : null}
+        <div
+          className="vse-cutout"
+          style={{
+            left: `${(maxW - sw) * 50}%`,
+            top: `${(maxH - sh) * 50}%`,
+            width: `${sw * 100}%`,
+            height: `${sh * 100}%`,
+            borderRadius: `${((timeline.radius ?? 22) * 100) / outputWidth}cqw`,
+            boxShadow: studioShadow(timeline),
+          }}
+        >
+          <div
+            className="vse-source"
+            style={{
+              transform: lensOn ? "none" : `scale(${zoom.scale})`,
+              transformOrigin: `${zoom.x * 100}% ${zoom.y * 100}%`,
+            }}
+          >
+            <video
+              ref={video}
+              src={screen?.url}
+              playsInline
+              muted={!!clip.muted || !!take.mic}
+              onPlaying={(e) => sync(e.currentTarget)}
+              onPause={(e) => sync(e.currentTarget)}
+              onLoadedData={(e) => paint(e.currentTarget)}
+              onSeeked={(e) => paint(e.currentTarget)}
+              onError={() => {
+                setFailed(true);
+                setPlaying(false);
+              }}
+            >
+              <track kind="captions" />
+            </video>
+            {clip.masks?.map((mask) => (
+              <span
+                key={JSON.stringify(mask)}
+                className={`vse-mask ${mask.kind}`}
+                style={{
+                  left: `${mask.x * 100}%`,
+                  top: `${mask.y * 100}%`,
+                  width: `${mask.width * 100}%`,
+                  height: `${mask.height * 100}%`,
+                }}
+              />
+            ))}
+          </div>
+          {lensOn ? (
+            <canvas
+              ref={lens}
+              className="vse-lens"
+              width={420}
+              height={420}
+              style={{
+                left: `${zoom.x * 100}%`,
+                top: `${zoom.y * 100}%`,
+                width: `${Math.min(33, 33 / contentAspect)}%`,
+                opacity: zoom.progress,
+                transform: `translate(-50%,-50%) scale(${0.84 + 0.16 * zoom.progress})`,
+              }}
+            />
+          ) : null}
+          <button
+            type="button"
+            className="vse-hit"
+            data-focus={!!f}
+            aria-label={f ? t("studio.edit.focus") : t(playing ? "studio.pause" : "studio.play")}
+            onClick={(e) => {
+              if (f && e.detail) {
+                const p = position(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+                changeFocus(p);
+              } else toggle();
+            }}
+          >
+            {f ? (
+              <span className="vse-target" style={{ left: `${zoom.x * 100}%`, top: `${zoom.y * 100}%` }}>
+                <Icon name="target" />
+              </span>
+            ) : null}
+          </button>
+        </div>
+        {camera?.url && cam.layout !== "hidden" ? (
+          <video
+            data-camera=""
+            muted
+            playsInline
+            src={camera.url}
+            className="vse-camera"
+            data-movable={movable}
+            data-dragging={!!drag}
+            style={{
+              visibility: cameraVisible ? "visible" : "hidden",
+              left: full ? 0 : split ? (portrait ? 0 : "66%") : `${100 * (margin + xy.x * (1 - w - 2 * margin))}%`,
+              top: full
+                ? 0
+                : split
+                  ? portrait
+                    ? "66%"
+                    : 0
+                  : `${100 * (margin * aspect + xy.y * (1 - h - 2 * margin * aspect))}%`,
+              width: full ? "100%" : split ? (portrait ? "100%" : "34%") : `${w * 100}%`,
+              height: full ? "100%" : split ? (portrait ? "34%" : "100%") : `${h * 100}%`,
+              borderRadius: full || split ? 0 : cam.round ? "var(--radius-round)" : "var(--radius-control)",
+              transform: cam.mirror ? "scaleX(-1)" : undefined,
+            }}
+            onLoadedMetadata={(e) => {
+              e.currentTarget.currentTime = Math.max(0, (timeRef.current - offset) / 1000);
+              setCameraEnd(e.currentTarget.duration * 1000);
+              syncAuxiliary();
+            }}
+            onPointerDown={(e) => {
+              if (!movable || !e.isPrimary || e.button !== 0) return;
+              setPlaying(false);
+              const r = e.currentTarget.getBoundingClientRect();
+              dragging.current = {
+                x: e.clientX - r.left,
+                y: e.clientY - r.top,
+                pointer: e.pointerId,
+                start: { x: e.clientX, y: e.clientY },
+              };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (dragging.current?.pointer === e.pointerId) setDrag(onDrag(e));
+            }}
+            onPointerUp={(e) => {
+              if (dragging.current?.pointer !== e.pointerId) return;
+              const p = onDrag(e);
+              if (p && (p.x !== cam.x || p.y !== cam.y)) moveCamera(p);
+              setDrag(undefined);
+              dragging.current = null;
+            }}
+            onLostPointerCapture={() => {
+              setDrag(undefined);
+              dragging.current = null;
+            }}
+          >
+            <track kind="captions" />
+          </video>
+        ) : null}
+        {drag?.x === 0.5 ? <i className="vse-center-x" aria-hidden="true" /> : null}
+        {drag?.y === 0.5 ? <i className="vse-center-y" aria-hidden="true" /> : null}
+        {mic?.url ? (
+          <audio muted={clip.muted} src={mic.url} onLoadedMetadata={syncAuxiliary}>
+            <track kind="captions" />
+          </audio>
+        ) : null}
+        {system?.url ? (
+          <audio muted={clip.muted} src={system.url} onLoadedMetadata={syncAuxiliary}>
+            <track kind="captions" />
+          </audio>
+        ) : null}
+        {timeline.subtitles !== false && clip.caption ? (
+          <span
+            className="vse-caption"
+            data-top={
+              !!take.camera && cam.layout !== "hidden" && !full && cam.y > 0.5 && !(clip.zoom && clip.zoom.y < 0.25)
+            }
+          >
+            {clip.caption}
+          </span>
+        ) : null}
+      </div>
+      {failed || errors.length ? (
+        <p role="alert" className="vse-media-error">
+          {errors[0] ?? t("studio.previewFailed")}
+        </p>
+      ) : null}
+    </div>
+  );
+}

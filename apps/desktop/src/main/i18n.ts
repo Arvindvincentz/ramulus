@@ -9,6 +9,19 @@ export function normalizeDesktopLocale(value: unknown, fallback: Locale = "en"):
   return fallback;
 }
 
+export const STUDIO_LABEL: Record<Locale, string> = {
+  en: "Video Studio",
+  "zh-CN": "视频工作室",
+  "zh-TW": "影片工作室",
+  ja: "ビデオスタジオ",
+  ko: "비디오 스튜디오",
+  es: "Estudio de vídeo",
+  fr: "Studio vidéo",
+  de: "Videostudio",
+  "pt-BR": "Estúdio de vídeo",
+  ru: "Видеостудия",
+};
+
 export interface DesktopMenuCopy {
   closeWorkbench: string;
   settings: string;
@@ -931,6 +944,7 @@ export interface TrayPanelSerializedCopy {
   dndTomorrow: string;
   dndAlways: string;
   dndResume: string;
+  studio: string;
   quickEntry: string;
   newAgent: string;
   activity: string;
@@ -979,6 +993,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "Tomorrow",
     dndAlways: "Always",
     dndResume: "Resume",
+    studio: STUDIO_LABEL.en,
     quickEntry: "Quick Entry",
     newAgent: "New Agent",
     activity: "Recent activity",
@@ -1025,6 +1040,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "至明天",
     dndAlways: "始终",
     dndResume: "恢复提醒",
+    studio: STUDIO_LABEL["zh-CN"],
     quickEntry: "快捷输入",
     newAgent: "新建对话",
     activity: "近期动态",
@@ -1071,6 +1087,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "至明天",
     dndAlways: "一律",
     dndResume: "恢復提醒",
+    studio: STUDIO_LABEL["zh-TW"],
     quickEntry: "快捷輸入",
     newAgent: "新增對話",
     activity: "近期動態",
@@ -1117,6 +1134,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "明日まで",
     dndAlways: "常時",
     dndResume: "再開",
+    studio: STUDIO_LABEL.ja,
     quickEntry: "クイック入力",
     newAgent: "新規 Agent",
     activity: "最近のアクティビティ",
@@ -1163,6 +1181,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "내일까지",
     dndAlways: "항상",
     dndResume: "재개",
+    studio: STUDIO_LABEL.ko,
     quickEntry: "빠른 입력",
     newAgent: "새 Agent",
     activity: "최근 활동",
@@ -1209,6 +1228,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "Mañana",
     dndAlways: "Siempre",
     dndResume: "Reanudar",
+    studio: STUDIO_LABEL.es,
     quickEntry: "Entrada rápida",
     newAgent: "Nuevo Agente",
     activity: "Actividad reciente",
@@ -1255,6 +1275,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "Demain",
     dndAlways: "Toujours",
     dndResume: "Reprendre",
+    studio: STUDIO_LABEL.fr,
     quickEntry: "Saisie rapide",
     newAgent: "Nouvel Agent",
     activity: "Activité récente",
@@ -1301,6 +1322,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "Morgen",
     dndAlways: "Immer",
     dndResume: "Fortsetzen",
+    studio: STUDIO_LABEL.de,
     quickEntry: "Schnelleingabe",
     newAgent: "Neuer Agent",
     activity: "Letzte Aktivität",
@@ -1347,6 +1369,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "Amanhã",
     dndAlways: "Sempre",
     dndResume: "Retomar",
+    studio: STUDIO_LABEL["pt-BR"],
     quickEntry: "Entrada rápida",
     newAgent: "Novo Agente",
     activity: "Atividade recente",
@@ -1393,6 +1416,7 @@ export const TRAY_PANEL_COPY: Record<Locale, TrayPanelSerializedCopy> = {
     dndTomorrow: "До завтра",
     dndAlways: "Всегда",
     dndResume: "Включить",
+    studio: STUDIO_LABEL.ru,
     quickEntry: "Быстрый ввод",
     newAgent: "Новый Агент",
     activity: "Недавняя активность",

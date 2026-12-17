@@ -1,10 +1,17 @@
 // Keep the native canvas transparent around the composer and its optional controls.
 import { randomBytes } from "node:crypto";
 import { isLocale, type Locale } from "@ramulus/i18n/locales";
-import type { DesktopTrayState } from "@ramulus/workbench-ui";
+
 import { BrowserWindow, ipcMain, nativeTheme, type Rectangle, screen } from "electron";
 import type { ComputerEmergencyStopPayload } from "./computer-live-safety.ts";
-import { FLOATING_PALETTES } from "./floating-palettes.ts";
+
+import {
+  type CapsuleMaterial,
+  type CapsuleTheme,
+  capsuleMaterial,
+  FLOATING_PALETTES,
+  FLOATING_SURFACE,
+} from "./floating-palettes.ts";
 import { LIVE_CAPSULE_COPY, normalizeDesktopLocale } from "./i18n.ts";
 import capsuleCss from "./live-capsule.css?raw";
 import capsuleScript from "./live-capsule-renderer.js?raw";
@@ -73,20 +80,7 @@ export interface LiveCapsuleSubmission {
   submissionId: string;
   status: "accepted" | "rejected" | "unknown" | "discarded";
 }
-type CapsuleTheme = Pick<DesktopTrayState, "theme" | "darkTheme" | "customPalette" | "glass" | "darkGlass">;
-interface CapsuleMaterial {
-  theme: NonNullable<DesktopTrayState["theme"]>;
-  glass: number;
-  custom: NonNullable<NonNullable<DesktopTrayState["customPalette"]>["light"]> | null;
-}
-export function capsuleMaterial(theme: CapsuleTheme, dark: boolean, reduced: boolean): CapsuleMaterial {
-  const level = (dark ? theme.darkGlass : theme.glass) ?? 30;
-  return {
-    theme: (dark ? theme.darkTheme : undefined) ?? theme.theme ?? "neutral",
-    glass: reduced ? 0 : Math.min(100, Math.max(0, Number.isFinite(level) ? level : 30)),
-    custom: (dark ? theme.customPalette?.dark : theme.customPalette?.light) ?? null,
-  };
-}
+export { capsuleMaterial } from "./floating-palettes.ts";
 
 export interface LiveCapsuleRenderPayload {
   controlsOpen: boolean;
@@ -395,6 +389,7 @@ export function buildLiveCapsuleHtml(options: {
 <meta http-equiv="Content-Security-Policy" content="${csp}" />
 <title>${escapeHtmlText(copy.title)}</title>
 <style>${FLOATING_PALETTES}
+${FLOATING_SURFACE}
 ${capsuleCss}</style>
 </head>
 <body>

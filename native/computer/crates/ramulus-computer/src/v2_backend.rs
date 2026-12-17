@@ -1142,6 +1142,18 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 targeted_recording: ramulus_computer_macos::video_sckit::supports_targeted_recording(),
                 #[cfg(not(target_os = "macos"))]
                 targeted_recording: false,
+                #[cfg(target_os = "macos")]
+                studio_recording: ramulus_computer_macos::video_sckit::supports_studio_recording(),
+                #[cfg(not(target_os = "macos"))]
+                studio_recording: false,
+                #[cfg(target_os = "macos")]
+                studio_cursor_events: ramulus_computer_macos::video_sckit::supports_studio_recording(),
+                #[cfg(not(target_os = "macos"))]
+                studio_cursor_events: false,
+                #[cfg(target_os = "macos")]
+                studio_application_audio: ramulus_computer_macos::video_sckit::supports_studio_recording(),
+                #[cfg(not(target_os = "macos"))]
+                studio_application_audio: false,
                 protected_recording: cfg!(target_os = "macos"),
                 pointer_shape: ramulus_computer_core::pointer_shape::pointer_shape_backend().is_some(),
                 background_input: true,

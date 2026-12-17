@@ -106,8 +106,9 @@ impl Tool for StartRecordingTool {
                 consent asking to let Ramulus Computer bypass the system private \
                 window picker and directly access your screen and audio; \
                 choose Allow, or run `ramulus-computer permissions grant` beforehand \
-                to answer it up front. The recorder captures screen video only \
-                and does not enable system-audio capture.\n\n\
+                to answer it up front. Default targeted video is silent. \
+                Explicit macOS 15+ Studio recording options can enable a separate \
+                microphone or system audio track with user authorization.\n\n\
                 **Windows + Linux X11 use an ffmpeg subprocess** (`gdigrab` / \
                 `x11grab` + libx264). Requires ffmpeg on PATH (winget install \
                 Gyan.FFmpeg / apt install ffmpeg); when ffmpeg is missing or \
@@ -158,7 +159,23 @@ impl Tool for StartRecordingTool {
                             },
                             "fps": {"type":"integer","enum":[30,60,120]},
                             "codec": {"type":"string","enum":["h264","hevc"]},
-                            "quality": {"type":"string","enum":["standard","high"],"default":"standard"}
+                            "quality": {"type":"string","enum":["standard","high"],"default":"standard"},
+                            "studio": {
+                                "type":"object", "additionalProperties":false,
+                                "description":"Opt in to Studio recording on macOS 15+. Microphone, application and display-wide system audio require explicit authorization. Cursor events are window-local only.",
+                                "properties": {
+                                    "microphone":{"type":"boolean"},
+                                    "system_audio":{"type":"boolean"},
+                                    "application_audio":{"type":"boolean","default":false,"description":"Capture the entire app owning the selected window, including sound from other windows of that app."},
+                                    "cursor_events":{"type":"boolean"},
+                                    "hide_cursor":{"type":"boolean"},
+                                    "excluded_window_ids":{"type":"array","maxItems":32,"items":{"type":"integer","minimum":1}},
+                                    "region":{"type":"object","additionalProperties":false,"required":["x","y","width","height"],"properties":{
+                                        "x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},
+                                        "width":{"type":"integer","minimum":2},"height":{"type":"integer","minimum":2}
+                                    }}
+                                }
+                            }
                         },
                         "additionalProperties": false
                     },

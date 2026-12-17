@@ -276,3 +276,13 @@ The Computer viewer presents on-time WebCodecs frames immediately. When decoded 
 Phone and tablet open the same full-canvas direct-touch viewer. The touch dock keeps keyboard access visible, expands shortcut keys on demand, and collects gesture and session options under More actions. Direct touch drags and trackpad tap-then-drag gestures commit on release. The drop follows the current picture during edge panning. A release over Viewer controls or outside the Viewer cancels the gesture, as does a viewport geometry change. The viewer samples both contacts together on a display tick, keeps the chosen two-finger gesture through release, and uses the accumulated travel to deliver scroll steps.
 
 [Source organization](../../docs/en/architecture/source-organization.md) · [Layering](../../docs/en/architecture/layering.md)
+
+## Video Studio
+
+Select several local wallpapers at once to preview a collection. The editor generates thumbnails locally and uploads only the images you choose to apply. A collection belongs to one project while the Studio dialog stays open. Clearing the list or closing Studio releases those previews. Applied images stay in the workspace so older revisions can still render.
+
+Open Video Studio from the Add menu or command palette. Import a workspace-relative screen file with optional media and plain SRT or WebVTT captions. Choose local processing or a writable Codex conversation. Fine-tune trims, transcript cuts, camera placement, zoom and masks. Use undo, timeline JSON or an older version to revise the draft. Check the rendered output before sharing because the draft preview approximates the composition.
+
+The project shelf shows covers and durations. The editor keeps a single preview above independent video, zoom, camera and caption lanes. Select a lane to change tools, drag the edges of clip and zoom intervals, or drag the camera in the canvas. The background inspector includes 36 built-in backgrounds across six collections, favorites, random selection, a solid fill, workspace images and a local file chooser.
+
+The editor shows a continuous waveform when audio samples are available. Trimming and zoom gestures update the preview during the drag and commit one history entry on release. The desktop area picker shares geometry with the Workbench through `@ramulus/workbench-ui/studio-region`.

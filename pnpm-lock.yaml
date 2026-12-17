@@ -396,6 +396,9 @@ importers:
       esbuild:
         specifier: 'catalog:'
         version: 0.28.2
+      happy-dom:
+        specifier: 'catalog:'
+        version: 21.0.4
       vite:
         specifier: 'catalog:'
         version: 7.3.8(@types/node@24.19.4)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.1)

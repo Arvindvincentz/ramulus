@@ -2825,10 +2825,10 @@ impl ToolRegistry {
             ));
         } else if tool_name == "start_recording" && args.get("video_options").is_some() {
             use crate::video::{VideoOptions, VideoTarget};
-            let target = VideoOptions::parse(&args["video_options"])
-                .map_err(|e| crate::consent::ConsentError::Provider(e.to_owned()))?
-                .target;
-            let summary = match target {
+            let options = VideoOptions::parse(&args["video_options"])
+                .map_err(|e| crate::consent::ConsentError::Provider(e.to_owned()))?;
+            let target = options.target;
+            let mut summary = match target {
                 VideoTarget::Window { window_id, pid } => {
                     format!("Allow Ramulus to record window {window_id} of process {pid}")
                 }
@@ -2836,7 +2836,26 @@ impl ToolRegistry {
                     format!("Allow Ramulus to record display {display_id}")
                 }
             };
-            (serde_json::json!(target), summary)
+            let mut resource = serde_json::json!(target);
+            if let Some(studio) = options.studio {
+                if let Some(r) = studio.region {
+                    summary.push_str(&format!(" (region {}×{} at {}, {})", r.width, r.height, r.x, r.y));
+                }
+                if studio.microphone {
+                    summary.push_str(" including microphone audio");
+                }
+                if studio.system_audio {
+                    summary.push_str(" including system audio");
+                }
+                if studio.application_audio {
+                    summary.push_str(" including audio from all windows of the owning application");
+                }
+                if studio.cursor_events {
+                    summary.push_str(" including window pointer events");
+                }
+                resource["studio"] = serde_json::json!(studio);
+            }
+            (resource, summary)
         } else if let Some(window_id) = args.get("window_id").and_then(Value::as_u64) {
             let pid = args.get("pid").and_then(Value::as_i64);
             (

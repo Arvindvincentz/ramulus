@@ -86,6 +86,7 @@ import { developmentRendererUrl, matchesRenderer, webLink } from "./renderer-url
 import { createDesktopRuntimePowerController } from "./runtime-power.ts";
 import { createSandboxFrameStore, SANDBOX_FRAME_SCHEME } from "./sandbox-frame.ts";
 import { captureDesktopScreen } from "./screen-snap.ts";
+import { createStudioWindows } from "./studio.ts";
 import {
   createComputerBinaryTccProbe,
   createSubprocessFullDiskAccessProbe,
@@ -659,6 +660,7 @@ const deepLinks = createDesktopDeepLinkManager({
 });
 
 type WorkbenchEvent =
+  | ["studio:open", null]
   | ["ramulus:menu-action", DesktopMenuAction]
   | ["ramulus:tray-action", DesktopTrayAction]
   | ["ramulus:notification-click", DesktopNotificationClickPayload]
@@ -720,9 +722,17 @@ const updaterController = createDesktopUpdaterController({
   },
 });
 
+function openStudio() {
+  if (quitting) return;
+  if (studioWindows.highlight()) return;
+  // Keep the current application in place while choosing a recording target.
+  sendWorkbenchEvent(getMainWindow() ?? focusMainWindow(), "studio:open", null);
+}
+
 function rebuildAppMenu(): void {
   if (typeof Menu?.buildFromTemplate !== "function" || typeof Menu?.setApplicationMenu !== "function") return;
   const template = buildDesktopMenuTemplate({
+    onStudio: openStudio,
     distribution: DESKTOP_DISTRIBUTION,
     isDev: Boolean(DEV_URL),
     locale: currentLocale,
@@ -756,6 +766,9 @@ function showUpdates(): void {
 
 function handleTrayPanelCommand(cmd: TrayPanelHostCommand): void {
   switch (cmd.kind) {
+    case "video-studio":
+      openStudio();
+      return;
     case "quick-entry":
       void quickEntryController.open();
       return;
@@ -796,6 +809,7 @@ function initializeTray(): DesktopTrayController {
         }
       : {}),
     onTrayAction: dispatchTrayActionToRenderer,
+    onStudio: openStudio,
     onQuickEntry: () => void quickEntryController.open(),
     onOpenMainWindow: focusMainWindow,
     onOpenSettings: () => sendWorkbenchEvent(focusMainWindow(), "ramulus:menu-action", "open-settings"),
@@ -969,6 +983,34 @@ function handle<A extends unknown[], R>(channel: string, fn: (win: BrowserWindow
   });
 }
 
+const studioWindows = createStudioWindows({
+  preload: PRELOAD_PATH,
+  locale: () => currentLocale,
+  open: openStudio,
+  stopLost: async (sessionId) => {
+    const conn = await localHost.connection(true);
+    if (conn?.token) await createDesktopHostClient(conn).computer.closeSession(sessionId, AbortSignal.timeout(8000));
+  },
+});
+handle("studio:prepare", (win, state) => studioWindows.prepare(win, state));
+handle("studio:notes-id", (win, canExclude) => studioWindows.notesId(win, canExclude === true));
+handle("studio:preview-id", (win) => studioWindows.previewId(win));
+handle("studio:conceal", (win) => studioWindows.conceal(win));
+handle("studio:leave", (win, reveal) => studioWindows.leave(win, reveal === true));
+handle("studio:highlight", () => {
+  if (!studioWindows.highlight()) focusMainWindow();
+});
+ipcMain.on("studio:meter", (e, value: unknown) => {
+  const win = trustedRendererWindow(e);
+  if (win) studioWindows.meter(win, value);
+});
+handle("studio:notes", (win, value) => studioWindows.notes(win, value));
+handle("studio:camera", (win, value) => studioWindows.camera(win, value === true));
+handle("studio:state", (win, value) => studioWindows.update(win, value));
+ipcMain.on("studio:preview", (e, url: unknown) => {
+  const win = trustedRendererWindow(e);
+  if (win) studioWindows.frame(win, url);
+});
 handle("ramulus:host", async (_win, authenticate: unknown) => {
   const conn = await localHost.connection(authenticate === true);
   if (conn?.token) lastHostLiveAt = Date.now();
@@ -1800,6 +1842,7 @@ handle("ramulus:desktop-tray-state", (_win, raw: unknown) => {
   trayPanelController?.updateState(lastTrayState, updaterController.status());
   quickEntryController.updateState(quickEntryThemePatchFromTray(lastTrayState));
   liveCapsuleController.setTheme(lastTrayState);
+  studioWindows.setTheme(lastTrayState);
 });
 
 handle("ramulus:desktop-set-locale", (_win, locale: unknown) => {
@@ -2585,6 +2628,7 @@ if (gotSingleInstanceLock) {
       }
       computerLiveSafety.registerDefaultShortcut();
       registerLiveLaunch();
+      studioWindows.start();
       if (
         !localPreview &&
         app.isPackaged &&
@@ -2647,6 +2691,7 @@ if (gotSingleInstanceLock) {
     permissionGuideController.dispose();
     quickEntryController.dispose();
     unregisterLiveLaunch();
+    studioWindows.dispose();
     computerLiveSafety.dispose();
     liveCapsuleController.dispose();
     stopDeferredUpgradeWatch();

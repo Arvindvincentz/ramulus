@@ -265,10 +265,13 @@ import {
   type StreamDelta,
   type StreamDeltaBatch,
   type StreamProfile,
+  type StudioRequest,
+  StudioResult,
   SuitePackage,
   SuitePreview,
   SystemDoctorReport,
   SystemDoctorRoutes,
+  studioRoute,
   type TailscaleServeEnableInput,
   TerminalBuffer,
   TerminalInfo,
@@ -1627,6 +1630,16 @@ export interface HostClient {
   ): Promise<void>;
   listFiles(workspaceId: string, path: string, signal?: AbortSignal): Promise<FileEntry[]>;
   workspaceTree?(workspaceId: string, signal?: AbortSignal): Promise<WorkspaceTree>;
+  studio(workspaceId: string, input: StudioRequest, signal?: AbortSignal): Promise<StudioResult>;
+  studioWallpaper(workspaceId: string, projectId: string, file: Blob, signal?: AbortSignal): Promise<{ path: string }>;
+  studioCamera(
+    workspaceId: string,
+    id: string,
+    takeId: string,
+    blob: Blob,
+    offsetMs: number,
+    signal?: AbortSignal,
+  ): Promise<StudioResult>;
   readFile(workspaceId: string, path: string, signal?: AbortSignal): Promise<FileContent>;
   writeFile(
     workspaceId: string,
@@ -5109,6 +5122,33 @@ export function createHostClient(options: HostClientOptions): HostClient {
     },
     listFiles: (ws, path, signal) => json(z.array(FileEntry), Routes.files(ws) + q(path), { signal: signal ?? null }),
     workspaceTree: (ws, signal) => jsonConditional(WorkspaceTree, Routes.workspaceTree(ws), { signal: signal ?? null }),
+    studio: (ws, input, signal) =>
+      json(StudioResult, studioRoute(ws), {
+        method: "POST",
+        body: JSON.stringify(input),
+        signal: signal ?? null,
+        timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
+      }),
+    studioWallpaper: (ws, id, file, signal) =>
+      json(z.object({ path: z.string() }), `${studioRoute(ws)}/wallpaper?${new URLSearchParams({ id })}`, {
+        method: "POST",
+        body: file,
+        headers: { "content-type": "application/octet-stream" },
+        signal: signal ?? null,
+        timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
+      }),
+    studioCamera: (ws, id, takeId, blob, offsetMs, signal) =>
+      json(
+        StudioResult,
+        `${studioRoute(ws)}/camera?${new URLSearchParams({ id, takeId, offsetMs: String(Math.round(offsetMs)) })}`,
+        {
+          method: "POST",
+          body: blob,
+          headers: { "content-type": "application/octet-stream" },
+          signal: signal ?? null,
+          timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
+        },
+      ),
     readFile: (ws, path, signal) => jsonConditional(FileContent, Routes.file(ws) + q(path), { signal: signal ?? null }),
     async writeFile(ws, path, text, opts) {
       const content = await json(FileContent, Routes.file(ws), {

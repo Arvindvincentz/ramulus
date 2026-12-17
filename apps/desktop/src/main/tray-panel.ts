@@ -36,6 +36,7 @@ const TRAY_PANEL_CHANNELS = {
 export type TrayPanelHostCommand =
   | DesktopTrayAction
   | { kind: "quick-entry" }
+  | { kind: "video-studio" }
   | { kind: "open-main" }
   | { kind: "open-settings" }
   | { kind: "open-updates" }
@@ -99,6 +100,7 @@ type TrayIconName =
   | "sched"
   | "bell"
   | "bellOff"
+  | "film"
   | "bolt"
   | "plus"
   | "check"
@@ -662,11 +664,14 @@ export function buildTrayPanelHtml(options: {
 
   /* ── Quiet Secondary Utility Actions ── */
   .quick-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
     gap: 6px;
     padding-top: 2px;
   }
+  #btn-quick { grid-column: 1 / -1; }
+  .act-btn [id^="lbl-"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .act-btn {
     border: 1px solid var(--border-hairline);
     background: transparent;
@@ -1180,6 +1185,9 @@ export function buildTrayPanelHtml(options: {
         <button type="button" class="act-btn" id="btn-new">
           ${trayIcon("plus", 2.1)}<span id="lbl-new">${initCopy.newAgent}</span>
         </button>
+        <button type="button" class="act-btn" id="btn-studio">
+          ${trayIcon("film", 2)}<span id="lbl-studio">${initCopy.studio}</span>
+        </button>
       </div>
 
       <div class="foot">
@@ -1237,6 +1245,8 @@ export function buildTrayPanelHtml(options: {
         btnQuick: document.getElementById("btn-quick"),
         lblQuick: document.getElementById("lbl-quick"),
         kbdQuick: document.getElementById("kbd-quick"),
+        btnStudio: document.getElementById("btn-studio"),
+        lblStudio: document.getElementById("lbl-studio"),
         btnNew: document.getElementById("btn-new"),
         lblNew: document.getElementById("lbl-new"),
         secSummary: document.getElementById("sec-summary"),
@@ -1523,6 +1533,7 @@ export function buildTrayPanelHtml(options: {
         el.kbdQuick.style.display = formattedKbd ? "" : "none";
         el.btnQuick.classList.toggle("has-kbd", Boolean(formattedKbd));
         el.lblNew.textContent = c.newAgent;
+        el.lblStudio.textContent = c.studio;
         renderSectionSummary(tray, c);
         el.lblReadAll.textContent = c.markAllRead;
         el.btnReadAll.style.display = tray.unreadCount > 0 ? "" : "none";
@@ -1656,6 +1667,7 @@ export function buildTrayPanelHtml(options: {
 
       el.updateView.addEventListener("click", () => void api?.dispatch({ kind: "open-updates" }));
       el.btnQuick.addEventListener("click", () => void api?.dispatch({ kind: "quick-entry" }));
+      el.btnStudio.addEventListener("click", () => void api?.dispatch({ kind: "video-studio" }));
       el.btnNew.addEventListener("click", () => void api?.dispatch({ kind: "new-agent" }));
       el.btnReadAll.addEventListener("click", () => void api?.dispatch({ kind: "mark-all-read" }));
       el.btnOpen.addEventListener("click", () => void api?.dispatch({ kind: "open-main" }));

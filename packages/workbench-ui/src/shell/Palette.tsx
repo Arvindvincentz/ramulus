@@ -1,4 +1,5 @@
 // Command palette ⌘K and file mode ⌘P.
+
 import {
   computeDndUntilPreset,
   type HistorySearchHit,
@@ -43,6 +44,7 @@ import {
   type UiState,
   useUi,
 } from "../state/ui-store.ts";
+import { openVideoStudio } from "../studio/entry.ts";
 import { resolveThemeSelection, transitionThemePrefs } from "../theme-transition.ts";
 import { canSwitchAgentExecutor, triggerSwitchAgentForConversation } from "../workbench/AgentPicker.tsx";
 import { agentKey, graphKey } from "../workbench/keys.ts";
@@ -650,6 +652,16 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
       });
     }
     const isRemoteOnly = isRemoteOnlyPlatform(api.platform);
+    if (ws && (!api.host.directory || api.host.directory.sourceForWorkspace(ws)?.local)) {
+      common.push({
+        id: "video-studio",
+        group: "palette.groupCommands",
+        label: t("studio.title"),
+        icon: "film",
+        searchText: t("studio.keywords"),
+        run: () => void openVideoStudio(api, ws, activeAgent?.workspaceId === ws ? activeAgent.id : null),
+      });
+    }
     const themeItems: PaletteItem[] = [
       ...PALETTES.map((pal) => ({
         group: "palette.groupAppearance" as const,

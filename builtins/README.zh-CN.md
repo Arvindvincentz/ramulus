@@ -6,7 +6,7 @@
 
 ```text
 builtins/
-├── skills/                         # 16 个自包含内置 Skill（13 个通用 `ramulus-env` Skill + 3 个角色隔离的 `ramulus-companion-*` Skill）
+├── skills/                         # 17 个自包含内置 Skill（14 个通用 `ramulus-env` Skill + 3 个角色隔离的 `ramulus-companion-*` Skill）
 ├── profiles/                       # 5 个可独立复用的内置角色 Profile（PROFILE.md，与全部 5 种 RoleArchetype 一一对应，覆盖日常与工程任务）
 ├── suites/                         # 7 个通用协作范式内置编排 Suite（SUITE.md + orchestration.yaml + 引用优先 `requiresProfiles`/`requiresSkills` + 可选本地覆盖/模板）
 ├── topics/                         # 9 个离线 L3 CLI 帮助主题（`ramulus help <topic>`）
@@ -75,15 +75,16 @@ Ramulus 将 Agent 能力组织为三层可组合包，并配合 Host 级路由�
 | `reviewer` | `critic` | `read-only` | `quality` | `preferHeterogeneousFrom: [builder, writer]` | 独立审查与审计员：审查 diff、测试、安全与架构风险边界、文稿与事实出处 |
 | `writer` | `chronicler` | `workspace` | `knowledge` | — | 写作者与编辑：起草、润色、总结并翻译文章、技术文档、备忘录、邮件与提案 |
 
-## 16 个内置 Skill（`builtins/skills/`）
+## 17 个内置 Skill（`builtins/skills/`）
 
-### 13 个通用 `ramulus-env` 系统 Skill
+### 14 个通用 `ramulus-env` 系统 Skill
 
 自动暂存至每个 Agent 私有的 `<skillsRoot>/ramulus-env/.skills/` 目录（恒定 `O(1)` 提示词开销，不修改用户主目录或仓库）：
 
 - `ramulus-browser`（`browser`）：内置浏览器审查、导航、DOM/控制台/网络读取与页面捕获
 - `ramulus-computer`（`computer`）：优先后台操作已有窗口、无障碍树审查、批量 GUI 操作、QuickJS 脚本、等待、人工接管与 MP4 录屏，macOS 可指定 HiDPI 屏幕或窗口，最高请求 120 FPS
 - `ramulus-computer-live`（按可用性提供）在用户明确要求时进行实时引导和协作。
+- `ramulus-video-studio` 供用户明确要求的视频剪辑、字幕、教程制作和导出使用。普通开发任务、截图和单纯录屏无需调用。剪辑请求不授权新录制。
 - `ramulus-core`（`core`）：身份自查、`context --json`、CLI 自省、规范退出码与退出码 6 回执恢复
 - `ramulus-genui`（`genui`）：遵循 Ramulus 主题系统的交互式内联 HTML 卡片（`::genui{...}`）
 - `ramulus-help`（`help`）：只读产品概念指南（工作模型、原生能力与 Ramulus 能力边界、多 Host）

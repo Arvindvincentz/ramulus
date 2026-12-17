@@ -61,6 +61,7 @@ describe("dev reload graph classifier", () => {
     const expectedHot = [
       "server.ts",
       "application/commands.ts",
+      "studio/service.ts",
       "application/library.ts",
       "computer/http.ts",
       "workspace/files.ts",
@@ -75,6 +76,7 @@ describe("dev reload graph classifier", () => {
     const expectedRestart = [
       join(srcDir, "main.ts"),
       join(srcDir, "host.ts"),
+      join(srcDir, "studio/runtime.ts"),
       join(srcDir, "application/command-error.ts"),
       join(srcDir, "application/agents/runtime.ts"),
       join(srcDir, "connections/scope.ts"),

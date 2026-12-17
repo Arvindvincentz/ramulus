@@ -372,7 +372,7 @@ describe("stageManagedRuntimes", () => {
 });
 
 describe("stageBuiltinsCatalog", () => {
-  it("stages all 16 built-in Skills, 13 Profiles, 6 Suites, and 9 L3 Help Topics into Resources/builtins cleanly", () => {
+  it("stages the built-in catalog and Video Studio references in Resources/builtins", () => {
     const resDir = makeTempDir("ramulus-builtins-res-");
     const stagedDir = stageBuiltinsCatalog(resDir);
 
@@ -383,7 +383,11 @@ describe("stageBuiltinsCatalog", () => {
         .sort();
 
     const skills = listDirs("skills");
-    expect(skills).toHaveLength(16);
+    expect(skills).toHaveLength(17);
+    expect(skills).toContain("ramulus-video-studio");
+    for (const page of ["timeline.md", "production.md"]) {
+      expect(existsSync(join(stagedDir, "skills", "ramulus-video-studio", "references", page))).toBe(true);
+    }
     expect(skills).toContain("ramulus-browser");
     expect(skills).toContain("ramulus-computer-live");
     expect(skills).toContain("ramulus-history");

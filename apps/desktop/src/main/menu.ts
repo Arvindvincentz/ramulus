@@ -6,7 +6,7 @@ import { RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
 import type { Locale } from "@ramulus/i18n/runtime";
 import type { DesktopMenuAction } from "@ramulus/workbench-ui";
 import type { BaseWindow, MenuItemConstructorOptions } from "electron";
-import { DESKTOP_MENU_COPY, DESKTOP_TRAY_COPY, normalizeDesktopLocale } from "./i18n.ts";
+import { DESKTOP_MENU_COPY, DESKTOP_TRAY_COPY, normalizeDesktopLocale, STUDIO_LABEL } from "./i18n.ts";
 
 export interface BuildMenuOptions {
   platform?: NodeJS.Platform;
@@ -16,6 +16,7 @@ export interface BuildMenuOptions {
   distribution?: "stable" | "beta" | "nightly";
   windowActions?: { closeWorkbench: () => void; quitDesktop: () => void };
   onAction: (action: DesktopMenuAction, win: BaseWindow | undefined) => void;
+  onStudio?: () => void;
   onOpenExternal?: (url: string) => void;
 }
 
@@ -94,6 +95,7 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
         label: copy.newBrowser,
         click: dispatch("new-browser"),
       },
+      ...(opts.onStudio ? [{ label: STUDIO_LABEL[resolvedLocale], click: opts.onStudio }] : []),
       { type: "separator" },
       {
         label: copy.openFolder,

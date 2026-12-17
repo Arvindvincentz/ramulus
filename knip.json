@@ -26,6 +26,7 @@
         "src/workspace/pty-holder-daemon.ts"
       ],
       "project": ["src/**/*.ts"],
+      "ignoreBinaries": ["ffmpeg", "ffprobe"],
       "ignoreDependencies": ["esbuild"]
     },
     "apps/mobile": {

@@ -116,3 +116,11 @@ GenUI 契约（`genui.ts`、`genui-stream.ts`）定义归属 Host 的内联可�
 - Workspace 依赖：无
 
 [源码组织](../../docs/zh-CN/architecture/source-organization.md) · [分层架构](../../docs/zh-CN/architecture/layering.md)
+
+## 视频工作室
+
+视频工作室在 `src/studio.ts` 验证源片段、布局和请求。源时间使用毫秒和左闭右开区间。缩放按片段相对输出时间计算。使用 `studioSourceAt` 反查素材时间，用 `studioTimelineValid` 检查工程引用。
+
+预览与渲染共用视频工作室的构图、背景和连续运镜参数。可选的焦点终点坐标用于在运镜区间内平移。
+
+内置背景的曲线和色彩定义位于 `src/studio-art.ts`。鼠标外观、平滑和静止隐藏均为可选时间线字段。未设置这些字段的旧时间线保留原有行为。

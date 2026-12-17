@@ -1,3 +1,15 @@
+import type { CapsuleMaterial, CapsuleTheme } from "../shared/floating-theme.ts";
+
+export type { CapsuleMaterial, CapsuleTheme } from "../shared/floating-theme.ts";
+export function capsuleMaterial(theme: CapsuleTheme, dark: boolean, reduced: boolean): CapsuleMaterial {
+  const level = (dark ? theme.darkGlass : theme.glass) ?? 30;
+  return {
+    theme: (dark ? theme.darkTheme : undefined) ?? theme.theme ?? "neutral",
+    glass: reduced ? 0 : Math.min(100, Math.max(0, Number.isFinite(level) ? level : 30)),
+    custom: (dark ? theme.customPalette?.dark : theme.customPalette?.light) ?? null,
+  };
+}
+
 // Keep the floating windows on the same six light/dark palettes as the Workbench.
 export const FLOATING_PALETTES = `
   :root {
@@ -86,4 +98,54 @@ export const FLOATING_PALETTES = `
     --p-border: #2a3545; --p-selection: #23344c; --p-accent: #93bef2;
     --p-button: #93bef2; --p-button-text: #121923;
   }
+`;
+
+export const FLOATING_SURFACE = `
+/* Tint the surfaces without changing the opacity of the controls or text. */
+:root {
+  --motion-feedback: 120ms;
+  --motion-surface: 180ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-spring: cubic-bezier(0.18, 0.88, 0.35, 1.16);
+  --radius-pill: 9999px;
+  --radius-round: 50%;
+  --radius-nav: 12px;
+  --radius-control: 16px;
+  --radius-menu: 18px;
+  --radius-card: 22px;
+  --radius-composer: 28px;
+  --glass: 0.3;
+  --curve: calc(var(--glass) * (2 - var(--glass)));
+  --wash: color-mix(in srgb, var(--p-surface) calc(100% - var(--curve) * 32%), transparent);
+  --edge: color-mix(in srgb, var(--p-text) 13%, transparent);
+  --sheen: linear-gradient(165deg, rgb(255 255 255 / 27%), transparent 60%, rgb(255 255 255 / 9%));
+  --rim: rgb(255 255 255 / 68%);
+  --shadow: 0 1px 2px rgb(21 24 28 / 6%), 0 4px 10px -3px rgb(21 24 28 / 16%);
+  --positive: #147650;
+  --attention: #a54d16;
+  --hover: color-mix(in srgb, var(--p-text) 8%, transparent);
+  --danger: #cf3341;
+  --ink: color-mix(in srgb, var(--p-text) 70%, var(--p-secondary));
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--p-text);
+  font-size: 13px;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-appearance="dark"] {
+  --wash: color-mix(in srgb, var(--p-surface) calc(100% - var(--curve) * 25%), transparent);
+  --edge: rgb(255 255 255 / 19%);
+  --rim: rgb(255 255 255 / 9%);
+  --sheen: linear-gradient(165deg, rgb(255 255 255 / 7%), transparent 60%, rgb(0 0 0 / 5%));
+  --shadow: 0 1px 2px rgb(0 0 0 / 18%), 0 5px 11px -4px rgb(0 0 0 / 36%);
+  --positive: #74dfa8;
+  --attention: #ffbf8a;
+}
+/* A dark color-scheme canvas can otherwise paint a rectangular backdrop
+   around a transparent window when the system appearance differs. */
+:root[data-appearance],
+body {
+  color-scheme: normal;
+  background: transparent;
+}
 `;

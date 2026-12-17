@@ -82,6 +82,8 @@ export const ComputerStatus = z.object({
   encoders: z.array(z.string()),
   capabilities: z.object({
     targetedRecording: z.boolean().optional(),
+    studioRecording: z.boolean().optional(),
+    studioCursorEvents: z.boolean().optional(),
     pointerShape: z.boolean(),
     backgroundInput: z.boolean(),
     blackoutZones: z.boolean().optional(),

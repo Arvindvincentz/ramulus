@@ -22,6 +22,7 @@ const BUILTIN_SKILL_SLUGS = new Set([
   "ramulus-browser",
   "ramulus-computer",
   "ramulus-computer-live",
+  "ramulus-video-studio",
   "ramulus-orchestration",
   "ramulus-worktree",
   "ramulus-spec",

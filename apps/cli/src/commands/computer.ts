@@ -23,6 +23,7 @@ import {
   ComputerRecordingOptions,
   type ComputerSession,
   ComputerSessionMode,
+  StudioRequest,
 } from "@ramulus/core";
 import { z } from "zod";
 import {
@@ -638,6 +639,46 @@ function writePrivateScreenshot(
 }
 
 export function registerComputerCommands(registry: CommandRegistry): void {
+  registry.register({
+    family: "computer",
+    subcommand: "studio",
+    inputSchema: StudioRequest,
+    summary: cliText(
+      "Video Studio edits and exports. Recording controls require a local operator.",
+      "视频工作室剪辑和导出。录制控制仅供本地操作员使用。",
+    ),
+    usage: "ramulus computer studio --input <json|file|-> [--workspace <id>] --json",
+    examples: [
+      "ramulus schema computer studio --json",
+      'ramulus computer studio --input \'{"action":"get","id":"<project-id>"}\' --json',
+      "ramulus computer studio --input request.json --json",
+    ],
+    flags: [
+      {
+        name: "input",
+        type: "string",
+        description: cliText("Studio request JSON, file or - for stdin", "Studio 请求 JSON、文件或 - 标准输入"),
+      },
+      { name: "workspace", type: "string", description: cliText("Workspace ID", "工作区 ID") },
+    ],
+    mutating: true,
+    handler: async ({ parsed, env }) => {
+      const input = StudioRequest.safeParse(readJsonInput(parsed));
+      const ws = flagStr(parsed, "workspace") ?? env.RAMULUS_WORKSPACE_ID;
+      if (!input.success || !ws)
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "studio_invalid_request",
+          message: cliText("Provide a workspace and a valid Studio request", "请提供工作区和有效的 Studio 请求", env),
+        });
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        return { data: await runComputer(() => target.client.studio(ws, input.data)) };
+      } finally {
+        target.close();
+      }
+    },
+  });
   // 1. status
   registry.register({
     family: "computer",

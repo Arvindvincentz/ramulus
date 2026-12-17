@@ -498,13 +498,22 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     allowComputerReady: hasBuiltin("ramulus-computer"),
     allowComputerLiveReady: hasBuiltin("ramulus-computer-live"),
   });
-  const scenarioLine = scenarioGuidanceLine(
+  const guidance = scenarioGuidanceLine(
     options.scenario,
     options.companionRole,
     options.usesSpecSkill,
     options.envContext,
     { hasAnyGeneralBuiltin, hasBuiltin },
   );
+  // A Studio ID is a Host resource; searching the filesystem can pick unrelated footage.
+  const studioHint =
+    enabledBuiltinSet?.has("ramulus-video-studio") &&
+    options.scenario !== "spec" &&
+    options.scenario !== "companion" &&
+    options.scenario !== "orchestration"
+      ? '- Video edits only → `"$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-video-studio/SKILL.md"`. For Studio vs-* use `"$RAMULUS_CLI_BIN" computer studio` get first. No raw FFmpeg, uploads or capture.'
+      : null;
+  const scenarioLine = [guidance, studioHint].filter(Boolean).join("\n");
   const readOnlyLine = options.isReadOnly
     ? "- Read-only role: inspect, analyze, and report without mutating repository files or Host state."
     : null;
@@ -626,12 +635,13 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     return body.length > 0 ? [heading, ...body].join("\n") : "";
   };
 
+  const preferredGenui = studioHint && options.scenario === "default" ? conciseGenuiLine : fullGenuiLine;
   const full = assemble(
     envLine,
     scenarioLine,
     orchFastPathLine,
     fullAutomationLine,
-    fullGenuiLine,
+    preferredGenui,
     refsLine,
     readOnlyLine,
     profileLine,

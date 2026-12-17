@@ -7084,6 +7084,21 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
   return {
     baseUrl: "fixture://synthetic",
     synthetic: true,
+    async studio(workspaceId, input) {
+      workspaceOf(workspaceId);
+      if (input.action !== "list")
+        throw new HostRequestError(501, "unavailable", "Studio capture requires a real Host.");
+      return {
+        projects: [],
+        capabilities: { recording: true, microphone: true, camera: false, systemAudio: true, region: true },
+      };
+    },
+    async studioWallpaper() {
+      throw new Error("studio_unavailable");
+    },
+    async studioCamera() {
+      throw new HostRequestError(501, "unavailable", "Studio capture requires a real Host.");
+    },
     async getSystemDoctor() {
       await wait();
       return buildSystemDoctorReport();

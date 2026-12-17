@@ -1,4 +1,5 @@
 // <Workbench store platform />: the shared Workbench mounted by Desktop, Mobile and Web/H5.
+
 import { consumePendingOAuthPkce, createCloudClient, type HostStore, loadStoredCloudSession } from "@ramulus/client";
 import {
   type CompanionMessageRef,
@@ -92,6 +93,8 @@ import {
   useUi,
   useUiStore,
 } from "./state/ui-store.ts";
+import { openVideoStudio } from "./studio/entry.ts";
+import { useStudioOutlet } from "./studio/float.ts";
 import { PALETTE_CHROME_COLORS, resolveEffectiveGlass, resolveEffectiveStageGlass } from "./theme-chrome.ts";
 import {
   applyCustomThemeToDocument,
@@ -615,6 +618,20 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
   const lastBadgeRef = useRef<number | null>(null);
   const lastTrayFingerprintRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    const show = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string; workspaceId?: string }>).detail;
+      const workspace = detail?.workspaceId || ui.getState().ws;
+      if (!workspace || !store.getState().workspaces.some((item) => item.id === workspace && !item.archived)) {
+        api.overlays.toast(api.t("studio.noWorkspace"), { kind: "err" });
+        return;
+      }
+      void openVideoStudio(api, workspace, null, undefined, detail?.id);
+    };
+    window.addEventListener("ramulus:studio-open", show);
+    return () => window.removeEventListener("ramulus:studio-open", show);
+  }, [api, store, ui]);
+
   // Complete a pending Agent deep link as soon as cached/live Agent snapshots hydrate.
   useEffect(() => {
     const check = () => {
@@ -1126,7 +1143,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     ui,
   ]);
 
-  return null;
+  return useStudioOutlet(api);
 });
 
 function Root({

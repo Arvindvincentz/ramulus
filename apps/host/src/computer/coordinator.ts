@@ -172,6 +172,18 @@ interface SessionStream {
   flushing: boolean;
 }
 
+// Only the Studio service may request private sidecars. Do not accept these on legacy HTTP requests.
+interface StudioRecordingOptions extends ComputerRecordingOptions {
+  studio?: {
+    microphone: boolean;
+    system_audio: boolean;
+    application_audio?: boolean;
+    excluded_window_ids?: number[];
+    cursor_events: boolean;
+    hide_cursor: boolean;
+    region?: { x: number; y: number; width: number; height: number };
+  };
+}
 export interface ComputerActor {
   kind: "local-operator" | "browser" | "device" | "agent" | "companion_turn";
   actorId: string;
@@ -1230,6 +1242,8 @@ export class ComputerCoordinator {
           encoders: hello.encoders,
           capabilities: {
             pointerShape: hello.capabilities.pointerShape,
+            ...(hello.capabilities.studioRecording && { studioRecording: true }),
+            ...(hello.capabilities.studioCursorEvents && { studioCursorEvents: true }),
             backgroundInput: hello.capabilities.backgroundInput,
             ...(hello.capabilities.targetedRecording !== undefined
               ? { targetedRecording: hello.capabilities.targetedRecording }
@@ -2712,6 +2726,21 @@ export class ComputerCoordinator {
     });
   }
 
+  // ScreenCaptureKit's display audio is not cropped or redacted. Mirror the
+  // native Studio check before exposing this option, even with no blocked app open.
+  canRecordStudioSystemAudio() {
+    const settings = this.getSettings();
+    return (
+      settings.live.blackoutMode === "off" ||
+      (!settings.live.customRedactedRects.length && !this.getBaseSensitivePatterns(settings).length)
+    );
+  }
+
+  canRecordStudioAppAudio() {
+    const { live } = this.getSettings();
+    return live.blackoutMode === "off" || !live.customRedactedRects.length;
+  }
+
   private protectedAreas(target: ComputerTarget) {
     const settings = this.getSettings();
     if (settings.live.blackoutMode === "off") return [];
@@ -4069,7 +4098,7 @@ export class ComputerCoordinator {
 
   async record(
     sessionId: string,
-    input: { action: "start" | "stop" } & ComputerRecordingOptions,
+    input: { action: "start" | "stop" } & StudioRecordingOptions,
     actor: ComputerActor,
     signal?: AbortSignal,
   ) {
@@ -4121,7 +4150,7 @@ export class ComputerCoordinator {
 
   private async changeRecording(
     session: ComputerSession,
-    input: { action: "start" | "stop" } & ComputerRecordingOptions,
+    input: { action: "start" | "stop" } & StudioRecordingOptions,
   ) {
     const { id: sessionId, target } = session;
     const call = async (name: "start_recording" | "stop_recording", args: Record<string, unknown>) => {
@@ -4164,6 +4193,26 @@ export class ComputerCoordinator {
           "Targeted recording requires macOS 14 or later and an updated Computer driver",
         );
       }
+      if (
+        input.studio &&
+        (!targeted ||
+          !hello?.capabilities.studioRecording ||
+          (input.studio.application_audio &&
+            (!hello.capabilities.studioApplicationAudio ||
+              input.studio.system_audio ||
+              protectedRecording ||
+              target.kind !== "window" ||
+              !this.canRecordStudioAppAudio())) ||
+          (input.studio.system_audio &&
+            (!this.canRecordStudioSystemAudio() ||
+              protectedRecording ||
+              target.kind !== "display" ||
+              input.studio.region)) ||
+          (input.studio.hide_cursor &&
+            (!hello.capabilities.studioCursorEvents || protectedRecording || !input.studio.cursor_events)))
+      ) {
+        throw new ComputerError(409, "unsupported_recording_options", "Studio tracks unavailable for this target");
+      }
       const source =
         target.kind === "window"
           ? { kind: "window", window_id: target.windowId, pid: target.pid }
@@ -4182,6 +4231,9 @@ export class ComputerCoordinator {
         ...(targeted && {
           video_options: {
             target: source,
+            ...(input.studio && {
+              studio: { ...input.studio, cursor_events: input.studio.cursor_events && !protectedRecording },
+            }),
             fps: input.fps ?? 30,
             codec: input.codec ?? "h264",
             quality: input.quality ?? "standard",

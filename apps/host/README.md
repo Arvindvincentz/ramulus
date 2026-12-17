@@ -34,6 +34,16 @@ The Host uses Hono and @hono/node-server for HTTP/SSE and better-sqlite3 for SQL
 
 Explicit Magpie bindings for Kilo, Factory Droid and MiniMax Code use loopback model discovery and Host-private settings under `agent-gateways`. The Host separates the Factory account key from gateway authentication. A signed-out Droid can expose configured Magpie models while remaining `needs-login`. Reconnecting to an identical default gateway preserves its profile. An existing custom definition keeps its ID during upgrades and takes precedence until removed.
 
+## Video Studio
+
+Agent reads return the stored snapshot without recovery writes. An Agent can cancel only its own in-flight job in the same workspace. Delegation to Codex requires an eligible writable session and a current project version. Capture, camera upload and further delegation remain operator actions.
+
+Video Studio serves workspace-relative requests at `POST /api/workspaces/:id/studio`. The Host validates the active workspace, role, requested tracks, source paths and edit revision. Project metadata and revision snapshots live in the Host data directory, while original recordings and version-specific exports live under `Video Studio/<project-id>` in the workspace. Keep private footage out of shared repositories. Imports reference original workspace files, so keep those in place. A normal stop may enqueue local processing or send an editing request to a selected writable Codex conversation. An interrupted job requires review. The Host never starts devices from an inbox scan.
+
+A local operator can attach a PNG, JPEG or WebP wallpaper to an existing project. Images are limited to 32 MiB and 48 megapixels. The Host writes a new file in the project and resolves the relative path inside the workspace for each render. Export uses a centered cover crop with optional blur.
+
+New drafts use the Lagoon backdrop. Existing drafts retain their selected backdrop and fallback. The renderer draws the built-in artwork locally. Separate pointer tracks support five cursor styles, smoothing and hiding after one second of inactivity. Embedded pointers remain part of the source picture.
+
 ## Run from the repository
 
 ```sh

@@ -53,6 +53,7 @@ export * from "./scheduling.ts";
 export * from "./skills.ts";
 export * from "./skills-meta.ts";
 export * from "./spec.ts";
+export * from "./studio.ts";
 export * from "./terminal-stream.ts";
 export * from "./text-bounds.ts";
 export * from "./usage.ts";

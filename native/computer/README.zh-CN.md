@@ -26,6 +26,8 @@
 
 在 macOS 14 及以上版本中，所需的 ScreenCaptureKit 接口可用时，`daemon.hello` 会声明 `capabilities.targetedRecording`。使用 `start_recording` 定向录制 MP4 时，传入 `record_video: true` 和 `video_options`，后者包含 `target`（`{kind: "display", display_id}` 或 `{kind: "window", window_id, pid}`）、`fps`（30、60、120）、`codec`（`h264`、`hevc`）和 `quality`（`standard`、`high`）。ScreenCaptureKit 按所选画面的实际像素分辨率采集，AVAssetWriter 保留源时间戳和结尾静止时长。该模式生成无声 MP4 和清单，不记录全桌面鼠标日志或逐次操作轨迹。目标或编码器不可用时请求会失败。省略 `video_options` 时仍使用原有轨迹记录器，在 macOS 15 及以上版本中还可同时录制默认显示器。
 
+macOS 15 及以上的驱动声明 `studioRecording` 后，经明确授权的 `video_options.studio` 请求可生成与屏幕时间对齐的独立 `mic.wav` 和 `system.wav`。麦克风使用默认输入。系统音频覆盖整台设备，只能在没有应用或区域保护的整屏录制中启用。驱动声明 `studioApplicationAudio` 后，用户可在明确选择单个符合条件的窗口后开启 `application_audio`。采集范围包括所属应用的其他窗口。驱动核验窗口归属及敏感应用排除规则，拒绝同时启用裁切或整机声音。`region` 使用相对当前显示器的逻辑点坐标。`excluded_window_ids` 排除可见的录制控制窗口。驱动声明 `studioCursorEvents` 后，`cursor_events` 只在已验证的窗口内采样归一化指针位置和主键按下、抬起事件。短暂点击可能漏采。窗口外或坐标不可靠时不留记录。只有启用此选项且后期能重绘指针时才能使用 `hide_cursor`。录制成功封存后才在新的输出目录生成 `studio.json`。设备权限、所选窗口归属和显示器几何状态仍需单独验证。
+
 采集限速暂缓一帧时，媒体循环按该帧的截止时间唤醒，使画面静止前的最后一次变化及时呈现。较新的实时帧可以取代暂缓帧。
 
 交互式桌面查看器发出的无修饰键单击采用更短的指针稳定与按键间隔，并在移动指针前检查受保护提示框边界。带修饰键点击、多击以及需还原光标的操作沿用既定节奏。

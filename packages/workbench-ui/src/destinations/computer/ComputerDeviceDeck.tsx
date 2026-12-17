@@ -14,12 +14,14 @@ import { Icon } from "../../icons.tsx";
 import { openPairRemoteHostDialog } from "../../settings/host/HostConnections.tsx";
 import { useFormTier, useShell, useTabHidden } from "../../shell/context.ts";
 import { triggerHaptic } from "../../shell/environment.ts";
+import { useUi } from "../../state/ui-store.ts";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { PullToRefresh } from "../../ui/PullToRefresh.tsx";
 import { displayHost } from "../../workbench/browser/model.ts";
 import { formatRouteLabel, formatRttMs } from "../../workbench/HostChip.tsx";
 import { browserKey } from "../../workbench/keys.ts";
 import { computerSessionTitle } from "../../workbench/model/runtime-sessions.ts";
+import { workspaceStudio } from "../../workbench/model/studio-entry.ts";
 import { useComputerDestStore } from "./store.ts";
 import { type ComputerHostEntry, useComputerFleet } from "./use-host-computers.ts";
 
@@ -57,6 +59,9 @@ export function ComputerDeviceDeck() {
   const tier = useFormTier();
   const t = useT();
   const sessionLabelId = useId();
+  const workspaceId = useUi((s) => s.ws);
+  const workspace = useHostTree((s) => s.workspaces.find((w) => w.id === workspaceId));
+  const studio = workspaceStudio(api, workspace?.id ?? null);
   const {
     hosts,
     activeSessions,
@@ -618,6 +623,18 @@ export function ComputerDeviceDeck() {
           >
             <Icon name="reload" cls="sm" />
           </button>
+          {studio ? (
+            <button
+              type="button"
+              className="btn sm comp-deck-studio"
+              aria-haspopup="dialog"
+              data-tip={studio.sub}
+              onClick={studio.run}
+            >
+              <Icon name={studio.icon} cls="sm" />
+              <span className="ell">{studio.label}</span>
+            </button>
+          ) : null}
           <button type="button" className="btn sm primary" onClick={() => openPairRemoteHostDialog(api)}>
             <Icon name="plus" cls="xs" />
             <span>{t("computer.dest.pairDevice")}</span>

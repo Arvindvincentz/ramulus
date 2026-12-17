@@ -60,6 +60,9 @@ export interface DaemonHelloInfo {
   encoders: string[];
   capabilities: {
     targetedRecording?: boolean;
+    studioRecording?: boolean;
+    studioApplicationAudio?: boolean;
+    studioCursorEvents?: boolean;
     protectedRecording?: boolean;
     pointerShape: boolean;
     backgroundInput: boolean;

@@ -1,0 +1,205 @@
+import { type FileEntry, type StudioProject, studioBackdrop, studioDuration } from "@ramulus/core";
+import { useEffect, useRef, useState } from "react";
+import { useLocale, useT } from "../i18n.tsx";
+import { Icon } from "../icons.tsx";
+import { useShell } from "../shell/context.ts";
+import { useStudioMedia } from "./studio-media.tsx";
+import { timecode } from "./timeline.ts";
+
+function ProjectCard({
+  project: p,
+  busy,
+  open,
+  workspace,
+}: {
+  project: StudioProject;
+  busy: boolean;
+  open: () => void;
+  workspace: string;
+}) {
+  const t = useT(),
+    locale = useLocale();
+  const ref = useRef<HTMLButtonElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || !p.outputs?.cover) return;
+    if (!globalThis.IntersectionObserver) {
+      setSeen(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        setSeen(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [p.outputs?.cover]);
+  const cover = useStudioMedia(workspace, seen ? p.outputs?.cover : undefined);
+  return (
+    <button ref={ref} type="button" className="vs-card" disabled={busy} onClick={open}>
+      <span className="vs-poster" style={{ background: studioBackdrop(p.timeline) }}>
+        {cover?.url ? <img src={cover.url} alt="" /> : <Icon name="film" />}
+        <time>{timecode(studioDuration(p.timeline), locale, false)}</time>
+      </span>
+      <b className="ell">{p.title}</b>
+      <small>
+        <span>{t(`studio.${p.status}`)}</span> ·{" "}
+        {new Date(p.updatedAt).toLocaleDateString(locale, { month: "short", day: "numeric" })}
+      </small>
+    </button>
+  );
+}
+export function ProjectShelf({
+  projects,
+  workspace,
+  busy,
+  open,
+}: {
+  projects: StudioProject[];
+  workspace: string;
+  busy: boolean;
+  open: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const t = useT();
+  const filtered = projects.filter((p) => p.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  return (
+    <>
+      {projects.length > 6 ? (
+        <input
+          className="input"
+          type="search"
+          aria-label={t("studio.shelf.filter")}
+          placeholder={t("studio.shelf.filter")}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      ) : null}
+      <div className="vs-shelf">
+        {filtered.map((p) => (
+          <ProjectCard key={p.id} project={p} workspace={workspace} busy={busy} open={() => open(p.id)} />
+        ))}
+      </div>
+      {!filtered.length ? <p>{t("studio.empty")}</p> : null}
+    </>
+  );
+}
+
+type Kind = "screen" | "camera" | "mic" | "system" | "subtitles";
+export function SourceInput({
+  workspace,
+  kind,
+  value,
+  change,
+}: {
+  workspace: string;
+  kind: Kind;
+  value: string;
+  change: (value: string) => void;
+}) {
+  const [dir, setDir] = useState<string | null>(null),
+    [files, setFiles] = useState<FileEntry[]>(),
+    [failed, setFailed] = useState(false);
+  const { host } = useShell(),
+    t = useT();
+  useEffect(() => {
+    if (dir === null) return;
+    const ac = new AbortController();
+    setFiles(undefined);
+    setFailed(false);
+    void host.client
+      .listFiles(workspace, dir, ac.signal)
+      .then((rows) => {
+        if (ac.signal.aborted) return;
+        const match =
+          kind === "subtitles"
+            ? /\.(srt|vtt)$/i
+            : kind === "camera" || kind === "screen"
+              ? /\.(mp4|mov|m4v|webm|mkv|avi)$/i
+              : /\.(wav|m4a|mp3|webm|aac|flac|ogg|mp4)$/i;
+        setFiles(rows.filter((r) => r.kind === "dir" || match.test(r.name)));
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) setFailed(true);
+      });
+    return () => ac.abort();
+  }, [dir, host, workspace, kind]);
+  const label = t(`studio.${kind}`);
+  return (
+    <div className="vs-source">
+      <div className="vs-inline">
+        <label className="vs-inline">
+          <Icon
+            name={
+              kind === "screen"
+                ? "film"
+                : kind === "mic"
+                  ? "mic"
+                  : kind === "camera"
+                    ? "camera"
+                    : kind === "system"
+                      ? "volume"
+                      : "type"
+            }
+            cls="sm"
+          />
+          {label}
+          <input
+            className="input"
+            aria-label={label}
+            placeholder={kind === "screen" ? t("studio.shelf.video") : t("common.optional")}
+            value={value}
+            onChange={(e) => change(e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="btn sm"
+          aria-expanded={dir !== null}
+          aria-label={t("studio.shelf.browse", { name: label })}
+          onClick={() => setDir(dir === null ? "" : null)}
+        >
+          <Icon name={dir === null ? "folder" : "x"} cls="sm" />
+          {dir === null ? t("studio.shelf.select") : t("common.close")}
+        </button>
+      </div>
+      {dir !== null ? (
+        <div className="vs-files">
+          {dir ? (
+            <button type="button" onClick={() => setDir(dir.split("/").slice(0, -1).join("/"))}>
+              <Icon name="left" cls="sm" />
+              <span className="ell">{dir}</span>
+            </button>
+          ) : null}
+          {failed ? (
+            <small role="alert">{t("studio.shelf.error")}</small>
+          ) : !files ? (
+            <small>{t("common.loading")}</small>
+          ) : !files.length ? (
+            <small>{t("studio.shelf.empty")}</small>
+          ) : (
+            files.map((f) => (
+              <button
+                key={f.path}
+                type="button"
+                onClick={() => {
+                  if (f.kind === "dir") setDir(f.path);
+                  else {
+                    change(f.path);
+                    setDir(null);
+                  }
+                }}
+              >
+                <Icon name={f.kind === "dir" ? "folder" : "file"} cls="sm" />
+                <span className="ell">{f.name}</span>
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}

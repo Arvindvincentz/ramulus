@@ -116,3 +116,11 @@ Resilient read-model decoding (`text-bounds.ts`, `resilience.ts`) provides UTF-1
 - Workspace dependencies: none
 
 [Source organization](../../docs/en/architecture/source-organization.md) · [Layering](../../docs/en/architecture/layering.md)
+
+## Video Studio
+
+Studio validates source intervals, layout and requests in `src/studio.ts`. Source times are milliseconds and half-open. Zoom times are relative to the clip in output time. Use `studioSourceAt` for reverse mapping and `studioTimelineValid` to check references against a project.
+
+The preview and renderer share Studio framing, backdrop and continuous zoom parameters. Optional focus end coordinates support a pan within a zoom interval.
+
+The curves and colors for built-in Studio backgrounds live in `src/studio-art.ts`. Cursor appearance, smoothing and idle hiding are optional timeline fields. Existing timelines keep their original behavior when these fields are absent.

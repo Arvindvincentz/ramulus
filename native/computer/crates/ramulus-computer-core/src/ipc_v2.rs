@@ -89,6 +89,12 @@ pub struct DaemonMediaCapabilities {
 pub struct DaemonCapabilities {
     #[serde(default)]
     pub targeted_recording: bool,
+    #[serde(default)]
+    pub studio_recording: bool,
+    #[serde(default)]
+    pub studio_cursor_events: bool,
+    #[serde(default)]
+    pub studio_application_audio: bool,
     /// Targeted video passes through the same privacy policy as preview.
     #[serde(default)]
     pub protected_recording: bool,
@@ -1771,6 +1777,14 @@ mod tests {
         COMPUTER_FRAME_FLAG_KEYFRAME,
     };
     use std::time::Duration;
+
+    #[test]
+    fn studio_application_audio_requires_an_explicit_capability() {
+        let mut caps: DaemonCapabilities = serde_json::from_value(json!({"studioRecording":true})).unwrap();
+        assert!(!caps.studio_application_audio);
+        caps.studio_application_audio = true;
+        assert_eq!(serde_json::to_value(caps).unwrap()["studioApplicationAudio"], true);
+    }
 
     struct MockBackend {
         epoch: Arc<std::sync::atomic::AtomicU32>,

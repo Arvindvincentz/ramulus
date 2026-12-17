@@ -8,6 +8,7 @@
     ".": "./src/index.tsx",
     "./fixtures": "./src/fixtures/index.ts",
     "./styles.css": "./src/styles/index.css",
+    "./studio-region": "./src/studio/region-geometry.ts",
     "./tray-icons": "./src/tray-icons.ts",
     "./vite-boot": "./src/vite-boot-plugin.ts",
     "./vite-build-limit": "./src/vite-build-limit.ts",

@@ -11,6 +11,8 @@ Use `ramulus computer` with `--json` for Host-authorized macOS, Windows and Linu
 
 > For web pages, dev servers, DOM controls, Console/Network/HAR and responsive testing, use `ramulus-browser` first. Use Computer for native apps and identifiable OS dialogs. Use `ramulus-computer-live` only when the user explicitly requests live voice/screen co-presence or real-time desktop guide annotations and Live mode is enabled. Keep credentials, passkeys, permission prompts and CAPTCHAs with the person using the device.
 
+For an explicit request to edit or export a video, check the `ramulus-env` index for `ramulus-video-studio`. Use the supplied recording or Studio project. Do not record fresh footage for an edit, a screenshot or a routine GUI task. For authorized raw MP4 capture alone, use the recording guide below.
+
 ## Golden Loop
 1. **Choose the exact target**: Run `ramulus computer status --json` and `ramulus computer targets --json`. Prefer the task's existing window with `backgroundCapable: true`. Confirm its app, PID, title and ID. Use `ramulus computer session open <targetId> --lifecycle task --isolation background_only --json` and keep the returned session ID. Never substitute the primary screen for a missing target. Do not change the display layout or move unrelated windows.
 2. **Observe Incrementally**: Use `ramulus computer inspect <target> --query <text>` for focused controls and tokens. Keep the exact session, target and geometry epoch. Use full JSON for bounds or raw changes and pass `--since <rev>` on follow-ups for compact AX diffs. Request `--screenshot jpeg|png` only for visual checks (`inspect` writes to a temp file and returns `screenshotPath`, never Base64).

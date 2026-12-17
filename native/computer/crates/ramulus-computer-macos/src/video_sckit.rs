@@ -25,6 +25,7 @@
 //! Reporting the video as finalized before that callback let an immediate
 //! reader see a 0-byte file for short recordings.
 
+mod studio;
 mod targeted;
 mod writer;
 
@@ -137,6 +138,14 @@ pub fn supports_targeted_recording() -> bool {
     AnyClass::get("SCContentFilter")
         .is_some_and(|filter| filter.responds_to(sel!(contentRect)) && filter.responds_to(sel!(pointPixelScale)))
         && AnyClass::get("SCStreamConfiguration").is_some_and(|config| config.responds_to(sel!(setCaptureResolution:)))
+}
+
+/// A single ScreenCaptureKit stream supplies the media timebase for both
+/// microphone and screen samples on macOS 15 and later.
+pub fn supports_studio_recording() -> bool {
+    use objc2::{runtime::AnyClass, sel};
+    supports_targeted_recording()
+        && AnyClass::get("SCStreamConfiguration").is_some_and(|config| config.responds_to(sel!(setCaptureMicrophone:)))
 }
 
 pub struct SckitVideoBackendFactory;

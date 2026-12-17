@@ -1,0 +1,604 @@
+.dlg.wiz.studio-dialog {
+  --dlg-max-w: 870px;
+}
+.studio-dialog .vs-studio {
+  container: studio / inline-size;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-block-end: var(--space-4);
+  color: var(--text);
+  font-size: var(--text-control);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.vs-studio :is(fieldset, video, img) {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-inline-size: 0;
+}
+.vs-studio :is(small, output) {
+  font-size: var(--text-meta);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+.vs-studio output {
+  min-width: 3ch;
+  white-space: nowrap;
+}
+.vs-studio .vs-stack,
+.vs-studio .wiz-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--space-3);
+}
+.vs-studio .vs-row,
+.vs-studio .vs-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.vs-studio .vs-row > :is(span, strong) {
+  flex: 1 1 115px;
+  min-width: 0;
+}
+.vs-studio .vs-row > .vs-inline {
+  flex: 1 1 180px;
+}
+.vs-studio .vs-inline > :is(select, input),
+.vs-studio input[type="range"] {
+  width: 0;
+  flex: 1 1 78px;
+  min-width: 60px;
+  max-width: 100%;
+  accent-color: var(--brand-accent);
+}
+.vs-studio input[type="range"] {
+  padding: 0;
+  height: 24px;
+  margin: 0;
+  cursor: pointer;
+}
+.vs-studio .vs-stack > label > textarea.input,
+.vs-studio .vs-row textarea.input {
+  width: 100%;
+  display: block;
+  resize: vertical;
+  min-height: 3lh;
+  max-height: 12lh;
+}
+.vs-studio .vs-alert {
+  background: color-mix(in oklab, var(--status-error) 9%, transparent);
+  color: var(--status-error);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+}
+.vs-studio .vs-projects {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.vs-studio .vs-projects > button {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  gap: var(--space-3);
+  align-items: center;
+  text-align: start;
+  min-height: 48px;
+  padding: var(--space-3);
+  background: var(--inset);
+  border-radius: var(--radius-control);
+}
+@media (hover: hover) and (pointer: fine) {
+  .vs-studio .vs-projects > button:hover {
+    background: var(--hover);
+  }
+}
+.vs-studio .vs-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.vs-studio .vs-targets {
+  max-height: min(32vh, 260px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-1);
+}
+.vs-studio .vs-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: var(--space-2);
+  justify-content: flex-end;
+  background: var(--raised);
+  border-radius: var(--radius-card);
+  box-shadow: var(--elevation-raised);
+}
+.vs-studio .vs-edit {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(235px, 34%);
+  gap: var(--space-4);
+}
+.vs-studio .vs-inspector {
+  max-height: min(60vh, 560px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--inset);
+  padding: var(--space-3);
+  border-radius: var(--radius-card);
+}
+.vs-studio .vs-preview {
+  position: relative;
+  overflow: hidden;
+  align-self: center;
+  width: 100%;
+  max-height: min(38vh, 360px);
+  background: var(--inset);
+  border-radius: var(--radius-control);
+}
+.vs-studio :is(.vs-screen, .vs-picture, .vs-mask, .vs-camera, .vs-caption) {
+  position: absolute;
+}
+.vs-studio .vs-screen {
+  overflow: hidden;
+  box-shadow: var(--elevation-overlay);
+}
+.vs-studio .vs-picture {
+  inset: 0;
+}
+.vs-studio .vs-master {
+  width: 100%;
+  max-height: 44vh;
+  object-fit: contain;
+  border-radius: var(--radius-control);
+  background: var(--inset);
+}
+.vs-studio .vs-picture video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.vs-studio .vs-mask.cover {
+  background: var(--text);
+}
+.vs-studio .vs-mask.highlight {
+  outline: 2px solid var(--brand-accent);
+}
+.vs-studio .vs-camera {
+  object-fit: cover;
+}
+.vs-studio .vs-caption {
+  inset-inline: 8%;
+  bottom: 8%;
+  background: var(--button);
+  color: var(--button-text);
+  text-align: center;
+  padding: var(--space-1);
+  border-radius: var(--radius-mark);
+}
+.vs-studio .vs-track-scroll {
+  overflow-x: auto;
+  padding-block: var(--space-1);
+}
+.vs-studio .vs-tracks {
+  display: flex;
+  gap: 2px;
+}
+.vs-studio .vs-segment {
+  min-width: 48px;
+  flex-basis: 0;
+  font-size: var(--text-caption);
+  color: var(--text);
+  background: var(--inset);
+  border-radius: var(--radius-mark);
+  padding: var(--space-1);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.vs-studio .vs-segment > span {
+  overflow: hidden;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.vs-studio .vs-segment[aria-pressed="true"] {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: -2px;
+}
+.vs-studio .vs-wave {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  gap: 1px;
+}
+.vs-studio .vs-wave i {
+  background: var(--status-running);
+  flex: 1;
+  min-width: 1px;
+}
+.vs-studio :is(.vs-zoom-track, .vs-cam-track) {
+  display: block;
+  border-radius: var(--radius-mark);
+  background: color-mix(in oklab, var(--brand-accent) 20%, transparent);
+}
+.vs-studio .vs-cam-track {
+  background: color-mix(in oklab, var(--status-attention) 19%, transparent);
+}
+.vs-studio button.btn[aria-pressed="true"] {
+  background: var(--selection);
+  color: var(--selection-text);
+}
+@container studio (max-width: 640px) {
+  .vs-studio .vs-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vs-studio .vs-inspector {
+    max-height: none;
+    overflow: visible;
+  }
+  .vs-studio .vs-modes .wiz-opt {
+    flex-direction: column;
+    text-align: center;
+    padding: var(--space-2);
+  }
+  .vs-studio .vs-modes .wiz-opt .wiz-radio {
+    display: none;
+  }
+  .vs-studio .vs-targets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (pointer: coarse) {
+  .vs-studio :is(.btn, .ibtn, .input, input[type="range"]) {
+    min-height: 44px;
+  }
+  .vs-studio .ibtn {
+    min-width: 44px;
+  }
+}
+@media (max-height: 760px) {
+  .dlg.wiz.studio-dialog {
+    --dlg-px: var(--space-4);
+  }
+  .dlg.wiz.studio-dialog .dlg-h {
+    padding-block: var(--space-2) 0;
+  }
+  .studio-dialog .vs-studio,
+  .studio-dialog .vs-stack {
+    gap: var(--space-2);
+  }
+  .vs-studio .vs-foot {
+    padding-block: var(--space-1);
+  }
+  .vs-studio .vs-wave {
+    height: 15px;
+  }
+  .vs-studio .vs-inspector {
+    max-height: 56vh;
+  }
+}
+
+.vs-region-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.9fr);
+  align-items: center;
+  background: var(--raised);
+  padding: var(--space-4);
+  gap: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.vs-region-panel > .vs-stack:first-child {
+  padding: var(--space-2);
+}
+.vs-region {
+  position: relative;
+  align-self: center;
+  border-radius: var(--radius-nav);
+  outline: 1px solid var(--border);
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+  background-color: var(--inset);
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: var(--space-3) var(--space-3);
+}
+.vs-region .vs-box {
+  position: absolute;
+  background: color-mix(in oklab, var(--brand-accent) 16%, transparent);
+  outline: 2px solid var(--brand-accent);
+  border-radius: var(--radius-mark);
+}
+.vs-region button.vs-move {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  width: 100%;
+  cursor: grab;
+}
+.vs-region .vs-move:active {
+  cursor: grabbing;
+}
+.vs-region button.vs-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  height: 24px;
+  width: 24px;
+  transform: translate(-50%, -50%);
+  background: transparent;
+  border-radius: var(--radius-round);
+}
+.vs-region .vs-handle::after {
+  content: "";
+  height: 10px;
+  width: 10px;
+  border-radius: var(--radius-round);
+  border: 2px solid var(--brand-accent);
+  background: var(--raised);
+  box-shadow: var(--elevation-raised);
+}
+.vs-region-panel .vs-numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.vs-region-panel .vs-numbers label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--secondary);
+  font-size: var(--text-meta);
+}
+.vs-region-panel .vs-numbers input {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  flex: 1;
+}
+@container studio (max-width: 625px) {
+  .vs-region-panel {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-3);
+    gap: var(--space-2);
+  }
+  .vs-region-panel .vs-inline {
+    flex: 1 1 124px;
+  }
+}
+@media (pointer: coarse) {
+  .vs-region button.vs-handle {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* Editing is a workspace: the time ruler stays visible with any inspector. */
+.veil.centered:has(.studio-dialog .vs-is-editing) {
+  --veil-pt: max(10px, var(--sat-eff));
+  --veil-pb: max(10px, var(--sab-eff));
+  padding: var(--veil-pt) 10px var(--veil-pb);
+}
+.dlg.wiz.studio-dialog:has(.vs-is-editing) {
+  --dlg-max-w: 1740px;
+  --dlg-px: var(--space-4);
+  width: min(100%, 1740px);
+  max-height: 100%;
+  height: 100%;
+  position: relative;
+  background: var(--raised);
+}
+.dlg.wiz.studio-dialog:has(.vs-is-editing) .dlg-h {
+  position: absolute;
+  inset: var(--space-3) var(--space-4) auto auto;
+  z-index: 2;
+  padding: 0;
+}
+.studio-dialog:has(.vs-is-editing) .dlg-h h3 {
+  display: none;
+}
+.dlg.wiz.studio-dialog:has(.vs-is-editing) .dlg-b {
+  padding: var(--space-2) var(--dlg-px) var(--space-3);
+  scrollbar-gutter: auto;
+  flex: 1;
+  min-height: 0;
+}
+.studio-dialog .vs-studio.vs-is-editing {
+  height: 100%;
+  flex: 1 0 auto;
+  min-height: 0;
+  gap: var(--space-2);
+  padding-bottom: 0;
+}
+.vs-is-editing .vs-project-head {
+  padding-inline-end: 48px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15%, 2fr) minmax(0, 1fr);
+  min-height: 38px;
+}
+.vs-project-head > button {
+  justify-self: start;
+}
+.vs-project-head > strong {
+  text-align: center;
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+}
+.vs-project-head > span {
+  justify-self: end;
+  color: var(--secondary);
+  font-size: var(--text-meta);
+}
+.vs-warnings {
+  display: flex;
+  gap: var(--space-3);
+  flex: none;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+.vs-is-editing .vs-alert {
+  max-height: 84px;
+  overflow-y: auto;
+  flex: none;
+}
+@media (max-width: 719px) {
+  .veil.centered:has(.studio-dialog .vs-is-editing) {
+    padding: var(--sat-eff) 0 0;
+  }
+  .dlg.wiz.studio-dialog:has(.vs-is-editing) {
+    --dlg-px: var(--space-2);
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+  }
+  .dlg.wiz.studio-dialog:has(.vs-is-editing) .dlg-b {
+    padding-bottom: calc(var(--sab-eff) + var(--space-2));
+  }
+  .vs-is-editing .vs-project-head {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .vs-is-editing .vs-project-head > button {
+    padding-inline: var(--space-1);
+  }
+  .vs-is-editing .vs-project-head strong {
+    font-size: var(--text-control);
+  }
+}
+.vs-studio[hidden] {
+  display: none;
+}
+.vs-retry-popover {
+  position: fixed;
+  z-index: 90;
+  inset: auto var(--space-4) var(--space-4) auto;
+  background: var(--raised);
+  box-shadow: var(--elevation-overlay);
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+}
+.vs-studio .vs-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(218px, 100%), 1fr));
+  gap: var(--space-4);
+}
+.vs-shelf .vs-card {
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+  border: none;
+  padding: var(--space-1);
+  border-radius: var(--radius-card);
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .vs-card:hover {
+    background: var(--hover);
+  }
+}
+.vs-card .vs-poster {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  margin-bottom: var(--space-1);
+}
+.vs-poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.vs-poster > .i {
+  width: 26%;
+  height: 26%;
+  color: var(--raised);
+  opacity: 0.85;
+}
+.vs-poster time {
+  position: absolute;
+  bottom: var(--space-2);
+  right: var(--space-2);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  background: var(--glass-pop);
+  color: var(--text);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+}
+.vs-card b,
+.vs-card small {
+  padding-inline: var(--space-2);
+}
+.vs-card b {
+  font-weight: var(--weight-semibold);
+}
+.vs-studio .vs-source > .vs-inline > label {
+  flex: 1 1 170px;
+}
+.vs-studio .vs-source > .vs-inline > label > .input {
+  flex: 1 1 58%;
+  min-width: 105px;
+}
+.vs-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  border-radius: var(--radius-control);
+  padding: var(--space-2);
+  background: var(--inset);
+  max-height: 185px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-top: var(--space-2);
+}
+.vs-files button {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 34px;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-nav);
+  text-align: start;
+  color: inherit;
+  padding-inline: var(--space-2);
+}
+@media (hover: hover) and (pointer: fine) {
+  .vs-files button:hover {
+    background: var(--hover);
+  }
+}
+.vs-processing {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+}
+.vs-processing > .i {
+  width: 44px;
+  height: 44px;
+  color: var(--brand-accent);
+}
+.vs-processing progress {
+  accent-color: var(--brand-accent);
+  width: min(280px, 70%);
+}
+.vs-studio .vs-processing {
+  min-height: 180px;
+  padding-block: var(--space-4);
+}

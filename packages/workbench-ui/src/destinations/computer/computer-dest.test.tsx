@@ -9,6 +9,7 @@ import { resolveRemoteOsKind } from "../../computer/host-helpers.ts";
 import { createFixtureClient } from "../../fixtures/fixture-client.ts";
 import { webPlatform } from "../../platform.ts";
 import { chooseDestinationMenuItem } from "../../shell/navigation.test-support.ts";
+import * as studio from "../../studio/entry.ts";
 import { Workbench } from "../../Workbench.tsx";
 import "./ComputerDestViews.tsx";
 import { useComputerDestStore } from "./store.ts";
@@ -48,6 +49,31 @@ afterEach(async () => {
 });
 
 describe("Dedicated Computer Destination and touch viewer", () => {
+  it.each([1440, 390])("opens the local Studio from Computer without starting capture at %i pixels", async (width) => {
+    setViewport(width, width === 390 ? 844 : 900);
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const store = createHostStore(client);
+    const open = vi.spyOn(studio, "openVideoStudio").mockResolvedValue(undefined);
+    const record = vi.spyOn(client.computer, "recordStart");
+    await store.start();
+    try {
+      const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+      if (width === 390) fireEvent.click(await view.findByRole("button", { name: "电脑" }));
+      else chooseDestinationMenuItem(/^电脑/);
+      const entry = await view.findByRole("button", { name: "视频工作室" }, DEVICE_READY);
+      fireEvent.click(entry);
+      expect(open).toHaveBeenCalledTimes(1);
+      const workspace = store.getState().workspaces.find((w) => w.id === open.mock.calls[0]?.[1]);
+      expect(workspace).toBeDefined();
+      expect(entry.dataset.tip).toContain(workspace?.name);
+      expect(record).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+      record.mockRestore();
+      store.stop();
+    }
+  });
+
   it("ends only the confirmed desktop session from the phone device list", async () => {
     setViewport(390, 844);
     const client = createFixtureClient({ latencyMs: 0 });

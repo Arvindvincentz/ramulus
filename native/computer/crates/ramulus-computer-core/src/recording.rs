@@ -870,7 +870,7 @@ impl RecordingSession {
             let path = dir.join("recording.mp4");
             match video::start_with_options(&path, options) {
                 Ok(rec) => video = Some(rec),
-                Err(e) if options.is_some() => return Err(e),
+                Err(e) if targeted => return Err(e),
                 Err(e) => {
                     video_error = Some(e.to_string());
                     tracing::warn!(target: "recording",

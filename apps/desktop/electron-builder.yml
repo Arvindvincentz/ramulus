@@ -79,8 +79,9 @@ mac:
       - de
       - pt_BR
       - ru
-    NSMicrophoneUsageDescription: Ramulus uses the microphone for local voice input and audio transcription.
-    NSCameraUsageDescription: Ramulus uses the camera to scan pairing QR codes and capture visual context.
+    NSAudioCaptureUsageDescription: Ramulus captures system audio when you select that track in Video Studio.
+    NSMicrophoneUsageDescription: Ramulus uses the microphone for voice input, transcription and selected recordings.
+    NSCameraUsageDescription: Ramulus uses the camera to scan pairing QR codes, capture visual context and record optional video tracks.
     NSAppleEventsUsageDescription: Ramulus sends Apple Events when automating macOS applications on your behalf.
     NSScreenCaptureUsageDescription: Ramulus captures your screen for Quick Entry screenshots and Ramulus Computer automation.
     NSLocalNetworkUsageDescription: Ramulus discovers and connects to local network Hosts, paired devices, and local development services.

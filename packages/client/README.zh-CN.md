@@ -170,3 +170,9 @@ Companion 详情订阅跟踪每个 Companion 的消息、触发器运行、通�
 `HostClient` 与 `HostDirectory` 还暴露类型化的 GenUI 界面 API（`publishAgentGenui`、`listAgentGenui`、`publishCompanionGenui`、`listCompanionGenui`，以及支持条件 ETag/`304` 缓存与多 Host ID 路由的 `getGenui`）。
 
 [源码组织](../../docs/zh-CN/architecture/source-organization.md) · [分层架构](../../docs/zh-CN/architecture/layering.md)
+
+## 视频工作室
+
+使用 `client.studio(workspaceId, request, signal)` 操作本地工程，使用 `client.studioCamera` 附加独立的 WebM 人像轨。目录把工作区、录制目标和可选 Agent 解析到同一 Host。响应丢失时先读取工程再重试。使用文件预览票据读取工作区媒体。
+
+通过 `client.studioWallpaper(workspaceId, projectId, file, signal)` 上传选定的位图，结果包含工作区相对路径。

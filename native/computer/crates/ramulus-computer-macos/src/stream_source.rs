@@ -362,6 +362,16 @@ pub(crate) fn build_display_content_filter(
     exclude_overlay: bool,
     blackout_cfg: &BlackoutConfig,
 ) -> Result<(SCContentFilter, screencapturekit::cg::CGRect)> {
+    build_recording_display_filter(content, display_id, exclude_overlay, blackout_cfg, &[])
+}
+
+pub(crate) fn build_recording_display_filter(
+    content: &SCShareableContent,
+    display_id: u32,
+    exclude_overlay: bool,
+    blackout_cfg: &BlackoutConfig,
+    excluded_windows: &[u32],
+) -> Result<(SCContentFilter, screencapturekit::cg::CGRect)> {
     let display = content
         .displays()
         .into_iter()
@@ -383,16 +393,59 @@ pub(crate) fn build_display_content_filter(
         })
         .collect();
     let excluded_refs: Vec<_> = excluded_apps.iter().collect();
+    // ScreenCaptureKit *includes* exception windows of excluded apps.
+    // Never pass such windows, even if explicitly excluded a second time.
+    let mut exceptions = Vec::new();
+    if !excluded_windows.is_empty() {
+        let windows = content.windows();
+        for &id in excluded_windows {
+            let window = windows
+                .iter()
+                .find(|window| window.window_id() == id)
+                .ok_or_else(|| anyhow!("excluded recorder window {id} is unavailable"))?;
+            let owner = window
+                .owning_application()
+                .ok_or_else(|| anyhow!("cannot verify excluded window owner"))?;
+            if !excluded_apps.iter().any(|app| app.process_id() == owner.process_id()) {
+                exceptions.push(window.clone());
+            }
+        }
+    }
+    let exception_refs: Vec<_> = exceptions.iter().collect();
     let filter = SCContentFilter::create()
         .with_display(&display)
-        .with_excluding_applications(&excluded_refs, &[])
+        .with_excluding_applications(&excluded_refs, &exception_refs)
         .build();
     Ok((filter, df))
+}
+
+/// Full-display masks must be clipped to the selected source rectangle.
+pub(crate) struct DisplayCrop {
+    pub full_pixels: (u32, u32),
+    pub source_pixels: (f64, f64, f64, f64),
+}
+
+impl DisplayCrop {
+    fn project(&self, mask: BlackoutRegion, width: u32, height: u32) -> Option<BlackoutRegion> {
+        project_logical_rect_to_pixels(
+            (
+                f64::from(mask.x),
+                f64::from(mask.y),
+                f64::from(mask.width),
+                f64::from(mask.height),
+            ),
+            self.source_pixels,
+            width,
+            height,
+            mask.label,
+        )
+    }
 }
 
 /// A live viewer and a targeted recorder own different ScreenCaptureKit
 /// streams. Apply the same policy to each surface before it leaves capture.
 pub(crate) struct CapturePrivacy {
+    pub display_crop: Option<DisplayCrop>,
     target: ResolvedTarget,
     display_frame: Option<(u32, (f64, f64, f64, f64))>,
     window_owner: Option<i64>,
@@ -403,6 +456,7 @@ impl CapturePrivacy {
     pub(crate) fn window(id: u32, owner: Option<i64>) -> Self {
         Self {
             target: ResolvedTarget::Window { id },
+            display_crop: None,
             display_frame: None,
             window_owner: owner,
             blackout_window_cache: Mutex::default(),
@@ -412,6 +466,7 @@ impl CapturePrivacy {
     pub(crate) fn display(id: u32, frame: (f64, f64, f64, f64)) -> Self {
         Self {
             target: ResolvedTarget::Display { id },
+            display_crop: None,
             display_frame: Some((id, frame)),
             window_owner: None,
             blackout_window_cache: Mutex::default(),
@@ -444,7 +499,16 @@ fn resolve_stream_blackout_regions(state: &CapturePrivacy, pb_w: u32, pb_h: u32)
         ResolvedTarget::Display { id } => Some(id),
         ResolvedTarget::Window { .. } => None,
     };
-    let mut regions = cfg.resolve_custom_regions(pb_w, pb_h, display_id);
+    let mut regions = if let Some(crop) = &state.display_crop {
+        // Custom masks were selected on the whole display. Resolve those first,
+        // then clip to the captured surface. Blocked apps use global points.
+        cfg.resolve_custom_regions(crop.full_pixels.0, crop.full_pixels.1, display_id)
+            .into_iter()
+            .filter_map(|mask| crop.project(mask, pb_w, pb_h))
+            .collect()
+    } else {
+        cfg.resolve_custom_regions(pb_w, pb_h, display_id)
+    };
 
     let needs_window_lookup = !cfg.blocked_apps.is_empty();
     if !needs_window_lookup {
@@ -3792,5 +3856,25 @@ mod tests {
             assert_eq!(*uv_ptr.add(uv_off + 1), BLACKOUT_CHROMA_UV[1]);
             let _ = CVPixelBufferUnlockBaseAddress(nv12_pb.as_ptr(), K_CV_PIXEL_BUFFER_LOCK_READ_ONLY);
         }
+    }
+}
+
+#[cfg(test)]
+mod recording_crop_tests {
+    use super::*;
+
+    #[test]
+    fn masks_are_projected_from_full_display_pixels_onto_the_recorded_region() {
+        let crop = DisplayCrop {
+            full_pixels: (2560, 1440),
+            source_pixels: (800., 250., 1200., 640.),
+        };
+        let mask = BlackoutRegion::new(750, 270, 150, 40, None);
+        assert_eq!(
+            crop.project(mask, 1200, 640),
+            Some(BlackoutRegion::new(0, 20, 100, 40, None))
+        );
+        let outside = BlackoutRegion::new(0, 0, 150, 90, None);
+        assert!(crop.project(outside, 1200, 640).is_none());
     }
 }

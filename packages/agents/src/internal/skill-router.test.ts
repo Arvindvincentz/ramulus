@@ -236,6 +236,30 @@ describe("Skill Router staging", () => {
     }
   });
 
+  it("routes requested editing separately from ordinary capture and removes Studio when disabled", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ramulus-router-studio-"));
+    const skillsRoot = join(root, "skills");
+    const computer = makeSkill("ramulus-computer", { source: "builtin" });
+    const studio = makeSkill("ramulus-video-studio", {
+      source: "builtin",
+      references: { "timeline.md": "Render a timeline." },
+    });
+    try {
+      const withBoth = await stageSystemSkillRouter({ skills: [computer, studio], skillsRoot });
+      const index = await readFile(withBoth!.routerSkillPath, "utf8");
+      expect(index).toContain("computer studio");
+      expect(index).toContain("Skip Studio for routine tasks, screenshots and raw capture");
+      expect(index).toContain("Never start recording from an edit request");
+      expect(index).toContain("timeline.md");
+      const computerOnly = await stageSystemSkillRouter({ skills: [computer], skillsRoot });
+      const disabled = await readFile(computerOnly!.routerSkillPath, "utf8");
+      expect(disabled).not.toMatch(/ramulus-video-studio|computer studio|Skip Studio/);
+      expect(existsSync(join(skillsRoot, "ramulus-env", ".skills", studio.name))).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("omits disabled browser/computer routing steps from ramulus-env SKILL.md decision tree", async () => {
     const root = await mkdtemp(join(tmpdir(), "ramulus-sys-router-filtered-"));
     const skillsRoot = join(root, "skills");

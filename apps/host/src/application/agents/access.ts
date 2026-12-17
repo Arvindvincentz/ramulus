@@ -1456,6 +1456,8 @@ export class AgentAccessService {
     if (path === Routes.schedulingRecommend) {
       return fence === null;
     }
+    // Studio validates the parsed action and enforces workspace and read-only access.
+    if (method === "POST" && /^\/api\/workspaces\/[^/]+\/studio$/.test(path)) return fence === null;
     // This POST only reads the calendar. workspaceRoot checks the caller's workspace visibility.
     if (method === "POST" && /^\/api\/workspaces\/[^/]+\/schedule-forecast$/.test(path)) {
       return fence === null;

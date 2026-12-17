@@ -88,7 +88,7 @@ describe("BuiltinSkillsPolicy", () => {
   });
 
   it("registers ramulus-computer-live right after ramulus-computer and supports independent policy toggling", () => {
-    expect(BUILTIN_GENERAL_SKILL_SLUGS).toHaveLength(13);
+    expect(BUILTIN_GENERAL_SKILL_SLUGS).toHaveLength(14);
     const computerIdx = BUILTIN_GENERAL_SKILL_SLUGS.indexOf("ramulus-computer");
     const liveIdx = BUILTIN_GENERAL_SKILL_SLUGS.indexOf("ramulus-computer-live");
     expect(computerIdx).toBeGreaterThanOrEqual(0);
@@ -102,7 +102,7 @@ describe("BuiltinSkillsPolicy", () => {
     );
     expect(isBuiltinSkillEnabled("ramulus-computer-live", disabledLive)).toBe(false);
     expect(isBuiltinSkillEnabled("ramulus-computer", disabledLive)).toBe(true);
-    expect(countEnabledBuiltinSkills(BUILTIN_GENERAL_SKILL_SLUGS, disabledLive)).toBe(12);
+    expect(countEnabledBuiltinSkills(BUILTIN_GENERAL_SKILL_SLUGS, disabledLive)).toBe(13);
 
     const reEnabledLive = toggleBuiltinSkillInPolicy(
       disabledLive,
@@ -111,6 +111,19 @@ describe("BuiltinSkillsPolicy", () => {
       BUILTIN_GENERAL_SKILL_SLUGS,
     );
     expect(isAllBuiltinSkillsEnabled(reEnabledLive)).toBe(true);
+  });
+
+  it("lets an Agent disable Studio without disabling recording or Live", () => {
+    expect(BUILTIN_GENERAL_SKILL_SLUGS).toContain("ramulus-video-studio");
+    const disabled = toggleBuiltinSkillInPolicy(
+      DEFAULT_BUILTIN_SKILLS_POLICY,
+      "ramulus-video-studio",
+      false,
+      BUILTIN_GENERAL_SKILL_SLUGS,
+    );
+    expect(isBuiltinSkillEnabled("ramulus-video-studio", disabled)).toBe(false);
+    expect(isBuiltinSkillEnabled("ramulus-computer", disabled)).toBe(true);
+    expect(isBuiltinSkillEnabled("ramulus-computer-live", disabled)).toBe(true);
   });
 
   it("supports computer_live guidance scenario, bound session mode, and computerLiveReady env context", () => {

@@ -66,6 +66,7 @@ import type {
   LiveCapsuleStatePatch,
   LiveCapsuleSubmission,
 } from "../main/live-capsule.ts";
+import { attachStudioPopup, attachStudioWorkbench } from "./studio.ts";
 
 export interface RamulusDesktopBrowserBridge {
   browserActivity(profileId: string, action?: BrowserActivityAction): Promise<BrowserActivity>;
@@ -628,13 +629,15 @@ const bridge: RamulusDesktopBridge = {
 };
 
 if (isMainFrame) {
-  if (isQuickEntryWindow) {
+  if (process.argv?.includes("--ramulus-studio-popup")) attachStudioPopup();
+  else if (isQuickEntryWindow) {
     contextBridge.exposeInMainWorld("ramulusQuickEntry", quickEntryBridge);
   } else if (isTrayPanelWindow) {
     contextBridge.exposeInMainWorld("ramulusTrayPanel", trayPanelBridge);
   } else if (isLiveCapsuleWindow) {
     contextBridge.exposeInMainWorld("ramulusLiveCapsule", liveCapsuleBridge);
   } else {
+    if (typeof window !== "undefined") attachStudioWorkbench();
     contextBridge.exposeInMainWorld("ramulusDesktop", bridge);
   }
 }

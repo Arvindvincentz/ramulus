@@ -8146,6 +8146,35 @@ export function createHostDirectoryStore(
       const { entry, value } = route(id);
       return entry.store.client.listFiles(value, path, signal);
     },
+    async studio(id, input, signal) {
+      const { entry, value } = route(id);
+      const local = (raw: string) => {
+        if (!raw.includes("~")) return raw;
+        const target = resolve(raw);
+        if (target.entry !== entry)
+          throw new HostRequestError(400, "studio_host_mismatch", "Studio resources must share a Host");
+        return target.value;
+      };
+      const req =
+        "capture" in input
+          ? { ...input, capture: { ...input.capture, targetId: local(input.capture.targetId) } }
+          : input;
+      const result = await entry.store.client.studio(
+        value,
+        "agentId" in req && req.agentId ? { ...req, agentId: local(req.agentId) } : req,
+        signal,
+      );
+      return { ...result, projects: result.projects.map((p) => ({ ...p, workspaceId: id })) };
+    },
+    async studioWallpaper(ws, id, file, signal) {
+      const { entry, value } = route(ws);
+      return entry.store.client.studioWallpaper(value, id, file, signal);
+    },
+    async studioCamera(id, project, take, blob, offset, signal) {
+      const { entry, value } = route(id);
+      const result = await entry.store.client.studioCamera(value, project, take, blob, offset, signal);
+      return { ...result, projects: result.projects.map((p) => ({ ...p, workspaceId: id })) };
+    },
     async readFile(id, path, signal) {
       const { entry, value } = route(id);
       return entry.store.client.readFile(value, path, signal);

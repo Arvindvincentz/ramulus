@@ -1,0 +1,1212 @@
+/* The dialog owns the viewport. Inside it the canvas and the ruler remain
+   stationary while the selected inspector scrolls independently. */
+.vs-studio .vse {
+  flex: 1 1 auto;
+  container: edit / size;
+  position: relative;
+  min-width: 0;
+  min-height: 388px;
+  height: min(780px, calc(var(--vp-h) - 166px));
+  outline: none;
+  --vse-size: 34px;
+  --vse-gap: var(--space-3);
+  --vse-inspector: clamp(264px, 25cqw, 356px);
+  --vse-fill: color-mix(in oklab, var(--inset) 58%, var(--raised));
+  --vse-hair: color-mix(in oklab, var(--border) 75%, transparent);
+}
+.vse-grid {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  width: 100%;
+  gap: var(--vse-gap);
+}
+.vse-grid .ibtn {
+  width: var(--vse-size);
+  height: var(--vse-size);
+  min-width: var(--vse-size);
+  min-height: var(--vse-size);
+  border-radius: var(--radius-round);
+  display: grid;
+  place-items: center;
+  color: var(--secondary);
+  padding: 0;
+  transition:
+    color var(--motion-feedback),
+    background var(--motion-feedback),
+    transform var(--motion-feedback);
+}
+.vse-grid .ibtn[aria-pressed="true"]::before,
+.vse-grid .vse-play::before {
+  content: none;
+}
+.vse-grid .ibtn[aria-pressed="true"] {
+  color: var(--button-text);
+  background: var(--button);
+  box-shadow: var(--elevation-raised);
+}
+.vse :is(button, select):disabled {
+  opacity: 0.43;
+  cursor: default;
+}
+.vse .ibtn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.vse :is(button, input, textarea, select):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.vse-top,
+.vse-toolset,
+.vse-transport,
+.vse-tools,
+.vse-rail,
+.vse-time-scale,
+.vse-label,
+.vse-inspector-title,
+.vse-export,
+.vse-source-info,
+.vse-rates,
+.vse-color,
+.vse-wall,
+.vse-tag {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.vse-top {
+  gap: var(--space-2);
+  padding: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.vse-top > * {
+  flex-shrink: 0;
+}
+.vse-toolset,
+.vse-tools,
+.vse-rail {
+  background: var(--vse-fill);
+  border: 1px solid var(--vse-hair);
+  border-radius: var(--radius-card);
+  padding: var(--space-1);
+  gap: 2px;
+}
+.vse-toolset {
+  border-radius: var(--radius-pill);
+  padding: 2px;
+}
+.vse-grid .vse-aspect .input {
+  min-width: 92px;
+  width: auto;
+  min-height: var(--vse-size);
+  border-radius: var(--radius-pill);
+  background-color: var(--vse-fill);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  padding-inline-start: var(--space-3);
+}
+.vse-spacer {
+  flex: 1;
+}
+.vse-top .btn {
+  height: var(--vse-size);
+  min-height: var(--vse-size);
+  font-size: var(--text-meta);
+}
+.vse .vse-agent {
+  color: var(--brand-accent);
+}
+.vse .vse-export {
+  gap: 0;
+  background: var(--button);
+  color: var(--button-text);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  flex: none;
+}
+.vse .vse-export .btn {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline-offset: -4px;
+}
+.vse .vse-export .btn:last-child {
+  padding-inline: var(--space-2);
+  border-inline-start: 1px solid color-mix(in oklab, var(--button-text) 24%, transparent);
+}
+.vse-work {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: 0;
+  min-width: 0;
+  gap: var(--vse-gap);
+}
+.vse-tools,
+.vse-rail {
+  flex-direction: column;
+  align-self: center;
+  flex: 0 0 auto;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.vse .vse-player {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+.vse .vse-viewport {
+  position: relative;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--radius-control);
+  background: var(--vse-fill);
+  overflow: hidden;
+}
+.vse .vse-output {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-nav);
+  container-type: inline-size;
+  isolation: isolate;
+}
+.vse-output .vse-wallpaper {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.06);
+}
+.vse .vse-cutout,
+.vse-source,
+.vse-mask,
+.vse-camera,
+.vse-caption,
+.vse-hit,
+.vse-target,
+.vse-lens {
+  position: absolute;
+}
+.vse-cutout {
+  overflow: hidden;
+}
+.vse .vse-source,
+.vse .vse-hit {
+  inset: 0;
+  overflow: hidden;
+}
+.vse-source video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.vse-mask.cover {
+  background: black;
+}
+.vse-mask.highlight {
+  outline: 2px solid var(--status-attention);
+}
+.vse .vse-hit {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+.vse .vse-hit[data-focus="true"] {
+  cursor: crosshair;
+}
+.vse .vse-hit:focus-visible {
+  outline-offset: -3px;
+}
+.vse-target {
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  color: var(--button-text);
+  background: var(--button);
+  border-radius: var(--radius-round);
+  width: 27px;
+  height: 27px;
+  box-shadow: var(--elevation-overlay);
+  pointer-events: none;
+}
+.vse .vse-lens {
+  aspect-ratio: 1;
+  border-radius: var(--radius-round);
+  pointer-events: none;
+  box-shadow: var(--elevation-overlay);
+  outline: 1px solid var(--raised);
+}
+.vse .vse-camera {
+  object-fit: cover;
+  pointer-events: none;
+  box-shadow: var(--elevation-overlay);
+  outline: none;
+}
+.vse .vse-camera[data-movable="true"] {
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  transition:
+    outline-color var(--motion-feedback),
+    outline-offset var(--motion-feedback);
+}
+.vse .vse-camera[data-movable="true"]:is(:focus-visible, [data-dragging="true"]) {
+  outline: 2px solid var(--status-running);
+  outline-offset: 2px;
+}
+.vse .vse-camera[data-dragging="true"] {
+  cursor: grabbing;
+}
+.vse-output :is(.vse-center-x, .vse-center-y) {
+  pointer-events: none;
+  position: absolute;
+  background: var(--status-running);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--raised) 40%, transparent);
+}
+.vse-center-x {
+  inset: 0 auto 0 50%;
+  width: 1px;
+}
+.vse-center-y {
+  inset: 50% 0 auto;
+  height: 1px;
+}
+.vse .vse-caption {
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 8%;
+  max-width: 84%;
+  width: max-content;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  background: rgb(0 0 0 / 0.8);
+  color: white;
+  padding: 0.38em 0.72em;
+  font-size: clamp(10px, 2.55cqw, 24px);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  text-align: center;
+  border-radius: var(--radius-mark);
+  pointer-events: none;
+}
+.vse .vse-caption[data-top="true"] {
+  top: 8%;
+  bottom: auto;
+}
+.vse .vse-media-error {
+  position: absolute;
+  inset: auto 8% 10%;
+  background: var(--raised);
+  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--status-error);
+}
+.vse-transport {
+  position: relative;
+  justify-content: center;
+  gap: clamp(var(--space-2), 1.25cqw, var(--space-5));
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.vse-transport time {
+  min-width: 8ch;
+  white-space: nowrap;
+}
+.vse-transport time:first-child {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+.vse-transport time:last-of-type {
+  color: var(--secondary);
+}
+.vse-grid .vse-transport .vse-play {
+  background: var(--button);
+  color: var(--button-text);
+}
+.vse-expand {
+  position: absolute;
+  inset-inline-end: 0;
+}
+.vse-inspector {
+  width: var(--vse-inspector);
+  flex: none;
+  max-width: 100%;
+  background: var(--vse-fill);
+  border-radius: var(--radius-card);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-top: 54px;
+}
+.vse-inspector-title {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-2) var(--space-2) var(--space-4);
+  background: var(--vse-fill);
+}
+.vse .vse-content {
+  padding: var(--space-1) var(--space-4) var(--space-4);
+}
+.vse :is(.vse-section, .vse-options, .vse-sentence, .vse-finished) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.vse .vse-section:empty {
+  display: none;
+}
+.vse .vse-section {
+  font-size: var(--text-meta);
+}
+.vse-options {
+  gap: var(--space-2);
+}
+.vse-options .seg {
+  align-self: stretch;
+  flex-wrap: wrap;
+}
+.vse-options .seg button {
+  font-size: var(--text-caption);
+  flex: 1;
+  padding-inline: var(--space-2);
+}
+.vse .vse-section textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 3lh;
+  margin-top: var(--space-1);
+}
+.vse .vse-section .wiz-row {
+  padding: var(--space-2) var(--space-3);
+}
+.vse-color label,
+.vse-color input[type="color"] {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-round);
+  overflow: hidden;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+.vse-color input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.vse-color input[type="color"]::-webkit-color-swatch {
+  border: none;
+}
+.vse-color button {
+  color: var(--secondary);
+  background: transparent;
+  border: none;
+}
+.vse-color button[aria-pressed="true"] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+.vse-color code {
+  margin-inline-start: auto;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+.vse-swatches {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.vse-swatches button {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.24;
+  padding: 0;
+  border-radius: var(--radius-nav);
+  cursor: pointer;
+  border: 0;
+  transition: transform var(--motion-feedback);
+}
+.vse-swatches button .i {
+  color: var(--button-text);
+  background: var(--button);
+  border-radius: 50%;
+  width: 19px;
+  height: 19px;
+  padding: 3px;
+}
+.vse-swatches button[aria-pressed="true"],
+.vse-camera-options button[aria-pressed="true"] .vse-camera-option {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
+}
+.vse-wall {
+  align-items: end;
+}
+.vse-wall label {
+  flex: 1;
+  min-width: 0;
+}
+.vse-wall .input {
+  margin-block-start: var(--space-1);
+  width: 100%;
+  font-size: var(--text-caption);
+}
+.vse-source-info {
+  flex-wrap: wrap;
+}
+.vse-source-info .ell {
+  flex: 1;
+}
+.vse-rates {
+  flex-wrap: wrap;
+}
+.vse-rates .btn {
+  padding-inline: var(--space-2);
+}
+.vse-camera-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-2);
+}
+.vse-camera-options button {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: var(--text-caption);
+  line-height: 1.25;
+  white-space: normal;
+  color: inherit;
+}
+.vse-camera-option {
+  position: relative;
+  display: block;
+  aspect-ratio: 1.45;
+  overflow: hidden;
+  border-radius: var(--radius-mark);
+  margin-bottom: var(--space-2);
+}
+.vse-camera-option i {
+  position: absolute;
+  inset: 12%;
+  background: var(--raised);
+  border-radius: var(--radius-mark);
+}
+.vse-camera-option .i {
+  position: absolute;
+  inset: auto 5% 5% auto;
+  width: 40%;
+  height: 50%;
+  color: var(--button-text);
+  background: var(--button);
+  border-radius: var(--radius-mark);
+  padding: 2px;
+}
+.vse-camera-option.is-cutout .i {
+  color: var(--text);
+  background: none;
+  inset: auto 2% 0 auto;
+}
+.vse-camera-option.is-fullscreen .i {
+  width: 100%;
+  height: 100%;
+  inset: 0;
+}
+.vse-camera-option.is-split i {
+  inset: 0 40% 0 0;
+}
+.vse-camera-option.is-split .i {
+  inset: 0 0 0 auto;
+  height: 100%;
+}
+.vse-camera-option.is-hidden .i {
+  display: none;
+}
+.vse-position {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.vse-position button {
+  padding: 5px;
+  border-radius: var(--radius-mark);
+  background: var(--raised);
+  border: none;
+  display: grid;
+  place-items: center;
+}
+.vse-position button i {
+  height: 8px;
+  width: 8px;
+  background: var(--border);
+  border-radius: var(--radius-round);
+}
+.vse-position button[aria-pressed="true"] i {
+  background: var(--brand-accent);
+}
+.vse .vse-slider {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-1);
+}
+.vse .vse-slider output {
+  justify-self: end;
+  background: var(--raised);
+  padding: 2px 8px;
+  border-radius: var(--radius-mark);
+  font-size: var(--text-caption);
+  text-align: center;
+  color: var(--text);
+}
+.vse .vse-slider input[type="range"] {
+  width: 100%;
+  grid-column: 1 / -1;
+}
+.vse-sentence {
+  gap: var(--space-2);
+  background: var(--raised);
+  border-radius: var(--radius-control);
+  padding: var(--space-3);
+}
+.vse .vse-sentence > button {
+  font-size: var(--text-meta);
+  padding: 0;
+  background: none;
+  border: 0;
+  text-align: start;
+}
+.vse-sentence time {
+  display: block;
+  color: var(--brand-accent);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.vse-finished {
+  overflow: auto;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+.vs-studio .vse-finished .vs-master {
+  flex: 1;
+  min-height: 0;
+  max-height: 100%;
+  object-fit: contain;
+}
+.vse-finished .vs-row {
+  justify-content: center;
+}
+.vse-timeline {
+  --vse-motion: var(--status-running);
+  --ruler: 36px;
+  --lane: clamp(26px, 4.6cqh, 36px);
+  --video: clamp(38px, 6.4cqh, 52px);
+  display: grid;
+  grid-template-columns: 94px minmax(0, 1fr);
+  gap: var(--space-2);
+  border-top: 1px solid var(--vse-hair);
+  padding-top: var(--space-1);
+  min-width: 0;
+  min-height: 0;
+  direction: ltr;
+}
+@supports (color: oklch(from red l c h)) {
+  .vse-timeline {
+    --vse-motion: oklch(from var(--status-running) l calc(c * 1.75) calc(h + 40));
+  }
+}
+.vse-overflow {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+  padding-inline: 6px;
+}
+.vse-surface,
+.vse-labels {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(var(--space-1), 0.8cqh, var(--space-2));
+  padding-bottom: var(--space-1);
+}
+.vse-surface {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0 0 var(--space-1);
+  touch-action: pan-x;
+  cursor: crosshair;
+  user-select: none;
+  outline: none;
+}
+.vse-time-scale,
+.vse-ruler {
+  position: relative;
+  height: var(--ruler);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+.vse-grid .vse-time-scale .ibtn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  background: var(--vse-fill);
+}
+.vse-label,
+.vse-lane {
+  position: relative;
+  height: var(--lane);
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  white-space: nowrap;
+}
+.vse-grid .vse-lane-clip {
+  height: var(--video);
+  --hue: var(--status-attention);
+}
+.vse-grid .vse-lane-zoom {
+  --hue: var(--vse-motion);
+  height: min(var(--video), calc(var(--lane) * 1.2));
+}
+.vse-grid .vse-lane-camera {
+  --hue: var(--status-accepted);
+}
+.vse-grid .vse-lane-caption {
+  --hue: var(--status-running);
+}
+.vse-label .i {
+  color: var(--hue);
+}
+.vse-lane {
+  border-radius: var(--radius-nav);
+  background: color-mix(in oklab, var(--hue) 4%, var(--vse-fill));
+}
+.vse-ruler {
+  touch-action: none;
+}
+.vse-ruler::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 5px;
+  background: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px var(--tick));
+  pointer-events: none;
+}
+.vse-ruler span {
+  position: absolute;
+  top: 4px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  font-size: var(--text-caption);
+  transform: translateX(-50%);
+}
+.vse-ruler span:first-of-type {
+  transform: none;
+}
+.vse-ruler span::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--ruler) - 13px);
+  left: 50%;
+  width: 2px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--secondary);
+}
+.vse-ruler span:first-of-type::after {
+  left: 0;
+}
+.vse-grid .vse-ruler .vse-scrubber {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.vse-ruler:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-mark);
+}
+.vse-marker {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  background: var(--raised);
+  border: 0;
+  color: var(--status-attention);
+  padding: 0;
+}
+.vse-track {
+  position: absolute;
+  left: var(--from);
+  width: var(--length);
+  inset-block: 0;
+  overflow: hidden;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text);
+  --density: 22%;
+  --tone: var(--hue);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--tone) var(--density), var(--vse-fill)),
+    color-mix(in oklab, var(--tone) calc(var(--density) + 10%), var(--vse-fill))
+  );
+  border: 1px solid color-mix(in oklab, var(--tone) 38%, var(--vse-fill));
+  border-radius: var(--radius-nav);
+  font-size: var(--text-caption);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    box-shadow var(--motion-feedback),
+    border-color var(--motion-feedback);
+}
+.vse-lane-clip .vse-track {
+  --density: 40%;
+}
+.vse-lane-zoom .vse-track {
+  --density: 44%;
+}
+@supports (color: oklch(from red l c h)) {
+  .vse-lane-clip .vse-track {
+    --tone: oklch(from var(--hue) l calc(c * 1.85) h);
+  }
+  .vse-lane-zoom .vse-track {
+    --tone: oklch(from var(--hue) 58% 0.27 h);
+  }
+  [data-appearance="dark"] .vse-lane-zoom .vse-track:not([data-empty="true"]) {
+    --density: 76%;
+    color: var(--text);
+  }
+  [data-appearance="dark"] .vse-lane-zoom .vse-track[aria-pressed="true"] {
+    --density: 92%;
+  }
+}
+.vse-track[data-empty="true"] {
+  background: none;
+  color: var(--secondary);
+  border: 1px dashed var(--vse-hair);
+}
+.vse-track[aria-pressed="true"][data-empty="false"] {
+  --density: 50%;
+  border-color: var(--text);
+  box-shadow:
+    inset 0 0 0 1px var(--tone),
+    0 0 0 1px var(--vse-fill),
+    var(--elevation-raised);
+  z-index: 1;
+}
+.vse-surface[data-drag="clip"] .vse-lane-clip .vse-track[aria-pressed="true"],
+.vse-surface[data-drag="zoom"] .vse-lane-zoom .vse-track[aria-pressed="true"] {
+  left: var(--drag-from);
+  width: var(--drag-length);
+  box-shadow: var(--elevation-overlay);
+}
+.vse-surface[data-drag="zoom"] .vse-tag[data-part="move"] {
+  cursor: grabbing;
+}
+.vse-surface[data-drag="clip"] {
+  cursor: ew-resize;
+}
+.vse-track[data-handles="true"] .vse-tag {
+  padding-inline: 18px;
+}
+.vse-track .vse-tag {
+  z-index: 1;
+  max-width: 100%;
+  position: relative;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  justify-content: center;
+  padding-inline: 5px;
+  pointer-events: none;
+}
+.vse-track .vse-tag[data-part="move"] {
+  cursor: grab;
+  pointer-events: auto;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.vse-track i[data-part] {
+  position: absolute;
+  inset-block: 0;
+  width: 13px;
+  cursor: ew-resize;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  background: color-mix(in oklab, var(--tone) 25%, transparent);
+}
+.vse-track i[data-part]::before {
+  content: "";
+  width: 3px;
+  height: 52%;
+  border-radius: var(--radius-pill);
+  background: var(--text);
+  transition: height var(--motion-feedback);
+}
+.vse-track i[data-part="left"] {
+  left: 0;
+}
+.vse-track i[data-part="right"] {
+  right: 0;
+}
+.vse-waveform {
+  position: absolute;
+  inset: auto 0 0;
+  height: 82%;
+  width: 100%;
+  opacity: 0.68;
+  color: color-mix(in oklab, var(--hue) 75%, var(--text));
+  pointer-events: none;
+}
+.vse-waveform + .vse-tag .ell {
+  background: color-mix(in oklab, var(--vse-fill) 64%, transparent);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+}
+.vse-track .vse-tag .ell {
+  pointer-events: none;
+}
+.vse-needle {
+  position: absolute;
+  top: calc(var(--ruler) - 6px);
+  bottom: 3px;
+  width: 2px;
+  background: var(--vse-motion);
+  box-shadow: 0 0 0 1px var(--vse-fill);
+  pointer-events: none;
+  z-index: 3;
+  transform: translateX(-50%);
+}
+.vse-needle::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  background: var(--vse-motion);
+  border-radius: var(--radius-round) var(--radius-round) 0 var(--radius-round);
+  transform: rotate(45deg);
+}
+.vse-guide {
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+  z-index: 4;
+  transform: translateX(-50%);
+}
+.vse-guide time {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 7px;
+  border-radius: var(--radius-nav);
+  background: var(--button);
+  color: var(--button-text);
+  font-size: var(--text-caption);
+}
+.vse-grid[data-collapsed="true"] .vse-inspector,
+.vse-grid[data-clean="true"] :is(.vse-top, .vse-tools, .vse-rail, .vse-inspector, .vse-timeline) {
+  display: none;
+}
+.vse-grid[data-clean="true"] {
+  grid-template-rows: minmax(0, 1fr);
+}
+.vse-grid[data-mode="output"] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+@media (hover: hover) {
+  .vse-grid .ibtn:not(:disabled, [aria-pressed="true"]):hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .vse-swatches button:hover {
+    transform: translateY(-2px);
+  }
+  .vse-track:not([aria-pressed="true"]):hover {
+    border-color: var(--hue);
+    box-shadow: inset 0 0 0 1px var(--hue);
+  }
+  .vse-track i[data-part]:hover::before {
+    height: 70%;
+  }
+}
+@container edit (height < 540px) {
+  .vse-grid {
+    --vse-gap: var(--space-2);
+    --vse-size: 30px;
+  }
+  .vse-grid .vse-timeline {
+    --lane: 22px;
+    --video: 32px;
+    --ruler: 28px;
+  }
+  .vse-grid .vse-section {
+    gap: var(--space-2);
+  }
+}
+@container edit (width < 820px) {
+  .vse-grid {
+    --vse-inspector: 244px;
+    --vse-gap: var(--space-2);
+  }
+  .vse-unsaved {
+    display: none;
+  }
+  .vse-grid .vse-timeline {
+    grid-template-columns: 70px minmax(0, 1fr);
+  }
+  .vse-grid .vse-expand {
+    position: static;
+  }
+}
+@container edit (width < 720px) {
+  .vse-work {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .vse-rail,
+  .vse-tools {
+    flex-direction: row;
+    overflow-x: auto;
+    justify-content: start;
+    max-width: 100%;
+    border-radius: var(--radius-pill);
+    padding: 2px;
+  }
+  .vse-grid .vse-tools {
+    grid-area: 2 / 1;
+    justify-self: start;
+    max-width: 38%;
+  }
+  .vse-grid .vse-rail {
+    grid-area: 2 / 1;
+    justify-self: end;
+    max-width: 60%;
+  }
+  .vse-grid .vse-player {
+    grid-area: 1 / 1;
+  }
+  .vse-grid .vse-inspector {
+    position: absolute;
+    inset: auto 0 calc(var(--vse-size) + 15px);
+    max-width: 100%;
+    width: 100%;
+    max-height: calc(100% - var(--vse-size) - 15px);
+    z-index: 4;
+    box-shadow: var(--elevation-overlay);
+    border: 1px solid var(--border);
+  }
+  .vse-grid .vse-agent span,
+  .vse-grid .vse-export .btn:first-child .i,
+  .vse-grid .vse-label span {
+    display: none;
+  }
+  .vse-grid .vse-timeline {
+    grid-template-columns: 36px minmax(0, 1fr);
+    --ruler: 32px;
+  }
+  .vse-grid .vse-time-scale {
+    flex-direction: column;
+    position: absolute;
+    inset: var(--ruler) 0 auto;
+    height: auto;
+  }
+  .vse-grid .vse-label {
+    display: none;
+  }
+  .vse-grid .vse-time-scale .ibtn {
+    flex: none;
+  }
+  .vse-grid .vse-transport {
+    gap: var(--space-1);
+  }
+  .vse-grid .vse-transport time {
+    font-size: var(--text-caption);
+  }
+  .vse-grid .vse-aspect {
+    display: none;
+  }
+  .vse-top {
+    gap: var(--space-1);
+  }
+  .vse-grid .btn {
+    padding-inline: var(--space-2);
+  }
+  .vse-grid .vse-content .vse-swatches {
+    grid-template-columns: repeat(8, 1fr);
+  }
+}
+@container edit (width < 720px) and (height >= 660px) {
+  .vse-grid[data-collapsed="false"][data-clean="false"] .vse-work {
+    grid-template-rows: minmax(0, 1fr) auto clamp(142px, 22cqh, 260px);
+  }
+  .vse-grid .vse-inspector {
+    max-height: none;
+    position: static;
+    grid-area: 3 / 1;
+    box-shadow: none;
+  }
+  .vse-grid .vse-inspector-title {
+    padding: var(--space-1) var(--space-3);
+  }
+}
+@container edit (width < 390px) {
+  .vse-grid .vse-content .vse-swatches {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .vse-grid .vse-tools {
+    max-width: 37%;
+  }
+  .vse-grid .vse-top .btn {
+    font-size: var(--text-caption);
+  }
+  .vse-grid .vse-toolset {
+    padding: 0;
+  }
+  .vse-grid .vse-toolset .ibtn {
+    min-width: 30px;
+    width: 30px;
+  }
+}
+@media (pointer: coarse) {
+  .vse-grid {
+    --vse-size: 44px;
+  }
+  .vse .vse-grid .ibtn {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+  .vse-grid .vse-timeline {
+    --ruler: 44px;
+    --lane: 32px;
+    --video: 44px;
+  }
+  .vse-overflow {
+    overscroll-behavior-inline: contain;
+  }
+  .vse-surface {
+    touch-action: pan-x;
+  }
+  .vse-grid .vse-track i[data-part] {
+    width: 18px;
+  }
+  .vse-grid .vse-time-scale {
+    gap: 0;
+  }
+  .vse-grid .vse-track[data-handles="true"] .vse-tag {
+    padding-inline: 20px;
+  }
+}
+@media (pointer: coarse) {
+  @container edit (width < 720px) {
+    .vse-grid .vse-timeline {
+      grid-template-columns: 44px minmax(0, 1fr);
+    }
+    .vse-grid .vse-time-scale {
+      inset: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vse-grid {
+    --motion-feedback: 0s;
+  }
+}
+
+.vse-grid .vse-track[aria-pressed="true"] .vse-tag {
+  font-weight: var(--weight-semibold);
+}
+.vse-grid .vse-track .vse-tag .i {
+  flex: none;
+}
+.vse-grid .vse-track:focus-visible {
+  outline-offset: 0;
+}
+.vse-grid .vse-slider input[type="range"] {
+  appearance: none;
+  height: 6px;
+  margin: 8px 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--border);
+  background-image: linear-gradient(var(--brand-accent), var(--brand-accent));
+  background-repeat: no-repeat;
+  cursor: ew-resize;
+}
+.vse-grid .vse-slider input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  background: var(--brand-accent);
+  border-radius: var(--radius-round);
+  box-shadow: var(--elevation-raised);
+}
+@media (pointer: coarse) {
+  .vs-studio .vse-grid .vse-slider input[type="range"] {
+    min-height: 8px;
+    margin-block: 16px;
+  }
+}
+
+/* A portrait tablet has more room under a landscape movie than next to it. */
+@container edit (min-width: 720px) and (max-aspect-ratio: 4 / 5) {
+  .vse-grid[data-clean="false"] .vse-work {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .vse-grid[data-clean="false"] .vse-player {
+    grid-area: 1 / 2;
+  }
+  .vse-grid[data-clean="false"] .vse-tools {
+    grid-area: 1 / 1;
+  }
+  .vse-grid[data-clean="false"] .vse-rail {
+    grid-area: 1 / 3;
+  }
+  .vse-grid[data-clean="false"] .vse-inspector {
+    grid-area: 2 / 1 / 3 / -1;
+    width: 100%;
+    max-width: none;
+    height: clamp(220px, 32cqh, 390px);
+  }
+  .vse-inspector .vse-section .vse-swatches {
+    grid-template-columns: repeat(8, 1fr);
+  }
+  .vse-inspector .vse-section .vse-camera-options {
+    grid-template-columns: repeat(5, 1fr);
+  }
+}

@@ -36,7 +36,7 @@
 
 `resolveBuiltinsDir()` 按顺序定位统一目录：`RAMULUS_BUILTINS_DIR` 环境变量覆盖 → 打包应用的同级/上级资源目录（`Contents/Resources/builtins`）→ 仓库根目录 `builtins/`：
 
-- **`builtins/skills/` 下的 16 个内置 Skill**：13 个通用内置 Skill（`ramulus-browser`、`ramulus-computer`、`ramulus-computer-live`（按可用性提供）、`ramulus-core`、`ramulus-genui`、`ramulus-help`、`ramulus-history`、`ramulus-library`、`ramulus-orchestration`、`ramulus-plans`、`ramulus-spec`、`ramulus-workspace-ops`、`ramulus-worktree`）加上 3 个角色互斥的 Companion Skill（`ramulus-companion-main`、`ramulus-companion-worker`、`ramulus-companion-delegate`）。
+- **`builtins/skills/` 下的 17 个内置 Skill**：14 个通用内置 Skill（`ramulus-browser`、`ramulus-computer`、`ramulus-computer-live`（按可用性提供）、`ramulus-video-studio`、`ramulus-core`、`ramulus-genui`、`ramulus-help`、`ramulus-history`、`ramulus-library`、`ramulus-orchestration`、`ramulus-plans`、`ramulus-spec`、`ramulus-workspace-ops`、`ramulus-worktree`）加上 3 个角色互斥的 Companion Skill（`ramulus-companion-main`、`ramulus-companion-worker`、`ramulus-companion-delegate`）。
 - **`builtins/profiles/` 下的 5 个独立内置 Profile**：与全部 5 种 `RoleArchetype` 一一对应，覆盖日常知识工作与软件工程：`coordinator`、`researcher`、`builder`、`reviewer`、`writer`。
 - **`builtins/suites/` 下的 7 个通用范式内置 Suite**（以引用优先方式从 5 个独立 Profile 组合每套 3–4 个角色，零套件私有角色副本）：
   - `delivery`：`goal-driven`（`hub-spoke`）、`spec-driven`（`pipeline-dag`，`requiresSkills: [ramulus-spec]`）、`parallel-fanout`（`worktree-fanout`）、`pipeline`（`pipeline-dag`）

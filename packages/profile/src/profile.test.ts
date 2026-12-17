@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe("@ramulus/profile built-in catalog", () => {
-  it("loads and validates all 16 built-in Skills, 13 standalone built-in Profiles, and 7 paradigm built-in Suites from unified builtins/", () => {
+  it("loads and validates all 17 built-in Skills, 13 standalone built-in Profiles, and 7 paradigm built-in Suites from unified builtins/", () => {
     const catalog = new ProfileCatalog();
     const skills = catalog.listSkills();
     const suites = catalog.listSuites();
@@ -73,6 +73,7 @@ describe("@ramulus/profile built-in catalog", () => {
       "ramulus-orchestration",
       "ramulus-plans",
       "ramulus-spec",
+      "ramulus-video-studio",
       "ramulus-workspace-ops",
       "ramulus-worktree",
     ]);
@@ -452,6 +453,7 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
       expect(res.adoption.guidanceScenario).toBe(item.scenario);
       expect(res.summary.guidanceScenario).toBe(item.scenario);
       expect(res.adoption.l0Bootstrap).toContain(item.expectedSnippet);
+      expect(res.adoption.l0Bootstrap?.includes("ramulus-video-studio")).toBe(item.scenario === "default");
       expect(res.adoption.l0Bootstrap).toContain("Git feat/guidance (worktree, +1 sibling worktree)");
       expect(res.adoption.l0Bootstrap).toContain("3 plans, 2 peer hosts");
       expect(res.summary.l0Tokens).toBeGreaterThan(40);

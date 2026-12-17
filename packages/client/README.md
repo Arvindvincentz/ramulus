@@ -170,3 +170,9 @@ When the verified Host instance reports that its Computer daemon is unavailable,
 `HostClient` and `HostDirectory` also expose typed GenUI surface APIs (`publishAgentGenui`, `listAgentGenui`, `publishCompanionGenui`, `listCompanionGenui`, `getGenui` with conditional ETag/`304` caching and multi-Host ID routing).
 
 [Source organization](../../docs/en/architecture/source-organization.md) · [Layering](../../docs/en/architecture/layering.md)
+
+## Video Studio
+
+Use `client.studio(workspaceId, request, signal)` for local projects and `client.studioCamera` to attach a separate WebM camera take. The directory resolves the workspace, target and optional Agent on one Host. After a lost response, read the project before retrying. File preview tickets serve workspace-relative media.
+
+Use `client.studioWallpaper(workspaceId, projectId, file, signal)` to upload a selected raster file. The result contains its workspace-relative path.

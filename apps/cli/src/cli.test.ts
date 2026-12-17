@@ -181,6 +181,23 @@ describe("Ramulus CLI framework, 4-level help, Pinned Agent Mode & anti-corrupti
     }
   });
 
+  it("discovers Studio actions and operator boundaries offline without opening devices", async () => {
+    const env = { RAMULUS_HOST_URL: "http://127.0.0.1:1", RAMULUS_LOCALE: "en" };
+    const help = await runCli(["computer", "studio", "--help"], env);
+    expect(help.exitCode).toBe(EXIT_OK);
+    expect(help.stdout).toContain("local operator");
+    expect(help.stdout).toContain("ramulus schema computer studio --json");
+    const schema = await runCli(["schema", "computer", "studio", "--json"], env);
+    expect(schema.exitCode).toBe(EXIT_OK);
+    const data = JSON.parse(schema.stdout).data;
+    expect(data.command).toEqual("computer studio");
+    expect(data.inputSchema.oneOf).toContainEqual(
+      expect.objectContaining({
+        properties: expect.objectContaining({ action: expect.objectContaining({ enum: ["save", "render"] }) }),
+      }),
+    );
+  });
+
   it("lists, exports, and validates built-in self-contained Skills, Profiles, and Suites", async () => {
     const outDir = mkdtempSync(join(tmpdir(), "ramulus-cli-pkg-"));
     tempDirs.push(outDir);
@@ -208,6 +225,7 @@ describe("Ramulus CLI framework, 4-level help, Pinned Agent Mode & anti-corrupti
       "ramulus-orchestration",
       "ramulus-plans",
       "ramulus-spec",
+      "ramulus-video-studio",
       "ramulus-workspace-ops",
       "ramulus-worktree",
     ]);

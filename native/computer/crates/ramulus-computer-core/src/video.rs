@@ -68,7 +68,7 @@ pub struct VideoStats {
 }
 
 /// A targeted request must never fall back to the default display.
-#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VideoOptions {
     pub target: VideoTarget,
@@ -76,6 +76,71 @@ pub struct VideoOptions {
     pub codec: VideoCodec,
     #[serde(default)]
     pub quality: VideoQuality,
+    #[serde(default)]
+    pub studio: Option<StudioOptions>,
+}
+
+/// Opt-in sidecars for human demonstrations. Scope is deliberately narrower
+/// than the legacy desktop trajectory recorder, even with cursor events on.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StudioOptions {
+    pub microphone: bool,
+    pub system_audio: bool,
+    /// With a single-window filter, ScreenCaptureKit records the whole owning app.
+    pub application_audio: bool,
+    pub region: Option<RecordingRegion>,
+    pub excluded_window_ids: Vec<u32>,
+    pub cursor_events: bool,
+    pub hide_cursor: bool,
+}
+
+/// Integer points relative to the top left of the selected display.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordingRegion {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl StudioOptions {
+    pub fn validate(&self, target: VideoTarget) -> Result<(), &'static str> {
+        if self.application_audio && !matches!(target,VideoTarget::Window{window_id,pid} if window_id>0 && pid>0) {
+            return Err("Application audio requires a verified window and owner");
+        }
+        if self.excluded_window_ids.len() > 32 || self.excluded_window_ids.contains(&0) {
+            return Err("Expected at most 32 positive excluded window IDs");
+        }
+        if self.hide_cursor && !self.cursor_events {
+            return Err("Separate cursor rendering requires cursor events");
+        }
+        match target {
+            VideoTarget::Window { .. }
+                if self.system_audio || self.region.is_some() || !self.excluded_window_ids.is_empty() =>
+            {
+                return Err("System audio, crop and excluded windows require an explicit display target");
+            }
+            VideoTarget::Display { .. } if self.cursor_events => {
+                return Err("Pointer events require a verified window")
+            }
+            _ => {}
+        }
+        if let Some(region) = self.region {
+            if self.system_audio {
+                return Err("System audio is unavailable for region captures");
+            }
+            if region.width < 2
+                || region.height < 2
+                || region.x.checked_add(region.width).is_none()
+                || region.y.checked_add(region.height).is_none()
+            {
+                return Err("Invalid display region");
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize)]
@@ -115,6 +180,9 @@ impl VideoOptions {
         }
         if !matches!(options.fps, 30 | 60 | 120) {
             return Err("video_options.fps must be 30, 60 or 120");
+        }
+        if let Some(studio) = &options.studio {
+            studio.validate(options.target)?;
         }
         Ok(options)
     }
@@ -156,5 +224,50 @@ pub(crate) fn start_with_options(
     match options {
         Some(request) => factory.start_targeted(output_path, request),
         None => factory.start(output_path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn studio_rejects_scope_expansion_and_unsupported_combinations() {
+        let window = json!({"kind":"window","window_id":1,"pid":5});
+        let display = json!({"kind":"display","display_id":2});
+        let region = json!({"x":10,"y":20,"width":120,"height":160});
+        let parse = |target: &serde_json::Value, studio: serde_json::Value| {
+            VideoOptions::parse(&json!({"target":target,"fps":60,"codec":"h264","studio":studio}))
+        };
+        assert!(parse(&window, json!({"system_audio":true})).is_err());
+        assert!(!parse(&window, json!({})).unwrap().studio.unwrap().application_audio);
+        assert!(parse(&window, json!({"application_audio":true, "microphone":true})).is_ok());
+        assert!(parse(&window, json!({"application_audio":true, "system_audio":true})).is_err());
+        assert!(parse(&window, json!({"application_audio":true, "region":region})).is_err());
+        assert!(parse(&window, json!({"application_audio":true, "excluded_window_ids":[5]})).is_err());
+        assert!(parse(&display, json!({"application_audio":true})).is_err());
+        assert!(parse(&display, json!({"system_audio":true})).is_ok());
+        assert!(parse(
+            &json!({"kind":"window","window_id":1,"pid":0}),
+            json!({"application_audio":true})
+        )
+        .is_err());
+        assert!(parse(
+            &window,
+            json!({"cursor_events":true,"hide_cursor":true,"microphone":true})
+        )
+        .is_ok());
+        assert!(parse(&display, json!({"cursor_events":true})).is_err());
+        assert!(parse(&window, json!({"hide_cursor":true})).is_err());
+        assert!(parse(&display, json!({"excluded_window_ids":[0]})).is_err());
+        assert!(parse(&display, json!({"excluded_window_ids":vec![3;33]})).is_err());
+        assert!(parse(&display, json!({"systemAudio":true})).is_err());
+        assert!(parse(&display, json!({"system_audio":true,"region":region})).is_err());
+        assert!(parse(&window, json!({"region":region})).is_err());
+        assert!(parse(&display, json!({"region":{"x":u32::MAX,"y":0,"width":4,"height":4}})).is_err());
+        assert!(parse(&display, json!({"region":region,"excluded_window_ids":[123]})).is_ok());
+        let legacy = VideoOptions::parse(&json!({"target":window,"fps":30,"codec":"h264"})).unwrap();
+        assert!(legacy.studio.is_none());
     }
 }

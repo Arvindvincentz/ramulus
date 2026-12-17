@@ -15,7 +15,7 @@ import {
   type Rectangle,
   Tray,
 } from "electron";
-import { DESKTOP_TRAY_COPY, normalizeDesktopLocale } from "./i18n.ts";
+import { DESKTOP_TRAY_COPY, normalizeDesktopLocale, STUDIO_LABEL } from "./i18n.ts";
 
 export type TrayVisualState = "idle" | "attention" | "running" | "offline";
 
@@ -35,6 +35,7 @@ export interface DesktopTrayOptions {
   onTogglePanel?: (anchorBounds?: Rectangle) => void;
   onTrayAction?: (action: DesktopTrayAction) => void;
   onQuickEntry: () => void;
+  onStudio?: () => void;
   onOpenMainWindow: () => void;
   onOpenSettings: () => void;
   onCheckForUpdates: () => void;
@@ -112,6 +113,7 @@ export function buildTrayMenuTemplate(options: {
   includeStatusHeader?: boolean;
   workbenchClosed?: boolean;
   onQuickEntry: () => void;
+  onStudio?: () => void;
   onOpenMainWindow: () => void;
   onOpenSettings: () => void;
   onCheckForUpdates: () => void;
@@ -236,6 +238,9 @@ export function buildTrayMenuTemplate(options: {
   return [
     ...header,
     ...actionItems,
+    ...(options.onStudio
+      ? [{ label: STUDIO_LABEL[normalizeDesktopLocale(options.locale)], click: options.onStudio }]
+      : []),
     {
       label: copy.quickEntry,
       ...(options.quickEntryShortcut ? { accelerator: options.quickEntryShortcut, registerAccelerator: false } : {}),
@@ -593,6 +598,7 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
         localHostNotice,
         includeStatusHeader: true,
         workbenchClosed,
+        ...(options.onStudio ? { onStudio: options.onStudio } : {}),
         onQuickEntry: options.onQuickEntry,
         onOpenMainWindow: options.onOpenMainWindow,
         onOpenSettings: options.onOpenSettings,

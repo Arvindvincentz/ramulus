@@ -139,6 +139,7 @@ import {
   StepUpVerifyInput,
   type StreamDelta,
   StreamProfile,
+  StudioRequest,
   SystemDoctorRoutes,
   TailscaleServeEnableInput,
   TERMINAL_INPUT_MAX_LENGTH,
@@ -217,6 +218,7 @@ import { registerSpecRoutes } from "./spec-routes.ts";
 import { AttachmentError, SAFE_INLINE_IMAGE_MIMES } from "./storage/attachments.ts";
 import { createWorkspaceLocalAssetResolver, GenuiConflictError, GenuiValidationError } from "./storage/genui.ts";
 import { queryReadOnlySqlite } from "./storage/readonly-sqlite.ts";
+import { studioFor } from "./studio/service.ts";
 import { createStreamingVoiceWsHandler, StreamingVoiceCoordinator } from "./voice/streaming-stt.ts";
 import { VoiceError } from "./voice/stt-manager.ts";
 import {
@@ -448,6 +450,7 @@ const isBinaryAvatarUpload = (c: Context) => {
 const isAttachmentUploadPath = (path: string) =>
   /^\/api\/workspaces\/[^/]+\/attachments$/.test(path) || /^\/api\/companions\/[^/]+\/attachments$/.test(path);
 const isCompanionAvatarUploadPath = (path: string) => /^\/api\/companions\/[^/]+\/avatar$/.test(path);
+const isStudioUpload = (path: string) => /^\/api\/workspaces\/[^/]+\/studio\/(camera|wallpaper)$/.test(path);
 const isVoiceTranscribePath = (path: string) => path === VoiceRoutes.transcribe;
 
 function isLoopbackOrigin(origin: string | undefined): boolean {
@@ -1962,7 +1965,8 @@ export function createApp(
       !isJson(c) &&
       !(
         c.req.method === "POST" &&
-        (((isAttachmentUploadPath(c.req.path) || isVoiceTranscribePath(c.req.path)) && isMultipart(c)) ||
+        ((isStudioUpload(c.req.path) && c.req.header("content-type") === "application/octet-stream") ||
+          ((isAttachmentUploadPath(c.req.path) || isVoiceTranscribePath(c.req.path)) && isMultipart(c)) ||
           (isCompanionAvatarUploadPath(c.req.path) && (isMultipart(c) || isBinaryAvatarUpload(c))))
       )
     ) {
@@ -6067,6 +6071,53 @@ export function createApp(
     }
     return resolved.rootDir;
   };
+  app.post("/api/workspaces/:id/studio", limitBody(4 * 1024 * 1024), async (c) => {
+    const access = c.get("access");
+    if (!access || access.externalPrincipal || access.companionPrincipal || access.grant)
+      return fail(c, 403, "studio_forbidden", "Studio requires a local workspace");
+    const parsed = StudioRequest.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "studio_invalid_request", "Invalid Studio request");
+    const read = parsed.data.action === "list" || parsed.data.action === "get";
+    const root = read ? workspaceRoot(c) : writableWorkspaceRoot(c);
+    if (!access.agentPrincipal && parsed.data.action === "list" && !host.computerIpc.helloInfo())
+      await host.computer.status(c.req.raw.signal).catch(() => null);
+    return c.json(
+      await studioFor(host).request(c.req.param("id"), root, parsed.data, {
+        kind: access.actorKind,
+        actorId: access.authorityId,
+        agentPrincipal: access.agentPrincipal ?? null,
+      }),
+    );
+  });
+  app.post("/api/workspaces/:id/studio/wallpaper", limitBody(32 * 1024 * 1024), async (c) => {
+    const a = c.get("access");
+    if (!a || a.externalPrincipal || a.grant || !["browser", "local-operator"].includes(a.actorKind))
+      return fail(c, 403, "studio_forbidden", "Wallpaper import requires a local operator");
+    return c.json(
+      await studioFor(host).wallpaper(
+        c.req.param("id"),
+        writableWorkspaceRoot(c),
+        c.req.query("id") ?? "",
+        await c.req.arrayBuffer(),
+      ),
+    );
+  });
+  app.post("/api/workspaces/:id/studio/camera", limitBody(256 * 1024 * 1024), async (c) => {
+    const a = c.get("access");
+    if (!a || a.externalPrincipal || a.grant || !["browser", "local-operator"].includes(a.actorKind))
+      return fail(c, 403, "studio_forbidden", "Camera upload requires a local operator");
+    const root = writableWorkspaceRoot(c);
+    return c.json(
+      await studioFor(host).camera(
+        c.req.param("id"),
+        root,
+        c.req.query("id") ?? "",
+        c.req.query("takeId") ?? "",
+        await c.req.arrayBuffer(),
+        Number(c.req.query("offsetMs")),
+      ),
+    );
+  });
   const fileSystemRoot = (c: Context<HostEnv>, requestedPath?: string) => {
     const id = c.req.param("id") ?? "";
     const hostFs = parseHostFsWorkspaceId(id);

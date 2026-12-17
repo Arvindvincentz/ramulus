@@ -1,4 +1,5 @@
 // Host composition: storage, vault, profiles, auth sessions, executors, built-in engine, runtime, terminals and access.
+
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -141,6 +142,7 @@ import { Repo } from "./storage/repo.ts";
 import { SchedulingRepo } from "./storage/scheduling.ts";
 import { ToolOutputStore } from "./storage/tool-outputs.ts";
 import { runMaintenanceCheckpoint, startWalCheckpoints } from "./storage/wal-checkpoints.ts";
+import { studioRuntime } from "./studio/runtime.ts";
 import { CachedFetcher } from "./util/cached-fetcher.ts";
 import { ensureHostCliShim, resolveCliEntry } from "./util/cli-shim.ts";
 import { newId } from "./util/ids.ts";
@@ -3170,6 +3172,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     runtimeItem: (agentId, itemId) => runtime.getItem(agentId, itemId),
     runtimeLiveItems: (agentId) => runtime.liveItems(agentId),
     async close() {
+      await studioRuntime(this).shutdown();
       if (startupGcTimer) {
         clearTimeout(startupGcTimer);
         startupGcTimer = null;

@@ -63,7 +63,7 @@ fn media_time(seconds: f64) -> MediaTime {
     MediaTime(CMTime::new((seconds * f64::from(TIMESCALE)).round() as i64, TIMESCALE))
 }
 
-fn target_bitrate(width: u32, height: u32, options: VideoOptions) -> u32 {
+fn target_bitrate(width: u32, height: u32, options: &VideoOptions) -> u32 {
     // Bits per pixel per frame, in hundredths. Preserve text detail during
     // scrolling while bounding memory/disk bandwidth on very large displays.
     let rate = match (options.codec, options.quality) {
@@ -97,7 +97,7 @@ fn writer_error(writer: &AnyObject) -> anyhow::Error {
 
 impl Writer {
     pub(super) fn new(path: &Path, width: u32, height: u32, options: VideoOptions) -> Result<Self> {
-        let bitrate = target_bitrate(width, height, options);
+        let bitrate = target_bitrate(width, height, &options);
         let path = NSString::from_str(path.to_str().ok_or_else(|| anyhow!("invalid MP4 path"))?);
         // SAFETY: AVFoundation keys are framework-owned NSString constants.
         // Objects used by the capture callback are retained for its lifetime.
@@ -295,6 +295,7 @@ mod tests {
             fps,
             codec,
             quality: VideoQuality::High,
+            studio: None,
         }
     }
 
@@ -304,13 +305,13 @@ mod tests {
             let high = options(60, codec);
             let standard = VideoOptions {
                 quality: VideoQuality::Standard,
-                ..high
+                ..high.clone()
             };
-            let rate = target_bitrate(1920, 1080, high);
-            assert!(rate > target_bitrate(1920, 1080, standard));
-            assert_eq!(target_bitrate(1920, 1080, options(120, codec)), 2 * rate);
-            assert_eq!(target_bitrate(3840, 2160, high), 4 * rate);
-            assert_eq!(target_bitrate(7680, 4320, options(120, codec)), 160_000_000);
+            let rate = target_bitrate(1920, 1080, &high);
+            assert!(rate > target_bitrate(1920, 1080, &standard));
+            assert_eq!(target_bitrate(1920, 1080, &options(120, codec)), 2 * rate);
+            assert_eq!(target_bitrate(3840, 2160, &high), 4 * rate);
+            assert_eq!(target_bitrate(7680, 4320, &options(120, codec)), 160_000_000);
         }
     }
 

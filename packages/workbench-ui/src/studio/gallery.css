@@ -1,0 +1,97 @@
+.vse-gallery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  container: gallery / inline-size;
+}
+.vse-collections,
+.vse-gallery-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.vse-collections {
+  flex-wrap: wrap;
+}
+.vse-collections button {
+  display: grid;
+  place-items: center;
+  background: var(--vse-fill);
+  color: var(--secondary);
+  padding-inline: var(--space-2);
+  min-height: 28px;
+  font-size: var(--text-meta);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+.vse-collections button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .vse-collections button:hover {
+    background: var(--raised);
+    color: var(--text);
+  }
+}
+.vse-collections button[aria-pressed="true"] {
+  border-color: color-mix(in oklab, var(--brand-accent) 55%, var(--border));
+}
+.vse-gallery-actions .btn {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  height: auto;
+  min-height: var(--vse-size);
+}
+.vse .vse-section .vse-gallery .vse-swatches {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.vse-gallery .vse-swatches button {
+  aspect-ratio: 1;
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--radius-mark);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 8%, transparent);
+}
+.vse-gallery .vse-swatches button[aria-pressed="true"] {
+  outline-offset: 1px;
+}
+@container gallery (width > 400px) {
+  .vse .vse-section .vse-gallery .vse-swatches {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+}
+@container gallery (width < 210px) {
+  .vse .vse-section .vse-gallery .vse-swatches {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (pointer: coarse) {
+  .vse-collections button {
+    min-height: 36px;
+  }
+}
+
+@container edit (width < 720px) {
+  .vse-gallery {
+    gap: var(--space-2);
+  }
+  .vse-collections {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-block: var(--space-1);
+  }
+  .vse-collections button {
+    flex: none;
+    white-space: nowrap;
+  }
+  .vse-gallery-actions {
+    order: 1;
+  }
+}

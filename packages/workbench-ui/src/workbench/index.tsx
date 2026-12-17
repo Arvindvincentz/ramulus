@@ -25,7 +25,7 @@ import { draftKey, type ShellApi } from "../shell/api.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import type { DestDef, PaletteItem, TabInfo } from "../shell/types.ts";
-import { activeKey, allKeys } from "../state/layout.ts";
+import { activeKey, allKeys, findPane } from "../state/layout.ts";
 import { primaryChord } from "../state/shortcuts.ts";
 import { type UiState, useShortcutChord, useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
@@ -86,6 +86,7 @@ import {
   computerSessionTitle,
   terminalSessionTitle,
 } from "./model/runtime-sessions.ts";
+import { workspaceStudio } from "./model/studio-entry.ts";
 import { displayTerminalTitle, type TerminalRuntime, useTerminalRuntime } from "./model/terminal.ts";
 import { WorkbenchSidebarBody, WorkbenchSidebarTop } from "./Sidebar.tsx";
 
@@ -1210,7 +1211,12 @@ export function workbenchDest(): DestDef {
       },
       newTabItems: (api: ShellApi, paneId: string) => {
         const t = api.t;
-        const shortcuts = api.ui.getState().prefs.shortcuts;
+        const ui = api.ui.getState();
+        const shortcuts = ui.prefs.shortcuts;
+        const pane = findPane(api.group(ui, "workbench"), paneId);
+        const key = pane?.tabs[pane.act];
+        const workspace = (key && wsOfKey(key, api.host.getState(), ui)) || ui.ws;
+        const studio = workspaceStudio(api, workspace, key && keyType(key) === "agent" ? keyArg(key) : undefined);
         return [
           {
             label: t("wb.newAgent"),
@@ -1229,6 +1235,7 @@ export function workbenchDest(): DestDef {
             icon: "monitor",
             run: () => void import("../computer/ComputerWizard.tsx").then((m) => m.openComputerWizard(api, { paneId })),
           },
+          ...(studio ? [studio] : []),
           {
             label: t("wb.newTerminal"),
             icon: "term",

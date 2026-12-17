@@ -1,0 +1,38 @@
+.vse-pointer-styles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+.vse-pointer-styles button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 42px;
+  padding: var(--space-1);
+  border: 1px solid var(--vse-hair);
+  border-radius: var(--radius-nav);
+  background: var(--vse-fill);
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard);
+}
+.vse-pointer-styles svg {
+  max-width: 100%;
+  filter: drop-shadow(0 2px 2px color-mix(in oklab, var(--text) 25%, transparent));
+  transition: transform var(--motion-feedback) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .vse-pointer-styles button:hover {
+    background: var(--raised);
+  }
+}
+.vse-pointer-styles button[aria-pressed="true"] {
+  border-color: var(--brand-accent);
+  background: color-mix(in oklab, var(--brand-accent) 14%, var(--raised));
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .vse-pointer-styles button:hover svg {
+    transform: translateY(-1px) scale(1.07);
+  }
+}

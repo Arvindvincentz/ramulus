@@ -132,12 +132,13 @@ const builtinSkillSlug = z
   .max(64)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
-/** Canonical ordered list of the 13 user-configurable general built-in Ramulus capability skills. */
+/** Canonical ordered list of the 14 user-configurable general built-in Ramulus capability skills. */
 export const BUILTIN_GENERAL_SKILL_SLUGS = [
   "ramulus-genui",
   "ramulus-browser",
   "ramulus-computer",
   "ramulus-computer-live",
+  "ramulus-video-studio",
   "ramulus-orchestration",
   "ramulus-worktree",
   "ramulus-spec",

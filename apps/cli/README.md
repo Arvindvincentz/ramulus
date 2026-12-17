@@ -143,3 +143,9 @@ Command families are declared in `src/command-groups.ts`. The CLI loads the requ
 - Workspace dependencies: `@ramulus/core`, `@ramulus/client`, `@ramulus/host-service`, `@ramulus/i18n`, `@ramulus/profile`
 
 [Skill + CLI architecture](../../docs/en/architecture/skill-cli-system.md) · [History and full-stack search](../../docs/en/architecture/history-and-search.md) · [Source organization](../../docs/en/architecture/source-organization.md) · [Layering](../../docs/en/architecture/layering.md)
+
+## Video Studio
+
+Run `ramulus computer studio --workspace <id> --input request.json --json`. Inspect the request shape offline with `ramulus schema computer studio --json`. Use `{"action":"get","id":"<project-id>"}` for a known project. Use `list` only when project discovery is needed. Use `import` with a workspace-relative screen path or `scan` to process completed manifests under `Video Studio/Inbox`. The [Studio skill](../../builtins/skills/ramulus-video-studio/SKILL.md) includes edit and batch examples. Rendering requires FFmpeg and FFprobe on the Host PATH. A processing response means that the job was queued. Read the final status and warnings before using the file.
+
+Use Studio for requested edits and explicit Studio assignments. Read-only Agents may inspect projects. Writable workspace Agents can import, analyze, save and render authorized media. Recording controls require a local operator. Agents cannot set `agentId`. Companion and Spec-fenced sessions cannot call Studio.

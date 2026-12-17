@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Record your narration in a separate audio track when you enable the microphone in Video Studio.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Record system playback in a separate audio track when you enable system audio for a display recording.</string>
+</dict>
+</plist>
