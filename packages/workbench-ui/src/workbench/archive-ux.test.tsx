@@ -95,29 +95,27 @@ describe("Agent archive UX across Mobile H5, tabs, and conversation window", () 
     } as unknown as Parameters<typeof agentMenuItems>[0];
 
     const runningItems = agentMenuItems(fakeApi, running);
-    const stopIdx = runningItems.findIndex((it) => it.label === i18n.t("agent.stop"));
     const archiveIdx = runningItems.findIndex((it) => it.label === i18n.t("agent.archive"));
-    const exportChat = runningItems.find((it) => it.label === i18n.t("chat.export"));
-    expect(stopIdx).toBeGreaterThan(-1);
-    expect(archiveIdx).toBeGreaterThan(stopIdx);
+    const exportChat = runningItems.find((it) => it.label === i18n.t("agent.menu.exportCopy"));
+    expect(runningItems.some((it) => it.label === i18n.t("agent.stop"))).toBe(false);
+    expect(archiveIdx).toBeGreaterThan(-1);
     expect(runningItems[archiveIdx]?.disabled).toBeFalsy();
     expect(runningItems[archiveIdx]?.sub).toBe(i18n.t("agent.archiveSubActive"));
-    // Inspect full context and Copy Context live on the outer menu; Export chat holds only the 4 export formats,
-    // while developer IDs & links converge into topbar/inspector.
+    // Identity actions stay directly available while work is running.
     expect(runningItems.some((it) => it.label === i18n.t("context.inspectAction"))).toBe(true);
     expect(runningItems.some((it) => it.label === i18n.t("agent.copyContext"))).toBe(true);
-    expect(runningItems.some((it) => it.label === i18n.t("agent.copyAgentId"))).toBe(false);
+    expect(runningItems.some((it) => it.label === i18n.t("agent.copyAgentId"))).toBe(true);
+    expect(runningItems.some((it) => it.label === i18n.t("sessions.copyUri"))).toBe(true);
     expect(runningItems.some((it) => it.label === i18n.t("agent.copyNativeSessionId"))).toBe(false);
     const exportSub = typeof exportChat?.submenu === "function" ? exportChat.submenu() : exportChat?.submenu;
-    expect(exportSub?.some((it) => it.label === i18n.t("agent.copyNativeSessionId"))).toBe(false);
+    expect(exportSub?.find((it) => it.label === i18n.t("agent.copyNativeSessionId"))?.preview).toBe("thread-1");
     expect(exportSub?.some((it) => it.label === i18n.t("agent.copyAgentId"))).toBe(false);
     expect(exportSub?.some((it) => it.label === i18n.t("context.inspectAction"))).toBe(false);
     expect(exportSub?.some((it) => it.label === i18n.t("agent.copyContext"))).toBe(false);
     const inspectorItems = agentMenuItems(fakeApi, running, { surface: "inspector" });
-    const idLinkMenu = inspectorItems.find((it) => it.label === i18n.t("agent.menu.copyIdLink"));
-    const idLinkSub = typeof idLinkMenu?.submenu === "function" ? idLinkMenu.submenu() : idLinkMenu?.submenu;
-    expect(idLinkSub?.some((it) => it.label === i18n.t("agent.copyAgentId"))).toBe(true);
-    expect(idLinkSub?.some((it) => it.label === i18n.t("agent.copyNativeSessionId"))).toBe(true);
+    for (const key of ["agent.copyAgentId", "agent.copyNativeSessionId", "sessions.copyUri"] as const) {
+      expect(inspectorItems.find((it) => it.label === i18n.t(key))?.run).toBeDefined();
+    }
 
     // Idle agents omit Stop and verbose idle archive subline.
     const idleItems = agentMenuItems(fakeApi, idle);

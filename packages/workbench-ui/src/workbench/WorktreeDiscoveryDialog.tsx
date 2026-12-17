@@ -18,6 +18,7 @@ import { formatUserError } from "../errors.ts";
 import { runCommand, useHostTree } from "../host.tsx";
 import { type T, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { pathCopyItem } from "../model/entity-copy.ts";
 import { formatWorkspacePath } from "../model/tree.ts";
 import type { ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
@@ -25,7 +26,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { WizardFooter } from "../ui/Wizard.tsx";
-import { deviceCapabilityReason, writeClipboardText } from "./actions.tsx";
+import { deviceCapabilityReason } from "./actions.tsx";
 import { useProjectWorktreeDiscovery } from "./model/worktree-telemetry.ts";
 
 export function openWorktreeDiscoveryDialog(api: ShellApi, project: Project) {
@@ -216,20 +217,7 @@ function useDiscoveryActions({
   const canMutateSettings = Boolean(api.host.client.updateWorktreeDiscoverySettings) && !operateBlocked;
 
   const openRowMenu = (el: HTMLElement, item: DiscoveredWorktree) => {
-    api.overlays.menu(
-      el,
-      [
-        {
-          label: t("ws.copyPath"),
-          icon: "copy",
-          run: () =>
-            void writeClipboardText(item.path).then((ok) => {
-              if (ok) api.overlays.toast(t("set.copied"), { kind: "ok" });
-            }),
-        },
-      ],
-      { align: "end" },
-    );
+    api.overlays.menu(el, [pathCopyItem(api, item.path, true)], { align: "end" });
   };
 
   return {

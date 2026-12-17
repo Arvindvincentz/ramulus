@@ -416,3 +416,33 @@ describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () 
     expect(degraded).not.toContain("%255B");
   });
 });
+
+it("round-trips explicit Host qualifiers on object links without exposing directory metadata", () => {
+  const hostId = encodeURIComponent(JSON.stringify(["h-two", "epoch", "private-grant"]));
+  for (const target of [
+    { kind: "workspace", workspaceId: "w-one" },
+    { kind: "project", projectId: "p-one" },
+    { kind: "spec", specId: "spc-one", relPath: "docs/read me.md" },
+    { kind: "coordination", coordinationId: "coord-one" },
+    { kind: "terminal", terminalId: "term-one", workspaceId: "w-one" },
+    { kind: "browser", sessionId: "br-one" },
+    { kind: "computer", sessionId: "cs-one" },
+    { kind: "plan", scheduleId: "s-one" },
+    { kind: "run", runId: "r-one", scheduleId: "s-one" },
+    { kind: "assignment", assignmentId: "asgn-1", coordinationId: "coord-1" },
+    { kind: "question", questionId: "xq-1" },
+    { kind: "report", reportId: "rep-1", assignmentId: "asgn-1" },
+    { kind: "worktree_op", operationId: "wtop-1" },
+    { kind: "matter", slugOrId: "research", companionId: "companion-1" },
+    { kind: "file", workspaceId: "w-one", path: "docs/设计 (1) #2.md", line: 18, col: 7, endLine: 26 },
+    { kind: "file", workspaceId: "companionfs_c-1", path: "memory/today.md", anchor: "review" },
+    { kind: "file", workspaceId: "specfs_spc-1", path: "tasks.md" },
+    { kind: "diff", workspaceId: "w-one", path: "src/foo's (spec).ts", area: "staged" },
+  ] as const) {
+    const uri = formatRamulusUri({ ...target, hostId });
+    expect(uri).not.toContain("private-grant");
+    expect(parseRamulusUri(uri)).toEqual({ ...target, hostId: "h-two" });
+  }
+  const artifact = { kind: "artifact", target: "docs/review (3).md", companionId: "companion-1" } as const;
+  expect(parseRamulusUri(formatRamulusUri(artifact))).toEqual(artifact);
+});

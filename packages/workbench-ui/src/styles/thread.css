@@ -798,7 +798,13 @@
 a.inline-material.is-entity {
   text-decoration: none;
   cursor: pointer;
-  max-width: min(100%, 340px);
+  max-width: min(calc(100% - 0.2em), 32em);
+}
+.im-tail {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  white-space: nowrap;
 }
 .inline-material.is-entity:has(.im-badge) {
   padding-inline-end: 0.26em;
@@ -938,9 +944,8 @@ button.rm-session-badge-main {
   font-family: var(--font-mono);
   font-size: 0.92em;
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   flex: 1 1 auto;
   min-width: 0;
   background: none;
@@ -1063,7 +1068,7 @@ button.rm-session-badge-main {
   max-width: none;
 }
 .rm-session-badge.is-row .rm-session-badge-id {
-  font-size: var(--text-micro);
+  font-size: var(--text-caption);
   color: var(--secondary);
   line-height: 1.3;
 }

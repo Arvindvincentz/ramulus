@@ -1,5 +1,6 @@
 // Companion destination lazy shell: keeps CompanionAvatar (17-species SVGs + 45 KB CSS), use-companion.ts (85 KB),
 // and @ramulus/companion (315 KB 10-language catalog) completely out of initial Workbench cold boot.
+
 import type { HostState } from "@ramulus/client";
 import { parseCompanionFsWorkspaceId } from "@ramulus/core";
 import { formatList, resolveLocalePreference } from "@ramulus/i18n/runtime";
@@ -25,6 +26,8 @@ import {
 import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { FileIcon, type IconName } from "../icons.tsx";
+import { companionCopyItems, fileCopyItems } from "../model/entity-copy.ts";
+import { absoluteFilePath } from "../model/file-reference.ts";
 import { agentStatusFilter } from "../model/tree.ts";
 import { keyType, type ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
@@ -32,7 +35,6 @@ import type { DestDef, RightDef, TabInfo } from "../shell/types.ts";
 import { type CompanionViewId, useUi } from "../state/ui-store.ts";
 import { deferredSurface, lazyModule, SurfacePending } from "../ui/lazy-chunk.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
-import { writeClipboardText } from "../workbench/actions.tsx";
 import { useWorkbenchTabInfo, workbenchTabSlotFamily } from "../workbench/index.tsx";
 import { wsAndRest } from "../workbench/keys.ts";
 import { prefetchWorkbenchTab } from "../workbench/model/file-preload.ts";
@@ -223,6 +225,7 @@ export function useCompanionTabInfo(key: string): TabInfo {
         ),
         ...(companion
           ? {
+              menu: (api) => companionCopyItems(api, companion),
               mark: (
                 <span className="companion-tab-av" aria-hidden="true">
                   <LazyCompanionAvatar appearance={companion.appearance} state={pose} size={18} />
@@ -271,7 +274,7 @@ export function useCompanionTabInfo(key: string): TabInfo {
           const owner = ownerCompanionId ? allCompanions.find((p) => p.companionId === ownerCompanionId) : undefined;
           const isLocal = api.host.isLocalWorkspace?.(ws) !== false;
           const reveal = isLocal ? api.platform.revealPath : undefined;
-          const fullPath = owner?.workspacePath ? `${owner.workspacePath.replace(/\/+$/, "")}/${rest}` : rest;
+          const fullPath = absoluteFilePath(ws, owner?.workspacePath, rest);
           return [
             ...(owner
               ? [
@@ -283,15 +286,8 @@ export function useCompanionTabInfo(key: string): TabInfo {
                   },
                 ]
               : []),
-            {
-              label: t("file.copyPath"),
-              icon: "copy" as const,
-              run: () =>
-                void writeClipboardText(rest).then((ok) => {
-                  api.overlays.toast(ok ? t("ws.pathCopied") : t("common.copyFailed"), { kind: ok ? "ok" : "err" });
-                }),
-            },
-            ...(reveal && owner?.workspacePath
+            ...fileCopyItems(api, { kind: "file", workspaceId: ws, path: rest }, owner?.workspacePath),
+            ...(reveal && fullPath
               ? [
                   {
                     label: t("ws.reveal"),

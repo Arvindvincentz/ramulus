@@ -1,10 +1,17 @@
 // @vitest-environment happy-dom
-import type { Agent, ExecutorInfo, Project, Workspace } from "@ramulus/core";
+import type { Agent, BrowserSession, ComputerSession, ExecutorInfo, Project, Workspace } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n.tsx";
-import { agentMenuItems, projectMenuItems, terminalMenuItems, workspaceMenuItems } from "../workbench/actions.tsx";
+import {
+  agentMenuItems,
+  browserSessionMenuItems,
+  computerSessionMenuItems,
+  projectMenuItems,
+  terminalMenuItems,
+  workspaceMenuItems,
+} from "../workbench/actions.tsx";
 import { foldSubmenu, MenuBody, type MenuItem, normalizeMenuItems } from "./overlays.tsx";
 
 afterEach(cleanup);
@@ -102,6 +109,8 @@ function sampleAgent(overrides: Partial<Agent> = {}): Agent {
 function makeFakeApi(opts?: {
   agents?: Agent[];
   workspaces?: Workspace[];
+  companionNames?: string[];
+  writeClipboardText?: (text: string) => Promise<void>;
   revealPath?: ((path: string) => void) | undefined;
 }) {
   const i18n = createI18n("zh-CN");
@@ -116,6 +125,7 @@ function makeFakeApi(opts?: {
       getState: () => ({
         agents,
         workspaces,
+        companions: opts?.companionNames?.map((name) => ({ name, companionId: name, hostId: "local" })),
         runs: [],
         schedules: [],
         executors: [sampleExecutor()],
@@ -135,6 +145,7 @@ function makeFakeApi(opts?: {
     },
     platform: {
       kind: "desktop",
+      device: { writeClipboardText: opts?.writeClipboardText },
       ...(opts && "revealPath" in opts ? { revealPath: opts.revealPath } : { revealPath: vi.fn() }),
     },
     actions: {
@@ -177,47 +188,56 @@ describe("Menu normalization and scenario-based condensation", () => {
     const api = makeFakeApi({ agents: [idle, running, subagent] });
 
     const sidebarIdle = agentMenuItems(api, idle, { surface: "sidebar" });
-    expect(actionableCount(sidebarIdle)).toBeLessThanOrEqual(10);
+    expect(actionableCount(sidebarIdle)).toBeLessThanOrEqual(11);
     expect(sidebarIdle.some((it) => it.label === api.t("agent.stop"))).toBe(false);
     expect(sidebarIdle.some((it) => it.label === api.t("context.inspectAction"))).toBe(true);
     expect(sidebarIdle.some((it) => it.label === api.t("agent.copyContext"))).toBe(true);
-    // Developer IDs & links converge out of everyday sidebar menus into topbar/inspector
-    expect(sidebarIdle.some((it) => it.label === api.t("agent.copyAgentId"))).toBe(false);
-    expect(sidebarIdle.some((it) => it.label === api.t("agent.copyNativeSessionId"))).toBe(false);
-    expect(sidebarIdle.some((it) => it.label === api.t("agent.menu.copyIdLink"))).toBe(false);
+    for (const surface of ["sidebar", "hub", "tab", "topbar", "inspector"] as const) {
+      const items = agentMenuItems(api, idle, { surface });
+      const rows = items.filter((it) => it.preview || it.label === api.t("sessions.copyUri"));
+      expect(
+        rows.map((it) => it.label),
+        surface,
+      ).toEqual([
+        api.t("agent.copyAgentId"),
+        api.t("sessions.copyUri"),
+        ...(surface === "sidebar" ? [] : [api.t("agent.copyNativeSessionId")]),
+      ]);
+      expect(rows.every((it) => it.run && !it.disabled && !it.submenu)).toBe(true);
+      expect(items.indexOf(rows[0]!)).toBeLessThan(items.findIndex((it) => it.label === api.t("agent.fork")));
+    }
     expect(sidebarIdle.some((it) => it.label === api.t("autoResume.menu"))).toBe(false);
 
     const topbarIdle = agentMenuItems(api, idle, { surface: "topbar" });
-    expect(actionableCount(topbarIdle)).toBeLessThanOrEqual(11);
+    expect(actionableCount(topbarIdle)).toBeLessThanOrEqual(13);
     expect(topbarIdle.some((it) => it.label === api.t("agent.openBeside"))).toBe(false);
     expect(topbarIdle.some((it) => it.label === api.t("context.inspectAction"))).toBe(true);
     expect(topbarIdle.some((it) => it.label === api.t("agent.copyContext"))).toBe(true);
-    const idSubItem = topbarIdle.find((it) => it.label === api.t("agent.menu.copyIdLink"));
-    expect(idSubItem?.submenu).toBeTruthy();
-    const idSub = typeof idSubItem?.submenu === "function" ? idSubItem.submenu() : idSubItem?.submenu;
-    expect(idSub?.some((it) => it.label === api.t("agent.copyAgentId"))).toBe(true);
-    expect(idSub?.some((it) => it.label === api.t("agent.copyNativeSessionId"))).toBe(true);
-    expect(idSub?.some((it) => it.label === api.t("entityChip.copyLink"))).toBe(true);
 
     // Tab menu stays flat (max 1 submenu depth — no nested "More -> Export" 3-level chain)
     const tabIdle = agentMenuItems(api, idle, { surface: "tab" });
-    expect(actionableCount(tabIdle)).toBeLessThanOrEqual(7);
+    expect(actionableCount(tabIdle)).toBeLessThanOrEqual(10);
     expect(tabIdle.some((it) => it.label === api.t("agent.menu.more"))).toBe(false);
     expect(tabIdle.some((it) => it.label === api.t("agent.copyContext"))).toBe(true);
-    expect(tabIdle.some((it) => it.label === api.t("agent.copyAgentId"))).toBe(false);
+
     const tabExport = tabIdle.find((it) => it.label === api.t("chat.export"));
     expect(tabExport?.submenu).toBeTruthy();
 
-    // Export chat submenu stays strictly pure (4 export formats only, whether or not nativeRef exists).
-    const noNativeItems = agentMenuItems(api, sampleAgent({ nativeRef: null }), { surface: "topbar" });
+    // Without a native session the sidebar keeps the ordinary four-format export menu.
+    const noNativeItems = agentMenuItems(api, sampleAgent({ nativeRef: null }), { surface: "sidebar" });
+    expect(noNativeItems.some((it) => it.label === api.t("agent.menu.exportCopy"))).toBe(false);
+    expect(noNativeItems.some((it) => it.label === api.t("agent.copyNativeSessionId"))).toBe(false);
+    expect(noNativeItems.some((it) => it.label === api.t("sessions.copyUri"))).toBe(true);
     const exportOnly = noNativeItems.find((it) => it.label === api.t("chat.export"));
     expect(exportOnly?.submenu).toBeTruthy();
     const exportOnlySub = typeof exportOnly?.submenu === "function" ? exportOnly.submenu() : exportOnly?.submenu;
     expect(actionableCount(exportOnlySub ?? [])).toBe(4);
     expect(exportOnlySub?.some((it) => it.label === api.t("agent.copyNativeSessionId"))).toBe(false);
 
-    const sidebarRunning = agentMenuItems(api, running, { surface: "sidebar" });
-    expect(sidebarRunning.some((it) => it.label === api.t("agent.stop"))).toBe(true);
+    expect(agentMenuItems(api, running).some((it) => it.label === api.t("agent.stop"))).toBe(false);
+    for (const surface of ["hub", "topbar", "inspector", "tab"] as const) {
+      expect(agentMenuItems(api, running, { surface }).some((it) => it.label === api.t("agent.stop"))).toBe(true);
+    }
 
     // Subagent without assignment flattens Collaborate & transfer directly to Hand off to agent…
     const subItems = agentMenuItems(api, subagent, { surface: "sidebar" });
@@ -230,7 +250,7 @@ describe("Menu normalization and scenario-based condensation", () => {
     const wt = sampleWorkspace();
     const apiLocal = makeFakeApi();
     const localItems = workspaceMenuItems(apiLocal, wt);
-    expect(actionableCount(localItems)).toBeLessThanOrEqual(10);
+    expect(actionableCount(localItems)).toBeLessThanOrEqual(12);
     expect(localItems.some((it) => it.label === apiLocal.t("wb.newBrowser"))).toBe(true);
     expect(localItems.some((it) => it.label === apiLocal.t("wb.newComputer"))).toBe(true);
     // High-frequency Rename & Copy path sit directly on the top level
@@ -255,13 +275,13 @@ describe("Menu normalization and scenario-based condensation", () => {
     const apiWeb = makeFakeApi({ revealPath: undefined });
     const webItems = workspaceMenuItems(apiWeb, wt);
     expect(webItems.some((it) => it.label === apiWeb.t("ws.reveal"))).toBe(false);
-    expect(actionableCount(webItems)).toBeLessThanOrEqual(9);
+    expect(actionableCount(webItems)).toBeLessThanOrEqual(11);
 
     // System workspace omits unarchivable Archive and Move rows.
     const sysWs = sampleWorkspace({ id: "w-home", role: "home", branch: null, git: null, worktree: false });
     const sysItems = workspaceMenuItems(apiLocal, sysWs);
     expect(sysItems.some((it) => it.label === apiLocal.t("ws.archive"))).toBe(false);
-    expect(actionableCount(sysItems)).toBeLessThanOrEqual(8);
+    expect(actionableCount(sysItems)).toBeLessThanOrEqual(10);
 
     // Unavailable derived worktree still exposes one-click Delete worktree at top level.
     const unavWt = sampleWorkspace({ id: "w-unav", unavailable: "Directory missing", git: null, branch: null });
@@ -285,13 +305,71 @@ describe("Menu normalization and scenario-based condensation", () => {
   it("keeps terminalMenuItems concise for tab vs topbar vs canvas surfaces", () => {
     const api = makeFakeApi();
     const tabItems = terminalMenuItems(api, "t1", { surface: "tab" });
-    expect(actionableCount(tabItems)).toBe(4);
-    expect(tabItems.some((it) => it.label === api.t("sessions.copyUri"))).toBe(false);
+    expect(actionableCount(tabItems)).toBe(6);
+    for (const surface of ["canvas", "tab", "sidebar", "topbar"] as const) {
+      const items = terminalMenuItems(api, "t1", { surface });
+      expect(items.find((it) => it.label === api.t("sessions.copyId"))?.preview).toBe("pty-1");
+      expect(items.find((it) => it.label === api.t("sessions.copyUri"))?.run).toBeDefined();
+    }
+    const pending = terminalMenuItems(api, "draft", { surface: "tab" });
+    expect(pending.some((it) => it.preview || it.label === api.t("sessions.copyUri"))).toBe(false);
 
     const topbarItems = terminalMenuItems(api, "t1", { surface: "topbar", hideGive: true, hideSearch: true });
     expect(topbarItems.some((it) => it.label === api.t("term.search"))).toBe(false);
     expect(topbarItems.some((it) => it.label === api.t("sessions.copyUri"))).toBe(true);
-    expect(actionableCount(topbarItems)).toBeLessThanOrEqual(6);
+    expect(actionableCount(topbarItems)).toBeLessThanOrEqual(7);
+  });
+
+  it("offers the same full ID and URI directly in browser and computer menus", () => {
+    const api = makeFakeApi();
+    const browser = { id: "br-123", workspaceId: "w-1" } as BrowserSession;
+    const computer = { id: "cs-456", workspaceId: "w-1" } as ComputerSession;
+    for (const surface of ["sidebar", "tab", "topbar"] as const) {
+      const browserItems = browserSessionMenuItems(api, browser, { surface });
+      const computerItems = computerSessionMenuItems(api, computer, { surface });
+      for (const [items, id, kind] of [
+        [browserItems, browser.id, "browser"],
+        [computerItems, computer.id, "computer"],
+      ] as const) {
+        const actions = items.filter((it) => it.preview);
+        expect(actions.map((it) => it.preview)).toEqual([id, `ramulus://${kind}/${id}`]);
+        expect(actions.every((it) => it.run && !it.submenu && !it.disabled)).toBe(true);
+      }
+    }
+  });
+
+  it.each([["Solo"], ["First", "Second"]])("omits Companion mentions only in the sidebar with %s", (...names) => {
+    const api = makeFakeApi({ companionNames: names });
+    const hasMention = (items: MenuItem[]) => items.some((it) => it.label?.startsWith(api.t("companion.ws.mention")));
+    expect(hasMention(agentMenuItems(api, sampleAgent()))).toBe(false);
+    expect(hasMention(agentMenuItems(api, sampleAgent(), { surface: "topbar" }))).toBe(true);
+  });
+
+  it("keeps full Agent references visible and copies the native ID from Export & copy in the sidebar", () => {
+    const writeClipboardText = vi.fn(async (_text: string) => {});
+    const api = makeFakeApi({ writeClipboardText });
+    const nativeId = "7200eb2a-4699-43a0-9984-66a23eba223f";
+    const items = agentMenuItems(api, sampleAgent({ nativeRef: { executor: "codex", nativeId } }));
+    render(
+      <I18nProvider i18n={createI18n("zh-CN")}>
+        <MenuBody items={items} close={vi.fn()} />
+      </I18nProvider>,
+    );
+    for (const [name, value] of [
+      [api.t("agent.copyAgentId"), "a-1"],
+      [api.t("sessions.copyUri"), "ramulus://agent/a-1"],
+    ] as const) {
+      const button = screen.getByRole("menuitem", { name });
+      expect(button.querySelector("code")?.textContent).toBe(value);
+      expect(button.getAttribute("aria-haspopup")).toBeNull();
+    }
+    expect(screen.queryByText(nativeId)).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: api.t("agent.copyNativeSessionId") })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: api.t("agent.menu.exportCopy") }));
+    const copyNative = screen.getByRole("menuitem", { name: api.t("agent.copyNativeSessionId") });
+    expect(copyNative.querySelector("code")?.textContent).toBe(nativeId);
+    fireEvent.click(copyNative);
+    expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith(nativeId);
   });
 
   it("renders MenuBody with clean separators and smooth nested submenu drill-in and back navigation", () => {

@@ -1,15 +1,16 @@
 // Unified projection helpers for Host-authoritative Workspace Runtime Sessions
 // (Terminals, Browsers, and Computer sessions) across Sidebar, SessionsPanel, Mobile Hub, Palette, and @ mentions.
+
 import {
   type BrowserSession,
   type ComputerSession,
-  formatRamulusUri,
   type RuntimeSessionOwnerKind,
   type TerminalInfo,
   unscopeIdentifier,
 } from "@ramulus/core";
 import type { T } from "../../i18n.tsx";
 import type { IconName } from "../../icons.tsx";
+import { entityUri } from "../../model/entity-copy.ts";
 import { displayHost } from "../browser/url-host.ts";
 import { browserKey, computerKey, termKey } from "../keys.ts";
 
@@ -93,7 +94,7 @@ export function toTerminalSessionView(term: TerminalInfo, t: T): RuntimeSessionV
     kind: "terminal",
     id: term.id,
     tabKey: termKey(term.id),
-    uri: formatRamulusUri({ kind: "terminal", terminalId: unscopeIdentifier(term.id) }),
+    uri: entityUri({ kind: "terminal", terminalId: term.id }),
     icon: "term",
     title: terminalSessionTitle(term, t("tab.terminal")),
     subtitle: activity?.summary?.trim() || term.command?.trim() || term.cwd?.trim() || stateLabel,
@@ -137,7 +138,7 @@ export function toBrowserSessionView(session: BrowserSession, t: T): RuntimeSess
     kind: "browser",
     id: session.id,
     tabKey: browserKey(session.id),
-    uri: formatRamulusUri({ kind: "browser", sessionId: unscopeIdentifier(session.id) }),
+    uri: entityUri({ kind: "browser", sessionId: session.id }),
     icon: "globe",
     title: browserSessionTitle(session, t("tab.browser")),
     subtitle: session.url ? displayHost(session.url) : stateLabel,
@@ -177,7 +178,7 @@ export function toComputerSessionView(session: ComputerSession, t: T): RuntimeSe
     kind: "computer",
     id: session.id,
     tabKey: computerKey(session.id),
-    uri: formatRamulusUri({ kind: "computer", sessionId: unscopeIdentifier(session.id) }),
+    uri: entityUri({ kind: "computer", sessionId: session.id }),
     icon: "monitor",
     title: computerSessionTitle(session, t("tab.computer")),
     subtitle: session.target.appName || session.target.label || stateLabel,

@@ -1,6 +1,7 @@
 // Agent conversation tab: streamlined thread without redundant pinned header bar,
 // optimistic send + immediate 0s timing, critically-damped auto-follow scroll with floating
 // jump-to-latest pill, and composer dock. Reads through the store; writes only through commands.
+
 import { cacheScopeKey, newCommandId } from "@ramulus/client";
 import type {
   Agent,
@@ -36,6 +37,7 @@ import { useLocalHostControl } from "../host/use-local-host.ts";
 import { runCommand, useConversation, useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { ExecMark, Icon, ProviderLogo } from "../icons.tsx";
+import { agentCopyItems } from "../model/entity-copy.ts";
 import { permissionHostKey, rememberHostPermission } from "../model/host-permission-settings.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useWindowForeground } from "../model/window-foreground.ts";
@@ -4118,6 +4120,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
 
       const buildConversationItems = (includeFind: boolean, inSubmenu = false): MenuItem[] => [
         ...(includeFind ? [findItem] : []),
+        ...(!inSubmenu ? [...agentCopyItems(api, cur), { sep: true as const }] : []),
         ...(isSub && cur.parentId
           ? (() => {
               const parentId = cur.parentId;
@@ -4282,6 +4285,8 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             icon: "copyContext",
             run: () => void copyContextUpToTurn(msgTurnId),
           },
+          { sep: true },
+          ...agentCopyItems(api, cur),
           { sep: true },
           findItem,
           {

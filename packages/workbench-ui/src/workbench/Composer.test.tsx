@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/fixture-client.ts";
+import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import { outboxStore } from "../state/outbox-store.ts";
@@ -20,6 +21,54 @@ afterEach(() => {
 });
 
 describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock convergence", () => {
+  it.each(["w-main", "companionfs_companion-ramulus"])(
+    "pastes references into %s and restores them without rewriting code",
+    async (workspaceId) => {
+      const client = createFixtureClient({ script: false, latencyMs: 0 });
+      const store = createHostStore(client);
+      const onChange = vi.fn();
+      const view = (value: string) => (
+        <HostProvider store={store}>
+          <ComposerEditor
+            value={value}
+            workspaceId={workspaceId}
+            ariaLabel="Input"
+            placeholder="Type"
+            onChange={onChange}
+          />
+        </HostProvider>
+      );
+      const { container, rerender, unmount } = render(view(""));
+      try {
+        store.start();
+        await waitFor(() => expect(store.getState().connection).toBe("live"));
+        const editor = container.querySelector(".composer-editor")!;
+        const paste = (text: string) => {
+          const event = new Event("paste", { bubbles: true, cancelable: true });
+          Object.defineProperty(event, "clipboardData", {
+            value: { files: [], items: [], getData: (type: string) => (type === "text/plain" ? text : "") },
+          });
+          fireEvent(editor, event);
+        };
+        fireEvent.focus(editor);
+        paste("a-wiki");
+        paste("ramulus://file/w-main/README.md#L2C3-L7");
+        expect(editor.querySelectorAll(".inline-material")).toHaveLength(2);
+        const text = onChange.mock.lastCall?.[0] as string;
+        expect(text.trim()).toBe("ramulus://agent/a-wiki ramulus://file/w-main/README.md#L2C3-L7");
+        expect(onChange.mock.lastCall?.[1]).toContainEqual(expect.objectContaining({ kind: "agent", ref: "a-wiki" }));
+        rerender(view("other"));
+        rerender(view(`${text}\n\`ramulus://agent/a-wiki\`\n~~~\nramulus://agent/a-wiki\n~~~`));
+        expect(editor.querySelectorAll(".inline-material")).toHaveLength(2);
+        expect(editor.textContent).toContain("README.md:2:3-7");
+      } finally {
+        unmount();
+        store.stop();
+        client.dispose();
+      }
+    },
+  );
+
   it("keeps mentions in unchanged paragraphs isolated from callers while editing and deduplicating later text", () => {
     const ref = createRef<ComposerEditorHandle>();
     const onChange = vi.fn();

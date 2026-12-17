@@ -360,30 +360,28 @@ describe("actions helpers, DraftMaterial persistence, and honest fork labeling",
     expect(collabSub?.some((m) => m.label === "agent.handOffToAgent")).toBe(true);
     expect(collabSub?.some((m) => m.label === "agent.delegate")).toBe(true);
 
-    // Inspect full context and Copy Context sit directly on the outer layer; Export chat stays strictly pure
-    // (4 formats only), while developer IDs & ramulus:// links converge inside topbar/inspector.
+    // Sidebar keeps the Agent ID and URI direct and folds the native session ID into Export & copy.
     expect(gemItems.some((m) => m.label === "context.inspectAction")).toBe(true);
     expect(gemItems.some((m) => m.label === "agent.copyContext")).toBe(true);
-    expect(gemItems.some((m) => m.label === "agent.copyAgentId")).toBe(false);
+    expect(gemItems.some((m) => m.label === "agent.copyAgentId")).toBe(true);
+    expect(gemItems.some((m) => m.label === "sessions.copyUri")).toBe(true);
     expect(gemItems.some((m) => m.label === "agent.copyNativeSessionId")).toBe(false);
 
-    const exportChat = gemItems.find((m) => m.label === "chat.export");
+    const exportChat = gemItems.find((m) => m.label === "agent.menu.exportCopy");
     const exportSub = typeof exportChat?.submenu === "function" ? exportChat.submenu() : exportChat?.submenu;
     expect(exportSub?.some((m) => m.label === "chat.export.md")).toBe(true);
     expect(exportSub?.some((m) => m.label === "chat.export.html")).toBe(true);
     expect(exportSub?.some((m) => m.label === "chat.export.pdf")).toBe(true);
     expect(exportSub?.some((m) => m.label === "chat.export.json")).toBe(true);
-    expect(exportSub?.some((m) => m.label === "agent.copyNativeSessionId")).toBe(false);
+    expect(exportSub?.find((m) => m.label === "agent.copyNativeSessionId")?.preview).toBe("gem-sess-1");
     expect(exportSub?.some((m) => m.label === "context.inspectAction")).toBe(false);
     expect(exportSub?.some((m) => m.label === "agent.copyContext")).toBe(false);
     expect(exportSub?.some((m) => m.label === "agent.copyAgentId")).toBe(false);
 
     const topbarItems = agentMenuItems(fakeApi, geminiAgent, { surface: "topbar" });
-    const copyIdLink = topbarItems.find((m) => m.label === "agent.menu.copyIdLink");
-    const copyIdSub = typeof copyIdLink?.submenu === "function" ? copyIdLink.submenu() : copyIdLink?.submenu;
-    expect(copyIdSub?.some((m) => m.label === "agent.copyAgentId")).toBe(true);
-    expect(copyIdSub?.some((m) => m.label === "agent.copyNativeSessionId")).toBe(true);
-    expect(copyIdSub?.some((m) => m.label === "entityChip.copyLink")).toBe(true);
+    for (const label of ["agent.copyAgentId", "agent.copyNativeSessionId", "sessions.copyUri"]) {
+      expect(topbarItems.find((m) => m.label === label)?.run).toBeDefined();
+    }
 
     const cdxItems = agentMenuItems(fakeApi, codexAgent);
     const cdxFork = cdxItems.find((m) => !("sep" in m) && m.label === "agent.fork");
@@ -454,8 +452,9 @@ describe("Conversation end-to-end: 5-group context menu, Find-in-chat, pre-send 
 
     expect(within(blankMenu).getByText("查看详细上下文")).toBeTruthy();
     expect(within(blankMenu).getByText("复制上下文")).toBeTruthy();
-    expect(within(blankMenu).queryByText("复制 Agent ID")).toBeNull();
-    expect(within(blankMenu).queryByText("复制原生会话 ID")).toBeNull();
+    for (const name of ["复制 Agent ID", "复制原生会话 ID", "复制 ramulus:// URI"]) {
+      expect(within(blankMenu).getByRole("menuitem", { name }).hasAttribute("aria-haspopup")).toBe(false);
+    }
 
     // Drill into Export submenu -> 4 pure export formats, then step back cleanly with Escape
     fireEvent.click(within(blankMenu).getByRole("menuitem", { name: "导出对话" }));
@@ -527,6 +526,9 @@ describe("Conversation end-to-end: 5-group context menu, Find-in-chat, pre-send 
     await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
     const msgMenu = document.querySelector<HTMLElement>('[role="menu"]')!;
     expect(within(msgMenu).getByText("复制此消息")).toBeTruthy();
+    expect(within(msgMenu).getByText("复制 Agent ID")).toBeTruthy();
+    expect(within(msgMenu).getByText("复制 ramulus:// URI")).toBeTruthy();
+    expect(within(msgMenu).getByText("复制原生会话 ID")).toBeTruthy();
     expect(within(msgMenu).getByText("复制截至此处上下文")).toBeTruthy();
     expect(within(msgMenu).getByRole("menuitem", { name: "对话操作" })).toBeTruthy();
     expect(within(msgMenu).queryByText("关闭当前标签")).toBeNull();

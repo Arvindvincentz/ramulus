@@ -847,6 +847,48 @@
 }
 
 /* Hero identity card */
+.rb-wb .struct-hero-refs {
+  display: grid;
+  min-width: 0;
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: var(--chrome-well-subtle);
+}
+.rb-wb .struct-hero-refs button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: var(--row-menu, 35px);
+  padding: 5px 8px;
+  border-radius: var(--radius-nav);
+  color: var(--secondary);
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+.rb-wb .struct-hero-refs code {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  font: var(--text-caption) / 1.4 var(--font-mono);
+  text-align: start;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rb-wb .struct-hero-refs button:hover {
+    background: var(--hover);
+  }
+}
+:root[data-pointer="coarse"] .rb-wb .struct-hero-refs button {
+  min-height: 44px;
+}
+@media (pointer: coarse) {
+  .rb-wb .struct-hero-refs button {
+    min-height: 44px;
+  }
+}
 .rb-wb .struct-hero {
   gap: 10px;
 }

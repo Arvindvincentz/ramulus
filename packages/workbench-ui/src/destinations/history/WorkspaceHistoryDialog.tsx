@@ -1,6 +1,7 @@
 // Workspace / Project History dialog powered directly by Ramulus's fast SQLite + FTS5 History pipeline
 // (`GET /api/history/sessions` & `GET /api/history/search`). Replaces external CLI scanning on the
 // New Conversation composer "History" button with instant recall, search, preview snippets, and actions.
+import { historyCopyItems } from "../../model/entity-copy.ts";
 import "./history.css";
 import {
   type HistoryLifecycleFilter,
@@ -365,12 +366,13 @@ export function WorkspaceHistoryDialog({
           ];
       overlays.menu(
         e.currentTarget,
-        menuItems,
+        [...menuItems, { sep: true }, ...historyCopyItems(api, session)],
         fromPoint ? { point: { x: e.clientX, y: e.clientY } } : { align: "end" },
       );
     },
     [
       actionBusy,
+      api,
       copyContext,
       forkSession,
       handOffSession,

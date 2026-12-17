@@ -1,6 +1,7 @@
 import type { CompanionPublicMessage, CompanionStreamPhase, CompanionSummary, CompanionTurn } from "@ramulus/core";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { companionCopyItems } from "../model/entity-copy.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { useWebUpdateAttention } from "../shell/UpdateNotice.tsx";
@@ -84,6 +85,7 @@ export function MobileCompanionHeader({
         run: () => openCompanionViewTab(api, "settings", { companionId }),
       },
     );
+    items.push({ sep: true }, ...companionCopyItems(api, companion), { sep: true });
     const last = messages.findLast((msg) => msg.role === "companion" && msg.text.trim());
     if (voice.speakingMessageId) {
       items.push({ label: t("companion.voice.stop"), icon: "stop", run: voice.stopSpeaking });

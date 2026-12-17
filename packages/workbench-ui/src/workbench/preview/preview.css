@@ -2150,6 +2150,10 @@
 .file-preview > .preview-split {
   animation: preview-content-reveal 150ms var(--ease-expo) both;
 }
+/* Background panes pause animations. Keep an opened document readable even on its first frame. */
+:root:is([data-page-hidden="true"], [data-window-inactive="true"]) .file-preview > :is(.preview-body, .preview-split) {
+  animation: none;
+}
 @keyframes preview-content-reveal {
   from {
     opacity: 0.01;

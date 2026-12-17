@@ -1,5 +1,8 @@
 // Workbench right sidebar: unified Changes (single clean file tree with optional partial-commit selection,
 // smart direct Commit dock) and inline Commits history (expandable recent commits with clickable file diffs).
+
+import { fileCopyItems } from "../model/entity-copy.ts";
+import { absoluteFilePath } from "../model/file-reference.ts";
 import "./changes.css";
 import type {
   ChangedFile,
@@ -842,7 +845,7 @@ export const ChangesPanel = memo(function ChangesPanel({
 
   const buildFileMenuItems = useCallback(
     (file: UnifiedChangeFile, key: string): MenuItem[] => {
-      const fullPath = `${workspace.path.replace(/\/+$/, "")}/${file.path}`;
+      const fullPath = absoluteFilePath(ws, workspace.path, file.path);
       const items: MenuItem[] = [
         {
           label: t("tool.openDiff"),
@@ -902,32 +905,11 @@ export const ChangesPanel = memo(function ChangesPanel({
       }
       items.push(
         { sep: true },
-        {
-          label: t("file.copyPath"),
-          icon: "copyPath",
-          run: () =>
-            void writeClipboardText(file.path).then((ok) => {
-              if (ok) {
-                triggerHaptic(api.platform, api.ui, "light");
-                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-              } else {
-                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-              }
-            }),
-        },
-        {
-          label: t("file.copyFullPath"),
-          icon: "copyFullPath",
-          run: () =>
-            void writeClipboardText(fullPath).then((ok) => {
-              if (ok) {
-                triggerHaptic(api.platform, api.ui, "light");
-                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-              } else {
-                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-              }
-            }),
-        },
+        ...fileCopyItems(
+          api,
+          { kind: "diff", workspaceId: ws, path: file.path, area: file.primary.area },
+          workspace.path,
+        ),
       );
       if (file.status !== "D") {
         const fileName = file.path.split("/").pop() || file.path;
@@ -998,7 +980,7 @@ export const ChangesPanel = memo(function ChangesPanel({
           });
         }
       }
-      if (reveal) {
+      if (reveal && fullPath) {
         items.push({
           label: t("ws.reveal"),
           icon: "revealFolder",
@@ -1009,9 +991,7 @@ export const ChangesPanel = memo(function ChangesPanel({
       return items;
     },
     [
-      api.overlays,
-      api.platform,
-      api.ui,
+      api,
       canWrite,
       confirmDiscardFile,
       giveFileToAgent,

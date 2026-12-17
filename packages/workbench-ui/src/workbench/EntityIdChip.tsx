@@ -1,9 +1,12 @@
 // Reusable generous-radius capsule chips for Ramulus entities and Native Session IDs
 // (shared by Inspector Right sidebar, HistoryPreview header, CarriedContextCard, and Orchestration cards).
-import { shortenIdentifier, unscopeIdentifier } from "@ramulus/core";
-import { useState } from "react";
+import { unscopeIdentifier } from "@ramulus/core";
+import { useContext, useState } from "react";
 import { useT } from "../i18n.tsx";
 import { ExecLogo, Icon } from "../icons.tsx";
+import { nativeReferenceUri, rememberReference } from "../model/entity-copy.ts";
+import { copyClientText } from "../platform-io.ts";
+import { ShellContext } from "../shell/context.ts";
 import { writeClipboardText } from "./actions.tsx";
 import { InlineTokenIcon, type InlineTokenIconKind } from "./inline-token-icons.tsx";
 
@@ -11,13 +14,14 @@ export interface SessionIdBadgeProps {
   executor: string;
   executorName?: string | undefined;
   nativeId: string;
+  hostId?: string | undefined;
   /** Optional subtle tag such as "Native", "Current", or "Resumable". */
   tag?: string | undefined;
   /** Optional semantic tone for the tag pill. */
   tagTone?: "accent" | "ok" | "muted" | undefined;
   /** True when the session is actively attached to the current Agent. */
   active?: boolean | undefined;
-  /** Compact ID shortening for narrow inline pills. */
+  /** Use only the executor logo in narrow inline pills. */
   compact?: boolean | undefined;
   /** Visual presentation: inline capsule `pill` (default) or full-width concentric inspector `row`. */
   variant?: "pill" | "row" | undefined;
@@ -30,12 +34,13 @@ export interface SessionIdBadgeProps {
 
 /**
  * Capsule badge or full-width concentric inspector row displaying an external executor logo,
- * shortened Native Session ID, optional status tag, full-ID hover tooltip, and one-click copy action.
+ * full Native Session ID, optional status tag, and one-click copy action.
  */
 export function SessionIdBadge({
   executor,
   executorName,
   nativeId,
+  hostId,
   tag,
   tagTone = "accent",
   active,
@@ -46,16 +51,23 @@ export function SessionIdBadge({
   className = "",
 }: SessionIdBadgeProps) {
   const t = useT();
+  const api = useContext(ShellContext);
   const [copied, setCopied] = useState(false);
   const isRow = variant === "row";
-  const shortId = shortenIdentifier(nativeId, isRow ? 18 : compact ? 11 : 16);
   const execLabel =
     executorName && executorName !== executor ? executorName : unscopeIdentifier(executor).replace(/^custom:/, "");
   const fullTooltip = openHint ? `${execLabel} · ${nativeId} · ${openHint}` : `${execLabel} · ${nativeId}`;
 
   const copyId = async () => {
-    const ok = await writeClipboardText(nativeId);
-    if (!ok) return;
+    const ok = await copyClientText(nativeId, api?.platform).catch(() => false);
+    if (!ok) {
+      api?.overlays.toast(t("common.copyFailed"), {
+        kind: "err",
+        action: { label: t("common.retry"), run: () => void copyId() },
+      });
+      return;
+    }
+    if (api?.host) rememberReference(api.host, nativeId, nativeReferenceUri({ executor, nativeId }, hostId));
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
   };
@@ -74,7 +86,7 @@ export function SessionIdBadge({
             </span>
           ) : null}
         </span>
-        <code className="rm-session-badge-id">{shortId}</code>
+        <code className="rm-session-badge-id">{nativeId}</code>
       </span>
       {onOpen ? <Icon name="chev" cls="xs rm-session-row-open-ic" /> : null}
     </>
@@ -84,7 +96,7 @@ export function SessionIdBadge({
         <ExecLogo executor={executor} />
       </span>
       <span className="rm-session-badge-exec">{execLabel}</span>
-      <code className="rm-session-badge-id">{shortId}</code>
+      <code className="rm-session-badge-id">{nativeId}</code>
       {tag ? (
         <span className="rm-session-badge-tag" data-tone={tagTone}>
           {tag}
@@ -111,7 +123,7 @@ export function SessionIdBadge({
         type="button"
         className={`rm-session-badge-copy${copied ? " is-copied" : ""}`}
         data-copied={copied ? "true" : undefined}
-        aria-label={copied ? t("agent.copiedSessionId") : t("common.copy")}
+        aria-label={copied ? t("agent.copiedSessionId") : t("agent.copyNativeSessionId")}
         title={copied ? t("agent.copiedSessionId") : `${t("common.copy")}: ${nativeId}`}
         onClick={() => void copyId()}
       >

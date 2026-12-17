@@ -1,6 +1,8 @@
 // Plans destination lazy shell: keeps plans-views, plans-editor, and plans.css out of initial Workbench boot.
+
 import { useEnsureDeferredSnapshot, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
+import { entityCopyItems } from "../model/entity-copy.ts";
 import type { DestDef, TabInfo } from "../shell/types.ts";
 import { useUi } from "../state/ui-store.ts";
 import { lazyModule, SurfacePending } from "../ui/lazy-chunk.tsx";
@@ -28,8 +30,17 @@ function usePlansTabInfo(key: string): TabInfo {
   const arg = keyArg(key);
   const schedule = useHostTree((s) => (type === "schedule" ? s.schedules.find((x) => x.id === arg) : undefined));
   const run = useHostTree((s) => (type === "run" ? s.runs.find((x) => x.id === arg) : undefined));
-  if (run) return { title: t("plans.runTab", { title: run.title }), icon: "sched" };
-  return { title: schedule?.title ?? t("plans.title"), icon: "calendarClock" };
+  if (run)
+    return {
+      title: t("plans.runTab", { title: run.title }),
+      icon: "sched",
+      menu: (api) => entityCopyItems(api, { kind: "run", runId: run.id, scheduleId: run.scheduleId ?? undefined }),
+    };
+  return {
+    title: schedule?.title ?? t("plans.title"),
+    icon: "calendarClock",
+    ...(schedule ? { menu: (api) => entityCopyItems(api, { kind: "plan", scheduleId: schedule.id }) } : {}),
+  };
 }
 
 export const plansDestination: DestDef = {

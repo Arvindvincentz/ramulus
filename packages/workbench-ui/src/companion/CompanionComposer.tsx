@@ -15,7 +15,12 @@ import type {
   PermissionMode,
   Workspace,
 } from "@ramulus/core";
-import { DEFAULT_COMPANION_PERMISSION_MODE, rawExecutorKey, unscopeIdentifier } from "@ramulus/core";
+import {
+  companionFsWorkspaceId,
+  DEFAULT_COMPANION_PERMISSION_MODE,
+  rawExecutorKey,
+  unscopeIdentifier,
+} from "@ramulus/core";
 import { type DragEvent, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
@@ -767,8 +772,15 @@ export const CompanionComposer = memo(function CompanionComposer({
     attachments.length > 0 || snippets.length > 0 || attachedRefs.length > 0 || replyQuote,
   );
   const companionCapsuleEnabled = !isMobile;
+  const hasReference = text.includes("ramulus://");
   const companionCapsuleForceExpanded = Boolean(
-    hasExplicitMaterials || composerError || editorExpanded || dragging || trigger || voiceDictation.phase !== "idle",
+    hasExplicitMaterials ||
+      hasReference ||
+      composerError ||
+      editorExpanded ||
+      dragging ||
+      trigger ||
+      voiceDictation.phase !== "idle",
   );
   const { expanded: companionCapsuleExpanded } = useCompanionCapsuleMotion(composerRef, {
     enabled: companionCapsuleEnabled,
@@ -777,7 +789,7 @@ export const CompanionComposer = memo(function CompanionComposer({
     onExpand: handleDesktopCapsuleExpand,
   });
   const mobileVisuallyCompact =
-    isMobile && compact && voiceDictation.phase === "idle" && !hasExplicitMaterials && !composerError;
+    isMobile && compact && voiceDictation.phase === "idle" && !hasExplicitMaterials && !hasReference && !composerError;
   capsuleExpandStateRef.current = {
     mobileVisuallyCompact,
     restingCapsule:
@@ -1383,7 +1395,7 @@ export const CompanionComposer = memo(function CompanionComposer({
           data-companion-expanded={companionCapsuleEnabled && companionCapsuleExpanded ? "true" : undefined}
           data-empty={isEmpty ? "true" : undefined}
           data-compact={isMobile && compact && voiceDictation.phase === "idle" ? "auto" : "off"}
-          data-expanded={isMobile && compact && compactExpanded ? "true" : undefined}
+          data-expanded={isMobile && compact && (compactExpanded || hasReference) ? "true" : undefined}
           data-voice-phase={voiceDictation.phase !== "idle" ? voiceDictation.phase : undefined}
           data-has-draft={text.trim().length > 0 ? "true" : undefined}
           data-has-materials={hasExplicitMaterials ? "true" : undefined}
@@ -1827,6 +1839,7 @@ export const CompanionComposer = memo(function CompanionComposer({
 
           <ComposerEditor
             ref={editorRef}
+            workspaceId={companionFsWorkspaceId(companion.companionId)}
             value={text}
             className={editorExpanded && previewMode ? "is-hidden" : undefined}
             placeholder={t(isMobile ? "companion.composer.mobilePlaceholder" : "companion.composer.placeholder", {

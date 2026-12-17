@@ -860,6 +860,7 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
                         <SessionIdBadge
                           executor={config.nativeRef.executor}
                           nativeId={config.nativeRef.nativeId}
+                          hostId={companion.hostId}
                           active
                         />
                       </div>

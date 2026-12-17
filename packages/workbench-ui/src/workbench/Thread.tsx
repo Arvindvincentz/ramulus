@@ -1,6 +1,7 @@
 // Conversation entries: user · prose · think · tool · process · plan · approval · question · fail · note ·
 // unknownTurn · live — a unified 2-level model where contiguous reasoning/tool runs of 2+ steps share one
 // chronological ProcessGroup (compact live spotlight → settled summary, 1-click flat timeline) with bespoke icons.
+
 import {
   type Agent,
   type AttachmentRef,
@@ -38,6 +39,7 @@ import { useLocale, useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import { type FileOpenTargetOptions, Markdown } from "../markdown.tsx";
 import { stripMarkdownLine } from "../markdown-extensions.ts";
+import { agentCopyItems } from "../model/entity-copy.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
@@ -659,6 +661,8 @@ function MessageMoreButton({
       items.push({ label: t("agent.copyContextUpToHere"), icon: "context", run: () => void copyContext(turnId) });
     }
     if (restore) items.push({ label: t("msg.restoreHere"), icon: "reset", run: () => restore(turnId) });
+    const agent = committed && api.host.getState().agents.find((a) => a.id === entry.item.agentId);
+    if (agent) items.push({ sep: true }, ...agentCopyItems(api, agent));
     api.overlays.menu(ev.currentTarget, items, { align: entry.k === "user" ? "end" : "start" });
   };
 

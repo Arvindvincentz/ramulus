@@ -1,4 +1,5 @@
 // Shared floating controls for desktop and tablet Computer sessions.
+
 import type { HostSourceSummary } from "@ramulus/client";
 import type {
   ComputerQualityPreset,
@@ -10,6 +11,7 @@ import type {
 import { type ReactNode, type PointerEvent as RPointerEvent, useRef } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { entityCopyItems } from "../model/entity-copy.ts";
 import type { ShellApi } from "../shell/api.ts";
 import type { ComputerHudAnchor, ComputerLocalPrefs, ComputerScaleModePref } from "../state/ui-store.ts";
 import type { MenuItem } from "../ui/overlays.tsx";
@@ -467,6 +469,9 @@ export function ComputerHudBar(p: ComputerHudBarProps) {
       { label: t("computer.keys.title"), icon: "keyboard", submenu: keyboardMenuItems },
       { label: t("computer.clip.title"), icon: "copy", submenu: clipboardMenuItems },
       { sep: true },
+      ...(p.session
+        ? [...entityCopyItems(p.api, { kind: "computer", sessionId: p.session.id }), { sep: true as const }]
+        : []),
       { label: t("computer.annotate"), icon: "pen", checked: p.annotating, run: p.onOpenAnnotate },
       {
         label: t(p.recording ? "computer.recordStop" : "computer.recordStart"),

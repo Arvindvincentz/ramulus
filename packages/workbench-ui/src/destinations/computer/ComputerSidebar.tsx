@@ -2,12 +2,14 @@
 // - Quick Pair Remote Computer CTA + Device Deck overview row
 // - Live Sessions across ALL Hosts (with live state dot, quick workbench split, and disconnect menu)
 // - Expandable per-Host tree showing available displays.
+
 import { type BrowserSession, unscopeIdentifier } from "@ramulus/core";
 import { useState } from "react";
 import { getComputerClientForHost, getHostSourceForSession } from "../../computer/host-helpers.ts";
 import { useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
+import { entityCopyItems } from "../../model/entity-copy.ts";
 import { openPairRemoteHostDialog } from "../../settings/host/HostConnections.tsx";
 import { useShell } from "../../shell/context.ts";
 import { SidebarCollapse, SidebarEmptyCard } from "../../shell/SidebarPrimitives.tsx";
@@ -117,6 +119,8 @@ export function ComputerSidebarBody() {
             },
           ]
         : []),
+      { sep: true },
+      ...entityCopyItems(api, { kind: "computer", sessionId }),
       { sep: true },
       {
         label: t("computer.dest.closeSession"),

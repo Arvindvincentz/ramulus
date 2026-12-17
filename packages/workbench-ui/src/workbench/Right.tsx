@@ -1,6 +1,9 @@
 // Workbench right sidebar: 文件 (Workspace tree with animated disclosures,
 // virtualized search, create/rename/duplicate/delete/context-menu + dirty & Git badges),
 // 变更 and Agent 结构.
+
+import { entityCopyItems, fileCopyItems } from "../model/entity-copy.ts";
+import { absoluteFilePath } from "../model/file-reference.ts";
 import "./inspector-body.css";
 import "./new-agent-orchestration.css";
 import { isTransientHostReadError } from "@ramulus/client";
@@ -416,6 +419,7 @@ export const WorkbenchRight = memo(function WorkbenchRight({
           : []),
       );
     }
+    items.push({ sep: true }, ...entityCopyItems(api, { kind: "workspace", workspaceId: ws.id }));
     if (wtOps.length > 0 || (!ws.archived && !ws.unavailable)) {
       items.push(
         { sep: true },
@@ -1228,7 +1232,7 @@ export const FilesPanel = memo(function FilesPanel({
   const buildMenuItems = useCallback(
     (entry: FileEntry): MenuItem[] => {
       const isDir = entry.kind === "dir";
-      const fullPath = `${wsPath.replace(/\/+$/, "")}/${entry.path}`;
+      const fullPath = absoluteFilePath(wsId, wsPath, entry.path);
       const items: MenuItem[] = [];
       if (isDir) {
         if (canWrite) {
@@ -1270,34 +1274,7 @@ export const FilesPanel = memo(function FilesPanel({
           { sep: true },
         );
       }
-      items.push(
-        {
-          label: t("file.copyPath"),
-          icon: "copyPath",
-          run: () =>
-            void writeClipboardText(entry.path).then((ok) => {
-              if (ok) {
-                triggerHaptic(api.platform, api.ui, "light");
-                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-              } else {
-                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-              }
-            }),
-        },
-        {
-          label: t("file.copyFullPath"),
-          icon: "copyFullPath",
-          run: () =>
-            void writeClipboardText(fullPath).then((ok) => {
-              if (ok) {
-                triggerHaptic(api.platform, api.ui, "light");
-                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-              } else {
-                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-              }
-            }),
-        },
-      );
+      items.push(...fileCopyItems(api, { kind: "file", workspaceId: wsId, path: entry.path }, wsPath, isDir));
       if (!isDir) {
         const fileName = entry.path.split("/").pop() || entry.path;
         const localFilePath = resolveLocalWorkspaceFilePath(host, wsId, entry.path);
@@ -1367,7 +1344,7 @@ export const FilesPanel = memo(function FilesPanel({
           });
         }
       }
-      if (reveal) {
+      if (reveal && fullPath) {
         items.push({ label: t("ws.reveal"), icon: "revealFolder", run: () => reveal(fullPath) });
       }
       if (canWrite) {
@@ -2471,6 +2448,22 @@ const AgentStructure = memo(function AgentStructure({
           )}
         </div>
 
+        <div className="struct-hero-refs">
+          {entityCopyItems(api, { kind: "agent", agentId: a.id }).map((item) => (
+            <button
+              type="button"
+              key={item.label}
+              aria-label={item.label}
+              aria-description={item.preview}
+              data-tip={item.label}
+              onClick={item.run}
+            >
+              <Icon name={item.icon ?? "copyId"} cls="xs" />
+              <code dir="ltr">{item.preview}</code>
+              <Icon name="copy" cls="xs" />
+            </button>
+          ))}
+        </div>
         <div className="struct-hero-acts">
           <button
             type="button"
@@ -2768,6 +2761,7 @@ const AgentStructure = memo(function AgentStructure({
                   executor={currentNative.executor}
                   executorName={label.execName(currentNative.executor)}
                   nativeId={currentNative.nativeId}
+                  hostId={agentWs?.hostId ?? agentHostSource?.host?.id}
                   tag={nativeRole ?? (priorSessions.length > 0 ? t("right.sessionCurrent") : undefined)}
                   tagTone={nativeRole ? "muted" : "ok"}
                   active
@@ -2780,6 +2774,7 @@ const AgentStructure = memo(function AgentStructure({
                   executor={s.executor}
                   executorName={label.execName(s.executor)}
                   nativeId={s.nativeId}
+                  hostId={agentWs?.hostId ?? agentHostSource?.host?.id}
                   tag={s.resumable === false ? undefined : t("companion.session.resumable")}
                   tagTone="accent"
                   openHint={t("right.sessionOpenHint")}

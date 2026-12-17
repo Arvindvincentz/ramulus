@@ -4,6 +4,7 @@
 // - Rich inline surfaces: Lezer CodeBlock, scrollable RichTable, GitHub Alerts, lazy Mermaid,
 //   lazy KaTeX math (with currency/env-var guard), zero-script sandboxed HTML/SVG card,
 //   zero-CLS InlineImage (all 4 sources) and workspace clickable file:line links.
+
 import {
   extractProtocolEnvelopes,
   formatRamulusUri,
@@ -40,6 +41,8 @@ import {
 } from "react";
 import { type T, useOptionalT } from "./i18n.tsx";
 import { createInlineMathExtension, createRamulusMarked, matchInlineMathAtStart } from "./markdown-extensions.ts";
+import { copyIdItem, copyUriItem, fileCopyItems, pathCopyItem } from "./model/entity-copy.ts";
+import { fileReferenceUri, referenceRoot, resolveReferenceWorkspace } from "./model/file-reference.ts";
 import {
   buildEntityChipHtml,
   computeScopedEntitySignature,
@@ -53,7 +56,6 @@ import {
 } from "./model/ramulus-entities.ts";
 import { openRamulusUri } from "./model/ramulus-navigation.ts";
 import { WorkspaceFileLookupContext } from "./model/workspace-files.ts";
-import { copyClientText } from "./platform-io.ts";
 import type { ShellApi } from "./shell/api.ts";
 import { ShellContext } from "./shell/context.ts";
 import { hoverCard } from "./ui/HoverCard.tsx";
@@ -1232,11 +1234,51 @@ export function openEntityChipContextMenu(
   shellApi: ShellApi | null,
   activeWorkspaceId?: string | null,
   t?: T | null,
+  baseFilePath?: string,
 ): boolean {
   if (!shellApi) return false;
-  const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[data-ramulus-href]");
+  const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>(
+    "a[data-ramulus-href], a[data-file-path], a[data-tip-file], a[data-file-href], a[data-preview-link]",
+  );
   if (!anchor) return false;
-  const rawHref = anchor.getAttribute("data-ramulus-href");
+  let rawHref = anchor.getAttribute("data-ramulus-href");
+  if (!rawHref && activeWorkspaceId) {
+    const data = anchor.dataset;
+    if (data.filePath) {
+      rawHref = fileReferenceUri({
+        kind: "file",
+        workspaceId: data.fileWs || activeWorkspaceId,
+        path: data.filePath,
+        line: Number(data.fileLine) || undefined,
+        col: Number(data.fileCol) || undefined,
+        endLine: Number(data.fileEndLine) || undefined,
+        anchor: data.fileAnchor,
+      });
+    } else {
+      const state = shellApi.host.getState();
+      const target = resolveFileTarget({
+        href: data.fileHref || data.previewLink || anchor.getAttribute("href") || "",
+        activeWorkspaceId,
+        activeWorkspacePath: referenceRoot(state, activeWorkspaceId),
+        baseFilePath,
+        workspaces: state.workspaces,
+      });
+      if (target.kind === "workspace") {
+        rawHref = fileReferenceUri({ ...target, kind: "file" });
+      } else if (target.kind === "external-local") {
+        const located = hostFsLocation(target.absPath, activeWorkspaceId);
+        if (located)
+          rawHref = fileReferenceUri({
+            kind: "file",
+            ...located,
+            line: target.line,
+            col: target.col,
+            endLine: target.endLine,
+            anchor: target.anchor,
+          });
+      }
+    }
+  }
   if (!rawHref) return false;
   const parsedHref = parseRamulusUri(rawHref);
   const ramulusHref = parsedHref ? formatRamulusUri(parsedHref) : rawHref;
@@ -1244,43 +1286,60 @@ export function openEntityChipContextMenu(
   e.stopPropagation();
   const rawAttr = anchor.getAttribute("data-ramulus-id") || "";
   const kind = anchor.getAttribute("data-ramulus-kind") || "";
-  const rawId = rawAttr && kind !== "file" && kind !== "diff" ? unscopeIdentifier(rawAttr) : rawAttr;
-  const shortId = rawId.length > 18 ? `${rawId.slice(0, 10)}…${rawId.slice(-4)}` : rawId;
-  shellApi.overlays.menu(anchor, [
-    {
-      label: t ? t("entityChip.open") : "Open",
-      icon: "externalLink",
-      run: () => {
-        openRamulusUri(shellApi, ramulusHref, { activeWorkspaceId, beside: false });
+  const copyItems = () => {
+    if (parsedHref?.kind === "file" || parsedHref?.kind === "diff") {
+      const state = shellApi.host.getState();
+      const ws = parsedHref.workspaceId
+        ? resolveReferenceWorkspace(state, parsedHref.workspaceId, parsedHref.hostId)
+        : activeWorkspaceId;
+      return fileCopyItems(
+        shellApi,
+        ws ? { ...parsedHref, workspaceId: ws } : parsedHref,
+        ws ? referenceRoot(state, ws) : undefined,
+      );
+    }
+    if (parsedHref?.kind === "artifact") {
+      return [pathCopyItem(shellApi, parsedHref.target, false, ramulusHref), copyUriItem(shellApi, ramulusHref)];
+    }
+    const sensitive = parsedHref?.kind === "invite" || parsedHref?.kind === "pair" || parsedHref?.kind === "share";
+    const native = parsedHref?.kind === "session" && parsedHref.session.kind === "native";
+    const entityId =
+      parsedHref?.kind === "agent"
+        ? parsedHref.agentId
+        : parsedHref?.kind === "companion"
+          ? parsedHref.companionId
+          : null;
+    const nativeId =
+      native || (entityId && rawAttr !== entityId && (kind === "agent" || kind === "companion")) ? rawAttr : null;
+    const rawId = sensitive ? "" : nativeId ? entityId : rawAttr || entityId;
+    return [
+      ...(rawId ? [copyIdItem(shellApi, rawId, kind, ramulusHref)] : []),
+      copyUriItem(shellApi, ramulusHref),
+      ...(nativeId ? [copyIdItem(shellApi, nativeId, "native", native ? ramulusHref : undefined)] : []),
+    ];
+  };
+  shellApi.overlays.menu(
+    anchor,
+    [
+      {
+        label: t ? t("entityChip.open") : "Open",
+        icon: "externalLink",
+        run: () => {
+          openRamulusUri(shellApi, ramulusHref, { activeWorkspaceId, beside: false });
+        },
       },
-    },
-    {
-      label: t ? t("entityChip.openBeside") : "Open beside",
-      icon: "splitR",
-      run: () => {
-        openRamulusUri(shellApi, ramulusHref, { activeWorkspaceId, beside: true });
+      {
+        label: t ? t("entityChip.openBeside") : "Open beside",
+        icon: "splitR",
+        run: () => {
+          openRamulusUri(shellApi, ramulusHref, { activeWorkspaceId, beside: true });
+        },
       },
-    },
-    { sep: true },
-    ...(rawId
-      ? [
-          {
-            label: t ? t("entityChip.copyId", { id: shortId }) : `Copy ID (${shortId})`,
-            icon: "copyId" as const,
-            run: () => {
-              void copyClientText(rawId).then(() => shellApi.overlays.toast(rawId, { kind: "ok" }));
-            },
-          },
-        ]
-      : []),
-    {
-      label: t ? t("entityChip.copyLink") : "Copy ramulus:// link",
-      icon: "link",
-      run: () => {
-        void copyClientText(ramulusHref).then(() => shellApi.overlays.toast(ramulusHref, { kind: "ok" }));
-      },
-    },
-  ]);
+      { sep: true },
+      ...copyItems(),
+    ],
+    e.clientX || e.clientY ? { point: { x: e.clientX, y: e.clientY } } : {},
+  );
   return true;
 }
 
@@ -1351,7 +1410,7 @@ function normalizeChipForCopy(chip: Element): { plain: string; htmlReplacement: 
     a.setAttribute("href", cleanHref);
     a.setAttribute("data-ramulus-href", cleanHref);
     a.textContent = label;
-    const plain = kind === "file" ? label : label === cleanHref ? cleanHref : `[${label}](${cleanHref})`;
+    const plain = label === cleanHref ? cleanHref : `[${label}](${cleanHref})`;
     return { plain, htmlReplacement: a };
   }
   const fileHref = chip.getAttribute("data-file-href")?.trim() || "";
@@ -1664,6 +1723,11 @@ export function enhanceRenderedHtml(
       /(^|<(?:p|li|br\s*\/?|h[1-6]|td|th|blockquote|div)(?:\s[^>]*)?>)((?:\s|<(?:strong|b|em|i|del|s|mark)(?:\s[^>]*)?>)*)(<a\b[^>]*\bclass=")([^"]*\binline-material\b[^"]*)(")/gi,
       (full, boundary: string, prefix: string, open: string, cls: string, close: string) =>
         cls.includes("is-leading") ? full : `${boundary}${prefix}${open}${cls} is-leading${close}`,
+    );
+    // An inline-flex chip is an atomic line break opportunity. Keep its trailing punctuation with it.
+    out = out.replace(
+      /(<a\b[^>]*\bdata-ramulus-href="[^"]+"[^>]*>(?:[^<]|<(?!\/a>))*<\/a>)([。，、；：！？,.!?;:])/gi,
+      '<span class="im-tail">$1$2</span>',
     );
   }
 

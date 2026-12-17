@@ -1,15 +1,18 @@
 // Unified cross-surface navigator for `ramulus://` URIs, Native Session IDs, `artifact:` links,
 // and Companion/Orchestration references across Workbench, Companion, History, Spec, Plans, Computer,
 // and Settings.
+
 import type { HostStore } from "@ramulus/client";
 import {
   type CompanionArtifact,
   type CompanionMessageRef,
   companionFsWorkspaceId,
   companionMessageRefToRamulusUri,
+  extractHostIdFromScopeKey,
   isCompanionFsWorkspaceId,
   parseRamulusUri,
   type RamulusUriTarget,
+  splitHostScope,
   unscopeIdentifier,
 } from "@ramulus/core";
 import { resolveCompanionFromList, toCompanionRef } from "../companion/companion-ref.ts";
@@ -19,72 +22,43 @@ import { useSpecUi } from "../destinations/spec/store.ts";
 import type { OpenBesideOption, ShellApi } from "../shell/api.ts";
 import { agentKey, browserKey, computerKey, diffKey, fileKey, graphKey, termKey } from "../workbench/keys.ts";
 import { requestFileJump } from "../workbench/model/file-sessions.ts";
-import { parsePathWithLocation } from "../workbench/rich/workspace-href.ts";
+import { resolveReferenceWorkspace } from "./file-reference.ts";
 import { lookupNativeSession } from "./native-sessions.ts";
 import { nativeSessionsForNavigation } from "./ramulus-entities.ts";
 
+// HostDirectory scopes contain [hostId, epoch, grantId]. Only the first part belongs in a link.
+function matchesId(id: string, requested: string, hostId?: string, localHostId?: string) {
+  if (id !== requested && unscopeIdentifier(id) !== requested) return false;
+  if (!hostId) return true;
+  const scope = splitHostScope(id).sourceKey;
+  return (extractHostIdFromScopeKey(scope) ?? localHostId) === hostId;
+}
+
 export function findDeepLinkAgent(store: HostStore, agentId: string, hostId?: string) {
-  const agents = store.getState().agents;
-  const rawAgentId = unscopeIdentifier(agentId);
-  const exact = agents.find((a) => a.id === agentId);
-  if (exact) return exact;
-  if (hostId) {
-    const directScoped = agents.find((a) => a.id === `${hostId}~${rawAgentId}`);
-    if (directScoped) return directScoped;
-  }
-  const suffix = `~${encodeURIComponent(rawAgentId)}`;
-  const matches = agents.filter(
-    (a) => a.id === rawAgentId || a.id.endsWith(suffix) || unscopeIdentifier(a.id) === rawAgentId,
-  );
-  if (matches.length === 0) return undefined;
-  if (hostId) {
-    const byHost = matches.find((a) => {
-      const src = store.directory?.sourceForWorkspace(a.workspaceId);
-      const ws = store.getState().workspaces.find((w) => w.id === a.workspaceId);
-      return src?.key === hostId || src?.host?.id === hostId || ws?.hostId === hostId;
-    });
-    if (byHost) return byHost;
-  }
-  return matches[0];
+  const { agents, workspaces, host } = store.getState();
+  return agents.find((a) => {
+    if (!matchesId(a.id, agentId)) return false;
+    if (!hostId) return true;
+    const owner =
+      workspaces.find((w) => w.id === a.workspaceId)?.hostId ??
+      store.directory?.sourceForWorkspace(a.workspaceId)?.host?.id;
+    return matchesId(a.id, agentId, hostId, owner ?? host?.id);
+  });
 }
 
 export function findDeepLinkCompanion(store: HostStore, companionId: string, hostId?: string) {
   const st = store.getState();
   const companions = st.allCompanions ?? st.companions ?? [];
-  const exact = companions.find((p) => p.companionId === companionId && (!hostId || p.hostId === hostId));
-  if (exact) return exact;
-  const suffix = `~${encodeURIComponent(companionId)}`;
-  const matches = companions.filter(
+  return companions.find(
     (p) =>
-      p.companionId === companionId ||
-      p.companionId.endsWith(suffix) ||
-      unscopeIdentifier(p.companionId) === companionId,
+      matchesId(p.companionId, companionId, hostId, p.hostId) ||
+      (p.slug === companionId && (!hostId || p.hostId === hostId)),
   );
-  if (matches.length === 0) return undefined;
-  if (hostId) {
-    const byHost = matches.find((p) => p.hostId === hostId);
-    if (byHost) return byHost;
-  }
-  return matches[0];
 }
 
 export function findDeepLinkSchedule(store: HostStore, scheduleId: string, hostId?: string) {
-  const schedules = store.getState().schedules ?? [];
-  const exact = schedules.find((s) => s.id === scheduleId);
-  if (exact) return exact;
-  const suffix = `~${encodeURIComponent(scheduleId)}`;
-  const matches = schedules.filter(
-    (s) => s.id === scheduleId || s.id.endsWith(suffix) || unscopeIdentifier(s.id) === scheduleId,
-  );
-  if (matches.length === 0) return undefined;
-  if (hostId) {
-    const byHost = matches.find((s) => {
-      const src = s.workspaceId ? store.directory?.sourceForWorkspace(s.workspaceId) : undefined;
-      return src?.key === hostId || src?.host?.id === hostId;
-    });
-    if (byHost) return byHost;
-  }
-  return matches[0];
+  const state = store.getState();
+  return state.schedules?.find((s) => matchesId(s.id, scheduleId, hostId, state.host?.id));
 }
 
 function openFileTabDirect(
@@ -100,13 +74,10 @@ function openFileTabDirect(
     preferCompanionStage?: boolean | undefined;
   },
 ): void {
-  const parsed = parsePathWithLocation(opts.path);
-  const cleanPath = parsed.path.replace(/^(?:\.\/)+/, "").replace(/^\/+/, "");
+  // The URI parser already decoded the path and separated the fragment. A literal # or % belongs to the filename.
+  const cleanPath = opts.path.replace(/^(?:\.\/)+/, "").replace(/^\/+/, "");
   if (!cleanPath) return;
-  const line = opts.line ?? parsed.location.line;
-  const col = opts.col ?? parsed.location.col;
-  const endLine = opts.endLine ?? parsed.location.endLine;
-  const anchor = opts.anchor ?? parsed.location.anchor;
+  const { line, col, endLine, anchor } = opts;
   if (line !== undefined || anchor) {
     requestFileJump(opts.workspaceId, cleanPath, { line, col, endLine, anchor });
   }
@@ -144,9 +115,14 @@ export function openRamulusUri(
   const besideOpt: OpenBesideOption =
     opts.beside !== undefined ? opts.beside : opts.paneId ? { paneId: opts.paneId } : true;
 
+  const missingTarget = () => {
+    api.overlays.toast(api.t("err.notFound"), { kind: "err" });
+    return true;
+  };
   switch (target.kind) {
     case "agent": {
       const matched = findDeepLinkAgent(store, target.agentId, target.hostId);
+      if (target.hostId && !matched) return missingTarget();
       api.openTab(agentKey(matched?.id ?? target.agentId), { dest: stageDest, beside: besideOpt });
       return true;
     }
@@ -192,8 +168,8 @@ export function openRamulusUri(
     }
 
     case "workspace": {
-      const rawWsId = unscopeIdentifier(target.workspaceId);
-      const ws = state.workspaces.find((w) => w.id === target.workspaceId || unscopeIdentifier(w.id) === rawWsId);
+      const ws = state.workspaces.find((w) => matchesId(w.id, target.workspaceId, target.hostId, w.hostId));
+      if (target.hostId && !ws) return missingTarget();
       const targetWsId = ws?.id ?? target.workspaceId;
       const targetAgent = state.agents.find((a) => a.workspaceId === targetWsId && !a.archived && !a.parentId);
       if (targetAgent) {
@@ -208,30 +184,29 @@ export function openRamulusUri(
     }
 
     case "project": {
-      const rawPid = unscopeIdentifier(target.projectId);
-      const proj = state.projects.find((p) => p.id === target.projectId || unscopeIdentifier(p.id) === rawPid);
+      const proj = state.projects.find((p) => matchesId(p.id, target.projectId, target.hostId, state.host?.id));
+      if (target.hostId && !proj) return missingTarget();
       api.openTab(`project:${proj?.id ?? target.projectId}`, { dest: stageDest, beside: besideOpt });
       return true;
     }
 
     case "coordination": {
-      const rawCoordId = unscopeIdentifier(target.coordinationId);
       const matchedCoord =
-        state.assignments?.find(
-          (a) => a.coordinationId === target.coordinationId || unscopeIdentifier(a.coordinationId) === rawCoordId,
+        state.assignments?.find((a) =>
+          matchesId(a.coordinationId, target.coordinationId, target.hostId, state.host?.id),
         )?.coordinationId ??
         state.agents.find(
-          (a) =>
-            a.coordinationId &&
-            (a.coordinationId === target.coordinationId || unscopeIdentifier(a.coordinationId) === rawCoordId),
+          (a) => a.coordinationId && matchesId(a.coordinationId, target.coordinationId, target.hostId, state.host?.id),
         )?.coordinationId;
+      if (target.hostId && !matchedCoord) return missingTarget();
       api.openTab(graphKey(matchedCoord ?? target.coordinationId), { dest: stageDest, beside: besideOpt });
       return true;
     }
 
     case "assignment": {
-      const rawId = unscopeIdentifier(target.assignmentId);
-      const asgn = state.assignments?.find((a) => a.id === target.assignmentId || unscopeIdentifier(a.id) === rawId);
+      const asgn = state.assignments?.find((item) =>
+        matchesId(item.id, target.assignmentId, target.hostId, state.host?.id),
+      );
       if (asgn?.toAgent?.agentId) {
         const matched = findDeepLinkAgent(store, asgn.toAgent.agentId, asgn.targetHostId);
         api.openTab(agentKey(matched?.id ?? asgn.toAgent.agentId), { dest: stageDest, beside: besideOpt });
@@ -245,22 +220,26 @@ export function openRamulusUri(
     }
 
     case "report": {
-      const rawId = unscopeIdentifier(target.reportId);
-      const rep = state.reports?.find((r) => r.id === target.reportId || unscopeIdentifier(r.id) === rawId);
+      const rep = state.reports?.find((item) => matchesId(item.id, target.reportId, target.hostId, state.host?.id));
       if (rep?.agentId) {
         const matched = findDeepLinkAgent(store, rep.agentId);
         api.openTab(agentKey(matched?.id ?? rep.agentId), { dest: stageDest, beside: besideOpt });
       } else if (rep?.coordinationId) {
         api.openTab(graphKey(rep.coordinationId), { dest: stageDest, beside: besideOpt });
       } else if (target.assignmentId) {
-        return openRamulusUri(api, { kind: "assignment", assignmentId: target.assignmentId }, opts);
+        return openRamulusUri(
+          api,
+          { kind: "assignment", assignmentId: target.assignmentId, hostId: target.hostId },
+          opts,
+        );
       }
       return true;
     }
 
     case "question": {
-      const rawId = unscopeIdentifier(target.questionId);
-      const xq = state.crossQuestions?.find((q) => q.id === target.questionId || unscopeIdentifier(q.id) === rawId);
+      const xq = state.crossQuestions?.find((item) =>
+        matchesId(item.id, target.questionId, target.hostId, state.host?.id),
+      );
       if (xq?.toAgent?.agentId) {
         const matched = findDeepLinkAgent(store, xq.toAgent.agentId, xq.toAgent.hostId);
         api.openTab(agentKey(matched?.id ?? xq.toAgent.agentId), { dest: stageDest, beside: besideOpt });
@@ -271,8 +250,9 @@ export function openRamulusUri(
     }
 
     case "worktree_op": {
-      const rawId = unscopeIdentifier(target.operationId);
-      const op = state.worktreeOps?.find((o) => o.id === target.operationId || unscopeIdentifier(o.id) === rawId);
+      const op = state.worktreeOps?.find((item) =>
+        matchesId(item.id, target.operationId, target.hostId, state.host?.id),
+      );
       if (op?.workspaceId) {
         return openRamulusUri(api, { kind: "workspace", workspaceId: op.workspaceId }, opts);
       }
@@ -281,16 +261,12 @@ export function openRamulusUri(
 
     case "companion": {
       const companions = state.allCompanions ?? state.companions ?? [];
+      const requested = target.companionId
+        ? findDeepLinkCompanion(store, target.companionId, target.hostId)
+        : undefined;
+      if (target.hostId && target.companionId && !requested) return missingTarget();
       const matched =
-        (target.companionId
-          ? companions.find(
-              (p) =>
-                (p.companionId === target.companionId ||
-                  p.slug === target.companionId ||
-                  unscopeIdentifier(p.companionId) === target.companionId) &&
-                (!target.hostId || p.hostId === target.hostId),
-            )
-          : null) ??
+        requested ??
         resolveCompanionFromList(companions, api.ui.getState().selectedCompanionRef, state.primaryCompanionId);
       if (matched) {
         api.ui.getState().set(() => ({ selectedCompanionRef: toCompanionRef(matched) }));
@@ -312,9 +288,9 @@ export function openRamulusUri(
     case "spec": {
       const su = useSpecUi.getState();
       if (target.specId) {
-        const sp = state.specs?.find(
-          (s) => s.id === target.specId || unscopeIdentifier(s.id) === unscopeIdentifier(target.specId ?? ""),
-        );
+        const specId = target.specId;
+        const sp = state.specs?.find((s) => matchesId(s.id, specId, target.hostId, state.host?.id));
+        if (target.hostId && !sp) return missingTarget();
         su.selectSpec(sp?.id ?? target.specId, target.relPath ?? null);
       } else if (target.relPath) {
         su.selectFile(target.relPath);
@@ -326,6 +302,7 @@ export function openRamulusUri(
     case "plan": {
       if (target.scheduleId) {
         const matched = findDeepLinkSchedule(store, unscopeIdentifier(target.scheduleId), target.hostId);
+        if (target.hostId && !matched) return missingTarget();
         api.openTab(`schedule:${matched?.id ?? target.scheduleId}`, { dest: "plans", beside: besideOpt });
       } else {
         api.go("plans");
@@ -334,39 +311,33 @@ export function openRamulusUri(
     }
 
     case "run": {
-      const rawRunId = unscopeIdentifier(target.runId);
-      const matchedRun = state.runs?.find((r) => r.id === target.runId || unscopeIdentifier(r.id) === rawRunId);
+      const matchedRun = state.runs?.find((r) => matchesId(r.id, target.runId, target.hostId, state.host?.id));
+      if (target.hostId && !matchedRun) return missingTarget();
       api.openTab(`run:${matchedRun?.id ?? target.runId}`, { dest: "plans", beside: besideOpt });
       return true;
     }
 
     case "computer": {
-      const rawSessionId = unscopeIdentifier(target.sessionId);
-      const matchedCs = state.computerSessions?.find(
-        (c) => c.id === target.sessionId || unscopeIdentifier(c.id) === rawSessionId,
+      const matchedCs = state.computerSessions?.find((x) =>
+        matchesId(x.id, target.sessionId, target.hostId, state.host?.id),
       );
+      if (target.hostId && !matchedCs) return missingTarget();
       if (matchedCs?.workspaceId && !stayInCompanion) api.setWs(matchedCs.workspaceId);
       api.openTab(computerKey(matchedCs?.id ?? target.sessionId), { dest: stageDest, beside: besideOpt });
       return true;
     }
 
     case "terminal": {
-      const tm = store
-        .getState()
-        .terminals?.find(
-          (x) => x.id === target.terminalId || unscopeIdentifier(x.id) === unscopeIdentifier(target.terminalId),
-        );
+      const tm = state.terminals?.find((x) => matchesId(x.id, target.terminalId, target.hostId, state.host?.id));
+      if (target.hostId && !tm) return missingTarget();
       if (tm?.workspaceId && !stayInCompanion) api.setWs(tm.workspaceId);
       api.openTab(termKey(tm?.id ?? target.terminalId), { dest: stageDest, beside: besideOpt });
       return true;
     }
 
     case "browser": {
-      const br = store
-        .getState()
-        .browserSessions?.find(
-          (x) => x.id === target.sessionId || unscopeIdentifier(x.id) === unscopeIdentifier(target.sessionId),
-        );
+      const br = state.browserSessions?.find((x) => matchesId(x.id, target.sessionId, target.hostId, state.host?.id));
+      if (target.hostId && !br) return missingTarget();
       if (br?.workspaceId && !stayInCompanion) api.setWs(br.workspaceId);
       api.openTab(browserKey(br?.id ?? target.sessionId), { dest: stageDest, beside: besideOpt });
       return true;
@@ -388,6 +359,7 @@ export function openRamulusUri(
       // Fallback: check Companion artifact maps across active Companions
       const allCompanions = state.allCompanions ?? state.companions ?? [];
       for (const companion of allCompanions) {
+        if (target.companionId && unscopeIdentifier(companion.companionId) !== target.companionId) continue;
         const list = state.companionArtifacts?.[companion.companionId] ?? [];
         const found = list.find((a) => a.name.toLowerCase() === needle || a.artifactId.toLowerCase() === needle);
         if (found) {
@@ -410,7 +382,10 @@ export function openRamulusUri(
     }
 
     case "file": {
-      const wsId = target.workspaceId ?? opts.activeWorkspaceId;
+      const wsId = target.workspaceId
+        ? resolveReferenceWorkspace(state, target.workspaceId, target.hostId)
+        : opts.activeWorkspaceId;
+      if (target.hostId && !wsId) return missingTarget();
       if (wsId) {
         openFileTabDirect(api, {
           workspaceId: wsId,
@@ -443,7 +418,9 @@ export function openRamulusUri(
     }
 
     case "diff": {
-      api.openTab(diffKey(target.workspaceId, target.area ?? "unstaged", target.path ?? ""), {
+      const workspaceId = resolveReferenceWorkspace(state, target.workspaceId, target.hostId);
+      if (!workspaceId) return missingTarget();
+      api.openTab(diffKey(workspaceId, target.area ?? "unstaged", target.path ?? ""), {
         dest: stageDest,
         beside: besideOpt,
       });

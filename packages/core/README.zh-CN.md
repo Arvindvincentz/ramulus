@@ -94,6 +94,10 @@ Computer 统计信封可连同守护进程的输出帧率一起携带采集与�
 
 GenUI 契约（`genui.ts`、`genui-stream.ts`）定义归属 Host 的内联可视化界面元数据、限额（`512 KiB`，每条消息最多 8 个界面）、离线运行库 ID（`chart`、`d3`、`katex`、`marked`、`react`、`three`）、`::genui{...}` 指令的格式化与解析，以及线性流式 HTML/CSS/SVG 稳定化（`stabilizeStreamingHtml`、`stabilizeStreamingSvg`、`extractCompleteCssPrefix`）与结构完整性校验（`checkGenuiCompleteness`）。
 
+工作区、项目、编排、终端、浏览器、电脑会话、Spec、计划和运行记录的 URI 通过 `host` 查询参数保留显式指定的 `hostId`。未指定 Host 的链接格式不变。复制的资源 ID 属于对应 Host，共享链接不包含目录的数据版本或授权 ID。
+
+文件和差异链接保留工作区和可选的 Host。文件链接中的 `#L18C7-L26` 表示从第 18 行第 7 列到第 26 行。交付物链接保留 Companion ID。路径中的空格、括号和非 ASCII 字符经过编码后可还原。
+
 统一标识符与标记规则（`identifiers.ts`）定义内置执行器 ID、多 Host `<source>~<encoded>` 作用域辅助函数、Ramulus 与原生会话 ID 解析/格式化（支持 `custom:<slug>` 执行器及冒号/斜杠）、带前缀实体分类、规范 `ramulus://` / `artifact:` URI 解析/格式化、通用 `::directive{...}` 解析、代码块围栏安全的协议信封扫描（`<ramulus-*>`、`<carried_context>`、`<system-reminder>`、`<!-- ramulus:human:start -->`），以及单一来源的纯文本/朗读/预览/富文本导出降级规则。参见 [标识符与引用](../../docs/zh-CN/architecture/identifiers-and-references.md)。
 
 容错读模型解码（`text-bounds.ts`、`resilience.ts`）为 Host 投影元数据（`AssignmentBlockerDetail`、`CompanionStreamPhase`、`ComputerTarget`、`CompanionPendingPermission`、`CompanionTurn`、`NotificationRecord`、`BrowserSession`、`Agent.pendingNativeTitle`）提供 UTF-16 代理对安全的有界显示截断，并提供分层故障隔离解码器（`parseSnapshotResilient`、`parseHostEventResilient`、`parseConversationResilient`），在保持对 Tier-A 结构身份/游标字段和调用方写入命令严格校验的前提下，对单个畸形记录进行挽救或隔离。

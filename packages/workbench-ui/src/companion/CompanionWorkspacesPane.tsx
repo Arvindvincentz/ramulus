@@ -2,6 +2,7 @@
 // Centers Companion as the subject while giving direct access to this Host's Projects, Git Worktree families,
 // grouped workspace access grants (Read & write / Read-only / Not authorized), live Agents, Files, and Changes —
 // opening files, diffs, and Agents directly inside Companion's Stage beside Companion Talk.
+
 import {
   type Agent,
   type CompanionDefaultWorkspacePolicy,
@@ -16,6 +17,7 @@ import { formatUserError } from "../errors.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { AgentMark, Icon } from "../icons.tsx";
+import { agentCopyItems, entityCopyItems } from "../model/entity-copy.ts";
 import { agentForList, agentStatusFilter, compareAgents, formatWorkspacePath } from "../model/tree.ts";
 import { draftKey, keyType } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
@@ -380,8 +382,10 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
           icon: "panels",
           run: () => openWorkspaceInWorkbench(ws),
         },
+        ...entityCopyItems(api, { kind: "workspace", workspaceId: ws.id }),
         {
-          label: t("file.copyPath"),
+          label: t("file.copyFullPath"),
+          preview: ws.path,
           icon: "copy",
           run: () =>
             void writeClipboardText(ws.path).then((ok) => {
@@ -628,6 +632,8 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
                                         disabled: companion.status === "archived",
                                         run: () => mentionAgent(rawAgent, ws, true),
                                       },
+                                      { sep: true },
+                                      ...agentCopyItems(api, rawAgent),
                                       { sep: true },
                                       {
                                         label: t("companion.ws.openInWorkbench"),

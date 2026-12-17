@@ -1,6 +1,7 @@
 // Full-featured CodeMirror 6 source editor and viewer with zero-echo draft syncing,
 // RAF-coalesced cursor metrics, large-file smooth-scrolling guard, undo/redo, code folding,
 // bracket matching, search & replace, go-to-line, selection-to-Agent handoff and Markdown quick-format bar.
+
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import {
   defaultKeymap,
@@ -72,6 +73,7 @@ import {
   buildSelectionTargetMenuItems,
   type SelectionAnchorRect,
   SelectionHandoffBar,
+  selectionCopyItems,
 } from "./SelectionHandoffBar.tsx";
 import {
   getLoadedLanguageForPath,
@@ -1069,11 +1071,6 @@ export default function SourcePreview({
         },
         onOpenAnnotate: () => setAnnotateSeq((n) => n + 1),
         onOpenQuickAsk: () => setQuickAskSeq((n) => n + 1),
-        onCopyRef: () => {
-          void writeClipboardText(copyRef).then((ok) => {
-            if (ok) shell.overlays.toast(t("sel.refCopied", { ref: copyRef }), { kind: "ok", ms: 2000 });
-          });
-        },
         includeAuxiliary: true,
       });
       const defTarget = resolved.defaultTarget;
@@ -1088,16 +1085,7 @@ export default function SourcePreview({
             });
           },
         },
-        {
-          label: t("sel.copyRef"),
-          sub: copyRef,
-          icon: "copyPath",
-          run: () => {
-            void writeClipboardText(copyRef).then((ok) => {
-              if (ok) shell.overlays.toast(t("sel.refCopied", { ref: copyRef }), { kind: "ok", ms: 2000 });
-            });
-          },
-        },
+        ...selectionCopyItems(shell, selectionPayload),
         { sep: true },
         {
           label: t("sel.addTo", { target: shortTargetLabel(defTarget, t) }),

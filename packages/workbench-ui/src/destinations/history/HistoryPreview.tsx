@@ -1,5 +1,6 @@
 // Zero-side-effect read-only preview panel for Ramulus conversation history.
 // Adapts cleanly across Desktop split pane, Tablet slide-over `.set-sheet`, and Mobile Master–Detail.
+
 import {
   computeHighlightRanges,
   type HistorySessionSummary,
@@ -13,6 +14,7 @@ import type { T } from "../../i18n.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { ExecLogo, Glyph, Icon } from "../../icons.tsx";
 import { type FileOpenTargetOptions, Markdown } from "../../markdown.tsx";
+import { historyCopyItems } from "../../model/entity-copy.ts";
 import { useShell } from "../../shell/context.ts";
 import { Collapsible } from "../../ui/Collapsible.tsx";
 import { foldSubmenu, type MenuItem, useOverlays } from "../../ui/overlays.tsx";
@@ -1031,6 +1033,8 @@ export function HistoryPreview({
         disabled: actionBusy,
         run: () => void runAction(() => actions.handOff(session)),
       },
+      { sep: true },
+      ...historyCopyItems(api, session),
       ...foldSubmenu(t("chat.export"), "download", [
         {
           label: t("history.preview.exportMd"),
@@ -1154,9 +1158,11 @@ export function HistoryPreview({
           {costStr ? <span className="num">{costStr}</span> : null}
           {session.nativeRef ? (
             <SessionIdBadge
+              compact
               executor={session.nativeRef.executor}
               executorName={execName}
               nativeId={session.nativeRef.nativeId}
+              hostId={session.hostId}
               tag={t("history.badge.linkedNative")}
             />
           ) : null}

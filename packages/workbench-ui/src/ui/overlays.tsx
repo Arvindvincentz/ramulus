@@ -33,6 +33,8 @@ export interface MenuItem {
   kbd?: string | undefined;
   /** Right-aligned hint (e.g. a count). */
   r?: string;
+  /** Full, wrapping value shown alongside an action without changing its accessible name. */
+  preview?: string;
   run?: () => void;
   /** true, or the reason it is unavailable (shown as the item's subline). */
   disabled?: boolean | string;
@@ -847,6 +849,7 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
             aria-haspopup={hasSubmenu ? "menu" : undefined}
             aria-disabled={it.disabled ? true : undefined}
             title={reason || undefined}
+            aria-description={it.preview}
             onKeyDown={(e) => {
               if (trail.length > 0 && (e.key === "ArrowLeft" || e.key === "Backspace")) {
                 e.preventDefault();
@@ -872,16 +875,25 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
             }}
           >
             {it.icon ? <Icon name={it.icon} cls="sm" /> : it.mark}
-            <span className={sub ? "ot" : "grow ell"}>
-              {sub ? (
-                <>
-                  <b>{it.label}</b>
-                  <small>{sub}</small>
-                </>
-              ) : (
-                it.label
-              )}
-            </span>
+            {it.preview ? (
+              <span className="mi-value">
+                <span>{it.label}</span>
+                <code dir="ltr" aria-hidden="true">
+                  {it.preview}
+                </code>
+              </span>
+            ) : (
+              <span className={sub ? "ot" : "grow ell"}>
+                {sub ? (
+                  <>
+                    <b>{it.label}</b>
+                    <small>{sub}</small>
+                  </>
+                ) : (
+                  it.label
+                )}
+              </span>
+            )}
             {it.kbd ? <Kbd k={it.kbd} /> : null}
             {it.checked !== undefined ? <Icon name="check" cls="sm ck" /> : null}
             {it.r ? <span className="r">{it.r}</span> : null}
@@ -1851,7 +1863,13 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     return {
       popover,
       menu: (anchor, items, opts = {}) =>
-        popover(anchor, (close) => <MenuBody items={items} close={close} />, { ...opts, role: "menu" }),
+        popover(anchor, (close) => <MenuBody items={items} close={close} />, {
+          ...(items.some((it) => it.preview)
+            ? { cls: "menu-with-previews", ...(opts.point ? { side: "right" as const } : {}) }
+            : {}),
+          ...opts,
+          role: "menu",
+        }),
       dialog: (render, opts) => {
         const id = ids.current++;
         setStack((s) => [...s, { kind: "dlg", id, opts, render }]);

@@ -467,7 +467,7 @@ export type RamulusUriTarget =
   | { kind: "worktree_op"; operationId: string; hostId?: string | undefined }
   | { kind: "companion"; companionId: string; hostId?: string | undefined }
   | { kind: "matter"; slugOrId: string; companionId?: string | undefined; hostId?: string | undefined }
-  | { kind: "spec"; specId?: string | undefined; relPath?: string | undefined }
+  | { kind: "spec"; specId?: string | undefined; relPath?: string | undefined; hostId?: string | undefined }
   | { kind: "plan"; scheduleId?: string | undefined; hostId?: string | undefined }
   | { kind: "run"; runId: string; scheduleId?: string | undefined; hostId?: string | undefined }
   | { kind: "computer"; sessionId: string; hostId?: string | undefined }
@@ -476,6 +476,7 @@ export type RamulusUriTarget =
   | { kind: "artifact"; target: string; companionId?: string | undefined }
   | {
       kind: "file";
+      hostId?: string | undefined;
       workspaceId?: string | undefined;
       path: string;
       line?: number | undefined;
@@ -483,7 +484,13 @@ export type RamulusUriTarget =
       col?: number | undefined;
       anchor?: string | undefined;
     }
-  | { kind: "diff"; workspaceId: string; path?: string | undefined; area?: "staged" | "unstaged" | undefined }
+  | {
+      kind: "diff";
+      workspaceId: string;
+      hostId?: string | undefined;
+      path?: string | undefined;
+      area?: "staged" | "unstaged" | undefined;
+    }
   | { kind: "host"; hostId: string; agentId?: string | undefined; companionId?: string | undefined }
   | { kind: "pair"; code: string }
   | { kind: "invite"; invite: string; raw: string }
@@ -747,34 +754,18 @@ export function parseRamulusUri(raw: string): RamulusUriTarget | null {
     case "spec": {
       const legacyChange = parsed.searchParams.get("change") || parsed.searchParams.get("changeId") || undefined;
       const specQuery = parsed.searchParams.get("spec") || parsed.searchParams.get("specId") || legacyChange;
-      if (parts.length >= 2) {
-        if (parts[0]?.startsWith("spc-")) {
-          return {
-            kind: "spec",
-            specId: parts[0],
-            relPath: parts.slice(1).join("/"),
-          };
-        }
-        // Tolerate legacy `ramulus://spec/ks-1/<relPath>?change=spc-1` links.
-        return {
-          kind: "spec",
-          ...(specQuery ? { specId: specQuery } : {}),
-          relPath: parts.slice(1).join("/"),
-        };
-      }
-      if (parts[0]) {
-        if (parts[0].startsWith("spc-")) {
-          return { kind: "spec", specId: parts[0] };
-        }
-        return {
-          kind: "spec",
-          ...(specQuery ? { specId: specQuery } : { specId: parts[0] }),
-        };
-      }
-      if (specQuery) {
-        return { kind: "spec", specId: specQuery };
-      }
-      return null;
+      // Legacy source links identify the change in ?change= rather than in the first segment.
+      const specId = parts[0]?.startsWith("spc-")
+        ? parts[0]
+        : (specQuery ?? (parts.length === 1 ? parts[0] : undefined));
+      const relPath = parts.length >= 2 ? parts.slice(1).join("/") : undefined;
+      if (!specId && !relPath) return null;
+      return {
+        kind: "spec",
+        ...(specId ? { specId } : {}),
+        ...(relPath ? { relPath } : {}),
+        ...(hostQuery ? { hostId: hostQuery } : {}),
+      };
     }
 
     case "plan":
@@ -853,22 +844,25 @@ export function parseRamulusUri(raw: string): RamulusUriTarget | null {
         parts.length >= 2 &&
         (parts[0].startsWith("w-") ||
           parts[0].startsWith("companionfs_") ||
+          parts[0].startsWith("specfs_") ||
           parts[0].startsWith("hostfs_") ||
           parts[0].includes("~"))
       ) {
-        workspaceId = unscopeIdentifier(parts[0]);
+        workspaceId = parts[0];
         filePath = parts.slice(1).join("/");
       } else {
-        workspaceId = workspaceId ? unscopeIdentifier(workspaceId) : undefined;
         filePath = parts.join("/");
       }
       if (!filePath) return null;
+      const unwrapped = workspaceId ? unwrapScopedPart(workspaceId) : null;
+      const resolvedHost = hostQuery ?? unwrapped?.hostId;
       const line = qLine ?? hashLoc.line;
       const endLine = qEnd ?? hashLoc.endLine;
       const col = qCol ?? hashLoc.col;
       return {
         kind: "file",
-        ...(workspaceId ? { workspaceId } : {}),
+        ...(unwrapped ? { workspaceId: unwrapped.rawId } : {}),
+        ...(resolvedHost ? { hostId: resolvedHost } : {}),
         path: filePath,
         ...(line !== undefined ? { line } : {}),
         ...(endLine !== undefined ? { endLine } : {}),
@@ -881,9 +875,12 @@ export function parseRamulusUri(raw: string): RamulusUriTarget | null {
       if (!parts[0]) return null;
       const rawArea = parsed.searchParams.get("area");
       const area = rawArea === "staged" || rawArea === "unstaged" ? rawArea : undefined;
+      const unwrapped = unwrapScopedPart(parts[0]);
+      const resolvedHost = hostQuery ?? unwrapped.hostId;
       return {
         kind: "diff",
-        workspaceId: parts[0],
+        workspaceId: unwrapped.rawId,
+        ...(resolvedHost ? { hostId: resolvedHost } : {}),
         ...(parts.length >= 2 ? { path: parts.slice(1).join("/") } : {}),
         ...(area ? { area } : {}),
       };
@@ -930,10 +927,20 @@ export function isSafeRamulusHref(raw: string): boolean {
   return parseRamulusUri(raw) !== null;
 }
 
+// Keep filenames containing Markdown delimiters intact in bare and labeled links.
+function encodeUriPathSegment(segment: string): string {
+  return encodeURIComponent(segment).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 /** Formats a typed `RamulusUriTarget` into its canonical `ramulus://` URI string. */
 export function formatRamulusUri(target: RamulusUriTarget): string {
   const cleanId = (value: string) => unscopeIdentifier(value);
   const cleanHost = (value: string) => extractHostIdFromScopeKey(value) ?? value;
+  // Preserve an explicit Host on routes whose parser accepts ?host=. Never serialize a directory scope.
+  const withHost = (uri: string) => {
+    if (!("hostId" in target) || !target.hostId) return uri;
+    return `${uri}${uri.includes("?") ? "&" : "?"}host=${encodeURIComponent(cleanHost(target.hostId))}`;
+  };
 
   switch (target.kind) {
     case "agent": {
@@ -948,25 +955,27 @@ export function formatRamulusUri(target: RamulusUriTarget): string {
         ? formatRamulusSessionUri(target.session.agentId, target.session.hostId)
         : formatNativeSessionUri(target.session.executor, target.session.nativeId, target.session.hostId);
     case "workspace":
-      return `ramulus://workspace/${encodeURIComponent(cleanId(target.workspaceId))}`;
+      return withHost(`ramulus://workspace/${encodeURIComponent(cleanId(target.workspaceId))}`);
     case "project":
-      return `ramulus://project/${encodeURIComponent(cleanId(target.projectId))}`;
+      return withHost(`ramulus://project/${encodeURIComponent(cleanId(target.projectId))}`);
     case "coordination":
-      return `ramulus://coordination/${encodeURIComponent(cleanId(target.coordinationId))}`;
+      return withHost(`ramulus://coordination/${encodeURIComponent(cleanId(target.coordinationId))}`);
     case "assignment": {
       const base = `ramulus://assignment/${encodeURIComponent(cleanId(target.assignmentId))}`;
-      return target.coordinationId
-        ? `${base}?coordination=${encodeURIComponent(cleanId(target.coordinationId))}`
-        : base;
+      return withHost(
+        target.coordinationId ? `${base}?coordination=${encodeURIComponent(cleanId(target.coordinationId))}` : base,
+      );
     }
     case "report": {
       const base = `ramulus://report/${encodeURIComponent(cleanId(target.reportId))}`;
-      return target.assignmentId ? `${base}?assignment=${encodeURIComponent(cleanId(target.assignmentId))}` : base;
+      return withHost(
+        target.assignmentId ? `${base}?assignment=${encodeURIComponent(cleanId(target.assignmentId))}` : base,
+      );
     }
     case "question":
-      return `ramulus://question/${encodeURIComponent(cleanId(target.questionId))}`;
+      return withHost(`ramulus://question/${encodeURIComponent(cleanId(target.questionId))}`);
     case "worktree_op":
-      return `ramulus://worktree-op/${encodeURIComponent(cleanId(target.operationId))}`;
+      return withHost(`ramulus://worktree-op/${encodeURIComponent(cleanId(target.operationId))}`);
     case "companion": {
       const companionId = cleanId(target.companionId);
       return target.hostId
@@ -975,46 +984,59 @@ export function formatRamulusUri(target: RamulusUriTarget): string {
     }
     case "matter": {
       const base = `ramulus://matter/${encodeURIComponent(cleanId(target.slugOrId))}`;
-      return target.companionId ? `${base}?companion=${encodeURIComponent(cleanId(target.companionId))}` : base;
+      return withHost(
+        target.companionId ? `${base}?companion=${encodeURIComponent(cleanId(target.companionId))}` : base,
+      );
     }
     case "spec": {
-      const pathPart = target.relPath ? target.relPath.split("/").map(encodeURIComponent).join("/") : "";
+      const pathPart = target.relPath ? target.relPath.split("/").map(encodeUriPathSegment).join("/") : "";
       if (target.specId) {
-        return `ramulus://spec/${encodeURIComponent(cleanId(target.specId))}${pathPart ? `/${pathPart}` : ""}`;
+        return withHost(
+          `ramulus://spec/${encodeURIComponent(cleanId(target.specId))}${pathPart ? `/${pathPart}` : ""}`,
+        );
       }
       return `ramulus://spec/${pathPart}`;
     }
     case "plan":
-      return target.scheduleId ? `ramulus://plan/${encodeURIComponent(cleanId(target.scheduleId))}` : "ramulus://plans";
+      return withHost(
+        target.scheduleId ? `ramulus://plan/${encodeURIComponent(cleanId(target.scheduleId))}` : "ramulus://plans",
+      );
     case "run": {
       const base = `ramulus://run/${encodeURIComponent(cleanId(target.runId))}`;
-      return target.scheduleId ? `${base}?plan=${encodeURIComponent(cleanId(target.scheduleId))}` : base;
+      return withHost(target.scheduleId ? `${base}?plan=${encodeURIComponent(cleanId(target.scheduleId))}` : base);
     }
     case "computer":
-      return `ramulus://computer/${encodeURIComponent(cleanId(target.sessionId))}`;
+      return withHost(`ramulus://computer/${encodeURIComponent(cleanId(target.sessionId))}`);
     case "browser":
-      return `ramulus://browser/${encodeURIComponent(cleanId(target.sessionId))}`;
+      return withHost(`ramulus://browser/${encodeURIComponent(cleanId(target.sessionId))}`);
     case "terminal": {
       const base = `ramulus://terminal/${encodeURIComponent(cleanId(target.terminalId))}`;
-      return target.workspaceId ? `${base}?workspace=${encodeURIComponent(cleanId(target.workspaceId))}` : base;
+      return withHost(
+        target.workspaceId ? `${base}?workspace=${encodeURIComponent(cleanId(target.workspaceId))}` : base,
+      );
     }
-    case "artifact":
-      return `ramulus://artifact/${target.target.split("/").map(encodeURIComponent).join("/")}`;
+    case "artifact": {
+      const base = `ramulus://artifact/${target.target.split("/").map(encodeUriPathSegment).join("/")}`;
+      return target.companionId ? `${base}?companion=${encodeURIComponent(cleanId(target.companionId))}` : base;
+    }
     case "file": {
-      const pathPart = target.path.split("/").map(encodeURIComponent).join("/");
-      const base = target.workspaceId
-        ? `ramulus://file/${encodeURIComponent(cleanId(target.workspaceId))}/${pathPart}`
-        : `ramulus://file/${pathPart}`;
+      const pathPart = target.path.split("/").map(encodeUriPathSegment).join("/");
+      const base = withHost(
+        target.workspaceId
+          ? `ramulus://file/${encodeURIComponent(cleanId(target.workspaceId))}/${pathPart}`
+          : `ramulus://file/${pathPart}`,
+      );
       if (target.line !== undefined) {
+        const column = target.col ? `C${target.col}` : "";
         const range = target.endLine && target.endLine > target.line ? `-L${target.endLine}` : "";
-        return `${base}#L${target.line}${range}`;
+        return `${base}#L${target.line}${column}${range}`;
       }
       return target.anchor ? `${base}#${encodeURIComponent(target.anchor)}` : base;
     }
     case "diff": {
-      const pathPart = target.path ? `/${target.path.split("/").map(encodeURIComponent).join("/")}` : "";
+      const pathPart = target.path ? `/${target.path.split("/").map(encodeUriPathSegment).join("/")}` : "";
       const base = `ramulus://diff/${encodeURIComponent(cleanId(target.workspaceId))}${pathPart}`;
-      return target.area ? `${base}?area=${target.area}` : base;
+      return withHost(target.area ? `${base}?area=${target.area}` : base);
     }
     case "host": {
       const base = `ramulus://host/${encodeURIComponent(cleanHost(target.hostId))}`;

@@ -7,6 +7,7 @@
 // - Syntax-aware @, /, # trigger detection (suppressed in code fences, backticks, and ## headings),
 //   HTML->Markdown smart paste, URL-over-selection link wrapping, intelligent long-paste classification,
 //   list/quote newline continuation, Tab indentation, and lossless token hydration across drafts.
+
 import { type Mention, unscopeIdentifier } from "@ramulus/core";
 import { Editor, Extension, mergeAttributes, Node as TiptapNode } from "@tiptap/core";
 import { history, redo, undo } from "@tiptap/pm/history";
@@ -15,6 +16,8 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import { useOptionalHostStore } from "../host.tsx";
+import { draftReferences, pastedReference } from "../model/reference-paste.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
 import { createInlineTokenSvgElement, tokenIconKind } from "./inline-token-icons.tsx";
@@ -88,6 +91,8 @@ export interface ComposerEditorHandle {
 
 export interface ComposerEditorProps {
   value: string;
+  /** Enable single-reference paste for Workbench and Companion conversations. */
+  workspaceId?: string | undefined;
   /** Optional persisted or recalled Mention tokens to hydrate as live atomic inline chips. */
   tokens?: readonly Mention[] | undefined;
   placeholder: string;
@@ -278,7 +283,14 @@ const InlineTokenNode = TiptapNode.create({
         if (gitStatus) dom.dataset.gitStatus = gitStatus;
         else delete dom.dataset.gitStatus;
         dom.setAttribute("contenteditable", "false");
-        dom.title = kind === "command" && argHint ? `${label} ${argHint}` : kind === "file" ? ref : label;
+        const token = String(n.attrs.token || "");
+        dom.title = token.includes("ramulus://")
+          ? token
+          : kind === "command" && argHint
+            ? `${label} ${argHint}`
+            : kind === "file"
+              ? ref
+              : label;
         dom.textContent = "";
         dom.appendChild(createTokenIconElement(tokenIconKind(kind, ref), gitStatus));
         const textSpan = document.createElement("span");
@@ -847,6 +859,7 @@ function focusNoViewportScroll(ed: Editor, pos?: "end" | null): void {
 export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorProps>(function ComposerEditor(
   {
     value,
+    workspaceId,
     tokens,
     placeholder,
     ariaLabel,
@@ -870,6 +883,13 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
   ref,
 ) {
   const mountRef = useRef<HTMLDivElement>(null);
+  const store = useOptionalHostStore();
+  const pasteContext = useRef({ store, workspaceId });
+  pasteContext.current = { store, workspaceId };
+  const buildContent = useCallback((text: string, mentions?: readonly Mention[]) => {
+    const ctx = pasteContext.current;
+    return buildDocContentFromTextAndTokens(text, mentions, draftReferences(ctx.store, ctx.workspaceId, text));
+  }, []);
   const focusOnMount = useRef(autoFocus);
   const editorRef = useRef<Editor | null>(null);
   const lastSerializedRef = useRef<string>(value);
@@ -924,7 +944,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       element: host,
       editable: !disabled,
       extensions: [DocNode, ParagraphNode, TextNode, HardBreakNode, InlineTokenNode, HistoryExtension, decorationsExt],
-      content: buildDocContentFromTextAndTokens(value, tokensRef.current),
+      content: buildContent(value, tokensRef.current),
       editorProps: {
         attributes: {
           class: "composer-editor",
@@ -1046,6 +1066,37 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
           // instead of letting ProseMirror's minimal schema flatten lists, code blocks, and links.
           const converted = html ? htmlToCleanMarkdown(html) : null;
           const effectiveText = converted ?? plain;
+          const { store, workspaceId } = pasteContext.current;
+          if (
+            smartPasteRef.current &&
+            store &&
+            workspaceId &&
+            !isComposingRef.current &&
+            effectiveText &&
+            !effectiveText.includes("\n") &&
+            !isTriggerSuppressedAtSelection(
+              view.state.doc,
+              view.state.selection.from,
+              "@",
+              "",
+              DECORATIONS_KEY.getState(view.state)?.analysis,
+            )
+          ) {
+            const attrs = pastedReference(store, workspaceId, effectiveText);
+            if (attrs) {
+              event.preventDefault();
+              const { $from } = view.state.selection;
+              const before = $from.parent.textBetween(0, $from.parentOffset, "\n", "\uFFFC");
+              ed.chain()
+                .insertContent([
+                  ...(before && !/\s$/.test(before) ? [{ type: "text", text: " " }] : []),
+                  { type: "inlineToken", attrs },
+                  { type: "text", text: " " },
+                ])
+                .run();
+              return true;
+            }
+          }
 
           if (effectiveText && cbRef.current.onPasteLongText) {
             const meta = classifyLongPaste(effectiveText);
@@ -1156,7 +1207,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
     const onCustomSet = (ev: Event) => {
       const detail = (ev as CustomEvent<string>).detail;
       if (typeof detail === "string") {
-        ed.commands.setContent(buildDocContentFromTextAndTokens(detail, tokensRef.current), { emitUpdate: true });
+        ed.commands.setContent(buildContent(detail, tokensRef.current), { emitUpdate: true });
       }
     };
     dom.addEventListener("ramulus:set-value", onCustomSet);
@@ -1201,11 +1252,11 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       return;
     }
     lastSerializedRef.current = value;
-    ed.commands.setContent(buildDocContentFromTextAndTokens(value, tokensRef.current), { emitUpdate: false });
+    ed.commands.setContent(buildContent(value, tokensRef.current), { emitUpdate: false });
     const dom = ed.view.dom as HTMLElement;
     dom.setAttribute("data-empty", value.length === 0 ? "true" : "false");
     emitLeading(ed.state.doc);
-  }, [emitLeading, value]);
+  }, [buildContent, emitLeading, value]);
 
   useEffect(() => {
     if (focusOnMount.current && editorRef.current) {
@@ -1333,7 +1384,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         const ed = editorRef.current;
         if (!ed) return;
         lastSerializedRef.current = text;
-        ed.commands.setContent(buildDocContentFromTextAndTokens(text, nextTokens), { emitUpdate: true });
+        ed.commands.setContent(buildContent(text, nextTokens), { emitUpdate: true });
         focusNoViewportScroll(ed, "end");
       },
       format(action) {
@@ -1369,7 +1420,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         return extractLeadingCommand(ed.state.doc);
       },
     }),
-    [],
+    [buildContent],
   );
 
   return (

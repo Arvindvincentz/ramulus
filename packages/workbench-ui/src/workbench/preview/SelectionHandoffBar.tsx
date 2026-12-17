@@ -2,8 +2,11 @@
 // and inline Quick Ask surface for Source, Markdown Preview, Diff, and JSON file viewers.
 // Desktop floats beside the active selection (clamped inside pane bounds);
 // Touch / mobile docks cleanly at the bottom of the pane to avoid OS native selection callouts.
-import { isActiveAgentState } from "@ramulus/core";
+
+import { isActiveAgentState, isHostFsWorkspaceId } from "@ramulus/core";
 import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { copyUriItem, referenceCopyItem } from "../../model/entity-copy.ts";
+import { fileReferenceUri } from "../../model/file-reference.ts";
 import "./preview.css";
 import { useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
@@ -13,7 +16,6 @@ import { useFormTier, useShell } from "../../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../../shell/environment.ts";
 import { type UiState, useOptionalUi, useShortcutChord } from "../../state/ui-store.ts";
 import type { MenuItem } from "../../ui/overlays.tsx";
-import { writeClipboardText } from "../actions.tsx";
 import {
   deliverSelectionToTarget,
   type FileSelectionPayload,
@@ -150,6 +152,23 @@ function renderTargetMark(target: HandoffTarget) {
   );
 }
 
+function selectionUri(selection: FileSelectionPayload) {
+  if (!selection.fromLine || isHostFsWorkspaceId(selection.sourceWorkspaceId) || selection.origin === "diff")
+    return undefined;
+  return fileReferenceUri({
+    kind: "file",
+    workspaceId: selection.sourceWorkspaceId,
+    path: selection.path,
+    line: selection.fromLine,
+    endLine: selection.toLine,
+  });
+}
+
+export function selectionCopyItems(api: ShellApi, selection: FileSelectionPayload): MenuItem[] {
+  const uri = selectionUri(selection);
+  return [referenceCopyItem(api, formatSelectionCopyRef(selection), uri), ...(uri ? [copyUriItem(api, uri)] : [])];
+}
+
 /**
  * Builds grouped MenuItem[] for selecting a target Agent/Draft/Companion to receive a FileSelectionPayload.
  * Shared across the floating split button, context menus, and Diff hunk actions.
@@ -238,13 +257,8 @@ export function buildSelectionTargetMenuItems(opts: {
       });
     }
     if (onCopyRef) {
-      const refStr = formatSelectionCopyRef(selection);
-      items.push({
-        label: t("sel.copyRef"),
-        sub: refStr,
-        icon: "copyPath",
-        run: onCopyRef,
-      });
+      const [copy, ...links] = selectionCopyItems(api, selection);
+      items.push({ ...copy, run: onCopyRef }, ...links);
     }
   }
 
@@ -346,18 +360,13 @@ export function SelectionHandoffBar({
   const handleCopyRef = useCallback(() => {
     if (!selection) return;
     const refStr = formatSelectionCopyRef(selection);
-    void writeClipboardText(refStr).then((ok) => {
-      if (ok) {
-        triggerHaptic(api.platform, api.ui, "light");
-        setCopied(true);
-        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = setTimeout(() => setCopied(false), 1600);
-        api.overlays.toast(t("sel.refCopied", { ref: refStr }), { kind: "ok", ms: 2000 });
-      } else {
-        api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-      }
-    });
-  }, [api.overlays, api.platform, api.ui, selection, t]);
+    referenceCopyItem(api, refStr, selectionUri(selection), () => {
+      triggerHaptic(api.platform, api.ui, "light");
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1600);
+    }).run?.();
+  }, [api, selection]);
 
   const handleDeliver = useCallback(
     (target: HandoffTarget, extra?: { stayInFile?: boolean; note?: string }) => {

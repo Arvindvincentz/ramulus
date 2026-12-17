@@ -1,3 +1,4 @@
+import { entityCopyItems } from "../model/entity-copy.ts";
 import "./plans.css";
 import "../styles/pages.css";
 import {
@@ -369,6 +370,12 @@ function PlansBody() {
         current={current === key}
         tabKey={key}
         tip={`${cadenceText(schedule, t, locale)} · ${when}`}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          api.overlays.menu(e.currentTarget, entityCopyItems(api, { kind: "plan", scheduleId: schedule.id }), {
+            point: { x: e.clientX, y: e.clientY },
+          });
+        }}
         onOpen={() => api.openTab(key, { dest: "plans" })}
       />
     );
@@ -448,6 +455,12 @@ function ScheduleRow({ schedule, recent }: { schedule: Schedule; recent?: WorkRu
       <div className="dmain">
         <button
           type="button"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            api.overlays.menu(e.currentTarget, entityCopyItems(api, { kind: "plan", scheduleId: schedule.id }), {
+              point: { x: e.clientX, y: e.clientY },
+            });
+          }}
           className="drow-open"
           onClick={() => api.openTab(scheduleKey(schedule.id), { dest: "plans" })}
         >
@@ -534,7 +547,19 @@ function RunRow({
         </span>
       </span>
       <div className="dmain">
-        <button type="button" className="drow-open" onClick={() => api.openTab(runKey(run.id), { dest: "plans" })}>
+        <button
+          type="button"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            api.overlays.menu(
+              e.currentTarget,
+              entityCopyItems(api, { kind: "run", runId: run.id, scheduleId: run.scheduleId ?? undefined }),
+              { point: { x: e.clientX, y: e.clientY } },
+            );
+          }}
+          className="drow-open"
+          onClick={() => api.openTab(runKey(run.id), { dest: "plans" })}
+        >
           <span className="dtitle">{showTitle ? run.title : [label, agent?.title].filter(Boolean).join(" · ")}</span>
         </button>
         {(showTitle || run.reason) && (
@@ -1357,18 +1382,26 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
             className="ibtn sm"
             aria-label={t("common.more")}
             aria-haspopup="menu"
-            disabled={!editable}
             onClick={(event) =>
               api.overlays.menu(event.currentTarget, [
-                { label: t("plans.duplicate"), icon: "duplicate", run: () => editor({ template: schedule }) },
+                ...entityCopyItems(api, { kind: "plan", scheduleId: schedule.id }),
+                { sep: true },
+                {
+                  label: t("plans.duplicate"),
+                  icon: "duplicate",
+                  disabled: !editable,
+                  run: () => editor({ template: schedule }),
+                },
                 {
                   label: t(schedule.executionAuthorized ? "plans.revoke" : "plans.grant"),
                   icon: "shield",
+                  disabled: !editable,
                   run: () => void grant(!schedule.executionAuthorized),
                 },
                 { sep: true },
                 {
                   label: t("plans.remove"),
+                  disabled: !editable,
                   icon: "trash",
                   danger: true,
                   run: () =>

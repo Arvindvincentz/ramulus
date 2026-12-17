@@ -58,6 +58,10 @@ Settings › Voice 展示已连接 Host 的离线 TTS 目录。Apple Silicon Hos
 
 Agent 详情中，同一执行器的每个原生会话只显示一次，当前会话排在首位。原生会话链接和侧栏中的明确会话查询会匹配执行器及指定的 Host。如果多个 Host 或执行器共用同一 ID，单独的 ID 保持纯文本，来源不明确的会话链接会打开历史搜索。
 
+对象菜单第一层直接显示完整 ID 和 `ramulus://` URI，点按即可复制。Agent 和原生子 Agent 有当前原生会话时，可在工作台侧栏的**导出与复制**中复制原生会话 ID。其他 Agent 菜单直接显示该 ID。Agent 详情中始终显示 Agent ID 和 URI。未关联 Agent 的历史记录使用原生会话 URI。终端标签要等 Host 分配会话 ID 后才提供复制操作。
+
+文件菜单显示相对路径、已知的完整路径和 Ramulus 链接，选区引用还可包含行号范围。工作台和 Companion 输入框粘贴单个可识别的 ID 或链接时会显示标签。发送的文本保留 URI 和复制的路径名。为区分不同窗组中的同名相对路径，客户端只在当前 Host 存储实例的内存中匹配最近一次成功复制的内容，最长两分钟。过期后仍可直接粘贴完整 URI。
+
 统一标识符、原生会话 ID 与协议标记渲染（`model/ramulus-entities.ts`、`model/ramulus-navigation.ts`、`markdown.tsx`、`workbench/inline-token-icons.tsx`、`workbench/EntityIdChip.tsx`、`workbench/rich/ProtocolEnvelopeBlock.tsx`）通过 `useOptionalHostTree` 索引活跃的 `HostStore` 实体以及受管的当前/历史/子代理原生会话，将规范的 `[Title](ramulus://...)`、`artifact:`、显式会话键以及经 `HostStore` 核验的裸实体/原生会话 ID 升级为大圆角 `.inline-material` 胶囊芯片（配 16×16 双色图标与实时状态点），将受管原生会话路由至所属 Agent/Companion 标签页、将未导入的原生会话路由至 History 预览，在右侧检查器与历史预览顶栏渲染紧凑可复制的 `SessionIdBadge` 胶囊，并通过 `<Disclosure>` 折叠运行时 XML/注释协议信封，同时隐藏仅用于引导的标签。参见 [标识符与引用](../../docs/zh-CN/architecture/identifiers-and-references.md)。
 
 会话标签页会为新加载且已落定的回合请求文件检查点。分页与热标签页切换会同时复用有结果与空结果缓存。可见会话面板共享同一实时文本聚焦集合，后台标签页则会推迟已读标记与 Workspace 文件索引读取，直至重新显现。若已读标记失败，面板会等到有新动态、用户回到会话底部或连接恢复后再尝试。

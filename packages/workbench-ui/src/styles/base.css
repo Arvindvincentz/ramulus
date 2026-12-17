@@ -4580,6 +4580,33 @@ fieldset {
   font-size: var(--text-caption);
   color: var(--secondary);
 }
+.pop.menu-with-previews:not(.is-sheet) {
+  width: min(332px, calc(var(--vp-w) - 24px));
+}
+.mi .mi-value {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mi .mi-value code {
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  background: transparent;
+  padding: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .mi .mi-more {
   width: 12px;
   height: 12px;

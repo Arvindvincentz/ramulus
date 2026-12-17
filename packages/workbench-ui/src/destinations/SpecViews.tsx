@@ -1,5 +1,6 @@
 // Minimal Spec destination built directly on top of Ramulus's unified FileView + SelectionHandoffBar.
 // 1 table (`specs`), 2 states (`active` / `archived`), 4-rule static validation, and independent Reviewer Verify.
+import { entityCopyItems } from "../model/entity-copy.ts";
 import "./spec/spec.css";
 import type { Spec, SpecFilesResponse, SpecValidationReport } from "@ramulus/core";
 import { useCallback, useEffect, useMemo } from "react";
@@ -210,6 +211,8 @@ export function SpecBody({ onPick }: { onPick?: (() => void) | undefined } = {})
             },
           ]
         : []),
+      ...entityCopyItems(api, { kind: "spec", specId: spec.id }),
+      { sep: true },
       {
         label: spec.status === "archived" ? t("spec.reopen") : t("spec.archive"),
         icon: "archive",
@@ -467,6 +470,8 @@ export function SpecStage() {
       icon: "checks",
       run: openChecksInspector,
     },
+    { sep: true },
+    ...entityCopyItems(api, { kind: "spec", specId: activeSpec.id }),
     ...(workingCopies.length > 1
       ? [
           { sep: true as const },

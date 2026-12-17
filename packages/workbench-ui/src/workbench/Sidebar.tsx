@@ -194,6 +194,24 @@ function pointerDropSide(e: DragEvent<HTMLElement>): DropSide {
   return e.clientY < rect.top + rect.height / 2 ? "before" : "after";
 }
 
+function matchesLocation(ws: Workspace, project: Project, text: string) {
+  const query = text.toLowerCase();
+  if (query.startsWith("ramulus://")) {
+    const uri = parseRamulusUri(text);
+    if (uri?.kind !== "workspace" && uri?.kind !== "project") return false;
+    if (uri.hostId && uri.hostId !== ws.hostId) return false;
+    return uri.kind === "workspace"
+      ? uri.workspaceId === unscopeIdentifier(ws.id)
+      : uri.projectId === unscopeIdentifier(project.id);
+  }
+  return (
+    ws.name.toLowerCase().includes(query) ||
+    unscopeIdentifier(ws.id).toLowerCase().includes(query) ||
+    project.name.toLowerCase().includes(query) ||
+    unscopeIdentifier(project.id).toLowerCase().includes(query)
+  );
+}
+
 function matchesWorkbenchQuery(agent: Agent, ws: Workspace, project: Project, text: string): boolean {
   if (!text) return true;
   const query = text.toLowerCase();
@@ -205,15 +223,16 @@ function matchesWorkbenchQuery(agent: Agent, ws: Workspace, project: Project, te
     (agent.nativeSubagent?.nativeId?.toLowerCase().includes(query) ?? false) ||
     (agent.nativeSubagent?.role?.toLowerCase().includes(query) ?? false) ||
     (agent.nativeSessions ?? []).some((s) => s.nativeId.toLowerCase().includes(query)) ||
-    ws.name.toLowerCase().includes(query) ||
-    ws.id.toLowerCase().includes(query) ||
-    project.name.toLowerCase().includes(query)
+    matchesLocation(ws, project, text)
   ) {
     return true;
   }
   const uri = query.startsWith("ramulus://") ? parseRamulusUri(text) : null;
   if (uri?.kind === "agent") {
-    return unscopeIdentifier(agent.id).toLowerCase() === unscopeIdentifier(uri.agentId).toLowerCase();
+    return (
+      (!uri.hostId || uri.hostId === ws.hostId) &&
+      unscopeIdentifier(agent.id).toLowerCase() === unscopeIdentifier(uri.agentId).toLowerCase()
+    );
   }
   const sess =
     uri?.kind === "session"
@@ -222,7 +241,10 @@ function matchesWorkbenchQuery(agent: Agent, ws: Workspace, project: Project, te
         ? parseSessionIdentifier(text, { allowBareAgentId: false, allowUnknownExecutorPrefix: true })
         : null;
   if (sess?.kind === "ramulus") {
-    return unscopeIdentifier(agent.id).toLowerCase() === unscopeIdentifier(sess.agentId).toLowerCase();
+    return (
+      (!sess.hostId || sess.hostId === ws.hostId) &&
+      unscopeIdentifier(agent.id).toLowerCase() === unscopeIdentifier(sess.agentId).toLowerCase()
+    );
   }
   return sess?.kind === "native" && agentMatchesNativeSession(agent, ws.hostId, sess);
 }
@@ -268,8 +290,7 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
       if (workspaceId) {
         const ws = workspacesById.get(workspaceId);
         const project = ws && projectsById.get(ws.projectId);
-        if (ws && (ws.name.toLowerCase().includes(query) || ws.id.toLowerCase().includes(query))) return true;
-        if (project && project.name.toLowerCase().includes(query)) return true;
+        if (ws && project && matchesLocation(ws, project, filterText)) return true;
       }
       return false;
     };
@@ -1150,9 +1171,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
               (status === "all" || agentStatusFilter(agent) === status) &&
               matchesWorkbenchQuery(agent, ws, project, filterText),
           );
-          const wsNameMatched = Boolean(
-            q && status === "all" && (ws.name.toLowerCase().includes(q) || project.name.toLowerCase().includes(q)),
-          );
+          const wsNameMatched = Boolean(q && status === "all" && matchesLocation(ws, project, filterText));
           if (
             !filteredRows.length &&
             !wsNameMatched &&

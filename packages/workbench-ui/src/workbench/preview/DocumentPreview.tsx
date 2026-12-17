@@ -3,6 +3,7 @@
 // with click-to-Lightbox gallery, zero-flicker Split updates, zero-reflow TOC tracking,
 // zero-DOM-mutation in-document search (⌘F), collapsible frontmatter card,
 // GitHub alerts with semantic icons, scrollable GFM tables, and interactive task checkboxes.
+
 import { cacheScopeKey } from "@ramulus/client";
 import {
   binaryFilePreview,
@@ -65,6 +66,7 @@ import {
   buildSelectionTargetMenuItems,
   type SelectionAnchorRect,
   SelectionHandoffBar,
+  selectionCopyItems,
 } from "./SelectionHandoffBar.tsx";
 import { highlightCodeToHtml, highlightCodeToHtmlSync } from "./source-highlight.ts";
 
@@ -1484,7 +1486,7 @@ export default function DocumentPreview({
               dangerouslySetInnerHTML={{ __html: safeHtml }}
               onMouseUp={syncDocumentSelection}
               onContextMenu={(event) => {
-                if (openEntityChipContextMenu(event, api, ws, t)) return;
+                if (openEntityChipContextMenu(event, api, ws, t, path)) return;
                 const targetEl = event.target instanceof Element ? event.target : null;
                 const imgEl = targetEl?.closest<HTMLImageElement>('img[data-lightbox-ready="true"]');
                 if (imgEl && !docSelection?.payload) {
@@ -1646,11 +1648,6 @@ export default function DocumentPreview({
                   },
                   onOpenAnnotate: () => setAnnotateSeq((n) => n + 1),
                   onOpenQuickAsk: () => setQuickAskSeq((n) => n + 1),
-                  onCopyRef: () => {
-                    void writeClipboardText(copyRef).then((ok) => {
-                      if (ok) api.overlays.toast(t("sel.refCopied", { ref: copyRef }), { kind: "ok", ms: 2000 });
-                    });
-                  },
                   includeAuxiliary: true,
                 });
                 const defTarget = resolved.defaultTarget;
@@ -1664,16 +1661,7 @@ export default function DocumentPreview({
                       });
                     },
                   },
-                  {
-                    label: t("sel.copyRef"),
-                    sub: copyRef,
-                    icon: "copyPath",
-                    run: () => {
-                      void writeClipboardText(copyRef).then((ok) => {
-                        if (ok) api.overlays.toast(t("sel.refCopied", { ref: copyRef }), { kind: "ok", ms: 2000 });
-                      });
-                    },
-                  },
+                  ...selectionCopyItems(api, payload),
                   { sep: true },
                   {
                     label: t("sel.addTo", { target: shortTargetLabel(defTarget, t) }),

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useHistoryUi } from "../destinations/history/store.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
-import { Markdown, sanitizeMarkdownHtml } from "../markdown.tsx";
+import { Markdown, openEntityChipContextMenu, sanitizeMarkdownHtml } from "../markdown.tsx";
 import type { ShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
 import { EntityIdChip, SessionIdBadge } from "../workbench/EntityIdChip.tsx";
@@ -132,6 +132,27 @@ function wrap(ui: React.ReactNode) {
 }
 
 describe("Ramulus unified entity & Native Session rendering", () => {
+  it("keeps escaped query separators and file positions inside one chip in both message directions", () => {
+    const text =
+      "查阅 ramulus://terminal/term-1?workspace=w-main&host=h-local 和 ramulus://file/w-main/docs/%E8%AE%BE%E8%AE%A1.md#L18C7-L26。";
+    const { container } = render(
+      wrap(
+        <>
+          <Markdown text={text} />
+          <UserMessageContent text={text} />
+        </>,
+      ),
+    );
+    const chips = [...container.querySelectorAll("a[data-ramulus-href]")];
+    expect(chips.map((el) => el.getAttribute("data-ramulus-href"))).toEqual([
+      "ramulus://terminal/term-1?workspace=w-main&host=h-local",
+      "ramulus://file/w-main/docs/%E8%AE%BE%E8%AE%A1.md#L18C7-L26",
+      "ramulus://terminal/term-1?workspace=w-main&host=h-local",
+      "ramulus://file/w-main/docs/%E8%AE%BE%E8%AE%A1.md#L18C7-L26",
+    ]);
+    expect(container.textContent).not.toContain("host=h-local");
+    expect(container.querySelector(".im-tail")?.textContent).toBe("设计.md:18:7-26。");
+  });
   it("resolves managed active, prior, and unimported Native Session IDs with zero false positives", () => {
     const idx = buildRamulusEntityIndex(sampleState);
 
@@ -373,7 +394,7 @@ describe("Ramulus unified entity & Native Session rendering", () => {
     history.resetForTest();
   });
 
-  it("renders SessionIdBadge with shortened ID, executor name, and copy button", () => {
+  it("renders SessionIdBadge with the complete ID, executor name, and copy button", () => {
     const { container } = render(
       wrap(
         <SessionIdBadge
@@ -386,7 +407,7 @@ describe("Ramulus unified entity & Native Session rendering", () => {
       ),
     );
     expect(container.querySelector(".rm-session-badge.is-active")).not.toBeNull();
-    expect(container.querySelector(".rm-session-badge-id")?.textContent).toBe("814a2bd7…223f");
+    expect(container.querySelector(".rm-session-badge-id")?.textContent).toBe("814a2bd7-4699-43a0-9984-66a23eba223f");
     expect(container.querySelector(".rm-session-badge-exec")?.textContent).toBe("Claude Code");
     expect(container.querySelector(".rm-session-badge-tag")?.textContent).toBe("Native");
     expect(container.querySelector(".rm-session-badge-copy")).not.toBeNull();
@@ -410,11 +431,38 @@ describe("Ramulus unified entity & Native Session rendering", () => {
     expect(container.querySelector(".rm-session-badge.is-row.is-clickable")).not.toBeNull();
     expect(container.querySelector(".rm-session-badge-exec")?.textContent).toBe("Antigravity");
     expect(container.querySelector(".rm-session-badge-tag")?.textContent).toBe("Resumable");
-    expect(container.querySelector(".rm-session-badge-id")?.textContent).toBe("7200eb2a…223f");
+    expect(container.querySelector(".rm-session-badge-id")?.textContent).toBe("7200eb2a-4699-43a0-9984-66a23eba223f");
     const mainBtn = container.querySelector<HTMLButtonElement>("button.rm-session-badge-main");
     expect(mainBtn).not.toBeNull();
     fireEvent.click(mainBtn!);
     expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolves document preview links against the document directory for all four copy actions", () => {
+    const menu = vi.fn();
+    const api = {
+      t: createI18n("en").t,
+      host: { getState: () => sampleState },
+      overlays: { menu },
+    } as unknown as ShellApi;
+    const target = document.createElement("a");
+    target.href = "#";
+    const event = { target, preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as Parameters<
+      typeof openEntityChipContextMenu
+    >[0];
+    const open = (href: string) => {
+      target.dataset.previewLink = href;
+      return openEntityChipContextMenu(event, api, "w-main", api.t, "docs/readme.md");
+    };
+    expect(open("#topic")).toBe(false);
+    expect(open("https://example.org")).toBe(false);
+    expect(open("../app.ts#L3C4-L5")).toBe(true);
+    expect(menu.mock.lastCall?.[1].slice(3).map((item: { preview: string }) => item.preview)).toEqual([
+      "app.ts",
+      "/repo/app.ts",
+      "app.ts:3:4-5",
+      "ramulus://file/w-main/app.ts#L3C4-L5",
+    ]);
   });
 
   it("renders clickable entity & native session chips in UserMessageContent and routes plan/run URIs", () => {
@@ -457,7 +505,7 @@ describe("Ramulus unified entity & Native Session rendering", () => {
     expect(container.querySelector(".inline-material .im-exec-img")).not.toBeNull();
   });
 
-  it("unscopes multi-Host executor display names and shortens raw-UUID unimported native session labels", () => {
+  it("unscopes multi-Host executor display names and preserves unimported native session IDs", () => {
     const scopedState = {
       ...sampleState,
       executors: [{ id: "local~codex", name: "Codex" }],
@@ -469,7 +517,7 @@ describe("Ramulus unified entity & Native Session rendering", () => {
       idx,
       rawUuid,
     );
-    expect(unresolved.label).toBe("01a24fa3…74ca");
+    expect(unresolved.label).toBe(rawUuid);
     expect(unresolved.badge).toBe("Codex");
 
     // Once History caches a Ramulus session linked to that nativeRef, raw-UUID label upgrades to real title

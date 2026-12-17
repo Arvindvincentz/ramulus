@@ -1294,13 +1294,14 @@ describe("Conversation export and HTML artifacts", () => {
       expect(container.querySelector(".conv-top-acts")).toBeNull();
       expect(container.querySelector(".conv-export-btn")).toBeNull();
 
-      // Topbar "···" menu exposes Export chat + Copy link & ID, and drills into Markdown (.md) cleanly.
+      // Topbar "···" menu exposes Export chat and direct ID/URI actions, and drills into Markdown (.md) cleanly.
       const topActions = container.querySelector<HTMLElement>(".top-actions")!;
       const moreBtn = within(topActions).getByRole("button", { name: "Agent 操作" });
       fireEvent.click(moreBtn);
       await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
       const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
-      expect(within(menu).getByRole("menuitem", { name: "复制链接与 ID" })).toBeTruthy();
+      expect(within(menu).getByRole("menuitem", { name: "复制 Agent ID" })).toBeTruthy();
+      expect(within(menu).getByRole("menuitem", { name: "复制 ramulus:// URI" })).toBeTruthy();
       const exportItem = within(menu).getByRole("menuitem", { name: "导出对话" });
       fireEvent.click(exportItem);
       expect(within(menu).getByText("Markdown (.md)")).toBeTruthy();
@@ -1321,8 +1322,13 @@ describe("Conversation export and HTML artifacts", () => {
       fireEvent.contextMenu(sidebarRow!, { clientX: 80, clientY: 140 });
       await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
       const sbMenu = document.querySelector<HTMLElement>('[role="menu"]')!;
-      expect(within(sbMenu).queryByRole("menuitem", { name: "复制链接与 ID" })).toBeNull();
-      fireEvent.click(within(sbMenu).getByRole("menuitem", { name: "导出对话" }));
+      expect(within(sbMenu).getByRole("menuitem", { name: "复制 Agent ID" })).toBeTruthy();
+      expect(within(sbMenu).getByRole("menuitem", { name: "复制 ramulus:// URI" })).toBeTruthy();
+      expect(within(sbMenu).queryByRole("menuitem", { name: "复制原生会话 ID" })).toBeNull();
+      expect(within(sbMenu).queryByRole("menuitem", { name: /^带入当前对话/ })).toBeNull();
+      expect(within(sbMenu).queryByRole("menuitem", { name: "停止" })).toBeNull();
+      fireEvent.click(within(sbMenu).getByRole("menuitem", { name: "导出与复制" }));
+      expect(within(sbMenu).getByRole("menuitem", { name: "复制原生会话 ID" })).toBeTruthy();
       fireEvent.click(within(sbMenu).getByRole("menuitem", { name: "JSON (.json)" }));
       await waitFor(() => expect(loadSpy).toHaveBeenCalledWith(unloadedAgent!.id));
       await waitFor(() => expect(savedFiles.length).toBe(2));

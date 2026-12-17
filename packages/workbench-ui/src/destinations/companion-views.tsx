@@ -1,6 +1,7 @@
 // Deferred Companion destination UI surfaces: loaded on demand when entering the Companion destination so
 // Workbench cold boot never parses CompanionAvatar (17-species SVGs + 45 KB CSS), use-companion.ts (85 KB),
 // or @ramulus/companion (315 KB 10-language species/colorway/pat-line catalog).
+
 import { binaryFilePreview, type CompanionRef } from "@ramulus/core";
 import { useMemo } from "react";
 import { CompanionActivityLabel, turnActivityItems } from "../companion/CompanionActivityLabel.tsx";
@@ -25,6 +26,7 @@ import {
 } from "../companion/use-companion.ts";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { companionCopyItems } from "../model/entity-copy.ts";
 import { keyType, type ShellApi } from "../shell/api.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { useUi } from "../state/ui-store.ts";
@@ -306,6 +308,21 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
   const isBorrowed = Boolean(tabKey && isBorrowedWorkbenchTabKey(tabKey));
 
   const moreItems = (): MenuItem[] => [
+    ...companionCopyItems(api, companion),
+    ...(companion.workspacePath
+      ? [
+          {
+            label: t("file.copyFullPath"),
+            preview: companion.workspacePath,
+            icon: "copy" as const,
+            run: () =>
+              void writeClipboardText(companion.workspacePath ?? "").then((ok) => {
+                api.overlays.toast(ok ? t("ws.pathCopied") : t("common.copyFailed"), { kind: ok ? "ok" : "err" });
+              }),
+          },
+        ]
+      : []),
+    { sep: true },
     ...(phone && !isStudio
       ? [
           {
@@ -372,18 +389,6 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
         api.setRight(true);
       },
     },
-    ...(companion.workspacePath
-      ? [
-          {
-            label: t("file.copyPath"),
-            icon: "copy" as const,
-            run: () =>
-              void writeClipboardText(companion.workspacePath ?? "").then((ok) => {
-                api.overlays.toast(ok ? t("ws.pathCopied") : t("common.copyFailed"), { kind: ok ? "ok" : "err" });
-              }),
-          },
-        ]
-      : []),
     ...(companion.status === "paused"
       ? [
           {

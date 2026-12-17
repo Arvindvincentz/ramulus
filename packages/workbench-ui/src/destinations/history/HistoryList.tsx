@@ -1,5 +1,6 @@
 // Concentric History session card stream, search match snippets with safe <mark> highlights,
 // context menus, cursor pagination, empty/loading states, and Tier 4 floating glass batch bar.
+
 import {
   type HighlightRange,
   type HistorySearchHit,
@@ -11,6 +12,7 @@ import { Fragment, type MouseEvent, useCallback, useMemo, useState } from "react
 import { runCommand, useHostStore, useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { ExecLogo, Glyph, Icon } from "../../icons.tsx";
+import { historyCopyItems } from "../../model/entity-copy.ts";
 import { useShell } from "../../shell/context.ts";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { foldSubmenu, type MenuItem, useOverlays } from "../../ui/overlays.tsx";
@@ -181,6 +183,7 @@ export function HistoryList({
         },
       ]);
 
+      const identity = historyCopyItems(api, session);
       if (session.archived) {
         return [
           {
@@ -209,6 +212,7 @@ export function HistoryList({
             run: () => void actions.handOff(session),
           },
           { sep: true },
+          ...identity,
           ...exportEntry,
         ];
       }
@@ -235,6 +239,7 @@ export function HistoryList({
           run: () => void actions.handOff(session),
         },
         { sep: true },
+        ...identity,
         ...exportEntry,
         { sep: true },
         {
@@ -244,7 +249,7 @@ export function HistoryList({
         },
       ];
     },
-    [actions, t],
+    [actions, api, t],
   );
 
   const openContextMenu = useCallback(

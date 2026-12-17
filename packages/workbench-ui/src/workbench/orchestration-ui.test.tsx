@@ -964,8 +964,13 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
         expect(sessionRows[0]?.querySelector(".rm-session-badge-exec")?.textContent).toBe("Codex");
         expect(within(rightSidebar).getByText("当前")).toBeTruthy();
         expect(within(rightSidebar).getByText("可续接")).toBeTruthy();
-        expect(within(rightSidebar).getByText("7200eb2a…223f")).toBeTruthy();
-        expect(within(rightSidebar).getByText("a91c041e…4455")).toBeTruthy();
+        expect(within(rightSidebar).getByText("7200eb2a-4699-43a0-9984-66a23eba223f")).toBeTruthy();
+        expect(within(rightSidebar).getByText("a91c041e-2211-4433-8899-001122334455")).toBeTruthy();
+        const identity = within(rightSidebar.querySelector<HTMLElement>(".struct-hero-refs")!);
+        expect(identity.getByRole("button", { name: "复制 Agent ID" }).textContent).toBe("a-theme");
+        expect(identity.getByRole("button", { name: "复制 ramulus:// URI" }).textContent).toMatch(
+          /^ramulus:\/\/agent\/(?:[^/]+\/)?a-theme$/,
+        );
 
         expect(within(rightSidebar).queryByText("访问权限与配额")).toBeNull();
       });

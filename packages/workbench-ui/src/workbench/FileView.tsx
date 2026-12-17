@@ -2,6 +2,9 @@
 // supports CodeMirror 6 editing with optimistic concurrency & conflict resolution, Markdown/HTML/SVG
 // live split previews, interactive JSON tree & formatter, inline CSV/TSV spreadsheet editing,
 // Media/PDF/Office viewers, tab-persistent drafts and Agent handoff.
+
+import { fileCopyItems } from "../model/entity-copy.ts";
+import { absoluteFilePath } from "../model/file-reference.ts";
 import "./preview/preview.css";
 import { HostRequestError } from "@ramulus/client";
 import {
@@ -795,7 +798,7 @@ export function FileView({
 
   const name = path.split("/").at(-1) ?? path;
   const dir = path.slice(0, -name.length);
-  const fullPath = rootPath ? `${rootPath.replace(/\/+$/, "")}/${path}` : path;
+  const fullPath = absoluteFilePath(ws, rootPath, path) ?? path;
   const localFilePath = useMemo(() => resolveLocalWorkspaceFilePath(host, ws, path), [host, path, ws]);
   const reveal = host.isLocalWorkspace?.(ws) === false ? undefined : api.platform.revealPath;
   const tabKey = fileKey(ws, path);
@@ -1328,12 +1331,6 @@ export function FileView({
       );
     }
 
-    if (viewerItems.length > 0 || extraViewItems.length > 0) {
-      items.push(...extraViewItems);
-      if (extraViewItems.length > 0 && viewerItems.length > 0) items.push({ sep: true });
-      items.push(...viewerItems, { sep: true });
-    }
-
     items.push(
       {
         label: companionId ? t("companion.talk") : t("file.giveToAgent"),
@@ -1351,20 +1348,7 @@ export function FileView({
 
     items.push(
       { sep: true },
-      ...(hostFs
-        ? []
-        : [
-            {
-              label: t("file.copyPath"),
-              icon: "copyPath" as const,
-              run: () => copyText(path, t("ws.pathCopied")),
-            },
-          ]),
-      {
-        label: t("file.copyFullPath"),
-        icon: "copyFullPath",
-        run: () => copyText(fullPath, t("ws.pathCopied")),
-      },
+      ...fileCopyItems(api, { kind: "file", workspaceId: ws, path }, rootPath),
       ...(session
         ? [
             {
@@ -1375,6 +1359,12 @@ export function FileView({
           ]
         : []),
     );
+
+    if (viewerItems.length > 0 || extraViewItems.length > 0) {
+      items.push({ sep: true }, ...extraViewItems);
+      if (extraViewItems.length > 0 && viewerItems.length > 0) items.push({ sep: true });
+      items.push(...viewerItems);
+    }
 
     const canSplit = splitCap.mode === "full" || api.group().root.kind === "pane";
     if (canSplit) {

@@ -3,6 +3,7 @@
 // - Workbench split-pane `computer:<sessionId>` tabs (`surface="workbench"`)
 // Reuses <ComputerCanvas>, <GestureCursorEngine>, <FloatingGestureDock>, <ComputerAnnotationDock>,
 // <ComputerHudBar> and <ComputerCoPilotDrawer>.
+import { entityCopyItems } from "../model/entity-copy.ts";
 import "./computer.css";
 import { type ComputerStreamConnection, type HostSourceSummary, newCommandId } from "@ramulus/client";
 import {
@@ -2568,6 +2569,7 @@ export function ComputerStageView({
         });
       }
     }
+    if (session) items.push({ sep: true }, ...entityCopyItems(api, { kind: "computer", sessionId: session.id }));
     api.overlays.menu(anchor, items, { align: "center" });
   };
 

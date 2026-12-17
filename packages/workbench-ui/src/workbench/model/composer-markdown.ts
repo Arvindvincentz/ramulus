@@ -4,6 +4,7 @@
 import type { Mention } from "@ramulus/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Decoration } from "@tiptap/pm/view";
+import type { InlineTokenIconKind } from "../inline-token-icons.tsx";
 import { formatSnippetForPrompt, type LongPasteClassification, safeCodeFence } from "./composer-snippet.ts";
 
 export { formatSnippetForPrompt, type LongPasteClassification, safeCodeFence };
@@ -873,9 +874,9 @@ export function classifyLongPaste(text: string): LongPasteClassification {
 
 // ── Lossless Text + Mentions -> ProseMirror Doc Hydration ──
 
-interface HydrationCandidate {
+export interface HydrationCandidate {
   token: string;
-  mention: Mention;
+  mention: Omit<Mention, "kind"> & { kind: InlineTokenIconKind };
 }
 
 function buildHydrationCandidates(mentions: readonly Mention[]): HydrationCandidate[] {
@@ -926,7 +927,7 @@ type InlineDocPiece =
   | {
       type: "inlineToken";
       attrs: {
-        kind: Mention["kind"];
+        kind: string;
         ref: string;
         label: string;
         token: string;
@@ -1034,18 +1035,13 @@ function hydrateLineOutsideInlineCode(line: string, candidates: readonly Hydrati
  * Builds a TipTap JSON document from raw text + optional Mention metadata so persisted/recalled
  * `@file` / `@agent` / `@worktree` / `/skill` / `/command` pills rehydrate cleanly outside code.
  */
-export function buildDocContentFromTextAndTokens(text: string, tokens?: readonly Mention[]) {
+export function buildDocContentFromTextAndTokens(
+  text: string,
+  tokens?: readonly Mention[],
+  references: readonly HydrationCandidate[] = [],
+) {
   const lines = text.split("\n");
-  if (!tokens || tokens.length === 0) {
-    return {
-      type: "doc",
-      content: lines.map((line) => ({
-        type: "paragraph",
-        content: line ? [{ type: "text", text: line }] : [],
-      })),
-    };
-  }
-  const candidates = buildHydrationCandidates(tokens);
+  const candidates = [...references, ...buildHydrationCandidates(tokens ?? [])];
   if (candidates.length === 0) {
     return {
       type: "doc",
