@@ -6,7 +6,7 @@ export const AMBIENT_BACKDROP_PRESETS = ["palette", "aurora", "dusk", "botanical
 
 export type AmbientBackdropPreset = (typeof AMBIENT_BACKDROP_PRESETS)[number];
 
-export const DEFAULT_AMBIENT_BACKDROP: AmbientBackdropPreset = "palette";
+export const DEFAULT_AMBIENT_BACKDROP: AmbientBackdropPreset = "none";
 
 export interface AmbientBackdropMeta {
   id: AmbientBackdropPreset;
@@ -22,18 +22,18 @@ export interface AmbientBackdropMeta {
 }
 
 export const AMBIENT_BACKDROP_META: readonly AmbientBackdropMeta[] = [
+  { id: "none", labelKey: "appearance.backdrop.none" },
   { id: "palette", labelKey: "appearance.backdrop.palette" },
   { id: "aurora", labelKey: "appearance.backdrop.aurora" },
   { id: "dusk", labelKey: "appearance.backdrop.dusk" },
   { id: "botanical", labelKey: "appearance.backdrop.botanical" },
   { id: "linen", labelKey: "appearance.backdrop.linen" },
   { id: "custom", labelKey: "appearance.backdrop.custom" },
-  { id: "none", labelKey: "appearance.backdrop.none" },
 ] as const;
 
-// The device-local default means the native desktop on macOS and palette mist elsewhere.
+// Without a tint or photo, macOS shows the native desktop through the window material.
 export const NATIVE_BACKDROP_META: readonly AmbientBackdropMeta[] = [
-  { id: "palette", labelKey: "appearance.backdrop.desktop" },
+  { id: "none", labelKey: "appearance.backdrop.desktop" },
   ...AMBIENT_BACKDROP_META.filter(({ id }) => id !== "palette" && id !== "none"),
 ];
 

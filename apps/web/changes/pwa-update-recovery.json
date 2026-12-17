@@ -1,0 +1,5 @@
+{
+  "level": "feature",
+  "en": "Ramulus checks for Web updates when you return or reconnect. A dot in the navigation shows when a refresh is ready.",
+  "zh-CN": "回到前台或恢复联网后，网页版会检查更新。新版本就绪时，导航入口会显示提示点。"
+}

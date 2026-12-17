@@ -1085,6 +1085,17 @@
   letter-spacing: 0.02em;
   line-height: 1;
 }
+.avatar-update-dot {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-round);
+  background: var(--brand-accent);
+  box-shadow: 0 0 0 1.5px var(--chrome-dot-ring, var(--surface));
+  pointer-events: none;
+}
 .avatar.is-topbar {
   width: var(--ibtn-size, 30px);
   height: var(--ibtn-size, 30px);
@@ -4848,6 +4859,15 @@ html.touch-dragging * {
   border: 1px solid var(--chrome-accent-border);
   box-shadow: var(--elevation-pop);
   -webkit-app-region: no-drag;
+}
+/* A conversation's send controls occupy the lower right. Keep the Web notice below the tabs. */
+.app[data-platform="web"]:not([data-tier="mobile"]):has(
+    [data-stage-active="true"] .pane-body:is([data-key^="agent:"], [data-key^="companion-talk:"])
+  )
+  > .update-notice.is-floating {
+  --update-top: calc(var(--sat-eff) + var(--chrome-header-h, 44px) + 70px);
+  top: var(--update-top);
+  bottom: auto;
 }
 .update-slot:empty {
   display: none;

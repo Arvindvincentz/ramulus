@@ -10,6 +10,7 @@ import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
 import {
   AMBIENT_BACKDROP_META,
   clearWorkbenchCustomBackdrop,
+  DEFAULT_AMBIENT_BACKDROP,
   DEFAULT_BACKDROP_BLUR,
   defaultBackdropOpacity,
   MAX_BACKDROP_BLUR,
@@ -303,7 +304,8 @@ export function Appearance() {
   const backdropFileRef = useRef<HTMLInputElement>(null);
   const hasNativeTranslucency = Boolean(api.platform.window?.translucency);
   const backdrops = hasNativeTranslucency ? NATIVE_BACKDROP_META : AMBIENT_BACKDROP_META;
-  const selectedBackdrop = backdrops.find(({ id }) => id === prefs.backdrop)?.id ?? "palette";
+  // Older macOS profiles used "palette" for the untinted system desktop.
+  const selectedBackdrop = backdrops.find(({ id }) => id === prefs.backdrop)?.id ?? DEFAULT_AMBIENT_BACKDROP;
   const customBackdropUrl = useWorkbenchCustomBackdropUrl();
   const [editingPhoto, setEditingPhoto] = useState(false);
   const defaultOpacity = defaultBackdropOpacity(hasNativeTranslucency);
@@ -329,7 +331,7 @@ export function Appearance() {
         }
       } else {
         await clearWorkbenchCustomBackdrop();
-        set({ backdrop: "palette", backdropOpacity: null, backdropBlur: DEFAULT_BACKDROP_BLUR });
+        set({ backdrop: DEFAULT_AMBIENT_BACKDROP, backdropOpacity: null, backdropBlur: DEFAULT_BACKDROP_BLUR });
       }
       markSaved("backdrop");
     } catch {
@@ -692,7 +694,7 @@ export function Appearance() {
                     >
                       <span
                         className="backdrop-swatch"
-                        data-preset={hasNativeTranslucency && preset.id === "palette" ? "desktop" : preset.id}
+                        data-preset={hasNativeTranslucency && preset.id === "none" ? "desktop" : preset.id}
                         style={
                           preset.id === "custom" && customBackdropUrl
                             ? {

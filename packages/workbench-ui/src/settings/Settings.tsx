@@ -23,7 +23,7 @@ import { activeCloudUser, cloudUserInitials, useCloudAccountState } from "../mod
 import { type DesktopUpdateStatus, isRemoteOnlyPlatform } from "../platform.ts";
 import { useFormTier, useSettingsClosing, useShell } from "../shell/context.ts";
 import { useDeviceEnvironment } from "../shell/environment.ts";
-import { useWebUpdate } from "../shell/UpdateNotice.tsx";
+import { hasWebUpdateAttention, useWebUpdate } from "../shell/UpdateNotice.tsx";
 import { useUi } from "../state/ui-store.ts";
 import { ErrorBoundary } from "../ui/errors.tsx";
 import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
@@ -96,8 +96,7 @@ export function Settings() {
   );
   const [desktopUpdate, setDesktopUpdate] = useState(false);
   const webUpdate = useWebUpdate();
-  const updateAttention =
-    desktopUpdate || (!!webUpdate?.release && webUpdate.release.hosted?.level !== "quiet" && !webUpdate.deferred);
+  const updateAttention = desktopUpdate || hasWebUpdateAttention(webUpdate);
 
   useEffect(() => {
     void preloadSettingsCss();

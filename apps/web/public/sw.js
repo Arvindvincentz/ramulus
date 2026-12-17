@@ -132,35 +132,31 @@ self.addEventListener("fetch", (event) => {
   if (isBypassPath(url.pathname)) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(
-      caches.open(CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match("/");
-        const revalidate = fetch("/", { cache: "no-cache" })
-          .then(async (fresh) => {
-            if (!fresh || !fresh.ok || fresh.type !== "basic") return null;
-            const ct = (fresh.headers.get("content-type") || "").toLowerCase();
-            if (!ct.includes("text/html")) return null;
-            if (build) {
-              const html = await fresh.clone().text();
-              if (matchesBuild(html)) {
-                await cache.put("/", fresh.clone());
-              } else if (self.registration && typeof self.registration.update === "function") {
-                // Server deployed a newer build: trigger SW update without poisoning this cache with mismatched HTML.
-                void self.registration.update().catch(() => {});
-              }
-            } else {
-              await cache.put("/", fresh.clone());
-            }
-            return fresh;
-          })
-          .catch(() => null);
-        if (cached) {
-          event.waitUntil(revalidate);
-          return cached;
+    const cache = caches.open(CACHE_NAME);
+    const fresh = fetch("/", { cache: "no-cache" })
+      .then((response) => {
+        if (!response.ok || response.type !== "basic") return null;
+        return response.headers.get("content-type")?.toLowerCase().includes("text/html") ? response : null;
+      })
+      .catch(() => null);
+    // Clone before respondWith can consume a cache miss. Keep the update alive without
+    // delaying either the cached navigation or the network fallback.
+    const revalidate = fresh
+      .then(async (response) => {
+        if (!response) return;
+        const copy = response.clone();
+        if (build && !matchesBuild(await copy.clone().text())) {
+          return self.registration.update();
         }
-        const fresh = await revalidate;
-        if (fresh) return fresh;
-        return new Response("Offline", { status: 503, statusText: "Offline" });
+        await (await cache).put("/", copy);
+      })
+      .catch(() => {});
+    event.waitUntil(revalidate);
+    event.respondWith(
+      cache.then(async (store) => {
+        const cached = await store.match("/");
+        if (cached) return cached;
+        return (await fresh) ?? new Response("Offline", { status: 503, statusText: "Offline" });
       }),
     );
     return;

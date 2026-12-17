@@ -845,6 +845,27 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     }
   });
 
+  it("starts with a solid canvas and keeps palette mist available as an explicit choice", async () => {
+    const app = mountWorkbench();
+    try {
+      const dlg = await openAppearanceSettings();
+      const root = document.documentElement;
+      const choices = within(within(dlg).getByRole("group", { name: "氛围底布" }));
+      const solid = choices.getByRole("button", { name: "纯色" });
+      expect(solid.getAttribute("aria-pressed")).toBe("true");
+      expect(root.dataset.backdrop).toBe("none");
+      expect(root.dataset.backdropActive).toBeUndefined();
+      fireEvent.click(choices.getByRole("button", { name: "色板柔雾" }));
+      await waitFor(() => expect(root.dataset.backdropActive).toBe("true"));
+      expect(root.dataset.backdrop).toBe("palette");
+      fireEvent.click(solid);
+      await waitFor(() => expect(root.dataset.backdropActive).toBeUndefined());
+      expect(root.dataset.backdrop).toBe("none");
+    } finally {
+      app.dispose();
+    }
+  });
+
   it("keeps the macOS desktop visible while switching optional ambient tints", async () => {
     const app = mountWorkbench(null, { ...webPlatform(), window: { translucency: true } });
     try {
@@ -860,7 +881,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       expect(root.dataset.backdropActive).toBeUndefined();
       expect(dlg.querySelector(".disp-prev-desk")?.getAttribute("data-backdrop-preview")).toBe("native");
       fireEvent.click(desktop);
-      await waitFor(() => expect(root.dataset.backdrop).toBe("palette"));
+      await waitFor(() => expect(root.dataset.backdrop).toBe("none"));
     } finally {
       app.dispose();
     }
@@ -884,7 +905,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       await waitFor(() => expect(photo.hasAttribute("disabled")).toBe(false));
       fireEvent.click(photo);
       expect(pick).toHaveBeenCalledOnce();
-      expect(root.dataset.backdrop).toBe("palette");
+      expect(root.dataset.backdrop).toBe("none");
       const upload = () =>
         fireEvent.change(input, { target: { files: [new File(["photo"], "a.jpg", { type: "image/jpeg" })] } });
       upload();
@@ -918,7 +939,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       fireEvent.click(within(dlg).getByRole("button", { name: "恢复默认 · 图片不透明度" }));
       expect(canvas()?.style.opacity).toBe("0.7");
       fireEvent.click(within(dlg).getByRole("button", { name: "移除" }));
-      await waitFor(() => expect(root.dataset.backdrop).toBe("palette"));
+      await waitFor(() => expect(root.dataset.backdrop).toBe("none"));
       expect(canvas()).toBeNull();
       expect(await loadWorkbenchCustomBackdrop()).toBeNull();
       expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:photo-2");

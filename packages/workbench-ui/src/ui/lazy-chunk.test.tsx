@@ -275,4 +275,66 @@ describe("lazy-chunk recovery & ErrorBoundary", () => {
     expect(getByTestId("mod-beta").textContent).toBe("Beta");
     expect(loads).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["waiting", "installing", "timeout", "dirty", "offline"] as const)(
+    "waits for worker activation before reloading stale chunks (%s)",
+    async (scenario) => {
+      vi.useFakeTimers();
+      const storage = createMemoryStorage();
+      const reload = vi.fn();
+      const worker = Object.assign(new EventTarget(), { state: "installing", postMessage: vi.fn() });
+      const registration = {
+        waiting: scenario === "installing" ? null : worker,
+        installing: null as typeof worker | null,
+        update: vi.fn(async () => {
+          registration.installing = worker;
+        }),
+      };
+      const serviceWorker = Object.assign(new EventTarget(), {
+        controller: {},
+        getRegistration: async () => registration,
+      });
+      const navigator = { onLine: true, serviceWorker };
+      let dirty = false;
+      const dispose = installWebChunkRecovery({
+        win: Object.assign(new EventTarget(), { navigator }) as unknown as Window,
+        fetchImpl: async () => new Response("<html></html>", { headers: { "content-type": "text/html" } }),
+        storage,
+        reload,
+        hasDirtyUnsavedEdits: () => dirty,
+      });
+      try {
+        const pending = attemptChunkRecovery(new TypeError("Failed to fetch dynamically imported module: x.js"));
+        await vi.advanceTimersByTimeAsync(0);
+        if (scenario === "installing") {
+          expect(registration.update).toHaveBeenCalledOnce();
+          expect(worker.postMessage).not.toHaveBeenCalled();
+          worker.state = "installed";
+          registration.waiting = worker;
+          registration.installing = null;
+          worker.dispatchEvent(new Event("statechange"));
+          await vi.advanceTimersByTimeAsync(0);
+        } else {
+          expect(registration.update).not.toHaveBeenCalled();
+        }
+        expect(worker.postMessage).toHaveBeenCalledWith({ type: "ramulus:activate-update" });
+        expect(reload).not.toHaveBeenCalled();
+        dirty = scenario === "dirty";
+        navigator.onLine = scenario !== "offline";
+        if (scenario === "timeout") await vi.advanceTimersByTimeAsync(4_000);
+        else serviceWorker.dispatchEvent(new Event("controllerchange"));
+        if (dirty || !navigator.onLine) {
+          expect(await pending).toBe("skipped");
+          expect(reload).not.toHaveBeenCalled();
+          expect(storage.getItem(CHUNK_RELOAD_GUARD_KEY)).toBeNull();
+        } else {
+          expect(await pending).toBe("reloading");
+          expect(reload).toHaveBeenCalledOnce();
+        }
+      } finally {
+        dispose();
+        vi.useRealTimers();
+      }
+    },
+  );
 });

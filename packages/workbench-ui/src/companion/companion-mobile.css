@@ -58,6 +58,7 @@
   backdrop-filter: var(--glass-blur);
 }
 .companion-mobile-control {
+  position: relative;
   width: 44px;
   height: 44px;
   border-radius: var(--radius-round);

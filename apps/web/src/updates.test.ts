@@ -33,37 +33,73 @@ it("reads the installed document without accepting malformed release metadata", 
   }
 });
 
-function worker(id: string) {
+function worker(id: string, state: ServiceWorkerState = "installed") {
   const postMessage = vi.fn((data: { type: string }, ports?: MessagePort[]) => {
     if (data.type === "ramulus:update-info") {
       ports?.[0]?.postMessage({ id, release: { version: "1.2.3", summary: "Fix reconnection", important: true } });
     }
   });
-  return Object.assign(new EventTarget(), { postMessage });
+  return Object.assign(new EventTarget(), { postMessage, state });
 }
 
-async function setup(waiting: ReturnType<typeof worker> | null = worker("first")) {
-  const registration = Object.assign(new EventTarget(), { waiting, update: vi.fn(async () => {}) });
-  const workers = Object.assign(new EventTarget(), { controller: worker("old"), register: async () => registration });
+const disposers: (() => void)[] = [];
+
+function harness(waiting: ReturnType<typeof worker> | null = null) {
+  const registration = Object.assign(new EventTarget(), {
+    waiting,
+    installing: null as ReturnType<typeof worker> | null,
+    update: vi.fn(async () => {}),
+  });
+  const registerSpy = vi.fn(async () => registration);
+  const workers = Object.assign(new EventTarget(), {
+    controller: worker("old", "activated") as ReturnType<typeof worker> | null,
+    register: registerSpy,
+  });
   const reload = vi.fn();
-  const { updates, register } = createWebUpdates(workers as unknown as ServiceWorkerContainer, reload);
-  await register();
+  const { updates, register, dispose } = createWebUpdates(workers as unknown as ServiceWorkerContainer, reload);
+  disposers.push(dispose);
   function activate() {
     if (!registration.waiting) throw new Error("Missing worker");
     workers.controller = registration.waiting;
+    workers.controller.state = "activated";
     registration.waiting = null;
     workers.dispatchEvent(new Event("controllerchange"));
   }
-  if (waiting) await vi.waitFor(() => expect(updates.getState().state).toBe("ready"));
-  return { updates, reload, registration, activate };
+  return { updates, reload, registration, workers, registerSpy, activate, register, dispose };
+}
+
+async function setup(waiting: ReturnType<typeof worker> | null = worker("first")) {
+  const test = harness(waiting);
+  await test.register();
+  if (waiting) await vi.waitFor(() => expect(test.updates.getState().state).toBe("ready"));
+  return test;
+}
+
+function setOnline(online: boolean) {
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+}
+
+function setHidden(hidden: boolean) {
+  Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
 }
 
 describe("Web updates", () => {
   beforeEach(() => {
     localStorage.clear();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    setOnline(true);
+    setHidden(false);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   });
   afterEach(() => {
+    while (disposers.length) disposers.pop()?.();
+    document.querySelector('meta[name="ramulus-shell"]')?.remove();
+    setOnline(true);
+    setHidden(false);
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -150,5 +186,145 @@ describe("Web updates", () => {
     expect(registration.update).toHaveBeenCalledOnce();
     updates.check();
     await vi.waitFor(() => expect(updates.getState().state).toBe("current"));
+  });
+
+  it("registers with updateViaCache none and checks on resume after the 5-minute cooldown", async () => {
+    const { registration, registerSpy } = await setup(null);
+    expect(registerSpy).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" });
+
+    vi.setSystemTime(Date.now() + 4 * 60 * 1000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushMicrotasks();
+    expect(registration.update).not.toHaveBeenCalled();
+
+    vi.setSystemTime(Date.now() + 60 * 1000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushMicrotasks();
+    expect(registration.update).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(Date.now() + 5 * 60 * 1000);
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await flushMicrotasks();
+    expect(registration.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks immediately on reconnect after offline launch and retries failed checks with backoff", async () => {
+    setOnline(false);
+    const { registration, updates } = await setup(null);
+    expect(registration.update).not.toHaveBeenCalled();
+
+    setOnline(true);
+    registration.update.mockRejectedValueOnce(new Error("still waking"));
+    window.dispatchEvent(new Event("online"));
+    await flushMicrotasks();
+    expect(registration.update).toHaveBeenCalledTimes(1);
+    expect(updates.getState().state).toBe("checkFailed");
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(registration.update).toHaveBeenCalledTimes(2);
+    expect(updates.getState().state).toBe("current");
+  });
+
+  it("schedules a retry when a background service worker install becomes redundant", async () => {
+    const { registration } = await setup(null);
+    const installing = worker("broken", "installing");
+    registration.installing = installing;
+    registration.dispatchEvent(new Event("updatefound"));
+    installing.state = "redundant";
+    registration.installing = null;
+    installing.dispatchEvent(new Event("statechange"));
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(registration.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers after registration itself failed offline, even if the tab was hidden at reconnect", async () => {
+    setOnline(false);
+    const { registerSpy, register, updates, registration } = harness();
+    registerSpy.mockRejectedValueOnce(new Error("offline"));
+    await expect(register()).rejects.toThrow("offline");
+    setHidden(true);
+    setOnline(true);
+    window.dispatchEvent(new Event("online"));
+    expect(registerSpy).toHaveBeenCalledOnce();
+    setHidden(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(updates.getState().state).toBe("current"));
+    expect(registerSpy).toHaveBeenCalledTimes(2);
+    expect(registration.update).toHaveBeenCalledOnce();
+  });
+
+  it("bounds backoff, still polls while visible, and drops timers on disposal", async () => {
+    const { registration, updates, dispose } = await setup(null);
+    registration.update.mockRejectedValue(new Error("unavailable"));
+    updates.check();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(registration.update).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(3_000_000);
+    expect(registration.update).toHaveBeenCalledTimes(5);
+    dispose();
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(registration.update).toHaveBeenCalledTimes(5);
+  });
+
+  it("notices a waiting worker on bfcache restore even within the network cooldown", async () => {
+    const { updates, registration } = await setup(null);
+    registration.waiting = worker("missed");
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await vi.waitFor(() => expect(updates.getState().state).toBe("ready"));
+    expect(registration.update).not.toHaveBeenCalled();
+  });
+
+  it("detects a controller change before registration completes", async () => {
+    const { updates, workers, register } = harness();
+    const pending = register();
+    workers.controller = worker("v2", "activated");
+    await pending;
+    await vi.waitFor(() => expect(updates.getState().state).toBe("ready"));
+  });
+
+  it.each(["startup", "manual", "resume"])("reconciles a stale document on %s", async (phase) => {
+    const meta = document.createElement("meta");
+    meta.name = "ramulus-shell";
+    meta.content = "old";
+    document.head.append(meta);
+    const { workers, updates, register, reload } = harness();
+    const active = worker("new-shell", "activated");
+    if (phase !== "resume") workers.controller = active;
+    if (phase === "manual") {
+      // The first controller read is still in flight, and will return no usable metadata.
+      active.postMessage.mockImplementationOnce((_, ports) => ports?.[0]?.postMessage(null));
+    }
+    await register();
+    if (phase === "manual") updates.check();
+    if (phase === "resume") {
+      workers.controller = active;
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    await vi.waitFor(() => expect(updates.getState().state).toBe("ready"));
+    expect(reload).not.toHaveBeenCalled();
+    updates.apply(() => true);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("does not claim the page is current if the active worker cannot confirm its build", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "ramulus-shell";
+    meta.content = "old";
+    document.head.append(meta);
+    const { workers, updates, register } = harness();
+    workers.controller?.postMessage.mockImplementation((_, ports) => ports?.[0]?.postMessage(null));
+    await register();
+    updates.check();
+    await vi.waitFor(() => expect(updates.getState().state).toBe("checkFailed"));
+  });
+
+  it("awaits registration.update() when check() runs before register() resolves", async () => {
+    const { updates, registerSpy, registration } = harness();
+    updates.check();
+    await vi.waitFor(() => expect(updates.getState().state).toBe("current"));
+    expect(registerSpy).toHaveBeenCalledOnce();
+    expect(registration.update).toHaveBeenCalledOnce();
   });
 });

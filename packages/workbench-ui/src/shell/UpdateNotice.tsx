@@ -12,6 +12,11 @@ import { useShell } from "./context.ts";
 
 const noSubscription = () => () => {};
 const noStatus = () => null;
+const noAttention = () => false;
+
+export function hasWebUpdateAttention(web: WebUpdateStatus | null | undefined): boolean {
+  return Boolean(web?.release && web.release.hosted?.level !== "quiet" && !web.deferred);
+}
 
 function formatSize(value: number, locale: Locale, rate = false) {
   const [unit, divisor] =
@@ -32,6 +37,15 @@ function formatSize(value: number, locale: Locale, rate = false) {
 export function useWebUpdate() {
   const updates = useShell().platform.webUpdates;
   return useSyncExternalStore(updates?.subscribe ?? noSubscription, updates?.getState ?? noStatus, noStatus);
+}
+
+export function useWebUpdateAttention() {
+  const updates = useShell().platform.webUpdates;
+  return useSyncExternalStore(
+    updates?.subscribe ?? noSubscription,
+    updates ? () => hasWebUpdateAttention(updates.getState()) : noAttention,
+    noAttention,
+  );
 }
 
 export function ReleaseNotes({ version, hosted }: { version?: string; hosted?: HostedWebRelease | undefined }) {
@@ -110,7 +124,7 @@ export function UpdateNotice({
   const progress = Math.max(0, Math.min(100, Math.round(desktop?.progressPercent || 0)));
   const ready =
     (desktop?.state === "downloaded" || offered || downloading) && (settings || desktop.shouldNotify !== false);
-  const visible = ready || (web?.release && (settings || (!web.deferred && hosted?.level !== "quiet")));
+  const visible = ready || Boolean(web?.release && (settings || hasWebUpdateAttention(web)));
   const version = (web?.release?.version || desktop?.availableVersion || "").replace(/^v/i, "");
   const important = web?.release?.important || desktop?.urgency === "important";
   const summary = hosted?.notes[0]?.[locale] || web?.release?.summary || desktop?.releaseSummary;
@@ -141,23 +155,27 @@ export function UpdateNotice({
         ? t("updater.downloadHint")
         : t("updater.desktopEffect");
 
-  // A routine reminder can shrink, but never disappear while it is being read or acted on.
+  // A routine reminder can shrink, but never disappear while it is being read, acted on, or hidden behind the keyboard.
   useEffect(() => {
     if (!visible || !release || hidden || settings || collapsed || important || busy || failed || dirty) return;
     let timer: ReturnType<typeof setTimeout>;
+    const isKeyboardOpen = () => document.documentElement.getAttribute("data-kb-open") === "true";
     const schedule = () => {
       clearTimeout(timer);
-      if (document.hidden) return;
+      if (document.hidden || isKeyboardOpen()) return;
       timer = setTimeout(() => {
-        if (card.current?.matches(":hover, :focus-within")) schedule();
+        if (document.hidden || isKeyboardOpen() || card.current?.matches(":hover, :focus-within")) schedule();
         else minimize(release);
       }, 20_000);
     };
     schedule();
     document.addEventListener("visibilitychange", schedule);
+    const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(schedule) : null;
+    observer?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-kb-open"] });
     return () => {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", schedule);
+      observer?.disconnect();
     };
   }, [release, important, busy, failed, dirty, settings, hidden, visible, collapsed]);
 

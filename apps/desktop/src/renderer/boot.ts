@@ -301,7 +301,7 @@ function applySavedBootPrefs(documentElement: HTMLElement, win: BootWindow): Boo
   let hasDarkGlass = false;
   let stageGlass: number | null = null;
   let darkStageGlass: number | null = null;
-  let backdrop = "palette";
+  let backdrop = "none";
   const BACKDROPS = new Set(["palette", "aurora", "dusk", "botanical", "linen", "custom", "none"]);
   let zoom = 1;
   let stageScale = 1;

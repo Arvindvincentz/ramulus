@@ -294,12 +294,15 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     expect(root.dataset.glass).toBe(expected === "0" ? "off" : undefined);
     expect(root.style.getPropertyValue("--tl")).toBe("0");
     expect(root.hasAttribute("data-native-translucency")).toBe(false);
-    expect(root.dataset.backdrop).toBe("palette");
-    expect(root.dataset.backdropActive).toBe(expected === "0" ? undefined : "true");
+    expect(root.dataset.backdrop).toBe("none");
+    expect(root.dataset.backdropActive).toBeUndefined();
   });
 
   it("hydrates ambient backdrop presets cleanly and disables backdrop-active for solid, native vibrancy, or reduced transparency", () => {
     const cases = [
+      { prefs: {}, native: false, reduce: false, preset: "none", active: undefined },
+      { prefs: { backdrop: "constructor" }, native: false, reduce: false, preset: "none", active: undefined },
+      { prefs: { backdrop: "palette" }, native: false, reduce: false, preset: "palette", active: "true" },
       { prefs: { glass: 30, backdrop: "aurora" }, native: false, reduce: false, preset: "aurora", active: "true" },
       { prefs: { glass: 30, backdrop: "none" }, native: false, reduce: false, preset: "none", active: undefined },
       { prefs: { glass: 0, backdrop: "dusk" }, native: false, reduce: false, preset: "dusk", active: undefined },

@@ -85,3 +85,69 @@ it("allows direct navigation to the license files without replacing them with th
   }
   expect(respondWith).not.toHaveBeenCalled();
 });
+
+it.each([true, false])(
+  "keeps navigation waitUntil alive until registration.update() finishes when HTML marker changes (cached=%s)",
+  async (hasCached) => {
+    const origin = "https://ramulus.example";
+    const cachedHtml = response("text/html", html("next"));
+    const freshHtml = response("text/html", html("newer"));
+    const cache = {
+      match: vi.fn(async () => (hasCached ? cachedHtml : undefined)),
+      put: vi.fn(),
+    };
+    let resolveUpdate!: () => void;
+    const update = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+    const waitPromises: Promise<unknown>[] = [];
+    const responses: Promise<unknown>[] = [];
+    let onFetch!: (event: {
+      request: object;
+      respondWith: (p: Promise<unknown>) => void;
+      waitUntil: (p: Promise<unknown>) => void;
+    }) => void;
+    const self = {
+      location: { origin },
+      registration: { update },
+      addEventListener(name: string, listener: typeof onFetch) {
+        if (name === "fetch") onFetch = listener;
+      },
+    };
+    runInNewContext(source.replace("/* BUILD_MANIFEST */ null", JSON.stringify(manifest)), {
+      self,
+      URL,
+      caches: { open: vi.fn(async () => cache) },
+      fetch: vi.fn(async () => freshHtml),
+      Response,
+    });
+
+    onFetch({
+      request: { method: "GET", mode: "navigate", url: `${origin}/`, headers: new Headers() },
+      respondWith: (p) => responses.push(p),
+      waitUntil: (p) => {
+        waitPromises.push(p);
+      },
+    });
+    expect(waitPromises).toHaveLength(1);
+
+    let bgSettled = false;
+    void waitPromises[0]?.then(() => {
+      bgSettled = true;
+    });
+
+    // Response resolves immediately (cached or fresh) without blocking on registration.update().
+    const returned = await responses[0];
+    expect(returned).toBe(hasCached ? cachedHtml : freshHtml);
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+    expect(cache.put).not.toHaveBeenCalled();
+    expect(bgSettled).toBe(false);
+
+    resolveUpdate();
+    await waitPromises[0];
+    expect(bgSettled).toBe(true);
+  },
+);

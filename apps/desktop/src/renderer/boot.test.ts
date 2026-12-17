@@ -213,6 +213,8 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(true);
     expect(h.documentElement.dataset.appearance).toBe(appearance);
+    expect(h.documentElement.dataset.backdrop).toBe("none");
+    expect(h.documentElement.dataset.backdropActive).toBeUndefined();
     expect(h.documentElement.dataset.glass).toBeUndefined();
     expect(h.documentElement.dataset.stageGlass).toBeUndefined();
     expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.3");
@@ -221,6 +223,35 @@ describe("Desktop renderer boot shell", () => {
     expect(h.documentElement.style.getPropertyValue("--stage-scale")).toBe("1");
     expect(setWindowTranslucency).toHaveBeenCalledExactlyOnceWith(true, appearance === "dark" ? "#131418" : "#f4f5f7");
   });
+
+  it.each([
+    ["win32", undefined, "none", undefined],
+    ["linux", "unknown", "none", undefined],
+    ["win32", "palette", "palette", "true"],
+    ["linux", "botanical", "botanical", "true"],
+  ] as const)(
+    "boots %s with saved backdrop %s before mounting the Workbench",
+    async (platform, backdrop, preset, active) => {
+      const h = createHarness({
+        bridge: {
+          platform,
+          host: vi.fn(async () => ({ baseUrl: "http://127.0.0.1:4317", token: null })),
+          loadHostBindings: vi.fn(async () => null),
+        },
+        savedPrefs: backdrop === undefined ? undefined : { state: { prefs: { backdrop } } },
+      });
+      const ok = await runDesktopBoot({
+        elements: h.elements,
+        documentElement: h.documentElement,
+        win: h.win,
+        loadApp: async () => ({ startDesktopWorkbench: vi.fn() }),
+        logError: vi.fn(),
+      });
+      expect(ok).toBe(true);
+      expect(h.documentElement.dataset.backdrop).toBe(preset);
+      expect(h.documentElement.dataset.backdropActive).toBe(active);
+    },
+  );
 
   it("enables macOS native vibrancy when chrome glass is 0% but center-stage translucency override is active", async () => {
     const setWindowTranslucency = vi.fn(async () => true);

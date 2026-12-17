@@ -27,7 +27,6 @@ import {
   type RemoteHostBinding,
 } from "@ramulus/core";
 import {
-  installWebChunkRecovery,
   mountWorkbench,
   preloadSavedConversation,
   readSavedPriorityHostKey,
@@ -398,7 +397,6 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
     };
   }
 
-  const disposeChunkRecovery = import.meta.env.PROD ? installWebChunkRecovery() : null;
   const resolvedStorageKey = options.storageKey === undefined ? "ramulus.workbench.remote.v1" : options.storageKey;
   store.directory.setNetworkType?.(detectBrowserNetworkType());
   if (!initialInvite) {
@@ -611,7 +609,6 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
     netConn?.removeEventListener?.("change", onConnectionChange);
     navigator.serviceWorker?.removeEventListener?.("message", onSwMessage);
     manager?.flushTrees();
-    disposeChunkRecovery?.();
     demoCleanup?.();
     demoCleanup = null;
     demoActive = false;

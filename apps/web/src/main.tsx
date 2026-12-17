@@ -106,14 +106,21 @@ function scheduleSwIdlePrewarm(locale: string): void {
 
 function registerServiceWorker(locale: string): void {
   if (!webUpdates) return;
+  let fallback: ReturnType<typeof setTimeout> | undefined;
   const register = () => {
+    clearTimeout(fallback);
+    window.removeEventListener("load", register);
     void webUpdates
       .register()
       .then(() => scheduleSwIdlePrewarm(locale))
       .catch(() => {});
   };
   if (document.readyState === "complete") register();
-  else window.addEventListener("load", register, { once: true });
+  else {
+    window.addEventListener("load", register, { once: true });
+    // Don't let a stalled subresource postpone service worker registration indefinitely.
+    fallback = setTimeout(register, 5_000);
+  }
 }
 
 function handleCloudAuthLocationOnBoot(): boolean {
@@ -227,6 +234,15 @@ function startWebWorkbench(
   if (launchIntent) {
     (window as Window & { __ramulusPendingLaunchIntent?: WebLaunchIntent }).__ramulusPendingLaunchIntent = launchIntent;
   }
+  // Cover the initial Relay chunk as well as lazy views. Neither the catalog nor the
+  // Relay import should gate registration or recovery of an already installed shell.
+  const disposeChunkRecovery = import.meta.env.PROD ? installWebChunkRecovery() : null;
+  registerServiceWorker(resolvedLocale);
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return;
+    disposeChunkRecovery?.();
+    webUpdates?.dispose();
+  });
   const webRelease = documentRelease();
   const platform = {
     ...webPlatform(),
@@ -253,7 +269,6 @@ function startWebWorkbench(
         catalogReady,
         autoOnboard: !effectiveSkipOnboarding,
       });
-      registerServiceWorker(resolvedLocale);
     });
     window.addEventListener("pagehide", (event) => {
       if (event.persisted) return;
@@ -265,7 +280,6 @@ function startWebWorkbench(
     const client = createHostClient({ baseUrl: "" });
     platform.webApp = createWebAppInstallation(window, client.deviceAccess);
     const store = createHostStore(client, pairedCache(client, location.origin, Boolean(pairing)));
-    const disposeChunkRecovery = import.meta.env.PROD ? installWebChunkRecovery() : null;
     // PairRoute starts the store after the cookie exchange. Do not read a previous
     // identity's cache or prefetch its saved target while pairing is in progress.
     if (!pairing) {
@@ -278,7 +292,6 @@ function startWebWorkbench(
     void catalogReady.finally(() => {
       if (disposed) return;
       unmount = mountWorkbench(root, { store, platform, autoOnboard: !effectiveSkipOnboarding, manageStore: false });
-      registerServiceWorker(resolvedLocale);
     });
 
     const onSwMessage = (event: MessageEvent) => {
@@ -346,7 +359,6 @@ function startWebWorkbench(
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       navigator.serviceWorker?.removeEventListener?.("message", onSwMessage);
-      disposeChunkRecovery?.();
       unmount?.();
       store.dispose?.();
     });

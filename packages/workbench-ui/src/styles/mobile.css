@@ -2825,6 +2825,14 @@
   color: var(--secondary);
 }
 
+.mob-settings-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-round);
+  background: var(--brand-accent);
+  flex: none;
+}
+
 .mob-settings-card > .i:last-child {
   color: var(--secondary);
   opacity: 0.65;
@@ -3608,7 +3616,9 @@
   background: var(--status-accepted);
 }
 
-.mob-btab-dot[data-tone="companion"] {
+.mob-btab-dot[data-tone="companion"],
+.mob-btab-dot[data-tone="update"],
+.mob-att-dot[data-tone="update"] {
   background: var(--brand-accent);
 }
 

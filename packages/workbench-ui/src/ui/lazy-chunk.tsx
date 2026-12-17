@@ -274,6 +274,43 @@ export interface WebChunkRecoveryOptions {
   probeUrl?: string | undefined;
 }
 
+// A normal navigation can still return the old cached document. Give the replacement
+// worker a single bounded window to install and take control before falling back to reload.
+async function activateServiceWorkerUpdate(win: WebChunkRecoveryOptions["win"]) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe: (() => void) | undefined;
+  try {
+    const sw = win?.navigator.serviceWorker;
+    if (!sw?.controller) return;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Service worker update timed out")), 4_000);
+    });
+    const wait = <T,>(task: Promise<T>) => Promise.race([task, timeout]);
+    const once = (target: EventTarget, event: string) =>
+      new Promise<void>((resolve) => {
+        const done = () => resolve();
+        target.addEventListener(event, done, { once: true });
+        unsubscribe = () => target.removeEventListener(event, done);
+      });
+    const registration = await wait(sw.getRegistration());
+    if (!registration) return;
+    if (!registration.waiting && !registration.installing) await wait(registration.update());
+    const installing = registration.installing;
+    if (!registration.waiting && installing?.state === "installing") {
+      await wait(once(installing, "statechange"));
+    }
+    if (!registration.waiting) return;
+    const changed = once(sw, "controllerchange");
+    registration.waiting.postMessage({ type: "ramulus:activate-update" });
+    await wait(changed);
+  } catch {
+    // Worker registration, activation or messaging may be unavailable.
+  } finally {
+    clearTimeout(timer);
+    unsubscribe?.();
+  }
+}
+
 function readLastReloadAt(storage: Pick<Storage, "getItem"> | null): number | null {
   if (!storage) return null;
   try {
@@ -312,9 +349,10 @@ export function installWebChunkRecovery(options: WebChunkRecoveryOptions = {}): 
   const cooldownMs = options.cooldownMs ?? CHUNK_RELOAD_COOLDOWN_MS;
   const probeUrl = options.probeUrl ?? "/";
 
+  const isOnline = () => win?.navigator?.onLine !== false;
   const handler: ChunkRecoveryHandler = async (error, mode) => {
     if (!isChunkLoadError(error)) return "skipped";
-    if (win?.navigator?.onLine === false) return "skipped";
+    if (!isOnline()) return "skipped";
     if (hasDirtyUnsavedEdits()) return "skipped";
 
     const currentTime = now();
@@ -345,15 +383,9 @@ export function installWebChunkRecovery(options: WebChunkRecoveryOptions = {}): 
       return "skipped";
     }
 
-    writeLastReloadAt(storage, currentTime);
-    try {
-      void win?.navigator?.serviceWorker
-        ?.getRegistration?.()
-        .then((reg) => reg?.update?.())
-        .catch(() => {});
-    } catch {
-      // Ignore SW update probe errors
-    }
+    await activateServiceWorkerUpdate(win);
+    if (activeRecoveryHandler !== handler || hasDirtyUnsavedEdits() || !isOnline()) return "skipped";
+    writeLastReloadAt(storage, now());
     reload();
     return "reloading";
   };

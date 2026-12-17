@@ -3,6 +3,7 @@ import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
+import { useWebUpdateAttention } from "../shell/UpdateNotice.tsx";
 import { panes } from "../state/layout.ts";
 import { useUi } from "../state/ui-store.ts";
 import type { MenuItem } from "../ui/overlays.tsx";
@@ -44,6 +45,7 @@ export function MobileCompanionHeader({
   const t = useT();
   const locale = useLocale();
   const { companionId, appearance, name } = companion;
+  const updateAttention = useWebUpdateAttention();
   const drawerOpen = useUi((s) => s.sheet);
   const status = resolveCompanionDisplayStatus(companion, { phase, online, quiet, pendingPermissions });
   const inspectorOpen = useUi((s) => s.rightSheet);
@@ -109,6 +111,7 @@ export function MobileCompanionHeader({
         aria-haspopup="dialog"
         aria-controls={drawerOpen ? "companion-navigation" : undefined}
         aria-label={t("companion.switcher.label")}
+        aria-description={updateAttention ? t("updater.ready") : undefined}
         onClick={() => {
           triggerHaptic(api.platform, api.ui, "selection");
           onOpenNavigation();
@@ -124,6 +127,7 @@ export function MobileCompanionHeader({
         >
           <path d="M4 8h16M4 16h11" />
         </svg>
+        {updateAttention ? <span className="mob-att-dot" data-tone="update" aria-hidden="true" /> : null}
       </button>
 
       <div className="companion-mobile-person">
