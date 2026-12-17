@@ -40,6 +40,19 @@ const files = [
   }).values(),
 ];
 
+test("Nightly forwards signing context to both trusted packaging workflows", () => {
+  const { jobs } = parse(read(".github/workflows/nightly-build.yml"));
+  assert.deepEqual(
+    Object.keys(jobs)
+      .filter((key) => jobs[key].secrets === "inherit")
+      .sort(),
+    ["android", "package"],
+  );
+  assert.equal(jobs.android.uses, "./.github/workflows/nightly-android.yml");
+  assert.equal(jobs.package.uses, "./.github/workflows/package.yml");
+  for (const key of ["android", "package"]) assert.deepEqual(jobs[key].needs, ["qualify", "plan"]);
+});
+
 test("shared packaging jobs, platform feeds, native targets and Nightly manifest stay in lockstep", () => {
   for (const workflow of ["release", "nightly-build"]) {
     const jobs = Object.values(parse(read(`.github/workflows/${workflow}.yml`)).jobs);
