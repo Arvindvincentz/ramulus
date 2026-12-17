@@ -9822,6 +9822,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "create.clone.searchGh": "Buscar en tus repositorios de GitHub…",
   "create.clone.ghLoading": "Cargando repositorios de GitHub…",
   "create.clone.ghUnavailable": "GitHub CLI no está listo — pega arriba cualquier owner/repo o URL HTTPS o SSH.",
+  "create.clone.parentRequired": "Selecciona o escribe la carpeta principal del repositorio.",
+  "create.clone.noRepos": "No se encontraron repositorios. Puedes introducir una URL de Git arriba.",
   "create.clone.urlRequired": "Indica un repo de GitHub o una URL de clonación de Git.",
   "create.empty.stepTitle": "Crear una nueva carpeta",
   "create.empty.stepSub": "Crea una carpeta nueva en este Host, con inicialización de Git opcional.",

@@ -728,3 +728,43 @@
   min-height: 36px;
   padding-inline: 12px;
 }
+
+.ws-mode-grid[data-compact] .ws-mode-card {
+  flex-direction: row;
+  align-items: center;
+  padding-inline: 8px;
+}
+
+.ws-mode-grid[data-compact] .ws-mode-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ws-mode-grid[data-compact] .ws-mode-desc {
+  display: none;
+}
+
+.ws-clone-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding-inline-start: 8px;
+  color: var(--status-error);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
+.ws-clone-error > .i {
+  flex: none;
+  margin-block-start: 0.15em;
+}
+
+.ws-panel-stack .input[aria-invalid="true"]:focus {
+  border-color: var(--status-error);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--status-error) 12%, transparent);
+}
+
+.ws-path-preview > .ws-clone-target {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

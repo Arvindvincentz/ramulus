@@ -9190,6 +9190,8 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "create.clone.searchGh": "搜尋你的 GitHub 儲存庫…",
   "create.clone.ghLoading": "正在載入 GitHub 儲存庫…",
   "create.clone.ghUnavailable": "GitHub CLI 尚未就緒 — 請直接在上方貼上任何 owner/repo、HTTPS 或 SSH 網址。",
+  "create.clone.parentRequired": "請選擇或輸入儲存位置",
+  "create.clone.noRepos": "找不到儲存庫，可直接輸入網址。",
   "create.clone.urlRequired": "請提供 GitHub 儲存庫或 Git clone 網址。",
   "create.empty.stepTitle": "建立新資料夾",
   "create.empty.stepSub": "在這個 Host 上建立全新資料夾，可選擇是否初始化 Git。",

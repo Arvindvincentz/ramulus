@@ -9780,6 +9780,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "create.clone.searchGh": "Поиск по вашим репозиториям GitHub…",
   "create.clone.ghLoading": "Загрузка репозиториев GitHub…",
   "create.clone.ghUnavailable": "GitHub CLI не готов — вставьте owner/repo, HTTPS или SSH URL выше.",
+  "create.clone.parentRequired": "Выберите или введите родительскую папку репозитория.",
+  "create.clone.noRepos": "Репозитории не найдены. Введите URL Git выше.",
   "create.clone.urlRequired": "Укажите репозиторий GitHub или URL для клонирования Git.",
   "create.empty.stepTitle": "Создать новую папку",
   "create.empty.stepSub": "Создайте новую папку на этом Host, при желании инициализировав Git.",

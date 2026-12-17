@@ -9890,6 +9890,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "create.clone.ghLoading": "Chargement des dépôts GitHub…",
   "create.clone.ghUnavailable":
     "GitHub CLI n’est pas prêt — collez une référence owner/repo ou une URL HTTPS/SSH ci-dessus.",
+  "create.clone.parentRequired": "Sélectionnez ou saisissez le dossier parent du dépôt.",
+  "create.clone.noRepos": "Aucun dépôt trouvé. Saisissez une URL Git ci-dessus.",
   "create.clone.urlRequired": "Indiquez un dépôt GitHub ou une URL de clonage Git.",
   "create.empty.stepTitle": "Créer un nouveau dossier",
   "create.empty.stepSub": "Créez un nouveau dossier sur ce Host, avec initialisation Git en option.",

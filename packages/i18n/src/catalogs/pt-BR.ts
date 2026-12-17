@@ -9735,6 +9735,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "create.clone.searchGh": "Pesquisar seus repositórios do GitHub…",
   "create.clone.ghLoading": "Carregando repositórios do GitHub…",
   "create.clone.ghUnavailable": "GitHub CLI não está pronta — cole qualquer owner/repo, URL HTTPS ou SSH acima.",
+  "create.clone.parentRequired": "Selecione ou digite a pasta principal do repositório.",
+  "create.clone.noRepos": "Nenhum repositório encontrado. Insira uma URL do Git acima.",
   "create.clone.urlRequired": "Informe um repositório do GitHub ou uma URL de clone Git.",
   "create.empty.stepTitle": "Criar uma nova pasta",
   "create.empty.stepSub": "Crie uma nova pasta neste Host, com inicialização Git opcional.",

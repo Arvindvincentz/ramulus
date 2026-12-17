@@ -9361,6 +9361,8 @@ export const zhCN = {
   "create.clone.searchGh": "搜索你的 GitHub 仓库…",
   "create.clone.ghLoading": "正在读取 GitHub 仓库列表…",
   "create.clone.ghUnavailable": "GitHub CLI 未就绪，可直接在上方粘贴 owner/repo、HTTPS 或 SSH 地址。",
+  "create.clone.parentRequired": "请选择或输入保存位置",
+  "create.clone.noRepos": "未找到仓库，可直接输入仓库地址。",
   "create.clone.urlRequired": "请填写 GitHub 仓库名或 Git 克隆地址。",
   "create.empty.stepTitle": "新建工作区文件夹",
   "create.empty.stepSub": "在目标位置创建全新空目录，可选同时初始化 Git 仓库。",

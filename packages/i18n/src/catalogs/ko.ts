@@ -9492,6 +9492,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "create.clone.ghLoading": "GitHub 저장소 목록을 불러오는 중…",
   "create.clone.ghUnavailable":
     "GitHub CLI가 준비되지 않았습니다. 위 입력란에 owner/repo, HTTPS 또는 SSH URL을 직접 붙여넣으세요.",
+  "create.clone.parentRequired": "저장소의 상위 폴더를 선택하거나 입력하세요.",
+  "create.clone.noRepos": "저장소가 없습니다. 위에 Git URL을 입력할 수 있습니다.",
   "create.clone.urlRequired": "GitHub 저장소 또는 Git 복제 URL을 입력하세요.",
   "create.empty.stepTitle": "새 폴더 만들기",
   "create.empty.stepSub": "이 Host에 새 폴더를 만들고 필요 시 Git을 초기화합니다.",

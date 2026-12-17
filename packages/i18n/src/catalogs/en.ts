@@ -9686,6 +9686,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "create.clone.searchGh": "Search your GitHub repositories…",
   "create.clone.ghLoading": "Loading GitHub repositories…",
   "create.clone.ghUnavailable": "GitHub CLI not ready — paste any owner/repo, HTTPS, or SSH URL above.",
+  "create.clone.parentRequired": "Choose or enter a folder.",
+  "create.clone.noRepos": "No repositories found. You can enter a Git URL above.",
   "create.clone.urlRequired": "Provide a GitHub repo or Git clone URL.",
   "create.empty.stepTitle": "Create a new folder",
   "create.empty.stepSub": "Create a fresh folder on this Host, with optional Git initialization.",

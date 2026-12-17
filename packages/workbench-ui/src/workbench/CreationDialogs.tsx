@@ -41,6 +41,7 @@ import {
 } from "../ui/Wizard.tsx";
 import { openIdentityPickerDialog } from "./IdentityPickerDialog.tsx";
 
+type CloneField = "url" | "parent" | "depth";
 type ImportMode = "local" | "scan" | "clone" | "empty";
 type ScanStrategy = "subs" | "root" | "both";
 const EMPTY_HOST_SOURCES: readonly HostSourceSummary[] = [];
@@ -482,6 +483,16 @@ function AddWorkspaceDialog({
   const [cloneParent, setCloneParent] = useState("");
   const [cloneBranch, setCloneBranch] = useState(initialCloneBranch ?? "");
   const [cloneDepth, setCloneDepth] = useState("");
+  const [cloneIssue, setCloneIssue] = useState<{ field: CloneField } | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const cloneErrorId = `${pathId}-clone-error`;
+  useEffect(() => {
+    if (!cloneIssue) return;
+    const input = document.getElementById(`${pathId}-clone-${cloneIssue.field}`);
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView?.({ block: "center", behavior: "instant" });
+  }, [cloneIssue, pathId]);
+
   const [cloneProtocol, setCloneProtocol] = useState<"https" | "ssh">("https");
   const [ghQuery, setGhQuery] = useState("");
   const [ghState, setGhState] = useState<{ loading: boolean; data: GitHubRepoListResult | null }>({
@@ -870,6 +881,44 @@ function AddWorkspaceDialog({
     }
   };
 
+  const reportCloneIssue = (field: CloneField) => {
+    setError(null);
+    if (field === "depth") setOptionsOpen(true);
+    // Each submission must refocus the field, even when the same error persists.
+    setCloneIssue({ field });
+    return false;
+  };
+
+  const cloneFieldProps = (field: CloneField) => ({
+    id: `${pathId}-clone-${field}`,
+    "aria-invalid": cloneIssue?.field === field || undefined,
+    "aria-describedby": cloneIssue?.field === field ? cloneErrorId : undefined,
+  });
+
+  const cloneFeedback = (field: CloneField) =>
+    cloneIssue?.field === field ? (
+      <span id={cloneErrorId} className="ws-clone-error" role="alert">
+        <Icon name="info" cls="xs" />
+        <span>
+          {field === "url"
+            ? t("create.clone.urlRequired")
+            : field === "parent"
+              ? t("create.clone.parentRequired")
+              : t("clone.depthInvalid")}
+        </span>
+      </span>
+    ) : null;
+
+  const clearCloneIssue = (field: CloneField) => {
+    if (cloneIssue?.field === field) setCloneIssue(null);
+    if (error) setError(null);
+  };
+
+  const updateCloneParent = (value: string) => {
+    setCloneParent(value);
+    if (value.trim()) clearCloneIssue("parent");
+  };
+
   const validateHostAndSource = () => {
     if (
       !pending &&
@@ -897,19 +946,16 @@ function AddWorkspaceDialog({
         return false;
       }
     } else if (mode === "clone") {
-      if (!cloneUrl.trim() || !cloneParsed.url) {
-        setError(t("create.clone.urlRequired"));
-        return false;
+      if (!cloneUrl.trim() || !cloneParsed.url || !cloneParsed.repoName) {
+        return reportCloneIssue("url");
       }
       if (!cloneParent.trim()) {
-        setError(t("create.ws.pathRequired"));
-        return false;
+        return reportCloneIssue("parent");
       }
       if (cloneDepth.trim()) {
         const parsedDepth = Number(cloneDepth.trim());
         if (!Number.isInteger(parsedDepth) || parsedDepth < 1 || parsedDepth > 1000) {
-          setError(t("clone.depthInvalid"));
-          return false;
+          return reportCloneIssue("depth");
         }
       }
     } else if (mode === "empty") {
@@ -924,6 +970,7 @@ function AddWorkspaceDialog({
 
   const advanceToOrganise = () => {
     if (!validateHostAndSource()) return;
+    setCloneIssue(null);
     setStep(1);
     setHighest((prev) => Math.max(prev, 1));
   };
@@ -1680,6 +1727,10 @@ function AddWorkspaceDialog({
         highest={highest}
         disabled={busy}
         onSelect={(index) => {
+          if (step === 0 && index === 1 && mode === "clone") {
+            advanceToOrganise();
+            return;
+          }
           setError(null);
           setStep(index);
         }}
@@ -1687,7 +1738,13 @@ function AddWorkspaceDialog({
 
       {step === 0 ? (
         <WizardStep stepKey="folder">
-          <WizardHead title={step1Heading.title} sub={step1Heading.sub} />
+          <WizardHead
+            title={step1Heading.title}
+            sub={mode === "clone" ? undefined : step1Heading.sub}
+            badge={
+              mode === "clone" && !multiHost ? <span title={t("create.ws.hostLabel")}>{hostName}</span> : undefined
+            }
+          />
 
           {activeBackgroundWorkspaceClones.length > 0 ? (
             <div className="ws-bg-clones">
@@ -1735,6 +1792,7 @@ function AddWorkspaceDialog({
                       disabled={!usable}
                       onSelect={() => {
                         setHost(source.key);
+                        setCloneIssue(null);
                         setScanResult(null);
                         setScanSelected(new Set());
                         setRemoteBrowserSlot(null);
@@ -1745,19 +1803,20 @@ function AddWorkspaceDialog({
                 })}
               </WizardOptionGroup>
             </div>
-          ) : (
+          ) : mode !== "clone" ? (
             <div className="wiz-host-pill">
               <Icon name={isLocalHost ? "monitor" : "server"} cls="xs" />
               <span>{t("create.ws.hostLabel")}</span>
               <b>{hostName}</b>
             </div>
-          )}
+          ) : null}
 
           {modeOptions.length > 1 ? (
             <div className="field">
               <span className="lbl">{t("create.multi.sourceMode")}</span>
               <div
                 className="ws-mode-grid"
+                data-compact={mode === "clone" || undefined}
                 role="radiogroup"
                 aria-label={t("create.multi.sourceMode")}
                 data-count={modeOptions.length}
@@ -1775,6 +1834,7 @@ function AddWorkspaceDialog({
                       className="ws-mode-card"
                       onClick={() => {
                         setMode(opt.id);
+                        if (!active) setCloneIssue(null);
                         setRemoteBrowserSlot(null);
                         setError(null);
                       }}
@@ -2127,97 +2187,56 @@ function AddWorkspaceDialog({
             {mode === "clone" ? (
               <div className="ws-panel-stack">
                 <div className="ws-panel-field">
-                  <label htmlFor={`${pathId}-clone-url`}>{t("create.clone.url")}</label>
+                  <div className="ws-field-head">
+                    <label htmlFor={`${pathId}-clone-url`}>{t("create.clone.url")}</label>
+                    {ghState.data?.available ? (
+                      <fieldset className="seg ws-gh-proto" aria-label={t("clone.protocolLabel")}>
+                        <button
+                          type="button"
+                          aria-pressed={cloneProtocol === "https"}
+                          onClick={() => {
+                            setCloneProtocol("https");
+                            if (selectedGhRepo) setCloneUrl(selectedGhRepo.url);
+                          }}
+                        >
+                          HTTPS
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={cloneProtocol === "ssh"}
+                          onClick={() => {
+                            setCloneProtocol("ssh");
+                            if (selectedGhRepo?.sshUrl) setCloneUrl(selectedGhRepo.sshUrl);
+                          }}
+                        >
+                          SSH
+                        </button>
+                      </fieldset>
+                    ) : null}
+                  </div>
                   <input
-                    id={`${pathId}-clone-url`}
+                    {...cloneFieldProps("url")}
                     className="input mono"
                     value={cloneUrl}
                     placeholder={t("create.clone.urlPlaceholder")}
                     onChange={(e) => {
                       setCloneUrl(e.currentTarget.value);
-                      if (error) setError(null);
+                      if (e.currentTarget.value.trim()) clearCloneIssue("url");
                     }}
                   />
-                  {ghState.loading ? (
-                    <div className="ws-gh-loading">
-                      <span className="spin" />
-                      <span>{t("create.clone.ghLoading")}</span>
-                    </div>
-                  ) : ghState.data?.available ? (
-                    <div className="gh-repo-picker">
-                      <div className="ws-gh-head">
-                        <span className="ws-sub-lbl">{t("create.clone.ghHeading")}</span>
-                        <div className="ws-gh-head-right">
-                          <fieldset className="seg ws-gh-proto" aria-label={t("clone.protocolLabel")}>
-                            <button
-                              type="button"
-                              aria-pressed={cloneProtocol === "https"}
-                              onClick={() => {
-                                setCloneProtocol("https");
-                                if (selectedGhRepo) setCloneUrl(selectedGhRepo.url);
-                              }}
-                            >
-                              HTTPS
-                            </button>
-                            <button
-                              type="button"
-                              aria-pressed={cloneProtocol === "ssh"}
-                              onClick={() => {
-                                setCloneProtocol("ssh");
-                                if (selectedGhRepo?.sshUrl) setCloneUrl(selectedGhRepo.sshUrl);
-                              }}
-                            >
-                              SSH
-                            </button>
-                          </fieldset>
-                          <input
-                            type="text"
-                            className="input sm ws-gh-search"
-                            value={ghQuery}
-                            placeholder={t("create.clone.searchGh")}
-                            onChange={(e) => setGhQuery(e.currentTarget.value)}
-                          />
-                        </div>
-                      </div>
-                      <div className="wiz-scroll">
-                        <WizardOptionGroup mode="radio" label={t("create.clone.ghHeading")}>
-                          {ghState.data.repos.slice(0, 12).map((repo) => (
-                            <WizardOptionCard
-                              key={repo.nameWithOwner}
-                              compact
-                              icon="globe"
-                              title={repo.nameWithOwner}
-                              description={repo.description ?? undefined}
-                              badge={repo.isPrivate ? t("git.repoPrivate") : undefined}
-                              meta={repo.defaultBranch ?? undefined}
-                              selected={cloneParsed.slug === repo.nameWithOwner.toLowerCase()}
-                              onSelect={() => {
-                                const nextUrl = cloneProtocol === "ssh" && repo.sshUrl ? repo.sshUrl : repo.url;
-                                setCloneUrl(nextUrl);
-                                setCloneBranch("");
-                                if (error) setError(null);
-                              }}
-                            />
-                          ))}
-                        </WizardOptionGroup>
-                      </div>
-                    </div>
-                  ) : (
-                    <span className="help">{t("create.clone.ghUnavailable")}</span>
-                  )}
+                  {cloneFeedback("url")}
                 </div>
 
                 <div className="ws-panel-field">
                   <label htmlFor={`${pathId}-clone-parent`}>{t("create.clone.parent")}</label>
                   <div className="ws-path-row">
                     <input
-                      id={`${pathId}-clone-parent`}
+                      {...cloneFieldProps("parent")}
                       className="input mono"
                       value={cloneParent}
                       placeholder={t("create.ws.pathPlaceholder")}
                       onChange={(e) => {
-                        setCloneParent(e.currentTarget.value);
-                        if (error) setError(null);
+                        updateCloneParent(e.currentTarget.value);
                       }}
                     />
                     {canPick ? (
@@ -2227,8 +2246,7 @@ function AddWorkspaceDialog({
                         onClick={() =>
                           void pick?.().then((picked) => {
                             if (!picked) return;
-                            setCloneParent(picked);
-                            if (error) setError(null);
+                            updateCloneParent(picked);
                           })
                         }
                       >
@@ -2249,17 +2267,27 @@ function AddWorkspaceDialog({
                       </button>
                     ) : null}
                   </div>
+                  {cloneFeedback("parent")}
+                  {cloneTargetPath ? (
+                    <div className="ws-path-preview">
+                      <Icon name="download" cls="xs" />
+                      <span className="ws-path-preview-lbl">{t("create.clone.destPreview")}</span>
+                      <code className="mono ws-clone-target" title={cloneTargetPath}>
+                        {cloneTargetPath}
+                      </code>
+                    </div>
+                  ) : null}
+
                   {canBrowseRemote && remoteBrowserSlot === "clone" ? (
                     <RemoteDirBrowser
                       key={`clone:${resolvedHostKey}`}
                       client={targetClient}
                       value={cloneParent}
                       onChange={(nextPath) => {
-                        setCloneParent(nextPath);
-                        if (error) setError(null);
+                        updateCloneParent(nextPath);
                       }}
                       onSelect={(picked) => {
-                        setCloneParent(picked);
+                        updateCloneParent(picked);
                         setRemoteBrowserSlot(null);
                       }}
                       placeholder={t("create.ws.pathPlaceholder")}
@@ -2275,9 +2303,8 @@ function AddWorkspaceDialog({
                           className={`ws-recent-chip mono${cloneParent.trim() === dir ? " is-active" : ""}`}
                           title={dir}
                           onClick={() => {
-                            setCloneParent(dir);
+                            updateCloneParent(dir);
                             setRemoteBrowserSlot(null);
-                            if (error) setError(null);
                           }}
                         >
                           <Icon name="folder" cls="xs" />
@@ -2288,18 +2315,62 @@ function AddWorkspaceDialog({
                   ) : null}
                 </div>
 
-                {cloneTargetPath ? (
-                  <div className="ws-path-preview">
-                    <Icon name="download" cls="xs" />
-                    <span className="ws-path-preview-lbl">{t("create.clone.destPreview")}</span>
-                    <code className="mono ell" title={cloneTargetPath}>
-                      {compactDisplayPath(cloneTargetPath)}
-                    </code>
+                {ghState.loading ? (
+                  <div className="ws-gh-loading">
+                    <span className="spin" />
+                    <span>{t("create.clone.ghLoading")}</span>
                   </div>
-                ) : null}
+                ) : ghState.data?.available ? (
+                  <div className="gh-repo-picker">
+                    <div className="ws-gh-head">
+                      <span className="ws-sub-lbl">{t("create.clone.ghHeading")}</span>
+                      <div className="ws-gh-head-right">
+                        <input
+                          type="text"
+                          className="input sm ws-gh-search"
+                          value={ghQuery}
+                          aria-label={t("create.clone.searchGh")}
+                          placeholder={t("create.clone.searchGh")}
+                          onChange={(e) => setGhQuery(e.currentTarget.value)}
+                        />
+                      </div>
+                    </div>
+                    <div className="wiz-scroll">
+                      {ghState.data.repos.length === 0 ? (
+                        <span className="help" role="status">
+                          {t("create.clone.noRepos")}
+                        </span>
+                      ) : (
+                        <WizardOptionGroup mode="radio" label={t("create.clone.ghHeading")}>
+                          {ghState.data.repos.slice(0, 12).map((repo) => (
+                            <WizardOptionCard
+                              key={repo.nameWithOwner}
+                              compact
+                              icon="globe"
+                              title={repo.nameWithOwner}
+                              badge={repo.isPrivate ? t("git.repoPrivate") : undefined}
+                              meta={repo.defaultBranch ?? undefined}
+                              selected={cloneParsed.slug === repo.nameWithOwner.toLowerCase()}
+                              onSelect={() => {
+                                const nextUrl = cloneProtocol === "ssh" && repo.sshUrl ? repo.sshUrl : repo.url;
+                                setCloneUrl(nextUrl);
+                                setCloneBranch("");
+                                clearCloneIssue("url");
+                              }}
+                            />
+                          ))}
+                        </WizardOptionGroup>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <span className="help">{t("create.clone.ghUnavailable")}</span>
+                )}
 
                 <Disclosure
                   variant="pill"
+                  open={optionsOpen}
+                  onToggle={setOptionsOpen}
                   summary={t("create.clone.options")}
                   trailing={cloneOptionsSummary ? <span className="scan-pill mono">{cloneOptionsSummary}</span> : null}
                 >
@@ -2313,19 +2384,23 @@ function AddWorkspaceDialog({
                         onChange={(e) => setCloneBranch(e.currentTarget.value)}
                       />
                     </label>
-                    <label className="wiz-field">
-                      <span className="wiz-field-lbl">{t("create.clone.depth")}</span>
+                    <div className="wiz-field">
+                      <label className="wiz-field-lbl" htmlFor={`${pathId}-clone-depth`}>
+                        {t("create.clone.depth")}
+                      </label>
                       <input
                         className="input mono"
                         inputMode="numeric"
+                        {...cloneFieldProps("depth")}
                         value={cloneDepth}
                         placeholder={cloneParsed.depth ? String(cloneParsed.depth) : "1"}
                         onChange={(e) => {
                           setCloneDepth(e.currentTarget.value);
-                          if (error) setError(null);
+                          clearCloneIssue("depth");
                         }}
                       />
-                    </label>
+                      {cloneFeedback("depth")}
+                    </div>
                   </div>
                 </Disclosure>
               </div>

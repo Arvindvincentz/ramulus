@@ -9652,6 +9652,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "create.clone.ghLoading": "GitHub リポジトリを読み込み中…",
   "create.clone.ghUnavailable":
     "GitHub CLI が利用できません。上の欄に owner/repo、HTTPS、または SSH URL を直接貼り付けてください。",
+  "create.clone.parentRequired": "リポジトリの保存先の親フォルダーを選択または入力してください。",
+  "create.clone.noRepos": "リポジトリが見つかりません。上に Git URL を入力できます。",
   "create.clone.urlRequired": "GitHub リポジトリ名または Git クローン URL を入力してください。",
   "create.empty.stepTitle": "新しいフォルダーを作成",
   "create.empty.stepSub": "この Host 上に新しいフォルダーを作成します（任意で Git を初期化できます）。",
