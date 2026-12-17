@@ -110,6 +110,10 @@ test("all macOS checks retain a single required job on a fixed hosted label", ()
     );
     assert.doesNotMatch(source, /continue-on-error: true|permissions: write-all|: write\s/);
   }
+  assert.match(
+    workflow("ci-rust"),
+    /rust-macos:[\s\S]*?timeout-minutes: \$\{\{ needs\.macos-runner\.outputs\.intel == 'true' && 45 \|\| 25 \}\}/,
+  );
   const selector = workflow("ci-macos-runner");
   assert.match(selector, /runs-on: ubuntu-24.04/);
   assert.match(selector, /actions: read/);

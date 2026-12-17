@@ -111,7 +111,8 @@ jobs:
     needs: macos-runner
     name: macOS compile, clippy, and crate tests
     runs-on: ${{ needs.macos-runner.outputs.intel == 'true' && 'macos-15-intel' || 'macos-15' }}
-    timeout-minutes: 25
+    # Cold Intel builds need time to save the Rust cache after nextest finishes.
+    timeout-minutes: ${{ needs.macos-runner.outputs.intel == 'true' && 45 || 25 }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
