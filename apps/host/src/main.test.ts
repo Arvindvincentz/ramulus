@@ -9,7 +9,13 @@ import { fileURLToPath } from "node:url";
 import { createLocalHostControl } from "@ramulus/host-service/client";
 import { expect, it } from "vitest";
 
-it("leaves Host state untouched when the listen port is already in use", { timeout: 15_000 }, async () => {
+// Each fresh process loads the full Host before reporting a bind or identity error.
+// Match the managed startup poll, including on cold Intel macOS runners.
+const startupTimeout = 25_000;
+
+it("leaves Host state untouched when the listen port is already in use", {
+  timeout: startupTimeout + 5_000,
+}, async () => {
   const dir = mkdtempSync(join(tmpdir(), "ramulus-host-start-"));
   const home = join(dir, "home");
   const workspace = join(dir, "workspace");
@@ -24,7 +30,7 @@ it("leaves Host state untouched when the listen port is already in use", { timeo
     const child = spawnSync(process.execPath, [entry, "--listen", "127.0.0.1", "--port", String(address.port)], {
       env: { ...process.env, RAMULUS_HOME: home, RAMULUS_PERSONAL_DIR: workspace },
       encoding: "utf8",
-      timeout: 10_000,
+      timeout: startupTimeout,
     });
 
     expect(child.error).toBeUndefined();
@@ -41,7 +47,7 @@ it("leaves Host state untouched when the listen port is already in use", { timeo
 it("recovers reviewed operations against a real managed Host and verifies instance handover", {
   // Three operation polls, two identity checks in separate processes and supervisor teardown
   // have independent deadlines. Allow the full sequence to finish under cold-start load.
-  timeout: 140_000,
+  timeout: 160_000,
 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "ramulus-host-managed-"));
   const root = join(dir, "home");
@@ -84,7 +90,7 @@ it("recovers reviewed operations against a real managed Host and verifies instan
 
     const admitted = await control.apply(preview);
     expect(admitted.id).toBe(preview.id);
-    const started = await waitForOperation(admitted.id, 25_000);
+    const started = await waitForOperation(admitted.id, startupTimeout);
     const first = await control.status();
     expect(started?.steps[0]?.instanceId).toBe(first.instance?.id);
     expect(first).toMatchObject({ state: "running", instance: { managed: true } });
@@ -95,7 +101,7 @@ it("recovers reviewed operations against a real managed Host and verifies instan
     const duplicate = spawnSync(process.execPath, [entry, "--listen", "127.0.0.1", "--port", "0"], {
       env,
       encoding: "utf8",
-      timeout: 15_000,
+      timeout: startupTimeout,
     });
     expect(duplicate.status).toBe(1);
     expect(duplicate.stderr).toContain("Host data directory already has an active instance");
@@ -134,7 +140,7 @@ it("recovers reviewed operations against a real managed Host and verifies instan
         RAMULUS_MANAGED_HOST_ID: first.instance?.hostId,
       },
       stdio: ["ignore", "ignore", "pipe", "ipc"],
-      timeout: 7000,
+      timeout: startupTimeout,
     });
     let startupError = "";
     replacement.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
