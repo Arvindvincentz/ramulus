@@ -518,7 +518,15 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/npm/pack.mjs host --version "$VERSION" --out "$RUNNER_TEMP/packed"
-          node scripts/npm/host/smoke.mjs "$RUNNER_TEMP/packed"
+          # Keep the archive pinned to inputs.sha. On a Nightly retry, use the
+          # dispatch revision's smoke harness so cleanup fixes apply to older builds.
+          smoke=scripts/npm/host/smoke.mjs
+          if [[ "$RUNNER_OS" == Windows && "$RAMULUS_DISTRIBUTION" == nightly && "$GITHUB_SHA" != "$RAMULUS_BUILD_SHA" ]]; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+            git show "$GITHUB_SHA:$smoke" > scripts/npm/host/workflow-smoke.mjs
+            smoke=scripts/npm/host/workflow-smoke.mjs
+          fi
+          node "$smoke" "$RUNNER_TEMP/packed"
       - name: Pack and smoke-test portable Linux Host
         if: runner.os == 'Linux'
         run: |

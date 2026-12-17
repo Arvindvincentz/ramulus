@@ -202,18 +202,20 @@ jobs:
           if [[ "$INPUT_SIGNED" == "true" ]]; then
             apksigner_path="$(find "${ANDROID_HOME}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
             test -n "$apksigner_path"
-            signer_output="$("$apksigner_path" verify --print-certs "$apk_path")"
-            mapfile -t signer_digests < <(printf '%s\n' "$signer_output" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p')
+            # Read the verified certificate bytes. Human-readable signer labels change across SDK releases.
+            signer_digest=$("$apksigner_path" verify --print-certs-pem "$apk_path" | node --input-type=module -e '
+              import { X509Certificate } from "node:crypto";
+              import { readFileSync } from "node:fs";
+              const certificates = readFileSync(0, "utf8").match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? [];
+              const digests = new Set(certificates.map(pem => new X509Certificate(pem).fingerprint256.replaceAll(":", "").toLowerCase()));
+              if (digests.size !== 1) throw Error("Expected one unique Android APK signing certificate");
+              console.log([...digests][0]);
+            ')
             expected_digest="${ANDROID_NIGHTLY_CERT_SHA256,,}"
             if [[ ! "$expected_digest" =~ ^[0-9a-f]{64}$ ]]; then
               echo "::error::nightly-signing must pin ANDROID_NIGHTLY_CERT_SHA256 to the persistent Android signing certificate."
               exit 1
             fi
-            if [[ "${#signer_digests[@]}" -ne 1 ]]; then
-              echo "::error::Expected exactly one Android APK signing certificate."
-              exit 1
-            fi
-            signer_digest="${signer_digests[0],,}"
             if [[ "$signer_digest" != "$expected_digest" ]]; then
               echo "::error::Android Nightly APK signer differs from the pinned upgrade certificate."
               exit 1

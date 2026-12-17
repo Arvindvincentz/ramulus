@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { X509Certificate } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { rootCertificates } from "node:tls";
 import { nightlyBuilderConfig } from "../../apps/desktop/electron-builder-nightly.mjs";
 import { desktopRuntimeIdentity } from "../../apps/desktop/src/main/distribution.ts";
 import {
@@ -118,4 +121,19 @@ test("installation, URLs, native handlers and managed Host protocol agree across
   );
   assert.equal(protocol, WORKBENCH_HOST_PROTOCOL);
   assert.ok(WORKBENCH_MIN_HOST_PROTOCOL <= protocol);
+});
+
+test("Android verification checks the certificate independently of SDK signer labels", () => {
+  const workflow = read(".github/workflows/nightly-android.yml");
+  const script = /verify --print-certs-pem "\$apk_path" \| node --input-type=module -e '([^']+)'/.exec(workflow)?.[1];
+  assert.ok(script);
+  const check = (input) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", script], { input, encoding: "utf8" });
+  const [one, two] = rootCertificates;
+  const digest = new X509Certificate(one).fingerprint256.replaceAll(":", "").toLowerCase();
+  assert.equal(check(`Signer #1 certificate:\n${one}`).stdout.trim(), digest);
+  assert.equal(check(`Signer #1\n${one}\nSigner #1 (SDK 35)\n${one}`).stdout.trim(), digest);
+  assert.notEqual(check(`Signer #1 certificate SHA-256 digest: ${digest}`).status, 0);
+  assert.notEqual(check(`${one}\n${two}`).status, 0);
+  assert.match(workflow, /"\$signer_digest" != "\$expected_digest"/);
 });

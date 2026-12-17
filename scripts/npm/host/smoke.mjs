@@ -147,7 +147,20 @@ async function start() {
 async function stop() {
   if (!child || child.exitCode !== null || child.signalCode) return;
   const closed = once(child, "exit");
-  child.kill();
+  // The packaged Host starts detached helpers that can keep the test directory
+  // open on Windows. Limit cleanup to this smoke process and its descendants.
+  if (windows) {
+    const result = spawnSync(
+      join(env.SystemRoot, "System32", "taskkill.exe"),
+      ["/PID", String(child.pid), "/T", "/F"],
+      {
+        windowsHide: true,
+        timeout: 15_000,
+        stdio: "ignore",
+      },
+    );
+    if (result.status !== 0) child.kill();
+  } else child.kill();
   const force = setTimeout(() => child.kill("SIGKILL"), 12_000);
   try {
     await closed;
@@ -268,10 +281,11 @@ try {
   const command = portable
     ? "npm --version && uv --version && uvx --version && rg --version && npx --offline --no ramulus-local-tool ramulus-host >proof.tmp && mv proof.tmp proof.txt"
     : "echo ramulus-host>proof.txt";
-  cli("terminal", "open", workspaceId, "--name", "smoke", "--cmd", command);
+  const terminal = cli("terminal", "open", workspaceId, "--name", "smoke", "--cmd", command);
   const proof = join(project, "proof.txt");
   for (let i = 0; i < 200 && !existsSync(proof); i++) await delay(100);
   assert.equal(readFileSync(proof, "utf8").trim(), portable ? `${join(pkg, "bin/node")} ramulus-host` : "ramulus-host");
+  assert.equal(cli("terminal", "close", terminal.id).closed, true);
   await stop();
   await start();
   await checkSession();
@@ -284,5 +298,5 @@ try {
   );
 } finally {
   await stop();
-  rmSync(cwd, { force: true, recursive: true, maxRetries: 5 });
+  rmSync(cwd, { force: true, recursive: true, maxRetries: windows ? 15 : 5 });
 }
