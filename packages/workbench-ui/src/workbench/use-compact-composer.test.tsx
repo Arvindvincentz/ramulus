@@ -53,18 +53,20 @@ function setBoxSize(el: HTMLElement, { width, height }: { width: number; height:
 function Harness({
   enabled = true,
   tier = "wide",
+  surface = "pane-body",
   alwaysCompact = false,
   resetKey,
 }: {
   enabled?: boolean;
   tier?: string;
+  surface?: string;
   alwaysCompact?: boolean;
   resetKey?: string;
 }) {
   const { box, compact, expanded } = useCompactComposer(enabled, { alwaysCompact, resetKey });
   return (
     <div className="app" data-tier={tier}>
-      <div className="pane-body">
+      <div className={surface}>
         <div
           ref={box}
           className="composer"
@@ -182,6 +184,15 @@ describe("useCompactComposer responsive sizing", () => {
     const pane = composer.closest<HTMLElement>(".pane-body")!;
     setBoxSize(composer, { width: 370, height: 88 });
     setBoxSize(pane, { width: 390, height: 740 });
+    triggerResize();
+    expect(composer.dataset.compact).toBe("auto");
+  });
+
+  it("keeps the reply capsule compact before the Create preview joins a short landscape pane", () => {
+    const { getByTestId } = render(<Harness tier="mobile" surface="mob-create-stage" />);
+    const composer = getByTestId("composer");
+    setBoxSize(composer, { width: 780, height: 88 });
+    setBoxSize(composer.parentElement!, { width: 844, height: 390 });
     triggerResize();
     expect(composer.dataset.compact).toBe("auto");
   });
@@ -1109,7 +1120,7 @@ describe("Responsive dialog and composer CSS guardrails", () => {
     expect(shellTsx).toContain('const fitKeyboardViewport = api.platform.kind === "web" && env.keyboardAware;');
     expect(mobileCss).toContain('.app[data-tier="mobile"][data-keyboard-viewport]');
     expect(mobileCss).toContain(
-      '.app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage > .dock)',
+      '.app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage:not([data-sending]) > .dock)',
     );
     const mobTopRule = /^\.mob-top\s*\{[\s\S]*?\}/m.exec(mobileCss)?.[0] ?? "";
     expect(mobTopRule).not.toContain("transform var(--motion-overlay)");

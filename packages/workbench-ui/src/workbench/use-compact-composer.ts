@@ -306,7 +306,8 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       setCompact(true);
       return;
     }
-    const pane = composer.closest<HTMLElement>(".pane-body");
+    // Create lives outside Stage. Its preview must follow the same short-pane threshold as the thread.
+    const pane = composer.closest<HTMLElement>(".pane-body, .mob-create-stage");
     const app = composer.closest<HTMLElement>(".app");
     const measure = () => {
       const width = composer.clientWidth;

@@ -2945,7 +2945,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             })
           : null;
         const def = exec.readiness.models.find((m) => m.isDefault) ?? exec.readiness.models[0];
-        const id = uid("a");
+        // Reloading fixtures resets the sequence but leaves the browser's conversation cache intact.
+        const id = `${uid("a")}-${now.toString(36)}`;
         const effectiveBuiltinSkills = normalizeBuiltinSkillsPolicy(
           cmd.builtinSkills ?? (state.librarySettings ?? DEFAULT_LIBRARY_SETTINGS).builtinSkills,
         );

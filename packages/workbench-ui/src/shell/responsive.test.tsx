@@ -1693,7 +1693,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
-  it("submits from standalone (+) Create primary page into a live Agent detail view and deduplicates identical project/workspace names on cards", async () => {
+  it("shows the first prompt before a mobile Create receipt, restores a rejected draft and opens Detail on retry", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -1741,15 +1741,52 @@ describe("responsive shell transitions and mobile-native UX", () => {
         expect(btn?.disabled).toBe(false);
         return btn as HTMLButtonElement;
       });
+      let reject!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        reject = resolve;
+      });
+      const original = client.command.bind(client);
+      let attempts = 0;
+      client.command = async (type, input, id) => {
+        if (type === "agent.create" && ++attempts === 1) {
+          await gate;
+          return {
+            commandId: id!,
+            status: "rejected",
+            result: null,
+            error: { code: "workspace_unavailable", message: "Unavailable" },
+            at: Date.now(),
+          };
+        }
+        return original(type, input, id);
+      };
+      sendBtn.focus();
       fireEvent.click(sendBtn);
-
+      const preview = document.querySelector(".mob-create-stage[data-sending]");
+      expect(preview?.querySelector(".m.user")?.textContent).toContain("Check mobile create launch flow");
+      expect(preview?.querySelector(".composer")?.hasAttribute("data-expanded")).toBe(false);
+      expect(document.querySelector(".mob-top .mob-back")).toBeTruthy();
+      expect(document.querySelector(".mob-top .mob-title-copy")?.textContent).toContain("Check mobile create");
+      expect(document.querySelector(".mob-bnav-wrap")?.hasAttribute("inert")).toBe(true);
+      expect(app?.dataset.mobileView).toBe("hub");
+      expect(store.getState().agents).toHaveLength(prevAgentCount);
+      expect(sendBtn.disabled).toBe(true);
+      reject();
+      await waitFor(() => expect(document.querySelector(".mob-create-stage[data-sending]")).toBeNull());
+      expect(document.querySelector(".mob-bnav-wrap")?.hasAttribute("inert")).toBe(false);
+      expect(document.querySelector(".mob-create-quick")).toBeTruthy();
+      await waitFor(() => expect(sendBtn.disabled).toBe(false));
+      fireEvent.click(sendBtn);
       await waitFor(() => expect(app?.dataset.mobileView).toBe("detail"));
+      expect(attempts).toBe(2);
       expect(app?.dataset.mobileTab).toBe("workbench");
       const exitingNav = document.querySelector(".mob-bnav-wrap.is-hidden");
       expect(exitingNav?.hasAttribute("inert")).toBe(true);
       expect(exitingNav?.querySelector('[aria-current="page"]')).toBe(createTab);
       expect(document.querySelector(".mob-conv-strip")).toBeNull();
-      // The command receipt opens Detail before the Agent projection is guaranteed to arrive.
+      // The live thread replaces the preview without duplicating the message.
+      await waitFor(() => expect(document.querySelectorAll(".conv .m.user")).toHaveLength(1));
+      expect(document.querySelector(".conv .m.user")?.textContent).toContain("Check mobile create launch flow");
       await waitFor(() => expect(store.getState().agents.length).toBeGreaterThan(prevAgentCount), {
         timeout: 10_000,
       });

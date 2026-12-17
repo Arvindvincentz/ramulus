@@ -10,6 +10,8 @@ import { type DraftCommand, type DraftSubmission, useUi, useUiStore } from "../s
 export interface SubmitMeta {
   rawDraft?: string;
   materialIds?: string[];
+  /** Let the optimistic surface finish before mounting the acknowledged conversation. */
+  beforeAccept?: ((receipt: Receipt) => Promise<void>) | undefined;
 }
 
 function resourceId(command: DraftCommand) {
@@ -158,6 +160,10 @@ export function useDraftSubmission(
         )
       : await runCommand(host, type, input, commandId);
     const { receipt, error: message, transportUnknown } = result;
+    if (receipt?.status === "accepted" && meta?.beforeAccept) {
+      // Presentation must never prevent reconciliation. Recheck authority after the wait.
+      await meta.beforeAccept(receipt).catch(() => {});
+    }
     if (ui.getState().submissions[target]?.command.commandId !== commandId) return;
     // A reply crossing a grant or timeline change cannot clear a draft or navigate the new view.
     const outcomeUnknown = receipt?.error?.code === "outcome_unknown" || Boolean(existing?.outcomeUnknown && !receipt);

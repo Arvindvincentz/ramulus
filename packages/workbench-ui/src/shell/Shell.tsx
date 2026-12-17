@@ -731,9 +731,9 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     const wasCovered = prevMobileCoversStageRef.current;
     prevMobileCoversStageRef.current = mobileCoversStage;
     if (seats.compact && wasCovered && !mobileCoversStage && !swipingBack && !touchDrag) {
-      animateMobileDetailEnter(stageRef.current);
+      animateMobileDetailEnter(stageRef.current, key);
     }
-  }, [mobileCoversStage, seats.compact, swipingBack, touchDrag]);
+  }, [key, mobileCoversStage, seats.compact, swipingBack, touchDrag]);
 
   useLayoutEffect(() => {
     const cancel = () => {

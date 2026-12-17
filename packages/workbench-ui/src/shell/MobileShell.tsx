@@ -11,6 +11,7 @@ import {
   classifyApprovalRisk,
   isBlockingQuestion,
   resolveProjectGitHub,
+  titleFromText,
   unscopeIdentifier,
   type Workspace,
 } from "@ramulus/core";
@@ -41,7 +42,7 @@ import {
 } from "../host/use-connection-state.ts";
 import { runCommand, useConversation, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
-import { AgentMark, Icon } from "../icons.tsx";
+import { AgentMark, ExecMark, Icon } from "../icons.tsx";
 import {
   agentForList,
   agentStatusFilter,
@@ -121,6 +122,7 @@ import {
   type RuntimeSessionView,
 } from "../workbench/model/runtime-sessions.ts";
 import { useWorktreeDiscovery } from "../workbench/model/worktree-telemetry.ts";
+import { useAuthorizedSubmission } from "../workbench/use-draft-submission.ts";
 import { useSettledRecentTimestamps } from "../workbench/use-settled-recent.ts";
 import type { ShellApi } from "./api.ts";
 import { useCssZoom, useShell, useStageSplitCapability } from "./context.ts";
@@ -823,6 +825,7 @@ function MobileHubTopBar({
   const mobileTab = useUi((s) => s.mobileTab);
   const mobileScopeAll = useUi((s) => s.mobileScopeAll);
   const wsId = useUi((s) => s.ws);
+  const submission = useAuthorizedSubmission(MOBILE_CREATE_TARGET);
   const createWsPref = useUi((s) => s.comp[MOBILE_CREATE_TARGET]?.workspaceId ?? null);
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
@@ -879,6 +882,35 @@ function MobileHubTopBar({
     : t("companion.space");
   const showHostPill = fleet.total >= 2;
   const floatingHub = floating ?? mobileTopBarFloats("hub", mobileTab, null, false);
+  if (mobileTab === "create" && submission?.sending && submission.command.type === "agent.create") {
+    const { text, executor, workspaceId } = submission.command;
+    const target = workspaces.find((w) => w.id === workspaceId);
+    return (
+      <MobileDetailTopBar
+        dest={dest}
+        activeKey={null}
+        rightShown={rightShown}
+        floating={floatingHub}
+        openingTitle={
+          <div className="mob-title-btn" aria-busy="true">
+            <ExecMark executor={executor} />
+            <span className="mob-title-copy">
+              <b className="ell">{text.trim() ? titleFromText(text) : t("mobile.tab.create")}</b>
+              {target ? (
+                <span className="mob-title-subrow">
+                  <small className="ell">
+                    {target.branch && !sameCrumbName(target.name, target.branch)
+                      ? `${target.name} · ${target.branch}`
+                      : target.name}
+                  </small>
+                </span>
+              ) : null}
+            </span>
+          </div>
+        }
+      />
+    );
+  }
   return (
     <header className="mob-top" data-mode="hub" data-floating={floatingHub ? "true" : undefined}>
       {mobileTab === "workbench" ? (
@@ -1053,11 +1085,13 @@ function MobileHostButton({
 // Keep the connection action reachable without covering messages or moving
 // the tab switcher when a transport comes and goes.
 function MobileConversationHeader({
+  openingTitle,
   back,
   dest,
   tabs,
   tabKey,
 }: {
+  openingTitle?: ReactNode;
   back: ReactNode;
   dest: DestDef;
   tabs: TabsDef;
@@ -1077,22 +1111,26 @@ function MobileConversationHeader({
         {back}
         <MobileHostButton conn={conn} dotTone={tone} />
       </div>
-      <MobileDetailTitle
-        dest={dest}
-        tabs={tabs}
-        tabKey={tabKey}
-        connectionLabel={degraded && active ? conn.statusText : null}
-      />
+      {openingTitle ?? (
+        <MobileDetailTitle
+          dest={dest}
+          tabs={tabs}
+          tabKey={tabKey}
+          connectionLabel={degraded && active ? conn.statusText : null}
+        />
+      )}
     </>
   );
 }
 
 const MobileDetailTopBar = memo(function MobileDetailTopBar({
+  openingTitle,
   dest,
   activeKey,
   rightShown,
   floating,
 }: {
+  openingTitle?: ReactNode;
   dest: DestDef;
   activeKey: string | null;
   rightShown: boolean;
@@ -1117,7 +1155,7 @@ const MobileDetailTopBar = memo(function MobileDetailTopBar({
     api.goBackMobile();
   };
 
-  const conversation = activeKey?.startsWith("agent:");
+  const conversation = !!openingTitle || activeKey?.startsWith("agent:");
   const back = (
     <button
       type="button"
@@ -1135,7 +1173,13 @@ const MobileDetailTopBar = memo(function MobileDetailTopBar({
   return (
     <header className="mob-top" data-mode="detail" data-floating={floating ? "true" : undefined}>
       {conversation && dest.tabs ? (
-        <MobileConversationHeader back={back} dest={dest} tabs={dest.tabs} tabKey={activeKey ?? ""} />
+        <MobileConversationHeader
+          back={back}
+          dest={dest}
+          tabs={dest.tabs}
+          tabKey={activeKey ?? ""}
+          openingTitle={openingTitle}
+        />
       ) : (
         <>
           {back}
@@ -1167,7 +1211,16 @@ const MobileDetailTopBar = memo(function MobileDetailTopBar({
             ) : null}
           </button>
         ) : null}
-        {dest.TopActions ? (
+        {openingTitle ? (
+          <button
+            type="button"
+            className="mob-ibtn"
+            aria-label={t("shell.search")}
+            onClick={() => api.openPalette("command")}
+          >
+            <Icon name="search" cls="sm" />
+          </button>
+        ) : dest.TopActions ? (
           <div className="mob-top-actions">
             <dest.TopActions tabKey={activeKey} />
           </div>
@@ -3747,12 +3800,10 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
   // avoiding unnecessary React updates whenever the keyboard toggles inside Conversation Detail.
   const kbVisible = useKeyboardValue(env.keyboardAware && !hidden, cssZoom, keyboardVisible);
   const mobileTab = useUi((s) => s.mobileTab);
-  const sendingFromCreate = useUi((s) => s.mobileTab === "create" && !!s.submissions[MOBILE_CREATE_TARGET]?.sending);
-  // Keyboard dismissal can arrive before the first-send receipt. Keep the dock tucked until that send resolves.
-  const [keyboardHidNav, setKeyboardHidNav] = useState(false);
-  const keyboardHidesNav = kbVisible || (keyboardHidNav && sendingFromCreate);
-  if (keyboardHidesNav !== keyboardHidNav) setKeyboardHidNav(keyboardHidesNav);
-  const effectiveHidden = hidden || keyboardHidesNav;
+  const submission = useAuthorizedSubmission(MOBILE_CREATE_TARGET);
+  const sendingFromCreate = mobileTab === "create" && !!submission?.sending;
+  // Make room for the reply composer immediately, including when the keyboard was already closed.
+  const effectiveHidden = hidden || kbVisible || sendingFromCreate;
   // The selection stays with the outgoing Hub until the dock comes back into view.
   const [lastVisibleTab, setLastVisibleTab] = useState(mobileTab);
   if (!effectiveHidden && lastVisibleTab !== mobileTab) setLastVisibleTab(mobileTab);

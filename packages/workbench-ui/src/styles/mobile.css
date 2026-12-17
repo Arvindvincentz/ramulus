@@ -449,7 +449,7 @@
     inset 0 0 0 1px var(--mob-glass-edge),
     inset 0 -1px 0 var(--mob-glass-rim-bottom);
 }
-.mob-top[data-mode="detail"][data-floating="true"] .mob-title-btn:active {
+.mob-top[data-mode="detail"][data-floating="true"] button.mob-title-btn:active {
   background: var(--mob-glass-bg-strong);
   transform: scale(0.975);
 }
@@ -1033,7 +1033,7 @@
   z-index: -1;
 }
 
-.mob-title-btn:active {
+button.mob-title-btn:active {
   background: var(--hover);
 }
 
@@ -2290,7 +2290,6 @@
   display: flex;
   flex-direction: column;
   position: relative;
-  background: var(--surface);
 }
 
 .mob-create-scroll {
@@ -2311,6 +2310,8 @@
 }
 
 .mob-create-stage.is-sending > .mob-create-scroll {
+  /* Match the thread's pane queries so a receipt cannot rewrap the first bubble. */
+  container: pane / inline-size;
   padding: 0;
 }
 
@@ -2455,7 +2456,7 @@
   box-shadow: var(--elevation-raised);
 }
 
-.app[data-tier="mobile"] .mob-create-stage > .dock {
+.app[data-tier="mobile"] .mob-create-stage:not([data-sending]) > .dock {
   flex: none;
   padding-bottom: max(
     calc(
@@ -4639,7 +4640,7 @@
     max(calc(10px + var(--sab)), calc(4px + var(--sab-corner)), calc(10px + var(--kb-inset, 0px)))
     calc(var(--sal) + max(12px, var(--corner-bl-x)));
 }
-.app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage > .dock) {
+.app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage:not([data-sending]) > .dock) {
   padding-bottom: max(
     calc(10px + var(--sab) - var(--kb-viewport-loss, 0px)),
     calc(4px + var(--sab-corner) - var(--kb-viewport-loss, 0px)),
@@ -5223,7 +5224,7 @@
       max(calc(6px + var(--sab)), calc(2px + var(--sab-corner)), calc(6px + var(--kb-inset, 0px)))
       calc(var(--sal) + max(10px, var(--corner-bl-x)));
   }
-  .app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage > .dock) {
+  .app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage:not([data-sending]) > .dock) {
     padding-bottom: max(
       calc(6px + var(--sab) - var(--kb-viewport-loss, 0px)),
       calc(2px + var(--sab-corner) - var(--kb-viewport-loss, 0px)),
@@ -5259,7 +5260,7 @@
   .mob-create-stage > .dock {
     --create-keyboard-gap: 6px;
   }
-  .mob-create-stage .composer:not(.is-tall),
+  .mob-create-stage:not([data-sending]) .composer:not(.is-tall),
   .grp[data-mobile-pair="row"] .newwrap .composer:not(.is-tall),
   .conv
     .composer:not(
@@ -5279,7 +5280,7 @@
       min-width: 0;
     }
   }
-  .mob-create-stage .composer:not(.is-tall) :is(textarea, .composer-editor) {
+  .mob-create-stage:not([data-sending]) .composer:not(.is-tall) :is(textarea, .composer-editor) {
     max-height: calc(2lh + 4px);
   }
 }

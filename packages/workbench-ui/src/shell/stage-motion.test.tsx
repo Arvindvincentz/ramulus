@@ -16,6 +16,7 @@ import { workbenchDest } from "../workbench/index.tsx";
 import { createShellApi } from "./api.ts";
 import { computeSeats, ShellContext } from "./context.ts";
 import {
+  animateMobileCreate,
   animateMobileDetailEnter,
   animateRailReveal,
   animateSidebarDockEnter,
@@ -26,6 +27,8 @@ import {
   animateTabPanelReveal,
   animateTabStripFlip,
   cancelStageMotion,
+  captureMobileCreateComposer,
+  handoffMobileCreate,
   isTabletTurn,
   layoutTopologySignature,
   type PaneRectSnap,
@@ -621,6 +624,56 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
     } finally {
       Element.prototype.animate = origAnimate;
       window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it("animates Create once and suppresses only that conversation's second entrance", () => {
+    const origAnimate = Element.prototype.animate;
+    const app = document.createElement("div");
+    const calls: Array<{ el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions }> = [];
+    Element.prototype.animate = vi.fn(function (this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+      calls.push({ el: this, frames, opts });
+      return { cancel: vi.fn() } as unknown as Animation;
+    }) as unknown as typeof Element.prototype.animate;
+    try {
+      const stage = document.createElement("main");
+      const panel = document.createElement("div");
+      app.className = "app";
+      Object.assign(app.dataset, { tier: "mobile", mobileView: "hub", mobileTab: "create" });
+      app.style.setProperty("--motion-sheet", ".3s");
+      app.style.setProperty("--ease-standard", "ease-out");
+      const draft = document.createElement("div");
+      draft.innerHTML =
+        '<div class="scroll-stage"><div class="scroll"><div class="col"></div></div></div><div class="dock"><div class="dock-in"><div class="composer"><span class="composer-surface"></span></div></div></div>';
+      app.append(draft, stage);
+      document.body.append(app);
+      stage.append(panel);
+      const composer = draft.querySelector<HTMLElement>(".composer")!;
+      vi.spyOn(composer, "getBoundingClientRect")
+        .mockReturnValueOnce(new DOMRect(12, 672, 366, 96))
+        .mockReturnValue(new DOMRect(20, 790, 350, 44));
+      const origin = captureMobileCreateComposer(draft);
+      expect(origin?.rect.height).toBe(96);
+      const motion = animateMobileCreate(draft, origin);
+      expect(calls[0]?.frames[0]).toMatchObject({ transform: "translate3d(0, -66px, 0)" });
+      expect(calls[0]?.opts.duration).toBe(300);
+      expect(calls[1]?.el).toBe(composer.querySelector(".composer-surface"));
+      expect(calls[2]?.el).toBe(draft.querySelector(".col"));
+      motion?.cancel();
+      handoffMobileCreate(draft, "agent:first");
+      app.dataset.mobileView = "detail";
+      panel.dataset.tabPanel = "agent:first";
+      animateTabPanelReveal(panel);
+      animateMobileDetailEnter(stage, "agent:first");
+      expect(calls).toHaveLength(3);
+      animateMobileDetailEnter(stage, "agent:first");
+      expect(calls).toHaveLength(4);
+      document.documentElement.classList.add("is-shell-resizing");
+      expect(animateMobileCreate(draft, origin)).toBeUndefined();
+      expect(calls).toHaveLength(4);
+    } finally {
+      app.remove();
+      Element.prototype.animate = origAnimate;
     }
   });
 });

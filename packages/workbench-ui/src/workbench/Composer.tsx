@@ -265,6 +265,7 @@ export interface ComposerProps {
   prepareSend: (r: SendRequest, commandId: string) => DraftCommand;
   /** May return the conversation key replacing a newly submitted draft. */
   onSent?: (receipt: Receipt) => string | undefined;
+  beforeAccept?: ((receipt: Receipt) => Promise<void>) | undefined;
   /** Stops the running turn; returning false (or rejecting) resets the stop button spinner. */
   onStop?: () => void | Promise<boolean | void>;
   /** Host-driven auto-resume countdown, active recovery progress, or skipped/exhausted notice. */
@@ -1989,7 +1990,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           },
           commandId,
         ),
-      { rawDraft: rawText, materialIds },
+      { rawDraft: rawText, materialIds, beforeAccept: p.beforeAccept },
     );
   };
 
@@ -2275,7 +2276,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 
   const placeholder = hardBlocked
     ? t("composer.ph.blocked")
-    : p.running
+    : p.running || (isMobile && openingConversation && sending)
       ? compact && !expanded
         ? t("composer.ph.runningCompact")
         : t("composer.ph.running")

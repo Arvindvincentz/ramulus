@@ -32,10 +32,12 @@ export interface TabOffsetSnap {
 
 const activeAnimations = new WeakMap<HTMLElement, Animation>();
 const dockComposerSelector = ":scope > .dock > .dock-in > .composer";
-const mobileCreateComposerOrigins = new WeakMap<
-  HTMLElement,
-  { agentId: string; bottom: number; width: number; capturedAt: number }
->();
+interface MobileCreateOrigin {
+  rect: DOMRect;
+  width: number;
+}
+
+const mobileCreateHandoffs = new WeakMap<HTMLElement, string>();
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -79,43 +81,69 @@ function runAnimation(el: HTMLElement, keyframes: Keyframe[], options: KeyframeA
   }
 }
 
-export function captureMobileCreateComposer(draft: HTMLElement | null, agentId: string): void {
-  if (!draft || !canAnimateStage()) return;
+/** Capture the full draft before submission clears the editor and releases the bottom nav. */
+export function captureMobileCreateComposer(draft: HTMLElement | null): MobileCreateOrigin | null {
+  if (!draft || !canAnimateStage()) return null;
   const app = draft.closest<HTMLElement>('.app[data-tier="mobile"][data-mobile-view="hub"][data-mobile-tab="create"]');
-  if (!app) return;
   const rect = draft.querySelector(dockComposerSelector)?.getBoundingClientRect();
-  if (!rect?.height) return;
-  mobileCreateComposerOrigins.set(app, {
-    agentId,
-    bottom: rect.bottom,
-    width: app.clientWidth,
-    capturedAt: performance.now(),
-  });
+  if (!app || !rect?.height || !rect.width) return null;
+  return { rect, width: app.clientWidth };
 }
 
-export function animateMobileCreateComposer(conversation: HTMLElement, agentId: string): Animation | null {
-  const app = conversation.closest<HTMLElement>('.app[data-tier="mobile"][data-mobile-view="detail"]');
-  if (!app) return null;
-  const start = mobileCreateComposerOrigins.get(app);
-  if (start?.agentId !== agentId) return null;
-  mobileCreateComposerOrigins.delete(app);
-  if (!canAnimateStage() || app.clientWidth !== start.width) return null;
+export function handoffMobileCreate(draft: HTMLElement, tabKey: string) {
+  const app = draft.closest<HTMLElement>('.app[data-tier="mobile"][data-mobile-view="hub"][data-mobile-tab="create"]');
+  if (app) mobileCreateHandoffs.set(app, tabKey);
+}
 
-  const composer = conversation.querySelector<HTMLElement>(dockComposerSelector);
-  const rect = composer?.getBoundingClientRect();
-  if (!composer || !rect?.height) return null;
+/** Move the original composer into the reply position while the Host processes the first send. The keyboard owns the parent dock. */
+export function animateMobileCreate(container: HTMLElement, origin: MobileCreateOrigin | null) {
+  if (!origin || !canAnimateStage()) return;
+  const app = container.closest<HTMLElement>('.app[data-tier="mobile"]');
+  if (!app || app.clientWidth !== origin.width) return;
   const style = getComputedStyle(app);
-  const duration = Number.parseFloat(style.getPropertyValue("--motion-overlay"));
-  if (!(duration > 0) || performance.now() - start.capturedAt > duration * 2) return null;
-  const zoom = Number(style.getPropertyValue("--css-zoom")) || 1;
-  const delta = (start.bottom - rect.bottom) / zoom;
-  if (Math.abs(delta) < 1) return null;
-
-  // Keyboard motion owns the parent dock. Move the capsule from its last painted position.
-  return runAnimation(composer, [{ transform: `translate3d(0, ${delta}px, 0)` }, { transform: "none" }], {
-    duration,
-    easing: style.getPropertyValue("--ease-standard").trim(),
+  const time = style.getPropertyValue("--motion-sheet").trim();
+  const duration = Number.parseFloat(time) * (time.endsWith("ms") ? 1 : 1000);
+  if (!(duration > 0)) return;
+  const options = { duration, easing: style.getPropertyValue("--ease-standard").trim() };
+  const animations: Animation[] = [];
+  const play = (el: HTMLElement | null, from: Keyframe, to: Keyframe) => {
+    if (!el) return;
+    const anim = runAnimation(el, [from, to], options);
+    if (anim) animations.push(anim);
+  };
+  const composer = container.querySelector<HTMLElement>(dockComposerSelector);
+  const rect = composer?.getBoundingClientRect();
+  if (composer && rect?.height && rect.width) {
+    const zoom = Number(style.getPropertyValue("--css-zoom")) || 1;
+    // Do not duplicate a large keyboard or viewport displacement.
+    const delta = clamp((origin.rect.bottom - rect.bottom) / zoom, -100, 100);
+    if (Math.abs(delta) >= 1) play(composer, { transform: `translate3d(0, ${delta}px, 0)` }, { transform: "none" });
+    // Scale only the empty surface. The editor and controls stay at their native size.
+    const sx = origin.rect.width / rect.width;
+    const sy = Math.min(origin.rect.height / rect.height, 2.5);
+    if (!composer.hasAttribute("data-morphing"))
+      play(composer.querySelector(".composer-surface"), { transform: `scale(${sx}, ${sy})` }, { transform: "none" });
+  }
+  play(
+    container.querySelector(".scroll-stage > .scroll > .col"),
+    { opacity: 0.3, transform: "translate3d(0, 16px, 0)" },
+    { opacity: 1, transform: "none" },
+  );
+  if (!animations.length) return;
+  // A backgrounded page can suspend the animation timeline. Never hold a receipt on it.
+  const finished = new Promise<void>((resolve) => {
+    const timeout = setTimeout(resolve, duration);
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      clearTimeout(timeout);
+      resolve();
+    });
   });
+  return {
+    finished,
+    cancel: () => {
+      for (const animation of animations) animation.cancel();
+    },
+  };
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -459,6 +487,8 @@ export function animateTabStripFlip(
 export function animateTabPanelReveal(panelEl: HTMLElement | null): void {
   if (!panelEl || !canAnimateStage() || hasEmbeddedSurface(panelEl)) return;
   if (panelEl.querySelector('.col[data-reveal="fade"]')) return;
+  const app = panelEl.closest<HTMLElement>('.app[data-tier="mobile"]');
+  if (app && panelEl.dataset.tabPanel && mobileCreateHandoffs.get(app) === panelEl.dataset.tabPanel) return;
   runAnimation(panelEl, [{ opacity: 0.84 }, { opacity: 1 }], {
     duration: TAB_REVEAL_MS,
     easing: EASE_EXPO,
@@ -470,8 +500,15 @@ export function animateTabPanelReveal(panelEl: HTMLElement | null): void {
  * interactive swipe-back. Uses pure GPU `transform` + `opacity` (or pure opacity when hosting
  * embedded surfaces) with zero residual inline styles.
  */
-export function animateMobileDetailEnter(stageEl: HTMLElement | null): Animation | null {
-  if (!stageEl || !canAnimateStage()) return null;
+export function animateMobileDetailEnter(stageEl: HTMLElement | null, tabKey?: string | null): Animation | null {
+  if (!stageEl) return null;
+  const app = stageEl.closest<HTMLElement>(".app");
+  if (app && mobileCreateHandoffs.has(app)) {
+    const created = mobileCreateHandoffs.get(app);
+    mobileCreateHandoffs.delete(app);
+    if (created === tabKey) return null;
+  }
+  if (!canAnimateStage()) return null;
   if (hasEmbeddedSurface(stageEl)) {
     return runAnimation(stageEl, [{ opacity: 0.72 }, { opacity: 1 }], {
       duration: 180,

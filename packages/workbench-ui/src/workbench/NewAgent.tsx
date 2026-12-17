@@ -1,6 +1,7 @@
 // New-Agent draft tab: nothing exists until the first send, which
 // issues agent.create and turns this tab into the Agent's conversation in place.
 import "./new-agent-orchestration.css";
+import type { HostStore } from "@ramulus/client";
 import {
   type AccountPool,
   type AgentProfile,
@@ -18,7 +19,7 @@ import {
   type SuitePackage,
   unscopeIdentifier,
 } from "@ramulus/core";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { openConnectionPopover } from "../host/ConnectionControls.tsx";
 import { buildConnectionGuidance, useConnectionOverview } from "../host/use-connection-state.ts";
@@ -32,7 +33,7 @@ import { useHostResource } from "../model/use-host-resource.ts";
 import { canManageAgentAuth, canManageAgentSoftware } from "../settings/agents/use-agent-software.ts";
 import { useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
-import { captureMobileCreateComposer } from "../shell/stage-motion.ts";
+import { animateMobileCreate, captureMobileCreateComposer, handoffMobileCreate } from "../shell/stage-motion.ts";
 import {
   forgetWorkspaceOrchDefault,
   pinWorkspaceOrchDefault,
@@ -56,6 +57,7 @@ import {
 import { DraftTargetBar, DraftTrayActions, DraftWorktreeBase, type DraftWorktreeState } from "./DraftTargetPickers.tsx";
 import { agentKey, wsAndRest } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
+import { preloadConversation } from "./lazy-surfaces.ts";
 import { type OptimisticSend, recordFirstPrompt } from "./model/entries.ts";
 import { OpeningPrompt } from "./Thread.tsx";
 import { useAuthorizedSubmission } from "./use-draft-submission.ts";
@@ -127,6 +129,25 @@ function AgentPeerPermissions({
 }
 
 type DraftFirstPrompt = OptimisticSend & { workspaceId: string };
+
+/** The receipt and the Agent row travel independently. Keep the interactive Create
+ * preview across that gap, with a bounded fallback to Conversation's opening state
+ * if the stream is delayed. The normal command and authority checks still run after it. */
+function waitForCreatedAgent(host: HostStore, agentId: string) {
+  const present = () => host.getState().agents.some((agent) => agent.id === agentId);
+  if (present()) return;
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(finish, 250);
+    const unsubscribe = (host.subscribeTree ?? host.subscribe)(() => {
+      if (present()) finish();
+    });
+  });
+}
 
 function firstPromptFromSubmission(submission: DraftSubmission | undefined, tabKey: string): DraftFirstPrompt | null {
   if (submission?.command.type !== "agent.create") return null;
@@ -225,11 +246,29 @@ export function NewAgentDraft({
     if (prefs.perm !== "read-only") autoSyncedReadOnlyRef.current = false;
   }, [prefs.perm]);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const sendOrigin = useRef<ReturnType<typeof captureMobileCreateComposer>>(null);
+  const sendMotion = useRef<ReturnType<typeof animateMobileCreate>>(undefined);
+  const sendingFromHub = isMobileHub && !!pending?.sending;
+  useLayoutEffect(() => {
+    if (!sendingFromHub || !sendOrigin.current) return;
+    let mounted = true;
+    // Wait for the compact composer to settle its layout effects before measuring.
+    queueMicrotask(() => {
+      if (mounted && wrapRef.current) sendMotion.current = animateMobileCreate(wrapRef.current, sendOrigin.current);
+    });
+    return () => {
+      mounted = false;
+      sendMotion.current?.cancel();
+      sendMotion.current = undefined;
+    };
+  }, [sendingFromHub]);
   const openCreatedConversation = useCallback(
     (agentId: string) => {
       const key = agentKey(agentId);
       if (isMobileHub) {
-        captureMobileCreateComposer(wrapRef.current, agentId);
+        // A late receipt must not pull the user back from a different screen.
+        if (!wrapRef.current) return key;
+        handoffMobileCreate(wrapRef.current, key);
         api.openTab(key, { dest: "workbench" });
       } else {
         api.replaceKey(tabKey, key);
@@ -1272,35 +1311,53 @@ export function NewAgentDraft({
             }
           : undefined
       }
-      prepareSend={(r, commandId) => ({
-        type: "agent.create",
-        commandId,
-        workspaceId: r.overrideWorkspaceId ?? ws.id,
-        executor: r.prefs.executor,
-        model: r.prefs.model,
-        effort: r.prefs.effort,
-        ...(r.prefs.fast ? { fast: true } : {}),
-        permissionMode: r.prefs.perm,
-        parentId: null,
-        text: r.text,
-        ...(r.startAsGoal ? { startAsGoal: true } : {}),
-        mentions: r.mentions,
-        ...(r.attachments?.length ? { attachments: r.attachments } : {}),
-        ...(r.carriedContext ? { carriedContext: r.carriedContext } : {}),
-        ...(suite ? { suite } : {}),
-        ...(profile ? { profile } : {}),
-        ...(prefs.graphLaunchMode === "confirm" ? { graphLaunchMode: "confirm" as const } : {}),
-        ...(!isAllBuiltinSkillsEnabled(effectiveBuiltinSkills) || prefs.builtinSkills
-          ? { builtinSkills: effectiveBuiltinSkills }
-          : {}),
-        ...(prefs.guidanceScenario ? { guidanceScenario: prefs.guidanceScenario } : {}),
-        ...(prefs.browserSessionId ? { browserSessionId: prefs.browserSessionId } : {}),
-        ...(prefs.computerSessionId ? { computerSessionId: prefs.computerSessionId } : {}),
-        ...(r.prefs.perm !== "read-only" && allowedPeerHostIds.length ? { allowedPeerHostIds } : {}),
-        ...(authOverride && authOverride.executor === rawExecutorKey(r.prefs.executor)
-          ? { authBindingOverride: authOverride.target }
-          : {}),
-      })}
+      prepareSend={(r, commandId) => {
+        if (isMobileHub) {
+          const stage = wrapRef.current;
+          sendOrigin.current = captureMobileCreateComposer(stage);
+          // A focused Send button would immediately re-expand the new reply capsule.
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && stage?.contains(active)) active.blur();
+        }
+        return {
+          type: "agent.create",
+          commandId,
+          workspaceId: r.overrideWorkspaceId ?? ws.id,
+          executor: r.prefs.executor,
+          model: r.prefs.model,
+          effort: r.prefs.effort,
+          ...(r.prefs.fast ? { fast: true } : {}),
+          permissionMode: r.prefs.perm,
+          parentId: null,
+          text: r.text,
+          ...(r.startAsGoal ? { startAsGoal: true } : {}),
+          mentions: r.mentions,
+          ...(r.attachments?.length ? { attachments: r.attachments } : {}),
+          ...(r.carriedContext ? { carriedContext: r.carriedContext } : {}),
+          ...(suite ? { suite } : {}),
+          ...(profile ? { profile } : {}),
+          ...(prefs.graphLaunchMode === "confirm" ? { graphLaunchMode: "confirm" as const } : {}),
+          ...(!isAllBuiltinSkillsEnabled(effectiveBuiltinSkills) || prefs.builtinSkills
+            ? { builtinSkills: effectiveBuiltinSkills }
+            : {}),
+          ...(prefs.guidanceScenario ? { guidanceScenario: prefs.guidanceScenario } : {}),
+          ...(prefs.browserSessionId ? { browserSessionId: prefs.browserSessionId } : {}),
+          ...(prefs.computerSessionId ? { computerSessionId: prefs.computerSessionId } : {}),
+          ...(r.prefs.perm !== "read-only" && allowedPeerHostIds.length ? { allowedPeerHostIds } : {}),
+          ...(authOverride && authOverride.executor === rawExecutorKey(r.prefs.executor)
+            ? { authBindingOverride: authOverride.target }
+            : {}),
+        };
+      }}
+      beforeAccept={
+        isMobileHub
+          ? async (receipt) => {
+              const id = receipt.result?.agentId;
+              if (!id) return;
+              await Promise.all([sendMotion.current?.finished, waitForCreatedAgent(api.host, id)]);
+            }
+          : undefined
+      }
       onSent={(receipt) => {
         const run = receipt.result?.runId;
         const id =
@@ -1332,7 +1389,12 @@ export function NewAgentDraft({
 
   if (isMobileHub) {
     return (
-      <div ref={wrapRef} className={`mob-create-stage${openingPrompt ? " is-sending" : ""}`}>
+      <div
+        ref={wrapRef}
+        onFocusCapture={() => void preloadConversation()}
+        data-sending={sendingFromHub || undefined}
+        className={`mob-create-stage${openingPrompt ? " is-sending" : ""}`}
+      >
         <div className="mob-create-scroll" data-shell-swipe="reading">
           {openingPrompt ? (
             <OpeningPrompt

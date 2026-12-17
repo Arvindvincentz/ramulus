@@ -106,6 +106,25 @@ describe("fixture client", () => {
     expect(live.some((i) => i.kind === "question" && i.status === "pending")).toBe(true);
   });
 
+  it("keeps newly created conversations distinct across fixture reloads", async () => {
+    const create = (text: string) =>
+      make().command("agent.create", {
+        workspaceId: "w-main",
+        executor: "codex",
+        model: null,
+        effort: null,
+        permissionMode: "ask",
+        parentId: null,
+        text,
+        mentions: [],
+      });
+    const first = await create("First draft");
+    const next = await create("New draft after reload");
+    expect(first.status).toBe("accepted");
+    expect(next.status).toBe("accepted");
+    expect(next.result?.agentId).not.toBe(first.result?.agentId);
+  });
+
   it("rejects agent.create for an executor that is not ready", async () => {
     const r = await make().command("agent.create", {
       workspaceId: "w-main",
