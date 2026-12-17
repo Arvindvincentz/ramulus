@@ -1,13 +1,21 @@
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, HostEvent, Readiness } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExecutorEventStore } from "../ports.ts";
 import { Executors } from "./executors.ts";
 
+// Make the loaded multicore case reproducible on both laptops and CI runners.
+vi.mock(import("node:os"), async (original) => ({
+  ...(await original()),
+  availableParallelism: () => 10,
+  loadavg: vi.fn<typeof loadavg>(() => [30, 20, 10]),
+}));
+
 const cleanup: (() => void)[] = [];
 afterEach(() => {
+  vi.mocked(loadavg).mockReset();
   for (const fn of cleanup.splice(0).reverse()) fn();
 });
 
@@ -170,22 +178,59 @@ describe("Executors discovery and warm cache", () => {
     }
   });
 
-  it("bounds a hung binary lookup without losing another executor or blocking startup", async () => {
+  it("publishes an installed Agent before an unrelated lookup times out, even when a refresh joins", async () => {
     vi.useFakeTimers();
+    const { repo, events } = makeStore();
     const healthy = vi.fn(async () => ready());
-    const host = new Executors(
-      [makeAdapter("slow", async () => ready()), makeAdapter("healthy", healthy)],
-      makeStore().repo,
-      { locateBinary: async (id) => (id === "slow" ? new Promise<never>(() => {}) : undefined) },
-    );
+    const slow = vi.fn(async () => ready());
+    const host = new Executors([makeAdapter("slow", slow), makeAdapter("healthy", healthy)], repo, {
+      locateBinary: async (id) => (id === "slow" ? new Promise<never>(() => {}) : id),
+    });
     try {
       const scan = host.refresh({ startup: true });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(events[0]?.executors.map((e) => e.readiness.status)).toEqual(["probing", "ready"]);
+      expect(slow).not.toHaveBeenCalled();
+      const manual = host.refresh();
       await vi.advanceTimersByTimeAsync(5000);
-      await scan;
+      await Promise.all([scan, manual]);
       expect(healthy).toHaveBeenCalledTimes(1);
+      expect(slow).toHaveBeenCalledTimes(1);
       expect(host.info("healthy")?.readiness.status).toBe("ready");
     } finally {
       await host.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not hold a sign-in change behind the warm catalog debounce or a slower peer", async () => {
+    const cachePath = join(makeTempDir(), "executor-cache.json");
+    const initial = new Executors(
+      ["fast", "slow"].map((id) => makeAdapter(id, async () => ready())),
+      makeStore().repo,
+      { cachePath },
+    );
+    await initial.refresh();
+    await initial.close();
+    const { repo, events } = makeStore();
+    const host = new Executors(
+      [
+        makeAdapter("fast", async () => ({ ...ready(), status: "needs-login", models: [] })),
+        makeAdapter("slow", async () => new Promise<never>(() => {})),
+      ],
+      repo,
+      { cachePath },
+    );
+    vi.useFakeTimers();
+    const refresh = host.refresh();
+    try {
+      await vi.advanceTimersByTimeAsync(10);
+      expect(events[0]?.executors.map((e) => e.readiness.status)).toEqual(["needs-login", "ready"]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(events).toHaveLength(1);
+    } finally {
+      await host.close();
+      await refresh;
       vi.useRealTimers();
     }
   });
@@ -254,7 +299,109 @@ describe("Executors discovery and warm cache", () => {
     }
   });
 
-  it("spreads startup starts across workers and lets a targeted refresh bypass the queue", async () => {
+  it("uses spare cores for a fourth check and reduces concurrency when load rises", async () => {
+    vi.useFakeTimers();
+    vi.mocked(loadavg).mockReturnValue([2, 2, 2]);
+    let active = 0;
+    const starts: number[] = [];
+    const adapters = Array.from({ length: 8 }, (_, index) =>
+      makeAdapter(`agent-${index}`, async () => {
+        starts.push(++active);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        active--;
+        return ready();
+      }),
+    );
+    const host = new Executors(adapters, makeStore().repo);
+    const refresh = host.refresh();
+    try {
+      expect(starts).toEqual([1, 2, 3, 4]);
+      vi.mocked(loadavg).mockReturnValue([8, 5, 5]);
+      await vi.advanceTimersByTimeAsync(110);
+      expect(starts.slice(4)).toEqual([3, 3, 3]);
+      vi.mocked(loadavg).mockReturnValue([20, 10, 10]);
+      await vi.advanceTimersByTimeAsync(200);
+      await refresh;
+      expect(starts.slice(7)).toEqual([2]);
+    } finally {
+      await host.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("fills available slots at startup and publishes fast results while a slow CLI is still probing", async () => {
+    vi.useFakeTimers();
+    const { repo, events } = makeStore();
+    const starts: string[] = [];
+    const adapters = ["slow", "fast", "next", "absent", "missing"].map((id) =>
+      makeAdapter(id, async () => {
+        starts.push(id);
+        if (id === "slow") return new Promise<never>(() => {});
+        if (id === "fast") await new Promise((resolve) => setTimeout(resolve, 50));
+        if (id === "absent" || id === "missing") return { ...ready(), status: "not-installed", models: [] };
+        return ready();
+      }),
+    );
+    const host = new Executors(adapters, repo, {
+      locateBinary: async (id) => (id === "absent" || id === "missing" ? null : id),
+    });
+    const sweep = host.refresh({ startup: true });
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      expect(starts).toEqual(["slow", "fast"]);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(starts).toEqual(["slow", "fast", "next", "absent", "missing"]);
+      expect(events.at(-1)?.executors.map((e) => e.readiness.status)).toEqual([
+        "probing",
+        "ready",
+        "ready",
+        "not-installed",
+        "not-installed",
+      ]);
+    } finally {
+      await host.close();
+      await sweep;
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks pending logins alongside changed installations and shares work with a full refresh", async () => {
+    vi.useFakeTimers();
+    let installed = false;
+    const starts: string[] = [];
+    const adapters = ["login", "changed", "other"].map((id) =>
+      makeAdapter(id, async () => {
+        if (!installed) return { ...ready(), status: id === "changed" ? "not-installed" : "needs-login", models: [] };
+        starts.push(id);
+        await new Promise((resolve) => setTimeout(resolve, id === "changed" ? 500 : 50));
+        return ready();
+      }),
+    );
+    const host = new Executors(adapters, makeStore().repo, {
+      locateBinary: async (id) => (id === "changed" && installed ? id : undefined),
+    });
+    try {
+      await host.refresh();
+      installed = true;
+      const checks = host.checkChanges();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(starts).toEqual(["changed", "login"]);
+      const manual = host.refresh();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(starts).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(host.info("other")?.readiness.status).toBe("ready");
+      expect(host.info("changed")?.readiness.status).toBe("not-installed");
+      await vi.advanceTimersByTimeAsync(500);
+      await Promise.all([checks, manual]);
+      expect(starts).toEqual(["changed", "login", "other"]);
+    } finally {
+      await host.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("spaces native starts during a turn and lets a targeted refresh bypass the queue", async () => {
     vi.useFakeTimers();
     const starts: Array<[string, number]> = [];
     const t0 = Date.now();
@@ -264,18 +411,18 @@ describe("Executors discovery and warm cache", () => {
         return ready();
       }),
     );
-    const host = new Executors(adapters, makeStore().repo);
+    const host = new Executors(adapters, makeStore().repo, { hasInteractiveWork: () => true });
     try {
       const discovery = host.refresh({ startup: true });
       await vi.advanceTimersByTimeAsync(100);
       expect(starts).toEqual([["a", 0]]);
       await host.refreshOne("d");
       expect(starts[1]).toEqual(["d", 100]);
-      await vi.advanceTimersByTimeAsync(6_000);
+      await vi.advanceTimersByTimeAsync(14_000);
       await discovery;
       expect(starts.map(([id]) => id)).toEqual(["a", "d", "b", "c"]);
-      expect(starts[2]![1]).toBeGreaterThanOrEqual(750);
-      expect(starts[3]![1] - starts[2]![1]).toBeGreaterThanOrEqual(750);
+      expect(starts[2]![1]).toBeGreaterThanOrEqual(2_250);
+      expect(starts[3]![1] - starts[2]![1]).toBeGreaterThanOrEqual(2_250);
     } finally {
       await host.close();
       vi.useRealTimers();
