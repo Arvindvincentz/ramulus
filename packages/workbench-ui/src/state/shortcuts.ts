@@ -88,6 +88,8 @@ export interface ShortcutDef {
   note?: MessageKey;
   /** Default canonical chords (empty = unassigned until the user sets one). */
   defaults: readonly string[];
+  /** Windows/Linux alternatives when the browser conventions differ from macOS. */
+  nonMacDefaults?: readonly string[];
   /** Destination navigated to by `go-*` shortcuts; its label formats `keys.goDest`. */
   dest?: DestId;
   destLabel?: MessageKey;
@@ -150,8 +152,22 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   },
   { id: "close-other-tabs", group: "tabs", scope: "tabs", label: "keys.closeOtherTabs", defaults: [] },
   { id: "reopen-closed-tab", group: "tabs", scope: "tabs", label: "keys.reopenClosed", defaults: [] },
-  { id: "next-tab", group: "tabs", scope: "tabs", label: "keys.nextTab", defaults: ["⌃Tab", "⌥⌘ArrowRight"] },
-  { id: "prev-tab", group: "tabs", scope: "tabs", label: "keys.prevTab", defaults: ["⌃⇧Tab", "⌥⌘ArrowLeft"] },
+  {
+    id: "next-tab",
+    group: "tabs",
+    scope: "tabs",
+    label: "keys.nextTab",
+    defaults: ["⌃PageDown", "⇧⌘]", "⌃Tab", "⌥⌘ArrowRight"],
+    nonMacDefaults: ["⌘Tab", "⌘PageDown", "⌥⌘ArrowRight"],
+  },
+  {
+    id: "prev-tab",
+    group: "tabs",
+    scope: "tabs",
+    label: "keys.prevTab",
+    defaults: ["⌃PageUp", "⇧⌘[", "⌃⇧Tab", "⌥⌘ArrowLeft"],
+    nonMacDefaults: ["⇧⌘Tab", "⌘PageUp", "⌥⌘ArrowLeft"],
+  },
   { id: "focus-prev-group", group: "tabs", scope: "tabs", label: "keys.focusPrevGroup", defaults: ["⌘["] },
   { id: "focus-next-group", group: "tabs", scope: "tabs", label: "keys.focusNextGroup", defaults: ["⌘]"] },
 
@@ -175,7 +191,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: "focus-composer", group: "conversation", scope: "global", label: "keys.focusComposer", defaults: ["⇧⌘L"] },
   { id: "voice-dictate", group: "conversation", scope: "global", label: "keys.voiceDictate", defaults: ["⌥⌘V"] },
   { id: "stop-agent", group: "conversation", scope: "global", label: "keys.stopAgent", defaults: ["⌘."] },
-  { id: "archive-agent", group: "conversation", scope: "tabs", label: "keys.archiveAgent", defaults: ["⌥⌘A"] },
+  { id: "archive-agent", group: "conversation", scope: "tabs", label: "keys.archiveAgent", defaults: ["⇧⌘X"] },
   { id: "next-attention", group: "conversation", scope: "global", label: "keys.nextAttention", defaults: ["⇧⌘A"] },
   {
     id: "expand-composer",
@@ -333,6 +349,8 @@ export const SHORTCUT_PRESETS: readonly ShortcutPresetDef[] = [
       "new-terminal": ["⌥⇧⌘T"],
       "close-tab": ["⌥⌘W"],
       "close-group": ["⌥⇧⌘W"],
+      "next-tab": ["⌥⌘]"],
+      "prev-tab": ["⌥⌘["],
       "new-project": ["⌥⇧⌘N"],
       "search-history": ["⌥⇧⌘F"],
       "go-workbench": ["⌥⌘1"],
@@ -587,6 +605,10 @@ export function chordKeyTokens(chord: string, mac = true): string[] {
     return [rawDisplay];
   }
   if (mac) {
+    // On compact Apple keyboards Fn + ↑/↓ produces the same event as Page Up/Down.
+    if (parsed.key === "PageUp" || parsed.key === "PageDown") {
+      return ["Fn", ...parsed.mods, parsed.key === "PageUp" ? "↑" : "↓"];
+    }
     return [...parsed.mods, KEY_DISPLAY[parsed.key] ?? parsed.key];
   }
   // On Windows/Linux, render modifiers in natural Ctrl + Alt + Shift order and deduplicate Ctrl/⌘.
@@ -614,7 +636,7 @@ export type KbdPart =
 const NON_MAC_MOD_LABELS = new Set(["Ctrl", "Alt", "Shift", "Win"]);
 
 function keyPart(text: string): KbdPart {
-  const isMod = MOD_SET.has(text) || NON_MAC_MOD_LABELS.has(text);
+  const isMod = text === "Fn" || MOD_SET.has(text) || NON_MAC_MOD_LABELS.has(text);
   return {
     kind: "key",
     text,
@@ -665,8 +687,8 @@ export function parseKbdParts(raw: string, mac = true): KbdPart[] {
 }
 
 /** Normalizes a search query or chord for flexible matching (`cmd+shift+t` / `⇧⌘T` / `ctrl+k`). */
-export function chordSearchKey(value: string): string {
-  return value
+export function chordSearchKey(value: string, mac = isMacPlatform()): string {
+  let key = value
     .trim()
     .toLowerCase()
     .replace(/\b(?:command|cmd|meta)\b/g, "⌘")
@@ -677,6 +699,18 @@ export function chordSearchKey(value: string): string {
     .replace(/\bescape\b/g, "esc")
     .replace(/\btab\b/g, "⇥")
     .replace(/[+\s]/g, "");
+  if (mac) {
+    const fnArrow = key.match(/^(?:fn([⌃⌥⇧⌘]*)|([⌃⌥⇧⌘]+)fn)(?:arrow)?(up|down|↑|↓)$/);
+    if (fnArrow) {
+      const up = fnArrow[3] === "↑" || fnArrow[3] === "up";
+      key = `${fnArrow[1] ?? fnArrow[2]}${up ? "pageup" : "pagedown"}`;
+    }
+  }
+  // Match the printed Ctrl label on Windows/Linux and either modifier order (Cmd+Shift or Shift+Cmd).
+  return key.replace(/^[⌃⌥⇧⌘]+/, (mods) => {
+    const canonical = mac ? mods : mods.replaceAll("⌃", "⌘");
+    return MOD_ORDER.filter((m) => canonical.includes(m)).join("");
+  });
 }
 
 export interface KeyEventLike {
@@ -687,6 +721,7 @@ export interface KeyEventLike {
   altKey: boolean;
   shiftKey: boolean;
   isComposing?: boolean;
+  getModifierState?(key: string): boolean;
   keyCode?: number;
 }
 
@@ -709,9 +744,12 @@ export function formatHeldModifiers(
   return out;
 }
 
-function eventToKey(e: KeyEventLike): string | null {
+function eventToKey(e: KeyEventLike, mac: boolean): string | null {
   if (e.isComposing || e.keyCode === 229) return null;
   if (MODIFIER_ONLY_KEYS.has(e.key)) return null;
+  if (mac && (e.key === "ArrowUp" || e.key === "ArrowDown") && e.getModifierState?.("Fn")) {
+    return e.key === "ArrowUp" ? "PageUp" : "PageDown";
+  }
   const fromCode = e.code ? CODE_TO_KEY[e.code] : undefined;
   if (e.key === "Dead") return fromCode ?? null;
   if (e.altKey && fromCode) return fromCode;
@@ -738,7 +776,7 @@ export function captureShortcutEvent(e: KeyEventLike, mac = isMacPlatform()): Ca
   if (MODIFIER_ONLY_KEYS.has(e.key)) return { ok: false, reason: "modifier-only" };
   const hasAnyMod = e.metaKey || e.ctrlKey || e.altKey || e.shiftKey;
   if ((e.key === "Escape" || e.key === "Esc") && !hasAnyMod) return { ok: false, reason: "cancel" };
-  const key = eventToKey(e);
+  const key = eventToKey(e, mac);
   if (!key) return { ok: false, reason: "unsupported" };
   const isFnKey = /^F([1-9]|1[0-2])$/.test(key);
   if (!e.metaKey && !e.ctrlKey && !isFnKey) return { ok: false, reason: "needs-modifier" };
@@ -766,7 +804,7 @@ export function eventMatchesChord(e: KeyEventLike, chord: string, mac = isMacPla
   if (e.isComposing || e.keyCode === 229) return false;
   const parsed = parseChord(chord);
   if (!parsed) return false;
-  const key = eventToKey(e);
+  const key = eventToKey(e, mac);
   if (!key || key !== parsed.key) return false;
 
   const needCtrl = parsed.mods.includes("⌃");
@@ -785,6 +823,8 @@ export function eventMatchesChord(e: KeyEventLike, chord: string, mac = isMacPla
 }
 
 const WEB_RESERVED_CHORDS = new Set([
+  "⌃Tab",
+  "⌃⇧Tab",
   "⌘W",
   "⌘T",
   "⇧⌘T",
@@ -803,6 +843,8 @@ const WEB_RESERVED_CHORDS = new Set([
   "⌘9",
 ]);
 
+const MAC_WEB_TAB_CHORDS = new Set(["⌃PageUp", "⌃PageDown", "⇧⌘[", "⇧⌘]", "⌥⌘ArrowLeft", "⌥⌘ArrowRight"]);
+const PC_WEB_TAB_CHORDS = new Set(["⌘Tab", "⇧⌘Tab", "⌘PageUp", "⌘PageDown"]);
 const MAC_OS_RESERVED_CHORDS = new Set(["⌘Q", "⌘H", "⌥⌘H", "⌘M", "⌘Tab", "⌘Space"]);
 
 /** Advisory check for chords commonly intercepted by browsers or the host OS. */
@@ -811,7 +853,8 @@ export function reservedChordKind(chord: string, opts: { isWeb?: boolean; mac?: 
   if (!norm) return null;
   const mac = opts.mac ?? isMacPlatform();
   if (mac && MAC_OS_RESERVED_CHORDS.has(norm)) return "os";
-  if (opts.isWeb && WEB_RESERVED_CHORDS.has(norm)) return "web";
+  const tabChords = mac ? MAC_WEB_TAB_CHORDS : PC_WEB_TAB_CHORDS;
+  if (opts.isWeb && (WEB_RESERVED_CHORDS.has(norm) || tabChords.has(norm))) return "web";
   return null;
 }
 
@@ -837,7 +880,7 @@ export function sanitizeShortcutPrefs(raw: unknown): ShortcutPrefs {
         const norm = normalizeChord(item);
         if (norm && !cleaned.includes(norm)) cleaned.push(norm);
       }
-      if (!sameChords(cleaned, def.defaults)) bindings[def.id] = cleaned;
+      if (!sameChords(cleaned, defaultChords(def.id))) bindings[def.id] = cleaned;
     }
   }
   let terminalAllowIds: ShortcutId[] | undefined;
@@ -861,26 +904,29 @@ function sameChords(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
+export function defaultChords(id: ShortcutId, mac?: boolean): readonly string[] {
+  const def = SHORTCUT_BY_ID[id];
+  return def.nonMacDefaults && !(mac ?? isMacPlatform()) ? def.nonMacDefaults : def.defaults;
+}
+
 export function effectiveChords(id: ShortcutId, prefs?: ShortcutPrefs | null): string[] {
-  const custom = prefs?.bindings?.[id];
-  if (custom !== undefined) return custom;
-  return [...SHORTCUT_BY_ID[id].defaults];
+  return prefs?.bindings?.[id] ?? [...defaultChords(id)];
 }
 
 export function primaryChord(id: ShortcutId, prefs?: ShortcutPrefs | null): string | undefined {
   const custom = prefs?.bindings?.[id];
-  return (custom !== undefined ? custom : SHORTCUT_BY_ID[id].defaults)[0];
+  return (custom ?? defaultChords(id))[0];
 }
 
 export function isShortcutModified(id: ShortcutId, prefs?: ShortcutPrefs | null): boolean {
   const custom = prefs?.bindings?.[id];
   if (custom === undefined) return false;
-  return !sameChords(custom, SHORTCUT_BY_ID[id].defaults);
+  return !sameChords(custom, defaultChords(id));
 }
 
 export function isShortcutCleared(id: ShortcutId, prefs?: ShortcutPrefs | null): boolean {
   const custom = prefs?.bindings?.[id];
-  return custom !== undefined && custom.length === 0 && SHORTCUT_BY_ID[id].defaults.length > 0;
+  return custom !== undefined && custom.length === 0 && defaultChords(id).length > 0;
 }
 
 export function setShortcutChords(prefs: ShortcutPrefs, id: ShortcutId, chords: readonly string[]): ShortcutPrefs {
@@ -890,7 +936,7 @@ export function setShortcutChords(prefs: ShortcutPrefs, id: ShortcutId, chords: 
     if (norm && !cleaned.includes(norm)) cleaned.push(norm);
   }
   const nextBindings = { ...prefs.bindings };
-  if (sameChords(cleaned, SHORTCUT_BY_ID[id].defaults)) {
+  if (sameChords(cleaned, defaultChords(id))) {
     delete nextBindings[id];
   } else {
     nextBindings[id] = cleaned;
@@ -926,7 +972,7 @@ export function detectShortcutPreset(prefs?: ShortcutPrefs | null): ShortcutPres
   for (const preset of SHORTCUT_PRESETS) {
     let matches = true;
     for (const def of SHORTCUTS) {
-      const expected = preset.bindings[def.id] ?? def.defaults;
+      const expected = preset.bindings[def.id] ?? defaultChords(def.id);
       if (!sameChords(effectiveChords(def.id, prefs), expected)) {
         matches = false;
         break;
@@ -1019,15 +1065,29 @@ export function resolveShortcutEvent(
 ): ShortcutId | null {
   const mac = typeof optsOrMac === "boolean" ? optsOrMac : (optsOrMac.mac ?? isMacPlatform());
   const scopeFilter = typeof optsOrMac === "object" && optsOrMac.scopes ? new Set(optsOrMac.scopes) : null;
+  let fallback: ShortcutId | null = null;
   for (const def of SHORTCUTS) {
     if (scopeFilter && !scopeFilter.has(def.scope)) continue;
     // By default (no scope filter), only resolve global + tab actions so pane-scoped keys never misfire globally.
     if (!scopeFilter && isScopedShortcut(def)) continue;
-    for (const chord of effectiveChords(def.id, prefs)) {
-      if (eventMatchesChord(e, chord, mac)) return def.id;
+    // A new default must never take over a user's existing binding after an upgrade.
+    const custom = prefs?.bindings?.[def.id];
+    if (fallback && !custom) continue;
+    for (const chord of custom ?? defaultChords(def.id, mac)) {
+      if (!eventMatchesChord(e, chord, mac)) continue;
+      if (custom) return def.id;
+      fallback = def.id;
+      break;
     }
   }
-  return null;
+  return fallback;
+}
+
+/** Let the shell handle tab switches before a focused widget consumes the same navigation key. */
+export function isTabSwitchShortcut(e: KeyEventLike, prefs?: ShortcutPrefs | null, mac = isMacPlatform()): boolean {
+  if (!e.ctrlKey && !e.metaKey) return false;
+  const action = resolveShortcutEvent(e, prefs, mac);
+  return action === "next-tab" || action === "prev-tab";
 }
 
 export function effectiveTerminalAllowIds(prefs?: ShortcutPrefs | null): ShortcutId[] {
@@ -1055,9 +1115,16 @@ export function shouldAppHandleInTerminal(
   prefs?: ShortcutPrefs | null,
   mac = isMacPlatform(),
 ): boolean {
-  const key = eventToKey(e);
+  const key = eventToKey(e, mac);
   if (!key) return false;
   const isFnKey = /^F([1-9]|1[0-2])$/.test(key);
+  // Let browser-style tab navigation through without taking Ctrl editing keys from the PTY.
+  if (e.ctrlKey && !e.metaKey && !e.altKey && (key === "Tab" || key === "PageUp" || key === "PageDown")) {
+    const action = resolveShortcutEvent(e, prefs, mac);
+    if (action === "next-tab" || action === "prev-tab") {
+      return prefs?.terminalPolicy !== "term" || effectiveTerminalAllowIds(prefs).includes(action);
+    }
+  }
   // Keep Ctrl+<key> terminal chords inside the PTY (on macOS Cmd stays available; elsewhere require Shift/Alt/Fn).
   if (mac) {
     if (e.ctrlKey && !e.metaKey && !isFnKey) return false;

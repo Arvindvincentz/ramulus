@@ -333,6 +333,8 @@ describe("workbench UI performance invariants", () => {
     ]) {
       expect(indexCss).not.toContain(deferred);
     }
+    // The lazy cheatsheet must be styled on first open, even before the user visits Settings.
+    expect(read("shell/ShortcutCheatsheet.tsx")).toContain('import "../styles/settings.css"');
     // CompanionAvatar colocates companion-avatar.css so cold boots without an active Companion never parse 45 KB of puppet CSS.
     expect(read("companion/CompanionAvatar.tsx")).toContain('import "./companion-avatar.css"');
   });

@@ -305,6 +305,9 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(metrics.getTop()).toBe(600);
     expect(ctrl.pinned).toBe(true);
 
+    fireEvent.keyDown(scrollEl, { key: "PageUp", ctrlKey: true });
+    expect(ctrl.pinned).toBe(true);
+
     // User gently scrolls UP by 10px (still within REATTACH_PX=24 of bottom).
     act(() => {
       fireEvent.wheel(scrollEl, { deltaY: -12 });

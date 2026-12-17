@@ -79,6 +79,15 @@ describe("Desktop menu, webview forwarding, and window bounds", () => {
     ).toBe(true);
   });
 
+  it.each(["PageUp", "PageDown"])("forwards macOS Control+%s from the guest without stealing scrolling", (key) => {
+    const input = { type: "keyDown", key, meta: false, control: true, alt: false, shift: false };
+    expect(shouldForwardWebviewInput(input, true)).toBe(true);
+    expect(shouldForwardWebviewInput({ ...input, control: false }, true)).toBe(false);
+    expect(shouldForwardWebviewInput({ ...input, shift: true }, true)).toBe(false);
+    expect(shouldForwardWebviewInput({ ...input, isComposing: true }, true)).toBe(false);
+    expect(shouldForwardWebviewInput({ ...input, type: "keyUp" }, true)).toBe(false);
+  });
+
   it("forwards Ramulus global & browser chrome shortcuts from webviews while preserving webpage text editing", () => {
     // macOS Cmd+K, Cmd+L, Cmd+W, Shift+Cmd+C forward to host
     expect(

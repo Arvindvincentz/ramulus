@@ -7,6 +7,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { ShellContext, useTabHidden } from "../shell/context.ts";
 import { getKeyboardState } from "../shell/keyboard.ts";
 import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
+import { isTabSwitchShortcut } from "../state/shortcuts.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
 
 const REATTACH_PX = 24;
@@ -1148,6 +1149,8 @@ export function useThreadScroll({
       const isUp = UPWARD_KEYS.has(ke.key);
       const isDown = DOWNWARD_KEYS.has(ke.key);
       if (!isUp && !isDown) return;
+      // Switching tabs should not detach a thread that's following new messages.
+      if (isTabSwitchShortcut(ke, shellRef.current?.ui?.getState?.().prefs.shortcuts)) return;
       const target = ke.target as HTMLElement | null;
       const isEditable =
         !!target &&

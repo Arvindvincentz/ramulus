@@ -8,6 +8,7 @@ import { type CSSProperties, memo, useCallback, useDeferredValue, useEffect, use
 import { useLocale, useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { useShell } from "../../shell/context.ts";
+import { isTabSwitchShortcut } from "../../state/shortcuts.ts";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import type { MenuItem } from "../../ui/overlays.tsx";
 import { writeClipboardText } from "../actions.tsx";
@@ -846,6 +847,11 @@ function SheetGrid({
             void writeClipboardText(activeCellValue).then((ok) => {
               if (ok) api.overlays.toast(t("preview.copied"), { kind: "ok" });
             });
+            return;
+          }
+          // Leave tab navigation to the shell while keeping plain Tab and Shift+Tab for cells.
+          if (e.key === "Tab" && (e.ctrlKey || e.metaKey || e.altKey)) return;
+          if (e.key.startsWith("Arrow") && isTabSwitchShortcut(e.nativeEvent, api.ui.getState().prefs.shortcuts)) {
             return;
           }
           const curIdx = origRowToIndex.get(selectedCell.origRow);

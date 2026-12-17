@@ -2958,7 +2958,7 @@ button.set-row.hit:focus-visible {
 }
 .cs-ctx-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
   gap: 8px 18px;
 }
 .cs-grid {
@@ -2990,9 +2990,7 @@ button.set-row.hit:focus-visible {
 }
 .cs-label {
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .cs-keys {
   display: inline-flex;

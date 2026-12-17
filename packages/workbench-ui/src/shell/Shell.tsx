@@ -3849,15 +3849,16 @@ function useShortcuts(seats: Seats, rightShown: boolean, rememberOpener: () => v
           }
           return;
         case "next-tab":
-          if (!dest.Single) {
-            handled();
-            api.cycleTab(1);
-          }
-          return;
         case "prev-tab":
           if (!dest.Single) {
             handled();
-            api.cycleTab(-1);
+            if (!focused || focused.tabs.length < 2) return;
+            // Release the old editor before its panel becomes inert and aria-hidden.
+            const active = document.activeElement;
+            if (active instanceof HTMLElement && active.closest('.pane[data-focus="true"] [data-tab-panel]')) {
+              active.blur();
+            }
+            api.cycleTab(action === "next-tab" ? 1 : -1);
           }
           return;
         case "focus-prev-group":

@@ -93,8 +93,11 @@ export function shouldForwardWebviewInput(input: WebviewInputLike, isMac = proce
   // DevTools F12 shortcut
   if (key === "f12" && !input.meta && !input.control && !input.alt && !input.shift) return true;
   const primary = isMac ? input.meta && !input.control : input.control && !input.meta;
-  // Ctrl+Tab / Ctrl+Shift+Tab tab switching
-  if (input.control && !input.meta && !input.alt && (key === "tab" || input.code === "Tab")) return true;
+  if (input.control && !input.meta && !input.alt) {
+    if (key === "tab" || input.code === "Tab") return true;
+    // Apple keyboards report Fn+Control+↑/↓ as Control+PageUp/PageDown.
+    if (isMac && !input.shift && (key === "pageup" || key === "pagedown")) return true;
+  }
   if (!primary) return false;
   // Keep bare copy/paste/cut/select-all/undo/redo inside the webpage (except Shift+Cmd+C capture dock).
   if (!input.alt && WEBVIEW_EDIT_KEYS.has(key)) {

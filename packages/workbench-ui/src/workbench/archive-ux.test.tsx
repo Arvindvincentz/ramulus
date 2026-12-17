@@ -243,7 +243,7 @@ describe("Agent archive UX across Mobile H5, tabs, and conversation window", () 
 
       // Topbar has one-click Archive button inside the Agent window
       const topArchive = document.querySelector<HTMLButtonElement>('[data-act="agent-archive"]');
-      expect(topArchive).not.toBeNull();
+      expect(topArchive?.dataset.kbd).toBe("⇧⌘X");
 
       // Right-clicking inside the Conversation window shows Archive with its shortcut
       const conv = document.querySelector<HTMLDivElement>(".conv");
@@ -257,21 +257,21 @@ describe("Agent archive UX across Mobile H5, tabs, and conversation window", () 
         );
         expect(archiveMenuItem).toBeTruthy();
         expect(archiveMenuItem?.getAttribute("aria-disabled")).toBeNull();
-        expect(archiveMenuItem?.querySelector(".kbd-sr")?.textContent).toBe(formatChordText("⌥⌘A", mac));
+        expect(archiveMenuItem?.querySelector(".kbd-sr")?.textContent).toBe(formatChordText("⇧⌘X", mac));
       });
 
-      const pressArchive = ({ repeat = false, altGraph = false } = {}) => {
+      const pressArchive = ({ repeat = false, composing = false, altGraph = false } = {}) => {
         const event = new KeyboardEvent("keydown", {
           bubbles: true,
           cancelable: true,
-          key: "a",
-          code: "KeyA",
-          altKey: true,
+          key: "X",
+          code: "KeyX",
+          shiftKey: true,
+          isComposing: composing,
           metaKey: mac,
           ctrlKey: !mac,
           repeat,
         });
-        // Happy DOM reports ordinary Alt as AltGraph, unlike this chord in Chromium.
         vi.spyOn(event, "getModifierState").mockImplementation((key) => key === "AltGraph" && altGraph);
         fireEvent(document.body, event);
       };
@@ -285,6 +285,7 @@ describe("Agent archive UX across Mobile H5, tabs, and conversation window", () 
       fireEvent.keyDown(document.body, { key: "Escape" });
       await waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
       pressArchive({ repeat: true });
+      pressArchive({ composing: true });
       if (!mac) pressArchive({ altGraph: true });
       expect(command.mock.calls.filter(([type]) => type === "agent.archive")).toHaveLength(0);
 

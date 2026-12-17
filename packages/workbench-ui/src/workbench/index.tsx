@@ -937,6 +937,7 @@ function TopActions({ tabKey }: { tabKey: string | null }) {
   const t = useT();
   const tier = useFormTier();
   const hideInlineArchive = tier === "mobile" || tier === "medium-sheet";
+  const archiveKbd = useShortcutChord("archive-agent");
   const agent = useHostTree((s) =>
     tabKey && keyType(tabKey) === "agent" ? s.agents.find((a) => a.id === keyArg(tabKey)) : undefined,
   );
@@ -958,6 +959,7 @@ function TopActions({ tabKey }: { tabKey: string | null }) {
           data-act="agent-archive"
           aria-label={archiveLabel}
           data-tip={archiveTip}
+          data-kbd={agent.archived || archiveWhy ? undefined : archiveKbd}
           aria-disabled={archiveWhy ? true : undefined}
           onClick={() => {
             triggerHaptic(api.platform, api.ui, agent.archived ? "light" : "warning");

@@ -1,5 +1,7 @@
 // Context-aware Keyboard Shortcuts Cheatsheet overlay (`⌘/`).
 // Displays active pane/surface shortcuts at the top, followed by cleanly grouped global bindings.
+// This dialog can open before the lazy Settings surface loads its styles.
+import "../styles/settings.css";
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n.tsx";

@@ -5,6 +5,7 @@ import {
   chordKeyTokens,
   chordSearchKey,
   countModifiedShortcuts,
+  defaultChords,
   defaultShortcutPrefs,
   detectShortcutPreset,
   effectiveChords,
@@ -16,6 +17,7 @@ import {
   formatChordText,
   isShortcutCleared,
   isShortcutModified,
+  isTabSwitchShortcut,
   normalizeChord,
   parseKbdParts,
   primaryChord,
@@ -126,6 +128,75 @@ describe("shortcuts model", () => {
     expect(eventMatchesChord(macCmdT, "⌘T", false)).toBe(true);
   });
 
+  it.each([
+    ["prev-tab", "{", "BracketLeft", "PageUp", "ArrowLeft", true],
+    ["next-tab", "}", "BracketRight", "PageDown", "ArrowRight", false],
+  ] as const)("dispatches browser-style %s on each platform", (id, key, code, page, arrow, shiftKey) => {
+    const meta = { metaKey: true, ctrlKey: false, altKey: false, shiftKey: true };
+    const ctrl = { metaKey: false, ctrlKey: true, altKey: false, shiftKey: false };
+    const bracket = { ...meta, key, code };
+    const pageKey = { ...ctrl, key: page };
+    expect(resolveShortcutEvent(bracket, null, true)).toBe(id);
+    expect(resolveShortcutEvent(pageKey, null, false)).toBe(id);
+    const direction = page === "PageUp" ? "Up" : "Down";
+    const ctrlArrow = { ...ctrl, key: `Arrow${direction}` };
+    const fnArrow = { ...ctrlArrow, getModifierState: (mod: string) => mod === "Fn" };
+    const chord = `⌃${page}`;
+    expect(defaultChords(id, true)[0]).toBe(chord);
+    expect(formatChordText(chord, true)).toBe(shiftKey ? "Fn⌃↑" : "Fn⌃↓");
+    expect(chordSearchKey(`Fn+Control+${direction}`, true)).toBe(chordSearchKey(chord, true));
+    expect(resolveShortcutEvent(pageKey, null, true)).toBe(id);
+    expect(resolveShortcutEvent(fnArrow, null, true)).toBe(id);
+    expect(isTabSwitchShortcut(fnArrow, null, true)).toBe(true);
+    expect(isTabSwitchShortcut(ctrlArrow, null, true)).toBe(false);
+    expect(captureShortcutEvent(fnArrow, true)).toEqual({ ok: true, chord });
+    expect(resolveShortcutEvent(ctrlArrow, null, true)).toBeNull();
+    expect(resolveShortcutEvent({ ...pageKey, ctrlKey: false }, null, true)).toBeNull();
+    expect(resolveShortcutEvent({ ...pageKey, shiftKey: true }, null, true)).toBeNull();
+    expect(shouldAppHandleInTerminal(pageKey, null, true)).toBe(true);
+    expect(shouldAppHandleInTerminal(fnArrow, null, true)).toBe(true);
+    expect(
+      resolveShortcutEvent({ ...bracket, shiftKey: false, key: code === "BracketLeft" ? "[" : "]" }, null, true),
+    ).toBe(shiftKey ? "focus-prev-group" : "focus-next-group");
+    expect(shouldAppHandleInTerminal(pageKey, null, false)).toBe(true);
+    for (const mac of [true, false]) {
+      const tab = { ...ctrl, key: "Tab", shiftKey };
+      const optionArrow = { ...(mac ? meta : ctrl), key: arrow, altKey: true, shiftKey: false };
+      expect(resolveShortcutEvent(tab, null, mac)).toBe(id);
+      expect(resolveShortcutEvent(optionArrow, null, mac)).toBe(id);
+      expect(resolveShortcutEvent({ ...tab, ctrlKey: false }, null, mac)).toBeNull();
+      expect(shouldAppHandleInTerminal(tab, null, mac)).toBe(true);
+      const term: ShortcutPrefs = { terminalPolicy: "term", bindings: {} };
+      expect(shouldAppHandleInTerminal(tab, term, mac)).toBe(false);
+      expect(shouldAppHandleInTerminal(tab, toggleTerminalAllowId(term, id), mac)).toBe(true);
+      const cleared = setShortcutChords(term, id, []);
+      expect(resolveShortcutEvent(tab, cleared, mac)).toBeNull();
+      expect(resolveShortcutEvent(pageKey, cleared, mac)).toBeNull();
+      expect(isTabSwitchShortcut(pageKey, cleared, mac)).toBe(false);
+      expect(resolveShortcutEvent(mac ? bracket : pageKey, cleared, mac)).toBeNull();
+      for (const chord of defaultChords(id, mac).slice(0, 2)) {
+        expect(reservedChordKind(chord, { isWeb: true, mac })).toBe("web");
+      }
+    }
+  });
+
+  it("keeps Web-Safe tab keys inside the page and respects existing customizations", () => {
+    const web = applyShortcutPreset(defaultShortcutPrefs(), "web-safe");
+    const mods = { metaKey: true, ctrlKey: false, altKey: true, shiftKey: false };
+    expect(resolveShortcutEvent({ ...mods, key: "[", code: "BracketLeft" }, web, true)).toBe("prev-tab");
+    expect(resolveShortcutEvent({ ...mods, key: "]", code: "BracketRight" }, web, true)).toBe("next-tab");
+    expect(
+      resolveShortcutEvent({ ...mods, key: "Tab", ctrlKey: true, metaKey: false, altKey: false }, web, true),
+    ).toBeNull();
+    const custom = sanitizeShortcutPrefs({ bindings: { "next-attention": ["⇧⌘X"], "quick-open": ["⇧⌘]"] } });
+    const archive = { ...mods, key: "X", code: "KeyX", altKey: false, shiftKey: true };
+    expect(resolveShortcutEvent(archive, null, true)).toBe("archive-agent");
+    expect(resolveShortcutEvent({ ...archive, metaKey: false, ctrlKey: true }, null, false)).toBe("archive-agent");
+    expect(resolveShortcutEvent(archive, custom, true)).toBe("next-attention");
+    expect(resolveShortcutEvent({ ...archive, key: "}", code: "BracketRight" }, custom, true)).toBe("quick-open");
+    expect(resolveShortcutEvent({ ...mods, key: "a", code: "KeyA" }, null, true)).toBeNull();
+  });
+
   it("manages overrides, clearing, conflicts, sanitization and reset", () => {
     let prefs = defaultShortcutPrefs();
     expect(primaryChord("quick-open", prefs)).toBe("⌘P");
@@ -202,7 +273,10 @@ describe("shortcuts model", () => {
   it("normalizes chord search text across symbol and word aliases", () => {
     expect(chordSearchKey("Shift+Cmd+T")).toBe("⇧⌘t");
     expect(chordSearchKey("opt+cmd+o")).toBe("⌥⌘o");
-    expect(chordSearchKey("Ctrl + K")).toBe("⌃k");
+    expect(chordSearchKey("Ctrl + K", true)).toBe("⌃k");
+    expect(chordSearchKey("Cmd+Shift+[", true)).toBe(chordSearchKey("⇧⌘[", true));
+    expect(chordSearchKey("Ctrl+Shift+Tab", false)).toBe(chordSearchKey("⇧⌘Tab", false));
+    expect(chordSearchKey("Ctrl+Shift+X", false)).toBe(chordSearchKey("⇧⌘X", false));
   });
 
   it("isolates pane-scoped shortcuts from global conflicts and dispatches only within matching scopes", () => {

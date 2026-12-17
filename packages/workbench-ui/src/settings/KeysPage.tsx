@@ -12,6 +12,7 @@ import {
   captureShortcutEvent,
   chordSearchKey,
   countModifiedShortcuts,
+  defaultChords,
   detectShortcutPreset,
   effectiveChords,
   effectiveTerminalAllowIds,
@@ -509,8 +510,9 @@ export function KeysPage() {
                 const cleared = isShortcutCleared(def.id, shortcuts);
                 const conflictIds = conflicts.get(def.id);
                 const conflictOther = conflictIds?.[0] ? shortcutLabel(SHORTCUT_BY_ID[conflictIds[0]], t) : null;
-                const defaultText = def.defaults.length
-                  ? def.defaults.map((c) => formatChordText(c, mac)).join(" / ")
+                const defaults = defaultChords(def.id, mac);
+                const defaultText = defaults.length
+                  ? defaults.map((c) => formatChordText(c, mac)).join(" / ")
                   : t("keys.status.unset");
                 const isRec = (idx: number) => capturing?.id === def.id && capturing.index === idx;
                 const activeConflict = conflict?.id === def.id ? conflict : null;
