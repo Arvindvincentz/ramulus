@@ -29,6 +29,18 @@ Ramulus Desktop 基于 Electron 运行。
 
 ### 桌面端集成
 
+桌面端尝试为实时协同注册 `CommandOrControl+Shift+Space`。注册成功后，快捷键可打开引导模式的目标选择器，或聚焦当前浮窗的输入框。快捷键不会选择屏幕或开启麦克风。浮窗显示时不激活窗口，主动输入时才临时获取焦点。提交、关闭输入框、失焦或停止时会释放焦点。文字指令与麦克风操作只发往持有当前运行的工作台渲染进程。紧急停止使用独立快捷键。
+
+共享时，点浮窗的提问区可以输入文字，点麦克风可以说话。若还需要指定助手，点“选择助手”即可回到对应工作台窗格。提问区内的小字显示当前模式和共享窗口。点击这一行可选择“指路”“动手”或“转入后台”。菜单默认向上展开，靠近屏幕上沿时向下展开。输入框、窗口名和急停键留在原位。输入时按 Esc 可收起菜单，回到草稿。确认急停后会短暂显示结果，未确认时保留重试入口。
+
+浮窗从屏幕下方开始，尽量避开本机共享窗口，也可以拖动左侧手柄挪位。浮窗与菜单跟随当前主题和浅色、深色各自的透明度设置。背景保留适当底色，让文字和按钮在其他窗口上仍然清晰。透明度为零或系统开启降低透明度时使用实底。
+
+文字提交后要等所属工作台返回匹配的回执才会清除原句。等待期间的新编辑会保留。若发送结果未确认，请回工作台核对。草稿和待核对的回执仅属于本次实时运行。
+
+![示例窗口正在以引导模式共享，浮窗中的麦克风处于静音状态](docs/live-capsule.png)
+
+浮窗只急停当前显示的会话。独立的全局急停快捷键会停止本机 Host 上所有未关闭的会话，包括后台会话。工作台无响应时，主进程仍可发起这两种操作。停止配对设备上的会话前会核对当前授权，失败时不会转发到其他 Host。
+
 桌面端客户端挂载 `@ramulus/workbench-ui`，仅其自身渲染进程的主帧可调用 preload 桥接。沙箱化的 GenUI 与带脚本 HTML 预览 iframe 通过独立的主进程自定义协议 `ramulus-sandbox://frame/<token>`（`src/main/sandbox-frame.ts`）提供服务，具备不可预测的 192 位令牌、有界 LRU 内存缓存、活跃令牌 `will-frame-navigate` 白名单以及不可绕过的上限 CSP（`connect-src 'none'; object-src 'none'; frame-src 'none'`），确保打包构建中的非受信任预览脚本与 `<base href>` 正常工作，同时不削弱主渲染进程严格的 `script-src 'self'; base-uri 'none'` CSP。preload 桥接提供本机 Host 连接、受限的本机服务管理操作、系统目录选择器、已注册本地 Workspace 目录的 Finder 定位、HTTP(S) 外链打开、通过 `systemPermissions` 探测/申请/局域网探测桥接（`src/main/system-permissions.ts`）跳转白名单内的 macOS 隐私与通知设置面板（`microphone` / `camera` / `screen_recording` / `accessibility` / `full_disk_access` / `automation` / `local_network` / `notifications`），并配合内置原生 SwiftUI/AppKit 悬浮拖入授权助手（`native/macos/permission-guide/main.swift`、`src/main/permission-guide.ts`，macOS 上经 `scripts/build-permission-guide.ts` 编译并签名标识为 `dev.ramulus.desktop.permission-guide`），无需任何前置系统权限即可停靠在系统设置列表下方辅助完成辅助功能、屏幕录制与完全磁盘访问授权、内嵌 Computer 守护进程管理与刷新（`refreshComputerRuntime`、`src/main/computer.ts`）及干净重启；提供中英双语（`en` / `zh-CN`）原生外壳界面，完整覆盖应用程序菜单（`src/main/menu.ts`，将 `⌘W`/`⌘R`/`⌘+`/`⌘-`/`⌘0` 的归属权保留给 Workbench 而不劫持用户自定义快捷键）、多 DPI 自适应托盘图标（macOS 使用 `ramulus-tray*-template.png` / `@2x.png`，Windows 使用浅/深自适应图标及任务栏 `setOverlayIcon` / `flashFrame`，Linux 使用 AppIndicator 菜单）搭配左键第 4 层毛玻璃托盘浮窗（`src/main/tray-panel.ts`）与右键本地化原生菜单（`src/main/tray.ts`）、悬浮快捷入口伴随窗口（`src/main/quick-entry.ts`）、原生对话框与更新状态（主进程通过 `app.getPreferredSystemLanguages()` / `app.getLocale()` 在渲染进程水合前预解析系统语言，并与 Workbench 语言实时同步；macOS 系统权限文案则由 `build/en.lproj/InfoPlist.strings` 与 `build/zh-Hans.lproj/InfoPlist.strings` 提供双语本地化）；支持基于 `webFrame.setZoomFactor` 的原生显示缩放并联动主进程重排 macOS 窗口红绿灯位置（`ramulus:set-window-zoom`，启动挂载前预应用）、多显示器窗口几何状态持久化（`src/main/window-bounds.ts`）、带标签去重、紧急提醒弹跳/闪烁以及点击直达 Agent/Companion/计划深链的原生系统通知，以及经过加固的内嵌 Browser 控制器（`src/main/browser.ts`），锁死沙箱化 `<webview>` 客体（`persist:ramulus-browser-*` 分区、剥离客体 preload、禁止 Node 访问、校验受控客体 IPC，并将非编辑类快捷键安全转发回 Workbench），用于实时页面捕获、隔离世界元素审查、外观模拟、Cookie/扩展管理及本地开发服务发现。
 
 在仓库根目录运行 `pnpm dev` 启动桌面端（同时为开发态托管 Host 开启进程内 L1 HTTP/命令热替换）。如需连同 L1 + L2 Host 自动重载一并运行，请执行 `pnpm dev:all`（或传入 `pnpm dev:all --takeover` 接管空闲的托管 Host）。
@@ -55,7 +67,15 @@ Ramulus Desktop 基于 Electron 运行。
 
 打包后的 CLI 将其 `cli/main.mjs` 入口与 `cli/chunks/` 分包模块一并置于桌面端资源目录下，由 Host 管理的 CLI 垫片脚本指向该入口。
 
-本地 macOS 打包（`pnpm --filter @ramulus/desktop package:local`）前，请先运行一次 `pnpm --filter @ramulus/desktop setup:mac-cert`，在登录钥匙串中创建并信任自签名的 `"Ramulus Local"` 代码签名证书。若本机已安装的 `/Applications/Ramulus.app`（或 `APPLE_TEAM_ID`）对应钥匙串中存在的 Developer ID Application 证书，`package:local` 会优先复用该 Developer ID 与 Hardened Runtime，确保本地打包与官方正式版保持完全一致的 macOS TCC Designated Requirement；否则自动发现 `"Ramulus Local"`（也可通过 `APPLE_SIGNING_IDENTITY` 覆盖，或传 `APPLE_SIGNING_IDENTITY=-` 强制 ad-hoc 签名），并按由内而外顺序签署嵌套的 Mach-O 二进制、框架、辅助进程与外层 `.app` 应用包，从而保证 macOS TCC 权限（辅助功能、录屏、本地网络、麦克风/相机）与钥匙串 ACL（`Ramulus Safe Storage`）在多次重建之间保持稳定。在 macOS 上，`systemPermissions`（`src/main/system-permissions.ts`）通过短命子进程实时探测辅助功能、屏幕录制与完全磁盘访问状态（避免 Electron 主进程 `CGPreflightScreenCaptureAccess()` 负缓存污染），跨启动检测签名与版本变更、要求 mDNS 测试收到真实局域网对端响应，并仅对打包后的自身 Bundle ID 提供白名单 `tccutil reset` 清理入口。
+### 本地 macOS 预览
+
+先用 `pnpm --filter @ramulus/desktop package:local` 打包，再运行 `pnpm --filter @ramulus/desktop launch:local --home <隔离目录> --port 14317`。重新构建时沿用同一个隔离目录和打包输出目录。启动器通过 LaunchServices 启动应用，核对桌面端可执行文件，使用隔离目录的凭据验证本地回环 Host，并向运行中的电脑控制服务查询辅助功能和屏幕录制权限。预览窗口使用 Host 名称作为标题，便于共享时与正式版区分。预览版跳过自动更新检查、网址协议注册和登录项变更。实时模型凭据默认隔离，只有显式指定 `--inherit-live-creds` 才会尝试复制。用 `--dry-run` 可预览启动参数。
+
+需要本地签名证书时，先运行一次 `pnpm --filter @ramulus/desktop setup:mac-cert`。打包优先采用 `APPLE_SIGNING_IDENTITY` 或 `CSC_NAME`，也支持显式指定 `APPLE_TEAM_ID`。没有指定时，如果上次输出使用的 `Ramulus Local` 证书仍受信任且可用，重新构建会沿用该证书。新输出优先使用与已安装应用匹配的 Developer ID Application 证书并开启强化运行时，其次选择 `Ramulus Local`，最后才使用临时签名。临时签名可能随每次构建而改变。
+
+macOS 根据应用的[签名身份](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)判断已有授权是否适用。建议已安装应用与预览版使用同一身份。若实时协同提示缺少权限，请在「系统设置 → 隐私与安全性」中授权给目标应用，返回实时协同后会自动复查。启动器不会重置权限。
+
+`systemPermissions` 桥接通过短时子进程检查辅助功能、屏幕录制与完全磁盘访问权限，跟踪签名和版本变化，检查局域网设备的 mDNS 回复，并为打包后的应用提供手动重置受支持权限的入口。
 
 Electron 将其配置档与会话数据保存在 `RAMULUS_HOME`（默认为 `~/.ramulus`）下的 `desktop` 目录中。执行隔离试用时，将 `RAMULUS_HOME` 指向该试用专属目录即可（用户空间也会自动隔离到 `<RAMULUS_HOME>/spaces`；仅在需要单独重定向位置时才传入 `RAMULUS_SPACES_DIR` 或 `RAMULUS_PERSONAL_DIR`）。
 

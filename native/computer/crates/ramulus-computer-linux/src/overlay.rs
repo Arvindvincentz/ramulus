@@ -436,6 +436,7 @@ fn try_send_command_for(key: CursorKey, cmd: OverlayCommand) -> bool {
 /// or Wayland overlay regardless of cursor suppression).
 pub fn upsert_annotations(
     session_id: String,
+    target: Option<ramulus_computer_overlay::AnnotationTarget>,
     geometry_epoch: u32,
     items: Vec<ramulus_computer_overlay::LiveAnnotation>,
     replace: bool,
@@ -462,6 +463,7 @@ pub fn upsert_annotations(
     let upsert_msg = OverlayMsg::Cmd(KeyedOverlayCommand {
         key: key.clone(),
         cmd: OverlayCommand::UpsertAnnotations {
+            target,
             session_id: key,
             geometry_epoch,
             items,
@@ -2830,11 +2832,22 @@ fn render_x11_tiles(map: &RenderMap) -> Vec<X11PaintTile> {
                     if rs.core.cfg.enabled && rs.core.annotations.has_active() {
                         let snapshot = rs.core.annotations.snapshot();
                         if !snapshot.is_empty() {
-                            ramulus_computer_overlay::paint_annotations(
+                            let frame = rs.core.annotation_target.map_or_else(
+                                || {
+                                    ramulus_computer_overlay::ScreenFrame::new(
+                                        0.0,
+                                        0.0,
+                                        map.platform.scr_w as f64,
+                                        map.platform.scr_h as f64,
+                                    )
+                                },
+                                |target| target.frame,
+                            );
+                            ramulus_computer_overlay::paint_annotations_in_frame(
                                 &mut pixmap,
                                 &snapshot,
-                                map.platform.scr_w as f32,
-                                map.platform.scr_h as f32,
+                                frame,
+                                (0.0, 0.0),
                                 1.0,
                             );
                         }

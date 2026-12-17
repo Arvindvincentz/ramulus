@@ -17,6 +17,14 @@ use indexmap::IndexMap;
 pub use ramulus_computer_contract::{LiveAnnotation, LiveAnnotationKind};
 use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
+/// A normalized annotation belongs to its captured window or display. The
+/// renderer may be painting only a tile of that target, on a different scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnnotationTarget {
+    pub frame: crate::ScreenFrame,
+    pub window_id: Option<u64>,
+}
+
 /// Default lifetime for an annotation when `ttl_ms` is omitted or zero.
 pub const DEFAULT_ANNOTATION_TTL_MS: u64 = 5_000;
 
@@ -330,11 +338,33 @@ pub fn paint_annotations(
     surface_height: f32,
     scale: f32,
 ) {
+    paint_annotations_in_frame(
+        pixmap,
+        annotations,
+        crate::ScreenFrame::new(0.0, 0.0, surface_width as f64, surface_height as f64),
+        (0.0, 0.0),
+        scale,
+    );
+}
+
+/// Map target-local points to backing pixels relative to the global tile origin.
+pub fn paint_annotations_in_frame(
+    pixmap: &mut Pixmap,
+    annotations: &[ActiveAnnotation],
+    target: crate::ScreenFrame,
+    tile_origin: (f64, f64),
+    scale: f32,
+) {
+    let surface_width = target.width as f32;
+    let surface_height = target.height as f32;
     if annotations.is_empty() || surface_width <= 0.0 || surface_height <= 0.0 || scale <= 0.0 {
         return;
     }
 
-    let xform = Transform::from_scale(scale, scale);
+    let xform = Transform::from_scale(scale, scale).post_translate(
+        (target.x - tile_origin.0) as f32 * scale,
+        (target.y - tile_origin.1) as f32 * scale,
+    );
 
     for active in annotations {
         let ann = &active.annotation;
@@ -736,6 +766,7 @@ mod tests {
             cmd: OverlayCommand::UpsertAnnotations {
                 session_id: "sess-live".into(),
                 geometry_epoch: 5,
+                target: None,
                 items: vec![sample_annotation(
                     "ring-1",
                     LiveAnnotationKind::ConfirmRing,

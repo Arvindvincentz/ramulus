@@ -2,7 +2,7 @@
 // image & file attachment upload (hash dedupe + paste + drag-drop + paste-collapse chips),
 // executor / model + reasoning / permission / context ring, send · queue / steer · stop,
 // and question dock. Every control follows the executor's native capabilities.
-import { cacheScopeKey } from "@ramulus/client";
+import { cacheScopeKey, newCommandId } from "@ramulus/client";
 import type {
   Agent,
   AttachmentRef,
@@ -25,7 +25,6 @@ import type {
   Workspace,
 } from "@ramulus/core";
 import {
-  DEFAULT_COMPUTER_SETTINGS,
   forgetWorkspacePermission,
   isGoalCommand,
   type PermissionPrefs,
@@ -34,6 +33,8 @@ import {
   unscopeIdentifier,
 } from "@ramulus/core";
 import { type DragEvent, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { hostCanControlComputer } from "../computer/host-helpers.ts";
+import { liveEntryLabel, liveSessionsForEntry } from "../computer/live-entry.ts";
 import { formatUserError } from "../errors.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
 import { useEnsureDeferredSnapshot, useHostTree } from "../host.tsx";
@@ -96,7 +97,7 @@ import {
   useGoalActions,
 } from "./GoalDock.tsx";
 import { SnippetHoverPeek } from "./HoverPeeks.tsx";
-import { agentKey, computerKey, contextKey, keyType, wsAndRest } from "./keys.ts";
+import { agentKey, contextKey, keyType, wsAndRest } from "./keys.ts";
 import {
   LazyComposerEditor as ComposerEditor,
   type ComposerEditorHandle,
@@ -717,10 +718,11 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   const allTerminals = useHostTree((s) => (atOpen ? s.terminals : undefined));
   const allBrowserSessions = useHostTree((s) => (atOpen ? s.browserSessions : undefined));
   const allComputerSessions = useHostTree((s) => (atOpen ? s.computerSessions : undefined));
-  const activeLiveSession = useHostTree((s) =>
-    hidden ? null : (s.computerSessions?.find((sess) => sess.mode === "live" && sess.state !== "closed") ?? null),
+  const liveCount = useHostTree((s) =>
+    hidden || !p.agentId
+      ? 0
+      : liveSessionsForEntry(s.computerSessions, { workspaceId: p.workspaceId, agentId: p.agentId }).length,
   );
-  const computerSettings = useHostTree((s) => (hidden ? undefined : s.computerSettings));
 
   const liveGitChangedFiles = useHostTree((s) =>
     hashOrAtOpen
@@ -1519,86 +1521,100 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     onCommitText: appendDictatedText,
   });
 
-  // ── 1-click Live screen & voice co-presence orb launcher ──
   const [launchingLive, setLaunchingLive] = useState(false);
   const launchingLiveRef = useRef(false);
-  const handleLiveOrbClick = useCallback(async () => {
-    if (activeLiveSession) {
-      api.openTab(computerKey(activeLiveSession.id), { dest: "workbench", beside: true });
-      return;
-    }
-    if (launchingLiveRef.current) return;
-    launchingLiveRef.current = true;
-    setLaunchingLive(true);
-    const openWizard = async () => {
-      const { openComputerWizard } = await import("../computer/ComputerWizard.tsx");
-      if (!mountedRef.current) return;
-      openComputerWizard(api, {
-        workspaceId: p.workspaceId || api.ui.getState().ws || null,
-        ...(p.paneId ? { paneId: p.paneId } : {}),
-      });
-    };
-    try {
-      const computer = api.host.client.computer;
-      if (typeof computer?.status === "function") {
-        const status = await computer.status();
-        if (!mountedRef.current) return;
-        if (status.status === "permissions-required" || (!status.ready && !status.connected)) {
-          await openWizard();
+  // The menu and the lazy import can outlive a pane or its Host binding.
+  const liveOrigin =
+    !hidden && !hardBlocked && submission.live && (!api.host.directory || source) && hostCanControlComputer(source)
+      ? [p.target, p.workspaceId, p.agentId, p.paneId, source?.key, source?.reference].join("\0")
+      : null;
+  const liveOriginRef = useRef(liveOrigin);
+  liveOriginRef.current = liveOrigin;
+  const handleLiveEntry = useCallback(
+    async (anchor: HTMLElement) => {
+      if (!liveOrigin || launchingLiveRef.current) return;
+      launchingLiveRef.current = true;
+      setLaunchingLive(true);
+      const origin = api.activeKey();
+      const destination = api.ui.getState().dest;
+      try {
+        const { openLiveEntry } = await import("../computer/LiveEntry.tsx");
+        if (
+          !mountedRef.current ||
+          liveOrigin !== liveOriginRef.current ||
+          api.activeKey() !== origin ||
+          api.ui.getState().dest !== destination
+        )
           return;
-        }
-      }
-      const baseSettings = computerSettings ?? DEFAULT_COMPUTER_SETTINGS;
-      const wasLiveEnabled = Boolean(baseSettings.live?.enabled);
-      if (!wasLiveEnabled) {
-        await computer.updateSettings({
-          ...baseSettings,
-          live: {
-            ...DEFAULT_COMPUTER_SETTINGS.live,
-            ...baseSettings.live,
-            enabled: true,
-            defaultSubMode: "guide",
-            blackoutMode: "exclude_and_mask",
-            doubleEscEmergencyStop: true,
-            voiceBargeIn: true,
-          },
+        // Freeze only the chosen launch configuration. Opening Live neither
+        // consumes the draft nor submits its text, files or mentions.
+        const template =
+          !p.agentId && !p.beforeSend && execId && p.workspaceId
+            ? p.prepareSend(
+                {
+                  text: "",
+                  mentions: [],
+                  how: "steer",
+                  prefs: {
+                    ...prefs,
+                    executor: execId,
+                    model: model.modelId,
+                    effort: model.effort,
+                    fast: fastActive,
+                    perm,
+                  },
+                },
+                newCommandId(),
+              )
+            : null;
+        const liveDraft =
+          template?.type === "agent.create" && template.workspaceId === p.workspaceId
+            ? (({
+                type: _,
+                commandId: _id,
+                browserSessionId: _browser,
+                computerSessionId: _session,
+                attachments: _attachments,
+                carriedContext: _context,
+                ...rest
+              }) => rest)(template)
+            : null;
+        // The popover item is gone. Give the dialog a stable return target.
+        if (anchor.isConnected) anchor.focus({ preventScroll: true });
+        openLiveEntry(api, {
+          workspaceId: p.workspaceId || api.ui.getState().ws || null,
+          ...(p.agentId ? { agentId: p.agentId } : {}),
+          ...(liveDraft ? { liveDraft } : {}),
+          ...(source?.key ? { hostKey: source.key } : {}),
+          ...(p.paneId ? { paneId: p.paneId } : {}),
+          beside: !isMobile,
         });
-        if (!mountedRef.current) return;
+      } catch (err) {
+        if (mountedRef.current) api.overlays.toast(formatUserError(err, t), { kind: "err" });
+      } finally {
+        launchingLiveRef.current = false;
+        if (mountedRef.current) setLaunchingLive(false);
       }
-      const targets = await computer.listTargets();
-      if (!mountedRef.current) return;
-      const target = targets.find((x) => x.kind === "display") ?? targets[0];
-      if (!target) {
-        await openWizard();
-        return;
-      }
-      const subMode = wasLiveEnabled ? (baseSettings.live?.defaultSubMode ?? "guide") : "guide";
-      const session = await computer.openSession(target.id, {
-        workspaceId: p.workspaceId || api.ui.getState().ws || null,
-        mode: "live",
-        liveSubMode: subMode,
-      });
-      if (!mountedRef.current) return;
-      api.openTab(computerKey(session.id), { dest: "workbench", beside: true });
-      void computer.startLiveLoop?.(session.id, { provider: "auto" }).catch(() => {});
-      void api.platform.computerLive
-        ?.showCapsule?.({
-          sessionId: session.id,
-          status: subMode === "act" ? "act" : "guide",
-          subMode,
-          label: target.label,
-          displayId: target.displayId ?? null,
-        })
-        .catch(() => {});
-    } catch (err) {
-      if (mountedRef.current) {
-        api.overlays.toast(formatUserError(err, t), { kind: "err" });
-      }
-    } finally {
-      launchingLiveRef.current = false;
-      if (mountedRef.current) setLaunchingLive(false);
-    }
-  }, [activeLiveSession, api, computerSettings, p.paneId, p.workspaceId, t]);
+    },
+    [
+      api,
+      isMobile,
+      liveOrigin,
+      p.paneId,
+      p.workspaceId,
+      p.agentId,
+      p.beforeSend,
+      p.prepareSend,
+      execId,
+      prefs,
+      model.modelId,
+      model.effort,
+      fastActive,
+      perm,
+      source,
+      t,
+    ],
+  );
 
   // ── Send flow (routes Host actions & linked UI controls, or submits text + mentions + attachments) ──
   const send = async (override?: "queue" | "steer") => {
@@ -3140,6 +3156,11 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             const attachNode = (
               <AttachChip
                 gates={gates}
+                liveEntry={
+                  liveOrigin
+                    ? { origin: liveOrigin, count: liveCount, busy: launchingLive, open: handleLiveEntry }
+                    : undefined
+                }
                 materialCount={materials.length}
                 savedDraft={!draft && !materials.length ? p.savedDraft : undefined}
                 builtinSkills={hardBlocked || !submission.live ? undefined : p.builtinSkills}
@@ -3458,42 +3479,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
               />
             );
             const voiceNode = <VoiceDictationButton voice={voiceDictation} disabled={hardBlocked} />;
-            const liveOrbActive = Boolean(activeLiveSession);
-            const liveOrbNode =
-              !hardBlocked && submission.live && !isMobile ? (
-                <button
-                  type="button"
-                  className="composer-live-btn"
-                  data-testid="composer-live-orb-btn"
-                  data-active={liveOrbActive ? "true" : "false"}
-                  disabled={launchingLive}
-                  aria-pressed={liveOrbActive}
-                  aria-busy={launchingLive || undefined}
-                  aria-label={t(liveOrbActive ? "composer.liveOrbActiveAria" : "composer.liveOrbAria")}
-                  data-tip={t(liveOrbActive ? "composer.liveOrbActiveTip" : "composer.liveOrbTip")}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => void handleLiveOrbClick()}
-                >
-                  {launchingLive ? (
-                    <span className="spin" aria-hidden="true" />
-                  ) : (
-                    <svg
-                      className="composer-live-wave"
-                      viewBox="0 0 20 20"
-                      width="16"
-                      height="16"
-                      fill="currentColor"
-                      aria-hidden="true"
-                    >
-                      <rect x="2.25" y="7.5" width="2" height="5" rx="1" />
-                      <rect x="5.625" y="4.5" width="2" height="11" rx="1" />
-                      <rect x="9" y="2.5" width="2" height="15" rx="1" />
-                      <rect x="12.375" y="5.5" width="2" height="9" rx="1" />
-                      <rect x="15.75" y="7.5" width="2" height="5" rx="1" />
-                    </svg>
-                  )}
-                </button>
-              ) : null;
             const runningPrimarySend = (
               <button
                 type="button"
@@ -3547,7 +3532,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       </>
                     ) : null}
                     {voiceNode}
-                    {liveOrbNode}
                     {preparing ? (
                       <button
                         type="button"
@@ -3751,6 +3735,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 });
 
 function AttachChip(p: {
+  liveEntry?:
+    | { origin: string; count: number; busy: boolean; open: (anchor: HTMLElement) => Promise<void> }
+    | undefined;
   gates: ComposerGates;
   materialCount: number;
   savedDraft?: ComposerProps["savedDraft"];
@@ -3769,6 +3756,8 @@ function AttachChip(p: {
 }) {
   const api = useShell();
   const t = useT();
+  const entryRef = useRef(p.liveEntry);
+  entryRef.current = p.liveEntry;
   const skillsRef = useRef(p.builtinSkills);
   skillsRef.current = p.builtinSkills;
   const imageDisabled = p.gates.imageInput.enabled
@@ -3846,6 +3835,20 @@ function AttachChip(p: {
         ]
       : [];
 
+    if (p.liveEntry) {
+      capture.push({
+        id: "computer-live",
+        icon: "sparkles",
+        label: t(liveEntryLabel(p.liveEntry.count)),
+        ...(p.liveEntry.count ? {} : { detail: t("computer.liveEntry.hint") }),
+        ...(p.liveEntry.count === 1 ? {} : { hasPopup: "dialog" as const }),
+        disabled: p.liveEntry.busy,
+        run: () => {
+          const current = entryRef.current;
+          if (current && current.origin === p.liveEntry?.origin && !current.busy) void current.open(anchor);
+        },
+      });
+    }
     const insert: AttachMenuAction[] = [
       {
         id: "mention",

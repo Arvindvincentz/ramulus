@@ -109,6 +109,7 @@ import {
   LazyMobileTopBar,
   preloadMobileShell,
 } from "./lazy-mobile-shell.tsx";
+import { createLiveShortcut } from "./live-shortcut.ts";
 import {
   isMobileCompanionTalk,
   MOBILE_CREATE_TARGET,
@@ -940,8 +941,12 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   useEffect(() => {
     const de = api.platform.desktopEvents;
     if (!de) return;
+    const liveShortcut = createLiveShortcut(api);
     const unsubMenu = de.onMenuAction?.((action) => {
       switch (action) {
+        case "computer-live":
+          void liveShortcut.run();
+          return;
         case "open-settings":
           api.openSettings("general");
           return;
@@ -998,6 +1003,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       );
     });
     return () => {
+      liveShortcut.dispose();
       unsubMenu?.();
       unsubWebview?.();
     };

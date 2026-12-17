@@ -80,6 +80,45 @@ describe("selectPriorInterruptedTurns & formatInterruptedPriorTurnsEnvelope", ()
     expect(plan.entries.map((e) => e.text)).toEqual(["t-14"]);
   });
 
+  it.each(["cancelled", "interrupted", "steered", "legacy"] as const)(
+    "does not automatically include a %s Live request in the next turn",
+    (kind) => {
+      const image = makeAtt("frame", "preview.png");
+      const user = makeUserMsg("t-2", "Share this chart", [image]);
+      if (user.kind !== "user_message") throw new Error("Missing user message");
+      const live: Item[] = [{ ...user, computerLiveInput: true }];
+      if (kind === "steered") live.unshift(makeUserMsg("t-2", "Ordinary kickoff"));
+      if (kind === "legacy") {
+        live[0] = user;
+        live.push({
+          kind: "error",
+          id: "error-2",
+          agentId: "a-1",
+          turnId: "t-2",
+          createdAt: 2000,
+          order: 1,
+          code: "live_input_cancelled",
+          message: "Stopped",
+          retryable: false,
+        });
+      }
+      const stopped = kind === "interrupted" || kind === "steered";
+      const plan = selectPriorInterruptedTurns({
+        turnsBefore: prior([
+          makeTurn(1),
+          makeTurn(2, { status: stopped ? "interrupted" : "failed", nativeDispatched: stopped }),
+          makeTurn(3),
+        ]),
+        itemsForTurn: (id) => (id === "t-2" ? live : [makeUserMsg(id, "An even older interrupted task")]),
+        currentTurn: makeTurn(4, { status: "running", endedAt: null }),
+        currentInput: { text: "What is next?", mentions: [] },
+        executor: "agy",
+      });
+      expect(plan.entries.map((e) => e.turn.id)).toEqual(["t-3"]);
+      expect(plan.attachmentsToCarry).toEqual([]);
+    },
+  );
+
   it("carries an interrupted undelivered turn's text and image into the next turn", () => {
     const img = makeAtt("att-1", "image.png");
     const t1 = makeTurn(1, { status: "interrupted", nativeDispatched: false });

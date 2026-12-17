@@ -1,9 +1,19 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildLaunchOpenArgs,
+  confirmLocalPreview,
   DEFAULT_LOCAL_HOST_NAME,
   DEFAULT_LOCAL_HOST_PORT,
   inheritLiveCredentialsIfNeeded,
@@ -142,6 +152,48 @@ describe("launch-local macOS LaunchServices dev launcher", () => {
     );
   });
 
+  it("rejects linked production homes and linked Host data before launching", () => {
+    const userHome = makeTempDir("ramulus-preview-links-");
+    const prod = join(userHome, ".ramulus");
+    const alias = join(userHome, "alias");
+    const preview = join(userHome, "preview");
+    mkdirSync(prod);
+    mkdirSync(preview);
+    symlinkSync(prod, alias, "junction");
+    symlinkSync(prod, join(preview, "host"), "junction");
+    expect(() => resolveLaunchLocalConfig({ home: join(alias, "new") }, { userHome })).toThrow("production");
+    expect(() => resolveLaunchLocalConfig({ home: preview }, { userHome })).toThrow("linked host");
+    expect(existsSync(join(prod, "new"))).toBe(false);
+  });
+
+  it("distinguishes driver readiness from Host authentication and macOS consent", async () => {
+    const permissions = { accessibility: true, screenRecording: false };
+    await expect(
+      confirmLocalPreview(
+        async () => ({ connected: true, ready: false, status: "permissions-required", permissions }),
+        0,
+      ),
+    ).resolves.toContain("Review Screen Recording in System Settings");
+    await expect(
+      confirmLocalPreview(
+        async () => ({
+          connected: true,
+          ready: true,
+          status: "ready",
+          permissions: { accessibility: true, screenRecording: true },
+        }),
+        0,
+      ),
+    ).resolves.toContain("Computer ready");
+    await expect(
+      confirmLocalPreview(async () => ({ connected: true, ready: true, status: "ready" }), 0),
+    ).resolves.toContain("could not be confirmed");
+    await expect(confirmLocalPreview(async () => null, 0)).rejects.toThrow("Could not confirm");
+    await expect(
+      confirmLocalPreview(async () => ({ connected: false, ready: false, status: "unavailable" }), 0),
+    ).rejects.toThrow("unavailable");
+  });
+
   it("builds exact macOS LaunchServices `open -n --env ...` argv and redacts sensitive env keys for display", () => {
     const config = resolveLaunchLocalConfig(
       {
@@ -171,6 +223,16 @@ describe("launch-local macOS LaunchServices dev launcher", () => {
       "RAMULUS_HOST_URL=http://127.0.0.1:15517",
       "--env",
       "RAMULUS_HOST_NAME=QA Mac",
+      "--env",
+      "RAMULUS_LOCAL_PREVIEW=1",
+      "--env",
+      "RAMULUS_HOST_LISTEN=127.0.0.1",
+      "--env",
+      "RAMULUS_VAULT_FILE_ONLY=1",
+      "--env",
+      "RAMULUS_SKIP_SHELL_ENV=1",
+      "--env",
+      `TMPDIR=${join(config.home, "tmp")}`,
       resolve("/tmp/dist/Ramulus.app"),
     ]);
 
@@ -234,18 +296,8 @@ describe("launch-local macOS LaunchServices dev launcher", () => {
     expect(res.appExists).toBe(true);
     expect(existsSync(isolatedHome)).toBe(true);
     expect(execOpen).toHaveBeenCalledTimes(1);
-    expect(execOpen).toHaveBeenCalledWith([
-      "-n",
-      "--env",
-      `RAMULUS_HOME=${isolatedHome}`,
-      "--env",
-      "RAMULUS_HOST_PORT=14999",
-      "--env",
-      "RAMULUS_HOST_URL=http://127.0.0.1:14999",
-      "--env",
-      "RAMULUS_HOST_NAME=Isolated QA",
-      fakeApp,
-    ]);
+    expect(execOpen).toHaveBeenCalledWith(buildLaunchOpenArgs(res.config));
+    expect(existsSync(join(isolatedHome, "tmp"))).toBe(true);
   });
 
   it("securely inherits live credentials with 0600 permissions without overwriting existing creds or leaking secrets", () => {

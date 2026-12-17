@@ -3,6 +3,7 @@ import { createHostStore } from "@ramulus/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { preloadCompanionSurfaces } from "./destinations/companion-views.tsx";
+import { useComputerDestStore } from "./destinations/computer/store.ts";
 import { createFixtureClient } from "./fixtures/index.ts";
 import {
   type DesktopDeepLinkPayload,
@@ -15,6 +16,9 @@ import {
   type WorkbenchPlatform,
   webPlatform,
 } from "./platform.ts";
+import { chooseDestinationMenuItem } from "./shell/navigation.test-support.ts";
+import { createGroup, splitWith } from "./state/layout.ts";
+import { createUiStore } from "./state/ui-store.ts";
 import { Workbench } from "./Workbench.tsx";
 
 afterEach(() => {
@@ -173,6 +177,243 @@ function createMockDesktopHarness(opts?: {
     },
   };
 }
+
+describe("Desktop Live shortcut", () => {
+  afterEach(() => {
+    useComputerDestStore.setState({
+      route: { view: "deck" },
+      warmSessionIds: [],
+      knownSessionIds: [],
+      hostSnapshots: {},
+    });
+  });
+
+  function setup(client: ReturnType<typeof createFixtureClient>, group = createGroup(["agent:a-wiki"])) {
+    const storageKey = "ramulus.test.desktop-live";
+    const ui = createUiStore(storageKey);
+    ui.getState().set(() => ({
+      ws: "w-main",
+      onboarded: true,
+      groups: { "workbench@w-main": group },
+    }));
+    ui.dispose();
+    const harness = createMockDesktopHarness();
+    const store = createHostStore(client, { treeCacheKey: null });
+    const start = vi.spyOn(client.computer, "openSession");
+    const loop = vi.spyOn(client.computer, "startLiveLoop");
+    const rendered = render(<Workbench store={store} platform={harness.platform} storageKey={storageKey} />);
+    return {
+      store,
+      start,
+      loop,
+      emitMenu: harness.emitMenu,
+      async press(repeats = 1) {
+        await act(async () => {
+          for (let i = 0; i < repeats; i++) harness.emitMenu("computer-live");
+          await vi.dynamicImportSettled();
+        });
+      },
+      dispose() {
+        rendered.unmount();
+        store.stop();
+        client.dispose();
+      },
+    };
+  }
+
+  it("opens one picker for the focused file's workspace in a cross-project split and allows reopening after cancel", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const group = splitWith(
+      createGroup(["agent:a-wiki"]),
+      "file:w-book:README.md",
+      "right",
+      "p1",
+      (prefix) => `${prefix}-right`,
+    );
+    const live = setup(client, group);
+    try {
+      await waitFor(() => expect(live.store.getState().connection).toBe("live"));
+      await waitFor(() =>
+        expect(
+          document.querySelector('.pane[data-focus="true"] [data-tab-panel="file:w-book:README.md"]'),
+        ).toBeTruthy(),
+      );
+      await live.press(3);
+      await screen.findByRole("radio", { name: /Ramulus Preview/ }, { timeout: 5000 });
+      await live.press();
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      const picker = screen.getByRole("dialog", { name: "实时协同" });
+      fireEvent.click(within(picker).getByRole("button", { name: "取消" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(live.start).not.toHaveBeenCalled();
+      await live.press();
+      fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/ }, { timeout: 5000 }));
+      fireEvent.click(screen.getByRole("button", { name: "共享并开始引导" }));
+      await waitFor(() => expect(live.start).toHaveBeenCalledTimes(1));
+      expect(live.start).toHaveBeenCalledWith(
+        "win:101",
+        expect.objectContaining({ mode: "live", liveSubMode: "guide", workspaceId: "w-book" }),
+      );
+      expect(live.start.mock.calls[0]?.[1]?.agentId).toBeUndefined();
+    } finally {
+      live.dispose();
+    }
+  });
+
+  it("returns to the current Agent's exact session and leaves the focused Live tab in place", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    await client.computer.openSession("display:901", { mode: "live", workspaceId: "w-main", agentId: "a-review" });
+    const current = await client.computer.openSession("win:101", {
+      mode: "live",
+      workspaceId: "w-main",
+      agentId: "a-wiki",
+    });
+    const live = setup(client);
+    try {
+      await waitFor(() => expect(live.store.getState().connection).toBe("live"));
+      await live.press();
+      const selector = `[data-tab-panel="computer:${current.id}"]`;
+      await waitFor(() => expect(document.querySelector(selector)).toBeTruthy());
+      await live.press();
+      expect(document.querySelectorAll(selector)).toHaveLength(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(live.start).not.toHaveBeenCalled();
+      expect(live.loop).not.toHaveBeenCalled();
+    } finally {
+      live.dispose();
+    }
+  });
+
+  it("reuses the Live pane beside a conversation while preserving its draft", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const session = await client.computer.openSession("win:101", {
+      mode: "live",
+      workspaceId: "w-main",
+      agentId: "a-wiki",
+    });
+    const liveKey = `computer:${session.id}`;
+    const group = splitWith(createGroup(["agent:a-wiki"]), liveKey, "right", "p1", (prefix) => `${prefix}-other`);
+    const live = setup(client, { ...group, focus: "p1" });
+    try {
+      const panel = await waitFor(
+        () => {
+          const root = document.querySelector('[data-tab-panel="agent:a-wiki"]');
+          expect(root?.querySelector("[data-composer-add]")).toBeTruthy();
+          return root!;
+        },
+        { timeout: 5000 },
+      );
+      const editor = panel.querySelector(".composer-editor")!;
+      fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "Keep the last paragraph" }));
+      fireEvent.click(panel.querySelector("[data-composer-add]")!);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "返回协同" }, { timeout: 5000 }));
+      const selector = `[data-tab-panel="${liveKey}"]`;
+      await waitFor(() => expect(document.querySelector(`.pane[data-focus="true"] ${selector}`)).toBeTruthy());
+      expect(document.querySelectorAll(selector)).toHaveLength(1);
+      expect(panel.isConnected).toBe(true);
+      await waitFor(() => expect(document.activeElement?.getAttribute("data-key")).toBe(liveKey));
+      expect(editor.textContent).toContain("Keep the last paragraph");
+      expect(live.start).not.toHaveBeenCalled();
+      expect(live.loop).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      live.dispose();
+    }
+  });
+
+  it("hands the visible conversation to the new Guide session without sending the typed draft", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const command = vi.spyOn(client, "command");
+    const live = setup(client);
+    try {
+      const button = await waitFor(
+        () => {
+          const add = document.querySelector('[data-tab-panel="agent:a-wiki"] [data-composer-add]');
+          expect(add).toBeTruthy();
+          return add!;
+        },
+        { timeout: 5000 },
+      );
+      const editor = button.closest(".composer")!.querySelector(".composer-editor")!;
+      fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "Private draft text" }));
+      fireEvent.click(button);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "实时协同" }, { timeout: 5000 }));
+      fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/ }, { timeout: 5000 }));
+      const title = live.store.getState().agents.find((a) => a.id === "a-wiki")?.title;
+      expect(title).toBeTruthy();
+      expect(screen.getByRole("dialog").textContent).toContain(title);
+      expect(live.start).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "共享并开始引导" }));
+      await waitFor(() => expect(live.start).toHaveBeenCalledOnce(), { timeout: 5000 });
+      expect(live.start).toHaveBeenCalledWith(
+        "win:101",
+        expect.objectContaining({
+          agentId: "a-wiki",
+          workspaceId: "w-main",
+          mode: "live",
+          liveSubMode: "guide",
+        }),
+      );
+      expect(JSON.stringify([command.mock.calls, live.start.mock.calls, live.loop.mock.calls])).not.toContain(
+        "Private draft text",
+      );
+    } finally {
+      live.dispose();
+    }
+  });
+
+  it("drops a stale deck shortcut after navigation, then starts from the visible desktop's own project", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const desktop = await client.computer.openSession("display:901", { workspaceId: "w-book" });
+    const live = setup(client);
+    try {
+      await waitFor(() => expect(live.store.getState().connection).toBe("live"));
+      chooseDestinationMenuItem(/^电脑/);
+      await screen.findByTestId("computer-device-live", {}, { timeout: 5000 });
+      await act(async () => {
+        live.emitMenu("computer-live");
+        useComputerDestStore.getState().openSession(desktop.id);
+        await vi.dynamicImportSettled();
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await live.press();
+      fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/ }, { timeout: 5000 }));
+      fireEvent.click(screen.getByRole("button", { name: "共享并开始引导" }));
+      await waitFor(() => expect(live.start).toHaveBeenCalledTimes(1));
+      expect(live.start).toHaveBeenCalledWith(
+        "win:101",
+        expect.objectContaining({ mode: "live", workspaceId: "w-book" }),
+      );
+      const session = await live.start.mock.results[0]?.value;
+      await waitFor(() =>
+        expect(useComputerDestStore.getState().route).toEqual({ view: "session", sessionId: session.id }),
+      );
+    } finally {
+      live.dispose();
+    }
+  });
+
+  it("uses Computer's own route on the device deck and keeps a visible Live session there", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const current = await client.computer.openSession("win:101", { mode: "live", workspaceId: "w-book" });
+    const live = setup(client);
+    try {
+      await waitFor(() => expect(live.store.getState().connection).toBe("live"));
+      chooseDestinationMenuItem(/^电脑/);
+      await screen.findByTestId("computer-device-live", {}, { timeout: 5000 });
+      await live.press();
+      const route = { view: "session", sessionId: current.id };
+      expect(useComputerDestStore.getState().route).toEqual(route);
+      await live.press();
+      expect(useComputerDestStore.getState().route).toEqual(route);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(live.start).not.toHaveBeenCalled();
+      expect(live.loop).not.toHaveBeenCalled();
+    } finally {
+      live.dispose();
+    }
+  });
+});
 
 describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open File & Quick Entry", () => {
   it("renders Desktop App preferences in Settings › General and updater controls in Settings › About & updates", async () => {

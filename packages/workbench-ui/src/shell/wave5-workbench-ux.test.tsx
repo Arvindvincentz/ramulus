@@ -79,6 +79,30 @@ describe("NewAgentDraft", () => {
 
       expect(screen.getByRole("button", { name: /^Suite:/ })).toBeTruthy();
       expect(screen.getByRole("group", { name: "Orchestration and role options" })).toBeTruthy();
+      expect(document.querySelector("[data-testid=composer-live-orb-btn]")).toBeNull();
+      fireEvent.click(document.querySelector<HTMLButtonElement>("[data-composer-add]")!);
+      const renderMenu = vi.mocked(api.overlays.popover).mock.calls.at(-1)?.[1];
+      expect(renderMenu).toBeDefined();
+      const closeMenu = vi.fn();
+      const menu = render(
+        <I18nProvider i18n={i18n}>
+          <HostProvider store={hostStore}>
+            <UiContext.Provider value={uiStore}>
+              <ShellContext.Provider value={api}>{renderMenu?.(closeMenu)}</ShellContext.Provider>
+            </UiContext.Provider>
+          </HostProvider>
+        </I18nProvider>,
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: i18n.t("computer.liveEntry.start") }));
+      expect(closeMenu).toHaveBeenCalledOnce();
+      menu.unmount();
+      await waitFor(() =>
+        expect(api.overlays.dialog).toHaveBeenCalledWith(
+          expect.any(Function),
+          expect.objectContaining({ title: i18n.t("computer.settings.mode.live.title") }),
+        ),
+      );
+      expect(commandSpy.mock.calls.some(([type]) => type === "agent.create")).toBe(false);
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
       await waitFor(() => {
         const createCall = commandSpy.mock.calls.find(([type]) => type === "agent.create");

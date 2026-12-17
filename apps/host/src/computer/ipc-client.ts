@@ -60,12 +60,14 @@ export interface DaemonHelloInfo {
   encoders: string[];
   capabilities: {
     targetedRecording?: boolean;
+    protectedRecording?: boolean;
     pointerShape: boolean;
     backgroundInput: boolean;
     blackoutZones?: boolean;
     liveAnnotations?: boolean;
     globalKillSwitch?: boolean;
     aiVisionTap?: boolean;
+    scopedVisionFrames?: boolean;
     axPruneV2?: boolean;
     media?: DaemonMediaCapabilities;
   };
@@ -1178,6 +1180,7 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
     params: {
       sessionId: string;
       targetId: string;
+      expectedPid?: number;
       annotations: readonly ComputerLiveAnnotation[];
       replace?: boolean;
       geometryEpoch?: number;
@@ -1199,22 +1202,27 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
     return this.call("overlay.annotations.clear", params, signal);
   }
 
-  aiVisionFrame(
+  async aiVisionFrame(
     params: {
       sessionId: string;
       targetId: string;
+      streamId?: string;
+      expectedPid?: number;
       maxEdge?: number;
       blackoutMode?: ComputerBlackoutMode;
     },
     signal?: AbortSignal,
-  ): Promise<{
-    frameBase64: string;
-    mimeType?: string;
-    width: number;
-    height: number;
-    anchor: ComputerFrameAnchor;
-  }> {
-    return this.call("ai.vision.frame", params, signal);
+  ) {
+    // Rust omits displayId for window captures. The Host protocol uses
+    // explicit null so that consumers never infer a primary display.
+    const frame = await this.call<{
+      frameBase64: string;
+      mimeType?: string;
+      width: number;
+      height: number;
+      anchor: Omit<ComputerFrameAnchor, "displayId"> & { displayId?: number | null };
+    }>("ai.vision.frame", params, signal);
+    return { ...frame, anchor: { ...frame.anchor, displayId: frame.anchor.displayId ?? null } };
   }
 
   // ── Media Binary Pipe Channel ──

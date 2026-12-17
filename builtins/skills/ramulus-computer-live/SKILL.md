@@ -13,10 +13,10 @@ Use `ramulus-computer-live` **only** when the user explicitly asks for live voic
 
 ## Dual-Mode Rules
 1. **Verify Readiness & Boundary**: Check `ramulus computer status --json` and `ramulus computer session list --json` (and `ramulus help computer --json` for available live subcommands). If Live mode is disabled or the task is unattended automation, stay on `ramulus-computer` (`background` mode).
-2. **Start in `guide` Before `act`**: Default live sub-mode is `guide` (read-only visual guidance using `circle`, `rect`, `arrow`, `label`, `highlight` annotations). Switch to `act` only when the user asks you to operate the screen directly, honoring `clickPacing` (`instant` vs `confirm` with `confirm_ring`).
+2. **Start in Guide.** Use only concise guidance and annotations until the human operator selects Act on this target. Never promote yourself, switch targets or clear a takeover. The Host owns click confirmation and the approval ring.
 3. **Anchor Every Step to Live Frames**: Ground coordinates in normalized `0..1` space with `observedFrameSeq` and `expectedGeometryEpoch`, and prefer compact `observeAfter` (`ax_diff`, `frame`, or `both`) instead of blind delays.
 4. **Yield Immediately on Safety Signals**: Stop acting and clear active overlays immediately on `physical_preempt` (user moved mouse/typed), `stale_frame_nack`, `voice.barge_in`, or `emergency_stop` (`CommandOrControl+Shift+.` / double-Esc). Never probe privacy blackout zones, blocklisted apps, or password fields.
-5. **Hand Off Heavy Work to Background (`handoff-bg`)**: Transfer long-running, multi-step, or unattended flows out of Live foreground via `handoff-bg` into a `background` `ramulus-computer` session (`isolation: background_only`), and close temporary sessions when finished.
+5. **Keep the original task.** The operator can transfer authorized, unfinished work to the same background-capable window. Check the resulting session, use background-only actions and report verified outcomes in the original chat. A transfer receipt alone provides no evidence of completion.
 
 ## References
 | Need | Read |

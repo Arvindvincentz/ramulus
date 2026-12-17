@@ -1,8 +1,8 @@
 // Dedicated Computer destination tests: Device Deck, Cinema Immersion, Co-Pilot drawer,
 // Phone and tablet touch input and landscape auto-immersion.
 
-import { CommandOutcomeUnknownError, createHostStore } from "@ramulus/client";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { CommandOutcomeUnknownError, createHostStore, type HostSourceSummary } from "@ramulus/client";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveRemoteOsKind } from "../../computer/host-helpers.ts";
@@ -12,6 +12,17 @@ import { chooseDestinationMenuItem } from "../../shell/navigation.test-support.t
 import { Workbench } from "../../Workbench.tsx";
 import "./ComputerDestViews.tsx";
 import { useComputerDestStore } from "./store.ts";
+
+// Account for the lazy destination mount followed by two asynchronous SDK reads.
+const DEVICE_READY = { timeout: 5_000 };
+
+async function chooseBookWorkspace() {
+  const picker = await screen.findByRole("dialog", { name: "选择工作区" }, DEVICE_READY);
+  const next = within(picker).getByRole<HTMLButtonElement>("button", { name: "下一步" });
+  expect(next.disabled).toBe(true);
+  fireEvent.click(within(picker).getByRole("radio", { name: /书稿/ }));
+  fireEvent.click(next);
+}
 
 function setViewport(width: number, height: number) {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
@@ -127,6 +138,173 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     store.stop();
   });
 
+  it("opens Live from a device in Guide and leaves sharing and settings unchanged on cancellation", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const start = vi.spyOn(client.computer, "openSession");
+    const settings = vi.spyOn(client.computer, "updateSettings");
+    const store = createHostStore(client);
+    await store.start();
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    try {
+      chooseDestinationMenuItem(/^电脑/);
+      const button = await view.findByTestId("computer-device-live", {}, DEVICE_READY);
+      expect(button.textContent).toBe("实时协同");
+      fireEvent.click(button);
+      await chooseBookWorkspace();
+      const target = await screen.findByRole("radio", { name: /Ramulus Preview/ }, DEVICE_READY);
+      expect(screen.getByTestId("computer-live-context").textContent).toContain("长文写作 · 书稿");
+      fireEvent.click(target);
+      expect(screen.getByRole("button", { name: "共享并开始引导" })).toBeTruthy();
+      expect(start).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      expect(settings).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      await chooseBookWorkspace();
+      fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/ }, DEVICE_READY));
+      expect(screen.getByRole("dialog").textContent).toContain("在这台电脑上启用实时协同");
+      fireEvent.click(screen.getByRole("button", { name: "共享并开始引导" }));
+      await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+      expect(start).toHaveBeenCalledWith(
+        "win:101",
+        expect.objectContaining({
+          hostKey: "local",
+          mode: "live",
+          liveSubMode: "guide",
+          workspaceId: "w-book",
+        }),
+      );
+      await waitFor(
+        () => expect(screen.getByTestId("computer-live-loop-toggle").getAttribute("data-running")).toBe("true"),
+        { timeout: 4000 },
+      );
+      expect(view.container.querySelectorAll(".comp-live-task-field input")).toHaveLength(1);
+      expect(screen.getAllByText("选择 Agent")).toHaveLength(1);
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("lets the operator choose a Live window when a device hosts two sessions", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const a = await client.computer.openSession("win:101", { mode: "live", liveSubMode: "guide" });
+    const b = await client.computer.openSession("display:901", { mode: "live", liveSubMode: "guide" });
+    await client.computer.updateSession!(a.id, { customTitle: "Chart review" });
+    await client.computer.updateSession!(b.id, { customTitle: "Chart review" });
+    const start = vi.spyOn(client.computer, "openSession");
+    const store = createHostStore(client);
+    await store.start();
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    try {
+      chooseDestinationMenuItem(/^电脑/);
+      fireEvent.click(await screen.findByRole("button", { name: "选择协同会话" }, DEVICE_READY));
+      const dlg = await screen.findByRole("dialog", { name: "选择协同会话" });
+      expect(within(dlg).getByRole<HTMLButtonElement>("button", { name: "下一步" }).disabled).toBe(true);
+      const items = within(dlg).getAllByRole("radio", { name: /Chart review/ });
+      expect(items).toHaveLength(2);
+      expect(items.every((node) => node.textContent?.includes(store.getState().host!.name))).toBe(true);
+      expect(within(dlg).getByRole("radio", { name: /Ramulus Preview/ })).toBeTruthy();
+      fireEvent.click(within(dlg).getByRole("radio", { name: /Studio Display/ }));
+      fireEvent.click(within(dlg).getByRole("button", { name: "下一步" }));
+      await waitFor(() => expect(useComputerDestStore.getState().route).toEqual({ view: "session", sessionId: b.id }));
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("rejects an offered session when its window was replaced before confirmation", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const a = await client.computer.openSession("win:101", { mode: "live" });
+    await client.computer.openSession("display:901", { mode: "live" });
+    const store = createHostStore(client);
+    await store.start();
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    const start = vi.spyOn(client.computer, "openSession");
+    try {
+      chooseDestinationMenuItem(/^电脑/);
+      fireEvent.click(await screen.findByRole("button", { name: "选择协同会话" }, DEVICE_READY));
+      const dlg = await screen.findByRole("dialog", { name: "选择协同会话" });
+      fireEvent.click(within(dlg).getByRole("radio", { name: /Ramulus Preview/ }));
+      const state = store.getState();
+      vi.spyOn(store, "getState").mockReturnValue({
+        ...state,
+        computerSessions: (state.computerSessions ?? []).map((s) =>
+          s.id === a.id ? { ...s, target: { ...s.target, pid: 989898 } } : s,
+        ),
+      });
+      fireEvent.click(within(dlg).getByRole("button", { name: "下一步" }));
+      expect(await screen.findByText(/共享窗口已变更/)).toBeTruthy();
+      expect(useComputerDestStore.getState().route).toEqual({ view: "deck" });
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps the Live intent when a device needs system permissions and the operator returns", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const ready = await client.computer.status();
+    const probe = vi.spyOn(client.computer, "status").mockResolvedValue({
+      ...ready,
+      ready: false,
+      status: "permissions-required",
+      permissions: { accessibility: false, screenRecording: true },
+    });
+    const start = vi.spyOn(client.computer, "openSession");
+    const update = vi.spyOn(client.computer, "updateSettings");
+    const store = createHostStore(client);
+    await store.start();
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    try {
+      chooseDestinationMenuItem(/^电脑/);
+      fireEvent.click(await screen.findByTestId("computer-device-live", {}, DEVICE_READY));
+      await chooseBookWorkspace();
+      const dlg = await screen.findByRole("dialog", { name: "实时协同" }, DEVICE_READY);
+      await within(dlg).findByRole("button", { name: /重新检查|重新检测|重新检查权限/ }, DEVICE_READY);
+      expect(within(dlg).queryByRole("radio")).toBeNull();
+      probe.mockResolvedValue(ready);
+      fireEvent.focus(window);
+      fireEvent.click(await within(dlg).findByRole("radio", { name: /Ramulus Preview/ }, DEVICE_READY));
+      expect(within(dlg).getByRole("button", { name: "共享并开始引导" })).toBeTruthy();
+      fireEvent.click(within(dlg).getByRole("button", { name: "取消" }));
+      expect(start).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("returns directly to the one Live session without opening or restarting a session", async () => {
+    setViewport(390, 844);
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const session = await client.computer.openSession("win:101", { mode: "live", liveSubMode: "guide" });
+    const start = vi.spyOn(client.computer, "openSession");
+    const loop = vi.spyOn(client.computer, "startLiveLoop");
+    const store = createHostStore(client);
+    await store.start();
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    try {
+      fireEvent.click(await view.findByRole("button", { name: "电脑" }));
+      fireEvent.click(await view.findByRole("button", { name: "返回协同" }, DEVICE_READY));
+      expect(useComputerDestStore.getState().route).toEqual({ view: "session", sessionId: session.id });
+      expect(start).not.toHaveBeenCalled();
+      expect(loop).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("resolves the remote platform independently of the local OS", () => {
     expect(resolveRemoteOsKind("darwin")).toBe("macos");
     expect(resolveRemoteOsKind("macOS")).toBe("macos");
@@ -144,7 +322,7 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     chooseDestinationMenuItem(/^电脑/);
 
     // Act 1: Device Deck renders with at least one computer card and never renders a floating PiP
-    await waitFor(() => expect(container.querySelector(".comp-deck-page")).toBeTruthy(), { timeout: 5_000 });
+    await waitFor(() => expect(container.querySelector(".comp-deck-page")).toBeTruthy(), DEVICE_READY);
     expect(container.querySelector(".comp-pip")).toBeNull();
     const enterBtn = await waitFor(() => {
       const btn = container.querySelector<HTMLButtonElement>(".comp-deck-actions .btn.primary");
@@ -258,6 +436,225 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     await waitFor(() => expect(container.querySelector('.app[data-mobile-view="hub"]')).toBeTruthy());
 
     store.stop();
+  });
+
+  it("ignores a slow probe when a different Host reuses the local key without a cache reset", async () => {
+    const oldClient = createFixtureClient({ latencyMs: 0, script: false });
+    const previous = await oldClient.computer.status();
+    let release!: (s: typeof previous) => void;
+    const oldCall = new Promise<typeof previous>((done) => {
+      release = done;
+    });
+    const first = vi.spyOn(oldClient.computer, "status").mockImplementation(() => oldCall);
+    const oldStore = createHostStore(oldClient);
+    await oldStore.start();
+    const oldView = render(<Workbench store={oldStore} platform={webPlatform()} storageKey={null} />);
+    chooseDestinationMenuItem(/^电脑/);
+    await waitFor(() => expect(first).toHaveBeenCalled());
+    oldView.unmount();
+    oldStore.stop();
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const current = vi
+      .spyOn(client.computer, "status")
+      .mockResolvedValue({ ...previous, status: "permissions-required", ready: false });
+    const store = createHostStore(client);
+    await store.start();
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    try {
+      chooseDestinationMenuItem(/^电脑/);
+      await waitFor(() => expect(current).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(view.container.querySelector(".comp-deck-actions .btn.primary")?.textContent).toMatch(
+          /配置权限|Check permissions/i,
+        ),
+      );
+      await act(async () => {
+        release(previous);
+        await oldCall;
+      });
+      expect(view.container.querySelector(".comp-deck-actions .btn.primary")?.textContent).toMatch(
+        /配置权限|Check permissions/i,
+      );
+      expect(useComputerDestStore.getState().hostSnapshots.local?.status?.ready).toBe(false);
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+      oldClient.dispose();
+    }
+  });
+
+  it("refreshes on a new device grant and drops disabled, disconnected or revoked targets", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const status = vi.spyOn(client.computer, "status");
+    const base = createHostStore(client);
+    await base.start();
+    const source: HostSourceSummary = {
+      key: "remote-mac",
+      reference: "grant-1",
+      host: null,
+      name: "Remote Mac",
+      local: false,
+      enabled: true,
+      path: "lan",
+      observations: [],
+      observedAt: null,
+      capabilities: ["computer"],
+      authorization: null,
+      paths: ["lan"],
+      mode: "auto",
+      connection: "live",
+      error: null,
+      rttMs: 3,
+    };
+    const paired = await client.computer.openSession("win:101", { mode: "live" });
+    let state = {
+      ...base.getState(),
+      hostSources: [source],
+      computerSessions: [{ ...paired, id: "grant-1~paired", customTitle: "Team budget" }],
+    };
+    const listeners = new Set<() => void>();
+    const store = {
+      ...base,
+      getState: () => state,
+      subscribeTree(listener: () => void) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const update = (patch: Partial<HostSourceSummary>) =>
+      act(() => {
+        state = { ...state, hostSources: [{ ...source, ...patch }] };
+        for (const notify of listeners) notify();
+      });
+    const snapshot = () => useComputerDestStore.getState().hostSnapshots[source.key];
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    try {
+      chooseDestinationMenuItem(/^电脑/);
+      await waitFor(() => expect(snapshot()?.targets.length).toBeGreaterThan(0), DEVICE_READY);
+      expect(view.getByTestId("computer-device-live").textContent).toBe("返回协同");
+      expect(view.container.querySelector(".comp-deck-sessions")?.textContent).toContain("Team budget");
+      update({ rttMs: 5 });
+      expect(status).toHaveBeenCalledTimes(1);
+      update({ reference: "grant-2" });
+      expect(view.container.querySelector(".comp-deck-sessions")).toBeNull();
+      expect(snapshot()?.targets).toEqual([]);
+      await waitFor(() => expect(snapshot()?.targets.length).toBeGreaterThan(0), DEVICE_READY);
+      expect(status).toHaveBeenCalledTimes(2);
+      expect(view.getByTestId("computer-device-live").textContent).toBe("实时协同");
+      update({ reference: "grant-2", capabilities: ["read"] });
+      expect(view.queryByTestId("computer-device-live")).toBeNull();
+      expect(snapshot()).toBeUndefined();
+      expect(status).toHaveBeenCalledTimes(2);
+      update({});
+      await waitFor(() => expect(snapshot()?.status?.ready).toBe(true), DEVICE_READY);
+      update({ connection: "reconnecting" });
+      expect(snapshot()).toBeUndefined();
+      update({ connection: "live" });
+      await waitFor(() => expect(snapshot()?.status?.ready).toBe(true), DEVICE_READY);
+      update({ enabled: false });
+      expect(snapshot()).toBeUndefined();
+      expect(status).toHaveBeenCalledTimes(4);
+    } finally {
+      view.unmount();
+      base.stop();
+      client.dispose();
+    }
+  });
+
+  it.each(["status", "listTargets"] as const)(
+    "invalidates readiness after %s fails and retries once on focus",
+    async (step) => {
+      const client = createFixtureClient({ latencyMs: 0, script: false });
+      const status = vi.spyOn(client.computer, "status");
+      const targets = vi.spyOn(client.computer, "listTargets");
+      const store = createHostStore(client);
+      await store.start();
+      const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+      const snapshot = () => useComputerDestStore.getState().hostSnapshots.local;
+      try {
+        chooseDestinationMenuItem(/^电脑/);
+        await waitFor(() => expect(snapshot()?.targets.length).toBeGreaterThan(0), DEVICE_READY);
+        (step === "status" ? status : targets).mockRejectedValueOnce(new Error("Probe failed"));
+        fireEvent.click(view.container.querySelector(".comp-deck-refresh")!);
+        await waitFor(
+          () =>
+            expect(snapshot()).toMatchObject({ error: expect.any(String), status: null, targets: [], loading: false }),
+          DEVICE_READY,
+        );
+        expect(view.queryByTestId("computer-device-live")).toBeNull();
+        expect(view.container.querySelector(".comp-deck-note[role=alert]")?.textContent).toBeTruthy();
+        expect(view.container.querySelector(".comp-deck-actions")?.textContent).toContain("重新检测");
+        fireEvent.focus(window);
+        await waitFor(() => expect(snapshot()?.status?.ready).toBe(true), DEVICE_READY);
+        expect(snapshot()?.error).toBeNull();
+        expect(status).toHaveBeenCalledTimes(3);
+        expect(targets).toHaveBeenCalledTimes(step === "status" ? 2 : 3);
+      } finally {
+        view.unmount();
+        store.stop();
+        client.dispose();
+      }
+    },
+  );
+
+  it("clears cached targets when the picker detects revoked system permissions", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const ready = await client.computer.status();
+    const status = vi.spyOn(client.computer, "status");
+    const store = createHostStore(client);
+    await store.start();
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    const snapshot = () => useComputerDestStore.getState().hostSnapshots.local;
+    try {
+      chooseDestinationMenuItem(/^电脑/);
+      await waitFor(() => expect(snapshot()?.targets.length).toBeGreaterThan(0), DEVICE_READY);
+      status.mockResolvedValue({ ...ready, status: "permissions-required", ready: false });
+      fireEvent.click(view.container.querySelector(".comp-deck-actions .comp-deck-btn-sec")!);
+      await waitFor(() => expect(snapshot()?.status?.status).toBe("permissions-required"), DEVICE_READY);
+      expect(snapshot()?.targets).toEqual([]);
+      expect(snapshot()?.error).toBeNull();
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps a newer permission result when Start service completes after Refresh", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const ready = await client.computer.status();
+    let release!: () => void;
+    const pending = new Promise<typeof ready>((resolve) => {
+      release = () => resolve(ready);
+    });
+    const reconnect = vi.fn(() => pending);
+    const targets = vi.spyOn(client.computer, "listTargets");
+    vi.spyOn(client.computer, "status")
+      .mockResolvedValueOnce({ ...ready, status: "unavailable", ready: false, connected: false })
+      .mockResolvedValue({ ...ready, status: "permissions-required", ready: false });
+    const store = createHostStore({ ...client, computer: { ...client.computer, reconnect } });
+    await store.start();
+    const view = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    const snapshot = () => useComputerDestStore.getState().hostSnapshots.local;
+    try {
+      chooseDestinationMenuItem(/^电脑/);
+      fireEvent.click(await screen.findByRole("button", { name: /启动服务|Start service/i }, DEVICE_READY));
+      expect(reconnect).toHaveBeenCalledTimes(1);
+      fireEvent.click(view.container.querySelector(".comp-deck-refresh")!);
+      await waitFor(() => expect(snapshot()?.status?.status).toBe("permissions-required"), DEVICE_READY);
+      await act(async () => {
+        release();
+        await pending;
+      });
+      expect(snapshot()?.status?.status).toBe("permissions-required");
+      expect(snapshot()?.loading).toBe(false);
+      expect(targets).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      store.stop();
+      client.dispose();
+    }
   });
 
   it("re-probes non-ready Computer hosts on window focus and clears stale permissions-required state", async () => {
@@ -397,7 +794,7 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     );
 
     chooseDestinationMenuItem(/^电脑/);
-    await waitFor(() => expect(container.querySelector(".comp-deck-page")).toBeTruthy(), { timeout: 5_000 });
+    await waitFor(() => expect(container.querySelector(".comp-deck-page")).toBeTruthy(), DEVICE_READY);
     await waitFor(() => {
       const meta = container.querySelector(".comp-deck-meta")?.textContent ?? "";
       expect(meta).toContain("VideoToolbox");

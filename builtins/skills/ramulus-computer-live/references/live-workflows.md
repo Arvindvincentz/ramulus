@@ -9,7 +9,7 @@ Choose the lightest mode that fits the user's request:
 - **Keep web/DOM tasks in `ramulus-browser`**: never drive an entire desktop just to inspect a webpage or dev server.
 
 ## 2. Start in `guide` Sub-Mode First
-Always begin live co-presence in `liveSubMode: "guide"` unless the user explicitly requested direct actuation:
+Start with the existing authorized session in Guide. When an operator's instruction includes a protected image and frame anchor, use that image directly. Request another frame only when the target changes or the evidence is stale.
 1. Inspect the active live session via `ramulus computer session list --json` and `ramulus computer targets --json`.
 2. Orient the user visually with concise, bounded overlays (`overlay.annotations.upsert`):
    ```json
@@ -31,24 +31,12 @@ When the user asks you to click, type, or operate the desktop directly:
 2. Ground every pointer or keyboard action with `observedFrameSeq` and `expectedGeometryEpoch` from the latest `ComputerFrameAnchor`.
 3. Prefer semantic AX actions (`ramulus computer act <target> --token <tok> --op click --json`) where an unambiguous AX element exists; fall back to normalized coordinates (`0..1`) otherwise.
 4. Request compact post-action verification via `observeAfter` (`mode: "ax_diff"`, `"frame"`, or `"both"`, with `settleMs` tuned to UI animation) rather than inserting arbitrary sleeps.
-5. Under `clickPacing: "confirm"`, emit a `confirm_ring` annotation and respect the confirmation window; abort cleanly if the user cancels or moves the cursor.
+5. Wait for the Host's confirmation ring when required. Only the human can approve. Cancellation, preemption and expiry invalidate the pending action.
 
 ## 4. Handle Voice Barge-In Gracefully
-When `voiceBargeIn` is enabled and a `voice.barge_in` control envelope arrives:
-- Immediately pause pending multi-step actions and stop speaking/streaming old instructions.
-- Clear obsolete guide overlays if the user changed direction.
-- Acknowledge the updated instruction concisely and re-anchor on the newest `frameSeq` before resuming.
+The first utterance starts a request. When speech interrupts an active action or reply, discard the old action plan and obsolete pointers. Use the complete correction and a fresh frame. A manual or physical takeover is a separate pause and requires the operator to resume. Never type a Live transcript into the shared application.
 
 ## 5. Transfer Heavy Work to Background (`handoff-bg`)
-Live mode shares the user's active screen and attention. Whenever a requested subtask becomes repetitive, multi-window, or long-running (e.g., running an app verification script, filling a long form in a background window, or recording an MP4):
-1. Identify the exact background-capable window target with `ramulus computer targets --json` (`backgroundCapable: true`).
-2. Transfer via `ComputerLiveModeTransferRequest` (`handoff-bg`):
-   ```json
-   {
-     "mode": "background",
-     "targetId": "win:101:202",
-     "reason": "Continue multi-step verification without occupying the user's screen"
-   }
-   ```
-   Or open a dedicated background session with `ramulus computer session open <targetId> --lifecycle task --isolation background_only --json`.
-3. Clear live annotations, let the user keep using their desktop, and continue the background workflow using `ramulus-computer`.
+1. Confirm the operator wants the original unfinished task to continue and the selected window reports `backgroundCapable: true`. A new target requires an operator selection. A takeover or emergency stop ends automatic continuation.
+2. Check whether the Host already transferred this session. For an authorized Act session still in Live, use `ramulus computer live handoff-bg <sessionId> --json` and verify `mode=background` and `isolationMode=background_only`.
+3. Continue only the remaining authorized steps on the same window. Keep focus and the user's pointer free. Report the checked result or the specific reason the task could not continue. A mode receipt alone cannot establish that work finished.

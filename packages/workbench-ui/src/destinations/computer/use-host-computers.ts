@@ -1,10 +1,12 @@
 // Shared multi-Host Computer fleet hook: enumerates remote + local Hosts, probes readiness/targets,
 // and resumes an active session or opens the target picker.
-import type { ComputerStatus, HostSourceSummary } from "@ramulus/client";
+import type { ComputerStatus, HostSourceSummary, HostStore } from "@ramulus/client";
 import type { ComputerSession } from "@ramulus/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openComputerWizard } from "../../computer/ComputerWizard.tsx";
 import {
+  computerReadError,
+  computerSessionOwnerKey,
   getComputerClientForHost,
   getHostSourceForSession,
   hostCanControlComputer,
@@ -16,7 +18,12 @@ import { useT } from "../../i18n.tsx";
 import { useShell } from "../../shell/context.ts";
 import { triggerHaptic } from "../../shell/environment.ts";
 import { runtimeOwnerRank } from "../../workbench/model/runtime-sessions.ts";
-import { type HostComputerSnapshot, useComputerDestStore } from "./store.ts";
+import {
+  computerSnapshotScope,
+  enterComputerSession,
+  type HostComputerSnapshot,
+  useComputerDestStore,
+} from "./store.ts";
 
 export interface ComputerHostEntry {
   source: HostSourceSummary;
@@ -26,10 +33,28 @@ export interface ComputerHostEntry {
 }
 
 const EMPTY_SESSIONS: readonly ComputerSession[] = [];
-// Deduplicate concurrent host probes across simultaneous Sidebar + Device Deck mounts
-// and prevent slower superseded probes from overwriting newer fresh results.
-const inFlightProbes = new Map<string, Promise<void>>();
-const probeSeqByHost = new Map<string, number>();
+// Sidebar and Deck share one request per immutable loading snapshot. A reset,
+// unpair or refresh replaces the snapshot, so an earlier probe cannot write back.
+const inFlightProbes = new WeakMap<HostComputerSnapshot, Promise<void>>();
+
+function startProbe(host: HostStore, key: string, scope: string) {
+  const { setHostSnapshot } = useComputerDestStore.getState();
+  setHostSnapshot(key, { scope, loading: true, error: null });
+  const snapshot = () => useComputerDestStore.getState().hostSnapshots[key];
+  const ticket = snapshot();
+  if (!ticket) return null;
+  const current = () => snapshot() === ticket && computerSnapshotScope(host, key) === scope;
+  return {
+    ticket,
+    current,
+    finish(result: Pick<HostComputerSnapshot, "status" | "targets" | "error">) {
+      if (current()) setHostSnapshot(key, { ...result, scope, loading: false, updatedAt: Date.now() });
+    },
+    release() {
+      if (snapshot() === ticket) setHostSnapshot(key, { scope, loading: false });
+    },
+  };
+}
 
 export function useComputerFleet({ probe = true }: { probe?: boolean } = {}) {
   const api = useShell();
@@ -38,13 +63,11 @@ export function useComputerFleet({ probe = true }: { probe?: boolean } = {}) {
   const connection = useHostTree((s) => s.connection);
   const rawSources = useHostTree((s) => s.hostSources);
   const allSessions = useHostTree((s) => s.computerSessions ?? EMPTY_SESSIONS);
-  const hostSnapshots: Record<string, HostComputerSnapshot> = useComputerDestStore((s) => s.hostSnapshots);
+  const snapshots = useComputerDestStore((s) => s.hostSnapshots);
   const openingHostKey = useComputerDestStore((s) => s.openingHostKey);
   const setOpeningHostKey = useComputerDestStore((s) => s.setOpeningHostKey);
-  const setHostSnapshot = useComputerDestStore((s) => s.setHostSnapshot);
   const pruneHostSnapshots = useComputerDestStore((s) => s.pruneHostSnapshots);
-  const openDestSession = useComputerDestStore((s) => s.openSession);
-  const [recoveringHostKey, setRecoveringHostKey] = useState<string | null>(null);
+  const [recovering, setRecovering] = useState<{ key: string; ticket: HostComputerSnapshot } | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -94,95 +117,100 @@ export function useComputerFleet({ probe = true }: { probe?: boolean } = {}) {
     });
   }, [connection, host, rawSources]);
 
-  const activeSessions = useMemo(
-    () =>
-      allSessions
-        .filter((s) => s.state !== "closed")
-        .sort(
-          (a, b) =>
-            Number(b.state === "handoff_waiting" || b.state === "stopped") -
-              Number(a.state === "handoff_waiting" || a.state === "stopped") ||
-            runtimeOwnerRank(a.ownerKind) - runtimeOwnerRank(b.ownerKind) ||
-            a.createdAt - b.createdAt ||
-            a.id.localeCompare(b.id),
-        ),
-    [allSessions],
+  const scopes = useMemo(() => {
+    const current = new Map<string, string>();
+    for (const source of sources) {
+      const scope = computerSnapshotScope(api.host, source.key);
+      if (scope) current.set(source.key, scope);
+    }
+    return current;
+  }, [api.host, sources]);
+  // Mask stale rows during render, before the pruning effect can run.
+  const hostSnapshots = useMemo(
+    () => Object.fromEntries(Object.entries(snapshots).filter(([key, snap]) => scopes.get(key) === snap.scope)),
+    [scopes, snapshots],
   );
+  const recoveringHostKey = recovering && hostSnapshots[recovering.key] === recovering.ticket ? recovering.key : null;
 
-  const hosts = useMemo<ComputerHostEntry[]>(() => {
-    return sources.map((source) => {
-      const canView = hostCanViewComputer(source);
-      const canControl = hostCanControlComputer(source);
-      const sessions = activeSessions.filter((sess) => {
-        const owner = getHostSourceForSession(api.host, sess, sess.id);
-        return owner ? owner.key === source.key : source.local;
-      });
-      return { source, canView, canControl, sessions };
-    });
-  }, [activeSessions, api.host, sources]);
+  const { hosts, activeSessions } = useMemo(() => {
+    const hosts: ComputerHostEntry[] = sources.map((source) => ({
+      source,
+      canView: hostCanViewComputer(source),
+      canControl: hostCanControlComputer(source),
+      sessions: [],
+    }));
+    const byKey = new Map(hosts.map((entry) => [entry.source.key, entry]));
+    const activeSessions: ComputerSession[] = [];
+    const ordered = allSessions
+      .filter((s) => s.state !== "closed")
+      .sort(
+        (a, b) =>
+          Number(b.state === "handoff_waiting" || b.state === "stopped") -
+            Number(a.state === "handoff_waiting" || a.state === "stopped") ||
+          runtimeOwnerRank(a.ownerKind) - runtimeOwnerRank(b.ownerKind) ||
+          a.createdAt - b.createdAt ||
+          a.id.localeCompare(b.id),
+      );
+    for (const session of ordered) {
+      const key = computerSessionOwnerKey(api.host, session);
+      const entry = key && byKey.get(key);
+      if (!entry || !entry.canView) continue;
+      entry.sessions.push(session);
+      activeSessions.push(session);
+    }
+    return { hosts, activeSessions };
+  }, [allSessions, api.host, sources]);
 
   const probeHost = useCallback(
     async (source: HostSourceSummary, signal?: AbortSignal, opts?: { fresh?: boolean }) => {
       if (!source.enabled || source.connection !== "live" || !hostCanViewComputer(source)) return;
-      const existing = inFlightProbes.get(source.key);
+      const scope = computerSnapshotScope(api.host, source.key);
+      if (!scope) return;
+      const cached = useComputerDestStore.getState().hostSnapshots[source.key];
+      const existing = cached?.scope === scope && inFlightProbes.get(cached);
       if (existing && !opts?.fresh) return existing;
       const client = getComputerClientForHost(api.host, source.key);
-      const seq = (probeSeqByHost.get(source.key) ?? 0) + 1;
-      probeSeqByHost.set(source.key, seq);
-      setHostSnapshot(source.key, { loading: true, error: null });
+      const request = startProbe(api.host, source.key, scope);
+      if (!request) return;
       const task: Promise<void> = Promise.resolve().then(async () => {
         try {
+          if (signal?.aborted || !request.current()) return;
           const status = await client.status(signal, opts?.fresh ? { fresh: true } : undefined);
-          if (signal?.aborted || probeSeqByHost.get(source.key) !== seq) return;
-          const targets = status.ready ? await client.listTargets(signal ? { signal } : undefined).catch(() => []) : [];
-          if (signal?.aborted || probeSeqByHost.get(source.key) !== seq) return;
-          setHostSnapshot(source.key, {
-            status,
-            targets,
-            loading: false,
-            error: null,
-            updatedAt: Date.now(),
-          });
+          if (signal?.aborted || !request.current()) return;
+          const targets = status.ready ? await client.listTargets(signal ? { signal } : undefined) : [];
+          if (!signal?.aborted) request.finish({ status, targets, error: null });
         } catch (err) {
-          if (signal?.aborted || probeSeqByHost.get(source.key) !== seq) return;
-          setHostSnapshot(source.key, {
-            loading: false,
-            error: formatUserError(err, t),
-            updatedAt: Date.now(),
-          });
+          if (!signal?.aborted) request.finish({ status: null, targets: [], error: computerReadError(err, t) });
         } finally {
-          if (inFlightProbes.get(source.key) === task) {
-            inFlightProbes.delete(source.key);
-          }
-          // Never leave global Zustand loading stuck true when a caller aborts mid-probe.
-          if (
-            probeSeqByHost.get(source.key) === seq &&
-            useComputerDestStore.getState().hostSnapshots[source.key]?.loading
-          ) {
-            setHostSnapshot(source.key, { loading: false });
-          }
+          inFlightProbes.delete(request.ticket);
+          request.release();
         }
       });
-      inFlightProbes.set(source.key, task);
+      inFlightProbes.set(request.ticket, task);
       return task;
     },
-    [api.host, setHostSnapshot, t],
+    [api.host, t],
   );
 
   const recoverHostService = useCallback(
     async (source: HostSourceSummary): Promise<ComputerStatus | null> => {
       if (!source.enabled || source.connection !== "live" || !hostCanViewComputer(source)) return null;
+      const scope = computerSnapshotScope(api.host, source.key);
+      if (!scope) return null;
       const client = getComputerClientForHost(api.host, source.key);
-      setRecoveringHostKey(source.key);
-      setHostSnapshot(source.key, { loading: true, error: null });
+      const request = startProbe(api.host, source.key, scope);
+      if (!request) return null;
+      const current = () => mountedRef.current && request.current();
+      setRecovering({ key: source.key, ticket: request.ticket });
       try {
         let latest: ComputerStatus | null = null;
         if (source.local && typeof api.platform.refreshComputerRuntime === "function") {
           const restarted = await api.platform.refreshComputerRuntime().catch(() => false);
+          if (!current()) return null;
           if (restarted) {
             for (let attempt = 0; attempt < 5; attempt++) {
               await new Promise((r) => setTimeout(r, attempt === 0 ? 180 : 240));
-              if (!mountedRef.current) return null;
+              if (!current()) return null;
               try {
                 latest =
                   attempt === 0 && typeof client.reconnect === "function"
@@ -195,56 +223,39 @@ export function useComputerFleet({ probe = true }: { probe?: boolean } = {}) {
             }
           }
         }
+        if (!current()) return null;
         if (!latest) {
           latest =
             typeof client.reconnect === "function"
               ? await client.reconnect()
               : await client.status(undefined, { fresh: true });
         }
-        if (!mountedRef.current) return null;
-        const targets = latest.ready ? await client.listTargets().catch(() => []) : [];
-        if (!mountedRef.current) return null;
-        setHostSnapshot(source.key, {
-          status: latest,
-          targets,
-          loading: false,
-          error: null,
-          updatedAt: Date.now(),
-        });
+        if (!current()) return null;
+        const targets = latest.ready ? await client.listTargets() : [];
+        if (!current()) return null;
+        request.finish({ status: latest, targets, error: null });
         return latest;
       } catch (err) {
-        if (!mountedRef.current) return null;
-        const msg = formatUserError(err, t);
-        setHostSnapshot(source.key, {
-          loading: false,
-          error: msg,
-          updatedAt: Date.now(),
-        });
+        if (!current()) return null;
+        const msg = computerReadError(err, t);
+        request.finish({ status: null, targets: [], error: msg });
         api.overlays.toast(msg, { kind: "err" });
         return null;
       } finally {
-        if (useComputerDestStore.getState().hostSnapshots[source.key]?.loading) {
-          setHostSnapshot(source.key, { loading: false });
-        }
-        if (mountedRef.current) setRecoveringHostKey(null);
+        request.release();
+        if (mountedRef.current) setRecovering((prev) => (prev?.ticket === request.ticket ? null : prev));
       }
     },
-    [api.host, api.overlays, api.platform, setHostSnapshot, t],
+    [api.host, api.overlays, api.platform, t],
   );
 
   // Prune removed/unpaired Hosts from snapshot cache and probe live Hosts (15s freshness window).
   const sourcesRef = useRef(sources);
   sourcesRef.current = sources;
-  const allKeySig = sources.map((s) => s.key).join(",");
   useEffect(() => {
-    if (!allKeySig) return;
-    pruneHostSnapshots(new Set(sourcesRef.current.map((s) => s.key)));
-  }, [allKeySig, pruneHostSnapshots]);
-
-  const liveKeySig = sources
-    .filter((s) => s.enabled && s.connection === "live" && hostCanViewComputer(s))
-    .map((s) => s.key)
-    .join(",");
+    pruneHostSnapshots(scopes);
+  }, [scopes, pruneHostSnapshots]);
+  const liveKeySig = scopes.size ? JSON.stringify([...scopes]) : "";
 
   useEffect(() => {
     if (!probe || !liveKeySig) return;
@@ -252,13 +263,18 @@ export function useComputerFleet({ probe = true }: { probe?: boolean } = {}) {
     for (const source of sourcesRef.current) {
       if (!source.enabled || source.connection !== "live" || !hostCanViewComputer(source)) continue;
       const snap = useComputerDestStore.getState().hostSnapshots[source.key];
-      if (snap && (snap.loading || now - snap.updatedAt < 15_000)) continue;
+      if (
+        snap?.scope === computerSnapshotScope(api.host, source.key) &&
+        (snap.loading || now - snap.updatedAt < 15_000)
+      ) {
+        continue;
+      }
       // Do not tie shared store cache probes to a single consumer's unmount signal:
       // React StrictMode double-effects or Sidebar collapse would otherwise abort the shared fetch
       // before it populates hostSnapshots for remaining views.
       void probeHost(source);
     }
-  }, [liveKeySig, probe, probeHost]);
+  }, [api.host, liveKeySig, probe, probeHost]);
 
   // Re-probe any non-ready Host (e.g. permissions-required) when the user switches back from System Settings.
   const focusRecheckAtRef = useRef(0);
@@ -303,16 +319,9 @@ export function useComputerFleet({ probe = true }: { probe?: boolean } = {}) {
   const enterSession = useCallback(
     (sessionId: string) => {
       triggerHaptic(api.platform, api.ui, "selection");
-      openDestSession(sessionId);
-      api.ui.getState().set((s) => ({
-        dest: "computer",
-        mobileTab: "computer",
-        mobileView: "detail",
-        sheet: false,
-        ...(s.computerPrefs.autoCollapseSidebar ? { left: false } : {}),
-      }));
+      enterComputerSession(api.ui, sessionId);
     },
-    [api.platform, api.ui, openDestSession],
+    [api.platform, api.ui],
   );
 
   const enterHostDesktop = useCallback(

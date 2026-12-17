@@ -78,7 +78,12 @@ const native = vi.hoisted(() => {
     registerGlobalShortcut: vi.fn<(acc: string, cb: () => void) => boolean>(() => true),
     unregisterGlobalShortcut: vi.fn<(acc: string) => void>(),
     computerEmergencyStop: vi.fn<
-      (sessionId?: string | "all", reason?: string, signal?: AbortSignal) => Promise<{ stoppedCount: number }>
+      (
+        sessionId?: string | "all",
+        reason?: string,
+        signal?: AbortSignal,
+        requestId?: string,
+      ) => Promise<{ stoppedCount: number; sessionId?: string; requestId?: string; state?: "stopped" | "unconfirmed" }>
     >(async () => ({ stoppedCount: 1 })),
     crashReporterStart: vi.fn(),
     traySetToolTip: vi.fn(),
@@ -452,7 +457,10 @@ describe("Desktop renderer bridge", () => {
     native.effects.getMediaAccessStatus.mockReturnValue("not-determined");
     native.effects.getDesktopSources.mockResolvedValue([]);
     native.effects.registerGlobalShortcut.mockReturnValue(true);
-    native.effects.computerEmergencyStop.mockResolvedValue({ stoppedCount: 1 });
+    native.effects.computerEmergencyStop.mockImplementation(async (sessionId, _reason, _signal, requestId) => ({
+      stoppedCount: 1,
+      ...(sessionId && requestId ? { sessionId, requestId, state: "stopped" as const } : {}),
+    }));
     native.effects.saveDialog.mockResolvedValue({ canceled: true, filePath: "" });
   });
 
@@ -1351,6 +1359,52 @@ describe("Desktop renderer bridge", () => {
     ]);
   });
 
+  it("stops only the visible capsule session if its owner is gone, and ignores a stale hide from another pane", async () => {
+    const win = native.liveCapsuleWin;
+    const send = native.win.webContents.send;
+    const stop = native.effects.computerEmergencyStop;
+    stop.mockClear();
+    win.isVisible.mockReturnValue(true);
+    send.mockClear();
+    try {
+      await bridge.computerLive.showCapsule({ sessionId: "first", liveRunId: "run-a", status: "guide" });
+      await bridge.computerLive.showCapsule({ sessionId: "second", liveRunId: "run-b", status: "guide" });
+      await bridge.computerLive.hideCapsule("first");
+      await expect(
+        bridge.computerLive.updateCapsuleState({ sessionId: "second", label: "Preview" }),
+      ).resolves.toMatchObject({ sessionId: "second" });
+      const handler = native.handlers.get("ramulus:live-capsule-action");
+      const event = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+      const press = { kind: "emergency-stop", sessionId: "second", liveRunId: "run-b" };
+      expect(handler?.(event, { ...press, sessionId: "first" })).toBe(false);
+      expect(handler?.(event, { ...press, liveRunId: "run-a" })).toBe(false);
+      expect(handler?.(event, { ...press, sessionId: "all" })).toBe(false);
+      expect(handler?.(event, { kind: "emergency-stop" })).toBe(false);
+      expect(stop).not.toHaveBeenCalled();
+      native.win.isDestroyed.mockReturnValue(true);
+      expect(handler?.(event, press)).toBe(true);
+      expect(handler?.(event, press)).toBe(false);
+      await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+      expect(stop).toHaveBeenCalledWith(
+        "second",
+        "live_capsule_emergency_stop",
+        expect.any(AbortSignal),
+        expect.any(String),
+      );
+      expect(send).not.toHaveBeenCalledWith("computer:live-capsule-action", expect.anything());
+      await vi.waitFor(() =>
+        expect(win.webContents.send).toHaveBeenCalledWith(
+          "ramulus:live-capsule-state",
+          expect.objectContaining({ state: expect.objectContaining({ sessionId: "second", status: "stopped" }) }),
+        ),
+      );
+    } finally {
+      native.win.isDestroyed.mockReturnValue(false);
+      win.isVisible.mockReturnValue(false);
+      await bridge.computerLive.hideCapsule("second");
+    }
+  });
+
   it("bridges Computer Live capsule lifecycle and global emergency stop shortcut safely", async () => {
     native.liveCapsuleWin.showInactive.mockClear();
     native.liveCapsuleWin.focus.mockClear();
@@ -1379,6 +1433,9 @@ describe("Desktop renderer bridge", () => {
       voiceLevel: 0.85,
     });
     expect(updated).toMatchObject({ status: "act", subMode: "act", voiceLevel: 0.85 });
+    await expect(bridge.computerLive.updateCapsuleState({ sessionId: "another-session" })).rejects.toThrow(
+      "live_capsule_inactive",
+    );
 
     // Rebind the global emergency stop shortcut and trigger its OS callback
     const rebound = await bridge.computerLive.setEmergencyShortcut("CommandOrControl+Shift+E");
@@ -1400,6 +1457,7 @@ describe("Desktop renderer bridge", () => {
         "all",
         "desktop_global_shortcut",
         expect.any(AbortSignal),
+        expect.any(String),
       );
     });
     expect(native.win.webContents.send).toHaveBeenCalledWith(
@@ -1408,7 +1466,14 @@ describe("Desktop renderer bridge", () => {
         sessionId: "all",
         reason: "desktop_global_shortcut",
         source: "global_shortcut",
+        delivery: "pending",
       }),
+    );
+    await vi.waitFor(() =>
+      expect(native.win.webContents.send).toHaveBeenCalledWith(
+        "computer:emergency-stop-triggered",
+        expect.objectContaining({ delivery: "confirmed", sessionId: "all" }),
+      ),
     );
     expect(native.liveCapsuleWin.webContents.send).toHaveBeenLastCalledWith(
       "ramulus:live-capsule-state",

@@ -134,6 +134,8 @@ export interface ResolveMacSigningIdentityOptions {
   env?: NodeJS.ProcessEnv | undefined;
   platform?: NodeJS.Platform | undefined;
   preferredName?: string | undefined;
+  /** Existing local build in the same output directory, before replacement. */
+  previousRequirement?: string | null | undefined;
   /**
    * Optional Apple Developer Team ID (e.g. detected from an installed `/Applications/Ramulus.app`).
    * When a matching valid `Developer ID Application: … (<TEAM_ID>)` certificate exists in the
@@ -176,6 +178,16 @@ export function resolveMacSigningIdentity(options: ResolveMacSigningIdentityOpti
 
   const identities = loadIdentities();
   const envTeamId = env.APPLE_TEAM_ID?.trim().toUpperCase() || "";
+  // Installing a release must not change the identity of a previously
+  // authorized local preview. Only reuse our own trusted local certificate.
+  // Explicit signing options always win, including an explicit team.
+  if (!TEAM_ID_RE.test(envTeamId) && options.previousRequirement) {
+    const previousLocal = /^identifier "dev\.ramulus\.desktop" and certificate leaf = H"([a-f0-9]{40})"$/i
+      .exec(options.previousRequirement)?.[1]
+      ?.toUpperCase();
+    const prior = identities.find((id) => id.name === preferredName && id.sha1 === previousLocal);
+    if (prior) return { identity: prior.sha1, label: prior.name, mode: "signed", source: "keychain" };
+  }
   const matchedTeamId = options.matchingTeamId?.trim().toUpperCase() || "";
   const targetTeamId = TEAM_ID_RE.test(envTeamId) ? envTeamId : TEAM_ID_RE.test(matchedTeamId) ? matchedTeamId : "";
   if (targetTeamId) {

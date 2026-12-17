@@ -172,6 +172,9 @@ class SessionCleanupError extends Error {
 
 interface ActiveTurn {
   initialGoal?: TurnStartMeta["initialGoal"];
+  /** Immutable owner of the original send, independent of later steering. */
+  readonly protectedInput?: TurnStartMeta["protectedInput"];
+  liveSteers?: NonNullable<TurnStartMeta["protectedInput"]>[];
   /** A native goal was accepted, but no activity confirmed that its turn started. */
   goalStartTimer?: ReturnType<typeof setTimeout> | undefined;
   turn: Turn;
@@ -304,6 +307,15 @@ interface Run {
 export interface TurnStartMeta {
   /** Answering one message does not dismiss the other questions on the same thread. */
   messageReply?: boolean;
+  /** In-memory delivery guard. Never persist callbacks or replay a retired
+   * visual input when resuming a native session. */
+  protectedInput?: {
+    context: string;
+    verify: () => void;
+    sent: () => void;
+    failed: () => void;
+    responded: () => void;
+  };
   initialGoal?: { action: Extract<CommandOf<"agent.goal">["action"], { kind: "set" }>; nativeId: string | null };
   origin?: TurnOrigin;
   autoResumeOfTurnId?: string | null;
@@ -2734,6 +2746,7 @@ export class AgentRuntime {
       usage: null,
       checkpoint: this.beginTurnCheckpoint(agentId, agent.workspaceId, turn.id),
       ...(meta?.initialGoal ? { initialGoal: meta.initialGoal } : {}),
+      ...(meta?.protectedInput ? { protectedInput: meta.protectedInput } : {}),
       ...(meta?.poolSwitchAttempts !== undefined ? { poolSwitchAttempts: meta.poolSwitchAttempts } : {}),
       ...(meta?.poolTriedMemberIds !== undefined ? { poolTriedMemberIds: [...meta.poolTriedMemberIds] } : {}),
       input,
@@ -2748,6 +2761,7 @@ export class AgentRuntime {
         order: 0,
         createdAt: this.now(),
         kind: "user_message",
+        ...(meta?.protectedInput ? { computerLiveInput: true } : {}),
         text: input.text,
         mentions: input.mentions,
         ...(attachmentRefs?.length ? { attachments: attachmentRefs } : {}),
@@ -2948,8 +2962,13 @@ export class AgentRuntime {
         }
       }
       active.committedPendingSwitch = latestAgentBeforeSend.pendingExecutorSwitch ?? null;
+      active.protectedInput?.verify();
       active.dispatched = true;
-      await session.send(turnInput);
+      await session.send(
+        active.protectedInput
+          ? { ...turnInput, text: `${turnInput.text}\n\n${active.protectedInput.context}` }
+          : turnInput,
+      );
       if (this.closing) return;
       if (r.turn !== active) {
         const persisted = this.repo.turns(agentId).find((t) => t.id === active.turn.id);
@@ -2963,6 +2982,7 @@ export class AgentRuntime {
         }
       }
       if (!active.undeliveredFromAdapter) {
+        active.protectedInput?.sent();
         active.nativeDelivered = true;
       }
       if (inlineAdoptionContext && r.session === session) {
@@ -3038,6 +3058,7 @@ export class AgentRuntime {
       }
     } catch (err) {
       if (this.closing || r.turn !== active) return;
+      active.protectedInput?.failed();
       this.handleActiveTurnError(agentId, r, active, err);
     }
   }
@@ -3454,11 +3475,18 @@ export class AgentRuntime {
     return turn;
   }
 
-  async steer(agentId: string, input: TurnInput) {
+  async steer(
+    agentId: string,
+    input: TurnInput,
+    options?: { protectedInput?: TurnStartMeta["protectedInput"]; verify?: () => void; expectedTurnId?: string },
+  ) {
+    const { protectedInput, verify } = options ?? {};
     const r = this.run(agentId);
     const active = r.turn;
     const session = r.session;
     if (!active?.dispatched || !session) throw new RuntimeError("not_running", "Agent is not currently running");
+    if (options?.expectedTurnId && active.turn.id !== options.expectedTurnId)
+      throw new RuntimeError("live_task_changed", "This task has moved to another turn.");
     if (active.stopTimer) throw new RuntimeError("busy", "Agent is stopping");
     if (!session.steer) throw new RuntimeError("unsupported", "This Agent does not support mid-turn steering");
     const agent = this.agent(agentId);
@@ -3467,6 +3495,8 @@ export class AgentRuntime {
     if (this.closing || r.turn !== active || r.session !== session || active.stopTimer) {
       throw new RuntimeError("not_running", "Agent is not currently running");
     }
+    protectedInput?.verify();
+    verify?.();
     // Record user steer message BEFORE invoking steer() so fast native deltas appear strictly after it.
     this.repo.write(() => {
       if (attachmentRefs?.length) this.attachments?.bindToAgent(agent.workspaceId, agentId, attachmentRefs);
@@ -3474,6 +3504,7 @@ export class AgentRuntime {
         agentId,
         {
           kind: "user_message",
+          ...(protectedInput ? { computerLiveInput: true } : {}),
           text: input.text,
           mentions: input.mentions,
           ...(attachmentRefs?.length ? { attachments: attachmentRefs } : {}),
@@ -3481,13 +3512,30 @@ export class AgentRuntime {
         active,
       );
     });
+    // Register before steer(), as an adapter may emit output before its ACK.
+    // Only the latest accepted steer and newer pending ones need to stay alive.
+    if (protectedInput) {
+      active.liveSteers ??= [];
+      active.liveSteers.push(protectedInput);
+    }
     try {
       await session.steer({
-        text: input.text,
+        text: protectedInput ? `${input.text}\n\n${protectedInput.context}` : input.text,
         mentions: input.mentions,
         ...(resolvedAttachments?.length ? { attachments: resolvedAttachments } : {}),
       });
+      if (protectedInput && active.liveSteers) {
+        const index = active.liveSteers.indexOf(protectedInput);
+        if (index > 0) active.liveSteers.splice(0, index);
+        protectedInput.sent();
+        return { agentId, turnId: active.turn.id };
+      }
     } catch (err) {
+      if (protectedInput && active.liveSteers) {
+        const index = active.liveSteers.indexOf(protectedInput);
+        if (index >= 0) active.liveSteers.splice(index, 1);
+        protectedInput.failed();
+      }
       if (!this.closing && r.turn === active) {
         const msg = err instanceof Error ? err.message : String(err);
         this.repo.write(() =>
@@ -6517,6 +6565,8 @@ export class AgentRuntime {
           this.commitSpeculativeFreshSession(agentId, target.targetTurn);
         }
         const kind = ev.type === "text.delta" ? "agent_message" : "reasoning";
+        if (!target.sub && kind === "agent_message" && ev.delta.trim())
+          (target.targetTurn.liveSteers?.at(-1) ?? target.targetTurn.protectedInput)?.responded();
         if (target.sub && kind === "agent_message" && ev.delta.trim().length > 0) {
           target.sub.producedMessage = true;
         }
@@ -6550,6 +6600,8 @@ export class AgentRuntime {
           this.commitSpeculativeFreshSession(agentId, target.targetTurn);
         }
         const kind = ev.type === "text.done" ? "agent_message" : "reasoning";
+        if (!target.sub && kind === "agent_message" && ev.text.trim())
+          (target.targetTurn.liveSteers?.at(-1) ?? target.targetTurn.protectedInput)?.responded();
         if (target.sub && kind === "agent_message" && ev.text.trim().length > 0) {
           target.sub.producedMessage = true;
         }
@@ -7239,6 +7291,9 @@ export class AgentRuntime {
       ...(restoredPendingSwitch ? { pendingExecutorSwitch: restoredPendingSwitch } : {}),
     });
     const agentExecutor = currentAgent.executor;
+    // Some native title generators send the entire thread (including screen
+    // images) in a separate inference. Keep the local text title for Live.
+    if (t.protectedInput || t.liveSteers) r.titleGenerateAttempted = true;
     const sessionForTitle =
       status === "completed" && !this.draining && !this.closing && !r.titleGenerateAttempted && r.session?.generateTitle
         ? r.session

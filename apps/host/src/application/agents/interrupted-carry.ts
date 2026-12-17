@@ -21,6 +21,16 @@ export interface PriorInterruptedCarryPlan {
   attachmentsToCarry: AttachmentRef[];
 }
 
+/** The protected frame belongs to a single Live run. The cancellation code
+ * also covers rejected sends saved before user messages carried this flag. */
+export function hasComputerLiveInput(items: readonly Item[]): boolean {
+  return items.some(
+    (item) =>
+      (item.kind === "user_message" && item.computerLiveInput) ||
+      (item.kind === "error" && item.code === "live_input_cancelled"),
+  );
+}
+
 function hasNativeTurnActivity(items: readonly Item[]): boolean {
   for (const item of items) {
     switch (item.kind) {
@@ -112,7 +122,7 @@ export function selectPriorInterruptedTurns(params: {
     if (prev.executor && prev.executor !== executor) break;
 
     const prevItems = itemsForTurn(prev.id);
-    if (hasSessionResetNote(prevItems)) break;
+    if (hasSessionResetNote(prevItems) || hasComputerLiveInput(prevItems)) break;
 
     const noNativeOutput = !hasNativeTurnActivity(prevItems);
     const wasExplicitlyUndelivered =

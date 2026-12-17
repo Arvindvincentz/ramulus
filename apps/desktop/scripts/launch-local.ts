@@ -1,12 +1,21 @@
-// First-class macOS LaunchServices dev launcher for a locally packaged signed `Ramulus.app`.
-// Launches via `open -n --env ... <Ramulus.app>` so macOS sets `Ramulus.app` as its OWN
-// Responsible Process and automatically inherits existing Developer ID (`dev.ramulus.desktop`)
-// Screen Recording & Accessibility TCC grants rather than attributing checks to the parent terminal.
-// Always isolates RAMULUS_HOME and RAMULUS_HOST_PORT (default 14317), never touching ~/.ramulus or port 4317.
+// Only macOS decides whether a privacy grant applies to a local build.
+// Launch through LaunchServices and check the running driver.
 import { execFileSync } from "node:child_process";
-import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import type { ComputerStatus } from "@ramulus/client";
 
 const desktopRoot = resolve(import.meta.dirname, "..");
 
@@ -90,6 +99,17 @@ function isSameOrInsidePath(candidate: string, parent: string, platform: NodeJS.
   const normCandidate = normalizeForCompare(candidate, platform);
   const normParent = normalizeForCompare(parent, platform);
   return normCandidate === normParent || normCandidate.startsWith(`${normParent}/`);
+}
+
+// Check the nearest existing ancestor before creating anything.
+function physicalPath(path: string): string {
+  const suffix: string[] = [];
+  let parent = path;
+  while (!lstatSync(parent, { throwIfNoEntry: false })) {
+    suffix.unshift(basename(parent));
+    parent = dirname(parent);
+  }
+  return join(realpathSync(parent), ...suffix);
 }
 
 function parsePort(raw: number | string | undefined): number {
@@ -198,12 +218,20 @@ export function resolveLaunchLocalConfig(
     throw new Error("--home must not be empty");
   }
   const home = resolve(rawHome ? expandTilde(rawHome, userHome) : join(tempRoot, "ramulus-local-dev"));
-  if (isSameOrInsidePath(home, productionHome, platform)) {
+  if (
+    isSameOrInsidePath(home, productionHome, platform) ||
+    isSameOrInsidePath(physicalPath(home), physicalPath(productionHome), platform)
+  ) {
     throw new Error(
       `Refusing to target production RAMULUS_HOME (${productionHome}); pass an isolated --home directory instead`,
     );
   }
 
+  for (const child of ["host", "host/token", "desktop", "host-service", "spaces", "tmp"]) {
+    if (lstatSync(join(home, child), { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`Refusing to launch with a linked ${child} in the isolated home`);
+    }
+  }
   const port = parsePort(options.port);
   const hostUrl = `http://127.0.0.1:${port}`;
   const hostName = parseHostName(options.name);
@@ -242,6 +270,16 @@ export function buildLaunchOpenArgs(config: ResolvedLaunchLocalConfig): string[]
     `RAMULUS_HOST_URL=${config.hostUrl}`,
     "--env",
     `RAMULUS_HOST_NAME=${config.hostName}`,
+    "--env",
+    "RAMULUS_LOCAL_PREVIEW=1",
+    "--env",
+    "RAMULUS_HOST_LISTEN=127.0.0.1",
+    "--env",
+    "RAMULUS_VAULT_FILE_ONLY=1",
+    "--env",
+    "RAMULUS_SKIP_SHELL_ENV=1",
+    "--env",
+    `TMPDIR=${join(config.home, "tmp")}`,
     config.appPath,
   ];
 }
@@ -308,8 +346,8 @@ export function formatLaunchLocalUsage(): string {
     "Usage: pnpm --filter @ramulus/desktop launch:local [options]",
     "",
     "Launches a locally built signed Ramulus.app via macOS LaunchServices (`open -n --env ...`)",
-    "in a 100% isolated RAMULUS_HOME and Host port so Ramulus.app runs as its own Responsible Process",
-    "and inherits existing Developer ID (`dev.ramulus.desktop`) Screen Recording & Accessibility TCC grants.",
+    "with its own home and loopback port. Verifies Host authentication and reports the driver's",
+    "Screen Recording and Accessibility permissions. macOS may require your approval.",
     "",
     "Options:",
     "  --home <dir>          Isolated RAMULUS_HOME directory (never ~/.ramulus)",
@@ -376,7 +414,7 @@ export function launchLocalMacApp(options: LaunchLocalRunnerOptions = {}): Launc
     );
   }
 
-  mkdirSync(config.home, { recursive: true, mode: 0o700 });
+  mkdirSync(join(config.home, "tmp"), { recursive: true, mode: 0o700 });
 
   let credsResult: InheritLiveCredentialsResult | null = null;
   if (config.inheritLiveCreds) {
@@ -395,7 +433,7 @@ export function launchLocalMacApp(options: LaunchLocalRunnerOptions = {}): Launc
   const runOpen =
     options.execOpen ??
     ((args: readonly string[]) => {
-      execFileSync("open", [...args], { stdio: "inherit" });
+      execFileSync("/usr/bin/open", [...args], { stdio: "inherit" });
     });
 
   log(`[launch-local] launching ${config.appPath} (home=${config.home}, port=${config.port}, name=${config.hostName})`);
@@ -411,6 +449,72 @@ export function launchLocalMacApp(options: LaunchLocalRunnerOptions = {}): Launc
   };
 }
 
+type PreviewStatus = Pick<ComputerStatus, "ready" | "connected" | "status" | "permissions">;
+
+async function createPreviewProbe(config: ResolvedLaunchLocalConfig) {
+  const { createLocalHostControl } = await import("@ramulus/host-service/client");
+  const { createHostClient } = await import("@ramulus/client/host-client");
+  const control = createLocalHostControl(join(config.appPath, "Contents/Resources/host/main.mjs"), {
+    RAMULUS_HOME: config.home,
+    RAMULUS_HOST_URL: config.hostUrl,
+  });
+  const executable = join(config.appPath, "Contents/MacOS/Ramulus");
+  return async (): Promise<PreviewStatus | null> => {
+    const owner = join(config.home, "desktop/computer-owner.pid");
+    if (!existsSync(owner)) return null;
+    const pid = readFileSync(owner, "utf8").trim();
+    if (!/^[1-9]\d*$/u.test(pid)) return null;
+    const running = execFileSync("/bin/ps", ["-p", pid, "-o", "comm="], { encoding: "utf8" }).trim();
+    if (realpathSync(running) !== realpathSync(executable)) return null;
+    // Verify the loopback listener's proof for this home before using its token.
+    const connection = await control.connection(true);
+    if (!connection.token || connection.baseUrl !== config.hostUrl) return null;
+    const client = createHostClient({ baseUrl: connection.baseUrl, token: connection.token });
+    return client.computer.status(AbortSignal.timeout(2000), { fresh: true });
+  };
+}
+
+export async function confirmLocalPreview(
+  probe: () => Promise<PreviewStatus | null>,
+  timeoutMs = 90_000,
+): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  let lastStatus: PreviewStatus | null = null;
+  do {
+    const status = await probe().catch(() => null);
+    if (status) lastStatus = status;
+    if (
+      status?.connected &&
+      status.ready &&
+      status.status === "ready" &&
+      status.permissions?.accessibility &&
+      status.permissions.screenRecording &&
+      !status.permissions.restartRequired
+    ) {
+      return "Host authenticated. Computer ready. Accessibility and Screen Recording are available.";
+    }
+    if (status?.connected && (status.status === "permissions-required" || status.status === "ready")) {
+      if (!status.permissions)
+        return "Host authenticated. Computer permissions could not be confirmed. Open Live to recheck.";
+      const missing = [
+        !status.permissions?.accessibility && "Accessibility",
+        !status.permissions?.screenRecording && "Screen Recording",
+      ].filter(Boolean);
+      const action = missing.length
+        ? `Review ${missing.join(" and ")} in System Settings → Privacy & Security.`
+        : "Refresh the Computer runtime in Ramulus.";
+      return `Host authenticated. Computer needs permission. ${action} Open Live to recheck.`;
+    }
+    if (Date.now() >= deadline) break;
+    await delay(350);
+  } while (Date.now() < deadline);
+  throw new Error(
+    lastStatus
+      ? `Host authenticated, but Computer is ${lastStatus.status}. Check the bundled driver.`
+      : "Could not confirm the preview process and authenticated Host. Check the isolated home, bundle and port.",
+  );
+}
+
 if (import.meta.main) {
   try {
     const parsed = parseLaunchLocalArgs(process.argv.slice(2));
@@ -418,7 +522,11 @@ if (import.meta.main) {
       console.log(formatLaunchLocalUsage());
       process.exit(0);
     }
-    launchLocalMacApp(parsed);
+    const result = launchLocalMacApp(parsed);
+    if (result.launched) {
+      const probe = await createPreviewProbe(result.config);
+      console.log(`[launch-local] ${await confirmLocalPreview(probe)}`);
+    }
   } catch (err) {
     console.error(`[launch-local] ${(err as Error).message}`);
     process.exit(1);

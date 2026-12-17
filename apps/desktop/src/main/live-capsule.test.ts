@@ -8,6 +8,7 @@ import {
 } from "./computer-live-safety.ts";
 import {
   buildLiveCapsuleHtml,
+  capsuleMaterial,
   computeLiveCapsulePosition,
   createLiveCapsuleController,
   LIVE_CAPSULE_HEIGHT,
@@ -36,12 +37,14 @@ interface MockBrowserWindowInstance {
   };
   isDestroyed: ReturnType<typeof vi.fn>;
   isVisible: ReturnType<typeof vi.fn>;
+  isFocused: ReturnType<typeof vi.fn>;
   on: ReturnType<typeof vi.fn>;
   once: ReturnType<typeof vi.fn>;
   show: ReturnType<typeof vi.fn>;
   showInactive: ReturnType<typeof vi.fn>;
   hide: ReturnType<typeof vi.fn>;
   focus: ReturnType<typeof vi.fn>;
+  setFocusable: ReturnType<typeof vi.fn>;
   destroy: ReturnType<typeof vi.fn>;
   loadURL: ReturnType<typeof vi.fn>;
   setPosition: ReturnType<typeof vi.fn>;
@@ -151,7 +154,9 @@ const mocks = vi.hoisted(() => {
       hide: vi.fn(() => {
         visible = false;
       }),
+      isFocused: vi.fn(() => true),
       focus: vi.fn(),
+      setFocusable: vi.fn(),
       destroy: vi.fn(() => {
         visible = false;
         destroyed = true;
@@ -182,6 +187,11 @@ const mocks = vi.hoisted(() => {
     createWindowMock,
   };
 });
+
+// Vitest stubs stylesheet imports, including ?raw. Exercise the same source as Vite.
+vi.mock("./live-capsule.css?raw", async () => ({
+  default: (await import("node:fs")).readFileSync(new URL("./live-capsule.css", import.meta.url), "utf8"),
+}));
 
 vi.mock("electron", () => ({
   BrowserWindow: class {
@@ -267,7 +277,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
         maximizable: false,
         fullscreenable: false,
         skipTaskbar: true,
-        hasShadow: true,
+        hasShadow: false,
         show: false,
         webPreferences: expect.objectContaining({
           preload: "/app/out/preload/index.cjs",
@@ -294,8 +304,8 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(win.focus).not.toHaveBeenCalled();
       expect(ctrl.isVisible()).toBe(true);
 
-      expect(LIVE_CAPSULE_WIDTH).toBe(468);
-      expect(LIVE_CAPSULE_HEIGHT).toBe(112);
+      expect(LIVE_CAPSULE_WIDTH).toBe(344);
+      expect(LIVE_CAPSULE_HEIGHT).toBe(78);
 
       // Bottom-center placement on primary display workArea (1440x875 starting at y=25, marginBottom=22).
       expect(win.setPosition).toHaveBeenCalledWith(
@@ -354,7 +364,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 486, y: 766 });
+      ).toEqual({ x: 548, y: 800 });
 
       // Secondary display workArea (1920x1080 starting at x=1440, y=0).
       expect(
@@ -363,16 +373,16 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 2166, y: 946 });
+      ).toEqual({ x: 2228, y: 980 });
 
       // Narrow display clamps cleanly to left margin while staying bottom-anchored.
       expect(
         computeLiveCapsulePosition({
-          workArea: { x: 0, y: 0, width: 420, height: 400 },
+          workArea: { x: 0, y: 0, width: 330, height: 400 },
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 12, y: 266 });
+      ).toEqual({ x: 12, y: 300 });
 
       // Ultra-short display clamps top cleanly below menu bar instead of clipping negative.
       expect(
@@ -381,7 +391,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 278, y: 35 });
+      ).toEqual({ x: 340, y: 35 });
 
       // Explicit marginBottom override.
       expect(
@@ -389,7 +399,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           workArea: { x: 0, y: 25, width: 1440, height: 875 },
           marginBottom: 30,
         }),
-      ).toEqual({ x: 486, y: 758 });
+      ).toEqual({ x: 548, y: 792 });
 
       // Legacy marginTop-only parameter remains compatible when passed explicitly.
       expect(
@@ -399,10 +409,234 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           height: LIVE_CAPSULE_HEIGHT,
           marginTop: 14,
         }),
-      ).toEqual({ x: 486, y: 39 });
+      ).toEqual({ x: 548, y: 39 });
     });
 
-    it("supports full show, updateState, voice level clamping, markEmergencyStopped, hide, destroy, and dispose lifecycle", () => {
+    it("follows separate light, dark and reduced-transparency settings even during editing", () => {
+      const ctrl = createLiveCapsuleController({
+        preloadPath: "/app/preload",
+        isQuitting: () => false,
+        onAction: vi.fn(),
+      });
+      ctrl.setTheme({ theme: "ramulus", darkTheme: "iris", glass: 65, darkGlass: 0 });
+      ctrl.show({ sessionId: "a", liveRunId: "r", canSubmit: true });
+      const w = mocks.windows[0]!;
+      const payload = () => w.webContents.send.mock.calls.at(-1)?.[1];
+      expect(payload()).toMatchObject({ material: { theme: "ramulus", glass: 65 } });
+      ctrl.focusInput();
+      mocks.nativeTheme.shouldUseDarkColors = true;
+      for (const fn of mocks.themeListeners) fn();
+      expect(payload()).toMatchObject({ dark: true, editing: true, material: { theme: "iris", glass: 0 } });
+      ctrl.setTheme({ theme: "paper", darkGlass: 72 });
+      expect(payload()).toMatchObject({ material: { theme: "paper", glass: 72 } });
+      expect(capsuleMaterial({ glass: 100 }, false, true).glass).toBe(0);
+      expect(capsuleMaterial({}, false, false).glass).toBe(30);
+      expect(w.focus).toHaveBeenCalledOnce();
+      expect(w.loadURL).toHaveBeenCalledOnce();
+      ctrl.dispose();
+    });
+    it("moves aside for a local window but stays put on a full-screen share", () => {
+      const workArea = { x: 0, y: 0, width: 1440, height: 900 };
+      expect(
+        computeLiveCapsulePosition({ workArea, avoidBounds: { x: 400, y: 600, width: 600, height: 300 } }),
+      ).toEqual({ x: 1084, y: 800 });
+      expect(computeLiveCapsulePosition({ workArea, avoidBounds: workArea })).toEqual({ x: 548, y: 800 });
+      expect(
+        sanitizeLiveCapsuleStatePatch({ avoidBounds: { ...workArea, x: Number.NaN } }).avoidBounds,
+      ).toBeUndefined();
+    });
+    it("keeps the composer anchored when opening tools, including after dragging to the top", () => {
+      const onAction = vi.fn();
+      let bounds = { x: 0, y: 0, width: LIVE_CAPSULE_WIDTH, height: LIVE_CAPSULE_HEIGHT };
+      const setBounds = vi.fn((next: Electron.Rectangle) => {
+        bounds = next;
+      });
+      const ctrl = createLiveCapsuleController({
+        preloadPath: "/app/preload",
+        isQuitting: () => false,
+        onAction,
+        BrowserWindowCtor: class {
+          constructor(opts: Electron.BrowserWindowConstructorOptions) {
+            Object.assign(this, mocks.createWindowMock(opts), {
+              getBounds: () => bounds,
+              setBounds,
+              setPosition: (x: number, y: number) => {
+                bounds = { ...bounds, x, y };
+              },
+            });
+          }
+        } as unknown as typeof Electron.BrowserWindow,
+      });
+      try {
+        const scope = { sessionId: "alpha", liveRunId: "run-1" };
+        ctrl.show({ ...scope, canSubmit: true, status: "guide" });
+        const w = mocks.windows[0]!;
+        const action = mocks.ipcHandlers.get(LIVE_CAPSULE_INTERNAL_CHANNELS.action)!;
+        const sender = { sender: w.webContents, senderFrame: w.webContents.mainFrame };
+        const menu = { ...scope, kind: "controls", open: true };
+        const bottom = bounds.y + bounds.height;
+        expect(action(sender, { ...menu, liveRunId: "retired" })).toBe(false);
+        expect(action(sender, { ...menu, open: 1 })).toBe(false);
+        expect(action(sender, menu)).toBe(true);
+        expect(bounds.y + bounds.height).toBe(bottom);
+        expect(bounds.height).toBe(202);
+        expect(onAction).not.toHaveBeenCalled();
+        expect(w.focus).not.toHaveBeenCalled();
+        ctrl.updateState({ transcript: "A short caption" });
+        expect(bounds.height).toBe(238);
+        expect(bounds.y + bounds.height).toBe(bottom);
+        ctrl.updateState({ voiceLevel: 0.5, transcript: "More text" });
+        expect(setBounds).toHaveBeenCalledTimes(2);
+        expect(action(sender, { ...menu, open: false })).toBe(true);
+        ctrl.updateState({ transcript: null });
+        expect(bounds.height).toBe(LIVE_CAPSULE_HEIGHT);
+        expect(bounds.y + bounds.height).toBe(bottom);
+        bounds = { ...bounds, x: 53, y: 44 };
+        expect(action(sender, menu)).toBe(true);
+        expect(bounds).toMatchObject({ x: 53, y: 44, height: 202 });
+        expect(w.webContents.send).toHaveBeenLastCalledWith(
+          LIVE_CAPSULE_INTERNAL_CHANNELS.statePush,
+          expect.objectContaining({ controlsOpen: true, below: true }),
+        );
+        expect(action(sender, { ...scope, kind: "toggle-submode", targetSubMode: "act" })).toBe(true);
+        expect(onAction).toHaveBeenCalledTimes(1);
+        expect(bounds).toMatchObject({ x: 53, y: 44, height: LIVE_CAPSULE_HEIGHT });
+        expect(action(sender, menu)).toBe(true);
+        ctrl.updateState({ status: "preempted" });
+        expect(bounds).toMatchObject({ x: 53, y: 44, height: LIVE_CAPSULE_HEIGHT });
+        expect(action(sender, menu)).toBe(false);
+        ctrl.updateState({ status: "act" });
+        expect(action(sender, menu)).toBe(true);
+        ctrl.applyEmergencyStop({
+          source: "live_capsule",
+          sessionId: "alpha",
+          reason: "stop",
+          triggeredAt: 3,
+          requestId: "r",
+          delivery: "pending",
+        });
+        expect(bounds).toMatchObject({ x: 53, y: 44, height: LIVE_CAPSULE_HEIGHT });
+        expect(action(sender, menu)).toBe(false);
+        expect(w.webContents.send).toHaveBeenLastCalledWith(
+          LIVE_CAPSULE_INTERNAL_CHANNELS.statePush,
+          expect.objectContaining({ controlsOpen: false, state: expect.objectContaining({ status: "stopping" }) }),
+        );
+      } finally {
+        ctrl.dispose();
+      }
+    });
+
+    it("holds drafts on timeout and ignores receipts from a different run", async () => {
+      vi.useFakeTimers();
+      const onAction = vi.fn();
+      const ctrl = createLiveCapsuleController({ preloadPath: "/app/preload", isQuitting: () => false, onAction });
+      try {
+        const scope = { sessionId: "alpha", liveRunId: "current" };
+        ctrl.show({ ...scope, canSubmit: true, status: "guide" });
+        const w = mocks.windows[0]!;
+        const action = mocks.ipcHandlers.get(LIVE_CAPSULE_INTERNAL_CHANNELS.action)!;
+        const source = { sender: w.webContents, senderFrame: w.webContents.mainFrame };
+        expect(ctrl.focusInput()).toBe(true);
+        const first = action(source, { ...scope, kind: "submit", text: "check this" });
+        const receipt = {
+          ...scope,
+          status: "accepted" as const,
+          submissionId: onAction.mock.calls[0]?.[0].submissionId,
+        };
+        ctrl.resolveSubmission({ ...receipt, liveRunId: "previous" });
+        vi.advanceTimersByTime(15_000);
+        await expect(first).resolves.toBe("unknown");
+        expect(ctrl.focusInput()).toBe(false);
+        ctrl.resolveSubmission({ ...receipt, submissionId: "not-mine", status: "discarded" });
+        expect(ctrl.focusInput()).toBe(false);
+        ctrl.resolveSubmission({ ...receipt, status: "discarded" });
+        expect(w.webContents.send).toHaveBeenLastCalledWith(
+          LIVE_CAPSULE_INTERNAL_CHANNELS.statePush,
+          expect.objectContaining({ submission: { ...receipt, status: "discarded" } }),
+        );
+        expect(ctrl.focusInput()).toBe(true);
+        ctrl.show({ ...scope, liveRunId: "new", canSubmit: true, status: "guide" });
+        ctrl.resolveSubmission(receipt);
+        expect(onAction).toHaveBeenCalledOnce();
+        expect(ctrl.getState().liveRunId).toBe("new");
+      } finally {
+        ctrl.dispose();
+        vi.useRealTimers();
+      }
+    });
+
+    it("dismisses only a confirmed stop, including without a Workbench update", () => {
+      vi.useFakeTimers();
+      const ctrl = createLiveCapsuleController({
+        preloadPath: "/app/out/preload/index.cjs",
+        platform: "darwin",
+        initialLocale: "en",
+        isQuitting: () => false,
+        onAction: vi.fn(),
+      });
+      try {
+        ctrl.show({ sessionId: "s-1", status: "guide" });
+        const first = {
+          source: "live_capsule" as const,
+          sessionId: "s-1",
+          triggeredAt: 1,
+          reason: "stop",
+          requestId: "one",
+        };
+        ctrl.applyEmergencyStop({ ...first, delivery: "pending" });
+        vi.advanceTimersByTime(2000);
+        expect(ctrl.isVisible()).toBe(true);
+        ctrl.applyEmergencyStop({ ...first, delivery: "unknown" });
+        vi.advanceTimersByTime(2000);
+        expect(ctrl.isVisible()).toBe(true);
+        const retry = { ...first, triggeredAt: 2, requestId: "two" };
+        ctrl.applyEmergencyStop({ ...retry, delivery: "pending" });
+        ctrl.applyEmergencyStop({ ...retry, delivery: "confirmed" });
+        vi.advanceTimersByTime(1200);
+        expect(ctrl.isVisible()).toBe(true);
+        ctrl.updateState({ status: "stopped" });
+        vi.advanceTimersByTime(400);
+        expect(ctrl.isVisible()).toBe(false);
+        ctrl.show({ sessionId: "s-1", status: "guide" });
+        ctrl.updateState({ status: "stopped" });
+        ctrl.show({ sessionId: "s-2", status: "act" });
+        vi.advanceTimersByTime(2000);
+        expect(ctrl.isVisible()).toBe(true);
+      } finally {
+        ctrl.dispose();
+        vi.useRealTimers();
+      }
+    });
+
+    it("restores only the original Electron window on explicit dismissal, never after a user blur", async () => {
+      const { BrowserWindow } = await import("electron");
+      const ctrl = createLiveCapsuleController({
+        preloadPath: "/app/preload",
+        isQuitting: () => false,
+        onAction: vi.fn(),
+      });
+      const scope = { sessionId: "a", liveRunId: "r" };
+      const previous = { focus: vi.fn(), isVisible: () => true, isDestroyed: () => false };
+      const focused = vi.fn().mockReturnValueOnce(previous).mockReturnValueOnce(null).mockReturnValueOnce(previous);
+      Object.assign(BrowserWindow, { getFocusedWindow: focused });
+      try {
+        ctrl.show({ ...scope, canSubmit: true, status: "guide" });
+        const win = mocks.windows[0]!;
+        const owner = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+        const action = mocks.ipcHandlers.get(LIVE_CAPSULE_INTERNAL_CHANNELS.action)!;
+        expect(ctrl.focusInput()).toBe(true);
+        action(owner, { kind: "dismiss", ...scope });
+        expect(previous.focus).toHaveBeenCalledOnce();
+        ctrl.focusInput();
+        for (const blur of win._listeners.get("blur") ?? []) blur();
+        expect(previous.focus).toHaveBeenCalledOnce();
+      } finally {
+        Reflect.deleteProperty(BrowserWindow, "getFocusedWindow");
+        ctrl.dispose();
+      }
+    });
+
+    it("supports full show, updateState, voice level clamping, scoped stops, hide, destroy, and dispose lifecycle", () => {
       const ctrl = createLiveCapsuleController({
         preloadPath: "/app/out/preload/index.cjs",
         platform: "darwin",
@@ -435,7 +669,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       });
       expect(win1.setPosition).toHaveBeenLastCalledWith(
         1440 + Math.round((1920 - LIVE_CAPSULE_WIDTH) / 2),
-        1080 - LIVE_CAPSULE_HEIGHT - 22,
+        1080 - LIVE_CAPSULE_HEIGHT - 36 - 22,
         false,
       );
       expect(win1.webContents.send).toHaveBeenLastCalledWith(
@@ -461,14 +695,21 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       for (const cb of mocks.themeListeners) cb();
       expect(win1.webContents.send).toHaveBeenCalledWith(LIVE_CAPSULE_INTERNAL_CHANNELS.themePush, true);
 
-      // Emergency stopped updates capsule state immediately
-      const stopped = ctrl.markEmergencyStopped("desktop_global_shortcut");
-      expect(stopped).toMatchObject({
-        status: "stopped",
-        voiceLevel: 0,
-        voiceActive: false,
-        label: "desktop_global_shortcut",
-      });
+      const emergency = {
+        source: "global_shortcut" as const,
+        reason: "desktop_global_shortcut",
+        sessionId: "all",
+        triggeredAt: 100,
+        requestId: "req-1",
+      };
+      ctrl.applyEmergencyStop({ ...emergency, delivery: "pending" });
+      expect(ctrl.getState()).toMatchObject({ status: "stopping", voiceLevel: 0, voiceActive: false });
+      ctrl.applyEmergencyStop({ ...emergency, requestId: "wrong", delivery: "confirmed" });
+      expect(ctrl.getState().status).toBe("stopping");
+      ctrl.applyEmergencyStop({ ...emergency, delivery: "confirmed" });
+      expect(ctrl.getState()).toMatchObject({ status: "stopped", voiceLevel: 0, voiceActive: false });
+      ctrl.applyEmergencyStop({ ...emergency, delivery: "unknown" });
+      expect(ctrl.getState().status).toBe("stopped");
 
       // Hide & re-show reuses existing window without reallocating
       ctrl.hide();
@@ -495,7 +736,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(() => ctrl.dispose()).not.toThrow();
     });
 
-    it("enforces sender-pinned IPC for capsule getState & actions and rejects untrusted senders", () => {
+    it("enforces sender-pinned IPC for capsule getState & actions and rejects untrusted senders", async () => {
       const onAction = vi.fn();
       const ctrl = createLiveCapsuleController({
         preloadPath: "/app/out/preload/index.cjs",
@@ -534,6 +775,42 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(actionHandler?.(trustedEvent, { kind: "toggle-submode", targetSubMode: "invalid" })).toBe(false);
       expect(actionHandler?.(trustedEvent, { kind: "shell-exec" })).toBe(false);
       expect(onAction).toHaveBeenCalledTimes(3);
+
+      const scoped = { sessionId: "live-42", liveRunId: "run-1" };
+      expect(ctrl.focusInput()).toBe(false);
+      ctrl.updateState({ ...scoped, canSubmit: true, canTalk: true });
+      expect(win.focus).not.toHaveBeenCalled();
+      expect(actionHandler?.(trustedEvent, { kind: "edit", ...scoped })).toBe(true);
+      expect(win.setFocusable).toHaveBeenCalledWith(true);
+      expect(win.focus).toHaveBeenCalledOnce();
+      const submit = { kind: "submit", ...scoped, text: "Move the legend" };
+      expect(actionHandler?.(trustedEvent, { ...submit, liveRunId: "stale" })).toBe(false);
+      expect(actionHandler?.(trustedEvent, { ...submit, sessionId: "other" })).toBe(false);
+      expect(actionHandler?.(trustedEvent, { ...submit, text: " " })).toBe(false);
+      const receipt = actionHandler?.(trustedEvent, submit);
+      const submissionId = onAction.mock.calls.at(-1)?.[0]?.submissionId;
+      expect(submissionId).toMatch(/^[a-f0-9]{32}$/);
+      expect(onAction).toHaveBeenLastCalledWith({ ...submit, submissionId });
+      ctrl.resolveSubmission({ ...scoped, submissionId: "stale", status: "accepted" });
+      ctrl.resolveSubmission({ ...scoped, liveRunId: "old", submissionId, status: "accepted" });
+      expect(actionHandler?.(trustedEvent, submit)).toBe(false);
+      ctrl.resolveSubmission({ ...scoped, submissionId, status: "accepted" });
+      await expect(receipt).resolves.toBe("accepted");
+      expect(actionHandler?.(trustedEvent, { kind: "dismiss", ...scoped })).toBe(true);
+      expect(win.setFocusable).toHaveBeenLastCalledWith(false);
+      expect(actionHandler?.(trustedEvent, submit)).toBe(false);
+      expect(actionHandler?.(trustedEvent, { kind: "microphone", ...scoped })).toBe(true);
+      expect(win.focus).toHaveBeenCalledOnce();
+      ctrl.applyEmergencyStop({
+        source: "live_capsule",
+        sessionId: "live-42",
+        delivery: "pending",
+        requestId: "req-2",
+        triggeredAt: 3,
+        reason: "stop",
+      });
+      expect(ctrl.focusInput()).toBe(false);
+      expect(actionHandler?.(trustedEvent, { kind: "microphone", ...scoped })).toBe(false);
 
       // Foreign WebContents and subframes are rejected with untrusted sender
       expect(() => getStateHandler?.({ sender: {}, senderFrame: win.webContents.mainFrame })).toThrow(
@@ -589,7 +866,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
   });
 
   describe("buildLiveCapsuleHtml bilingual liquid-glass rendering, whisper pill, accessibility, and strict CSP", () => {
-    it("renders English and Simplified Chinese liquid-glass capsule UI with organic orb, whisper subtitle pill, segmented controls, and valid inline script", () => {
+    it("renders the localized single capsule with a persistent context row and labeled mode menu", () => {
       const enHtml = buildLiveCapsuleHtml({
         dark: false,
         nonce: "capsuleNonceEn1",
@@ -603,29 +880,37 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       });
       expect(enHtml).toContain('lang="en"');
       expect(enHtml).toContain('data-appearance="light"');
-      expect(enHtml).toContain("height: 56px");
-      expect(enHtml).toContain("border-radius: 9999px");
+      expect(enHtml).toContain('id="summary"');
+      expect(enHtml).toContain('class="composer"');
+      expect(enHtml).not.toContain('class="glass detail"');
+      expect(enHtml).toContain('id="label-handoff">Move to Background</span>');
+      expect(enHtml).toContain('id="controls" class="glass" role="group" aria-label="Live mode" hidden');
+      expect(enHtml).toContain('id="field"');
+      expect(enHtml).toContain('aria-controls="controls"');
+      expect(enHtml).toContain('data-theme="neutral"');
       expect(enHtml).toContain("prefers-reduced-motion: reduce");
       expect(enHtml).toContain("prefers-reduced-transparency: reduce");
       expect(enHtml).toContain("default-src 'none'");
       expect(enHtml).toContain("script-src 'nonce-capsuleNonceEn1'");
       expect(enHtml).toContain("connect-src 'none'");
-      expect(enHtml).toContain('class="orb"');
-      expect(enHtml).toContain('class="whisper"');
+      expect(enHtml).toContain('id="wave"');
+      expect(enHtml).toMatch(/id="btn-mic"[^>]*aria-pressed="false"/);
+      expect(buildLiveCapsuleHtml({ nonce: "openMic", dark: true, initialState: { micOpen: true } })).toMatch(
+        /id="btn-mic"[^>]*aria-pressed="true"/,
+      );
+      expect(enHtml).toContain('id="caption"');
       expect(enHtml).toContain('data-visible="true"');
       expect(enHtml).toContain("Click the network tab to inspect requests");
       expect(enHtml).toContain(">Guide<");
       expect(enHtml).toContain(">Act<");
-      expect(enHtml).toContain(">Gemini Live<");
-      expect(enHtml).toContain('role="meter"');
-      expect(enHtml).toContain('id="btn-toggle-submode"');
-      expect(enHtml).toContain('data-action="toggle-submode"');
+      expect(enHtml).toContain('"providerLabel":"Gemini Live"');
+      expect(enHtml).toContain('id="controls"');
       expect(enHtml).toContain('id="btn-handoff-bg"');
       expect(enHtml).toContain('data-action="handoff-bg"');
       expect(enHtml).toContain("Move session to Background mode");
       expect(enHtml).toContain('id="btn-emergency-stop"');
       expect(enHtml).toContain('data-action="emergency-stop"');
-      expect(enHtml).toContain("Emergency Stop (Esc × 2)");
+      expect(enHtml).toContain("Stop this session");
       // True-circle stop button carries only an icon (no noisy text/kbd inside the button).
       const stopBtnMatch = /<button[^>]*id="btn-emergency-stop"[^>]*>([\s\S]*?)<\/button>/.exec(enHtml);
       expect(stopBtnMatch?.[1]).toContain("<svg");
@@ -648,13 +933,14 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(zhHtml).toContain('data-status="preempted"');
       expect(zhHtml).toContain('data-visible="false"');
       expect(zhHtml).toContain(">已让权<");
-      expect(zhHtml).toContain(">Esc×2 随时停<");
+      expect(zhHtml).toContain(">当前会话<");
       expect(zhHtml).toContain(">指路<");
       expect(zhHtml).toContain(">动手<");
+      expect(zhHtml).toContain(">转入后台<");
       expect(zhHtml).toContain("正在引导");
       expect(zhHtml).toContain("正在操作");
       expect(zhHtml).toContain("将会话转入后台模式");
-      expect(zhHtml).toContain("紧急停止（Esc × 2）");
+      expect(zhHtml).toContain("急停当前会话");
       expect(zhHtml).toContain("已急停");
 
       const zhScript = /<script nonce="capsuleNonceZh2">([\s\S]*?)<\/script>/.exec(zhHtml);
@@ -665,7 +951,14 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
 
   describe("ComputerLiveSafetyController global emergency stop (#T5)", () => {
     it("registers default CommandOrControl+Shift+., rebinds cleanly, triggers Host emergencyStop + broadcast, and cleans up on dispose", async () => {
-      const invokeEmergencyStop = vi.fn(async () => ({ stoppedCount: 2 }));
+      const invokeEmergencyStop = vi.fn(
+        async (sessionId: string, _reason: string, _signal: AbortSignal, requestId: string) => ({
+          stoppedCount: sessionId === "all" ? 2 : 1,
+          requestId,
+          sessionId,
+          state: "stopped" as const,
+        }),
+      );
       const onTriggered = vi.fn();
       const callbacks = new Map<string, () => void>();
       const gs = {
@@ -718,7 +1011,12 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(osCallback).toBeTypeOf("function");
       osCallback?.();
 
-      expect(invokeEmergencyStop).toHaveBeenCalledWith("all", DESKTOP_GLOBAL_EMERGENCY_STOP_REASON);
+      expect(invokeEmergencyStop).toHaveBeenCalledWith(
+        "all",
+        DESKTOP_GLOBAL_EMERGENCY_STOP_REASON,
+        expect.any(AbortSignal),
+        expect.any(String),
+      );
       expect(onTriggered).toHaveBeenCalledWith(
         expect.objectContaining({
           sessionId: "all",
@@ -729,13 +1027,20 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       );
 
       // Direct trigger returns full outcome
-      const outcome = await safety.trigger("live_capsule", "live_capsule_emergency_stop");
+      const outcome = await safety.trigger("live_capsule", "live_capsule_emergency_stop", "cs-live");
+      expect(invokeEmergencyStop).toHaveBeenLastCalledWith(
+        "cs-live",
+        "live_capsule_emergency_stop",
+        expect.any(AbortSignal),
+        outcome.payload.requestId,
+      );
       expect(outcome).toMatchObject({
         ok: true,
-        stoppedCount: 2,
+        stoppedCount: 1,
         error: null,
         payload: expect.objectContaining({
-          sessionId: "all",
+          sessionId: "cs-live",
+          delivery: "confirmed",
           reason: "live_capsule_emergency_stop",
           source: "live_capsule",
         }),
@@ -746,6 +1051,64 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(gs.unregister).toHaveBeenLastCalledWith("CommandOrControl+Shift+Escape");
       expect(safety.registeredShortcut()).toBeNull();
       expect(() => safety.dispose()).not.toThrow();
+    });
+
+    it.each(["legacy", "scope", "request", "partial", "empty"] as const)(
+      "treats a %s Host reply as unconfirmed",
+      async (kind) => {
+        const onSettled = vi.fn();
+        const safety = createComputerLiveSafetyController({
+          globalShortcut: null,
+          invokeEmergencyStop: async (sessionId, _reason, _signal, requestId) =>
+            kind === "legacy"
+              ? { stoppedCount: 1 }
+              : {
+                  sessionId: kind === "scope" ? "another" : sessionId,
+                  requestId: kind === "request" ? "old" : requestId,
+                  stoppedCount: kind === "empty" ? 0 : 1,
+                  state: kind === "partial" ? "unconfirmed" : "stopped",
+                },
+          onEmergencyStopTriggered: vi.fn(),
+          onEmergencyStopSettled: onSettled,
+        });
+        const result = await safety.trigger("live_capsule", "stop", "live-1");
+        expect(result.ok).toBe(false);
+        expect(onSettled).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ sessionId: "live-1", delivery: "unknown" }),
+        );
+      },
+    );
+
+    it("times out Host discovery, never dispatches late and does not mark an old response successful", async () => {
+      vi.useFakeTimers();
+      try {
+        const settled = vi.fn();
+        const send = vi.fn();
+        let unblock!: () => void;
+        const delay = new Promise<void>((resolve) => {
+          unblock = resolve;
+        });
+        const safety = createComputerLiveSafetyController({
+          globalShortcut: null,
+          invokeEmergencyStop: async (sessionId, _reason, signal, requestId) => {
+            await delay;
+            signal.throwIfAborted();
+            send();
+            return { sessionId, requestId, state: "stopped", stoppedCount: 1 };
+          },
+          onEmergencyStopTriggered: vi.fn(),
+          onEmergencyStopSettled: settled,
+        });
+        const stop = safety.trigger("live_capsule", "stop", "live-one");
+        await vi.advanceTimersByTimeAsync(2501);
+        expect((await stop).payload.delivery).toBe("unknown");
+        unblock();
+        await Promise.resolve();
+        expect(send).not.toHaveBeenCalled();
+        expect(settled).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("handles shortcut registration conflicts and OS throws without throwing and preserves prior working shortcut", () => {
@@ -794,16 +1157,19 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
 
     it("broadcasts immediately and never rejects when local Host emergencyStop fails", async () => {
       const onTriggered = vi.fn();
+      const onSettled = vi.fn();
       const safety = createComputerLiveSafetyController({
         globalShortcut: { register: () => true, unregister: () => {} },
         invokeEmergencyStop: vi.fn(async () => {
           throw new Error("local_host_offline");
         }),
         onEmergencyStopTriggered: onTriggered,
+        onEmergencyStopSettled: onSettled,
       });
 
       const outcome = await safety.trigger("global_shortcut", DESKTOP_GLOBAL_EMERGENCY_STOP_REASON);
       expect(onTriggered).toHaveBeenCalledTimes(1);
+      expect(onSettled).toHaveBeenCalledWith({ ...outcome.payload, delivery: "unknown" });
       expect(outcome).toMatchObject({
         ok: false,
         stoppedCount: 0,
@@ -862,9 +1228,11 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(call).toBeDefined();
       const bridge = call![1] as RamulusDesktopBridge;
       expect(Object.keys(bridge.computerLive).sort()).toEqual([
+        "getLaunchShortcut",
         "hideCapsule",
         "onCapsuleAction",
         "onEmergencyStop",
+        "resolveCapsuleSubmission",
         "setEmergencyShortcut",
         "showCapsule",
         "updateCapsuleState",

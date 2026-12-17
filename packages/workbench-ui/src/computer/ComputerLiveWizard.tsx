@@ -88,8 +88,13 @@ export function openComputerLiveWizard(
   );
 }
 
-function formatShortcutForKbd(shortcut: string): string {
-  return shortcut.replace(/CommandOrControl/gi, "Mod");
+export function formatShortcutForKbd(shortcut: string): string {
+  // Kbd adapts canonical shortcut glyphs to the current platform.
+  return shortcut
+    .replace(/(?:CommandOrControl|CmdOrCtrl|Command|Cmd)\+/gi, "⌘")
+    .replace(/(?:Control|Ctrl)\+/gi, "⌃")
+    .replace(/(?:Alt|Option)\+/gi, "⌥")
+    .replace(/Shift\+/gi, "⇧");
 }
 
 export function ComputerLiveWizard({ close, settings, onConfirm }: ComputerLiveWizardProps) {

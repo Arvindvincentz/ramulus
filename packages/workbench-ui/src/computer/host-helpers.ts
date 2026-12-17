@@ -1,7 +1,15 @@
 // Shared multi-Host resolution and capability checks
 // for both the dedicated Computer destination and Workbench split-pane Computer tabs.
-import type { ComputerClient, HostSourceSummary, HostStore } from "@ramulus/client";
-import type { ComputerSession } from "@ramulus/core";
+import { type ComputerClient, HostRequestError, type HostSourceSummary, type HostStore } from "@ramulus/client";
+import { type ComputerSession, splitHostScope } from "@ramulus/core";
+import { formatUserError } from "../errors.ts";
+import type { T } from "../i18n.tsx";
+
+/** A failed gateway check can contain proxy diagnostics instead of a user-facing message. */
+export function computerReadError(err: unknown, t: T) {
+  if (err instanceof HostRequestError && [502, 503, 504].includes(err.status)) return t("err.serviceUnavailable");
+  return formatUserError(err, t);
+}
 
 /** Returns a Host-scoped ComputerClient (preserving scoped session IDs in multi-Host directories). */
 export function getComputerClientForHost(host: HostStore, hostKey?: string | null): ComputerClient {
@@ -29,6 +37,13 @@ export function getHostSourceForSession(
   }
   const sources = host.getState().hostSources ?? [];
   return sources.find((s) => s.local) ?? sources[0];
+}
+
+/** An expired paired-session identifier must never fall back to a local card. */
+export function computerSessionOwnerKey(host: HostStore, session: ComputerSession) {
+  const { sourceKey } = splitHostScope(session.id);
+  if (sourceKey) return host.getState().hostSources?.find((s) => s.reference === sourceKey)?.key ?? null;
+  return getHostSourceForSession(host, session)?.key ?? (host.directory ? null : "local");
 }
 
 /** Whether the paired DeviceGrant (or local operator) allows viewing active Computer streams on this Host. */

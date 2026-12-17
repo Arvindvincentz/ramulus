@@ -439,6 +439,9 @@ export type ComputerLiveOverlayUpsertRequest = z.infer<typeof ComputerLiveOverla
 
 export const ComputerLiveModeTransferRequest = z.object({
   mode: ComputerSessionMode,
+  expectedTargetId: z.string().min(1).max(160).optional(),
+  expectedLiveRunId: Id.optional(),
+  expectedPid: z.number().int().positive().optional(),
   liveSubMode: ComputerLiveSubMode.optional(),
   targetId: z.string().min(1).max(160).optional(),
   reason: z.string().max(256).optional(),
@@ -476,8 +479,23 @@ export const ComputerLiveRunnerStartRequest = z.object({
 });
 export type ComputerLiveRunnerStartRequest = z.infer<typeof ComputerLiveRunnerStartRequest>;
 
+/** A supplemental text turn on the original realtime connection. */
+export const ComputerLiveInstruction = z.object({
+  liveRunId: Id,
+  commandId: Id,
+  text: z.string().trim().min(1).max(4000),
+});
+export type ComputerLiveInstruction = z.infer<typeof ComputerLiveInstruction>;
+
+const LiveTiming = z.object({
+  samples: z.number().int().positive(),
+  p50Ms: z.number().nonnegative(),
+  p95Ms: z.number().nonnegative(),
+});
+
 export const ComputerLiveRunnerStatus = z.object({
   sessionId: Id,
+  liveRunId: Id.optional(),
   running: z.boolean(),
   state: ComputerLiveRunnerState,
   requestedProvider: ComputerLiveRunnerProvider.nullable(),
@@ -487,10 +505,34 @@ export const ComputerLiveRunnerStatus = z.object({
   activeKeySlot: z.enum(["primary", "fallback", "none"]).optional(),
   startedAt: z.number().nullable(),
   lastFrameSeq: z.number().int().nonnegative().nullable(),
+  // Older Hosts only report the two *Sent counters. Consumption by a model
+  // is distinct from local capture and successful transport writes.
+  framesCaptured: z.number().int().nonnegative().optional(),
+  framesDropped: z.number().int().nonnegative().optional(),
+  captureFailures: z.number().int().nonnegative().optional(),
+  sendFailures: z.number().int().nonnegative().optional(),
+  audioChunksReturned: z.number().int().nonnegative().optional(),
+  audioChunksReceived: z.number().int().nonnegative().optional(),
+  instructionsSent: z.number().int().nonnegative().optional(),
+  responsesReceived: z.number().int().nonnegative().optional(),
+  lastCaptureMs: z.number().nonnegative().optional(),
+  firstFeedbackMs: z.number().nonnegative().optional(),
+  /** Up to 64 recent samples per series. Missing series have no measurement. */
+  timings: z
+    .object({
+      capture: LiveTiming.optional(),
+      feedback: LiveTiming.optional(),
+      changedFrame: LiveTiming.optional(),
+      interrupt: LiveTiming.optional(),
+      tool: LiveTiming.optional(),
+    })
+    .optional(),
+  toolFailures: z.number().int().nonnegative().optional(),
   framesSent: z.number().int().nonnegative(),
   audioChunksSent: z.number().int().nonnegative(),
   actionsExecuted: z.number().int().nonnegative(),
   lastTranscript: z.string().nullable(),
+  lastAssistantText: z.string().nullable().optional(),
   lastError: z.string().nullable(),
 });
 export type ComputerLiveRunnerStatus = z.infer<typeof ComputerLiveRunnerStatus>;
@@ -689,6 +731,31 @@ export const ComputerPendingApproval = z.object({
   requestedAt: z.number(),
 });
 export type ComputerPendingApproval = z.infer<typeof ComputerPendingApproval>;
+
+/** Legacy Hosts return only a count. A scoped acknowledgement additionally
+ * identifies the request and the exact Host-local target it has stopped. */
+export const ComputerEmergencyStopResult = z.object({
+  stoppedCount: z.number().int().nonnegative(),
+  requestId: z.string().min(1).max(128).optional(),
+  sessionId: Id.optional(),
+  state: z.enum(["stopped", "unconfirmed"]).optional(),
+});
+export type ComputerEmergencyStopResult = z.infer<typeof ComputerEmergencyStopResult>;
+
+export function computerStopConfirmed(
+  result: ComputerEmergencyStopResult | undefined,
+  sessionId: string,
+  requestId: string,
+): boolean {
+  return Boolean(
+    requestId &&
+      result?.requestId === requestId &&
+      result.sessionId === sessionId &&
+      result.state === "stopped" &&
+      Number.isSafeInteger(result.stoppedCount) &&
+      (sessionId === "all" ? result.stoppedCount >= 0 : result.stoppedCount === 1),
+  );
+}
 
 export const ComputerSession = z.object({
   id: Id,
@@ -1081,6 +1148,31 @@ export const ComputerControlBatchResult = z.object({
 export type ComputerControlBatchResult = z.infer<typeof ComputerControlBatchResult>;
 
 export const ComputerControlEnvelope = z.discriminatedUnion("type", [
+  // Private duplex audio on the authenticated Computer connection. A channel
+  // exists only for one operator, media subscriber and Live generation.
+  z.object({ type: z.literal("live.audio.open"), liveRunId: Id, channelId: Id }),
+  z.object({ type: z.literal("live.audio.close"), liveRunId: Id, channelId: Id }),
+  z.object({
+    type: z.literal("live.audio.input"),
+    liveRunId: Id,
+    channelId: Id,
+    seq: z.number().int().nonnegative(),
+    pcm16: z.string().min(4).max(8192),
+  }),
+  z.object({
+    type: z.literal("live.audio.output"),
+    liveRunId: Id,
+    channelId: Id,
+    seq: z.number().int().nonnegative(),
+    pcm16: z.string().min(4).max(8192),
+    sampleRateHz: z.number().int().min(8000).max(48000),
+  }),
+  z.object({
+    type: z.literal("live.audio.state"),
+    liveRunId: Id,
+    channelId: Id,
+    state: z.enum(["ready", "clear", "closed", "denied"]),
+  }),
   z.object({ type: z.literal("stream.ping"), id: z.number().int().nonnegative() }),
   z.object({ type: z.literal("stream.pong"), id: z.number().int().nonnegative() }),
   z.object({
@@ -1330,6 +1422,8 @@ export const ComputerLiveSettings = z
     enabled: z.boolean().default(false),
     defaultSubMode: ComputerLiveSubMode.default("guide"),
     clickPacing: ComputerClickPacing.default("instant"),
+    /** Operator-selected spacing for consecutive automatic actions. Omitted by older Hosts. */
+    actionSpeed: z.enum(["slow", "normal", "fast"]).optional(),
     globalEmergencyShortcut: z.string().min(1).max(64).default("CommandOrControl+Shift+."),
     doubleEscEmergencyStop: z.boolean().default(true),
     physicalPreemptThresholdPx: z.number().int().min(4).max(128).default(16),
@@ -1546,6 +1640,7 @@ export const ComputerRoutes = {
   bargeIn: (id: string) => `${session(id)}/barge-in`,
   aiVisionFrame: (id: string) => `${session(id)}/ai-frame`,
   liveLoopStart: (id: string) => `${session(id)}/live-loop/start`,
+  liveLoopInstruction: (id: string) => `${session(id)}/live-loop/instruction`,
   liveLoopStop: (id: string) => `${session(id)}/live-loop/stop`,
   liveLoopStatus: (id: string) => `${session(id)}/live-loop`,
   liveCredentials: `${base}/live-credentials`,

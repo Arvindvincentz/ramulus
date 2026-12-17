@@ -609,7 +609,14 @@ const ownerKeys = [
   "scopeId",
 ] as const;
 
-const inputResourceKeys = new Set([...resourceKeys, "fromTurnId", "upToTurnId", "itemId"]);
+const inputResourceKeys = new Set([
+  ...resourceKeys,
+  "fromTurnId",
+  "upToTurnId",
+  "itemId",
+  "computerSessionId",
+  "computerBackgroundTurnId",
+]);
 
 function mapResourceFields(
   value: Record<string, unknown>,
@@ -3956,6 +3963,43 @@ export function createHostDirectoryStore(
     };
   }
 
+  // A scoped ID must never turn into a Host-wide command, even if its
+  // decoded local component happens to be the reserved "all" route.
+  async function stopOneComputerSession(
+    sessionId: string,
+    reason: string | undefined,
+    signal: AbortSignal | undefined,
+    requestId: string | undefined,
+    owner?: Entry,
+  ) {
+    const resolved =
+      owner && !sessionId.includes("~")
+        ? { entry: owner, computer: owner.store.client.computer, sessionId }
+        : resolveComputerSession(sessionId);
+    const raw = resolved.sessionId;
+    if (
+      !raw ||
+      raw === "all" ||
+      (owner && owner !== resolved.entry) ||
+      !resolved.entry.enabled ||
+      entries.get(resolved.entry.key) !== resolved.entry
+    ) {
+      throw new HostRequestError(404, "host_resource_missing", "Original Host or device authorization was not found");
+    }
+    const result = await resolved.computer.emergencyStop(raw, reason, signal, requestId);
+    if (!requestId) return result;
+    if (
+      result.sessionId !== raw ||
+      entries.get(resolved.entry.key) !== resolved.entry ||
+      !resolved.entry.enabled ||
+      (sessionId.includes("~") &&
+        sourceId(resolved.entry.store.getState(), resolved.entry.binding) !== sessionId.split("~")[0])
+    ) {
+      return { stoppedCount: result.stoppedCount, state: "unconfirmed" as const };
+    }
+    return { ...result, sessionId };
+  }
+
   function scopedComputerForEntry(entry: Entry): ComputerClient {
     const cached = entryComputerCache.get(entry);
     if (cached) return cached;
@@ -4026,10 +4070,9 @@ export function createHostDirectoryStore(
         const { target, rawId } = unwrapForEntry(sessionId);
         await target.releaseControl(rawId, leaseId, signal);
       },
-      async emergencyStop(sessionId = "all", reason, signal) {
-        if (sessionId === "all") return raw.emergencyStop("all", reason, signal);
-        const { target, rawId } = unwrapForEntry(sessionId);
-        return target.emergencyStop(rawId, reason, signal);
+      async emergencyStop(sessionId = "all", reason, signal, requestId) {
+        if (sessionId === "all") return raw.emergencyStop("all", reason, signal, requestId);
+        return stopOneComputerSession(sessionId, reason, signal, requestId, entry);
       },
       async inspect(sessionId, opts, signal) {
         const { target, rawId } = unwrapForEntry(sessionId);
@@ -4163,6 +4206,12 @@ export function createHostDirectoryStore(
           throw new HostRequestError(501, "unsupported", "Live runner loop is not supported by this Host");
         }
         const res = await target.startLiveLoop(rawId, req, signal);
+        return src ? { ...res, sessionId: scoped(src, res.sessionId) } : res;
+      },
+      async sendLiveInstruction(sessionId, input, signal) {
+        const { target, rawId, src } = unwrapForEntry(sessionId);
+        if (!target.sendLiveInstruction) throw new HostRequestError(501, "unsupported", "Live text is unavailable.");
+        const res = await target.sendLiveInstruction(rawId, input, signal);
         return src ? { ...res, sessionId: scoped(src, res.sessionId) } : res;
       },
       async stopLiveLoop(sessionId, signal) {
@@ -4378,11 +4427,11 @@ export function createHostDirectoryStore(
       const resolved = resolveComputerSession(sessionId);
       await resolved.computer.releaseControl(resolved.sessionId, leaseId, signal);
     },
-    async emergencyStop(sessionId = "all", reason, signal) {
-      if (sessionId !== "all") {
-        const resolved = resolveComputerSession(sessionId);
-        return resolved.computer.emergencyStop(resolved.sessionId, reason, signal);
-      }
+    async emergencyStop(sessionId = "all", reason, signal, requestId) {
+      if (sessionId !== "all") return stopOneComputerSession(sessionId, reason, signal, requestId);
+      // A per-Host receipt has no valid combined scope. Callers requesting
+      // one must use the intended Host's directory client.
+      if (requestId) throw new HostRequestError(400, "invalid_input", "Choose a Host for this stop request");
       const liveEntries = [...entries.values()].filter(
         (e) => e.enabled && (e === local || e.store.getState().connection === "live"),
       );
@@ -4524,6 +4573,13 @@ export function createHostDirectoryStore(
         throw new HostRequestError(501, "unsupported", "Live runner loop is not supported by this Host");
       }
       const res = await resolved.computer.startLiveLoop(resolved.sessionId, req, signal);
+      return resolved.source ? { ...res, sessionId: scoped(resolved.source, res.sessionId) } : res;
+    },
+    async sendLiveInstruction(sessionId, input, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      if (!resolved.computer.sendLiveInstruction)
+        throw new HostRequestError(501, "unsupported", "Live text is unavailable.");
+      const res = await resolved.computer.sendLiveInstruction(resolved.sessionId, input, signal);
       return resolved.source ? { ...res, sessionId: scoped(resolved.source, res.sessionId) } : res;
     },
     async stopLiveLoop(sessionId, signal) {

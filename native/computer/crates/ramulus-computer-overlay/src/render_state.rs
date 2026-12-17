@@ -210,6 +210,7 @@ pub struct RenderStateCore {
     pub effects_capable: bool,
     /// Thread-safe live desktop annotations scoped to this render state.
     pub annotations: crate::AnnotationRegistry,
+    pub annotation_target: Option<crate::AnnotationTarget>,
 }
 
 impl RenderStateCore {
@@ -273,6 +274,7 @@ impl RenderStateCore {
             key_chip: None,
             effects_capable: true,
             annotations: crate::AnnotationRegistry::new(),
+            annotation_target: None,
         }
     }
 
@@ -1133,8 +1135,15 @@ impl RenderStateCore {
             OverlayCommand::UpsertAnnotations {
                 session_id,
                 geometry_epoch,
+                target,
                 items,
-            } => self.annotations.upsert(&session_id, geometry_epoch, items) > 0,
+            } => {
+                if self.annotation_target != target {
+                    self.annotations.clear(&session_id, None);
+                    self.annotation_target = target;
+                }
+                self.annotations.upsert(&session_id, geometry_epoch, items) > 0
+            }
             OverlayCommand::ClearAnnotations { session_id, ids } => {
                 self.annotations.clear(&session_id, ids.as_deref()) > 0
             }

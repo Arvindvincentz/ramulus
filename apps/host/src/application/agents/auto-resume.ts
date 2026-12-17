@@ -34,6 +34,7 @@ import type { Repo } from "../../storage/repo.ts";
 import type { NotificationService } from "../notifications.ts";
 import type { Scheduler } from "../scheduling/scheduler.ts";
 import type { Executors } from "./executors.ts";
+import { hasComputerLiveInput } from "./interrupted-carry.ts";
 import type { AgentRuntime } from "./runtime.ts";
 
 export interface AutoResumeOverrides extends Partial<AutoResumeSettings> {
@@ -617,6 +618,9 @@ export class AutoResumeCoordinator {
     if (agent.autoResumeState?.rootTurnId === rootTurnId && agent.autoResumeState.status === "cancelled") {
       return { kind: "none" };
     }
+
+    // Neither a replay nor an automatic continuation can restore a Live grant.
+    if (hasComputerLiveInput(this.repo.itemsForTurns(agent.id, [turn.id], false))) return { kind: "none" };
 
     // Classify tier.
     const originalRun = this.scheduler.runRecordForTurn(turn.id);

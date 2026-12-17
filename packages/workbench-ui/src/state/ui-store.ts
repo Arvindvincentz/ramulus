@@ -836,6 +836,8 @@ export type ComputerHudAnchor = "left" | "center" | "right";
 type ComputerModifierMapMode = "smart" | "raw";
 
 export interface ComputerLocalPrefs {
+  /** Explicit, device-local notes only. Scoped to Host, epoch, grant and workspace. */
+  liveNotes?: Record<string, { instructions: string; memory: string }>;
   touchMode: ComputerTouchMode | null;
   hintSeen: boolean;
   dockSide: "left" | "right";

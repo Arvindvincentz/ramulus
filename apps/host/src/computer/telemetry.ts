@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { ComputerLoopTelemetryEntry } from "@ramulus/core";
+import { type ComputerLiveRunnerStatus, ComputerLoopTelemetryEntry } from "@ramulus/core";
 
 export const COMPUTER_LOOP_TELEMETRY_MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const COMPUTER_LOOP_TELEMETRY_MAX_ROTATED_FILES = 3;
@@ -37,6 +37,31 @@ function nearestRankPercentile(sortedAsc: readonly number[], percentile: number)
   if (sortedAsc.length === 0) return 0;
   const idx = Math.min(sortedAsc.length - 1, Math.max(0, Math.ceil(percentile * sortedAsc.length) - 1));
   return sortedAsc[idx] ?? 0;
+}
+
+type LiveTimings = NonNullable<ComputerLiveRunnerStatus["timings"]>;
+/** Timing-only samples stay within their Live generation. A changed frame
+ * measures screen feedback, never whether the requested outcome was correct. */
+export class LiveTimingWindow {
+  private readonly series = new Map<keyof LiveTimings, number[]>();
+  private snapshot: LiveTimings = {};
+  record(key: keyof LiveTimings, ms: number): LiveTimings {
+    if (!Number.isFinite(ms) || ms < 0) return this.snapshot;
+    const samples = this.series.get(key) ?? [];
+    if (samples.length >= 64) samples.shift();
+    samples.push(ms);
+    this.series.set(key, samples);
+    const ordered = [...samples].sort((a, b) => a - b);
+    this.snapshot = {
+      ...this.snapshot,
+      [key]: {
+        samples: ordered.length,
+        p50Ms: roundMs(nearestRankPercentile(ordered, 0.5)),
+        p95Ms: roundMs(nearestRankPercentile(ordered, 0.95)),
+      },
+    };
+    return this.snapshot;
+  }
 }
 
 export function summarizeComputerLoopTelemetry(

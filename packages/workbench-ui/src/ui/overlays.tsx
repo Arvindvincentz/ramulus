@@ -988,7 +988,16 @@ const Dialog = memo(function Dialog({
 
     return () => {
       const virtualKbd = document.documentElement.dataset.kbdMode === "virtual";
-      if (ret && document.contains(ret) && !(virtualKbd && isEditableElement(ret))) {
+      if (!ret || !ret.isConnected || (virtualKbd && isEditableElement(ret))) return;
+      // The app stays inert until OverlayProvider runs its effect. Returning
+      // focus synchronously in that interval has no effect in Chromium.
+      if (ret.closest(".app[inert]")) {
+        requestAnimationFrame(() => {
+          if (ret.isConnected && document.activeElement === document.body && !ret.closest("[inert]")) {
+            ret.focus({ preventScroll: true });
+          }
+        });
+      } else {
         ret.focus({ preventScroll: true });
       }
     };

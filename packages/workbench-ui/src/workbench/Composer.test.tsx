@@ -125,7 +125,7 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     expect(miss).toBe(-1);
   });
 
-  it("keeps phone tools in a single strip with voice, queue and stop alongside the draft", async () => {
+  it("keeps phone tools in a single strip with voice, Live, queue and stop alongside the draft", async () => {
     const prevWidth = window.innerWidth;
     const prevHeight = window.innerHeight;
     const viewport = (width: number, height: number) => {
@@ -165,11 +165,16 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
 
       act(() => store.stop());
       await waitFor(() => expect(composer.querySelector(".is-preparing")).toBeTruthy());
+      expect(composer.querySelector(".composer-live-btn")).toBeNull();
       expect(composer.querySelectorAll(".voice-btn")).toHaveLength(1);
       expect(composer.querySelector(".cbar > .r .voice-btn")).toBeTruthy();
       expect(composer.querySelector(".send-alt, .stopb")).toBeNull();
       act(() => store.start());
       await waitFor(() => expect(composer.querySelector(".send-alt")).toBeTruthy());
+      expect(composer.querySelector(".composer-live-btn")).toBeNull();
+      fireEvent.click(composer.querySelector<HTMLButtonElement>("[data-composer-add]")!);
+      expect(await screen.findByRole("menuitem", { name: "实时协同" })).toBeTruthy();
+      fireEvent.keyDown(document, { key: "Escape" });
       expect(composer.querySelector(".cbar > .r .voice-btn")).toBeTruthy();
       expect(composer.querySelectorAll(".voice-btn")).toHaveLength(1);
       expect(composer.querySelector(".composer-editor")).toBe(input);

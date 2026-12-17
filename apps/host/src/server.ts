@@ -9382,33 +9382,9 @@ export function createApp(
 
 /** Attaches HTTP WebSocket upgrade handling for Computer, Browser, Voice, and Terminal streams. */
 export function attachServerUpgrade(server: Pick<HttpServer, "on" | "off">, host: HostInstance): () => void {
-  const streamingVoice = new StreamingVoiceCoordinator({
-    voice: host.voice,
-    onBargeIn: (ev) => {
-      if (ev.computerSessionId) {
-        void host.computer
-          .triggerBargeIn(ev.computerSessionId, ev.reason, { kind: "local-operator", actorId: "voice_barge_in" })
-          .catch(() => {});
-      }
-    },
-    onAudioChunk: (ev) => {
-      if (ev.computerSessionId) {
-        host.computer.pushLiveAudioChunk(ev.computerSessionId, {
-          pcm16Base64: ev.pcm16Base64,
-          sampleRateHz: ev.sampleRate,
-          channels: 1,
-        });
-      }
-    },
-    onEvent: (ev) => {
-      if (ev.computerSessionId && (ev.type === "interim" || ev.type === "final")) {
-        host.computer.pushLiveTranscript(ev.computerSessionId, {
-          text: ev.text,
-          final: ev.type === "final",
-        });
-      }
-    },
-  });
+  // Dictation metadata is not an authorization grant. Live microphone input,
+  // interruption and playback use the authenticated Computer connection.
+  const streamingVoice = new StreamingVoiceCoordinator({ voice: host.voice });
   const voiceStreamWs = createStreamingVoiceWsHandler({
     coordinator: streamingVoice,
     allowedOrigins: () => {

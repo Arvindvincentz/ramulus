@@ -31,7 +31,7 @@ interface CliOptions {
   rootDir: string | null;
   session: string;
   driver: DriverKind;
-  backend: "desktop_bridge" | "auto";
+  backend: "desktop_bridge" | "headless_cdp" | "auto";
   keepSession: boolean;
   skipScreenshots: boolean;
   json: boolean;
@@ -76,7 +76,7 @@ function usage(): string {
     "  --out <dir>          Absolute output directory outside the Git repo for captured PNGs",
     "  --driver <kind>      auto (default) | ramulus | cdp (headless Chrome CDP, CI-ready)",
     "  --session <slug>     Outer ramulus browser session name (default: accept-tablet-matrix)",
-    "  --backend <mode>     auto (default) | desktop_bridge (ramulus driver only)",
+    "  --backend <mode>     auto (default) | desktop_bridge | headless_cdp (ramulus driver only)",
     "  --skip-screenshots   Assert geometry & DOM contracts without writing PNGs",
     "  --keep-session       Keep the outer browser session open after completion",
     "  --json               Print structured JSON report",
@@ -121,8 +121,10 @@ function parseArgs(argv: string[]): CliOptions {
       opts.session = argv[++i] ?? opts.session;
     } else if (arg === "--backend") {
       const next = argv[++i];
-      if (next !== "desktop_bridge" && next !== "auto") {
-        throw new Error(`Invalid --backend value "${next ?? ""}". Expected "desktop_bridge" or "auto".`);
+      if (next !== "desktop_bridge" && next !== "headless_cdp" && next !== "auto") {
+        throw new Error(
+          `Invalid --backend value "${next ?? ""}". Expected "desktop_bridge", "headless_cdp" or "auto".`,
+        );
       }
       opts.backend = next;
     } else if (arg === "--skip-screenshots") {
@@ -209,7 +211,7 @@ function findChromeBinary(): string | null {
 function createRamulusBrowserDriver(
   cliBin: string,
   session: string,
-  backend: "desktop_bridge" | "auto",
+  backend: "desktop_bridge" | "headless_cdp" | "auto",
   skipScreenshots: boolean,
   keepSession: boolean,
 ): TabletBrowserDriver {
@@ -226,6 +228,7 @@ function createRamulusBrowserDriver(
         "--reuse",
         "--backend",
         backend,
+        ...(backend === "headless_cdp" ? ["--profile", session] : []),
         "--viewport",
         "custom",
         "--width",
@@ -244,7 +247,7 @@ function createRamulusBrowserDriver(
       br("navigate", session, url);
     },
     async waitForSelector(selector, timeoutMs) {
-      br("wait", session, "--until", "selector", "--selector", selector, "--timeout", String(timeoutMs));
+      br("wait", session, "--until", "selector", "--selector", selector, "--timeout", `${timeoutMs}ms`);
     },
     async waitForGone(selector, timeoutMs) {
       const deadline = Date.now() + timeoutMs;
@@ -257,7 +260,7 @@ function createRamulusBrowserDriver(
     },
     async waitQuiet(timeoutMs) {
       try {
-        br("wait", session, "--until", "quiet", "--timeout", String(timeoutMs));
+        br("wait", session, "--until", "networkidle", "--timeout", `${timeoutMs}ms`);
       } catch {
         // best-effort settle
       }

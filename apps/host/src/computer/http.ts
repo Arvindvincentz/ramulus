@@ -7,6 +7,7 @@ import {
   ComputerHandoffKind,
   ComputerInputAction,
   ComputerLiveCredentialsUpdateRequest,
+  ComputerLiveInstruction,
   ComputerLiveModeTransferRequest,
   ComputerLiveOverlayUpsertRequest,
   ComputerLiveRunnerStartRequest,
@@ -154,6 +155,7 @@ const RecordBody = ComputerRecordingOptions.extend({
 
 const EmergencyStopBody = z.object({
   reason: z.string().max(500).optional(),
+  requestId: z.string().min(1).max(128).optional(),
 });
 
 const ClipboardWriteBody = z
@@ -483,7 +485,9 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
   app.post("/sessions/:id/emergency-stop", limitBody(CONTROL_BODY_BYTES), async (c) => {
     const parsed = EmergencyStopBody.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return fail(c, 400, "bad_request", "Invalid emergency stop payload");
-    return c.json(await computer.emergencyStop(c.req.param("id"), parsed.data.reason, actorFrom(c)));
+    return c.json(
+      await computer.emergencyStop(c.req.param("id"), parsed.data.reason, actorFrom(c), parsed.data.requestId),
+    );
   });
 
   app.post("/sessions/:id/resume", (c) => {
@@ -797,6 +801,12 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
     const parsed = ComputerLiveRunnerStartRequest.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return fail(c, 400, "bad_request", "Invalid live loop start payload");
     return c.json(await computer.startLiveLoop(c.req.param("id"), parsed.data, actorFrom(c), c.req.raw.signal));
+  });
+
+  app.post("/sessions/:id/live-loop/instruction", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const parsed = ComputerLiveInstruction.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid Live instruction");
+    return c.json(await computer.sendLiveInstruction(c.req.param("id"), parsed.data, actorFrom(c)));
   });
 
   app.post("/sessions/:id/live-loop/stop", async (c) => {

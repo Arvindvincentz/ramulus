@@ -46,7 +46,11 @@ import { createDesktopBrowserController } from "./browser.ts";
 import { type DesktopBrowserBridgeHandle, startDesktopBrowserBridge } from "./browser-bridge.ts";
 import { configureBrowserWebAuthn } from "./browser-webauthn.ts";
 import { createEmbeddedComputerController } from "./computer.ts";
-import { COMPUTER_LIVE_SAFETY_CHANNELS, createComputerLiveSafetyController } from "./computer-live-safety.ts";
+import {
+  COMPUTER_LIVE_SAFETY_CHANNELS,
+  type ComputerEmergencyStopPayload,
+  createComputerLiveSafetyController,
+} from "./computer-live-safety.ts";
 import { createDesktopDeepLinkManager, extractDeepLinksAndFilesFromArgv } from "./deep-links.ts";
 import { createDesktopFileIoController, type LocalHostFileContext } from "./file-io.ts";
 import { loadHostBindings, saveHostBindings } from "./host-bindings.ts";
@@ -57,7 +61,9 @@ import {
   createLiveCapsuleController,
   LIVE_CAPSULE_RENDERER_CHANNELS,
   type LiveCapsuleStatePatch,
+  type LiveCapsuleSubmission,
 } from "./live-capsule.ts";
+import { invokeDesktopStop, liveTarget } from "./live-stop.ts";
 import { buildDesktopMenuTemplate } from "./menu.ts";
 import { createMacPermissionGuideController, resolvePermissionGuideBinaryPath } from "./permission-guide.ts";
 import {
@@ -87,6 +93,9 @@ import { loadSavedWindowBounds, saveWindowBounds } from "./window-bounds.ts";
 
 // Use the current product home for Chromium state independently of the OS application name.
 const DESKTOP_APP_ID = "dev.ramulus.desktop";
+// A locally packaged preview shares the app identity, but must leave the
+// installed app's URL handler, login item and updater alone.
+const localPreview = process.env.RAMULUS_LOCAL_PREVIEW === "1";
 const { home: ramulusHome, desktopDir: desktopData } = resolveRamulusPaths(process.env);
 mkdirSync(desktopData, { recursive: true, mode: 0o700 });
 app.setName("Ramulus");
@@ -171,7 +180,7 @@ if (typeof protocol?.registerSchemesAsPrivileged === "function") {
 }
 const sandboxFrames = createSandboxFrameStore();
 
-if (gotSingleInstanceLock && typeof app.setAsDefaultProtocolClient === "function") {
+if (!localPreview && gotSingleInstanceLock && typeof app.setAsDefaultProtocolClient === "function") {
   try {
     if (process.defaultApp && process.argv.length >= 2 && process.argv[1]) {
       const entry = resolve(process.argv[1]);
@@ -490,15 +499,47 @@ const quickEntryController = {
   },
 };
 
+let liveCapsuleOwner: BrowserWindow | null = null;
+const liveLaunchShortcut = "CommandOrControl+Shift+Space";
+let liveLaunchRegistered = false;
+function registerLiveLaunch() {
+  if (liveLaunchRegistered || quitting) return;
+  try {
+    liveLaunchRegistered = globalShortcut.register(liveLaunchShortcut, () => {
+      if (quitting) return;
+      if (liveCapsuleOwner && !liveCapsuleOwner.isDestroyed() && liveCapsuleController.focusInput()) return;
+      sendWorkbenchEvent(focusMainWindow(), "ramulus:menu-action", "computer-live");
+    });
+  } catch {
+    liveLaunchRegistered = false;
+  }
+}
+function unregisterLiveLaunch() {
+  if (!liveLaunchRegistered) return;
+  liveLaunchRegistered = false;
+  globalShortcut.unregister(liveLaunchShortcut);
+}
+
 const liveCapsuleController = createLiveCapsuleController({
   preloadPath: PRELOAD_PATH,
   initialLocale: currentLocale,
   isQuitting: () => quitting,
   onAction: (action) => {
-    broadcastToMainRenderers(LIVE_CAPSULE_RENDERER_CHANNELS.action, action);
     if (action.kind === "emergency-stop") {
-      void computerLiveSafety.trigger("live_capsule", "live_capsule_emergency_stop");
+      // One gesture, one request. The bound Host remains reachable even
+      // when the owning Workbench renderer has exited or is unresponsive.
+      void computerLiveSafety.trigger("live_capsule", "live_capsule_emergency_stop", action.sessionId);
+      return;
     }
+    const owner = liveCapsuleOwner;
+    if (!owner || owner.isDestroyed() || !renderers.has(owner.webContents)) return false;
+    if (action.kind === "open-task") {
+      if (owner.isMinimized()) owner.restore();
+      owner.show();
+      owner.focus();
+    }
+    owner.webContents.send(LIVE_CAPSULE_RENDERER_CHANNELS.action, action);
+    return true;
   },
 });
 
@@ -506,21 +547,24 @@ const computerLiveSafety = createComputerLiveSafetyController({
   globalShortcut,
   getLocale: () => currentLocale,
   isQuitting: () => quitting,
-  invokeEmergencyStop: async (sessionId, reason) => {
+  invokeEmergencyStop: async (sessionId, reason, deadline, requestId) => {
+    const signal = AbortSignal.any([shutdown.signal, deadline]);
     const conn = await localHost.connection(true);
-    if (!conn?.baseUrl || !conn.token) return { stoppedCount: 0 };
-    const client = createDesktopHostClient(conn);
-    return client.computer.emergencyStop(
-      sessionId,
-      reason,
-      AbortSignal.any([shutdown.signal, AbortSignal.timeout(2_500)]),
-    );
+    signal.throwIfAborted();
+    if (!conn?.baseUrl || !conn.token) throw new Error("local_host_unavailable");
+    return invokeDesktopStop(createDesktopHostClient(conn), sessionId, reason, signal, requestId);
   },
-  onEmergencyStopTriggered: (payload) => {
-    liveCapsuleController.markEmergencyStopped(payload.reason);
-    broadcastToMainRenderers(COMPUTER_LIVE_SAFETY_CHANNELS.emergencyStopTriggered, payload);
-  },
+  onEmergencyStopTriggered: broadcastComputerStop,
+  onEmergencyStopSettled: broadcastComputerStop,
 });
+
+function broadcastComputerStop(payload: ComputerEmergencyStopPayload) {
+  try {
+    liveCapsuleController.applyEmergencyStop(payload);
+  } finally {
+    broadcastToMainRenderers(COMPUTER_LIVE_SAFETY_CHANNELS.emergencyStopTriggered, payload);
+  }
+}
 
 function getMainWindow(): BrowserWindow | null {
   if (mainWin && !mainWin.isDestroyed?.() && renderers.has(mainWin.webContents)) {
@@ -1082,15 +1126,34 @@ handle("ramulus:refresh-computer-runtime", async () => {
 handle(COMPUTER_LIVE_SAFETY_CHANNELS.setEmergencyShortcut, (_win, accelerator: unknown) =>
   computerLiveSafety.setShortcut(accelerator),
 );
-handle(LIVE_CAPSULE_RENDERER_CHANNELS.show, (_win, rawState?: unknown) =>
-  liveCapsuleController.show(rawState as LiveCapsuleStatePatch | undefined),
-);
-handle(LIVE_CAPSULE_RENDERER_CHANNELS.hide, () => {
+handle("computer:live-launch-shortcut", () => (liveLaunchRegistered ? liveLaunchShortcut : null));
+handle(LIVE_CAPSULE_RENDERER_CHANNELS.show, (win, rawState?: unknown) => {
+  const patch = rawState as LiveCapsuleStatePatch | undefined;
+  const target = liveTarget(patch?.sessionId);
+  if (!target || target.sessionId !== patch?.sessionId) throw new Error("live_capsule_inactive");
+  liveCapsuleOwner = win;
+  return liveCapsuleController.show(patch);
+});
+handle(LIVE_CAPSULE_RENDERER_CHANNELS.hide, (win, sessionId?: unknown) => {
+  if (win !== liveCapsuleOwner || (sessionId !== undefined && sessionId !== liveCapsuleController.getState().sessionId))
+    return;
+  liveCapsuleOwner = null;
   liveCapsuleController.hide();
 });
-handle(LIVE_CAPSULE_RENDERER_CHANNELS.update, (_win, rawPatch: unknown) =>
-  liveCapsuleController.updateState(rawPatch as LiveCapsuleStatePatch),
-);
+handle(LIVE_CAPSULE_RENDERER_CHANNELS.submitted, (win, raw: unknown) => {
+  if (win !== liveCapsuleOwner) return;
+  liveCapsuleController.resolveSubmission(raw as LiveCapsuleSubmission);
+});
+handle(LIVE_CAPSULE_RENDERER_CHANNELS.update, (win, rawPatch: unknown) => {
+  const patch = rawPatch as LiveCapsuleStatePatch;
+  if (
+    win !== liveCapsuleOwner ||
+    (patch?.sessionId !== undefined && patch.sessionId !== liveCapsuleController.getState().sessionId)
+  ) {
+    throw new Error("live_capsule_inactive");
+  }
+  return liveCapsuleController.updateState(patch);
+});
 
 const fileIo = createDesktopFileIoController({
   desktopData,
@@ -1478,7 +1541,7 @@ handle("ramulus:desktop-set-prefs", async (_win, patch: unknown) => {
     }
   }
 
-  if (next.launchAtLogin !== prev.launchAtLogin && typeof app.setLoginItemSettings === "function") {
+  if (!localPreview && next.launchAtLogin !== prev.launchAtLogin && typeof app.setLoginItemSettings === "function") {
     try {
       app.setLoginItemSettings({ openAtLogin: next.launchAtLogin });
     } catch {
@@ -1676,6 +1739,7 @@ handle("ramulus:desktop-tray-state", (_win, raw: unknown) => {
   trayController?.updateState(lastTrayState);
   trayPanelController?.updateState(lastTrayState, updaterController.status());
   quickEntryController.updateState(quickEntryThemePatchFromTray(lastTrayState));
+  liveCapsuleController.setTheme(lastTrayState);
 });
 
 handle("ramulus:desktop-set-locale", (_win, locale: unknown) => {
@@ -1816,6 +1880,13 @@ function createWindow(): BrowserWindow {
     win = new BrowserWindow(baseWindowOptions);
   }
   mainWin = win;
+  // A signed preview and the installed app can otherwise look identical in
+  // the window picker, even down to their saved size and position.
+  const previewName = localPreview && process.env.RAMULUS_HOST_NAME?.trim();
+  if (previewName) {
+    win.on("page-title-updated", (event) => event.preventDefault());
+    win.setTitle(previewName);
+  }
   if (isMac) {
     mainWindowVibrancy = initialTranslucency;
     mainWindowOpaqueBg = initialTranslucency ? null : initialBg;
@@ -2385,7 +2456,7 @@ if (gotSingleInstanceLock) {
     // Create the main window first so Chromium starts loading the renderer immediately; defer heavy
     // OS/disk/subprocess startup onto the next tick so boot IPCs (`ramulus:host`, chrome) stay uncontended.
     const initialWin = getMainWindow() ?? createWindow();
-    updaterController.start();
+    if (!localPreview) updaterController.start();
     powerMonitor?.on("suspend", () => {
       desktopHangWatchdog?.suspend();
       notifyPowerSuspend();
@@ -2430,7 +2501,13 @@ if (gotSingleInstanceLock) {
         quickEntryController.registerShortcut(shellPrefs.quickEntryShortcut);
       }
       computerLiveSafety.registerDefaultShortcut();
-      if (app.isPackaged && shellPrefs.launchAtLogin && typeof app.setLoginItemSettings === "function") {
+      registerLiveLaunch();
+      if (
+        !localPreview &&
+        app.isPackaged &&
+        shellPrefs.launchAtLogin &&
+        typeof app.setLoginItemSettings === "function"
+      ) {
         try {
           const alreadyEnabled =
             typeof app.getLoginItemSettings === "function" && app.getLoginItemSettings().openAtLogin === true;
@@ -2485,6 +2562,7 @@ if (gotSingleInstanceLock) {
     updaterController.stop();
     permissionGuideController.dispose();
     quickEntryController.dispose();
+    unregisterLiveLaunch();
     computerLiveSafety.dispose();
     liveCapsuleController.dispose();
     stopDeferredUpgradeWatch();
@@ -2546,6 +2624,7 @@ if (gotSingleInstanceLock) {
   });
 
   app.on("will-quit", () => {
+    unregisterLiveLaunch();
     computerLiveSafety.dispose();
     liveCapsuleController.dispose();
   });

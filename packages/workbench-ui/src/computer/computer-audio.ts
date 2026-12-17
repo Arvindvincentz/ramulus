@@ -6,6 +6,7 @@ import pcmWorkletUrl from "./computer-pcm-worklet.js?url&no-inline";
 
 export interface ComputerAudioPlayer {
   unlock(): void;
+  clear?(): void;
   setEnabled(enabled: boolean): void;
   /** Bind a live WebRTC Opus audio MediaStreamTrack (str0m native audio path). */
   setMediaStreamTrack(track: MediaStreamTrack | null, stream?: MediaStream): void;
@@ -21,7 +22,7 @@ const FALLBACK_FADE_SAMPLES = 48;
 
 const WORKLET_PROCESSOR_NAME = "ramulus-computer-pcm-ring";
 
-export function createComputerAudioPlayer(): ComputerAudioPlayer {
+export function createComputerAudioPlayer(mode: "system" | "speech" = "system"): ComputerAudioPlayer {
   let ctx: AudioContext | null = null;
   let gain: GainNode | null = null;
   let workletNode: AudioWorkletNode | null = null;
@@ -118,7 +119,9 @@ export function createComputerAudioPlayer(): ComputerAudioPlayer {
         gain = ctx.createGain();
         gain.gain.value = enabled ? 1 : 0;
         gain.connect(ctx.destination);
-        initWorklet(ctx, gain);
+        // Spoken output arrives in bursts and must preserve every syllable.
+        // Use cancellable sources rather than the desktop's short jitter buffer.
+        if (mode === "system") initWorklet(ctx, gain);
       } catch {
         return null;
       }
@@ -127,6 +130,10 @@ export function createComputerAudioPlayer(): ComputerAudioPlayer {
   };
 
   return {
+    clear() {
+      clearScheduled();
+      workletNode?.port.postMessage({ type: "reset" });
+    },
     unlock() {
       const ac = ensureContext();
       if (ac && ac.state === "suspended") {
@@ -265,7 +272,7 @@ export function createComputerAudioPlayer(): ComputerAudioPlayer {
       const audioBuf = ac.createBuffer(channels, framesPerChannel, sampleRate);
       const view = new DataView(frame.pcm16.buffer, frame.pcm16.byteOffset, frame.pcm16.byteLength);
       const now = ac.currentTime;
-      const resynced = nextPlayAt < now || nextPlayAt - now > MAX_LATENCY_SEC;
+      const resynced = nextPlayAt < now || nextPlayAt - now > (mode === "speech" ? 8 : MAX_LATENCY_SEC);
       const fadeLen = resynced ? Math.min(FALLBACK_FADE_SAMPLES, framesPerChannel) : 0;
 
       for (let ch = 0; ch < channels; ch++) {

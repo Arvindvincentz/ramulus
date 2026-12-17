@@ -72,6 +72,10 @@ Computer contracts include binary media framing and the direct WebSocket frame a
 
 The Computer statistics envelope can carry capture and encoder measurements alongside the daemon's outgoing frame rate.
 
+The optional Live generation fields distinguish a Computer session from a specific model connection. `ComputerLiveInstruction` binds text to a run and command ID. The `live.audio.*` control messages carry a channel ID and run ID. Audio packet sequences are independent of video. Measured Live timings report recent sample counts, P50 and P95. A missing series means there were no samples. The optional action speed controls automated pacing independently of per-click confirmation.
+
+A stop can include a request ID. Only a matching request, target and confirmed state in `ComputerEmergencyStopResult` establish success. The optional `computerLiveInput` marker on a user message prevents automatic recovery from replaying a protected turn. Older messages remain readable.
+
 [Computer recording](src/computer.ts) defines `ComputerRecordingOptions` for the MP4 destination, frame rate, codec and bitrate preset. `ComputerRecordingStats` separates the requested frame rate from complete source frames, encoded frames, measured FPS and encoder drops. Live viewer presets are independent.
 
 `probeSeq` identifies fresh RTT observations. `allowPublicDirect` and `allowManagedTurn` default to false independently. The managed allocation validates distinct short-lived credentials and relay-only ICE.

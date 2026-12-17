@@ -325,6 +325,8 @@ export const Command = z
       browserSessionId: Id.nullable().optional(),
       /** Optional bound Computer session ID when launching a Computer Co-Pilot Agent. */
       computerSessionId: Id.nullable().optional(),
+      /** Explicit operator request to attach a fresh frame from the identified Live run. */
+      computerLiveRunId: Id.optional(),
       /** Optional explicit peer Host IDs this Agent may dispatch cross-Host tasks to (operator only). */
       allowedPeerHostIds: z.array(Id).max(16).optional(),
       /** Optional coordination/assignment linkage when created through orchestration. */
@@ -467,6 +469,11 @@ export const Command = z
     }),
     cmd("agent.send", {
       agentId: Id,
+      computerSessionId: Id.optional(),
+      computerLiveRunId: Id.optional(),
+      /** A transfer may steer only the original, still-running turn. */
+      computerBackgroundTurnId: Id.optional(),
+      computerBackgroundTargetId: z.string().min(1).max(160).optional(),
       text: z.string(),
       mentions: z.array(Mention),
       attachments: z.array(AttachmentRef).max(16).optional(),

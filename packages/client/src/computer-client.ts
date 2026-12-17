@@ -26,6 +26,7 @@ import {
   ComputerDirectMediaCandidate,
   ComputerDisplayLaunchResult,
   ComputerDisplayWindow,
+  ComputerEmergencyStopResult,
   ComputerFileTransferRecord,
   ComputerFrameAnchor,
   type ComputerHandoffKind,
@@ -36,6 +37,7 @@ import {
   type ComputerIsolationMode,
   ComputerLiveCredentialsStatus,
   ComputerLiveCredentialsUpdateRequest,
+  ComputerLiveInstruction,
   ComputerLiveModeTransferRequest,
   ComputerLiveOverlayUpsertRequest,
   ComputerLiveRunnerStartRequest,
@@ -403,7 +405,12 @@ export interface ComputerClient {
   takeControl(sessionId: string, signal?: AbortSignal): Promise<ComputerInputLease>;
   renewLease?(sessionId: string, leaseId: string, signal?: AbortSignal): Promise<ComputerInputLease>;
   releaseControl(sessionId: string, leaseId: string, signal?: AbortSignal): Promise<void>;
-  emergencyStop(sessionId?: string | "all", reason?: string, signal?: AbortSignal): Promise<{ stoppedCount: number }>;
+  emergencyStop(
+    sessionId?: string | "all",
+    reason?: string,
+    signal?: AbortSignal,
+    requestId?: string,
+  ): Promise<ComputerEmergencyStopResult>;
   inspect(sessionId: string, opts?: ComputerInspectOptions, signal?: AbortSignal): Promise<ComputerInspectResult>;
   act(sessionId: string, input: ComputerActInput, signal?: AbortSignal): Promise<ComputerActResult>;
   input(
@@ -498,6 +505,11 @@ export interface ComputerClient {
   startLiveLoop?(
     sessionId: string,
     req?: ComputerLiveRunnerStartRequest,
+    signal?: AbortSignal,
+  ): Promise<ComputerLiveRunnerStatus>;
+  sendLiveInstruction?(
+    sessionId: string,
+    input: ComputerLiveInstruction,
     signal?: AbortSignal,
   ): Promise<ComputerLiveRunnerStatus>;
   stopLiveLoop?(sessionId: string, signal?: AbortSignal): Promise<ComputerLiveRunnerStatus>;
@@ -830,11 +842,11 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
       });
     },
 
-    emergencyStop: (sessionId = "all", reason, signal) =>
+    emergencyStop: (sessionId = "all", reason, signal, requestId) =>
       postJson(
-        z.object({ stoppedCount: z.number().int().nonnegative() }),
+        ComputerEmergencyStopResult,
         ComputerRoutes.emergencyStop(sessionId),
-        reason !== undefined ? { reason } : {},
+        { ...(reason !== undefined ? { reason } : {}), ...(requestId !== undefined ? { requestId } : {}) },
         signal,
       ),
 
@@ -1004,6 +1016,13 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         30_000,
       ),
 
+    sendLiveInstruction: (sessionId, input, signal) =>
+      postJson(
+        ComputerLiveRunnerStatus,
+        ComputerRoutes.liveLoopInstruction(sessionId),
+        ComputerLiveInstruction.parse(input),
+        signal,
+      ),
     stopLiveLoop: (sessionId, signal) =>
       postJson(ComputerLiveRunnerStatus, ComputerRoutes.liveLoopStop(sessionId), {}, signal),
 

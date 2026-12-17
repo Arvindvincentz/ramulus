@@ -1,6 +1,4 @@
-// L2 Settings › Host › Ramulus Computer — calm, minimal layout:
-// Dual-Mode + 1-click start & safety defaults strip, Streamlined Live Voice Engine,
-// Sensitive Apps privacy blocklist, and 3 collapsed drawers (Display & Stream, Cursor & Touch, Advanced).
+// Computer settings keep everyday sharing and privacy controls above optional tuning.
 import {
   type ComputerLiveCredentialsStatus,
   type ComputerLiveCredentialsUpdateRequest,
@@ -15,16 +13,17 @@ import { useT } from "../i18n.tsx";
 import { Icon, Kbd } from "../icons.tsx";
 import { Row, Seg, SetSection } from "../settings/controls.tsx";
 import { useShell } from "../shell/context.ts";
+import { useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { RangeSlider } from "../ui/RangeSlider.tsx";
 import { WizardOptionCard, WizardOptionGroup, WizardToggleList, WizardToggleRow } from "../ui/Wizard.tsx";
-import { computerKey } from "../workbench/keys.ts";
 import type { ComputerStreamTelemetry } from "./ComputerCanvas.tsx";
-import { openComputerLiveWizard } from "./ComputerLiveWizard.tsx";
+import { formatShortcutForKbd, openComputerLiveWizard } from "./ComputerLiveWizard.tsx";
 import { getLatestComputerTelemetry, subscribeComputerTelemetry } from "./ComputerTabView.tsx";
 import { ComputerTelemetryDrawer } from "./ComputerTelemetryDrawer.tsx";
 import { openComputerWizard } from "./ComputerWizard.tsx";
 import { cursorHotspotOffset, VectorCursorSvg } from "./GestureCursorEngine.tsx";
+import { liveNotesKey } from "./live-notes.ts";
 
 const SLIDER_SAVE_DEBOUNCE_MS = 200;
 
@@ -59,6 +58,75 @@ const DEFAULT_LIVE_CREDENTIALS: ComputerLiveCredentialsStatus = {
   },
 };
 
+function LiveWorkspaceNotes() {
+  const api = useShell();
+  const t = useT();
+  const active = useUi((s) => s.ws);
+  const [picked, setPicked] = useState<string | null>(null);
+  const workspaces = useHostTree((s) => s.workspaces);
+  const workspace = workspaces.find((w) => w.id === (picked ?? active) && !w.archived);
+  const key = useHostTree(() => liveNotesKey(api.host, workspace?.id));
+  const notes = useUi((s) => (key ? s.computerPrefs.liveNotes?.[key] : null));
+  const save = (patch: Partial<{ instructions: string; memory: string }>) => {
+    if (!key || key !== liveNotesKey(api.host, workspace?.id)) return;
+    api.ui.getState().set((s) => {
+      const liveNotes = { ...s.computerPrefs.liveNotes };
+      const next = { instructions: "", memory: "", ...liveNotes[key], ...patch };
+      if (next.instructions || next.memory) liveNotes[key] = next;
+      else delete liveNotes[key];
+      return { computerPrefs: { ...s.computerPrefs, liveNotes } };
+    });
+  };
+  return (
+    <Disclosure variant="card" className="comp-live-upgrade-disc" summary={t("computer.livePrefs.notes")}>
+      <div className="comp-live-engine-fields">
+        <button
+          type="button"
+          className="pill"
+          aria-haspopup="menu"
+          onClick={(e) => {
+            api.overlays.menu(
+              e.currentTarget,
+              workspaces
+                .filter((w) => !w.archived && w.role !== "companion")
+                .map((w) => ({
+                  label: w.name,
+                  checked: w.id === workspace?.id,
+                  run: () => setPicked(w.id),
+                })),
+              { align: "start" },
+            );
+          }}
+        >
+          <Icon name="folder" cls="xs" />
+          <span className="ell">{workspace?.name ?? t("computer.livePrefs.workspace")}</span>
+          <Icon name="down" cls="xs" />
+        </button>
+        <p className="comp-live-engine-desc">{t("computer.livePrefs.notice")}</p>
+        <div className="comp-live-field-grid">
+          {(["instructions", "memory"] as const).map((kind) => (
+            <label key={kind} className="comp-live-field">
+              <span>{t(`computer.livePrefs.${kind}`)}</span>
+              <textarea
+                className="input"
+                rows={3}
+                maxLength={1600}
+                autoComplete="off"
+                disabled={!key}
+                value={notes?.[kind] ?? ""}
+                onChange={(e) => save({ [kind]: e.currentTarget.value })}
+              />
+            </label>
+          ))}
+        </div>
+        <button className="btn sm ghost" type="button" disabled={!notes?.memory} onClick={() => save({ memory: "" })}>
+          {t("computer.livePrefs.clear")}
+        </button>
+      </div>
+    </Disclosure>
+  );
+}
+
 export function ComputerSettingsSection({ connected }: { connected: boolean }) {
   const api = useShell();
   const t = useT();
@@ -67,10 +135,10 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const [savedFlash, setSavedFlash] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [newBlockedApp, setNewBlockedApp] = useState("");
   const [telemetry, setTelemetry] = useState<ComputerStreamTelemetry | null>(() => getLatestComputerTelemetry());
   const [previewCursor, setPreviewCursor] = useState({ x: 0.56, y: 0.48, rot: 0, clicked: false });
-  const [launchingPlaybook, setLaunchingPlaybook] = useState<ComputerLiveSubMode | null>(null);
   const [liveCreds, setLiveCreds] = useState<ComputerLiveCredentialsStatus>(DEFAULT_LIVE_CREDENTIALS);
   const [credProvider, setCredProvider] = useState<ComputerLiveRunnerProvider>("auto");
   const [openaiPrimaryDraft, setOpenaiPrimaryDraft] = useState("");
@@ -81,7 +149,20 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
   const [openVlmUrlDraft, setOpenVlmUrlDraft] = useState("");
   const [openVlmKeyDraft, setOpenVlmKeyDraft] = useState("");
   const [savingCreds, setSavingCreds] = useState(false);
-  const syncedShortcutRef = useRef<string | null>(null);
+  const [registeredShortcut, setRegisteredShortcut] = useState<string | null>(null);
+  const [launchShortcut, setLaunchShortcut] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void api.platform.computerLive
+      ?.getLaunchShortcut?.()
+      .then((key) => {
+        if (active) setLaunchShortcut(key);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [api.platform.computerLive]);
   const prevPreviewXRef = useRef(0.56);
   const mountedRef = useRef(true);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -109,7 +190,11 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
     setSettings(storeSettings);
   }, [storeSettings]);
 
-  useEffect(() => subscribeComputerTelemetry(setTelemetry), []);
+  useEffect(() => {
+    if (!advancedOpen) return;
+    setTelemetry(getLatestComputerTelemetry());
+    return subscribeComputerTelemetry(setTelemetry);
+  }, [advancedOpen]);
 
   const persistNow = (next: ComputerSettings, seq: number) => {
     if (!connected) return;
@@ -190,10 +275,17 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
   useEffect(() => {
     const shortcut = live.globalEmergencyShortcut?.trim();
     const setEmergencyShortcut = api.platform.computerLive?.setEmergencyShortcut;
+    setRegisteredShortcut(null);
     if (!connected || !shortcut || typeof setEmergencyShortcut !== "function") return;
-    if (syncedShortcutRef.current === shortcut) return;
-    syncedShortcutRef.current = shortcut;
-    void setEmergencyShortcut(shortcut).catch(() => {});
+    let current = true;
+    void setEmergencyShortcut(shortcut)
+      .then((result) => {
+        if (current && result.registered) setRegisteredShortcut(result.accelerator);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
   }, [api.platform.computerLive, connected, live.globalEmergencyShortcut]);
 
   // Load masked Live Realtime credentials status (zero raw secrets ever returned by Host).
@@ -216,16 +308,9 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
     return () => ctrl.abort();
   }, [api.host.client.computer, connected]);
 
-  const openLiveSetupWizard = (starterSubMode?: ComputerLiveSubMode) => {
-    const base = settingsRef.current;
-    const prefilled = starterSubMode
-      ? {
-          ...base,
-          live: { ...(base.live ?? DEFAULT_COMPUTER_SETTINGS.live), defaultSubMode: starterSubMode },
-        }
-      : base;
+  const openLiveSetupWizard = () => {
     openComputerLiveWizard(api, {
-      settings: prefilled,
+      settings: settingsRef.current,
       onConfirm: (next) => {
         commit(next);
         const client = api.host.client.computer as typeof api.host.client.computer & ComputerLiveCredentialsClientExt;
@@ -243,39 +328,8 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
     });
   };
 
-  const quickLaunchLive = async (subMode: ComputerLiveSubMode) => {
-    if (!connected || launchingPlaybook) return;
-    if (!live.enabled) {
-      openLiveSetupWizard(subMode);
-      return;
-    }
-    setLaunchingPlaybook(subMode);
-    try {
-      const targets = await api.host.client.computer.listTargets();
-      if (!mountedRef.current) return;
-      const preferredTarget = targets.find((x) => x.kind === "display") ?? targets[0];
-      if (!preferredTarget) {
-        openComputerWizard(api);
-        return;
-      }
-      const session = await api.host.client.computer.openSession(preferredTarget.id, {
-        workspaceId: api.ui.getState().ws ?? null,
-        mode: "live",
-        liveSubMode: subMode,
-      });
-      if (!mountedRef.current) return;
-      api.openTab(computerKey(session.id), { dest: "workbench", beside: true });
-      api.overlays.toast(
-        t(subMode === "guide" ? "computer.settings.playbook.launchedGuide" : "computer.settings.playbook.launchedAct"),
-        { kind: "ok" },
-      );
-    } catch (err) {
-      if (mountedRef.current) {
-        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
-      }
-    } finally {
-      if (mountedRef.current) setLaunchingPlaybook(null);
-    }
+  const quickLaunchLive = (liveSubMode: ComputerLiveSubMode) => {
+    if (connected) openComputerWizard(api, { liveSubMode, workspaceId: api.ui.getState().ws ?? null });
   };
 
   const handleSaveCredentials = async (e: FormEvent) => {
@@ -360,31 +414,17 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
   };
 
   const handleToggleLive = () => {
-    if (!connected) return;
-    if (!live.enabled) {
-      patchLive({
-        enabled: true,
-        defaultSubMode: live.defaultSubMode || "guide",
-        blackoutMode: live.blackoutMode || "exclude_and_mask",
-        doubleEscEmergencyStop: true,
-        voiceBargeIn: true,
-      });
-    } else {
-      patchLive({ enabled: false });
-    }
+    if (connected) patchLive({ enabled: !live.enabled });
   };
   const hasRealtimeKey = Boolean(
     liveCreds.openai.configured || liveCreds.gemini.configured || liveCreds.openVlm.configured,
   );
-  const emergencyKbd = (live.globalEmergencyShortcut || "CommandOrControl+Shift+.").replace(
-    /CommandOrControl/gi,
-    "Mod",
-  );
+  const emergencyKbd = formatShortcutForKbd(live.globalEmergencyShortcut);
 
   return (
     <SetSection
       setting="computer.settings.title"
-      title={t("computer.settings.title")}
+      title={t("computer.settings.dualMode")}
       actions={
         <div className="comp-set-head-acts">
           {savedFlash ? (
@@ -392,47 +432,28 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
               {t("computer.settings.saved")}
             </span>
           ) : null}
-          <button
-            type="button"
-            className="btn sm primary"
-            disabled={!connected}
-            onClick={() => openComputerWizard(api)}
-          >
-            <Icon name="monitor" cls="xs" />
-            <span>{t("computer.settings.launchWizard")}</span>
+          <button type="button" className="btn sm ghost" disabled={!connected} onClick={openLiveSetupWizard}>
+            <Icon name="sliders" cls="xs" />
+            <span>{t("computer.settings.mode.live.setup")}</span>
           </button>
         </div>
       }
     >
       {!connected ? <div className="set-empty-card">{t("computer.offline")}</div> : null}
 
-      {/* Card 1 — Dual-Mode & 1-Click Quick Start + Built-in Safety Reassurance Strip */}
       <div className="comp-set-block" data-setting="computer.settings.dualMode">
-        <h4 className="comp-set-subhead">{t("computer.settings.dualMode")}</h4>
-        <div className="comp-dual-grid">
-          <div className="comp-dual-card is-active" data-mode="background">
-            <div className="comp-dual-head">
-              <span className="comp-dual-ic" aria-hidden="true">
-                <Icon name="monitor" cls="sm" />
-              </span>
-              <div className="comp-dual-titles">
-                <b>{t("computer.settings.mode.background.title")}</b>
-                <span className="tag">{t("computer.settings.mode.background.badge")}</span>
-              </div>
-              <span className="tag ok">{t("computer.settings.mode.live.statusOn")}</span>
-            </div>
-            <p className="comp-dual-desc">{t("computer.settings.mode.background.desc")}</p>
-          </div>
-
-          <div className={`comp-dual-card${live.enabled ? " is-active" : ""}`} data-mode="live">
+        <div
+          className="comp-dual-grid"
+          data-setting="computer.settings.playbook"
+          data-testid="computer-workflow-playbook"
+        >
+          <div className={live.enabled ? "comp-dual-card is-active" : "comp-dual-card"} data-mode="live">
             <div className="comp-dual-head">
               <span className="comp-dual-ic is-live" aria-hidden="true">
                 <Icon name="sparkles" cls="sm" />
               </span>
-              <div className="comp-dual-titles">
-                <b>{t("computer.settings.mode.live.title")}</b>
-                <span className="tag">{t("computer.settings.mode.live.badge")}</span>
-              </div>
+              <b>{t("computer.settings.mode.live.title")}</b>
+              {launchShortcut ? <Kbd k={formatShortcutForKbd(launchShortcut)} size="sm" /> : null}
               <button
                 type="button"
                 role="switch"
@@ -445,80 +466,76 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
             </div>
             <p className="comp-dual-desc">{t("computer.settings.mode.live.desc")}</p>
             <div className="comp-dual-foot">
-              <span className={`tag${live.enabled ? " ok" : ""}`}>
-                {t(live.enabled ? "computer.settings.mode.live.statusOn" : "computer.settings.mode.live.statusOff")}
-              </span>
               <button
                 type="button"
-                className="btn xs ghost"
+                className="btn sm primary"
                 disabled={!connected}
-                onClick={() => openLiveSetupWizard()}
+                onClick={() => quickLaunchLive("guide")}
               >
-                <Icon name="sliders" cls="xs" />
-                <span>{t("computer.settings.mode.live.setup")}</span>
+                <Icon name="target" cls="xs" />
+                <span>
+                  {t(live.enabled ? "computer.settings.playbook.guideCta" : "computer.settings.playbook.guideSetupCta")}
+                </span>
+              </button>
+              <button type="button" className="btn sm" disabled={!connected} onClick={() => quickLaunchLive("act")}>
+                <Icon name="sparkles" cls="xs" />
+                <span>
+                  {t(live.enabled ? "computer.settings.playbook.actCta" : "computer.settings.playbook.actSetupCta")}
+                </span>
+              </button>
+            </div>
+          </div>
+          <div className="comp-dual-card" data-mode="background">
+            <div className="comp-dual-head">
+              <span className="comp-dual-ic" aria-hidden="true">
+                <Icon name="monitor" cls="sm" />
+              </span>
+              <b>{t("computer.settings.mode.background.title")}</b>
+            </div>
+            <p className="comp-dual-desc">{t("computer.settings.mode.background.desc")}</p>
+            <div className="comp-dual-foot">
+              <button type="button" className="btn sm" disabled={!connected} onClick={() => openComputerWizard(api)}>
+                <Icon name="panels" cls="xs" />
+                <span>{t("computer.settings.playbook.bgCta")}</span>
               </button>
             </div>
           </div>
         </div>
 
-        {/* Sleek 1-row quick-launch bar */}
-        <div
-          className="comp-quick-bar"
-          data-setting="computer.settings.playbook"
-          data-testid="computer-workflow-playbook"
-        >
-          <button
-            type="button"
-            className="btn sm primary"
-            disabled={!connected || launchingPlaybook !== null}
-            aria-busy={launchingPlaybook === "guide" || undefined}
-            onClick={() => void quickLaunchLive("guide")}
-          >
-            {launchingPlaybook === "guide" ? (
-              <span className="spin" aria-hidden="true" />
-            ) : (
-              <Icon name="target" cls="xs" />
-            )}
-            <span>
-              {t(live.enabled ? "computer.settings.playbook.guideCta" : "computer.settings.playbook.guideSetupCta")}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="btn sm"
-            disabled={!connected || launchingPlaybook !== null}
-            aria-busy={launchingPlaybook === "act" || undefined}
-            onClick={() => void quickLaunchLive("act")}
-          >
-            {launchingPlaybook === "act" ? (
-              <span className="spin" aria-hidden="true" />
-            ) : (
-              <Icon name="sparkles" cls="xs" />
-            )}
-            <span>
-              {t(live.enabled ? "computer.settings.playbook.actCta" : "computer.settings.playbook.actSetupCta")}
-            </span>
-          </button>
-          <button type="button" className="btn sm" disabled={!connected} onClick={() => openComputerWizard(api)}>
-            <Icon name="monitor" cls="xs" />
-            <span>{t("computer.settings.playbook.bgCta")}</span>
-          </button>
-        </div>
-
-        {/* Calm 1-line built-in safety reassurance strip */}
-        <div className="comp-safety-strip" data-testid="computer-safety-defaults-strip">
-          <Icon name="shield" cls="xs" />
-          <span>{t("computer.settings.safetyDefaultsStrip")}</span>
-        </div>
+        {registeredShortcut || live.doubleEscEmergencyStop ? (
+          <div className="comp-safety-strip" data-testid="computer-safety-defaults-strip">
+            <Icon name="shield" cls="xs" />
+            <span>{t("computer.mode.emergencyStop")}</span>
+            {registeredShortcut ? <Kbd k={formatShortcutForKbd(registeredShortcut)} size="sm" /> : null}
+            {live.doubleEscEmergencyStop ? (
+              <span className="comp-live-rehearsal-kbd">
+                <Kbd k="Esc" size="sm" /> <Kbd k="Esc" size="sm" />
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
-      {/* Card 2 — Streamlined Live Voice Engine (Standard ready by default; optional API keys cleanly tucked) */}
       <div
         className="comp-set-block"
         data-setting="computer.settings.liveEngine"
         data-testid="computer-live-engine-card"
       >
         <h4 className="comp-set-subhead">{t("computer.settings.liveEngine.title")}</h4>
+        <Row title={t("computer.livePrefs.speed")}>
+          <Seg
+            label={t("computer.livePrefs.speed")}
+            value={live.actionSpeed ?? "normal"}
+            options={[
+              ["slow", t("computer.livePrefs.slow")],
+              ["normal", t("computer.livePrefs.normal")],
+              ["fast", t("computer.livePrefs.fast")],
+            ]}
+            disabled={!connected}
+            onChange={(actionSpeed) => patchLive({ actionSpeed })}
+          />
+        </Row>
+        <LiveWorkspaceNotes />
         <div className="comp-live-engine-card" data-tier={hasRealtimeKey ? "realtime" : "standard"}>
           <div className="comp-live-engine-status">
             <span className="comp-live-engine-hero-ic" aria-hidden="true">
@@ -1199,6 +1216,7 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
         <Disclosure
           variant="section"
           className="set-disc-in-group"
+          onToggle={setAdvancedOpen}
           summary={
             <span className="comp-adv-toggle-copy">
               <b>{t("computer.settings.advanced")}</b>
@@ -1512,7 +1530,7 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
             </div>
 
             {/* L3 AI-Computer Closed-Loop Latency Telemetry */}
-            <ComputerTelemetryDrawer connected={connected} />
+            {advancedOpen ? <ComputerTelemetryDrawer connected={connected} /> : null}
 
             <Row title={t("computer.settings.advanced.transportLock")}>
               <Seg

@@ -133,6 +133,10 @@ Companion 详情订阅跟踪每个 Companion 的消息、触发器运行、通�
 
 `client.computer` 暴露 Computer Control V2 REST API 以及三路径自适应流媒体（`local_ws`、`webrtc`、`relay_abr`），具备确定性的 `RTCPeerConnection` 与 `WebSocket` 错误/中止销毁机制、带读超时的有界压缩 32 MiB HTTP Relay 缓冲区，以及在 `relay_abr` 上约 20 Hz 的最新值优先光标位姿节流。
 
+实时协同客户端保留归属 Host 范围内的 `sessionId`，并使用 `startLiveLoop` 返回的 `liveRunId`。标准模式通过带有 `computerSessionId` 和 `computerLiveRunId` 的 `agent.create` 或 `agent.send` 提交指令。实时模式通过 `sendLiveInstruction` 提交指令，重试时沿用原命令标识。文字和音频不会降级到其他 Host。旧 Host 缺少运行标识时，实时任务提交不可用。切换目标后需要新的串流票据。音频使用经过鉴权的电脑控制通道，连接中断时关闭。
+
+调用 `computer.emergencyStop` 时可通过第四个参数 `requestId` 将回执关联到本次操作。停止整台设备时使用该 Host 的客户端。旧 Host 可能只返回数量，此时保持未确认状态。再次发起急停需使用新的标识。
+
 通过 `client.computer.listTargets()` 选择已有目标，把准确的 ID 传给 `client.computer.openSession()`。浏览器登录在原会话中交接。请同步升级 Client 和 Host；[已停用的会话类型](../../docs/zh-CN/architecture/computer-control.md#目标选择与升级)不会改用其他目标重新打开。
 
 录制指定的 macOS 显示器或窗口前，请检查 `(await client.computer.status()).capabilities.targetedRecording`。调用 `client.computer.recordStart(sessionId, { fps: 60, quality: "high", codec: "h264" })` 后，通过 `recordStop(sessionId)` 获取最终的 Host 路径和可选的 `video` 实测数据。显式配置使用 `startConfigured`，使旧 Host 能够拒绝不支持的参数。仅传入 `outputPath` 时仍使用原来的 `start` 请求。

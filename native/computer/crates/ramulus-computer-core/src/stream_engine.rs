@@ -316,6 +316,23 @@ pub struct EncodedUnit {
     pub data: Vec<u8>,
 }
 
+/// Read an already protected, full window sample without borrowing the encoder.
+/// The reader must retain neither the stream nor a second queue of frames.
+pub struct WindowFrameRequest {
+    pub owner_pid: i64,
+    pub geometry_epoch: u32,
+    pub after_us: u64,
+}
+
+pub struct WindowFrame {
+    pub pixels: crate::image_utils::RgbaFrame,
+    pub capture_ts_us: u64,
+}
+
+pub type WindowFrameReader = Arc<dyn Fn(WindowFrameRequest) -> Option<WindowFrame> + Send + Sync>;
+
+const MAX_VISION_FRAME_AGE_US: u64 = 180_000;
+
 #[async_trait]
 pub trait NativeVideoSource: Send + Sync {
     async fn start(&mut self, config: VideoSourceConfig) -> Result<()>;
@@ -334,6 +351,9 @@ pub trait NativeVideoSource: Send + Sync {
     }
     fn request_keyframe(&mut self);
     fn current_geometry_epoch(&self) -> u32;
+    fn window_frame_reader(&self) -> Option<WindowFrameReader> {
+        None
+    }
     fn take_pipeline_stats(&mut self, _seconds: f64) -> Option<StreamPipelineStats> {
         None
     }
@@ -507,6 +527,10 @@ struct StreamShared {
     next_subscriber_id: AtomicU64,
     media_hub: Arc<SubscriberHub>,
     ai_vision_hub: Arc<crate::ai_vision::AiVisionHub>,
+    /// Pulling an image briefly retains full-frame refreshes from the active
+    /// viewer. It never starts a new stream or keeps an idle viewer awake.
+    vision_pull_until_us: AtomicU64,
+    window_reader: std::sync::Mutex<Option<WindowFrameReader>>,
     rendition_graph: std::sync::Mutex<RenditionGraph>,
     wake: Arc<Notify>,
 }
@@ -538,7 +562,14 @@ impl StreamShared {
                 cursor_nx: None,
                 cursor_ny: None,
             };
-            if self.ai_vision_hub.subscriber_count() > 0 {
+            let full_still = packet.meta.flags & COMPUTER_FRAME_FLAG_ROI_REFRESH == 0
+                && matches!(packet.meta.codec, EncodedCodec::Jpeg | EncodedCodec::PngLossless);
+            let retain_still = full_still
+                && media_frame.is_some()
+                && self.vision_pull_until_us.load(Ordering::Acquire) > monotonic_now_us();
+            if (self.ai_vision_hub.subscriber_count() > 0 || retain_still)
+                && packet.meta.flags & COMPUTER_FRAME_FLAG_ROI_REFRESH == 0
+            {
                 let bytes = media_frame
                     .as_ref()
                     .map(|f| f.payload.clone())
@@ -776,6 +807,8 @@ impl StreamEngine {
             next_subscriber_id: AtomicU64::new(1),
             media_hub: Arc::new(SubscriberHub::new()),
             ai_vision_hub,
+            vision_pull_until_us: AtomicU64::new(0),
+            window_reader: std::sync::Mutex::new(source.window_frame_reader()),
             rendition_graph: std::sync::Mutex::new(RenditionGraph::new(RenditionGraphConfig::default())),
             wake,
         });
@@ -1035,6 +1068,88 @@ impl StreamEngine {
         guard.get(stream_id).map(|m| Arc::clone(&m.shared.ai_vision_hub))
     }
 
+    /// Copy on demand, outside the stream registry and off the media runtime.
+    /// Reject the result if the window, stream or configuration changed mid-copy.
+    pub async fn recent_window_frame(
+        &self,
+        stream_id: &str,
+        target_id: &str,
+        owner_pid: i64,
+        epoch: u32,
+        policy_since_us: u64,
+    ) -> Option<WindowFrame> {
+        let shared = Arc::clone(&self.streams.lock().await.get(stream_id)?.shared);
+        let valid = || {
+            !shared.closed.load(Ordering::Acquire)
+                && !shared.idle_paused.load(Ordering::Acquire)
+                && shared.target_id == target_id
+                && shared.geometry_epoch.load(Ordering::Acquire) == epoch
+        };
+        if !valid() || !target_id.starts_with("window:") || owner_pid <= 0 {
+            return None;
+        }
+        let reader = shared.window_reader.lock().ok()?.clone()?;
+        let request = WindowFrameRequest {
+            owner_pid,
+            geometry_epoch: epoch,
+            after_us: policy_since_us.max(monotonic_now_us().saturating_sub(MAX_VISION_FRAME_AGE_US)),
+        };
+        let read = Arc::clone(&reader);
+        let frame = tokio::task::spawn_blocking(move || read(request)).await.ok()??;
+        if !valid()
+            || frame.capture_ts_us <= policy_since_us
+            || monotonic_now_us().checked_sub(frame.capture_ts_us)? > MAX_VISION_FRAME_AGE_US
+            || !Arc::ptr_eq(&reader, shared.window_reader.lock().ok()?.as_ref()?)
+        {
+            return None;
+        }
+        Some(frame)
+    }
+
+    /// Reuse a full protected still only on its own unchanged stream. The
+    /// capture timestamp and sequence must both refer to the latest picture.
+    pub async fn recent_vision_still(
+        &self,
+        stream_id: &str,
+        target_id: &str,
+        epoch: u32,
+        display_id: Option<u32>,
+        policy_since_us: u64,
+    ) -> Option<crate::ai_vision::AiVisionFrame> {
+        let streams = self.streams.lock().await;
+        let shared = &streams.get(stream_id)?.shared;
+        if shared.closed.load(Ordering::Acquire)
+            || shared.target_id != target_id
+            || shared.geometry_epoch.load(Ordering::Acquire) != epoch
+        {
+            return None;
+        }
+        let now = monotonic_now_us();
+        shared
+            .vision_pull_until_us
+            .store(now.saturating_add(4_000_000), Ordering::Release);
+        let hub = &shared.ai_vision_hub;
+        let latest = hub.latest_frame()?;
+        let anchor = &latest.anchor;
+        if anchor.geometry_epoch != epoch
+            || anchor.display_id != display_id
+            || anchor.capture_ts_us <= policy_since_us
+            || now.checked_sub(anchor.capture_ts_us)? > MAX_VISION_FRAME_AGE_US
+            || hub.fence().latest_frame_seq() != Some(anchor.frame_seq)
+            || hub.fence().latest_capture_ts_us() != anchor.capture_ts_us
+            || !matches!(
+                &latest.payload,
+                crate::ai_vision::AiVisionFramePayload::Encoded {
+                    codec: EncodedCodec::PngLossless | EncodedCodec::Jpeg,
+                    ..
+                }
+            )
+        {
+            return None;
+        }
+        Some(latest)
+    }
+
     /// Subscribe to damage-gated masked AI vision frames on an open stream.
     pub async fn subscribe_ai_vision(
         &self,
@@ -1125,6 +1240,7 @@ async fn run_stream_loop(
                     refresh.task.abort();
                 }
                 if let Some(mut active) = source.take() {
+                    *shared.window_reader.lock().unwrap_or_else(|p| p.into_inner()) = None;
                     let _ = active.stop().await;
                 }
                 shared.idle_paused.store(true, Ordering::Release);
@@ -1171,6 +1287,7 @@ async fn run_stream_loop(
                         tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
                     }
+                    *shared.window_reader.lock().unwrap_or_else(|p| p.into_inner()) = reopened.window_frame_reader();
                     shared.idle_paused.store(false, Ordering::Release);
                     shared.keyframe_requested.store(true, Ordering::Release);
                     last_keyframe_request = None;
@@ -1234,8 +1351,11 @@ async fn run_stream_loop(
             last_dirty_at = Instant::now();
             lossless_sent_for_dirty = false;
             let cfg = shared.config.read().await.clone();
+            *shared.window_reader.lock().unwrap_or_else(|p| p.into_inner()) = None;
             if let Err(err) = active.reconfigure(cfg).await {
                 tracing::warn!(stream_id = %shared.stream_id, %err, "video source reconfigure failed");
+            } else {
+                *shared.window_reader.lock().unwrap_or_else(|p| p.into_inner()) = active.window_frame_reader();
             }
         }
 
@@ -2071,6 +2191,104 @@ mod tests {
         let payload = encode_roi_payload(120, 80, 1440, 900, &[1, 2, 3, 4]);
         assert_eq!(decode_roi_header(&payload), Some((120, 80, 1440, 900)));
         assert_eq!(&payload[COMPUTER_ROI_HEADER_BYTES..], &[1, 2, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn window_vision_pull_is_scoped_to_owner_lifetime_epoch_and_privacy() {
+        let factory = Arc::new(FakeFactory {
+            units: Arc::new(std::sync::Mutex::new(VecDeque::new())),
+            starts: Arc::new(AtomicUsize::new(0)),
+            stops: Arc::new(AtomicUsize::new(0)),
+            lossless_calls: Arc::new(AtomicUsize::new(0)),
+            epoch: Arc::new(AtomicU32::new(4)),
+            refresh_gate: None,
+        });
+        let engine = StreamEngine::new(factory);
+        let params = serde_json::from_value(serde_json::json!({"targetId":"window:12","losslessDelayMs":0})).unwrap();
+        let info = engine.open_stream(params).await.unwrap();
+        let id = &info.stream_id;
+        let shared = Arc::clone(&engine.streams.lock().await.get(id).unwrap().shared);
+        let pull = || engine.recent_window_frame(id, "window:12", 78, 4, 0);
+        assert!(pull().await.is_none());
+        let sample = |ts| WindowFrame {
+            capture_ts_us: ts,
+            pixels: crate::image_utils::RgbaFrame {
+                width: 1,
+                height: 1,
+                rgba: vec![1, 2, 3, 255],
+            },
+        };
+        let ts = monotonic_now_us();
+        *shared.window_reader.lock().unwrap() = Some(Arc::new(move |request| {
+            (request.owner_pid == 78 && request.geometry_epoch == 4 && ts > request.after_us).then(|| sample(ts))
+        }));
+        assert_eq!(pull().await.unwrap().pixels.rgba, [1, 2, 3, 255]);
+        assert!(engine.recent_window_frame(id, "window:13", 78, 4, 0).await.is_none());
+        assert!(engine.recent_window_frame(id, "window:12", 79, 4, 0).await.is_none());
+        assert!(engine.recent_window_frame(id, "window:12", 78, 5, 0).await.is_none());
+        assert!(engine.recent_window_frame(id, "window:12", 78, 4, ts).await.is_none());
+        *shared.window_reader.lock().unwrap() = Some(Arc::new(move |_| Some(sample(ts - 200_000))));
+        assert!(pull().await.is_none());
+        let weak = Arc::downgrade(&shared);
+        *shared.window_reader.lock().unwrap() = Some(Arc::new(move |_| {
+            *weak.upgrade()?.window_reader.lock().ok()? = None;
+            Some(sample(monotonic_now_us()))
+        }));
+        assert!(pull().await.is_none(), "reader changed during conversion");
+        engine.close_stream(id).await.unwrap();
+        assert!(pull().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn vision_pull_accepts_only_current_full_stills_on_the_selected_stream() {
+        let factory = Arc::new(FakeFactory {
+            units: Arc::new(std::sync::Mutex::new(VecDeque::new())),
+            starts: Arc::new(AtomicUsize::new(0)),
+            stops: Arc::new(AtomicUsize::new(0)),
+            lossless_calls: Arc::new(AtomicUsize::new(0)),
+            epoch: Arc::new(AtomicU32::new(4)),
+            refresh_gate: None,
+        });
+        let engine = StreamEngine::new(factory);
+        let params = serde_json::from_value(serde_json::json!({"targetId":"display:2","losslessDelayMs":0})).unwrap();
+        let info = engine.open_stream(params).await.unwrap();
+        let id = &info.stream_id;
+        let shared = Arc::clone(&engine.streams.lock().await.get(id).unwrap().shared);
+        let read = || engine.recent_vision_still(id, "display:2", 4, Some(2), 0);
+        assert!(read().await.is_none());
+        let push = |ts, flags| {
+            let mut unit = fake_lossless(4);
+            unit.capture_ts_us = ts;
+            let (packet, frame) = build_stream_packets(&shared, unit, flags).unwrap();
+            shared.fan_out_async(packet, Some(frame))
+        };
+        push(monotonic_now_us() - 200_000, COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH).await;
+        assert!(read().await.is_none());
+        let now = monotonic_now_us();
+        push(now, COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH).await;
+        let valid = read().await.unwrap();
+        assert_eq!(valid.anchor.capture_ts_us, now);
+        assert_eq!(shared.ai_vision_hub.subscriber_count(), 0);
+        assert!(engine
+            .recent_vision_still(id, "display:1", 4, Some(2), 0)
+            .await
+            .is_none());
+        assert!(engine
+            .recent_vision_still(id, "display:2", 5, Some(2), 0)
+            .await
+            .is_none());
+        assert!(engine
+            .recent_vision_still(id, "display:2", 4, Some(3), 0)
+            .await
+            .is_none());
+        assert!(engine
+            .recent_vision_still(id, "display:2", 4, Some(2), now)
+            .await
+            .is_none());
+        push(monotonic_now_us(), COMPUTER_FRAME_FLAG_ROI_REFRESH).await;
+        assert!(read().await.is_none());
+        engine.close_stream(id).await.unwrap();
+        assert!(read().await.is_none());
     }
 
     #[tokio::test]

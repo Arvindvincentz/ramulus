@@ -33,6 +33,50 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("Dialog focus recovery", () => {
+  it.each([false, true])(
+    "restores the original trigger after inert clears without overriding a new focus target (%s)",
+    (redirect) => {
+      const { api } = mountOverlays();
+      const { container } = render(
+        <div className="app">
+          <button type="button">Show targets</button>
+          <button type="button">Other action</button>
+        </div>,
+      );
+      const app = container.querySelector<HTMLElement>(".app")!;
+      const open = screen.getByText("Show targets");
+      const other = screen.getByText("Other action");
+      open.focus();
+      const focus = open.focus.bind(open);
+      // Match native focus semantics even in DOM implementations that ignore inert.
+      vi.spyOn(open, "focus").mockImplementation((opts) => {
+        if (!app.inert) focus(opts);
+      });
+      act(() => {
+        api.dialog(
+          (close) => (
+            <button type="button" onClick={close}>
+              Cancel
+            </button>
+          ),
+          { title: "Choose a target" },
+        );
+      });
+      expect(app.inert).toBe(true);
+      const cancel = screen.getByText("Cancel");
+      cancel.focus();
+      fireEvent.click(cancel);
+      expect(app.inert).toBe(false);
+      if (redirect) other.focus();
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+      expect(document.activeElement).toBe(redirect ? other : open);
+    },
+  );
+});
+
 describe("Tooltip anchors", () => {
   it("clears pending and visible tooltips when a nested scroll moves their anchor", () => {
     mountOverlays();

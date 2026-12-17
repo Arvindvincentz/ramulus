@@ -16,7 +16,9 @@ use screencapturekit::stream::configuration::SCCaptureResolutionType;
 use screencapturekit::CVPixelBuffer;
 
 use super::writer::Writer;
-use crate::stream_source::CapturePacer;
+use crate::stream_source::{
+    blackout_generation, build_display_content_filter, global_blackout_masker, CapturePacer, CapturePrivacy,
+};
 
 pub(super) struct TargetedRecording {
     stream: SCStream,
@@ -29,14 +31,16 @@ struct Capture {
     pacer: CapturePacer,
     source_frames: u64,
     origin: Option<(f64, Instant)>,
-    deferred: Option<(CVPixelBuffer, f64)>,
+    deferred: Option<(CVPixelBuffer, f64, u64)>,
+    privacy: CapturePrivacy,
     first_frame: Option<mpsc::Sender<Result<()>>>,
     error: Option<String>,
 }
 
 impl Capture {
-    fn new(writer: Writer, fps: u32, first_frame: mpsc::Sender<Result<()>>) -> Self {
+    fn new(writer: Writer, fps: u32, first_frame: mpsc::Sender<Result<()>>, privacy: CapturePrivacy) -> Self {
         Self {
+            privacy,
             writer,
             pacer: CapturePacer::new(fps),
             source_frames: 0,
@@ -57,8 +61,11 @@ impl Capture {
     // A paced-out UI change can be the final change before a long pause.
     // Preserve it if no newer frame arrived for the next time slot.
     fn flush_deferred(&mut self, until: f64) -> Result<()> {
-        if let Some((buffer, deadline)) = self.deferred.take() {
-            if until >= deadline + self.pacer.interval() && self.pacer.accepts(deadline) {
+        if let Some((buffer, deadline, generation)) = self.deferred.take() {
+            if generation == blackout_generation()
+                && until >= deadline + self.pacer.interval()
+                && self.pacer.accepts(deadline)
+            {
                 self.writer.push(buffer, deadline)?;
             }
         }
@@ -69,6 +76,7 @@ impl Capture {
         if self.error.is_some() || sample.frame_status().is_some_and(|s| s != SCFrameStatus::Complete) {
             return;
         }
+        let generation = blackout_generation();
         let Some(buffer) = sample.image_buffer() else { return };
         let Some(pts) = sample.presentation_timestamp().as_seconds().filter(|t| t.is_finite()) else {
             return;
@@ -78,13 +86,21 @@ impl Capture {
         if seconds < 0.0 {
             return;
         }
+        // Both the immediate and deferred paths feed the writer. Never queue a
+        // raw surface or encode a frame retained under an older privacy policy.
+        if !self.privacy.protect(&buffer, generation) {
+            return;
+        }
         self.source_frames += 1;
         if let Err(error) = self.flush_deferred(seconds) {
             self.fail(error.to_string());
             return;
         }
         if !self.pacer.accepts(seconds) {
-            self.deferred = Some((buffer, self.pacer.next_deadline().unwrap_or(seconds)));
+            self.deferred = Some((buffer, self.pacer.next_deadline().unwrap_or(seconds), generation));
+            return;
+        }
+        if generation != blackout_generation() {
             return;
         }
         if let Err(error) = self.writer.push(buffer, seconds) {
@@ -123,7 +139,7 @@ impl TargetedRecording {
         let fps = options.fps;
         let target = options.target;
         let content = SCShareableContent::get().map_err(|e| anyhow::anyhow!("SCShareableContent::get failed: {e}"))?;
-        let filter = match target {
+        let (filter, privacy) = match target {
             VideoTarget::Window { window_id, pid } => {
                 let window = content
                     .windows()
@@ -132,18 +148,21 @@ impl TargetedRecording {
                         w.window_id() == window_id && w.owning_application().is_some_and(|app| app.process_id() == pid)
                     })
                     .ok_or_else(|| anyhow::anyhow!("recording window {window_id} for pid {pid} unavailable"))?;
-                SCContentFilter::create().with_window(&window).build()
+                (
+                    SCContentFilter::create().with_window(&window).build(),
+                    CapturePrivacy::window(window_id, Some(i64::from(pid))),
+                )
             }
             VideoTarget::Display { display_id } => {
-                let selected = content
-                    .displays()
-                    .into_iter()
-                    .find(|d| d.display_id() == display_id)
-                    .ok_or_else(|| anyhow!("recording display {display_id} unavailable"))?;
-                SCContentFilter::create()
-                    .with_display(&selected)
-                    .with_excluding_windows(&[])
-                    .build()
+                let (filter, rect) =
+                    build_display_content_filter(&content, display_id, true, &global_blackout_masker().config())?;
+                (
+                    filter,
+                    CapturePrivacy::display(
+                        display_id,
+                        (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height),
+                    ),
+                )
             }
         };
         let rect = filter.content_rect();
@@ -176,7 +195,7 @@ impl TargetedRecording {
         super::prepare_output(output_path)?;
         let (tx, rx) = mpsc::channel();
         let writer = Writer::new(output_path, pixel_width, pixel_height, options)?;
-        let capture = Arc::new(Mutex::new(Some(Capture::new(writer, fps, tx))));
+        let capture = Arc::new(Mutex::new(Some(Capture::new(writer, fps, tx, privacy))));
         let errors = capture.clone();
         let mut stream = SCStream::new_with_delegate(
             &filter,
@@ -256,6 +275,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn refuses_to_record_a_surface_from_an_outdated_privacy_generation() {
+        let pool = screencapturekit::CVPixelBufferPool::create(64, 64, u32::from_be_bytes(*b"420f"), 2).unwrap();
+        let buffer = super::super::tests::test_frame(&pool, 0);
+        let protection = CapturePrivacy::display(1, (0.0, 0.0, 64.0, 64.0));
+        let generation = blackout_generation();
+        assert!(protection.protect(&buffer, generation));
+        assert!(!protection.protect(&buffer, generation.wrapping_sub(1)));
+    }
+
+    #[test]
     fn late_display_response_cannot_enable_recording_after_timeout() {
         let expired = Instant::now();
         let (tx, rx) = mpsc::channel();
@@ -295,7 +324,7 @@ mod tests {
             };
             let writer = Writer::new(&path, 1920, 1080, options).unwrap();
             let (tx, rx) = mpsc::channel();
-            let mut capture = Capture::new(writer, fps, tx);
+            let mut capture = Capture::new(writer, fps, tx, CapturePrivacy::display(1, (0.0, 0.0, 1920.0, 1080.0)));
             // Use the same bi-planar, full-range buffers as ScreenCaptureKit.
             let pool =
                 screencapturekit::CVPixelBufferPool::create(1920, 1080, u32::from_be_bytes(*b"420f"), 6).unwrap();

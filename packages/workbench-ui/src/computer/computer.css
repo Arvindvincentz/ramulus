@@ -193,6 +193,53 @@
   color: var(--text);
 }
 
+.comp-live-launch {
+  color: var(--text);
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--raised));
+  border-color: color-mix(in oklab, var(--brand-accent) 15%, var(--hairline));
+  max-width: 150px;
+  flex: none;
+  font-weight: var(--weight-medium);
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+
+.comp-live-launch .i {
+  color: var(--brand-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .comp-live-launch:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--brand-accent) 14%, var(--raised));
+  }
+}
+
+.comp-mob-pill .comp-live-launch {
+  position: relative;
+  height: 28px;
+  min-width: 34px;
+  max-width: 110px;
+  padding: 0 9px;
+  font-size: var(--text-caption);
+}
+
+.comp-mob-pill .comp-live-launch::after {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+}
+
+@container comp-pane (max-width: 620px) {
+  .comp-l1-bar .comp-live-launch,
+  .comp-mob-pill .comp-live-launch {
+    width: var(--comp-hud-target, 36px);
+    padding: 0;
+    justify-content: center;
+  }
+  .comp-live-launch .ell {
+    display: none;
+  }
+}
+
 .comp-l1-control {
   font-weight: var(--weight-semibold);
 }
@@ -579,7 +626,8 @@ button.comp-hud-stop {
   border-radius: var(--radius-card);
   border: 1.5px solid var(--stage-border);
   background: var(--surface);
-  overflow: hidden;
+  /* Keep programmatic focus scrolling from moving the HUD with a zoomed canvas. */
+  overflow: clip;
   transition:
     border-color var(--motion-surface) var(--ease-standard),
     box-shadow var(--motion-surface) var(--ease-standard),
@@ -918,12 +966,8 @@ button.comp-hud-stop {
   bottom: 64px;
 }
 
-.comp-stage-frame:has(.comp-live-dock-anchor) .comp-observe-hint {
-  bottom: 78px;
-}
-
-.comp-stage-frame:has(.comp-live-dock-anchor) .comp-voice-wrap {
-  bottom: calc(84px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
+.comp-stage-col:has(> .comp-live-dock-anchor) .comp-observe-hint {
+  display: none;
 }
 
 .comp-cursor-locate {
@@ -1709,7 +1753,8 @@ button.comp-hud-stop {
 }
 
 .comp-tab:is([data-touch-layout="true"], [data-touch-input="true"]) .comp-stage-diag-pop {
-  bottom: calc(54px + var(--sab-eff));
+  bottom: calc(64px + var(--sab-eff));
+  max-height: min(370px, calc(100% - 124px - var(--sab-eff)));
   left: calc(var(--sal) + max(12px, var(--corner-bl-x)));
   width: min(356px, calc(100% - 24px - var(--sal) - var(--sar)));
 }
@@ -1999,6 +2044,83 @@ button.comp-hud-stop {
 .comp-perm-copy span {
   font-size: var(--text-caption);
   color: var(--secondary);
+}
+
+.comp-live-choice .wiz-scroll {
+  max-height: min(48dvh, 460px);
+}
+
+:is(.comp-live-choice, .comp-live-picker) .wiz-scroll {
+  --ring-space: calc(var(--focus-ring-width) + var(--focus-ring-offset));
+  padding: var(--ring-space);
+  margin: calc(-1 * var(--ring-space));
+}
+
+.comp-live-choice .wiz-opt-desc {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.comp-live-picker .wiz-h {
+  margin-bottom: 0;
+}
+
+.comp-live-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.comp-live-context {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.comp-live-context .i {
+  flex: none;
+  color: var(--secondary);
+}
+
+.wiz-f:has(> .comp-live-disclosure) {
+  flex-wrap: wrap;
+}
+
+.comp-live-disclosure {
+  flex: 1 1 100%;
+  min-width: 0;
+  max-height: 5lh;
+  overflow: auto;
+  margin: 0;
+  color: var(--secondary);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* Give the scope and consent room alongside the actions on short landscape sheets. */
+@media (max-height: 500px) and (min-width: 560px) {
+  .veil.is-mobile-dlg > .dlg.is-mobile-sheet.wiz:has(.comp-live-picker) {
+    width: min(100%, 720px);
+  }
+  .comp-live-disclosure {
+    flex-basis: 42%;
+  }
+  .wiz-f:has(> .comp-live-disclosure) > .sp {
+    display: none;
+  }
+}
+
+.comp-live-scope > .seg {
+  align-self: flex-start;
+  max-width: 100%;
 }
 
 .comp-wiz-targets .wiz-opt-t b {
@@ -2776,11 +2898,16 @@ button.comp-hud-stop {
   overflow: hidden;
 }
 
-@container comp-pane (max-width: 480px) {
-  .comp-l1-target-label {
-    max-width: 92px;
+@container comp-pane (max-width: 720px) {
+  .comp-hud-grip {
+    display: none;
   }
-  .comp-hud-grip,
+  .comp-l1-target-label {
+    max-width: 62px;
+  }
+}
+
+@container comp-pane (max-width: 530px) {
   .comp-l1-stop > span {
     display: none;
   }
@@ -3133,7 +3260,6 @@ button.comp-hud-stop {
   .comp-live-whisper,
   .comp-live-orb,
   .comp-live-orb::after,
-  .comp-live-orb-core,
   .comp-live-seg-btn,
   .comp-live-action-btn,
   .comp-live-icon-btn,
@@ -3204,34 +3330,16 @@ button.comp-hud-stop {
   color: var(--status-accepted);
 }
 
-.comp-dual-titles {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
+.comp-dual-head b {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-}
-
-.comp-dual-titles b {
   font-size: var(--text-nav);
+  font-weight: var(--weight-semibold);
   color: var(--text);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.comp-dual-titles > span {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.comp-dual-head > button,
-.comp-dual-head > .pill {
+.comp-dual-head > button {
   flex: none;
 }
 
@@ -3245,7 +3353,7 @@ button.comp-hud-stop {
 .comp-dual-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: auto;
   padding-top: 4px;
@@ -3264,26 +3372,27 @@ button.comp-hud-stop {
   line-height: 1.45;
 }
 
-/* ── Compact 1-Row Quick Launch Bar & Built-In Safety Reassurance Strip ─── */
-.comp-quick-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 2px;
+.comp-dual-foot .btn {
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+  padding-block: 6px;
+}
+
+@media (pointer: coarse) {
+  .comp-dual-foot .btn {
+    min-height: 44px;
+  }
 }
 
 .comp-safety-strip {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid color-mix(in oklab, var(--status-accepted) 24%, var(--hairline));
-  background: color-mix(in oklab, var(--status-accepted) 6%, var(--inset));
+  padding: 4px;
   color: var(--secondary);
   font-size: var(--text-caption);
-  line-height: 1.45;
 }
 
 .comp-safety-strip > .i {
@@ -3333,8 +3442,8 @@ button.comp-hud-stop {
   gap: 10px;
   padding: 13px 14px;
   border-radius: var(--radius-card);
-  border: 1px solid color-mix(in oklab, var(--status-accepted) 32%, var(--border));
-  background: color-mix(in oklab, var(--status-accepted) 4%, var(--raised));
+  border: 1px solid var(--border);
+  background: var(--raised);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     background var(--motion-feedback) var(--ease-standard);
@@ -3584,23 +3693,145 @@ button.comp-hud-stop {
   font-weight: 500;
 }
 
-/* ── ChatGPT / Skydive-Grade Floating Bottom-Center Glass Live Companion Dock ── */
+/* Let the actual control height size the viewport, including wrapped and
+   translated controls. Never intercept clicks at the bottom of the window. */
 .comp-live-dock-anchor {
-  position: absolute;
-  bottom: calc(20px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
+  flex: none;
+  align-self: center;
+  margin: 2px 0 calc(10px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
   z-index: 18;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  max-width: calc(100% - 24px - var(--sal, 0px) - var(--sar, 0px));
+  width: calc(100% - 16px - var(--sal, 0px) - var(--sar, 0px));
   pointer-events: none;
 }
 
-.comp-live-dock-anchor[data-touch="true"] {
-  bottom: calc(56px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
+.comp-live-field textarea.input {
+  height: auto;
+  min-height: 4.5em;
+  line-height: 1.45;
+  padding-block: 9px;
+  resize: vertical;
+}
+
+.comp-live-task {
+  flex: none;
+  pointer-events: auto;
+  display: grid;
+  gap: 6px;
+  box-sizing: border-box;
+  width: min(460px, 100%);
+  min-width: 0;
+  max-height: min(240px, 38dvh);
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-composer);
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--elevation-overlay), var(--glass-highlight);
+  animation: comp-live-whisper-in var(--motion-surface) var(--ease-expo);
+}
+
+.comp-live-task-head,
+.comp-live-task-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 8px;
+}
+
+.comp-live-task-head,
+.comp-live-task-info,
+.comp-live-task-error {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+
+.comp-live-task-error {
+  color: var(--status-error);
+}
+
+.comp-live-task-head .pill {
+  flex: none;
+  max-width: 55%;
+}
+
+.comp-live-metrics,
+.comp-live-timing-list {
+  font-size: var(--text-caption);
+  margin: 0;
+}
+.comp-live-timing-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+  flex-wrap: wrap;
+  line-height: 1.6;
+}
+.comp-live-timing-list dd {
+  margin: 0;
+}
+
+.comp-live-task-field {
+  background: var(--inset);
+  padding: 4px 5px 4px 13px;
+  border-radius: var(--radius-pill);
+}
+
+.comp-live-task-field:focus-within {
+  box-shadow: inset 0 0 0 1px var(--brand-accent);
+}
+
+.comp-live-task-field input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  outline: none;
+  font: inherit;
+  user-select: text;
+}
+
+.comp-live-task-field input::placeholder {
+  color: var(--secondary);
+}
+
+.comp-live-whisper[aria-expanded="true"] {
+  max-height: min(160px, 19dvh);
+  border-radius: var(--radius-nav);
+  overflow: auto;
+  text-align: start;
+}
+
+.comp-live-whisper[aria-expanded="true"] .comp-live-whisper-text {
+  white-space: pre-wrap;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.comp-live-whisper[role="alert"] {
+  color: var(--status-error);
+  border-radius: var(--radius-nav);
+  overflow-wrap: anywhere;
+}
+
+.comp-live-task-field button[type="submit"]:not(:disabled) {
+  background: var(--text);
+  color: var(--raised);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comp-live-task {
+    animation: none;
+  }
 }
 
 /* Floating Live Subtitle Whisper Pill (elevated gently above the dock) */
@@ -3609,7 +3840,7 @@ button.comp-hud-stop {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  max-width: min(520px, calc(100vw - 48px));
+  max-width: min(520px, 100%);
   padding: 6px 13px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-border);
@@ -3665,10 +3896,7 @@ button.comp-hud-stop {
   -webkit-backdrop-filter: blur(22px) saturate(1.45);
   backdrop-filter: blur(22px) saturate(1.45);
   border: 1px solid var(--glass-border);
-  box-shadow:
-    0 16px 38px -12px color-mix(in oklab, var(--text) 22%, transparent),
-    0 2px 10px -2px color-mix(in oklab, var(--text) 10%, transparent),
-    var(--glass-highlight);
+  box-shadow: var(--elevation-raised), var(--glass-highlight);
   contain: layout style;
   transition:
     background var(--motion-surface) var(--ease-standard),
@@ -3676,7 +3904,6 @@ button.comp-hud-stop {
     box-shadow var(--motion-surface) var(--ease-standard);
 }
 
-:root[data-appearance="dark"] .comp-live-bar,
 :root[data-appearance="dark"] .comp-live-whisper {
   background: var(--glass-sheen-pop), color-mix(in oklab, var(--glass-pop) 82%, var(--raised));
   box-shadow:
@@ -3710,6 +3937,9 @@ button.comp-hud-stop {
 .comp-live-orb {
   --comp-orb-level: 0;
   position: relative;
+  padding: 0;
+  border: 0;
+  color: var(--raised);
   width: 28px;
   height: 28px;
   border-radius: var(--radius-round);
@@ -3732,6 +3962,25 @@ button.comp-hud-stop {
     box-shadow var(--motion-surface) var(--ease-standard);
 }
 
+.comp-live-orb:enabled {
+  cursor: pointer;
+}
+
+.comp-live-orb:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 3px;
+}
+
+.comp-live-orb[aria-pressed="false"]::before {
+  content: "";
+  position: absolute;
+  width: 60%;
+  height: 2px;
+  background: currentColor;
+  border-radius: var(--radius-pill);
+  transform: rotate(45deg);
+}
+
 .comp-live-orb::after {
   content: "";
   position: absolute;
@@ -3742,12 +3991,17 @@ button.comp-hud-stop {
   pointer-events: none;
 }
 
-.comp-live-orb-core {
-  width: 11px;
-  height: 11px;
-  border-radius: var(--radius-round);
-  background: radial-gradient(circle at 36% 32%, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.14) 72%);
-  opacity: 0.78;
+.comp-live-orb[aria-pressed="false"][data-state="idle"] {
+  background: var(--inset);
+  color: var(--text);
+  box-shadow: none;
+}
+
+.comp-live-orb:disabled {
+  color: var(--secondary);
+  background: var(--inset);
+  box-shadow: none;
+  cursor: not-allowed;
 }
 
 .comp-live-orb[data-state="listening"] {
@@ -3870,30 +4124,27 @@ button.comp-hud-stop {
 .comp-live-engine-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 26px;
+  gap: 6px;
+  min-height: 30px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--inset) 82%, transparent);
-  border: 1px solid var(--hairline);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-semibold);
+  background: transparent;
+  border: 0;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
   color: var(--text);
   white-space: nowrap;
+  transition: background var(--motion-feedback) var(--ease-standard);
 }
 
-.comp-live-engine-pill.is-realtime {
-  border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--hairline));
-  background: color-mix(in oklab, var(--brand-accent) 9%, var(--inset));
+.comp-live-engine-pill[aria-expanded="true"] {
+  background: var(--inset);
 }
 
-.comp-live-engine-sep {
-  color: var(--muted);
-}
-
-.comp-live-engine-state {
-  color: var(--secondary);
-  font-weight: var(--weight-medium);
+@media (hover: hover) and (pointer: fine) {
+  .comp-live-engine-pill:hover:not(:disabled) {
+    background: var(--hover);
+  }
 }
 
 .comp-live-pill-badge {
@@ -3914,8 +4165,8 @@ button.comp-hud-stop {
   margin: 0;
   padding: 2px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--inset) 84%, transparent);
-  border: 1px solid var(--hairline);
+  background: var(--inset);
+  border: 0;
 }
 
 .comp-live-seg-btn {
@@ -3932,8 +4183,9 @@ button.comp-hud-stop {
 }
 
 .comp-live-seg-btn.is-active {
-  background: var(--button);
-  color: var(--button-text);
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--elevation-raised);
   font-weight: var(--weight-semibold);
 }
 
@@ -3983,9 +4235,14 @@ button.comp-hud-stop {
 }
 
 .comp-live-icon-btn.is-guide-test {
-  border-color: color-mix(in oklab, var(--status-accepted) 34%, var(--hairline));
-  background: color-mix(in oklab, var(--status-accepted) 10%, var(--raised));
-  color: var(--status-accepted);
+  border-color: transparent;
+  background: transparent;
+  color: var(--secondary);
+}
+
+.comp-live-icon-btn.is-guide-test[aria-pressed="true"] {
+  background: var(--inset);
+  color: var(--text);
 }
 
 .comp-live-action-btn {
@@ -4019,24 +4276,10 @@ button.comp-hud-stop {
   padding: 0 10px;
 }
 
-.comp-live-action-btn.is-promote {
-  border-color: transparent;
-  background: var(--button);
-  color: var(--button-text);
-  font-weight: var(--weight-semibold);
-}
-
-.comp-live-action-btn.is-loop-start {
-  border-color: transparent;
-  background: var(--button);
-  color: var(--button-text);
-  font-weight: var(--weight-semibold);
-}
-
 .comp-live-action-btn.is-loop-stop {
   border-color: transparent;
   background: var(--status-error);
-  color: #ffffff;
+  color: var(--raised);
   font-weight: var(--weight-semibold);
 }
 
@@ -4050,13 +4293,8 @@ button.comp-hud-stop {
     border-color: transparent;
     color: var(--text);
   }
-  .comp-live-action-btn.is-promote:hover:not(:disabled),
-  .comp-live-action-btn.is-loop-start:hover:not(:disabled) {
-    background: var(--btn-primary-hover, color-mix(in oklab, var(--button) 88%, var(--text)));
-    border-color: transparent;
-  }
   .comp-live-action-btn.is-loop-stop:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--status-error) 88%, #000000);
+    background: color-mix(in oklab, var(--status-error) 88%, var(--text));
     border-color: transparent;
   }
   .comp-live-icon-btn:hover:not(:disabled) {
@@ -4074,49 +4312,116 @@ button.comp-hud-stop {
   }
 }
 
-@container comp-pane (max-width: 620px) {
-  .comp-live-dock-anchor {
-    bottom: calc(50px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
-  }
+@container comp-pane (max-width: 760px) {
   .comp-live-bar {
     border-radius: var(--radius-composer);
     padding: 6px 8px;
     gap: 5px;
   }
-  .comp-live-sep {
+  .comp-live-sep,
+  .comp-live-background-label {
     display: none;
+  }
+  .comp-live-bar .comp-live-action-btn.is-ghost {
+    width: 30px;
+    justify-content: center;
+    padding: 0;
+    background: var(--inset);
+  }
+}
+
+@container comp-pane (max-width: 500px) {
+  .comp-live-bar[data-live-mode="live"] {
+    display: grid;
+    width: min(100%, 336px);
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "orb state toggle toggle"
+      "mode mode test handoff";
+  }
+  .comp-live-orb {
+    grid-area: orb;
+  }
+  .comp-live-engine-pill {
+    grid-area: state;
+    min-width: 0;
+    justify-self: start;
+    max-width: 100%;
+  }
+  .comp-live-engine-state {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .comp-live-bar [data-running],
+  .comp-live-pill-badge {
+    grid-area: toggle;
+    justify-content: center;
+  }
+  .comp-live-seg {
+    grid-area: mode;
+    min-width: 0;
+  }
+  .comp-live-seg-btn {
+    flex: 1;
+    justify-content: center;
+    text-align: center;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .comp-live-icon-btn {
+    grid-area: test;
+  }
+  .comp-live-action-btn.is-ghost {
+    grid-area: handoff;
+  }
+  .comp-live-status-pill {
+    grid-column: 1 / -1;
+    justify-self: center;
   }
 }
 
 @media (pointer: coarse) {
   .comp-live-seg-btn,
+  .comp-live-engine-pill,
   .comp-live-action-btn {
     min-height: 44px;
     height: auto;
     padding: 0 13px;
   }
-  .comp-live-icon-btn {
+  .comp-live-icon-btn,
+  .comp-live-orb {
     width: 44px;
     height: 44px;
   }
 }
 
-:root[data-pointer="coarse"] .comp-live-seg-btn,
-:root[data-pointer="coarse"] .comp-live-action-btn {
+:is(:root[data-pointer="coarse"], .comp-live-dock-anchor[data-touch="true"])
+  :is(.comp-live-seg-btn, .comp-live-action-btn, .comp-live-engine-pill) {
   min-height: 44px;
   height: auto;
   padding: 0 13px;
 }
 
-:root[data-pointer="coarse"] .comp-live-icon-btn {
+:root[data-pointer="coarse"] .comp-live-icon-btn,
+.comp-live-dock-anchor[data-touch="true"] .comp-live-icon-btn,
+:root[data-pointer="coarse"] .comp-live-orb,
+.comp-live-dock-anchor[data-touch="true"] .comp-live-orb {
   width: 44px;
   height: 44px;
 }
 
+:is(:root[data-pointer="coarse"], .comp-live-dock-anchor[data-touch="true"])
+  .comp-live-bar
+  .comp-live-action-btn.is-ghost {
+  min-width: 44px;
+  justify-content: center;
+}
+
 @media (max-height: 680px) {
   .comp-live-dock-anchor {
-    bottom: calc(12px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
-    gap: 6px;
+    margin-block: 0 calc(6px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
+    gap: 4px;
   }
   .comp-live-bar {
     padding: 4px 7px;

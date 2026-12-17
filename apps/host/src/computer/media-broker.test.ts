@@ -126,7 +126,7 @@ class FakeIpc extends EventEmitter {
     return { streamId: "stream-1", width: 1280, height: 800, codec: "h264_annexb", geometryEpoch: 1 };
   }
   async closeStream() {
-    return {};
+    return { closed: true };
   }
   async reconfigureStream(params: Record<string, unknown>) {
     this.reconfigureCalls.push(params);
@@ -203,6 +203,9 @@ class FakeIpc extends EventEmitter {
           : []),
       ],
     };
+  }
+  async mediaTicketRevoke(_params: { ticketHash: string }) {
+    return { revoked: true };
   }
   async mediaTicketRegister(params: Record<string, unknown>) {
     this.ticketRegisterCalls.push(params);
@@ -319,6 +322,150 @@ function pairedViewer(devices: DeviceAccess, relay = true) {
   if (!deviceGrant) throw Error("No grant");
   return { kind: "device" as const, actorId: deviceGrant.id, deviceGrant };
 }
+
+describe("Emergency stop media revocation", () => {
+  async function directViewer() {
+    const ctx = await setupBroker();
+    ctx.coordinator.attachMediaBroker(ctx.broker);
+    ctx.ipc.mediaCapabilities = {
+      rustWebrtc: true,
+      hevcWebrtc: false,
+      opusAudio: true,
+      directWs: true,
+      browserMedia: false,
+      inputFastPath: false,
+      relayMux: false,
+    };
+    return ctx;
+  }
+
+  it("revokes an unused direct WS ticket even with no connected peer", async () => {
+    const { ipc, broker, coordinator, session, actor } = await directViewer();
+    const issued = await broker.issueStreamTicketWithDirect(session.id, actor);
+    expect(issued.directCandidates).toHaveLength(1);
+    expect(ipc.ticketRegisterCalls).toHaveLength(1);
+    const stop = coordinator.emergencyStop(session.id, "test", actor, "one");
+    expect(broker.consumeStreamTicket(session.id, issued.ticket)).toBeNull();
+    expect(ipc.sessionRevokeCalls).toEqual([{ sessionId: session.id, reason: "emergency_stop" }]);
+    expect(coordinator.getSessionStreamId(session.id)).toBeNull();
+    await expect(stop).resolves.toMatchObject({ state: "stopped" });
+    expect(() => broker.issueStreamTicket(session.id, actor)).toThrow();
+  });
+
+  it.each(["mediaSessionRevoke", "closeStream"] as const)(
+    "does not confirm a failed %s and closes viewers first",
+    async (step) => {
+      const ctx = await directViewer();
+      const { ipc, broker, coordinator, session, actor } = ctx;
+      const connect = await listenForViewers(ctx);
+      const ws = await connect();
+      const close = once(ws, "close");
+      const unused = await broker.issueStreamTicketWithDirect(session.id, actor);
+      vi.spyOn(ipc, step).mockRejectedValueOnce(new Error("IPC lost"));
+      const receipt = await coordinator.emergencyStop(session.id, "test", actor, "failed");
+      expect(receipt.state).toBe("unconfirmed");
+      expect(coordinator.getSession(session.id).state).toBe("stopped");
+      expect(broker.consumeStreamTicket(session.id, unused.ticket)).toBeNull();
+      await close;
+      expect(coordinator.getSessionStreamId(session.id)).toBeNull();
+    },
+  );
+
+  it("does not publish a ticket that finished registering after stop", async () => {
+    const { ipc, broker, coordinator, session, actor } = await directViewer();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const register = vi.spyOn(ipc, "mediaTicketRegister").mockImplementationOnce(async () => {
+      await gate;
+      return { registered: true, candidates: [] };
+    });
+    const revoke = vi.spyOn(ipc, "mediaTicketRevoke");
+    const issued = broker.issueStreamTicketWithDirect(session.id, actor);
+    await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    const stop = coordinator.emergencyStop(session.id, "test", actor, "late");
+    expect(coordinator.getSession(session.id).state).toBe("stopped");
+    const thrown = expect(issued).rejects.toMatchObject({ code: "session_stopped" });
+    release();
+    await thrown;
+    await expect(stop).resolves.toMatchObject({ state: "stopped" });
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(revoke.mock.calls[0]?.[0].ticketHash).toBe(register.mock.calls[0]?.[0].ticketHash);
+  });
+});
+
+describe("Computer Live audio channel", () => {
+  it("tears down the original viewer and invalidates its unused tickets on a confirmed window switch", async () => {
+    const setup = await setupBroker();
+    const { coordinator, actor, session, ipc, broker } = setup;
+    const next = { ...TARGET, id: "win-2", pid: 2001, windowId: 202, label: "Chart" };
+    vi.spyOn(ipc, "listTargets").mockResolvedValue({ targets: [TARGET, next] });
+    const settings = coordinator.getSettings();
+    coordinator.updateSettings({ ...settings, live: { ...settings.live, enabled: true } }, actor);
+    await coordinator.transferMode(session.id, { mode: "live", liveSubMode: "act" }, actor);
+    const connect = await listenForViewers(setup);
+    const first = await connect();
+    const closed = once(first, "close");
+    await vi.waitFor(() => expect(ipc.openCalls.at(-1)?.targetId).toBe(TARGET.id));
+    const oldTicket = broker.issueStreamTicket(session.id, actor);
+    const transfer = { mode: "live" as const, targetId: next.id, expectedTargetId: TARGET.id };
+    await expect(coordinator.transferMode(session.id, { ...transfer, expectedPid: 123 }, actor)).rejects.toMatchObject({
+      code: "target_lost",
+    });
+    expect(first.readyState).toBe(WebSocket.OPEN);
+    const switched = await coordinator.transferMode(session.id, { ...transfer, expectedPid: next.pid }, actor);
+    await closed;
+    expect(switched).toMatchObject({ id: session.id, targetId: next.id, liveSubMode: "guide" });
+    expect(broker.consumeStreamTicket(session.id, oldTicket.ticket)).toBeNull();
+    await expect(coordinator.transferMode(session.id, transfer, actor)).rejects.toMatchObject({
+      code: "live_target_changed",
+    });
+    await connect();
+    await vi.waitFor(() => expect(ipc.openCalls.at(-1)?.targetId).toBe(next.id));
+  });
+
+  it("returns audio only over the subscribing connection and detaches it on disconnect", async () => {
+    const setup = await setupBroker();
+    const connect = await listenForViewers(setup);
+    const [first, second] = await Promise.all([connect(), connect()]);
+    const push = vi.fn();
+    const close = vi.fn();
+    const scope = { liveRunId: "live-current", channelId: "private-channel" };
+    const open = vi
+      .spyOn(setup.coordinator, "openLiveAudio")
+      .mockImplementation((_id, _run, _channel, _actor, send) => {
+        send({ type: "live.audio.output", ...scope, seq: 0, pcm16: "AAA=", sampleRateHz: 24000 });
+        return { ...scope, push, close };
+      });
+    const received = [[] as string[], [] as string[]];
+    for (const [i, ws] of [first, second].entries()) {
+      ws.on("message", (data) => {
+        const packet = decodeComputerStreamPacket(new Uint8Array(data as Buffer));
+        if (packet?.packetType !== COMPUTER_STREAM_PACKET_CONTROL) return;
+        const msg = ComputerControlEnvelope.parse(JSON.parse(new TextDecoder().decode(packet.payload)));
+        if (msg.type.startsWith("live.audio.")) received[i]!.push(msg.type);
+      });
+    }
+    first.send(JSON.stringify({ type: "live.audio.open", ...scope }));
+    await vi.waitFor(() => expect(received[0]).toEqual(["live.audio.output", "live.audio.state"]));
+    expect(open).toHaveBeenCalledWith(
+      setup.session.id,
+      scope.liveRunId,
+      scope.channelId,
+      expect.objectContaining({ actorId: setup.actor.actorId }),
+      expect.any(Function),
+    );
+    const data = { type: "live.audio.input", ...scope, seq: 1, pcm16: "AAA=" };
+    second.send(JSON.stringify(data));
+    first.send(JSON.stringify({ ...data, liveRunId: "old" }));
+    first.send(JSON.stringify(data));
+    await vi.waitFor(() => expect(push).toHaveBeenCalledExactlyOnceWith(1, "AAA="));
+    first.close();
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(received[1]).toEqual([]);
+  });
+});
 
 describe("MediaBroker public direct consent", () => {
   it("separates TURN from direct access and discards outstanding allocations on revocation", async () => {
@@ -1401,7 +1548,7 @@ describe("MediaBroker native Rust WebRTC delegation (T7)", () => {
     expect(ipc.rtcOfferCalls[0]).not.toHaveProperty("stunUrl");
     expect(ipc.rtcOfferCalls[0]).not.toHaveProperty("turn");
 
-    broker.closeSession(session.id);
+    await broker.closeSession(session.id);
     expect(ipc.sessionRevokeCalls).toHaveLength(1);
     expect(ipc.sessionRevokeCalls[0]).toMatchObject({ sessionId: session.id });
     expect(ans.peerId).toBeTruthy();

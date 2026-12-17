@@ -672,19 +672,26 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
     const lastRafTsRef = useRef(0);
     const tickBodyRef = useRef<(now: number) => boolean>(() => false);
     const zoomRef = useRef(zoom);
+    const autoZoomedRef = useRef(false);
     const panRef = useRef({ x: panX, y: panY });
     useLayoutEffect(() => {
       zoomRef.current = zoom;
       panRef.current = { x: panX, y: panY };
     }, [zoom, panX, panY]);
     const updateCamera = useCallback(
-      (nextZoom: number, x: number, y: number) => {
+      (nextZoom: number, x: number, y: number, automatic = false) => {
+        autoZoomedRef.current = automatic;
         zoomRef.current = nextZoom;
         panRef.current = { x, y };
         onZoomPanChange(nextZoom, x, y);
       },
       [onZoomPanChange],
     );
+    useLayoutEffect(() => {
+      if (autoZoomedRef.current && (!touchInput || !smartFocusZoom || !mobileSettings.followAgentCamera)) {
+        updateCamera(1, 0, 0);
+      }
+    }, [mobileSettings.followAgentCamera, smartFocusZoom, touchInput, updateCamera]);
     const keyboardPanRestoreRef = useRef<{ zoom: number; panX: number; panY: number } | null>(null);
 
     const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
@@ -1007,16 +1014,17 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           }
 
           // Follow Agent Camera on mobile: Smart Focus-Follow Zoom gently eases into 1.85x when observing an active Agent
-          if (mobileSettings.followAgentCamera && !interactive) {
+          if (mobileSettings.followAgentCamera && !interactive && touchInput && smartFocusZoom) {
             if (zoomRef.current > 1.05) {
+              if (!autoZoomedRef.current) return;
               const targetPanX = clamp((0.5 - next.nx) * (zoomRef.current - 1) * 0.5, -0.45, 0.45);
               const targetPanY = clamp((0.5 - next.ny) * (zoomRef.current - 1) * 0.5, -0.45, 0.45);
-              updateCamera(zoomRef.current, targetPanX, targetPanY);
-            } else if (smartFocusZoom && touchInput && next.actorKind === "agent") {
+              updateCamera(zoomRef.current, targetPanX, targetPanY, true);
+            } else if (next.actorKind === "agent") {
               const autoZoom = 1.85;
               const targetPanX = clamp((0.5 - next.nx) * (autoZoom - 1) * 0.5, -0.45, 0.45);
               const targetPanY = clamp((0.5 - next.ny) * (autoZoom - 1) * 0.5, -0.45, 0.45);
-              updateCamera(autoZoom, targetPanX, targetPanY);
+              updateCamera(autoZoom, targetPanX, targetPanY, true);
             }
           }
         },

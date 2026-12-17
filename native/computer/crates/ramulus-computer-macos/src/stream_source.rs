@@ -32,12 +32,12 @@ use image::{
     ColorType, ImageEncoder,
 };
 use ramulus_computer_core::blackout::{
-    mask_bgra_in_place, mask_nv12_planes_in_place, BlackoutConfig, BlackoutMasker, BlackoutMode, BlackoutRegion,
+    mask_bgra_in_place, mask_nv12_planes_in_place, BlackoutConfig, BlackoutMasker, BlackoutRegion,
 };
 use ramulus_computer_core::damage_settle::{frame_digest, DamageSignal, Region};
 use ramulus_computer_core::stream_engine::{
     encode_roi_payload, monotonic_now_us, EncodedCodec, EncodedUnit, NativeVideoSource, StreamPipelineStats,
-    VideoSourceConfig, VideoSourceFactory,
+    VideoSourceConfig, VideoSourceFactory, WindowFrame, WindowFrameReader,
 };
 use screencapturekit::cm::SCFrameStatus;
 use screencapturekit::prelude::{
@@ -356,7 +356,7 @@ unsafe fn mask_pixel_buffer_in_place(
     written
 }
 
-fn build_display_content_filter(
+pub(crate) fn build_display_content_filter(
     content: &SCShareableContent,
     display_id: u32,
     exclude_overlay: bool,
@@ -390,7 +390,52 @@ fn build_display_content_filter(
     Ok((filter, df))
 }
 
-fn resolve_stream_blackout_regions(state: &StreamSharedState, pb_w: u32, pb_h: u32) -> Vec<BlackoutRegion> {
+/// A live viewer and a targeted recorder own different ScreenCaptureKit
+/// streams. Apply the same policy to each surface before it leaves capture.
+pub(crate) struct CapturePrivacy {
+    target: ResolvedTarget,
+    display_frame: Option<(u32, (f64, f64, f64, f64))>,
+    window_owner: Option<i64>,
+    blackout_window_cache: Mutex<BlackoutWindowCache>,
+}
+
+impl CapturePrivacy {
+    pub(crate) fn window(id: u32, owner: Option<i64>) -> Self {
+        Self {
+            target: ResolvedTarget::Window { id },
+            display_frame: None,
+            window_owner: owner,
+            blackout_window_cache: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn display(id: u32, frame: (f64, f64, f64, f64)) -> Self {
+        Self {
+            target: ResolvedTarget::Display { id },
+            display_frame: Some((id, frame)),
+            window_owner: None,
+            blackout_window_cache: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn protect(&self, buffer: &screencapturekit::CVPixelBuffer, generation: u64) -> bool {
+        let raw = buffer.as_ptr();
+        // SAFETY: the sample owns this buffer for the duration of the call.
+        // The write lock in mask_pixel_buffer_in_place is released before
+        // either presentation or recording can retain it.
+        let (width, height) = unsafe { (CVPixelBufferGetWidth(raw) as u32, CVPixelBufferGetHeight(raw) as u32) };
+        if width == 0 || height == 0 || generation != blackout_generation() {
+            return false;
+        }
+        let regions = resolve_stream_blackout_regions(self, width, height);
+        if !regions.is_empty() && unsafe { mask_pixel_buffer_in_place(raw, width, height, &regions) } == 0 {
+            return false;
+        }
+        generation == blackout_generation()
+    }
+}
+
+fn resolve_stream_blackout_regions(state: &CapturePrivacy, pb_w: u32, pb_h: u32) -> Vec<BlackoutRegion> {
     let cfg = global_blackout_masker().config();
     if !cfg.should_mask_pixels() {
         return Vec::new();
@@ -401,8 +446,7 @@ fn resolve_stream_blackout_regions(state: &StreamSharedState, pb_w: u32, pb_h: u
     };
     let mut regions = cfg.resolve_custom_regions(pb_w, pb_h, display_id);
 
-    let needs_window_lookup = !cfg.blocked_apps.is_empty()
-        && (cfg.mode == BlackoutMode::MaskOnly || matches!(state.target, ResolvedTarget::Window { .. }));
+    let needs_window_lookup = !cfg.blocked_apps.is_empty();
     if !needs_window_lookup {
         return regions;
     }
@@ -420,9 +464,10 @@ fn resolve_stream_blackout_regions(state: &StreamSharedState, pb_w: u32, pb_h: u
         cache.target_window_blocked = false;
         match state.target {
             ResolvedTarget::Window { id } => {
-                if let Some(desc) = crate::windows::describe_window(id) {
-                    cache.target_window_blocked = cfg.matches_app(&desc.app_name);
-                }
+                cache.target_window_blocked = crate::windows::describe_window(id).is_none_or(|desc| {
+                    state.window_owner.is_some_and(|owner| owner != i64::from(desc.pid))
+                        || cfg.matches_app(&desc.app_name)
+                });
             }
             ResolvedTarget::Display { .. } => {
                 let own_pid = std::process::id() as i32;
@@ -1330,8 +1375,8 @@ struct EncodedLosslessCrop {
 
 type RgbCropResult = (Vec<u8>, u32, u32, u32, u32, u32, u32);
 
-fn encode_nv12_pixel_buffer_png(pb: RetainedPixelBuffer, roi: Option<[f32; 4]>) -> Result<EncodedLosslessCrop> {
-    let (rgb, crop_x, crop_y, crop_w, crop_h, full_w, full_h) = unsafe {
+fn pixel_buffer_rgb(pb: RetainedPixelBuffer, roi: Option<[f32; 4]>) -> Result<RgbCropResult> {
+    unsafe {
         let ptr = pb.as_ptr();
         let lock_err = CVPixelBufferLockBaseAddress(ptr, K_CV_PIXEL_BUFFER_LOCK_READ_ONLY);
         if lock_err != 0 {
@@ -1375,10 +1420,13 @@ fn encode_nv12_pixel_buffer_png(pb: RetainedPixelBuffer, roi: Option<[f32; 4]>) 
             )
         })();
         let _ = CVPixelBufferUnlockBaseAddress(ptr, K_CV_PIXEL_BUFFER_LOCK_READ_ONLY);
-        res?
-    };
+        res
+    }
+}
+
+fn encode_nv12_pixel_buffer_png(pb: RetainedPixelBuffer, roi: Option<[f32; 4]>) -> Result<EncodedLosslessCrop> {
+    let (rgb, crop_x, crop_y, crop_w, crop_h, full_w, full_h) = pixel_buffer_rgb(pb, roi)?;
     // Compression no longer owns a ScreenCaptureKit surface.
-    drop(pb);
     let png = encode_rgb8_png_fast(&rgb, crop_w, crop_h)?;
     Ok(EncodedLosslessCrop {
         png,
@@ -1751,6 +1799,14 @@ struct SecondaryEncoderSlot {
     pacer: CapturePacer,
 }
 
+#[derive(Clone)]
+struct WindowSample {
+    buffer: RetainedPixelBuffer,
+    capture_ts_us: u64,
+    geometry_epoch: u32,
+    blackout_gen: u64,
+}
+
 struct StreamSharedState {
     config: Mutex<VideoSourceConfig>,
     capture_pacer: Mutex<CapturePacer>,
@@ -1765,14 +1821,12 @@ struct StreamSharedState {
     audio_tx: mpsc::Sender<EncodedUnit>,
     damage_signal: Option<Arc<DamageSignal>>,
     dirty_tracker: Arc<Mutex<DirtyRectTracker>>,
-    latest_frame: Arc<Mutex<Option<RetainedPixelBuffer>>>,
+    latest_frame: Arc<Mutex<Option<WindowSample>>>,
     pending_config_change: AtomicBool,
     geometry_epoch: AtomicU32,
     audio_seq: AtomicU32,
     start_instant: Instant,
-    target: ResolvedTarget,
-    display_frame: Option<(u32, (f64, f64, f64, f64))>,
-    blackout_window_cache: Mutex<BlackoutWindowCache>,
+    privacy: CapturePrivacy,
     window_geometry: Mutex<WindowGeometry>,
     runtime: tokio::runtime::Handle,
     pipeline: Arc<PipelineState>,
@@ -1912,10 +1966,10 @@ impl MacVideoSource {
         let blackout_gen = blackout_generation();
         let blackout_cfg = global_blackout_masker().config();
 
-        let (filter, display_frame, initial_win_bounds) = match self.target {
+        let (filter, display_frame, initial_win_bounds, window_owner) = match self.target {
             ResolvedTarget::Display { id } => {
                 let (filter, df) = build_display_content_filter(&content, id, config.exclude_overlay, &blackout_cfg)?;
-                (filter, Some((id, df)), None)
+                (filter, Some((id, df)), None, None)
             }
             ResolvedTarget::Window { id } => {
                 let win = content
@@ -1931,7 +1985,8 @@ impl MacVideoSource {
                     width: wf.size.width,
                     height: wf.size.height,
                 };
-                (filter, None, Some(wb))
+                let owner = win.owning_application().map(|app| i64::from(app.process_id()));
+                (filter, None, Some(wb), owner)
             }
         };
 
@@ -1996,11 +2051,15 @@ impl MacVideoSource {
             geometry_epoch: AtomicU32::new(1),
             audio_seq: AtomicU32::new(0),
             start_instant: Instant::now(),
-            target: self.target,
-            display_frame: display_frame
-                .as_ref()
-                .map(|(id, f)| (*id, (f.origin.x, f.origin.y, f.size.width, f.size.height))),
-            blackout_window_cache: Mutex::new(BlackoutWindowCache::default()),
+            privacy: match self.target {
+                ResolvedTarget::Window { id } => CapturePrivacy::window(id, window_owner),
+                ResolvedTarget::Display { id } => {
+                    let (_, f) = display_frame
+                        .as_ref()
+                        .ok_or_else(|| anyhow!("missing capture bounds"))?;
+                    CapturePrivacy::display(id, (f.origin.x, f.origin.y, f.size.width, f.size.height))
+                }
+            },
             window_geometry: Mutex::new(WindowGeometry {
                 bounds: initial_win_bounds,
                 last_sample_bounds: None,
@@ -2054,7 +2113,7 @@ impl MacVideoSource {
                 Arc::clone(signal),
                 Arc::new(move || {
                     let latest = cache.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                    latest.and_then(|buffer| pixel_buffer_digest(buffer.as_ptr()))
+                    latest.and_then(|sample| pixel_buffer_digest(sample.buffer.as_ptr()))
                 }),
             );
         }
@@ -2230,6 +2289,8 @@ impl MacVideoSource {
 
 fn handle_sc_sample(state: &Arc<StreamSharedState>, sample: &CMSampleBuffer) {
     let received_at = Instant::now();
+    let capture_ts_us = monotonic_now_us();
+    let blackout_gen = blackout_generation();
     // Some macOS ScreenCaptureKit builds omit the status attachment (returning None)
     // on valid Complete video frames; only reject explicit non-Complete statuses or
     // frames carrying no CVPixelBuffer.
@@ -2249,15 +2310,12 @@ fn handle_sc_sample(state: &Arc<StreamSharedState>, sample: &CMSampleBuffer) {
     // Apply privacy blackout masking in-place BEFORE digest, latest_frame retention,
     // VideoToolbox encoding, lossless detail extraction, recording, and AI vision tap
     // so zero sensitive pixels can ever escape the capture boundary.
-    let blackout_regions = resolve_stream_blackout_regions(state, pb_w, pb_h);
-    if !blackout_regions.is_empty() {
-        unsafe {
-            mask_pixel_buffer_in_place(raw_ptr, pb_w, pb_h, &blackout_regions);
-        }
+    if !state.privacy.protect(&buffer, blackout_gen) {
+        return;
     }
     state.pipeline.captured.fetch_add(1, Ordering::Relaxed);
 
-    if let ResolvedTarget::Window { id } = state.target {
+    if let ResolvedTarget::Window { id } = state.privacy.target {
         // Window captures carry their global bounds alongside the frame. Read these
         // without making a synchronous WindowServer request for every frame.
         let bounds = sample
@@ -2329,7 +2387,12 @@ fn handle_sc_sample(state: &Arc<StreamSharedState>, sample: &CMSampleBuffer) {
     let retained_latest = unsafe { RetainedPixelBuffer::retain_raw(raw_ptr) };
     if let Some(ref latest_pb) = retained_latest {
         let mut latest = state.latest_frame.lock().unwrap_or_else(|p| p.into_inner());
-        *latest = Some(latest_pb.clone());
+        *latest = Some(WindowSample {
+            buffer: latest_pb.clone(),
+            capture_ts_us,
+            geometry_epoch: state.geometry_epoch.load(Ordering::Acquire),
+            blackout_gen,
+        });
     }
 
     // Derive monotonic presentation timestamp directly from ScreenCaptureKit's sample
@@ -2347,8 +2410,6 @@ fn handle_sc_sample(state: &Arc<StreamSharedState>, sample: &CMSampleBuffer) {
     } else {
         state.start_instant.elapsed().as_micros() as u64
     };
-    let capture_ts_us = monotonic_now_us();
-
     // Use the capture timestamp so scheduler bursts cannot bypass the ceiling.
     // When a sample is paced out, stash it as a deferred trailing frame rather than
     // discarding it permanently, so the final frame before VFR idle is always delivered.
@@ -2800,10 +2861,13 @@ impl NativeVideoSource for MacVideoSource {
     async fn capture_lossless(&mut self, roi: Option<[f32; 4]>) -> Result<EncodedUnit> {
         let capture_ts_us = monotonic_now_us();
         let epoch = self.current_geometry_epoch();
-        let latest = self
-            .shared
-            .as_ref()
-            .and_then(|s| s.latest_frame.lock().unwrap_or_else(|p| p.into_inner()).clone());
+        let latest = self.shared.as_ref().and_then(|s| {
+            s.latest_frame
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .as_ref()
+                .map(|sample| sample.buffer.clone())
+        });
         let tracker = self.shared.as_ref().map(|s| Arc::clone(&s.dirty_tracker));
         let (dirty_snapshot, effective_roi) = match (roi, &tracker) {
             (Some(explicit), _) => (None, Some(explicit)),
@@ -2835,7 +2899,12 @@ impl NativeVideoSource for MacVideoSource {
 
     fn start_lossless_refresh(&self, roi: Option<[f32; 4]>) -> Option<tokio::task::JoinHandle<Result<EncodedUnit>>> {
         let state = self.shared.as_ref()?;
-        let latest = state.latest_frame.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let latest = state
+            .latest_frame
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .map(|sample| sample.buffer.clone());
         let tracker = Arc::clone(&state.dirty_tracker);
         let (dirty_snapshot, effective_roi) = match roi {
             Some(explicit) => (None, Some(explicit)),
@@ -2885,6 +2954,60 @@ impl NativeVideoSource for MacVideoSource {
             .as_ref()
             .map(|s| s.geometry_epoch.load(Ordering::Acquire))
             .unwrap_or(1)
+    }
+
+    fn window_frame_reader(&self) -> Option<WindowFrameReader> {
+        let ResolvedTarget::Window { id } = self.target else {
+            return None;
+        };
+        let shared = self.shared.as_ref()?;
+        let owner = shared.privacy.window_owner?;
+        let weak = Arc::downgrade(shared);
+        Some(Arc::new(move |request| {
+            let state = weak.upgrade()?;
+            let sample = state.latest_frame.lock().ok()?.clone()?;
+            let current = || {
+                owner == request.owner_pid
+                    && sample.capture_ts_us > request.after_us
+                    && sample.blackout_gen == blackout_generation()
+                    && sample.geometry_epoch == request.geometry_epoch
+                    && state.geometry_epoch.load(Ordering::Acquire) == request.geometry_epoch
+            };
+            if !current() {
+                return None;
+            }
+            // Read the same masked surface as the viewer. The lock only
+            // protects acquisition of the retained buffer, never conversion.
+            let (rgb, _, _, width, height, _, _) = pixel_buffer_rgb(sample.buffer, None).ok()?;
+            let desc = crate::windows::describe_window(id)?;
+            let policy = global_blackout_masker().config();
+            if i64::from(desc.pid) != owner
+                || desc.layer != 0
+                || !desc.is_on_screen
+                || policy.matches_app(&desc.app_name)
+                || !current()
+            {
+                return None;
+            }
+            // Reject a resized or letterboxed source. Full-window normalized
+            // coordinates must map to the exact same content in both views.
+            let bounds = state.window_geometry.lock().ok()?.bounds.clone()?;
+            if (bounds.x - desc.bounds.x).abs() > 0.5
+                || (bounds.y - desc.bounds.y).abs() > 0.5
+                || (bounds.width - desc.bounds.width).abs() > 0.5
+                || (bounds.height - desc.bounds.height).abs() > 0.5
+                || (f64::from(width) * bounds.height - f64::from(height) * bounds.width).abs()
+                    > 2.0 * bounds.width.max(bounds.height)
+            {
+                return None;
+            }
+            let rgb = image::RgbImage::from_raw(width, height, rgb)?;
+            let rgba = image::DynamicImage::ImageRgb8(rgb).into_rgba8().into_raw();
+            Some(WindowFrame {
+                pixels: ramulus_computer_core::image_utils::RgbaFrame { width, height, rgba },
+                capture_ts_us: sample.capture_ts_us,
+            })
+        }))
     }
 
     fn take_pipeline_stats(&mut self, seconds: f64) -> Option<StreamPipelineStats> {
@@ -2999,7 +3122,12 @@ fn lossless_unit(
 }
 
 fn encode_cached_keyframe(shared: &StreamSharedState) {
-    let latest = shared.latest_frame.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let latest = shared
+        .latest_frame
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .map(|sample| sample.buffer.clone());
     let Some(pb) = latest else { return };
     let max_fps = shared
         .config

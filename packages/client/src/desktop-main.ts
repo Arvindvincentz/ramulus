@@ -1,6 +1,7 @@
 // Lightweight local Host client for Electron main process (zero Zod / zero Workbench projections).
 // Keeps main-process bundle lean while honoring ARCHITECTURE.md (all clients reach Host via @ramulus/client).
 import type {
+  ComputerEmergencyStopResult,
   ComputerSettings,
   HostConnections,
   LocalVoiceStatus,
@@ -17,6 +18,7 @@ export interface DesktopLocalHostClientOptions {
 export interface DesktopLocalHostClient {
   snapshot(signal?: AbortSignal): Promise<Snapshot>;
   readHostConnections?(signal?: AbortSignal): Promise<HostConnections>;
+  readHostIdentity(signal?: AbortSignal): Promise<{ hostId: string; dataEpoch: string }>;
   getSystemDoctor(options?: AbortSignal | { fresh?: boolean; signal?: AbortSignal }): Promise<SystemDoctorReport>;
   notifyPowerResume(signal?: AbortSignal): Promise<{ ok: boolean; woken: number; scheduled: number }>;
   notifyPowerSuspend?(signal?: AbortSignal): Promise<{ ok: boolean }>;
@@ -26,7 +28,12 @@ export interface DesktopLocalHostClient {
     signal?: AbortSignal,
   ): Promise<VoiceTranscribeResult>;
   computer: {
-    emergencyStop(sessionId?: string | "all", reason?: string, signal?: AbortSignal): Promise<{ stoppedCount: number }>;
+    emergencyStop(
+      sessionId?: string | "all",
+      reason?: string,
+      signal?: AbortSignal,
+      requestId?: string,
+    ): Promise<ComputerEmergencyStopResult>;
     closeSession(sessionId: string | "all", signal?: AbortSignal): Promise<void>;
     getSettings?(signal?: AbortSignal): Promise<ComputerSettings>;
     triggerBargeIn?(
@@ -72,6 +79,17 @@ export function createDesktopHostClient(options: DesktopLocalHostClientOptions):
 
   return {
     snapshot: (signal) => requestJson<Snapshot>("/api/snapshot", { signal }),
+    async readHostIdentity(signal) {
+      const response = await fetch(`${base}/api/health`, {
+        ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+        ...(signal ? { signal } : {}),
+      });
+      const hostId = response.headers.get("x-ramulus-host-id");
+      const dataEpoch = response.headers.get("x-ramulus-data-epoch");
+      await response.body?.cancel().catch(() => {});
+      if (!response.ok || !hostId || !dataEpoch) throw new Error("local_host_identity_unavailable");
+      return { hostId, dataEpoch };
+    },
     readHostConnections: (signal) => requestJson<HostConnections>("/api/host/connections", { operator: true, signal }),
     getSystemDoctor: (opts) => {
       const isSignal = opts !== undefined && "aborted" in opts;
@@ -130,12 +148,15 @@ export function createDesktopHostClient(options: DesktopLocalHostClientOptions):
       return (await res.json()) as VoiceTranscribeResult;
     },
     computer: {
-      emergencyStop: (sessionId = "all", reason, signal) =>
-        requestJson<{ stoppedCount: number }>(
+      emergencyStop: (sessionId = "all", reason, signal, requestId) =>
+        requestJson<ComputerEmergencyStopResult>(
           `/api/computer/sessions/${encodeURIComponent(sessionId)}/emergency-stop`,
           {
             method: "POST",
-            body: JSON.stringify(reason !== undefined ? { reason } : {}),
+            body: JSON.stringify({
+              ...(reason !== undefined ? { reason } : {}),
+              ...(requestId !== undefined ? { requestId } : {}),
+            }),
             signal,
           },
         ),

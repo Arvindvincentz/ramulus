@@ -90,6 +90,7 @@ pub struct DaemonIpcV2Backend {
     lease_fastpath: Arc<LeaseFastPathTable>,
     audit_buffer: Arc<AuditBatchBuffer>,
     blackout_masker: Arc<BlackoutMasker>,
+    blackout_changed_us: AtomicU64,
     safety_coordinator: Arc<GlobalSafetyCoordinator>,
     #[cfg(target_os = "macos")]
     safety_tap: Mutex<Option<ramulus_computer_macos::input::GlobalSafetyTap>>,
@@ -142,6 +143,7 @@ impl DaemonIpcV2Backend {
             lease_fastpath,
             audit_buffer: Arc::new(AuditBatchBuffer::new()),
             blackout_masker: Arc::new(BlackoutMasker::default()),
+            blackout_changed_us: AtomicU64::new(0),
             safety_coordinator,
             #[cfg(target_os = "macos")]
             safety_tap: Mutex::new(None),
@@ -1140,6 +1142,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 targeted_recording: ramulus_computer_macos::video_sckit::supports_targeted_recording(),
                 #[cfg(not(target_os = "macos"))]
                 targeted_recording: false,
+                protected_recording: cfg!(target_os = "macos"),
                 pointer_shape: ramulus_computer_core::pointer_shape::pointer_shape_backend().is_some(),
                 background_input: true,
                 media: Some(DaemonMediaCapabilities {
@@ -1155,6 +1158,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 live_annotations: true,
                 global_kill_switch: true,
                 ai_vision_tap: true,
+                scoped_vision_frames: true,
                 ax_prune_v2: true,
             },
         }
@@ -1623,13 +1627,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             ));
         }
 
-        if params.expected_pid.is_some() && params.expected_pid != target.pid {
-            return Err(RpcError {
-                code: -32002,
-                message: "The selected window changed ownership".into(),
-                data: Some(json!({ "code": "target_lost" })),
-            });
-        }
+        check_window_owner(params.expected_pid, target.pid)?;
         if params
             .expected_width
             .is_some_and(|width| (width - target.bounds.width).abs() > 1.0)
@@ -2555,10 +2553,19 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             }
         }
 
-        self.sdk
-            .invoke_raw(&params.name, Value::Object(args))
-            .await
-            .map_err(RpcError::internal)
+        // Host semantic actions with observeAfter run as an action + read.
+        // Keep the visual glide, but use the existing bounded step pacing and
+        // let the following Host read collect the window changes exactly once.
+        let followed_by_read = ramulus_computer_core::post_action_wait::accepts(&params.name)
+            && args.get("post_action_wait").and_then(Value::as_str) == Some("none");
+        let call = self.sdk.invoke_raw(&params.name, Value::Object(args));
+        if followed_by_read {
+            use ramulus_computer_core::step_pacing::{scope, StepPacing};
+            scope(StepPacing::Batched, call).await
+        } else {
+            call.await
+        }
+        .map_err(RpcError::internal)
     }
 
     async fn media_rtc_offer(&self, params: Value) -> Result<Value, RpcError> {
@@ -3008,6 +3015,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
 
         self.blackout_masker.update_config(cfg.clone());
         sync_platform_blackout_config(cfg);
+        self.blackout_changed_us.store(monotonic_now_us(), Ordering::Release);
 
         Ok(json!({
             "ok": true,
@@ -3047,7 +3055,27 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         }
 
         let valid_ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
-        let count = platform_upsert_annotations(session_id.clone(), geometry_epoch, items, replace);
+        let target = match params
+            .get("targetId")
+            .or_else(|| params.get("target_id"))
+            .and_then(Value::as_str)
+        {
+            Some(id) if !id.trim().is_empty() => {
+                let summary = self.resolve_target(id).await?.summary;
+                if geometry_epoch != 0 && summary.geometry_epoch != 0 && geometry_epoch != summary.geometry_epoch {
+                    return Err(RpcError::stale_geometry_epoch(summary.geometry_epoch, geometry_epoch));
+                }
+                check_window_owner(params.get("expectedPid").and_then(Value::as_i64), summary.pid)?;
+                let b = summary.bounds;
+                Some(ramulus_computer_overlay::AnnotationTarget {
+                    frame: ramulus_computer_overlay::ScreenFrame::new(b.x, b.y, b.width, b.height),
+                    window_id: summary.window_id,
+                })
+            }
+            // Compatibility with pre-target IPC senders.
+            _ => None,
+        };
+        let count = platform_upsert_annotations(session_id.clone(), target, geometry_epoch, items, replace);
 
         {
             let mut guard = self.annotation_ids.lock().unwrap_or_else(|p| p.into_inner());
@@ -3144,7 +3172,13 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         };
 
         let captured = self
-            .capture_masked_vision_frame(stream_id, target_id, max_edge, encoding)
+            .capture_masked_vision_frame(
+                stream_id,
+                target_id,
+                params.get("expectedPid").and_then(Value::as_i64),
+                max_edge,
+                encoding,
+            )
             .await?;
 
         Ok(json!({
@@ -3326,6 +3360,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 .capture_masked_vision_frame(
                     stream_id.as_deref(),
                     &target_id,
+                    target_summary.as_ref().and_then(|t| t.pid),
                     max_edge,
                     ScreenshotEncoding::Jpeg { quality: 78 },
                 )
@@ -3510,6 +3545,7 @@ impl DaemonIpcV2Backend {
         &self,
         stream_id: Option<&str>,
         target_id: &str,
+        expected_pid: Option<i64>,
         max_edge: u32,
         encoding: ScreenshotEncoding,
     ) -> Result<CapturedVisionFrame, RpcError> {
@@ -3520,37 +3556,61 @@ impl DaemonIpcV2Backend {
             ScreenshotEncoding::Jpeg { .. } => "image/jpeg".to_owned(),
         };
 
-        // 1. Prefer an already-cached masked frame from the open stream's AiVisionHub
-        //    when it can be directly encoded as an image (RGBA / PNG / JPEG).
-        let stream_hub = match stream_id {
-            Some(sid) => self.stream_engine.ai_vision_hub(sid).await,
-            None => None,
-        };
-        if let Some(ref hub) = stream_hub {
-            if let Some(latest) = hub.latest_frame() {
-                if let Ok((bytes, width, height)) = latest.payload.encode_image(max_edge, encoding) {
-                    return Ok(CapturedVisionFrame {
-                        frame_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
-                        mime_type,
-                        width,
-                        height,
-                        anchor: latest.anchor,
-                    });
-                }
-            }
-        }
-
-        // 2. On-demand masked capture (automatically applies BlackoutMasker + capture exclusion).
-        let resolved = self.resolve_target(target_id).await?;
-        let target = resolved.summary;
+        let target = self.resolve_target(target_id).await?.summary;
+        check_window_owner(expected_pid, target.pid)?;
         let epoch = target.geometry_epoch.max(self.epoch.load(Ordering::Acquire));
         let display_id = target.display_id;
         let blackout = Arc::clone(&self.blackout_masker);
+        let policy_since = self.blackout_changed_us.load(Ordering::Acquire);
+        let window_frame = match (stream_id, target.window_id, expected_pid) {
+            (Some(sid), Some(_), Some(pid)) => {
+                self.stream_engine
+                    .recent_window_frame(sid, target_id, pid, epoch, policy_since)
+                    .await
+            }
+            _ => None,
+        };
+        // Never send an ROI or a compressed video delta as a still, or use
+        // pixels from a different capture owner. Reapply masks before encoding.
+        let cached = if let Some(sid) =
+            stream_id.filter(|_| window_frame.is_none() && (target.window_id.is_none() || expected_pid.is_some()))
+        {
+            self.stream_engine
+                .recent_vision_still(sid, target_id, epoch, display_id, policy_since)
+                .await
+        } else {
+            None
+        };
+        let cached = cached.and_then(|frame| {
+            let AiVisionFramePayload::Encoded { bytes, .. } = frame.payload else {
+                return None;
+            };
+            let img = image::load_from_memory(&bytes).ok()?.into_rgba8();
+            Some((
+                CapturedImage::Rgba(RgbaFrame {
+                    width: img.width(),
+                    height: img.height(),
+                    rgba: img.into_raw(),
+                }),
+                frame.anchor.capture_ts_us,
+            ))
+        });
+        let mut captured_at = None;
 
-        let captured_img: CapturedImage = {
+        let captured_img: CapturedImage = if let Some(frame) = window_frame {
+            captured_at = Some(frame.capture_ts_us);
+            CapturedImage::Rgba(frame.pixels)
+        } else if let Some((image, ts)) = cached {
+            captured_at = Some(ts);
+            image
+        } else {
             #[cfg(target_os = "macos")]
             {
-                let wid = target.window_id.and_then(|w| u32::try_from(w).ok());
+                let wid = target
+                    .window_id
+                    .map(u32::try_from)
+                    .transpose()
+                    .map_err(|_| RpcError::invalid_params("Invalid capture window"))?;
                 let did = display_id;
                 tokio::task::spawn_blocking(move || -> anyhow::Result<CapturedImage> {
                     if let Some(window_id) = wid {
@@ -3570,14 +3630,16 @@ impl DaemonIpcV2Backend {
             }
             #[cfg(not(target_os = "macos"))]
             {
+                let (tool, args) = vision_capture_request(target.window_id, target.pid)?;
                 let res = self
                     .sdk
-                    .invoke_raw("get_desktop_state", json!({}))
+                    .invoke_raw(tool, args)
                     .await
                     .map_err(|e| RpcError::internal(format!("ai.vision.frame capture failed: {e}")))?;
                 let b64 = res
-                    .pointer("/content/0/data")
-                    .and_then(Value::as_str)
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .and_then(|blocks| blocks.iter().find_map(|block| block.get("data")?.as_str()))
                     .ok_or_else(|| RpcError::internal("ai.vision.frame: no image returned"))?;
                 let raw = base64::engine::general_purpose::STANDARD
                     .decode(b64)
@@ -3609,7 +3671,7 @@ impl DaemonIpcV2Backend {
             display_id,
         );
 
-        let capture_ts_us = monotonic_now_us();
+        let capture_ts_us = captured_at.unwrap_or_else(monotonic_now_us);
         let frame_seq = self.vision_frame_seq.fetch_add(1, Ordering::AcqRel);
         let anchor = FrameAnchor {
             frame_seq,
@@ -3620,8 +3682,8 @@ impl DaemonIpcV2Backend {
             cursor_ny: None,
         };
 
-        // Record into both stream hub (if open) and per-target hub so subsequent
-        // `live.act_and_observe` anchor validation succeeds deterministically.
+        // Model pulls use the target fence. Never inject an unrelated image
+        // sequence into the viewer's independent stream fence.
         let target_hub = self.target_vision_hub(target_id, display_id, epoch);
         let shared_pixels = Arc::new(rgba_frame.rgba);
         let vision_frame = AiVisionFrame {
@@ -3634,10 +3696,7 @@ impl DaemonIpcV2Backend {
             digest: None,
             is_heartbeat: false,
         };
-        target_hub.push_frame(vision_frame.clone(), true);
-        if let Some(hub) = stream_hub {
-            hub.push_frame(vision_frame, true);
-        }
+        target_hub.push_frame(vision_frame, true);
 
         let (encoded_bytes, width, height) = CapturedImage::Rgba(RgbaFrame {
             width: rgba_frame.width,
@@ -3646,6 +3705,13 @@ impl DaemonIpcV2Backend {
         })
         .encode(max_edge, encoding)
         .map_err(|e| RpcError::internal(format!("ai.vision.frame encode failed: {e}")))?;
+        if self.blackout_changed_us.load(Ordering::Acquire) != policy_since
+            || self.epoch.load(Ordering::Acquire) > epoch
+        {
+            return Err(RpcError::invalid_params(
+                "Capture policy or display changed during capture",
+            ));
+        }
 
         Ok(CapturedVisionFrame {
             frame_base64: base64::engine::general_purpose::STANDARD.encode(&encoded_bytes),
@@ -3755,6 +3821,31 @@ fn parse_blackout_config(params: &Value) -> Result<BlackoutConfig, RpcError> {
     })
 }
 
+fn check_window_owner(expected: Option<i64>, actual: Option<i64>) -> Result<(), RpcError> {
+    if expected.is_some() && expected != actual {
+        return Err(RpcError {
+            code: -32002,
+            message: "The selected window changed ownership".into(),
+            data: Some(json!({ "code": "target_lost" })),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn vision_capture_request(window_id: Option<u64>, pid: Option<i64>) -> Result<(&'static str, Value), RpcError> {
+    match (window_id, pid) {
+        (Some(wid), Some(pid)) => Ok((
+            "get_window_state",
+            json!({
+                "pid": pid, "window_id": wid, "include_accessibility_tree": false, "include_screenshot": true,
+            }),
+        )),
+        (None, None) => Ok(("get_desktop_state", json!({}))),
+        _ => Err(RpcError::invalid_params("Incomplete capture window identity")),
+    }
+}
+
 fn parse_live_annotation(raw: &Value, default_epoch: u32) -> Option<LiveAnnotation> {
     if let Ok(mut ann) = serde_json::from_value::<LiveAnnotation>(raw.clone()) {
         if ann.geometry_epoch == 0 {
@@ -3817,25 +3908,26 @@ fn sync_platform_blackout_config(cfg: BlackoutConfig) {
 
 fn platform_upsert_annotations(
     session_id: String,
+    target: Option<ramulus_computer_overlay::AnnotationTarget>,
     geometry_epoch: u32,
     items: Vec<LiveAnnotation>,
     replace: bool,
 ) -> usize {
     #[cfg(target_os = "macos")]
     {
-        ramulus_computer_macos::cursor::overlay::upsert_annotations(session_id, geometry_epoch, items, replace)
+        ramulus_computer_macos::cursor::overlay::upsert_annotations(session_id, target, geometry_epoch, items, replace)
     }
     #[cfg(target_os = "windows")]
     {
-        ramulus_computer_windows::overlay::upsert_annotations(session_id, geometry_epoch, items, replace)
+        ramulus_computer_windows::overlay::upsert_annotations(session_id, target, geometry_epoch, items, replace)
     }
     #[cfg(target_os = "linux")]
     {
-        ramulus_computer_linux::overlay::upsert_annotations(session_id, geometry_epoch, items, replace)
+        ramulus_computer_linux::overlay::upsert_annotations(session_id, target, geometry_epoch, items, replace)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        let _ = (session_id, geometry_epoch, replace);
+        let _ = (session_id, target, geometry_epoch, replace);
         items.len()
     }
 }
@@ -4466,6 +4558,25 @@ mod permissions_status_tests {
         assert_eq!(parsed2.blocked_apps, vec!["Bitwarden"]);
         assert!(!parsed2.custom_rects[0].normalized);
         assert_eq!(parsed2.custom_rects[0].display_id, Some(1));
+    }
+
+    #[test]
+    fn live_ipc_window_capture_requires_the_selected_owner() {
+        let (tool, args) = super::vision_capture_request(Some(521), Some(10)).unwrap();
+        assert_eq!(tool, "get_window_state");
+        assert_eq!(args["window_id"], 521);
+        assert_eq!(args["pid"], 10);
+        assert!(super::vision_capture_request(Some(521), None).is_err());
+        assert!(super::vision_capture_request(None, Some(10)).is_err());
+        assert_eq!(
+            super::vision_capture_request(None, None).unwrap().0,
+            "get_desktop_state"
+        );
+        assert!(super::check_window_owner(Some(10), Some(10)).is_ok());
+        for other in [Some(11), None] {
+            let error = super::check_window_owner(Some(10), other).unwrap_err();
+            assert_eq!(error.data.unwrap()["code"], "target_lost");
+        }
     }
 
     #[tokio::test]

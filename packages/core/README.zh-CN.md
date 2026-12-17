@@ -72,6 +72,10 @@ Computer 契约包含二进制媒体帧格式，以及用于限制接收窗口�
 
 Computer 统计信封可连同守护进程的输出帧率一起携带采集与编码器的测量数据。
 
+可选的实时运行字段用于区分电脑会话和某一次模型连接。`ComputerLiveInstruction` 将文字绑定到运行标识和命令标识。`live.audio.*` 控制消息携带通道标识和运行标识。音频包独立于视频编号。实时耗时统计显示近期样本数、P50 和 P95，没有样本时省略对应序列。可选的操作速度只影响自动操作间隔，逐次点击确认单独控制。
+
+急停可以携带请求标识。只有 `ComputerEmergencyStopResult` 的请求、目标和确认状态都匹配时，才能确认停止。用户消息上的可选 `computerLiveInput` 标记用于阻止自动恢复重放受保护的回合。旧消息仍可读取。
+
 [Computer 录屏](src/computer.ts) 通过 `ComputerRecordingOptions` 定义 MP4 输出位置、帧率、编码和码率预设。`ComputerRecordingStats` 区分目标帧率、完整源帧数、编码帧数、实测帧率和编码丢帧数。实时查看器单独使用自己的预设。
 
 `probeSeq` 标识新的 RTT 样本。`allowPublicDirect` 与 `allowManagedTurn` 相互独立，默认都关闭。托管分配契约检查两份独立的短期凭据和仅限中继的 ICE 策略。

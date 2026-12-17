@@ -136,6 +136,28 @@ On Desktop, **Browser menu → Passkey sign-in** and the login handoff bar offer
 
 Computer resumes an active session or opens a picker with no target preselected. A user can share one existing window or an entire display. Viewer zoom and resizing change the local presentation, not the Host display mode.
 
+Start Live from a device in **Computer** or the **+** menu in a project or conversation. The microphone button stays dedicated to dictation. The desktop shortcut follows the focused pane. A conversation returns to its own Live session. A device offers sessions on that computer. A single match opens directly. For multiple matches, choose a window. Stopped sessions never restart through these actions.
+
+On a device with multiple workspaces, choose which project to use before opening a new share. In a conversation, the picker already knows the workspace and Agent. A new conversation can carry the selected executor, model, effort and permissions. Draft text, mentions and attachments stay in the composer.
+
+New shares start in Guide. The target picker preserves the selected mode while checking system permissions. Choose one window or explicitly select an entire display. Confirming a share can also enable Live on the local computer. A paired computer needs its own operator to enable Live. Cancelling before confirmation keeps Host settings intact. Changing windows or refreshing a window whose owner has changed requires a fresh choice.
+
+Standard mode sends a protected image with each explicit instruction and saves it in the selected chat. A missing Agent or an executor without image input needs a new selection. For realtime providers the microphone sends audio directly, so the transcript never generates a duplicate instruction. Tap a caption to expand it. Open the keyboard control for text or delivery details. Changing windows retains the task in Guide. Moving to the background can steer the same running Act turn on a supported window. Check the conversation for the actual result.
+
+A reply to an earlier Live instruction cannot clear newer drafts. Speech that arrives while a request is pending stays in separate editable drafts. Each needs an explicit send. If a standard request has an unknown outcome, check its original receipt before continuing or discard the local draft. Discarding a draft does not cancel an action already received by the Host.
+
+A later instruction can include earlier images as part of native conversation history. Stopping Live prevents further Live input. Existing conversation attachments remain in the chat.
+
+Emergency Stop blocks input and clears the local picture immediately. While confirmation is pending, the view cannot resume. If the Host does not confirm, retry the stop. After confirmation, Resume session restores viewing without restarting Live or turning on the microphone.
+
+Starting or restarting sharing leaves the microphone off. Enable it from the Live toolbar for speech and captions. A pause, hidden tab or background transfer releases the microphone. Only the keyboard dictation control can type a transcript into the target.
+
+While viewing, use **Start Live** in the top controls. The Live toolbar, captions and instruction field appear below the window only during sharing. On short screens, use the keyboard button to open the instruction field. **Stop Live** returns to viewing and removes the toolbar. During recovery the last frame stays available for reference. Retry checks the connection without starting Live.
+
+During Live sharing, open **Controls → Connection & quality → Live stream telemetry** on desktop or **More actions** in the touch gesture dock. Diagnostics temporarily make room by hiding the instruction field and collapsing the gesture dock. Emergency stop clears the last frame and the loading indicator. Inspecting the session status remains possible.
+
+Computer settings keep action speed separate from confirmation. Instructions and memory contain only text the operator enters. They are saved locally per Host, data epoch, grant and workspace and apply at the next explicit Live start. Clearing memory preserves earlier conversations and their attachments.
+
 The browser capture dock measures elements in guest viewport CSS pixels and projects their bounds through page zoom and device-frame fit. A locked selection follows its original DOM node while the page scrolls or relayouts. Grab mode immediately copies element details on click-lock and `↑`/`↓` DOM stepping by default (configurable via `autoCopyOnGrab`), and also accepts `C`, `Ctrl+C` and `Cmd+C` to copy the current selection.
 
 - Entry: `src/index.tsx`

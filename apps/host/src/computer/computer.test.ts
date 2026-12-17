@@ -5,6 +5,7 @@ import { createServer as createNetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getRequestListener } from "@hono/node-server";
+import { createFakeAdapter, fakeText } from "@ramulus/agents";
 import {
   COMPUTER_FRAME_FLAG_KEYFRAME,
   COMPUTER_FRAME_HEADER_BYTES,
@@ -110,8 +111,8 @@ async function startFakeDaemon(
 ) {
   // Unix socket paths on macOS have a 103-byte limit, including the caller’s TMPDIR.
   const dir = mkdtempSync(join(tmpdir(), "ipc-"));
-  const controlPath = join(dir, "c.sock");
-  const mediaPath = join(dir, "m.sock");
+  const controlPath = join(dir, "c");
+  const mediaPath = join(dir, "m");
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
 
   const rpcCalls: Array<{ method: string; params: Record<string, unknown>; id: number | undefined }> = [];
@@ -380,7 +381,10 @@ async function startFakeDaemon(
   };
 }
 
-async function startHostServer(daemon: Awaited<ReturnType<typeof startFakeDaemon>>, options: { dir?: string } = {}) {
+async function startHostServer(
+  daemon: Awaited<ReturnType<typeof startFakeDaemon>>,
+  options: { dir?: string; adapter?: ReturnType<typeof createFakeAdapter> } = {},
+) {
   const home = options.dir ?? mkdtempSync(join(tmpdir(), "ramulus-cua-host-"));
   if (!options.dir) cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   const config: HostConfig = {
@@ -399,7 +403,7 @@ async function startHostServer(daemon: Awaited<ReturnType<typeof startFakeDaemon
   });
   await ipc.connect();
   const host = createHost(config, {
-    adapters: [],
+    adapters: options.adapter ? [options.adapter] : [],
     probeOnStart: false,
     computerIpc: ipc,
     routes: [{ kind: "lan", origin: "https://lan.example" }],
@@ -472,8 +476,12 @@ function createAgentSession(host: HostInstance, opts?: { permissionMode?: "read-
   return { agent, workspace, principal, token };
 }
 
-async function redeemDevice(host: HostInstance, capabilities: DeviceGrant["capabilities"]) {
-  const invite = host.devices.issue({ scope: "all_workspaces", workspaceIds: [], capabilities })!;
+async function redeemDevice(host: HostInstance, capabilities: DeviceGrant["capabilities"], workspaceIds?: string[]) {
+  const invite = host.devices.issue({
+    scope: workspaceIds ? "selected_workspaces" : "all_workspaces",
+    workspaceIds: workspaceIds ?? [],
+    capabilities,
+  })!;
   const key = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
   if (!("publicKey" in key)) throw new Error("Expected keypair");
   const input: RedeemInvite = {
@@ -725,6 +733,21 @@ describe("Computer MP4 recording", () => {
     },
   );
 
+  it("reports unconfirmed when the recorder fails while the session stays stopped", async () => {
+    const { host, home, calls } = await setup("stop");
+    const session = await host.computer.openSession({ targetId: secondary.id }, actor);
+    await host.computer.record(session.id, { action: "start", outputPath: join(home, "emergency-failure.mp4") }, actor);
+    const receipt = await host.computer.emergencyStop(session.id, "test", actor, "stop-operator-1");
+    expect(receipt).toEqual({
+      stoppedCount: 1,
+      requestId: "stop-operator-1",
+      sessionId: session.id,
+      state: "unconfirmed",
+    });
+    expect(host.computer.getSession(session.id).state).toBe("stopped");
+    expect(calls().map((c) => c.name)).toEqual(["start_recording", "stop_recording"]);
+  });
+
   it("finalizes the correct pending recording once on emergency stop", async () => {
     const { host, home, calls } = await setup();
     const { computer } = host;
@@ -763,6 +786,22 @@ describe("Computer MP4 recording", () => {
     const window = await host.computer.openSession({ targetId: "window:777" }, actor);
     await expect(host.computer.record(window.id, { action: "start" }, actor)).rejects.toMatchObject({
       code: "surface_identity_unproven",
+    });
+    expect(calls()).toHaveLength(0);
+    const settings = host.computer.getSettings();
+    host.computer.updateSettings(
+      {
+        ...settings,
+        live: {
+          ...settings.live,
+          customRedactedRects: [{ id: "secret", displayId: null, nx: 0, ny: 0, nw: 0.2, nh: 0.2 }],
+        },
+      },
+      actor,
+    );
+    const masked = await host.computer.openSession({ targetId: secondary.id }, actor);
+    await expect(host.computer.record(masked.id, { action: "start" }, actor)).rejects.toMatchObject({
+      code: "unsupported_recording_options",
     });
     expect(calls()).toHaveLength(0);
     const old = await startFakeDaemon({ targets: [secondary] });
@@ -843,7 +882,356 @@ describe("Computer MP4 recording", () => {
   });
 });
 
+describe("Computer emergency stop receipts", () => {
+  const actor = { kind: "local-operator" as const, actorId: "local-operator" };
+  async function setup() {
+    const other = { ...SAMPLE_TARGET, id: "win:103:203", label: "Notes 2", pid: 103, windowId: 203 };
+    const daemon = await startFakeDaemon({ targets: [SAMPLE_TARGET, other, FOREGROUND_ONLY_TARGET] });
+    const { host, origin, ipc } = await startHostServer(daemon);
+    const { workspace, token } = createAgentSession(host, { permissionMode: "read-only" });
+    const unrelated = createAgentSession(host).workspace;
+    const { computer } = host;
+    computer.updateSettings(ComputerSettings.parse({ live: { enabled: true } }), actor);
+    const a = await computer.openSession(
+      { targetId: SAMPLE_TARGET.id, workspaceId: workspace.id, mode: "live" },
+      actor,
+    );
+    const b = await computer.openSession({ targetId: other.id, workspaceId: unrelated.id, mode: "live" }, actor);
+    const c = await computer.openSession({ targetId: FOREGROUND_ONLY_TARGET.id, workspaceId: workspace.id }, actor);
+    const d = { ...c, id: "cs-previously-closed", state: "closed" as const };
+    host.repo.write(() => host.repo.saveComputerSession(d));
+    const states = () => [a, b, c, d].map(({ id }) => host.repo.computerSession(id)?.state);
+    const request = (
+      id: string,
+      requestId?: string,
+      headers: Record<string, string> = { authorization: `Bearer ${host.token}` },
+    ) =>
+      fetch(`${origin}${ComputerRoutes.emergencyStop(id)}`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ reason: "test", requestId }),
+      });
+    return { host, computer, ipc, a, b, c, d, states, request, workspace, token };
+  }
+
+  it("binds the HTTP receipt to one window, keeps the original JSON shape for legacy clients, and excludes closed rows", async () => {
+    const { host, computer, a, b, c, d, states, request } = await setup();
+    await computer.startLiveLoop(a.id, { provider: "standard_agent" }, actor);
+    await computer.startLiveLoop(b.id, { provider: "standard_agent" }, actor);
+    const one = host.mediaBroker.issueStreamTicket(a.id, actor);
+    const two = host.mediaBroker.issueStreamTicket(b.id, actor);
+    const three = host.mediaBroker.issueStreamTicket(c.id, actor);
+    computer.takeControl(c.id, actor);
+    const before = states();
+    for (const bad of ["", "x".repeat(129)]) {
+      expect((await request(a.id, bad)).status).toBe(400);
+    }
+    expect((await request(d.id, "closed")).status).toBe(409);
+    expect(states()).toEqual(before);
+    const first = await request(a.id, "stop-a");
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ stoppedCount: 1, sessionId: a.id, requestId: "stop-a", state: "stopped" });
+    expect(states()).toEqual(["stopped", before[1], before[2], "closed"]);
+    expect(computer.liveRunner.isRunning(a.id)).toBe(false);
+    expect(computer.liveRunner.isRunning(b.id)).toBe(true);
+    expect(host.mediaBroker.consumeStreamTicket(a.id, one.ticket)).toBeNull();
+    expect(host.mediaBroker.consumeStreamTicket(b.id, two.ticket)).toBeTruthy();
+    expect((await request(b.id, "stop-a")).status).toBe(409);
+    const all = await request("all", "stop-local");
+    expect(await all.json()).toEqual({ stoppedCount: 3, sessionId: "all", requestId: "stop-local", state: "stopped" });
+    expect(states()).toEqual(["stopped", "stopped", "stopped", "closed"]);
+    expect(host.mediaBroker.consumeStreamTicket(c.id, three.ticket)).toBeNull();
+    expect(computer.getSession(c.id).controller.kind).toBe("none");
+    expect(computer.liveRunner.isRunning(b.id)).toBe(false);
+    expect(await (await request(b.id)).json()).toEqual({ stoppedCount: 1 });
+    expect(host.repo.computerAuditEvents(d.id).some((entry) => entry.eventType === "emergency_stop")).toBe(false);
+  });
+
+  it("enforces human, device capability and selected workspace restrictions for both stop scopes", async () => {
+    const { host, computer, a, b, states, request, workspace, token } = await setup();
+    const { headers } = await redeemDevice(host, ["computer"], [workspace.id]);
+    const reader = await redeemDevice(host, ["read"]);
+    const before = states();
+    expect((await request("all", "agent", { authorization: `Ramulus-Agent ${token}` })).status).toBe(403);
+    expect((await request("all", "reader", reader.headers)).status).toBe(403);
+    expect((await request(b.id, "wrong-session", headers)).status).toBe(403);
+    await expect(
+      computer.emergencyStop(
+        "all",
+        "foreign",
+        { ...actor, liveModel: { sessionId: a.id, targetId: a.targetId, pid: 100, windowId: 200 } },
+        "model",
+      ),
+    ).rejects.toMatchObject({ code: "human_only" });
+    expect(states()).toEqual(before);
+    const paired = await request("all", "stop-visible", headers);
+    expect(await paired.json()).toEqual({
+      stoppedCount: 2,
+      sessionId: "all",
+      requestId: "stop-visible",
+      state: "stopped",
+    });
+    expect(states()).toEqual(["stopped", before[1], "stopped", "closed"]);
+    expect(host.repo.computerAuditEvents(b.id).some((entry) => entry.eventType === "emergency_stop")).toBe(false);
+  });
+
+  it("coalesces repeats and never applies an old request to a manually resumed session", async () => {
+    const { host, computer, a, b, c, states } = await setup();
+    let release!: (value: boolean) => void;
+    const gate = new Promise<boolean>((resolve) => {
+      release = resolve;
+    });
+    const close = vi.spyOn(host.mediaBroker, "closeSession").mockImplementationOnce(() => gate);
+    const first = computer.emergencyStop("all", "test", actor, "repeat");
+    const second = computer.emergencyStop("all", "test", actor, "repeat");
+    expect(states()).toEqual(["stopped", "stopped", "stopped", "closed"]);
+    expect(close.mock.calls.map(([id]) => id).sort()).toEqual([a.id, b.id, c.id].sort());
+    await computer.resumeSession(a.id, actor);
+    release(true);
+    await expect(first).resolves.toMatchObject({ state: "unconfirmed" });
+    await expect(second).resolves.toMatchObject({ state: "unconfirmed" });
+    await expect(computer.emergencyStop("all", "test", actor, "repeat")).resolves.toMatchObject({
+      state: "unconfirmed",
+    });
+    expect(close).toHaveBeenCalledTimes(3);
+    expect(states()).toEqual(["observing", "stopped", "stopped", "closed"]);
+    await expect(computer.emergencyStop(a.id, "test", actor, "fresh")).resolves.toMatchObject({ state: "stopped" });
+  });
+
+  it("rechecks a delayed fast-path human lease after revoking it and reports lost confirmation", async () => {
+    const { computer, ipc, c } = await setup();
+    const hello = ipc.helloInfo();
+    if (!hello?.capabilities?.media) throw new Error("Missing fixture capabilities");
+    vi.spyOn(ipc, "helloInfo").mockReturnValue({
+      ...hello,
+      capabilities: { ...hello.capabilities, media: { ...hello.capabilities.media, inputFastPath: true } },
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sync = vi.spyOn(ipc, "mediaLeaseSync").mockImplementationOnce(async ({ leaseId }) => {
+      await gate;
+      return { leaseId, synced: true };
+    });
+    const revoke = vi
+      .spyOn(ipc, "mediaLeaseRevoke")
+      .mockResolvedValueOnce({ revoked: false, revokedCount: 0 })
+      .mockRejectedValueOnce(new Error("second revoke failed"));
+    const previous = computer.takeControl(c.id, actor);
+    expect(sync).toHaveBeenCalledOnce();
+    const stopping = computer.emergencyStop(c.id, "test", actor, "pending-lease");
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(computer.getSession(c.id).controller.kind).toBe("none");
+    release();
+    await expect(stopping).resolves.toMatchObject({ state: "unconfirmed" });
+    expect(revoke.mock.calls[1]?.[0]).toEqual({ sessionId: c.id, leaseId: previous.id, reason: "emergency_stop" });
+    expect(computer.getSession(c.id).state).toBe("stopped");
+  });
+
+  it("retains the local fence on IPC failure and does not let a stale handoff clear it", async () => {
+    const { computer, ipc, a } = await setup();
+    const handoff = computer.requestHandoff(a.id, { reason: "test" }, actor);
+    vi.spyOn(ipc, "isConnected").mockReturnValueOnce(false);
+    await expect(computer.emergencyStop(a.id, "test", actor, "missing-ipc")).resolves.toMatchObject({
+      state: "unconfirmed",
+    });
+    expect(() => computer.requestHandoff(a.id, { reason: "again" }, actor)).toThrow();
+    expect(() => computer.cancelHandoff(a.id, { handoffId: handoff.handoffId }, actor)).toThrow();
+    expect(() => computer.resumeHandoff(a.id, { handoffId: handoff.handoffId }, actor)).toThrow();
+    expect(() => computer.takeControl(a.id, actor)).toThrow();
+    expect(computer.getSession(a.id).state).toBe("stopped");
+  });
+});
+
 describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
+  it("attaches a protected frame on explicit Live instructions and binds the same native turn target with receipt replay", async () => {
+    const adapter = createFakeAdapter({
+      id: "codex",
+      capabilities: { steer: true },
+      generatedTitle: "Never send Live images to a separate title request",
+      turns: [
+        fakeText("m1", "Chart located"),
+        fakeText("m2", "Legend located"),
+        [{ kind: "sleep", ms: 650 }, ...fakeText("m3", "Chart updated")],
+      ],
+    });
+    const image = Buffer.from(
+      "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+      "hex",
+    );
+    let seq = 0;
+    const daemon = await startFakeDaemon({
+      onRpc(method) {
+        if (method === "ai.vision.frame")
+          return {
+            frameBase64: image.toString("base64"),
+            mimeType: "image/png",
+            width: 1,
+            height: 1,
+            anchor: {
+              frameSeq: ++seq,
+              captureTsUs: seq * 1000,
+              geometryEpoch: SAMPLE_TARGET.geometryEpoch,
+              displayId: null,
+            },
+          };
+      },
+    });
+    const { host, origin } = await startHostServer(daemon, { adapter });
+    await host.executors.refresh();
+    const { workspace, agent } = createAgentSession(host);
+    const operator = { kind: "local-operator" as const, actorId: "local-operator" };
+    host.computer.updateSettings(ComputerSettings.parse({ live: { enabled: true } }), operator);
+    const session = await host.computer.openSession(
+      { targetId: SAMPLE_TARGET.id, mode: "live", workspaceId: workspace.id },
+      operator,
+    );
+    const start = await host.computer.startLiveLoop(
+      session.id,
+      { provider: "standard_agent", instructions: "Keep the title unchanged." },
+      operator,
+    );
+    const command = async (data: Record<string, unknown>) => {
+      const res = await fetch(`${origin}/api/commands`, {
+        method: "POST",
+        headers: { authorization: `Ramulus-Host ${host.token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          computerSessionId: session.id,
+          computerLiveRunId: start.liveRunId,
+          mentions: [],
+          ...data,
+        }),
+      });
+      return (await res.json()) as {
+        status: string;
+        result?: { agentId: string; turnId: string };
+        error?: { code: string };
+      };
+    };
+    const create = {
+      type: "agent.create",
+      commandId: "test-live-1",
+      workspaceId: workspace.id,
+      executor: "codex",
+      model: null,
+      effort: null,
+      permissionMode: "ask",
+      parentId: null,
+      text: "Find the chart",
+      guidanceScenario: "computer_live",
+    };
+    const first = await command(create);
+    expect(first).toMatchObject({ status: "accepted", result: { agentId: expect.any(String) } });
+    const agentId = first.result!.agentId;
+    await vi.waitFor(() => expect(adapter.sessions[0]?.sent.length).toBe(1));
+    const item = adapter.sessions[0]!.sent[0]!;
+    expect(item.text).toContain(session.id);
+    expect(item.text).toContain("Keep the title unchanged.");
+    expect(host.repo.items(agentId).find((item) => item.kind === "user_message")).toMatchObject({
+      text: "Find the chart",
+    });
+    expect(item.attachments).toHaveLength(1);
+    expect(item.attachments?.[0]).toMatchObject({ kind: "image", mime: "image/png" });
+    expect(host.computer.getSession(session.id).agentId).toBe(agentId);
+    await vi.waitFor(() => expect(host.repo.agent(agentId)?.state).toBe("idle"));
+    expect(adapter.sessions[0]?.generatedTitlePrompts).toHaveLength(0);
+    expect(await command(create)).toEqual(first);
+    const follow = { type: "agent.send", commandId: "test-live-2", agentId, text: "And the legend?", mode: "steer" };
+    expect(await command({ ...follow, agentId: agent.id, commandId: "wrong-agent" })).toMatchObject({
+      status: "rejected",
+      error: { code: "live_target_changed" },
+    });
+    expect(await command(follow)).toMatchObject({ status: "accepted" });
+    await vi.waitFor(() => expect(adapter.sessions.flatMap((s) => s.sent)).toHaveLength(2));
+    await vi.waitFor(() =>
+      expect(host.computer.getLiveLoopStatus(session.id, operator)).toMatchObject({
+        framesSent: 2,
+        instructionsSent: 2,
+        responsesReceived: 2,
+        firstFeedbackMs: expect.any(Number),
+      }),
+    );
+    await host.computer.stopLiveLoop(session.id, operator);
+    expect(await command({ ...follow, commandId: "after-stop" })).toMatchObject({
+      status: "rejected",
+      error: { code: "live_loop_not_running" },
+    });
+    expect(await command(create)).toEqual(first);
+    expect(adapter.sessions.flatMap((s) => s.sent)).toHaveLength(2);
+    // A new session generation may transfer only its current native turn.
+    await host.computer.transferMode(session.id, { mode: "live", liveSubMode: "act" }, operator);
+    const restarted = await host.computer.startLiveLoop(session.id, { provider: "standard_agent" }, operator);
+    const task = await command({
+      ...follow,
+      computerLiveRunId: restarted.liveRunId,
+      commandId: "chart-update",
+      text: "Move the legend",
+    });
+    expect(task.status).toBe("accepted");
+    await vi.waitFor(() => expect(adapter.sessions.flatMap((s) => s.sent)).toHaveLength(3));
+    const bg = {
+      ...follow,
+      commandId: "chart-continue",
+      computerLiveRunId: undefined,
+      computerBackgroundTurnId: task.result!.turnId,
+      computerBackgroundTargetId: SAMPLE_TARGET.id,
+      text: "Verify the remaining change in the background",
+    };
+    expect(await command({ ...bg, commandId: "not-yet-transferred" })).toMatchObject({
+      status: "rejected",
+      error: { code: "live_task_changed" },
+    });
+    await host.computer.transferMode(session.id, { mode: "background" }, operator);
+    expect(await command({ ...bg, commandId: "wrong-turn", computerBackgroundTurnId: "old-turn-id" })).toMatchObject({
+      status: "rejected",
+      error: { code: "live_task_changed" },
+    });
+    const steered = await command(bg);
+    expect(steered.status).toBe("accepted");
+    expect(await command(bg)).toEqual(steered);
+    const delivered = adapter.sessions.flatMap((s) => s.steered);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]!.text).toContain("background_only");
+    expect(delivered[0]!.attachments).toBeUndefined();
+    await vi.waitFor(() => expect(host.repo.agent(agentId)?.state).toBe("idle"), { timeout: 3000 });
+    expect(await command({ ...bg, commandId: "already-completed" })).toMatchObject({ status: "rejected" });
+    expect(adapter.sessions.flatMap((s) => s.sent)).toHaveLength(3);
+
+    // A successful Host admission is not evidence of image delivery. Revoke
+    // while the adapter is starting and make sure the old input never leaves.
+    const other = await host.computer.openSession(
+      { targetId: SAMPLE_TARGET.id, mode: "live", workspaceId: workspace.id },
+      operator,
+    );
+    const fresh = await host.computer.startLiveLoop(other.id, { provider: "standard_agent" }, operator);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const original = adapter.start.bind(adapter);
+    const startSpy = vi.spyOn(adapter, "start").mockImplementationOnce(async (opts) => {
+      await gate;
+      return original(opts);
+    });
+    let pendingAgent: string | undefined;
+    try {
+      const accepted = await command({
+        ...create,
+        commandId: "pending-attachment",
+        computerSessionId: other.id,
+        computerLiveRunId: fresh.liveRunId,
+      });
+      pendingAgent = accepted.result?.agentId;
+      await vi.waitFor(() => expect(startSpy).toHaveBeenCalled());
+      expect(host.computer.getLiveLoopStatus(other.id, operator)).toMatchObject({ framesCaptured: 1, framesSent: 0 });
+      await host.computer.stopLiveLoop(other.id, operator);
+    } finally {
+      release();
+    }
+    await vi.waitFor(() => expect(host.repo.agent(pendingAgent!)?.state).toBe("failed"), { timeout: 2500 });
+    expect(adapter.sessions.flatMap((s) => s.sent)).toHaveLength(3);
+  });
   it.each([
     { platform: "linux", mime: "image/png" },
     { platform: "macos", mime: "image/jpeg" },
@@ -893,6 +1281,71 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       width: SAMPLE_TARGET.bounds.width,
       height: SAMPLE_TARGET.bounds.height,
     });
+  });
+
+  it("keeps obscured accessibility text out of inspect, waits and post-action reports", async () => {
+    const secret = "TEST-BATCH-474";
+    const button = { token: "visible", role: "AXButton", label: "Details", nx: 0.5, ny: 0.6, nw: 0.2, nh: 0.1 };
+    const daemon = await startFakeDaemon({
+      onRpc(method, params) {
+        if (method === "privacy.blackout.sync") return { ok: true };
+        if (method !== "agent.tool") return;
+        if (params.name === "click") return { structuredContent: { effect: "confirmed" } };
+        if (params.name === "get_window_state") {
+          return {
+            structuredContent: {
+              elements: [
+                button,
+                { token: "document", role: "AXTextArea", label: secret, value: secret, frame: SAMPLE_TARGET.bounds },
+                { token: "unknown", role: "AXGroup", title: secret },
+                { token: "partial", role: "AXTextField", title: secret, nx: 0.2, ny: 0.2, nw: 0.4, nh: 0.1 },
+              ],
+              diff: { added: [secret] },
+              observations: [{ text: secret }],
+              tree_markdown: secret,
+            },
+          };
+        }
+      },
+    });
+    const { host } = await startHostServer(daemon);
+    const operator = { kind: "local-operator", actorId: "local-operator" } as const;
+    const { agent, principal } = createAgentSession(host);
+    const actor = { kind: "agent" as const, actorId: agent.id, agentPrincipal: principal };
+    const config = host.computer.getSettings();
+    const rect = { id: "batch", displayId: null, nx: 0.1, ny: 0.1, nw: 0.2, nh: 0.2 };
+    host.computer.updateSettings({ ...config, live: { ...config.live, customRedactedRects: [rect] } }, operator);
+    const { id } = await host.computer.openSession({ targetId: SAMPLE_TARGET.id, agentId: agent.id }, actor);
+    for (const reader of [operator, actor]) {
+      const result = await host.computer.inspect(id, { screenshot: "none", since: 1 }, reader);
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(result.elements).toMatchObject([button]);
+      expect(result).not.toHaveProperty("diff");
+      expect(result).not.toHaveProperty("observations");
+    }
+    await expect(host.computer.inspect(id, { screenshot: "none", query: secret }, actor)).resolves.toMatchObject({
+      elements: [],
+    });
+    await expect(host.computer.wait(id, { until: "text", text: secret, timeoutMs: 100 }, actor)).resolves.toMatchObject(
+      { matched: false },
+    );
+    await expect(
+      host.computer.wait(id, { until: "text", text: "Details", timeoutMs: 100 }, actor),
+    ).resolves.toMatchObject({ matched: true });
+    const action = await host.computer.act(
+      id,
+      { token: button.token, op: "click", observeAfter: { mode: "ax_diff" } },
+      actor,
+    );
+    expect(action.observe?.axDiff).toMatchObject([button]);
+    expect(JSON.stringify(action)).not.toContain(secret);
+    await expect(host.computer.batch(id, [{ op: "click", token: "visible" }], actor)).rejects.toMatchObject({
+      code: "blackout_blocked",
+    });
+    await expect(host.computer.script(id, "return 42;", {}, actor)).rejects.toMatchObject({ code: "blackout_blocked" });
+    host.computer.updateSettings(config, operator);
+    const plain = await host.computer.inspect(id, { screenshot: "none" }, actor);
+    expect(plain.diff).toEqual({ added: [secret] });
   });
 
   it("never substitutes the display when a window's owner cannot be verified", async () => {
@@ -1269,6 +1722,8 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
 
     // Emergency stop command revokes lease, cancels in-flight RPC, sets state to stopped, and audits
     h1.host.computer.takeControl(session.id, actor);
+    const operator = { kind: "local-operator", actorId: "local-operator" } as const;
+    const { ticket } = h1.host.mediaBroker.issueStreamTicket(session.id, operator);
     const estopReceipt = await executeCommand(h1.host, {
       type: "computer.emergencyStop",
       commandId: "c-estop-human-1",
@@ -1278,6 +1733,25 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(estopReceipt.status).toBe("accepted");
     expect(h1.host.computer.getSession(session.id).state).toBe("stopped");
     expect(h1.host.computer.getSession(session.id).controller.kind).toBe("none");
+    expect(h1.host.mediaBroker.consumeStreamTicket(session.id, ticket)).toBeNull();
+    const observationCalls = () =>
+      daemon.rpcCalls.filter((call) => call.method === "agent.tool" || call.method === "ai.vision.frame");
+    const observed = observationCalls().length;
+    for (const reader of [operator, actor]) {
+      expect(() => h1.host.mediaBroker.issueStreamTicket(session.id, reader)).toThrowError(
+        expect.objectContaining({ code: "session_stopped" }),
+      );
+      await expect(h1.host.computer.inspect(session.id, { screenshot: "none" }, reader)).rejects.toMatchObject({
+        code: "session_stopped",
+      });
+      await expect(h1.host.computer.getAiVisionFrame(session.id, {}, reader)).rejects.toMatchObject({
+        code: "session_stopped",
+      });
+      await expect(h1.host.computer.wait(session.id, { until: "change" }, reader)).rejects.toMatchObject({
+        code: "session_stopped",
+      });
+    }
+    expect(observationCalls()).toHaveLength(observed);
 
     // Persist updated settings
     const nextSettings = ComputerSettings.parse({ streaming: { qualityPreset: "smooth", maxFps: 120 } });
@@ -2285,15 +2759,21 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
 
   it("enforces dual-gate Live mode, annotations, mode transfers, barge-in, observeAfter, AI frame, blackout sync, and rolling JSONL telemetry", async () => {
     let supportAiFrameRpc = true;
+    let frameSeq = 7;
+    let frameAgeMs = 0;
+    let rejectCapture = false;
+    let rejectOverlay = false;
     const daemon = await startFakeDaemon({
       onRpc: (method, params) => {
         if (method === "privacy.blackout.sync") return { ok: true };
         if (method === "overlay.annotations.upsert") {
+          if (rejectOverlay) throw Object.assign(new Error("Window changed"), { rpcCode: "target_lost" });
           const anns = Array.isArray(params.annotations) ? params.annotations : [];
           return { ok: true, count: anns.length, geometryEpoch: 1 };
         }
         if (method === "overlay.annotations.clear") return { ok: true, cleared: 1 };
         if (method === "ai.vision.frame") {
+          if (rejectCapture) throw Object.assign(new Error("Capture denied"), { rpcCode: "refused" });
           if (!supportAiFrameRpc) {
             throw Object.assign(new Error("Method not found"), { code: -32601 });
           }
@@ -2302,7 +2782,8 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
             mimeType: "image/jpeg",
             width: 1024,
             height: 640,
-            anchor: { frameSeq: 7, captureTsUs: 77_000, geometryEpoch: 1, displayId: null },
+            // The native driver omits the optional display ID for a window.
+            anchor: { frameSeq, captureTsUs: (Date.now() - frameAgeMs) * 1000, geometryEpoch: 1 },
           };
         }
         if (method === "agent.tool" && params.name === "get_window_state") {
@@ -2312,7 +2793,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
             structuredContent: {
               geometryEpoch: 1,
               revision: 2,
-              elements: [{ token: "el_1", role: "AXButton", title: "Submit" }],
+              elements: [{ token: "el_1", role: "AXButton", title: "Submit", nx: 0.6, ny: 0.7, nw: 0.2, nh: 0.1 }],
               diff: { added: ["el_1"] },
               screenshot_b64: "FALLBACK_JPEG_B64",
               screenshot_mime_type: "image/jpeg",
@@ -2431,7 +2912,18 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     });
     expect(upsertAnnRes.status).toBe(200);
     expect(await upsertAnnRes.json()).toEqual({ ok: true, count: 2, geometryEpoch: 1 });
-    expect(daemon.rpcCalls.some((c) => c.method === "overlay.annotations.upsert")).toBe(true);
+    expect(daemon.rpcCalls.find((c) => c.method === "overlay.annotations.upsert")?.params).toMatchObject({
+      targetId: liveSess.targetId,
+      expectedPid: liveSess.target.pid,
+    });
+    rejectOverlay = true;
+    const rejected = await fetch(`${origin}${ComputerRoutes.annotations(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({ annotations: [{ id: "not-shown", kind: "circle", nx: 0.5, ny: 0.5 }] }),
+    });
+    expect(rejected.status).toBe(410);
+    rejectOverlay = false;
 
     // Stale expectedGeometryEpoch on annotations -> 409 stale_frame_nack
     const staleAnnRes = await fetch(`${origin}${ComputerRoutes.annotations(liveSess.id)}`, {
@@ -2470,13 +2962,47 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(((await guideActDenied.json()) as { error: { code: string } }).error.code).toBe("live_guide_mode_only");
 
     // 4. Switch live session guide -> act, execute act + input with observeAfter, verify inline observe & telemetry!
-    const toActRes = await fetch(`${origin}${ComputerRoutes.modeTransfer(liveSess.id)}`, {
+    const selfUpgrade = await fetch(`${origin}${ComputerRoutes.modeTransfer(liveSess.id)}`, {
       method: "POST",
       headers: agentHeaders,
       body: JSON.stringify({ mode: "live", liveSubMode: "act" }),
     });
+    expect(selfUpgrade.status).toBe(403);
+    expect(host.computer.getSession(liveSess.id).liveSubMode).toBe("guide");
+    const toActRes = await fetch(`${origin}${ComputerRoutes.modeTransfer(liveSess.id)}`, {
+      method: "POST",
+      headers: operatorHeaders,
+      body: JSON.stringify({ mode: "live", liveSubMode: "act" }),
+    });
     expect(toActRes.status).toBe(200);
     expect(((await toActRes.json()) as ComputerSession).liveSubMode).toBe("act");
+
+    const clicks = () => daemon.rpcCalls.filter((call) => call.method === "agent.tool" && call.params.name === "click");
+    const staleClick = async (observedFrameSeq: number) => {
+      const result = await fetch(`${origin}${ComputerRoutes.act(liveSess.id)}`, {
+        method: "POST",
+        headers: agentHeaders,
+        body: JSON.stringify({ token: "el_1", op: "click", expectedGeometryEpoch: 1, observedFrameSeq }),
+      });
+      expect(result.status).toBe(409);
+      expect(await result.json()).toMatchObject({ error: { code: "stale_frame_nack" } });
+    };
+    const readAnchor = async () => {
+      const result = await fetch(`${origin}${ComputerRoutes.aiVisionFrame(liveSess.id)}`, { headers: agentHeaders });
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({ anchor: { frameSeq } });
+    };
+    await staleClick(6);
+    frameSeq = 5;
+    frameAgeMs = 16_000;
+    await readAnchor();
+    await staleClick(5);
+    frameSeq = 6;
+    frameAgeMs = 0;
+    await readAnchor();
+    await staleClick(5);
+    expect(clicks()).toHaveLength(0);
+    frameSeq = 7;
 
     const actObserveRes = await fetch(`${origin}${ComputerRoutes.act(liveSess.id)}`, {
       method: "POST",
@@ -2490,14 +3016,29 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       }),
     });
     expect(actObserveRes.status).toBe(200);
+    expect(clicks()).toHaveLength(1);
+    const clickArgs = clicks()[0]?.params.args;
+    expect(clickArgs).toMatchObject({ element_token: "el_1", post_action_wait: "none" });
+    expect(clickArgs).not.toHaveProperty("observed_frame_seq");
+    expect(clickArgs).not.toHaveProperty("expected_geometry_epoch");
     const actObserveBody = (await actObserveRes.json()) as {
       status: string;
       observe?: { frameBase64?: string; axDiff?: unknown; timingsUs?: Record<string, number>; frameSeq?: number };
     };
     expect(actObserveBody.status).toBe("confirmed");
     expect(actObserveBody.observe?.frameBase64).toBe("FALLBACK_JPEG_B64");
-    expect(actObserveBody.observe?.axDiff).toEqual({ added: ["el_1"] });
+    expect(actObserveBody.observe?.axDiff).toMatchObject([{ token: "el_1", role: "AXButton" }]);
     expect(actObserveBody.observe?.timingsUs?.settleUs).toBeGreaterThanOrEqual(0);
+    expect(actObserveBody.observe?.frameSeq).toBe(7);
+    await staleClick(6);
+    expect(clicks()).toHaveLength(1);
+    const staleOverlay = await fetch(`${origin}${ComputerRoutes.annotations(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({ annotations: [{ id: "stale", kind: "circle", nx: 0.2, ny: 0.3 }], observedFrameSeq: 6 }),
+    });
+    expect(staleOverlay.status).toBe(409);
+    expect(await staleOverlay.json()).toMatchObject({ error: { code: "stale_frame_nack" } });
 
     // Input with stale expectedGeometryEpoch -> 409 stale_frame_nack
     const staleInputRes = await fetch(`${origin}${ComputerRoutes.input(liveSess.id)}`, {
@@ -2536,12 +3077,22 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       headers: agentHeaders,
     });
     expect(aiFrameRes.status).toBe(200);
+    expect(daemon.rpcCalls.find((c) => c.method === "ai.vision.frame")?.params).toMatchObject({
+      targetId: liveSess.targetId,
+      expectedPid: liveSess.target.pid,
+    });
     expect(await aiFrameRes.json()).toMatchObject({
       frameBase64: "MASKED_JPEG_B64",
       width: 1024,
-      anchor: { frameSeq: 7, geometryEpoch: 1 },
+      anchor: { frameSeq: 7, geometryEpoch: 1, displayId: null },
     });
 
+    const rpcCount = daemon.rpcCalls.length;
+    rejectCapture = true;
+    const refusal = await fetch(`${origin}${ComputerRoutes.aiVisionFrame(liveSess.id)}`, { headers: agentHeaders });
+    expect(refusal.status).toBe(403);
+    expect(daemon.rpcCalls.slice(rpcCount).some((call) => call.method === "agent.tool")).toBe(false);
+    rejectCapture = false;
     supportAiFrameRpc = false;
     const aiFrameFallbackRes = await fetch(`${origin}${ComputerRoutes.aiVisionFrame(liveSess.id)}`, {
       headers: agentHeaders,
@@ -2572,10 +3123,17 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(preemptedAct.status).toBe(409);
     expect(((await preemptedAct.json()) as { error: { code: string } }).error.code).toBe("physical_preempt");
 
-    // 7. Agent can hand off live -> background (`handoff-bg`) cleanly even after preemption
-    const handoffBgRes = await fetch(`${origin}${ComputerRoutes.modeTransfer(liveSess.id)}`, {
+    // 7. A handoff must not silently clear the operator's takeover.
+    const deniedHandoff = await fetch(`${origin}${ComputerRoutes.modeTransfer(liveSess.id)}`, {
       method: "POST",
       headers: agentHeaders,
+      body: JSON.stringify({ mode: "background" }),
+    });
+    expect(deniedHandoff.status).toBe(409);
+    expect(host.computer.getSession(liveSess.id).preempted).toBe(true);
+    const handoffBgRes = await fetch(`${origin}${ComputerRoutes.modeTransfer(liveSess.id)}`, {
+      method: "POST",
+      headers: operatorHeaders,
       body: JSON.stringify({ mode: "background", reason: "handoff-bg" }),
     });
     expect(handoffBgRes.status).toBe(200);
@@ -2610,6 +3168,12 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       summary: { count: number; p50StepMs: number; p95StepMs: number; avgStepMs: number };
     };
     expect(sessTel.summary.count).toBeGreaterThanOrEqual(3);
+    const steps = host.computer.getLoopTelemetry(
+      { sessionId: liveSess.id },
+      { kind: "local-operator", actorId: "local-operator" },
+    ).entries;
+    expect(steps.some((e) => e.outcome === "denied")).toBe(true);
+    expect(steps.some((e) => e.outcome === "preempted")).toBe(true);
     expect(sessTel.entries.some((e) => e.actionKind === "act.click")).toBe(true);
     expect(sessTel.entries.some((e) => e.actionKind === "input.click")).toBe(true);
     expect(sessTel.entries.some((e) => e.actionKind === "custom.step")).toBe(true);
@@ -2670,7 +3234,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(existsSync(`${store.filePath!}.4`)).toBe(false);
   });
 
-  it("mounts /api/voice/stream WebSocket upgrade and forwards speech barge-in to live Computer session", async () => {
+  it("keeps the first spoken instruction distinct from manually taking over a Live Computer session", async () => {
     const daemon = await startFakeDaemon();
     const { host, origin, stop } = await startHostServer(daemon);
     cleanup.push(stop);
@@ -2679,6 +3243,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     host.computer.updateSettings(ComputerSettings.parse({ live: { enabled: true } }), operator);
     const liveSess = await host.computer.openSession({ targetId: SAMPLE_TARGET.id, mode: "live" }, operator);
     expect(liveSess.preempted).toBe(false);
+    await host.computer.startLiveLoop(liveSess.id, { provider: "standard_agent" }, operator);
 
     const wsUrl = `${origin.replace(/^http/, "ws")}/api/voice/stream?computerSessionId=${encodeURIComponent(liveSess.id)}`;
     const ws = new WebSocket(wsUrl);
@@ -2704,8 +3269,12 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     }
 
     await vi.waitFor(() => expect(events.some((e) => e.type === "barge_in")).toBe(true));
-    await vi.waitFor(() => expect(host.computer.getSession(liveSess.id).preempted).toBe(true));
-    expect(host.computer.getSession(liveSess.id).preemptReason).toBe("vad_speech_onset");
+    expect(host.computer.getLiveLoopStatus(liveSess.id, operator).audioChunksReceived).toBe(0);
+    expect(host.computer.getSession(liveSess.id).preempted).toBe(false);
+    expect(host.computer.getLiveLoopStatus(liveSess.id, operator).state).toBe("listening");
+    await host.computer.triggerBargeIn(liveSess.id, "manual", operator);
+    expect(host.computer.getSession(liveSess.id).preempted).toBe(true);
+    expect(host.computer.getLiveLoopStatus(liveSess.id, operator).state).toBe("paused");
     ws.close();
   });
 });

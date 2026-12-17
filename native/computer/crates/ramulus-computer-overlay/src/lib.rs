@@ -34,8 +34,9 @@ pub use ramulus_computer_motion::dubins as path_planner;
 pub mod z_order;
 
 pub use annotations::{
-    paint_annotations, parse_hex_rgba, ActiveAnnotation, AnnotationRegistry, LiveAnnotation, LiveAnnotationKind,
-    DEFAULT_ANNOTATION_RGBA, DEFAULT_ANNOTATION_TTL_MS, MAX_ANNOTATIONS_PER_SESSION, MAX_ANNOTATION_TTL_MS,
+    paint_annotations, paint_annotations_in_frame, parse_hex_rgba, ActiveAnnotation, AnnotationRegistry,
+    AnnotationTarget, LiveAnnotation, LiveAnnotationKind, DEFAULT_ANNOTATION_RGBA, DEFAULT_ANNOTATION_TTL_MS,
+    MAX_ANNOTATIONS_PER_SESSION, MAX_ANNOTATION_TTL_MS,
 };
 pub use badge_glyphs::{BadgeChip, BadgeGlyph};
 pub use badge_mode::BadgeMode;
@@ -440,6 +441,7 @@ pub enum OverlayCommand {
     UpsertAnnotations {
         session_id: String,
         geometry_epoch: u32,
+        target: Option<AnnotationTarget>,
         items: Vec<LiveAnnotation>,
     },
     /// Clear live desktop annotations scoped to `session_id` (all when `ids` is `None`).

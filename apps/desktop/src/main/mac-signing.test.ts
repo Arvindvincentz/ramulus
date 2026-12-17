@@ -203,6 +203,28 @@ describe("resolveMacSigningIdentity", () => {
     });
   });
 
+  it("keeps the exact previous local certificate across rebuilds unless a team or identity is explicit", () => {
+    const team = "ABCDE12345";
+    const local = "B".repeat(40);
+    const developer = "C".repeat(40);
+    const options = {
+      platform: "darwin" as const,
+      env: {},
+      matchingTeamId: team,
+      previousRequirement: `identifier "dev.ramulus.desktop" and certificate leaf = H"${local.toLowerCase()}"`,
+      identities: [...identities, { sha1: developer, name: `Developer ID Application: Example (${team})` }],
+    };
+    expect(resolveMacSigningIdentity(options).identity).toBe(local);
+    expect(resolveMacSigningIdentity({ ...options, env: { APPLE_TEAM_ID: team } }).identity).toBe(developer);
+    expect(resolveMacSigningIdentity({ ...options, env: { APPLE_SIGNING_IDENTITY: "-" } }).identity).toBe("-");
+    for (const previousRequirement of [
+      options.previousRequirement.replace("dev.ramulus.desktop", "dev.other.app"),
+      options.previousRequirement.replace(local.toLowerCase(), "a".repeat(40)),
+    ]) {
+      expect(resolveMacSigningIdentity({ ...options, previousRequirement }).identity).toBe(developer);
+    }
+  });
+
   it("returns ad-hoc on non-darwin platforms", () => {
     expect(resolveMacSigningIdentity({ platform: "linux", env: {}, identities })).toEqual({
       identity: "-",

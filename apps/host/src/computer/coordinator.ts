@@ -26,6 +26,7 @@ import {
   type ComputerLiveAnnotation,
   type ComputerLiveCredentialsStatus,
   type ComputerLiveCredentialsUpdateRequest,
+  type ComputerLiveInstruction,
   type ComputerLiveModeTransferRequest,
   type ComputerLiveOverlayUpsertRequest,
   type ComputerLiveRunnerStartRequest,
@@ -58,6 +59,7 @@ import type { CommandStore } from "../application/ports.ts";
 import { computerPermissionsGuidance } from "../extensions/computer.ts";
 import { CachedFetcher } from "../util/cached-fetcher.ts";
 import { newId } from "../util/ids.ts";
+import { VoiceActivityDetector } from "../voice/vad.ts";
 import {
   type AgentToolContentBlock,
   type AgentToolResult,
@@ -70,7 +72,11 @@ import {
 } from "./ipc-client.ts";
 import { ComputerLiveCredentialsStore } from "./live-credentials.ts";
 import { ComputerLiveRunnerManager, type LiveRealtimeAdapterFactory } from "./live-runner.ts";
-import { type ComputerLoopTelemetryQueryResult, ComputerLoopTelemetryStore } from "./telemetry.ts";
+import {
+  type ComputerLoopTelemetryQueryResult,
+  ComputerLoopTelemetryStore,
+  summarizeComputerLoopTelemetry,
+} from "./telemetry.ts";
 
 function sameComputerSurface(left: ComputerTarget, right: ComputerTarget): boolean {
   return (
@@ -169,13 +175,15 @@ interface SessionStream {
 export interface ComputerActor {
   kind: "local-operator" | "browser" | "device" | "agent" | "companion_turn";
   actorId: string;
+  /** Host-internal only. The human who starts Live never lends the model a human lease. */
+  liveModel?: { sessionId: string; targetId: string; pid: number | null; windowId: number | null };
   deviceGrant?: DeviceGrant | null;
   agentPrincipal?: AgentPrincipal | null;
   companionPrincipal?: CompanionTokenPrincipal | null;
 }
 
 function isAutonomousComputerActor(actor: ComputerActor): boolean {
-  return actor.kind === "agent" || actor.kind === "companion_turn";
+  return !!actor.liveModel || actor.kind === "agent" || actor.kind === "companion_turn";
 }
 
 function autonomousComputerActorId(actor: ComputerActor): string | null {
@@ -232,6 +240,12 @@ function isSensitiveAppMatch(target: ComputerTarget, appPattern: string): boolea
   const app = (target.appName ?? "").toLowerCase();
   const label = target.label.toLowerCase();
   return app === needle || app.includes(needle) || label.includes(needle);
+}
+
+function needsReview(label: string): boolean {
+  return /\b(send|publish|pay|purchase|buy|delete|erase|transfer|submit|confirm order)\b|发送|发布|支付|购买|删除|清空|转账|提交/iu.test(
+    label,
+  );
 }
 
 function isPasswordFieldError(err: unknown): boolean {
@@ -394,6 +408,38 @@ function matchElementText(item: unknown, needle: string): boolean {
   return false;
 }
 
+interface LiveInputBody {
+  leaseId?: string;
+  action: ComputerInputAction;
+  preserveHostPointer?: boolean | undefined;
+  observeAfter?: ComputerObserveAfterOptions | undefined;
+  observedFrameSeq?: number | undefined;
+  expectedGeometryEpoch?: number | undefined;
+}
+
+interface SemanticAction {
+  token: string;
+  op: string;
+  value?: string;
+  menuPath?: string;
+  geometryEpoch?: number;
+  observeAfter?: ComputerObserveAfterOptions;
+  observedFrameSeq?: number;
+  expectedGeometryEpoch?: number;
+}
+
+interface EmergencyStopAttempt {
+  sessionId: string;
+  reason: string | undefined;
+  targets: ReadonlySet<string>;
+  superseded: boolean;
+  result: Promise<boolean>;
+}
+
+interface ComputerMediaCloser {
+  closeSession(sessionId: string, reason?: string): void | Promise<boolean>;
+}
+
 export class ComputerCoordinator {
   readonly repo: CommandStore;
   readonly ipc: PersistentIpcClient;
@@ -409,14 +455,17 @@ export class ComputerCoordinator {
   private readonly permissionsCache: CachedFetcher<string, DaemonPermissionsStatus>;
   private cachedSettings: ComputerSettings | null = null;
   private cachedSensitivePatterns: string[] | null = null;
-  private mediaBroker: { closeSession(sessionId: string): void } | null = null;
+  private mediaBroker: ComputerMediaCloser | null = null;
   private readonly unsubscribeRepo: (() => void) | null = null;
 
   private readonly leases = new Map<string, ActiveLease>();
+  private readonly leaseSyncs = new Map<string, Set<Promise<boolean>>>();
   private readonly inFlightControllers = new Map<string, Set<AbortController>>();
   private readonly agentActionTimestamps = new Map<string, number[]>();
   private readonly inspectRevisions = new Map<string, number>();
   private readonly sensitiveTokensBySession = new Map<string, Set<string>>();
+  private readonly reviewTokensBySession = new Map<string, Set<string>>();
+  private readonly secureFocus = new Set<string>();
   // The daemon owns one recorder. Serialize changes across sessions and let
   // session teardown wait for a pending start.
   private activeRecording: {
@@ -432,11 +481,16 @@ export class ComputerCoordinator {
   private readonly sessionFiles = new Map<string, ComputerFileTransferRecord[]>();
   private readonly liveAnnotations = new Map<string, ComputerLiveAnnotation[]>();
   private readonly latestFrameAnchors = new Map<string, ComputerFrameAnchor>();
+  private readonly lastLiveAction = new Map<string, number>();
   private readonly telemetry: ComputerLoopTelemetryStore;
   readonly liveCredentials: ComputerLiveCredentialsStore;
   readonly liveRunner: ComputerLiveRunnerManager;
+  private readonly liveStarts = new Map<string, AbortController>();
   private readonly lastActivityBySession = new Map<string, number>();
   private readonly closingSessions = new Set<string>();
+  /** Same-request redelivery must not stop a different set of sessions after a resume. */
+  private readonly emergencyStops = new Map<string, EmergencyStopAttempt>();
+  private readonly stoppingSessions = new Map<string, Promise<boolean>>();
   private readonly pendingApprovals = new Map<
     string,
     {
@@ -469,8 +523,12 @@ export class ComputerCoordinator {
     this.onTargetsChanged(targets, geometryEpoch);
   };
 
-  private readonly onPermissionsChangedListener = () => {
+  private readonly onPermissionsChangedListener = (permissions?: DaemonPermissionsStatus) => {
     this.permissionsCache.clear();
+    if (this.closed || this.platform !== "darwin" || !permissions) return;
+    if (permissions.screen_recording === false || permissions.accessibility === false) {
+      this.retireLiveSessions({ kind: "local-operator", actorId: "system" }, "permission_revoked");
+    }
   };
 
   private readonly onPhysicalPreemptListener = (ev: DaemonPhysicalPreemptNotify) => {
@@ -566,7 +624,9 @@ export class ComputerCoordinator {
     // Hard security boundary: NEVER mirror autonomous Agent or Pet leases into Rust fast-path.
     if (lease.holderKind !== "human") return;
     if (!this.isRustInputFastPathEnabled()) return;
-    void this.ipc
+    const pending = this.leaseSyncs.get(session.id) ?? new Set<Promise<boolean>>();
+    this.leaseSyncs.set(session.id, pending);
+    const sync = this.ipc
       .mediaLeaseSync(
         {
           leaseId: lease.id,
@@ -583,32 +643,76 @@ export class ComputerCoordinator {
         },
         AbortSignal.timeout(1_500),
       )
-      .catch(() => {});
+      .then(
+        (r) => r.synced && r.leaseId === lease.id,
+        () => false,
+      )
+      .then(async (synced) => {
+        if (this.leases.get(session.id)?.lease.id === lease.id) return synced;
+        // A delayed sync can finish after the first revoke. Target only its old
+        // lease so a manual resume cannot lose a newly issued lease.
+        const stopped = this.getSessionFast(session.id)?.state === "stopped";
+        const revoked = await this.revokeLeaseInRust({
+          sessionId: session.id,
+          leaseId: lease.id,
+          reason: stopped ? "emergency_stop" : "lease_superseded",
+        });
+        return Boolean(synced && revoked);
+      })
+      .catch(() => false)
+      .finally(() => {
+        pending.delete(sync);
+        if (!pending.size) this.leaseSyncs.delete(session.id);
+      });
+    pending.add(sync);
   }
 
-  private revokeLeaseInRust(params: {
+  private async revokeLeaseInRust(params: {
     sessionId?: string;
     leaseId?: string;
     deviceGrantId?: string;
     reason: string;
-  }): void {
-    if (!this.ipc.isConnected() || typeof this.ipc.mediaLeaseRevoke !== "function") return;
-    if (!this.ipc.helloInfo()?.capabilities?.media?.inputFastPath) return;
-    void this.ipc.mediaLeaseRevoke(params, AbortSignal.timeout(1_500)).catch(() => {});
+  }): Promise<boolean> {
+    if (!this.ipc.isConnected()) return false;
+    if (!this.ipc.helloInfo()?.capabilities?.media?.inputFastPath) return true;
+    try {
+      const result = await this.ipc.mediaLeaseRevoke(params, AbortSignal.timeout(1_500));
+      // A second revoke can legitimately find no remaining leases.
+      return result.revoked === true || result.revokedCount === 0;
+    } catch {
+      return false;
+    }
   }
 
+  private privacySync: Promise<boolean> | null = null;
   private syncBlackoutToDaemon(settings: ComputerSettings): void {
     if (!this.ipc.isConnected() || typeof this.ipc.privacyBlackoutSync !== "function") return;
-    void this.ipc
-      .privacyBlackoutSync(
-        {
-          blackoutMode: settings.live.blackoutMode,
-          sensitiveAppBlocklist: settings.safety.sensitiveAppBlocklist,
-          customRedactedRects: settings.live.customRedactedRects,
-        },
-        AbortSignal.timeout(2_000),
-      )
-      .catch(() => {});
+    const previous = this.privacySync;
+    const sync = async () =>
+      this.ipc
+        .privacyBlackoutSync(
+          {
+            blackoutMode: settings.live.blackoutMode,
+            sensitiveAppBlocklist: this.getBaseSensitivePatterns(settings),
+            customRedactedRects: settings.live.customRedactedRects,
+          },
+          AbortSignal.timeout(2_000),
+        )
+        .then((result) => result?.ok !== false)
+        .catch((err) => err instanceof IpcRpcError && err.code === -32601 && !settings.live.customRedactedRects.length);
+    this.privacySync = previous ? previous.then(sync, sync) : sync();
+  }
+
+  private async ensureLivePrivacy(signal?: AbortSignal): Promise<void> {
+    if (!this.privacySync) this.syncBlackoutToDaemon(this.getSettings());
+    const pending = this.privacySync;
+    if (pending && !(await pending)) {
+      if (this.privacySync === pending) this.privacySync = null;
+      throw new ComputerError(503, "privacy_sync_failed", "Unable to confirm screen privacy settings.");
+    }
+    signal?.throwIfAborted();
+    if (this.privacySync !== pending)
+      throw new ComputerError(409, "privacy_changed", "Screen privacy settings changed.");
   }
 
   private readonly onIpcConnectedListener = () => {
@@ -626,7 +730,11 @@ export class ComputerCoordinator {
     }
   };
 
+  private ipcGeneration = 0;
   private readonly onIpcDisconnectedListener = () => {
+    this.ipcGeneration++;
+    this.privacySync = null;
+    if (!this.closed) this.retireLiveSessions({ kind: "local-operator", actorId: "system" }, "daemon_disconnected");
     this.targetsCache.clear();
     this.permissionsCache.clear();
     this.sessionStreams.clear();
@@ -729,7 +837,7 @@ export class ComputerCoordinator {
     this.ipc.on("physical.preempt", this.onPhysicalPreemptListener);
   }
 
-  attachMediaBroker(broker: { closeSession(sessionId: string): void }): void {
+  attachMediaBroker(broker: ComputerMediaCloser): void {
     this.mediaBroker = broker;
   }
 
@@ -788,14 +896,14 @@ export class ComputerCoordinator {
 
     for (const session of sessions) {
       if (session.state === "closed") {
-        this.mediaBroker?.closeSession(session.id);
+        void this.mediaBroker?.closeSession(session.id);
         this.repo.write(() => this.repo.deleteComputerSession(session.id));
         pruned += 1;
         continue;
       }
       // Reap ephemeral task sessions whose owning agent is no longer active across restart.
       if (session.lifecycle === "task" && (!session.agentId || !activeAgents.has(session.agentId))) {
-        this.mediaBroker?.closeSession(session.id);
+        void this.mediaBroker?.closeSession(session.id);
         this.repo.write(() => this.repo.deleteComputerSession(session.id));
         pruned += 1;
         continue;
@@ -896,6 +1004,7 @@ export class ComputerCoordinator {
           target: { ...updatedTarget, geometryEpoch: updatedTarget.geometryEpoch || geometryEpoch },
           updatedAt: this.now(),
         };
+        this.latestFrameAnchors.delete(session.id);
         this.repo.write(() => this.repo.saveComputerSession(next));
         const active = this.leases.get(session.id);
         if (active && active.lease.holderKind === "human") {
@@ -918,6 +1027,7 @@ export class ComputerCoordinator {
     if (actor.kind === "device") {
       throw new ComputerError(403, "forbidden", "Computer settings can only be changed by the local operator");
     }
+    const previous = this.getSettings();
     this.repo.write(() => {
       this.repo.saveComputerSettings(settings);
       this.writeAudit({
@@ -932,11 +1042,52 @@ export class ComputerCoordinator {
     const saved = this.repo.computerSettings();
     this.cachedSettings = saved;
     this.cachedSensitivePatterns = null;
+    const privacyChanged =
+      previous.live.blackoutMode !== saved.live.blackoutMode ||
+      JSON.stringify(previous.live.customRedactedRects) !== JSON.stringify(saved.live.customRedactedRects) ||
+      JSON.stringify(previous.safety.sensitiveAppBlocklist) !== JSON.stringify(saved.safety.sensitiveAppBlocklist);
+    if (
+      privacyChanged ||
+      (previous.live.enabled && !saved.live.enabled) ||
+      (previous.live.allowRealtimeModelDirect && !saved.live.allowRealtimeModelDirect) ||
+      (previous.safety.scopeMode !== "disabled" && saved.safety.scopeMode === "disabled")
+    ) {
+      this.retireLiveSessions(actor, privacyChanged ? "privacy_changed" : "live_disabled");
+    }
     if (this.ipc.isConnected()) {
       void this.ipc.configure(saved).catch(() => {});
-      this.syncBlackoutToDaemon(saved);
+      if (privacyChanged || !this.privacySync) this.syncBlackoutToDaemon(saved);
     }
     return saved;
+  }
+
+  private retireLiveSessions(actor: ComputerActor, reason: string) {
+    // Invalidate all generations synchronously before transports close.
+    for (const id of this.liveStarts.keys()) this.cancelLiveStart(id);
+    void this.liveRunner.stopAll();
+    for (const s of this.repo.computerSessions()) {
+      if (s.mode !== "live" || s.state === "closed") continue;
+      this.cancelInFlightForSession(s.id);
+      this.cancelPendingApproval(s.id);
+      if (this.leases.get(s.id)?.lease.holderKind === "agent") {
+        this.revokeLeaseInternal(s.id, actor, `lease.${reason}`);
+      }
+      this.latestFrameAnchors.delete(s.id);
+      if (this.liveAnnotations.delete(s.id) && this.ipc.isConnected()) {
+        void this.ipc.overlayAnnotationsClear?.({ sessionId: s.id, targetId: s.targetId, reason }).catch(() => {});
+      }
+      const current = this.repo.computerSession(s.id);
+      if (current && current.state !== "stopped") {
+        this.repo.write(() =>
+          this.repo.saveComputerSession({
+            ...current,
+            liveSubMode: "guide",
+            pendingApproval: null,
+            updatedAt: this.now(),
+          }),
+        );
+      }
+    }
   }
 
   async ensureConnected(signal?: AbortSignal): Promise<boolean> {
@@ -970,6 +1121,7 @@ export class ComputerCoordinator {
     const target = targets.find((candidate) => sameComputerSurface(current.target, candidate));
     if (!target) throw new ComputerError(410, "target_lost", "The selected Computer target is no longer available");
     if (sameComputerGeometry(current.target, target)) return current;
+    this.latestFrameAnchors.delete(sessionId);
     const next = {
       ...current,
       target: { ...current.target, bounds: target.bounds, geometryEpoch: target.geometryEpoch },
@@ -1427,7 +1579,10 @@ export class ComputerCoordinator {
     const now = this.now();
     const ownerKind: RuntimeSessionOwnerKind = isAutonomousComputerActor(actor) ? "agent" : "user";
     const resolvedLiveSubMode: ComputerLiveSubMode | undefined =
-      requestedMode === "live" ? (input.liveSubMode ?? settings.live.defaultSubMode) : undefined;
+      requestedMode === "live"
+        ? (input.liveSubMode ?? (isAutonomousComputerActor(actor) ? "guide" : settings.live.defaultSubMode))
+        : undefined;
+    if (resolvedLiveSubMode === "act") this.assertHumanOnly(actor, "Only the operator may start Live in Act mode.");
     const session: ComputerSession = {
       id: sessionId,
       targetId: target.id,
@@ -1530,6 +1685,10 @@ export class ComputerCoordinator {
         outcome: "ok",
       });
     });
+    this.stoppingSessions.delete(sessionId);
+    for (const attempt of this.emergencyStops.values()) {
+      if (attempt.targets.has(sessionId)) attempt.superseded = true;
+    }
     this.liveRunner.resume(session.id);
     return updated;
   }
@@ -1587,16 +1746,23 @@ export class ComputerCoordinator {
     this.pendingApprovals.delete(sessionId);
     clearTimeout(pending.timer);
     pending.cleanupAbort();
+    const session = this.repo.computerSession(sessionId);
+    if (session?.pendingApproval?.approvalId === pending.approval.approvalId) {
+      this.repo.write(() =>
+        this.repo.saveComputerSession({ ...session, pendingApproval: null, updatedAt: this.now() }),
+      );
+    }
     pending.resolve(decision);
   }
 
   private async cleanupSessionRuntime(session: ComputerSession, actor: ComputerActor): Promise<void> {
     const sessionId = session.id;
+    this.cancelLiveStart(sessionId);
     await this.liveRunner.stop(sessionId).catch(() => {});
     this.cancelInFlightForSession(sessionId);
     this.cancelPendingApproval(sessionId, "deny");
     this.revokeLeaseInternal(sessionId, actor, "lease.session_closed", session);
-    this.mediaBroker?.closeSession(sessionId);
+    void this.mediaBroker?.closeSession(sessionId);
 
     const ops: Array<Promise<unknown>> = [];
     const streamId = this.getSessionStreamId(sessionId);
@@ -1614,6 +1780,8 @@ export class ComputerCoordinator {
 
     this.inspectRevisions.delete(sessionId);
     this.sensitiveTokensBySession.delete(sessionId);
+    this.reviewTokensBySession.delete(sessionId);
+    this.secureFocus.delete(sessionId);
     this.liveAnnotations.delete(sessionId);
     this.latestFrameAnchors.delete(sessionId);
     if (this.activeRecording?.sessionId === sessionId) this.activeRecording = null;
@@ -1898,7 +2066,7 @@ export class ComputerCoordinator {
             : eventType === "lease.disconnect_revoked"
               ? "disconnect"
               : eventType;
-    this.revokeLeaseInRust({
+    void this.revokeLeaseInRust({
       sessionId,
       ...(active ? { leaseId: active.lease.id } : {}),
       reason: revokeReason,
@@ -2071,9 +2239,38 @@ export class ComputerCoordinator {
     return { ok: true };
   }
 
+  /** A frame sequence belongs to a single session. Realtime can sample newer
+   * identical frames without delivering them, so check the last frame it sent. */
+  private assertObservedFrame(session: ComputerSession, actor: ComputerActor, sequence?: number): void {
+    if (sequence === undefined) return;
+    const anchor = actor.liveModel
+      ? this.liveRunner.getLatestFrame(session.id)?.anchor
+      : this.latestFrameAnchors.get(session.id);
+    const ageUs = anchor ? this.now() * 1000 - anchor.captureTsUs : Number.POSITIVE_INFINITY;
+    if (
+      !anchor ||
+      anchor.frameSeq !== sequence ||
+      anchor.geometryEpoch !== session.target.geometryEpoch ||
+      (anchor.displayId !== null &&
+        session.target.displayId !== null &&
+        anchor.displayId !== session.target.displayId) ||
+      ageUs < -1000 ||
+      ageUs > 15_000_000
+    ) {
+      throw new ComputerError(409, "stale_frame_nack", "Use a current frame of the selected target.", {
+        observedFrameSeq: sequence,
+        latestFrameSeq: anchor?.frameSeq ?? null,
+        expectedGeometryEpoch: session.target.geometryEpoch,
+      });
+    }
+  }
+
   private assertLiveAgentActionAllowed(session: ComputerSession, actor: ComputerActor): void {
     if (!isAutonomousComputerActor(actor)) return;
     if (session.mode !== "live") return;
+    if (session.state === "stopped" || session.state === "closed") {
+      throw new ComputerError(409, "session_stopped", "The operator stopped this session.");
+    }
     if (!this.getSettings().live.enabled) {
       throw new ComputerError(
         403,
@@ -2088,12 +2285,35 @@ export class ComputerCoordinator {
         "Live session was preempted by user input or voice barge-in; wait for human resumption before acting",
       );
     }
+    if (!actor.liveModel && session.agentId && session.agentId !== autonomousComputerActorId(actor)) {
+      throw new ComputerError(403, "live_task_mismatch", "This Live session belongs to a different task.");
+    }
     if (session.liveSubMode === "guide") {
       throw new ComputerError(
         403,
         "live_guide_mode_only",
         "Live session is in guide sub-mode; switch to act sub-mode before injecting OS input",
       );
+    }
+  }
+
+  /** Pace complete automatic actions, never manual input or key/button releases.
+   * A delayed action still has to pass the current target and lease checks. */
+  private async paceLiveAction(session: ComputerSession, actor: ComputerActor, signal?: AbortSignal): Promise<void> {
+    if (session.mode !== "live" || !isAutonomousComputerActor(actor)) return;
+    const speed = this.getSettings().live.actionSpeed;
+    const gap = speed === "slow" ? 500 : speed === "fast" ? 0 : 100;
+    const now = performance.now();
+    const due = Math.max(now, (this.lastLiveAction.get(session.id) ?? now - gap) + gap);
+    if (due - now > 1000) throw new ComputerError(429, "live_action_busy", "Wait for the preceding Live action.");
+    this.lastLiveAction.set(session.id, due);
+    if (due > now) {
+      await this.runTrackedSessionCall(session.id, signal, async (bounded) => {
+        await delay(Math.ceil(due - now), undefined, { signal: bounded }).catch(() => {
+          throw new ComputerError(409, "cancelled", "The pending Live action was cancelled.");
+        });
+      });
+      this.recheckLiveInput(session, actor, signal);
     }
   }
 
@@ -2148,7 +2368,7 @@ export class ComputerCoordinator {
     if (wantFrame && frameBase64 === undefined) {
       const frame = await this.getAiVisionFrame(
         session.id,
-        { ...(opts.maxEdge !== undefined ? { maxEdge: opts.maxEdge } : {}) },
+        { forceFresh: true, ...(opts.maxEdge !== undefined ? { maxEdge: opts.maxEdge } : {}) },
         actor,
         signal,
       ).catch(() => null);
@@ -2194,22 +2414,60 @@ export class ComputerCoordinator {
     };
   }
 
+  private recordActionFailure(
+    session: ComputerSession,
+    actor: ComputerActor,
+    actionKind: string,
+    started: number,
+    error: unknown,
+  ): never {
+    const outcome =
+      error instanceof ComputerError
+        ? error.code === "physical_preempt" || error.code === "cancelled"
+          ? "preempted"
+          : error.code === "input_unknown"
+            ? "unknown"
+            : error.status === 403
+              ? "denied"
+              : "failed"
+        : "failed";
+    this.telemetry.record({
+      sessionId: session.id,
+      ts: this.now(),
+      agentId: autonomousComputerActorId(actor) ?? session.agentId ?? null,
+      mode: session.mode ?? "background",
+      actionKind,
+      outcome,
+      totalStepMs: Math.max(0, performance.now() - started),
+    });
+    throw error;
+  }
+
   async dispatchInput(
     sessionId: string,
-    body: {
-      leaseId?: string;
-      action: ComputerInputAction;
-      preserveHostPointer?: boolean | undefined;
-      observeAfter?: ComputerObserveAfterOptions | undefined;
-      observedFrameSeq?: number | undefined;
-      expectedGeometryEpoch?: number | undefined;
-    },
+    body: LiveInputBody,
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ): Promise<ComputerInputResult> {
+    const session = this.getSession(sessionId, actor);
+    this.assertCanControl(session, actor);
+    const started = performance.now();
+    try {
+      return await this.performInput(session, body, actor, signal);
+    } catch (error) {
+      if (!isAutonomousComputerActor(actor) && body.action.kind === "pointer_move") throw error;
+      return this.recordActionFailure(session, actor, `input.${body.action.kind}`, started, error);
+    }
+  }
+
+  private async performInput(
+    session: ComputerSession,
+    body: LiveInputBody,
     actor: ComputerActor,
     signal?: AbortSignal,
   ): Promise<ComputerInputResult> {
     const stepStarted = performance.now();
-    const session = this.getSession(sessionId, actor);
-    this.assertCanControl(session, actor);
+    const sessionId = session.id;
     this.assertLiveAgentActionAllowed(session, actor);
 
     let leaseId = body.leaseId;
@@ -2242,15 +2500,31 @@ export class ComputerCoordinator {
         actor.kind === "companion_turn"
           ? Boolean(actor.companionPrincipal?.computerScope?.blockPasswordFields ?? true)
           : true;
+      const isLive = session.mode === "live";
+      const input = body.action;
+      if (isLive && ["click", "drag", "hotkey", "key_press", "text"].includes(input.kind)) {
+        await this.paceLiveAction(session, actor, signal);
+        this.recheckLiveInput(session, actor, signal);
+        this.assertValidLease(sessionId, leaseId, actor);
+      }
+      const click = input.kind === "click" || input.kind === "pointer_down";
       if (
-        shouldBlockPassword &&
-        (body.action.kind === "click" || body.action.kind === "pointer_down" || body.action.kind === "text")
+        (shouldBlockPassword || isLive) &&
+        this.secureFocus.has(sessionId) &&
+        (input.kind === "text" || input.kind === "key_press" || input.kind === "key_down")
       ) {
-        await this.preflightPasswordCheck(session, body.action, actor, settings, signal);
+        await this.handleSensitiveFieldTrigger(session, actor, "Secure input has focus", settings);
       }
-      if (settings.safety.confirmHighRiskActions) {
-        await this.maybeAwaitHighRiskApproval(session, body.action, actor, signal);
+      const reviewTarget =
+        (shouldBlockPassword || isLive) && click
+          ? await this.preflightPasswordCheck(session, input, actor, settings, signal)
+          : false;
+      if (settings.safety.confirmHighRiskActions || isLive) {
+        const confirmClick = isLive && click && (reviewTarget || settings.live.clickPacing === "confirm");
+        await this.maybeAwaitHighRiskApproval(session, input, actor, signal, confirmClick);
       }
+      this.recheckLiveInput(session, actor, signal);
+      this.assertValidLease(sessionId, leaseId, actor);
     }
     const safetyWaitMs = Math.max(0, Math.round((performance.now() - safetyStart) * 100) / 100);
 
@@ -2259,6 +2533,7 @@ export class ComputerCoordinator {
       body.expectedGeometryEpoch ?? ("expectedGeometryEpoch" in action ? action.expectedGeometryEpoch : undefined);
     const observedFrameSeq =
       body.observedFrameSeq ?? ("observedFrameSeq" in action ? action.observedFrameSeq : undefined);
+    this.assertObservedFrame(session, actor, observedFrameSeq);
     if (
       expectedGeometryEpoch !== undefined &&
       expectedGeometryEpoch !== session.target.geometryEpoch &&
@@ -2420,6 +2695,27 @@ export class ComputerCoordinator {
     });
   }
 
+  private protectedAreas(target: ComputerTarget) {
+    const settings = this.getSettings();
+    if (settings.live.blackoutMode === "off") return [];
+    if (this.getBaseSensitivePatterns(settings).some((pattern) => isSensitiveAppMatch(target, pattern))) {
+      return [{ nx: 0, ny: 0, nw: 1, nh: 1 }];
+    }
+    return settings.live.customRedactedRects.filter(
+      (area) => area.nw > 0 && area.nh > 0 && (area.displayId === null || area.displayId === target.displayId),
+    );
+  }
+
+  private assertCanRunUnfilteredTools(target: ComputerTarget) {
+    if (this.protectedAreas(target).length > 0) {
+      throw new ComputerError(
+        403,
+        "blackout_blocked",
+        "Use individual Computer actions while this target has protected areas.",
+      );
+    }
+  }
+
   async inspect(
     sessionId: string,
     opts: {
@@ -2455,6 +2751,11 @@ export class ComputerCoordinator {
     const settings = this.getSettings();
     const screenshotFormat =
       opts.screenshot ?? (isAutonomousComputerActor(actor) ? settings.advanced.agentScreenshotFormat : "none");
+    const protectedAreas = this.protectedAreas(session.target);
+    const protectedRead = protectedAreas.length > 0;
+    if (protectedRead || session.mode === "live") await this.ensureLivePrivacy(signal);
+    this.assertSessionViewable(this.getSession(sessionId, actor), actor);
+    const policy = this.privacySync;
     this.touchActivity(sessionId);
 
     return this.runTrackedSessionCall(sessionId, signal, async (bounded) => {
@@ -2503,8 +2804,8 @@ export class ComputerCoordinator {
                 : {}),
               max_elements: opts.maxElements ?? settings.advanced.axMaxElements,
               max_depth: opts.maxDepth ?? settings.advanced.axMaxDepth,
-              ...(opts.since !== undefined ? { since: String(opts.since) } : {}),
-              ...(opts.query ? { query: opts.query } : {}),
+              ...(!protectedRead && opts.since !== undefined ? { since: String(opts.since) } : {}),
+              ...(!protectedRead && opts.query ? { query: opts.query } : {}),
             }
           : {
               ...(session.target.displayId !== null ? { display_id: session.target.displayId } : {}),
@@ -2522,6 +2823,11 @@ export class ComputerCoordinator {
           bounded,
         );
         const { structured, content } = unwrapAgentToolResult(raw, toolName);
+        bounded.throwIfAborted();
+        this.assertSessionViewable(this.getSession(sessionId, actor), actor);
+        if (this.privacySync !== policy) {
+          throw new ComputerError(409, "privacy_changed", "Screen privacy settings changed.");
+        }
         const rev = (this.inspectRevisions.get(sessionId) ?? 0) + 1;
         this.inspectRevisions.set(sessionId, rev);
         const imageBlock = content.find((b) => b?.type === "image" && typeof b.data === "string");
@@ -2539,10 +2845,14 @@ export class ComputerCoordinator {
         const screenshotMime = screenshotBase64
           ? (imageBlock?.mimeType ?? (typeof structuredMime === "string" ? structuredMime : fallbackMime))
           : null;
-        const diff = structured.diff ?? structured.tree_diff;
-        const normalizedElements = Array.isArray(structured.elements)
-          ? this.normalizeInspectElements(sessionId, structured.elements, session.target.bounds)
+        // An accessibility node can contain an entire document. Never return
+        // unlocated text, raw diffs or observations when a mask applies.
+        const diff = protectedRead ? undefined : (structured.diff ?? structured.tree_diff);
+        const elements = Array.isArray(structured.elements)
+          ? this.normalizeInspectElements(sessionId, structured.elements, session.target.bounds, protectedAreas)
           : undefined;
+        const needle = protectedRead ? opts.query?.toLowerCase() : undefined;
+        const normalizedElements = needle ? elements?.filter((el) => matchElementText(el, needle)) : elements;
         return {
           sessionId,
           targetId: session.targetId,
@@ -2553,7 +2863,9 @@ export class ComputerCoordinator {
           ...(typeof structured.snapshot_id === "string" ? { snapshotId: structured.snapshot_id } : {}),
           appName: session.target.appName,
           ...(normalizedElements !== undefined ? { elements: normalizedElements } : {}),
-          ...(Array.isArray(structured.observations) ? { observations: structured.observations } : {}),
+          ...(!protectedRead && Array.isArray(structured.observations)
+            ? { observations: structured.observations }
+            : {}),
           ...(diff !== undefined ? { diff } : {}),
           screenshotBase64,
           screenshotMime,
@@ -2570,6 +2882,7 @@ export class ComputerCoordinator {
     sessionId: string,
     rawElements: unknown[],
     bounds: ComputerTarget["bounds"],
+    protectedAreas: readonly { nx: number; ny: number; nw: number; nh: number }[],
   ): Array<{
     token: string;
     role: string;
@@ -2586,6 +2899,8 @@ export class ComputerCoordinator {
   }> {
     // Replace sensitive token set per fresh inspect snapshot so stale tokens from prior screens never accumulate.
     const sensitiveSet = new Set<string>();
+    const review = new Set<string>();
+    let focusedPassword = false;
     const out: Array<{
       token: string;
       role: string;
@@ -2622,6 +2937,8 @@ export class ComputerCoordinator {
         role === "AXSecureTextField" ||
         subrole === "AXSecureTextField";
       if (isPassword) sensitiveSet.add(token);
+      if (isPassword && el.focused === true) focusedPassword = true;
+      if (needsReview(label ?? "") || needsReview(title ?? "")) review.add(token);
 
       let nx = typeof el.nx === "number" ? el.nx : undefined;
       let ny = typeof el.ny === "number" ? el.ny : undefined;
@@ -2641,12 +2958,40 @@ export class ComputerCoordinator {
         }
       }
 
+      if (protectedAreas.length > 0) {
+        if (
+          nx === undefined ||
+          ny === undefined ||
+          !nw ||
+          !nh ||
+          ![nx, ny, nw, nh].every(Number.isFinite) ||
+          nx < 0 ||
+          ny < 0 ||
+          nw < 0 ||
+          nh < 0
+        )
+          continue;
+        // Round outward by a pixel so normalized-coordinate rounding cannot
+        // expose an element on the protected edge.
+        const dx = 1 / Math.max(1, bounds.width);
+        const dy = 1 / Math.max(1, bounds.height);
+        if (
+          protectedAreas.some(
+            (rect) =>
+              nx < rect.nx + rect.nw + dx &&
+              nx + nw > rect.nx - dx &&
+              ny < rect.ny + rect.nh + dy &&
+              ny + nh > rect.ny - dy,
+          )
+        )
+          continue;
+      }
       out.push({
         token,
         role,
         title,
         label,
-        value,
+        value: isPassword ? null : value,
         ...(nx !== undefined ? { nx } : {}),
         ...(ny !== undefined ? { ny } : {}),
         ...(nw !== undefined ? { nw } : {}),
@@ -2656,6 +3001,10 @@ export class ComputerCoordinator {
         ...(isPassword ? { isPassword: true } : {}),
       });
     }
+    if (review.size) this.reviewTokensBySession.set(sessionId, review);
+    else this.reviewTokensBySession.delete(sessionId);
+    if (focusedPassword) this.secureFocus.add(sessionId);
+    else this.secureFocus.delete(sessionId);
     if (sensitiveSet.size > 0) {
       this.sensitiveTokensBySession.set(sessionId, sensitiveSet);
     } else {
@@ -2664,24 +3013,25 @@ export class ComputerCoordinator {
     return out;
   }
 
-  async act(
-    sessionId: string,
-    input: {
-      token: string;
-      op: string;
-      value?: string;
-      menuPath?: string;
-      geometryEpoch?: number;
-      observeAfter?: ComputerObserveAfterOptions;
-      observedFrameSeq?: number;
-      expectedGeometryEpoch?: number;
-    },
+  async act(sessionId: string, input: SemanticAction, actor: ComputerActor, signal?: AbortSignal) {
+    const session = this.getSession(sessionId, actor);
+    this.assertCanControl(session, actor);
+    const started = performance.now();
+    try {
+      return await this.performSemanticAction(session, input, actor, signal);
+    } catch (error) {
+      return this.recordActionFailure(session, actor, "act", started, error);
+    }
+  }
+
+  private async performSemanticAction(
+    session: ComputerSession,
+    input: SemanticAction,
     actor: ComputerActor,
     signal?: AbortSignal,
   ) {
     const stepStarted = performance.now();
-    const session = this.getSession(sessionId, actor);
-    this.assertCanControl(session, actor);
+    const sessionId = session.id;
     this.assertLiveAgentActionAllowed(session, actor);
     if (
       input.expectedGeometryEpoch !== undefined &&
@@ -2702,14 +3052,31 @@ export class ComputerCoordinator {
         `Stale geometryEpoch ${input.geometryEpoch} (expected ${session.target.geometryEpoch})`,
       );
     }
+    this.assertObservedFrame(session, actor, input.observedFrameSeq);
     if (isAutonomousComputerActor(actor)) {
       this.enforceAgentActionRateAndFence(session, actor);
+      if (session.mode === "live") {
+        await this.paceLiveAction(session, actor, signal);
+        this.recheckLiveInput(session, actor, signal);
+      }
       const shouldBlockPassword =
         actor.kind === "companion_turn"
           ? Boolean(actor.companionPrincipal?.computerScope?.blockPasswordFields ?? true)
           : true;
-      if (shouldBlockPassword && this.sensitiveTokensBySession.get(sessionId)?.has(input.token)) {
+      if (
+        (shouldBlockPassword || session.mode === "live") &&
+        this.sensitiveTokensBySession.get(sessionId)?.has(input.token)
+      ) {
         await this.handleSensitiveFieldTrigger(session, actor, "Element is a password field (AXSecureTextField)");
+      }
+      if (
+        session.mode === "live" &&
+        (this.reviewTokensBySession.get(sessionId)?.has(input.token) ||
+          (input.op === "menu" && needsReview(input.menuPath ?? input.token)) ||
+          (this.getSettings().live.clickPacing === "confirm" && input.op.includes("click")))
+      ) {
+        await this.awaitActionApproval(session, actor, input.op, input.op, null, signal);
+        this.recheckLiveInput(session, actor, signal);
       }
     }
     const lease = this.ensureControlLease(session, actor);
@@ -2760,8 +3127,20 @@ export class ComputerCoordinator {
             delivery_mode: deliveryMode,
           };
         }
-        if (input.observedFrameSeq !== undefined) args.observed_frame_seq = input.observedFrameSeq;
-        if (input.expectedGeometryEpoch !== undefined) args.expected_geometry_epoch = input.expectedGeometryEpoch;
+        // The AX tools accept only their own arguments. Recheck the Host
+        // fence after pacing or approval, just before dispatch.
+        this.assertObservedFrame(session, actor, input.observedFrameSeq);
+        const platform = this.ipc.helloInfo?.()?.platform ?? this.platform;
+        if (
+          (platform === "macos" || platform === "darwin") &&
+          toolName !== "invoke_menu" &&
+          input.observeAfter &&
+          input.observeAfter.mode !== "none"
+        ) {
+          // The requested observation replaces the driver's extra window
+          // report. Background focus suppression still runs in the driver.
+          args.post_action_wait = "none";
+        }
 
         const raw = await this.ipc.agentTool<AgentToolResult>(
           {
@@ -2837,7 +3216,13 @@ export class ComputerCoordinator {
     if (steps.length > 64) {
       throw new ComputerError(400, "bad_request", "Batch exceeds maximum of 64 steps");
     }
+    this.assertCanRunUnfilteredTools(session.target);
     if (isAutonomousComputerActor(actor)) {
+      this.assertLiveAgentActionAllowed(session, actor);
+      if (session.mode === "live") {
+        await this.awaitActionApproval(session, actor, "batch", "batch", null, signal);
+        this.recheckLiveInput(session, actor, signal);
+      }
       this.enforceAgentActionRateAndFence(session, actor, Math.max(1, steps.length));
     }
     const isolationMode = this.resolveIsolationMode(this.getSettings(), actor, session.isolationMode);
@@ -2923,6 +3308,7 @@ export class ComputerCoordinator {
   ) {
     const session = this.getSession(sessionId, actor);
     this.assertCanScript(session, actor);
+    this.assertCanRunUnfilteredTools(session.target);
     const settings = this.getSettings();
     if (!settings.safety.allowQuickJsScript) {
       this.repo.write(() =>
@@ -2938,6 +3324,11 @@ export class ComputerCoordinator {
       throw new ComputerError(403, "script_disabled", "QuickJS scripting is disabled by Computer safety settings");
     }
     if (isAutonomousComputerActor(actor)) {
+      this.assertLiveAgentActionAllowed(session, actor);
+      if (session.mode === "live") {
+        await this.awaitActionApproval(session, actor, "script", "script", null, signal);
+        this.recheckLiveInput(session, actor, signal);
+      }
       this.enforceAgentActionRateAndFence(session, actor);
     }
     const isolationMode = this.resolveIsolationMode(settings, actor, session.isolationMode);
@@ -3195,9 +3586,17 @@ export class ComputerCoordinator {
           lastEpoch = structured.geometryEpoch;
         }
 
-        const elements = Array.isArray(structured.elements) ? structured.elements : [];
-        const treeMarkdown = typeof structured.tree_markdown === "string" ? structured.tree_markdown : text;
-        const observations = Array.isArray(structured.observations) ? structured.observations : [];
+        const areas = this.protectedAreas(session.target);
+        const rawElements = Array.isArray(structured.elements) ? structured.elements : [];
+        const elements = areas.length
+          ? this.normalizeInspectElements(sessionId, rawElements, session.target.bounds, areas)
+          : rawElements;
+        const treeMarkdown = areas.length
+          ? ""
+          : typeof structured.tree_markdown === "string"
+            ? structured.tree_markdown
+            : text;
+        const observations = !areas.length && Array.isArray(structured.observations) ? structured.observations : [];
 
         let present: boolean;
         if (opts.until === "element") {
@@ -3249,13 +3648,14 @@ export class ComputerCoordinator {
   ): ComputerHandoffState {
     const session = this.getSession(sessionId, actor);
     this.assertCanControl(session, actor);
+    this.assertSessionViewable(session, actor);
 
     const active = this.leases.get(sessionId);
     if (active) {
       clearTimeout(active.timer);
       this.leases.delete(sessionId);
     }
-    this.revokeLeaseInRust({
+    void this.revokeLeaseInRust({
       sessionId,
       ...(active ? { leaseId: active.lease.id } : {}),
       reason: "handoff_requested",
@@ -3313,6 +3713,7 @@ export class ComputerCoordinator {
         "Only the owning Agent/Companion or a human operator can cancel a handoff",
       );
     }
+    this.assertSessionViewable(session, actor);
     if (!session.handoff) {
       throw new ComputerError(409, "no_handoff", "Session has no active handoff");
     }
@@ -3364,6 +3765,7 @@ export class ComputerCoordinator {
       throw new ComputerError(403, "forbidden", "Device grant lacks computer capability");
     }
     const session = this.getSession(sessionId, actor);
+    this.assertSessionViewable(session, actor);
     if (!session.handoff) {
       throw new ComputerError(409, "no_handoff", "Session has no active handoff");
     }
@@ -3408,59 +3810,151 @@ export class ComputerCoordinator {
   }
 
   async emergencyStop(
-    sessionIdOrAll: string | "all",
+    sessionIdOrAll: string,
     reason: string | undefined,
     actor: ComputerActor,
-  ): Promise<{ stoppedCount: number }> {
+    requestId?: string,
+  ): Promise<{ stoppedCount: number; requestId?: string; sessionId?: string; state?: "stopped" | "unconfirmed" }> {
     this.assertHumanOnly(actor, "Emergency stop requires a human operator");
     if (actor.kind === "device" && (!actor.deviceGrant || !this.deviceHasControl(actor.deviceGrant))) {
       throw new ComputerError(403, "forbidden", "Device grant lacks computer capability");
     }
 
+    // Check the current grant even when the same request is redelivered.
     const targets =
       sessionIdOrAll === "all"
-        ? this.repo.computerSessions().filter((s) => s.state !== "closed")
+        ? this.listSessions(actor).filter((s) => s.state !== "closed")
         : [this.getSession(sessionIdOrAll, actor)];
-
-    for (const session of targets) {
-      await this.liveRunner.interrupt(session.id, "emergency_stop").catch(() => {});
-      this.cancelInFlightForSession(session.id);
-      this.cancelPendingApproval(session.id, "deny");
-      const active = this.leases.get(session.id);
-      if (active) {
-        clearTimeout(active.timer);
-        this.leases.delete(session.id);
-      }
-      this.revokeLeaseInRust({
-        sessionId: session.id,
-        reason: "emergency_stop",
-      });
-      const updated: ComputerSession = {
-        ...session,
-        state: "stopped",
-        controller: { kind: "none", actorId: null, leaseId: null, expiresAt: null },
-        pendingApproval: null,
-        updatedAt: this.now(),
-      };
-      this.repo.write(() => {
-        this.repo.saveComputerSession(updated);
-        this.writeAudit({
-          sessionId: session.id,
-          actor,
-          eventType: "emergency_stop",
-          targetId: session.targetId,
-          detail: { reason: reason ?? "emergency_stop" },
-          outcome: "ok",
-        });
-      });
+    if (targets.some((s) => s.state === "closed")) {
+      throw new ComputerError(409, "session_closed", "Cannot stop a closed Computer session");
     }
+    const key = requestId && JSON.stringify([actor.kind, actor.actorId, actor.deviceGrant?.id, requestId]);
+    let attempt = key ? this.emergencyStops.get(key) : undefined;
+    if (attempt && (attempt.sessionId !== sessionIdOrAll || attempt.reason !== reason)) {
+      throw new ComputerError(409, "request_id_conflict", "This stop request belongs to a different target or reason");
+    }
+    if (!attempt) {
+      // Fence every target before waiting on any encoder or device. A failed
+      // cleanup on one session must not prevent revocation on the others.
+      const work = targets.map((session) => this.stopForEmergency(session, actor, reason));
+      const result = Promise.allSettled(work).then((results) => {
+        if (!requestId) {
+          const failure = results.find((r) => r.status === "rejected");
+          if (failure) throw failure.reason;
+        }
+        return results.every((r) => r.status === "fulfilled" && r.value);
+      });
+      attempt = {
+        sessionId: sessionIdOrAll,
+        reason,
+        targets: new Set(targets.map((s) => s.id)),
+        superseded: false,
+        result,
+      };
+      if (key) {
+        // Bounded in-process retry window. A new stop intent uses a fresh ID.
+        if (this.emergencyStops.size >= 256) {
+          const oldest = this.emergencyStops.keys().next().value;
+          if (oldest !== undefined) this.emergencyStops.delete(oldest);
+        }
+        this.emergencyStops.set(key, attempt);
+      }
+    }
+    const revoked = await attempt.result;
+    const stoppedCount = attempt.targets.size;
+    if (!requestId) return { stoppedCount };
+    const confirmed =
+      revoked &&
+      !this.closed &&
+      !attempt.superseded &&
+      stoppedCount === targets.length &&
+      targets.every(({ id }) => {
+        const current = this.repo.computerSession(id);
+        return (
+          attempt.targets.has(id) &&
+          current?.state === "stopped" &&
+          current.controller.kind === "none" &&
+          !current.pendingApproval &&
+          current.recordingPath === null &&
+          !this.leases.has(id) &&
+          !this.liveRunner.isRunning(id) &&
+          !this.closingSessions.has(id)
+        );
+      });
+    return { stoppedCount, requestId, sessionId: sessionIdOrAll, state: confirmed ? "stopped" : "unconfirmed" };
+  }
 
-    // Revoke control for every affected session before waiting on the encoder.
-    const recording = targets.find(
-      (session) => session.id === this.activeRecording?.sessionId || session.id === this.recordingOperation?.sessionId,
+  private stopForEmergency(session: ComputerSession, actor: ComputerActor, reason: string | undefined) {
+    const pending = this.stoppingSessions.get(session.id);
+    if (pending && session.state === "stopped") return pending;
+    const result = this.revokeForEmergency(session, actor, reason).finally(() => {
+      if (this.stoppingSessions.get(session.id) === result) this.stoppingSessions.delete(session.id);
+    });
+    this.stoppingSessions.set(session.id, result);
+    return result;
+  }
+
+  private async revokeForEmergency(session: ComputerSession, actor: ComputerActor, reason: string | undefined) {
+    const id = session.id;
+    const generation = this.ipcGeneration;
+    this.cancelLiveStart(id);
+    // The runner removes the generation and aborts its turns synchronously
+    // before yielding to the provider's transport cleanup.
+    void this.liveRunner.interrupt(id, "emergency_stop").catch(() => {});
+    void this.liveRunner.stop(id).catch(() => {});
+    this.cancelInFlightForSession(id);
+    this.cancelPendingApproval(id, "deny");
+    const active = this.leases.get(id);
+    if (active) clearTimeout(active.timer);
+    this.leases.delete(id);
+    const lease = this.revokeLeaseInRust({ sessionId: id, reason: "emergency_stop" });
+    this.latestFrameAnchors.delete(id);
+    this.inspectRevisions.delete(id);
+    this.sensitiveTokensBySession.delete(id);
+    this.reviewTokensBySession.delete(id);
+    this.secureFocus.delete(id);
+
+    const updated: ComputerSession = {
+      ...session,
+      state: "stopped",
+      transport: "none",
+      ...(session.mode === "live" ? { liveSubMode: "guide" as const } : {}),
+      controller: { kind: "none", actorId: null, leaseId: null, expiresAt: null },
+      pendingApproval: null,
+      updatedAt: this.now(),
+    };
+    this.repo.write(() => {
+      this.repo.saveComputerSession(updated);
+      this.writeAudit({
+        sessionId: session.id,
+        actor,
+        eventType: "emergency_stop",
+        targetId: session.targetId,
+        detail: { reason: reason ?? "emergency_stop" },
+        outcome: "ok",
+      });
+    });
+
+    const checks: Promise<unknown>[] = [lease, ...(this.leaseSyncs.get(id) ?? [])];
+    const media = this.mediaBroker?.closeSession(id, "emergency_stop");
+    if (media) checks.push(media);
+    if (this.recordingOperation?.sessionId === id) checks.push(this.recordingOperation.result);
+    checks.push(this.finishSessionRecording(session));
+    if (this.liveAnnotations.delete(id) && this.ipc.isConnected()) {
+      const clear = this.ipc.overlayAnnotationsClear?.(
+        { sessionId: id, targetId: session.targetId, reason: "emergency_stop" },
+        AbortSignal.timeout(1_500),
+      );
+      checks.push(clear ? clear.then((r) => r.ok !== false) : Promise.resolve(false));
+    }
+    const results = await Promise.all(checks);
+    return (
+      !results.includes(false) &&
+      generation === this.ipcGeneration &&
+      this.ipc.isConnected() &&
+      this.activeRecording?.sessionId !== id &&
+      this.recordingOperation?.sessionId !== id
     );
-    if (recording) await this.finishSessionRecording(recording);
-    return { stoppedCount: targets.length };
   }
 
   async record(
@@ -3532,6 +4026,19 @@ export class ComputerCoordinator {
       const hello = this.ipc.helloInfo();
       const targeted = hello?.capabilities.targetedRecording === true;
       const platform = hello?.platform ?? this.platform;
+      const protectedRecording =
+        this.protectedAreas(target).length > 0 ||
+        (session.mode === "live" && target.kind === "display" && this.getSettings().live.blackoutMode !== "off");
+      if (protectedRecording) {
+        if (!targeted || !hello?.capabilities.protectedRecording) {
+          throw new ComputerError(
+            409,
+            "unsupported_recording_options",
+            "This recording needs a driver that supports protected video.",
+          );
+        }
+        await this.ensureLivePrivacy();
+      }
       // Older drivers ignore unknown tool arguments and capture the default screen.
       if (
         !targeted &&
@@ -3855,9 +4362,14 @@ export class ComputerCoordinator {
   ): ComputerSession {
     this.assertHumanOnly(actor, "Approving high-risk computer actions requires a human operator");
     const session = this.getSession(sessionId, actor);
+    this.assertCanControl(session, actor);
     const pending = this.pendingApprovals.get(sessionId);
     if (!pending || pending.approval.approvalId !== input.approvalId) {
       throw new ComputerError(404, "approval_not_found", "No matching pending approval for this session");
+    }
+    if (this.now() - pending.approval.requestedAt >= (session.mode === "live" ? 12000 : 120000)) {
+      this.cancelPendingApproval(sessionId);
+      throw new ComputerError(409, "approval_expired", "This approval has expired.");
     }
     clearTimeout(pending.timer);
     pending.cleanupAbort();
@@ -3948,6 +4460,35 @@ export class ComputerCoordinator {
       );
     }
 
+    if (session.mode !== "live") {
+      throw new ComputerError(409, "session_not_live", "Annotations require a Live session");
+    }
+    this.assertObservedFrame(session, actor, body.observedFrameSeq);
+    if (session.preempted && isAutonomousComputerActor(actor)) {
+      throw new ComputerError(409, "physical_preempt", "Wait for the user to resume Live before annotating");
+    }
+    if (!this.ipc.isConnected() || typeof this.ipc.overlayAnnotationsUpsert !== "function") {
+      throw new ComputerError(503, "computer_unavailable", "The annotation service is unavailable");
+    }
+    let receipt: Awaited<ReturnType<PersistentIpcClient["overlayAnnotationsUpsert"]>>;
+    try {
+      receipt = await this.ipc.overlayAnnotationsUpsert(
+        {
+          sessionId,
+          targetId: session.targetId,
+          ...(session.target.pid != null ? { expectedPid: session.target.pid } : {}),
+          annotations: body.annotations,
+          ...(body.replace !== undefined ? { replace: body.replace } : {}),
+          geometryEpoch: session.target.geometryEpoch,
+        },
+        signal,
+      );
+    } catch (err) {
+      throw this.mapIpcError(err);
+    }
+    if (!receipt?.ok || (body.annotations.length > 0 && receipt.count === 0)) {
+      throw new ComputerError(503, "computer_unavailable", "The driver did not accept the annotation");
+    }
     const existing = body.replace ? [] : (this.liveAnnotations.get(sessionId) ?? []);
     const merged = new Map<string, ComputerLiveAnnotation>(existing.map((a) => [a.id, a]));
     for (const ann of body.annotations) {
@@ -3957,20 +4498,6 @@ export class ComputerCoordinator {
     this.liveAnnotations.set(sessionId, nextList);
     this.touchActivity(sessionId);
 
-    if (this.ipc.isConnected() && typeof this.ipc.overlayAnnotationsUpsert === "function") {
-      await this.ipc
-        .overlayAnnotationsUpsert(
-          {
-            sessionId,
-            targetId: session.targetId,
-            annotations: body.annotations,
-            ...(body.replace !== undefined ? { replace: body.replace } : {}),
-            geometryEpoch: session.target.geometryEpoch,
-          },
-          signal,
-        )
-        .catch(() => {});
-    }
     return { ok: true, count: nextList.length, geometryEpoch: session.target.geometryEpoch };
   }
 
@@ -4030,6 +4557,19 @@ export class ComputerCoordinator {
     const settings = this.getSettings();
     const currentMode: ComputerSessionMode = session.mode ?? "background";
     const targetMode: ComputerSessionMode = req.mode;
+    const assertTransferSource = () => {
+      const current = this.getSession(sessionId, actor);
+      if (
+        (req.expectedTargetId && current.targetId !== req.expectedTargetId) ||
+        (req.expectedLiveRunId && this.liveRunner.getStatus(sessionId).liveRunId !== req.expectedLiveRunId)
+      ) {
+        throw new ComputerError(409, "live_target_changed", "Select the shared window again.");
+      }
+    };
+    assertTransferSource();
+    if (currentMode === "live" && targetMode === "background" && isAutonomousComputerActor(actor)) {
+      this.assertLiveAgentActionAllowed(session, actor);
+    }
 
     if (targetMode === "live") {
       if (!settings.live.enabled) {
@@ -4049,13 +4589,23 @@ export class ComputerCoordinator {
           "Live session was preempted by user input; human confirmation is required before resuming act mode",
         );
       }
+      if (req.liveSubMode === "act" && session.liveSubMode !== "act") {
+        this.assertHumanOnly(actor, "Only the operator may switch from Guide to Act.");
+      }
     }
 
     let nextTarget = session.target;
     if (req.targetId && req.targetId !== session.targetId) {
+      if (currentMode === "live" || targetMode === "live") {
+        this.assertHumanOnly(actor, "Changing the shared window requires operator confirmation.");
+        this.targetsCache.invalidate("all");
+      }
       const targets = await this.listTargets({}, actor, signal);
       const found = targets.find((t) => t.id === req.targetId);
       if (!found) throw new ComputerError(404, "target_lost", `Target ${req.targetId} not found`);
+      assertTransferSource();
+      if (req.expectedPid !== undefined && found.pid !== req.expectedPid)
+        throw new ComputerError(410, "target_lost", "The selected window has a different owner.");
       const nextIsolation: ComputerIsolationMode =
         targetMode === "background"
           ? "background_only"
@@ -4068,7 +4618,34 @@ export class ComputerCoordinator {
       nextTarget = found;
     }
 
-    if (currentMode === "live" && targetMode === "background") {
+    const replacingTarget = nextTarget.id !== session.targetId;
+    if (replacingTarget && (session.recordingPath || session.state === "handoff_waiting")) {
+      throw new ComputerError(
+        409,
+        "target_busy",
+        "End the current recording or resolve the handoff before changing windows.",
+      );
+    }
+    if (replacingTarget && session.preempted) {
+      throw new ComputerError(409, "physical_preempt", "Resume the session explicitly before changing windows.");
+    }
+    if (replacingTarget || targetMode === "background") {
+      this.cancelInFlightForSession(sessionId);
+      this.latestFrameAnchors.delete(sessionId);
+      this.inspectRevisions.delete(sessionId);
+      this.sensitiveTokensBySession.delete(sessionId);
+      this.reviewTokensBySession.delete(sessionId);
+      this.secureFocus.delete(sessionId);
+      if (this.leases.has(sessionId)) this.revokeLeaseInternal(sessionId, actor, "lease.target_changed");
+    }
+    if (currentMode === "live" && (targetMode === "background" || replacingTarget || req.liveSubMode === "guide")) {
+      this.cancelInFlightForSession(sessionId);
+      this.cancelPendingApproval(sessionId);
+      if (this.leases.get(sessionId)?.lease.holderKind === "agent")
+        this.revokeLeaseInternal(sessionId, actor, "lease.live_transferred");
+    }
+    if (currentMode === "live" && (targetMode === "background" || replacingTarget)) {
+      this.cancelLiveStart(sessionId);
       await this.liveRunner.stop(sessionId).catch(() => {});
       this.liveAnnotations.delete(sessionId);
       if (this.ipc.isConnected() && typeof this.ipc.overlayAnnotationsClear === "function") {
@@ -4081,16 +4658,30 @@ export class ComputerCoordinator {
       }
     }
 
+    const latest = this.getSession(sessionId, actor);
+    if (
+      latest.state === "closed" ||
+      latest.state === "stopped" ||
+      latest.targetId !== session.targetId ||
+      latest.mode !== session.mode ||
+      latest.preempted !== session.preempted ||
+      latest.liveSubMode !== session.liveSubMode ||
+      (targetMode === "live" && !this.getSettings().live.enabled)
+    ) {
+      throw new ComputerError(409, "live_target_changed", "The target or authorization changed during transfer.");
+    }
     const now = this.now();
     const isHuman = !isAutonomousComputerActor(actor);
     const nextLiveSubMode: ComputerLiveSubMode | undefined =
-      targetMode === "live" ? (req.liveSubMode ?? session.liveSubMode ?? settings.live.defaultSubMode) : undefined;
+      targetMode === "live"
+        ? (req.liveSubMode ?? (replacingTarget ? "guide" : (session.liveSubMode ?? settings.live.defaultSubMode)))
+        : undefined;
     const {
       liveSubMode: _prevSubMode,
       preempted: _prevPreempted,
       preemptReason: _prevPreemptReason,
       ...baseSession
-    } = session;
+    } = this.repo.computerSession(sessionId) ?? session;
     const updated: ComputerSession = {
       ...baseSession,
       targetId: nextTarget.id,
@@ -4099,7 +4690,7 @@ export class ComputerCoordinator {
       ...(targetMode === "background" ? { isolationMode: "background_only" as const } : {}),
       ...(nextLiveSubMode !== undefined ? { liveSubMode: nextLiveSubMode } : {}),
       ...(targetMode === "live"
-        ? isHuman
+        ? isHuman && !session.preempted
           ? { preempted: false, preemptReason: null }
           : {
               preempted: Boolean(session.preempted),
@@ -4138,6 +4729,32 @@ export class ComputerCoordinator {
     const session = this.getSession(sessionId, actor);
     this.assertSessionVisible(session, actor);
     const runnerWasRunning = this.liveRunner.isRunning(sessionId);
+    if (reason === "vad_speech_onset") {
+      const status = this.liveRunner.getStatus(sessionId);
+      const settings = this.getSettings();
+      if (
+        !runnerWasRunning ||
+        !settings.live.enabled ||
+        !settings.live.voiceBargeIn ||
+        session.mode !== "live" ||
+        session.preempted ||
+        status.state === "paused"
+      ) {
+        return { ok: true, sessionId, paused: false };
+      }
+      const active = this.leases.get(sessionId);
+      const working = status.state === "acting" || status.state === "speaking" || active?.lease.holderKind === "agent";
+      if (!working) return { ok: true, sessionId, paused: false };
+      const interrupted = this.liveRunner.interrupt(sessionId, reason);
+      if (active?.lease.holderKind === "agent") {
+        this.cancelInFlightForSession(sessionId);
+        this.revokeLeaseInternal(sessionId, actor, "lease.voice_interrupted");
+      }
+      this.cancelPendingApproval(sessionId);
+      await interrupted;
+      return { ok: true, sessionId, paused: false };
+    }
+    this.cancelLiveStart(sessionId);
     const preemptReason = reason?.trim() || "voice_barge_in";
     await this.liveRunner.interrupt(sessionId, preemptReason).catch(() => {});
     this.cancelInFlightForSession(sessionId);
@@ -4190,9 +4807,35 @@ export class ComputerCoordinator {
     return { ok: true, sessionId, paused };
   }
 
+  private async checkCapturePermission(signal?: AbortSignal): Promise<void> {
+    if (this.platform !== "darwin" || !this.ipc.isConnected()) return;
+    let perms: DaemonPermissionsStatus;
+    try {
+      perms = await this.permissionsCache.get("perms", (s) => this.ipc.permissionsStatus(s), signal);
+    } catch (err) {
+      if (err instanceof IpcRpcError && err.code === -32601) return; // Legacy driver without a preflight.
+      throw this.mapIpcError(err);
+    }
+    const restart = Boolean(perms.restartRequired ?? perms.restart_required);
+    if (!perms.screen_recording || restart) {
+      throw new ComputerError(
+        403,
+        "computer_permissions_required",
+        restart
+          ? "Restart Ramulus Computer to apply newly granted macOS permissions."
+          : computerPermissionsGuidance(this.platform),
+        { accessibility: perms.accessibility, screenRecording: perms.screen_recording, restartRequired: restart },
+        {
+          command: "ramulus computer status --json",
+          summary: "Review screen access on the Host, then recheck the Computer status.",
+        },
+      );
+    }
+  }
+
   async getAiVisionFrame(
     sessionId: string,
-    opts: { maxEdge?: number } = {},
+    opts: { maxEdge?: number; forceFresh?: boolean } = {},
     actor: ComputerActor,
     signal?: AbortSignal,
   ): Promise<{
@@ -4204,21 +4847,44 @@ export class ComputerCoordinator {
   }> {
     const session = this.getSession(sessionId, actor);
     this.assertSessionViewable(session, actor);
+    await this.checkCapturePermission(signal);
+    if (session.mode === "live") await this.ensureLivePrivacy(signal);
+    const assertFresh = () => {
+      signal?.throwIfAborted();
+      const current = this.getSession(sessionId, actor);
+      if (
+        current.state === "closed" ||
+        current.state === "stopped" ||
+        current.targetId !== session.targetId ||
+        current.target.pid !== session.target.pid ||
+        current.target.geometryEpoch !== session.target.geometryEpoch
+      ) {
+        throw new ComputerError(409, "stale_frame_nack", "The shared window changed while capturing.");
+      }
+    };
+    assertFresh();
     const settings = this.getSettings();
     const maxEdge = opts.maxEdge ?? settings.live.aiVisionMaxEdge;
 
     if (this.ipc.isConnected() && typeof this.ipc.aiVisionFrame === "function") {
       try {
+        const streamId =
+          !opts.forceFresh && this.ipc.helloInfo?.()?.capabilities?.scopedVisionFrames
+            ? this.getSessionStreamId(sessionId)
+            : null;
         const res = await this.ipc.aiVisionFrame(
           {
             sessionId,
             targetId: session.targetId,
+            ...(streamId ? { streamId } : {}),
+            ...(session.target.pid != null ? { expectedPid: session.target.pid } : {}),
             maxEdge,
             blackoutMode: settings.live.blackoutMode,
           },
           signal,
         );
         if (res && typeof res.frameBase64 === "string" && res.anchor) {
+          assertFresh();
           this.latestFrameAnchors.set(sessionId, res.anchor);
           return {
             frameBase64: res.frameBase64,
@@ -4229,8 +4895,9 @@ export class ComputerCoordinator {
           };
         }
       } catch (err) {
-        if (signal?.aborted) throw this.mapIpcError(err);
-        // Fall back cleanly to inspect screenshot when daemon does not implement ai.vision.frame yet.
+        // Only old drivers lack this method. A denied, failed or cancelled
+        // masked capture must never turn into a second screenshot request.
+        if (signal?.aborted || !(err instanceof IpcRpcError && err.code === -32601)) throw this.mapIpcError(err);
       }
     }
 
@@ -4241,6 +4908,7 @@ export class ComputerCoordinator {
       signal,
     );
     const prevSeq = this.latestFrameAnchors.get(sessionId)?.frameSeq ?? 0;
+    assertFresh();
     const anchor: ComputerFrameAnchor = {
       frameSeq: prevSeq + 1,
       captureTsUs: this.now() * 1000,
@@ -4257,6 +4925,12 @@ export class ComputerCoordinator {
     };
   }
 
+  private cancelLiveStart(sessionId: string): void {
+    const pending = this.liveStarts.get(sessionId);
+    this.liveStarts.delete(sessionId);
+    pending?.abort();
+  }
+
   async startLiveLoop(
     sessionId: string,
     req: ComputerLiveRunnerStartRequest,
@@ -4265,7 +4939,32 @@ export class ComputerCoordinator {
   ): Promise<ComputerLiveRunnerStatus> {
     const session = this.getSession(sessionId, actor);
     this.assertCanControl(session, actor);
-    const status = await this.liveRunner.start(sessionId, req, actor, signal);
+    if (this.closed || this.closingSessions.has(sessionId)) {
+      throw new ComputerError(409, "session_closed", "This session is closing.");
+    }
+    if (this.liveStarts.has(sessionId)) {
+      throw new ComputerError(409, "live_start_pending", "Live is already starting.");
+    }
+    if (req.endpointUrl && actor.kind !== "local-operator") {
+      throw new ComputerError(403, "forbidden", "Only the local operator can select a custom realtime endpoint.");
+    }
+    const start = new AbortController();
+    this.liveStarts.set(sessionId, start);
+    const bounded = signal ? AbortSignal.any([start.signal, signal]) : start.signal;
+    let status: ComputerLiveRunnerStatus;
+    try {
+      if (session.mode === "live" && this.getSettings().live.enabled) {
+        await this.checkCapturePermission(bounded);
+        await this.ensureLivePrivacy(bounded);
+      }
+      bounded.throwIfAborted();
+      status = await this.liveRunner.start(sessionId, req, actor, bounded);
+    } catch (error) {
+      if (start.signal.aborted) throw new ComputerError(409, "live_start_cancelled", "Live stopped during startup.");
+      throw error;
+    } finally {
+      if (this.liveStarts.get(sessionId) === start) this.liveStarts.delete(sessionId);
+    }
     this.touchActivity(sessionId);
     this.repo.write(() => {
       this.writeAudit({
@@ -4287,10 +4986,76 @@ export class ComputerCoordinator {
     return status;
   }
 
+  openLiveAudio(
+    sessionId: string,
+    liveRunId: string,
+    channelId: string,
+    actor: ComputerActor,
+    send: (value: ComputerControlEnvelope) => void,
+  ) {
+    this.assertHumanOnly(actor, "Only an operator can start Live audio.");
+    this.assertCanControl(this.getSession(sessionId, actor), actor);
+    const channel = this.liveRunner.openAudio(sessionId, liveRunId, channelId, actor.actorId, send);
+    const vad = new VoiceActivityDetector({ sampleRate: 16_000 });
+    let lastSeq = -1;
+    let closed = false;
+    return {
+      liveRunId,
+      channelId,
+      push: (seq: number, pcm16: string) => {
+        if (closed || seq <= lastSeq) return;
+        const bytes = Buffer.from(pcm16, "base64");
+        if (!bytes.length || bytes.length % 2 || bytes.length > 6144 || bytes.toString("base64") !== pcm16) return;
+        lastSeq = seq;
+        if (!channel.push(pcm16)) return;
+        if (vad.processAudio(bytes).some((frame) => frame.transition === "speech_start")) {
+          this.liveRunner.markSpeechStart(sessionId, liveRunId);
+          void this.triggerBargeIn(sessionId, "vad_speech_onset", actor).catch(() => {});
+        }
+      },
+      close: () => {
+        if (!closed) {
+          closed = true;
+          vad.dispose();
+          channel.close();
+        }
+      },
+    };
+  }
+
+  async sendLiveInstruction(
+    sessionId: string,
+    input: ComputerLiveInstruction,
+    actor: ComputerActor,
+  ): Promise<ComputerLiveRunnerStatus> {
+    this.assertHumanOnly(actor, "Only an operator may submit a Live instruction.");
+    this.assertCanControl(this.getSession(sessionId, actor), actor);
+    const result = await this.liveRunner.sendInstruction(sessionId, input, actor);
+    this.touchActivity(sessionId);
+    return result;
+  }
+
   async stopLiveLoop(sessionId: string, actor: ComputerActor): Promise<ComputerLiveRunnerStatus> {
     const session = this.getSession(sessionId, actor);
     this.assertCanControl(session, actor);
-    const status = await this.liveRunner.stop(sessionId);
+    this.cancelLiveStart(sessionId);
+    if (this.leases.get(sessionId)?.lease.holderKind === "agent" && session.mode === "live") {
+      this.cancelInFlightForSession(sessionId);
+      this.cancelPendingApproval(sessionId);
+      this.revokeLeaseInternal(sessionId, actor, "lease.live_stopped");
+    }
+    const closing = this.liveRunner.stop(sessionId);
+    this.latestFrameAnchors.delete(sessionId);
+    if (this.liveAnnotations.delete(sessionId) && this.ipc.isConnected()) {
+      void this.ipc
+        .overlayAnnotationsClear?.({ sessionId, targetId: session.targetId, reason: "live_stopped" })
+        .catch(() => {});
+    }
+    const current = this.repo.computerSession(sessionId);
+    if (current?.mode === "live" && current.liveSubMode === "act" && current.state !== "closed") {
+      this.repo.write(() => this.repo.saveComputerSession({ ...current, liveSubMode: "guide", updatedAt: this.now() }));
+    }
+    const status = await closing;
     this.touchActivity(sessionId);
     this.repo.write(() => {
       this.writeAudit({
@@ -4373,7 +5138,13 @@ export class ComputerCoordinator {
         this.getSession(opts.sessionId, actor);
       }
     }
-    return this.telemetry.query(opts);
+    const data = this.telemetry.query(opts);
+    if (actor && (isAutonomousComputerActor(actor) || actor.kind === "device") && !opts.sessionId) {
+      const visible = new Set(this.listSessions(actor).map((s) => s.id));
+      const entries = data.entries.filter((e) => visible.has(e.sessionId));
+      return { entries, summary: summarizeComputerLoopTelemetry(entries) };
+    }
+    return data;
   }
 
   recordLoopTelemetry(sessionId: string, entry: ComputerLoopTelemetryEntry, actor: ComputerActor): { ok: true } {
@@ -4532,6 +5303,7 @@ export class ComputerCoordinator {
     this.ipc.off("media.audit.batch", this.onFastPathAuditBatchListener);
     this.ipc.off("physical.preempt", this.onPhysicalPreemptListener);
     this.unsubscribeRepo?.();
+    for (const id of this.liveStarts.keys()) this.cancelLiveStart(id);
     await this.liveRunner.stopAll().catch(() => {});
     this.flushHumanAudits();
     await this.telemetry.flush();
@@ -4563,9 +5335,14 @@ export class ComputerCoordinator {
     this.activeRecording = null;
     this.inspectRevisions.clear();
     this.sensitiveTokensBySession.clear();
+    this.reviewTokensBySession.clear();
+    this.secureFocus.clear();
     this.agentActionTimestamps.clear();
     this.sessionAuditRing.clear();
     this.sessionFiles.clear();
+    this.leaseSyncs.clear();
+    this.emergencyStops.clear();
+    this.stoppingSessions.clear();
     this.liveAnnotations.clear();
     this.latestFrameAnchors.clear();
     this.lastActivityBySession.clear();
@@ -4746,6 +5523,28 @@ export class ComputerCoordinator {
 
   private assertSessionVisible(session: ComputerSession, actor: ComputerActor): void {
     this.assertCanObserve(actor);
+    const scope = actor.liveModel;
+    if (scope) {
+      if (
+        scope.sessionId !== session.id ||
+        session.mode !== "live" ||
+        scope.targetId !== session.targetId ||
+        scope.pid !== session.target.pid ||
+        scope.windowId !== session.target.windowId
+      ) {
+        throw new ComputerError(409, "target_lost", "The shared window changed. Select it again.");
+      }
+      const settings = this.getSettings();
+      if (!settings.live.enabled || settings.safety.scopeMode === "disabled") {
+        throw new ComputerError(403, "computer_live_disabled", "Computer Live is disabled.");
+      }
+      if (settings.safety.scopeMode === "allowlist_only" && actor.kind !== "companion_turn") {
+        throw new ComputerError(403, "app_not_allowed", "This target is outside the allowed apps.");
+      }
+      if (this.getBaseSensitivePatterns(settings).some((pattern) => isSensitiveAppMatch(session.target, pattern))) {
+        throw new ComputerError(403, "sensitive_app_blocked", "This app is protected.");
+      }
+    }
     if (actor.kind === "device" && actor.deviceGrant) {
       if (
         session.workspaceId &&
@@ -4776,6 +5575,9 @@ export class ComputerCoordinator {
 
   assertSessionViewable(session: ComputerSession, actor: ComputerActor): void {
     this.assertSessionVisible(session, actor);
+    if (session.state === "stopped" || session.state === "closed") {
+      throw new ComputerError(409, "session_stopped", "This Computer session is stopped or closed.");
+    }
   }
 
   private assertCanControl(session: ComputerSession, actor: ComputerActor): void {
@@ -4988,6 +5790,9 @@ export class ComputerCoordinator {
       );
       actorKey = `companion:${principal.companionId}`;
       limit = Math.min(limit, scope.maxActionsPerMinute);
+    } else if (actor.liveModel) {
+      this.assertSessionVisible(session, actor);
+      actorKey = actor.actorId;
     } else {
       return;
     }
@@ -5022,17 +5827,32 @@ export class ComputerCoordinator {
     this.agentActionTimestamps.set(actorKey, history);
   }
 
+  private recheckLiveInput(session: ComputerSession, actor: ComputerActor, signal?: AbortSignal): void {
+    if (signal?.aborted) throw new ComputerError(409, "cancelled", "Input was cancelled.");
+    if (session.mode !== "live") return;
+    const current = this.getSession(session.id, actor);
+    this.assertLiveAgentActionAllowed(current, actor);
+    if (
+      current.mode !== "live" ||
+      !sameComputerSurface(current.target, session.target) ||
+      !sameComputerGeometry(current.target, session.target)
+    ) {
+      throw new ComputerError(409, "stale_frame_nack", "The shared target changed before the action was approved.");
+    }
+  }
+
   private async preflightPasswordCheck(
     session: ComputerSession,
     action: ComputerInputAction,
     actor: ComputerActor,
     settings: ComputerSettings,
     signal?: AbortSignal,
-  ): Promise<void> {
-    if (!this.ipc.isConnected()) return;
-    if (action.kind !== "click" && action.kind !== "pointer_down") return;
+  ): Promise<boolean> {
+    if (!this.ipc.isConnected()) return Boolean(actor.liveModel);
+    if (action.kind !== "click" && action.kind !== "pointer_down") return false;
+    let hit: { role?: string; isPassword?: boolean; is_password?: boolean; label?: string; title?: string } | null;
     try {
-      const hit = (await this.ipc.cursorHitTest(
+      hit = (await this.ipc.cursorHitTest(
         {
           targetId: session.targetId,
           nx: action.nx,
@@ -5040,20 +5860,21 @@ export class ComputerCoordinator {
           geometryEpoch: action.geometryEpoch,
         },
         signal,
-      )) as { role?: string; isPassword?: boolean } | null;
-      const role = (hit?.role ?? "").toLowerCase();
-      if (hit?.isPassword || PASSWORD_ROLES.has(role)) {
-        await this.handleSensitiveFieldTrigger(
-          session,
-          actor,
-          `Target element (${hit?.role ?? "password"}) is a protected password field`,
-          settings,
-        );
-      }
+      )) as typeof hit;
     } catch (err) {
       if (err instanceof ComputerError) throw err;
-      // Ignore unsupported hit_test probe errors during preflight
+      return Boolean(actor.liveModel);
     }
+    const role = (hit?.role ?? "").toLowerCase();
+    if (hit?.isPassword || hit?.is_password || PASSWORD_ROLES.has(role)) {
+      await this.handleSensitiveFieldTrigger(
+        session,
+        actor,
+        `Target element (${hit?.role ?? "password"}) is a protected password field`,
+        settings,
+      );
+    }
+    return needsReview(hit?.label ?? "") || needsReview(hit?.title ?? "");
   }
 
   private async handleSensitiveFieldTrigger(
@@ -5101,6 +5922,7 @@ export class ComputerCoordinator {
   }
 
   private cancelInFlightForSession(sessionId: string): void {
+    this.lastLiveAction.delete(sessionId);
     const set = this.inFlightControllers.get(sessionId);
     if (!set) return;
     for (const ctrl of set) {
@@ -5244,6 +6066,7 @@ export class ComputerCoordinator {
     action: ComputerInputAction,
     actor: ComputerActor,
     signal?: AbortSignal,
+    confirmClick = false,
   ): Promise<void> {
     let summary: string | null = null;
     if (action.kind === "hotkey") {
@@ -5262,21 +6085,62 @@ export class ComputerCoordinator {
         summary = `Hotkey ${action.keys.join("+")}`;
       }
     }
-    if (!summary) return;
+    if (
+      session.mode === "live" &&
+      (action.kind === "key_down" || action.kind === "key_press") &&
+      /^(?:delete|backspace|enter|return)$/i.test(action.key)
+    )
+      summary = action.key;
+    if (session.mode === "live" && action.kind === "hotkey" && action.keys.some((key) => /^(enter|return)$/i.test(key)))
+      summary = action.keys.join("+");
+    const rect =
+      confirmClick && (action.kind === "click" || action.kind === "pointer_down")
+        ? { nx: action.nx, ny: action.ny, nw: 0.05, nh: 0.05 }
+        : null;
+    if (!summary && !rect) return;
+    return this.awaitActionApproval(session, actor, action.kind, summary ?? action.kind, rect, signal);
+  }
+
+  private async awaitActionApproval(
+    session: ComputerSession,
+    actor: ComputerActor,
+    actionKind: string,
+    summary: string,
+    targetRect: ComputerPendingApproval["targetRect"],
+    signal?: AbortSignal,
+  ): Promise<void> {
+    this.recheckLiveInput(session, actor, signal);
     if (this.pendingApprovals.has(session.id)) {
       throw new ComputerError(409, "approval_pending", "Another high-risk approval is already pending on this session");
     }
     const approval: ComputerPendingApproval = {
       approvalId: newId("cap"),
       agentId: actor.actorId,
-      actionKind: action.kind,
+      actionKind,
       summary,
       riskLevel: "high",
-      targetRect: null,
+      targetRect,
       requestedAt: this.now(),
     };
-    const next: ComputerSession = { ...session, pendingApproval: approval, updatedAt: this.now() };
+    const next: ComputerSession = {
+      ...this.getSession(session.id, actor),
+      pendingApproval: approval,
+      updatedAt: this.now(),
+    };
     this.repo.write(() => this.repo.saveComputerSession(next));
+    const timeout = session.mode === "live" ? 12_000 : 120_000;
+    if (targetRect) {
+      void this.upsertAnnotations(
+        session.id,
+        {
+          annotations: [
+            { ...targetRect, id: approval.approvalId, kind: "confirm_ring", ttlMs: timeout, confirmTimeoutMs: timeout },
+          ],
+        },
+        actor,
+        signal,
+      ).catch(() => {});
+    }
 
     const decision = await new Promise<"approve" | "deny" | "takeover">((resolve) => {
       const clearApprovalState = () => {
@@ -5303,7 +6167,7 @@ export class ComputerCoordinator {
           clearApprovalState();
           resolve("deny");
         }
-      }, 120_000);
+      }, timeout);
       timer.unref?.();
       this.pendingApprovals.set(session.id, { approval, resolve, timer, cleanupAbort });
       if (signal?.aborted) {
@@ -5312,7 +6176,8 @@ export class ComputerCoordinator {
       }
       signal?.addEventListener("abort", onAbort, { once: true });
     });
-    if (decision !== "approve") {
+    if (targetRect) void this.clearAnnotations(session.id, [approval.approvalId], actor).catch(() => {});
+    if (decision !== "approve" || this.now() - approval.requestedAt >= timeout) {
       throw new ComputerError(
         403,
         decision === "takeover" ? "human_preempted" : "approval_denied",
@@ -5320,6 +6185,13 @@ export class ComputerCoordinator {
           ? "Human operator took control instead of approving action"
           : "High-risk action denied by human operator",
       );
+    }
+    if (session.mode === "live") {
+      const refreshed = await this.refreshSessionTarget(session.id, signal);
+      this.recheckLiveInput(session, actor, signal);
+      if (!sameComputerGeometry(refreshed.target, session.target)) {
+        throw new ComputerError(409, "stale_frame_nack", "The window changed while awaiting approval.");
+      }
     }
   }
 

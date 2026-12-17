@@ -64,6 +64,7 @@ import type {
   LiveCapsuleRenderPayload,
   LiveCapsuleState,
   LiveCapsuleStatePatch,
+  LiveCapsuleSubmission,
 } from "../main/live-capsule.ts";
 
 export interface RamulusDesktopBrowserBridge {
@@ -145,16 +146,23 @@ export interface RamulusTrayPanelBridge {
 
 export interface RamulusLiveCapsuleBridge {
   getState(): Promise<LiveCapsuleRenderPayload>;
-  dispatchAction(action: LiveCapsuleAction): Promise<boolean>;
+  dispatchAction(
+    action:
+      | LiveCapsuleAction
+      | { kind: "edit" | "dismiss"; sessionId: string; liveRunId: string }
+      | { kind: "controls"; open: boolean; sessionId: string; liveRunId?: string | null },
+  ): Promise<boolean | LiveCapsuleSubmission["status"]>;
   onState(listener: (payload: LiveCapsuleRenderPayload) => void): () => void;
   onThemeChange(listener: (dark: boolean) => void): () => void;
 }
 
 export interface RamulusDesktopComputerLiveBridge {
   showCapsule(state?: LiveCapsuleStatePatch): Promise<LiveCapsuleState>;
-  hideCapsule(): Promise<void>;
+  hideCapsule(sessionId?: string): Promise<void>;
   updateCapsuleState(patch: LiveCapsuleStatePatch): Promise<LiveCapsuleState>;
   setEmergencyShortcut(accelerator: string): Promise<EmergencyShortcutResult>;
+  getLaunchShortcut(): Promise<string | null>;
+  resolveCapsuleSubmission(result: LiveCapsuleSubmission): Promise<void>;
   onCapsuleAction(listener: (action: LiveCapsuleAction) => void): () => void;
   onEmergencyStop(listener: (event: ComputerEmergencyStopPayload) => void): () => void;
 }
@@ -575,16 +583,26 @@ const bridge: RamulusDesktopBridge = {
   },
   computerLive: {
     showCapsule: (state) => ipcRenderer.invoke("computer:live-capsule-show", state),
-    hideCapsule: () => ipcRenderer.invoke("computer:live-capsule-hide"),
+    hideCapsule: (sessionId) =>
+      sessionId === undefined
+        ? ipcRenderer.invoke("computer:live-capsule-hide")
+        : ipcRenderer.invoke("computer:live-capsule-hide", sessionId),
     updateCapsuleState: (patch) => ipcRenderer.invoke("computer:live-capsule-update", patch),
     setEmergencyShortcut: (accelerator) => ipcRenderer.invoke("computer:set-emergency-shortcut", accelerator),
+    getLaunchShortcut: () => ipcRenderer.invoke("computer:live-launch-shortcut"),
+    resolveCapsuleSubmission: (result) => ipcRenderer.invoke("computer:live-capsule-submitted", result),
     onCapsuleAction: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
         if (
           payload &&
           typeof payload === "object" &&
           "kind" in payload &&
-          (payload.kind === "toggle-submode" || payload.kind === "handoff-bg" || payload.kind === "emergency-stop")
+          (payload.kind === "toggle-submode" ||
+            payload.kind === "handoff-bg" ||
+            payload.kind === "emergency-stop" ||
+            payload.kind === "open-task" ||
+            payload.kind === "submit" ||
+            payload.kind === "microphone")
         ) {
           listener(payload as LiveCapsuleAction);
         }

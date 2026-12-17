@@ -1,15 +1,23 @@
-import { createHostStore } from "@ramulus/client";
+import {
+  type ComputerStatus,
+  type ComputerStreamConnection,
+  createHostStore,
+  HostRequestError,
+  type HostSourceSummary,
+} from "@ramulus/client";
 import {
   COMPUTER_FRAME_FLAG_KEYFRAME,
   COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH,
   COMPUTER_FRAME_FLAG_ROI_REFRESH,
+  type ComputerControlEnvelope,
   DEFAULT_COMPUTER_SETTINGS,
   encodeComputerRoiPayload,
   type ItemOf,
+  type Receipt,
 } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createRef, useEffect } from "react";
+import { createRef, StrictMode, useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { createFixtureClient } from "../fixtures/index.ts";
@@ -19,9 +27,13 @@ import {
   type ComputerLiveCapsuleAction,
   type ComputerLiveEmergencyStopPayload,
   type PlatformKind,
+  type SystemPermissionGuideOpenOptions,
+  type SystemPermissionGuideState,
+  type SystemPermissionsSnapshot,
   type SystemPrivacyPane,
   type WorkbenchComputerLiveAdapter,
   type WorkbenchPlatform,
+  type WorkbenchSystemPermissionsAdapter,
   webPlatform,
 } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
@@ -40,14 +52,18 @@ import { ComputerSettingsSection } from "./ComputerSettingsSection.tsx";
 import { ComputerTabView } from "./ComputerTabView.tsx";
 import { ComputerTelemetryDrawer, summarizeLoopTelemetry } from "./ComputerTelemetryDrawer.tsx";
 import { ComputerWizard } from "./ComputerWizard.tsx";
+import * as computerAudio from "./computer-audio.ts";
 import { DEFAULT_STICKY_MODIFIERS, FloatingGestureDock } from "./FloatingGestureDock.tsx";
 import { GestureCursorEngine, type GestureCursorHandle } from "./GestureCursorEngine.tsx";
 import { getSessionThumbnail, recordSessionThumbnail } from "./host-helpers.ts";
+import { liveNotesKey, liveStartOptions } from "./live-notes.ts";
+import { useLiveAudio } from "./use-live-audio.ts";
 
 afterEach(() => {
   cleanup();
   setActiveCssZoom(1);
   useComputerDestStore.setState({
+    liveDrafts: {},
     route: { view: "deck" },
     warmSessionIds: [],
     knownSessionIds: [],
@@ -1088,6 +1104,60 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(modeToggle.textContent).toBe("Direct");
   });
 
+  it("reads status and targets once across StrictMode remounts, then once per explicit refresh", async () => {
+    const reads = vi.fn();
+    const targets = vi.fn();
+    render(
+      <TestHarness
+        customizeClient={({ computer }) => {
+          const status = computer.status.bind(computer);
+          const list = computer.listTargets.bind(computer);
+          computer.status = (...args) => {
+            reads();
+            return status(...args);
+          };
+          computer.listTargets = (...args) => {
+            targets();
+            return list(...args);
+          };
+        }}
+      >
+        <StrictMode>
+          <ComputerWizard close={vi.fn()} liveSubMode="guide" />
+        </StrictMode>
+      </TestHarness>,
+    );
+    await screen.findByRole("radio", { name: /Ramulus Preview/ });
+    expect(reads).toHaveBeenCalledOnce();
+    expect(targets).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(targets).toHaveBeenCalledTimes(2));
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers a localized retry on a failed status check without sharing on recovery", async () => {
+    const opened = vi.fn();
+    render(
+      <TestHarness
+        customizeClient={({ computer }) => {
+          vi.spyOn(computer, "status").mockRejectedValueOnce(
+            new HostRequestError(503, "gateway_unavailable", "Upstream proxy details"),
+          );
+          vi.spyOn(computer, "openSession").mockImplementation(opened);
+        }}
+      >
+        <ComputerWizard close={vi.fn()} liveSubMode="guide" />
+      </TestHarness>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(testI18n.t("err.serviceUnavailable"));
+    expect(screen.queryByText(/Sharing enables Live/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByRole("radio", { name: /Ramulus Preview/ });
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Share in Guide" }).disabled).toBe(true);
+    expect(opened).not.toHaveBeenCalled();
+  });
+
   it("opens only the selected live window and clears a stale selection after refresh", async () => {
     const opened = vi.fn();
     let hasWindow = true;
@@ -1123,8 +1193,431 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     await waitFor(() => expect(opened).toHaveBeenCalledWith(expect.objectContaining({ targetId: "win:101" })));
   });
 
+  it("shows windows first in Live and clears the choice after changing scope or window owner", async () => {
+    let pid = 4210;
+    const { container } = render(
+      <TestHarness
+        customizeClient={(client) => {
+          const list = client.computer.listTargets.bind(client.computer);
+          client.computer.listTargets = async (options) =>
+            (await list(options)).map((target) =>
+              target.kind === "window" ? { ...target, pid, label: `Preview ${pid}` } : target,
+            );
+        }}
+      >
+        <ComputerWizard close={vi.fn()} liveSubMode="guide" />
+      </TestHarness>,
+    );
+    const first = await screen.findByRole("radio", { name: /Preview 4210/ });
+    expect(container.querySelector(".wiz-rail")).toBeNull();
+    expect(screen.queryByRole("radio", { name: /Studio Display/ })).toBeNull();
+    const share = screen.getByRole("button", { name: "Share in Guide" }) as HTMLButtonElement;
+    fireEvent.click(first);
+    expect(share.disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Entire display" }));
+    expect(share.disabled).toBe(true);
+    expect(screen.queryByRole("radio", { name: /Preview 4210/ })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Studio Display/ }));
+    expect(share.disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Windows" }));
+    expect(share.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: /Preview 4210/ }));
+    pid = 4211;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect((await screen.findByRole("radio", { name: /Preview 4211/ })).getAttribute("aria-checked")).toBe("false");
+    expect(share.disabled).toBe(true);
+  });
+
+  it("requires a fresh selection when another display becomes primary and keeps custom display names", async () => {
+    let primary = 1;
+    render(
+      <TestHarness
+        customizeClient={(client) => {
+          const list = client.computer.listTargets.bind(client.computer);
+          client.computer.listTargets = async (options) => {
+            const display = (await list(options)).find((target) => target.kind === "display")!;
+            return [
+              { ...display, id: "primary", displayId: primary, label: "Primary Display (1440x900)" },
+              { ...display, id: "display:3", displayId: 3, label: "Display 3 (1440x900)" },
+              display,
+            ];
+          };
+        }}
+      >
+        <ComputerWizard close={vi.fn()} liveSubMode="guide" />
+      </TestHarness>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: /Main display/ }));
+    expect(screen.getByRole("radio", { name: /Display 3/ }).textContent).not.toContain("(1440x900)");
+    expect(screen.getByRole("radio", { name: /Studio Display/ })).toBeTruthy();
+    const share = screen.getByRole("button", { name: "Share in Guide" }) as HTMLButtonElement;
+    expect(share.disabled).toBe(false);
+    primary = 2;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: /Main display/ }).getAttribute("aria-checked")).toBe("false"),
+    );
+    expect(share.disabled).toBe(true);
+  });
+
+  it("keeps Live opt-in and Act behind a confirmed target, preserving existing privacy choices", async () => {
+    const opened = vi.fn();
+    const save = vi.fn();
+    const start = vi.fn();
+    render(
+      <TestHarness
+        customizeClient={(client) => {
+          const computer = client.computer;
+          const settings = {
+            ...DEFAULT_COMPUTER_SETTINGS,
+            live: { ...DEFAULT_COMPUTER_SETTINGS.live, voiceBargeIn: false, aiVisionMaxFps: 3 },
+          };
+          vi.spyOn(computer, "getSettings").mockResolvedValue(settings);
+          const apply = computer.updateSettings.bind(computer);
+          computer.updateSettings = async (next) => {
+            save(next);
+            return apply(next);
+          };
+          const loop = computer.startLiveLoop?.bind(computer);
+          if (!loop) throw new Error("Missing fixture loop");
+          computer.startLiveLoop = async (id, req) => {
+            start(id, req);
+            return loop(id, req);
+          };
+        }}
+      >
+        <ComputerWizard close={vi.fn()} onOpened={opened} liveSubMode="act" workspaceId="ws-picked" />
+      </TestHarness>,
+    );
+    const target = await screen.findByRole("radio", { name: /Ramulus Preview/i });
+    const share = screen.getByRole("button", { name: "Share in Act" }) as HTMLButtonElement;
+    expect(share.disabled).toBe(true);
+    fireEvent.click(target);
+    expect(save).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    fireEvent.click(share);
+    await waitFor(() =>
+      expect(opened).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspaceId: "ws-picked",
+          targetId: "win:101",
+          mode: "live",
+          liveSubMode: "act",
+        }),
+      ),
+    );
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true, voiceBargeIn: false, aiVisionMaxFps: 3 },
+      }),
+    );
+    expect(start).toHaveBeenCalledExactlyOnceWith(opened.mock.calls[0]?.[0].id, undefined);
+  });
+
+  it("explains the device opt-in and reports a failed share separately from a successful enable", async () => {
+    const close = vi.fn();
+    const open = vi.fn().mockRejectedValue(new Error("Window unavailable"));
+    const enable = vi.fn(async (next: typeof DEFAULT_COMPUTER_SETTINGS) => next);
+    render(
+      <TestHarness
+        customizeClient={({ computer }) => {
+          vi.spyOn(computer, "getSettings").mockResolvedValue(DEFAULT_COMPUTER_SETTINGS);
+          vi.spyOn(computer, "updateSettings").mockImplementation(enable);
+          vi.spyOn(computer, "openSession").mockImplementation(open);
+        }}
+      >
+        <ComputerWizard close={close} liveSubMode="guide" workspaceId="w-book" />
+      </TestHarness>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/ }));
+    expect(screen.getByText(/Sharing enables Live on this computer/)).toBeTruthy();
+    expect(enable).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Share in Guide" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Live is now enabled.");
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(enable).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the entry scope after an asynchronous settings read before granting or sharing", async () => {
+    const close = vi.fn();
+    const allowed = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const update = vi.fn();
+    const open = vi.fn();
+    render(
+      <TestHarness
+        customizeClient={({ computer }) => {
+          vi.spyOn(computer, "getSettings").mockResolvedValue(DEFAULT_COMPUTER_SETTINGS);
+          vi.spyOn(computer, "updateSettings").mockImplementation(update);
+          vi.spyOn(computer, "openSession").mockImplementation(open);
+        }}
+      >
+        <ComputerWizard close={close} liveSubMode="guide" workspaceId="w-book" isLiveEntryCurrent={allowed} />
+      </TestHarness>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Share in Guide" }));
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    expect(update).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("does not start the Live loop when the workspace binding expires during session creation", async () => {
+    const started = vi.fn();
+    const shown = vi.fn();
+    const close = vi.fn();
+    let current = true;
+    render(
+      <TestHarness
+        customizeClient={({ computer }) => {
+          const open = computer.openSession.bind(computer);
+          computer.openSession = async (...args) => {
+            const session = await open(...args);
+            current = false;
+            return session;
+          };
+          vi.spyOn(computer, "startLiveLoop").mockImplementation(started);
+        }}
+      >
+        <ComputerWizard
+          close={close}
+          onOpened={shown}
+          liveSubMode="guide"
+          workspaceId="w-book"
+          isLiveEntryCurrent={() => current}
+        />
+      </TestHarness>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Share in Guide" }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(current).toBe(false);
+    expect(shown).not.toHaveBeenCalled();
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it("keeps Live off when the user cancels a quick start from Settings", async () => {
+    const changed = vi.fn();
+    render(
+      <TestHarness
+        customizeClient={(client) => {
+          vi.spyOn(client.computer, "updateSettings").mockImplementation(changed);
+          vi.spyOn(client.computer, "openSession").mockImplementation(changed);
+        }}
+      >
+        <ComputerSettingsSection connected />
+      </TestHarness>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Enable Guide" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Share in Guide" })).toBeNull());
+    expect(changed).not.toHaveBeenCalled();
+    expect(screen.getByRole("switch", { name: "Enable Live Co-Presence" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  describe("ComputerWizard native permission guide", () => {
+    function setup({
+      status = "permissions-required",
+      accessibility = false,
+      screenRecording = false,
+      host = "local",
+    }: {
+      status?: ComputerStatus["status"];
+      accessibility?: boolean;
+      screenRecording?: boolean;
+      host?: "local" | "paired" | "view-only" | "removed";
+    } = {}) {
+      let current: ComputerStatus = {
+        ready: status === "ready",
+        status,
+        version: "2",
+        connected: true,
+        platform: "darwin",
+        arch: "arm64",
+        encoders: [],
+        capabilities: { pointerShape: true, backgroundInput: true },
+        activeSessions: 0,
+        message: null,
+        permissions: { accessibility, screenRecording },
+      };
+      let guide: SystemPermissionGuideState = { active: false, phase: "idle", pane: null, queue: [] };
+      const listeners = new Set<(next: SystemPermissionGuideState) => void>();
+      const openDragGuide = vi.fn(async (options: SystemPermissionGuideOpenOptions) => {
+        guide = { active: true, phase: "ready", pane: options.pane, queue: [...(options.queue ?? [])] };
+        for (const listener of listeners) listener(guide);
+        return true;
+      });
+      const inspect = vi.fn(
+        async (): Promise<SystemPermissionsSnapshot> => ({
+          platform: "darwin",
+          checkedAt: Date.now(),
+          canRelaunch: true,
+          inheritsPrivacyEnvelope: true,
+          permissions: [],
+          dragTarget: {
+            bundleName: "Test.app",
+            isPackaged: true,
+            supportedPermissions: ["accessibility", "screen_recording"],
+          },
+        }),
+      );
+      const getDragGuideState = vi.fn(async () => guide);
+      const systemPermissions: WorkbenchSystemPermissionsAdapter = {
+        getDragGuideState,
+        inspect,
+        openDragGuide,
+        onDragGuideChange: (fn) => {
+          listeners.add(fn);
+          return () => {
+            listeners.delete(fn);
+          };
+        },
+        openSettings: vi.fn(),
+        request: vi.fn(),
+        testLocalNetwork: vi.fn(),
+      };
+      const openSystemPrivacySettings = vi.fn(async () => true);
+      const opened = vi.fn();
+      const enable = vi.fn();
+      const start = vi.fn();
+      const key = host === "paired" || host === "removed" ? "other-host" : "local";
+      const result = render(
+        <TestHarness
+          platformOverrides={{ kind: "desktop", systemPermissions, openSystemPrivacySettings }}
+          customizeClient={({ computer }) => {
+            vi.spyOn(computer, "status").mockImplementation(async () => current);
+            vi.spyOn(computer, "openSession").mockImplementation(opened);
+            vi.spyOn(computer, "updateSettings").mockImplementation(enable);
+            vi.spyOn(computer, "startLiveLoop").mockImplementation(start);
+          }}
+          onReady={({ host: store }) => {
+            if (host !== "paired" && host !== "view-only") return;
+            const source: HostSourceSummary = {
+              key,
+              reference: "grant",
+              host: null,
+              name: "Fixture",
+              local: host === "view-only",
+              enabled: true,
+              path: null,
+              observations: [],
+              observedAt: null,
+              capabilities: host === "view-only" ? ["read"] : ["computer"],
+              authorization: null,
+              paths: [],
+              mode: "auto",
+              connection: "live",
+              error: null,
+            };
+            vi.spyOn(store, "getState").mockReturnValue({ ...store.getState(), hostSources: [source] });
+          }}
+        >
+          <ComputerWizard close={vi.fn()} hostKey={key} liveSubMode="guide" />
+        </TestHarness>,
+      );
+      return {
+        result,
+        opened,
+        enable,
+        start,
+        openSystemPrivacySettings,
+        getDragGuideState,
+        inspect,
+        openDragGuide,
+        listeners,
+        grant(ax: boolean, sr: boolean) {
+          current = {
+            ...current,
+            ready: ax && sr,
+            status: ax && sr ? "ready" : "permissions-required",
+            permissions: { accessibility: ax, screenRecording: sr },
+          };
+          fireEvent.focus(window);
+        },
+      };
+    }
+
+    it.each(["ready", "not-installed", "paired", "view-only", "removed"] as const)(
+      "keeps native permissions idle for %s",
+      async (state) => {
+        const wizard = setup(state === "ready" || state === "not-installed" ? { status: state } : { host: state });
+        if (state === "ready") await screen.findByRole("radio", { name: /Ramulus Preview/ });
+        else if (state === "not-installed") await screen.findByText("Not installed");
+        else await screen.findByText(testI18n.t("computer.wizard.openSettingsManual"));
+        expect(screen.queryByRole("button", { name: /Open System Settings/i })).toBeNull();
+        expect(wizard.listeners.size).toBe(0);
+        expect(wizard.getDragGuideState).not.toHaveBeenCalled();
+        expect(wizard.inspect).not.toHaveBeenCalled();
+        expect(wizard.openDragGuide).not.toHaveBeenCalled();
+        expect(wizard.openSystemPrivacySettings).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["accessibility", "screen_recording"] as const)(
+      "offers only missing %s and returns to Guide without selecting or sharing a window",
+      async (pane) => {
+        const wizard = setup({ accessibility: pane !== "accessibility", screenRecording: pane !== "screen_recording" });
+        const button = await screen.findByRole("button", { name: /Open System Settings/i });
+        const cards = wizard.result.container.querySelectorAll(".comp-perm-card");
+        expect(cards).toHaveLength(1);
+        expect(cards[0]?.textContent).toContain(pane === "accessibility" ? "Accessibility" : "Screen Recording");
+        expect(wizard.inspect).not.toHaveBeenCalled();
+        expect(wizard.openDragGuide).not.toHaveBeenCalled();
+        fireEvent.click(button);
+        await screen.findByRole("button", { name: "Focus Settings" });
+        expect(wizard.openDragGuide).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pane, queue: [pane] }));
+        expect(wizard.inspect).toHaveBeenCalledTimes(1);
+        expect(wizard.openSystemPrivacySettings).not.toHaveBeenCalled();
+        wizard.grant(true, true);
+        const preview = await screen.findByRole("radio", { name: /Ramulus Preview/ });
+        expect(preview.getAttribute("aria-checked")).toBe("false");
+        expect(screen.getByRole<HTMLButtonElement>("button", { name: "Share in Guide" }).disabled).toBe(true);
+        expect(wizard.listeners.size).toBe(0);
+        expect(wizard.opened).not.toHaveBeenCalled();
+        expect(wizard.enable).not.toHaveBeenCalled();
+        expect(wizard.start).not.toHaveBeenCalled();
+      },
+    );
+
+    it("ignores another active privacy pane while the local Computer is waiting for a grant", async () => {
+      const wizard = setup({ accessibility: true });
+      await screen.findByRole("button", { name: /Open System Settings/i });
+      expect(wizard.listeners.size).toBe(1);
+      act(() => {
+        for (const change of wizard.listeners)
+          change({ active: true, phase: "ready", pane: "full_disk_access", queue: ["full_disk_access"] });
+      });
+      expect(wizard.inspect).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Focus Settings" })).toBeNull();
+      wizard.result.unmount();
+      expect(wizard.listeners.size).toBe(0);
+      expect(wizard.openDragGuide).not.toHaveBeenCalled();
+    });
+
+    it("drops a granted permission from an already open drag guide on refocus", async () => {
+      const wizard = setup();
+      const buttons = await screen.findAllByRole("button", { name: /Open System Settings/i });
+      expect(buttons).toHaveLength(2);
+      fireEvent.click(buttons[1]!);
+      await screen.findByRole("button", { name: "Focus Settings" });
+      expect(wizard.openDragGuide).toHaveBeenCalledWith(
+        expect.objectContaining({ pane: "screen_recording", queue: ["accessibility", "screen_recording"] }),
+      );
+      wizard.grant(true, false);
+      await waitFor(() => expect(wizard.result.container.querySelectorAll(".comp-perm-card")).toHaveLength(1));
+      fireEvent.click(screen.getByRole("button", { name: "Focus Settings" }));
+      await waitFor(() => expect(wizard.openDragGuide).toHaveBeenCalledTimes(2));
+      expect(wizard.openDragGuide).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pane: "screen_recording", queue: ["screen_recording"] }),
+      );
+      expect(wizard.inspect).toHaveBeenCalledOnce();
+    });
+  });
+
   it("ComputerWizard opens macOS privacy settings through the platform bridge, tracks per-permission grants, and advances on Recheck", async () => {
     const close = vi.fn();
+    const opened = vi.fn();
     const openSystemPrivacySettings = vi.fn<(pane: SystemPrivacyPane) => Promise<boolean>>(async () => true);
     let currentStatus = {
       ready: false,
@@ -1155,7 +1648,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
           });
         }}
       >
-        <ComputerWizard close={close} initialStep="perms" />
+        <ComputerWizard close={close} onOpened={opened} initialStep="perms" liveSubMode="guide" />
       </TestHarness>,
     );
 
@@ -1190,6 +1683,17 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     };
     fireEvent.click(screen.getByRole("button", { name: /Recheck/i }));
     await waitFor(() => expect(screen.getByText(/Ramulus Preview/i)).toBeTruthy());
+    fireEvent.click(screen.getByRole("radio", { name: /Ramulus Preview/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Share in Guide" }));
+    await waitFor(() =>
+      expect(opened).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mode: "live",
+          liveSubMode: "guide",
+          targetId: "win:101",
+        }),
+      ),
+    );
   });
 
   it("ComputerWizard shows manual privacy instructions instead of dead buttons when openSystemPrivacySettings is unavailable", async () => {
@@ -1370,7 +1874,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       </TestHarness>,
     );
 
-    await waitFor(() => expect(screen.getByText(/Ramulus Computer daemon is not connected/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Ramulus Computer service is not connected yet/i)).toBeTruthy());
     const cards = Array.from(container.querySelectorAll<HTMLElement>(".comp-perm-card"));
     expect(cards).toHaveLength(2);
     expect(cards.every((c) => c.dataset.state === "unknown")).toBe(true);
@@ -1749,6 +2253,66 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     client.dispose();
   });
 
+  it.each([false, true])(
+    "requires an explicit resume when the stream closes before the stopped projection (denied=%s)",
+    async (denied) => {
+      const streams: Parameters<ReturnType<typeof createFixtureClient>["computer"]["connectStream"]>[1][] = [];
+      let client!: ReturnType<typeof createFixtureClient>;
+      const resume = vi.fn();
+      const start = vi.fn();
+      const view = render(
+        <TestHarness
+          customizeClient={(c) => {
+            client = c;
+            const resumeOriginal = c.computer.resumeSession!.bind(c.computer);
+            c.computer.resumeSession = (...args) => {
+              resume();
+              return resumeOriginal(...args);
+            };
+            vi.spyOn(c.computer, "startLiveLoop").mockImplementation(start);
+            vi.spyOn(c.computer, "connectStream").mockImplementation((_id, callbacks) => {
+              streams.push(callbacks);
+              return {
+                transport: "local_ws",
+                sendControl: vi.fn(async () => {}),
+                sendPose: vi.fn(),
+                reconfigure: vi.fn(async () => {}),
+                requestIdr: vi.fn(async () => {}),
+                close: vi.fn(),
+              };
+            });
+          }}
+        >
+          <ComputerTabView sessionId="cs-fx-1" />
+        </TestHarness>,
+      );
+      try {
+        await waitFor(() => expect(streams).toHaveLength(1));
+        act(() =>
+          streams[0]?.onTerminalError?.(
+            denied ? Object.assign(new Error("Access revoked"), { status: 403 }) : new Error("emergency_stop"),
+          ),
+        );
+        await act(async () => {
+          await client.computer.emergencyStop("cs-fx-1", "desktop_global_shortcut");
+        });
+        const button = await screen.findByRole<HTMLButtonElement>("button", { name: "Resume session" });
+        expect(button.disabled).toBe(denied);
+        expect(streams).toHaveLength(1);
+        expect(resume).not.toHaveBeenCalled();
+        if (!denied) {
+          fireEvent.click(button);
+          await waitFor(() => expect(streams).toHaveLength(2));
+          expect(resume).toHaveBeenCalledOnce();
+          expect(start).not.toHaveBeenCalled();
+        }
+      } finally {
+        view.unmount();
+        client.dispose();
+      }
+    },
+  );
+
   it("ComputerTabView clears pixels and deck thumbnails on terminal denial, ignores late packets and permits explicit retry", async () => {
     const subscriptions: Parameters<ReturnType<typeof createFixtureClient>["computer"]["connectStream"]>[1][] = [];
     const close = vi.fn();
@@ -2038,6 +2602,67 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       ref.current?.clearAgentCursors();
     });
     expect(container.querySelectorAll(".comp-agent-cursor")).toHaveLength(0);
+  });
+
+  it("clears automatic phone camera zoom on desktop and preserves manual magnification", () => {
+    const ref = createRef<import("./GestureCursorEngine.tsx").GestureCursorHandle>();
+    const zoom = vi.fn();
+    const engine = (touch: boolean, scale = 1) => (
+      <I18nProvider i18n={testI18n}>
+        <GestureCursorEngine
+          ref={ref}
+          interactive={false}
+          geometryEpoch={1}
+          touchMode="touchpad"
+          touchInput={touch}
+          smartFocusZoom
+          mobileSettings={{ ...DEFAULT_COMPUTER_SETTINGS.mobile, followAgentCamera: true }}
+          cursorSettings={DEFAULT_COMPUTER_SETTINGS.cursor}
+          shortcutsToRemote={false}
+          stickyModifiers={[]}
+          dragLocked={false}
+          showMicroHint={false}
+          zoom={scale}
+          panX={0}
+          panY={0}
+          frameWidth={1200}
+          frameHeight={800}
+          onZoomPanChange={zoom}
+          onSendAction={vi.fn()}
+          onHitTest={vi.fn()}
+          onEmergencyStop={vi.fn()}
+          onDismissHint={vi.fn()}
+          onCycleTouchMode={vi.fn()}
+          onToggleDock={vi.fn()}
+          onConsumeLatchedModifiers={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    const view = render(engine(true));
+    const pose = () =>
+      ref.current?.pushPose({
+        type: "cursor.pose",
+        actorId: "chart",
+        actorKind: "agent",
+        nx: 0.75,
+        ny: 0.6,
+        rotationRad: 0,
+        action: "move",
+        seq: 1,
+      });
+    act(() => {
+      pose();
+    });
+    expect(zoom).toHaveBeenLastCalledWith(1.85, expect.any(Number), expect.any(Number));
+    view.rerender(engine(false, 1.85));
+    expect(zoom).toHaveBeenLastCalledWith(1, 0, 0);
+    zoom.mockClear();
+    view.rerender(engine(true, 2));
+    act(() => {
+      pose();
+    });
+    view.rerender(engine(false, 2));
+    expect(zoom).not.toHaveBeenCalled();
   });
 
   it("GestureCursorEngine supports live pointer drag and replays first click after auto-takeover", () => {
@@ -2390,6 +3015,22 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     const empty = summarizeLoopTelemetry([]);
     expect(empty.count).toBe(0);
     expect(empty.p50Ms).toBe(0);
+    expect(empty.stages.capture).toBeNull();
+    const partial = summarizeLoopTelemetry([
+      {
+        ts: 1,
+        sessionId: "a",
+        agentId: null,
+        mode: "live",
+        actionKind: "test",
+        outcome: "denied",
+        captureUs: 0,
+        totalStepMs: 20,
+      },
+    ]);
+    expect(partial.stages.capture).toBe(0);
+    expect(partial.stages.encode).toBeNull();
+    expect(partial.failures).toBe(1);
 
     const summary = summarizeLoopTelemetry([
       {
@@ -2522,8 +3163,8 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(screen.getByText("Live Co-Presence")).toBeTruthy();
 
     const playbook = screen.getByTestId("computer-workflow-playbook");
-    expect(within(playbook).getByRole("button", { name: "Set up & try Guide" })).toBeTruthy();
-    expect(within(playbook).getByRole("button", { name: "Set up & try Act" })).toBeTruthy();
+    expect(within(playbook).getByRole("button", { name: "Enable Guide" })).toBeTruthy();
+    expect(within(playbook).getByRole("button", { name: "Enable Act" })).toBeTruthy();
     expect(within(playbook).getByRole("button", { name: "Pick background window" })).toBeTruthy();
     expect(screen.getByTestId("computer-safety-defaults-strip")).toBeTruthy();
 
@@ -2534,7 +3175,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
 
     // Expanding optional Realtime upgrade disclosure exposes clean API key fields up top (URLs & provider tucked in nested Disclosure)
     const upgradeSummary = within(engineCard)
-      .getByText(/Configure \/ upgrade native Realtime audio-video API key/i)
+      .getByText(/Connect a realtime voice model/i)
       .closest("summary")!;
     fireEvent.click(upgradeSummary);
 
@@ -2577,8 +3218,8 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     );
     await waitFor(() => expect(liveSwitch.getAttribute("aria-checked")).toBe("true"));
     expect(screen.queryByTestId("computer-live-wizard")).toBeNull();
-    expect(within(playbook).getByRole("button", { name: "Try Guide" })).toBeTruthy();
-    expect(within(playbook).getByRole("button", { name: "Start Live Act" })).toBeTruthy();
+    expect(within(playbook).getByRole("button", { name: "Guide me" })).toBeTruthy();
+    expect(within(playbook).getByRole("button", { name: "Act for me" })).toBeTruthy();
 
     // On-demand Setup button still launches and completes the 4-step ComputerLiveWizard
     fireEvent.click(screen.getByRole("button", { name: /Guided setup/i }));
@@ -2609,6 +3250,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     await waitFor(() => expect(screen.queryByTestId("computer-live-wizard")).toBeNull());
 
     // Opening collapsed L3 Advanced disclosure reveals blackoutMode override, isolation, and closed-loop telemetry
+    expect(screen.queryByTestId("computer-loop-telemetry")).toBeNull();
     const advSummary = screen.getByText(/Advanced & Performance Tuning/i).closest("summary")!;
     fireEvent.click(advSummary);
 
@@ -2640,6 +3282,488 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     );
 
     await waitFor(() => expect(screen.getByText(/No closed-loop steps recorded yet/i)).toBeTruthy());
+  });
+
+  it("offers a deliberate Agent selection and does not send images to a text-only executor", async () => {
+    let api: ShellApi | undefined;
+    render(
+      <TestHarness
+        onReady={(next) => {
+          api = next;
+        }}
+        customizeClient={(client) => {
+          const snapshot = client.snapshot.bind(client);
+          client.snapshot = async (...args) => {
+            const data = await snapshot(...args);
+            return {
+              ...data,
+              executors: data.executors.map((e) =>
+                e.id === "codex" ? { ...e, capabilities: { ...e.capabilities, imageInput: false } } : e,
+              ),
+            };
+          };
+        }}
+      >
+        <ComputerTabView sessionId="cs-fx-1" />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+    const computer = api!.host.client.computer;
+    await act(async () => {
+      await computer.updateSettings({
+        ...DEFAULT_COMPUTER_SETTINGS,
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+      });
+      await computer.transferMode("cs-fx-1", { mode: "live", liveSubMode: "guide" });
+    });
+    fireEvent.click(await screen.findByTestId("computer-live-loop-toggle"));
+    const task = await screen.findByTestId("computer-live-task");
+    const submit = vi.spyOn(api!.host, "command");
+    expect(within(task).getByText(/cannot receive images/)).toBeTruthy();
+    fireEvent.change(within(task).getByRole("textbox"), { target: { value: "Find the legend" } });
+    expect((within(task).getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(task).getByRole("button", { name: "Choose an Agent" }));
+    expect(await screen.findByRole("menu")).toBeTruthy();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("sends Live text to the bound Agent with the current run, preserving the command on an uncertain delivery", async () => {
+    let api: ShellApi | undefined;
+    render(
+      <TestHarness
+        onReady={(next) => {
+          api = next;
+        }}
+      >
+        <ComputerTabView sessionId="cs-fx-1" />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+    const host = api!.host;
+    const computer = host.client.computer;
+    await act(async () => {
+      await computer.updateSettings({
+        ...DEFAULT_COMPUTER_SETTINGS,
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+      });
+      await computer.transferMode("cs-fx-1", { mode: "live", liveSubMode: "guide" });
+    });
+    fireEvent.click(await screen.findByTestId("computer-live-loop-toggle"));
+    const panel = await screen.findByTestId("computer-live-task");
+    const field = within(panel).getByRole("textbox");
+    const send = within(panel).getByRole("button", { name: "Send" });
+    const status = await computer.getLiveLoopStatus!("cs-fx-1");
+    const command = vi
+      .spyOn(host, "command")
+      .mockResolvedValueOnce({
+        commandId: "unknown",
+        status: "rejected",
+        result: null,
+        error: { code: "outcome_unknown", message: "Retry" },
+        at: Date.now(),
+      })
+      .mockImplementationOnce(async (_type, _args, cid) => ({
+        commandId: cid!,
+        status: "accepted",
+        result: { agentId: "a-scroll" },
+        error: null,
+        at: Date.now(),
+      }));
+    fireEvent.change(field, { target: { value: "Point to the chart" } });
+    fireEvent.click(send);
+    expect(await within(panel).findByRole("alert")).toBeTruthy();
+    fireEvent.click(send);
+    await waitFor(() => expect(screen.queryByTestId("computer-live-task")).toBeNull());
+    expect(command.mock.calls).toHaveLength(2);
+    expect(command.mock.calls[0]).toEqual(command.mock.calls[1]);
+    expect(command).toHaveBeenCalledWith(
+      "agent.send",
+      expect.objectContaining({
+        text: "Point to the chart",
+        agentId: "a-scroll",
+        mode: "steer",
+        computerSessionId: "cs-fx-1",
+        computerLiveRunId: status.liveRunId,
+      }),
+      expect.any(String),
+    );
+    expect(screen.getByTestId("computer-live-whisper").textContent).toContain("Waiting for the Agent");
+  });
+
+  function pendingReceipt() {
+    let resolve!: (value: Receipt) => void;
+    const promise = new Promise<Receipt>((done) => {
+      resolve = done;
+    });
+    return { resolve, promise };
+  }
+
+  async function capsuleHarness(canReceiveImages = true) {
+    let api: ShellApi | undefined;
+    const listeners = new Set<(action: ComputerLiveCapsuleAction) => void>();
+    const resolve = vi.fn<NonNullable<WorkbenchComputerLiveAdapter["resolveCapsuleSubmission"]>>(async () => {});
+    const push = vi.fn<WorkbenchComputerLiveAdapter["updateCapsuleState"]>(async (patch) => ({
+      status: "guide",
+      subMode: "guide",
+      voiceLevel: 0,
+      voiceActive: false,
+      label: null,
+      locale: "en",
+      displayId: null,
+      ...patch,
+      sessionId: "cs-fx-1",
+    }));
+    const bridge: WorkbenchComputerLiveAdapter = {
+      showCapsule: (state) => push(state ?? {}),
+      updateCapsuleState: push,
+      hideCapsule: async () => {},
+      resolveCapsuleSubmission: resolve,
+      setEmergencyShortcut: async () => ({ registered: true, accelerator: null, error: null }),
+      onCapsuleAction: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      onEmergencyStop: () => () => {},
+    };
+    render(
+      <TestHarness
+        onReady={(next) => {
+          api = next;
+        }}
+        platformOverrides={{ computerLive: bridge }}
+        customizeClient={(client) => {
+          if (canReceiveImages) return;
+          const snapshot = client.snapshot.bind(client);
+          client.snapshot = async (...args) => {
+            const data = await snapshot(...args);
+            return {
+              ...data,
+              executors: data.executors.map((e) => ({ ...e, capabilities: { ...e.capabilities, imageInput: false } })),
+            };
+          };
+        }}
+      >
+        <ComputerTabView sessionId="cs-fx-1" />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+    const host = api!.host;
+    const computer = host.client.computer;
+    const sessionId = "cs-fx-1";
+    await act(async () => {
+      await computer.updateSettings({
+        ...DEFAULT_COMPUTER_SETTINGS,
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+      });
+      await computer.transferMode(sessionId, { mode: "live", liveSubMode: "guide" });
+    });
+    fireEvent.click(await screen.findByTestId("computer-live-loop-toggle"));
+    const panel = await screen.findByTestId("computer-live-task");
+    const field = within(panel).getByRole<HTMLInputElement>("textbox");
+    const { liveRunId } = await computer.getLiveLoopStatus!(sessionId);
+    const scope = { sessionId, liveRunId: liveRunId! };
+    const dispatch = (action: ComputerLiveCapsuleAction) =>
+      act(() => {
+        for (const listener of listeners) listener(action);
+      });
+    return { host, push, dispatch, resolve, field, scope };
+  }
+
+  it("opens the Agent selector from the capsule when the active Agent cannot receive pictures", async () => {
+    const { host, dispatch, scope, resolve } = await capsuleHarness(false);
+    const command = vi.spyOn(host, "command");
+    fireEvent.click(screen.getByTestId("computer-live-engine-status"));
+    dispatch({ ...scope, kind: "open-task" });
+    const choose = await screen.findByRole("button", { name: "Choose an Agent" });
+    await waitFor(() => expect(document.activeElement).toBe(choose));
+    dispatch({ ...scope, kind: "submit", submissionId: "not-ready", text: "Old submission" });
+    await waitFor(() =>
+      expect(resolve).toHaveBeenCalledWith({ ...scope, submissionId: "not-ready", status: "rejected" }),
+    );
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges a capsule submission once per gesture and leaves matching and newer workbench drafts independent", async () => {
+    const { host, push, dispatch, resolve, field, scope } = await capsuleHarness();
+    const gate = pendingReceipt();
+    const command = vi.spyOn(host, "command").mockReturnValueOnce(gate.promise);
+    fireEvent.change(field, { target: { value: "Point here" } });
+    const action = { ...scope, kind: "submit" as const, text: "Point here", submissionId: "one" };
+    dispatch({ ...action, liveRunId: "retired" });
+    dispatch({ ...action, sessionId: "other" });
+    expect(command).not.toHaveBeenCalled();
+    dispatch(action);
+    dispatch(action);
+    expect(command).toHaveBeenCalledOnce();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(push).toHaveBeenCalledWith(expect.objectContaining({ progressLabel: "Sending" }));
+    fireEvent.change(field, { target: { value: "Another question" } });
+    await act(async () =>
+      gate.resolve({
+        commandId: command.mock.calls[0]![2]!,
+        status: "accepted",
+        result: { agentId: "a-scroll" },
+        error: null,
+        at: Date.now(),
+      }),
+    );
+    expect(resolve).toHaveBeenCalledOnce();
+    expect(resolve).toHaveBeenCalledWith({ ...scope, submissionId: "one", status: "accepted" });
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("Another question");
+    expect(push).toHaveBeenCalledWith(expect.objectContaining({ progressLabel: "Waiting for the Agent…" }));
+    command.mockImplementationOnce(async (_type, _args, cid) => ({
+      commandId: cid!,
+      status: "rejected",
+      result: null,
+      error: { code: "forbidden", message: "Denied" },
+      at: Date.now(),
+    }));
+    dispatch({ ...action, submissionId: "two", text: "Changed" });
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith({ ...scope, submissionId: "two", status: "rejected" }));
+    expect(field.value).toBe("Another question");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({ progressLabel: "Delivery failed. Check the conversation." }),
+    );
+  });
+
+  it("does not mark an unrelated Host receipt as a successful capsule submission", async () => {
+    const { host, dispatch, resolve, scope, field } = await capsuleHarness();
+    vi.spyOn(host, "command").mockResolvedValueOnce({
+      commandId: "unrelated",
+      status: "accepted",
+      result: { agentId: "a-scroll" },
+      error: null,
+      at: Date.now(),
+    });
+    dispatch({ ...scope, kind: "submit", text: "Keep this", submissionId: "first" });
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith({ ...scope, submissionId: "first", status: "unknown" }));
+    expect(field.value).toBe("Keep this");
+    expect(field.readOnly).toBe(true);
+  });
+
+  it("keeps the original capsule command recoverable without re-sending when a new draft is present", async () => {
+    const { host, dispatch, resolve, scope, field } = await capsuleHarness();
+    const getReceipt = vi.fn<NonNullable<typeof host.recoverReceipt>>().mockResolvedValue(null);
+    host.recoverReceipt = getReceipt;
+    const command = vi.spyOn(host, "command").mockRejectedValueOnce(new Error("offline"));
+    fireEvent.change(field, { target: { value: "Second question" } });
+    dispatch({ ...scope, kind: "submit", text: "First question", submissionId: "unknown" });
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith({ ...scope, submissionId: "unknown", status: "unknown" }));
+    const commandId = command.mock.calls[0]![2]!;
+    expect(field.value).toBe("First question");
+    expect(screen.getByTestId("live-held-drafts").textContent).toContain("Second question");
+    const check = screen.getByRole("button", { name: "Check receipt" });
+    const saved = {
+      commandId,
+      status: "accepted" as const,
+      result: { agentId: "a-scroll" },
+      error: null,
+      at: Date.now(),
+    };
+    getReceipt
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...saved, commandId: "other" })
+      .mockResolvedValueOnce(saved);
+    for (let i = 1; i <= 2; i++) {
+      await act(async () => {
+        fireEvent.click(check);
+      });
+      expect(getReceipt).toHaveBeenCalledTimes(i);
+      expect(field.value).toBe("First question");
+      expect(command).toHaveBeenCalledOnce();
+      expect(resolve).toHaveBeenCalledOnce();
+    }
+    await act(async () => {
+      fireEvent.click(check);
+    });
+    expect(getReceipt).toHaveBeenLastCalledWith(
+      expect.objectContaining({ commandId, text: "First question", computerLiveRunId: scope.liveRunId }),
+    );
+    expect(field.value).toBe("Second question");
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(resolve).toHaveBeenLastCalledWith({ ...scope, submissionId: "unknown", status: "accepted" });
+    dispatch({ ...scope, kind: "submit", text: "First question", submissionId: "unknown" });
+    expect(command).toHaveBeenCalledOnce();
+    command.mockImplementationOnce(async (_type, _args, cid) => ({ ...saved, commandId: cid! }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+    expect(command.mock.calls[1]![2]).not.toBe(commandId);
+  });
+
+  it.each(["discarded", "rejected"] as const)(
+    "releases exactly the original unresolved capsule input when %s and keeps the next edit",
+    async (status) => {
+      const { host, dispatch, resolve, scope, field } = await capsuleHarness();
+      const command = vi.spyOn(host, "command").mockRejectedValueOnce(new Error("offline"));
+      const recover = vi.fn<NonNullable<typeof host.recoverReceipt>>();
+      host.recoverReceipt = recover;
+      const submission = { ...scope, kind: "submit" as const, submissionId: "pending", text: "Find the last result" };
+      fireEvent.change(field, { target: { value: "Change the heading" } });
+      dispatch(submission);
+      await waitFor(() =>
+        expect(resolve).toHaveBeenCalledWith({ ...scope, submissionId: "pending", status: "unknown" }),
+      );
+      const discard = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Discard saved draft · Find the last result",
+      });
+      expect(discard.closest(".comp-live-task-field")?.querySelector("input")).toBe(field);
+      expect(screen.getByTestId("live-held-drafts").textContent).toContain("Change the heading");
+      expect(screen.getByTestId("live-held-drafts").querySelector("button")).toBeNull();
+      dispatch(submission);
+      if (status === "discarded") {
+        fireEvent.click(discard);
+        expect(recover).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(field);
+      } else {
+        const gate = pendingReceipt();
+        recover.mockReturnValueOnce(gate.promise);
+        fireEvent.click(screen.getByRole("button", { name: "Check receipt" }));
+        expect(discard.disabled).toBe(true);
+        await act(async () =>
+          gate.resolve({
+            commandId: command.mock.calls[0]![2]!,
+            status: "rejected",
+            result: null,
+            error: { code: "forbidden", message: "Denied" },
+            at: Date.now(),
+          }),
+        );
+        expect(recover).toHaveBeenCalledOnce();
+      }
+      expect(resolve).toHaveBeenCalledTimes(2);
+      expect(resolve).toHaveBeenLastCalledWith({ ...scope, submissionId: "pending", status });
+      expect(field.value).toBe("Change the heading");
+      expect(field.readOnly).toBe(false);
+      fireEvent.change(field, { target: { value: "Change only the first heading" } });
+      dispatch(submission);
+      expect(command).toHaveBeenCalledOnce();
+      command.mockImplementationOnce(async (_type, _args, cid) => ({
+        commandId: cid!,
+        status: "accepted",
+        result: { agentId: "a-scroll" },
+        error: null,
+        at: Date.now(),
+      }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      });
+      expect(command).toHaveBeenCalledTimes(2);
+      expect(command.mock.calls[1]![1]).toMatchObject({ text: "Change only the first heading" });
+      expect(resolve).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("does not unlock a new Live run with a delayed recovery receipt", async () => {
+    const { host, dispatch, resolve, scope } = await capsuleHarness();
+    const gate = pendingReceipt();
+    host.recoverReceipt = vi.fn<NonNullable<typeof host.recoverReceipt>>().mockReturnValueOnce(gate.promise);
+    const command = vi.spyOn(host, "command").mockRejectedValueOnce(new Error("offline"));
+    dispatch({ ...scope, kind: "submit", submissionId: "old", text: "Find original result" });
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith({ ...scope, submissionId: "old", status: "unknown" }));
+    fireEvent.click(screen.getByRole("button", { name: "Check receipt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop Live" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start Live" }));
+    const fresh = within(await screen.findByTestId("computer-live-task")).getByRole<HTMLInputElement>("textbox");
+    fireEvent.change(fresh, { target: { value: "New task" } });
+    await act(async () =>
+      gate.resolve({
+        commandId: command.mock.calls[0]![2]!,
+        status: "accepted",
+        result: { agentId: "a-scroll" },
+        error: null,
+        at: Date.now(),
+      }),
+    );
+    expect(resolve).toHaveBeenCalledOnce();
+    expect(fresh.value).toBe("New task");
+    expect(command).toHaveBeenCalledOnce();
+  });
+
+  it("focuses the requested task without sending and ignores a late receipt after restart", async () => {
+    const { host, dispatch, resolve, scope } = await capsuleHarness();
+    const gate = pendingReceipt();
+    const command = vi.spyOn(host, "command").mockReturnValueOnce(gate.promise);
+    fireEvent.click(screen.getByTestId("computer-live-engine-status"));
+    expect(screen.queryByTestId("computer-live-task")).toBeNull();
+    dispatch({ ...scope, kind: "open-task" });
+    const field = within(await screen.findByTestId("computer-live-task")).getByRole("textbox");
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(command).not.toHaveBeenCalled();
+    dispatch({ ...scope, kind: "submit", text: "Previous task", submissionId: "late" });
+    expect(command).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Stop Live" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start Live" }));
+    const fresh = within(await screen.findByTestId("computer-live-task")).getByRole<HTMLInputElement>("textbox");
+    fireEvent.change(fresh, { target: { value: "New task" } });
+    await act(async () =>
+      gate.resolve({
+        commandId: "previous",
+        status: "accepted",
+        result: { agentId: "a-scroll" },
+        error: null,
+        at: Date.now(),
+      }),
+    );
+    expect(resolve).not.toHaveBeenCalled();
+    expect(fresh.value).toBe("New task");
+    expect(command).toHaveBeenCalledOnce();
+  });
+
+  it("retries an unknown Live status without starting a runner, then notices a start from another client", async () => {
+    let api: ShellApi | undefined;
+    const observedIdle = vi.fn();
+    let unavailable = true;
+    const launch = vi.fn();
+    render(
+      <TestHarness
+        onReady={(next) => {
+          api = next;
+        }}
+        customizeClient={(client) => {
+          const read = client.computer.getLiveLoopStatus?.bind(client.computer);
+          if (!read) throw new Error("Missing fixture status");
+          const start = client.computer.startLiveLoop!.bind(client.computer);
+          client.computer.startLiveLoop = (...args) => {
+            launch();
+            return start(...args);
+          };
+          client.computer.getLiveLoopStatus = async (id, signal) => {
+            if (unavailable) throw Object.assign(new Error("Unavailable"), { status: 501 });
+            const status = await read(id, signal);
+            if (status.state === "idle" && !signal?.aborted) observedIdle();
+            return status;
+          };
+        }}
+      >
+        <ComputerTabView sessionId="cs-fx-1" />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+    const computer = api!.host.client.computer;
+    await act(async () => {
+      await computer.updateSettings({
+        ...DEFAULT_COMPUTER_SETTINGS,
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+      });
+      await computer.transferMode("cs-fx-1", { mode: "live", liveSubMode: "guide" });
+    });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(retry.getAttribute("aria-description")).toMatch(/Live status unavailable/);
+    unavailable = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(observedIdle).toHaveBeenCalled());
+    expect(launch).not.toHaveBeenCalled();
+    const start = screen.getByTestId("computer-live-loop-toggle");
+    expect(start.getAttribute("data-running")).toBe("false");
+    expect(start.closest(".comp-l1-bar, .comp-mob-pill")).toBeTruthy();
+    expect(document.querySelector(".comp-observe-hint, .comp-live-dock-anchor")).toBeNull();
+    expect(screen.queryByTestId("computer-live-bar")).toBeNull();
+    await computer.startLiveLoop?.("cs-fx-1", { provider: "standard_agent" });
+    await waitFor(
+      () => expect(screen.getByTestId("computer-live-loop-toggle").getAttribute("data-running")).toBe("true"),
+      { timeout: 4500 },
+    );
   });
 
   it("ComputerStageView renders Live Mode pill bar with Start/Stop Live loop, Test Guide circle, Desktop capsule auto-bridge, Guide/Act switcher, Preempted badge, and Background handoff", async () => {
@@ -2706,9 +3830,9 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
             return origUpsert(id, body);
           };
           const origStop = client.computer.emergencyStop.bind(client.computer);
-          client.computer.emergencyStop = async (id, reason) => {
+          client.computer.emergencyStop = async (id, reason, signal, requestId) => {
             emergencyStopSpy(id, reason);
-            return origStop(id, reason);
+            return origStop(id, reason, signal, requestId);
           };
           const origStartLoop = client.computer.startLiveLoop?.bind(client.computer);
           if (origStartLoop) {
@@ -2748,7 +3872,11 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       ),
     );
 
-    // Entering Live mode automatically opens the Desktop focusless floating capsule
+    const start = await screen.findByTestId("computer-live-loop-toggle");
+    expect(start.closest(".comp-l1-bar, .comp-mob-pill")).toBeTruthy();
+    expect(showCapsuleSpy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("computer-live-bar")).toBeNull();
+    fireEvent.click(start);
     await waitFor(() =>
       expect(showCapsuleSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -2756,27 +3884,38 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
           status: "guide",
           subMode: "guide",
           transcript: null,
-          providerLabel: null,
+          providerLabel: "Sharing",
         }),
       ),
     );
 
-    // Live dock shows Living Orb, Start Live, Engine tier status (Standard Live), Guide/Act switcher, circular Test Guide button, and Move to Background
+    // Sharing, not the session mode, makes the dock and capsule visible.
     const liveBar = await screen.findByTestId("computer-live-bar");
     await waitFor(() => expect(liveBar.getAttribute("data-live-mode")).toBe("live"));
+    expect(liveBar.closest(".comp-stage-frame")).toBeNull();
+    expect(liveBar.closest(".comp-stage-col")?.querySelector(".comp-stage-frame")).toBeTruthy();
+    expect(liveBar.closest(".comp-stage-col")?.querySelector(".comp-stage-telemetry")).toBeNull();
     const liveOrb = liveBar.querySelector<HTMLElement>(".comp-live-orb");
     expect(liveOrb?.getAttribute("data-state")).toBe("idle");
     const engineStatus = within(liveBar).getByTestId("computer-live-engine-status");
     expect(engineStatus.getAttribute("data-tier")).toBe("standard");
 
-    // Start Live loop -> flips button to Stop Live, animates orb to listening, and shows Listening state
+    // Standard Live shares the screen without opening a microphone.
     const loopToggleBtn = within(liveBar).getByTestId("computer-live-loop-toggle");
-    fireEvent.click(loopToggleBtn);
     await waitFor(() => expect(startLoopSpy).toHaveBeenCalledWith("cs-fx-1", expect.any(Object)));
     await waitFor(() => expect(loopToggleBtn.getAttribute("data-running")).toBe("true"));
     expect(within(liveBar).getByText("Stop Live")).toBeTruthy();
     expect(engineStatus.getAttribute("data-runner-state")).toBe("listening");
-    expect(liveOrb?.getAttribute("data-state")).toBe("listening");
+    expect(within(engineStatus).getByText("Sharing")).toBeTruthy();
+    expect(within(engineStatus).queryByText("Listening")).toBeNull();
+    expect(engineStatus.getAttribute("aria-description")).toBe("Standard Live");
+    expect(engineStatus.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(engineStatus);
+    expect(screen.queryByTestId("computer-live-task")).toBeNull();
+    fireEvent.click(engineStatus);
+    expect(screen.getByTestId("computer-live-task")).toBeTruthy();
+    expect(liveOrb?.getAttribute("data-state")).toBe("idle");
+    expect(liveOrb?.getAttribute("aria-pressed")).toBe("false");
 
     // Test Guide Circle icon button draws a 3-second click-through circle + label
     const testGuideBtn = within(liveBar).getByTestId("computer-live-test-guide");
@@ -2793,11 +3932,6 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
         }),
       ),
     );
-
-    // Stop Live loop
-    fireEvent.click(loopToggleBtn);
-    await waitFor(() => expect(stopLoopSpy).toHaveBeenCalledWith("cs-fx-1"));
-    await waitFor(() => expect(loopToggleBtn.getAttribute("data-running")).toBe("false"));
 
     // Switch Guide -> Act updates Desktop floating capsule state
     const guideBtn = within(liveBar).getByRole("button", { name: "Guide" });
@@ -2828,6 +3962,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       await activeApi!.host.client.computer.triggerBargeIn("cs-fx-1", "voice_barge_in");
     });
     await waitFor(() => expect(screen.getByTestId("computer-live-preempted")).toBeTruthy());
+    expect(within(liveBar).getByText("Paused")).toBeTruthy();
 
     // Capsule action `handoff-bg` moves session to Background and hides Desktop floating capsule
     act(() => {
@@ -2846,27 +3981,77 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     // Promote back to Live and verify Desktop global emergency-stop event stops session and unmount hides capsule
     const goLiveAgain = await screen.findByRole("button", { name: "Go Live" });
     fireEvent.click(goLiveAgain);
-    await waitFor(() => expect(liveBar.getAttribute("data-live-mode")).toBe("live"));
+    const restart = await screen.findByRole("button", { name: "Start Live" });
+    expect(screen.queryByTestId("computer-live-bar")).toBeNull();
+    fireEvent.click(restart);
+    await screen.findByTestId("computer-live-bar");
+    fireEvent.click(screen.getByRole("button", { name: "Stop Live" }));
+    await waitFor(() => expect(stopLoopSpy).toHaveBeenCalledWith("cs-fx-1"));
+    await waitFor(() =>
+      expect(screen.getByTestId("computer-live-loop-toggle").getAttribute("data-running")).toBe("false"),
+    );
+    expect(screen.queryByTestId("computer-live-bar")).toBeNull();
+    expect(hideCapsuleSpy).toHaveBeenLastCalledWith("cs-fx-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Start Live" }));
+    await screen.findByTestId("computer-live-bar");
 
     act(() => {
       for (const listener of capsuleActionListeners) {
         listener({ kind: "emergency-stop", sessionId: "cs-fx-1" });
       }
     });
-    await waitFor(() => expect(emergencyStopSpy).toHaveBeenCalledWith("cs-fx-1", "operator_emergency_stop"));
+    // The main process owns the capsule request. A forwarded legacy action
+    // must not also send a second emergency stop from the Workbench.
+    expect(emergencyStopSpy).not.toHaveBeenCalled();
+    act(() => {
+      for (const listener of emergencyListeners)
+        listener({
+          source: "live_capsule",
+          sessionId: "another",
+          requestId: "other",
+          delivery: "pending",
+          triggeredAt: 1,
+          reason: "ignored",
+        });
+    });
+    expect(screen.getByTestId("computer-live-loop-toggle")).toBeTruthy();
+    const pending = {
+      requestId: "global-1",
+      sessionId: "all",
+      reason: "global",
+      source: "global_shortcut" as const,
+      triggeredAt: Date.now() + 1,
+    };
+    act(() => {
+      for (const listener of emergencyListeners) listener({ ...pending, delivery: "pending" });
+    });
+    expect(screen.getByText(/Stopping input and disconnecting/)).toBeTruthy();
+    expect(screen.queryByTestId("computer-live-loop-toggle")).toBeNull();
+    expect(updateCapsuleSpy).toHaveBeenCalledWith(expect.objectContaining({ status: "stopping" }));
+    act(() => {
+      for (const listener of emergencyListeners) listener({ ...pending, requestId: "other", delivery: "confirmed" });
+    });
+    expect(screen.queryByRole("button", { name: "Resume session" })).toBeNull();
+    act(() => {
+      for (const listener of emergencyListeners) listener({ ...pending, delivery: "unknown" });
+    });
+    expect(screen.getByText(/Stop not confirmed/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resume session" })).toBeNull();
+    act(() => {
+      for (const listener of emergencyListeners) listener({ ...pending, delivery: "confirmed" });
+    });
+    expect(screen.getByText(/Input stopped on/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resume session" })).toBeTruthy();
+    expect(document.querySelector(".comp-waiting, .comp-reconnect-veil, .comp-stage-telemetry")).toBeNull();
 
     act(() => {
       for (const listener of emergencyListeners) {
-        listener({
-          sessionId: "all",
-          reason: "desktop_global_shortcut",
-          source: "global_shortcut",
-          triggeredAt: Date.now(),
-        });
+        listener({ ...pending, delivery: "unknown" });
+        listener({ ...pending, delivery: "pending" });
       }
     });
-    await waitFor(() => expect(screen.getByText("desktop_global_shortcut")).toBeTruthy());
-
+    expect(screen.getByText(/Input stopped on/)).toBeTruthy();
+    expect(emergencyStopSpy).not.toHaveBeenCalled();
     const hideCountBeforeUnmount = hideCapsuleSpy.mock.calls.length;
     unmount();
     expect(hideCapsuleSpy.mock.calls.length).toBeGreaterThan(hideCountBeforeUnmount);
@@ -2891,15 +4076,12 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(screen.getByRole("button", { name: "Enable Live mode in Computer Settings" })).toBeTruthy();
   });
 
-  it("streams interim text and voice barge-in, then flushes once when the microphone disconnects", async () => {
-    const onCommit = vi.fn();
-    const onBargeIn = vi.fn();
-    const track = Object.assign(new EventTarget(), { stop: vi.fn() });
-
+  function mockVoiceStream() {
+    const stop = vi.fn();
+    const track = Object.assign(new EventTarget(), { stop });
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [track] }));
     Object.defineProperty(navigator, "mediaDevices", {
-      value: {
-        getUserMedia: vi.fn(async () => ({ getTracks: () => [track] })),
-      },
+      value: { getUserMedia },
       configurable: true,
     });
 
@@ -2945,6 +4127,264 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       }
     }
     vi.stubGlobal("WebSocket", FakeVoiceWs);
+    return { getUserMedia, stop, createdSockets, track, FakeVoiceWs };
+  }
+
+  it("keeps explicit Live notes within one Host, workspace and grant, and clears memory without clearing preferences", async () => {
+    let api: ShellApi | undefined;
+    render(
+      <TestHarness
+        onReady={(next) => {
+          api = next;
+        }}
+      >
+        <ComputerSettingsSection connected />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+    const workspaceId = "w-renderer";
+    const host = api!.host;
+    const scope = { hostId: "host1", dataEpoch: "a", grantId: "device1" };
+    const scopeFor = vi.spyOn(host, "scopeForResource").mockReturnValue(scope);
+    act(() => api!.ui.getState().set(() => ({ ws: workspaceId })));
+    fireEvent.click(screen.getByText("Instructions and memory"));
+    const instructions = screen.getByLabelText("How should I help?");
+    const memory = screen.getByLabelText("Remember for next time");
+    fireEvent.change(instructions, { target: { value: "Use short sentences." } });
+    fireEvent.change(memory, { target: { value: "Keep the title unchanged." } });
+    const key = liveNotesKey(host, workspaceId);
+    expect(liveStartOptions(api!, workspaceId)).toEqual({
+      instructions: "Use short sentences.\nKeep the title unchanged.",
+    });
+    expect(liveStartOptions(api!, "another-workspace")).toEqual({});
+    for (const patch of [{ hostId: "another" }, { dataEpoch: "b" }, { grantId: "device2" }]) {
+      scopeFor.mockReturnValue({ ...scope, ...patch });
+      expect(liveNotesKey(host, workspaceId)).not.toEqual(key);
+      expect(liveStartOptions(api!, workspaceId)).toEqual({});
+    }
+    scopeFor.mockReturnValue(scope);
+    fireEvent.click(screen.getByRole("button", { name: "Clear memory" }));
+    expect(liveStartOptions(api!, workspaceId)).toEqual({ instructions: "Use short sentences." });
+    expect(liveStartOptions(api!, null)).toEqual({});
+  });
+
+  it("opens realtime audio only by gesture, sends mic PCM after an authenticated ack and flushes interrupted speech", async () => {
+    const { getUserMedia, stop, createdSockets } = mockVoiceStream();
+    const player = {
+      clear: vi.fn(),
+      setEnabled: vi.fn(),
+      pushFrame: vi.fn(),
+      dispose: vi.fn(),
+      unlock: vi.fn(),
+      setMediaStreamTrack: vi.fn(),
+      pushOpusFrame: vi.fn(),
+    };
+    vi.spyOn(computerAudio, "createComputerAudioPlayer").mockReturnValue(player);
+    const processor = {
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      onaudioprocess: null as ((e: AudioProcessingEvent) => void) | null,
+    };
+    const disconnect = vi.fn();
+    const close = vi.fn();
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        state = "running";
+        sampleRate = 48_000;
+        close = close;
+        createMediaStreamSource() {
+          return { connect: vi.fn(), disconnect };
+        }
+        createScriptProcessor() {
+          return processor;
+        }
+      },
+    );
+    const sent: ComputerControlEnvelope[] = [];
+    const connection = {
+      current: {
+        sendControl: async (e: ComputerControlEnvelope) => {
+          sent.push(e);
+        },
+      } as ComputerStreamConnection,
+    };
+    let audio: ReturnType<typeof useLiveAudio>;
+    function Harness() {
+      audio = useLiveAudio("current", connection);
+      return (
+        <button type="button" onClick={() => void audio.toggle()}>
+          {audio.phase}
+        </button>
+      );
+    }
+    const view = render(
+      <TestHarness>
+        <Harness />
+      </TestHarness>,
+    );
+    expect(getUserMedia).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText("idle"));
+    await waitFor(() => expect(processor.onaudioprocess).toBeTruthy());
+    expect(createdSockets).toHaveLength(0);
+    expect(sent).toHaveLength(1);
+    const open = sent[0]!;
+    if (open.type !== "live.audio.open") throw new Error("Missing Live handshake");
+    const channel = { liveRunId: open.liveRunId, channelId: open.channelId };
+    const push = () =>
+      processor.onaudioprocess?.({
+        inputBuffer: { getChannelData: () => new Float32Array(960).fill(0.25) },
+      } as unknown as AudioProcessingEvent);
+    act(() => {
+      push();
+      audio.receive({ ...channel, type: "live.audio.state", state: "ready", liveRunId: "old" });
+      push();
+    });
+    expect(sent).toHaveLength(1);
+    act(() => {
+      audio.receive({ ...channel, type: "live.audio.state", state: "ready" });
+      push();
+    });
+    expect(screen.getByText("listening")).toBeTruthy();
+    expect(sent[1]).toMatchObject({ ...channel, type: "live.audio.input", seq: 0 });
+    if (sent[1]?.type === "live.audio.input") expect(atob(sent[1].pcm16)).toHaveLength(640);
+    const chunk = { ...channel, type: "live.audio.output" as const, seq: 1, pcm16: "AAA=", sampleRateHz: 24000 };
+    act(() => {
+      audio.receive({ ...chunk, channelId: "other" });
+      audio.receive(chunk);
+      audio.receive(chunk);
+    });
+    expect(player.pushFrame).toHaveBeenCalledTimes(1);
+    act(() => audio.receive({ ...channel, type: "live.audio.state", state: "clear" }));
+    expect(player.clear).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
+    act(() => audio.receive({ ...channel, type: "live.audio.state", state: "closed" }));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(player.dispose).toHaveBeenCalledOnce();
+    expect(processor.onaudioprocess).toBeNull();
+    view.unmount();
+  });
+
+  it("keeps Live screen sharing separate from the mic and never types a Live transcript into the target", async () => {
+    const { getUserMedia, stop, createdSockets } = mockVoiceStream();
+    const sendControl = vi.fn(async () => {});
+    let api: ShellApi | undefined;
+    const subscriptions: Parameters<ReturnType<typeof createFixtureClient>["computer"]["connectStream"]>[1][] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue({ width: 1440, height: 900, close: vi.fn() }));
+    render(
+      <TestHarness
+        onReady={(a) => {
+          api = a;
+        }}
+        customizeClient={(client) => {
+          Object.defineProperty(client, "baseUrl", { value: "http://127.0.0.1:4317", configurable: true });
+          invalidateCachedVoiceStatus(client);
+          vi.spyOn(client.computer, "connectStream").mockImplementation((_id, callbacks) => {
+            subscriptions.push(callbacks);
+            return {
+              transport: "local_ws",
+              sendControl,
+              sendPose: vi.fn(),
+              reconfigure: vi.fn(async () => {}),
+              requestIdr: vi.fn(async () => {}),
+              close: vi.fn(),
+            };
+          });
+        }}
+      >
+        <ComputerTabView sessionId="cs-fx-1" />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+    const computer = api!.host.client.computer;
+    const takeover = await screen.findByRole("button", { name: "Take Over & Resolve" });
+    await act(async () => {
+      subscriptions.at(-1)?.onTransportChange?.("local_ws");
+      subscriptions.at(-1)?.onFrame(liveFixtureFrame(1));
+    });
+    fireEvent.click(takeover);
+    await screen.findByRole("toolbar", { name: "You have control" });
+    await act(async () => {
+      await computer.updateSettings({
+        ...DEFAULT_COMPUTER_SETTINGS,
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+      });
+      await computer.transferMode("cs-fx-1", { mode: "live", liveSubMode: "guide" });
+    });
+    // The handoff strip starts compact. Use the same expand path as the operator.
+    fireEvent.click(await screen.findByRole("button", { name: "Expand toolbar" }));
+    const start = await screen.findByRole("button", { name: "Start Live" });
+    expect(screen.queryByRole("button", { name: "Microphone" })).toBeNull();
+    fireEvent.click(start);
+    await screen.findByText("Sharing");
+    const mic = await screen.findByRole("button", { name: "Microphone" });
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(mic.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(mic);
+    await waitFor(() => expect(mic.getAttribute("aria-pressed")).toBe("true"));
+    expect(mic.getAttribute("data-state")).toBe("listening");
+    const socket = createdSockets.find((s) => s.url.includes("computerSessionId=cs-fx-1"));
+    expect(socket).toBeDefined();
+    sendControl.mockClear();
+    const gate = pendingReceipt();
+    const sendInstruction = vi.spyOn(api!.host, "command").mockReturnValueOnce(gate.promise);
+    act(() => socket?.onmessage?.({ data: JSON.stringify({ type: "final", text: "Which button?" }) }));
+    expect(sendInstruction).toHaveBeenCalledWith(
+      "agent.send",
+      expect.objectContaining({ agentId: "a-scroll", text: "Which button?", computerLiveRunId: expect.any(String) }),
+      expect.any(String),
+    );
+    expect(screen.getByTestId("computer-live-whisper").textContent).toBe("Which button?");
+    act(() => {
+      for (const text of ["Show the next row", "Show the next row"])
+        socket?.onmessage?.({ data: JSON.stringify({ type: "final", text }) });
+    });
+    await act(async () =>
+      gate.resolve({
+        commandId: sendInstruction.mock.calls[0]![2]!,
+        status: "accepted",
+        result: { agentId: "a-scroll" },
+        error: null,
+        at: Date.now(),
+      }),
+    );
+    const activeField = within(screen.getByTestId("computer-live-task")).getByRole<HTMLInputElement>("textbox");
+    expect(activeField.value).toBe("Show the next row");
+    expect(screen.getByTestId("live-held-drafts").textContent).toContain("Show the next row");
+    expect(sendInstruction).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Discard saved draft · Show the next row" }));
+    expect(activeField.value).toBe("Show the next row");
+    expect(screen.queryByTestId("live-held-drafts")).toBeNull();
+    expect(sendControl).not.toHaveBeenCalledWith(expect.objectContaining({ type: "input" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop Live" }));
+    const restart = await screen.findByRole("button", { name: "Start Live" });
+    expect(screen.queryByTestId("computer-live-bar")).toBeNull();
+    expect(stop).toHaveBeenCalled();
+    expect(socket?.readyState).toBe(3);
+    fireEvent.click(restart);
+    await screen.findByText("Sharing");
+    expect(screen.queryByTestId("computer-live-whisper")).toBeNull();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    const newMic = screen.getByRole("button", { name: "Microphone" });
+    fireEvent.click(newMic);
+    await waitFor(() => expect(newMic.getAttribute("aria-pressed")).toBe("true"));
+    await act(async () => {
+      await computer.triggerBargeIn("cs-fx-1", "manual");
+    });
+    await waitFor(() => expect(newMic.getAttribute("aria-pressed")).toBe("false"));
+    expect(newMic.hasAttribute("disabled")).toBe(true);
+    expect(createdSockets.at(-1)?.readyState).toBe(3);
+  });
+
+  it("streams interim text and voice barge-in, then flushes once when the microphone disconnects", async () => {
+    const onCommit = vi.fn();
+    const onBargeIn = vi.fn();
+    const { createdSockets, track, FakeVoiceWs } = mockVoiceStream();
 
     function VoiceProbe() {
       const voice = useVoiceDictation({

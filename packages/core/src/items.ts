@@ -115,6 +115,8 @@ export const Item = z.discriminatedUnion("kind", [
   z.object({
     ...base,
     kind: z.literal("user_message"),
+    /** This Live input requires fresh consent and may not be automatically replayed. */
+    computerLiveInput: z.literal(true).optional(),
     text: z.string(),
     mentions: z.array(Mention),
     attachments: z.array(AttachmentRef).optional(),

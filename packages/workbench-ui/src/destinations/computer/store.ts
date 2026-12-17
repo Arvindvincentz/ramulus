@@ -2,14 +2,42 @@
 // - Act 1 (Device Deck) <-> Act 2 (Immersive Cinema Stage) route
 // - Bounded MRU session pool keeps the last painted frame and local controls ready for tab switching.
 // - Per-Host status & target cache so Device Deck and Sidebar render immediately without flicker.
-import type { ComputerStatus } from "@ramulus/client";
-import type { ComputerTarget } from "@ramulus/core";
+import { type ComputerClient, type ComputerStatus, cacheScopeKey, type HostStore } from "@ramulus/client";
+import type { CommandInput, ComputerTarget } from "@ramulus/core";
 import { create } from "zustand";
-import { clearSessionThumbnail } from "../../computer/host-helpers.ts";
+import { clearSessionThumbnail, hostCanViewComputer } from "../../computer/host-helpers.ts";
+import type { UiStore } from "../../state/ui-store.ts";
 
 type ComputerDestRoute = { view: "deck" } | { view: "session"; sessionId: string };
 
+// A device key can survive re-pairing. A new client or authorization
+// lifetime must not inherit pending reads, window titles or readiness.
+const clientIds = new WeakMap<ComputerClient, number>();
+let nextClientId = 0;
+export function computerSnapshotScope(host: HostStore, key: string): string | null {
+  const state = host.getState();
+  const source = state.hostSources?.find((s) => s.key === key);
+  if (source) {
+    if (!source.enabled || source.connection !== "live" || !hostCanViewComputer(source)) return null;
+  } else if (key !== "local" || host.directory || state.connection !== "live") {
+    return null;
+  }
+  const client = host.directory?.computerForHost ? host.directory.computerForHost(key) : host.client.computer;
+  if (!client) return null;
+  let id = clientIds.get(client);
+  if (!id) {
+    id = ++nextClientId;
+    clientIds.set(client, id);
+  }
+  const local = !source?.reference && host.scopeForResource?.();
+  return JSON.stringify([
+    id,
+    source?.reference ?? (local ? cacheScopeKey(local) : [state.host?.id, state.host?.dataEpoch]),
+  ]);
+}
+
 export interface HostComputerSnapshot {
+  scope: string;
   status: ComputerStatus | null;
   targets: ComputerTarget[];
   loading: boolean;
@@ -20,6 +48,9 @@ export interface HostComputerSnapshot {
 const MAX_WARM_SESSIONS = 3;
 
 export interface ComputerDestState {
+  /** Only the explicit Composer selection, scoped to the new session. Never persist conversation text here. */
+  liveDrafts: Record<string, CommandInput<"agent.create">>;
+  setLiveDraft(sessionId: string, draft: CommandInput<"agent.create"> | null): void;
   route: ComputerDestRoute;
   /** Most recently viewed sessions kept warm in standby (first entry is most recent). */
   warmSessionIds: string[];
@@ -35,11 +66,11 @@ export interface ComputerDestState {
   replaceSession(fromId: string, toId: string): void;
   markSessionsKnown(ids: readonly string[]): void;
   setOpeningHostKey(hostKey: string | null): void;
-  setHostSnapshot(hostKey: string, patch: Partial<HostComputerSnapshot>): void;
-  pruneHostSnapshots(validKeys: ReadonlySet<string>): void;
+  setHostSnapshot(hostKey: string, patch: Partial<HostComputerSnapshot> & Pick<HostComputerSnapshot, "scope">): void;
+  pruneHostSnapshots(scopes: ReadonlyMap<string, string>): void;
 }
 
-const EMPTY_SNAPSHOT: HostComputerSnapshot = {
+const EMPTY_SNAPSHOT: Omit<HostComputerSnapshot, "scope"> = {
   status: null,
   targets: [],
   loading: false,
@@ -48,6 +79,16 @@ const EMPTY_SNAPSHOT: HostComputerSnapshot = {
 };
 
 export const useComputerDestStore = create<ComputerDestState>((set) => ({
+  liveDrafts: {},
+  setLiveDraft(sessionId, draft) {
+    set((s) => {
+      const liveDrafts = { ...s.liveDrafts };
+      delete liveDrafts[sessionId];
+      if (draft) liveDrafts[sessionId] = draft;
+      for (const key of Object.keys(liveDrafts).slice(0, -12)) delete liveDrafts[key];
+      return { liveDrafts };
+    });
+  },
   route: { view: "deck" },
   warmSessionIds: [],
   knownSessionIds: [],
@@ -74,7 +115,10 @@ export const useComputerDestStore = create<ComputerDestState>((set) => ({
       const nextWarm = s.warmSessionIds.filter((id) => id !== sessionId);
       const nextKnown = s.knownSessionIds.filter((id) => id !== sessionId);
       const isViewing = s.route.view === "session" && s.route.sessionId === sessionId;
+      const liveDrafts = { ...s.liveDrafts };
+      delete liveDrafts[sessionId];
       return {
+        liveDrafts,
         warmSessionIds: nextWarm,
         knownSessionIds: nextKnown,
         route: isViewing ? { view: "deck" } : s.route,
@@ -86,6 +130,8 @@ export const useComputerDestStore = create<ComputerDestState>((set) => ({
     clearSessionThumbnail(fromId);
     set((s) => {
       const isViewingFrom = s.route.view === "session" && s.route.sessionId === fromId;
+      const liveDrafts = { ...s.liveDrafts };
+      delete liveDrafts[fromId];
       const nextWarm = isViewingFrom
         ? [toId, ...s.warmSessionIds.filter((id) => id !== fromId && id !== toId)].slice(0, MAX_WARM_SESSIONS)
         : s.warmSessionIds.map((id) => (id === fromId ? toId : id)).slice(0, MAX_WARM_SESSIONS);
@@ -93,6 +139,7 @@ export const useComputerDestStore = create<ComputerDestState>((set) => ({
         warmSessionIds: nextWarm,
         knownSessionIds: s.knownSessionIds.filter((id) => id !== fromId),
         route: isViewingFrom ? { view: "session", sessionId: toId } : s.route,
+        liveDrafts,
       };
     });
   },
@@ -121,22 +168,30 @@ export const useComputerDestStore = create<ComputerDestState>((set) => ({
       hostSnapshots: {
         ...s.hostSnapshots,
         [hostKey]: {
-          ...(s.hostSnapshots[hostKey] ?? EMPTY_SNAPSHOT),
+          ...(s.hostSnapshots[hostKey]?.scope === patch.scope ? s.hostSnapshots[hostKey] : EMPTY_SNAPSHOT),
           ...patch,
         },
       },
     }));
   },
 
-  pruneHostSnapshots(validKeys) {
+  pruneHostSnapshots(scopes) {
     set((s) => {
-      const keys = Object.keys(s.hostSnapshots);
-      if (keys.every((k) => validKeys.has(k))) return s;
-      const next: Record<string, HostComputerSnapshot> = {};
-      for (const k of keys) {
-        if (validKeys.has(k) && s.hostSnapshots[k]) next[k] = s.hostSnapshots[k];
-      }
-      return { hostSnapshots: next };
+      const entries = Object.entries(s.hostSnapshots);
+      const retained = entries.filter(([key, snapshot]) => scopes.get(key) === snapshot.scope);
+      return retained.length === entries.length ? s : { hostSnapshots: Object.fromEntries(retained) };
     });
   },
 }));
+
+/** Route keyboard and card actions through the same desktop and mobile navigation. */
+export function enterComputerSession(ui: UiStore, sessionId: string) {
+  useComputerDestStore.getState().openSession(sessionId);
+  ui.getState().set((s) => ({
+    dest: "computer",
+    mobileTab: "computer",
+    mobileView: "detail",
+    sheet: false,
+    ...(s.computerPrefs.autoCollapseSidebar ? { left: false } : {}),
+  }));
+}

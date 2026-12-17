@@ -2,9 +2,12 @@
 // Works from any focused application (including third-party fullscreen apps), triggers local Host
 // emergencyStop("all", "desktop_global_shortcut") immediately, broadcasts to renderers & Live capsule,
 // handles shortcut registration conflicts gracefully without throwing, and unregisters cleanly on quit.
+import { randomUUID } from "node:crypto";
+import { type ComputerEmergencyStopResult, computerStopConfirmed } from "@ramulus/core";
 import type { Locale } from "@ramulus/i18n/locales";
 import { globalShortcut as electronGlobalShortcut } from "electron";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
+import { liveTarget } from "./live-stop.ts";
 import { validateQuickEntryShortcut } from "./preferences.ts";
 
 export const DEFAULT_COMPUTER_EMERGENCY_SHORTCUT = "CommandOrControl+Shift+.";
@@ -24,6 +27,8 @@ export interface EmergencyShortcutResult {
 export type ComputerEmergencyStopSource = "global_shortcut" | "live_capsule";
 
 export interface ComputerEmergencyStopPayload {
+  requestId: string;
+  delivery: "pending" | "confirmed" | "unknown";
   sessionId: string | "all";
   reason: string;
   source: ComputerEmergencyStopSource;
@@ -52,10 +57,16 @@ export interface ComputerLiveSafetyControllerOptions {
   getLocale?: () => Locale;
   /** Guard returning true once Desktop begins quitting. */
   isQuitting?: () => boolean;
-  /** Invokes the local Host `emergencyStop(sessionId, reason)` endpoint immediately. */
-  invokeEmergencyStop: (sessionId: string | "all", reason: string) => Promise<{ stoppedCount?: number } | void>;
+  /** The deadline includes resolving the Host connection and any paired route. */
+  invokeEmergencyStop: (
+    sessionId: string,
+    reason: string,
+    signal: AbortSignal,
+    requestId: string,
+  ) => Promise<ComputerEmergencyStopResult>;
   /** Broadcasts the triggered emergency stop event to main renderers and the Live floating capsule. */
   onEmergencyStopTriggered: (payload: ComputerEmergencyStopPayload) => void;
+  onEmergencyStopSettled?: (payload: ComputerEmergencyStopPayload) => void;
 }
 
 export interface ComputerLiveSafetyController {
@@ -63,8 +74,8 @@ export interface ComputerLiveSafetyController {
   registerDefaultShortcut(): EmergencyShortcutResult;
   /** Validates and rebinds the global emergency stop shortcut, restoring the previous one on conflict. */
   setShortcut(accelerator: unknown): EmergencyShortcutResult;
-  /** Immediately triggers local Host emergencyStop("all", reason) and broadcasts the stop event. */
-  trigger(source?: ComputerEmergencyStopSource, reason?: string): Promise<EmergencyStopTriggerOutcome>;
+  trigger(source?: "global_shortcut", reason?: string): Promise<EmergencyStopTriggerOutcome>;
+  trigger(source: "live_capsule", reason: string, sessionId: string): Promise<EmergencyStopTriggerOutcome>;
   /** Currently active registered Electron accelerator, or null when unregistered. */
   registeredShortcut(): string | null;
   /** Configured target shortcut string. */
@@ -185,55 +196,64 @@ export function createComputerLiveSafetyController(
     return setShortcut(configuredAccelerator);
   }
 
+  let lastTrigger = 0;
   async function trigger(
     source: ComputerEmergencyStopSource = "global_shortcut",
     reason: string = DESKTOP_GLOBAL_EMERGENCY_STOP_REASON,
+    selected?: string,
   ): Promise<EmergencyStopTriggerOutcome> {
+    const requestId = randomUUID();
+    const sessionId = source === "global_shortcut" ? "all" : liveTarget(selected)?.sessionId;
+    // Never interpret a missing, invalid or reserved window ID as a fleet stop.
+    if (!sessionId) throw new Error("live_capsule_inactive");
+    lastTrigger = Math.max(Date.now(), lastTrigger + 1);
     const payload: ComputerEmergencyStopPayload = {
-      sessionId: "all",
+      sessionId,
+      requestId,
+      delivery: "pending",
       reason,
       source,
-      triggeredAt: Date.now(),
+      triggeredAt: lastTrigger,
       accelerator: registeredAccelerator,
     };
-
-    // Start the Host emergency stop RPC synchronously on this tick so input halts with zero delay.
-    let hostPromise: Promise<{ stoppedCount?: number } | void>;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2_500);
+    const expired = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener("abort", () => reject(new Error("emergency_stop_timeout")), { once: true });
+    });
+    let invocation: Promise<ComputerEmergencyStopResult>;
     try {
-      hostPromise = Promise.resolve(options.invokeEmergencyStop("all", reason));
+      invocation = options.invokeEmergencyStop(sessionId, reason, controller.signal, requestId);
     } catch (error) {
-      hostPromise = Promise.reject(error);
+      invocation = Promise.reject(error);
     }
-
-    // Broadcast immediately to main renderers and the Live floating capsule so UI feedback
-    // never stalls waiting on local network round-trips or an unreachable Host.
     try {
       options.onEmergencyStopTriggered(payload);
     } catch {
-      // Never let a UI notification error abort or hide the Host emergency stop call.
+      // A terminated renderer cannot prevent or confirm the Host request.
     }
-
+    let result: ComputerEmergencyStopResult | undefined;
+    let failure: string | null = null;
     try {
-      const res = await hostPromise;
-      const stoppedCount =
-        res && typeof res === "object" && typeof res.stoppedCount === "number" && Number.isFinite(res.stoppedCount)
-          ? Math.max(0, Math.trunc(res.stoppedCount))
-          : 0;
-      return {
-        ok: true,
-        stoppedCount,
-        error: null,
-        payload,
-      };
+      result = await Promise.race([invocation, expired]);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        ok: false,
-        stoppedCount: 0,
-        error: message || "emergency_stop_failed",
-        payload,
-      };
+      failure = error instanceof Error ? error.message : "emergency_stop_failed";
+    } finally {
+      clearTimeout(timer);
     }
+    const ok = computerStopConfirmed(result, sessionId, requestId);
+    const settled: ComputerEmergencyStopPayload = { ...payload, delivery: ok ? "confirmed" : "unknown" };
+    try {
+      options.onEmergencyStopSettled?.(settled);
+    } catch {
+      // The settled state belongs to the Host, not the notification sink.
+    }
+    return {
+      ok,
+      stoppedCount: ok && result ? result.stoppedCount : 0,
+      error: ok ? null : failure || "emergency_stop_unconfirmed",
+      payload: settled,
+    };
   }
 
   function unregister(): void {

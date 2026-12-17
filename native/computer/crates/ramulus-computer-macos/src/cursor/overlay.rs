@@ -279,6 +279,10 @@ fn cursor_may_paint(state: &RenderState) -> bool {
             || state.core.annotations.has_active())
 }
 
+fn intersects(a: ScreenFrame, b: ScreenFrame) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
 /// Paint live annotations and cursor art into a display tile at a global top-left origin.
 /// Only the display containing the anchor paints the session badge.
 fn paint_surface<'a>(
@@ -295,13 +299,10 @@ fn paint_surface<'a>(
         if rs.core.cfg.enabled && rs.core.annotations.has_active() {
             let snapshot = rs.core.annotations.snapshot();
             if !snapshot.is_empty() {
-                ramulus_computer_overlay::paint_annotations(
-                    pm,
-                    &snapshot,
-                    frame.width as f32,
-                    frame.height as f32,
-                    backing_scale,
-                );
+                let target = rs.core.annotation_target.map_or(frame, |target| target.frame);
+                if intersects(target, frame) {
+                    ramulus_computer_overlay::paint_annotations_in_frame(pm, &snapshot, target, origin, backing_scale);
+                }
             }
         }
         if !finite_position(rs.core.pos) {
@@ -360,7 +361,10 @@ fn cursor_paint_bounds<'a>(
             continue;
         }
         if core.cfg.enabled && core.annotations.has_active() {
-            add([ox, oy, ox + w, oy + h]);
+            let target = core.annotation_target.map_or(f, |target| target.frame);
+            if intersects(target, f) {
+                add([target.x, target.y, target.x + target.width, target.y + target.height]);
+            }
         }
         if !finite_position(core.pos) || !core.is_revealed() {
             continue;
@@ -623,6 +627,7 @@ pub fn send_command_default(cmd: OverlayCommand) {
 /// the host cursor. Returns the number of accepted annotations.
 pub fn upsert_annotations(
     session_id: String,
+    target: Option<ramulus_computer_overlay::AnnotationTarget>,
     geometry_epoch: u32,
     items: Vec<ramulus_computer_overlay::LiveAnnotation>,
     replace: bool,
@@ -650,6 +655,7 @@ pub fn upsert_annotations(
         let _ = tx.try_send(OverlayMsg::Cmd(KeyedOverlayCommand {
             key: key.clone(),
             cmd: OverlayCommand::UpsertAnnotations {
+                target,
                 session_id: key,
                 geometry_epoch,
                 items,
@@ -677,6 +683,7 @@ pub fn upsert_annotations(
                 OverlayMsg::Cmd(KeyedOverlayCommand {
                     key: key.clone(),
                     cmd: OverlayCommand::UpsertAnnotations {
+                        target,
                         session_id: key.clone(),
                         geometry_epoch,
                         items,
@@ -1047,6 +1054,13 @@ impl RenderEntry for RenderState {
         //     from the current position so the animation is continuous).
         //   - ClickPulse only updates `self.pos` if the cursor is still at
         //     the sentinel (otherwise the animation already landed it there).
+        if let OverlayCommand::UpsertAnnotations {
+            target: Some(target), ..
+        } = &cmd
+        {
+            // Guide-only sessions need the same Space and z-order pin as cursor input.
+            self.apply_command(target.window_id.map_or(OverlayCommand::Unpin, OverlayCommand::PinAbove));
+        }
         match cmd {
             OverlayCommand::PinAbove(wid) => {
                 // The overlay window joins every Space, so a target on another
@@ -2681,6 +2695,45 @@ mod tests {
     }
 
     #[test]
+    fn live_annotations_use_window_points_on_only_the_intersecting_display() {
+        use ramulus_computer_overlay::{AnnotationTarget, LiveAnnotation};
+
+        let mut map = empty_map();
+        let external = SurfaceGeometry::new(ScreenFrame::new(-440.0, -50.0, 440.0, 300.0), 2.0);
+        let primary = SurfaceGeometry::new(ScreenFrame::new(0.0, 0.0, 1280.0, 720.0), 1.0);
+        let frame = ScreenFrame::new(-400.0, 10.0, 300.0, 160.0);
+        let circle: LiveAnnotation = serde_json::from_value(serde_json::json!({
+            "kind": "circle", "id": "target", "nx": 0.75, "ny": 0.25, "nw": 0.08, "nh": 0.1,
+        }))
+        .unwrap();
+        apply_msg(
+            &mut map,
+            OverlayMsg::Cmd(KeyedOverlayCommand {
+                key: "guide".into(),
+                cmd: OverlayCommand::UpsertAnnotations {
+                    session_id: "guide".into(),
+                    geometry_epoch: 2,
+                    target: Some(AnnotationTarget { frame, window_id: None }),
+                    items: vec![circle],
+                },
+            }),
+        );
+        assert!(paint_tile_for(&map, primary).is_none());
+        let tile = paint_tile_for(&map, external).unwrap();
+        assert_eq!(tile.frame, [40.0, 60.0, 300.0, 160.0]);
+        assert_eq!((tile.pixmap.width(), tile.pixmap.height()), (600, 320));
+        assert!(tile.pixmap.pixel(450, 80).unwrap().alpha() > 0);
+        assert_eq!(tile.pixmap.pixel(300, 160).unwrap().alpha(), 0);
+
+        // The viewport may cut through the target. Its origin must not
+        // become the annotation origin when the window straddles displays.
+        let clipped = SurfaceGeometry::new(ScreenFrame::new(-200.0, 20.0, 200.0, 200.0), 1.0);
+        let tile = paint_tile_for(&map, clipped).unwrap();
+        assert_eq!(tile.frame, [0.0, 0.0, 100.0, 150.0]);
+        assert!(tile.pixmap.pixel(25, 30).unwrap().alpha() > 0);
+    }
+
+    #[test]
     fn live_annotations_paint_through_macos_tile_pipeline_and_clear() {
         use ramulus_computer_overlay::{LiveAnnotation, LiveAnnotationKind};
 
@@ -2726,6 +2779,7 @@ mod tests {
                 key: "guide-sess".to_owned(),
                 cmd: OverlayCommand::UpsertAnnotations {
                     session_id: "guide-sess".to_owned(),
+                    target: None,
                     geometry_epoch: 3,
                     items,
                 },

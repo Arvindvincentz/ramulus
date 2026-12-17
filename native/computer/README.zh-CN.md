@@ -52,8 +52,12 @@ Linux 视频源通过 `libloading` 运行时动态探测系统 `libva.so.2`、`l
 
 - **合成事件标记与全局急停（`global_safety.rs`、`lease_fastpath.rs`）：** Ramulus 注入的合成事件均携带 `RAMULUS_INJECT_TAG`（`0x5241_4D55_4C55_5301`），便于系统事件监听器区分真实人工操作。`DoubleEscDetector`（400 ms 窗口）与 `PhysicalPreemptMonitor`（默认 `16` px 指针位移、鼠标按键或键盘按键）直接在 Rust 侧即时吊销被追踪的 Agent 租约（`revoke_all_agent_leases` / `preempt_lease`）并仅释放被吊销租约按下的键位，无需等待 Host IPC 往返。
 - **物理像素涂黑遮罩（`blackout.rs`）：** Host 通过 `privacy.blackout.sync` 下发 `BlackoutMode`（默认 `exclude_and_mask`，可选 `mask_only` 或 `off`）、敏感应用黑名单与归一化 `customRects`。`BlackoutMasker` 在视频编码、截图、`AiVisionHub` 取帧与 MP4 录制之前物理覆写 BGRA/RGBA 与 NV12 缓冲区（含全部相交的 2×2 UV 色度块统一置为中性色度 `(128, 128)`）。
-- **防捕获实时引导叠层（`ramulus-computer-overlay/src/annotations.rs`）：** `AnnotationRegistry` 为每个会话管理最多 64 条带 TTL 的标注（`circle`、`rect`、`arrow`、`label`、`highlight`、`confirm_ring`），绘制在防捕获物理叠层上，确保引导信息对人类可见且绝不混入采集画面。
+- **防捕获实时引导叠层（`ramulus-computer-overlay/src/annotations.rs`）：** `AnnotationRegistry` 为每个会话管理最多 64 条带 TTL 的标注（`circle`、`rect`、`arrow`、`label`、`highlight`、`confirm_ring`），绘制在防捕获物理叠层上，确保引导信息对人类可见且绝不混入采集画面。 引导标注使用所选窗口或显示器内的归一化坐标。驱动核对窗口所属进程，获取目标边界，再按各相交显示器的实际缩放比例换算为绘制区域的坐标。窗口取帧必须同时指定窗口编号和进程编号，缺少任一编号时取帧失败。
 - **AI 视觉取帧、过时帧围栏与 H.264 SEI（`ai_vision.rs`、`sei.rs`、`ax_prune.rs`）：** `AiVisionSubscriber` 按脏区、`max_fps`、`max_edge` 与 `heartbeat_ms` 缓存最近 2 帧已完成涂黑的画面并附带单调 `FrameAnchor`；`DisplayFrameFence` 对过时锚点返回结构化 `StaleFrameNack`；`ramulus-media-rtc/src/sei.rs` 将 25 字节 `SeiFrameAnchor` 写入 H.264 `user_data_unregistered` SEI NAL 单元（UUIDv5 `4abd1049-99e9-5d8c-a341-6546d2927bcb`）；`ax_prune.rs` 负责输出裁剪后的紧凑 AX 树与 `AxTreeDiff`。
+
+声明 `scopedVisionFrames` 的守护进程可以复用完整且受保护的 PNG 或 JPEG 刷新帧。在 macOS 上，守护进程还可在视频压缩前复制当前窗口帧。复用前检查窗口归属、几何信息、隐私策略版本和 180 毫秒时限。无法复用时按需采集选定目标。明确要求操作后复查时会获取新画面。局部区域和视频压缩差分帧不能作为模型图片。
+
+macOS 定向录制驱动声明 `protectedRecording` 能力。每一帧在保留或编码前执行采集保护，隐私策略变更后丢弃等待写入的旧帧。
 
 ## 构建与验证分层
 

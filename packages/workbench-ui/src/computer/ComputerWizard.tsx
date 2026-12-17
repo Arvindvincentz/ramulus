@@ -1,14 +1,16 @@
 // Guided Setup & Permission Wizard (.dlg.wiz) for opening a Ramulus Computer V2 session.
 import "./computer.css";
 import type { ComputerStatus } from "@ramulus/client";
-import type { ComputerSession, ComputerTarget } from "@ramulus/core";
+import type { CommandInput, ComputerLiveSubMode, ComputerSession, ComputerTarget } from "@ramulus/core";
 import type { MessageKey } from "@ramulus/i18n";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useComputerDestStore } from "../destinations/computer/store.ts";
+import { computerSnapshotScope, useComputerDestStore } from "../destinations/computer/store.ts";
 import { formatUserError } from "../errors.ts";
-import { useT } from "../i18n.tsx";
+import { useHostTree } from "../host.tsx";
+import { type T, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import type { SystemPermissionDragTarget, SystemPrivacyPane } from "../platform.ts";
+import { Seg } from "../settings/controls.tsx";
 import { PermissionGuideLiveStrip, useNativePermissionGuide } from "../settings/PermissionGuideBanner.tsx";
 import { resolveCreationTargetPaneId, type ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
@@ -23,40 +25,43 @@ import {
   WizardStep,
 } from "../ui/Wizard.tsx";
 import { computerKey } from "../workbench/keys.ts";
-import { getComputerClientForHost } from "./host-helpers.ts";
+import { computerReadError, getComputerClientForHost } from "./host-helpers.ts";
+import { useLivePickerFocus } from "./live-entry.ts";
+import { liveStartOptions } from "./live-notes.ts";
 
 export interface ComputerWizardProps {
   close(): void;
   onOpened?(session: ComputerSession): void;
+  onSelectLiveTarget?(target: ComputerTarget): Promise<void>;
+  isLiveEntryCurrent?(): boolean;
   initialStep?: "perms" | "target";
+  liveSubMode?: ComputerLiveSubMode;
+  agentId?: string;
+  liveDraft?: CommandInput<"agent.create">;
   workspaceId?: string | null;
   hostKey?: string | null;
   paneId?: string | undefined;
 }
 
-export function openComputerWizard(
-  api: ShellApi,
-  opts?: {
-    initialStep?: "perms" | "target";
-    workspaceId?: string | null;
-    hostKey?: string | null;
-    paneId?: string;
-    onOpened?: (s: ComputerSession) => void;
-  },
-) {
+export function openComputerWizard(api: ShellApi, opts?: Omit<ComputerWizardProps, "close">) {
   const targetPaneId = resolveCreationTargetPaneId(api, opts?.paneId);
   return api.overlays.dialog(
     (close) => (
       <ComputerWizard
         close={close}
         {...(opts?.initialStep ? { initialStep: opts.initialStep } : {})}
+        {...(opts?.isLiveEntryCurrent ? { isLiveEntryCurrent: opts.isLiveEntryCurrent } : {})}
+        {...(opts?.liveSubMode ? { liveSubMode: opts.liveSubMode } : {})}
+        {...(opts?.agentId ? { agentId: opts.agentId } : {})}
+        {...(opts?.liveDraft ? { liveDraft: opts.liveDraft } : {})}
         {...(opts?.workspaceId !== undefined ? { workspaceId: opts.workspaceId } : {})}
         {...(opts?.hostKey !== undefined ? { hostKey: opts.hostKey } : {})}
         {...(targetPaneId ? { paneId: targetPaneId } : {})}
         {...(opts?.onOpened ? { onOpened: opts.onOpened } : {})}
+        {...(opts?.onSelectLiveTarget ? { onSelectLiveTarget: opts.onSelectLiveTarget } : {})}
       />
     ),
-    { title: api.t("computer.wizard.title"), cls: "wiz" },
+    { title: api.t(opts?.liveSubMode ? "computer.settings.mode.live.title" : "computer.wizard.title"), cls: "wiz" },
   );
 }
 
@@ -131,6 +136,22 @@ function resolveComputerHostOs(statusPlatform: string | undefined, isRemoteHost:
   return "darwin";
 }
 
+export function sameComputerTarget(a: ComputerTarget, b: ComputerTarget) {
+  if (a.kind !== b.kind || a.id !== b.id) return false;
+  return a.kind === "window" ? a.pid === b.pid && a.windowId === b.windowId : a.displayId === b.displayId;
+}
+
+function targetTitle(target: ComputerTarget, t: T): string {
+  if (target.kind !== "display") return target.label;
+  // Only localize generated driver labels. Keep hardware and custom names.
+  const name = target.label.replace(/\s*\(\d+x\d+\)$/u, "");
+  if (target.id === "primary" && name === "Primary Display") return t("computer.wizard.mainDisplay");
+  if (target.displayId != null && name === `Display ${target.displayId}`) {
+    return t("computer.wizard.displayNumber", { id: target.displayId });
+  }
+  return target.label;
+}
+
 function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted) {
@@ -149,32 +170,55 @@ function waitMs(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-export function ComputerWizard({ close, onOpened, initialStep, workspaceId, hostKey, paneId }: ComputerWizardProps) {
+export function ComputerWizard({
+  close,
+  onOpened,
+  onSelectLiveTarget,
+  isLiveEntryCurrent,
+  initialStep,
+  workspaceId,
+  hostKey: requestedHostKey,
+  paneId,
+  liveSubMode,
+  agentId,
+  liveDraft,
+}: ComputerWizardProps) {
   const api = useShell();
   const t = useT();
+  const hostKey = useMemo(
+    () => requestedHostKey ?? (workspaceId ? api.host.directory?.sourceForWorkspace(workspaceId)?.key : undefined),
+    [api.host, requestedHostKey, workspaceId],
+  );
   const computer = useMemo(() => getComputerClientForHost(api.host, hostKey), [api.host, hostKey]);
   const effectiveHostKey = useMemo(() => {
     if (hostKey) return hostKey;
     const sources = api.host.getState().hostSources ?? [];
     return sources.find((s) => s.local)?.key ?? sources[0]?.key ?? "local";
   }, [api.host, hostKey]);
-  const isRemoteHost = useMemo(() => {
-    if (!hostKey) return false;
-    const src = api.host.getState().hostSources?.find((s) => s.key === hostKey);
-    return Boolean(src && !src.local);
-  }, [api.host, hostKey]);
+  const source = useHostTree((s) => s.hostSources?.find((entry) => entry.key === effectiveHostKey));
+  // An unresolved or removed paired Host must not fall back to this Mac's privacy settings.
+  const isRemoteHost = source ? !source.local : Boolean(api.host.directory || effectiveHostKey !== "local");
+  const canManageLocalPermissions =
+    !isRemoteHost &&
+    (!source ||
+      (source.enabled &&
+        source.connection === "live" &&
+        (!source.capabilities || source.capabilities.includes("computer"))));
 
   const [status, setStatus] = useState<ComputerStatus | null>(null);
   const [targets, setTargets] = useState<ComputerTarget[]>([]);
-  const [selectedId, setSelectedId] = useState("");
-  const [step, setStep] = useState<number>(initialStep === "target" ? 1 : 0);
-  const [highest, setHighest] = useState<number>(initialStep === "target" ? 1 : 0);
+  const [selection, setSelection] = useState<ComputerTarget | null>(null);
+  const [targetKind, setTargetKind] = useState<ComputerTarget["kind"]>("window");
+  const firstStep = initialStep === "target" || (liveSubMode && initialStep !== "perms") ? 1 : 0;
+  const [step, setStep] = useState<number>(firstStep);
+  const [highest, setHighest] = useState<number>(firstStep);
   const [loading, setLoading] = useState(true);
   const [rechecking, setRechecking] = useState(false);
   const [refreshingRuntime, setRefreshingRuntime] = useState(false);
   const [openingPane, setOpeningPane] = useState<SystemPrivacyPane | null>(null);
   const [dragTarget, setDragTarget] = useState<SystemPermissionDragTarget | null>(null);
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
   const [error, setError] = useState("");
 
   const refreshAbortRef = useRef<AbortController | null>(null);
@@ -192,17 +236,21 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
     };
   }, []);
 
+  const initialScope = useMemo(() => computerSnapshotScope(api.host, effectiveHostKey), [api.host, effectiveHostKey]);
   const syncHostSnapshot = useCallback(
     (st: ComputerStatus, list?: ComputerTarget[]) => {
+      const scope = computerSnapshotScope(api.host, effectiveHostKey);
+      if (!scope || (initialScope && initialScope !== scope)) return;
       useComputerDestStore.getState().setHostSnapshot(effectiveHostKey, {
+        scope,
         status: st,
-        ...(list ? { targets: list } : {}),
+        targets: st.ready ? (list ?? []) : [],
         loading: false,
         error: null,
         updatedAt: Date.now(),
       });
     },
-    [effectiveHostKey],
+    [api.host, effectiveHostKey, initialScope],
   );
 
   const applyStatusAndTargets = useCallback(
@@ -210,13 +258,17 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
       setStatus(st);
       if (list) {
         setTargets(list);
-        setSelectedId((previous) => (list.some((target) => target.id === previous) ? previous : ""));
+        setSelection((previous) =>
+          previous ? (list.find((target) => sameComputerTarget(target, previous)) ?? null) : null,
+        );
+        setTargetKind((kind) => (list.some((target) => target.kind === kind) ? kind : (list[0]?.kind ?? "window")));
       }
       syncHostSnapshot(st, list ?? undefined);
       if (!st.ready) {
         setStep(0);
         setHighest(0);
-        setSelectedId("");
+        setSelection(null);
+        setTargetKind("window");
       } else if (opts?.autoAdvance) {
         setStep(1);
         setHighest(1);
@@ -241,9 +293,9 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
         return st;
       } catch (err) {
         if (!mountedRef.current || controller.signal.aborted) return null;
-        setSelectedId("");
+        setSelection(null);
         setTargets([]);
-        setError(formatUserError(err, t));
+        setError(computerReadError(err, t));
         return null;
       } finally {
         if (mountedRef.current && !controller.signal.aborted) {
@@ -255,19 +307,48 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
   );
 
   useEffect(() => {
-    void refreshAll();
+    // A discarded mount must not start an extra Host request.
+    let active = true;
+    queueMicrotask(() => {
+      if (active) void refreshAll();
+    });
     return () => {
+      active = false;
       refreshAbortRef.current?.abort();
     };
   }, [refreshAll]);
 
-  const canOpenSystemSettings = !isRemoteHost && typeof api.platform.openSystemPrivacySettings === "function";
-  const sysPermAdapter = !isRemoteHost ? api.platform.systemPermissions : undefined;
+  const hostOs = resolveComputerHostOs(status?.platform, isRemoteHost);
+  const osCopy = COMPUTER_OS_COPY[hostOs];
+  const permsMissing = status?.status === "permissions-required" && !status.ready;
+  const axGranted = status?.permissions?.accessibility ?? status?.ready ?? false;
+  const srGranted = status?.permissions?.screenRecording ?? status?.ready ?? false;
+  const missingPanes: SystemPrivacyPane[] = [];
+  if (permsMissing && status.permissions) {
+    if (!axGranted) missingPanes.push("accessibility");
+    if (!srGranted) missingPanes.push("screen_recording");
+  }
+  const sysPermAdapter =
+    step === 0 &&
+    canManageLocalPermissions &&
+    hostOs === "darwin" &&
+    missingPanes.length > 0 &&
+    api.platform.systemPermissions?.openDragGuide
+      ? api.platform.systemPermissions
+      : undefined;
   const nativeGuide = useNativePermissionGuide(sysPermAdapter);
-  const canRefreshRuntime = !isRemoteHost && typeof api.platform.refreshComputerRuntime === "function";
+  const guideActive =
+    nativeGuide.guideState.active &&
+    nativeGuide.guideState.pane !== null &&
+    missingPanes.includes(nativeGuide.guideState.pane);
+  const canOpenSystemSettings =
+    canManageLocalPermissions &&
+    (Boolean(sysPermAdapter) || typeof api.platform.openSystemPrivacySettings === "function");
+  const canRefreshRuntime = canManageLocalPermissions && typeof api.platform.refreshComputerRuntime === "function";
 
   useEffect(() => {
-    if (!sysPermAdapter) {
+    // The full privacy snapshot is only needed to label an active drag guide.
+    if (!sysPermAdapter || !guideActive) {
       setDragTarget(null);
       return;
     }
@@ -283,7 +364,7 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
     return () => {
       alive = false;
     };
-  }, [sysPermAdapter]);
+  }, [sysPermAdapter, guideActive]);
 
   const refreshRuntimeAndRecheck = useCallback(async (): Promise<ComputerStatus | null> => {
     const refreshRuntime = api.platform.refreshComputerRuntime;
@@ -348,7 +429,7 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
 
   // Poll permission readiness (and recheck immediately on window focus) while waiting on Step 1
   useEffect(() => {
-    if (step !== 0 || status?.ready || refreshingRuntime) return;
+    if (step !== 0 || status?.ready || refreshingRuntime || !status?.status) return;
     let alive = true;
     let inflight: AbortController | null = null;
     const pollOnce = () => {
@@ -374,7 +455,9 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
         })
         .catch(() => {});
     };
-    const id = setInterval(pollOnce, 1500);
+    // Only an OS grant can change while the dialog is open. Avoid polling
+    // an absent driver indefinitely, but recheck when the user returns.
+    const id = status.status === "permissions-required" ? setInterval(pollOnce, 1500) : undefined;
     window.addEventListener("focus", pollOnce);
     return () => {
       alive = false;
@@ -382,7 +465,7 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
       window.removeEventListener("focus", pollOnce);
       inflight?.abort();
     };
-  }, [applyStatusAndTargets, computer, refreshingRuntime, status?.ready, step]);
+  }, [applyStatusAndTargets, computer, refreshingRuntime, status?.ready, status?.status, step]);
 
   const steps = useMemo(
     () => [
@@ -392,21 +475,13 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
     [t],
   );
 
-  const hostOs = resolveComputerHostOs(status?.platform, isRemoteHost);
-  const osCopy = COMPUTER_OS_COPY[hostOs];
-
   const openSystemPrivacy = async (pane: SystemPrivacyPane) => {
-    if (openingPane) return;
+    if (openingPane || !canOpenSystemSettings) return;
     setError("");
     setOpeningPane(pane);
     try {
-      if (
-        hostOs === "darwin" &&
-        sysPermAdapter &&
-        typeof sysPermAdapter.openDragGuide === "function" &&
-        (pane === "accessibility" || pane === "screen_recording")
-      ) {
-        const opened = await nativeGuide.launchGuide(pane, ["accessibility", "screen_recording"]);
+      if (sysPermAdapter && missingPanes.includes(pane)) {
+        const opened = await nativeGuide.launchGuide(pane, missingPanes);
         if (!mountedRef.current) return;
         if (!opened) setError(t("computer.wizard.openSettingsFailed"));
         return;
@@ -429,7 +504,14 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
     }
   };
 
-  const canStart = !loading && status?.ready && targets.some((target) => target.id === selectedId);
+  const chooseScope = Boolean(
+    liveSubMode &&
+      targets.some((target) => target.kind === "window") &&
+      targets.some((target) => target.kind === "display"),
+  );
+  const visibleTargets = chooseScope ? targets.filter((target) => target.kind === targetKind) : targets;
+  const canStart = !loading && status?.ready && selection && visibleTargets.includes(selection);
+  const needsTargets = Boolean(liveSubMode && step === 1 && !loading && !targets.length);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -478,7 +560,21 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
       return;
     }
 
-    if (!canStart) return;
+    if (needsTargets) {
+      await refreshAll({ fresh: true });
+      return;
+    }
+    if (!canStart || !selection || submitting.current) return;
+    submitting.current = true;
+    let enabledHere = false;
+    const stillCurrent = () => {
+      if (!mountedRef.current) return false;
+      if (!isLiveEntryCurrent || isLiveEntryCurrent()) return true;
+      const reason = t("computer.liveEntry.changed");
+      api.overlays.toast(enabledHere ? t("computer.liveEntry.enabled", { reason }) : reason, { kind: "err" });
+      close();
+      return false;
+    };
     setBusy(true);
     setError("");
     try {
@@ -499,29 +595,103 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
         const paneWs = tabKey ? api.dests.workbench.tabs?.wsOf?.(tabKey, hostState, uiState) : null;
         return paneWs ?? uiState.ws ?? null;
       })();
-      const session = await computer.openSession(selectedId, {
+      if (liveSubMode && onSelectLiveTarget) {
+        await onSelectLiveTarget(selection);
+        close();
+        return;
+      }
+      // The final Share action is the opt-in. Opening or cancelling the
+      // picker must never change the Host's policy or share a display.
+      if (liveSubMode) {
+        if (!stillCurrent()) return;
+        const settings = await computer.getSettings();
+        if (!stillCurrent()) return;
+        if (!settings.live.enabled) {
+          if (isRemoteHost) {
+            setError(t("computer.liveEntry.remoteDisabled"));
+            return;
+          }
+          const updated = await computer.updateSettings({ ...settings, live: { ...settings.live, enabled: true } });
+          enabledHere = updated.live.enabled;
+          if (!stillCurrent()) return;
+          if (!enabledHere) {
+            setError(t("computer.liveEntry.remoteDisabled"));
+            return;
+          }
+        }
+      }
+      const session = await computer.openSession(selection.id, {
         ...(hostKey ? { hostKey } : {}),
         workspaceId: resolvedWorkspaceId,
+        ...(liveSubMode && agentId ? { agentId } : {}),
+        ...(liveSubMode ? { mode: "live", liveSubMode } : {}),
       });
+      if (liveSubMode && !stillCurrent()) return;
+      if (liveSubMode && liveDraft && session.workspaceId === liveDraft.workspaceId && !session.agentId) {
+        useComputerDestStore.getState().setLiveDraft(session.id, liveDraft);
+      }
       close();
       if (onOpened) onOpened(session);
       else api.openTab(computerKey(session.id), { dest: "workbench", ...(paneId ? { paneId } : { beside: true }) });
+      if (liveSubMode) {
+        // Keep the selected session available for a retry if the engine
+        // cannot start. The visible stage owns the single Desktop capsule.
+        try {
+          const opts = liveStartOptions(api, session.workspaceId);
+          const loop = await (opts.instructions
+            ? computer.startLiveLoop?.(session.id, opts)
+            : computer.startLiveLoop?.(session.id));
+          if (!loop?.running || loop.state === "error") {
+            api.overlays.toast(t("computer.wizard.liveStartFailed"), { kind: "err" });
+          }
+        } catch (err) {
+          api.overlays.toast(formatUserError(err, t), { kind: "err" });
+        }
+      }
     } catch (err) {
-      setError(formatUserError(err, t));
+      if (mountedRef.current) {
+        const reason = formatUserError(err, t);
+        setError(enabledHere ? t("computer.liveEntry.enabled", { reason }) : reason);
+      }
     } finally {
-      setBusy(false);
+      submitting.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   }
 
+  // Name the actual project and standard recipient. Realtime routing is
+  // resolved at connection time by the Host, never inferred from credentials.
+  const context = liveSubMode && !onSelectLiveTarget ? api.host.getState() : null;
+  const workspace = context?.workspaces.find((w) => w.id === workspaceId);
+  const device = context?.hostSources?.find((s) => s.key === effectiveHostKey)?.name ?? context?.host?.name;
+  const scope = [
+    ...new Set([device, context?.projects.find((p) => p.id === workspace?.projectId)?.name, workspace?.name]),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const recipient =
+    context?.agents.find((a) => a.id === agentId && a.workspaceId === workspaceId)?.title ??
+    liveDraft?.model ??
+    context?.executors.find((e) => e.id === liveDraft?.executor)?.name;
   const isCheckingInitial = loading && !status;
-  const permsMissing = status?.status === "permissions-required";
   const daemonOffline = Boolean(status && !status.ready && !permsMissing);
-  const axGranted = status ? (status.permissions?.accessibility ?? status.ready) : false;
-  const srGranted = status ? (status.permissions?.screenRecording ?? status.ready) : false;
+  const driverMissing = status?.status === "not-installed" || status?.status === "unsupported";
   const restartRequired = Boolean(status?.permissions?.restartRequired);
 
-  const axState = isCheckingInitial ? "checking" : daemonOffline ? "unknown" : axGranted ? "ok" : "missing";
-  const srState = isCheckingInitial ? "checking" : daemonOffline ? "unknown" : srGranted ? "ok" : "missing";
+  const permissionRows = [
+    {
+      pane: "accessibility",
+      granted: axGranted,
+      title: osCopy.permAccessibility,
+      detail: osCopy.permAccessibilityDesc,
+    },
+    {
+      pane: "screen_recording",
+      granted: srGranted,
+      title: osCopy.permScreenRecording,
+      detail: osCopy.permScreenRecordingDesc,
+    },
+  ] as const;
 
   const step0Notice = refreshingRuntime
     ? t("computer.wizard.applyingPermissions")
@@ -534,29 +704,44 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
           : permsMissing && !srGranted
             ? t(osCopy.screenRecordingHint)
             : daemonOffline
-              ? status?.message || t("computer.wizard.daemonUnavailable")
+              ? t("computer.wizard.daemonUnavailable")
               : null;
 
+  const form = useLivePickerFocus(Boolean(liveSubMode) && !loading);
   return (
-    <form className="wiz-form" onSubmit={(e) => void submit(e)}>
-      <WizardRail
-        steps={steps}
-        current={step}
-        highest={Math.max(highest, status?.ready ? 1 : 0)}
-        disabled={busy}
-        onSelect={(idx) => {
-          setError("");
-          setStep(idx);
-        }}
-      />
+    <form ref={form} className="wiz-form" onSubmit={(e) => void submit(e)}>
+      {!liveSubMode ? (
+        <WizardRail
+          steps={steps}
+          current={step}
+          highest={Math.max(highest, status?.ready ? 1 : 0)}
+          disabled={busy}
+          onSelect={(idx) => {
+            setError("");
+            setStep(idx);
+          }}
+        />
+      ) : null}
 
       {step === 0 ? (
         <WizardStep stepKey="perms">
           <WizardHead
-            title={t(osCopy.permsHead)}
-            sub={t(osCopy.permsSub)}
+            title={t(
+              driverMissing
+                ? "computer.dest.serviceNotInstalled"
+                : daemonOffline
+                  ? "computer.dest.serviceOffline"
+                  : osCopy.permsHead,
+            )}
+            sub={t(
+              driverMissing
+                ? "computer.dest.serviceNotInstalledBody"
+                : daemonOffline
+                  ? "computer.dest.serviceOfflineBody"
+                  : osCopy.permsSub,
+            )}
             badge={
-              !isRemoteHost && api.platform.systemPermissions ? (
+              !daemonOffline && canManageLocalPermissions && api.platform.systemPermissions ? (
                 <button
                   type="button"
                   className="btn xs ghost"
@@ -571,68 +756,55 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
               ) : undefined
             }
           />
-          <div className="comp-perm-list">
-            <div className="comp-perm-card" data-ok={axState === "ok" ? "true" : "false"} data-state={axState}>
-              <span className="comp-perm-light" aria-hidden="true" />
-              <div className="comp-perm-copy">
-                <b>{t(osCopy.permAccessibility)}</b>
-                <span>{t(osCopy.permAccessibilityDesc)}</span>
-              </div>
-              <span className={`tag${axState === "ok" ? " ok" : axState === "missing" ? " att" : ""}`}>
-                {axState === "checking"
-                  ? t("computer.wizard.permChecking")
-                  : axState === "unknown"
-                    ? "—"
-                    : t(axGranted ? "computer.wizard.permGranted" : "computer.wizard.permMissing")}
-              </span>
-              {permsMissing && !axGranted && canOpenSystemSettings ? (
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={openingPane !== null || refreshingRuntime}
-                  aria-busy={openingPane === "accessibility" || undefined}
-                  onClick={() => void openSystemPrivacy("accessibility")}
-                >
-                  {t(osCopy.openSettings)}
-                </button>
-              ) : null}
+          {!driverMissing ? (
+            <div className="comp-perm-list">
+              {permissionRows.map(({ pane, granted, title, detail }) => {
+                if (liveSubMode && sysPermAdapter && granted) return null;
+                const state = isCheckingInitial ? "checking" : daemonOffline ? "unknown" : granted ? "ok" : "missing";
+                return (
+                  <div
+                    key={pane}
+                    className="comp-perm-card"
+                    data-ok={state === "ok" ? "true" : "false"}
+                    data-state={state}
+                  >
+                    <span className="comp-perm-light" aria-hidden="true" />
+                    <div className="comp-perm-copy">
+                      <b>{t(title)}</b>
+                      <span>{t(detail)}</span>
+                    </div>
+                    <span className={`tag${state === "ok" ? " ok" : state === "missing" ? " att" : ""}`}>
+                      {state === "checking"
+                        ? t("computer.wizard.permChecking")
+                        : state === "unknown"
+                          ? "—"
+                          : t(granted ? "computer.wizard.permGranted" : "computer.wizard.permMissing")}
+                    </span>
+                    {permsMissing && !granted && canOpenSystemSettings ? (
+                      <button
+                        type="button"
+                        className="btn sm"
+                        disabled={openingPane !== null || refreshingRuntime}
+                        aria-busy={openingPane === pane || undefined}
+                        onClick={() => void openSystemPrivacy(pane)}
+                      >
+                        {t(osCopy.openSettings)}
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
-
-            <div className="comp-perm-card" data-ok={srState === "ok" ? "true" : "false"} data-state={srState}>
-              <span className="comp-perm-light" aria-hidden="true" />
-              <div className="comp-perm-copy">
-                <b>{t(osCopy.permScreenRecording)}</b>
-                <span>{t(osCopy.permScreenRecordingDesc)}</span>
-              </div>
-              <span className={`tag${srState === "ok" ? " ok" : srState === "missing" ? " att" : ""}`}>
-                {srState === "checking"
-                  ? t("computer.wizard.permChecking")
-                  : srState === "unknown"
-                    ? "—"
-                    : t(srGranted ? "computer.wizard.permGranted" : "computer.wizard.permMissing")}
-              </span>
-              {permsMissing && !srGranted && canOpenSystemSettings ? (
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={openingPane !== null || refreshingRuntime}
-                  aria-busy={openingPane === "screen_recording" || undefined}
-                  onClick={() => void openSystemPrivacy("screen_recording")}
-                >
-                  {t(osCopy.openSettings)}
-                </button>
-              ) : null}
-            </div>
-          </div>
-          {hostOs === "darwin" && sysPermAdapter && dragTarget && nativeGuide.guideState.active ? (
+          ) : null}
+          {sysPermAdapter && dragTarget && guideActive ? (
             <PermissionGuideLiveStrip
               adapter={sysPermAdapter}
               dragTarget={dragTarget}
-              paneIds={["accessibility", "screen_recording"]}
-              guide={nativeGuide}
+              paneIds={missingPanes}
+              guide={{ ...nativeGuide, guideState: { ...nativeGuide.guideState, queue: missingPanes } }}
             />
           ) : null}
-          {step0Notice ? (
+          {step0Notice && !driverMissing ? (
             <div className="notice">
               <Icon name="info" cls="sm" />
               <span>{step0Notice}</span>
@@ -640,47 +812,99 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
           ) : null}
         </WizardStep>
       ) : (
-        <WizardStep stepKey="target">
+        <WizardStep stepKey="target" cls={liveSubMode ? "comp-live-picker" : undefined}>
           <WizardHead
             title={t("computer.wizard.targetHead")}
-            sub={t("computer.wizard.targetSub")}
+            sub={
+              needsTargets
+                ? undefined
+                : t(
+                    liveSubMode === "guide"
+                      ? "computer.wizard.liveGuideHint"
+                      : liveSubMode === "act"
+                        ? "computer.wizard.liveActHint"
+                        : "computer.wizard.targetSub",
+                  )
+            }
             badge={
-              <button
-                type="button"
-                className="btn xs ghost"
-                disabled={loading}
-                onClick={() => void refreshAll({ fresh: true })}
-              >
-                <Icon name="reload" cls="xs" />
-                <span>{t("computer.wizard.refreshTargets")}</span>
-              </button>
+              needsTargets ? undefined : (
+                <button
+                  type="button"
+                  className="btn xs ghost"
+                  disabled={loading || busy}
+                  onClick={() => void refreshAll({ fresh: true })}
+                >
+                  <Icon name="reload" cls="xs" />
+                  <span>{t("computer.wizard.refreshTargets")}</span>
+                </button>
+              )
             }
           />
-          <div className="wiz-scroll">
+          {liveSubMode && (scope || chooseScope) ? (
+            <div className="comp-live-scope">
+              {context && scope ? (
+                <div className="comp-live-context" data-testid="computer-live-context">
+                  <Icon name="folder" cls="sm" />
+                  <span>{scope}</span>
+                </div>
+              ) : null}
+              {chooseScope ? (
+                <Seg
+                  label={t("computer.wizard.stepTarget")}
+                  value={targetKind}
+                  options={[
+                    ["window", t("computer.dest.windows")],
+                    ["display", t("computer.wizard.fullDisplay")],
+                  ]}
+                  disabled={busy || loading}
+                  onChange={(kind) => {
+                    if (kind === targetKind) return;
+                    setSelection(null);
+                    setTargetKind(kind);
+                  }}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          <div className="wiz-scroll" key={targetKind} aria-busy={loading}>
+            {isCheckingInitial ? (
+              <span className="notice" role="status">
+                {t("computer.wizard.permChecking")}
+              </span>
+            ) : null}
             <div className="comp-wiz-targets">
-              <WizardOptionGroup mode="radio" layout="grid" label={t("computer.wizard.stepTarget")}>
-                {targets.map((target) => (
+              <WizardOptionGroup
+                mode="radio"
+                layout={visibleTargets.length === 1 ? "stack" : "grid"}
+                label={t("computer.wizard.stepTarget")}
+              >
+                {visibleTargets.map((target) => (
                   <WizardOptionCard
                     key={target.id}
                     mode="radio"
                     icon={target.kind === "window" ? "panels" : "monitor"}
-                    title={target.label}
+                    title={targetTitle(target, t)}
                     description={[
-                      target.appName,
+                      target.appName !== target.label ? target.appName : null,
                       `${Math.round(target.bounds.width)}×${Math.round(target.bounds.height)}`,
                       target.kind === "window" && target.onCurrentSpace ? t("computer.wizard.currentSpace") : null,
                     ]
                       .filter(Boolean)
                       .join(" · ")}
-                    badge={t(
-                      target.kind === "display"
-                        ? "computer.wizard.fullDisplay"
-                        : target.backgroundCapable
-                          ? "computer.wizard.bgCapable"
-                          : "computer.wizard.fgOnly",
-                    )}
-                    selected={selectedId === target.id}
-                    onSelect={() => setSelectedId(target.id)}
+                    badge={
+                      liveSubMode === "guide" && target.kind === "window"
+                        ? undefined
+                        : t(
+                            target.kind === "display"
+                              ? "computer.wizard.fullDisplay"
+                              : target.backgroundCapable
+                                ? "computer.wizard.bgCapable"
+                                : "computer.wizard.fgOnly",
+                          )
+                    }
+                    selected={selection === target}
+                    disabled={busy || loading}
+                    onSelect={() => setSelection(target)}
                   />
                 ))}
               </WizardOptionGroup>
@@ -703,7 +927,15 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
       ) : null}
 
       <WizardFooter
-        onBack={step > 0 ? () => setStep(0) : undefined}
+        left={
+          context && step === 1 && targets.length > 0 ? (
+            <p className="comp-live-disclosure" role="status">
+              {recipient ? t("computer.liveEntry.recipient", { agent: recipient }) : t("computer.liveEntry.noAgent")}
+              {!isRemoteHost ? <> {t("computer.liveEntry.enable")}</> : null}
+            </p>
+          ) : null
+        }
+        onBack={!liveSubMode && step > 0 ? () => setStep(0) : undefined}
         backDisabled={busy}
         onCancel={close}
         cancelDisabled={busy}
@@ -714,10 +946,14 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
               : status?.ready
                 ? t("wizard.next")
                 : t("computer.wizard.recheck")
-            : t("computer.wizard.startSession")
+            : needsTargets
+              ? t("computer.wizard.refreshTargets")
+              : liveSubMode
+                ? t("computer.wizard.shareLive", { mode: t(`computer.liveBar.${liveSubMode}`) })
+                : t("computer.wizard.startSession")
         }
         primaryArrow={step === 0 && !rechecking && !refreshingRuntime}
-        primaryDisabled={busy || rechecking || refreshingRuntime || (step === 1 && !canStart)}
+        primaryDisabled={busy || rechecking || refreshingRuntime || (step === 1 && !needsTargets && !canStart)}
       />
     </form>
   );

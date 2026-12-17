@@ -92,6 +92,7 @@ export interface ComputerCanvasProps {
   panX?: number;
   panY?: number;
   sharedViewport?: boolean;
+  showWaiting?: boolean;
   onStats?: (stats: ComputerStreamTelemetry) => void;
   onRequestIdr?: (reason: "loss" | "seek" | "reconnect") => void;
   onStreamFrame?: () => void;
@@ -173,6 +174,7 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
     panX = 0,
     panY = 0,
     sharedViewport = false,
+    showWaiting = true,
     onStats,
     onRequestIdr,
     onStreamFrame,
@@ -1474,7 +1476,7 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
           style={frameRect ? { ...frameRect, right: "auto", bottom: "auto", objectFit: "fill" } : undefined}
         />
       </div>
-      {!hasFrame ? (
+      {showWaiting && !hasFrame ? (
         <div className="comp-waiting" role="status">
           <span className="spin" aria-hidden="true" />
           <span>{t("computer.waitingFrame")}</span>

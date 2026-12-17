@@ -123,6 +123,7 @@ const hashTicket = (token: string) => createHash("sha256").update(token).digest(
 interface StreamTicketEntry {
   hash: string;
   sessionId: string;
+  targetId: string;
   actor: ComputerActor;
   deviceGrantId: string | null;
   expiresAt: number;
@@ -130,6 +131,7 @@ interface StreamTicketEntry {
 
 interface SessionSubscriber {
   id: string;
+  liveAudio?: ReturnType<ComputerCoordinator["openLiveAudio"]>;
   transport?: "local_ws" | "webrtc" | "relay_abr";
   usesRustMediaPlane?: boolean;
   requiresH264?: boolean;
@@ -156,6 +158,7 @@ interface AnnouncedAgentCursor {
 
 interface SessionFanout {
   sessionId: string;
+  targetId: string | null;
   streamId: string | null;
   opening: Promise<void> | null;
   unsubscribeMedia: (() => void) | null;
@@ -288,7 +291,7 @@ export class MediaBroker {
   >();
   private readonly directTicketActors = new Map<
     string,
-    { sessionId: string; actor: ComputerActor; expiresAt: number }
+    { sessionId: string; actor: ComputerActor; expiresAt: number; registering?: Promise<unknown> }
   >();
   private directCandidates: DaemonMediaDirectCandidate[] = [];
   private directConfiguredScopeKey: string | null = null;
@@ -772,9 +775,15 @@ export class MediaBroker {
           }
         }
         if (ev.type === "computer.session.removed") {
-          this.closeSession(ev.sessionId);
+          void this.closeSession(ev.sessionId);
         } else if (ev.type === "computer.session.upserted") {
           const fanout = this.fanouts.get(ev.session.id);
+          if (fanout && fanout.targetId !== ev.session.targetId) {
+            // A viewer of the old window needs a fresh media ticket. Do not
+            // send the new window to subscribers of the previous target.
+            void this.closeSession(ev.session.id);
+            return;
+          }
           if (fanout) {
             fanout.bounds = ev.session.target.bounds;
             fanout.controllerKind = ev.session.controller.kind;
@@ -789,48 +798,91 @@ export class MediaBroker {
   }
 
   /** Tears down all viewers, WebRTC peers, media pipes, and stream tickets for a closed session. */
-  closeSession(sessionId: string): void {
+  closeSession(sessionId: string, reason = "session_closed"): Promise<boolean> {
+    // Disconnect synchronous Host paths first. Detaching the last Rust peer
+    // must not race a separate, unobserved closeStream for this fanout.
+    const fanout = this.fanouts.get(sessionId);
+    this.fanouts.delete(sessionId);
+    const checks: Promise<boolean>[] = [];
+    const native = this.ipc.helloInfo()?.capabilities?.media;
+    let nativeAccess = reason === "emergency_stop" && Boolean(native?.directWs || native?.rustWebrtc);
+    for (const [id, entry] of this.directTicketActors) {
+      if (entry.sessionId !== sessionId) continue;
+      nativeAccess = true;
+      this.directTicketActors.delete(id);
+      if (entry.registering) {
+        // A native registration can finish after a concurrent session revoke.
+        // Revoke that exact ticket too and wait for its response before acknowledging.
+        checks.push(
+          entry.registering.then(async () => {
+            const response = await this.ipc.mediaTicketRevoke({ ticketHash: id }, AbortSignal.timeout(1_500));
+            return typeof response.revoked === "boolean";
+          }),
+        );
+      }
+    }
     for (const [id, grant] of this.directTickets) {
       if (grant.sessionId === sessionId) this.directTickets.delete(id);
     }
     for (const [hash, entry] of this.tickets) {
       if (entry.sessionId === sessionId) this.tickets.delete(hash);
     }
-    let hadRustPeers = false;
     for (const [peerId, entry] of [...this.rustWebRtcPeers.entries()]) {
       if (entry.sessionId === sessionId) {
-        hadRustPeers = true;
+        nativeAccess = true;
         this.closeRustWebRtcPeer(peerId, false);
       }
     }
     for (const [connId, entry] of [...this.rustDirectConns.entries()]) {
       if (entry.sessionId === sessionId) {
-        hadRustPeers = true;
+        nativeAccess = true;
         this.closeRustDirectConn(connId);
       }
     }
-    if (hadRustPeers && this.ipc.isConnected()) {
-      void this.ipc.mediaSessionRevoke({ sessionId, reason: "session_closed" }).catch(() => {});
+    // Even a never-used direct ticket has been registered in the daemon.
+    if (nativeAccess) {
+      checks.push(
+        this.ipc.isConnected()
+          ? this.ipc
+              .mediaSessionRevoke({ sessionId, reason }, AbortSignal.timeout(1_500))
+              .then((r) => Number.isInteger(r.closedPeers) && r.closedPeers >= 0)
+          : Promise.resolve(false),
+      );
     }
-    const fanout = this.fanouts.get(sessionId);
-    if (!fanout) return;
-    this.fanouts.delete(sessionId);
-    if (fanout.recoveryIdrTimer) {
-      clearTimeout(fanout.recoveryIdrTimer);
+    if (fanout) {
+      if (fanout.recoveryIdrTimer) clearTimeout(fanout.recoveryIdrTimer);
       fanout.recoveryIdrTimer = null;
+      fanout.unsubscribeMedia?.();
+      fanout.unsubscribeMedia = null;
+      const streamId = fanout.streamId;
+      fanout.streamId = null;
+      this.coordinator.unregisterSessionStream(sessionId);
+      for (const sub of [...fanout.subscribers]) {
+        fanout.subscribers.delete(sub);
+        try {
+          sub.liveAudio?.close();
+          sub.close(1001, "Computer session closed");
+        } catch {
+          // A failed viewer must not keep other subscribers or the capture alive.
+          checks.push(Promise.resolve(false));
+        }
+      }
+      if (streamId) {
+        checks.push(
+          this.ipc.isConnected()
+            ? this.ipc
+                .closeStream({ streamId }, AbortSignal.timeout(1_500))
+                .then(
+                  (r) =>
+                    !!r &&
+                    typeof r === "object" &&
+                    (("closed" in r && r.closed === true) || ("ok" in r && r.ok === true)),
+                )
+            : Promise.resolve(false),
+        );
+      }
     }
-    fanout.unsubscribeMedia?.();
-    fanout.unsubscribeMedia = null;
-    const streamId = fanout.streamId;
-    fanout.streamId = null;
-    this.coordinator.unregisterSessionStream(sessionId);
-    for (const sub of [...fanout.subscribers]) {
-      fanout.subscribers.delete(sub);
-      sub.close(1001, "Computer session closed");
-    }
-    if (streamId && this.ipc.isConnected()) {
-      void this.ipc.closeStream({ streamId }, AbortSignal.timeout(1_500)).catch(() => {});
-    }
+    return Promise.allSettled(checks).then((rows) => rows.every((r) => r.status === "fulfilled" && r.value));
   }
 
   // ── Single-use 30s Stream Tickets ──
@@ -862,6 +914,7 @@ export class MediaBroker {
     this.tickets.set(hash, {
       hash,
       sessionId,
+      targetId: session.targetId,
       actor,
       deviceGrantId: actor.deviceGrant?.id ?? null,
       expiresAt,
@@ -886,6 +939,7 @@ export class MediaBroker {
     directCandidates?: ComputerDirectMediaCandidate[];
   }> {
     const base = this.issueStreamTicket(sessionId, actor);
+    const hash = hashTicket(base.ticket);
     const hello = this.ipc.helloInfo();
     if (!this.ipc.isConnected() || !this.isRustDirectWsEnabled(hello)) {
       return { ...base, fallbackWsPath: base.wsPath };
@@ -898,12 +952,12 @@ export class MediaBroker {
         bindLan: allowLan,
         bindTailscale: allowTailscale,
       });
+      if (!this.tickets.has(hash)) throw new ComputerError(409, "session_stopped", "Stream ticket was revoked");
       const streamId = await this.ensureFanoutStreamId(sessionId, actor, {
         ...(opts?.signal ? { signal: opts.signal } : {}),
       });
-      const hash = hashTicket(base.ticket);
-      this.directTicketActors.set(hash, { sessionId, actor, expiresAt: base.expiresAt + 5_000 });
-      const reg = await this.ipc.mediaTicketRegister(
+      if (!this.tickets.has(hash)) throw new ComputerError(409, "session_stopped", "Stream ticket was revoked");
+      const registering = this.ipc.mediaTicketRegister(
         {
           ticketHash: hash,
           sessionId,
@@ -916,6 +970,12 @@ export class MediaBroker {
         },
         opts?.signal,
       );
+      this.directTicketActors.set(hash, { sessionId, actor, expiresAt: base.expiresAt + 5_000, registering });
+      const reg = await registering;
+      const entry = this.directTicketActors.get(hash);
+      if (!entry || !this.tickets.has(hash))
+        throw new ComputerError(409, "session_stopped", "Stream ticket was revoked");
+      delete entry.registering;
       if (reg.candidates.length > 0) {
         this.directCandidates = reg.candidates;
       }
@@ -926,6 +986,7 @@ export class MediaBroker {
         ...(directCandidates.length > 0 ? { directCandidates } : {}),
       };
     } catch {
+      if (!this.tickets.has(hash)) throw new ComputerError(409, "session_stopped", "Stream ticket was revoked");
       // Never block viewer startup if direct Rust WS probe setup fails; fall back seamlessly to Host wsPath.
       return { ...base, fallbackWsPath: base.wsPath };
     }
@@ -941,6 +1002,8 @@ export class MediaBroker {
       return null;
     }
     this.tickets.delete(hash); // Single-use: consume immediately
+    const session = this.coordinator.getSessionFast(sessionId);
+    if (session?.targetId !== entry.targetId || session.state === "closed" || session.state === "stopped") return null;
     if (entry.expiresAt <= this.now() || entry.sessionId !== sessionId) return null;
     if (entry.deviceGrantId) {
       const live = this.devices.liveGrant(entry.deviceGrantId);
@@ -1265,6 +1328,7 @@ export class MediaBroker {
     if (!parsed.success) return;
     void this.dispatchStreamControl(sessionId, parsed.data, actor, subscriber, (reply) => {
       if (ws.readyState !== WebSocket.OPEN) return;
+      if (reply.type === "live.audio.output" && ws.bufferedAmount >= WS_QUEUE_BYTES) return;
       ws.send(
         encodeComputerStreamPacket(COMPUTER_STREAM_PACKET_CONTROL, textEncoder.encode(JSON.stringify(reply))),
         () => {},
@@ -1281,6 +1345,31 @@ export class MediaBroker {
     subscriber: SessionSubscriber,
     send: (reply: ComputerControlEnvelope) => void,
   ): Promise<void> {
+    if (
+      envelope.type === "live.audio.open" ||
+      envelope.type === "live.audio.close" ||
+      envelope.type === "live.audio.input"
+    ) {
+      const { channelId, liveRunId } = envelope;
+      if (envelope.type === "live.audio.open") {
+        try {
+          subscriber.liveAudio?.close();
+          delete subscriber.liveAudio;
+          subscriber.liveAudio = this.coordinator.openLiveAudio(sessionId, liveRunId, channelId, actor, send);
+          send({ type: "live.audio.state", channelId, liveRunId, state: "ready" });
+        } catch {
+          send({ type: "live.audio.state", channelId, liveRunId, state: "denied" });
+        }
+      } else if (subscriber.liveAudio?.channelId === channelId && subscriber.liveAudio.liveRunId === liveRunId) {
+        if (envelope.type === "live.audio.input") subscriber.liveAudio.push(envelope.seq, envelope.pcm16);
+        else {
+          subscriber.liveAudio.close();
+          delete subscriber.liveAudio;
+        }
+      }
+      return Promise.resolve();
+    }
+    if (envelope.type === "live.audio.output" || envelope.type === "live.audio.state") return Promise.resolve();
     if (envelope.type === "stream.telemetry") {
       this.applyDirectLimit(sessionId, subscriber, envelope);
       return Promise.resolve();
@@ -1405,6 +1494,7 @@ export class MediaBroker {
       const sess = this.coordinator.getSessionFast(sessionId);
       fanout = {
         sessionId,
+        targetId: sess?.targetId ?? null,
         streamId: null,
         opening: null,
         unsubscribeMedia: null,
@@ -1435,6 +1525,7 @@ export class MediaBroker {
         }
       }
       const liveSession = await this.coordinator.refreshSessionTarget(sessionId);
+      if (this.fanouts.get(sessionId) !== fanout) throw new ComputerError(409, "session_stopped", "Stream was revoked");
       const rate = computerStreamRate(liveSession.qualityPreset, settings);
       const captureSize = computerCaptureSize(
         liveSession.target.bounds,
@@ -1455,6 +1546,10 @@ export class MediaBroker {
         },
         options?.signal,
       );
+      if (this.fanouts.get(sessionId) !== fanout || liveSession.targetId !== fanout.targetId) {
+        void this.ipc.closeStream({ streamId: opened.streamId }).catch(() => {});
+        throw new ComputerError(409, "live_target_changed", "The shared target changed during stream setup.");
+      }
       fanout.streamId = opened.streamId;
       this.coordinator.registerSessionStream(
         sessionId,
@@ -1578,6 +1673,9 @@ export class MediaBroker {
       ...(signal ? { signal } : {}),
     });
 
+    this.coordinator.assertSessionViewable(this.coordinator.getSession(sessionId, actor), actor);
+    if (this.fanouts.get(sessionId)?.streamId !== streamId)
+      throw new ComputerError(409, "session_stopped", "Stream was revoked");
     const policy: "lan_only" | "public_direct" | "managed_turn_relay_only" = turn
       ? "managed_turn_relay_only"
       : publicDirect
@@ -1670,6 +1768,7 @@ export class MediaBroker {
         signal,
       );
       if (entry.closed) {
+        void this.ipc.mediaRtcClose({ peerId, reason: "session_closed" }, AbortSignal.timeout(1_500)).catch(() => {});
         throw new ComputerError(503, "webrtc_disconnected", "WebRTC negotiation ended before the answer");
       }
       return {
@@ -2242,6 +2341,7 @@ export class MediaBroker {
       const sess = this.coordinator.getSessionFast(sessionId);
       fanout = {
         sessionId,
+        targetId: sess?.targetId ?? null,
         streamId: null,
         opening: null,
         unsubscribeMedia: null,
@@ -2387,6 +2487,8 @@ export class MediaBroker {
   }
 
   private detachSubscriber(sessionId: string, subscriber: SessionSubscriber): void {
+    subscriber.liveAudio?.close();
+    delete subscriber.liveAudio;
     const fanout = this.fanouts.get(sessionId);
     if (!fanout?.subscribers.delete(subscriber)) return;
     if (fanout.streamId && fanout.subscribers.size > 0) {
@@ -2447,6 +2549,7 @@ export class MediaBroker {
       this.coordinator.unregisterSessionStream(fanout.sessionId);
       for (const sub of [...fanout.subscribers]) {
         fanout.subscribers.delete(sub);
+        sub.liveAudio?.close();
         sub.close(1001, "Host shutting down");
       }
       if (streamId && this.ipc.isConnected()) {

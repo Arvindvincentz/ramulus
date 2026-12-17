@@ -1469,8 +1469,39 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
     if (url.pathname === "/api/computer/targets") {
       return Response.json([remoteSession.target]);
     }
+    if (url.pathname === "/api/computer/sessions/cs-remote-1/live-loop/instruction" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      expect(body).toMatchObject({ liveRunId: "run-remote", commandId: "instruction-remote", text: "Explain" });
+      return Response.json({
+        sessionId: remoteSession.id,
+        liveRunId: body.liveRunId,
+        running: true,
+        state: "listening",
+        requestedProvider: "open_vlm",
+        effectiveProvider: "open_vlm",
+        model: "example",
+        degradedReason: null,
+        startedAt: Date.now(),
+        lastFrameSeq: 1,
+        framesSent: 1,
+        audioChunksSent: 0,
+        actionsExecuted: 0,
+        lastTranscript: null,
+        lastError: null,
+        instructionsSent: 1,
+      });
+    }
     if (url.pathname === "/api/computer/sessions" && init?.method === "POST") {
       return Response.json({ ...remoteSession, id: "cs-remote-2" }, { status: 201 });
+    }
+    if (url.pathname === "/api/computer/sessions/cs-remote-1/emergency-stop") {
+      const { requestId } = JSON.parse(String(init?.body));
+      return Response.json({
+        requestId,
+        sessionId: requestId === "mismatch" ? "different" : "cs-remote-1",
+        state: "stopped",
+        stoppedCount: 1,
+      });
     }
     if (url.pathname === "/api/computer/sessions/cs-remote-1/clipboard" && (!init?.method || init.method === "GET")) {
       return Response.json({
@@ -1516,6 +1547,24 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
   expect(remoteTargets).toHaveLength(1);
   expect(remoteTargets[0]!.label).toBe("Studio Display");
 
+  expect(await scopedComp!.emergencyStop(scopedSess.id, "stop", undefined, "request-1")).toEqual({
+    sessionId: scopedSess.id,
+    requestId: "request-1",
+    state: "stopped",
+    stoppedCount: 1,
+  });
+  const invalid = await store.client.computer.emergencyStop(scopedSess.id, "stop", undefined, "mismatch");
+  expect(invalid.state).toBe("unconfirmed");
+  expect(invalid.sessionId).toBeUndefined();
+  for (const bad of ["all", "%61ll", ""]) {
+    const invalidId = scopedSess.id.replace("~cs-remote-1", `~${bad}`);
+    await expect(scopedComp!.emergencyStop(invalidId, "stop")).rejects.toThrow();
+  }
+  expect(remoteCalls.filter((p) => p.endsWith("/emergency-stop"))).toEqual([
+    "POST /api/computer/sessions/cs-remote-1/emergency-stop",
+    "POST /api/computer/sessions/cs-remote-1/emergency-stop",
+  ]);
+  expect(localCalls.some((p) => p.endsWith("/emergency-stop"))).toBe(false);
   const openedViaScoped = await scopedComp!.openSession("display:2");
   expect(openedViaScoped.id).toContain("~cs-remote-2");
   expect(localCalls).not.toContain("/api/computer/sessions");
@@ -1537,6 +1586,12 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
   expect(remoteCalls).toContain("POST /api/computer/sessions/cs-remote-1/clipboard");
   expect(remoteCalls).toContain("GET /api/computer/sessions/cs-remote-1/clipboard");
   expect(localCalls).not.toContain("/api/computer/sessions/cs-remote-1/clipboard");
+  const input = { liveRunId: "run-remote", commandId: "instruction-remote", text: "Explain" };
+  for (const target of [scopedComp!, store.client.computer]) {
+    const sent = await target.sendLiveInstruction!(scopedSess.id, input);
+    expect(sent).toMatchObject({ sessionId: scopedSess.id, liveRunId: input.liveRunId, instructionsSent: 1 });
+  }
+  expect(localCalls.some((path) => path.includes("/live-loop/instruction"))).toBe(false);
 });
 
 it("supports remoteOnly mode without local 401 leakage, routes fallbacks to primary remote, exposes safe summary fields, and manages aliases across re-pairs", async () => {

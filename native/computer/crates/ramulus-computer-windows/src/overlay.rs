@@ -370,6 +370,7 @@ pub fn send_command_default(cmd: OverlayCommand) {
 /// suppression so Guide-mode annotations still paint).
 pub fn upsert_annotations(
     session_id: String,
+    target: Option<ramulus_computer_overlay::AnnotationTarget>,
     geometry_epoch: u32,
     items: Vec<ramulus_computer_overlay::LiveAnnotation>,
     replace: bool,
@@ -396,6 +397,7 @@ pub fn upsert_annotations(
         let _ = tx.try_send(OverlayMsg::Cmd(KeyedOverlayCommand {
             key: key.clone(),
             cmd: OverlayCommand::UpsertAnnotations {
+                target,
                 session_id: key,
                 geometry_epoch,
                 items,
@@ -425,6 +427,7 @@ pub fn upsert_annotations(
                 OverlayMsg::Cmd(KeyedOverlayCommand {
                     key: key.clone(),
                     cmd: OverlayCommand::UpsertAnnotations {
+                        target,
                         session_id: key.clone(),
                         geometry_epoch,
                         items,
@@ -1225,7 +1228,18 @@ fn composite_dirty(map: &RenderMap) -> Option<DirtyRect> {
             if rs.core.cfg.enabled && rs.core.annotations.has_active() {
                 let snapshot = rs.core.annotations.snapshot();
                 if !snapshot.is_empty() {
-                    ramulus_computer_overlay::paint_annotations(&mut surf.pixmap, &snapshot, w as f32, h as f32, 1.0);
+                    let origin = (screen.virt_x as f64, screen.virt_y as f64);
+                    let frame = rs.core.annotation_target.map_or_else(
+                        || ramulus_computer_overlay::ScreenFrame::new(origin.0, origin.1, w as f64, h as f64),
+                        |target| target.frame,
+                    );
+                    ramulus_computer_overlay::paint_annotations_in_frame(
+                        &mut surf.pixmap,
+                        &snapshot,
+                        frame,
+                        origin,
+                        1.0,
+                    );
                 }
             }
             ramulus_computer_overlay::paint_cursor(

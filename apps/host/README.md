@@ -199,6 +199,24 @@ Raw Computer input is accepted only from the actor holding the current lease for
 
 Computer sessions bind to existing targets. The Host never allocates a screen, moves a window on session open, or restores an unavailable target onto another display. See [target selection and upgrades](../../docs/en/architecture/computer-control.md#target-selection-and-upgrades).
 
+Computer Live sends an explicit `displayId: null` when a native window frame has no display anchor. On macOS the Host reuses the driver’s permission check before capture and Live startup. Missing screen access returns `computer_permissions_required`. Only an older driver that lacks the frame method uses the compatibility capture path. A rejected capture does not trigger another screenshot request.
+
+For an action or annotation that specifies an observed frame, the Host checks the sequence, target geometry and 15-second lifetime before dispatch. After a stale-frame rejection, recheck the target and obtain a current frame. The Host consumes these checks before invoking native accessibility tools.
+
+Emergency stop targets one session or all open sessions on that Host within the operator’s grant. A stop request may include a `requestId` of 1–128 characters. The response then includes the same request ID, the native `sessionId` or `all`, and a `state` of `stopped` or `unconfirmed`. A count alone cannot confirm revocation. Use the same ID only for a retry within the current Host process. A new stop after manual resumption requires a new ID. Older clients still receive `stoppedCount` alone.
+
+Emergency stop invalidates outstanding media tickets, disconnects viewers and blocks new inspections, waits and captures. The session status stays available. An operator can resume the session and explicitly start a new Live run.
+
+Live status identifies the active run, provider and any fallback. In Standard mode, a human operator sends a text instruction or final transcript with a single protected image. The Host checks the workspace, Agent, target, owner, image capability and run before preparing the attachment and again before native dispatch. The image becomes part of the conversation. Command receipts cover admission. Delivery and first response have independent counters. A running turn uses steering, so a late correction cannot silently enter the follow-up queue.
+
+For a protected turn the Host keeps the title derived from the user's text. It skips a separate native title-generation request that could include the image. The new-frame count measures images handed to the Agent. Native runtimes can include earlier images when they send conversation history to their provider.
+
+When a mask applies, inspection and post-action observations omit accessibility elements that intersect the mask or lack reliable bounds. A text area can contain an entire document. Unfiltered diffs and observations are withheld. Use individual actions on visible controls. The Host rejects batch and script execution on those targets with `blackout_blocked` because their results can contain arbitrary window text. Protected recordings require the driver's `protectedRecording` capability.
+
+Realtime setup waits for the provider's acknowledgement. One authenticated Computer connection for the initiating operator can subscribe to model speech and supply 16 kHz mono PCM16. The OpenAI adapter converts it to 24 kHz. Dictation session metadata alone grants no Computer rights. An interruption cancels previous model actions and clears playback while the correction continues. Manual takeover requires a human resume. Emergency stop retires the run. Resuming the desktop after emergency stop requires a separate Live start to share again.
+
+Live actions use an automated lease. Only a human can authorize Act or change targets. A target change revokes previous viewers and returns the Workbench to Guide. On transfer, background steering checks the original Agent, running turn and background-capable window. A successful transfer on its own records no task completion.
+
 Computer recording requires control permission. The Host serializes access to the daemon's recorder and derives the source from the authorized session. A macOS driver must advertise `targetedRecording` and identify the exact display or window owner. An unavailable target fails closed. Emergency stop and session close finalize the MP4. Graceful Host shutdown also waits briefly for finalization. When a targeted recording specifies an MP4 filename, the Host delivers the movie and clears its temporary manifest. Directory output retains the manifest.
 
 WebRTC video requires a daemon that advertises H.264. Lossless-only daemons use the binary WebSocket or HTTP media stream with automatic transport selection. Window inspection requires a verified window owner and returns an error when the owner cannot be identified. On Linux and Windows, the window snapshot reports PNG even when the caller requests JPEG.

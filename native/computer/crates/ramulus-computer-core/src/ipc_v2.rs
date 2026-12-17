@@ -89,6 +89,9 @@ pub struct DaemonMediaCapabilities {
 pub struct DaemonCapabilities {
     #[serde(default)]
     pub targeted_recording: bool,
+    /// Targeted video passes through the same privacy policy as preview.
+    #[serde(default)]
+    pub protected_recording: bool,
     #[serde(default)]
     pub pointer_shape: bool,
     #[serde(default)]
@@ -103,6 +106,8 @@ pub struct DaemonCapabilities {
     pub global_kill_switch: bool,
     #[serde(default)]
     pub ai_vision_tap: bool,
+    #[serde(default)]
+    pub scoped_vision_frames: bool,
     #[serde(default)]
     pub ax_prune_v2: bool,
 }

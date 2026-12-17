@@ -961,6 +961,7 @@ export function assembleLocalMacApp(
     process.env.RAMULUS_DESKTOP_BUNDLE_OUT?.trim() || join(desktopRoot, "dist", `mac-${process.arch}`),
   );
   const appPath = join(outBase, "Ramulus.app");
+  const previousSigning = inspectBundleSigningRequirement(appPath);
   rmSync(appPath, { recursive: true, force: true });
   mkdirSync(outBase, { recursive: true });
   cpSync(electronApp, appPath, { recursive: true, verbatimSymlinks: true });
@@ -1077,6 +1078,7 @@ export function assembleLocalMacApp(
   const resolvedSigning = resolveMacSigningIdentity({
     env: process.env,
     platform: process.platform,
+    previousRequirement: previousSigning?.designatedRequirement,
     matchingTeamId: installedSigning?.developerIdTeamId ?? undefined,
   });
   const entitlementsPath = resolve(desktopRoot, "build/entitlements.mac.plist");
@@ -1099,7 +1101,7 @@ export function assembleLocalMacApp(
       installedSigning.designatedRequirement !== signed.designatedRequirement
     ) {
       console.warn(
-        `[bundle-computer] warning: local bundle Designated Requirement differs from installed ${installedAppPath}; replacing it will invalidate existing macOS TCC grants until re-authorized. Set APPLE_SIGNING_IDENTITY to match if you want to preserve grants.`,
+        `[bundle-computer] Local signing differs from ${installedAppPath}. macOS may request permission when switching builds. Use a consistent signing identity for both when possible.`,
       );
     }
     result = {

@@ -1873,6 +1873,16 @@ describe("Direct Rust WS candidate racing & Relay HTTP control-batch (T10/T11)",
         if (path === ComputerRoutes.liveLoopStart("cs-1") && init?.method === "POST") {
           return Response.json({ ...baseLoopStatus, requestedProvider: body.provider ?? "auto" });
         }
+        if (path === ComputerRoutes.liveLoopInstruction("cs-1") && init?.method === "POST") {
+          return Response.json({
+            ...baseLoopStatus,
+            liveRunId: body.liveRunId,
+            framesCaptured: 5,
+            framesDropped: 2,
+            instructionsSent: 1,
+            firstFeedbackMs: 45,
+          });
+        }
         if (path === ComputerRoutes.liveLoopStatus("cs-1") && (init?.method ?? "GET") === "GET") {
           return Response.json(baseLoopStatus);
         }
@@ -1907,6 +1917,22 @@ describe("Direct Rust WS candidate racing & Relay HTTP control-batch (T10/T11)",
     const status = await client.getLiveLoopStatus!("cs-1");
     expect(status.framesSent).toBe(3);
     expect(status.actionsExecuted).toBe(1);
+    expect(status.liveRunId).toBeUndefined();
+    const liveInput = { liveRunId: "run-one", commandId: "live-instruction-1", text: "Move the legend" };
+    const accepted = await client.sendLiveInstruction!("cs-1", liveInput);
+    expect(accepted).toMatchObject({
+      liveRunId: "run-one",
+      framesCaptured: 5,
+      framesSent: 3,
+      framesDropped: 2,
+      instructionsSent: 1,
+      firstFeedbackMs: 45,
+    });
+    expect(calls.at(-1)).toMatchObject({
+      path: ComputerRoutes.liveLoopInstruction("cs-1"),
+      method: "POST",
+      body: liveInput,
+    });
 
     const stopped = await client.stopLiveLoop!("cs-1");
     expect(stopped.running).toBe(false);

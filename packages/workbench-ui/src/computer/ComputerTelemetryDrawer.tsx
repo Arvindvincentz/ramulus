@@ -8,18 +8,19 @@ import { useShell } from "../shell/context.ts";
 
 export interface LoopTelemetrySummary {
   count: number;
+  failures: number;
   p50Ms: number;
   p95Ms: number;
   avgMs: number;
   stages: {
-    capture: number;
-    blackout: number;
-    encode: number;
-    llm_ttft: number;
-    safety_wait: number;
-    ipc: number;
-    inject: number;
-    settle: number;
+    capture: number | null;
+    blackout: number | null;
+    encode: number | null;
+    llm_ttft: number | null;
+    safety_wait: number | null;
+    ipc: number | null;
+    inject: number | null;
+    settle: number | null;
     total: number;
   };
 }
@@ -38,38 +39,19 @@ function meanOf(values: readonly number[]): number {
 }
 
 export function summarizeLoopTelemetry(entries: readonly ComputerLoopTelemetryEntry[]): LoopTelemetrySummary {
-  if (entries.length === 0) {
-    return {
-      count: 0,
-      p50Ms: 0,
-      p95Ms: 0,
-      avgMs: 0,
-      stages: {
-        capture: 0,
-        blackout: 0,
-        encode: 0,
-        llm_ttft: 0,
-        safety_wait: 0,
-        ipc: 0,
-        inject: 0,
-        settle: 0,
-        total: 0,
-      },
-    };
-  }
-
   const totals = entries.map((e) => e.totalStepMs).sort((a, b) => a - b);
-  const pickAvg = (extract: (e: ComputerLoopTelemetryEntry) => number | undefined): number => {
+  const pickAvg = (extract: (e: ComputerLoopTelemetryEntry) => number | undefined): number | null => {
     const vals: number[] = [];
     for (const entry of entries) {
       const v = extract(entry);
       if (typeof v === "number" && Number.isFinite(v) && v >= 0) vals.push(v);
     }
-    return meanOf(vals);
+    return vals.length ? meanOf(vals) : null;
   };
 
   return {
     count: entries.length,
+    failures: entries.filter((e) => !["ok", "sent", "confirmed"].includes(e.outcome)).length,
     p50Ms: percentile(totals, 0.5),
     p95Ms: percentile(totals, 0.95),
     avgMs: meanOf(totals),
@@ -87,7 +69,8 @@ export function summarizeLoopTelemetry(entries: readonly ComputerLoopTelemetryEn
   };
 }
 
-function formatMs(ms: number): string {
+function formatMs(ms: number | null): string {
+  if (ms === null) return "—";
   if (!Number.isFinite(ms) || ms <= 0) return "0.0 ms";
   if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
   return `${ms.toFixed(1)} ms`;
@@ -176,6 +159,10 @@ export function ComputerTelemetryDrawer({
               <b>{summary.count}</b>
             </div>
             <div>
+              <small>{t("computer.liveStats.failureRate")}</small>
+              <b>{Math.round((summary.failures / summary.count) * 1000) / 10}%</b>
+            </div>
+            <div>
               <small>{t("computer.loopTelemetry.kpi.p50")}</small>
               <b>{formatMs(summary.p50Ms)}</b>
             </div>
@@ -195,8 +182,8 @@ export function ComputerTelemetryDrawer({
             </div>
             {STAGE_KEYS.map((stageKey) => {
               const ms = summary.stages[stageKey];
-              const pct = Math.min(100, Math.round((ms / scaleMax) * 100));
-              const warn = stageKey === "total" ? ms >= 1500 : ms >= 350;
+              const pct = Math.min(100, Math.round(((ms ?? 0) / scaleMax) * 100));
+              const warn = ms !== null && (stageKey === "total" ? ms >= 1500 : ms >= 350);
               return (
                 <div key={stageKey} className="comp-diag-row comp-loop-stage-row">
                   <span>{t(`computer.loopTelemetry.stage.${stageKey}`)}</span>
