@@ -28,6 +28,8 @@ export const RemoteAccessConfigUpdate = z.object({
   lanOrigin: z.string().trim().max(512).nullable().optional(),
   tailscaleOrigin: z.string().trim().max(512).nullable().optional(),
   relayMode: RelayMode.optional(),
+  /** Dismiss first-use setup without disabling a concurrently configured Relay. */
+  declineRelaySetup: z.literal(true).optional(),
   allowNatTraversal: z.boolean().optional(),
   relayUrl: z.string().trim().max(512).nullable().optional(),
   relayRegistrationToken: z.string().trim().max(256).nullable().optional(),
@@ -39,6 +41,8 @@ export type RemoteAccessConfigUpdate = z.infer<typeof RemoteAccessConfigUpdate>;
 
 export const RelayProvisionInput = z.object({
   relayMode: z.enum(["official", "self_hosted"]),
+  /** Only provision the managed default while first-use setup is still pending. */
+  onlyIfPending: z.literal(true).optional(),
   relayUrl: z.string().trim().max(512).nullable().optional(),
   enrollmentKey: z.string().trim().max(256).nullable().optional(),
 });
@@ -111,6 +115,8 @@ export const RemoteAccessStatus = z.object({
   relay: RelayRuntimeStatus.optional(),
   /** Whether the official managed Relay service is enabled/live on this Host. */
   officialRelayAvailable: z.boolean().optional(),
+  /** Only an affirmative value permits default enrollment on confirmed pairing. */
+  relaySetupPending: z.boolean().optional(),
 });
 export type RemoteAccessStatus = z.infer<typeof RemoteAccessStatus>;
 

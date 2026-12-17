@@ -6279,6 +6279,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
   };
 
   let fixtureRemoteAccess: RemoteAccessStatus = {
+    relaySetupPending: true,
     config: {
       lanEnabled: true,
       lanOrigin: null,
@@ -7144,6 +7145,12 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       const nextLanEnabled = patch.lanEnabled ?? prev.lanEnabled;
       fixtureRemoteAccess = {
         ...fixtureRemoteAccess,
+        relaySetupPending: Boolean(
+          fixtureRemoteAccess.relaySetupPending &&
+            !patch.declineRelaySetup &&
+            patch.relayMode === undefined &&
+            patch.relayUrl === undefined,
+        ),
         config: {
           lanEnabled: nextLanEnabled,
           lanOrigin: patch.lanOrigin !== undefined ? patch.lanOrigin : prev.lanOrigin,
@@ -7182,6 +7189,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         .replace(/\/v1\/relay$/i, "");
       fixtureRemoteAccess = {
         ...fixtureRemoteAccess,
+        relaySetupPending: false,
         config: {
           ...fixtureRemoteAccess.config,
           relayMode: input.relayMode,

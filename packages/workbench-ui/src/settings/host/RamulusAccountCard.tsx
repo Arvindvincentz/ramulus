@@ -57,6 +57,7 @@ import {
   openCloudSignInDialog,
   startCloudOAuthProvider,
 } from "./CloudSignInDialog.tsx";
+import { canOfferDefaultRelay, hasRelayRoute, primeRemoteAccessStatus } from "./remote-access-resource.ts";
 
 function readPendingDeviceCode(): string {
   try {
@@ -1477,7 +1478,27 @@ export function CloudHostFleetBanner({ onPaired }: { onPaired?: ((hostId: string
     setError(null);
     setEnablingRelay(true);
     try {
-      await api.host.client.provisionRelay({ relayMode: "official" });
+      // The directory can lag behind local changes, especially during reconnection.
+      const current = await api.host.client.getRemoteAccess?.();
+      if (
+        !current ||
+        current.config.relayMode !== "off" ||
+        current.config.relayUrl ||
+        current.envLocked.relay ||
+        current.officialRelayAvailable === false
+      ) {
+        api.openSettings("host");
+        return;
+      }
+      const next = await api.host.client.provisionRelay({
+        relayMode: "official",
+        ...(canOfferDefaultRelay(api.host, current) ? { onlyIfPending: true } : {}),
+      });
+      primeRemoteAccessStatus(api.host, next);
+      if (next.config.relayMode !== "official" || !hasRelayRoute(next)) {
+        setError(t("remoteAccess.relayStatusError"));
+        return;
+      }
       void api.host.client.refreshCloudAccount?.().catch(() => {});
       await refreshCloudDirectoryAndHeal(api.host);
       api.overlays.toast(t("cloudAccount.reachabilityDoneRelay"), { kind: "ok" });

@@ -9,6 +9,7 @@ import {
   type CloudProvidersDiscovery,
   type CloudSessionTokens,
   DEFAULT_CLOUD_CONTROL_PLANE_URL,
+  type RemoteAccessStatus,
   ramulusSiteUrl,
 } from "@ramulus/core";
 import { type FormEvent, type MouseEvent as RMouseEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -38,6 +39,8 @@ import {
 } from "../../ui/Wizard.tsx";
 
 import { GitHubMark, GoogleMark } from "./cloud-signin-lazy.tsx";
+
+import { canOfferDefaultRelay, hasRelayRoute, primeRemoteAccessStatus } from "./remote-access-resource.ts";
 
 export { GitHubMark, GoogleMark };
 
@@ -429,43 +432,79 @@ function hasReachableRemoteChannel(status: {
   return hasRelay || hasLan || hasTailscale;
 }
 
+function reachabilitySetup(api: ShellApi, status: RemoteAccessStatus) {
+  if (hasReachableRemoteChannel(status) || status.config.relayConfigured) return null;
+  const pending = canOfferDefaultRelay(api.host, status);
+  // An explicit off choice must survive later sign-ins. Legacy Hosts keep explicit setup.
+  if (status.relaySetupPending === false && status.officialRelayAvailable !== false && !status.envLocked.relay)
+    return null;
+  const offerRelay =
+    pending ||
+    (status.relaySetupPending === undefined &&
+      status.config.relayMode === "off" &&
+      !status.config.relayUrl &&
+      !status.envLocked.relay &&
+      status.officialRelayAvailable !== false &&
+      Boolean(api.host.client.provisionRelay));
+  return { pending, offerRelay };
+}
+
+type ReachabilitySetup = NonNullable<ReturnType<typeof reachabilitySetup>>;
+
 export async function maybePromptPostBindReachability(api: ShellApi): Promise<boolean> {
   if (isRemoteOnlyPlatform(api.platform) || !api.host.client.getRemoteAccess) return false;
   try {
     const status = await api.host.client.getRemoteAccess();
-    if (hasReachableRemoteChannel(status)) return false;
-    openPostBindReachabilityDialog(api);
+    const setup = reachabilitySetup(api, status);
+    if (!setup) return false;
+    openPostBindReachabilityDialog(api, setup);
     return true;
   } catch {
     return false;
   }
 }
 
-function PostBindReachabilityFlow({ close }: { close: () => void }) {
+function PostBindReachabilityFlow({ close, setup }: { close: () => void; setup: ReachabilitySetup }) {
   const api = useShell();
   const t = useT();
-  const [choice, setChoice] = useState<"relay" | "lan" | "later">("relay");
+  const [choice, setChoice] = useState<"relay" | "lan" | "later">(setup.offerRelay ? "relay" : "lan");
   const [busy, setBusy] = useState(false);
+  const [checkRelay, setCheckRelay] = useState(false);
   const [doneKind, setDoneKind] = useState<"relay" | "lan" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleApply = async () => {
-    if (choice === "later") {
-      close();
-      return;
-    }
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
       if (choice === "relay" && api.host.client.provisionRelay) {
-        await api.host.client.provisionRelay({ relayMode: "official" });
+        const next = checkRelay
+          ? await api.host.client.getRemoteAccess?.()
+          : await api.host.client.provisionRelay({
+              relayMode: "official",
+              ...(setup.pending ? { onlyIfPending: true } : {}),
+            });
+        if (next) primeRemoteAccessStatus(api.host, next);
+        if (!next || next.config.relayMode !== "official" || !hasRelayRoute(next)) {
+          setCheckRelay(true);
+          setError(t("remoteAccess.relayStatusError"));
+          return;
+        }
         void api.host.client.refreshCloudAccount?.().catch(() => {});
         setDoneKind("relay");
       } else if (choice === "lan" && api.host.client.updateRemoteAccess) {
-        await api.host.client.updateRemoteAccess({ lanEnabled: true });
+        const next = await api.host.client.updateRemoteAccess({
+          lanEnabled: true,
+          ...(setup.pending ? { declineRelaySetup: true } : {}),
+        });
+        primeRemoteAccessStatus(api.host, next);
         void api.host.client.refreshCloudAccount?.().catch(() => {});
         setDoneKind("lan");
       } else {
+        if (setup.pending && api.host.client.updateRemoteAccess) {
+          primeRemoteAccessStatus(api.host, await api.host.client.updateRemoteAccess({ declineRelaySetup: true }));
+        }
         close();
       }
     } catch (err) {
@@ -474,6 +513,33 @@ function PostBindReachabilityFlow({ close }: { close: () => void }) {
       setBusy(false);
     }
   };
+
+  if (checkRelay && !doneKind) {
+    return (
+      <div className="wiz-form">
+        <WizardStep stepKey="relay-retry">
+          <WizardHead title={t("cloudAccount.reachabilityRelayTitle")} />
+          {error ? (
+            <div className="rm-acct-alert" role="alert">
+              {error}
+            </div>
+          ) : null}
+        </WizardStep>
+        <WizardFooter
+          cancelLabel={t("set.host")}
+          cancelDisabled={busy}
+          onCancel={() => {
+            close();
+            api.openSettings("host");
+          }}
+          primaryLabel={t("common.retry")}
+          primaryType="button"
+          primaryDisabled={busy}
+          onPrimary={() => void handleApply()}
+        />
+      </div>
+    );
+  }
 
   if (doneKind) {
     return (
@@ -512,19 +578,23 @@ function PostBindReachabilityFlow({ close }: { close: () => void }) {
           </div>
         ) : null}
         <WizardOptionGroup label={t("cloudAccount.reachabilityTitle")}>
-          <WizardOptionCard
-            icon="globe"
-            title={t("cloudAccount.reachabilityRelayTitle")}
-            description={t("cloudAccount.reachabilityRelayDesc")}
-            badge={t("cloudAccount.recommendedBadge")}
-            selected={choice === "relay"}
-            onSelect={() => setChoice("relay")}
-          />
+          {setup.offerRelay ? (
+            <WizardOptionCard
+              icon="globe"
+              title={t("cloudAccount.reachabilityRelayTitle")}
+              description={t("cloudAccount.reachabilityRelayDesc")}
+              badge={t("cloudAccount.recommendedBadge")}
+              selected={choice === "relay"}
+              disabled={busy}
+              onSelect={() => setChoice("relay")}
+            />
+          ) : null}
           <WizardOptionCard
             icon="server"
             title={t("cloudAccount.reachabilityLanTitle")}
             description={t("cloudAccount.reachabilityLanDesc")}
             selected={choice === "lan"}
+            disabled={busy}
             onSelect={() => setChoice("lan")}
           />
           <WizardOptionCard
@@ -532,6 +602,7 @@ function PostBindReachabilityFlow({ close }: { close: () => void }) {
             title={t("cloudAccount.reachabilityLaterTitle")}
             description={t("cloudAccount.reachabilityLaterDesc")}
             selected={choice === "later"}
+            disabled={busy}
             onSelect={() => setChoice("later")}
           />
         </WizardOptionGroup>
@@ -539,6 +610,7 @@ function PostBindReachabilityFlow({ close }: { close: () => void }) {
       <WizardFooter
         cancelLabel={t("common.cancel")}
         onCancel={close}
+        cancelDisabled={busy}
         primaryLabel={
           choice === "later"
             ? t("wizard.done")
@@ -554,8 +626,8 @@ function PostBindReachabilityFlow({ close }: { close: () => void }) {
   );
 }
 
-export function openPostBindReachabilityDialog(api: ShellApi): void {
-  api.overlays.dialog((close) => <PostBindReachabilityFlow close={close} />, {
+function openPostBindReachabilityDialog(api: ShellApi, setup: ReachabilitySetup): void {
+  api.overlays.dialog((close) => <PostBindReachabilityFlow close={close} setup={setup} />, {
     title: api.t("cloudAccount.title"),
     cls: "wiz",
   });
@@ -589,7 +661,8 @@ function CloudSignInDialogBody({
     }
   };
 
-  const [phase, setPhase] = useState<"signin" | "reachability" | "hosts">("signin");
+  const [phase, setPhase] = useState<"signin" | "hosts">("signin");
+  const [setup, setSetup] = useState<ReachabilitySetup | null>(null);
   const [connectingId, setConnectingId] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
 
@@ -605,8 +678,9 @@ function CloudSignInDialogBody({
       if (!isRemoteOnly && api.host.client.getRemoteAccess) {
         try {
           const st = await api.host.client.getRemoteAccess();
-          if (!hasReachableRemoteChannel(st)) {
-            setPhase("reachability");
+          const next = reachabilitySetup(api, st);
+          if (next) {
+            setSetup(next);
             return;
           }
         } catch {
@@ -640,8 +714,8 @@ function CloudSignInDialogBody({
     }
   };
 
-  if (phase === "reachability") {
-    return <PostBindReachabilityFlow close={close} />;
+  if (setup) {
+    return <PostBindReachabilityFlow close={close} setup={setup} />;
   }
 
   if (phase === "hosts") {

@@ -81,6 +81,7 @@ interface StoredRemoteAccessConfig {
   lanOrigin: string | null;
   tailscaleOrigin: string | null;
   relayMode: RelayMode;
+  relayChoiceMade: boolean;
   allowNatTraversal: boolean;
   relayUrl: string | null;
   relayWebAppUrl: string | null;
@@ -705,6 +706,7 @@ export class RemoteAccessService {
       lanOrigin: null,
       tailscaleOrigin: null,
       relayMode: "off",
+      relayChoiceMade: false,
       allowNatTraversal: true,
       relayUrl: null,
       relayWebAppUrl: null,
@@ -728,6 +730,8 @@ export class RemoteAccessService {
         lanOrigin: typeof parsed.lanOrigin === "string" ? parsed.lanOrigin : null,
         tailscaleOrigin: typeof parsed.tailscaleOrigin === "string" ? parsed.tailscaleOrigin : null,
         relayMode,
+        // Older records cannot distinguish an explicit opt-out from the old default.
+        relayChoiceMade: parsed.relayChoiceMade !== false,
         allowNatTraversal: parsed.allowNatTraversal === undefined || parsed.allowNatTraversal === true,
         relayUrl: typeof parsed.relayUrl === "string" ? parsed.relayUrl : null,
         relayWebAppUrl: typeof parsed.relayWebAppUrl === "string" ? parsed.relayWebAppUrl : null,
@@ -735,7 +739,7 @@ export class RemoteAccessService {
         pushEnabled: typeof parsed.pushEnabled === "boolean" ? parsed.pushEnabled : defaults.pushEnabled,
       };
     } catch {
-      return this.defaultStored();
+      return { ...this.defaultStored(), relayChoiceMade: true };
     }
   }
 
@@ -996,7 +1000,34 @@ export class RemoteAccessService {
       lan: this.lanInfo(),
       relay: this.getRelayStatus(),
       officialRelayAvailable: isOfficialRelayAvailable(this.env),
+      relaySetupPending: this.relaySetupPending(),
     };
+  }
+
+  private relaySetupPending(): boolean {
+    const stored = this.readStored();
+    return (
+      !stored.relayChoiceMade &&
+      stored.relayMode === "off" &&
+      !stored.relayUrl &&
+      !this.tokens.accessToken &&
+      !this.tokens.registrationToken &&
+      !this.envLocked().relay &&
+      isOfficialRelayAvailable(this.env)
+    );
+  }
+
+  private assertPendingSetup(input: RelayProvisionInput): void {
+    if (
+      input.onlyIfPending &&
+      (input.relayMode !== "official" || input.relayUrl || input.enrollmentKey || !this.relaySetupPending())
+    ) {
+      throw new RemoteAccessError(
+        "relay_setup_changed",
+        "Relay settings changed. Reopen pairing to review the current routes.",
+        409,
+      );
+    }
   }
 
   async provisionRelay(rawInput: RelayProvisionInput): Promise<RemoteAccessStatus> {
@@ -1009,6 +1040,7 @@ export class RemoteAccessService {
       );
     }
     const parsed = RelayProvisionInput.parse(rawInput);
+    this.assertPendingSetup(parsed);
     const targetRawUrl =
       parsed.relayMode === "official"
         ? parsed.relayUrl?.trim() || officialRelayUrl(this.env)
@@ -1036,6 +1068,7 @@ export class RemoteAccessService {
       headers.authorization = `Bearer ${enrollmentKey}`;
     }
 
+    this.assertPendingSetup(parsed);
     let response: Response;
     try {
       response = await this.provisionFetchFn(provisionUrl, {
@@ -1120,6 +1153,8 @@ export class RemoteAccessService {
       }
     }
 
+    // Registration awaits the network. A later opt-out or manual setup wins.
+    this.assertPendingSetup(parsed);
     const current = this.readStored();
     const nextTokens: StoredRelayTokens = { registrationToken, accessToken };
     writeStoredRelayTokens(this.dataDir, nextTokens);
@@ -1129,6 +1164,7 @@ export class RemoteAccessService {
     const next: StoredRemoteAccessConfig = {
       ...current,
       relayMode: parsed.relayMode,
+      relayChoiceMade: true,
       relayUrl,
       relayWebAppUrl,
     };
@@ -1298,6 +1334,7 @@ export class RemoteAccessService {
         relayChanged = true;
       }
     }
+    if (relayChanged || patch.declineRelaySetup) next.relayChoiceMade = true;
     if (patch.pushGatewayUrl !== undefined) {
       next.pushGatewayUrl = normalizePushGatewayUrl(patch.pushGatewayUrl);
     }

@@ -1856,7 +1856,10 @@
   font-size: var(--text-caption);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  max-width: 100%;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .host-caps-toggle-label {
@@ -2487,6 +2490,8 @@
 
 .host-adaptive-aside {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
 }

@@ -7028,6 +7028,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "host.invite.routeTsEnableOneClick": "Включить",
   "host.invite.routeTsEnableServe": "Включить HTTPS",
   "host.invite.routeTsEnabling": "Включение…",
+  "host.invite.crossNetwork": "Доступ из других сетей",
+  "host.invite.crossNetworkHint": "Создание приглашения включит официальный Relay со сквозным шифрованием.",
   "host.invite.routeRelayTitle": "Туннель Relay",
   "host.invite.routeRelaySubUnconfigured": "Резервный канал со сквозным шифрованием вне вашей LAN",
   "host.invite.routeRelaySetupBtn": "Быстрая настройка",

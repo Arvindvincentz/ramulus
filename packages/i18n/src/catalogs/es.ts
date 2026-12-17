@@ -7050,6 +7050,9 @@ export const es: Record<keyof typeof zhCN, string> = {
   "host.invite.routeTsEnableOneClick": "Activar",
   "host.invite.routeTsEnableServe": "Activar HTTPS",
   "host.invite.routeTsEnabling": "Activando…",
+  "host.invite.crossNetwork": "Permitir acceso desde otras redes",
+  "host.invite.crossNetworkHint":
+    "Al crear la invitación se activa el relé oficial. La conexión sigue cifrada de extremo a extremo fuera de la red wifi.",
   "host.invite.routeRelayTitle": "Túnel Relay",
   "host.invite.routeRelaySubUnconfigured": "Respaldo cifrado de extremo a extremo cuando estés fuera de tu LAN",
   "host.invite.routeRelaySetupBtn": "Configuración rápida",

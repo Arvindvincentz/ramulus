@@ -84,7 +84,9 @@ import { GitHubMark, GoogleMark, openCloudSignInDialog, startCloudOAuthProvider 
 import { HostMaintenanceCard } from "./HostMaintenanceCard.tsx";
 import {
   buildRelayRoutesJson,
+  canOfferDefaultRelay,
   generateRelayTokenPair,
+  hasRelayRoute,
   isValidRelayEndpointUrl,
   isValidRelayToken,
   peekRemoteAccessStatus,
@@ -3591,8 +3593,9 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
   const [capsTouched, setCapsTouched] = useState(false);
   const [capsExpanded, setCapsExpanded] = useState(false);
   const [routesExpanded, setRoutesExpanded] = useState(false);
-  const [relay, setRelay] = useState(false);
-  const [relayTouched, setRelayTouched] = useState(false);
+  const [includeRelay, setIncludeRelay] = useState(true);
+  const [allowCrossNetwork, setAllowCrossNetwork] = useState(true);
+  const [loadingRoutes, setLoadingRoutes] = useState(Boolean(api.host.client.getRemoteAccess));
   const [remoteStatus, setRemoteStatus] = useState<RemoteAccessStatus | null>(() => peekRemoteAccessStatus(api.host));
   const [enablingLan, setEnablingLan] = useState(false);
   const [enablingTs, setEnablingTs] = useState(false);
@@ -3671,6 +3674,10 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
       })
       .catch(() => {
         // Optional route metadata; Host still validates on issue.
+        if (!ac.signal.aborted) setRemoteStatus(null);
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setLoadingRoutes(false);
       });
     return () => ac.abort();
   }, [api.host]);
@@ -3757,11 +3764,8 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
     tailscaleOrigins.length === 0 && tsDiscovery?.running && tsDiscovery.dnsName && !tsDiscovery.httpsServeActive,
   );
 
-  // Auto-include configured Relay in adaptive routing unless the user explicitly toggled it off.
-  useEffect(() => {
-    if (!remoteStatus || relayTouched) return;
-    setRelay(relayConfigured);
-  }, [relayConfigured, relayTouched, remoteStatus]);
+  const offerDefaultRelay = target === "phone" && canOfferDefaultRelay(api.host, remoteStatus);
+  const setupOnSubmit = offerDefaultRelay && allowCrossNetwork && !relaySetupOpen;
 
   // Live-poll Relay status while transitioning so 1-click setup reflects Connected immediately.
   const pollRouteStatus = relayConfigured && relayState === "connecting";
@@ -3822,10 +3826,18 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
     return () => cancelAnimationFrame(raf);
   }, [customOpen]);
 
-  const effectiveRelayEnabled = relayConfigured ? relay : false;
+  const retryRelay = includeRelay && relayConfigured && remoteStatus !== null && !hasRelayRoute(remoteStatus);
+  const effectiveRelayEnabled = relayConfigured && includeRelay && !retryRelay;
   const activeRouteCount =
     lanOrigins.length + tailscaleOrigins.length + customOrigins.length + (effectiveRelayEnabled ? 1 : 0);
-  const noUsableRoutes = remoteStatus !== null && activeRouteCount === 0;
+  const noUsableRoutes = remoteStatus !== null && activeRouteCount === 0 && !setupOnSubmit;
+  const cannotIssue =
+    busy ||
+    loadingRoutes ||
+    enablingLan ||
+    enablingTs ||
+    savingRelay ||
+    (noUsableRoutes && !customOriginValid && !retryRelay);
 
   const enableLanDirect = async () => {
     const updateRemoteAccess = api.host.client.updateRemoteAccess;
@@ -3923,8 +3935,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
       });
       primeRemoteAccessStatus(api.host, next);
       setRemoteStatus(next);
-      setRelay(true);
-      setRelayTouched(false);
+      setIncludeRelay(true);
       setRelaySavedSnippet(null);
       setRelaySetupOpen(false);
       triggerHaptic(api.platform, api.ui, "success");
@@ -3969,8 +3980,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
       });
       primeRemoteAccessStatus(api.host, next);
       setRemoteStatus(next);
-      setRelay(true);
-      setRelayTouched(false);
+      setIncludeRelay(true);
       const hostId = next.relay?.hostId || api.host.getState().host?.id || "host";
       setRelaySavedSnippet({
         hostId,
@@ -4077,7 +4087,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
   };
 
   const issueInvite = async () => {
-    if (busy || !access) return;
+    if (cannotIssue || !access) return;
     if (scopeMode === "selected_workspaces" && !selected.length) {
       setError(t("host.noScope"));
       return;
@@ -4094,6 +4104,32 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
     setError("");
     setCopiedKind(null);
     try {
+      const client = api.host.client;
+      if (setupOnSubmit || retryRelay) {
+        // Check the saved route on retry. Registering again would conflict with the saved choice.
+        const next = retryRelay
+          ? await client.getRemoteAccess?.()
+          : await client.provisionRelay?.({ relayMode: "official", onlyIfPending: true });
+        if (next) {
+          primeRemoteAccessStatus(api.host, next);
+          setRemoteStatus(next);
+        }
+        const sameRoute = retryRelay
+          ? next?.config.relayMode === remoteStatus?.config.relayMode &&
+            next?.config.relayUrl === remoteStatus?.config.relayUrl
+          : next?.config.relayMode === "official";
+        if (!next || !sameRoute || !hasRelayRoute(next)) {
+          setError(
+            next?.relay?.error ? formatRelayRuntimeError(next.relay.error, t) : t("remoteAccess.relayStatusError"),
+          );
+          setRoutesExpanded(true);
+          return;
+        }
+      } else if (offerDefaultRelay && !allowCrossNetwork && client.updateRemoteAccess) {
+        const next = await client.updateRemoteAccess({ declineRelaySetup: true });
+        primeRemoteAccessStatus(api.host, next);
+        setRemoteStatus(next);
+      }
       const effectiveCapabilities = scopeMode === "full" ? capabilities : capabilities.filter((cap) => cap !== "admin");
       const narrowedIds =
         effectiveCapabilities.includes("dispatch") && narrowDispatch
@@ -4104,7 +4140,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
         workspaceIds: scopeMode === "selected_workspaces" ? selected : [],
         capabilities: effectiveCapabilities,
         ...(narrowedIds.length ? { agentDispatchWorkspaceIds: narrowedIds } : {}),
-        relay: effectiveRelayEnabled,
+        relay: effectiveRelayEnabled || setupOnSubmit || retryRelay,
         ...(extraOrigins.length ? { extraOrigins } : {}),
       });
       setInvite(created);
@@ -4220,7 +4256,13 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
     effectiveRelayEnabled ? t("host.invite.routeChipRelay") : null,
     customOrigins.length > 0 ? t("host.invite.customAddress") : null,
   ].filter(Boolean) as string[];
-  const showFullRouteLadder = routesExpanded || noUsableRoutes || remoteStatus === null || relaySetupOpen || customOpen;
+  const showFullRouteLadder =
+    routesExpanded ||
+    retryRelay ||
+    noUsableRoutes ||
+    (!loadingRoutes && remoteStatus === null) ||
+    relaySetupOpen ||
+    customOpen;
 
   const directInviteAddresses = invite
     ? invite.routes.filter((r) => r.kind !== "relay").map((r) => safeRouteOrigin(r.origin))
@@ -4266,6 +4308,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
                 badge={t("host.invite.scopeFullBadge")}
                 description={t("host.invite.targetPhoneDesc")}
                 selected={target === "phone" && activePreset === "phoneFull"}
+                disabled={busy}
                 onSelect={() => applyTargetDevice("phone")}
               />
               <WizardOptionCard
@@ -4274,6 +4317,7 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
                 title={t("host.invite.targetDesktop")}
                 description={t("host.invite.targetDesktopDesc")}
                 selected={target === "desktop"}
+                disabled={busy}
                 onSelect={() => applyTargetDevice("desktop")}
               />
               <WizardOptionCard
@@ -4282,10 +4326,27 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
                 title={t("host.invite.targetGuest")}
                 description={t("host.invite.targetGuestDesc")}
                 selected={target === "guest"}
+                disabled={busy}
                 onSelect={() => applyTargetDevice("guest")}
               />
             </WizardOptionGroup>
           </div>
+
+          {offerDefaultRelay && !relaySetupOpen ? (
+            <WizardToggleList>
+              <WizardToggleRow
+                icon="globe"
+                title={t("host.invite.crossNetwork")}
+                description={t("host.invite.crossNetworkHint")}
+                checked={allowCrossNetwork}
+                disabled={busy || savingRelay || loadingRoutes}
+                onChange={(next) => {
+                  setAllowCrossNetwork(next);
+                  setError("");
+                }}
+              />
+            </WizardToggleList>
+          ) : null}
 
           <div className="field">
             <span className="lbl">{t("host.accessScope")}</span>
@@ -4435,12 +4496,14 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
             aside={
               remoteStatus !== null ? (
                 <div className="host-adaptive-aside">
-                  <span className={`host-adaptive-badge${activeRouteCount > 0 ? " is-ok" : " is-att"}`}>
-                    {activeRouteCount > 0
-                      ? t("host.invite.adaptiveBadge", { n: activeRouteCount })
-                      : t("host.invite.adaptiveBadgeEmpty")}
-                  </span>
-                  {activeRouteCount > 0 ? (
+                  {!setupOnSubmit || activeRouteCount > 0 ? (
+                    <span className={`host-adaptive-badge${activeRouteCount > 0 ? " is-ok" : " is-att"}`}>
+                      {activeRouteCount > 0
+                        ? t("host.invite.adaptiveBadge", { n: activeRouteCount })
+                        : t("host.invite.adaptiveBadgeEmpty")}
+                    </span>
+                  ) : null}
+                  {activeRouteCount > 0 || setupOnSubmit ? (
                     <button type="button" className="link-btn" onClick={() => setRoutesExpanded((prev) => !prev)}>
                       {showFullRouteLadder ? t("host.invite.routesHide") : t("host.invite.routesAdjust")}
                     </button>
@@ -4450,15 +4513,17 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
             }
           >
             {!showFullRouteLadder ? (
-              <div className="host-routes-compact-strip">
-                <Icon name="check" cls="xs" />
-                <span>
-                  {t("host.invite.routesReadySummary", {
-                    n: activeRouteCount,
-                    paths: readyRouteLabels.join(" · "),
-                  })}
-                </span>
-              </div>
+              activeRouteCount > 0 ? (
+                <div className="host-routes-compact-strip">
+                  <Icon name="check" cls="xs" />
+                  <span>
+                    {t("host.invite.routesReadySummary", {
+                      n: activeRouteCount,
+                      paths: readyRouteLabels.join(" · "),
+                    })}
+                  </span>
+                </div>
+              ) : null
             ) : (
               <>
                 <p className="host-adaptive-hint">{t("host.invite.adaptiveHint")}</p>
@@ -4635,12 +4700,11 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
                               type="button"
                               role="switch"
                               className="switch"
-                              aria-checked={effectiveRelayEnabled}
+                              aria-checked={includeRelay}
                               aria-label={t("host.allowRelay")}
                               disabled={busy}
                               onClick={() => {
-                                setRelayTouched(true);
-                                setRelay((prev) => !prev);
+                                setIncludeRelay((prev) => !prev);
                                 if (error) setError("");
                               }}
                             />
@@ -4649,7 +4713,8 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
                           <span className="set-status att">{t("remoteAccess.envLocked")}</span>
                         ) : api.host.client.updateRemoteAccess ? (
                           <>
-                            {canAutoProvisionRelay &&
+                            {!offerDefaultRelay &&
+                            canAutoProvisionRelay &&
                             remoteStatus?.officialRelayAvailable !== false &&
                             !relaySetupOpen ? (
                               <button
@@ -5271,8 +5336,8 @@ function InviteBody({ close, initialTarget = "phone" }: { close: () => void; ini
           stepLabel={t("wizard.stepOf", { current: step + 1, total: steps.length })}
           onCancel={close}
           cancelDisabled={busy}
-          primaryLabel={t("host.createInvite")}
-          primaryDisabled={busy || enablingLan || enablingTs || savingRelay || noUsableRoutes}
+          primaryLabel={busy && setupOnSubmit ? t("remoteAccess.relayProvisioning") : t("host.createInvite")}
+          primaryDisabled={cannotIssue}
         />
       )}
     </form>

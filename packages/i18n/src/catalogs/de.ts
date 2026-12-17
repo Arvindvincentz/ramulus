@@ -7077,6 +7077,9 @@ export const de: Record<keyof typeof zhCN, string> = {
   "host.invite.routeTsEnableOneClick": "Aktivieren",
   "host.invite.routeTsEnableServe": "HTTPS aktivieren",
   "host.invite.routeTsEnabling": "Wird aktiviert…",
+  "host.invite.crossNetwork": "Zugriff über andere Netzwerke erlauben",
+  "host.invite.crossNetworkHint":
+    "Beim Erstellen der Einladung wird das offizielle Relay aktiviert. Auch außerhalb des WLANs bleibt die Verbindung Ende-zu-Ende verschlüsselt.",
   "host.invite.routeRelayTitle": "Relay-Tunnel",
   "host.invite.routeRelaySubUnconfigured": "Ende-zu-Ende-verschlüsselte Rückfallverbindung außerhalb deines LAN",
   "host.invite.routeRelaySetupBtn": "Schnelleinrichtung",

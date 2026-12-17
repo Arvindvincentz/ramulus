@@ -6928,6 +6928,9 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "host.invite.routeTsEnableOneClick": "有効にする",
   "host.invite.routeTsEnableServe": "HTTPS を有効にする",
   "host.invite.routeTsEnabling": "有効化中…",
+  "host.invite.crossNetwork": "外出先からのアクセスを許可",
+  "host.invite.crossNetworkHint":
+    "招待の作成時に公式リレーを有効にします。Wi-Fi 圏外でもエンドツーエンド暗号化で接続できます。",
   "host.invite.routeRelayTitle": "Relay トンネル",
   "host.invite.routeRelaySubUnconfigured": "LAN 外からでも利用できるエンドツーエンド暗号化フォールバック",
   "host.invite.routeRelaySetupBtn": "クイック設定",

@@ -6923,6 +6923,9 @@ export const en: Record<keyof typeof zhCN, string> = {
   "host.invite.routeTsEnableOneClick": "Enable",
   "host.invite.routeTsEnableServe": "Enable HTTPS",
   "host.invite.routeTsEnabling": "Enabling…",
+  "host.invite.crossNetwork": "Allow access across networks",
+  "host.invite.crossNetworkHint":
+    "Creating the invitation enables the official relay. Stay connected away from Wi-Fi with end-to-end encryption.",
   "host.invite.routeRelayTitle": "Relay tunnel",
   "host.invite.routeRelaySubUnconfigured": "End-to-end encrypted fallback when away from your LAN",
   "host.invite.routeRelaySetupBtn": "Quick setup",
@@ -10612,10 +10615,11 @@ export const en: Record<keyof typeof zhCN, string> = {
   "ob.connect.lanStep1": "Make sure Ramulus is running on your computer on the same Wi-Fi network.",
   "ob.connect.lanStep2": "Open Settings › Device pairing on your computer and generate a device invitation QR.",
   "ob.connect.lanStep3": "Tap Scan QR code above, verify permissions, and confirm pairing.",
-  "ob.connect.relayLead": "Need remote access without Tailscale? Turn on encrypted Relay on your computer.",
-  "ob.connect.relayStep1": "In Settings › Host on your computer, turn on Ramulus Free Relay or Self-Hosted Relay.",
+  "ob.connect.relayLead": "Stay connected away from Wi-Fi through an end-to-end encrypted relay.",
+  "ob.connect.relayStep1":
+    "In Settings › Device pairing on your computer, create a phone invitation with “Allow access across networks” on. Existing relays are included automatically.",
   "ob.connect.relayStep2":
-    "The generated QR automatically embeds the remote route so you can scan and connect from anywhere.",
+    "Scan the QR code on your phone. If you disabled the relay, you can turn it back on under Host & connections.",
   "ob.companion.connectFirstBtn": "Connect Host",
   "ob.ready.mobileUnpairedLead":
     "Your look and reading preferences are saved. Pair a computer Host anytime to start chatting and reviewing.",
@@ -11212,9 +11216,9 @@ export const en: Record<keyof typeof zhCN, string> = {
   "cloudAccount.reachabilityTitle": "Make this Host reachable from other devices",
   "cloudAccount.reachabilitySub":
     "Your Host is bound to your account, but no remote channel is enabled yet. Choose how your phone or browser can reach it.",
-  "cloudAccount.reachabilityRelayTitle": "Enable Official Encrypted Relay",
+  "cloudAccount.reachabilityRelayTitle": "Allow access across networks",
   "cloudAccount.reachabilityRelayDesc":
-    "Works from anywhere (4G/5G/Wi-Fi) with end-to-end encryption. Free tier included.",
+    "Use the official relay on cellular or Wi-Fi with end-to-end encryption. Free tier included.",
   "cloudAccount.reachabilityLanTitle": "Enable Local Network (LAN) only",
   "cloudAccount.reachabilityLanDesc": "Direct connection on the same Wi-Fi without cloud relay traffic.",
   "cloudAccount.reachabilityLaterTitle": "Keep this computer local for now",
@@ -11243,7 +11247,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "cloudAccount.noRoutesBannerTitle": "This Host has no remote channel enabled yet",
   "cloudAccount.noRoutesBannerSub":
     "Your phone or web workbench can see this Host in your account, but needs Relay, LAN, or Tailscale enabled to connect.",
-  "cloudAccount.enableRelayQuickCta": "Enable Encrypted Relay",
+  "cloudAccount.enableRelayQuickCta": "Allow access across networks",
   "cloudAccount.availableToConnect": "From your account",
   "cloudAccount.pairSignInTitle": "Already have a Ramulus Account?",
   "cloudAccount.pairSignInSub":

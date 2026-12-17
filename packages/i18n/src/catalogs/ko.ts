@@ -6824,6 +6824,9 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "host.invite.routeTsEnableOneClick": "켜기",
   "host.invite.routeTsEnableServe": "HTTPS 켜기",
   "host.invite.routeTsEnabling": "켜는 중…",
+  "host.invite.crossNetwork": "다른 네트워크에서 접근 허용",
+  "host.invite.crossNetworkHint":
+    "초대를 만들 때 공식 릴레이를 켭니다. Wi-Fi 범위 밖에서도 종단 간 암호화로 연결할 수 있습니다.",
   "host.invite.routeRelayTitle": "Relay 터널",
   "host.invite.routeRelaySubUnconfigured": "LAN 외부에서도 종단 간 암호화 터널로 안전하게 연결",
   "host.invite.routeRelaySetupBtn": "빠른 설정",

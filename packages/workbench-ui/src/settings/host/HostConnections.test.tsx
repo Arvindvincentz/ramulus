@@ -21,6 +21,7 @@ import { createUiStore, UiContext } from "../../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../../ui/overlays.tsx";
 import { createWorkbenchActions } from "../../workbench/actions.tsx";
 import { workbenchDest } from "../../workbench/index.tsx";
+import { maybePromptPostBindReachability } from "./CloudSignInDialog.tsx";
 import {
   AuthorizedDevices,
   formatPublicKeyFingerprint,
@@ -188,6 +189,60 @@ function Harness({
     </I18nProvider>
   );
 }
+
+describe("account access after binding", () => {
+  it.each(["relay", "lan", "recover"])("only applies the confirmed %s choice and remembers it", async (choice) => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    try {
+      await client.updateRemoteAccess!({ lanEnabled: false });
+      const provision = vi.fn(client.provisionRelay!);
+      const update = vi.fn(client.updateRemoteAccess!);
+      let api!: ShellApi;
+      render(
+        <Harness
+          onApi={(next) => {
+            api = next;
+          }}
+          clientPatch={{
+            getRemoteAccess: client.getRemoteAccess!,
+            provisionRelay: provision,
+            updateRemoteAccess: update,
+          }}
+        >
+          <div />
+        </Harness>,
+      );
+      await act(async () => {
+        expect(await maybePromptPostBindReachability(api)).toBe(true);
+      });
+      expect(provision).not.toHaveBeenCalled();
+      if (choice === "recover") {
+        provision.mockImplementationOnce(async (input) => {
+          const next = await client.provisionRelay!(input);
+          return { ...next, relay: { ...next.relay!, state: "error", connected: false } };
+        });
+      }
+      if (choice === "lan") fireEvent.click(await screen.findByText("Enable Local Network (LAN) only"));
+      fireEvent.click(await screen.findByText("Enable & finish"));
+      if (choice === "lan") {
+        await waitFor(() => expect(update).toHaveBeenCalledWith({ lanEnabled: true, declineRelaySetup: true }));
+        expect(provision).not.toHaveBeenCalled();
+        await client.updateRemoteAccess!({ lanEnabled: false });
+      } else {
+        await waitFor(() => expect(provision).toHaveBeenCalledWith({ relayMode: "official", onlyIfPending: true }));
+        if (choice === "recover") {
+          fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+          expect(await screen.findByText("Official Encrypted Relay enabled")).toBeTruthy();
+          expect(provision).toHaveBeenCalledTimes(1);
+        }
+        await client.updateRemoteAccess!({ relayMode: "off" });
+      }
+      expect(await maybePromptPostBindReachability(api)).toBe(false);
+    } finally {
+      client.dispose();
+    }
+  });
+});
 
 describe("formatPublicKeyFingerprint", () => {
   it("strips the constant Ed25519 SPKI header so distinct keys yield distinct 4-char chunked fingerprints", () => {
@@ -885,6 +940,131 @@ describe("InviteBody 3-tier access scopes, presets, adaptive routes, 1-click Rel
         }),
       ),
     );
+  });
+
+  async function firstPairing(lanEnabled = true) {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    if (!lanEnabled) await client.updateRemoteAccess!({ lanEnabled: false });
+    const provision = vi.fn(client.provisionRelay!);
+    const update = vi.fn(client.updateRemoteAccess!);
+    const read = vi.fn(client.getRemoteAccess!);
+    const invite = vi.fn(async () => makeSampleInvitation());
+    render(
+      <Harness
+        clientPatch={{
+          getRemoteAccess: read,
+          provisionRelay: provision,
+          updateRemoteAccess: update,
+          deviceAccess: { invite, list: async () => [], revoke: async () => {} },
+        }}
+      >
+        <AuthorizedDevices />
+      </Harness>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Create device invitation" }));
+    const toggle = await screen.findByRole("switch", { name: "Allow access across networks" });
+    const submit = screen.getAllByRole("button", { name: "Create device invitation" }).at(-1)!;
+    await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
+    return { client, read, provision, update, invite, toggle, submit };
+  }
+
+  it("can cancel without saving when the managed relay would be the only route", async () => {
+    const { client, provision, update, invite, toggle, submit } = await firstPairing(false);
+    try {
+      fireEvent.click(toggle);
+      expect(submit.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(provision).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      expect(invite).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("registers only at phone invitation submission, blocks a failed setup and lets the user retry", async () => {
+    const { client, provision, invite, toggle, submit } = await firstPairing(false);
+    try {
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      expect(provision).not.toHaveBeenCalled();
+      provision.mockRejectedValueOnce(new Error("Relay unreachable"));
+      fireEvent.click(submit);
+      expect(await screen.findByText(/Relay unreachable/)).toBeTruthy();
+      expect(invite).not.toHaveBeenCalled();
+      fireEvent.click(submit);
+      await waitFor(() => expect(invite).toHaveBeenCalledWith(expect.objectContaining({ relay: true })));
+      expect(provision).toHaveBeenCalledWith({ relayMode: "official", onlyIfPending: true });
+      expect(provision).toHaveBeenCalledTimes(2);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("requires a recovered Relay on retry without registering twice", async () => {
+    const { client, read, provision, invite, submit } = await firstPairing(false);
+    try {
+      const registered = await client.provisionRelay!({ relayMode: "official" });
+      const failed = { ...registered, relay: { ...registered.relay!, state: "error" as const, connected: false } };
+      provision.mockResolvedValueOnce(failed);
+      read.mockResolvedValueOnce(failed);
+      fireEvent.click(submit);
+      await screen.findByRole("switch", { name: "Allow Relay" });
+      expect(invite).not.toHaveBeenCalled();
+      fireEvent.click(submit);
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(submit.hasAttribute("disabled")).toBe(false));
+      expect(invite).not.toHaveBeenCalled();
+      fireEvent.click(submit);
+      await waitFor(() => expect(invite).toHaveBeenCalledWith(expect.objectContaining({ relay: true })));
+      expect(provision).toHaveBeenCalledTimes(1);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("allows a direct invitation when the user deselects a failed Relay", async () => {
+    const { client, provision, invite, submit } = await firstPairing();
+    try {
+      const registered = await client.provisionRelay!({ relayMode: "official" });
+      provision.mockResolvedValueOnce({
+        ...registered,
+        relay: { ...registered.relay!, state: "error", connected: false },
+      });
+      fireEvent.click(submit);
+      fireEvent.click(await screen.findByRole("switch", { name: "Allow Relay" }));
+      fireEvent.click(submit);
+      await waitFor(() => expect(invite).toHaveBeenCalledWith(expect.objectContaining({ relay: false })));
+      expect(provision).toHaveBeenCalledTimes(1);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("remembers an explicit direct-only choice without registering or disabling another route", async () => {
+    const { client, provision, update, invite, toggle, submit } = await firstPairing();
+    try {
+      fireEvent.click(toggle);
+      fireEvent.click(submit);
+      await waitFor(() => expect(invite).toHaveBeenCalledWith(expect.objectContaining({ relay: false })));
+      expect(update).toHaveBeenCalledWith({ declineRelaySetup: true });
+      expect((await client.getRemoteAccess!()).relaySetupPending).toBe(false);
+      expect(provision).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("does not enroll the Host when switching to a temporary guest", async () => {
+    const { client, provision, update, invite, submit } = await firstPairing();
+    try {
+      fireEvent.click(screen.getByRole("radio", { name: /Restricted \/ temporary/i }));
+      fireEvent.click(submit);
+      await waitFor(() => expect(invite).toHaveBeenCalledWith(expect.objectContaining({ relay: false })));
+      expect(provision).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    } finally {
+      client.dispose();
+    }
   });
 
   it("enables LAN in 1 click inside the adaptive route card when Host has no reachable routes, and offers inline 1-click Relay setup", async () => {

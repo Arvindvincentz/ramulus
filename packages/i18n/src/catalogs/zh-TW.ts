@@ -6594,6 +6594,8 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "host.invite.routeTsEnableOneClick": "啟用",
   "host.invite.routeTsEnableServe": "啟用 HTTPS",
   "host.invite.routeTsEnabling": "啟用中…",
+  "host.invite.crossNetwork": "允許跨網路存取",
+  "host.invite.crossNetworkHint": "建立邀請時啟用官方中繼。離開 Wi-Fi 後也能連線，中繼流量採用端對端加密。",
   "host.invite.routeRelayTitle": "Relay 加密通道",
   "host.invite.routeRelaySubUnconfigured": "離開 LAN 時透過端對端加密備援連線",
   "host.invite.routeRelaySetupBtn": "快速設定",

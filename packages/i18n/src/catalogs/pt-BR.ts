@@ -6997,6 +6997,9 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "host.invite.routeTsEnableOneClick": "Ativar",
   "host.invite.routeTsEnableServe": "Ativar HTTPS",
   "host.invite.routeTsEnabling": "Ativando…",
+  "host.invite.crossNetwork": "Permitir acesso de outras redes",
+  "host.invite.crossNetworkHint":
+    "Criar o convite ativa o relay oficial. A conexão continua com criptografia de ponta a ponta mesmo fora do Wi-Fi.",
   "host.invite.routeRelayTitle": "Túnel Relay",
   "host.invite.routeRelaySubUnconfigured":
     "Alternativa com criptografia de ponta a ponta quando você estiver fora da LAN",

@@ -77,6 +77,28 @@ export function primeRemoteAccessStatus(host: HostStore, next: RemoteAccessStatu
   });
 }
 
+// Registration can succeed even when the connector fails. Older Hosts may omit runtime status.
+export function hasRelayRoute(status: RemoteAccessStatus): boolean {
+  return (
+    status.config.relayConfigured &&
+    (!status.relay || status.relay.state === "connecting" || status.relay.state === "connected")
+  );
+}
+
+// Older Hosts omit relaySetupPending. Never infer consent from an empty endpoint.
+export function canOfferDefaultRelay(host: HostStore, status: RemoteAccessStatus | null): boolean {
+  return Boolean(
+    status?.relaySetupPending &&
+      status.officialRelayAvailable !== false &&
+      !status.envLocked.relay &&
+      status.config.relayMode === "off" &&
+      !status.config.relayConfigured &&
+      !status.config.relayUrl &&
+      host.client.provisionRelay &&
+      host.client.updateRemoteAccess,
+  );
+}
+
 export interface LocalHostLiveState {
   /** Strictly true only when the local Host stream is currently `"live"`. */
   live: boolean;
