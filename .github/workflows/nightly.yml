@@ -66,6 +66,16 @@ jobs:
       - name: Audit Cargo lockfile via RustSec/OSV
         run: node scripts/ci/audit-cargo.mjs
 
+  audit_only:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).mode == 'audit-only'
+    name: Nightly audit-only marker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Record an intentional audit-only run
+        run: echo 'Nightly plan explicitly selected audit-only mode.'
+
   check:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).check
@@ -295,7 +305,7 @@ jobs:
 
   gate:
     name: Nightly gate
-    needs: [plan, security, check, verify, build, tests, smoke, rust, platform_windows, platform_macos, android, ios]
+    needs: [plan, security, audit_only, check, verify, build, tests, smoke, rust, platform_windows, platform_macos, android, ios]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

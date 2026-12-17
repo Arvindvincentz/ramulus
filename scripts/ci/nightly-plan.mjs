@@ -1,34 +1,22 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { findLastSuccessfulNightlySha as findVerifiedNightlyBaseline } from "./nightly-qualify.mjs";
 
 const SHA_RE = /^[a-f0-9]{40}$/;
 const SHARD_COUNTS = { host: 3, "workbench-ui": 4 };
 
-export function findLastSuccessfulNightlySha(api, branch = "main") {
-  try {
-    const payload = api(
-      `actions/workflows/nightly.yml/runs?branch=${encodeURIComponent(branch)}&status=success&per_page=20`,
-    );
-    const runs = Array.isArray(payload?.workflow_runs) ? payload.workflow_runs : [];
-    const match = runs.find(
-      (run) =>
-        run &&
-        run.conclusion === "success" &&
-        run.head_branch === branch &&
-        (run.event === "schedule" || run.event === "workflow_dispatch") &&
-        typeof run.head_sha === "string" &&
-        SHA_RE.test(run.head_sha),
-    );
-    return match ? match.head_sha : null;
-  } catch {
-    return null;
-  }
+export function findLastSuccessfulNightlySha(api, branch = "main", now = Date.now()) {
+  return findVerifiedNightlyBaseline(api, branch, now);
 }
 
 export function selectNightlyPlan({ event, headSha, lastSuccessSha = null, inputs = {} }) {
   if (event !== "schedule" && event !== "workflow_dispatch") {
     throw new Error(`Unexpected Nightly event: ${event}`);
   }
+  if (typeof headSha !== "string" || !SHA_RE.test(headSha)) {
+    throw new Error("Nightly source SHA must be a full lowercase commit SHA");
+  }
+
   const parseBool = (value, fallback) => {
     if (typeof value === "boolean") return value;
     if (value === "true") return true;
@@ -71,11 +59,11 @@ export function selectNightlyPlan({ event, headSha, lastSuccessSha = null, input
 
 export function formatNightlyPlanSummary(plan) {
   const reason = plan.force
-    ? "forced full regression"
+    ? "manual regression request"
     : plan.changed
       ? plan.lastSuccessSha
         ? `main advanced since \`${plan.lastSuccessSha.slice(0, 12)}\``
-        : "no prior successful Nightly baseline"
+        : "no prior eligible successful Nightly baseline"
       : `main unchanged since \`${plan.lastSuccessSha.slice(0, 12)}\` — running time-sensitive security audits only`;
   return [
     `### Nightly Plan · \`${plan.mode}\``,
@@ -98,11 +86,12 @@ if (import.meta.main) {
     JSON.parse(
       execFileSync("gh", ["api", `repos/${repo}/${path}`], {
         encoding: "utf8",
-        timeout: 15_000,
+        timeout: 20_000,
+        env: { ...process.env, GH_TOKEN: process.env.GH_TOKEN },
       }),
     );
 
-  const lastSuccessSha = repo ? findLastSuccessfulNightlySha(api, branch) : null;
+  const lastSuccessSha = repo === "ramulus-ai/ramulus" ? findLastSuccessfulNightlySha(api, branch) : null;
   const plan = selectNightlyPlan({
     event,
     headSha,

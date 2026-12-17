@@ -65,6 +65,12 @@ import {
   verifyBiometricUnlock,
 } from "./biometrics.ts";
 import {
+  createMobileDeepLink,
+  isMobileDeepLinkForDistribution,
+  type MobileBuildEnvironment,
+  readMobileNightlyBuildMetadata,
+} from "./build-metadata.ts";
+import {
   type CapacitorFilesystemPlugin,
   type CapacitorSharePlugin,
   maintainNativeExportCache,
@@ -81,6 +87,9 @@ import {
   installMobileShareIntake,
   parseIncomingShareUrl,
 } from "./share-intake.ts";
+
+const MOBILE_BUILD_ENV = import.meta.env as MobileBuildEnvironment;
+const MOBILE_DISTRIBUTION = MOBILE_BUILD_ENV.VITE_RAMULUS_DISTRIBUTION;
 
 export {
   BIOMETRIC_LOCK_STORAGE_KEY,
@@ -520,7 +529,10 @@ function normalizeInviteValue(rawInvite: string): string {
  * Parses `ramulus://`, `ramulus-invite:`, `https://<host>/pair#<code>`, `https://<host>/invite#<token>`,
  * and embedded invitation tokens into structured deep-link details.
  */
-export function parseMobileDeepLink(rawUrl: string): MobileDeepLinkDetail {
+export function parseMobileDeepLink(
+  rawUrl: string,
+  distribution: string | undefined = MOBILE_DISTRIBUTION,
+): MobileDeepLinkDetail {
   const trimmed = rawUrl.trim();
   const detail: MobileDeepLinkDetail = { url: trimmed };
   if (!trimmed) return detail;
@@ -541,7 +553,8 @@ export function parseMobileDeepLink(rawUrl: string): MobileDeepLinkDetail {
 
   if (parsed) {
     const hashValue = decodeSegment(parsed.hash.replace(/^#/, "")).trim();
-    if (parsed.protocol === "ramulus:") {
+    if (parsed.protocol === "ramulus:" || parsed.protocol === "ramulus-nightly:") {
+      if (!isMobileDeepLinkForDistribution(trimmed, distribution)) return detail;
       // Reserved OAuth 2.1 + PKCE callback & device-code deep links
       const hostLower = parsed.hostname.toLowerCase();
       const cleanPath = parsed.pathname.replace(/^\/+|\/+$/g, "").toLowerCase();
@@ -561,7 +574,9 @@ export function parseMobileDeepLink(rawUrl: string): MobileDeepLinkDetail {
         if (deviceCode) detail.cloudDeviceCode = deviceCode;
         return detail;
       }
-      const target = parseRamulusUri(trimmed);
+      const ramulusUri =
+        parsed.protocol === "ramulus-nightly:" ? trimmed.replace(/^ramulus-nightly:/i, "ramulus:") : trimmed;
+      const target = parseRamulusUri(ramulusUri);
       if (!target) return detail;
       switch (target.kind) {
         case "pair":
@@ -1445,6 +1460,7 @@ function openExternalMobile(url: string): void {
 
 export function createMobilePlatform(options: CreateMobilePlatformOptions = {}): WorkbenchPlatform {
   return {
+    ...readMobileNightlyBuildMetadata(MOBILE_BUILD_ENV),
     kind: "mobile",
     openExternal: openExternalMobile,
     haptics: createMobileHaptics(),
@@ -1493,12 +1509,15 @@ function handleIncomingAppUrl(
   rawUrl: string,
   options: Pick<MobileLifecycleOptions, "onDeepLink" | "onShareIntake">,
 ): void {
-  if (/^ramulus:\/\/auth\/callback/i.test(rawUrl.trim())) {
+  if (
+    isMobileDeepLinkForDistribution(rawUrl, MOBILE_DISTRIBUTION) &&
+    /^ramulus(?:-nightly)?:\/\/auth\/callback(?:[?#]|$)/i.test(rawUrl.trim())
+  ) {
     void getBridgePlugin("Browser")
       ?.close?.()
       .catch(() => {});
   }
-  const sharePayload = parseIncomingShareUrl(rawUrl);
+  const sharePayload = parseIncomingShareUrl(rawUrl, MOBILE_DISTRIBUTION);
   if (sharePayload) {
     emitIncomingShare(sharePayload, options.onShareIntake);
     return;
@@ -1883,20 +1902,29 @@ export function installMobileLifecycleHooks(options: MobileLifecycleOptions = {}
             }
             if (agentId) {
               const url = hostId
-                ? `ramulus://agent/${encodeURIComponent(hostId)}/${encodeURIComponent(agentId)}`
-                : `ramulus://agent/${encodeURIComponent(agentId)}`;
+                ? createMobileDeepLink(
+                    `agent/${encodeURIComponent(hostId)}/${encodeURIComponent(agentId)}`,
+                    MOBILE_DISTRIBUTION,
+                  )
+                : createMobileDeepLink(`agent/${encodeURIComponent(agentId)}`, MOBILE_DISTRIBUTION);
               emitDeepLink(url, options.onDeepLink);
               return;
             }
             if (companionId) {
               const url = hostId
-                ? `ramulus://companion/${encodeURIComponent(hostId)}/${encodeURIComponent(companionId)}`
-                : `ramulus://companion/${encodeURIComponent(companionId)}`;
+                ? createMobileDeepLink(
+                    `companion/${encodeURIComponent(hostId)}/${encodeURIComponent(companionId)}`,
+                    MOBILE_DISTRIBUTION,
+                  )
+                : createMobileDeepLink(`companion/${encodeURIComponent(companionId)}`, MOBILE_DISTRIBUTION);
               emitDeepLink(url, options.onDeepLink);
               return;
             }
             if (scheduleId) {
-              emitDeepLink(`ramulus://plans/${encodeURIComponent(scheduleId)}`, options.onDeepLink);
+              emitDeepLink(
+                createMobileDeepLink(`plans/${encodeURIComponent(scheduleId)}`, MOBILE_DISTRIBUTION),
+                options.onDeepLink,
+              );
             }
           }),
         );

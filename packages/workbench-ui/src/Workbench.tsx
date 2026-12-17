@@ -133,6 +133,9 @@ export interface WorkbenchProps {
 const Onboarding = deferredSurface(() =>
   import("./onboarding/Onboarding.tsx").then((m) => ({ default: m.Onboarding })),
 );
+const NightlyFirstRun = deferredSurface(() =>
+  import("./onboarding/NightlyFirstRun.tsx").then((m) => ({ default: m.NightlyFirstRun })),
+);
 const PairingScreen = deferredSurface(() => import("./connection.tsx").then((m) => ({ default: m.PairingScreen })));
 const PairRoute = deferredSurface(() => import("./connection.tsx").then((m) => ({ default: m.PairRoute })));
 const Settings = deferredSurface(() => import("./settings/Settings.tsx").then((m) => ({ default: m.Settings })));
@@ -982,9 +985,9 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
 
   // Sync portable preferences with Host, run independent Layer 1 Cloud Host route self-healing,
   // run optional Layer 2 Zero-Knowledge E2EE Cloud Sync, and dispatch notifications.
-  usePreferencesSync(store, ui);
-  useCloudDirectoryRouteHealing(store, isRemoteOnlyPlatform(platform));
-  useCloudE2eeSync(store, ui);
+  usePreferencesSync(store, ui, platform);
+  useCloudDirectoryRouteHealing(store, isRemoteOnlyPlatform(platform), platform.distribution === "nightly");
+  useCloudE2eeSync(store, ui, platform);
   useAgentNotifications(
     platform,
     ui,
@@ -1051,10 +1054,18 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
 
   // Launch first-run onboarding once on shells that opt in when the user has not finished or skipped it yet
   useEffect(() => {
-    if (!autoOnboard || autoOnboardAttemptedRef.current || pairCode || connection === "unauthorized") return;
+    if (
+      !autoOnboard ||
+      platform.distribution === "nightly" ||
+      autoOnboardAttemptedRef.current ||
+      pairCode ||
+      connection === "unauthorized"
+    ) {
+      return;
+    }
     autoOnboardAttemptedRef.current = true;
     if (!ui.getState().onboarded) api.openOnboarding();
-  }, [api, autoOnboard, autoOnboardAttemptedRef, connection, pairCode, ui]);
+  }, [api, autoOnboard, autoOnboardAttemptedRef, connection, pairCode, platform.distribution, ui]);
 
   // One-time per-device HTTPS setup prompt on plain-HTTP remote Web origins.
   // Once dismissed or rejected by the user, `seenHints["web.httpsPromptDismissed"]` stays persisted locally
@@ -1209,7 +1220,7 @@ function Root({
           });
           return;
         }
-        const cloud = createCloudClient();
+        const cloud = createCloudClient(platform.distribution === "nightly" ? { distribution: "nightly" } : undefined);
         const deviceLabel =
           platform.kind === "desktop"
             ? "Ramulus Desktop"
@@ -1232,7 +1243,11 @@ function Root({
                 // User can retry binding explicitly in Account settings
               }
             }
-            await refreshCloudDirectoryAndHeal(store, { cloudClient: cloud, alsoProbeVault: true });
+            await refreshCloudDirectoryAndHeal(store, {
+              cloudClient: cloud,
+              alsoProbeVault: true,
+              ...(platform.distribution === "nightly" ? { distribution: "nightly" as const } : {}),
+            });
             api.overlays.toast(tRef.current("cloudAccount.signedInToast", { name: session.user.displayName }), {
               kind: "ok",
             });
@@ -1798,6 +1813,7 @@ function Root({
           autoOnboardAttemptedRef={autoOnboardAttempted}
           pendingAgentDeepLinkRef={pendingAgentDeepLinkRef}
         />
+        {platform.distribution === "nightly" ? <NightlyFirstRun /> : null}
         <Shell synthetic={synthetic} settings={settingsNode} />
         {onboardingOpen ? (
           <ErrorBoundary label={surfaceErrorLabel} retry={retryLabel}>

@@ -194,8 +194,9 @@ describe("Host NotificationService & PushNotificationService upgrades", () => {
     expect(lastSent?.payload.title).toContain("需要审批");
     expect(lastSent?.payload.category).toBe("approval");
     expect(lastSent?.payload.badge).toBe(1);
+    expect(lastSent?.payload.target).toEqual({ kind: "agent", hostId: host.hostId, agentId: "ag-urgent" });
 
-    // Companion localized payload includes ramulus://companion/ deepLink
+    // Companion localized payload includes a canonical compatibility link and a channel-neutral target.
     const companionPayload = buildRedactedCompanionPushPayload("completed", {
       hostId: "h1",
       companionId: "p1",
@@ -204,10 +205,12 @@ describe("Host NotificationService & PushNotificationService upgrades", () => {
     });
     expect(companionPayload.deepLink).toBe("ramulus://companion/h1/p1");
     expect(companionPayload.category).toBe("companion");
+    expect(companionPayload.target).toEqual({ kind: "companion", hostId: "h1", companionId: "p1" });
     expect(companionPayload.badge).toBe(3);
 
     const agentEn = buildRedactedPushPayload("needs_answer", { hostId: "h1", agentId: "a1", locale: "en" });
     expect(agentEn.category).toBe("question");
+    expect(agentEn.target).toEqual({ kind: "agent", hostId: "h1", agentId: "a1" });
   });
 
   it("supports per-kind push muting, plan.failed redacted push, and scoped auto-resolution", async () => {
@@ -253,6 +256,7 @@ describe("Host NotificationService & PushNotificationService upgrades", () => {
     expect(planPushRes.delivered).toBe(1);
     expect(sent.at(-1)?.payload.category).toBe("plan");
     expect(sent.at(-1)?.payload.deepLink).toBe("ramulus://plans/sched-1");
+    expect(sent.at(-1)?.payload.target).toEqual({ kind: "plan", hostId: host.hostId, scheduleId: "sched-1" });
     expect(sent.at(-1)?.payload.title).toContain("定时计划失败");
 
     // Handoff groupPrefix & scheduleId auto-resolution

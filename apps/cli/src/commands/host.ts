@@ -750,12 +750,16 @@ export function registerHostCommands(registry: CommandRegistry): void {
   registry.register({
     family: "host",
     subcommand: "cli",
-    summary: "Inspect, install, repair, or remove global ramulus & ramulus-computer CLI shims in PATH",
+    summary: "Inspect, install, repair, or remove global Ramulus and channel-specific Computer CLI shims in PATH",
     usage: "ramulus host cli [status|install|uninstall] [--force] [--no-computer]",
     operatorOnly: true,
     flags: [
       { name: "force", type: "boolean", description: "Replace an existing conflicting file during install" },
-      { name: "no-computer", type: "boolean", description: "Install only ramulus without linking ramulus-computer" },
+      {
+        name: "no-computer",
+        type: "boolean",
+        description: "Install only the Ramulus CLI without its Computer command",
+      },
     ],
     handler: async ({ parsed, args, env }) => {
       if (isAgentMode(env)) {
@@ -813,7 +817,7 @@ export function registerHostCommands(registry: CommandRegistry): void {
             [
               `installDir:       ${st.installDir} (${st.installDirOnPath ? "on PATH" : "not on PATH"})`,
               `ramulus:          ${st.ramulus.status} (${st.ramulus.targetPath})`,
-              `ramulus-computer: ${st.computer.status}${st.computer.sourcePath ? ` (${st.computer.targetPath})` : ""}`,
+              `${st.computer.command}: ${st.computer.status}${st.computer.sourcePath ? ` (${st.computer.targetPath})` : ""}`,
               `builtins:         ${st.builtins.skills} skills · ${st.builtins.profiles} profiles · ${st.builtins.suites} suites · ${st.builtins.topics} topics`,
               st.pathHint ? `PATH hint:        ${st.pathHint}` : null,
             ]

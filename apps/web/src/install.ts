@@ -9,6 +9,7 @@ type InstallEvent = Event & {
 export function createWebAppInstallation(
   win: Window,
   localAccess?: Pick<NonNullable<HostClient["deviceAccess"]>, "invite">,
+  distribution?: "nightly",
 ): WebAppInstallation {
   const displayMode = win.matchMedia(
     "(display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay)",
@@ -66,7 +67,10 @@ export function createWebAppInstallation(
             const route = invitation.routes.find((route) => route.kind === "lan" && route.origin === origin);
             if (!route || invitation.expiresAt <= Date.now()) throw new Error("invalid_invite");
             win.location.assign(
-              encodeHostInvitationWebLink({ ...invitation, routes: [route] }, RAMULUS_URLS.webInvite),
+              encodeHostInvitationWebLink(
+                { ...invitation, routes: [route] },
+                distribution === "nightly" ? RAMULUS_URLS.webInviteNightly : RAMULUS_URLS.webInvite,
+              ),
             );
           },
         }

@@ -4,6 +4,7 @@
 import type { Receipt } from "@ramulus/core";
 import type { HelpTopic } from "@ramulus/profile/topics";
 import type { z } from "zod";
+import { cliName } from "../i18n.ts";
 import { flagBool, type ParseArgvOptions, type ParsedArgs, parseArgv } from "./args.ts";
 import { CliError, EXIT_USAGE } from "./envelope.ts";
 
@@ -84,6 +85,10 @@ const GLOBAL_FLAGS = new Set([
   "h",
   "version",
 ]);
+
+function withCliName(text: string, command = cliName()): string {
+  return text.replace(/\bramulus\b(?![-:])/g, command);
+}
 
 function collectCommandFlagOptions(cmd: CommandDef): ParseArgvOptions {
   const valueFlags = new Set<string>();
@@ -254,7 +259,7 @@ export class CommandRegistry {
   }
 
   /** H0 Root Help */
-  async renderRootHelp(): Promise<string> {
+  async renderRootHelp(env: NodeJS.ProcessEnv = process.env): Promise<string> {
     const { HELP_TOPICS } = await import("@ramulus/profile/topics");
     const lines = [
       "ramulus — Ramulus Workbench & Agent Orchestration CLI",
@@ -299,11 +304,11 @@ export class CommandRegistry {
       "Links:",
       "  Website & Docs: https://ramulus.dev/docs/  ·  Web App: https://ramulus.app  ·  Source: https://github.com/ramulus-ai/ramulus",
     );
-    return lines.join("\n");
+    return withCliName(lines.join("\n"), cliName(env));
   }
 
   /** H1 Family Help */
-  renderFamilyHelp(familyName: string): string {
+  renderFamilyHelp(familyName: string, command = cliName()): string {
     const fam = this.resolveFamily(familyName);
     if (!fam) {
       const suggestion = this.suggest(familyName, [...this.families.keys()]);
@@ -326,11 +331,11 @@ export class CommandRegistry {
       "",
       `Run \`ramulus ${fam.name} <subcommand> --help\` for exact flags and examples.`,
     ];
-    return lines.join("\n");
+    return withCliName(lines.join("\n"), command);
   }
 
   /** H2 Subcommand Help */
-  renderSubcommandHelp(cmd: CommandDef): string {
+  renderSubcommandHelp(cmd: CommandDef, command = cliName()): string {
     const full = cmd.subcommand ? `ramulus ${cmd.family} ${cmd.subcommand}` : `ramulus ${cmd.family}`;
     const lines = [`${full} — ${cmd.summary}`];
     if (cmd.description) lines.push("", cmd.description);
@@ -350,18 +355,18 @@ export class CommandRegistry {
     if (cmd.examples?.length) {
       lines.push("", "Examples:", ...cmd.examples.map((e) => `  ${e}`));
     }
-    return lines.join("\n");
+    return withCliName(lines.join("\n"), command);
   }
 
   /** H3 Topic Help */
-  private renderTopicHelp(topics: readonly HelpTopic[], topicId?: string): string {
+  private renderTopicHelp(topics: readonly HelpTopic[], topicId: string | undefined, command: string): string {
     if (!topicId) {
       const lines = [
         "Available Help Topics (`ramulus help <topic>`):",
         "",
         ...topics.map((t) => `  ${t.id.padEnd(18)} ${t.title} — ${t.summary}`),
       ];
-      return lines.join("\n");
+      return withCliName(lines.join("\n"), command);
     }
     const topic = topics.find(({ id }) => id === topicId);
     if (!topic) {
@@ -377,7 +382,7 @@ export class CommandRegistry {
     }
     const fam = this.resolveFamily(topicId);
     const familyTip = fam ? `\n\nTip: run \`ramulus ${fam.name} --help\` for CLI subcommands.` : "";
-    return `# ${topic.title}\n\n${topic.body}${familyTip}`;
+    return withCliName(`# ${topic.title}\n\n${topic.body}${familyTip}`, command);
   }
 
   /** Builds a JSON Schema from explicit inputSchema or declarative flags[]. */
@@ -456,17 +461,17 @@ export class CommandRegistry {
     };
   }
 
-  renderCompletion(shell: string): string {
+  renderCompletion(shell: string, command = cliName()): string {
     const families = [...this.families.keys()].sort().join(" ");
     if (shell === "zsh") {
-      return `#compdef ramulus\n_ramulus() {\n  local -a families=(${families})\n  _describe 'family' families\n}\ncompdef _ramulus ramulus\n`;
+      return `#compdef ${command}\n_ramulus() {\n  local -a families=(${families})\n  _describe 'family' families\n}\ncompdef _ramulus ${command}\n`;
     }
     if (shell === "fish") {
       return this.listFamilies()
-        .map((f) => `complete -c ramulus -n "__fish_use_subcommand" -a "${f.name}" -d ${JSON.stringify(f.summary)}`)
+        .map((f) => `complete -c ${command} -n "__fish_use_subcommand" -a "${f.name}" -d ${JSON.stringify(f.summary)}`)
         .join("\n");
     }
-    return `_ramulus_completions() {\n  COMPREPLY=($(compgen -W "${families}" -- "\${COMP_WORDS[COMP_CWORD]}"))\n}\ncomplete -F _ramulus_completions ramulus\n`;
+    return `_ramulus_completions() {\n  COMPREPLY=($(compgen -W "${families}" -- "\${COMP_WORDS[COMP_CWORD]}"))\n}\ncomplete -F _ramulus_completions ${command}\n`;
   }
 
   /** Dispatches parsed CLI arguments with 4-level help resolution and fuzzy suggestions. */
@@ -477,6 +482,7 @@ export class CommandRegistry {
   ): Promise<{ commandName: string; outcome: CommandOutcome | null }> {
     const json = flagBool(parsed, "json");
     const quiet = flagBool(parsed, "quiet");
+    const command = cliName(env);
     const wantHelp = flagBool(parsed, "help");
     let [rawFirst, rawSecond, ...rest] = parsed.positionals;
 
@@ -501,7 +507,7 @@ export class CommandRegistry {
     }
 
     if (!rawFirst) {
-      const text = await this.renderRootHelp();
+      const text = await this.renderRootHelp(env);
       return {
         commandName: "help",
         outcome: { data: { help: text }, renderText: () => text },
@@ -514,10 +520,10 @@ export class CommandRegistry {
       const topics = customDir ? loadHelpTopics(customDir) : HELP_TOPICS;
       if (rawSecond && !topics.some(({ id }) => id === rawSecond) && this.resolveFamily(rawSecond)) {
         await this.loadFamily(rawSecond);
-        const text = this.renderFamilyHelp(rawSecond);
+        const text = this.renderFamilyHelp(rawSecond, command);
         return { commandName: `help ${rawSecond}`, outcome: { data: { help: text }, renderText: () => text } };
       }
-      const text = this.renderTopicHelp(topics, rawSecond);
+      const text = this.renderTopicHelp(topics, rawSecond, command);
       return {
         commandName: rawSecond ? `help ${rawSecond}` : "help",
         outcome: { data: { topic: rawSecond ?? null, help: text }, renderText: () => text },
@@ -531,7 +537,7 @@ export class CommandRegistry {
         exitCode: EXIT_USAGE,
         code: "unknown_command",
         message: `Unknown command "${rawFirst}".${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-        hint: "Run `ramulus --help` or `ramulus commands --json`.",
+        hint: withCliName("Run `ramulus --help` or `ramulus commands --json`.", command),
       });
     }
 
@@ -552,7 +558,9 @@ export class CommandRegistry {
     if (!rawSecond) {
       if (wantHelp) {
         const text =
-          defaultCmd && !hasNamedSubcommands ? this.renderSubcommandHelp(defaultCmd) : this.renderFamilyHelp(fam.name);
+          defaultCmd && !hasNamedSubcommands
+            ? this.renderSubcommandHelp(defaultCmd, command)
+            : this.renderFamilyHelp(fam.name, command);
         return { commandName: `${fam.name} --help`, outcome: { data: { help: text }, renderText: () => text } };
       }
       if (defaultCmd) {
@@ -568,7 +576,7 @@ export class CommandRegistry {
         });
         return { commandName: fam.name, outcome: res ?? null };
       }
-      const text = this.renderFamilyHelp(fam.name);
+      const text = this.renderFamilyHelp(fam.name, command);
       return { commandName: fam.name, outcome: { data: { help: text }, renderText: () => text } };
     }
 
@@ -593,7 +601,7 @@ export class CommandRegistry {
     })();
     if (twoWord && !preferSubOverTwoWord) {
       if (wantHelp) {
-        const text = this.renderSubcommandHelp(twoWord);
+        const text = this.renderSubcommandHelp(twoWord, command);
         return {
           commandName: `${fam.name} ${twoWord.subcommand} --help`,
           outcome: { data: { help: text }, renderText: () => text },
@@ -614,7 +622,7 @@ export class CommandRegistry {
 
     if (subCmd) {
       if (wantHelp) {
-        const text = this.renderSubcommandHelp(subCmd);
+        const text = this.renderSubcommandHelp(subCmd, command);
         return {
           commandName: `${fam.name} ${subCmd.subcommand} --help`,
           outcome: { data: { help: text }, renderText: () => text },
@@ -646,7 +654,7 @@ export class CommandRegistry {
         "",
         `Run \`ramulus ${fam.name} <subcommand> --help\` for exact flags and examples.`,
       ];
-      const text = lines.join("\n");
+      const text = withCliName(lines.join("\n"), command);
       return {
         commandName: `${fam.name} ${rawSecond} --help`,
         outcome: { data: { help: text }, renderText: () => text },
@@ -656,7 +664,7 @@ export class CommandRegistry {
     // If family has ONLY a default command that accepts positional args (e.g. `schema <family>`, `commands [family]`, `completion <shell>`)
     if (defaultCmd && !hasNamedSubcommands) {
       if (wantHelp) {
-        const text = this.renderSubcommandHelp(defaultCmd);
+        const text = this.renderSubcommandHelp(defaultCmd, command);
         return { commandName: `${fam.name} --help`, outcome: { data: { help: text }, renderText: () => text } };
       }
       const resolved = reparseForCommand(defaultCmd, 1);
@@ -677,8 +685,11 @@ export class CommandRegistry {
     throw new CliError({
       exitCode: EXIT_USAGE,
       code: "unknown_subcommand",
-      message: `Unknown subcommand "${rawSecond}" for \`ramulus ${fam.name}\`.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
-      hint: `Run \`ramulus ${fam.name} --help\`.`,
+      message: withCliName(
+        `Unknown subcommand "${rawSecond}" for \`ramulus ${fam.name}\`.${suggestion ? ` Did you mean "${suggestion}"?` : ""}`,
+        command,
+      ),
+      hint: withCliName(`Run \`ramulus ${fam.name} --help\`.`, command),
     });
   }
 }

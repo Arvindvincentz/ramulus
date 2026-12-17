@@ -9,9 +9,11 @@ import type { HostMaintenanceStatus } from "@ramulus/core";
 import { DESKTOP_HOST_PROTOCOL, type LocalHostBuild } from "./index.ts";
 import {
   compareReleases,
+  isHostRelease,
+  isNightlyHost,
+  nightlyArchiveUrl,
   type ReleaseAsset,
   ReleaseError,
-  releaseVersionPattern,
   standaloneName,
 } from "./maintenance-feed.ts";
 import { candidateBuild, fileRevision, readJson, type ServiceConfig, serviceDir, writeJson } from "./private-state.ts";
@@ -23,6 +25,8 @@ export interface VerifiedBuild {
   version: string;
   supervisorRevision: string;
   treeRevision: string;
+  /** Recheck the exact authorized archive after an idle wait, before stopping a working Host. */
+  nightlyDigest?: string;
   /** Only hashed, public Web chunks. A tab may lazy-load them long after the service switches. */
   webAssets?: Record<string, string>;
 }
@@ -52,7 +56,7 @@ function packageVersion(entry: string) {
       pkg.os?.[0] === process.platform &&
       pkg.cpu?.[0] === process.arch &&
       typeof pkg.version === "string" &&
-      releaseVersionPattern.test(pkg.version)
+      isHostRelease(pkg.version)
       ? pkg.version
       : null;
   } catch {
@@ -83,11 +87,12 @@ function manifestOf(entry: string) {
 
 /** A file revision identifies a build, never its ordering. Keep unstamped development reloads intact. */
 export function olderBuild(entry: string, running: string | undefined, desktop = false) {
-  if (!running || !releaseVersionPattern.test(running)) return false;
+  if (!running || !isHostRelease(running)) return false;
   if (!entry.endsWith(".mjs")) return desktop;
   try {
     const candidate = manifestOf(entry)?.releaseVersion ?? packageVersion(entry);
-    return candidate && releaseVersionPattern.test(candidate) ? compareReleases(candidate, running) < 0 : desktop;
+    if (!candidate || !isHostRelease(candidate)) return desktop || isNightlyHost(running);
+    return isNightlyHost(candidate) !== isNightlyHost(running) || compareReleases(candidate, running) < 0;
   } catch {
     return desktop;
   }
@@ -101,7 +106,7 @@ export function desktopVersion(entry: string) {
     manifest.distribution !== "desktop" ||
     manifest.desktopHostProtocol !== DESKTOP_HOST_PROTOCOL ||
     !manifest.releaseVersion ||
-    !releaseVersionPattern.test(manifest.releaseVersion)
+    !isHostRelease(manifest.releaseVersion)
   )
     throw new ReleaseError("integrity");
   return manifest.releaseVersion;
@@ -146,6 +151,11 @@ function treeRevision(root: string, bundled = false, assets?: Record<string, str
 
 function inspectBuild(config: ServiceConfig, entry: string, version: string) {
   const bundled = entry === config.desktopEntry;
+  if (
+    isNightlyHost(version) !== (config.distribution === "nightly") ||
+    (config.distribution === "nightly" && config.desktopEntry && !bundled)
+  )
+    throw new ReleaseError("integrity");
   if ((bundled ? desktopVersion(entry) : packageVersion(entry)) !== version) throw new ReleaseError("integrity");
   const root = dirname(dirname(entry));
   const manifest = manifestOf(entry);
@@ -156,6 +166,8 @@ function inspectBuild(config: ServiceConfig, entry: string, version: string) {
     build.entry !== entry ||
     !supervisorRevision ||
     manifest?.schemaVersion !== 1 ||
+    (isNightlyHost(version) &&
+      (manifest.releaseVersion !== version || manifest.distribution !== (bundled ? "desktop" : "npm"))) ||
     (config.desktopEntry &&
       (manifest.releaseVersion !== version ||
         manifest.desktopHostProtocol !== DESKTOP_HOST_PROTOCOL ||
@@ -333,6 +345,7 @@ export function selectedHostEntry(config: ServiceConfig, full = false) {
   if (config.electronAsNode && !config.desktopEntry) throw new ReleaseError("integrity");
   const invoked = config.desktopEntry ? desktopVersion(config.desktopEntry) : packageVersion(config.entry);
   if (!invoked) return null;
+  if (isNightlyHost(invoked) !== (config.distribution === "nightly")) throw new ReleaseError("integrity");
   const record = readJson<DesktopSelection>(selectionFile(config));
   if (!record) throw new ReleaseError("integrity");
   if ("bundledVersion" in record) {
@@ -356,13 +369,14 @@ const TRUSTED_REDIRECT_ORIGINS = new Set([
   "https://objects.githubusercontent.com",
 ]);
 
-async function openArchiveStream(url: string) {
+async function openArchiveStream(url: string, immutable = false) {
   const signal = AbortSignal.timeout(300_000);
   let current = url;
   for (let hop = 0; hop < 3; hop += 1) {
     const response = await fetch(current, { redirect: "manual", signal });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel();
+      if (immutable) throw new ReleaseError("integrity");
       const location = new URL(response.headers.get("location") ?? "", current);
       if (!TRUSTED_REDIRECT_ORIGINS.has(location.origin) || location.username || location.password)
         throw new ReleaseError("integrity");
@@ -377,7 +391,7 @@ async function openArchiveStream(url: string) {
 
 async function archiveStream(asset: ReleaseAsset) {
   try {
-    return await openArchiveStream(asset.url);
+    return await openArchiveStream(asset.url, isNightlyHost(asset.version));
   } catch (error) {
     if (error instanceof ReleaseError && error.reason === "integrity") throw error;
     if (asset.fallbackUrl && asset.fallbackUrl !== asset.url) {
@@ -401,6 +415,17 @@ export async function stageHost(
   progress: (completed: number, total: number) => void,
   verifying: () => void,
 ): Promise<VerifiedBuild> {
+  const nightly = config.distribution === "nightly";
+  if (
+    nightly !== isNightlyHost(asset.version) ||
+    (nightly &&
+      (config.desktopEntry ||
+        config.electronAsNode ||
+        asset.fallbackUrl !== undefined ||
+        asset.url !== nightlyArchiveUrl(asset.version)))
+  ) {
+    throw new ReleaseError("integrity");
+  }
   const dir = resolve(serviceDir(config.home), "builds");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const scratch = realpathSync(await mkdtemp(join(dir, "stage-")));
@@ -444,7 +469,11 @@ export async function stageHost(
     const root = join(scratch, "package");
     const staged = snapshotBuild(config, join(root, "host/main.mjs"), asset.version);
     let dest = join(realpathSync(dir), `${asset.version}-${asset.digest}`);
-    const target = () => ({ ...staged, build: { ...staged.build, entry: join(dest, "host/main.mjs") } });
+    const target = () => ({
+      ...staged,
+      ...(nightly ? { nightlyDigest: asset.digest } : {}),
+      build: { ...staged.build, entry: join(dest, "host/main.mjs") },
+    });
     if (existsSync(dest)) {
       try {
         return verifyBuild(config, target());

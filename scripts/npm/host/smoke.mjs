@@ -11,13 +11,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { target } from "./start.mjs";
+import { resolveBuildSha, standaloneIdentity, target } from "./start.mjs";
 
 const packed = resolve(process.argv[2]);
 const platform = target();
@@ -32,6 +33,8 @@ const home = join(cwd, "user");
 const windows = process.platform === "win32";
 const port = await freePort();
 const origin = `http://127.0.0.1:${port}`;
+const identity = standaloneIdentity(version);
+const profile = join(home, identity.profile, String(port));
 const env = {
   PATH: portable ? "/usr/bin:/bin" : process.env.PATH,
   HOME: home,
@@ -54,24 +57,24 @@ const env = {
   RAMULUS_NPM_PORT: String(port),
   RAMULUS_HOST_LISTEN: "0.0.0.0",
   RAMULUS_HOST_URL: "http://127.0.0.1:9",
-  RAMULUS_HOME: join(cwd, "profile"),
   npm_config_cache: join(cwd, "cache"),
   npm_config_update_notifier: "false",
   npm_config_registry: "http://127.0.0.1:9/",
 };
-const pkg = portable ? join(cwd, "ramulus-host") : join(cwd, "node_modules", platform.name);
-const bin = portable ? join(pkg, "ramulus-host") : process.execPath;
+const pkg = portable ? join(cwd, identity.bin) : join(cwd, "node_modules", platform.name);
+const bin = portable ? join(pkg, identity.bin) : process.execPath;
 const entry = portable ? [] : [join(pkg, "start.mjs")];
 const options = { cwd, env, windowsHide: true };
 let child;
+let buildSha;
 
 async function freePort() {
   const socket = createServer().listen(0, "127.0.0.1");
   await once(socket, "listening");
-  const { port } = socket.address();
+  const port = socket.address().port;
   socket.close();
   await once(socket, "close");
-  return port;
+  return [4317, 24784].includes(port) ? freePort() : port;
 }
 
 function run(bin, args, directory = cwd) {
@@ -130,6 +133,7 @@ async function start() {
         "Unexpected Web assets",
       );
       const status = JSON.parse(run(bin, [...entry, "cli", "host", "status", "--json"]));
+      assert.equal(status.home, profile);
       assert.equal(status.baseUrl, origin);
       assert.equal(status.connection, "connected");
       assert.equal(status.instance.version, version);
@@ -169,6 +173,15 @@ async function pair() {
   assert.ok(response.headers.get("set-cookie")?.toLowerCase().includes("httponly"));
   assert.equal((await exchange()).status, 401);
   const cookie = response.headers.get("set-cookie").split(";")[0];
+  const snapshot = await fetch(`${origin}/api/snapshot`, {
+    headers: { origin, cookie },
+    redirect: "error",
+    signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(snapshot.status, 200);
+  const host = (await snapshot.json()).host;
+  assert.equal(host.version, version);
+  assert.equal(host.buildSha, buildSha);
   return async () => {
     for (const authenticated of [false, true]) {
       const snapshot = await fetch(`${origin}/api/snapshot`, {
@@ -177,7 +190,13 @@ async function pair() {
         signal: AbortSignal.timeout(5000),
       });
       assert.equal(snapshot.status, authenticated ? 200 : 401);
-      await snapshot.body?.cancel();
+      if (authenticated) {
+        const data = await snapshot.json();
+        assert.equal(data.host.version, version);
+        assert.equal(data.host.buildSha, buildSha);
+      } else {
+        await snapshot.body?.cancel();
+      }
     }
   };
 }
@@ -188,7 +207,7 @@ try {
   if (portable) {
     run("tar", ["-xzf", join(packed, files[0])]);
     assert.ok(existsSync(join(pkg, "legal/node-LICENSE.txt")));
-    assert.ok(existsSync(join(pkg, "ramulus-host.service")));
+    assert.ok(existsSync(join(pkg, `${identity.bin}.service`)));
     assert.equal(
       run(join(pkg, "bin/node"), ["--version"]).trim(),
       `v${readFileSync(new URL("../../../.node-version", import.meta.url), "utf8").trim()}`,
@@ -217,9 +236,18 @@ try {
     }
   }
   assert.equal(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version, version);
+  const packageManifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+  assert.equal(packageManifest.name, platform.name);
+  buildSha = resolveBuildSha(packageManifest.buildSha, packageManifest.version);
   for (const name of ["uv", "rg"]) run(join(pkg, "runtimes/bin", name + (windows ? ".exe" : "")), ["--version"]);
   await start();
+  if (process.platform !== "win32") {
+    assert.equal(statSync(join(home, identity.profile)).mode & 0o077, 0);
+    assert.equal(statSync(profile).mode & 0o077, 0);
+  }
   if (desktopProtocol !== undefined) {
+    // The direct preflight bypasses start.mjs, so point it at the same live database.
+    env.RAMULUS_HOME = profile;
     const check = JSON.parse(run(bin, [join(pkg, "host/main.mjs"), "--preflight-host-db"]));
     assert.equal(check.releaseVersion, version);
     assert.equal(check.maintenanceProtocol, 1);
@@ -227,6 +255,7 @@ try {
     const supervisor = JSON.parse(run(bin, [join(pkg, "host/supervisor.mjs"), "--preflight-desktop-host"]));
     assert.equal(supervisor.releaseVersion, version);
     assert.equal(supervisor.desktopHostProtocol, desktopProtocol);
+    delete env.RAMULUS_HOME;
   }
   if (portable) assert.equal(JSON.parse(run(bin, ["status", "--json"])).connection, "connected");
   const checkSession = await pair();
@@ -248,6 +277,8 @@ try {
   await checkSession();
   assert.ok(cli("project", "list").projects.some((p) => p.id === projectId));
   assert.equal(existsSync(join(home, ".ramulus")), false);
+  assert.equal(existsSync(join(home, ".ramulus-nightly")), false);
+  assert.equal(existsSync(join(home, "Ramulus")), false);
   console.log(
     `${platform.name}@${version} verified ${portable ? "portable" : "installed"} Host, Web, CLI, pairing, terminal and restart${portable ? ", offline npm install and npx" : ""}`,
   );

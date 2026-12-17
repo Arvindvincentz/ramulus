@@ -48,6 +48,10 @@ describe("Workbench web app installation", () => {
     });
     const url = new URL(assign.mock.calls[0]?.[0]);
     expect(url.origin + url.pathname + url.search).toBe(RAMULUS_URLS.webInvite);
+    await createWebAppInstallation(win, { invite }, "nightly").connectToWebApp?.();
+    const preview = new URL(assign.mock.calls[1]?.[0]);
+    expect(preview.origin + preview.pathname + preview.search).toBe(RAMULUS_URLS.webInviteNightly);
+    expect(parseHostInviteInput(preview.href)).toEqual(parseHostInviteInput(url.href));
     const parsed = parseHostInviteInput(url.href);
     expect(parsed.kind).toBe("invitation");
     if (parsed.kind !== "invitation") throw new Error("missing invitation");
@@ -57,7 +61,7 @@ describe("Workbench web app installation", () => {
       invite.mockResolvedValueOnce({ ...invitation, ...change });
       await expect(app.connectToWebApp?.()).rejects.toThrow("invalid_invite");
     }
-    expect(assign).toHaveBeenCalledOnce();
+    expect(assign).toHaveBeenCalledTimes(2);
   });
 
   it("offers one browser prompt after the event and exposes manual installation after dismissal", async () => {

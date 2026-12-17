@@ -43,7 +43,7 @@ describe("cli-shim", () => {
     });
     expect(electron.filename).toBe("ramulus");
     expect(electron.content).toContain(
-      `ELECTRON_RUN_AS_NODE=1 exec '/Applications/Ramulus.app/Contents/MacOS/Ramulus' "$_ramulus_cli" "$@"`,
+      `ELECTRON_RUN_AS_NODE=1 RAMULUS_DISTRIBUTION='stable' exec '/Applications/Ramulus.app/Contents/MacOS/Ramulus' "$_ramulus_cli" "$@"`,
     );
     expect(electron.content).toContain("command -v node");
   });
@@ -71,6 +71,26 @@ describe("cli-shim", () => {
     expect(electron.content).toContain('set "ELECTRON_RUN_AS_NODE=1"');
     expect(electron.content).toContain('"C:\\Program Files\\Ramulus\\Ramulus.exe" "%RAMULUS_CLI%" %*');
     expect(electron.content).toContain("for %%I in (node.exe)");
+  });
+
+  it("names Nightly shims separately and stamps their distribution", () => {
+    const posix = renderHostCliShim({
+      cliEntry: "/opt/ramulus/cli/main.mjs",
+      platform: "linux",
+      electronAsNode: false,
+      distribution: "nightly",
+    });
+    expect(posix.filename).toBe("ramulus-nightly");
+    expect(posix.content).toContain("RAMULUS_DISTRIBUTION='nightly'");
+
+    const windows = renderHostCliShim({
+      cliEntry: "C:\\Ramulus Nightly\\cli\\main.mjs",
+      platform: "win32",
+      electronAsNode: false,
+      distribution: "nightly",
+    });
+    expect(windows.filename).toBe("ramulus-nightly.cmd");
+    expect(windows.content).toContain('set "RAMULUS_DISTRIBUTION=nightly"');
   });
 
   it("escapes single quotes safely in POSIX paths", () => {

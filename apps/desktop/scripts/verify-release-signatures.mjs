@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { releaseVersion } from "../../../scripts/release-version.mjs";
+import { buildVersion } from "../../../scripts/release-version.mjs";
 import { inspectMacArchives } from "./mac-archives.mjs";
 
 function run(command, args, env = {}) {
@@ -23,11 +23,11 @@ export function verifyDmgSignature(dmg, teamId, execute = run) {
   execute("/usr/bin/codesign", ["--verify", "--strict", `-R=${developerIdRequirement(teamId)}`, dmg]);
 }
 
-function verifyMac(zip, dmg, teamId, execute, mountRoot) {
+function verifyMac(zip, dmg, teamId, execute, mountRoot, appName, appId) {
   verifyDmgSignature(dmg, teamId, execute);
   execute("/usr/bin/xcrun", ["stapler", "validate", dmg]);
   execute("/usr/sbin/spctl", ["--assess", "--type", "open", "--context", "context:primary-signature", dmg]);
-  const requirement = `identifier "dev.ramulus.desktop" and ${developerIdRequirement(teamId)}`;
+  const requirement = `identifier "${appId}" and ${developerIdRequirement(teamId)}`;
   function verifyApp(app) {
     execute("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
     execute("/usr/bin/codesign", ["--verify", `-R=${requirement}`, app]);
@@ -35,7 +35,7 @@ function verifyMac(zip, dmg, teamId, execute, mountRoot) {
     execute("/usr/bin/syspolicy_check", ["distribution", app]);
   }
 
-  inspectMacArchives(zip, dmg, verifyApp, execute, mountRoot);
+  inspectMacArchives(zip, dmg, verifyApp, execute, mountRoot, appName);
 }
 
 function windowsSigner(path, execute) {
@@ -63,15 +63,19 @@ export function verifyReleaseSignatures(
   { dir, version, platform, arch, teamId, winSignerSha256, mountRoot },
   execute = run,
 ) {
-  releaseVersion(`v${version}`);
+  const nightly = version.includes("-nightly.");
+  buildVersion(version);
+  const appName = nightly ? "Ramulus Nightly" : "Ramulus";
+  const appId = nightly ? "dev.ramulus.desktop.nightly" : "dev.ramulus.desktop";
   function artifact(extension) {
     // The DMG artwork lives in dist/.dmg alongside the finished image.
     const matches = readdirSync(dir, { withFileTypes: true }).filter(
       (entry) => !entry.isDirectory() && entry.name.endsWith(extension),
     );
     const name = matches[0]?.name;
-    if (matches.length !== 1 || !name.startsWith(`Ramulus-${version}-`) || !name.endsWith(`-${arch}${extension}`)) {
-      throw new Error(`Expected one Ramulus ${version} ${arch} ${extension} in ${dir}`);
+    const prefix = nightly ? `Ramulus-Nightly-${version}-` : `Ramulus-${version}-`;
+    if (matches.length !== 1 || !name.startsWith(prefix) || !name.endsWith(`-${arch}${extension}`)) {
+      throw new Error(`Expected one ${appName} ${version} ${arch} ${extension} in ${dir}`);
     }
     const path = join(dir, name);
     const file = lstatSync(path);
@@ -79,11 +83,11 @@ export function verifyReleaseSignatures(
     return path;
   }
   if (platform === "mac" && (arch === "arm64" || arch === "x64")) {
-    verifyMac(artifact(".zip"), artifact(".dmg"), teamId, execute, mountRoot);
+    verifyMac(artifact(".zip"), artifact(".dmg"), teamId, execute, mountRoot, appName, appId);
   } else if (platform === "win" && arch === "x64") {
     if (!/^[0-9A-F]{64}$/i.test(winSignerSha256 ?? "")) throw new Error("Invalid WIN_SIGNER_SHA256");
     const installer = windowsSigner(artifact(".exe"), execute);
-    const app = windowsSigner(join(dir, "win-unpacked", "Ramulus.exe"), execute);
+    const app = windowsSigner(join(dir, "win-unpacked", `${appName}.exe`), execute);
     if (installer !== app) throw new Error("Windows installer and application use different signing certificates");
     if (installer !== winSignerSha256.toUpperCase()) throw new Error("Unexpected Windows signing certificate");
   } else {

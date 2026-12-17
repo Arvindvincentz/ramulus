@@ -6,7 +6,14 @@ const source = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8")
 const shared = "/assets/vendor-abcdefgh.js";
 const added = "/assets/app-abcdefgh.js";
 const view = "/assets/conversation-abcdefgh.js";
-const manifest = { id: "next", assets: [shared, added, view], entry: [shared, added], offline: [view] };
+const manifest = {
+  id: "next",
+  assets: [shared, added, view],
+  entry: [shared, added],
+  offline: [view],
+  manifestPath: "/manifest.webmanifest",
+  release: { channel: "stable" },
+};
 const html = (id: string) => `<meta name="ramulus-shell" content="${id}"><script src="${shared}"></script>`;
 function response(type: string, body = "") {
   return {
@@ -18,12 +25,16 @@ function response(type: string, body = "") {
   };
 }
 
-function harness(buildId = "next", invalid = "") {
+function harness(buildId = "next", invalid = "", channel: "stable" | "nightly" = "stable") {
+  const prefix = channel === "nightly" ? "ramulus-nightly-shell-" : "ramulus-shell-";
+  const manifestPath = channel === "nightly" ? "/manifest-nightly.webmanifest" : "/manifest.webmanifest";
+  const workerBuildId = channel === "nightly" ? "nightly-build" : "next";
+  const buildManifest = { ...manifest, id: workerBuildId, manifestPath, release: { channel } };
   const previous = { match: vi.fn(async (p) => (p === shared ? response("text/javascript") : undefined)) };
   const next = { put: vi.fn(), add: vi.fn() };
   const caches = {
-    keys: async () => ["unrelated", "ramulus-shell-old", "ramulus-shell-next"],
-    open: vi.fn(async (key) => (key === "ramulus-shell-old" ? previous : next)),
+    keys: async () => [`${prefix}old`, `${prefix}${workerBuildId}`],
+    open: vi.fn(async (key) => (key === `${prefix}old` ? previous : next)),
     delete: vi.fn(),
   };
   const fetch = vi.fn(async (path) => {
@@ -37,7 +48,7 @@ function harness(buildId = "next", invalid = "") {
       if (name === "install") install = listener;
     },
   };
-  runInNewContext(source.replace("/* BUILD_MANIFEST */ null", JSON.stringify(manifest)), { self, fetch, caches });
+  runInNewContext(source.replace("/* BUILD_MANIFEST */ null", JSON.stringify(buildManifest)), { self, fetch, caches });
   const run = () => new Promise<void>((resolve) => install({ waitUntil: resolve }));
   return { run, fetch, next, caches };
 }
@@ -48,6 +59,13 @@ it("reuses unchanged assets from the previous shell and fetches the complete off
   expect(fetch.mock.calls.map(([p]) => p)).toEqual(["/", added, view]);
   expect(next.put.mock.calls.map(([p]) => p).sort()).toEqual(["/", ...manifest.assets].sort());
   expect(caches.delete).not.toHaveBeenCalled();
+});
+
+it("keeps Nightly PWA manifest and shell caches separate from Stable", async () => {
+  const { run, next, caches } = harness("nightly-build", "", "nightly");
+  await run();
+  expect(caches.open).toHaveBeenCalledWith("ramulus-nightly-shell-nightly-build");
+  expect(next.add).toHaveBeenCalledWith("/manifest-nightly.webmanifest");
 });
 
 it("rejects a different shell even when its vendor asset matches", async () => {

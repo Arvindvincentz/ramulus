@@ -16,6 +16,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalizeNodeExecutable, isVersionedNodePath } from "@ramulus/host-service/node-path";
+import { type RamulusDistribution, ramulusCliName, resolveRamulusDistribution } from "@ramulus/host-service/paths";
 
 export function resolveCliEntry(env: NodeJS.ProcessEnv = process.env): string {
   const envOverride = env.RAMULUS_CLI_ENTRY?.trim();
@@ -44,6 +45,7 @@ export interface HostCliShimOptions {
   env?: NodeJS.ProcessEnv;
   electronAsNode?: boolean;
   builtinsDir?: string | null;
+  distribution?: RamulusDistribution;
 }
 
 /** Detects whether the current Host process is executing under an Electron binary in Node mode. */
@@ -141,14 +143,20 @@ export function renderHostCliShim(options: {
   platform: NodeJS.Platform;
   electronAsNode: boolean;
   builtinsDir?: string | null;
+  env?: NodeJS.ProcessEnv;
+  distribution?: RamulusDistribution;
 }): { filename: string; content: string } {
   const isWin = options.platform === "win32";
   const builtinsDir = options.builtinsDir?.trim() || null;
+  const distribution = options.distribution ?? resolveRamulusDistribution(options.env ?? process.env);
+  const cliCommand = ramulusCliName(distribution);
+  const distributionPrefix = `RAMULUS_DISTRIBUTION=${shellQuote(distribution)} `;
+  const builtinsPrefix = `${distributionPrefix}${builtinsDir ? `RAMULUS_BUILTINS_DIR=${shellQuote(builtinsDir)} ` : ""}`;
 
   if (isWin) {
     if (options.electronAsNode && options.nodeBin?.trim()) {
       const electronBin = options.nodeBin.trim();
-      const lines = ["@echo off", "setlocal"];
+      const lines = ["@echo off", "setlocal", `set "RAMULUS_DISTRIBUTION=${distribution}"`];
       if (builtinsDir) lines.push(`set "RAMULUS_BUILTINS_DIR=${builtinsDir}"`);
       lines.push(`set "RAMULUS_CLI=${options.cliEntry}"`);
       lines.push('if defined RAMULUS_NODE_BIN if exist "%RAMULUS_NODE_BIN%" goto :ramulus_run_env_node');
@@ -162,7 +170,7 @@ export function renderHostCliShim(options: {
       );
       lines.push("if defined RAMULUS_NODE goto :ramulus_run_node");
       lines.push(
-        "echo ramulus: Runtime executable not found. Reinstall Ramulus, install Node.js 22+ on PATH, or set RAMULUS_NODE_BIN. 1>&2",
+        `echo ${cliCommand}: Runtime executable not found. Reinstall Ramulus, install Node.js 22+ on PATH, or set RAMULUS_NODE_BIN. 1>&2`,
       );
       lines.push("exit /b 127");
       lines.push(":ramulus_run_env_node");
@@ -175,12 +183,12 @@ export function renderHostCliShim(options: {
       lines.push(":ramulus_run_node");
       lines.push('"%RAMULUS_NODE%" "%RAMULUS_CLI%" %*');
       lines.push("exit /b %ERRORLEVEL%");
-      return { filename: "ramulus.cmd", content: `${lines.join("\r\n")}\r\n` };
+      return { filename: `${cliCommand}.cmd`, content: `${lines.join("\r\n")}\r\n` };
     }
 
     const fallbackWin = resolveStableFallbackNode(options.nodeBin, "win32");
     const winCandidates = [...BUILTIN_WIN32_NODE_CANDIDATES, ...(fallbackWin ? [`"${fallbackWin}"`] : [])];
-    const lines = ["@echo off", "setlocal"];
+    const lines = ["@echo off", "setlocal", `set "RAMULUS_DISTRIBUTION=${distribution}"`];
     if (builtinsDir) lines.push(`set "RAMULUS_BUILTINS_DIR=${builtinsDir}"`);
     lines.push(`set "RAMULUS_CLI=${options.cliEntry}"`);
     lines.push('set "RAMULUS_NODE="');
@@ -196,13 +204,11 @@ export function renderHostCliShim(options: {
     lines.push("exit /b %ERRORLEVEL%");
     lines.push(":ramulus_missing_node");
     lines.push(
-      'echo ramulus: Node.js executable not found. Install Node.js 22+ on PATH, set RAMULUS_NODE_BIN, or run "ramulus host cli install" to repair. 1>&2',
+      `echo ${cliCommand}: Node.js executable not found. Install Node.js 22+ on PATH, set RAMULUS_NODE_BIN, or run "${cliCommand} host cli install" to repair. 1>&2`,
     );
     lines.push("exit /b 127");
-    return { filename: "ramulus.cmd", content: `${lines.join("\r\n")}\r\n` };
+    return { filename: `${cliCommand}.cmd`, content: `${lines.join("\r\n")}\r\n` };
   }
-
-  const builtinsPrefix = builtinsDir ? `RAMULUS_BUILTINS_DIR=${shellQuote(builtinsDir)} ` : "";
 
   if (options.electronAsNode && options.nodeBin?.trim()) {
     const electronBin = options.nodeBin.trim();
@@ -231,10 +237,10 @@ export function renderHostCliShim(options: {
       'if [ -n "$_ramulus_node" ]; then',
       `  ${builtinsPrefix}exec "$_ramulus_node" "$_ramulus_cli" "$@"`,
       "fi",
-      'echo "ramulus: Runtime executable not found. Reinstall Ramulus, install Node.js 22+ on PATH, or set RAMULUS_NODE_BIN." >&2',
+      `echo "${cliCommand}: Runtime executable not found. Reinstall Ramulus, install Node.js 22+ on PATH, or set RAMULUS_NODE_BIN." >&2`,
       "exit 127",
     ];
-    return { filename: "ramulus", content: `${lines.join("\n")}\n` };
+    return { filename: cliCommand, content: `${lines.join("\n")}\n` };
   }
 
   const fallbackPosix = resolveStableFallbackNode(options.nodeBin, options.platform);
@@ -278,13 +284,13 @@ export function renderHostCliShim(options: {
           "fi",
         ]
       : []),
-    `echo "ramulus: Node.js executable not found. Install Node.js 22+ on PATH, set RAMULUS_NODE_BIN, or run 'ramulus host cli install' to repair." >&2`,
+    `echo "${cliCommand}: Node.js executable not found. Install Node.js 22+ on PATH, set RAMULUS_NODE_BIN, or run '${cliCommand} host cli install' to repair." >&2`,
     "exit 127",
   ];
-  return { filename: "ramulus", content: `${lines.join("\n")}\n` };
+  return { filename: cliCommand, content: `${lines.join("\n")}\n` };
 }
 
-/** Ensures `<dataDir>/bin/ramulus` exists and invokes the Host-matched CLI entrypoint via Node. */
+/** Ensures `<dataDir>/bin/<ramulus-command>` exists and invokes the Host-matched CLI entrypoint via Node. */
 export function ensureHostCliShim(dataDir: string, options: HostCliShimOptions = {}): string {
   const binDir = join(dataDir, "bin");
   mkdirSync(binDir, { recursive: true, mode: 0o700 });
@@ -295,6 +301,7 @@ export function ensureHostCliShim(dataDir: string, options: HostCliShimOptions =
   const cliEntry = options.cliEntry ?? resolveCliEntry(env);
   const builtinsDir =
     options.builtinsDir !== undefined ? options.builtinsDir : (env.RAMULUS_BUILTINS_DIR?.trim() ?? null);
+  const distribution = options.distribution ?? resolveRamulusDistribution(env);
   const isWin = platform === "win32";
   const { filename, content } = renderHostCliShim({
     ...(nodeBin ? { nodeBin } : {}),
@@ -302,6 +309,8 @@ export function ensureHostCliShim(dataDir: string, options: HostCliShimOptions =
     platform,
     electronAsNode,
     builtinsDir,
+    env,
+    distribution,
   });
   const shimPath = join(binDir, filename);
   try {

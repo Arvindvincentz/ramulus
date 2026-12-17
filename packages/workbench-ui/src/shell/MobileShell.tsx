@@ -52,7 +52,12 @@ import {
   visibleKids,
   workspacesOf,
 } from "../model/tree.ts";
-import { activeCloudUser, cloudUserInitials, useCloudAccountState } from "../model/use-cloud-account.ts";
+import {
+  activeCloudUser,
+  cloudUserInitials,
+  unlockedCloudSyncLabel,
+  useCloudAccountState,
+} from "../model/use-cloud-account.ts";
 import {
   GitHubMark,
   GoogleMark,
@@ -3317,7 +3322,10 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
                     <small className="ell">
                       {moreCloudUser
                         ? moreCloudAcct.syncState === "unlocked"
-                          ? `${moreCloudUser.email ?? ""} · ${t("cloudSync.unlockedBadge")}`.replace(/^\s*·\s*/, "")
+                          ? `${moreCloudUser.email ?? ""} · ${t(unlockedCloudSyncLabel(moreCloudAcct))}`.replace(
+                              /^\s*·\s*/,
+                              "",
+                            )
                           : moreCloudAcct.syncState === "locked"
                             ? t("cloudSync.lockedBadge")
                             : (moreCloudUser.email ?? t("set.rootSub.account"))

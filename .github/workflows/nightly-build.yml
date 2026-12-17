@@ -1,0 +1,307 @@
+name: Nightly Build
+run-name: Nightly Build regression ${{ inputs.regression_id || github.event.workflow_run.id }}.${{ inputs.attempt || github.event.workflow_run.run_attempt }}
+
+on:
+  workflow_run:
+    workflows: [Nightly]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      regression_id:
+        description: Successful full Nightly run ID from main
+        required: true
+        type: string
+      attempt:
+        description: Exact successful regression attempt
+        type: string
+        required: true
+      replace_version:
+        description: Optional exact current version for a protected same-commit repack
+        type: string
+        default: ""
+      distribute:
+        description: Request protected Nightly distribution when enabled
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nightly-build-${{ inputs.regression_id || github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'ramulus-ai/ramulus' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      eligible: ${{ steps.check.outputs.eligible }}
+      sha: ${{ steps.check.outputs.sha }}
+      run: ${{ steps.check.outputs.regression_id }}
+      attempt: ${{ steps.check.outputs.attempt }}
+      publish: ${{ steps.mode.outputs.publish }}
+    steps:
+      # Read policy from the trusted default branch. Never execute regression artifacts.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Check exact regression attempt and complete matrix
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.regression_id || github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ inputs.attempt || github.event.workflow_run.run_attempt }}
+        run: node scripts/ci/nightly-qualify.mjs
+      - name: Select internal rehearsal or an approved destination
+        id: mode
+        env:
+          ENABLED: ${{ vars.NIGHTLY_DISTRIBUTION == 'enabled' }}
+          REQUESTED: ${{ github.event_name == 'workflow_run' || inputs.distribute }}
+          EXPLICIT: ${{ inputs.distribute }}
+        run: |
+          if [[ "$EXPLICIT" == true && "$ENABLED" != true ]]; then
+            echo '::error::Nightly distribution is not enabled.'
+            exit 1
+          fi
+          if [[ "$ENABLED" == true && "$REQUESTED" == true ]]; then
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  plan:
+    needs: qualify
+    if: needs.qualify.outputs.eligible == 'true'
+    environment: ${{ needs.qualify.outputs.publish == 'true' && 'nightly-distribution' || 'unsigned-build' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.reserve.outputs.build }}
+      info: ${{ steps.reserve.outputs.info }}
+      version: ${{ steps.reserve.outputs.version }}
+      summary: ${{ steps.reserve.outputs.summary }}
+      built_at: ${{ steps.reserve.outputs.built_at }}
+      signing: ${{ steps.reserve.outputs.signing }}
+      publish: ${{ steps.reserve.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Reserve one version for all targets
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLACE_VERSION: ${{ inputs.replace_version }}
+          BUILD_SHA: ${{ needs.qualify.outputs.sha }}
+          REGRESSION_ID: ${{ needs.qualify.outputs.run }}
+          REGRESSION_ATTEMPT: ${{ needs.qualify.outputs.attempt }}
+          DISTRIBUTE: ${{ needs.qualify.outputs.publish }}
+          BUILD_ANDROID: ${{ vars.NIGHTLY_ANDROID == 'enabled' }}
+          BUILD_HOST: ${{ vars.NIGHTLY_STANDALONE == 'enabled' || needs.qualify.outputs.publish != 'true' }}
+          SIGN_WINDOWS: ${{ vars.NIGHTLY_SIGN_WINDOWS == 'enabled' }}
+          NIGHTLY_BUCKET: ${{ vars.NIGHTLY_BUCKET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ needs.qualify.outputs.publish == 'true' && secrets.NIGHTLY_R2_ACCESS_KEY_ID || '' }}
+          AWS_SECRET_ACCESS_KEY: ${{ needs.qualify.outputs.publish == 'true' && secrets.NIGHTLY_R2_SECRET_ACCESS_KEY || '' }}
+        run: node scripts/release-nightly-cli.mjs plan
+
+  already-handled:
+    name: Nightly duplicate or superseded
+    needs: plan
+    if: needs.plan.outputs.build == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo 'Already reserved, verified, withdrawn or superseded. No new release was selected.'
+
+  package:
+    needs: [qualify, plan]
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/package.yml
+    with:
+      sha: ${{ needs.qualify.outputs.sha }}
+      scope: nightly
+      version: ${{ needs.plan.outputs.version }}
+      built_at: ${{ needs.plan.outputs.built_at }}
+      ramulusSummary: ${{ needs.plan.outputs.summary }}
+      signing: ${{ needs.plan.outputs.signing }}
+
+  android:
+    needs: [qualify, plan]
+    if: needs.plan.outputs.build == 'true' && fromJSON(needs.plan.outputs.info).android
+    uses: ./.github/workflows/nightly-android.yml
+    with:
+      sha: ${{ needs.qualify.outputs.sha }}
+      version: ${{ needs.plan.outputs.version }}
+      built_at: ${{ needs.plan.outputs.built_at }}
+      summary: ${{ needs.plan.outputs.summary }}
+      signed: ${{ needs.plan.outputs.publish == 'true' }}
+
+  verify:
+    name: Verify Nightly ${{ needs.qualify.outputs.run }}.${{ needs.qualify.outputs.attempt }} ${{ needs.qualify.outputs.sha }}
+    needs: [qualify, plan, package, android]
+    if: >-
+      !cancelled() && !failure() && needs.package.result == 'success' &&
+      (needs.android.result == 'success' || (needs.android.result == 'skipped' && !fromJSON(needs.plan.outputs.info).android))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.verify.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.qualify.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ramulus-*
+          path: ${{ runner.temp }}/inputs
+      - name: Verify platform set, immutable manifests, provenance and digests
+        id: verify
+        env:
+          BUILD_INFO: ${{ needs.plan.outputs.info }}
+          DISTRIBUTE: ${{ needs.plan.outputs.publish }}
+        run: node scripts/release-nightly-cli.mjs assemble "$RUNNER_TEMP/verified" "$RUNNER_TEMP/inputs"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightly-verified-${{ needs.plan.outputs.version }}
+          path: ${{ runner.temp }}/verified/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  distribute:
+    name: Distribute Nightly ${{ needs.qualify.outputs.run }}.${{ needs.qualify.outputs.attempt }} ${{ needs.qualify.outputs.sha }}
+    needs: [qualify, plan, verify]
+    if: >-
+      !failure() && !cancelled() && needs.verify.result == 'success' &&
+      needs.plan.outputs.publish == 'true' && vars.NIGHTLY_DISTRIBUTION == 'enabled'
+    environment: nightly-distribution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The trusted workflow commit owns publisher code and requalification.
+          # Only package and verify jobs execute the regression revision.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: nightly-verified-${{ needs.plan.outputs.version }}
+          path: ${{ runner.temp }}/verified
+      - name: Check regression evidence again before switching the public pointer
+        id: recheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.qualify.outputs.run }}
+          RUN_ATTEMPT: ${{ needs.qualify.outputs.attempt }}
+        run: node scripts/ci/nightly-qualify.mjs
+      - name: Confirm the original SHA is still eligible
+        env:
+          ELIGIBLE: ${{ steps.recheck.outputs.eligible }}
+          SHA: ${{ steps.recheck.outputs.sha }}
+          EXPECTED: ${{ needs.qualify.outputs.sha }}
+        run: '[[ "$ELIGIBLE" == true && "$SHA" == "$EXPECTED" ]]'
+      - name: Stage immutable files, read back and switch atomically
+        env:
+          DISTRIBUTE: ${{ needs.plan.outputs.publish }}
+          BUILD_INFO: ${{ needs.plan.outputs.info }}
+          MANIFEST_DIGEST: ${{ needs.verify.outputs.digest }}
+          NIGHTLY_BUCKET: ${{ vars.NIGHTLY_BUCKET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_R2_SECRET_ACCESS_KEY }}
+        run: node scripts/release-nightly-cli.mjs distribute "$RUNNER_TEMP/verified"
+
+  public-check:
+    name: Check Nightly ${{ needs.qualify.outputs.run }}.${{ needs.qualify.outputs.attempt }} ${{ needs.qualify.outputs.sha }}
+    needs: [qualify, plan, verify, distribute]
+    if: needs.distribute.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Verify public downloads, platform feeds and remote Web
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.qualify.outputs.sha }}
+          DIGEST: ${{ needs.verify.outputs.digest }}
+        run: node scripts/release-nightly-probe.mjs "$VERSION" "$SHA" "$DIGEST"
+
+  retention:
+    needs: [qualify, distribute, public-check]
+    if: >-
+      !cancelled() && !failure() && github.event_name == 'workflow_run' &&
+      needs.qualify.outputs.publish == 'true' && vars.NIGHTLY_DISTRIBUTION == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: nightly-distribution
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Retire builds older than seven days except the current and recovery builds
+        env:
+          NIGHTLY_BUCKET: ${{ vars.NIGHTLY_BUCKET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_R2_SECRET_ACCESS_KEY }}
+        run: node scripts/release-nightly-cli.mjs prune
+
+  alert:
+    needs: [qualify, plan, package, android, verify, distribute, public-check]
+    if: failure() && github.repository == 'ramulus-ai/ramulus' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Report packaging failures separately from regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.qualify.outputs.sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          UPSTREAM: ${{ needs.qualify.outputs.run }}
+        run: |
+          set -euo pipefail
+          run="https://github.com/$GITHUB_REPOSITORY/actions/runs"
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[] | select(.conclusion=="failure") | "- \(.name) · \(.html_url)"')
+          printf 'Nightly %s on %s\n\nRegression %s/%s\n\nPackaging %s/%s\n\n%s\n' "$VERSION" "$REVISION" "$run" "$UPSTREAM" "$run" "$GITHUB_RUN_ID" "$jobs" > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"

@@ -15,6 +15,7 @@ export function isCloudShareSignedIn(): boolean {
 }
 
 export async function createQuickEncryptedShare(input: {
+  distribution: "nightly" | undefined;
   kind: CloudShareKind;
   title: string;
   content: string;
@@ -52,7 +53,10 @@ export async function createQuickEncryptedShare(input: {
       iv: enc.iv,
       ttlDays: input.ttlDays ?? 7,
     });
-    return { ok: true, shareUrl: `${RAMULUS_URLS.webApp}${created.sharePath}#k=${enc.fragmentKey}` };
+    return {
+      ok: true,
+      shareUrl: `${input.distribution === "nightly" ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp}${created.sharePath}#k=${enc.fragmentKey}`,
+    };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   } finally {

@@ -924,7 +924,7 @@ export function Onboarding() {
       <header className="ob-top">
         <div className="ob-top-brand">
           <span className="ob-top-mark" aria-hidden="true">
-            <BrandMark size={22} />
+            <BrandMark size={22} nightly={api.platform.distribution === "nightly"} />
           </span>
           <b className="ob-top-name">Ramulus</b>
           <span className="ob-top-plat">
@@ -1295,6 +1295,7 @@ function WelcomeStep({
   onAdoptLocalService: (svc: DiscoveredLocalService) => void | Promise<void>;
 }) {
   const t = useT();
+  const nightly = useShell().platform.distribution === "nightly";
   const checking = !executors.length || executors.some((e) => e.readiness.status === "probing");
   const shownExecutors = useMemo(() => sortExecutorsForWelcome(executors).slice(0, 4), [executors]);
 
@@ -1310,7 +1311,7 @@ function WelcomeStep({
               : "ob.welcome.eyebrow",
           )}
         </span>
-        <h1 tabIndex={-1}>{t("ob.welcome.title")}</h1>
+        <h1 tabIndex={-1}>{t(nightly ? "nightly.firstRun.title" : "ob.welcome.title")}</h1>
         <p className="ob-lead">{t(isMobileRemote ? "ob.welcome.mobileLead" : "ob.welcome.lead")}</p>
 
         {isMobileRemote && !isHostConnected ? (

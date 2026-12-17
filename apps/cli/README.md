@@ -20,6 +20,8 @@ The Ramulus CLI uses the Client SDK for Host operations.
 
 For the local Host, set `RAMULUS_HOST_URL` to its loopback HTTP or HTTPS origin when using a custom port. Set `RAMULUS_HOME` (`~/.ramulus` by default) to the same home as the Host so the CLI can read its local token.
 
+Nightly builds use the separate `ramulus-nightly` command, the `~/.ramulus-nightly` product home, its own `spaces/` directory and loopback port `24784`. Set `RAMULUS_HOME` to the same product home when invoking the Host and CLI so they share the local token and service state. The installed Computer command is `ramulus-computer-nightly`; its bundled executable remains `ramulus-computer`. Stable and Beta continue to use `ramulus` and `4317` and install `ramulus-computer`.
+
 ## Scheduled Plans
 
 Use `ramulus plan forecast --workspace <id> --cadence daily --hour 9 --timezone Asia/Singapore` to preview the next three runs. The supported cadences are `hourly`, `daily`, `weekdays` and `weekly`. Use `ramulus plan run <id>` to trigger an enabled Plan immediately.

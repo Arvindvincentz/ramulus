@@ -93,6 +93,12 @@ export type WorkspaceGitTopology = z.infer<typeof WorkspaceGitTopology>;
 
 export const HostKind = z.enum(["local", "remote"]);
 export const HostStatus = z.enum(["online", "offline"]);
+export const HostCompatibility = z.object({
+  protocol: z.number().int().positive(),
+  minClientProtocol: z.number().int().positive(),
+  features: z.array(z.string().min(1)),
+});
+export type HostCompatibility = z.infer<typeof HostCompatibility>;
 export const Host = z.object({
   /** Issuer and data timeline stay stable across normal process restarts. */
   dataEpoch: Id.optional(),
@@ -102,6 +108,11 @@ export const Host = z.object({
   kind: HostKind,
   status: HostStatus,
   version: z.string(),
+  compatibility: HostCompatibility.optional(),
+  buildSha: z
+    .string()
+    .regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/)
+    .optional(),
 });
 export type Host = z.infer<typeof Host>;
 

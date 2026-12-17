@@ -6134,7 +6134,8 @@ export function createHostDirectoryStore(
       if (target.store.client.patchPreferences) {
         return target.store.client.patchPreferences(patch, signal);
       }
-      if (!target.store.client.updatePreferences) {
+      // A conditional write may never be downgraded to an unconditional PUT.
+      if (patch.baseRevision !== undefined || !target.store.client.updatePreferences) {
         throw new HostRequestError(404, "preferences_unavailable", "Preferences sync is unavailable on this Host");
       }
       const existing = target.store.getState().userPreferences;

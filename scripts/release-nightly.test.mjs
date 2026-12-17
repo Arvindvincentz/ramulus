@@ -1,0 +1,642 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { deflateRawSync } from "node:zlib";
+import {
+  assetUrl,
+  buildKey,
+  expectedAssets,
+  feeds,
+  indexKey,
+  nightlyAppId,
+  nightlyOrigin,
+  validateManifest,
+} from "../infra/releases-worker/nightly.mjs";
+import webWorker from "../infra/releases-worker/nightly-web.mjs";
+import { hostedNightlyOrigin, webRequired } from "../infra/releases-worker/nightly-web-assets.mjs";
+import worker from "../infra/releases-worker/worker.mjs";
+import {
+  allocate,
+  assemble,
+  distribute,
+  prune,
+  selectNightlyVersion,
+  verifyBuild,
+  withdraw,
+} from "./release-nightly.mjs";
+import { alreadyVerified, buildSequence, requireTrustedRun } from "./release-nightly-cli.mjs";
+import { checkPublicNightly } from "./release-nightly-probe.mjs";
+import { fingerprint, json, localStore, r2Store, sha256 } from "./release-nightly-store.mjs";
+import { releaseVersion } from "./release-version.mjs";
+
+const epoch = Date.parse("2026-12-20T20:12:00.000Z");
+const date = (days) => new Date(epoch + days * 86400000);
+const options = (days = 0) => ({ now: date(days), isAncestor: (older, newer) => older < newer });
+const encode = (n) => n.toString(16).padStart(40, "0");
+const request = (n) => ({
+  tags: ["v0.1.1"],
+  sha: encode(n),
+  packagingRunId: 100 + n,
+  packagingAttempt: 1,
+  ...options(n),
+});
+
+async function saveAndroidEvidence(inputs, info) {
+  const folder = join(inputs, "ramulus-android-nightly");
+  const name = `Ramulus-Nightly-${info.version}-android.apk`;
+  await writeFile(join(folder, "SHA256SUMS"), `${sha256(await readFile(join(folder, name)))}  ${name}\n`);
+  await writeFile(join(folder, "signing-status.txt"), info.signing.android ? "signing=signed\n" : "signing=unsigned\n");
+  await writeFile(
+    join(folder, "certificate-sha256.txt"),
+    info.signing.android ? `${"f".repeat(64)}\n` : "not-applicable\n",
+  );
+}
+
+async function createRemoteWeb(inputs, info) {
+  const root = join(inputs, "ramulus-web-nightly");
+  const asset = `/assets/app-${info.sha}.js`;
+  const id = info.sha.slice(-20);
+  const sw = {
+    id,
+    remote: true,
+    release: {
+      channel: "nightly",
+      revision: info.sha,
+      version: info.version,
+      summary: info.summary,
+      builtAt: info.builtAt,
+      important: info.summary.startsWith("[important] "),
+    },
+    assets: [asset],
+    entry: [asset],
+    offline: [],
+    warm: { shared: [], i18n: {} },
+    manifestPath: "/manifest-nightly.webmanifest",
+  };
+  const data = {
+    "sw.js": `const build = ${JSON.stringify(sw)};`,
+    "index.html": `<meta name="ramulus-web-mode" content="remote"><meta name="ramulus-shell" content="${id}"><link rel="manifest" href="/manifest-nightly.webmanifest"><script src="${asset}"></script>`,
+    "manifest-nightly.webmanifest": JSON.stringify({ id: "/?distribution=nightly", name: "Ramulus Nightly" }),
+  };
+  await mkdir(join(root, "assets"), { recursive: true });
+  await mkdir(join(root, "legal"), { recursive: true });
+  for (const file of [...webRequired, asset.slice(1)]) await writeFile(join(root, file), data[file] ?? `data:${file}`);
+}
+
+test("Nightly shares a verified pointer for hosted Web, downloads and rollback", async (t) => {
+  const { build, root, store, get, bucket } = await fixture(t);
+  const { RAMULUS_URLS } = await import("../packages/core/src/official-urls.ts");
+  const site = (path, init) =>
+    webWorker.fetch(new Request(new URL(path, RAMULUS_URLS.webAppNightly), init), { NIGHTLY_R2: bucket });
+  const transport = (url, init) => (new URL(url).origin === hostedNightlyOrigin ? site(url, init) : get(url, init));
+  assert.equal(RAMULUS_URLS.webAppNightly, hostedNightlyOrigin);
+  assert.equal(RAMULUS_URLS.downloadNightly, nightlyOrigin);
+  assert.equal((await get(RAMULUS_URLS.downloadStable)).headers.get("location"), RAMULUS_URLS.download);
+  const first = await build(1, { hostedWeb: true });
+  assert.equal((await site("/")).status, 503);
+  const receipt = await first.publish();
+  await checkPublicNightly(receipt, transport);
+  const { parseNightlyManifest } = await import("../apps/desktop/src/main/nightly-updates.ts");
+  assert.equal(parseNightlyManifest(first.manifest).version, first.version);
+  await assert.rejects(
+    checkPublicNightly(receipt, (url, init) =>
+      url.endsWith(".blockmap") ? new Response(null, { status: 404 }) : transport(url, init),
+    ),
+    /HTTP 404/,
+  );
+  assert.equal((await site("/sw.js")).headers.get("cache-control"), "no-store");
+  assert.equal((await site("/s/share")).headers.get("content-type"), "text/html; charset=utf-8");
+  for (const path of [
+    "/api/snapshot",
+    "/assets/unavailable.js",
+    "/manifest.webmanifest",
+    "/fixtures.html",
+    "/v1/sync/vault",
+  ]) {
+    assert.equal((await site(path)).status, 404);
+  }
+  assert.equal((await site("/", { method: "POST" })).status, 405);
+  const second = await build(2, { hostedWeb: true });
+  const oldChunk = `/assets/app-${first.info.sha}.js`;
+  const newChunk = `/assets/app-${second.info.sha}.js`;
+  assert.equal((await site(newChunk)).status, 404);
+  const next = await second.publish();
+  await checkPublicNightly(next, transport);
+  await assert.rejects(checkPublicNightly(receipt, transport), /manifest/);
+  await assert.rejects(
+    checkPublicNightly(next, (url, init) =>
+      url.endsWith("/sw.js") ? new Response(null, { status: 404 }) : transport(url, init),
+    ),
+    /HTTP 404/,
+  );
+  assert.equal(await (await site(oldChunk)).text(), `data:${oldChunk.slice(1)}`);
+  assert.equal((await site(newChunk, { method: "HEAD" })).status, 200);
+  await withdraw(store, second.version);
+  assert.equal((await site(newChunk)).status, 404);
+  await checkPublicNightly(receipt, transport);
+  const archive = join(root, buildKey(first.version, "web.tar"));
+  const raw = await readFile(archive);
+  raw[512] ^= 1;
+  await writeFile(archive, raw);
+  assert.equal((await site("/")).status, 503);
+  const index = join(first.dir, "web-assets.json");
+  await writeFile(index, "{}");
+  await assert.rejects(verifyBuild(first.dir, first.info), /Web resource index/);
+});
+
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), "nightly-builds-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = await localStore(root);
+  async function build(n, extra = {}) {
+    const run = { ...request(n), ...extra };
+    const version = await allocate(store, run);
+    const info = {
+      ...run,
+      version,
+      summary: "Check <new> UI & updates",
+      builtAt: run.now.toISOString(),
+      regressionRunId: 200 + n,
+      regressionAttempt: 2,
+      desktopHostProtocol: 1,
+      signing: { mac: true, win: false, android: true },
+      standalone: true,
+      android: true,
+    };
+    const inputs = join(root, version, "inputs");
+    const dir = join(root, version, "final");
+    await mkdir(dir, { recursive: true });
+    const entries = new Map();
+    for (const { name, kind, target } of expectedAssets(info).values()) {
+      let folder;
+      if (kind === "host") folder = `ramulus-host-${target}`;
+      else if (kind === "android") folder = "ramulus-android-nightly";
+      else if (name === "Ramulus-computer-source.tar.gz") folder = "ramulus-desktop-linux-x64-nightly";
+      else if (kind === "desktop" || name.endsWith(".blockmap"))
+        folder = `ramulus-desktop-${target.replace("darwin", "mac").replace("win32", "win").replace("-gnu", "")}-nightly`;
+      else continue;
+      await mkdir(join(inputs, folder), { recursive: true });
+      const file = join(inputs, folder, name);
+      let data = Buffer.from(`artifact ${name}`);
+      if (name.endsWith(".AppImage")) {
+        const map = deflateRawSync(JSON.stringify({ files: [] }));
+        const end = Buffer.alloc(4);
+        end.writeUInt32BE(map.length);
+        data = Buffer.concat([data, Buffer.alloc(128), map, end]);
+      }
+      await writeFile(file, data);
+      await writeFile(`${file}.sha256`, `${sha256(data)}  ${name}\n`);
+      entries.set(name, { url: assetUrl(version, name), ...(await fingerprint(file)) });
+    }
+    for (const [name, targets] of Object.entries(feeds)) {
+      const files = targets.map((suffix) => entries.get(`Ramulus-Nightly-${version}-${suffix}`));
+      await writeFile(
+        join(dir, name),
+        json({
+          version,
+          buildSha: info.sha,
+          releaseName: `Ramulus Nightly ${version}`,
+          ramulusSummary: info.summary,
+          builtAt: info.builtAt,
+          channel: "nightly",
+          appId: nightlyAppId,
+          files,
+          path: files[0].url,
+          sha512: files[0].sha512,
+        }),
+      );
+    }
+    if (info.hostedWeb) await createRemoteWeb(inputs, info);
+    await saveAndroidEvidence(inputs, info);
+    const manifest = await assemble(inputs, dir, info, { rehearsal: run.rehearsal });
+    return {
+      info,
+      version,
+      manifest,
+      inputs,
+      dir,
+      publish: (backend = store) => distribute(backend, dir, info, options(n)),
+    };
+  }
+  const bucket = {
+    async get(key, { range } = {}) {
+      const path = join(root, key);
+      let data;
+      try {
+        data = await readFile(path);
+      } catch (e) {
+        if (e.code === "ENOENT") return null;
+        throw e;
+      }
+      return {
+        size: data.length,
+        json: () => JSON.parse(data.toString()),
+        arrayBuffer: () =>
+          Uint8Array.from(range ? data.subarray(range.offset, range.offset + range.length) : data).buffer,
+        body: range ? data.subarray(range.offset, range.offset + range.length) : data,
+        customMetadata: { sha256: sha256(data) },
+      };
+    },
+    head(key) {
+      return this.get(key);
+    },
+  };
+  const get = (path, init = {}) =>
+    worker.fetch(new Request(new URL(path, nightlyOrigin), init), { NIGHTLY_R2: bucket });
+  return { store, root, build, get, bucket };
+}
+
+test("Nightly target follows published stable or open beta without widening the official tag parser", () => {
+  assert.equal(selectNightlyVersion(["v0.1.1", "v0.1.2-beta.1"], 138), "0.1.2-nightly.138");
+  assert.equal(selectNightlyVersion(["v0.1.2", "v0.1.2-nightly.138"], 139), "0.1.3-nightly.139");
+  assert.throws(() => releaseVersion("v0.1.2-nightly.9"));
+  for (const bad of [0, -1, 0.1, 1e9, "01"]) assert.throws(() => selectNightlyVersion([], bad));
+});
+
+test("concurrent reservations, lost allocation receipts, duplicates and rebuilds keep distinct numbers", async (t) => {
+  const { store } = await fixture(t);
+  const lost = {
+    ...store,
+    async writeIndex(...args) {
+      if (await store.writeIndex(...args)) throw new Error("timeout");
+      return false;
+    },
+  };
+  const [a, b] = await Promise.all([allocate(lost, request(1)), allocate(store, request(2))]);
+  assert.notEqual(a, b);
+  assert.equal(await allocate(store, request(1)), a);
+  assert.equal(await allocate(store, { ...request(1), packagingRunId: 999 }), null);
+  assert.equal(await allocate(store, { ...request(1), packagingAttempt: 2, rebuild: true }), "0.1.2-nightly.3");
+});
+
+test("same-commit repacks require an explicit current version and cannot replay after withdrawal", async (t) => {
+  const { store, build } = await fixture(t);
+  const first = await build(1);
+  await first.publish();
+  const sha = first.info.sha;
+  assert.equal(await allocate(store, { ...request(2), sha, rebuild: true }), null);
+  const replacement = { sha, rebuild: true, replaceVersion: first.version };
+  const next = await build(3, replacement);
+  const competing = await build(4, replacement);
+  await next.publish();
+  await assert.rejects(competing.publish(), /superseded/);
+  assert.equal((await store.readIndex()).index.history[0].version, next.version);
+  await assert.rejects(allocate(store, { ...request(5), ...replacement }), /current/);
+  await withdraw(store, next.version);
+  await assert.rejects(allocate(store, { ...request(6), ...replacement }), /withdrawn/);
+  await assert.rejects(competing.publish(), /withdrawn/);
+});
+
+test("rehearsals, partial targets, invalid feeds and unauthorized bytes never reach the current pointer", async (t) => {
+  const { store, build, get } = await fixture(t);
+  const rehearsal = await build(1, { rehearsal: true });
+  const unsigned = { ...rehearsal.info, signing: { mac: false, win: false, android: false } };
+  await assert.rejects(assemble(rehearsal.inputs, rehearsal.dir, unsigned, { rehearsal: true }), /Android artifact/);
+  await saveAndroidEvidence(rehearsal.inputs, unsigned);
+  await assemble(rehearsal.inputs, rehearsal.dir, unsigned, { rehearsal: true });
+  await verifyBuild(rehearsal.dir, unsigned, { rehearsal: true });
+  await assert.rejects(rehearsal.publish(), /unsigned/);
+  const release = await build(2);
+  const { manifest, dir } = release;
+  for (const change of [
+    { channel: "beta" },
+    { appId: "dev.ramulus.desktop" },
+    { assets: manifest.assets.slice(1) },
+    { assets: [...manifest.assets, manifest.assets[0]] },
+    { assets: [{ ...manifest.assets[0], url: "https://example.com" }, ...manifest.assets.slice(1)] },
+  ])
+    assert.throws(() => validateManifest({ ...manifest, ...change }));
+  const feed = join(dir, "nightly.yml");
+  const original = await readFile(feed);
+  await writeFile(feed, json({ ...JSON.parse(original), appId: "dev.ramulus.desktop" }));
+  await assert.rejects(release.publish(), /metadata/);
+  await writeFile(feed, original);
+  await writeFile(join(dir, manifest.assets[0].name), "bad");
+  await assert.rejects(release.publish(), /digest/);
+  assert.equal((await get("manifest.json")).status, 404);
+  assert.equal((await store.readIndex()).index.history.length, 0);
+});
+
+test("readback failure keeps the last build and reconciles a lost switch receipt without re-upload", async (t) => {
+  const { store, build, get } = await fixture(t);
+  const first = await build(1);
+  await first.publish();
+  const next = await build(2);
+  const interrupted = {
+    ...store,
+    async verify() {
+      throw new Error("lost connection");
+    },
+  };
+  await assert.rejects(next.publish(interrupted), /connection/);
+  assert.equal((await (await get("manifest.json")).json()).version, first.version);
+  assert.equal((await get(next.manifest.assets[0].url)).status, 404);
+  const receipt = await next.publish({
+    ...store,
+    async writeIndex(...args) {
+      await store.writeIndex(...args);
+      throw new Error("connection reset");
+    },
+  });
+  assert.deepEqual(await next.publish({ ...store, upload: () => assert.fail("already published") }), receipt);
+  assert.equal((await (await get("nightly.yml")).json()).version, next.version);
+  assert.equal((await get(first.manifest.assets[0].url)).status, 200);
+  assert.equal(await allocate(store, request(2)), null);
+});
+
+test("late work, withdrawal, forward fix and retention respect source order and protect the last two versions", async (t) => {
+  const { store, root, build, get } = await fixture(t);
+  const a = await build(1),
+    late = await build(2),
+    b = await build(3),
+    c = await build(4);
+  await a.publish();
+  await b.publish();
+  await c.publish();
+  await assert.rejects(late.publish(), /superseded/);
+  await assert.rejects(withdraw(store, b.version), /current/);
+  assert.equal(await withdraw(store, c.version, date(4)), b.version);
+  await assert.rejects(c.publish(), /withdrawn/);
+  assert.equal((await get(c.manifest.assets[0].url)).status, 404);
+  assert.equal((await (await get("manifest.json")).json()).version, b.version);
+  assert.equal(await allocate(store, { ...request(2), packagingRunId: 602, rebuild: true }), null);
+  await prune(store, date(20));
+  assert.equal((await get(a.manifest.assets[0].url)).status, 200);
+  const fix = await build(21, { tags: ["v0.1.2"] });
+  assert.equal(fix.version, "0.1.3-nightly.5");
+  await fix.publish();
+  await prune(store, date(22));
+  assert.equal((await get(b.manifest.assets[0].url)).status, 200);
+  await assert.rejects(readFile(join(root, buildKey(a.version, "manifest.json"))), { code: "ENOENT" });
+  assert.equal((await store.readIndex()).index.garbage.length, 0);
+});
+
+test("the read-only Worker pins all platforms, supports resume, language selection and fails closed on corrupt storage", async (t) => {
+  const { root, build, get } = await fixture(t);
+  assert.match(await (await get("?lang=zh-CN")).text(), /暂无/);
+  const one = await build(1);
+  await one.publish();
+  const en = await (await get("")).text();
+  assert.match(en, /Check &lt;new&gt; UI &amp; updates/);
+  assert.match(en, /Download .dmg/);
+  assert.match(await (await get("", { headers: { "Accept-Language": "zh-CN" } })).text(), /下载 .dmg/);
+  assert.equal((await get("", { method: "POST" })).status, 405);
+  for (const name of Object.keys(feeds)) {
+    const result = await get(name);
+    assert.equal(result.headers.get("cache-control"), "no-store");
+    assert.equal((await result.json()).version, one.version);
+  }
+  const file = one.manifest.assets[0];
+  const res = await get(file.url, { headers: { range: "bytes=2-5" } });
+  assert.equal(res.status, 206);
+  assert.equal(res.headers.get("content-range"), `bytes 2-5/${file.size}`);
+  assert.equal(await res.text(), "tifa");
+  assert.equal(await (await get(file.url, { headers: { range: "bytes=-3" } })).text(), "dmg");
+  assert.equal((await get(file.url, { headers: { range: "bytes=999999-" } })).status, 416);
+  assert.equal((await get(file.url, { headers: { range: "bytes=0-3", "if-range": "other" } })).status, 200);
+  assert.equal((await get(file.url, { method: "HEAD" })).body, null);
+  assert.equal((await get("index.json")).status, 404);
+  await writeFile(join(root, buildKey(one.version, "manifest.json")), "{}");
+  assert.equal((await get("nightly.yml")).status, 503);
+  await writeFile(join(root, indexKey), "{broken");
+  assert.equal((await get("manifest.json")).status, 503);
+});
+
+test("only upstream main can request a build, and internal reruns use a fresh number", () => {
+  const env = {
+    GITHUB_REPOSITORY: "ramulus-ai/ramulus",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_EVENT_NAME: "workflow_run",
+  };
+  requireTrustedRun(env);
+  for (const patch of [
+    { GITHUB_REF: "refs/heads/test" },
+    { GITHUB_REPOSITORY: "other/ramulus" },
+    { GITHUB_EVENT_NAME: "pull_request" },
+  ])
+    assert.throws(() => requireTrustedRun({ ...env, ...patch }));
+  assert.ok(buildSequence(8, 2) > buildSequence(8, 1));
+  assert.ok(buildSequence(9, 1) > buildSequence(8, 99));
+  assert.throws(() => buildSequence(8, 100));
+  const run = {
+    id: 55,
+    path: ".github/workflows/nightly-build.yml",
+    head_repository: { full_name: env.GITHUB_REPOSITORY },
+    run_attempt: 2,
+  };
+  const read = (path) =>
+    path.includes("/attempts/2/")
+      ? { jobs: [{ name: `Verify Nightly 101.1 ${encode(9)}`, conclusion: "success" }] }
+      : { workflow_runs: [run] };
+  assert.ok(alreadyVerified(encode(9), 56, read));
+  assert.ok(!alreadyVerified(encode(9), 55, read));
+  assert.ok(!alreadyVerified(encode(10), 56, read));
+});
+
+test("do not roll back to a damaged predecessor, or accidentally make staged data public", async (t) => {
+  const { store, root, build, get } = await fixture(t);
+  const first = await build(1),
+    other = await build(2);
+  await first.publish();
+  await other.publish();
+  await writeFile(join(root, buildKey(first.version, first.manifest.assets[0].name)), "changed");
+  await assert.rejects(withdraw(store, other.version), /digest/);
+  assert.equal((await (await get("manifest.json")).json()).version, other.version);
+  assert.equal((await get(first.manifest.assets[0].url)).status, 503);
+});
+
+test("racing immutable uploads cannot overwrite a mismatched object and cannot advance the pointer", async (t) => {
+  const { store, build, get, root } = await fixture(t);
+  const first = await build(1);
+  const file = first.manifest.assets[0];
+  const key = buildKey(first.version, file.name);
+  await store.upload(key, join(first.dir, "LICENSE"));
+  await assert.rejects(first.publish(), /digest/);
+  assert.equal(await readFile(join(root, key), "utf8"), await readFile("LICENSE", "utf8"));
+  assert.equal((await get("manifest.json")).status, 404);
+});
+
+test("unsigned CLI rehearsal uses the production platform metadata generator and preserves the verified artifact receipt", async (t) => {
+  const { build, root } = await fixture(t);
+  const run = await build(1);
+  const info = {
+    ...run.info,
+    sha: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+    signing: { mac: false, win: false, android: false },
+  };
+  const env = {
+    ...process.env,
+    GITHUB_REPOSITORY: "ramulus-ai/ramulus",
+    GITHUB_EVENT_NAME: "workflow_run",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_RUN_ID: String(info.packagingRunId),
+    BUILD_INFO: JSON.stringify(info),
+    DISTRIBUTE: "false",
+    GITHUB_OUTPUT: join(root, "output"),
+    GITHUB_STEP_SUMMARY: join(root, "summary"),
+  };
+  await saveAndroidEvidence(run.inputs, info);
+  const out = join(root, "verified");
+  execFileSync(process.execPath, ["scripts/release-nightly-cli.mjs", "assemble", out, run.inputs], {
+    env,
+    stdio: "pipe",
+  });
+  const manifest = await verifyBuild(out, info, { rehearsal: true });
+  assert.equal(manifest.version, info.version);
+  const { parseNightlyManifest, resolveNightlyUpdateTarget, validateNightlyUpdateInfo } = await import(
+    "../apps/desktop/src/main/nightly-updates.ts"
+  );
+  const parsed = parseNightlyManifest(manifest);
+  assert.equal(parsed.desktopHostProtocol, 1);
+  assert.equal(parsed.regressionRunId, info.regressionRunId);
+  assert.equal(parsed.packagingRunId, info.packagingRunId);
+  assert.throws(() => parseNightlyManifest({ ...manifest, packagingRunId: String(info.packagingRunId) }));
+  for (const [platform, arch] of [
+    ["darwin", "arm64"],
+    ["darwin", "x64"],
+    ["win32", "x64"],
+    ["linux", "x64"],
+  ]) {
+    const target = resolveNightlyUpdateTarget(platform, arch);
+    const feed = JSON.parse(await readFile(join(out, `${target.feedChannel}.yml`), "utf8"));
+    const attempt = (metadata, build = parsed) => validateNightlyUpdateInfo(metadata, build, target);
+    if (platform === "darwin") assert.throws(() => attempt(feed), /signing status/);
+    else assert.equal(attempt(feed).target, target.target);
+    for (const signedWindows of [false, true]) {
+      const assets = manifest.assets.map((asset) =>
+        asset.kind === "desktop" &&
+        (asset.target.startsWith("darwin-") || (asset.target === "win32-x64" && signedWindows))
+          ? { ...asset, signing: "signed" }
+          : asset,
+      );
+      const marked = parseNightlyManifest(
+        validateManifest({
+          ...manifest,
+          signing: { ...manifest.signing, mac: true, win: signedWindows },
+          android: false,
+          assets: assets.filter((a) => a.kind !== "android"),
+        }),
+      );
+      const selected = attempt(feed, marked);
+      assert.equal(selected.target, target.target);
+      if (platform === "win32") assert.equal(selected.signing, signedWindows ? "signed" : "unsigned");
+      for (const wrong of [
+        { buildSha: encode(8) },
+        { builtAt: date(8).toISOString() },
+        { ramulusSummary: "wrong" },
+        { appId: "dev.ramulus.desktop" },
+        { channel: "beta" },
+      ])
+        assert.throws(() => attempt({ ...feed, ...wrong }, marked));
+    }
+  }
+  assert.equal(
+    await readFile(env.GITHUB_OUTPUT, "utf8"),
+    `digest=${sha256(await readFile(join(out, "manifest.json")))}\n`,
+  );
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, ["scripts/release-nightly-cli.mjs", "distribute", out], { env, stdio: "pipe" }),
+    /verified artifact/,
+  );
+});
+
+test("a verified reservation survives seven-day cleanup until the artifact retry window closes", async (t) => {
+  const { store, build } = await fixture(t);
+  const retry = await build(1);
+  const expired = await build(2);
+  await prune(store, date(14));
+  await retry.publish();
+  await prune(store, date(16));
+  await assert.rejects(expired.publish(), /Unallocated/);
+});
+
+test("R2 requests require a conditional create or literal ETag, verify stored bytes and retry failed cleanup", async (t) => {
+  const { root } = await fixture(t);
+  const objects = new Map();
+  const env = {
+    CLOUDFLARE_ACCOUNT_ID: "f".repeat(32),
+    NIGHTLY_BUCKET: "nightly-trial",
+    AWS_ACCESS_KEY_ID: "unused",
+    AWS_SECRET_ACCESS_KEY: "unused",
+  };
+  assert.throws(() => r2Store({}), /dedicated Nightly/);
+  const store = r2Store(env, (bin, args, options) => {
+    assert.equal(bin, "aws");
+    assert.equal(args[0], "s3api");
+    const get = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
+    assert.equal(get("--bucket"), env.NIGHTLY_BUCKET);
+    assert.equal(get("--endpoint-url"), `https://${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`);
+    assert.equal(options.env.AWS_REQUEST_CHECKSUM_CALCULATION, "when_required");
+    const key = get("--key");
+    const previous = objects.get(key);
+    function fail(stderr) {
+      throw Object.assign(new Error("test error"), { stderr, status: 1 });
+    }
+    switch (args[1]) {
+      case "get-object":
+        if (!previous) fail("(NoSuchKey)");
+        writeFileSync(args.at(-1), previous.bytes);
+        return JSON.stringify({ ETag: previous.tag, Metadata: { sha256: previous.digest } });
+      case "put-object": {
+        if (get("--if-match")) {
+          assert.equal(key, indexKey);
+          if (get("--if-match") !== previous?.tag) fail("(PreconditionFailed)");
+        } else {
+          assert.equal(get("--if-none-match"), "*");
+          if (previous) fail("(412)");
+        }
+        const bytes = readFileSync(get("--body"));
+        const digest = sha256(bytes);
+        assert.equal(get("--metadata"), `sha256=${digest}`);
+        const tag = `"${digest.slice(0, 32)}"`;
+        objects.set(key, { bytes, tag, digest });
+        return JSON.stringify({ ETag: tag });
+      }
+      case "list-objects-v2":
+        return JSON.stringify({
+          Contents: [...objects.keys()].filter((k) => k.startsWith(get("--prefix"))).map((Key) => ({ Key })),
+        });
+      case "delete-object":
+        objects.delete(key);
+        return "";
+      default:
+        throw new Error("Unexpected operation");
+    }
+  });
+  assert.equal(await store.readIndex(), null);
+  const version = await allocate(store, request(1));
+  const snapshot = await store.readIndex();
+  await allocate(store, request(2));
+  assert.equal(await store.writeIndex(snapshot.index, snapshot.tag), false);
+  const manifest = join(root, "manifest");
+  const key = buildKey(version, "manifest.json");
+  const bytes = json({ version });
+  await writeFile(manifest, bytes);
+  await store.upload(key, manifest, sha256(bytes));
+  await writeFile(manifest, "stale");
+  await store.upload(key, manifest, sha256("stale"));
+  assert.deepEqual(await store.verify(key, sha256(bytes)), { version });
+  objects.get(key).bytes = Buffer.from("corrupted");
+  await assert.rejects(store.verify(key, sha256(bytes)), /digest mismatch/);
+  await assert.rejects(
+    prune(
+      {
+        ...store,
+        remove: async () => {
+          throw Error("interrupted");
+        },
+      },
+      date(18),
+    ),
+    /interrupted/,
+  );
+  assert.equal((await store.readIndex()).index.garbage.length, 2);
+  await prune(store, date(18));
+  assert.deepEqual([...objects.keys()], [indexKey]);
+  assert.equal((await store.readIndex()).index.garbage.length, 0);
+});

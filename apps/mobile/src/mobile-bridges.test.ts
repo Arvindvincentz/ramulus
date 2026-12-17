@@ -385,6 +385,13 @@ describe("@ramulus/mobile native bridges", () => {
         url: "https://example.org/page",
       });
 
+      expect(parseIncomingShareUrl("ramulus-nightly://share#text=Nightly%20share", "nightly")).toMatchObject({
+        source: "url",
+        text: "Nightly share",
+      });
+      expect(parseIncomingShareUrl("ramulus-nightly://share#text=Nightly%20share")).toBeNull();
+      expect(parseIncomingShareUrl("ramulus://share#text=Stable%20share", "nightly")).toBeNull();
+
       expect(parseIncomingShareUrl("ramulus://share#Quick%20idea%20for%20later")).toMatchObject({
         source: "url",
         text: "Quick idea for later",
@@ -638,6 +645,21 @@ describe("@ramulus/mobile native bridges", () => {
           notification: { data: { scheduleId: "sched-9" } },
         }),
       ).toBe("ramulus://plans/sched-9");
+      expect(
+        extractPushNotificationDeepLink(
+          { notification: { data: { hostId: "h-1", companionId: "companion-1" } } },
+          "nightly",
+        ),
+      ).toBe("ramulus-nightly://companion/h-1/companion-1");
+      expect(
+        extractPushNotificationDeepLink({ notification: { data: { deepLink: "ramulus://plans/sched-9" } } }, "nightly"),
+      ).toBeNull();
+      expect(
+        extractPushNotificationDeepLink(
+          { notification: { data: { deepLink: "ramulus-nightly://plans/sched-9" } } },
+          "nightly",
+        ),
+      ).toBe("ramulus-nightly://plans/sched-9");
       expect(parseMobileDeepLink("ramulus://companion/h-1/companion-1")).toEqual({
         url: "ramulus://companion/h-1/companion-1",
         hostId: "h-1",

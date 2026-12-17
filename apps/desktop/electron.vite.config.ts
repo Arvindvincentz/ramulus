@@ -5,6 +5,27 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
 
 const rendererRoot = resolve(import.meta.dirname, "src/renderer");
+const buildValue = (viteName: string, runtimeName: string, alternateRuntimeName?: string): string =>
+  process.env[viteName] ??
+  process.env[runtimeName] ??
+  (alternateRuntimeName ? process.env[alternateRuntimeName] : undefined) ??
+  "";
+
+const rendererBuildMetadata = {
+  "import.meta.env.VITE_RAMULUS_DISTRIBUTION": JSON.stringify(
+    buildValue("VITE_RAMULUS_DISTRIBUTION", "RAMULUS_DISTRIBUTION"),
+  ),
+  "import.meta.env.VITE_RAMULUS_RELEASE_VERSION": JSON.stringify(
+    buildValue("VITE_RAMULUS_RELEASE_VERSION", "RAMULUS_RELEASE_VERSION"),
+  ),
+  "import.meta.env.VITE_RAMULUS_BUILD_SHA": JSON.stringify(buildValue("VITE_RAMULUS_BUILD_SHA", "RAMULUS_BUILD_SHA")),
+  "import.meta.env.VITE_RAMULUS_BUILD_DATE": JSON.stringify(
+    buildValue("VITE_RAMULUS_BUILD_DATE", "RAMULUS_BUILD_DATE"),
+  ),
+  "import.meta.env.VITE_RAMULUS_BUILD_SUMMARY": JSON.stringify(
+    buildValue("VITE_RAMULUS_BUILD_SUMMARY", "RAMULUS_BUILD_SUMMARY", "RAMULUS_RELEASE_SUMMARY"),
+  ),
+};
 
 function ignoreZodPureWarning<T extends { code?: string | undefined; id?: string | undefined }>(
   warning: T,
@@ -22,6 +43,11 @@ function ignoreZodPureWarning<T extends { code?: string | undefined; id?: string
 // packaged startup.
 export default defineConfig({
   main: {
+    define: {
+      "import.meta.env.VITE_RAMULUS_BUILD_SHA": JSON.stringify(
+        buildValue("VITE_RAMULUS_BUILD_SHA", "RAMULUS_BUILD_SHA"),
+      ),
+    },
     build: {
       externalizeDeps: false,
       minify: "esbuild",
@@ -47,6 +73,7 @@ export default defineConfig({
   },
   renderer: {
     root: rendererRoot,
+    define: rendererBuildMetadata,
     plugins: [
       workbenchBuildLimit(),
       ramulusAssetPerfPlugin(),

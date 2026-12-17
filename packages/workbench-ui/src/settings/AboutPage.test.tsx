@@ -230,6 +230,58 @@ describe("AboutPage official cross-links", () => {
     expect(openExternal).toHaveBeenNthCalledWith(4, "https://ramulus.dev/zh-CN/security/");
   });
 
+  it("shows Nightly build details, a fixed updater channel and separate installer links", async () => {
+    const openExternal = vi.fn();
+    const prefs = {
+      closeToTray: false,
+      launchAtLogin: false,
+      quickEntryShortcut: "",
+      updateChannel: "stable" as const,
+      updateMode: "notify" as const,
+      updatePausedUntil: 0,
+    };
+    const desktop = {
+      getPreferences: vi.fn(async () => prefs),
+      setPreferences: vi.fn(async () => ({ prefs })),
+      updater: {
+        status: vi.fn(async () => ({
+          state: "idle" as const,
+          currentVersion: "0.1.3-nightly.8",
+          channel: "nightly" as const,
+        })),
+        onStatus: vi.fn(() => () => {}),
+      },
+    } as unknown as NonNullable<WorkbenchPlatform["desktop"]>;
+    const platform = {
+      ...webPlatform(),
+      kind: "desktop" as const,
+      distribution: "nightly" as const,
+      buildSha: "a".repeat(40),
+      buildDate: "2026-12-13T03:23:00.000Z",
+      buildSummary: "Improve Nightly pairing",
+      desktop,
+      openExternal,
+    };
+    render(<AboutHarness locale="en" platform={platform} />);
+
+    expect(await screen.findByText(/v0\.1\.3-nightly\.8/)).toBeTruthy();
+    expect(screen.getByText("a".repeat(40))).toBeTruthy();
+    expect(screen.getByText("Improve Nightly pairing")).toBeTruthy();
+    expect(screen.getByText(/UTC/)).toBeTruthy();
+    expect(screen.getByText(/This Host does not report compatibility details yet/)).toBeTruthy();
+    const nightlyInstaller = await screen.findByRole("button", { name: "Ramulus Nightly" });
+    expect(screen.queryByText("Beta")).toBeNull();
+
+    fireEvent.click(nightlyInstaller);
+    expect(openExternal).toHaveBeenCalledWith("https://releases.ramulus.dev/nightly/");
+    fireEvent.click(screen.getByRole("button", { name: "Ramulus Stable" }));
+    expect(openExternal).toHaveBeenCalledWith("https://ramulus.dev/download/");
+    fireEvent.click(screen.getByText("nightly.ramulus.app"));
+    expect(openExternal).toHaveBeenCalledWith("https://nightly.ramulus.app");
+    fireEvent.click(screen.getByRole("button", { name: createI18n("en").t("updater.notes") }));
+    expect(openExternal).toHaveBeenCalledWith(`https://github.com/ramulus-ai/ramulus/commit/${"a".repeat(40)}`);
+  });
+
   it("pauses floating update auto-collapse while the virtual keyboard is open", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const hosted = {

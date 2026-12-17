@@ -131,6 +131,8 @@ const NON_PORTABLE_PREFERENCE_KEYS = new Set<string>([
   "prefsUpdatedAt",
   "prefsSyncRevision",
   "prefsSyncHostId",
+  "prefsSyncAcknowledgedAt",
+  "prefsSyncNeedsReview",
 ]);
 
 function stripNonPortablePreferenceKeys(data: Record<string, unknown>): Record<string, unknown> {

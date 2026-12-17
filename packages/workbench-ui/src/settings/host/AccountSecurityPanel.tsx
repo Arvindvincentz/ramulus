@@ -42,12 +42,15 @@ function bytesToBase64Url(buf: ArrayBuffer | null): string {
 function useResolvedCloudAccess(
   injectedCloud?: CloudClient,
   injectedEnsureToken?: () => Promise<string | null>,
+  distribution?: "nightly",
 ): { cloud: CloudClient; ensureAccessToken: () => Promise<string | null>; signedIn: boolean; isPaidPlan: boolean } {
   const acct = useCloudAccountState();
   const controlPlaneUrl = acct.hostStatus?.controlPlaneUrl ?? undefined;
   const cloud = useMemo(
-    () => injectedCloud ?? createCloudClient(controlPlaneUrl ? { controlPlaneUrl } : undefined),
-    [controlPlaneUrl, injectedCloud],
+    () =>
+      injectedCloud ??
+      createCloudClient({ ...(controlPlaneUrl ? { controlPlaneUrl } : {}), ...(distribution ? { distribution } : {}) }),
+    [controlPlaneUrl, distribution, injectedCloud],
   );
   const injectedTokenRef = useRef(injectedEnsureToken);
   injectedTokenRef.current = injectedEnsureToken;
@@ -75,7 +78,11 @@ export function CloudPushAndEmailSection({
 } = {}) {
   const api = useShell();
   const t = useT();
-  const { cloud, ensureAccessToken, signedIn, isPaidPlan } = useResolvedCloudAccess(injectedCloud, injectedEnsureToken);
+  const { cloud, ensureAccessToken, signedIn, isPaidPlan } = useResolvedCloudAccess(
+    injectedCloud,
+    injectedEnsureToken,
+    api.platform.distribution === "nightly" ? "nightly" : undefined,
+  );
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -347,7 +354,11 @@ export function CloudLinkedProvidersSection({
 }) {
   const api = useShell();
   const t = useT();
-  const { cloud, ensureAccessToken, signedIn } = useResolvedCloudAccess(injectedCloud, injectedEnsureToken);
+  const { cloud, ensureAccessToken, signedIn } = useResolvedCloudAccess(
+    injectedCloud,
+    injectedEnsureToken,
+    api.platform.distribution === "nightly" ? "nightly" : undefined,
+  );
   const [identities, setIdentities] = useState<CloudIdentitiesResponse | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -375,7 +386,7 @@ export function CloudLinkedProvidersSection({
     try {
       const token = await ensureAccessToken();
       if (!token) return;
-      const redirectUri = oauthRedirectUriForPlatform(api.platform.kind);
+      const redirectUri = oauthRedirectUriForPlatform(api.platform.kind, api.platform.distribution);
       const { authorizeUrl } = await cloud.startOAuthLink(token, provider, redirectUri);
       if (api.platform.kind === "web") {
         window.location.assign(authorizeUrl);
@@ -474,7 +485,11 @@ export function CloudSessionsSection({
 } = {}) {
   const api = useShell();
   const t = useT();
-  const { cloud, ensureAccessToken, signedIn } = useResolvedCloudAccess(injectedCloud, injectedEnsureToken);
+  const { cloud, ensureAccessToken, signedIn } = useResolvedCloudAccess(
+    injectedCloud,
+    injectedEnsureToken,
+    api.platform.distribution === "nightly" ? "nightly" : undefined,
+  );
   const [sessions, setSessions] = useState<CloudActiveSession[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);

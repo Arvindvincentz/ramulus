@@ -6,6 +6,8 @@
 
 生产构建会在 `dist/legal/` 写入项目许可、品牌条款、第三方声明、依赖和字体授权文本。独立部署保留整个目录，验证 `/legal/dependencies.txt` 返回原始文本。
 
+Nightly Host 随包提供的同源 Web 和 `nightly.ramulus.app` 单独构建的远程 PWA（`VITE_RAMULUS_WEB_MODE=remote`）都设置 `VITE_RAMULUS_DISTRIBUTION=nightly`，使用 `/manifest-nightly.webmanifest`、`ramulus-nightly-shell-*` 缓存、Nightly 图标及与安装包相同的已验证提交。远程版有独立来源，读取[当前发行索引](../../infra/releases-worker/README.zh-CN.md#nightly)。更新检查拒绝其他渠道，刷新 Web 不会更改 Host 版本。
+
 同源 `/pair#…` 链接先交换会话 Cookie，再启动订阅。配对期间跳过上次目标预取和旧缓存提示。每次从配对链接进入都使用独立的投影与 SSE 命名空间，只有成功后才保存供后续访问复用，键中不含配对码。远程 Relay 和会话视图按需加载。构建清单分别列出首屏模块和离线安装需要的附加依赖。
 
 共享 Workbench 的浏览器 Web/H5 构建产物。

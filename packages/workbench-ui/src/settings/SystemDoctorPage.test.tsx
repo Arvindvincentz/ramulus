@@ -260,6 +260,48 @@ describe("SystemDoctorPage & Settings › System", () => {
     }
   });
 
+  it("shows the Nightly Computer shim command in System settings", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const client: HostClient = {
+      ...fixture,
+      async getSystemDoctor(opts) {
+        const base = await fixture.getSystemDoctor(opts);
+        if (!base.cli) throw new Error("Expected CLI status in the doctor report");
+        return {
+          ...base,
+          cli: {
+            ...base.cli,
+            ramulus: { ...base.cli.ramulus, command: "ramulus-nightly" },
+            computer: {
+              ...base.cli.computer,
+              command: "ramulus-computer-nightly",
+              status: "installed",
+              targetPath: "/tmp/ramulus-nightly/bin/ramulus-computer-nightly",
+              resolvedPath: "/tmp/ramulus-nightly/bin/ramulus-computer-nightly",
+              managedByRamulus: true,
+              onPath: true,
+            },
+          },
+        };
+      },
+    };
+
+    const app = mountWithClient(client);
+    try {
+      const dlg = await openSystemSettings();
+      const nightlyComputer = await waitFor(() => {
+        const row = dlg.querySelector<HTMLElement>('[data-cli="ramulus-computer-nightly"]');
+        if (!row) throw new Error("Nightly Computer command was not displayed");
+        return row;
+      });
+      expect(nightlyComputer.textContent).toContain("ramulus-computer-nightly");
+      expect(dlg.querySelector('[data-cli="ramulus-computer"]')).toBeNull();
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
+
   it("shows Step 2 PATH command only after install when installDir is off PATH, and surfaces recovery hint when ramulus-computer is not bundled", async () => {
     const fixture = createFixtureClient({ script: false, latencyMs: 0 });
     const client: HostClient = {

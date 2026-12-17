@@ -44,6 +44,8 @@
 - [国际化架构](engineering/i18n.md) — `@ramulus/i18n` 运行时、`"system"` 语种协商、ICU 复数、语言切换器、跨端边界与静态门禁
 - [验证](engineering/verification.md) — 测试与 UI 验证
 - [发版与应用更新](engineering/releases.md) — 试打包、标签发布、更新提醒和故障恢复
+- [Nightly 构建与更新](engineering/nightly-builds.md) — 回归检查、并行安装与更新隔离
+- [Nightly 恢复与取证](engineering/nightly-recovery.md) — 分发检查、有限重试与撤回
 - [公开发布检查](engineering/publication.md)
 - [性能与体验审计](engineering/performance-audit.md) — 同步正确性、交互响应、渲染、内存与回归场景
 - [文档](engineering/documentation.md) — 本文档的编写约定与双语对齐策略

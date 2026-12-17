@@ -19,7 +19,12 @@ import {
 import { useEnsureDeferredSnapshot, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon, Kbd } from "../icons.tsx";
-import { activeCloudUser, cloudUserInitials, useCloudAccountState } from "../model/use-cloud-account.ts";
+import {
+  activeCloudUser,
+  cloudUserInitials,
+  unlockedCloudSyncLabel,
+  useCloudAccountState,
+} from "../model/use-cloud-account.ts";
 import { type DesktopUpdateStatus, isRemoteOnlyPlatform } from "../platform.ts";
 import { useFormTier, useSettingsClosing, useShell } from "../shell/context.ts";
 import { useDeviceEnvironment } from "../shell/environment.ts";
@@ -629,7 +634,7 @@ export function Settings() {
                     <span className="set-nav-acct-sub ell">
                       {cloudUser
                         ? cloudAcct.syncState === "unlocked"
-                          ? t("cloudSync.unlockedBadge")
+                          ? t(unlockedCloudSyncLabel(cloudAcct))
                           : cloudSyncLocked
                             ? t("cloudSync.lockedBadge")
                             : (cloudUser.email ??

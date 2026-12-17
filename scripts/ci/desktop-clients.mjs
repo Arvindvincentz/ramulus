@@ -7,8 +7,12 @@ import { checkWeb, webDigest } from "../release.mjs";
 // Computer driver, Host, CLI and managed runtimes are staged on the target.
 const outputs = ["web/dist", "desktop/out"];
 
-function receipt(root, { GITHUB_SHA: revision, RAMULUS_RELEASE_VERSION: version }) {
-  if (!revision || !version) throw new Error("Missing Desktop release revision or version");
+function receipt(root, env) {
+  const revision = env.RAMULUS_BUILD_SHA || env.GITHUB_SHA;
+  const version = env.RAMULUS_RELEASE_VERSION;
+  if (!revision || !/^[a-f0-9]{40}$/.test(revision) || !version) {
+    throw new Error("Missing full Desktop build SHA or release version");
+  }
   const [web, desktop] = outputs.map((path) => join(root, path));
   checkWeb(web, version);
   verifyDesktopBuild(desktop);

@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { buildHost, verifyHostStamp } from "./build.mjs";
-import { verifyInputs } from "./portable.mjs";
-import { connectionHint, headless, pairingLink, parseCommand, resolveProfile, runtimeEnv, target } from "./start.mjs";
+import { portable, verifyInputs } from "./portable.mjs";
+import {
+  connectionHint,
+  headless,
+  pairingLink,
+  parseCommand,
+  resolveBuildSha,
+  resolveProfile,
+  runtimeEnv,
+  target,
+} from "./start.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "npm-host-"));
@@ -50,7 +59,7 @@ test("the standalone entry never forwards arbitrary Host flags", () => {
     rest: ["host", "pair"],
   });
   assert.equal(parseCommand(["pair"], { RAMULUS_NPM_PORT: "15322" }).port, "15322");
-  for (const port of ["80", "1023", "00001", "12345abc", "65536", "4317"]) {
+  for (const port of ["80", "1023", "00001", "12345abc", "65536", "4317", "24784"]) {
     assert.equal(parseCommand(["--port", port], {}), null);
     assert.equal(parseCommand([], { RAMULUS_NPM_PORT: port }), null);
   }
@@ -66,7 +75,7 @@ test("the standalone entry never forwards arbitrary Host flags", () => {
   }
 });
 
-test("user profiles are separate from Desktop, private, and persist across launches", (t) => {
+test("standalone profiles are separate from Ramulus homes and workspaces, private, and persistent", (t) => {
   const user = fixture(t);
   const base = join(user, ".ramulus-host-preview");
   assert.throws(() => resolveProfile(user, undefined, "14317", false));
@@ -74,12 +83,41 @@ test("user profiles are separate from Desktop, private, and persist across launc
   const home = resolveProfile(user, undefined, "14317", true);
   assert.equal(home, join(base, "14317"));
   assert.equal(resolveProfile(user, undefined, "14317", false), home);
-  for (const dir of [user, join(user, ".ramulus"), join(user, ".ramulus", "host"), "relative"])
+  assert.equal(resolveProfile(user, undefined, "15321", true), join(base, "15321"));
+  if (process.getuid) {
+    assert.equal(statSync(base).mode & 0o077, 0);
+    assert.equal(statSync(home).mode & 0o077, 0);
+  }
+  const version = "0.1.2-nightly.301";
+  assert.equal(parseCommand([], {}, version).port, "24317");
+  const isolated = resolveProfile(user, undefined, "14317", true, version);
+  assert.equal(isolated, join(user, ".ramulus-host-nightly", "14317"));
+  assert.throws(() => resolveProfile(user, home, "14317", true, version));
+  assert.throws(() => resolveProfile(user, isolated, "14317", true));
+  const nightly = join(user, ".ramulus-nightly");
+  mkdirSync(nightly);
+  const stableSpaces = join(user, "Ramulus");
+  mkdirSync(stableSpaces);
+  for (const dir of [
+    join(user, ".ramulus"),
+    join(user, ".ramulus", "host"),
+    nightly,
+    join(nightly, "host"),
+    stableSpaces,
+    user,
+    dirname(user),
+    "relative",
+  ]) {
     assert.throws(() => resolveProfile(user, dir, "14317", true));
-  assert.equal(existsSync(join(user, ".ramulus")), false);
+  }
+  assert.equal(existsSync(join(user, ".ramulus", "host")), false);
   const custom = join(user, "private");
   assert.equal(resolveProfile(user, custom, "15321", true), custom);
   if (process.getuid) {
+    const alias = join(user, "nightly-alias");
+    symlinkSync(nightly, alias);
+    assert.throws(() => resolveProfile(user, join(alias, "leaked"), "15321", true));
+    assert.equal(existsSync(join(nightly, "leaked")), false);
     symlinkSync(custom, join(user, "link"));
     assert.throws(() => resolveProfile(user, join(user, "link"), "15321", true));
     chmodSync(custom, 0o755);
@@ -92,6 +130,7 @@ test("only locale survives inherited Ramulus environment overrides", (t) => {
   const env = runtimeEnv(root, join(root, "profile"), "14222", {
     PATH: "user-tools",
     RAMULUS_LOCALE: "zh-CN",
+    RAMULUS_BUILD_SHA: "b".repeat(40),
     RAMULUS_HOST_LISTEN: "0.0.0.0",
     RAMULUS_HOST_URL: "http://example.invalid",
     RAMULUS_RELAY_URL: "wss://example.invalid",
@@ -110,6 +149,7 @@ test("only locale survives inherited Ramulus environment overrides", (t) => {
   assert.equal(env.PATH, "user-tools");
   for (const key of [
     "RAMULUS_RELAY_URL",
+    "RAMULUS_BUILD_SHA",
     "RAMULUS_CLI_ENTRY",
     "RAMULUS_AGENT_TOKEN",
     "RAMULUS_HOST_SOCKET",
@@ -117,6 +157,29 @@ test("only locale survives inherited Ramulus environment overrides", (t) => {
     "RAMULUS_HOST_DEV",
   ]) {
     assert.equal(Object.hasOwn(env, key), false);
+  }
+});
+
+test("standalone runtime stamps the package version and commit before loading Host or CLI", () => {
+  const buildSha = "a".repeat(40);
+  const env = runtimeEnv(
+    "/package",
+    "/profile",
+    "15233",
+    { RAMULUS_BUILD_SHA: "b".repeat(40), RAMULUS_RELEASE_VERSION: "1.2.3" },
+    "1.2.3-nightly.100000",
+    buildSha,
+  );
+  assert.equal(env.RAMULUS_RELEASE_VERSION, "1.2.3-nightly.100000");
+  assert.equal(env.RAMULUS_BUILD_SHA, buildSha);
+});
+
+test("Nightly Host packages require a full lower-case commit SHA", () => {
+  assert.equal(resolveBuildSha(undefined, "1.2.3"), undefined);
+  assert.equal(resolveBuildSha("f".repeat(64), "1.2.3-nightly.100000"), "f".repeat(64));
+  assert.throws(() => resolveBuildSha(undefined, "1.2.3-nightly.100000"), /requires RAMULUS_BUILD_SHA/);
+  for (const sha of ["short", "A".repeat(40), "a".repeat(39), "a".repeat(41)]) {
+    assert.throws(() => resolveBuildSha(sha, "1.2.3"), /full lower-case Git SHA/);
   }
 });
 
@@ -156,6 +219,28 @@ test("staging refuses to mix old files into a new package", async (t) => {
   writeFileSync(join(dir, "old"), "untouched");
   await assert.rejects(buildHost({ root: dir, dir, version: "1.0.0" }), /empty Host package/);
   assert.equal(existsSync(join(dir, "old")), true);
+});
+
+test("Host packaging accepts Nightly versions while keeping other pre-releases invalid", async (t) => {
+  const dir = fixture(t);
+  writeFileSync(join(dir, "existing"), "preserved");
+  const buildSha = "a".repeat(40);
+  await assert.rejects(
+    buildHost({ root: dir, dir, version: "1.2.3-nightly.100000", buildSha: "" }),
+    /requires RAMULUS_BUILD_SHA/,
+  );
+  await assert.rejects(
+    buildHost({ root: dir, dir, version: "1.2.3-nightly.100000", buildSha }),
+    /empty Host package directory/,
+  );
+  await assert.rejects(buildHost({ root: dir, dir, version: "1.2.3-beta.4" }), /empty Host package directory/);
+  await assert.rejects(buildHost({ root: dir, dir, version: "1.2.3-alpha.1" }), /Invalid build version/);
+  if (process.platform === "linux" && ["x64", "arm64"].includes(process.arch)) {
+    const runtime = join(dir, "runtime.tar.xz");
+    writeFileSync(runtime, "invalid runtime");
+    assert.throws(() => portable(dir, "1.2.3-nightly.100000", runtime), /Unexpected Node archive/);
+    assert.throws(() => portable(dir, "1.2.3-alpha.1", runtime), /Invalid build version/);
+  }
 });
 
 test("SSH and displayless Linux default to serving without a browser", () => {

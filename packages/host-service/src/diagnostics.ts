@@ -10,11 +10,15 @@ import type {
   LocalHostRecoveryOption,
   LocalHostStatus,
 } from "./index.ts";
+import { ramulusHostPort, ramulusProductName } from "./paths.ts";
 import {
+  type Discovery,
+  discoveryPath,
   type Journal,
   type ListenOverride,
   type Observation,
   portOfUrl,
+  readJson,
   type ServiceConfig,
   serviceDir,
 } from "./private-state.ts";
@@ -323,6 +327,22 @@ export async function inspectPortOccupant(
   };
 }
 
+/** Only a verified same-channel supervisor can be displaced by explicit recovery.
+ * Older supervisors predate Nightly and belong to the official application. */
+export function canTakeOverPort(config: ServiceConfig, occupant: LocalHostPortOccupant): boolean {
+  if (!occupant.sameUser || !occupant.isRamulusHost || !occupant.ramulusHome || !occupant.supervisorPid) return false;
+  try {
+    const owner = readJson<Discovery>(discoveryPath(occupant.ramulusHome));
+    return (
+      owner?.pid === occupant.supervisorPid &&
+      owner.target === config.baseUrl &&
+      (owner.distribution === "nightly") === (config.distribution === "nightly")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface BuildDiagnosticsParams {
   config: ServiceConfig;
   status: LocalHostStatus;
@@ -348,7 +368,9 @@ export async function buildLocalHostDiagnostics(params: BuildDiagnosticsParams):
     entryChanged,
   } = params;
   const port = portOfUrl(config.baseUrl);
-  const defaultPort = portOfUrl(config.defaultBaseUrl ?? "http://127.0.0.1:4317");
+  const defaultPort = portOfUrl(
+    config.defaultBaseUrl ?? `http://127.0.0.1:${ramulusHostPort(config.distribution ?? "stable")}`,
+  );
   const portPinnedByEnv = Boolean(config.pinnedByEnv);
   const autoFallbackFromPort = listenOverride?.autoFallbackFrom ?? null;
   const hostBuildOutdated = Boolean(
@@ -419,7 +441,7 @@ export async function buildLocalHostDiagnostics(params: BuildDiagnosticsParams):
     if (!portPinnedByEnv && suggestedPort !== null) {
       recoveryOptions.push({ strategy: "switch_port", recommended: true, port: suggestedPort });
     }
-    if (occupant?.isRamulusHost && occupant.sameUser) {
+    if (occupant && canTakeOverPort(config, occupant)) {
       recoveryOptions.push({
         strategy: "takeover_port",
         requiresConfirm: true,
@@ -454,6 +476,7 @@ export async function buildLocalHostDiagnostics(params: BuildDiagnosticsParams):
     suggestedPort,
     autoFallbackFromPort,
     Boolean(supervisorSessionMismatch),
+    ramulusProductName(config.distribution ?? "stable"),
   );
 
   return {
@@ -481,17 +504,18 @@ function summarizeDiagnostics(
   suggestedPort: number | null,
   autoFallbackFromPort: number | null,
   supervisorSessionMismatch = false,
+  productName = "Ramulus",
 ): string | null {
   switch (issue) {
     case "port_conflict_ramulus": {
       const homeLabel = occupant?.ramulusHome ? ` (${occupant.ramulusHome})` : "";
       const pidLabel = occupant ? ` PID ${occupant.pid}` : "";
       const hint = suggestedPort ? ` Switch to port ${suggestedPort} or stop the other instance.` : "";
-      return `Port ${port} is used by another Ramulus Host${homeLabel}${pidLabel}.${hint}`;
+      return `Port ${port} is used by another ${productName} Host${homeLabel}${pidLabel}.${hint}`;
     }
     case "port_conflict_foreign": {
       const procLabel = occupant ? ` ${occupant.processName} (PID ${occupant.pid})` : " another local service";
-      const hint = suggestedPort ? ` Switch Ramulus to free port ${suggestedPort}.` : "";
+      const hint = suggestedPort ? ` Switch ${productName} to free port ${suggestedPort}.` : "";
       return `Port ${port} is occupied by${procLabel}.${hint}`;
     }
     case "cleanup_failed":

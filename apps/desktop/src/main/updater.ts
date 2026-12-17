@@ -1,20 +1,46 @@
+import { rm } from "node:fs/promises";
+import { basename } from "node:path";
 import type { Locale } from "@ramulus/i18n/runtime";
-import type { DesktopShellPreferences, DesktopUpdateStatus } from "@ramulus/workbench-ui";
+import type {
+  DesktopShellPreferences,
+  DesktopUpdateStatus,
+  DesktopUpgradeAttempt,
+  DesktopUpgradeHostHealth,
+} from "@ramulus/workbench-ui";
+import { compareNightlyVersions, type DesktopDistribution } from "./distribution.ts";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
+import {
+  fetchNightlyManifest as fetchManifest,
+  NIGHTLY_DESKTOP_APP_ID,
+  NIGHTLY_FEED_URL,
+  type NightlyManifest,
+  type NightlyManifestAsset,
+  type NightlyUpdateTarget,
+  resolveNightlyUpdateTarget,
+  selectNightlyDesktopAsset,
+  validateNightlyUpdateInfo,
+  verifyNightlyUpdateFile,
+} from "./nightly-updates.ts";
+import { classifyDesktopUpgradeAttempt, isSafeDesktopBuildSha, isSafeDesktopUpdateDigest } from "./update-install.ts";
 
 type UpdatePolicy = Pick<DesktopShellPreferences, "updateChannel" | "updateMode" | "updatePausedUntil">;
+type DesktopUpdateChannel = DesktopUpdateStatus["channel"] | "nightly";
+type DesktopRuntimeUpdateStatus = Omit<DesktopUpdateStatus, "channel"> & { channel: DesktopUpdateChannel };
+type DesktopUpdateOffer = Partial<Omit<DesktopRuntimeUpdateStatus, "availableVersion">> & { availableVersion: string };
 
 const HOUR = 60 * 60 * 1000;
 const STARTUP_DELAY = 60_000;
 const RETRY_DELAY = 15 * 60_000;
+const INSTALL_REVALIDATION_TTL = 30_000;
 
 export interface DesktopUpdateHistory {
   checkedAt?: number;
-  channel?: UpdatePolicy["updateChannel"];
+  channel?: DesktopUpdateChannel;
   // Revalidate a pending release on relaunch. Never trust disk metadata to start a download.
   pending?: string;
   reviewed?: string;
   dismissed?: string;
+  installAttempt?: DesktopUpgradeAttempt;
 }
 
 export interface ElectronAutoUpdaterLike {
@@ -24,6 +50,8 @@ export interface ElectronAutoUpdaterLike {
   autoDownload?: boolean;
   autoInstallOnAppQuit?: boolean;
   autoRunAppAfterInstall?: boolean;
+  disableDifferentialDownload?: boolean;
+  setFeedURL?(options: { provider: "generic"; url: string; channel: string }): void;
   on(event: string, listener: (...args: unknown[]) => void): void;
   checkForUpdates(): Promise<unknown>;
   downloadUpdate(): Promise<unknown>;
@@ -36,8 +64,18 @@ export interface DesktopUpdaterOptions {
   currentVersion: string;
   initialPolicy?: UpdatePolicy;
   platform?: NodeJS.Platform;
+  arch?: string;
+  isArm64Mac?: boolean;
+  buildSha?: string;
+  glibc?: boolean;
+  distribution?: DesktopDistribution;
+  nightlyTarget?: NightlyUpdateTarget | null;
+  fetchNightlyManifest?: (target: NightlyUpdateTarget) => Promise<NightlyManifest>;
+  verifyNightlyFile?: (path: string, asset: NightlyManifestAsset) => Promise<void>;
+  appId?: string;
+  currentExecutable?: string;
   history?: DesktopUpdateHistory;
-  saveHistory?: (history: DesktopUpdateHistory) => void;
+  saveHistory?: (history: DesktopUpdateHistory) => boolean | void;
   getLocale?: () => Locale;
   onStatusChange?: (status: DesktopUpdateStatus) => void;
   onBeforeInstall?: () => void;
@@ -50,27 +88,107 @@ async function loadAutoUpdater(): Promise<ElectronAutoUpdaterLike> {
   return autoUpdater;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function currentRuntimeUsesGlibc(): boolean {
+  try {
+    const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: unknown } } | undefined;
+    return Boolean(report?.header?.glibcVersionRuntime);
+  } catch {
+    return false;
+  }
+}
+
+function downloadedPaths(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
+
+function hasImportantReleaseMarker(...values: unknown[]): boolean {
+  return values.some((value) => typeof value === "string" && value.startsWith("[important] "));
+}
+
+function metadataSummary(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value !== "string" || !value.trim()) continue;
+    const summary = value.replace(/^\[important\] /, "").trim();
+    return summary ? summary.slice(0, 160) : undefined;
+  }
+  return undefined;
+}
+
 export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
   const copy = () => DESKTOP_MISC_COPY[normalizeDesktopLocale(options.getLocale?.())];
   const history = { ...options.history };
   const currentVersion = options.currentVersion || "0.0.0";
-  const canUpdate = options.isPackaged && options.hasUpdateFeed !== false;
-  const platform = options.platform ?? process.platform;
   let policy = options.initialPolicy ?? { updateChannel: "stable" };
-  let state: DesktopUpdateStatus = {
+  const distribution = options.distribution ?? policy.updateChannel;
+  const channel = (): DesktopUpdateChannel => (distribution === "nightly" ? "nightly" : policy.updateChannel);
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const isArm64Mac = platform === "darwin" && (options.isArm64Mac === true || arch === "arm64");
+  const nightlyTarget =
+    distribution === "nightly"
+      ? (options.nightlyTarget ??
+        resolveNightlyUpdateTarget(platform, arch, options.glibc ?? currentRuntimeUsesGlibc(), isArm64Mac))
+      : null;
+  const canUpdate =
+    options.isPackaged && options.hasUpdateFeed !== false && (distribution !== "nightly" || nightlyTarget !== null);
+  // The executing slice identifies this installation. Rosetta may target a different slice on restart.
+  const currentArchitecture = resolveNightlyUpdateTarget(
+    platform,
+    arch,
+    options.glibc ?? currentRuntimeUsesGlibc(),
+  )?.target;
+  let startupAttemptNeedsHostHealth = false;
+  if (distribution === "nightly" && history.installAttempt?.result === "pending") {
+    startupAttemptNeedsHostHealth = true;
+    const attempt = classifyDesktopUpgradeAttempt(
+      history.installAttempt,
+      isSafeDesktopBuildSha(options.buildSha) && currentArchitecture
+        ? {
+            version: currentVersion,
+            sha: options.buildSha,
+            channel: "nightly",
+            architecture: currentArchitecture,
+          }
+        : {},
+    );
+    history.installAttempt = attempt;
+    if (attempt.result === "success") {
+      delete history.pending;
+      delete history.reviewed;
+    } else {
+      // Do not let scheduled checks restart a package that failed to take effect.
+      history.reviewed = `${attempt.target.channel}:${attempt.target.version}`;
+    }
+    options.saveHistory?.(history);
+  }
+  let state: DesktopRuntimeUpdateStatus = {
     state: canUpdate ? "idle" : "unsupported",
     currentVersion,
-    channel: policy.updateChannel,
+    channel: channel(),
     message: canUpdate ? null : options.isPackaged ? copy().updaterUnconfigured : copy().updaterUnpackaged,
   };
   let updater: ElectronAutoUpdaterLike | null = null;
   let updaterPromise: Promise<ElectronAutoUpdaterLike | null> | undefined;
-  let work: Promise<DesktopUpdateStatus> | null = null;
+  let work: Promise<DesktopRuntimeUpdateStatus> | null = null;
   let generation = 0;
   let activeGeneration: number | undefined;
-  let offer: Partial<DesktopUpdateStatus> | undefined;
+  let offer: DesktopUpdateOffer | undefined;
+  let nightlyManifest: NightlyManifest | undefined;
+  let nightlyAsset: NightlyManifestAsset | undefined;
+  let nightlyOfferError: unknown;
+  let downloadedUpdateFiles: string[] = [];
+  let downloadedUpdateAsset: NightlyManifestAsset | undefined;
+  let validatedInstallVersion: string | undefined;
+  let validatedInstallUntil = 0;
   let retryAt: number | undefined;
-  let restorePending = history.pending?.startsWith(`${policy.updateChannel}:`) ?? false;
+  let restorePending = history.pending?.startsWith(`${channel()}:`) ?? false;
   let manualRequest = false;
   let installing = false;
   let startedAt: number | undefined;
@@ -81,9 +199,9 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
   const autoInstall = () => mode() === "auto" && pausedUntil() <= Date.now();
   const candidateKey = () => `${state.channel}:${state.availableVersion}`;
   const dismissed = () => history.dismissed === `${candidateKey()}:${state.urgency}`;
-  const installWhenQuitting = () => state.state === "downloaded" && autoInstall() && !dismissed();
+  const installWhenQuitting = () => state.state === "downloaded" && autoInstall() && !dismissed() && !installing;
 
-  function status(): DesktopUpdateStatus {
+  function status(): DesktopRuntimeUpdateStatus {
     const shouldNotify =
       (state.state === "available" || state.state === "downloaded" || state.state === "downloading") &&
       !dismissed() &&
@@ -91,29 +209,57 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
       pausedUntil() <= Date.now();
     return {
       ...state,
+      ...(history.installAttempt
+        ? {
+            upgradeAttempt: {
+              ...history.installAttempt,
+              ...(history.installAttempt.result === "unchanged"
+                ? { message: copy().updaterInstallUnchanged }
+                : history.installAttempt.result === "unexpected"
+                  ? { message: copy().updaterInstallUnexpected }
+                  : history.installAttempt.result === "unknown"
+                    ? { message: copy().updaterInstallUnknown }
+                    : {}),
+            },
+          }
+        : {}),
       shouldNotify,
       ...(installWhenQuitting() ? { installOnQuit: true } : {}),
-      ...(history.checkedAt && history.channel === policy.updateChannel ? { checkedAt: history.checkedAt } : {}),
+      ...(history.checkedAt && history.channel === channel() ? { checkedAt: history.checkedAt } : {}),
     };
   }
 
   function publish(): void {
     try {
-      options.onStatusChange?.(status());
+      options.onStatusChange?.(status() as DesktopUpdateStatus);
     } catch {
       // The renderer or tray can disappear while an update is running.
     }
     schedule();
   }
 
-  function setStatus(nextState: DesktopUpdateStatus["state"], fields?: Partial<DesktopUpdateStatus>): void {
-    state = { state: nextState, currentVersion, channel: policy.updateChannel, ...fields };
+  function setStatus(
+    nextState: DesktopRuntimeUpdateStatus["state"],
+    fields?: Partial<DesktopRuntimeUpdateStatus>,
+  ): void {
+    state = { state: nextState, currentVersion, channel: channel(), ...fields };
     publish();
+  }
+
+  async function discardDownloadedFiles(): Promise<void> {
+    const paths = downloadedUpdateFiles.splice(0);
+    downloadedUpdateAsset = undefined;
+    for (const path of paths) await rm(path, { force: true }).catch(() => {});
   }
 
   function reportError(error: unknown): void {
     if (installing) {
       installing = false;
+      if (history.installAttempt?.result === "pending") {
+        history.installAttempt = { ...history.installAttempt, result: "unknown", completedAt: Date.now() };
+        history.reviewed = `${history.installAttempt.target.channel}:${history.installAttempt.target.version}`;
+        options.saveHistory?.(history);
+      }
       options.onInstallFailed?.();
     }
     if (activeGeneration !== undefined && generation !== activeGeneration) return;
@@ -145,8 +291,8 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
       state.state === "downloaded"
     )
       return Infinity;
-    const interval = (policy.updateChannel === "beta" ? 2 : 4) * HOUR;
-    const lastCheck = history.channel === policy.updateChannel ? history.checkedAt : undefined;
+    const interval = channel() === "beta" ? 2 * HOUR : 4 * HOUR;
+    const lastCheck = history.channel === channel() ? history.checkedAt : undefined;
     const due = retryAt ?? (restorePending ? 0 : (lastCheck ?? 0) + interval);
     return Math.max(startedAt + STARTUP_DELAY, due, pausedUntil());
   }
@@ -170,35 +316,53 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
   function bind(autoUpdater: ElectronAutoUpdaterLike): ElectronAutoUpdaterLike {
     updater = autoUpdater;
     updater.autoDownload = false;
-    // Read the current policy on quit. On macOS this also keeps downloads out of native staging until install.
     updater.autoInstallOnAppQuit = false;
     updater.on("update-available", (raw) => {
-      const info = raw as {
-        version?: string;
-        releaseName?: string;
-        ramulusSummary?: string;
-        files?: { url: string; size?: number }[];
-      } | null;
-      if (
-        activeGeneration !== generation ||
-        state.state !== "checking" ||
-        !info?.version ||
-        typeof info.version !== "string"
-      )
+      const info = asRecord(raw);
+      if (activeGeneration !== generation || state.state !== "checking" || !info || typeof info.version !== "string")
         return;
+      if (distribution === "nightly") {
+        try {
+          if (!nightlyManifest || !nightlyTarget) throw new Error("Nightly update manifest was not verified");
+          const asset = validateNightlyUpdateInfo(info, nightlyManifest, nightlyTarget);
+          if (compareNightlyVersions(currentVersion, info.version) !== -1) {
+            throw new Error("Nightly updater offered a non-newer version");
+          }
+          nightlyAsset = asset;
+          const releaseSummary = metadataSummary(info.ramulusSummary, nightlyManifest.summary);
+          offer = {
+            availableVersion: info.version,
+            downloadBytes: asset.size,
+            ...(releaseSummary ? { releaseSummary } : {}),
+            availableBuildSha: nightlyManifest.sha,
+            urgency: hasImportantReleaseMarker(info.releaseName, info.ramulusSummary, nightlyManifest.summary)
+              ? "important"
+              : "normal",
+          };
+        } catch (error) {
+          nightlyOfferError = error;
+          offer = undefined;
+        }
+        return;
+      }
+      const files = Array.isArray(info.files) ? (info.files as { url?: string; size?: number }[]) : [];
       const size =
-        info.files?.length === 1
-          ? info.files[0]?.size
-          : info.files?.find((file) => file.url.endsWith(`-${process.arch}.zip`))?.size;
+        files.length === 1
+          ? files[0]?.size
+          : files.find((file) => typeof file.url === "string" && file.url.endsWith(`-${process.arch}.zip`))?.size;
       offer = {
         availableVersion: info.version,
         ...(size && Number.isSafeInteger(size) && size > 0 ? { downloadBytes: size } : {}),
         ...(typeof info.ramulusSummary === "string"
           ? { releaseSummary: info.ramulusSummary.trim().slice(0, 160) }
           : {}),
-        urgency:
-          typeof info.releaseName === "string" && info.releaseName.startsWith("[important] ") ? "important" : "normal",
+        urgency: hasImportantReleaseMarker(info.releaseName, info.ramulusSummary) ? "important" : "normal",
       };
+    });
+    updater.on("update-downloaded", (raw) => {
+      if (activeGeneration !== generation || state.state !== "downloading") return;
+      const event = asRecord(raw);
+      if (typeof event?.downloadedFile === "string") downloadedUpdateFiles = [event.downloadedFile];
     });
     updater.on("download-progress", (raw) => {
       if (activeGeneration !== generation || state.state !== "downloading") return;
@@ -207,7 +371,6 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
       >;
       if (typeof percent !== "number" || !Number.isFinite(percent)) return;
       const progressPercent = Math.max(0, Math.min(100, Math.round(percent)));
-      // Differential downloads can transfer fewer bytes than the release archive.
       const transfer =
         typeof total === "number" &&
         Number.isSafeInteger(total) &&
@@ -234,7 +397,7 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
   }
 
   // Serialize checks and transfers. electron-updater keeps only the last provider/offer.
-  function run(task: () => Promise<void>): Promise<DesktopUpdateStatus> {
+  function run(task: () => Promise<void>): Promise<DesktopRuntimeUpdateStatus> {
     activeGeneration = generation;
     work = Promise.resolve()
       .then(task)
@@ -249,91 +412,256 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
     return work;
   }
 
+  async function loadUpdater(): Promise<ElectronAutoUpdaterLike | null> {
+    updaterPromise ??= (options.loadAutoUpdater ?? loadAutoUpdater)()
+      .then((loaded) => loaded && bind(loaded))
+      .catch((error) => {
+        updaterPromise = undefined;
+        throw error;
+      });
+    return updaterPromise;
+  }
+
+  async function configureNightlyUpdater(loaded: ElectronAutoUpdaterLike): Promise<void> {
+    if (!nightlyTarget) throw new Error("Nightly updates are not available for this platform or architecture");
+    if (typeof loaded.setFeedURL !== "function") throw new Error("Nightly update feed cannot be configured");
+    nightlyManifest = await (options.fetchNightlyManifest ?? fetchManifest)(nightlyTarget);
+    selectNightlyDesktopAsset(nightlyManifest, nightlyTarget);
+    // GenericProvider appends the platform suffix itself (e.g. nightly-mac.yml).
+    loaded.setFeedURL({ provider: "generic", url: NIGHTLY_FEED_URL, channel: "nightly" });
+    loaded.channel = "nightly";
+    loaded.allowPrerelease = true;
+    loaded.allowDowngrade = false;
+    loaded.disableDifferentialDownload = true;
+  }
+
+  async function verifyDownloadedNightlyFiles(files: string[]): Promise<string[]> {
+    if (!nightlyAsset || !nightlyTarget)
+      throw new Error("Nightly update package was not selected from the verified manifest");
+    const selected = nightlyAsset;
+    const candidates = files.filter((path) => {
+      const fileName = basename(path).toLowerCase();
+      return (
+        (fileName === selected.name.toLowerCase() ||
+          (nightlyTarget.platform === "darwin" && fileName === "update.zip")) &&
+        fileName.endsWith(nightlyTarget.installerExtension.toLowerCase())
+      );
+    });
+    if (candidates.length !== 1) throw new Error("Nightly updater did not return exactly one verified installer file");
+    await (
+      options.verifyNightlyFile ??
+      ((path, asset) =>
+        verifyNightlyUpdateFile(path, asset, platform, {
+          appId: options.appId ?? NIGHTLY_DESKTOP_APP_ID,
+          ...(options.currentExecutable ? { currentExecutable: options.currentExecutable } : {}),
+        }))
+    )(candidates[0] as string, selected);
+    return candidates;
+  }
+
   async function transfer(loaded: ElectronAutoUpdaterLike) {
     if (activeGeneration !== generation || !state.availableVersion) return;
+    downloadedUpdateFiles = [];
+    downloadedUpdateAsset = undefined;
     setStatus("downloading", { ...state, state: "downloading", downloadFailed: false, progressPercent: 0 });
-    await loaded.downloadUpdate();
+    const downloaded = await loaded.downloadUpdate();
     if (activeGeneration !== generation) return;
+    const paths = [...new Set([...downloadedPaths(downloaded), ...downloadedUpdateFiles])];
+    if (distribution === "nightly") {
+      const verified = await verifyDownloadedNightlyFiles(paths);
+      downloadedUpdateFiles = verified;
+      downloadedUpdateAsset = nightlyAsset;
+    }
     setStatus("downloaded", { ...state, state: "downloaded", progressPercent: 100, transfer: null });
   }
 
-  function download(channel: string, version: string) {
+  function download(requestedChannel: string, version: string) {
     const loaded = updater;
     if (
       work ||
       installing ||
       !loaded ||
       state.state !== "available" ||
-      channel !== state.channel ||
+      requestedChannel !== state.channel ||
       version !== state.availableVersion
     )
-      return Promise.resolve(status());
+      return Promise.resolve(status() as DesktopUpdateStatus);
     delete history.dismissed;
     options.saveHistory?.(history);
-    return run(() => transfer(loaded));
+    return run(() => transfer(loaded)) as Promise<DesktopUpdateStatus>;
   }
 
   async function check(manual = true): Promise<DesktopUpdateStatus> {
-    if (!canUpdate || installing || state.state === "downloaded") return status();
+    if (!canUpdate || installing) return status() as DesktopUpdateStatus;
+    if (state.state === "downloaded") {
+      if (distribution === "nightly") {
+        await revalidateForInstall();
+      }
+      return status() as DesktopUpdateStatus;
+    }
     if (work) {
       if (activeGeneration === generation) manualRequest ||= manual;
       else if (manual) {
         await work;
         return check();
       }
-      return work;
+      return work as Promise<DesktopUpdateStatus>;
     }
     manualRequest = manual;
     return run(async () => {
       if (activeGeneration !== generation) return;
       offer = undefined;
+      nightlyOfferError = undefined;
       setStatus("checking");
-      updaterPromise ??= (options.loadAutoUpdater ?? loadAutoUpdater)()
-        .then((loaded) => loaded && bind(loaded))
-        .catch((error) => {
-          updaterPromise = undefined;
-          throw error;
-        });
-      const loaded = await updaterPromise;
+      const loaded = await loadUpdater();
       if (activeGeneration !== generation) return;
       if (!loaded) {
         setStatus("unsupported", { message: copy().updaterUnconfigured });
         return;
       }
-      loaded.channel = policy.updateChannel === "beta" ? "beta" : "latest";
-      loaded.allowPrerelease = policy.updateChannel === "beta";
-      loaded.allowDowngrade = false;
+      if (distribution === "nightly") {
+        await configureNightlyUpdater(loaded);
+      } else {
+        loaded.channel = policy.updateChannel === "beta" ? "beta" : "latest";
+        loaded.allowPrerelease = policy.updateChannel === "beta";
+        loaded.allowDowngrade = false;
+      }
       const result = await loaded.checkForUpdates();
       if (activeGeneration !== generation) return;
       if (result === null) {
         setStatus("unsupported", { message: copy().updaterUnconfigured });
         return;
       }
+      if (nightlyOfferError) throw nightlyOfferError;
       restorePending = false;
       retryAt = undefined;
       history.checkedAt = Date.now();
-      history.channel = policy.updateChannel;
-      const found = offer as Partial<DesktopUpdateStatus> | undefined;
+      history.channel = channel();
+      const found = offer as DesktopUpdateOffer | undefined;
       if (!found) {
         delete history.pending;
         options.saveHistory?.(history);
         setStatus("not_available");
         return;
       }
-      const key = `${policy.updateChannel}:${found.availableVersion}`;
+      const key = `${channel()}:${found.availableVersion}`;
       history.pending = key;
       if (manualRequest) history.reviewed = key;
       options.saveHistory?.(history);
-      state = { state: "available", currentVersion, channel: policy.updateChannel, ...found };
+      state = { state: "available", currentVersion, channel: channel(), ...found };
       if (!manualRequest && autoInstall() && !dismissed() && history.reviewed !== key) await transfer(loaded);
       else publish();
-    });
+    }) as Promise<DesktopUpdateStatus>;
+  }
+
+  async function revalidateForInstall(): Promise<boolean> {
+    if (!canUpdate || state.state !== "downloaded" || work || installing) return false;
+    if (distribution !== "nightly") return true;
+    try {
+      if (!nightlyTarget || !downloadedUpdateAsset || downloadedUpdateFiles.length !== 1) {
+        throw new Error("Downloaded Nightly package is missing its verified update record");
+      }
+      const freshManifest = await (options.fetchNightlyManifest ?? fetchManifest)(nightlyTarget);
+      const freshAsset = selectNightlyDesktopAsset(freshManifest, nightlyTarget);
+      if (
+        freshManifest.version !== state.availableVersion ||
+        freshManifest.sha !== state.availableBuildSha ||
+        freshAsset.url !== downloadedUpdateAsset.url ||
+        freshAsset.size !== downloadedUpdateAsset.size ||
+        freshAsset.sha256 !== downloadedUpdateAsset.sha256 ||
+        freshAsset.sha512 !== downloadedUpdateAsset.sha512 ||
+        freshAsset.signing !== downloadedUpdateAsset.signing
+      ) {
+        await discardDownloadedFiles();
+        delete history.pending;
+        delete history.reviewed;
+        options.saveHistory?.(history);
+        setStatus("not_available", { availableVersion: null, message: copy().updaterWithdrawn });
+        return false;
+      }
+      await (
+        options.verifyNightlyFile ??
+        ((path, asset) =>
+          verifyNightlyUpdateFile(path, asset, platform, {
+            appId: options.appId ?? NIGHTLY_DESKTOP_APP_ID,
+            ...(options.currentExecutable ? { currentExecutable: options.currentExecutable } : {}),
+          }))
+      )(downloadedUpdateFiles[0] as string, freshAsset);
+      validatedInstallVersion = state.availableVersion;
+      validatedInstallUntil = Date.now() + INSTALL_REVALIDATION_TTL;
+      return true;
+    } catch (error) {
+      validatedInstallVersion = undefined;
+      validatedInstallUntil = 0;
+      const message = (error instanceof Error ? error.message : copy().updaterCheckFailed).replace(/\s+/g, " ").trim();
+      setStatus("error", { message: message.slice(0, 240) || copy().updaterCheckFailed });
+      return false;
+    }
+  }
+
+  function createInstallAttempt(): DesktopUpgradeAttempt | null {
+    const asset = downloadedUpdateAsset;
+    const manifest = nightlyManifest;
+    if (
+      distribution !== "nightly" ||
+      !nightlyTarget ||
+      !manifest ||
+      !isSafeDesktopBuildSha(options.buildSha) ||
+      !isSafeDesktopBuildSha(manifest.sha) ||
+      !state.availableVersion ||
+      !asset ||
+      !isSafeDesktopUpdateDigest({ sha256: asset.sha256, sha512: asset.sha512 })
+    ) {
+      return null;
+    }
+    return {
+      result: "pending",
+      source: {
+        version: currentVersion,
+        sha: options.buildSha,
+        channel: "nightly",
+        architecture: currentArchitecture ?? nightlyTarget.target,
+      },
+      target: {
+        version: state.availableVersion,
+        sha: manifest.sha,
+        channel: "nightly",
+        architecture: nightlyTarget.target,
+      },
+      validatedDigest: { sha256: asset.sha256, sha512: asset.sha512 },
+      attemptedAt: Date.now(),
+    };
   }
 
   function install(relaunch: boolean): boolean {
-    if (!updater || state.state !== "downloaded" || work || installing) return false;
+    if (
+      !updater ||
+      state.state !== "downloaded" ||
+      work ||
+      installing ||
+      (distribution === "nightly" &&
+        (validatedInstallVersion !== state.availableVersion || validatedInstallUntil < Date.now()))
+    )
+      return false;
     try {
+      if (distribution === "nightly") {
+        const attempt = createInstallAttempt();
+        if (!attempt) {
+          setStatus("error", { message: copy().updaterInstallUnknown });
+          return false;
+        }
+        // Keep the current version running unless the next launch can verify this installation.
+        if (options.saveHistory?.({ ...history, installAttempt: attempt }) !== true) {
+          validatedInstallVersion = undefined;
+          validatedInstallUntil = 0;
+          setStatus("error", { message: copy().updaterInstallRecordFailed });
+          return false;
+        }
+        history.installAttempt = attempt;
+      }
       installing = true;
+      validatedInstallVersion = undefined;
+      validatedInstallUntil = 0;
       updater.autoRunAppAfterInstall = relaunch;
       options.onBeforeInstall?.();
       updater.quitAndInstall(platform === "win32", relaunch);
@@ -345,7 +673,7 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
   }
 
   return {
-    status,
+    status: () => status() as DesktopUpdateStatus,
     check: () => check(),
     download,
     start() {
@@ -358,23 +686,34 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
       clearTimeout(timer);
     },
     setPolicy(next: UpdatePolicy) {
-      const channelChanged = next.updateChannel !== policy.updateChannel;
-      policy = next;
+      const previousChannel = channel();
+      policy = distribution === "nightly" ? { ...next, updateChannel: "stable" } : next;
+      const channelChanged = channel() !== previousChannel;
       if (channelChanged && state.state !== "unsupported") {
         generation++;
         retryAt = undefined;
         restorePending = true;
         setStatus("idle");
-      } else setStatus(state.state, { ...state, channel: next.updateChannel });
+      } else setStatus(state.state, { ...state, channel: channel() });
     },
     dismiss() {
-      if (state.state !== "downloaded" && state.state !== "available") return status();
+      if (state.state !== "downloaded" && state.state !== "available") return status() as DesktopUpdateStatus;
       history.dismissed = `${candidateKey()}:${state.urgency}`;
       options.saveHistory?.(history);
       publish();
-      return status();
+      return status() as DesktopUpdateStatus;
     },
+    revalidateForInstall,
     install: () => install(true),
+    shouldInstallOnQuit: () => installWhenQuitting(),
+    recordStartupHostHealth(health: DesktopUpgradeHostHealth) {
+      if (!startupAttemptNeedsHostHealth || !history.installAttempt) return;
+      history.installAttempt = { ...history.installAttempt, hostHealth: health };
+      startupAttemptNeedsHostHealth = false;
+      options.saveHistory?.(history);
+      publish();
+    },
+    needsStartupHostHealth: () => startupAttemptNeedsHostHealth,
     installOnQuit(): boolean {
       return installWhenQuitting() && install(false);
     },

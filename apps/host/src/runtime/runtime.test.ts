@@ -1,6 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -842,5 +851,104 @@ describe("System Doctor & Runtime Install HTTP routes", () => {
     const cliStatus = host.getCliInstallStatus(true);
     expect(cliStatus.ramulus.status).toBe("installed");
     expect(readFileSync(join(installDir, "ramulus"), "utf8")).not.toContain("/deleted/cli/main.mjs");
+  });
+
+  it("keeps each live Host's Computer shim intact when the other channel starts and uninstalls", async () => {
+    type Channel = "stable" | "nightly";
+    const commandFor = (channel: Channel) => (channel === "nightly" ? "ramulus-computer-nightly" : "ramulus-computer");
+    const appNameFor = (channel: Channel) => (channel === "nightly" ? "Ramulus Nightly.app" : "Ramulus.app");
+
+    for (const order of [
+      ["stable", "nightly"],
+      ["nightly", "stable"],
+    ] as const) {
+      const root = makeTempDir(`ramulus-host-channel-shims-${order.join("-")}-`);
+      const home = join(root, "home");
+      const installDir = join(root, "shared-bin");
+      mkdirSync(installDir, { recursive: true });
+
+      const createChannelHost = (channel: Channel) => {
+        const productHome = join(home, channel === "nightly" ? ".ramulus-nightly" : ".ramulus");
+        const dataDir = join(productHome, "host");
+        const personalDir = join(root, channel, "personal");
+        const resources = join(root, appNameFor(channel), "Contents", "Resources");
+        const computerBin = join(
+          resources,
+          "bin",
+          process.platform === "win32" ? "ramulus-computer.exe" : "ramulus-computer",
+        );
+        mkdirSync(join(resources, "bin"), { recursive: true });
+        if (process.platform === "win32") {
+          writeFileSync(computerBin, `${channel} binary\n`);
+        } else {
+          writeFileSync(computerBin, `#!/bin/sh\nprintf '%s\\n' '${channel}'\n`, { mode: 0o755 });
+          chmodSync(computerBin, 0o755);
+        }
+        const host = createHost(
+          {
+            home: productHome,
+            dataDir,
+            personalDir,
+            host: "127.0.0.1",
+            port: 0,
+            webDist: null,
+            hostName: `${channel}Host`,
+            distribution: channel === "nightly" ? "nightly" : "stable",
+          },
+          {
+            adapters: [createControlledAdapter("claude")],
+            probeOnStart: false,
+            nativeSyncHome: home,
+            cliInstallDir: installDir,
+            autoReconcileCli: true,
+            env: {
+              HOME: home,
+              PATH: [installDir, "/usr/bin", "/bin"].join(delimiter),
+              RAMULUS_COMPUTER_BIN: computerBin,
+            },
+          },
+        );
+        cleanups.push(() => host.close());
+        return { host, computerBin };
+      };
+
+      const firstChannel = order[0];
+      const secondChannel = order[1];
+      const first = createChannelHost(firstChannel);
+      expect(first.host.cliInstallOptions().distribution).toBe(firstChannel === "nightly" ? "nightly" : "stable");
+      const firstInstall = first.host.installCliToPath();
+      expect(firstInstall.status.computer.command).toBe(commandFor(firstChannel));
+      const firstTarget = firstInstall.status.computer.targetPath;
+      if (process.platform === "win32") {
+        expect(readFileSync(firstTarget, "utf8")).toContain(first.computerBin);
+      } else {
+        expect(readlinkSync(firstTarget)).toBe(first.computerBin);
+      }
+
+      const second = createChannelHost(secondChannel);
+      expect(second.host.cliInstallOptions().distribution).toBe(secondChannel === "nightly" ? "nightly" : "stable");
+      if (process.platform === "win32") {
+        expect(readFileSync(firstTarget, "utf8")).toContain(first.computerBin);
+      } else {
+        expect(readlinkSync(firstTarget)).toBe(first.computerBin);
+      }
+      const secondInstall = second.host.installCliToPath();
+      expect(secondInstall.status.computer.command).toBe(commandFor(secondChannel));
+      if (process.platform === "win32") {
+        expect(readFileSync(secondInstall.status.computer.targetPath, "utf8")).toContain(second.computerBin);
+      } else {
+        expect(readlinkSync(secondInstall.status.computer.targetPath)).toBe(second.computerBin);
+      }
+
+      second.host.uninstallCliFromPath();
+      expect(existsSync(secondInstall.status.computer.targetPath)).toBe(false);
+      expect(first.host.getCliInstallStatus(true).computer.status).toBe("installed");
+      if (process.platform === "win32") {
+        expect(readFileSync(firstTarget, "utf8")).toContain(first.computerBin);
+      } else {
+        expect(readlinkSync(firstTarget)).toBe(first.computerBin);
+      }
+      first.host.uninstallCliFromPath();
+    }
   });
 });

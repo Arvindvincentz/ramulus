@@ -20,6 +20,8 @@ Ramulus CLI 通过 Client SDK 执行全部 Host 操作。
 
 若本机 Host 使用自定义端口，请将 `RAMULUS_HOST_URL` 设为对应的回环 HTTP 或 HTTPS 源地址；将 `RAMULUS_HOME`（默认为 `~/.ramulus`）设为与 Host 一致的主目录，以便 CLI 读取本机令牌。
 
+Nightly 版本使用独立的 `ramulus-nightly` 命令、`~/.ramulus-nightly` 产品主目录、该主目录下独立的 `spaces/` 目录和回环 `24784` 端口。从 Host 和 CLI 启动时，将 `RAMULUS_HOME` 设为同一产品主目录，以共用本机令牌和服务状态。安装后的 Computer 命令为 `ramulus-computer-nightly`，打包的可执行文件仍叫 `ramulus-computer`。Stable 与 Beta 继续使用 `ramulus` 和 `4317`，并安装 `ramulus-computer`。
+
 ## 定时计划
 
 使用 `ramulus plan forecast --workspace <id> --cadence daily --hour 9 --timezone Asia/Singapore` 预览未来三次运行。支持的周期有每小时（`hourly`）、每天（`daily`）、工作日（`weekdays`）和每周（`weekly`）。使用 `ramulus plan run <id>` 可立即触发已启用的计划。

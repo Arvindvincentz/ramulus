@@ -13,7 +13,12 @@ import {
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { buildLocalHostDiagnostics, findFreeLoopbackPort, inspectPortOccupant } from "./diagnostics.ts";
+import {
+  buildLocalHostDiagnostics,
+  canTakeOverPort,
+  findFreeLoopbackPort,
+  inspectPortOccupant,
+} from "./diagnostics.ts";
 import type {
   LocalHostAction,
   LocalHostBuild,
@@ -29,6 +34,7 @@ import type {
 import { hasMacSessionMismatch, readMacSession } from "./mac-session.ts";
 import { buildEnv, desktopBundle, olderBuild, selectedHostEntry } from "./maintenance-releases.ts";
 import { canonicalizeNodeExecutable } from "./node-path.ts";
+import { ramulusHostPort } from "./paths.ts";
 import { preflightReplacement, storageFailure } from "./preflight.ts";
 import {
   candidateBuild,
@@ -357,7 +363,10 @@ export function createLocalHostControl(
   function syncConfigBaseUrl() {
     if (config.pinnedByEnv) return null;
     const override = readListenOverride(config.home);
-    const desired = override?.baseUrl ?? config.defaultBaseUrl ?? "http://127.0.0.1:4317";
+    const desired =
+      override?.baseUrl ??
+      config.defaultBaseUrl ??
+      `http://127.0.0.1:${ramulusHostPort(config.distribution ?? "stable")}`;
     if (desired !== config.baseUrl) {
       config.baseUrl = desired;
       invalidateConnection();
@@ -426,9 +435,22 @@ export function createLocalHostControl(
     } catch {
       validBaseUrl = false;
     }
+    if (
+      found.distribution !== undefined &&
+      found.distribution !== "stable" &&
+      found.distribution !== "beta" &&
+      found.distribution !== "nightly"
+    ) {
+      rmSync(path, { force: true });
+      return null;
+    }
     if (typeof found.token !== "string" || !/^[a-f0-9]{64}$/.test(found.token) || !validBaseUrl) {
       rmSync(path, { force: true });
       return null;
+    }
+    // Recovery and shutdown also use the raw discovery, before checking its target.
+    if ((found.distribution === "nightly") !== (config.distribution === "nightly")) {
+      throw new Error("A different Ramulus installation owns this Host service directory");
     }
     return found;
   }
@@ -813,7 +835,12 @@ export function createLocalHostControl(
 
     // If we previously auto-fell-back to another port and the default port is now free while
     // our fallback port has no live Host, automatically restore the default port.
-    if (!config.pinnedByEnv && listenOverride?.autoFallbackFrom != null && config.defaultBaseUrl) {
+    if (
+      config.distribution !== "nightly" &&
+      !config.pinnedByEnv &&
+      listenOverride?.autoFallbackFrom != null &&
+      config.defaultBaseUrl
+    ) {
       const currentObs = await observe(config);
       if (currentObs.kind === "absent") {
         const defaultObs = await observe({ ...config, baseUrl: config.defaultBaseUrl });
@@ -844,12 +871,14 @@ export function createLocalHostControl(
     // automatically choose a free loopback port without touching the other process.
     const issue = status.diagnostics?.issue;
     if (
+      config.distribution !== "nightly" &&
       !config.pinnedByEnv &&
       status.state === "unconfirmed" &&
       !readJournal(config.home).managed &&
       (issue === "port_conflict_ramulus" || issue === "port_conflict_foreign")
     ) {
-      const defaultUrl = config.defaultBaseUrl ?? "http://127.0.0.1:4317";
+      const defaultUrl =
+        config.defaultBaseUrl ?? `http://127.0.0.1:${ramulusHostPort(config.distribution ?? "stable")}`;
       const defaultPort = portOfUrl(defaultUrl);
       const hostname = new URL(defaultUrl).hostname;
       const suggested = status.diagnostics?.suggestedPort ?? (await findFreeLoopbackPort(hostname, defaultPort + 1));
@@ -1099,7 +1128,8 @@ export function createLocalHostControl(
             message: "Listen port is pinned by RAMULUS_HOST_URL or RAMULUS_HOST_PORT",
           };
         }
-        const defaultUrl = config.defaultBaseUrl ?? "http://127.0.0.1:4317";
+        const defaultUrl =
+          config.defaultBaseUrl ?? `http://127.0.0.1:${ramulusHostPort(config.distribution ?? "stable")}`;
         const defaultPort = portOfUrl(defaultUrl);
         const currentPort = portOfUrl(config.baseUrl);
         const hostname = new URL(config.baseUrl).hostname;
@@ -1210,7 +1240,7 @@ export function createLocalHostControl(
         }
         if (observation.kind !== "absent") {
           const occupant = await inspectPortOccupant(currentPort, config.home, observation);
-          if (!occupant || !occupant.isRamulusHost || !occupant.sameUser) {
+          if (!occupant || !canTakeOverPort(config, occupant)) {
             const status = await readStatusInternal(true);
             return {
               ok: false,
@@ -1219,7 +1249,8 @@ export function createLocalHostControl(
               previousBaseUrl,
               operation: null,
               status,
-              message: "Refused to stop a non-Ramulus or other-user process on this port",
+              message:
+                "Refused to stop a non-Ramulus, unverified, other-user or different-channel process on this port",
             };
           }
           if (

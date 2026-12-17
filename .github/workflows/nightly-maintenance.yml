@@ -1,0 +1,42 @@
+name: Nightly Maintenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        required: true
+        description: Remove expired files or withdraw the current Nightly
+        options: [prune, withdraw]
+      version:
+        description: Exact current Nightly version to withdraw
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  maintain:
+    if: github.repository == 'ramulus-ai/ramulus' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: nightly-maintenance
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Apply the approved operation to Nightly only
+        env:
+          OPERATION: ${{ inputs.operation }}
+          WITHDRAW_VERSION: ${{ inputs.version }}
+          NIGHTLY_BUCKET: ${{ vars.NIGHTLY_BUCKET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_R2_SECRET_ACCESS_KEY }}
+        run: |
+          [[ "$OPERATION" == withdraw || "$OPERATION" == prune ]]
+          node scripts/release-nightly-cli.mjs "$OPERATION"

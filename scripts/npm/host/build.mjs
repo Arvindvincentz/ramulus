@@ -21,8 +21,8 @@ import {
   verifyPackagedResources,
 } from "../../../apps/desktop/scripts/verify-packaged-host.mjs";
 import { npmNotices, toolVersions } from "../../distribution-notices.mjs";
-import { releaseVersion } from "../../release-version.mjs";
-import { target } from "./start.mjs";
+import { buildVersion } from "../../release-version.mjs";
+import { resolveBuildSha, standaloneIdentity, target } from "./start.mjs";
 
 const read = (file) => readFileSync(file, "utf8");
 const json = (file) => JSON.parse(read(file));
@@ -188,8 +188,15 @@ async function stage(root, temp, version) {
   }
 }
 
-export async function buildHost({ root, dir, version, runtime }) {
-  releaseVersion(`v${version}`);
+export async function buildHost({
+  root,
+  dir,
+  version,
+  runtime,
+  buildSha: configuredBuildSha = process.env.RAMULUS_BUILD_SHA,
+}) {
+  buildVersion(version);
+  const buildSha = resolveBuildSha(configuredBuildSha, version);
   const platform = target();
   if (!platform) throw new Error("Unsupported Host platform");
   mkdirSync(dir, { recursive: true });
@@ -207,13 +214,14 @@ export async function buildHost({ root, dir, version, runtime }) {
     const manifest = {
       ...platform,
       version,
+      ...(buildSha ? { buildSha } : {}),
       description: "Local Ramulus Host, browser workbench and CLI",
       license: "Apache-2.0",
       homepage: "https://ramulus.dev/",
       repository: { type: "git", url: "git+https://github.com/ramulus-ai/ramulus.git", directory: "apps/host" },
       type: "module",
       engines: { node: ">=24.22.2 <25" },
-      bin: { "ramulus-host": "./start.mjs" },
+      bin: { [standaloneIdentity(version).bin]: "./start.mjs" },
       private: true,
       dependencies,
       bundleDependencies: Object.keys(dependencies),

@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { nightlyBuilderConfig } from "../../apps/desktop/electron-builder-nightly.mjs";
+import { desktopRuntimeIdentity } from "../../apps/desktop/src/main/distribution.ts";
+import {
+  NIGHTLY_DESKTOP_APP_ID,
+  NIGHTLY_FEED_URL,
+  resolveNightlyUpdateTarget,
+} from "../../apps/desktop/src/main/nightly-updates.ts";
+import {
+  expectedAssets,
+  feeds,
+  hostTargets,
+  nightlyAppId,
+  nightlyOrigin,
+} from "../../infra/releases-worker/nightly.mjs";
+import { hostedNightlyOrigin } from "../../infra/releases-worker/nightly-web-assets.mjs";
+import { RAMULUS_URLS } from "../../packages/core/src/official-urls.ts";
+import { WORKBENCH_HOST_PROTOCOL, WORKBENCH_MIN_HOST_PROTOCOL } from "../../packages/workbench-ui/src/nightly-build.ts";
+import { standaloneIdentity } from "../npm/host/start.mjs";
+
+const root = new URL("../../", import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), "utf8");
+// Use the same parser as electron-builder-nightly.mjs, including in the CI contract job.
+const { parse } = createRequire(new URL("apps/desktop/package.json", root))("yaml");
+const packages = parse(read(".github/workflows/package.yml")).jobs;
+const desktop = parse(read("apps/desktop/electron-builder.yml"));
+const version = "1.2.3-nightly.1234";
+const config = nightlyBuilderConfig(version);
+const identity = desktopRuntimeIdentity("nightly");
+const files = [
+  ...expectedAssets({
+    version,
+    signing: { mac: true, win: true },
+    standalone: true,
+    android: true,
+    hostedWeb: true,
+  }).values(),
+];
+
+test("shared packaging jobs, platform feeds, native targets and Nightly manifest stay in lockstep", () => {
+  for (const workflow of ["release", "nightly-build"]) {
+    const jobs = Object.values(parse(read(`.github/workflows/${workflow}.yml`)).jobs);
+    assert.equal(jobs.filter((job) => job.uses === "./.github/workflows/package.yml").length, 1);
+  }
+  const native = packages.desktop.strategy.matrix.include;
+  const installers = files.filter((file) => file.kind === "desktop");
+  assert.deepEqual(new Set(native.map((row) => row.runtime_target)), new Set(installers.map((file) => file.target)));
+  const targets = packages.host.strategy.matrix.include.map((row) => row.target).sort();
+  assert.deepEqual(targets, [...hostTargets].sort());
+  for (const { platform, arch, runtime_target: runtime } of native) {
+    const [os] = runtime.split("-");
+    const target = resolveNightlyUpdateTarget(os, arch, true);
+    assert.equal(target.target, runtime);
+    const extensions = desktop[platform].target.map((format) => (format === "nsis" ? "exe" : format));
+    assert.deepEqual(config[platform].target, desktop[platform].target);
+    const names = installers.filter((file) => file.target === runtime).map((file) => file.name);
+    assert.deepEqual(names.map((name) => name.split(".").at(-1)).sort(), extensions.sort());
+    assert.ok(
+      feeds[`${target.feedChannel}.yml`].some((suffix) => names.includes(`Ramulus-Nightly-${version}-${suffix}`)),
+    );
+  }
+  for (const target of targets)
+    assert.ok(files.some((file) => file.name === `ramulus-ai-host-${target}-${version}.tgz`));
+  assert.ok(files.some((file) => file.name === `Ramulus-Nightly-${version}-android.apk`));
+  for (const field of ["files", "extraResources", "asar", "asarUnpack"])
+    assert.deepEqual(config[field], desktop[field]);
+});
+
+test("installation, URLs, native handlers and managed Host protocol agree across channels", () => {
+  const official = desktopRuntimeIdentity("stable");
+  const beta = desktopRuntimeIdentity("beta");
+  for (const key of ["appId", "appName", "protocolScheme", "cliCommand", "homeName"]) {
+    assert.equal(official[key], beta[key]);
+    assert.notEqual(identity[key], official[key]);
+  }
+  for (const key of ["bin", "profile", "port"])
+    assert.notEqual(standaloneIdentity(version)[key], standaloneIdentity("1.2.3")[key]);
+  assert.equal(official.appId, desktop.appId);
+  for (const id of [nightlyAppId, NIGHTLY_DESKTOP_APP_ID, config.appId]) assert.equal(id, identity.appId);
+  assert.deepEqual(
+    config.protocols.flatMap((p) => p.schemes),
+    [identity.protocolScheme],
+  );
+  assert.deepEqual(config.linux.mimeTypes, [`x-scheme-handler/${identity.protocolScheme}`]);
+  assert.equal(config.productName, identity.appName);
+  for (const key of ["mac", "win", "linux"])
+    assert.ok(existsSync(new URL(config[key].icon, new URL("apps/desktop/", root))));
+  const gradle = read("apps/mobile/android/app/build.gradle");
+  assert.ok(gradle.includes(`customUrlScheme: '${identity.protocolScheme}'`));
+  assert.ok(gradle.includes(`appLabel: '${identity.appName}'`));
+  for (const url of [NIGHTLY_FEED_URL, `${config.publish.url}/`, RAMULUS_URLS.downloadNightly])
+    assert.equal(url, nightlyOrigin);
+  assert.equal(RAMULUS_URLS.webAppNightly, hostedNightlyOrigin);
+  assert.equal(new URL(RAMULUS_URLS.webInviteNightly).origin, hostedNightlyOrigin);
+  assert.ok(
+    read("infra/releases-worker/wrangler.nightly-web.toml").includes(
+      `pattern = "${new URL(hostedNightlyOrigin).host}"`,
+    ),
+  );
+  const protocol = Number(
+    /export const DESKTOP_HOST_PROTOCOL = (\d+);/.exec(read("packages/host-service/src/index.ts"))?.[1],
+  );
+  assert.equal(protocol, WORKBENCH_HOST_PROTOCOL);
+  assert.ok(WORKBENCH_MIN_HOST_PROTOCOL <= protocol);
+});

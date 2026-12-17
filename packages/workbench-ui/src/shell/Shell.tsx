@@ -24,7 +24,12 @@ import { ConnectionTag, LocalHostRecoveryBanner } from "../host/ConnectionContro
 import { useHostTree } from "../host.tsx";
 import { useLocale, useSystemLocale, useT } from "../i18n.tsx";
 import { BrandMark, Icon, Kbd } from "../icons.tsx";
-import { activeCloudUser, cloudUserInitials, useCloudAccountState } from "../model/use-cloud-account.ts";
+import {
+  activeCloudUser,
+  cloudUserInitials,
+  unlockedCloudSyncLabel,
+  useCloudAccountState,
+} from "../model/use-cloud-account.ts";
 import { usePrefersReducedMotion } from "../model/use-resolved-theme.ts";
 import { openExternalUrl } from "../platform-io.ts";
 import {
@@ -2149,18 +2154,20 @@ function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boo
   const t = useT();
   const cur = useUi((s) => s.dest);
   const companionSummary = useCompanionChromeSummary(null);
+  const nightly = api.platform.distribution === "nightly";
+  const appName = nightly ? t("nightly.appName") : "Ramulus";
   if (railVisible) {
     return (
       <h2 className="app-name">
-        <BrandMark size={14} />
-        Ramulus
+        <BrandMark size={14} nightly={nightly} />
+        <span className="ell">{appName}</span>
       </h2>
     );
   }
   const companionLabel = companionSummary.configured
     ? companionSummary.name.trim() || t("rail.companion")
     : t("rail.companion");
-  const title = cur === "workbench" ? "Ramulus" : cur === "companion" ? companionLabel : t(api.dests[cur].label);
+  const title = cur === "workbench" ? appName : cur === "companion" ? companionLabel : t(api.dests[cur].label);
   return (
     <button
       type="button"
@@ -2179,7 +2186,7 @@ function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boo
         })
       }
     >
-      <BrandMark size={14} />
+      <BrandMark size={14} nightly={nightly} />
       <span className="ell">{title}</span>
       <Icon name="down" cls="xs dest-switcher-chev" />
     </button>
@@ -3213,7 +3220,7 @@ function AvatarMenu({ close }: { close: () => void }) {
   const settingsKbd = primaryChord("open-settings", prefs.shortcuts);
   const syncHint =
     cloudAcct.syncState === "unlocked"
-      ? t("cloudSync.unlockedBadge")
+      ? t(unlockedCloudSyncLabel(cloudAcct))
       : cloudAcct.syncState === "locked"
         ? t("cloudSync.lockedBadge")
         : cloudAcct.syncState === "error"
@@ -3541,7 +3548,9 @@ function AvatarMenu({ close }: { close: () => void }) {
                 }}
               >
                 <Icon name="download" cls="xs" />
-                <span className="ell">{t("webApp.install")}</span>
+                <span className="ell">
+                  {t(api.platform.distribution === "nightly" ? "webApp.installNightly" : "webApp.install")}
+                </span>
                 {installation.state === "insecure" ? <span className="avatar-quick-tag">HTTPS</span> : null}
               </button>
             ) : null}

@@ -13,6 +13,7 @@ import {
 import { flagBool, flagStr } from "../framework/args.ts";
 import { CliError, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
+import { cliName, cliProductName } from "../i18n.ts";
 import { terminalText } from "../terminal-text.ts";
 
 const CLI_VERSION = process.env.RAMULUS_RELEASE_VERSION ?? "0.0.1";
@@ -22,10 +23,24 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
     family: "version",
     subcommand: "",
     summary: "Print CLI version and schema version",
-    handler: async () => ({
-      data: { version: CLI_VERSION, schemaVersion: 1, node: process.version },
-      renderText: () => `ramulus ${CLI_VERSION} (schema v1, node ${process.version})`,
-    }),
+    handler: async ({ env }) => {
+      const version = CLI_VERSION;
+      const buildSha =
+        env.RAMULUS_BUILD_SHA && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(env.RAMULUS_BUILD_SHA)
+          ? env.RAMULUS_BUILD_SHA
+          : undefined;
+      return {
+        data: {
+          version,
+          schemaVersion: 1,
+          node: process.version,
+          product: cliProductName(env),
+          command: cliName(env),
+          ...(buildSha ? { buildSha } : {}),
+        },
+        renderText: () => `${cliName(env)} ${version} (schema v1, node ${process.version})`,
+      };
+    },
   });
 
   registry.register({
@@ -254,7 +269,7 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
                 name: "cli_path",
                 ok: cliOk,
                 detail: cliOk
-                  ? `${cliSt.ramulus.targetPath}${cliSt.computer.status === "installed" ? " (+ ramulus-computer)" : ""}`
+                  ? `${cliSt.ramulus.targetPath}${cliSt.computer.status === "installed" ? ` (+ ${cliSt.computer.command})` : ""}`
                   : `${cliSt.ramulus.status}${cliSt.pathHint ? ` — ${cliSt.pathHint}` : cliSt.ramulus.detail ? ` — ${cliSt.ramulus.detail}` : ""}`,
               });
               checks.push({
@@ -561,7 +576,7 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
     subcommand: "",
     summary: "Print shell completion script for zsh, bash, or fish",
     usage: "ramulus completion <zsh|bash|fish>",
-    handler: async ({ args, registry: reg }) => {
+    handler: async ({ args, registry: reg, env }) => {
       const shell = args[0] ?? "zsh";
       if (!["zsh", "bash", "fish"].includes(shell)) {
         throw new CliError({
@@ -570,7 +585,7 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
           message: "Supported shells: zsh, bash, fish",
         });
       }
-      const script = reg.renderCompletion(shell);
+      const script = reg.renderCompletion(shell, cliName(env));
       return { data: { shell, script }, renderText: () => script };
     },
   });

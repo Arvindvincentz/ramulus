@@ -17,7 +17,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { npmNotices } from "../distribution-notices.mjs";
-import { releaseVersion } from "../release-version.mjs";
+import { buildVersion, releaseVersion } from "../release-version.mjs";
 import { downloads, validateAsset } from "./launcher/assets.mjs";
 
 const base = import.meta.dirname;
@@ -246,7 +246,7 @@ async function main() {
   const [mode] = positionals;
   if (positionals.length !== 1 || !["host", "launcher", "developer"].includes(mode) || !values.out)
     throw new Error("pack.mjs host|launcher|developer --out <folder> --version <version>");
-  const version = releaseVersion(`v${values.version}`);
+  const version = mode === "host" ? buildVersion(values.version) : releaseVersion(`v${values.version}`);
   const out = resolve(values.out);
   mkdirSync(out, { recursive: true });
   const stage = mkdtempSync(join(out, ".stage-"));

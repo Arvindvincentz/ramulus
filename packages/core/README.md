@@ -10,6 +10,8 @@ The optional `QuestionMode` on `question.requested` and conversation questions d
 
 `RemoteAccessConfig.allowNatTraversal` and `RemoteHostBinding.allowNatTraversal` control the Host and device ends of the automatic application path. Each defaults to on when unset. `PendingRedemption` stores the local choice during registration. `RedeemInvite` stays unchanged on the wire. A device needs an affirmative `HostProof.natTraversal` inside its verified Relay session before sending a data-only `DirectOffer` to `HostAccessRoutes.directOffer`.
 
+`NotificationPushTarget` adds a strict channel-neutral Agent, Companion, or Plan destination to redacted Host push payloads. Mobile resolves it to the receiving app's URL scheme. The legacy `deepLink`, `hostId` and `agentId` fields remain for older clients and Hosts.
+
 On Relay, an identity request can specify `Routes.snapshot` or `Routes.events` in `RELAY_INITIAL_READ`. The response carries the UTF-8 JSON of `HostProof` as unpadded base64url in `RELAY_INITIAL_PROOF`. Older Hosts send a standalone proof. Older clients omit the request header.
 
 `HostMaintenanceCommand` limits [Host maintenance](../../docs/en/architecture/host-continuity.md#web-host-maintenance) to status, release lookup, review, confirmation and cancellation. `HostMaintenanceStatus` v1 omits paths, process IDs, credentials and raw diagnostics. A device grant can carry `hostMaintenance` only after pairing. Missing or false means disabled. Full scope and `admin` remain mandatory.
@@ -47,6 +49,8 @@ Voice contracts cover Host models for local offline speech-to-text (`VoiceSttPro
 The Host advertises supported offline TTS models in `LocalVoiceStatus.ttsModels`. Qwen CustomVoice uses a named speaker from the shared preset list and an optional delivery instruction saved in the Host voice configuration. The opt-in keep-warm preference applies while Qwen is the selected, enabled local model. The Qwen streaming media type specifies mono signed 16-bit network-order samples at 24 kHz.
 
 Pure domain rules, contract schemas (zod), identity and ownership model.
+
+`Host.compatibility` optionally reports the local Host protocol, minimum client protocol and supported features. `Host.buildSha` optionally carries the full lowercase 40- or 64-character build revision; older Host summaries may omit both fields. CLI install status identifies its selected executable as `ramulus`, `ramulus-nightly` or `ramulus-computer`.
 
 `permission-settings.ts` defines Host Agent permission defaults (including `agentProjectScope`: `"all_projects"` by default and in `smooth`/`unrestricted`, or `"current_project"` in `safe`, exposed on `ActorContext.scope.projectScope` and `AgentAccessSummary.projectScope`), workspace memory, Full access confirmation state, and revisioned updates. The snapshot and event decoders carry those settings to consumers, and older stored settings omitting `agentProjectScope` default to `"all_projects"`.
 

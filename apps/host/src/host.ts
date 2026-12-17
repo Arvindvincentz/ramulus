@@ -48,6 +48,7 @@ import {
   type AgentHolderStatus,
   parseAgentHolderMode,
 } from "@ramulus/host-service/agent-relay";
+import { ramulusCliName, resolveRamulusDistribution } from "@ramulus/host-service/paths";
 import {
   type PtyHolderConfiguredMode,
   type PtyHolderStatus,
@@ -822,11 +823,12 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const vault = new SecretVault(config.dataDir, hostId, repo, env);
   const authResolver = new AuthResolver(repo, vault);
   const runtimeEnv = getRuntimeEnv();
+  const distribution = config.distribution ?? resolveRamulusDistribution(runtimeEnv);
   let cliShimDir = join(config.dataDir, "bin");
   health.runIsolated("startup", "cli_shim", () => {
-    cliShimDir = ensureHostCliShim(config.dataDir, { env: runtimeEnv });
+    cliShimDir = ensureHostCliShim(config.dataDir, { env: runtimeEnv, distribution });
   });
-  const cliShimPath = join(cliShimDir, process.platform === "win32" ? "ramulus.cmd" : "ramulus");
+  const cliShimPath = join(cliShimDir, `${ramulusCliName(distribution)}${process.platform === "win32" ? ".cmd" : ""}`);
 
   // Built-in `@ramulus/engine` harness is currently disconnected from product surfaces;
   // Host wires only external Agent adapters (and dynamically registered Custom ACP Agents).
@@ -2609,18 +2611,22 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     kind: "local",
     status: "online",
     version: HOST_VERSION,
+    compatibility: { protocol: 1, minClientProtocol: 1, features: ["preferences-v1"] },
+    ...(config.buildSha ? { buildSha: config.buildSha } : {}),
   };
 
+  // Pin shim ownership to this Host's resolved channel because Stable and Nightly may share PATH.
   const cliInstallOptions = (): CliInstallServiceOptions => ({
     dataDir: config.dataDir,
     home: nativeSyncHome,
     env: nativeSyncEnv,
     platform: runtimeManager.platform,
     profileCatalog,
+    distribution,
     ...(options.cliInstallDir ? { installDir: options.cliInstallDir } : {}),
   });
 
-  const defaultProductHome = resolve(nativeSyncHome, ".ramulus");
+  const defaultProductHome = resolve(nativeSyncHome, distribution === "nightly" ? ".ramulus-nightly" : ".ramulus");
   const usingDefaultProductHome =
     runtimeManager.platform === "win32" || runtimeManager.platform === "darwin"
       ? config.home.toLowerCase() === defaultProductHome.toLowerCase()

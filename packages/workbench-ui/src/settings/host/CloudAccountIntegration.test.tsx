@@ -226,6 +226,10 @@ describe("Cloud Account Shell, Avatar, Host Fleet Banner & Sync integration", ()
     saveLocalSyncState(TEST_UID, {
       cursor: 1,
       vaultVersion: 1,
+      pendingConflicts: [],
+      namespaceCursors: {},
+      syncEnabled: true,
+      pushEnabled: true,
       lastSyncedAt: Date.now(),
       enabledNamespaces: {
         preferences: true,

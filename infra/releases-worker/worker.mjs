@@ -5,6 +5,8 @@
 // Future Phase 2: bind an R2 bucket as `RELEASES_R2` to stream `/v<version>/<file>` directly with
 // zero egress fees — zero client or URL changes required.
 
+import { serveNightly } from "./nightly-download.mjs";
+
 const REPO = "ramulus-ai/ramulus";
 const GITHUB_DOWNLOADS = `https://github.com/${REPO}/releases/download/`;
 const JSON_HEADERS = {
@@ -114,6 +116,8 @@ export default {
 
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === "/download/stable" || path === "/download/stable/") return Response.redirect("https://ramulus.dev/download/", 302);
+    if (path === "/nightly" || path.startsWith("/nightly/")) return serveNightly(request, env.NIGHTLY_R2);
 
     if (path === "/channels.json" || path === "/stable.json" || path === "/beta.json") {
       const manifest = await readChannels(env);

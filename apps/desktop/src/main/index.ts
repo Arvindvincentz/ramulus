@@ -2,6 +2,7 @@
 // system tray residency, Quick Entry companion, deep links, screen snap, updater, and diagnostics.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rename, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createDesktopHostClient } from "@ramulus/client/desktop-main";
@@ -9,7 +10,7 @@ import { RAMULUS_URLS } from "@ramulus/core";
 import type { LocalHostOperation, LocalHostStatus } from "@ramulus/host-service";
 import { createLocalHostControl } from "@ramulus/host-service/client";
 import { installHangWatchdog } from "@ramulus/host-service/hang-watchdog";
-import { resolveRamulusPaths } from "@ramulus/host-service/paths";
+import { claimRamulusProfile, resolveRamulusPaths } from "@ramulus/host-service/paths";
 import { isLocale, type Locale, negotiateLocale } from "@ramulus/i18n/locales";
 import type {
   DesktopDeepLinkPayload,
@@ -19,6 +20,7 @@ import type {
   DesktopQuickEntryPayload,
   DesktopTrayAction,
   DesktopTrayState,
+  DesktopUpgradeHostHealth,
   SystemPermissionGuideOpenOptions,
   SystemPermissionGuideState,
   SystemPermissionsSnapshot,
@@ -52,6 +54,11 @@ import {
   createComputerLiveSafetyController,
 } from "./computer-live-safety.ts";
 import { createDesktopDeepLinkManager, extractDeepLinksAndFilesFromArgv } from "./deep-links.ts";
+import {
+  desktopRuntimeIdentity,
+  resolveDesktopDistribution,
+  resolveDesktopRuntimeEnvironment,
+} from "./distribution.ts";
 import { createDesktopFileIoController, type LocalHostFileContext } from "./file-io.ts";
 import { loadHostBindings, saveHostBindings } from "./host-bindings.ts";
 import { resolveBundledBuiltinsDir, resolveBundledRuntimesDir, resolveLocalHostEntry } from "./host-entry.ts";
@@ -91,18 +98,47 @@ import type { TrayPanelController, TrayPanelHostCommand } from "./tray-panel.ts"
 import { createDesktopUpdaterController } from "./updater.ts";
 import { loadSavedWindowBounds, saveWindowBounds } from "./window-bounds.ts";
 
-// Use the current product home for Chromium state independently of the OS application name.
-const DESKTOP_APP_ID = "dev.ramulus.desktop";
 // A locally packaged preview shares the app identity, but must leave the
 // installed app's URL handler, login item and updater alone.
 const localPreview = process.env.RAMULUS_LOCAL_PREVIEW === "1";
-const { home: ramulusHome, desktopDir: desktopData } = resolveRamulusPaths(process.env);
+// Resolve the installation identity before resolving paths or acquiring Electron's instance lock.
+const APP_VERSION = typeof app.getVersion === "function" ? app.getVersion() : "0.0.0";
+const DESKTOP_DISTRIBUTION = resolveDesktopDistribution({
+  isPackaged: Boolean(app.isPackaged),
+  version: APP_VERSION,
+  environmentDistribution: process.env.RAMULUS_DISTRIBUTION,
+});
+const DESKTOP_IDENTITY = desktopRuntimeIdentity(DESKTOP_DISTRIBUTION);
+const sourceEnvironment: NodeJS.ProcessEnv = { ...process.env };
+const userHome = typeof app.getPath === "function" ? app.getPath("home") : homedir();
+const desktopRuntimeEnv = resolveDesktopRuntimeEnvironment(sourceEnvironment, DESKTOP_IDENTITY, userHome);
+Object.assign(process.env, desktopRuntimeEnv);
+
+let ramulusPaths: ReturnType<typeof resolveRamulusPaths>;
+try {
+  ramulusPaths = resolveRamulusPaths(desktopRuntimeEnv);
+  claimRamulusProfile(ramulusPaths.home, DESKTOP_DISTRIBUTION);
+} catch (error) {
+  if (DESKTOP_DISTRIBUTION === "nightly") {
+    const message = error instanceof Error ? error.message : "Nightly could not safely resolve its data paths.";
+    try {
+      dialog.showErrorBox(DESKTOP_IDENTITY.appName, message);
+    } catch {
+      // Electron may not expose native dialogs in headless startup checks.
+    }
+    app.quit?.();
+  }
+  throw error;
+}
+const { home: ramulusHome, desktopDir: desktopData } = ramulusPaths;
+const DESKTOP_APP_ID = DESKTOP_IDENTITY.appId;
+const APP_NAME = DESKTOP_IDENTITY.appName;
 mkdirSync(desktopData, { recursive: true, mode: 0o700 });
-app.setName("Ramulus");
+app.setName(APP_NAME);
 if (typeof app.setAboutPanelOptions === "function") {
   app.setAboutPanelOptions({
-    applicationName: "Ramulus",
-    ...(typeof app.getVersion === "function" ? { applicationVersion: app.getVersion() } : {}),
+    applicationName: APP_NAME,
+    applicationVersion: APP_VERSION,
     copyright: "Copyright © 2026 Ramulus",
     website: RAMULUS_URLS.website,
   });
@@ -112,6 +148,7 @@ if (process.platform === "win32" && typeof app.setAppUserModelId === "function")
 }
 app.setPath("userData", desktopData);
 app.setPath("sessionData", desktopData);
+if (DESKTOP_DISTRIBUTION === "nightly") app.setPath("cache", join(desktopData, "cache"));
 // Cap Chromium's HTTP and media disk caches: local Host blobs are already cached in IndexedDB,
 // so letting Chromium grow its disk cache to hundreds of megabytes double-caches assets on disk.
 if (typeof app.commandLine?.appendSwitch === "function") {
@@ -122,7 +159,7 @@ if (typeof crashReporter?.start === "function") {
   try {
     crashReporter.start({
       companyName: "Ramulus",
-      productName: "Ramulus",
+      productName: APP_NAME,
       submitURL: "https://127.0.0.1.invalid/crash",
       uploadToServer: false,
       compress: true,
@@ -186,15 +223,16 @@ if (!localPreview && gotSingleInstanceLock && typeof app.setAsDefaultProtocolCli
       const entry = resolve(process.argv[1]);
       const alreadyDefault =
         typeof app.isDefaultProtocolClient === "function" &&
-        app.isDefaultProtocolClient("ramulus", process.execPath, [entry]);
+        app.isDefaultProtocolClient(DESKTOP_IDENTITY.protocolScheme, process.execPath, [entry]);
       if (!alreadyDefault) {
-        app.setAsDefaultProtocolClient("ramulus", process.execPath, [entry]);
+        app.setAsDefaultProtocolClient(DESKTOP_IDENTITY.protocolScheme, process.execPath, [entry]);
       }
     } else {
       const alreadyDefault =
-        typeof app.isDefaultProtocolClient === "function" && app.isDefaultProtocolClient("ramulus");
+        typeof app.isDefaultProtocolClient === "function" &&
+        app.isDefaultProtocolClient(DESKTOP_IDENTITY.protocolScheme);
       if (!alreadyDefault) {
-        app.setAsDefaultProtocolClient("ramulus");
+        app.setAsDefaultProtocolClient(DESKTOP_IDENTITY.protocolScheme);
       }
     }
   } catch {
@@ -208,7 +246,7 @@ const RENDERER_URL = DEV_URL ?? pathToFileURL(RENDERER_FILE);
 const PRELOAD_PATH = join(import.meta.dirname, "../preload/index.cjs");
 
 function resolveBrandAppIconPath(
-  filename: "ramulus-app-alabaster.png" | "ramulus-app-obsidian.png",
+  filename: "ramulus-app-alabaster.png" | "ramulus-app-obsidian.png" | "ramulus-app-nightly.png",
 ): string | undefined {
   const candidates = [
     ...(process.resourcesPath ? [join(process.resourcesPath, filename)] : []),
@@ -218,8 +256,12 @@ function resolveBrandAppIconPath(
   return candidates.find((candidate) => existsSync(candidate));
 }
 
-const APP_ICON_PATH = resolveBrandAppIconPath("ramulus-app-alabaster.png");
-const APP_DARK_ICON_PATH = resolveBrandAppIconPath("ramulus-app-obsidian.png") ?? APP_ICON_PATH;
+const APP_ICON_PATH =
+  (DESKTOP_DISTRIBUTION === "nightly" ? resolveBrandAppIconPath("ramulus-app-nightly.png") : undefined) ??
+  resolveBrandAppIconPath("ramulus-app-alabaster.png");
+const APP_DARK_ICON_PATH =
+  (DESKTOP_DISTRIBUTION === "nightly" ? APP_ICON_PATH : resolveBrandAppIconPath("ramulus-app-obsidian.png")) ??
+  APP_ICON_PATH;
 const renderers = new WeakSet<WebContents>();
 const shutdown = new AbortController();
 const embeddedComputer = createEmbeddedComputerController({
@@ -249,6 +291,7 @@ function syncEmbeddedComputerHostEnv(): void {
   Object.assign(localHostEnv, embeddedComputer.hostEnv());
 }
 let shellPrefs = loadDesktopShellPreferences(desktopData);
+if (DESKTOP_DISTRIBUTION === "nightly") shellPrefs = { ...shellPrefs, updateChannel: "stable" };
 const autoUpgradeEligible = () =>
   (app.isPackaged || process.env.RAMULUS_HOST_AUTO_UPGRADE === "1") && shellPrefs.autoUpgradeLocalHost !== false;
 const localHostEntry = resolveLocalHostEntry({
@@ -324,6 +367,7 @@ async function ensureTrayPanel(): Promise<TrayPanelController | null> {
         initialLocale: currentLocale,
         isQuitting: () => quitting,
         onCommand: handleTrayPanelCommand,
+        productName: APP_NAME,
       });
       ctrl.updateState(lastTrayState, updaterController.status());
       trayPanelController = ctrl;
@@ -599,6 +643,7 @@ function broadcastToMainRenderers(channel: string, ...args: unknown[]): void {
 }
 
 const deepLinks = createDesktopDeepLinkManager({
+  protocolScheme: DESKTOP_IDENTITY.protocolScheme,
   onDeepLink: (payload: DesktopDeepLinkPayload) => {
     const win = focusMainWindow();
     if (!win || !renderers.has(win.webContents) || !deepLinks.isReady()) return false;
@@ -635,8 +680,17 @@ function sendWorkbenchEvent(win: BrowserWindow | null, ...event: WorkbenchEvent)
 }
 
 let updateQuitTimer: ReturnType<typeof setTimeout> | undefined;
+let nightlyQuitValidationPending = false;
+let nightlyQuitInstallStarted = false;
 const updaterController = createDesktopUpdaterController({
   isPackaged: Boolean(app.isPackaged),
+  distribution: DESKTOP_DISTRIBUTION,
+  platform: process.platform,
+  arch: process.arch,
+  isArm64Mac: process.platform === "darwin" && (process.arch === "arm64" || app.runningUnderARM64Translation),
+  buildSha: import.meta.env.VITE_RAMULUS_BUILD_SHA || "",
+  appId: DESKTOP_APP_ID,
+  currentExecutable: process.execPath,
   hasUpdateFeed: Boolean(
     process.resourcesPath &&
       existsSync(join(process.resourcesPath, "app-update.yml")) &&
@@ -669,8 +723,10 @@ const updaterController = createDesktopUpdaterController({
 function rebuildAppMenu(): void {
   if (typeof Menu?.buildFromTemplate !== "function" || typeof Menu?.setApplicationMenu !== "function") return;
   const template = buildDesktopMenuTemplate({
+    distribution: DESKTOP_DISTRIBUTION,
     isDev: Boolean(DEV_URL),
     locale: currentLocale,
+    productName: APP_NAME,
     ...(shellPrefs.closeToTray && trayController?.active
       ? { windowActions: { closeWorkbench: () => getMainWindow()?.close(), quitDesktop: () => app.quit() } }
       : {}),
@@ -726,6 +782,7 @@ function initializeTray(): DesktopTrayController {
   trayController = createDesktopTrayController({
     appPath: app.getAppPath(),
     resourcesPath: process.resourcesPath,
+    productName: APP_NAME,
     ...(APP_ICON_PATH ? { fallbackIconPath: APP_ICON_PATH } : {}),
     showTrayCount: shellPrefs.showTrayCount !== false,
     getMainWindow,
@@ -767,7 +824,10 @@ function enqueueFilePath(filePath: string): void {
 }
 
 function enqueueArgvItems(argv: readonly string[], skipScriptArg: boolean, includeFiles: boolean): void {
-  const extracted = extractDeepLinksAndFilesFromArgv(argv, { skipScriptArg });
+  const extracted = extractDeepLinksAndFilesFromArgv(argv, {
+    skipScriptArg,
+    protocolScheme: DESKTOP_IDENTITY.protocolScheme,
+  });
   for (const item of extracted.deepLinks) {
     deepLinks.enqueueParsedDeepLink(item);
   }
@@ -1783,8 +1843,10 @@ handle("ramulus:desktop-updater-download", (_win, channel: string, version: stri
   updaterController.download(channel, version),
 );
 handle("ramulus:desktop-updater-install", async () => {
+  if (DESKTOP_DISTRIBUTION === "nightly" && !(await updaterController.revalidateForInstall())) return false;
   // Stop embedded Computer daemon cleanly before Squirrel.Mac `quitAndInstall()` so
   // `before-quit` never calls `event.preventDefault()` mid-install and breaks bundle swap.
+  let stoppedForInstall = false;
   if (updaterController.status().state === "downloaded" && !computerStopped && embeddedComputer.isRunning()) {
     await Promise.allSettled([
       localHost
@@ -1799,10 +1861,19 @@ handle("ramulus:desktop-updater-install", async () => {
       .then(() => embeddedComputer.stop(2_200))
       .catch(() => {});
     computerStopped = true;
+    stoppedForInstall = true;
+  }
+  if (DESKTOP_DISTRIBUTION === "nightly" && !(await updaterController.revalidateForInstall())) {
+    if (stoppedForInstall) {
+      computerStopped = false;
+      embeddedComputer.start();
+    }
+    return false;
   }
   const started = updaterController.install();
-  if (!started) {
+  if (!started && stoppedForInstall) {
     computerStopped = false;
+    embeddedComputer.start();
   }
   return started;
 });
@@ -2436,6 +2507,18 @@ function kickLocalHostBootstrap(mode: "startup" | "session" = "startup") {
     } catch (error) {
       console.error("Local Host startup could not be confirmed:", error);
     } finally {
+      if (updaterController.needsStartupHostHealth()) {
+        const startupStatus = await localHost.status().catch(() => null);
+        const health: DesktopUpgradeHostHealth = !startupStatus
+          ? "unknown"
+          : startupStatus.state === "running" && startupStatus.connection === "connected" && startupStatus.instance
+            ? "healthy"
+            : startupStatus.startup === "suppressed" &&
+                (startupStatus.state === "absent" || startupStatus.state === "closed")
+              ? "not-applicable"
+              : "unavailable";
+        updaterController.recordStartupHostHealth(health);
+      }
       bootstrapInFlight = null;
     }
   })();
@@ -2556,6 +2639,7 @@ if (gotSingleInstanceLock) {
   app.on("window-all-closed", () => {});
 
   app.on("before-quit", (event) => {
+    if (nightlyQuitInstallStarted) return;
     quitting = true;
     void desktopHangWatchdog?.stop();
     shutdown.abort();
@@ -2589,6 +2673,21 @@ if (gotSingleInstanceLock) {
       if (activeBrowserBridge) void activeBrowserBridge.close().catch(() => {});
       clearTimeout(updateQuitTimer);
       updateQuitTimer = undefined;
+      if (DESKTOP_DISTRIBUTION === "nightly" && updaterController.shouldInstallOnQuit()) {
+        event.preventDefault();
+        if (nightlyQuitValidationPending) return;
+        nightlyQuitValidationPending = true;
+        void updaterController.revalidateForInstall().then((valid) => {
+          if (valid) {
+            nightlyQuitInstallStarted = true;
+            if (updaterController.installOnQuit()) return;
+            nightlyQuitInstallStarted = false;
+          }
+          nightlyQuitValidationPending = false;
+          setImmediate(() => app.quit());
+        });
+        return;
+      }
       if (updaterController.installOnQuit()) {
         event.preventDefault();
         updateQuitTimer = setTimeout(() => app.quit(), 10_000);

@@ -10,6 +10,12 @@ import { HOST_MAINTENANCE_PATH } from "@ramulus/core";
 import { DESKTOP_HOST_PROTOCOL } from "@ramulus/host-service";
 import { parseAgentHolderMode } from "@ramulus/host-service/agent-relay";
 import { installHangWatchdog } from "@ramulus/host-service/hang-watchdog";
+import {
+  claimRamulusProfile,
+  ramulusCliName,
+  ramulusProductName,
+  resolveRamulusDistribution,
+} from "@ramulus/host-service/paths";
 import { parsePtyHolderMode } from "@ramulus/host-service/pty-holder";
 import {
   acquireServiceLease,
@@ -113,6 +119,9 @@ if (rawArgs.includes("--compact-db")) {
 const bootStart = performance.now();
 const health = new HostHealthRegistry();
 const config = loadConfig(process.env, rawArgs);
+const distribution = config.distribution ?? resolveRamulusDistribution(process.env);
+const productName = ramulusProductName(distribution);
+const cliName = ramulusCliName(distribution);
 let hangWatchdog: ReturnType<typeof installHangWatchdog> = null;
 if (rawArgs.includes("--export-managed-identity")) {
   let signBootstrapSandboxId: string | undefined;
@@ -230,6 +239,7 @@ server.on("error", (err) => {
   health.record({ subsystem: "transport", code: "http_server_error", severity: "error", detail: formatHostError(err) });
 });
 configureHttpServerTimeouts(server);
+claimRamulusProfile(config.home, distribution);
 const release = acquireServiceLease(join(config.dataDir, "instance.lease"), "Host data directory");
 process.once("exit", release);
 const resolvedBaseEnv =
@@ -278,7 +288,7 @@ const computerEnv: NodeJS.ProcessEnv = {
 };
 let cliShimDir: string | undefined;
 try {
-  cliShimDir = ensureHostCliShim(config.dataDir, { env });
+  cliShimDir = ensureHostCliShim(config.dataDir, { env, distribution });
 } catch (error) {
   health.record({
     subsystem: "startup",
@@ -422,11 +432,11 @@ let listeningUrl: string | null = null;
 if (address && typeof address !== "string") {
   const hostname = address.family === "IPv6" ? `[${address.address}]` : address.address;
   listeningUrl = `http://${hostname}:${address.port}`;
-  console.log(`Ramulus Host ${config.hostName} listening on ${listeningUrl}`);
+  console.log(`${productName} Host ${config.hostName} listening on ${listeningUrl}`);
 }
 console.log(`Data: ${config.dataDir}${config.webDist ? ` · Web/H5: ${config.webDist}` : " · Web/H5 not built"}`);
 if (config.host !== "127.0.0.1" && config.host !== "localhost" && config.host !== "::1") {
-  console.log("Reachable from other devices: pair a browser with `ramulus host pair`.");
+  console.log(`Reachable from other devices: pair a browser with \`${cliName} host pair\`.`);
 }
 
 let stopSelfHotWatcher: (() => void) | null = null;

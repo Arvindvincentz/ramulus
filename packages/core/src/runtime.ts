@@ -49,7 +49,7 @@ export const CliBinaryState = z.enum(["installed", "missing", "outdated", "shado
 export type CliBinaryState = z.infer<typeof CliBinaryState>;
 
 export const CliBinaryStatus = z.object({
-  command: z.enum(["ramulus", "ramulus-computer"]),
+  command: z.enum(["ramulus", "ramulus-nightly", "ramulus-computer", "ramulus-computer-nightly"]),
   status: CliBinaryState,
   targetPath: z.string(),
   resolvedPath: z.string().nullable(),

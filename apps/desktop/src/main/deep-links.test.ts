@@ -65,7 +65,35 @@ describe("Desktop deep links, argv extraction, and cold-launch queue", () => {
       cloudDeviceCode: "ABCD-EFGH",
     });
     expect(parseDesktopDeepLink("ramulus://auth/callback")).toBeNull();
+    const callback = "ramulus-nightly://auth/callback?code=rmc_nightly&state=st_nightly";
+    expect(parseDesktopDeepLink(callback, "ramulus-nightly")).toMatchObject({
+      cloudAuthCode: "rmc_nightly",
+      cloudAuthState: "st_nightly",
+    });
+    expect(parseDesktopDeepLink(callback)).toBeNull();
+    expect(parseDesktopDeepLink("ramulus://auth/callback?code=rmc_regular", "ramulus-nightly")).toBeNull();
     expect(parseDesktopDeepLink("ramulus://device")).toBeNull();
+  });
+
+  it("normalizes the Nightly protocol before delivering deep links to Workbench", () => {
+    expect(parseDesktopDeepLink("ramulus-nightly://pair#nightly-code", "ramulus-nightly")).toEqual({
+      url: "ramulus://pair#nightly-code",
+      pairCode: "nightly-code",
+    });
+    expect(parseDesktopDeepLink("ramulus://pair#stable-code", "ramulus-nightly")).toBeNull();
+
+    const extracted = extractDeepLinksAndFilesFromArgv(["electron", "ramulus-nightly://pair#nightly-code"], {
+      skipScriptArg: true,
+      protocolScheme: "ramulus-nightly",
+    });
+    expect(extracted.deepLinks).toEqual([{ url: "ramulus://pair#nightly-code", pairCode: "nightly-code" }]);
+
+    const manager = createDesktopDeepLinkManager({ protocolScheme: "ramulus-nightly" });
+    expect(manager.enqueueDeepLink("ramulus-nightly://host/nightly-host")).toEqual({
+      url: "ramulus://host/nightly-host",
+      hostId: "nightly-host",
+    });
+    expect(manager.consumePendingDeepLinks()).toEqual([{ url: "ramulus://host/nightly-host", hostId: "nightly-host" }]);
   });
 
   it("rejects non-ramulus schemes, malformed URLs, control chars, and empty targets", () => {

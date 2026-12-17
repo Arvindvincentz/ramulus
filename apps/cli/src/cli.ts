@@ -4,6 +4,7 @@ import { flagBool, parseArgv } from "./framework/args.ts";
 import { EXIT_OK, formatErrorEnvelope, formatSuccessEnvelope } from "./framework/envelope.ts";
 import { getObservedHostIdentity, withTrackedHostClients } from "./framework/host-identity.ts";
 import { CommandRegistry } from "./framework/registry.ts";
+import { cliName } from "./i18n.ts";
 
 export function createCliRegistry(): CommandRegistry {
   return new CommandRegistry(commandGroups);
@@ -75,7 +76,7 @@ export async function runCli(
       }
       return { exitCode: EXIT_OK, stdout: outChunks.join(""), stderr: errChunks.join("") };
     } catch (err) {
-      const cmdLabel = parsed.positionals.slice(0, 2).join(" ") || "ramulus";
+      const cmdLabel = parsed.positionals.slice(0, 2).join(" ") || cliName(env);
       const { exitCode, envelope } = formatErrorEnvelope(cmdLabel, err);
       if (json) {
         emitOut(`${JSON.stringify(envelope, null, 2)}\n`);

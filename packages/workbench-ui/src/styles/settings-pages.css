@@ -2224,6 +2224,49 @@
   min-height: 28px;
   border-radius: var(--radius-pill);
 }
+.about-nightly-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  overflow: hidden;
+}
+.about-nightly-facts > div {
+  min-width: 0;
+  padding: 10px 12px;
+}
+.about-nightly-facts > div:nth-child(odd) {
+  border-inline-end: 1px solid var(--hairline);
+}
+.about-nightly-facts > div:nth-child(n + 3) {
+  border-top: 1px solid var(--hairline);
+}
+.about-nightly-facts dt {
+  color: var(--secondary);
+  font-size: var(--text-meta);
+}
+.about-nightly-facts dd {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: var(--text-nav);
+  overflow-wrap: anywhere;
+}
+.about-nightly-compat {
+  margin-top: 10px;
+}
+@container release (max-width: 420px) {
+  .about-nightly-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .about-nightly-facts > div:nth-child(odd) {
+    border-inline-end: 0;
+  }
+  .about-nightly-facts > div:nth-child(n + 2) {
+    border-top: 1px solid var(--hairline);
+  }
+}
 .about-update {
   border-top: 1px solid var(--hairline);
 }
@@ -6045,4 +6088,40 @@
   .peers-scenarios {
     grid-template-columns: 1fr;
   }
+}
+
+.set-import-preview {
+  min-width: 0;
+  margin-block: 10px;
+  padding: 4px 14px 12px;
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--surface));
+  border-radius: var(--radius-card);
+  overflow-wrap: anywhere;
+}
+.set-import-preview .pref-change {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 6px;
+  padding-block: 6px;
+  font-size: var(--text-caption);
+}
+.set-import-preview .pref-change > code {
+  grid-column: 1 / -1;
+  color: var(--text);
+}
+.set-import-preview .pref-change pre {
+  margin: 4px 0 0;
+  max-height: 9em;
+  overflow: auto;
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-family: var(--font-mono);
+}
+.set-import-preview-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
 }

@@ -1,0 +1,13 @@
+name = "ramulus-nightly-web"
+main = "nightly-web.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "nightly.ramulus.app", custom_domain = true }
+]
+
+# Same private bucket as the releases Worker. No publish credentials or mutation routes.
+[[r2_buckets]]
+binding = "NIGHTLY_R2"
+bucket_name = "ramulus-nightly"

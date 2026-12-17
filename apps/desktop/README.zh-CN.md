@@ -95,11 +95,22 @@ macOS 主窗口的浅色和深色透明度默认均为 `30%`，主区自动跟�
 
 首次后台检查最早在启动一分钟后进行。稳定版通常每四小时检查一次，测试版每两小时一次。检查失败后十五分钟重试。若上次有待处理的更新，启动后会重新核实。手动检查发现的版本在后续轮询时仍需主动下载。
 
+已打包的 Nightly 版本根据 `-nightly.N` 版本号确定自身身份，使用独立的应用 ID、`ramulus-nightly` 协议与 CLI 命令，默认数据目录为 `~/.ramulus-nightly`。其全局 Computer shim 命令为 `ramulus-computer-nightly`，打包的原生可执行文件仍叫 `ramulus-computer`。其更新器固定使用 Nightly 源，并在安装前重新核验已下载的安装包。Mac 更新包必须与已安装应用的 ID 和签名团队匹配。Windows 可为未签名安装提供已签名或未签名的更新；已签名安装会拒绝未签名更新。Linux Nightly AppImage 更新仅支持 x64 glibc 系统。稳定版与测试版继续使用现有身份、`ramulus-computer` shim 和更新源。
+
+[Nightly 打包配置](electron-builder-nightly.mjs)整体替换应用 ID、协议列表、Linux MIME 处理程序和更新提供方，保持正式版注册项独立。原生构建号由单调递增的序号编码生成。更新器选择基础渠道 `nightly`，由平台提供方添加一次文件名后缀。
+
+在 Apple Silicon 上通过 Rosetta 运行的 Nightly Desktop 会选择 ARM64 安装包，与 `electron-updater` 的 `MacUpdater` 筛选逻辑保持一致。安装前会按清单同时核验安装包的 SHA-256、SHA-512 摘要和签名，并在退出安装前再次核验。
+
+安装 Nightly 前，Desktop 会在本机私有目录写入更新尝试记录，包含来源与目标版本、完整源码 SHA、通道、架构和已验证安装包摘要。下次启动时，它会比对当前构建，并记录 `success`、`unchanged`、`unexpected` 或 `unknown`。启动恢复后还会记录受管 Host 的健康状态。未成功的结果会显示在更新提示中，提供手动「重试」操作和源码差异链接。定时检查不会重复安装失败的版本；用户可重新检查、下载并重试。生产环境使用的验证器位于 `src/main/update-install.ts`；`pnpm --filter @ramulus/desktop test -- src/main/updater.test.ts src/main/preferences.test.ts` 覆盖结果分类、相同 SHA 重建、摘要持久化、Rosetta 安装包选择与失败恢复。
+
 Vite 将桌面端依赖打包到 `out/`。打包前，electron-builder 钩子检查入口及其导入，随后跳过向 `app.asar` 复制工作区依赖树的步骤。Host 从 `resources/host/node_modules` 加载原生模块。
 
 安装包的 Host 资源包含监督进程和 WAL 检查点线程。Host 构建清单为这两个入口计算指纹。检查点线程加载随 Host 一起打包的 SQLite 原生模块。
 
 [发版工作流](../../docs/zh-CN/engineering/releases.md)将候选版本 `vMAJOR.MINOR.PATCH` 或 `vMAJOR.MINOR.PATCH-beta.N` 写入桌面端、随附 Host 和 CLI 以及 Web。单行摘要以 `[important] ` 开头时标记为重要更新。候选包必须通过 macOS 签名与公证。Windows 签名可选，请查看发行说明中的安装程序签名状态。维护者批准后，工作流创建附注标签并发布已核验的文件。Mac 的两种架构分别使用对应的 ZIP 更新包。已签名的 DMG 带有独立的公证票据。打包时会将[矢量背景](build/dmg-background.svg)渲染为 1 倍和 2 倍分辨率，访达在背景上显示应用及“应用程序”链接。Linux 应用内更新使用 AppImage，DEB 与 RPM 通过包管理器更新。
+
+
+Nightly 使用 `MAJOR.MINOR.PATCH-nightly.N` 版本和独立的 `Ramulus Nightly` 应用身份，因此可与稳定版和测试版并行运行。Nightly 桌面端、随附 Host、CLI 与 Web 共用同一源代码 SHA 和版本。Nightly 更新元数据仅引用按版本固定的构建网址，不创建正式发行标签，也不发布 npm 包。公开提供 Nightly 下载需要单独获批的分发流程；未签名的演练包不能进入公开分发。
 
 ## Linux 容器与 Android UserLAnd
 

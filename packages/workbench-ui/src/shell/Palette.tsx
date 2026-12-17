@@ -585,9 +585,11 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
               icon: "reload" as const,
               searchText: "cloud sync now refresh e2ee",
               run: () => {
-                void runWorkbenchCloudE2eeSync(api.host, api.ui, { reconcileRoutes: true })
+                void runWorkbenchCloudE2eeSync(api.host, api.ui, { platform: api.platform, reconcileRoutes: true })
                   .then((res) => {
-                    if (res) {
+                    if (api.platform.distribution === "nightly" && (!res || res.conflicts?.length)) {
+                      api.openSettings("data", "cloudSync.title");
+                    } else if (res) {
                       api.overlays.toast(t("cloudSync.syncDone", { pulled: res.pulled, pushed: res.pushed }), {
                         kind: "ok",
                       });

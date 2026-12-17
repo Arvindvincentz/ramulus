@@ -6,6 +6,8 @@ import {
   generateSyncSalt,
   type HostState,
   type HostStore,
+  loadLocalSyncState,
+  loadStoredCloudSession,
   saveLocalSyncState,
   saveStoredCloudSession,
   saveStoredSyncKey,
@@ -27,12 +29,13 @@ import {
   type Workspace,
 } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
+import { ensureFreshCloudSession, isCloudE2eePreferencesActive } from "../model/use-cloud-account.ts";
 import {
   clearPortableSyncSnapshot,
   readPortableSyncSnapshot,
@@ -117,8 +120,11 @@ afterEach(() => {
   saveStoredCloudSession(null);
   saveStoredSyncKey(TEST_USER_ID, null);
   saveLocalSyncState(TEST_USER_ID, null);
+  saveLocalSyncState(TEST_USER_ID, null, { distribution: "nightly" });
+  saveStoredSyncKey(TEST_USER_ID, null, { distribution: "nightly" });
   saveStoredSyncKey(MULTIHOST_USER_ID, null);
   saveLocalSyncState(MULTIHOST_USER_ID, null);
+  saveLocalSyncState(MULTIHOST_USER_ID, null, { distribution: "nightly" });
   clearPortableSyncSnapshot();
   vi.restoreAllMocks();
 });
@@ -157,7 +163,7 @@ function makeSession(userId = TEST_USER_ID): CloudSessionTokens {
   };
 }
 
-function Harness({ children }: { children: React.ReactNode }) {
+function Harness({ children, nightly = false }: { children: React.ReactNode; nightly?: boolean }) {
   const rawClient = createFixtureClient({ latencyMs: 0, script: false });
   const store = createHostStore(rawClient, { reconnectDelayMs: 10 });
   const ui = createUiStore(null);
@@ -176,7 +182,7 @@ function Harness({ children }: { children: React.ReactNode }) {
       ui,
       host: store,
       overlays,
-      platform: webPlatform(),
+      platform: nightly ? ({ ...webPlatform(), distribution: "nightly" } as ShellApi["platform"]) : webPlatform(),
       dests: { workbench: workbenchDest() } as ShellApi["dests"],
       t: (k, values) => translate(testI18n, k, values),
       actions: createWorkbenchActions,
@@ -357,6 +363,244 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
       expect(screen.getByText("Encrypted & Active")).toBeTruthy();
       expect((screen.getByText("Lock on this device").closest("button") as HTMLButtonElement).disabled).toBe(false);
     });
+  });
+
+  it("requires Nightly category opt-in, pulls selected records, and never pushes before separate authorization", async () => {
+    saveStoredCloudSession(makeSession());
+    const salt = generateSyncSalt();
+    const derived = await deriveSyncKeyMaterial("nightly-pull-passphrase", salt, 100_000);
+    const now = Date.now();
+    const vault: CloudSyncVaultMeta = {
+      kdfSalt: salt,
+      kdfIterations: 100_000,
+      keyCheck: derived.keyCheck,
+      vaultVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+    saveStoredSyncKey(
+      TEST_USER_ID,
+      {
+        rawKeyB64: derived.rawKeyB64,
+        kdfSalt: salt,
+        kdfIterations: 100_000,
+        keyCheck: derived.keyCheck,
+        vaultVersion: 1,
+        unlockedAt: now,
+      },
+      { distribution: "nightly" },
+    );
+
+    const pulledNamespaces: string[] = [];
+    let pushRequests = 0;
+    const nightlyCloud = createCloudClient({
+      distribution: "nightly",
+      controlPlaneUrl: "https://api.ramulus.app",
+      fetch: async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        if (url.pathname === "/v1/nightly/sync/vault" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ configured: true, vault, lastCursor: 0, recordCounts: {} }), {
+            status: 200,
+          });
+        }
+        if (url.pathname === "/v1/nightly/sync/pull") {
+          const namespace = url.searchParams.get("namespace");
+          if (namespace) pulledNamespaces.push(namespace);
+          return new Response(JSON.stringify({ cursor: 0, hasMore: false, records: [], vault }), { status: 200 });
+        }
+        if (url.pathname === "/v1/nightly/sync/push") {
+          pushRequests += 1;
+          return new Response(JSON.stringify({ cursor: 0, accepted: [], conflicts: [] }), { status: 200 });
+        }
+        return new Response("{}", { status: 404 });
+      },
+    });
+
+    render(
+      <Harness nightly>
+        <CloudSyncCard cloudClient={nightlyCloud} kdfIterationsOverride={100_000} />
+      </Harness>,
+    );
+
+    await screen.findByRole("button", { name: "Pull selected categories" });
+    await waitFor(() => expect(screen.getByText("Paused")).toBeTruthy());
+    const preferencesSwitch = screen.getByRole("switch", { name: "Preferences & themes" });
+    expect(preferencesSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(pulledNamespaces).toEqual([]);
+    expect(pushRequests).toBe(0);
+
+    fireEvent.click(preferencesSwitch);
+    expect(preferencesSwitch.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Pull selected categories" }));
+    const confirmDialog = await screen.findByRole("dialog");
+    expect(
+      within(confirmDialog).getByText(
+        "Nightly will pull 1 selected category from the encrypted Nightly vault. Nothing will be uploaded.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Pull selected categories" }));
+
+    await waitFor(() => expect(pulledNamespaces).toEqual(["preferences"]));
+    await waitFor(() => expect(screen.getByText("Pull-only")).toBeTruthy());
+    expect(pushRequests).toBe(0);
+    expect(screen.queryByRole("button", { name: "Wipe cloud sync" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Clear Nightly vault" })).toBeTruthy();
+    const uploads = await screen.findByRole("button", { name: "Allow uploads" });
+    await waitFor(() => expect(uploads.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(uploads);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Allow uploads" }));
+    await waitFor(() => expect(pushRequests).toBe(1));
+    const pause = await screen.findByRole("button", { name: "Pause sync" });
+    await waitFor(() => expect(pause.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(pause);
+    expect(loadLocalSyncState(TEST_USER_ID, { distribution: "nightly" })).toMatchObject({
+      syncEnabled: false,
+      pushEnabled: false,
+      enabledNamespaces: { preferences: true },
+    });
+    expect(await screen.findByText("Paused")).toBeTruthy();
+  });
+
+  it("accepts a refresh already stored by the SDK for a session without an ID", async () => {
+    saveStoredCloudSession({ ...makeSession(), expiresAt: Date.now() });
+    const client = createCloudClient();
+    const rotated = { ...makeSession(), refreshToken: "rmr_rotated_for_local_test_only" };
+    vi.spyOn(client, "refreshSession").mockImplementation(async () => {
+      saveStoredCloudSession(rotated);
+      return rotated;
+    });
+    expect((await ensureFreshCloudSession(client))?.user.id).toBe(TEST_USER_ID);
+  });
+
+  it("does not restore a previous account when session refresh completes late", async () => {
+    saveStoredCloudSession({ ...makeSession(), expiresAt: Date.now() });
+    const client = createCloudClient();
+    vi.spyOn(client, "refreshSession").mockImplementation(async () => {
+      saveStoredCloudSession(makeSession(MULTIHOST_USER_ID));
+      return makeSession();
+    });
+    expect(await ensureFreshCloudSession(client)).toBeNull();
+    expect(loadStoredCloudSession()?.user.id).toBe(MULTIHOST_USER_ID);
+  });
+
+  it("keeps portable snapshots separate by Nightly account and application", () => {
+    const platform = { distribution: "nightly" } as const;
+    saveStoredCloudSession(makeSession());
+    const key = "ramulus.cloud.sync.portable.v1";
+    localStorage.setItem(key, JSON.stringify({ host_aliases: { alpha: "original" } }));
+    localStorage.setItem(
+      `ramulus.cloud.sync.portable.v2:nightly:${TEST_USER_ID}`,
+      JSON.stringify({ host_aliases: { alpha: "nightly" } }),
+    );
+    expect(readPortableSyncSnapshot(platform).host_aliases).toEqual({ alpha: "nightly" });
+    saveStoredCloudSession(makeSession(MULTIHOST_USER_ID));
+    expect(readPortableSyncSnapshot(platform).host_aliases).toEqual({});
+    saveStoredCloudSession(makeSession());
+    clearPortableSyncSnapshot(platform);
+    expect(readPortableSyncSnapshot(platform).host_aliases).toEqual({});
+    expect(readPortableSyncSnapshot().host_aliases).toEqual({ alpha: "original" });
+  });
+
+  it.each(["pause", "account", "lock", "categories", "unsupported"])(
+    "stops a Nightly pull before any upload after a %s change",
+    async (change) => {
+      saveStoredCloudSession(makeSession());
+      const salt = generateSyncSalt();
+      const derived = await deriveSyncKeyMaterial("nightly-pause", salt, 100_000);
+      saveStoredSyncKey(
+        TEST_USER_ID,
+        {
+          rawKeyB64: derived.rawKeyB64,
+          kdfSalt: salt,
+          kdfIterations: 100_000,
+          keyCheck: derived.keyCheck,
+          vaultVersion: 1,
+          unlockedAt: Date.now(),
+        },
+        { distribution: "nightly" },
+      );
+      const platform = { distribution: "nightly" } as const;
+      const state = loadLocalSyncState(TEST_USER_ID, platform);
+      state.enabledNamespaces.preferences = true;
+      state.syncEnabled = true;
+      state.pushEnabled = true;
+      saveLocalSyncState(TEST_USER_ID, state, platform);
+      const requests: string[] = [];
+      const cloudClient = createCloudClient({
+        distribution: "nightly",
+        controlPlaneUrl: "https://api.ramulus.app",
+        fetch: async (input) => {
+          const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+          requests.push(url.pathname);
+          if (change === "unsupported")
+            return Response.json({ error: { code: "not_found", message: "Unsupported API" } }, { status: 404 });
+          if (change === "pause")
+            saveLocalSyncState(TEST_USER_ID, { ...state, syncEnabled: false, pushEnabled: false }, platform);
+          if (change === "account") saveStoredCloudSession(makeSession(MULTIHOST_USER_ID));
+          if (change === "lock") saveStoredSyncKey(TEST_USER_ID, null, platform);
+          if (change === "categories")
+            saveLocalSyncState(
+              TEST_USER_ID,
+              { ...state, enabledNamespaces: { ...state.enabledNamespaces, preferences: false } },
+              platform,
+            );
+          return Response.json({ cursor: 7, hasMore: false, records: [] });
+        },
+      });
+      const client = createFixtureClient({ latencyMs: 0, script: false });
+      const host = createHostStore(client);
+      try {
+        await expect(
+          runWorkbenchCloudE2eeSync(host, createUiStore(null), { platform, cloudClient, reconcileRoutes: false }),
+        ).rejects.toMatchObject(change === "unsupported" ? { status: 404 } : { name: "AbortError" });
+        expect(requests).toEqual(["/v1/nightly/sync/pull"]);
+        expect(loadLocalSyncState(TEST_USER_ID, platform)).toMatchObject({
+          syncEnabled: change !== "pause" && change !== "unsupported",
+          pushEnabled: change !== "pause" && change !== "unsupported",
+          cursor: 0,
+        });
+        expect(isCloudE2eePreferencesActive(true)).toBe(change === "lock");
+      } finally {
+        host.stop();
+        client.dispose();
+      }
+    },
+  );
+
+  it("does not offer a shared vault reset on Nightly", async () => {
+    saveStoredCloudSession(makeSession());
+    const now = Date.now();
+    const vault: CloudSyncVaultMeta = {
+      kdfSalt: "nightly-vault-salt",
+      kdfIterations: 100_000,
+      keyCheck: "nightly-vault-check",
+      vaultVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const cloudClient = createCloudClient({
+      distribution: "nightly",
+      controlPlaneUrl: "https://api.ramulus.app",
+      fetch: async (input) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        if (url.pathname === "/v1/nightly/sync/vault") {
+          return new Response(JSON.stringify({ configured: true, vault, lastCursor: 0, recordCounts: {} }), {
+            status: 200,
+          });
+        }
+        return new Response("{}", { status: 404 });
+      },
+    });
+
+    render(
+      <Harness nightly>
+        <CloudSyncCard cloudClient={cloudClient} />
+      </Harness>,
+    );
+
+    await screen.findByText("Unlock E2EE Sync on this device");
+    expect(screen.queryByRole("button", { name: "Forgot key? Reset vault" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reset Nightly vault" })).toBeTruthy();
   });
 
   it("syncs multi-Host HostDirectory-scoped workspaces, companions and canonical Library entries cleanly against strict cloud-api validation", async () => {
@@ -554,6 +798,7 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
     const ui = createUiStore(null);
 
     const res1 = await runWorkbenchCloudE2eeSync(fakeHostStore, ui, {
+      platform: webPlatform(),
       cloudClient: strictCloud,
       reconcileRoutes: false,
     });
@@ -593,6 +838,7 @@ describe("CloudSyncCard (Zero-Knowledge E2EE Sync UI)", () => {
       library: [],
     };
     const res2 = await runWorkbenchCloudE2eeSync(fakeHostStore, ui, {
+      platform: webPlatform(),
       cloudClient: strictCloud,
       reconcileRoutes: false,
     });

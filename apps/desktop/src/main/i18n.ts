@@ -1427,6 +1427,11 @@ export interface DesktopMiscCopy {
   updaterCheckFailed: string;
   updaterUnpackaged: string;
   updaterUnconfigured: string;
+  updaterWithdrawn: string;
+  updaterInstallUnchanged: string;
+  updaterInstallUnexpected: string;
+  updaterInstallUnknown: string;
+  updaterInstallRecordFailed: string;
   diagTitle: string;
   diagZipFilter: string;
   testNotificationBody: string;
@@ -1467,6 +1472,12 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "Update check failed.",
     updaterUnpackaged: "Auto-updates are only available in packaged builds.",
     updaterUnconfigured: "Auto-updates are not configured for this build.",
+    updaterWithdrawn: "This update is no longer available. Check again before downloading.",
+    updaterInstallUnchanged: "The update did not take effect. Check again to retry.",
+    updaterInstallUnexpected: "Startup found a different build than the installation target. Check again to recover.",
+    updaterInstallUnknown: "The update result could not be confirmed. Check again before retrying.",
+    updaterInstallRecordFailed:
+      "Could not save the update record. Check available disk space and folder permissions, then try again.",
     diagTitle: "Export Ramulus Diagnostics",
     diagZipFilter: "ZIP Archive",
     testNotificationBody: "System notifications are working. You will see alerts here when an Agent needs attention.",
@@ -1506,6 +1517,11 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "检查更新失败。",
     updaterUnpackaged: "自动更新仅在打包后的桌面客户端中可用。",
     updaterUnconfigured: "当前构建未配置自动更新源。",
+    updaterWithdrawn: "此更新已不可用。请再次检查后再下载。",
+    updaterInstallUnchanged: "更新没有生效。请重新检查后重试。",
+    updaterInstallUnexpected: "启动后发现的版本与安装目标不符。请重新检查以恢复。",
+    updaterInstallUnknown: "无法确认更新结果。重试前请重新检查。",
+    updaterInstallRecordFailed: "无法保存更新记录。请检查剩余磁盘空间和目录权限后重试。",
     diagTitle: "导出 Ramulus 诊断包",
     diagZipFilter: "ZIP 压缩包",
     testNotificationBody: "系统通知已就绪。Agent 需要审批或完成任务时会在此提醒你。",
@@ -1545,6 +1561,11 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "檢查更新失敗。",
     updaterUnpackaged: "自動更新僅於封裝後的桌面用戶端中可用。",
     updaterUnconfigured: "目前建置尚未設定自動更新來源。",
+    updaterWithdrawn: "此更新已無法使用。請重新檢查後再下載。",
+    updaterInstallUnchanged: "更新未生效。請重新檢查後重試。",
+    updaterInstallUnexpected: "啟動後發現的版本與安裝目標不符。請重新檢查以復原。",
+    updaterInstallUnknown: "無法確認更新結果。重試前請重新檢查。",
+    updaterInstallRecordFailed: "無法儲存更新記錄。請檢查剩餘磁碟空間和目錄權限後重試。",
     diagTitle: "匯出 Ramulus 診斷封存檔",
     diagZipFilter: "ZIP 壓縮檔",
     testNotificationBody: "系統通知已就緒。當 Agent 需要核准或完成任務時會在此提醒你。",
@@ -1583,6 +1604,12 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "アップデートの確認に失敗しました。",
     updaterUnpackaged: "自動アップデートはパッケージ版デスクトップアプリでのみ利用できます。",
     updaterUnconfigured: "このビルドでは自動アップデートが設定されていません。",
+    updaterWithdrawn: "このアップデートは利用できなくなりました。再確認してからダウンロードしてください。",
+    updaterInstallUnchanged: "アップデートが反映されませんでした。再確認してもう一度お試しください。",
+    updaterInstallUnexpected: "起動後にインストール対象とは異なるビルドが見つかりました。再確認して復旧してください。",
+    updaterInstallUnknown: "アップデート結果を確認できませんでした。再試行する前に確認してください。",
+    updaterInstallRecordFailed:
+      "更新記録を保存できません。ディスクの空き容量とフォルダーの権限を確認し、再試行してください。",
     diagTitle: "Ramulus 診断データを書き出す",
     diagZipFilter: "ZIP アーカイブ",
     testNotificationBody: "システム通知は正常に機能しています。Agent が確認を求めるとここに通知されます。",
@@ -1623,6 +1650,12 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "업데이트 확인에 실패했습니다.",
     updaterUnpackaged: "자동 업데이트는 패키징된 데스크톱 빌드에서만 사용할 수 있습니다.",
     updaterUnconfigured: "이 빌드에는 자동 업데이트가 구성되어 있지 않습니다.",
+    updaterWithdrawn: "이 업데이트를 더 이상 사용할 수 없습니다. 다시 확인한 후 다운로드하세요.",
+    updaterInstallUnchanged: "업데이트가 적용되지 않았습니다. 다시 확인한 뒤 재시도하세요.",
+    updaterInstallUnexpected: "시작 후 설치 대상과 다른 빌드가 확인되었습니다. 다시 확인하여 복구하세요.",
+    updaterInstallUnknown: "업데이트 결과를 확인할 수 없습니다. 재시도하기 전에 다시 확인하세요.",
+    updaterInstallRecordFailed:
+      "업데이트 기록을 저장할 수 없습니다. 디스크 여유 공간과 폴더 권한을 확인한 후 다시 시도하세요.",
     diagTitle: "Ramulus 진단 패키지 내보내기",
     diagZipFilter: "ZIP 아카이브",
     testNotificationBody: "시스템 알림이 정상 작동합니다. Agent가 확인을 요청하면 여기에 표시됩니다.",
@@ -1662,6 +1695,13 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "Error al buscar actualizaciones.",
     updaterUnpackaged: "Las actualizaciones automáticas solo están disponibles en versiones empaquetadas.",
     updaterUnconfigured: "Las actualizaciones automáticas no están configuradas en esta compilación.",
+    updaterWithdrawn: "Esta actualización ya no está disponible. Vuelve a comprobarlo antes de descargarla.",
+    updaterInstallUnchanged: "La actualización no se aplicó. Vuelve a comprobarlo para reintentarlo.",
+    updaterInstallUnexpected:
+      "Al iniciar se encontró una compilación distinta a la instalada. Vuelve a comprobarlo para recuperarte.",
+    updaterInstallUnknown: "No se pudo confirmar el resultado de la actualización. Compruébalo antes de reintentarlo.",
+    updaterInstallRecordFailed:
+      "No se pudo guardar el registro de actualización. Comprueba el espacio libre y los permisos de la carpeta y vuelve a intentarlo.",
     diagTitle: "Exportar diagnóstico de Ramulus",
     diagZipFilter: "Archivo ZIP",
     testNotificationBody:
@@ -1703,6 +1743,13 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "Échec de la vérification des mises à jour.",
     updaterUnpackaged: "Les mises à jour automatiques sont disponibles uniquement dans les versions empaquetées.",
     updaterUnconfigured: "Les mises à jour automatiques ne sont pas configurées pour cette version.",
+    updaterWithdrawn: "Cette mise à jour n’est plus disponible. Vérifiez à nouveau avant de la télécharger.",
+    updaterInstallUnchanged: "La mise à jour n’a pas été appliquée. Vérifiez à nouveau pour réessayer.",
+    updaterInstallUnexpected:
+      "Le démarrage a détecté une version différente de la cible installée. Vérifiez à nouveau pour rétablir la situation.",
+    updaterInstallUnknown: "Le résultat de la mise à jour n’a pas pu être confirmé. Vérifiez avant de réessayer.",
+    updaterInstallRecordFailed:
+      "Impossible d’enregistrer la mise à jour. Vérifiez l’espace disque disponible et les autorisations du dossier, puis réessayez.",
     diagTitle: "Exporter le diagnostic Ramulus",
     diagZipFilter: "Archive ZIP",
     testNotificationBody: "Les notifications système fonctionnent. Vous recevrez ici les alertes de vos Agents.",
@@ -1744,6 +1791,14 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "Update-Prüfung fehlgeschlagen.",
     updaterUnpackaged: "Automatische Updates sind nur in gepackten Desktop-Builds verfügbar.",
     updaterUnconfigured: "Für diesen Build sind keine automatischen Updates konfiguriert.",
+    updaterWithdrawn: "Dieses Update ist nicht mehr verfügbar. Prüfe erneut, bevor du es herunterlädst.",
+    updaterInstallUnchanged: "Das Update wurde nicht übernommen. Prüfe erneut, um es noch einmal zu versuchen.",
+    updaterInstallUnexpected:
+      "Beim Start wurde ein anderer Build als das Installationsziel erkannt. Prüfe erneut, um das Problem zu beheben.",
+    updaterInstallUnknown:
+      "Das Update-Ergebnis konnte nicht bestätigt werden. Prüfe erneut, bevor du es noch einmal versuchst.",
+    updaterInstallRecordFailed:
+      "Der Update-Eintrag konnte nicht gespeichert werden. Prüfe den freien Speicherplatz und die Ordnerberechtigungen und versuche es erneut.",
     diagTitle: "Ramulus-Diagnose exportieren",
     diagZipFilter: "ZIP-Archiv",
     testNotificationBody:
@@ -1787,6 +1842,14 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "Falha ao verificar atualizações.",
     updaterUnpackaged: "Atualizações automáticas estão disponíveis apenas em builds empacotados.",
     updaterUnconfigured: "Atualizações automáticas não estão configuradas para este build.",
+    updaterWithdrawn: "Esta atualização não está mais disponível. Verifique novamente antes de baixá-la.",
+    updaterInstallUnchanged: "A atualização não foi aplicada. Verifique novamente para tentar outra vez.",
+    updaterInstallUnexpected:
+      "A inicialização encontrou uma compilação diferente da instalação prevista. Verifique novamente para recuperar.",
+    updaterInstallUnknown:
+      "Não foi possível confirmar o resultado da atualização. Verifique antes de tentar novamente.",
+    updaterInstallRecordFailed:
+      "Não foi possível salvar o registro da atualização. Confira o espaço livre em disco e as permissões da pasta e tente novamente.",
     diagTitle: "Exportar diagnóstico do Ramulus",
     diagZipFilter: "Arquivo ZIP",
     testNotificationBody:
@@ -1828,6 +1891,14 @@ export const DESKTOP_MISC_COPY: Record<Locale, DesktopMiscCopy> = {
     updaterCheckFailed: "Не удалось проверить обновления.",
     updaterUnpackaged: "Автообновление доступно только в собранных версиях приложения.",
     updaterUnconfigured: "Автообновление не настроено для этой сборки.",
+    updaterWithdrawn: "Это обновление больше недоступно. Проверьте наличие обновлений перед загрузкой.",
+    updaterInstallUnchanged: "Обновление не вступило в силу. Проверьте обновления и повторите попытку.",
+    updaterInstallUnexpected:
+      "После запуска обнаружена сборка, отличная от целевой. Проверьте обновления для восстановления.",
+    updaterInstallUnknown:
+      "Не удалось подтвердить результат обновления. Проверьте обновления перед повторной попыткой.",
+    updaterInstallRecordFailed:
+      "Не удалось сохранить запись об обновлении. Проверьте свободное место на диске и права доступа к папке и повторите попытку.",
     diagTitle: "Экспорт диагностики Ramulus",
     diagZipFilter: "ZIP-архив",
     testNotificationBody: "Системные уведомления работают. Здесь будут появляться оповещения от Агентов.",

@@ -93,6 +93,7 @@ test("verifySource accepts CI-verified commits on main and release/* hotfix bran
 test("unified release workflows enforce Draft -> Publish OIDC flow, SLSA attestations, and retire legacy pipelines", () => {
   const read = (name) => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
   const release = read("release");
+  const packageWorkflow = read("package");
   const post = read("post-release");
   const mobile = read("release-mobile");
 
@@ -112,13 +113,56 @@ test("unified release workflows enforce Draft -> Publish OIDC flow, SLSA attesta
     );
   }
 
-  // release.yml supports full, host-npm, rehearsal, strips per-file .sha256 clutter, omits developer SDK tarballs from GitHub Releases, attests SLSA provenance, and only creates Drafts.
+  // release.yml retains official preflight and the Draft -> Publish gate; package.yml owns the reusable target builds.
   assert.match(release, /options: \[rehearsal, full, host-npm\]/);
-  assert.match(release, /RUNTIME_TARGET:/);
-  assert.match(release, /continue-on-error: true\s+uses: actions\/download-artifact@v8/);
-  assert.match(release, /if: matrix\.target == 'darwin-arm64'\s+uses: dtolnay\/rust-toolchain@stable/);
-  assert.match(release, /MACOSX_DEPLOYMENT_TARGET: \$\{\{ matrix\.target == 'darwin-arm64' && '13\.0' \|\| '' \}\}/);
-  assert.match(release, /overwrite: true/);
+  assert.match(release, /uses: \.\/\.github\/workflows\/package\.yml/);
+  assert.match(release, /sha: \$\{\{ github\.sha \}\}/);
+  assert.match(release, /built_at: \$\{\{ needs\.preflight\.outputs\.built_at \}\}/);
+  assert.match(release, /ramulusSummary: \$\{\{ needs\.preflight\.outputs\.summary \}\}/);
+  assert.match(packageWorkflow, /workflow_call:/);
+  assert.match(packageWorkflow, /ramulusSummary:/);
+  assert.doesNotMatch(packageWorkflow, /inputs\.summary/);
+  assert.match(packageWorkflow, /name: desktop-clients-\$\{\{ github\.run_id \}\}[\s\S]*?overwrite: true/);
+  assert.match(packageWorkflow, /name: host-web-\$\{\{ github\.run_id \}\}[\s\S]*?overwrite: true/);
+  assert.match(packageWorkflow, /ref: \$\{\{ inputs\.sha \}\}/);
+  // Windows defaults to PowerShell. The shared test command uses Bash syntax.
+  assert.equal((packageWorkflow.match(/- name: Verify pinned source revision\s+shell: bash/g) ?? []).length, 4);
+  assert.match(packageWorkflow, /RUNTIME_TARGET:/);
+  assert.match(packageWorkflow, /continue-on-error: true\s+uses: actions\/download-artifact@v8/);
+  assert.match(packageWorkflow, /if: matrix\.target == 'darwin-arm64'\s+uses: dtolnay\/rust-toolchain@stable/);
+  assert.match(
+    packageWorkflow,
+    /MACOSX_DEPLOYMENT_TARGET: \$\{\{ matrix\.target == 'darwin-arm64' && '13\.0' \|\| '' \}\}/,
+  );
+  assert.match(
+    packageWorkflow,
+    /environment: \$\{\{ fromJSON\(inputs\.signing\)\[matrix\.platform\] && \(inputs\.scope == 'nightly' && 'nightly-signing'/,
+  );
+  assert.match(
+    packageWorkflow,
+    /name: ramulus-desktop-\$\{\{ matrix\.platform \}\}-\$\{\{ matrix\.arch \}\}-\$\{\{ env\.CHANNEL \}\}/,
+  );
+  assert.match(packageWorkflow, /name: ramulus-host-\$\{\{ matrix\.target \}\}/);
+  assert.match(packageWorkflow, /Generate Host SHA-256 sidecars[\s\S]*?checksums "\$RUNNER_TEMP\/packed"/);
+  assert.match(packageWorkflow, /RAMULUS_BUILD_SHA: \$\{\{ inputs\.sha \}\}/);
+  assert.match(packageWorkflow, /RAMULUS_BUILD_DATE: \$\{\{ inputs\.built_at \}\}/);
+  assert.match(packageWorkflow, /RAMULUS_RELEASE_SUMMARY: \$\{\{ inputs\.ramulusSummary \}\}/);
+  assert.match(packageWorkflow, /normalize-linux apps\/desktop\/dist/);
+  assert.match(packageWorkflow, /node apps\/desktop\/scripts\/release-metadata\.mjs checksums apps\/desktop\/dist/);
+  assert.match(packageWorkflow, /overwrite: true/);
+  assert.match(packageWorkflow, /--publish never/);
+  assert.doesNotMatch(packageWorkflow, /gh release create|npm publish|attest-build-provenance/);
+  const nightlyPackaging = readFileSync(
+    new URL("../../apps/desktop/electron-builder-nightly.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(nightlyPackaging, /appId: dev\.ramulus\.desktop\.nightly/);
+  assert.match(nightlyPackaging, /productName: Ramulus Nightly/);
+  assert.match(nightlyPackaging, /ramulus-nightly/);
+  assert.match(nightlyPackaging, /ramulus-desktop-nightly/);
+  assert.match(nightlyPackaging, /packageName: ramulus-nightly/);
+  assert.match(nightlyPackaging, /provider: generic/);
+  assert.match(nightlyPackaging, /url: https:\/\/releases\.ramulus\.dev\/nightly/);
   assert.match(release, /actions\/attest-build-provenance@v4/);
   assert.match(release, /subject-path: \$\{\{ steps\.assemble\.outputs\.subjects \}\}/);
   assert.match(release, /--draft/);
@@ -159,7 +203,7 @@ test("unified release workflows enforce Draft -> Publish OIDC flow, SLSA attesta
 test("every bash run step in release workflows passes bash -n syntax check", {
   skip: process.platform === "win32",
 }, () => {
-  for (const wfName of ["release.yml", "post-release.yml", "release-mobile.yml"]) {
+  for (const wfName of ["package.yml", "release.yml", "post-release.yml", "release-mobile.yml"]) {
     const raw = readFileSync(new URL(`../../.github/workflows/${wfName}`, import.meta.url), "utf8");
     const lines = raw.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
@@ -221,4 +265,30 @@ test("formatReleaseNotes renders direct download tables, beta Mac signing notice
   assert.match(stablePatch, /Host \+ CLI \+ SDK/);
   assert.match(stablePatch, /ramulus-ai-host-linux-x64-gnu-0\.2\.1\.tar\.gz/);
   assert.doesNotMatch(stablePatch, /Ramulus-0\.2\.1-mac-arm64\.dmg/);
+});
+
+test("Nightly replaces platform identities without inheriting official handlers or GitHub provider options", async () => {
+  const { nightlyBuilderConfig } = await import("../../apps/desktop/electron-builder-nightly.mjs");
+  const config = nightlyBuilderConfig("0.1.2-nightly.100000");
+  assert.equal(config.extends, undefined);
+  assert.equal(config.buildVersion, "0.1.34464");
+  assert.deepEqual(config.publish, {
+    provider: "generic",
+    url: "https://releases.ramulus.dev/nightly",
+    channel: "nightly",
+  });
+  assert.deepEqual(config.protocols, [{ name: "Ramulus Nightly", schemes: ["ramulus-nightly"] }]);
+  assert.deepEqual(config.linux.mimeTypes, ["x-scheme-handler/ramulus-nightly"]);
+  assert.deepEqual(config.mac.extendInfo.NSBonjourServices, ["_ramulus-nightly._tcp"]);
+  assert.equal(config.mac.hardenedRuntime, true);
+  assert.deepEqual(config.mac.target, ["dmg", "zip"]);
+  assert.deepEqual(config.linux.target, ["AppImage", "deb", "rpm"]);
+  assert.equal(config.nsis.oneClick, false);
+  assert.equal(config.nsis.shortcutName, "Ramulus Nightly");
+  assert.equal(config.extraMetadata.name, "ramulus-desktop-nightly");
+  assert.throws(() => nightlyBuilderConfig("0.1.2-beta.3"));
+  assert.match(
+    readFileSync(new URL("../../.github/workflows/package.yml", import.meta.url), "utf8"),
+    /electron-builder-nightly\.mjs/,
+  );
 });

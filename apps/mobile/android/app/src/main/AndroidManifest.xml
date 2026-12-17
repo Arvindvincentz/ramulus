@@ -19,7 +19,7 @@
   <application
     android:allowBackup="false"
     android:icon="@mipmap/ic_launcher"
-    android:label="@string/app_name"
+    android:label="${appLabel}"
     android:localeConfig="@xml/locales_config"
     android:roundIcon="@mipmap/ic_launcher_round"
     android:supportsRtl="true"
@@ -30,7 +30,7 @@
       android:name=".MainActivity"
       android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation"
       android:exported="true"
-      android:label="@string/title_activity_main"
+      android:label="${appLabel}"
       android:launchMode="singleTask"
       android:theme="@style/AppTheme.NoActionBarLaunch"
       android:windowSoftInputMode="adjustNothing">
@@ -41,21 +41,12 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
 
-      <!-- Custom URL scheme deep links (ramulus://pair#, ramulus://invite#, ramulus://agent/..., ramulus://share#...) -->
+      <!-- Custom URL scheme deep links (ramulus:// or ramulus-nightly://) -->
       <intent-filter>
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
-        <data android:scheme="@string/custom_url_scheme" />
-      </intent-filter>
-
-      <!-- Android App Links placeholder for Universal pairing/invite URLs; replace android:host with your domain -->
-      <intent-filter android:autoVerify="true">
-        <action android:name="android.intent.action.VIEW" />
-        <category android:name="android.intent.category.DEFAULT" />
-        <category android:name="android.intent.category.BROWSABLE" />
-        <data android:scheme="https" android:host="ramulus.app" android:pathPrefix="/pair" />
-        <data android:scheme="https" android:host="ramulus.app" android:pathPrefix="/invite" />
+        <data android:scheme="${customUrlScheme}" />
       </intent-filter>
 
       <!-- Inbound OS share receiver: single text, link, image, PDF, or file -->

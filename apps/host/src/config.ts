@@ -3,14 +3,21 @@ import { existsSync } from "node:fs";
 import { platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { COMPANIONS_DIR_NAME, resolveRamulusPaths, WORKTREES_DIR_NAME } from "@ramulus/host-service/paths";
+import {
+  COMPANIONS_DIR_NAME,
+  type RamulusDistribution,
+  ramulusHostPort,
+  resolveRamulusPaths,
+  WORKTREES_DIR_NAME,
+} from "@ramulus/host-service/paths";
+import { defaultHostName } from "./i18n.ts";
 
 export interface HostConfig {
-  /** Hidden product home, `RAMULUS_HOME` or `~/.ramulus`. */
+  /** Hidden product home (`RAMULUS_HOME`, or `~/.ramulus` for Stable/Beta and `~/.ramulus-nightly` for Nightly). */
   home: string;
   /** Host private state: database, token, vault, attachments, knowledge. */
   dataDir: string;
-  /** Visible user spaces root (`~/Ramulus` by default, `<home>/spaces` when isolated, or `RAMULUS_SPACES_DIR`). */
+  /** Visible user spaces root (`~/Ramulus` for default Stable/Beta, `<home>/spaces` for Nightly or custom homes, or `RAMULUS_SPACES_DIR`). */
   spacesDir?: string;
   /** Directory for the default Personal Space workspace (`<spacesDir>/Personal`, or `RAMULUS_PERSONAL_DIR`). */
   personalDir: string;
@@ -27,6 +34,8 @@ export interface HostConfig {
   /** Built Web/H5 assets to serve, or null when not built. */
   webDist: string | null;
   hostName: string;
+  distribution?: RamulusDistribution;
+  buildSha?: string;
 }
 
 export interface ResolvedHostConfig extends HostConfig {
@@ -36,8 +45,6 @@ export interface ResolvedHostConfig extends HostConfig {
   runtimesDir: string;
   modelsDir: string;
 }
-
-const DEFAULT_PORT = 4317;
 
 export function resolveHostConfig(config: HostConfig): ResolvedHostConfig {
   const home = resolve(config.home);
@@ -65,10 +72,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, args: string[] 
   };
   const host = (flag("listen") ?? env.RAMULUS_HOST_LISTEN ?? "127.0.0.1").trim();
   if (!host) throw new Error("Host listen address must not be empty");
-  const portValue = flag("port") ?? env.RAMULUS_HOST_PORT ?? String(DEFAULT_PORT);
+  const paths = resolveRamulusPaths(env);
+  const portValue = flag("port") ?? env.RAMULUS_HOST_PORT ?? String(ramulusHostPort(paths.distribution));
   const port = Number(portValue);
   if (!/^\d+$/.test(portValue.trim()) || port > 65535) throw new Error("Host port must be an integer from 0 to 65535");
-  const paths = resolveRamulusPaths(env);
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [env.RAMULUS_WEB_DIST, join(here, "web"), resolve(here, "../../web/dist")].filter(
     (p): p is string => !!p,
@@ -86,6 +93,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, args: string[] 
     host,
     port,
     webDist,
-    hostName: env.RAMULUS_HOST_NAME?.trim().slice(0, 120) || (platform() === "darwin" ? "This Mac" : "This Computer"),
+    distribution: paths.distribution,
+    ...(env.RAMULUS_BUILD_SHA && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(env.RAMULUS_BUILD_SHA)
+      ? { buildSha: env.RAMULUS_BUILD_SHA }
+      : {}),
+    hostName: env.RAMULUS_HOST_NAME?.trim().slice(0, 120) || defaultHostName(paths.distribution, platform(), env),
   };
 }

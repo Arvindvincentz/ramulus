@@ -24,6 +24,10 @@ Host 目录在工作区树、Agent 详情和会话读取中，为当前会话、
 
 Client SDK：类型化 HTTP/SSE 传输层、直连与 Relay 连接、命令发送、读模型与投影、统一 `ResourceCache`、本地优先 IndexedDB v2 缓存、`ConnectionMonitor` 以及回执匹配。
 
+E2EE 同步引擎支持按安装隔离的 Nightly 授权、按分类筛选并使用独立游标拉取、只读首次同步、单独授权推送，以及绑定确切远端版本的冲突确认。传入 `distribution: "nightly"` 后，`createCloudClient` 使用 `/v1/nightly/sync` 和 `/v1/nightly/billing/status`。服务器不支持时，客户端不会回退到 Stable/Beta 同步库。Nightly 默认暂停，重启后保留加密的冲突记录，获得上传授权后才会发送更改或删除标记。
+
+Nightly 读取偏好和条件写入时会固定所选 Host。带 `baseRevision` 的 PATCH 不会降级为无条件 PUT。版本过期时返回 `409 preferences_changed`。加密同步的调用方可在每次拉取、上传和冲突重试前重新检查授权。
+
 `getUsageQuotas` 用于读取单个 Host 的账号与订阅用量详情。Workbench 按 Host 与授权上下文将该列表缓存 30 秒，并在执行器、Profile 或 Vault 事件到达时使其失效。
 
 本包本身不执行授权写入操作。

@@ -8,6 +8,7 @@ const origins = {
   website: "https://ramulus.dev",
   releases: "https://releases.ramulus.dev",
   webApp: "https://ramulus.app",
+  webAppNightly: "https://nightly.ramulus.app",
   webAppBeta: "https://beta.ramulus.app",
   cloudApi: "https://api.ramulus.app",
   cloudRelay: "wss://relay.ramulus.app",
@@ -26,6 +27,8 @@ export const RAMULUS_URLS = {
   terms: `${origins.website}/terms/`,
   brand: `${origins.website}/brand/`,
   waitlist: `${origins.website}/pricing/#pricing-waitlist`,
+  webInviteNightly: `${origins.webAppNightly}/invite`,
+  downloadNightly: `${origins.releases}/nightly/`,
   webInvite: `${origins.webApp}/invite`,
 
   /** Canonical release channel metadata and stable download redirects. */
@@ -47,17 +50,19 @@ export const RAMULUS_URLS = {
   securityEmail: "security@ramulus.dev",
 } as const;
 
-export type OfficialWebAppChannel = "stable" | "beta";
+export type OfficialWebAppChannel = "stable" | "beta" | "nightly";
 
 /**
  * Returns the hosted Ramulus Web App release channel for an official hostname
- * (`ramulus.app` / `www.ramulus.app` -> `"stable"`, `beta.ramulus.app` / `*.preview.ramulus.app` -> `"beta"`),
+ * (`ramulus.app` / `www.ramulus.app` -> `"stable"`, `beta.ramulus.app` / `*.preview.ramulus.app` -> `"beta"`,
+ * `nightly.ramulus.app` -> `"nightly"`),
  * or `null` for self-hosted, local loopback, or third-party hosts.
  */
 export function officialWebAppChannel(hostname?: string | null): OfficialWebAppChannel | null {
   const host = hostname?.trim().toLowerCase();
   if (!host) return null;
   if (host === "ramulus.app" || host === "www.ramulus.app") return "stable";
+  if (host === "nightly.ramulus.app") return "nightly";
   if (host === "beta.ramulus.app" || host.endsWith(".preview.ramulus.app")) return "beta";
   return null;
 }

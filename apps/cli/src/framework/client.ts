@@ -20,7 +20,12 @@ import type {
   WorkspaceChangesStreamEvent,
   WorktreeDiscoveryStreamEvent,
 } from "@ramulus/core";
-import { resolveRamulusHome } from "@ramulus/host-service/paths";
+import {
+  ramulusCliName,
+  ramulusHostPort,
+  resolveRamulusDistribution,
+  resolveRamulusPaths,
+} from "@ramulus/host-service/paths";
 import { bindingAlias, findHost, readCliDefaultHost } from "../host-bindings.ts";
 import { flagBool, flagStr, type ParsedArgs } from "./args.ts";
 import { CliError, EXIT_AUTH, EXIT_ERROR, EXIT_NOT_FOUND, EXIT_USAGE } from "./envelope.ts";
@@ -47,7 +52,7 @@ export function requireHostMethod<Key extends keyof HostClient>(
 }
 
 export function ramulusHome(env: NodeJS.ProcessEnv = process.env): string {
-  return resolveRamulusHome(env);
+  return resolveRamulusPaths(env).home;
 }
 
 function readListenOverrideUrl(home: string): string | null {
@@ -76,8 +81,9 @@ export function localBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   const envPort = env.RAMULUS_HOST_PORT?.trim();
   const fallback =
     !envUrl && !envPort
-      ? (readListenOverrideUrl(ramulusHome(env)) ?? "http://127.0.0.1:4317")
-      : `http://127.0.0.1:${envPort || "4317"}`;
+      ? (readListenOverrideUrl(ramulusHome(env)) ??
+        `http://127.0.0.1:${ramulusHostPort(resolveRamulusDistribution(env))}`)
+      : `http://127.0.0.1:${envPort || ramulusHostPort(resolveRamulusDistribution(env))}`;
   const url = (envUrl || fallback).replace(/\/+$/, "");
   let parsed: URL;
   try {
@@ -97,7 +103,7 @@ export function localBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
     throw new CliError({
       exitCode: EXIT_USAGE,
       code: "non_loopback_host_url",
-      message: "RAMULUS_HOST_URL must be a loopback origin. Connect remote Hosts via `ramulus host add`.",
+      message: `RAMULUS_HOST_URL must be a loopback origin. Connect remote Hosts via \`${ramulusCliName(resolveRamulusDistribution(env))} host add\`.`,
     });
   }
   return url;

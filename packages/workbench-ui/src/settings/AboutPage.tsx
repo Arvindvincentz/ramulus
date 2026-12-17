@@ -2,8 +2,10 @@
 import { isOfficialWebAppHost, RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
 import { useEffect, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
+import { useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { BrandMark, Icon } from "../icons.tsx";
+import { formatBuildDate, readNightlyHostBuildInfo } from "../nightly-build.ts";
 import type { DesktopShellPreferences, DesktopUpdateMode, DesktopUpdateStatus } from "../platform.ts";
 import { openExternalUrl } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
@@ -31,8 +33,11 @@ export function AboutPage({
   const api = useShell();
   const t = useT();
   const locale = useLocale();
+  const host = useHostTree((s) => s.host);
   const desktop = api.platform.desktop;
   const web = useWebUpdate();
+  const isNightly = api.platform.distribution === "nightly";
+  const webAppUrl = isNightly ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp;
   const onOfficialWebApp = api.platform.kind === "web" && isAlreadyOnOfficialWebApp();
   const websiteUrl = ramulusSiteUrl("/", locale);
   const docsUrl = ramulusSiteUrl("/docs/", locale);
@@ -134,10 +139,32 @@ export function AboutPage({
 
   const currentVersion = (updateStatus?.currentVersion ?? "").replace(/^v/i, "");
   const hosted = api.platform.webRelease;
-  const version = currentVersion || hosted?.version || import.meta.env?.VITE_RAMULUS_RELEASE_VERSION || "0.1.0";
+  const buildVersion =
+    typeof import.meta.env?.VITE_RAMULUS_RELEASE_VERSION === "string"
+      ? import.meta.env.VITE_RAMULUS_RELEASE_VERSION.trim()
+      : "";
+  const version = currentVersion || (isNightly ? buildVersion : hosted?.version || buildVersion) || "0.1.0";
   const buildSha =
-    typeof import.meta.env?.VITE_RAMULUS_BUILD_SHA === "string" ? import.meta.env.VITE_RAMULUS_BUILD_SHA.trim() : "";
-  const versionLabel = !hosted && buildSha && buildSha !== "dev" ? `v${version} · ${buildSha}` : `v${version}`;
+    api.platform.buildSha ||
+    (typeof import.meta.env?.VITE_RAMULUS_BUILD_SHA === "string"
+      ? import.meta.env.VITE_RAMULUS_BUILD_SHA.trim()
+      : "") ||
+    hosted?.revision ||
+    "";
+  const buildDate =
+    api.platform.buildDate ||
+    (typeof import.meta.env?.VITE_RAMULUS_BUILD_DATE === "string"
+      ? import.meta.env.VITE_RAMULUS_BUILD_DATE.trim()
+      : "");
+  const buildSummary =
+    api.platform.buildSummary ||
+    (typeof import.meta.env?.VITE_RAMULUS_BUILD_SUMMARY === "string"
+      ? import.meta.env.VITE_RAMULUS_BUILD_SUMMARY.trim()
+      : "");
+  const hostBuild = isNightly ? readNightlyHostBuildInfo(host) : null;
+  const appName = isNightly ? t("nightly.appName") : "Ramulus";
+  const versionLabel =
+    (!hosted || isNightly) && buildSha && buildSha !== "dev" ? `v${version} · ${buildSha.slice(0, 8)}` : `v${version}`;
 
   const updState = updateStatus?.state ?? "idle";
   const paused = (updatePrefs?.updatePausedUntil ?? 0) > Date.now();
@@ -186,7 +213,13 @@ export function AboutPage({
           <WizardStep stepKey="changelog">
             <WizardHead title={t("about.changelogDialogTitle")} sub={`v${version}`} />
             <ul className="about-changelog-list">
-              {hosted ? (
+              {isNightly ? (
+                buildSummary ? (
+                  <li>{buildSummary}</li>
+                ) : (
+                  <li>{t("nightly.buildSummaryUnavailable")}</li>
+                )
+              ) : hosted ? (
                 hosted.notes.map((note) => <li key={note.en}>{note[locale.startsWith("zh") ? "zh-CN" : "en"]}</li>)
               ) : (
                 <>
@@ -196,7 +229,12 @@ export function AboutPage({
                 </>
               )}
             </ul>
-            <ReleaseNotes version={version} hosted={hosted} />
+            <ReleaseNotes
+              version={version}
+              hosted={isNightly ? undefined : hosted}
+              nightly={isNightly}
+              targetSha={buildSha}
+            />
           </WizardStep>
           <WizardFooter primaryLabel={t("wizard.done")} primaryType="button" onPrimary={close} />
         </div>
@@ -210,16 +248,17 @@ export function AboutPage({
       <PageHead title={t("set.about")} />
       <section className="about-release" data-setting="about.versionSection" aria-label={t("about.versionSection")}>
         <div className="about-installed" data-setting="about.version" tabIndex={-1}>
-          <BrandMark size={46} />
+          <BrandMark size={46} nightly={isNightly} />
           <div className="about-build">
             <strong>
-              Ramulus <span className="num">{versionLabel}</span>
+              {appName} <span className="num">{versionLabel}</span>
             </strong>
             <span className="about-build-meta">
               {t(`about.platform.${api.platform.kind}`)}
-              {hosted && ` · ${hosted.revision.slice(0, 8)}`}
+              {isNightly ? <span className="tag att">{t("nightly.channel")}</span> : null}
+              {!isNightly && hosted ? ` · ${hosted.revision.slice(0, 8)}` : null}
             </span>
-            {(!hosted || hosted.notes.length > 0) && (
+            {(isNightly ? Boolean(buildSummary) : !hosted || hosted.notes.length > 0) && (
               <button
                 type="button"
                 className="about-highlights"
@@ -270,7 +309,14 @@ export function AboutPage({
                 {checkFailed && updateStatus?.message && (
                   <Disclosure summary={t("error.details")}>{updateStatus.message}</Disclosure>
                 )}
-                {!statusText && !checkedLabel && <ReleaseNotes version={version} hosted={hosted} />}
+                {!statusText && !checkedLabel && (
+                  <ReleaseNotes
+                    version={version}
+                    hosted={isNightly ? undefined : hosted}
+                    nightly={isNightly}
+                    targetSha={buildSha}
+                  />
+                )}
               </div>
               {(web || desktop) && updState !== "unsupported" && (
                 <button
@@ -288,6 +334,102 @@ export function AboutPage({
           )}
         </div>
       </section>
+
+      {isNightly ? (
+        <SetSection setting="about.nightlyBuild" title={t("nightly.buildInfoTitle")}>
+          <dl className="about-nightly-facts">
+            <div>
+              <dt>{t("nightly.appBuild")}</dt>
+              <dd>{appName}</dd>
+            </div>
+            <div>
+              <dt>{t("nightly.buildVersion")}</dt>
+              <dd className="mono">{version}</dd>
+            </div>
+            <div>
+              <dt>{t("nightly.buildSha")}</dt>
+              <dd className="mono">{buildSha || "—"}</dd>
+            </div>
+            <div>
+              <dt>{t("nightly.buildDate")}</dt>
+              <dd>{buildDate ? formatBuildDate(buildDate, locale) : "—"}</dd>
+            </div>
+            <div>
+              <dt>{t("nightly.buildSummary")}</dt>
+              <dd>{buildSummary || "—"}</dd>
+            </div>
+            <div>
+              <dt>{t("nightly.hostBuild")}</dt>
+              <dd>
+                {hostBuild
+                  ? `${hostBuild.name ?? t("nightly.hostBuild")}${hostBuild.version ? ` · v${hostBuild.version}` : ""}`
+                  : t("nightly.hostNotConnected")}
+              </dd>
+            </div>
+            {hostBuild?.buildSha ? (
+              <div>
+                <dt>{t("nightly.buildSha")}</dt>
+                <dd className="mono">{hostBuild.buildSha}</dd>
+              </div>
+            ) : null}
+            {hostBuild ? (
+              <div>
+                <dt>{t("nightly.hostCompatibility")}</dt>
+                <dd>
+                  {hostBuild.compatibility === "host-outdated"
+                    ? t("nightly.host.updateNeeded")
+                    : hostBuild.compatibility === "client-outdated"
+                      ? t("nightly.client.updateNeeded")
+                      : hostBuild.compatibility === "compatible"
+                        ? t("nightly.host.compatible")
+                        : t("nightly.host.compatUnknown")}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+          {hostBuild?.compatibility === "compatible" && hostBuild.supportsPreferencesV1 === false ? (
+            <div className="notice att about-nightly-compat" role="status">
+              <Icon name="info" cls="sm" />
+              <span>{t("nightly.host.preferencesImportOnly")}</span>
+            </div>
+          ) : null}
+        </SetSection>
+      ) : null}
+
+      {api.platform.kind === "desktop" ? (
+        <SetSection setting="about.installers" title={t("nightly.installers.title")}>
+          {isNightly ? (
+            <Row
+              setting="about.installer.stable"
+              title={t("nightly.installers.stable")}
+              sub={t("nightly.installers.stableSub")}
+            >
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => openExternalUrl(RAMULUS_URLS.download, api.platform)}
+              >
+                <Icon name="download" cls="xs" />
+                <span>{t("nightly.installers.stable")}</span>
+              </button>
+            </Row>
+          ) : null}
+          <Row
+            setting="about.installer.nightly"
+            title={t("nightly.installers.nightly")}
+            sub={t("nightly.installers.nightlySub")}
+          >
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => openExternalUrl(RAMULUS_URLS.downloadNightly, api.platform)}
+            >
+              <Icon name="download" cls="xs" />
+              <span>{t("nightly.installers.nightly")}</span>
+            </button>
+          </Row>
+        </SetSection>
+      ) : null}
 
       {desktop && updState !== "unsupported" ? (
         <SetSection setting="about.updatePreferences" title={t("set.desktop.updates")}>
@@ -311,23 +453,29 @@ export function AboutPage({
               onChange={(updateMode) => void saveUpdatePreference("mode", { updateMode })}
             />
           </Row>
-          <Row
-            setting="set.desktop.updateChannel"
-            title={t("set.desktop.updateChannel")}
-            sub={t(updatePrefs?.updateChannel === "beta" ? "updater.betaHint" : "updater.stableHint")}
-            saved={savedSetting === "channel"}
-          >
-            <Seg<DesktopShellPreferences["updateChannel"]>
-              label={t("set.desktop.updateChannel")}
-              value={updatePrefs?.updateChannel ?? "stable"}
-              disabled={prefsDisabled}
-              options={[
-                ["stable", t("set.desktop.channelStable")],
-                ["beta", t("set.desktop.channelBeta")],
-              ]}
-              onChange={(updateChannel) => void saveUpdatePreference("channel", { updateChannel })}
-            />
-          </Row>
+          {isNightly ? (
+            <Row setting="set.desktop.updateChannel" title={t("set.desktop.updateChannel")} sub={t("nightly.channel")}>
+              <span className="set-status att">{t("nightly.appName")}</span>
+            </Row>
+          ) : (
+            <Row
+              setting="set.desktop.updateChannel"
+              title={t("set.desktop.updateChannel")}
+              sub={t(updatePrefs?.updateChannel === "beta" ? "updater.betaHint" : "updater.stableHint")}
+              saved={savedSetting === "channel"}
+            >
+              <Seg<DesktopShellPreferences["updateChannel"]>
+                label={t("set.desktop.updateChannel")}
+                value={updatePrefs?.updateChannel ?? "stable"}
+                disabled={prefsDisabled}
+                options={[
+                  ["stable", t("set.desktop.channelStable")],
+                  ["beta", t("set.desktop.channelBeta")],
+                ]}
+                onChange={(updateChannel) => void saveUpdatePreference("channel", { updateChannel })}
+              />
+            </Row>
+          )}
           {paused || updatePrefs?.updateMode !== "manual" ? (
             <Row
               title={t("set.desktop.updatePause")}
@@ -455,7 +603,7 @@ export function AboutPage({
               type="button"
               className="about-resource-card"
               data-setting="about.webAppTitle"
-              onClick={() => openExternalUrl(RAMULUS_URLS.webApp, api.platform)}
+              onClick={() => openExternalUrl(webAppUrl, api.platform)}
             >
               <span className="about-resource-ic" aria-hidden="true">
                 <Icon name="monitor" cls="sm" />
@@ -463,7 +611,7 @@ export function AboutPage({
               <span className="about-resource-copy">
                 <span className="about-resource-head">
                   <b>{t("about.webAppTitle")}</b>
-                  <span className="about-resource-host">ramulus.app</span>
+                  <span className="about-resource-host">{new URL(webAppUrl).hostname}</span>
                 </span>
                 <small>{t("about.webAppSub")}</small>
               </span>

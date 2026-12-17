@@ -1,0 +1,249 @@
+name: Nightly Android
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: Full lowercase commit SHA to package
+        required: true
+        type: string
+      version:
+        description: Global Nightly version (X.Y.Z-nightly.N)
+        required: true
+        type: string
+      built_at:
+        description: ISO 8601 UTC build timestamp
+        required: true
+        type: string
+      summary:
+        description: Single-line Nightly change summary
+        required: true
+        type: string
+      signed:
+        description: Sign with the protected Nightly Android key
+        required: true
+        type: boolean
+    outputs:
+      android_artifact_name:
+        description: GitHub Actions artifact containing the APK and SHA256SUMS
+        value: ${{ jobs.android.outputs.artifact_name }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-android-${{ inputs.sha }}
+  cancel-in-progress: false
+
+env:
+  GRADLE_VERSION: "8.14.3"
+
+jobs:
+  validate:
+    name: Validate Nightly Android inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version_code: ${{ steps.inputs.outputs.version_code }}
+    steps:
+      - name: Validate immutable build metadata and signed-build origin
+        id: inputs
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILT_AT: ${{ inputs.built_at }}
+          INPUT_SUMMARY: ${{ inputs.summary }}
+          INPUT_SIGNED: ${{ inputs.signed }}
+          CALLER_REPOSITORY: ${{ github.repository }}
+          CALLER_REF: ${{ github.ref }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+
+          const { INPUT_SHA, INPUT_VERSION, INPUT_BUILT_AT, INPUT_SUMMARY, INPUT_SIGNED, CALLER_REPOSITORY, CALLER_REF } = process.env;
+          if (!/^[0-9a-f]{40}$/.test(INPUT_SHA ?? "")) throw new Error("sha must be a full lowercase 40-character commit SHA.");
+          const versionMatch = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-nightly\.([1-9][0-9]*)$/.exec(INPUT_VERSION ?? "");
+          if (!versionMatch) throw new Error("version must match X.Y.Z-nightly.N with a positive global sequence.");
+          const versionCode = Number(versionMatch[1]);
+          if (!Number.isSafeInteger(versionCode) || versionCode > 2100000000) throw new Error("Nightly sequence exceeds Android's supported versionCode range.");
+          if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(INPUT_BUILT_AT ?? "") || Number.isNaN(Date.parse(INPUT_BUILT_AT))) {
+            throw new Error("built_at must be an ISO 8601 UTC timestamp ending in Z.");
+          }
+          if (!INPUT_SUMMARY?.trim() || /[\r\n]/.test(INPUT_SUMMARY)) throw new Error("summary must be a non-empty single line.");
+          if (INPUT_SIGNED === "true" && (CALLER_REPOSITORY !== "ramulus-ai/ramulus" || CALLER_REF !== "refs/heads/main")) {
+            throw new Error("Signed Nightly Android builds are allowed only from ramulus-ai/ramulus main.");
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${versionCode}\n`);
+          NODE
+
+  android:
+    name: Build Nightly Android APK
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: ${{ inputs.signed && 'nightly-signing' || 'unsigned-build' }}
+    outputs:
+      artifact_name: ${{ steps.artifact.outputs.name }}
+    steps:
+      - name: Checkout pinned upstream commit
+        uses: actions/checkout@v7
+        with:
+          repository: ramulus-ai/ramulus
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify checkout is the requested immutable SHA on main history
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          actual_sha="$(git rev-parse HEAD)"
+          if [[ "$actual_sha" != "$INPUT_SHA" ]]; then
+            echo "::error::Checkout SHA $actual_sha does not match requested SHA $INPUT_SHA."
+            exit 1
+          fi
+          git cat-file -e "${INPUT_SHA}^{commit}"
+          if ! git merge-base --is-ancestor "$INPUT_SHA" origin/main; then
+            echo "::error::Requested SHA is not in upstream main history."
+            exit 1
+          fi
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle ${{ env.GRADLE_VERSION }}
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Prepare protected Android signing key
+        if: inputs.signed
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "::error::The nightly-signing environment must provide all Android signing secrets."
+            exit 1
+          fi
+          umask 077
+          keystore_path="${RUNNER_TEMP}/ramulus-nightly.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          echo "ANDROID_KEYSTORE_PATH=$keystore_path" >> "$GITHUB_ENV"
+
+      - name: Build Nightly Android APK
+        env:
+          RAMULUS_DISTRIBUTION: nightly
+          RAMULUS_RELEASE_VERSION: ${{ inputs.version }}
+          RAMULUS_BUILD_SHA: ${{ inputs.sha }}
+          RAMULUS_BUILD_DATE: ${{ inputs.built_at }}
+          RAMULUS_RELEASE_SUMMARY: ${{ inputs.summary }}
+          VITE_RAMULUS_DISTRIBUTION: nightly
+          VITE_RAMULUS_RELEASE_VERSION: ${{ inputs.version }}
+          VITE_RAMULUS_BUILD_SHA: ${{ inputs.sha }}
+          VITE_RAMULUS_BUILD_DATE: ${{ inputs.built_at }}
+          VITE_RAMULUS_RELEASE_SUMMARY: ${{ inputs.summary }}
+          ANDROID_VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+          ANDROID_VERSION_NAME: ${{ inputs.version }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ inputs.signed && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ inputs.signed && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ inputs.signed && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: pnpm --filter @ramulus/mobile build:android -- --nightly --out-dir "${RUNNER_TEMP}/nightly-android"
+
+      - name: Verify APK package metadata, notices, signature and checksum
+        id: artifact
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SIGNED: ${{ inputs.signed }}
+          ANDROID_NIGHTLY_CERT_SHA256: ${{ vars.ANDROID_NIGHTLY_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          apk_path="${RUNNER_TEMP}/nightly-android/Ramulus-Nightly-${INPUT_VERSION}-android.apk"
+          test -s "$apk_path"
+          node apps/mobile/scripts/verify-package.mjs "$apk_path"
+          apkanalyzer_path="$(find "${ANDROID_HOME}" -type f -name apkanalyzer | sort | tail -n 1)"
+          test -n "$apkanalyzer_path"
+          package_id="$("$apkanalyzer_path" manifest application-id "$apk_path")"
+          version_code="$("$apkanalyzer_path" manifest version-code "$apk_path")"
+          version_name="$("$apkanalyzer_path" manifest version-name "$apk_path")"
+          manifest="$("$apkanalyzer_path" manifest print "$apk_path")"
+          [[ "$package_id" == "dev.ramulus.mobile.nightly" ]]
+          [[ "$version_code" == "${{ needs.validate.outputs.version_code }}" ]]
+          [[ "$version_name" == "$INPUT_VERSION" ]]
+          grep -Fq 'android:label="Ramulus Nightly"' <<< "$manifest"
+          grep -Fq 'android:scheme="ramulus-nightly"' <<< "$manifest"
+          if grep -Eq 'android:(host="ramulus[.]app"|scheme="ramulus")' <<< "$manifest"; then
+            echo "::error::Nightly must not claim official pairing links."
+            exit 1
+          fi
+          if [[ "$INPUT_SIGNED" == "true" ]]; then
+            apksigner_path="$(find "${ANDROID_HOME}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+            test -n "$apksigner_path"
+            signer_output="$("$apksigner_path" verify --print-certs "$apk_path")"
+            mapfile -t signer_digests < <(printf '%s\n' "$signer_output" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p')
+            expected_digest="${ANDROID_NIGHTLY_CERT_SHA256,,}"
+            if [[ ! "$expected_digest" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::nightly-signing must pin ANDROID_NIGHTLY_CERT_SHA256 to the persistent Android signing certificate."
+              exit 1
+            fi
+            if [[ "${#signer_digests[@]}" -ne 1 ]]; then
+              echo "::error::Expected exactly one Android APK signing certificate."
+              exit 1
+            fi
+            signer_digest="${signer_digests[0],,}"
+            if [[ "$signer_digest" != "$expected_digest" ]]; then
+              echo "::error::Android Nightly APK signer differs from the pinned upgrade certificate."
+              exit 1
+            fi
+            printf '%s\n' "$signer_digest" > "${RUNNER_TEMP}/nightly-android/certificate-sha256.txt"
+            signing_status="signed"
+          else
+            printf 'not-applicable\n' > "${RUNNER_TEMP}/nightly-android/certificate-sha256.txt"
+            signing_status="unsigned"
+          fi
+          checksum="$(sha256sum "$apk_path" | cut -d ' ' -f 1)"
+          [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  %s\n' "$checksum" "$(basename "$apk_path")" > "${RUNNER_TEMP}/nightly-android/SHA256SUMS"
+          (cd "${RUNNER_TEMP}/nightly-android" && sha256sum --check SHA256SUMS)
+          printf 'signing=%s\n' "$signing_status" > "${RUNNER_TEMP}/nightly-android/signing-status.txt"
+          echo "name=ramulus-android-nightly" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Nightly Android artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ramulus-android-nightly
+          path: |
+            ${{ runner.temp }}/nightly-android/Ramulus-Nightly-${{ inputs.version }}-android.apk
+            ${{ runner.temp }}/nightly-android/SHA256SUMS
+            ${{ runner.temp }}/nightly-android/signing-status.txt
+            ${{ runner.temp }}/nightly-android/certificate-sha256.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+      - name: Remove temporary Android signing material
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/ramulus-nightly.keystore"

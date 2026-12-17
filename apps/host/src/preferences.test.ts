@@ -84,6 +84,7 @@ describe("Host user preferences sync & Library revisions API", () => {
         body: JSON.stringify({
           version: 1,
           updatedAt: 1_760_000_001_000,
+          baseRevision: 1,
           data: { sendBusy: "queue", appearance: "light", locale: "zh-CN" },
         }),
       });
@@ -96,6 +97,13 @@ describe("Host user preferences sync & Library revisions API", () => {
       expect(patchRes.status).toBe(200);
       expect(await patchRes.json()).toEqual(expectedPatched);
 
+      const stale = await app.request("/api/preferences", {
+        method: "PATCH",
+        headers: authHeaders,
+        body: JSON.stringify({ version: 1, baseRevision: 1, updatedAt: doc.updatedAt, data: { theme: "neutral" } }),
+      });
+      expect(stale.status).toBe(409);
+      expect(host.repo.userPreferences()).toEqual(expectedPatched);
       // Event emitted and snapshot updated
       expect(
         events.some(

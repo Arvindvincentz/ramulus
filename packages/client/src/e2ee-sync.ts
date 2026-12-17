@@ -10,6 +10,7 @@ import {
   type CloudShareKind,
   type CloudSyncEnvelope,
   type CloudSyncNamespace,
+  CloudSyncPullResponse,
   type CloudSyncPushItem,
   type CloudSyncVaultMeta,
   cloudSyncEnvelopeAad,
@@ -186,30 +187,57 @@ export interface LocalSyncState {
   digests: Record<string, string>;
   /** Tombstone timestamps (`deletedAt`) for locally deleted items keyed by `${namespace}:${syncId}`. */
   tombstones: Record<string, number>;
+  /** Per-category pull high-water marks used when Nightly must not read disabled categories. */
+  namespaceCursors: Partial<Record<CloudSyncNamespace, number>>;
   enabledNamespaces: Record<CloudSyncNamespace, boolean>;
+  /** Local opt-in gate used only by Nightly; Stable/Beta keep their existing unlocked-vault behavior. */
+  syncEnabled: boolean;
+  /** Separate local consent for Nightly uploads and tombstones. */
+  pushEnabled: boolean;
+  /** Encrypted remote versions retained until the user resolves a local conflict. */
+  pendingConflicts: PendingSyncConflict[];
   lastSyncedAt: number | null;
   lastError: string | null;
 }
 
-export function defaultEnabledNamespaces(): Record<CloudSyncNamespace, boolean> {
+export interface PendingSyncConflict {
+  namespace: CloudSyncNamespace;
+  syncId: string;
+  remote: CloudSyncEnvelope;
+  /** Digest of the local version the user was shown; changing it invalidates their choice. */
+  localDigest: string;
+  deferredAt: number | null;
+}
+
+export interface LocalSyncStateOptions {
+  distribution?: "nightly" | undefined;
+}
+
+export function defaultEnabledNamespaces(options: LocalSyncStateOptions = {}): Record<CloudSyncNamespace, boolean> {
+  const enabled = options.distribution !== "nightly";
   return {
-    preferences: true,
-    library: true,
-    host_aliases: true,
-    companion_personas: true,
-    prompt_templates: true,
-    workspace_blueprints: true,
+    preferences: enabled,
+    library: enabled,
+    host_aliases: enabled,
+    companion_personas: enabled,
+    prompt_templates: enabled,
+    workspace_blueprints: enabled,
   };
 }
 
-export function createEmptyLocalSyncState(): LocalSyncState {
+export function createEmptyLocalSyncState(options: LocalSyncStateOptions = {}): LocalSyncState {
+  const enabled = options.distribution !== "nightly";
   return {
     cursor: 0,
     vaultVersion: 0,
     versions: {},
     digests: {},
     tombstones: {},
-    enabledNamespaces: defaultEnabledNamespaces(),
+    namespaceCursors: {},
+    enabledNamespaces: defaultEnabledNamespaces(options),
+    syncEnabled: enabled,
+    pushEnabled: enabled,
+    pendingConflicts: [],
     lastSyncedAt: null,
     lastError: null,
   };
@@ -329,9 +357,59 @@ function isValidLocalSyncRecordKey(recordKey: string): boolean {
   return SYNC_NAMESPACE_SET.has(ns) && CLOUD_SYNC_ID_RE.test(syncId);
 }
 
-export function loadStoredSyncKey(accountId: string): StoredSyncKeyRecord | null {
+function parsePendingSyncConflicts(raw: unknown): PendingSyncConflict[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Map<string, PendingSyncConflict>();
+  for (const candidate of raw) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+    const item = candidate as Partial<PendingSyncConflict>;
+    if (
+      typeof item.namespace !== "string" ||
+      !SYNC_NAMESPACE_SET.has(item.namespace) ||
+      typeof item.syncId !== "string" ||
+      !CLOUD_SYNC_ID_RE.test(item.syncId) ||
+      typeof item.localDigest !== "string" ||
+      !item.remote ||
+      typeof item.remote !== "object"
+    )
+      continue;
+    const parsed = CloudSyncPullResponse.safeParse({
+      cursor: item.remote.cursor,
+      hasMore: false,
+      records: [item.remote],
+    });
+    const remote = parsed.success ? parsed.data.records[0] : undefined;
+    if (!remote || remote.namespace !== item.namespace || remote.syncId !== item.syncId) continue;
+    out.set(syncRecordKey(item.namespace, item.syncId), {
+      namespace: item.namespace as CloudSyncNamespace,
+      syncId: item.syncId,
+      remote,
+      localDigest: item.localDigest,
+      deferredAt:
+        typeof item.deferredAt === "number" && Number.isFinite(item.deferredAt) && item.deferredAt > 0
+          ? Math.trunc(item.deferredAt)
+          : null,
+    });
+  }
+  return [...out.values()];
+}
+
+function syncKeyStorageKey(accountId: string, options: LocalSyncStateOptions): string {
+  return options.distribution === "nightly"
+    ? `ramulus.cloud.sync.key.v2:nightly:${encodeURIComponent(accountId)}`
+    : SYNC_KEY_STORAGE_PREFIX + accountId;
+}
+
+// Early experiments used the official vault. A new domain must never inherit its consent or cursors.
+function syncStateStorageKey(accountId: string, options: LocalSyncStateOptions): string {
+  return options.distribution === "nightly"
+    ? `ramulus.cloud.sync.state.v2:nightly:${encodeURIComponent(accountId)}`
+    : SYNC_STATE_STORAGE_PREFIX + accountId;
+}
+
+export function loadStoredSyncKey(accountId: string, options: LocalSyncStateOptions = {}): StoredSyncKeyRecord | null {
   try {
-    const raw = globalThis.localStorage?.getItem(`${SYNC_KEY_STORAGE_PREFIX}${accountId}`);
+    const raw = globalThis.localStorage?.getItem(syncKeyStorageKey(accountId, options));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredSyncKeyRecord>;
     if (
@@ -355,22 +433,26 @@ export function loadStoredSyncKey(accountId: string): StoredSyncKeyRecord | null
   }
 }
 
-export function saveStoredSyncKey(accountId: string, record: StoredSyncKeyRecord | null): void {
+export function saveStoredSyncKey(
+  accountId: string,
+  record: StoredSyncKeyRecord | null,
+  options: LocalSyncStateOptions = {},
+): void {
   try {
-    const k = `${SYNC_KEY_STORAGE_PREFIX}${accountId}`;
-    if (!record) globalThis.localStorage?.removeItem(k);
-    else globalThis.localStorage?.setItem(k, JSON.stringify(record));
+    const key = syncKeyStorageKey(accountId, options);
+    if (!record) globalThis.localStorage?.removeItem(key);
+    else globalThis.localStorage?.setItem(key, JSON.stringify(record));
   } catch {
     // Ignore private/restricted storage
   }
 }
 
-export function loadLocalSyncState(accountId: string): LocalSyncState {
+export function loadLocalSyncState(accountId: string, options: LocalSyncStateOptions = {}): LocalSyncState {
   try {
-    const raw = globalThis.localStorage?.getItem(`${SYNC_STATE_STORAGE_PREFIX}${accountId}`);
-    if (!raw) return createEmptyLocalSyncState();
+    const raw = globalThis.localStorage?.getItem(syncStateStorageKey(accountId, options));
+    if (!raw) return createEmptyLocalSyncState(options);
     const parsed = JSON.parse(raw) as Partial<LocalSyncState>;
-    const defaults = createEmptyLocalSyncState();
+    const defaults = createEmptyLocalSyncState(options);
     const versions: Record<string, number> = {};
     if (parsed.versions && typeof parsed.versions === "object") {
       for (const [k, v] of Object.entries(parsed.versions)) {
@@ -400,6 +482,15 @@ export function loadLocalSyncState(accountId: string): LocalSyncState {
       const enabled = parsed.enabledNamespaces?.[namespace];
       if (typeof enabled === "boolean") enabledNamespaces[namespace] = enabled;
     }
+    const namespaceCursors: Partial<Record<CloudSyncNamespace, number>> = {};
+    if (parsed.namespaceCursors && typeof parsed.namespaceCursors === "object") {
+      for (const namespace of ALL_CLOUD_SYNC_NAMESPACES) {
+        const cursor = parsed.namespaceCursors[namespace];
+        if (typeof cursor === "number" && Number.isFinite(cursor) && cursor >= 0) {
+          namespaceCursors[namespace] = Math.trunc(cursor);
+        }
+      }
+    }
     const result: LocalSyncState = {
       cursor:
         typeof parsed.cursor === "number" && Number.isFinite(parsed.cursor) && parsed.cursor >= 0
@@ -412,20 +503,28 @@ export function loadLocalSyncState(accountId: string): LocalSyncState {
       versions,
       digests,
       tombstones,
+      namespaceCursors,
       enabledNamespaces,
+      syncEnabled: typeof parsed.syncEnabled === "boolean" ? parsed.syncEnabled : defaults.syncEnabled,
+      pushEnabled: typeof parsed.pushEnabled === "boolean" ? parsed.pushEnabled : defaults.pushEnabled,
+      pendingConflicts: parsePendingSyncConflicts(parsed.pendingConflicts),
       lastSyncedAt: typeof parsed.lastSyncedAt === "number" ? parsed.lastSyncedAt : null,
       lastError: typeof parsed.lastError === "string" ? parsed.lastError : null,
     };
-    if (raw.includes('"drafts"') || raw.includes('"drafts:')) saveLocalSyncState(accountId, result);
+    if (raw.includes('"drafts"') || raw.includes('"drafts:')) saveLocalSyncState(accountId, result, options);
     return result;
   } catch {
-    return createEmptyLocalSyncState();
+    return createEmptyLocalSyncState(options);
   }
 }
 
-export function saveLocalSyncState(accountId: string, state: LocalSyncState | null): void {
+export function saveLocalSyncState(
+  accountId: string,
+  state: LocalSyncState | null,
+  options: LocalSyncStateOptions = {},
+): void {
   try {
-    const k = `${SYNC_STATE_STORAGE_PREFIX}${accountId}`;
+    const k = syncStateStorageKey(accountId, options);
     if (!state) globalThis.localStorage?.removeItem(k);
     else globalThis.localStorage?.setItem(k, JSON.stringify(state));
   } catch {
@@ -436,6 +535,8 @@ export function saveLocalSyncState(accountId: string, state: LocalSyncState | nu
 // ── Portable Asset Sanitizers (Privacy Boundary) ─────────────────────────────
 
 const SECRET_KEY_RE = /(?:secret|token|password|apikey|api_key|authorization|cookie|private_?key|credential)/i;
+const PRIVATE_DATA_KEY_RE =
+  /^(?:private.*)?(?:memory|history|conversation|messages|drafts?|session)(?:$|[_A-Z])|(?:^|[_A-Z])(?:memory|history|conversation|messages|drafts?|session)(?:$|[_A-Z])/i;
 const LOCAL_PATH_KEY_RE =
   /^(?:path|dir|root|cwd|binaryPath|filePath|localPath|sourcePath|localOverride|linkedDir|linkedFile|homeOrigin)$/i;
 const ENV_PLACEHOLDER_RE = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
@@ -448,7 +549,7 @@ function sanitizeObjectDeep(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) return value.map((item) => sanitizeObjectDeep(item, depth + 1));
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (SECRET_KEY_RE.test(k) || LOCAL_PATH_KEY_RE.test(k)) continue;
+    if (SECRET_KEY_RE.test(k) || PRIVATE_DATA_KEY_RE.test(k) || LOCAL_PATH_KEY_RE.test(k)) continue;
     out[k] = sanitizeObjectDeep(v, depth + 1);
   }
   return out;
@@ -615,7 +716,8 @@ export function extractPortableWorkspaceBlueprint(input: {
       name: s.name ?? "",
       cron: s.cron ?? "",
       prompt: typeof s.prompt === "string" ? s.prompt.slice(0, 2000) : "",
-      enabled: Boolean(s.enabled),
+      // Portable blueprints retain a schedule template but never activate automation on another Host.
+      enabled: false,
     })),
     updatedAt: input.updatedAt ?? 0,
   }) as Record<string, unknown>;
@@ -846,6 +948,26 @@ export interface RunE2eeSyncOptions {
   key: CryptoKey;
   vaultMeta: CloudSyncVaultMeta;
   state: LocalSyncState;
+  /** Recheck current device consent before each exchange or local application after awaiting I/O. */
+  assertActive?: () => void;
+  /** Pull only categories explicitly enabled on this installation. */
+  namespaceScopedPull?: boolean | undefined;
+  /** Skip remote reads; defaults to the existing bidirectional behavior. */
+  pull?: boolean | undefined;
+  /** Skip local uploads and tombstones; defaults to the existing bidirectional behavior. */
+  push?: boolean | undefined;
+  /** Return CAS conflicts for user review instead of silently merging them. */
+  requireConflictConfirmation?: boolean | undefined;
+  /** Exact conflicts the user has already resolved; each choice is bound to both observed versions. */
+  conflictResolutions?: readonly {
+    namespace: CloudSyncNamespace;
+    syncId: string;
+    remoteVersion: number;
+    localDigest: string;
+    resolution: "local" | "remote" | "defer";
+  }[];
+  /** Exact `(namespace, syncId, remoteVersion)` conflicts the user has already confirmed. */
+  confirmedConflicts?: readonly { namespace: CloudSyncNamespace; syncId: string; remoteVersion: number }[] | undefined;
   /** Collects current local records across enabled namespaces to compare & push if changed. */
   collectLocalRecords: (
     enabledNamespaces: readonly CloudSyncNamespace[],
@@ -876,6 +998,8 @@ export interface RunE2eeSyncResult {
   pulled: number;
   pushed: number;
   mergedConflicts: number;
+  /** CAS conflicts that still need explicit confirmation, with the observed remote version. */
+  conflicts?: Array<{ namespace: CloudSyncNamespace; syncId: string; remoteVersion: number }>;
   decryptFailures: number;
   skippedOversized?: number;
   vaultConfigured?: boolean;
@@ -965,6 +1089,7 @@ export async function runE2eeSyncCycle(options: RunE2eeSyncOptions): Promise<Run
     versions: { ...options.state.versions },
     digests: { ...options.state.digests },
     tombstones: { ...options.state.tombstones },
+    namespaceCursors: { ...options.state.namespaceCursors },
     enabledNamespaces: { ...options.state.enabledNamespaces },
   };
 
@@ -975,6 +1100,8 @@ export async function runE2eeSyncCycle(options: RunE2eeSyncOptions): Promise<Run
     nextState.versions = {};
     nextState.digests = {};
     nextState.tombstones = {};
+    nextState.namespaceCursors = {};
+    nextState.pendingConflicts = [];
   }
 
   const enabledList = ALL_CLOUD_SYNC_NAMESPACES.filter((ns) => nextState.enabledNamespaces[ns] !== false);
@@ -987,82 +1114,297 @@ export async function runE2eeSyncCycle(options: RunE2eeSyncOptions): Promise<Run
   let skippedOversized = 0;
 
   // Compare local edits with the last acknowledged digest before applying a newer remote
-  // version. Leave dirty keys at their old CAS base for the normal conflict resolver.
+  // version. Dirty records are either merged by the official client or retained for explicit review.
   let localBeforePull: Map<string, LocalSyncRecordInput> | undefined;
+  const pendingByKey = new Map(
+    (nextState.pendingConflicts ?? []).map((conflict) => [
+      syncRecordKey(conflict.namespace, conflict.syncId),
+      conflict,
+    ]),
+  );
+  const setPendingConflict = (remote: CloudSyncEnvelope, localDigest: string, deferredAt: number | null = null) => {
+    const key = syncRecordKey(remote.namespace, remote.syncId);
+    const previous = pendingByKey.get(key);
+    if (previous && previous.remote.version > remote.version) return;
+    nextState.lastSyncedAt = null;
+    pendingByKey.set(key, {
+      namespace: remote.namespace,
+      syncId: remote.syncId,
+      remote,
+      localDigest,
+      deferredAt: previous?.remote.version === remote.version ? (previous.deferredAt ?? deferredAt) : deferredAt,
+    });
+  };
+  const resultConflicts = () =>
+    [...pendingByKey.values()]
+      .filter((item) => enabledSet.has(item.namespace))
+      .map(({ namespace, syncId, remote }) => ({
+        namespace,
+        syncId,
+        remoteVersion: remote.version,
+      }));
+  const getLocalBeforePull = async () => {
+    if (localBeforePull) return localBeforePull;
+    localBeforePull = new Map();
+    for (const local of await options.collectLocalRecords(enabledList)) {
+      const id = normalizeCloudSyncId(local.syncId);
+      if (!id) continue;
+      const key = syncRecordKey(local.namespace, id);
+      if ((localBeforePull.get(key)?.updatedAt ?? -Infinity) <= local.updatedAt) localBeforePull.set(key, local);
+    }
+    return localBeforePull;
+  };
+  const checkVault = (vault: CloudSyncVaultMeta | null | undefined) => {
+    if (vault === undefined) return;
+    if (vault === null) throw new Error("Cloud sync vault was cleared on another device. Please unlock again.");
+    if (vault.keyCheck !== options.vaultMeta.keyCheck)
+      throw new Error("Cloud E2EE sync key was rotated on another device; please unlock again");
+    if (vault.vaultVersion !== nextState.vaultVersion)
+      throw new Error("Cloud sync vault was reset on another device. Please unlock again.");
+  };
+  const readLatestRemote = async (pending: PendingSyncConflict) => {
+    let cursor = Math.max(0, pending.remote.cursor - 1);
+    let latest: CloudSyncEnvelope | null = null;
+    for (let page = 0; page < 20; page++) {
+      options.assertActive?.();
+      const response = await options.cloud.pullSync(
+        options.accessToken,
+        { since: cursor, namespace: pending.namespace, limit: 100 },
+        options.signal,
+      );
+      checkVault(response.vault);
+      for (const remote of response.records) {
+        if (
+          remote.namespace === pending.namespace &&
+          remote.syncId === pending.syncId &&
+          (!latest || remote.cursor > latest.cursor)
+        ) {
+          latest = remote;
+        }
+      }
+      if (response.hasMore && response.cursor <= cursor) throw new Error("Cloud sync page did not advance");
+      cursor = Math.max(cursor, response.cursor);
+      if (!response.hasMore) return { latest, complete: true };
+    }
+    return { latest, complete: false };
+  };
   // ── Phase 1: Incremental Pull ──
-  for (let page = 0; page < 20; page++) {
-    const res = await options.cloud.pullSync(
-      options.accessToken,
-      { since: nextState.cursor, limit: 100 },
-      options.signal,
-    );
-    if (res.vault !== undefined) {
-      if (res.vault === null) {
+  const pullTargets: Array<CloudSyncNamespace | null> =
+    options.pull === false ? [] : options.namespaceScopedPull ? enabledList : [null];
+  for (const namespace of pullTargets) {
+    let pullCursor = namespace ? (nextState.namespaceCursors[namespace] ?? 0) : nextState.cursor;
+    for (let page = 0; page < 20; page++) {
+      options.assertActive?.();
+      const res = await options.cloud.pullSync(
+        options.accessToken,
+        { since: pullCursor, ...(namespace ? { namespace } : {}), limit: 100 },
+        options.signal,
+      );
+      if (res.vault !== undefined) {
+        if (res.vault === null) {
+          return {
+            state: nextState,
+            pulled: 0,
+            pushed: 0,
+            mergedConflicts: 0,
+            decryptFailures: 0,
+            vaultConfigured: false,
+          };
+        }
+        if (res.vault.keyCheck !== options.vaultMeta.keyCheck) {
+          throw new Error("Cloud E2EE sync key was rotated on another device; please unlock again");
+        }
+        if (res.vault.vaultVersion !== nextState.vaultVersion) {
+          // A remote clear may retain the same key. Never repopulate it from stale local data.
+          throw new Error("Cloud sync vault was reset on another device. Please unlock again.");
+        }
+      }
+      for (const env of res.records) {
+        if (namespace && env.namespace !== namespace) continue;
+        const rKey = syncRecordKey(env.namespace, env.syncId);
+        if (!enabledSet.has(env.namespace)) continue;
+        if (pendingByKey.has(rKey)) {
+          const locals = await getLocalBeforePull();
+          const local = locals.get(rKey);
+          setPendingConflict(env, await digestPayload(local?.payload ?? null, local?.deletedAt ?? null));
+          continue;
+        }
+        // A pull may contain our own writes following an intervening remote commit.
+        // Do not overwrite local edits made since the previous cycle.
+        if (nextState.versions[rKey] === env.version && nextState.digests[rKey]) continue;
+
+        const dec = await decryptSyncPayload<Record<string, unknown> | null>(options.key, options.accountId, env);
+        if (!dec.ok) {
+          decryptFailures += 1;
+          continue;
+        }
+        if (nextState.digests[rKey]) {
+          const locals = await getLocalBeforePull();
+          const local = locals.get(rKey);
+          if (local) {
+            const localDigest = await digestPayload(local.payload, local.deletedAt);
+            if (localDigest !== nextState.digests[rKey]) {
+              // Official clients retain the original CAS base and merge on push. Nightly preserves the
+              // encrypted change through a restart, even in pull-only mode and after advancing a page.
+              if (options.requireConflictConfirmation) setPendingConflict(env, localDigest);
+              continue;
+            }
+          }
+        }
+        nextState.versions[rKey] = env.version;
+        pulled += 1;
+        if (env.deletedAt !== null) {
+          nextState.tombstones[rKey] = env.deletedAt;
+          nextState.digests[rKey] = await digestPayload(null, env.deletedAt);
+          options.assertActive?.();
+          await options.applyRemoteTombstone(env.namespace, env.syncId, env.deletedAt);
+        } else if (dec.value && typeof dec.value === "object") {
+          delete nextState.tombstones[rKey];
+          nextState.digests[rKey] = await digestPayload(dec.value, null);
+          options.assertActive?.();
+          await options.applyRemoteRecord(env.namespace, env.syncId, dec.value, {
+            version: env.version,
+            updatedAt: env.updatedAt,
+          });
+        }
+      }
+      if (decryptFailures > 0) {
+        nextState.pendingConflicts = [...pendingByKey.values()];
         return {
           state: nextState,
-          pulled: 0,
-          pushed: 0,
-          mergedConflicts: 0,
-          decryptFailures: 0,
-          vaultConfigured: false,
+          pulled,
+          pushed,
+          mergedConflicts,
+          ...(resultConflicts().length > 0 ? { conflicts: resultConflicts() } : {}),
+          decryptFailures,
         };
       }
-      if (res.vault.keyCheck !== options.vaultMeta.keyCheck) {
-        throw new Error("Cloud E2EE sync key was rotated on another device; please unlock again");
+      if (res.hasMore && res.cursor <= pullCursor) throw new Error("Cloud sync page did not advance");
+      pullCursor = Math.max(pullCursor, res.cursor);
+      if (namespace) {
+        nextState.namespaceCursors[namespace] = pullCursor;
+      } else {
+        nextState.cursor = pullCursor;
       }
-      if (res.vault.vaultVersion !== nextState.vaultVersion) {
-        // A remote clear may retain the same key. Never repopulate it from stale local data.
-        throw new Error("Cloud sync vault was reset on another device. Please unlock again.");
+      nextState.cursor = Math.max(nextState.cursor, pullCursor);
+      if (!res.hasMore) break;
+      // Resume on the next scheduled cycle before collecting or uploading local changes.
+      if (page === 19) {
+        nextState.pendingConflicts = [...pendingByKey.values()];
+        return {
+          state: nextState,
+          pulled,
+          pushed,
+          mergedConflicts,
+          ...(resultConflicts().length > 0 ? { conflicts: resultConflicts() } : {}),
+          decryptFailures,
+        };
       }
     }
-    for (const env of res.records) {
-      const rKey = syncRecordKey(env.namespace, env.syncId);
-      if (!enabledSet.has(env.namespace)) continue;
-      // A pull may contain our own writes following an intervening remote commit.
-      // Do not overwrite local edits made since the previous cycle.
-      if (nextState.versions[rKey] === env.version && nextState.digests[rKey]) continue;
+  }
 
-      const dec = await decryptSyncPayload<Record<string, unknown> | null>(options.key, options.accountId, env);
-      if (!dec.ok) {
+  const approvedLocalDigests = new Map<string, string>();
+  const resolvedLocalConflicts = new Map<string, PendingSyncConflict>();
+  const skipPush = new Set<string>();
+  const resolutions = options.conflictResolutions ?? [];
+  if (resolutions.length > 0) {
+    options.assertActive?.();
+    for (const choice of resolutions) {
+      const key = syncRecordKey(choice.namespace, choice.syncId);
+      if (!enabledSet.has(choice.namespace) || options.pull === false) continue;
+      const pending = pendingByKey.get(key);
+      if (!pending || pending.remote.version !== choice.remoteVersion || pending.localDigest !== choice.localDigest)
+        continue;
+      if (choice.resolution === "defer") {
+        setPendingConflict(pending.remote, pending.localDigest, Date.now());
+        continue;
+      }
+
+      const { latest, complete } = await readLatestRemote(pending);
+      options.assertActive?.();
+      const latestLocalRecords = await options.collectLocalRecords(enabledList);
+      const latestLocal = new Map<string, LocalSyncRecordInput>();
+      for (const item of latestLocalRecords) {
+        const id = normalizeCloudSyncId(item.syncId);
+        if (!id) continue;
+        const localKey = syncRecordKey(item.namespace, id);
+        if ((latestLocal.get(localKey)?.updatedAt ?? -Infinity) <= item.updatedAt)
+          latestLocal.set(localKey, { ...item, syncId: id });
+      }
+      const local = latestLocal.get(key);
+      const localDigest = local ? await digestPayload(local.payload, local.deletedAt) : await digestPayload(null, null);
+      if (localDigest !== choice.localDigest) {
+        setPendingConflict(latest ?? pending.remote, localDigest);
+        continue;
+      }
+      if (!complete) {
+        setPendingConflict(latest ?? pending.remote, localDigest);
+        continue;
+      }
+      // A missing row is not a deletion. Only an authenticated tombstone can delete a local record.
+      if (!latest) continue;
+      if (latest.version !== choice.remoteVersion) {
+        setPendingConflict(latest, localDigest);
+        continue;
+      }
+      const decrypted = await decryptSyncPayload<Record<string, unknown> | null>(
+        options.key,
+        options.accountId,
+        latest,
+      );
+      if (!decrypted.ok) {
         decryptFailures += 1;
         continue;
       }
-      if (nextState.digests[rKey]) {
-        if (!localBeforePull) {
-          localBeforePull = new Map();
-          for (const local of await options.collectLocalRecords(enabledList)) {
-            const id = normalizeCloudSyncId(local.syncId);
-            if (!id) continue;
-            const key = syncRecordKey(local.namespace, id);
-            if ((localBeforePull.get(key)?.updatedAt ?? -Infinity) <= local.updatedAt) localBeforePull.set(key, local);
-          }
+      if (choice.resolution === "local") {
+        nextState.versions[key] = latest.version;
+        // Retain the local edit. A pull-only decision never grants upload consent.
+        nextState.digests[key] = await digestPayload(
+          latest.deletedAt === null ? decrypted.value : null,
+          latest.deletedAt,
+        );
+        delete nextState.tombstones[key];
+        approvedLocalDigests.set(key, localDigest);
+        resolvedLocalConflicts.set(key, pending);
+        pendingByKey.delete(key);
+        continue;
+      }
+
+      options.assertActive?.();
+      if (latest.deletedAt !== null) {
+        await options.applyRemoteTombstone(choice.namespace, choice.syncId, latest.deletedAt);
+        nextState.tombstones[key] = latest.deletedAt;
+        nextState.digests[key] = await digestPayload(null, latest.deletedAt);
+      } else {
+        const payload = decrypted.value;
+        if (payload && typeof payload === "object") {
+          await options.applyRemoteRecord(choice.namespace, choice.syncId, payload, {
+            version: latest.version,
+            updatedAt: latest.updatedAt,
+          });
+          nextState.digests[key] = await digestPayload(payload, null);
         }
-        const local = localBeforePull.get(rKey);
-        if (local && (await digestPayload(local.payload, local.deletedAt)) !== nextState.digests[rKey]) continue;
+        delete nextState.tombstones[key];
       }
-      nextState.versions[rKey] = env.version;
-      pulled += 1;
-      if (env.deletedAt !== null) {
-        nextState.tombstones[rKey] = env.deletedAt;
-        nextState.digests[rKey] = await digestPayload(null, env.deletedAt);
-        await options.applyRemoteTombstone(env.namespace, env.syncId, env.deletedAt);
-      } else if (dec.value && typeof dec.value === "object") {
-        delete nextState.tombstones[rKey];
-        nextState.digests[rKey] = await digestPayload(dec.value, null);
-        await options.applyRemoteRecord(env.namespace, env.syncId, dec.value, {
-          version: env.version,
-          updatedAt: env.updatedAt,
-        });
-      }
+      nextState.versions[key] = latest.version;
+      pendingByKey.delete(key);
+      skipPush.add(key);
     }
-    if (decryptFailures > 0) {
-      return { state: nextState, pulled, pushed, mergedConflicts, decryptFailures };
-    }
-    if (res.hasMore && res.cursor <= nextState.cursor) throw new Error("Cloud sync page did not advance");
-    nextState.cursor = Math.max(nextState.cursor, res.cursor);
-    if (!res.hasMore) break;
-    // Resume on the next scheduled cycle before collecting or uploading local changes.
-    if (page === 19) return { state: nextState, pulled, pushed, mergedConflicts, decryptFailures };
+  }
+
+  // A Nightly pull is deliberately read-only until this installation separately opts into uploads.
+  if (options.push === false) {
+    nextState.pendingConflicts = [...pendingByKey.values()];
+    nextState.lastSyncedAt = resultConflicts().length || decryptFailures ? null : Date.now();
+    nextState.lastError = null;
+    return {
+      state: nextState,
+      pulled,
+      pushed,
+      mergedConflicts,
+      ...(resultConflicts().length > 0 ? { conflicts: resultConflicts() } : {}),
+      decryptFailures,
+    };
   }
 
   // ── Phase 2: Encrypt & Push Local Deltas / Tombstones ──
@@ -1099,10 +1441,23 @@ export async function runE2eeSyncCycle(options: RunE2eeSyncOptions): Promise<Run
   for (const [rKey, rec] of dedupedLocal) {
     // Respect newer remote tombstone unless local record is explicitly newer
     const knownTombstone = nextState.tombstones[rKey];
-    if (knownTombstone && rec.deletedAt === null && rec.updatedAt <= knownTombstone) {
+    if (
+      !approvedLocalDigests.has(rKey) &&
+      knownTombstone &&
+      rec.deletedAt === null &&
+      rec.updatedAt <= knownTombstone
+    ) {
       continue;
     }
     const d = await digestPayload(rec.payload, rec.deletedAt);
+    if (skipPush.has(rKey)) continue;
+    const approvedDigest = approvedLocalDigests.get(rKey);
+    if (approvedDigest !== undefined && d !== approvedDigest) {
+      const previousConflict = resolvedLocalConflicts.get(rKey);
+      if (previousConflict) setPendingConflict(previousConflict.remote, d);
+      continue;
+    }
+    if (pendingByKey.has(rKey)) continue;
     if (nextState.digests[rKey] === d) continue;
 
     const rawVer = nextState.versions[rKey];
@@ -1137,6 +1492,7 @@ export async function runE2eeSyncCycle(options: RunE2eeSyncOptions): Promise<Run
   if (toPush.length > 0) {
     // Batch respecting both server item count (<=40 < 50) and cumulative ciphertext bytes (<=448 KiB < 512 KiB).
     for (const slice of chunkPushEntries(toPush)) {
+      options.assertActive?.();
       const pushRes = await options.cloud.pushSync(
         options.accessToken,
         slice.map((s) => s.item),
@@ -1173,6 +1529,17 @@ export async function runE2eeSyncCycle(options: RunE2eeSyncOptions): Promise<Run
         }> = [];
 
         for (const conflict of pushRes.conflicts) {
+          const confirmed = options.confirmedConflicts?.some(
+            (item) =>
+              item.namespace === conflict.namespace &&
+              item.syncId === conflict.syncId &&
+              item.remoteVersion === conflict.remote.version,
+          );
+          if (options.requireConflictConfirmation && !confirmed) {
+            const entry = inputByKey.get(syncRecordKey(conflict.namespace, conflict.syncId));
+            setPendingConflict(conflict.remote, entry?.digest ?? "");
+            continue;
+          }
           const rKey = syncRecordKey(conflict.namespace, conflict.syncId);
           const localEntry = inputByKey.get(rKey);
           const decRemote = await decryptSyncPayload<Record<string, unknown> | null>(
@@ -1239,6 +1606,7 @@ export async function runE2eeSyncCycle(options: RunE2eeSyncOptions): Promise<Run
 
         if (retryBatch.length > 0) {
           for (const retrySlice of chunkPushEntries(retryBatch)) {
+            options.assertActive?.();
             const retryRes = await options.cloud.pushSync(
               options.accessToken,
               retrySlice.map((r) => r.item),
@@ -1249,10 +1617,15 @@ export async function runE2eeSyncCycle(options: RunE2eeSyncOptions): Promise<Run
               if (accepted.cursor === nextState.cursor + 1) nextState.cursor++;
             }
             const retryMap = new Map(retrySlice.map((r) => [syncRecordKey(r.namespace, r.syncId), r]));
+            for (const conflict of retryRes.conflicts) {
+              const localEntry = retryMap.get(syncRecordKey(conflict.namespace, conflict.syncId));
+              setPendingConflict(conflict.remote, localEntry?.digest ?? "");
+            }
             for (const acc of retryRes.accepted) {
               const rKey = syncRecordKey(acc.namespace, acc.syncId);
               const item = retryMap.get(rKey);
               nextState.versions[rKey] = acc.version;
+              pendingByKey.delete(rKey);
               if (item) {
                 nextState.digests[rKey] = item.digest;
                 if (item.mergedDeletedAt !== null) {
@@ -1275,13 +1648,15 @@ export async function runE2eeSyncCycle(options: RunE2eeSyncOptions): Promise<Run
     }
   }
 
-  nextState.lastSyncedAt = Date.now();
+  nextState.pendingConflicts = [...pendingByKey.values()];
+  nextState.lastSyncedAt = resultConflicts().length || decryptFailures ? null : Date.now();
   nextState.lastError = null;
   return {
     state: nextState,
     pulled,
     pushed,
     mergedConflicts,
+    ...(resultConflicts().length > 0 ? { conflicts: resultConflicts() } : {}),
     decryptFailures,
     ...(skippedOversized > 0 ? { skippedOversized } : {}),
   };

@@ -4243,6 +4243,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               icon: "lock",
               run: () => {
                 void createQuickEncryptedShare({
+                  distribution: api.platform.distribution,
                   kind: "turn",
                   title: cur.title || t("cloudSync.shareDefaultTitle"),
                   content: msgText,

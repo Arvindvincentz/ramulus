@@ -5,11 +5,84 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   defaultDesktopShellPreferences,
   loadDesktopShellPreferences,
+  loadDesktopUpdateHistory,
   mergeDesktopShellPreferences,
   SHELL_PREFS_FILENAME,
   saveDesktopShellPreferences,
+  saveDesktopUpdateHistory,
   validateQuickEntryShortcut,
 } from "./preferences.ts";
+
+describe("Desktop update attempt persistence", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  it("keeps the validated Nightly install record local, private, and readable after restart", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ramulus-update-history-"));
+    tempDirs.push(dir);
+    const history = {
+      channel: "nightly" as const,
+      pending: "nightly:1.2.3-nightly.4",
+      installAttempt: {
+        result: "pending" as const,
+        source: {
+          version: "1.2.3-nightly.3",
+          sha: "a".repeat(40),
+          channel: "nightly" as const,
+          architecture: "darwin-arm64",
+        },
+        target: {
+          version: "1.2.3-nightly.4",
+          sha: "b".repeat(40),
+          channel: "nightly" as const,
+          architecture: "darwin-arm64",
+        },
+        validatedDigest: { sha256: "c".repeat(64), sha512: Buffer.alloc(64, 9).toString("base64") },
+        attemptedAt: 1_800_000_000_000,
+      },
+    };
+    expect(saveDesktopUpdateHistory(join(dir, "missing"), history)).toBe(false);
+    expect(saveDesktopUpdateHistory(dir, history)).toBe(true);
+    const path = join(dir, "update-history.json");
+    const info = await stat(path);
+    if (process.platform !== "win32") expect(info.mode & 0o777).toBe(0o600);
+    expect(loadDesktopUpdateHistory(dir)).toEqual(history);
+  });
+
+  it("drops malformed digests and renderer-only messages from persisted confirmation records", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ramulus-update-history-invalid-"));
+    tempDirs.push(dir);
+    const historyPath = join(dir, "update-history.json");
+    await writeFile(
+      historyPath,
+      JSON.stringify({
+        installAttempt: {
+          result: "unchanged",
+          source: {
+            version: "1.2.3-nightly.3",
+            sha: "a".repeat(40),
+            channel: "nightly",
+            architecture: "darwin-arm64",
+          },
+          target: {
+            version: "1.2.3-nightly.4",
+            sha: "b".repeat(40),
+            channel: "nightly",
+            architecture: "darwin-arm64",
+          },
+          validatedDigest: { sha256: "bad", sha512: Buffer.alloc(64, 9).toString("base64") },
+          attemptedAt: 1_800_000_000_000,
+          completedAt: 1_800_000_000_001,
+          message: "A message from a previous locale",
+        },
+      }),
+    );
+    expect(loadDesktopUpdateHistory(dir)).toEqual({});
+  });
+});
 
 describe("Desktop shell preferences and shortcut validation", () => {
   const tempDirs: string[] = [];

@@ -11,7 +11,7 @@
 | 包管理器 | pnpm 10.28.1 |
 | Monorepo | pnpm workspaces + Turbo 2.11.8 |
 | 类型系统 | TypeScript 6.0.3；工作区类型检查使用 tsrs TypeScript 7 beta（`7.1.0-beta.tsrs5`） |
-| 构建 | Vite 7.3.7、electron-vite 5.0.0、esbuild 0.28.2 |
+| 构建 | Vite 7.3.8、electron-vite 5.0.0、esbuild 0.28.2 |
 | Lint / 格式化 / 死代码 | Biome 2.6.4（含 `lint/` 下的 GritQL 插件、按作用域显式启用的 React/Test domain 与类型感知规则）+ Knip 6.51.1 |
 | 测试 | Vitest 4.1.12、happy-dom 21.0.4、`@testing-library/react` 16.3.3、`node:test`、生产组件 fixture |
 | Schema / 校验 | zod 4.6.7 |

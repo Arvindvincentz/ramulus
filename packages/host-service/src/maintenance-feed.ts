@@ -9,6 +9,17 @@ const releasesDownloads = `${RAMULUS_URLS.releases}/`;
 export const releaseVersionPattern =
   /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-beta\.(0|[1-9]\d{0,8}))?$/;
 
+const nightlyVersionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})-nightly\.([1-9]\d{0,8})$/;
+const nightlyBase = `${releasesDownloads}nightly/`;
+
+export function isNightlyHost(version: string) {
+  return nightlyVersionPattern.test(version);
+}
+
+export function isHostRelease(version: string) {
+  return releaseVersionPattern.test(version) || isNightlyHost(version);
+}
+
 export interface ReleaseAsset {
   version: string;
   url: string;
@@ -26,8 +37,9 @@ export class ReleaseError extends Error {
 }
 
 export function compareReleases(a: string, b: string) {
+  if (isNightlyHost(a) !== isNightlyHost(b)) throw new ReleaseError("integrity");
   const parts = (v: string) => {
-    const match = releaseVersionPattern.exec(v);
+    const match = releaseVersionPattern.exec(v) ?? nightlyVersionPattern.exec(v);
     if (!match) throw new ReleaseError("integrity");
     return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] ? Number(match[4]) : Infinity];
   };
@@ -155,6 +167,7 @@ export function selectChannelRelease(
   current: string,
   source: ReleaseSource,
 ): Update | null {
+  if (isNightlyHost(current)) throw new ReleaseError("integrity");
   if (!manifest || manifest.schema !== 1 || typeof manifest.channels !== "object" || manifest.channels === null) {
     throw new ReleaseError("integrity");
   }
@@ -200,6 +213,7 @@ export function selectChannelRelease(
 
 /** GitHub Releases fallback selector supporting unified `v*` and legacy `npm-v*` releases. */
 export function selectRelease(feed: Release[], current: string, source: ReleaseSource): Update | null {
+  if (isNightlyHost(current)) throw new ReleaseError("integrity");
   const prefixes = source === "desktop" ? (["v"] as const) : (["v", "npm-v"] as const);
   const newer = feed
     .flatMap((entry) => {
@@ -341,7 +355,66 @@ async function fetchReleaseChannelsAsset(feed: Release[], current: string): Prom
   }
 }
 
+export function nightlyArchiveUrl(version: string) {
+  if (!isNightlyHost(version)) throw new ReleaseError("integrity");
+  return `${nightlyBase}builds/${version}/${archiveName(version)}`;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Nightly Desktop owns its bundled Host. Only standalone installations can take a native archive. */
+export function selectNightlyRelease(value: unknown, current: string, source: ReleaseSource): Update | null {
+  if (
+    !isNightlyHost(current) ||
+    !record(value) ||
+    value.schema !== 1 ||
+    value.channel !== "nightly" ||
+    value.appId !== "dev.ramulus.desktop.nightly" ||
+    typeof value.version !== "string" ||
+    !isNightlyHost(value.version) ||
+    typeof value.sha !== "string" ||
+    !/^[a-f0-9]{40}$/.test(value.sha) ||
+    !record(value.signing) ||
+    value.signing.mac !== true ||
+    typeof value.standalone !== "boolean" ||
+    !Array.isArray(value.assets)
+  )
+    throw new ReleaseError("integrity");
+  const { version } = value;
+  if (compareReleases(version, current) <= 0) return null;
+  if (Number(version.split("-nightly.")[1]) <= Number(current.split("-nightly.")[1]))
+    throw new ReleaseError("integrity");
+  if (source !== "npm") return { kind: "desktop", version };
+  if (!value.standalone) return null;
+  const target = targetKey();
+  if (!["linux-x64-gnu", "linux-arm64-gnu", "win32-x64", "darwin-x64", "darwin-arm64"].includes(target)) return null;
+  const matches = value.assets.filter((file: unknown) => record(file) && file.name === archiveName(version));
+  const file: unknown = matches[0];
+  if (
+    matches.length !== 1 ||
+    !record(file) ||
+    file.kind !== "host" ||
+    file.target !== target ||
+    file.url !== nightlyArchiveUrl(version) ||
+    file.signing !== "not-applicable" ||
+    typeof file.size !== "number" ||
+    !Number.isSafeInteger(file.size) ||
+    file.size <= 0 ||
+    file.size > 1024 ** 3 ||
+    typeof file.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(file.sha256)
+  )
+    throw new ReleaseError("integrity");
+  return { kind: "download", version, asset: { version, size: file.size, digest: file.sha256, url: file.url } };
+}
+
 export async function checkRelease(current: string, source: ReleaseSource) {
+  if (isNightlyHost(current)) {
+    const manifest = await fetchJsonBounded(`${nightlyBase}manifest.json`, 8_000, 512 * 1024);
+    return selectNightlyRelease(manifest, current, source);
+  }
   try {
     const manifest = (await fetchJsonBounded(channelsFeed, 8_000, 2 * 1024 ** 2)) as ChannelsManifest;
     return selectChannelRelease(manifest, current, source);

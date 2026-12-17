@@ -7,12 +7,14 @@ import {
   isNotificationSuppressedByDnd,
   type NotificationKind,
   type NotificationLocale,
+  type NotificationPushTarget,
   type NotificationRecord,
   notificationKindToPushEvent,
   type PushCategory,
   type PushEventKind,
   type PushPlatform,
   PushTokenRegistration,
+  parseRamulusUri,
   QuietHoursSchedule,
   RedactedPushPayload,
 } from "@ramulus/core";
@@ -147,6 +149,7 @@ export function buildRedactedPushPayload(
     agentId: string;
     agentTitle?: string | undefined;
     deepLink?: string | null | undefined;
+    target?: NotificationPushTarget | null | undefined;
     timestamp?: number | undefined;
     locale?: NotificationLocale | null | undefined;
     badge?: number | undefined;
@@ -155,6 +158,10 @@ export function buildRedactedPushPayload(
   const loc: NotificationLocale = input.locale && input.locale in PUSH_COPY ? input.locale : "en";
   const copy = PUSH_COPY[loc][eventKind];
   const fallbackDeepLink = `ramulus://agent/${encodeURIComponent(input.hostId)}/${encodeURIComponent(input.agentId)}`;
+  const target =
+    input.target === null
+      ? undefined
+      : (input.target ?? { kind: "agent", hostId: input.hostId, agentId: input.agentId });
   return RedactedPushPayload.parse({
     hostId: input.hostId,
     agentId: input.agentId,
@@ -165,6 +172,7 @@ export function buildRedactedPushPayload(
     timestamp: Math.trunc(input.timestamp ?? Date.now()),
     ...(input.badge !== undefined ? { badge: Math.max(0, Math.min(9999, Math.trunc(input.badge))) } : {}),
     category: categoryForAgentEvent(eventKind),
+    ...(target ? { target } : {}),
   });
 }
 
@@ -204,6 +212,12 @@ export function buildRedactedPlanPushPayload(input: {
     timestamp: Math.trunc(input.timestamp ?? Date.now()),
     ...(input.badge !== undefined ? { badge: Math.max(0, Math.min(9999, Math.trunc(input.badge))) } : {}),
     category: "plan",
+    target: {
+      kind: "plan",
+      hostId: input.hostId,
+      scheduleId: input.scheduleId,
+      ...(input.agentId ? { agentId: input.agentId } : {}),
+    },
   });
 }
 
@@ -309,6 +323,7 @@ export function buildRedactedCompanionPushPayload(
     timestamp: Math.trunc(input.timestamp ?? Date.now()),
     ...(input.badge !== undefined ? { badge: Math.max(0, Math.min(9999, Math.trunc(input.badge))) } : {}),
     category: "companion",
+    target: { kind: "companion", hostId: input.hostId, companionId: input.companionId },
   });
 }
 
@@ -382,6 +397,38 @@ function rowToStored(row: PushTokenRow): StoredPushToken | null {
     quietHours: parseQuietHours(row.quiet_hours_json),
     updatedAt: row.updated_at,
   };
+}
+
+function targetFromAgentDeepLink(
+  hostId: string,
+  agentId: string,
+  deepLink: string | null | undefined,
+): NotificationPushTarget | null {
+  if (!deepLink?.trim()) return { kind: "agent", hostId, agentId };
+  const parsed = parseRamulusUri(deepLink);
+  if (
+    parsed?.kind !== "agent" ||
+    parsed.agentId !== agentId ||
+    (parsed.hostId !== undefined && parsed.hostId !== hostId)
+  ) {
+    return null;
+  }
+  return { kind: "agent", hostId, agentId };
+}
+
+function targetForNotification(record: NotificationRecord): NotificationPushTarget | null {
+  if (!record.deepLink?.trim()) {
+    return record.kind.startsWith("agent.") && record.agentId
+      ? { kind: "agent", hostId: record.hostId, agentId: record.agentId }
+      : null;
+  }
+  const parsed = parseRamulusUri(record.deepLink);
+  if (parsed?.kind === "agent" && (!parsed.hostId || parsed.hostId === record.hostId)) {
+    if (!record.agentId || record.agentId === parsed.agentId) {
+      return { kind: "agent", hostId: record.hostId, agentId: parsed.agentId };
+    }
+  }
+  return null;
 }
 
 function pushPriorityForEvent(eventKind: PushEventKind): "urgent" | "normal" {
@@ -708,6 +755,7 @@ export class PushNotificationService {
       agentTitle?: string | undefined;
       workspaceId?: string | undefined;
       deepLink?: string | null | undefined;
+      target?: NotificationPushTarget | null | undefined;
       notificationKind?: NotificationKind | undefined;
     },
   ): Promise<PushDispatchResult> {
@@ -779,6 +827,10 @@ export class PushNotificationService {
           agentId: input.agentId,
           agentTitle: input.agentTitle,
           deepLink: input.deepLink,
+          target:
+            input.target === undefined
+              ? targetFromAgentDeepLink(input.hostId, input.agentId, input.deepLink)
+              : input.target,
           timestamp: now,
           locale: entry.locale ?? hostLocale,
           ...(badge !== undefined ? { badge } : {}),
@@ -908,6 +960,7 @@ export class PushNotificationService {
       agentId: targetId,
       ...(record.workspaceId ? { workspaceId: record.workspaceId } : {}),
       deepLink: record.deepLink,
+      target: targetForNotification(record),
       notificationKind: record.kind,
     });
   }

@@ -2195,6 +2195,7 @@ class Supervisor {
     const session = await readMacSession();
     const record: Discovery = {
       pid: process.pid,
+      ...(this.config.distribution ? { distribution: this.config.distribution } : {}),
       baseUrl: `http://127.0.0.1:${address.port}`,
       token: this.token,
       target: this.config.baseUrl,

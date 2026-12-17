@@ -19,6 +19,29 @@ describe("Host configuration path layout", () => {
     expect(cfg.worktreesDir).toBe(resolve(join(userHome, "Ramulus", "Worktrees")));
   });
 
+  it("uses isolated Nightly Host identity, port and build metadata", () => {
+    const buildSha = "a".repeat(40);
+    const cfg = loadConfig(
+      {
+        RAMULUS_DISTRIBUTION: "nightly",
+        RAMULUS_RELEASE_VERSION: "1.2.3-nightly.4",
+        RAMULUS_BUILD_SHA: buildSha,
+      },
+      [],
+    );
+
+    expect(cfg.home).toBe(join(homedir(), ".ramulus-nightly"));
+    expect(cfg.spacesDir).toBe(join(homedir(), ".ramulus-nightly", "spaces"));
+    expect(cfg.port).toBe(24784);
+    expect(cfg.hostName).toMatch(/^Ramulus Nightly · /);
+    expect(cfg.distribution).toBe("nightly");
+    expect(cfg.buildSha).toBe(buildSha);
+  });
+
+  it("keeps the Stable Host port unchanged", () => {
+    expect(loadConfig({}, []).port).toBe(4317);
+  });
+
   it("isolates Personal, companions and Worktrees under <RAMULUS_HOME> when RAMULUS_HOME is custom", () => {
     const customHome = resolve("/tmp/ramulus-custom-host-home");
     const cfg = loadConfig({ RAMULUS_HOME: customHome }, []);

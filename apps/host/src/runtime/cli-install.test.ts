@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -7,6 +8,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,6 +90,40 @@ describe("CLI PATH installation service", () => {
     expect(existsSync(installed.status.ramulus.targetPath)).toBe(false);
     expect(existsSync(installed.status.computer.targetPath)).toBe(false);
     expect(removed.status.ramulus.status).toBe("missing");
+  });
+
+  it("installs the Nightly command without replacing the Stable shim", () => {
+    const root = makeTmp("ramulus-nightly-cli-install-");
+    const home = join(root, "home");
+    const dataDir = join(root, "data");
+    const installDir = join(home, ".local", "bin");
+    const fakeCliEntry = join(root, "cli", "main.mjs");
+    mkdirSync(installDir, { recursive: true });
+    mkdirSync(join(root, "cli"), { recursive: true });
+    writeFileSync(fakeCliEntry, "console.log('nightly');\n");
+    writeFileSync(join(installDir, "ramulus"), "stable shim\n");
+
+    const options = {
+      dataDir,
+      home,
+      env: { HOME: home, PATH: `${installDir}:/usr/bin:/bin` },
+      platform: "darwin" as const,
+      cliEntry: fakeCliEntry,
+      distribution: "nightly" as const,
+      computerCandidates: [],
+    };
+    const result = installCliToPath(options);
+
+    expect(result.ok).toBe(true);
+    expect(result.status.ramulus.command).toBe("ramulus-nightly");
+    expect(result.status.ramulus.targetPath).toBe(join(installDir, "ramulus-nightly"));
+    expect(readFileSync(result.status.ramulus.targetPath, "utf8")).toContain("RAMULUS_DISTRIBUTION='nightly'");
+    expect(readFileSync(join(installDir, "ramulus"), "utf8")).toBe("stable shim\n");
+
+    const removed = uninstallCliFromPath(options);
+    expect(removed.message).toContain("Removed ramulus-nightly");
+    expect(existsSync(result.status.ramulus.targetPath)).toBe(false);
+    expect(readFileSync(join(installDir, "ramulus"), "utf8")).toBe("stable shim\n");
   });
 
   it("detects legacy pnpm wrappers as outdated and refuses to overwrite foreign binaries without force", () => {
@@ -281,12 +317,12 @@ describe("CLI PATH installation service", () => {
     const home = join(root, "home");
     const dataDir = join(root, "data");
     const installDir = join(home, ".local", "bin");
-    const newCliEntry = join(root, "v2", "cli", "main.mjs");
-    const oldComputerBin = join(root, "v1", "bin", "ramulus-computer");
-    const newComputerBin = join(root, "v2", "bin", "ramulus-computer");
-    mkdirSync(join(root, "v1", "bin"), { recursive: true });
-    mkdirSync(join(root, "v2", "cli"), { recursive: true });
-    mkdirSync(join(root, "v2", "bin"), { recursive: true });
+    const newCliEntry = join(root, "v2", "Ramulus.app", "Contents", "Resources", "cli", "main.mjs");
+    const oldComputerBin = join(root, "v1", "Ramulus.app", "Contents", "Resources", "bin", "ramulus-computer");
+    const newComputerBin = join(root, "v2", "Ramulus.app", "Contents", "Resources", "bin", "ramulus-computer");
+    mkdirSync(join(root, "v1", "Ramulus.app", "Contents", "Resources", "bin"), { recursive: true });
+    mkdirSync(join(root, "v2", "Ramulus.app", "Contents", "Resources", "cli"), { recursive: true });
+    mkdirSync(join(root, "v2", "Ramulus.app", "Contents", "Resources", "bin"), { recursive: true });
     writeFileSync(newCliEntry, "console.log('v2');\n");
     writeFileSync(oldComputerBin, "#!/bin/sh\necho v1\n");
     chmodSync(oldComputerBin, 0o755);
@@ -401,5 +437,231 @@ describe("CLI PATH installation service", () => {
       nodeBin: "/opt/homebrew/Cellar/node/25.0.0/bin/node",
     });
     expect(afterUpgrade.ramulus.status).toBe("installed");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "keeps Stable and Nightly Computer links isolated through install, repair, and removal",
+    () => {
+      type Channel = "stable" | "nightly";
+      const commandFor = (channel: Channel) =>
+        channel === "nightly" ? "ramulus-computer-nightly" : "ramulus-computer";
+      const appNameFor = (channel: Channel) => (channel === "nightly" ? "Ramulus Nightly.app" : "Ramulus.app");
+
+      for (const order of [
+        ["stable", "nightly"],
+        ["nightly", "stable"],
+      ] as const) {
+        const root = makeTmp(`ramulus-computer-isolation-${order.join("-")}-`);
+        const home = join(root, "home");
+        const installDir = join(root, "shared-bin");
+        mkdirSync(installDir, { recursive: true });
+
+        const optionsFor = (channel: Channel) => {
+          const resources = join(root, appNameFor(channel), "Contents", "Resources");
+          const cliEntry = join(resources, "cli", "main.mjs");
+          const computerBin = join(resources, "bin", "ramulus-computer");
+          mkdirSync(join(resources, "cli"), { recursive: true });
+          mkdirSync(join(resources, "bin"), { recursive: true });
+          writeFileSync(cliEntry, `console.log('${channel}');\n`);
+          writeFileSync(computerBin, `#!/bin/sh\nprintf '%s\\n' '${channel}'\n`, { mode: 0o755 });
+          chmodSync(computerBin, 0o755);
+          return {
+            dataDir: join(root, channel, "data"),
+            home,
+            env: { HOME: home, PATH: `${installDir}:/usr/bin:/bin` },
+            platform: process.platform,
+            cliEntry,
+            installDir,
+            distribution: channel === "nightly" ? ("nightly" as const) : ("stable" as const),
+            computerCandidates: [computerBin],
+          };
+        };
+        const options = { stable: optionsFor("stable"), nightly: optionsFor("nightly") };
+        const targets = {
+          stable: join(installDir, commandFor("stable")),
+          nightly: join(installDir, commandFor("nightly")),
+        };
+        const sources = {
+          stable: options.stable.computerCandidates[0]!,
+          nightly: options.nightly.computerCandidates[0]!,
+        };
+
+        for (const channel of order) {
+          const installed = installCliToPath(options[channel]);
+          expect(installed.ok).toBe(true);
+          expect(installed.status.computer.command).toBe(commandFor(channel));
+          expect(installed.status.computer.targetPath).toBe(targets[channel]);
+          expect(readlinkSync(targets[channel])).toBe(sources[channel]);
+        }
+
+        for (const channel of ["stable", "nightly"] as const) {
+          const oldResources = join(root, "previous", appNameFor(channel), "Contents", "Resources");
+          const oldComputerBin = join(oldResources, "bin", "ramulus-computer");
+          mkdirSync(join(oldResources, "bin"), { recursive: true });
+          writeFileSync(oldComputerBin, `#!/bin/sh\nprintf '%s\\n' 'old-${channel}'\n`, { mode: 0o755 });
+          chmodSync(oldComputerBin, 0o755);
+          rmSync(targets[channel]);
+          symlinkSync(oldComputerBin, targets[channel]);
+        }
+
+        for (const channel of [...order].reverse()) {
+          const other: Channel = channel === "stable" ? "nightly" : "stable";
+          const otherLinkBefore = readlinkSync(targets[other]);
+          const repaired = reconcileManagedCliShims(options[channel]);
+          expect(repaired.reconciled).toContain(commandFor(channel));
+          expect(readlinkSync(targets[channel])).toBe(sources[channel]);
+          expect(readlinkSync(targets[other])).toBe(otherLinkBefore);
+        }
+
+        expect(execFileSync(targets.stable, [], { encoding: "utf8" }).trim()).toBe("stable");
+        expect(execFileSync(targets.nightly, [], { encoding: "utf8" }).trim()).toBe("nightly");
+
+        const removedChannel = order[1];
+        const keptChannel = order[0];
+        const removed = uninstallCliFromPath(options[removedChannel]);
+        expect(removed.message).toContain(commandFor(removedChannel));
+        expect(existsSync(targets[removedChannel])).toBe(false);
+        expect(readlinkSync(targets[keptChannel])).toBe(sources[keptChannel]);
+        expect(inspectCliInstallStatus(options[keptChannel]).computer.status).toBe("installed");
+        uninstallCliFromPath(options[keptChannel]);
+      }
+    },
+  );
+
+  it("uses channel-specific Windows wrappers in a shared install-directory override", () => {
+    type Channel = "stable" | "nightly";
+    const root = makeTmp("ramulus-computer-windows-isolation-");
+    const home = join(root, "home");
+    const installDir = join(root, "shared-bin");
+    mkdirSync(installDir, { recursive: true });
+    const optionsFor = (channel: Channel) => {
+      const resources = join(
+        root,
+        channel === "nightly" ? "Ramulus Nightly.app" : "Ramulus.app",
+        "Contents",
+        "Resources",
+      );
+      const cliEntry = join(resources, "cli", "main.mjs");
+      const computerBin = join(resources, "bin", "ramulus-computer.exe");
+      mkdirSync(join(resources, "cli"), { recursive: true });
+      mkdirSync(join(resources, "bin"), { recursive: true });
+      writeFileSync(cliEntry, `console.log('${channel}');\n`);
+      writeFileSync(computerBin, `${channel} binary\n`);
+      return {
+        dataDir: join(root, channel, "data"),
+        home,
+        env: { HOME: home, PATH: `${installDir};C:\\Windows\\System32` },
+        platform: "win32" as const,
+        cliEntry,
+        installDir,
+        distribution: channel === "nightly" ? ("nightly" as const) : ("stable" as const),
+        computerCandidates: [computerBin],
+      };
+    };
+    const options = { stable: optionsFor("stable"), nightly: optionsFor("nightly") };
+    const targets = {
+      stable: join(installDir, "ramulus-computer.cmd"),
+      nightly: join(installDir, "ramulus-computer-nightly.cmd"),
+    };
+
+    for (const channel of ["nightly", "stable"] as const) {
+      const installed = installCliToPath(options[channel]);
+      expect(installed.ok).toBe(true);
+      expect(installed.status.computer.command).toBe(
+        channel === "nightly" ? "ramulus-computer-nightly" : "ramulus-computer",
+      );
+      expect(installed.status.computer.targetPath).toBe(targets[channel]);
+      expect(readFileSync(targets[channel], "utf8")).toContain(
+        `ramulus-managed-computer-shim:${channel === "nightly" ? "nightly" : "official"}`,
+      );
+    }
+
+    const stableWrapper = readFileSync(targets.stable, "utf8");
+    const nightlyWrapper = readFileSync(targets.nightly, "utf8");
+    expect(stableWrapper).toContain(options.stable.computerCandidates[0]!);
+    expect(nightlyWrapper).toContain(options.nightly.computerCandidates[0]!);
+
+    const oldNightlyBin = join(
+      root,
+      "previous",
+      "Ramulus Nightly.app",
+      "Contents",
+      "Resources",
+      "bin",
+      "ramulus-computer.exe",
+    );
+    mkdirSync(join(root, "previous", "Ramulus Nightly.app", "Contents", "Resources", "bin"), { recursive: true });
+    writeFileSync(oldNightlyBin, "old nightly binary\n");
+    writeFileSync(targets.nightly, `@echo off\r\nREM ${CLI_SHIM_MARKER}\r\n"${oldNightlyBin}" %*\r\n`);
+    const repaired = reconcileManagedCliShims(options.nightly);
+    expect(repaired.reconciled).toContain("ramulus-computer-nightly");
+    expect(readFileSync(targets.nightly, "utf8")).toContain(options.nightly.computerCandidates[0]!);
+    expect(readFileSync(targets.stable, "utf8")).toBe(stableWrapper);
+
+    uninstallCliFromPath(options.nightly);
+    expect(existsSync(targets.nightly)).toBe(false);
+    expect(readFileSync(targets.stable, "utf8")).toBe(stableWrapper);
+  });
+
+  it.skipIf(process.platform === "win32")("preserves unknown and legacy other-channel Computer links", () => {
+    const root = makeTmp("ramulus-computer-legacy-conflict-");
+    const home = join(root, "home");
+    const installDir = join(root, "shared-bin");
+    const stableResources = join(root, "Ramulus.app", "Contents", "Resources");
+    const nightlyResources = join(root, "Ramulus Nightly.app", "Contents", "Resources");
+    const stableCliEntry = join(stableResources, "cli", "main.mjs");
+    const stableComputer = join(stableResources, "bin", "ramulus-computer");
+    const nightlyComputer = join(nightlyResources, "bin", "ramulus-computer");
+    mkdirSync(join(stableResources, "cli"), { recursive: true });
+    mkdirSync(join(stableResources, "bin"), { recursive: true });
+    mkdirSync(join(nightlyResources, "bin"), { recursive: true });
+    mkdirSync(installDir, { recursive: true });
+    writeFileSync(stableCliEntry, "console.log('stable');\n");
+    writeFileSync(stableComputer, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(nightlyComputer, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    chmodSync(stableComputer, 0o755);
+    chmodSync(nightlyComputer, 0o755);
+    const stableOptions = {
+      dataDir: join(root, "stable-data"),
+      home,
+      env: { HOME: home, PATH: `${installDir}:/usr/bin:/bin` },
+      platform: process.platform,
+      cliEntry: stableCliEntry,
+      installDir,
+      distribution: "stable" as const,
+      computerCandidates: [stableComputer],
+    };
+
+    const computerTarget = join(installDir, "ramulus-computer");
+    symlinkSync(nightlyComputer, computerTarget);
+    const legacyStatus = inspectCliInstallStatus(stableOptions);
+    expect(legacyStatus.computer.status).toBe("conflict");
+    expect(legacyStatus.computer.managedByRamulus).toBe(false);
+    expect(legacyStatus.computer.detail).toContain("nightly");
+    expect(reconcileManagedCliShims(stableOptions).reconciled).not.toContain("ramulus-computer");
+
+    const forced = installCliToPath(stableOptions, { force: true });
+    expect(forced.ok).toBe(true);
+    expect(forced.message).toContain("kept existing");
+    expect(readlinkSync(computerTarget)).toBe(nightlyComputer);
+    uninstallCliFromPath(stableOptions);
+    expect(readlinkSync(computerTarget)).toBe(nightlyComputer);
+
+    const unknownComputer = join(root, "custom", "ramulus-computer");
+    mkdirSync(join(root, "custom"), { recursive: true });
+    writeFileSync(unknownComputer, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    chmodSync(unknownComputer, 0o755);
+    rmSync(computerTarget);
+    symlinkSync(unknownComputer, computerTarget);
+    const unknownStatus = inspectCliInstallStatus(stableOptions);
+    expect(unknownStatus.computer.status).toBe("conflict");
+    expect(unknownStatus.computer.managedByRamulus).toBe(false);
+    expect(reconcileManagedCliShims(stableOptions).reconciled).toEqual([]);
+    const preserved = installCliToPath(stableOptions);
+    expect(preserved.ok).toBe(true);
+    expect(preserved.message).toContain("kept existing");
+    expect(readlinkSync(computerTarget)).toBe(unknownComputer);
+    uninstallCliFromPath(stableOptions);
+    expect(readlinkSync(computerTarget)).toBe(unknownComputer);
   });
 });

@@ -181,6 +181,19 @@ describe("Local Host diagnostics and fast recovery", () => {
     }, 30);
     cleanupFns.push(() => clearInterval(releaseGate));
 
+    const nightControl = createLocalHostControl(
+      entry,
+      makeTestEnv(makeTempHome("night-recovery-"), {
+        RAMULUS_DISTRIBUTION: "nightly",
+      }),
+      { defaultBaseUrl: sharedUrl },
+    );
+    const nightDiag = await nightControl.diagnose();
+    expect(nightDiag.diagnostics?.issue).toBe("port_conflict_ramulus");
+    expect(nightDiag.diagnostics?.recoveryOptions.map((o) => o.strategy)).toEqual(["switch_port"]);
+    expect((await nightControl.recover({ strategy: "takeover_port" })).ok).toBe(false);
+    expect((await controlA.status()).connection).toBe("connected");
+
     // Create homeB targeting the same sharedPort (unpinned defaultUrl so switch_port & takeover_port are both available).
     const homeB = makeTempHome("ramulus-home-b-");
     const envB = makeTestEnv(homeB);
@@ -216,6 +229,30 @@ describe("Local Host diagnostics and fast recovery", () => {
     expect(taken.baseUrl).toBe(sharedUrl);
     expect(taken.status.connection).toBe("connected");
     expect(taken.status.state).toBe("running");
+  });
+
+  it("keeps the Nightly supervisor running when an official client requests its port", {
+    timeout: 30_000,
+  }, async () => {
+    const url = `http://127.0.0.1:${await reserveEphemeralPort()}`;
+    const home = makeTempHome("night-owner-");
+    const owner = createLocalHostControl(
+      entry,
+      makeTestEnv(home, { RAMULUS_HOST_URL: url, RAMULUS_DISTRIBUTION: "nightly" }),
+    );
+    const op = await owner.bootstrap();
+    expect(op).not.toBeNull();
+    await expect.poll(async () => (await owner.operation(op!.id))?.outcome, { timeout: 10_000 }).toBe("complete");
+    const official = createLocalHostControl(entry, makeTestEnv(makeTempHome("official-recovery-")), {
+      defaultBaseUrl: url,
+    });
+    const { diagnostics } = await official.diagnose();
+    expect(diagnostics?.issue).toBe("port_conflict_ramulus");
+    expect(diagnostics?.recoveryOptions.map((o) => o.strategy)).toEqual(["switch_port"]);
+    const expectedPid = diagnostics?.occupant?.supervisorPid;
+    if (!expectedPid) throw new Error("Missing Nightly supervisor PID");
+    expect((await official.recover({ strategy: "takeover_port", expectedPid })).ok).toBe(false);
+    expect((await owner.status()).connection).toBe("connected");
   });
 
   it("resets stuck cleanup_failed state via reset_and_start while preserving settled receipts", {

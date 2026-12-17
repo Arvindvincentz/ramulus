@@ -1,86 +1,38 @@
 name: Nightly CI Alert
 
 on:
+  schedule:
+    - cron: "0 0 * * *"
   workflow_run:
-    workflows: ["Nightly"]
+    workflows: ["Nightly", "Nightly Build"]
     types: [completed]
 
 permissions:
-  actions: read
+  actions: write
+  contents: read
   issues: write
 
 jobs:
   notify:
-    name: Track nightly CI status
-    if: github.repository == 'ramulus-ai/ramulus' && github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+    name: Track verified nightly status
+    if: >-
+      github.repository == 'ramulus-ai/ramulus' &&
+      (github.event_name == 'schedule' || github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Open, update, or resolve nightly failure issue
+      - name: Check out trusted main workflow helpers
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Update regression recovery alert and 14-day operating status
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-          RUN_EVENT: ${{ github.event.workflow_run.event }}
-          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          title="Nightly CI failed"
-          label="ci-nightly"
-          existing=$(gh issue list --repo "$REPO" --state open --label "$label" --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
-
-          if [[ "$RUN_CONCLUSION" == "success" ]]; then
-            if [[ -n "$existing" ]]; then
-              gh issue comment "$existing" --repo "$REPO" \
-                --body "Nightly CI recovered on \`${RUN_SHA:0:12}\` (\`${RUN_EVENT}\`): $RUN_URL"
-              gh issue close "$existing" --repo "$REPO" --reason completed
-            fi
-            exit 0
-          fi
-
-          gh label create "$label" --repo "$REPO" --color "d93f0b" \
-            --description "Automated alert for nightly CI failures" --force >/dev/null 2>&1 || true
-
-          jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100")
-          code_failures=$(printf '%s' "$jobs_json" | jq -r '
-            [.jobs[]
-              | select(.name != "Nightly gate" and .conclusion != "success" and .conclusion != "skipped" and .conclusion != null)
-              | select((.conclusion == "cancelled" and ((.runner_id // 0) == 0) and ((.steps // []) | length == 0)) | not)
-              | "- \(.name) (`\(.conclusion)`): \(.html_url)"] | join("\n")')
-          infra_abandoned=$(printf '%s' "$jobs_json" | jq -r '
-            [.jobs[]
-              | select(.conclusion == "cancelled" and ((.runner_id // 0) == 0) and ((.steps // []) | length == 0))
-              | "- \(.name) (`cancelled`, runner not acquired): \(.html_url)"] | join("\n")')
-
-          cause_note=""
-          if [[ -z "$code_failures" && -n "$infra_abandoned" ]]; then
-            cause_note=$'\n> **Diagnosis:** Every executed code job passed; Nightly failed only because a GitHub-hosted runner was not acquired in time (`infra-capacity`). Re-running failed jobs is safe.\n'
-          fi
-
-          sections=""
-          if [[ -n "$code_failures" ]]; then
-            sections+=$'\n### Failed checks\n'"${code_failures}"$'\n'
-          fi
-          if [[ -n "$infra_abandoned" ]]; then
-            sections+=$'\n### Runner capacity / unacquired jobs\n'"${infra_abandoned}"$'\n'
-          fi
-          if [[ -z "$sections" ]]; then
-            sections=$'\n### Details\n- Inspect run: '"${RUN_URL}"$'\n'
-          fi
-
-          body=$(cat <<EOF
-          Nightly CI (\`${RUN_EVENT}\`) finished with **${RUN_CONCLUSION}** on \`${RUN_SHA:0:12}\`.
-
-          - Run: ${RUN_URL}
-          - Commit: \`${RUN_SHA}\`
-          ${cause_note}${sections}
-          EOF
-          )
-
-          if [[ -n "$existing" ]]; then
-            gh issue comment "$existing" --repo "$REPO" --body "$body"
-          else
-            gh issue create --repo "$REPO" --title "$title" --label "$label" --body "$body"
-          fi
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: node scripts/ci/nightly-alert.mjs

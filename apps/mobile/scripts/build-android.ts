@@ -8,13 +8,15 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseNightlyVersionCode } from "../src/build-metadata.ts";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const mobileDir = resolve(scriptDir, "..");
 const androidDir = resolve(mobileDir, "android");
 
 const args = process.argv.slice(2);
-const isRelease = args.includes("--release");
+const isNightly = args.includes("--nightly");
+const isRelease = args.includes("--release") || isNightly;
 const splitAbi = args.includes("--split-abi");
 const skipWebBuild = args.includes("--skip-web-build");
 const outDirFlagIdx = args.indexOf("--out-dir");
@@ -31,7 +33,7 @@ function run(cmd: string, cmdArgs: string[], cwd: string, extraEnv?: Record<stri
 }
 
 function resolveBuildSha(): string {
-  const envSha = process.env.VITE_RAMULUS_BUILD_SHA?.trim();
+  const envSha = process.env.RAMULUS_BUILD_SHA?.trim() || process.env.VITE_RAMULUS_BUILD_SHA?.trim();
   if (envSha) return envSha;
   try {
     const sha = execFileSync("git", ["rev-parse", "--short=7", "HEAD"], {
@@ -129,23 +131,60 @@ function findBuiltApks(variantDir: string): string[] {
 }
 
 const buildSha = resolveBuildSha();
-const buildTime = process.env.VITE_RAMULUS_BUILD_TIME?.trim() || new Date().toISOString();
-const variant = isRelease ? "release" : "debug";
+const releaseVersion = process.env.RAMULUS_RELEASE_VERSION?.trim() || process.env.VITE_RAMULUS_RELEASE_VERSION?.trim();
+const buildDate =
+  process.env.RAMULUS_BUILD_DATE?.trim() ||
+  process.env.VITE_RAMULUS_BUILD_DATE?.trim() ||
+  process.env.VITE_RAMULUS_BUILD_TIME?.trim() ||
+  new Date().toISOString();
+const releaseSummary =
+  process.env.RAMULUS_RELEASE_SUMMARY?.trim() || process.env.VITE_RAMULUS_RELEASE_SUMMARY?.trim() || "";
+const variant = isNightly ? "nightly" : isRelease ? "release" : "debug";
 
-console.log(`[mobile:android] Variant: ${variant} | SHA: ${buildSha} | Built at: ${buildTime}`);
+if (isNightly) {
+  if (process.env.RAMULUS_DISTRIBUTION !== "nightly" || process.env.VITE_RAMULUS_DISTRIBUTION !== "nightly") {
+    throw new Error("Nightly Android builds require RAMULUS_DISTRIBUTION and VITE_RAMULUS_DISTRIBUTION=nightly.");
+  }
+  if (!releaseVersion) throw new Error("Nightly Android builds require RAMULUS_RELEASE_VERSION.");
+  if (!/^[0-9a-f]{40}$/.test(buildSha)) throw new Error("Nightly Android builds require a full lowercase Git SHA.");
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(buildDate) || Number.isNaN(Date.parse(buildDate))) {
+    throw new Error("Nightly Android builds require an ISO UTC RAMULUS_BUILD_DATE.");
+  }
+  if (!releaseSummary || /[\r\n]/.test(releaseSummary)) {
+    throw new Error("Nightly Android builds require a non-empty, single-line RAMULUS_RELEASE_SUMMARY.");
+  }
+  if (splitAbi) throw new Error("Nightly Android artifacts must use a single universal APK.");
+  parseNightlyVersionCode(releaseVersion);
+}
+
+console.log(`[mobile:android] Variant: ${variant} | SHA: ${buildSha} | Built at: ${buildDate}`);
 
 if (!skipWebBuild) {
   run("pnpm", ["run", "build"], mobileDir, {
     VITE_RAMULUS_BUILD_SHA: buildSha,
-    VITE_RAMULUS_BUILD_TIME: buildTime,
+    VITE_RAMULUS_BUILD_DATE: buildDate,
+    VITE_RAMULUS_BUILD_TIME: buildDate,
+    ...(isNightly
+      ? {
+          RAMULUS_DISTRIBUTION: "nightly",
+          RAMULUS_RELEASE_VERSION: releaseVersion ?? "",
+          RAMULUS_BUILD_SHA: buildSha,
+          RAMULUS_BUILD_DATE: buildDate,
+          RAMULUS_RELEASE_SUMMARY: releaseSummary,
+          VITE_RAMULUS_DISTRIBUTION: "nightly",
+          VITE_RAMULUS_RELEASE_VERSION: releaseVersion ?? "",
+          VITE_RAMULUS_RELEASE_SUMMARY: releaseSummary,
+        }
+      : {}),
   });
 }
 
 run("pnpm", ["exec", "cap", "sync", "android"], mobileDir);
 
 const gradleCmd = resolveGradleCommand();
-const gradleTask = isRelease ? "assembleRelease" : "assembleDebug";
+const gradleTask = isNightly ? "assembleNightlyRelease" : isRelease ? "assembleRelease" : "assembleDebug";
 const gradleArgs = [gradleTask, "--no-daemon"];
+if (isNightly) gradleArgs.push("-PramulusDistribution=nightly");
 if (splitAbi) {
   gradleArgs.push("-PsplitAbi=true");
 }
@@ -164,7 +203,9 @@ if (androidHome) {
 
 run(gradleCmd, gradleArgs, androidDir, gradleEnv);
 
-const apkDir = join(androidDir, "app", "build", "outputs", "apk", variant);
+const apkDir = isNightly
+  ? join(androidDir, "app", "build", "outputs", "apk", "nightly", "release")
+  : join(androidDir, "app", "build", "outputs", "apk", variant);
 const apks = findBuiltApks(apkDir);
 if (apks.length === 0) {
   throw new Error(`No APK produced under ${apkDir}`);
@@ -177,8 +218,11 @@ for (const apkPath of apks) {
   if (outDir) {
     mkdirSync(outDir, { recursive: true });
     const suffix = apks.length > 1 ? `-${apkPath.split("/").at(-1)}` : `-${variant}.apk`;
-    const targetName =
-      apks.length > 1 ? `Ramulus-Android-${buildSha}${suffix}` : `Ramulus-Android-${buildSha}-${variant}.apk`;
+    const targetName = isNightly
+      ? `Ramulus-Nightly-${releaseVersion}-android.apk`
+      : apks.length > 1
+        ? `Ramulus-Android-${buildSha}${suffix}`
+        : `Ramulus-Android-${buildSha}-${variant}.apk`;
     const dest = join(outDir, targetName);
     copyFileSync(apkPath, dest);
     console.log(`[mobile:android] Exported APK: ${dest} (${sizeMb} MB)`);

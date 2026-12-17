@@ -3328,7 +3328,12 @@ export function createApp(
     if (!isJson(c)) return fail(c, 400, "bad_request", "Request must be JSON");
     const body = UserPreferencesPatch.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Invalid preferences patch format");
-    const saved = repo.write(() => repo.patchUserPreferences(body.data));
+    const saved = repo.write(() => {
+      const { baseRevision } = body.data;
+      if (baseRevision !== undefined && (repo.userPreferences()?.revision ?? 0) !== baseRevision) return null;
+      return repo.patchUserPreferences(body.data);
+    });
+    if (!saved) return fail(c, 409, "preferences_changed", "Review the newer preferences before syncing");
     invalidateSnapshotCache();
     c.header("cache-control", "no-store");
     return c.json(saved);

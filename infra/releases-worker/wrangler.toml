@@ -10,6 +10,12 @@ routes = [
 binding = "RELEASES_KV"
 id = "2d14070d6a3145c29da2c3979ccb8a4a"
 
+# Enable after provisioning a private, dedicated Nightly bucket. Keep direct
+# public bucket access disabled so pending and withdrawn files stay private.
+# [[r2_buckets]]
+# binding = "NIGHTLY_R2"
+# bucket_name = "ramulus-nightly"
+
 # Optional future phase: bind an R2 bucket to stream `/v<version>/<file>` binaries with zero egress.
 # [[r2_buckets]]
 # binding = "RELEASES_R2"

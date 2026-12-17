@@ -27,7 +27,11 @@ const BACKGROUND_SUSPEND_MS = 25_000;
 
 const webUpdates =
   import.meta.env.PROD && window.isSecureContext && "serviceWorker" in navigator
-    ? createWebUpdates(navigator.serviceWorker, () => window.location.reload())
+    ? createWebUpdates(
+        navigator.serviceWorker,
+        () => window.location.reload(),
+        import.meta.env.VITE_RAMULUS_DISTRIBUTION === "nightly" ? "nightly" : undefined,
+      )
     : null;
 
 interface WebLaunchIntent {
@@ -249,6 +253,7 @@ function startWebWorkbench(
     ...(webRelease ? { webRelease } : {}),
     ...(webUpdates ? { webUpdates: webUpdates.updates } : {}),
   };
+  if (platform.distribution === "nightly") document.title = "Ramulus Nightly";
   if (remoteMode.remote) {
     platform.webApp = createWebAppInstallation(window);
     let disposed = false;
@@ -278,7 +283,7 @@ function startWebWorkbench(
   } else {
     const pairing = pairCodeFromLocation(location);
     const client = createHostClient({ baseUrl: "" });
-    platform.webApp = createWebAppInstallation(window, client.deviceAccess);
+    platform.webApp = createWebAppInstallation(window, client.deviceAccess, platform.distribution);
     const store = createHostStore(client, pairedCache(client, location.origin, Boolean(pairing)));
     // PairRoute starts the store after the cookie exchange. Do not read a previous
     // identity's cache or prefetch its saved target while pairing is in progress.

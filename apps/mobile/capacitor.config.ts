@@ -4,9 +4,11 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 import { KeyboardResize } from "@capacitor/keyboard";
 
+const nightlyBuild = process.env.RAMULUS_DISTRIBUTION === "nightly";
+
 const config: CapacitorConfig = {
-  appId: "dev.ramulus.mobile",
-  appName: "Ramulus",
+  appId: nightlyBuild ? "dev.ramulus.mobile.nightly" : "dev.ramulus.mobile",
+  appName: nightlyBuild ? "Ramulus Nightly" : "Ramulus",
   webDir: "dist",
   // Omit static backgroundColor so Android inherits values/styles.xml (#FFFFFF) & values-night/styles.xml (#18191E)
   // and iOS inherits LaunchCanvas / UIColor.systemBackground before RamulusNativeChrome paints the active palette.

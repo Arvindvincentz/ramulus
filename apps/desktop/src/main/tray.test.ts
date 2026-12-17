@@ -245,6 +245,29 @@ describe("Desktop tray controller visual state", () => {
     expect(html).toContain("visibilitychange");
   });
 
+  it("shows the isolated Nightly identity in the tray panel and menu", () => {
+    const html = buildTrayPanelHtml({
+      dark: false,
+      nonce: "test-nonce",
+      transparent: false,
+      productName: `Ramulus <Nightly>`,
+    });
+    expect(html).toContain("<title>Ramulus &lt;Nightly&gt;</title>");
+    expect(html).toContain('data-product-name="Ramulus &lt;Nightly&gt;"');
+    expect(html).toContain('(document.documentElement.dataset.productName || "Ramulus") + " v" + ver');
+
+    const menu = buildTrayMenuTemplate({
+      pendingCount: 0,
+      productName: "Ramulus Nightly",
+      onQuickEntry: vi.fn(),
+      onOpenMainWindow: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onCheckForUpdates: vi.fn(),
+      onQuit: vi.fn(),
+    });
+    expect(menu.at(-1)?.label).toBe("Quit Ramulus Nightly Desktop");
+  });
+
   it("sets skipTransformProcessType on macOS tray popover so Electron never hides the Dock icon", () => {
     mockTrayPanelWin.setVisibleOnAllWorkspaces.mockClear();
     const panel = createTrayPanelController({

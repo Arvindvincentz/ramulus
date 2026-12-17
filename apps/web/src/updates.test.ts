@@ -33,10 +33,19 @@ it("reads the installed document without accepting malformed release metadata", 
   }
 });
 
-function worker(id: string, state: ServiceWorkerState = "installed") {
+function worker(id: string, state: ServiceWorkerState = "installed", channel?: "stable" | "beta" | "nightly") {
   const postMessage = vi.fn((data: { type: string }, ports?: MessagePort[]) => {
     if (data.type === "ramulus:update-info") {
-      ports?.[0]?.postMessage({ id, release: { version: "1.2.3", summary: "Fix reconnection", important: true } });
+      ports?.[0]?.postMessage({
+        id,
+        release: {
+          version: "1.2.3",
+          summary: "Fix reconnection",
+          important: true,
+          ...(channel ? { channel } : {}),
+          ...(channel === "nightly" ? { revision: "a".repeat(40) } : {}),
+        },
+      });
     }
   });
   return Object.assign(new EventTarget(), { postMessage, state });
@@ -44,7 +53,7 @@ function worker(id: string, state: ServiceWorkerState = "installed") {
 
 const disposers: (() => void)[] = [];
 
-function harness(waiting: ReturnType<typeof worker> | null = null) {
+function harness(waiting: ReturnType<typeof worker> | null = null, expectedDistribution?: "nightly") {
   const registration = Object.assign(new EventTarget(), {
     waiting,
     installing: null as ReturnType<typeof worker> | null,
@@ -52,11 +61,15 @@ function harness(waiting: ReturnType<typeof worker> | null = null) {
   });
   const registerSpy = vi.fn(async () => registration);
   const workers = Object.assign(new EventTarget(), {
-    controller: worker("old", "activated") as ReturnType<typeof worker> | null,
+    controller: worker("old", "activated", expectedDistribution) as ReturnType<typeof worker> | null,
     register: registerSpy,
   });
   const reload = vi.fn();
-  const { updates, register, dispose } = createWebUpdates(workers as unknown as ServiceWorkerContainer, reload);
+  const { updates, register, dispose } = createWebUpdates(
+    workers as unknown as ServiceWorkerContainer,
+    reload,
+    expectedDistribution,
+  );
   disposers.push(dispose);
   function activate() {
     if (!registration.waiting) throw new Error("Missing worker");
@@ -68,10 +81,14 @@ function harness(waiting: ReturnType<typeof worker> | null = null) {
   return { updates, reload, registration, workers, registerSpy, activate, register, dispose };
 }
 
-async function setup(waiting: ReturnType<typeof worker> | null = worker("first")) {
-  const test = harness(waiting);
+async function setup(
+  waiting: ReturnType<typeof worker> | null = worker("first"),
+  expectedDistribution?: "nightly",
+  expectedState: "ready" | "checkFailed" = "ready",
+) {
+  const test = harness(waiting, expectedDistribution);
   await test.register();
-  if (waiting) await vi.waitFor(() => expect(test.updates.getState().state).toBe("ready"));
+  if (waiting) await vi.waitFor(() => expect(test.updates.getState().state).toBe(expectedState));
   return test;
 }
 
@@ -127,6 +144,29 @@ describe("Web updates", () => {
       const { updates } = await setup(next);
       expect(updates.getState().release?.hosted).toEqual(important ? undefined : hosted);
     }
+  });
+
+  it("does not offer a Stable service worker as an update to the Nightly PWA", async () => {
+    const { updates, reload } = await setup(worker("stable", "installed", "stable"), "nightly", "checkFailed");
+    expect(updates.getState().state).toBe("checkFailed");
+    expect(updates.getState().release).toBeUndefined();
+    updates.apply(() => true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("does not offer a Nightly service worker as an update to the official PWA", async () => {
+    const { updates, reload } = await setup(worker("nightly", "installed", "nightly"), undefined, "checkFailed");
+    expect(updates.getState().state).toBe("checkFailed");
+    expect(updates.getState().release).toBeUndefined();
+    updates.apply(() => true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("offers Nightly updates to the Nightly PWA", async () => {
+    const { updates } = await setup(worker("nightly", "installed", "nightly"), "nightly");
+    expect(updates.getState().state).toBe("ready");
+    expect(updates.getState().release?.channel).toBe("nightly");
+    expect(updates.getState().release?.revision).toBe("a".repeat(40));
   });
 
   it("rechecks dirty edits when control changes and supports refreshing an already activated tab", async () => {

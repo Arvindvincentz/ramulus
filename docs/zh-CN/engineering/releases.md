@@ -1,6 +1,6 @@
 # 发版与应用更新
 
-[English](../../en/engineering/releases.md) · [文档](../index.md) · [验证](verification.md)
+[English](../../en/engineering/releases.md) · [文档](../index.md) · [验证](verification.md) · [Nightly 构建与更新](nightly-builds.md)
 
 编码 Agent 使用 [ramulus-release](../../../.agents/skills/ramulus-release/SKILL.md) 区分只读就绪检查、无签名排演、Draft 候选构建与需要人类拍板的正式公开操作。
 

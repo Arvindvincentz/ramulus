@@ -15,6 +15,49 @@ function fromB64Url(value: string): Uint8Array<ArrayBuffer> {
 }
 
 describe("createCloudClient & claimCloudHost", () => {
+  it.each([undefined, "nightly"] as const)(
+    "keeps every vault operation and usage query in the %s scope on unsupported servers",
+    async (distribution) => {
+      const seen: string[] = [];
+      const client = createCloudClient({
+        ...(distribution ? { distribution } : {}),
+        fetch: async (input, init) => {
+          seen.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname}`);
+          return Response.json({ error: { code: "not_found", message: "Unsupported API" } }, { status: 404 });
+        },
+      });
+      const token = "local-fixture";
+      const operations = [
+        client.getSyncVault(token),
+        client.putSyncVault(token, { kdfSalt: "salt", kdfIterations: 310000, keyCheck: "check" }),
+        client.pullSync(token, { namespace: "preferences" }),
+        client.pushSync(token, [], undefined, 1),
+        client.clearSync(token, true, undefined, 1),
+        client.startVaultHandoff(token, "{}"),
+        client.lookupVaultHandoff(token, "000000"),
+        client.approveVaultHandoff(token, "000000", "sealed"),
+        client.pollVaultHandoff(token, "device"),
+        client.getBillingStatus(token),
+      ];
+      for (const result of await Promise.allSettled(operations)) expect(result.status).toBe("rejected");
+      const base = distribution ? "/v1/nightly" : "/v1";
+      expect(seen).toEqual(
+        [
+          "GET /sync/vault",
+          "PUT /sync/vault",
+          "GET /sync/pull",
+          "POST /sync/push",
+          "DELETE /sync",
+          "POST /sync/handoff/start",
+          "POST /sync/handoff/lookup",
+          "POST /sync/handoff/approve",
+          "GET /sync/handoff/device",
+          "GET /billing/status",
+        ].map((route) => route.replace("/", `${base}/`)),
+      );
+    },
+  );
+
   it("prepares PKCE S256 OAuth URLs, exchanges codes, verifies Email OTP, handles Device Flow, and deletes account", async () => {
     const now = Date.now();
     const user = {

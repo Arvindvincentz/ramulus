@@ -12,8 +12,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { releaseVersion } from "../../release-version.mjs";
-import { target } from "./start.mjs";
+import { buildVersion } from "../../release-version.mjs";
+import { standaloneIdentity, target } from "./start.mjs";
 
 const read = (file) => readFileSync(file, "utf8").trim();
 const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -73,7 +73,7 @@ export function verifyInputs(host, runtime, arch) {
 export function portable(out, version, runtime) {
   const platform = target();
   if (platform?.libc?.[0] !== "glibc") throw new Error("Build on the target Linux glibc runner");
-  releaseVersion(`v${version}`);
+  buildVersion(version);
   const stem = `ramulus-ai-host-linux-${process.arch}-gnu-${version}`;
   const host = join(out, `${stem}.tgz`);
   verifyInputs(host, runtime, process.arch);
@@ -81,7 +81,8 @@ export function portable(out, version, runtime) {
   const file = join(out, name);
   if (existsSync(file) || existsSync(`${file}.sha256`)) throw new Error("Portable archive already exists");
   const stage = mkdtempSync(join(out, ".portable-"));
-  const dir = join(stage, "ramulus-host");
+  const { bin } = standaloneIdentity(version);
+  const dir = join(stage, bin);
   try {
     mkdirSync(dir);
     const tar = (...args) => execFileSync("tar", args, { cwd: dir, timeout: 180000 });
@@ -109,9 +110,9 @@ export function portable(out, version, runtime) {
       writeFileSync(join(dir, "bin", command), npmLauncher(command), { mode: 0o755, flag: "wx" });
     }
     for (const tool of ["uv", "uvx", "rg"]) symlinkSync(`../runtimes/bin/${tool}`, join(dir, "bin", tool));
-    writeFileSync(join(dir, "ramulus-host"), launcher, { mode: 0o755, flag: "wx" });
-    writeFileSync(join(dir, "ramulus-host.service"), unit, { flag: "wx" });
-    tar("-czf", file, "--owner=0", "--group=0", "-C", stage, "ramulus-host");
+    writeFileSync(join(dir, bin), launcher, { mode: 0o755, flag: "wx" });
+    writeFileSync(join(dir, `${bin}.service`), unit.replaceAll("ramulus-host", bin), { flag: "wx" });
+    tar("-czf", file, "--owner=0", "--group=0", "-C", stage, bin);
     const checksum = `${hash(file)}  ${name}`;
     writeFileSync(`${file}.sha256`, `${checksum}\n`, { flag: "wx" });
     console.log(checksum);

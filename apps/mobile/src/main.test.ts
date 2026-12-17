@@ -2,6 +2,7 @@ import { Capacitor } from "@capacitor/core";
 import { type HostBindingsDocument, hostProofPayload } from "@ramulus/core";
 import { saveClientFile } from "@ramulus/workbench-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MobileNightlyBuildMetadata } from "./build-metadata.ts";
 import {
   createMobileBindingsStorage,
   createMobileHaptics,
@@ -82,6 +83,7 @@ describe("@ramulus/mobile", () => {
   afterEach(() => {
     setCapacitorPlugins(undefined);
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   describe("syncMobileSystemChrome & syncMobileStatusBar", () => {
@@ -224,6 +226,16 @@ describe("@ramulus/mobile", () => {
         url: "ramulus://pair#code-123",
         pairCode: "code-123",
       });
+      expect(parseMobileDeepLink("ramulus-nightly://pair#nightly-code", "nightly")).toEqual({
+        url: "ramulus-nightly://pair#nightly-code",
+        pairCode: "nightly-code",
+      });
+      expect(parseMobileDeepLink("ramulus-nightly://pair#wrong-channel")).toEqual({
+        url: "ramulus-nightly://pair#wrong-channel",
+      });
+      expect(parseMobileDeepLink("ramulus://pair#wrong-channel", "nightly")).toEqual({
+        url: "ramulus://pair#wrong-channel",
+      });
       expect(parseMobileDeepLink("ramulus://invite#eyJhIjoxfQ")).toEqual({
         url: "ramulus://invite#eyJhIjoxfQ",
         invite: "ramulus-invite:eyJhIjoxfQ",
@@ -261,6 +273,12 @@ describe("@ramulus/mobile", () => {
         url: "ramulus://host/host_alpha",
         hostId: "host_alpha",
       });
+      const nightlyUrl = "ramulus-nightly://auth/callback?code=rmc_demo&state=st_demo";
+      expect(parseMobileDeepLink(nightlyUrl, "nightly")).toMatchObject({
+        cloudAuthCode: "rmc_demo",
+        cloudAuthState: "st_demo",
+      });
+      expect(parseMobileDeepLink(nightlyUrl)).toEqual({ url: nightlyUrl });
       expect(parseMobileDeepLink("ramulus://auth/callback?code=rmc_mob_1&state=st_mob_2")).toEqual({
         url: "ramulus://auth/callback?code=rmc_mob_1&state=st_mob_2",
         cloudAuthCode: "rmc_mob_1",
@@ -675,6 +693,19 @@ describe("@ramulus/mobile", () => {
   });
 
   describe("createMobilePlatform", () => {
+    it("attaches Nightly build metadata when the Nightly Vite flags are set", () => {
+      vi.stubEnv("VITE_RAMULUS_DISTRIBUTION", "nightly");
+      vi.stubEnv("VITE_RAMULUS_BUILD_SHA", "a".repeat(40));
+      vi.stubEnv("VITE_RAMULUS_BUILD_DATE", "2026-12-18T02:30:00Z");
+      vi.stubEnv("VITE_RAMULUS_RELEASE_SUMMARY", "Android Nightly");
+
+      const platform = createMobilePlatform() as ReturnType<typeof createMobilePlatform> & MobileNightlyBuildMetadata;
+      expect(platform.distribution).toBe("nightly");
+      expect(platform.buildSha).toBe("a".repeat(40));
+      expect(platform.buildDate).toBe("2026-12-18T02:30:00Z");
+      expect(platform.buildSummary).toBe("Android Nightly");
+    });
+
     it("encodes large text in bounded UTF-8 writes without breaking a surrogate pair", async () => {
       const chunks: Buffer[] = [];
       const write = vi.fn(async ({ data, encoding }: { data: string; encoding: string }) => {

@@ -11,7 +11,7 @@ Exact versions are pinned in the `catalog` of [pnpm-workspace.yaml](../../../pnp
 | Package manager | pnpm 10.28.1 |
 | Monorepo | pnpm workspaces + Turbo 2.11.8 |
 | Type system | TypeScript 6.0.3; workspace type builds use the tsrs TypeScript 7 beta (`7.1.0-beta.tsrs5`) |
-| Build | Vite 7.3.7, electron-vite 5.0.0, esbuild 0.28.2 |
+| Build | Vite 7.3.8, electron-vite 5.0.0, esbuild 0.28.2 |
 | Lint / format / dead code | Biome 2.6.4 (with GritQL plugins in `lint/`, scoped React/Test domains, and type-aware rules) + Knip 6.51.1 |
 | Tests | Vitest 4.1.12, happy-dom 21.0.4, `@testing-library/react` 16.3.3, `node:test`, production-component fixtures |
 | Schema / validation | zod 4.6.7 |

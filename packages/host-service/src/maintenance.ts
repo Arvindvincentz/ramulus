@@ -7,7 +7,7 @@ import type {
   HostMaintenanceStatus as Status,
 } from "@ramulus/core";
 import { DESKTOP_HOST_PROTOCOL, type LocalHostBuild, type LocalHostOperation, type LocalHostStatus } from "./index.ts";
-import { checkRelease, type ReleaseAsset, ReleaseError } from "./maintenance-feed.ts";
+import { checkRelease, isNightlyHost, type ReleaseAsset, ReleaseError } from "./maintenance-feed.ts";
 import {
   type ActivityLimit,
   type MaintenanceConfirmation,
@@ -61,6 +61,7 @@ interface Preflight {
 
 export function compatibleTarget(config: ServiceConfig, check: Preflight | undefined, version: string) {
   return (
+    isNightlyHost(version) === (config.distribution === "nightly") &&
     check?.maintenanceProtocol === 1 &&
     check.releaseVersion === version &&
     (!config.desktopEntry || check.desktopHostProtocol === DESKTOP_HOST_PROTOCOL)
@@ -232,6 +233,8 @@ export class Maintenance {
   private async check(status: LocalHostStatus) {
     const { instance, candidate } = status;
     if (!instance || !candidate) throw new Error("No candidate");
+    if (isNightlyHost(instance.version) !== (this.service.config.distribution === "nightly"))
+      throw new ReleaseError("integrity");
     const revision = fileRevision(this.service.supervisor);
     const build = candidate.revision;
     let update: Status["update"] = null;

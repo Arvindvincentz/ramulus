@@ -23,10 +23,11 @@ import type {
 } from "./index.ts";
 import type { BuildSwitch } from "./maintenance-releases.ts";
 import { canonicalizeNodeExecutable } from "./node-path.ts";
-import { resolveRamulusHome } from "./paths.ts";
+import { type RamulusDistribution, ramulusHostPort, resolveRamulusPaths } from "./paths.ts";
 
 export interface ServiceConfig {
   home: string;
+  distribution?: RamulusDistribution;
   baseUrl: string;
   defaultBaseUrl?: string;
   pinnedByEnv?: boolean;
@@ -83,13 +84,18 @@ export function localConfig(
   env: NodeJS.ProcessEnv = process.env,
   options?: { defaultBaseUrl?: string },
 ): ServiceConfig {
-  const home = resolveRamulusHome(env);
-  const pinnedByEnv = Boolean(env.RAMULUS_HOST_URL || env.RAMULUS_HOST_PORT);
-  const port = env.RAMULUS_HOST_PORT ?? "4317";
-  const defaultBaseUrl = localUrl(env.RAMULUS_HOST_URL ?? options?.defaultBaseUrl ?? `http://127.0.0.1:${port}`);
+  const paths = resolveRamulusPaths(env);
+  const home = paths.home;
+  const envUrl = env.RAMULUS_HOST_URL?.trim();
+  const envPort = env.RAMULUS_HOST_PORT?.trim();
+  const pinnedByEnv = Boolean(envUrl || envPort);
+  const defaultBaseUrl = localUrl(
+    envUrl ?? options?.defaultBaseUrl ?? `http://127.0.0.1:${envPort || ramulusHostPort(paths.distribution)}`,
+  );
   const override = pinnedByEnv ? null : readListenOverride(home);
   return {
     home,
+    distribution: paths.distribution,
     baseUrl: override?.baseUrl ?? defaultBaseUrl,
     defaultBaseUrl,
     pinnedByEnv,
@@ -299,6 +305,7 @@ export function candidateBuild(config: ServiceConfig): LocalHostBuild | null {
 
 export interface Discovery {
   pid: number;
+  distribution?: RamulusDistribution;
   baseUrl: string;
   token: string;
   target: string;

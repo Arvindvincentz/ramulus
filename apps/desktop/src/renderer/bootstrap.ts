@@ -31,6 +31,10 @@ const PERIODIC_HEARTBEAT_STALE_MS = 25_000;
 const ROUTE_PRIORITY = { lan: 0, tailscale: 1, relay: 2 } as const;
 const MAX_PENDING_EVENTS = 32;
 
+function readBuildFlag(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
 // Native actions can arrive as a newly opened Workbench mounts its React listeners.
 function bufferNativeEvent<T>(subscribe?: (listener: (payload: T) => void) => () => void) {
   const pending: T[] = [];
@@ -315,8 +319,17 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
     })
     .catch(() => {});
 
+  const distribution = import.meta.env.VITE_RAMULUS_DISTRIBUTION === "nightly" ? "nightly" : undefined;
+  if (distribution) document.title = "Ramulus Nightly";
+  const buildSha = readBuildFlag(import.meta.env.VITE_RAMULUS_BUILD_SHA);
+  const buildDate = readBuildFlag(import.meta.env.VITE_RAMULUS_BUILD_DATE);
+  const buildSummary = readBuildFlag(import.meta.env.VITE_RAMULUS_BUILD_SUMMARY);
   const platform: WorkbenchPlatform = {
     kind: "desktop",
+    ...(distribution ? { distribution } : {}),
+    ...(buildSha ? { buildSha } : {}),
+    ...(buildDate ? { buildDate } : {}),
+    ...(buildSummary ? { buildSummary } : {}),
     pickFolder: bridge.pickFolder,
     pickFolders: bridge.pickFolders,
     openExternal: (url) => void bridge.openExternal(url).catch(console.error),

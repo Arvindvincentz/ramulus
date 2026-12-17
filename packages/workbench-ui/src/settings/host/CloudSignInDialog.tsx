@@ -52,8 +52,11 @@ export async function startCloudOAuthProvider(
 ): Promise<void> {
   const cloud =
     options.cloudClient ??
-    createCloudClient({ controlPlaneUrl: options.controlPlaneUrl ?? DEFAULT_CLOUD_CONTROL_PLANE_URL });
-  const redirectUri = oauthRedirectUriForPlatform(api.platform.kind);
+    createCloudClient({
+      controlPlaneUrl: options.controlPlaneUrl ?? DEFAULT_CLOUD_CONTROL_PLANE_URL,
+      ...(api.platform.distribution === "nightly" ? { distribution: "nightly" as const } : {}),
+    });
+  const redirectUri = oauthRedirectUriForPlatform(api.platform.kind, api.platform.distribution);
   const clientKind = api.platform.kind === "desktop" ? "desktop" : api.platform.kind === "mobile" ? "mobile" : "web";
   const pkce = await cloud.prepareOAuthPkce(provider, redirectUri, clientKind);
   savePendingOAuthPkce({
@@ -116,8 +119,13 @@ export function CloudSignInMethods({
   const controlPlaneUrl =
     acct.hostStatus?.controlPlaneUrl ?? providers?.controlPlaneUrl ?? DEFAULT_CLOUD_CONTROL_PLANE_URL;
   const cloud = useMemo(
-    () => injectedClient ?? createCloudClient({ controlPlaneUrl }),
-    [injectedClient, controlPlaneUrl],
+    () =>
+      injectedClient ??
+      createCloudClient({
+        controlPlaneUrl,
+        ...(api.platform.distribution === "nightly" ? { distribution: "nightly" as const } : {}),
+      }),
+    [api.platform.distribution, injectedClient, controlPlaneUrl],
   );
 
   useEffect(() => {

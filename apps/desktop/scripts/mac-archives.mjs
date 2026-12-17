@@ -3,9 +3,16 @@ import { lstatSync, mkdtempSync, readlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-export function inspectMacArchives(zip, dmg, inspect, execute = execFileSync, mountRoot = "/Volumes") {
+export function inspectMacArchives(
+  zip,
+  dmg,
+  inspect,
+  execute = execFileSync,
+  mountRoot = "/Volumes",
+  appName = "Ramulus",
+) {
   function inspectApp(directory) {
-    const app = join(directory, "Ramulus.app");
+    const app = join(directory, `${appName}.app`);
     if (!lstatSync(app).isDirectory()) throw new Error(`Expected application bundle at ${app}`);
     inspect(app);
   }
@@ -41,13 +48,21 @@ if (import.meta.main) {
   if (process.argv.length !== 4 || !zip.endsWith(".zip") || !dmg.endsWith(".dmg")) {
     throw new Error("Expected one Mac ZIP and one DMG");
   }
-  inspectMacArchives(zip, dmg, (app) => {
-    const contents = join(app, "Contents");
-    const args = [join(import.meta.dirname, "smoke-native.mjs"), join(contents, "Resources")];
-    execFileSync(join(contents, "MacOS/Ramulus"), args, {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-      stdio: "inherit",
-      timeout: 120_000,
-    });
-  });
+  const appName = process.env.RAMULUS_DISTRIBUTION === "nightly" ? "Ramulus Nightly" : "Ramulus";
+  inspectMacArchives(
+    zip,
+    dmg,
+    (app) => {
+      const contents = join(app, "Contents");
+      const args = [join(import.meta.dirname, "smoke-native.mjs"), join(contents, "Resources")];
+      execFileSync(join(contents, `MacOS/${appName}`), args, {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        stdio: "inherit",
+        timeout: 120_000,
+      });
+    },
+    execFileSync,
+    "/Volumes",
+    appName,
+  );
 }

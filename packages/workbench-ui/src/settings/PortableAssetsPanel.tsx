@@ -21,14 +21,23 @@ export function PortableAssetsPanel() {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<PortableTab>("workspace_blueprints");
-  const [snapshot, setSnapshot] = useState<PortableSyncSnapshot>(() => readPortableSyncSnapshot());
+  const [snapshot, setSnapshot] = useState<PortableSyncSnapshot>(() => readPortableSyncSnapshot(api.platform));
 
   useEffect(() => {
-    const refresh = () => setSnapshot(readPortableSyncSnapshot());
+    const refresh = () => setSnapshot(readPortableSyncSnapshot(api.platform));
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key.startsWith("ramulus.cloud.")) refresh();
+    };
     if (open) refresh();
+    window.addEventListener("storage", onStorage);
     window.addEventListener("ramulus:cloud-sync-updated", refresh);
-    return () => window.removeEventListener("ramulus:cloud-sync-updated", refresh);
-  }, [open]);
+    window.addEventListener("ramulus:cloud-auth-updated", refresh);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("ramulus:cloud-sync-updated", refresh);
+      window.removeEventListener("ramulus:cloud-auth-updated", refresh);
+    };
+  }, [open, api.platform]);
 
   const counts = useMemo(
     () => ({

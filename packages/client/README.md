@@ -22,6 +22,10 @@ The Voice API manages Host models for local offline speech-to-text (`transcribeV
 
 Client SDK: typed HTTP/SSE transport, direct/relay connections, commands, read models, projections, unified `ResourceCache`, local-first IndexedDB v2 caching, `ConnectionMonitor`, and receipt matching.
 
+The E2EE sync engine supports installation-scoped Nightly consent, category-filtered pulls with separate cursors, read-only first syncs, independent push authorization, and conflict confirmation tied to the exact remote version. With `distribution: "nightly"`, `createCloudClient` uses `/v1/nightly/sync` and `/v1/nightly/billing/status`. An unsupported server never redirects sync to the Stable/Beta vault. Nightly starts paused, preserves encrypted conflicts across restarts and requires upload consent before sending changes or deletion markers.
+
+Nightly pins the selected Host for preference reads and conditional writes. A PATCH carrying `baseRevision` cannot fall back to an unconditional PUT. A stale revision returns `409 preferences_changed`. The E2EE sync caller can recheck active consent before each pull, upload and conflict retry.
+
 `getUsageQuotas` reads account and subscription details for one Host. The Workbench caches the list for 30 seconds per Host and grant. Executor, profile and Vault events invalidate it.
 
 Does not perform authorized writes.

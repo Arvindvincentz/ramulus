@@ -1158,6 +1158,83 @@ function generateAndroidResources(): Record<string, string> {
   };
 }
 
+export function generateAndroidNightlyResources(): Record<string, string> {
+  const adaptiveD = subpathsToSvgD(transformSubpaths(BRANCH_SUBPATHS, ANDROID_ADAPTIVE, 1.08));
+  const moonD =
+    "M40.83 20.82 C41.28 20.75 41.54 21.24 41.27 21.58 A5.70 5.70 0 0 0 47.62 30.38 C48.08 30.22 48.40 30.76 48.09 31.12 A6.72 6.72 0 1 1 40.83 20.82Z";
+  const backgroundXml = `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="54" android:startY="0" android:endX="54" android:endY="108" android:type="linear">
+                <item android:offset="0.0" android:color="#FF191740" />
+                <item android:offset="0.42" android:color="#FF2B2D82" />
+                <item android:offset="0.76" android:color="#FF4A42B2" />
+                <item android:offset="1.0" android:color="#FF8373C6" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
+`;
+  const foregroundXml = `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="${adaptiveD}">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="34.56" android:startY="12.96" android:endX="77.76" android:endY="99.36" android:type="linear">
+                <item android:offset="0.0" android:color="#FFFFFE" />
+                <item android:offset="0.65" android:color="#FFF1FAFF" />
+                <item android:offset="1.0" android:color="#FFCAE9FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <group android:scaleX="1.08" android:scaleY="1.08" android:pivotX="0" android:pivotY="0">
+        <path android:pathData="${moonD}">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="41" android:startY="21" android:endX="48" android:endY="32" android:type="linear">
+                    <item android:offset="0.0" android:color="#FFFFF9D7" />
+                    <item android:offset="1.0" android:color="#FFFFDA93" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>
+`;
+  const monochromeXml = `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FF000000" android:pathData="${adaptiveD}" />
+    <group android:scaleX="1.08" android:scaleY="1.08" android:pivotX="0" android:pivotY="0">
+        <path android:fillColor="#FF000000" android:pathData="${moonD}" />
+    </group>
+</vector>
+`;
+  const colorsXml = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#191740</color>
+</resources>
+`;
+
+  return {
+    "drawable/ic_launcher_background.xml": backgroundXml,
+    "drawable/ic_launcher_foreground.xml": foregroundXml,
+    "drawable/ic_launcher_monochrome.xml": monochromeXml,
+    "values/ic_launcher_colors.xml": colorsXml,
+  };
+}
+
 // ── File output orchestration ─────────────────────────────────────────────────
 
 function writeOutput(filePath: string, data: Buffer | string): void {
@@ -1268,9 +1345,13 @@ export function generateAllMobileIcons(repoRoot: string): void {
     writeOutput(resolve(androidResDir, rel), xml);
   }
   const androidStatIconXml = generateAndroidNotificationSmallIconXml();
-  // apps/mobile/android/app/build.gradle includes ../../assets/android/res in res.srcDirs;
+  // apps/mobile/android/app/build.gradle includes ../../assets/android/res;
   // keep a single copy there so Gradle mergeDebugResources never hits duplicate resources.
   writeOutput(resolve(androidResDir, "drawable/ic_stat_ramulus.xml"), androidStatIconXml);
+  const nightlyAndroidResDir = resolve(mobileAssetsDir, "android/nightly-res");
+  for (const [rel, xml] of Object.entries(generateAndroidNightlyResources())) {
+    writeOutput(resolve(nightlyAndroidResDir, rel), xml);
+  }
 
   // 4. Web / H5 / Mobile PWA public icons (synced identically across apps/mobile/public and apps/web/public)
   const appleTouch = renderFullBleedAlabaster(180, IOS_FULL_BLEED);

@@ -48,15 +48,39 @@ export function useWebUpdateAttention() {
   );
 }
 
-export function ReleaseNotes({ version, hosted }: { version?: string; hosted?: HostedWebRelease | undefined }) {
+export function ReleaseNotes({
+  version,
+  hosted,
+  nightly,
+  currentSha,
+  targetSha,
+}: {
+  version?: string;
+  hosted?: HostedWebRelease | undefined;
+  nightly?: boolean;
+  currentSha?: string | undefined;
+  targetSha?: string | undefined;
+}) {
   const api = useShell();
   const t = useT();
   const tag = version && /^\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(version) && !version.startsWith("0.0.0") ? version : "";
-  const url = hosted
-    ? hosted.previous === hosted.revision
-      ? `${RAMULUS_URLS.github}/commit/${hosted.revision}`
-      : `${RAMULUS_URLS.github}/compare/${hosted.previous}...${hosted.revision}`
-    : RAMULUS_URLS.githubReleases + (tag ? `/tag/v${tag}` : "");
+  let url: string;
+  if (hosted) {
+    url =
+      hosted.previous === hosted.revision
+        ? `${RAMULUS_URLS.github}/commit/${hosted.revision}`
+        : `${RAMULUS_URLS.github}/compare/${hosted.previous}...${hosted.revision}`;
+  } else if (nightly) {
+    const safeSha = (value: string | undefined) =>
+      value && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value) ? value : null;
+    const to = safeSha(targetSha);
+    const from = safeSha(currentSha);
+    if (!to) return null;
+    url =
+      !from || from === to ? `${RAMULUS_URLS.github}/commit/${to}` : `${RAMULUS_URLS.github}/compare/${from}...${to}`;
+  } else {
+    url = RAMULUS_URLS.githubReleases + (tag ? `/tag/v${tag}` : "");
+  }
   return (
     <button type="button" className="release-notes" onClick={() => openExternalUrl(url, api.platform)}>
       {t(hosted ? "wb.viewChanges" : "updater.notes")}
@@ -121,23 +145,35 @@ export function UpdateNotice({
   const desktop = settings ? desktopStatus : notice;
   const offered = desktop?.state === "available";
   const downloading = desktop?.state === "downloading";
+  const upgradeAttempt = desktop?.upgradeAttempt;
+  const failedInstall = Boolean(
+    upgradeAttempt && ["unchanged", "unexpected", "unknown"].includes(upgradeAttempt.result),
+  );
   const progress = Math.max(0, Math.min(100, Math.round(desktop?.progressPercent || 0)));
   const ready =
     (desktop?.state === "downloaded" || offered || downloading) && (settings || desktop.shouldNotify !== false);
-  const visible = ready || Boolean(web?.release && (settings || hasWebUpdateAttention(web)));
-  const version = (web?.release?.version || desktop?.availableVersion || "").replace(/^v/i, "");
+  const visible = ready || failedInstall || Boolean(web?.release && (settings || hasWebUpdateAttention(web)));
+  const version = (
+    web?.release?.version ||
+    desktop?.availableVersion ||
+    (failedInstall ? upgradeAttempt?.target.version : "") ||
+    ""
+  ).replace(/^v/i, "");
   const important = web?.release?.important || desktop?.urgency === "important";
   const summary = hosted?.notes[0]?.[locale] || web?.release?.summary || desktop?.releaseSummary;
   const busy = installing || downloading || web?.state === "applying";
-  const failed = installFailed || web?.state === "applyFailed" || desktop?.downloadFailed;
-  const canDefer = web ? !web.deferred && hosted?.level !== "quiet" : desktop?.shouldNotify !== false;
-  const title = downloading
-    ? t("updater.transferring")
-    : important
-      ? t("updater.important")
-      : offered
-        ? t("updater.newVersion")
-        : t("updater.ready");
+  const failed = installFailed || web?.state === "applyFailed" || desktop?.downloadFailed || failedInstall;
+  const canDefer =
+    !failedInstall && (web ? !web.deferred && hosted?.level !== "quiet" : desktop?.shouldNotify !== false);
+  const title = failedInstall
+    ? t("updater.applyFailed")
+    : downloading
+      ? t("updater.transferring")
+      : important
+        ? t("updater.important")
+        : offered
+          ? t("updater.newVersion")
+          : t("updater.ready");
   const label = downloading ? t("updater.downloading", { percent: progress }) : title;
   const releaseKey = desktop ? `${desktop.channel}:${version}:${desktop.urgency}` : null;
   const release = web?.release ?? (ready ? releaseKey : null);
@@ -224,6 +260,14 @@ export function UpdateNotice({
 
   const apply = async () => {
     if (busy) return;
+    if (failedInstall && desktop?.state !== "downloaded" && !offered && updater) {
+      setInstalling(true);
+      const next = await updater.check().catch(() => null);
+      setDesktop(next);
+      setInstalling(false);
+      if (!next) api.overlays.toast(t("updater.errorGeneric"), { kind: "err" });
+      return;
+    }
     if (offered && desktop.availableVersion && updater?.download) {
       try {
         await updater.download(desktop.channel, desktop.availableVersion);
@@ -305,7 +349,9 @@ export function UpdateNotice({
         )}
         {warnDirty || failed ? (
           <p className="update-warning" role="alert">
-            {t(offered ? "updater.downloadFailed" : warnDirty ? "updater.unsaved" : "updater.applyFailed")}
+            {failedInstall
+              ? upgradeAttempt?.message || t("updater.applyFailed")
+              : t(offered ? "updater.downloadFailed" : warnDirty ? "updater.unsaved" : "updater.applyFailed")}
           </p>
         ) : deferredHere ? (
           <p role="status" className="update-muted">
@@ -322,7 +368,13 @@ export function UpdateNotice({
         ) : null}
       </div>
       <div className="update-actions">
-        <ReleaseNotes version={version} hosted={hosted} />
+        <ReleaseNotes
+          version={version}
+          hosted={hosted}
+          nightly={desktop?.channel === "nightly" || web?.release?.channel === "nightly"}
+          currentSha={upgradeAttempt?.source.sha || api.platform.buildSha}
+          targetSha={web?.release?.revision || desktop?.availableBuildSha || upgradeAttempt?.target.sha}
+        />
         {downloading ? (
           <div className="update-transfer">
             <div

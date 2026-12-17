@@ -15,12 +15,16 @@ const macosRunnerInputs = new Set([".github/workflows/ci-macos-runner.yml", "scr
 const platformWorkflowInputs = /^(\.github\/workflows\/ci-platform\.yml|scripts\/ci\/smoke-platform\.mjs)$/;
 const windowsRuntimeInputs =
   /^(packages\/host-service\/|apps\/cli\/|apps\/desktop\/(src\/main\/|scripts\/)|apps\/host\/src\/(storage\/|terminal|config\.ts$|main\.ts$|maintenance\.ts$|agent-software\.ts$)|scripts\/npm\/|pnpm-lock\.yaml$)/;
+const crossPlatformRiskInputs = /^(apps\/host\/src\/storage\/|pnpm-lock\.yaml$)/;
+const dependencyLockfiles = /^(pnpm-lock\.yaml|native\/computer\/Cargo\.lock)$/;
+const prodH5Inputs =
+  /^(apps\/web\/|apps\/host\/src\/(server|auth)\.ts$|packages\/client\/src\/host-client\.ts$|scripts\/accept-env\.ts$)/;
 const crossPlatformLabels = new Set(["test-cross-platform", "run-full-ci"]);
 const multiHostRuntimeInputs =
   /^(apps\/relay\/|packages\/relay-transport\/|apps\/host\/src\/(connections\/|relay)|packages\/client\/src\/relay)/;
 // These inputs have dedicated checks. Shared workflow and planner changes still exercise the workspace.
 const supporting =
-  /^(\.github\/(dependabot\.yml$|codeql\/|rulesets\/|workflows\/(ci-(ios|android|rust|platform|nightly-alert)|nightly|codeql|release|post-release|release-mobile)\.yml$)|scripts\/(accept-mobile\.ts$|verify\.ts$|doctor-dev\.mjs$)|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo|audit-npm|bundle-sizes|nightly-plan|nightly-gate|smoke-platform|smoke-electron|verify-plan)\.mjs$|infra\/releases-worker\/)/;
+  /^(\.github\/(dependabot\.yml$|codeql\/|rulesets\/|workflows\/(ci-(ios|android|rust|platform|nightly-alert)|nightly(-build|-maintenance|-android)?|codeql|release|package|post-release|release-mobile)\.yml$)|scripts\/(accept-mobile\.ts$|verify\.ts$|doctor-dev\.mjs$)|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo|audit-npm|bundle-sizes|nightly-(plan|gate|qualify|status|alert)|smoke-platform|smoke-electron|verify-plan)\.mjs$|infra\/releases-worker\/)/;
 const sharedMobile =
   /^(apps\/mobile\/(scripts\/(?!build-android\.ts$)|capacitor\.config\.|package\.json$)|scripts\/accept-mobile\.ts$)/;
 const docs =
@@ -135,12 +139,18 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
         file === ".github/workflows/ci-android.yml",
     );
   const platformWorkflow = files.some((file) => platformWorkflowInputs.test(file));
+  const platformRisk = files.some((file) => crossPlatformRiskInputs.test(file));
   const platformWindows =
     manual ||
     crossPlatformOptIn ||
     platformWorkflow ||
+    platformRisk ||
     (event === "pull_request" && (unknown || files.some((file) => windowsRuntimeInputs.test(file))));
-  const platformMacos = manual || crossPlatformOptIn || platformWorkflow || macosRunner;
+  const platformMacos = manual || crossPlatformOptIn || platformWorkflow || platformRisk || macosRunner;
+  const lockfileAudit = files.some((file) => dependencyLockfiles.test(file));
+  const npmAudit = files.includes("pnpm-lock.yaml");
+  const cargoAudit = files.includes("native/computer/Cargo.lock");
+  const prodH5 = files.some((file) => prodH5Inputs.test(file));
   let full =
     manual ||
     event === "main" ||
@@ -182,7 +192,11 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
     scope: full ? "full" : verify ? "affected" : "supporting files",
     verify,
     builds: clients.filter(
-      (name) => includes(name) || (name === "mobile" && (ios || android)) || (name === "desktop" && electronSmoke),
+      (name) =>
+        includes(name) ||
+        (name === "web" && prodH5) ||
+        (name === "mobile" && (ios || android)) ||
+        (name === "desktop" && electronSmoke),
     ),
     shards,
     testShards,
@@ -199,6 +213,10 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
     rustWindows,
     platformWindows,
     platformMacos,
+    lockfileAudit,
+    npmAudit,
+    cargoAudit,
+    prodH5,
     ios,
     android,
     cold: manual,

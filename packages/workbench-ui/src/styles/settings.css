@@ -1060,6 +1060,9 @@
 .set-note.err > .i {
   color: var(--status-error);
 }
+.set-import-skipped-fields code {
+  overflow-wrap: anywhere;
+}
 .set-later-card {
   display: flex;
   align-items: flex-start;

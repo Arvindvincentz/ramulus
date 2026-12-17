@@ -1,6 +1,6 @@
 # Releases and app updates
 
-[简体中文](../../zh-CN/engineering/releases.md) · [Documentation](../index.md) · [Verification](verification.md)
+[简体中文](../../zh-CN/engineering/releases.md) · [Documentation](../index.md) · [Verification](verification.md) · [Nightly builds and updates](nightly-builds.md)
 
 Coding agents use [ramulus-release](../../../.agents/skills/ramulus-release/SKILL.md) to separate readiness checks, unsigned rehearsals, Draft candidates, and human-authorized public promotion.
 

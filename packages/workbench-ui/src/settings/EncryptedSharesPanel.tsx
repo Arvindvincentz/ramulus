@@ -62,7 +62,7 @@ export function EncryptedSharesPanel({ cloud, ensureAccessToken }: EncryptedShar
         iv: enc.iv,
         ttlDays,
       });
-      const shareUrl = `${RAMULUS_URLS.webApp}${res.sharePath}#k=${enc.fragmentKey}`;
+      const shareUrl = `${api.platform.distribution === "nightly" ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp}${res.sharePath}#k=${enc.fragmentKey}`;
       setLastUrl(shareUrl);
       setTitle("");
       setContent("");

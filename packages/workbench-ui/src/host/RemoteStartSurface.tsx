@@ -107,7 +107,8 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
     env.os === "macos" ? "macOS" : env.os === "windows" ? "Windows" : env.os === "linux" ? "Linux" : "Desktop";
   const isMobileForm =
     api.platform.kind === "mobile" || env.formFactor !== "desktop" || env.os === "ios" || env.os === "android";
-  const downloadUrl = ramulusSiteUrl("/download/", locale);
+  const nightly = api.platform.distribution === "nightly";
+  const downloadUrl = nightly ? RAMULUS_URLS.downloadNightly : ramulusSiteUrl("/download/", locale);
   const quickstartUrl = ramulusSiteUrl("/docs/getting-started/quickstart/", locale);
   const websiteUrl = ramulusSiteUrl("/", locale);
 
@@ -165,8 +166,10 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
     </button>
   );
 
-  const localStart = !isMobileForm ? <LocalStart guide={`${quickstartUrl}#npm`} /> : null;
-  const installLabel = t(installation.state === "prompting" ? "webApp.installing" : "webApp.install");
+  const localStart = !isMobileForm && !nightly ? <LocalStart guide={`${quickstartUrl}#npm`} /> : null;
+  const installLabel = t(
+    installation.state === "prompting" ? "webApp.installing" : nightly ? "webApp.installNightly" : "webApp.install",
+  );
   const install =
     installation.state && installation.state !== "installed" && installation.state !== "insecure" ? (
       <button
@@ -234,12 +237,13 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
   }
 
   const isMobileVariant = variant === "mobile";
+  const welcome = t(nightly ? "nightly.firstRun.title" : "remoteStart.heroTitle");
   const Title = isMobileVariant ? "h2" : "h3";
   const content = (
     <>
       <header className="rs-hero">
-        <BrandMark className="rs-mark" size={72} />
-        <Title>{t("remoteStart.heroTitle")}</Title>
+        <BrandMark className="rs-mark" size={72} nightly={nightly} />
+        <Title>{welcome}</Title>
         <p>{t("remoteStart.heroBody")}</p>
         <div className="rs-connect" data-remote-path="existing">
           {install}
@@ -378,7 +382,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
           </button>
         ) : null}
         {repositoryLink}
-        {isMobileForm ? (
+        {isMobileForm && !nightly ? (
           <button
             type="button"
             className="btn ghost"
@@ -393,7 +397,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
 
   if (isMobileVariant) {
     return (
-      <section className="mob-nohost-card" aria-label={t("remoteStart.heroTitle")}>
+      <section className="mob-nohost-card" aria-label={welcome}>
         {content}
       </section>
     );

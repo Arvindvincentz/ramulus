@@ -44,6 +44,8 @@
 - [Internationalization](engineering/i18n.md) — `@ramulus/i18n` runtime, `"system"` locale negotiation, ICU plurals, UI switchers, cross-surface boundaries, and static gates
 - [Verification](engineering/verification.md) — tests and UI verification
 - [Releases and app updates](engineering/releases.md) — preview builds, tags, update reminders and recovery
+- [Nightly builds and updates](engineering/nightly-builds.md) — regression checks, side-by-side installation and update isolation
+- [Nightly recovery and evidence](engineering/nightly-recovery.md) — delivery checks, bounded retries and withdrawal
 - [Publication review](engineering/publication.md)
 - [Performance and experience audit](engineering/performance-audit.md) — sync correctness, interaction latency, rendering, memory and regression scenarios
 - [Documentation](engineering/documentation.md) — conventions and bilingual parity policy for these docs

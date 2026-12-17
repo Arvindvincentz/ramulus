@@ -12,6 +12,7 @@ export function verifyNightlyGate(plan, results) {
   }
   const expected = {
     security: Boolean(plan.security),
+    audit_only: plan.mode === "audit-only",
     check: Boolean(plan.check),
     verify: Boolean(plan.verify),
     build: Array.isArray(plan.builds) && plan.builds.length > 0,

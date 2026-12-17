@@ -230,7 +230,12 @@ export function Peers() {
                 type="button"
                 className="btn sm ghost"
                 title={t("about.webAppSub")}
-                onClick={() => openExternalUrl(RAMULUS_URLS.webApp, api.platform)}
+                onClick={() =>
+                  openExternalUrl(
+                    api.platform.distribution === "nightly" ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp,
+                    api.platform,
+                  )
+                }
               >
                 <Icon name="globe" cls="xs" />
                 <span>{t("about.webAppOpen")}</span>

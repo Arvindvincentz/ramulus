@@ -11,8 +11,11 @@ import { ramulusAssetPerfPlugin, ramulusManualChunks } from "@ramulus/workbench-
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin, transformWithEsbuild } from "vite";
 
-const hostUrl = process.env.RAMULUS_HOST_URL ?? "http://127.0.0.1:4317";
-const ramulusHome = resolve(process.env.RAMULUS_HOME?.trim() || join(homedir(), ".ramulus"));
+const nightlyDev = process.env.VITE_RAMULUS_DISTRIBUTION === "nightly";
+const hostUrl = process.env.RAMULUS_HOST_URL ?? (nightlyDev ? "http://127.0.0.1:24784" : "http://127.0.0.1:4317");
+const ramulusHome = resolve(
+  process.env.RAMULUS_HOME?.trim() || join(homedir(), nightlyDev ? ".ramulus-nightly" : ".ramulus"),
+);
 const tokenFile = join(ramulusHome, "host", "token");
 const loopbackHosts = ["localhost", "127.0.0.1", "[::1]"];
 const host = URL.parse(hostUrl);
@@ -50,12 +53,14 @@ function remoteWebModeMeta(): Plugin {
 
 function shellServiceWorker(): Plugin {
   let remoteMode = false;
+  let nightly = false;
   return {
     name: "ramulus-shell-service-worker",
     apply: "build",
     enforce: "post",
     configResolved(config) {
       remoteMode = config.env.VITE_RAMULUS_WEB_MODE?.trim().toLowerCase() === "remote";
+      nightly = config.env.VITE_RAMULUS_DISTRIBUTION?.trim().toLowerCase() === "nightly";
     },
     generateBundle: {
       order: "post",
@@ -127,16 +132,74 @@ function shellServiceWorker(): Plugin {
         const script = preloadSource.replace("/* PRELOAD_MANIFEST */ null", () => JSON.stringify(preloadManifest));
         const preload = await transformWithEsbuild(script, "early-preload.js", { minify: true, target: "es2022" });
         const earlyPreloadScript = `<script>${preload.code}</script>`;
-        const nextSource = source.includes("</head>")
-          ? source.replace("</head>", () => `${earlyPreloadScript}\n  </head>`)
+        const manifestPath = nightly ? "/manifest-nightly.webmanifest" : "/manifest.webmanifest";
+        if (nightly) {
+          // The worker precaches the same URLs on each private Host origin.
+          for (const [fileName, icon] of Object.entries({
+            "favicon.svg": "ramulus-app-nightly.svg",
+            "favicon.ico": "ramulus-nightly.ico",
+            "icon-192.png": "ramulus-app-nightly-192.png",
+            "icon-512.png": "ramulus-app-nightly-512.png",
+            "apple-touch-icon.png": "ramulus-app-nightly-180.png",
+          }))
+            this.emitFile({
+              type: "asset",
+              fileName,
+              source: readFileSync(resolve(import.meta.dirname, "../../design/assets/brand", icon)),
+            });
+          const appManifest = JSON.parse(
+            readFileSync(resolve(import.meta.dirname, "public/manifest.webmanifest"), "utf8"),
+          ) as Record<string, unknown>;
+          appManifest.id = "/?distribution=nightly";
+          appManifest.icons = [192, 512].map((size) => ({
+            src: `/icon-${size}.png`,
+            sizes: `${size}x${size}`,
+            type: "image/png",
+            purpose: "any",
+          }));
+          appManifest.name = "Ramulus Nightly";
+          appManifest.short_name = "Ramulus Nightly";
+          this.emitFile({
+            type: "asset",
+            fileName: manifestPath.slice(1),
+            source: `${JSON.stringify(appManifest, null, 2)}\n`,
+          });
+        }
+        const identifiedSource = nightly
+          ? source
+              .replace('/manifest.webmanifest"', '/manifest-nightly.webmanifest"')
+              .replace(
+                'name="apple-mobile-web-app-title" content="Ramulus"',
+                'name="apple-mobile-web-app-title" content="Ramulus Nightly"',
+              )
+              .replace("<title>Ramulus</title>", "<title>Ramulus Nightly</title>")
           : source;
+        const nextSource = identifiedSource.includes("</head>")
+          ? identifiedSource.replace("</head>", () => `${earlyPreloadScript}\n  </head>`)
+          : identifiedSource;
         const template = readFileSync(resolve(import.meta.dirname, "public/sw.js"), "utf8");
         const release = {
           version: process.env.VITE_RAMULUS_RELEASE_VERSION ?? "",
-          summary: process.env.RAMULUS_RELEASE_SUMMARY ?? "",
+          summary: process.env.VITE_RAMULUS_BUILD_SUMMARY ?? process.env.RAMULUS_RELEASE_SUMMARY ?? "",
           important: process.env.RAMULUS_RELEASE_IMPORTANT === "true",
+          ...(nightly
+            ? {
+                channel: "nightly",
+                revision: process.env.VITE_RAMULUS_BUILD_SHA,
+                builtAt: process.env.VITE_RAMULUS_BUILD_DATE,
+              }
+            : {}),
         };
-        const manifest = { assets, entry, offline, warm, release, remote: remoteMode };
+        const manifest = {
+          assets,
+          entry,
+          offline,
+          warm,
+          release,
+          remote: remoteMode,
+          manifestPath,
+          ...(remoteMode && nightly ? { remoteModules: remote } : {}),
+        };
         const id = createHash("sha256")
           .update(nextSource)
           .update(JSON.stringify(manifest))

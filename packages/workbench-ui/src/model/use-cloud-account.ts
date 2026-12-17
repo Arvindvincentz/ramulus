@@ -32,6 +32,7 @@ export interface CloudAccountSnapshot {
   vaultConfigured: boolean | null;
   syncState: CloudSyncOverviewState;
   syncLastAt: number | null;
+  syncMode: "paused" | "pull" | "twoWay" | null;
   syncError: string | null;
   pendingAuthError: string | null;
   pendingAuthLinked: string | null;
@@ -50,33 +51,58 @@ function readSessionStorageOnce(key: string, remove = false): string | null {
   }
 }
 
+// Each Workbench window runs a single distribution. Scope its reactive summary
+// to the same local consent and cursors as the sync worker.
+let nightlyAccount = false;
+
 function computeSyncDerived(
   session: CloudSessionTokens | null,
   vaultConfigured: boolean | null,
   syncError: string | null,
-): { syncState: CloudSyncOverviewState; syncLastAt: number | null } {
+): Pick<CloudAccountSnapshot, "syncState" | "syncLastAt" | "syncMode"> {
   if (!session) {
-    return { syncState: "signed_out", syncLastAt: null };
+    return { syncState: "signed_out", syncLastAt: null, syncMode: null };
   }
   const accountId = session.user.id;
-  const keyRec = loadStoredSyncKey(accountId);
-  const localState = loadLocalSyncState(accountId);
+  const stateOptions = nightlyAccount ? { distribution: "nightly" as const } : undefined;
+  const keyRec = loadStoredSyncKey(accountId, stateOptions);
+  const localState = loadLocalSyncState(accountId, stateOptions);
   const syncLastAt = localState.lastSyncedAt ?? null;
+  const syncMode = !nightlyAccount
+    ? null
+    : !localState.syncEnabled
+      ? "paused"
+      : localState.pushEnabled
+        ? "twoWay"
+        : "pull";
   if (syncError) {
-    return { syncState: "error", syncLastAt };
+    return { syncState: "error", syncLastAt, syncMode };
   }
   if (keyRec) {
-    return { syncState: "unlocked", syncLastAt };
+    return { syncState: "unlocked", syncLastAt, syncMode };
   }
   if (vaultConfigured === true) {
-    return { syncState: "locked", syncLastAt };
+    return { syncState: "locked", syncLastAt, syncMode };
   }
-  return { syncState: "not_configured", syncLastAt };
+  return { syncState: "not_configured", syncLastAt, syncMode };
+}
+
+export function unlockedCloudSyncLabel(snapshot: Pick<CloudAccountSnapshot, "syncMode">) {
+  switch (snapshot.syncMode) {
+    case "paused":
+      return "cloudSync.nightlyStatusStopped";
+    case "pull":
+      return "cloudSync.nightlyStatusPullOnly";
+    case "twoWay":
+      return "cloudSync.nightlyStatusTwoWay";
+    default:
+      return "cloudSync.unlockedBadge";
+  }
 }
 
 function createInitialSnapshot(): CloudAccountSnapshot {
   const session = loadStoredCloudSession();
-  const { syncState, syncLastAt } = computeSyncDerived(session, null, null);
+  const sync = computeSyncDerived(session, null, null);
   return {
     session,
     hostStatus: null,
@@ -84,8 +110,7 @@ function createInitialSnapshot(): CloudAccountSnapshot {
     loadingHosts: false,
     lastHostsError: null,
     vaultConfigured: null,
-    syncState,
-    syncLastAt,
+    ...sync,
     syncError: null,
     pendingAuthError: readSessionStorageOnce("ramulus.cloud.authError", false),
     pendingAuthLinked: readSessionStorageOnce("ramulus.cloud.authLinked", false),
@@ -156,27 +181,27 @@ export function cloudUserInitials(name: string): string {
 }
 
 /** Platform-matched OAuth 2.1 PKCE redirect URI. */
-export function oauthRedirectUriForPlatform(platformKind: "web" | "desktop" | "mobile"): string {
+export function oauthRedirectUriForPlatform(platformKind: "web" | "desktop" | "mobile", distribution?: string): string {
   if (platformKind === "desktop" || platformKind === "mobile") {
-    return "ramulus://auth/callback";
+    return distribution === "nightly" ? "ramulus-nightly://auth/callback" : "ramulus://auth/callback";
   }
   if (typeof window !== "undefined" && window.location?.origin) {
     return `${window.location.origin}/auth/callback`;
   }
-  return `${RAMULUS_URLS.webApp}/auth/callback`;
+  return `${distribution === "nightly" ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp}/auth/callback`;
 }
 
 /**
  * Returns `true` when E2EE Cloud Sync is actively managing portable preferences on this device,
  * so legacy Host-pinned preference sync automatically yields and avoids dual-write echo loops.
  */
-export function isCloudE2eePreferencesActive(): boolean {
+export function isCloudE2eePreferencesActive(nightly = false): boolean {
   const session = loadStoredCloudSession();
   if (!session) return false;
-  const keyRec = loadStoredSyncKey(session.user.id);
-  if (!keyRec) return false;
-  const localState = loadLocalSyncState(session.user.id);
-  return localState.enabledNamespaces.preferences !== false;
+  // Locking the vault does not transfer an authorized category back to a Host.
+  if (!nightly && !loadStoredSyncKey(session.user.id)) return false;
+  const localState = loadLocalSyncState(session.user.id, nightly ? { distribution: "nightly" } : undefined);
+  return localState.syncEnabled && localState.enabledNamespaces.preferences !== false;
 }
 
 export interface BroadcastCloudAuthDetail {
@@ -198,16 +223,16 @@ export function broadcastCloudAuthUpdated(detail: BroadcastCloudAuthDetail = {})
   const nextSession = detail.session !== undefined ? detail.session : loadStoredCloudSession();
   setSnapshot((prev) => {
     const accountChanged = prev.session?.user.id !== nextSession?.user.id;
+    if (accountChanged) lastDirectoryRefreshAt = 0;
     const vaultConfigured = !nextSession ? null : accountChanged ? null : prev.vaultConfigured;
     const syncError = !nextSession ? null : accountChanged ? null : prev.syncError;
-    const { syncState, syncLastAt } = computeSyncDerived(nextSession, vaultConfigured, syncError);
+    const sync = computeSyncDerived(nextSession, vaultConfigured, syncError);
     return {
       ...prev,
       session: nextSession,
-      hosts: !nextSession && !prev.hostStatus?.bound ? [] : prev.hosts,
+      hosts: accountChanged || (!nextSession && !prev.hostStatus?.bound) ? [] : prev.hosts,
       vaultConfigured,
-      syncState,
-      syncLastAt,
+      ...sync,
       syncError,
       pendingAuthError: detail.error !== undefined ? detail.error : prev.pendingAuthError,
       pendingAuthLinked: detail.linked !== undefined ? detail.linked : prev.pendingAuthLinked,
@@ -280,13 +305,12 @@ export function setCloudSyncSnapshot(patch: {
     const session = loadStoredCloudSession();
     const vaultConfigured = patch.vaultConfigured !== undefined ? patch.vaultConfigured : prev.vaultConfigured;
     const syncError = patch.syncError !== undefined ? patch.syncError : prev.syncError;
-    const { syncState, syncLastAt } = computeSyncDerived(session, vaultConfigured, syncError);
+    const sync = computeSyncDerived(session, vaultConfigured, syncError);
     return {
       ...prev,
       session,
       vaultConfigured,
-      syncState,
-      syncLastAt,
+      ...sync,
       syncError,
     };
   });
@@ -301,9 +325,20 @@ export async function ensureFreshCloudSession(
   if (!cur) return null;
   if (cur.expiresAt > Date.now() + 60_000) return cur;
   const controlPlaneUrl = snapshot.hostStatus?.controlPlaneUrl ?? DEFAULT_CLOUD_CONTROL_PLANE_URL;
-  const cloud = cloudClient ?? createCloudClient({ controlPlaneUrl });
+  const cloud =
+    cloudClient ??
+    createCloudClient({
+      controlPlaneUrl,
+      ...(nightlyAccount ? { distribution: "nightly" as const } : {}),
+    });
   try {
     const refreshed = await cloud.refreshSession(cur.refreshToken, signal);
+    const latest = loadStoredCloudSession();
+    if (!latest || latest.user.id !== cur.user.id || refreshed.user.id !== cur.user.id) return null;
+    // The SDK may already have persisted its own successful rotation.
+    if (latest.refreshToken !== cur.refreshToken && latest.refreshToken !== refreshed.refreshToken) {
+      return cur.sessionId && cur.sessionId === latest.sessionId && latest.expiresAt > Date.now() ? latest : null;
+    }
     broadcastCloudAuthUpdated({ session: refreshed, silentEvent: true });
     return refreshed;
   } catch (error) {
@@ -363,6 +398,7 @@ export async function refreshCloudDirectoryAndHeal(
     cloudClient?: CloudClient | undefined;
     signal?: AbortSignal | undefined;
     alsoProbeVault?: boolean | undefined;
+    distribution?: "nightly" | undefined;
   } = {},
 ): Promise<CloudHostDirectoryEntry[]> {
   if (directoryRefreshInFlight) return directoryRefreshInFlight;
@@ -374,7 +410,9 @@ export async function refreshCloudDirectoryAndHeal(
   }
 
   const controlPlaneUrl = snapshot.hostStatus?.controlPlaneUrl ?? DEFAULT_CLOUD_CONTROL_PLANE_URL;
-  const cloud = options.cloudClient ?? createCloudClient({ controlPlaneUrl });
+  const distribution = options.distribution ?? (nightlyAccount ? "nightly" : undefined);
+  const cloud =
+    options.cloudClient ?? createCloudClient({ controlPlaneUrl, ...(distribution ? { distribution } : {}) });
 
   setSnapshot((prev) => ({ ...prev, loadingHosts: true }));
   directoryRefreshInFlight = (async () => {
@@ -384,11 +422,15 @@ export async function refreshCloudDirectoryAndHeal(
         const fresh = await ensureFreshCloudSession(cloud, options.signal);
         if (fresh) {
           list = await cloud.listHosts(fresh.accessToken, options.signal);
-          if (options.alsoProbeVault && !loadStoredSyncKey(fresh.user.id)) {
+          if (
+            options.alsoProbeVault &&
+            !loadStoredSyncKey(fresh.user.id, distribution ? { distribution } : undefined)
+          ) {
             void cloud
               .getSyncVault(fresh.accessToken, options.signal)
               .then((st) => {
-                setCloudSyncSnapshot({ vaultConfigured: Boolean(st.configured && st.vault) });
+                if (loadStoredCloudSession()?.user.id === fresh.user.id)
+                  setCloudSyncSnapshot({ vaultConfigured: Boolean(st.configured && st.vault) });
               })
               .catch(() => {});
           }
@@ -396,6 +438,10 @@ export async function refreshCloudDirectoryAndHeal(
       }
       if (!list && boundOnHost && hostStore.client.listCloudAccountHosts) {
         list = await hostStore.client.listCloudAccountHosts(options.signal);
+      }
+      if (curSession?.user.id !== loadStoredCloudSession()?.user.id) {
+        setSnapshot((prev) => ({ ...prev, loadingHosts: false }));
+        return [];
       }
       const resolved = list ?? [];
       lastDirectoryRefreshAt = Date.now();
@@ -418,13 +464,19 @@ export async function refreshCloudDirectoryAndHeal(
 /** Signs out of Ramulus Cloud on this device, clearing sync key + revoking cloud session + optionally unbinding local Host. */
 export async function signOutCloudAccount(
   hostClient?: Pick<HostClient, "unbindCloudAccount">,
-  options: { revokeRemoteHost?: boolean | undefined; cloudClient?: CloudClient | undefined } = {},
+  options: {
+    revokeRemoteHost?: boolean | undefined;
+    cloudClient?: CloudClient | undefined;
+    distribution?: "nightly" | undefined;
+  } = {},
 ): Promise<void> {
   const cur = loadStoredCloudSession();
   const controlPlaneUrl = snapshot.hostStatus?.controlPlaneUrl ?? DEFAULT_CLOUD_CONTROL_PLANE_URL;
-  const cloud = options.cloudClient ?? createCloudClient({ controlPlaneUrl });
+  const distribution = options.distribution ?? (nightlyAccount ? "nightly" : undefined);
+  const cloud =
+    options.cloudClient ?? createCloudClient({ controlPlaneUrl, ...(distribution ? { distribution } : {}) });
   if (cur) {
-    saveStoredSyncKey(cur.user.id, null);
+    saveStoredSyncKey(cur.user.id, null, distribution ? { distribution } : undefined);
     await cloud.logout(cur.accessToken, cur.refreshToken).catch(() => {});
   }
   if (snapshot.hostStatus?.bound && hostClient?.unbindCloudAccount) {
@@ -443,8 +495,12 @@ export async function signOutCloudAccount(
  * 3. Keeps reactive store synced across cross-tab `storage` events and `ramulus:cloud-auth-updated` / `ramulus:cloud-sync-updated`.
  * Strictly zero outbound traffic when signed out and unbound.
  */
-export function useCloudDirectoryRouteHealing(hostStore: HostStore, isRemoteOnly: boolean): void {
+export function useCloudDirectoryRouteHealing(hostStore: HostStore, isRemoteOnly: boolean, nightly = false): void {
   useEffect(() => {
+    if (nightlyAccount !== nightly) {
+      nightlyAccount = nightly;
+      setCloudSyncSnapshot({});
+    }
     let disposed = false;
 
     const hydrateHostBinding = async () => {
@@ -454,7 +510,10 @@ export function useCloudDirectoryRouteHealing(hostStore: HostStore, isRemoteOnly
         if (!disposed) {
           setCloudHostStatusSnapshot(st);
           if (st.bound || loadStoredCloudSession()) {
-            void refreshCloudDirectoryAndHeal(hostStore, { alsoProbeVault: true });
+            void refreshCloudDirectoryAndHeal(hostStore, {
+              alsoProbeVault: true,
+              ...(nightly ? { distribution: "nightly" as const } : {}),
+            });
           }
         }
       } catch {
@@ -467,14 +526,20 @@ export function useCloudDirectoryRouteHealing(hostStore: HostStore, isRemoteOnly
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       if (!loadStoredCloudSession() && !snapshot.hostStatus?.bound) return;
       if (!force && Date.now() - lastDirectoryRefreshAt < DIRECTORY_VISIBILITY_MIN_GAP_MS) return;
-      void refreshCloudDirectoryAndHeal(hostStore, { alsoProbeVault: force });
+      void refreshCloudDirectoryAndHeal(hostStore, {
+        alsoProbeVault: force,
+        ...(nightly ? { distribution: "nightly" as const } : {}),
+      });
     };
 
     const bootTimer = setTimeout(() => {
       if (disposed) return;
       void hydrateHostBinding();
       if (isRemoteOnly && loadStoredCloudSession()) {
-        void refreshCloudDirectoryAndHeal(hostStore, { alsoProbeVault: true });
+        void refreshCloudDirectoryAndHeal(hostStore, {
+          alsoProbeVault: true,
+          ...(nightly ? { distribution: "nightly" as const } : {}),
+        });
       }
     }, 1_600);
 
@@ -487,7 +552,10 @@ export function useCloudDirectoryRouteHealing(hostStore: HostStore, isRemoteOnly
       const detail = (ev as CustomEvent<BroadcastCloudAuthDetail>).detail ?? {};
       broadcastCloudAuthUpdated({ ...detail, silentEvent: true });
       if (loadStoredCloudSession() || snapshot.hostStatus?.bound) {
-        void refreshCloudDirectoryAndHeal(hostStore, { alsoProbeVault: true });
+        void refreshCloudDirectoryAndHeal(hostStore, {
+          alsoProbeVault: true,
+          ...(nightly ? { distribution: "nightly" as const } : {}),
+        });
       }
     };
 
@@ -528,11 +596,12 @@ export function useCloudDirectoryRouteHealing(hostStore: HostStore, isRemoteOnly
         document.removeEventListener("visibilitychange", onVisibility);
       }
     };
-  }, [hostStore, isRemoteOnly]);
+  }, [hostStore, isRemoteOnly, nightly]);
 }
 
 /** Test-only helper to reset module state cleanly between vitest cases. */
 export function resetCloudAccountStateForTest(): void {
+  nightlyAccount = false;
   hostBindInFlight = null;
   directoryRefreshInFlight = null;
   lastDirectoryRefreshAt = 0;

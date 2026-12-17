@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 function locale(env) {
   const explicit = env.RAMULUS_LOCALE;
@@ -55,13 +55,19 @@ export function pairingLink(result, origin) {
   );
 }
 
-export function parseCommand(argv, env) {
+export function standaloneIdentity(version = "") {
+  return /-nightly\.\d+$/.test(version)
+    ? { bin: "ramulus-host-nightly", profile: ".ramulus-host-nightly", port: "24317" }
+    : { bin: "ramulus-host", profile: ".ramulus-host-preview", port: "14317" };
+}
+
+export function parseCommand(argv, env, version) {
   const rest = argv.slice();
-  let port = env.RAMULUS_NPM_PORT ?? "14317";
+  let port = env.RAMULUS_NPM_PORT ?? standaloneIdentity(version).port;
   if (rest[0] === "--port") port = rest.splice(0, 2)[1];
   const mode = rest.shift() ?? "serve";
   if (argv[0] === "serve" && rest[0] === "--port") port = rest.splice(0, 2)[1];
-  if (!/^[1-9]\d{3,4}$/.test(port) || +port < 1024 || +port > 65535 || port === "4317") return null;
+  if (!/^[1-9]\d{3,4}$/.test(port) || +port < 1024 || +port > 65535 || ["4317", "24784"].includes(port)) return null;
   if (mode === "status" || mode === "doctor") {
     if (rest.length && !(rest.length === 1 && rest[0] === "--json")) return null;
     return { mode: "cli", port, rest: ["host", mode, ...rest] };
@@ -73,8 +79,8 @@ export function parseCommand(argv, env) {
 function invalidProfile() {
   return new Error(
     locale(process.env)
-      ? "请使用独立于桌面版的私有 Host 目录，并指定绝对路径。"
-      : "Use a private, absolute Host directory separate from Desktop.",
+      ? "请使用与两个桌面版和 Ramulus 工作区分开的私有绝对 Host 目录。"
+      : "Use a private, absolute Host directory separate from both Desktop installations and Ramulus workspaces.",
   );
 }
 
@@ -86,33 +92,78 @@ function privateDirectory(dir, create) {
   }
 }
 
-export function resolveProfile(user, configured, port, create) {
-  const base = join(user, ".ramulus-host-preview");
+function comparisonPath(path) {
+  let cursor = resolve(path);
+  const suffix = [];
+  for (;;) {
+    try {
+      const canonical = resolve(realpathSync(cursor), ...suffix);
+      return process.platform === "win32" || process.platform === "darwin" ? canonical.toLowerCase() : canonical;
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+      try {
+        if (lstatSync(cursor).isSymbolicLink()) throw invalidProfile();
+      } catch (statError) {
+        if (statError.code !== "ENOENT") throw statError;
+      }
+      const parent = dirname(cursor);
+      if (parent === cursor) throw invalidProfile();
+      suffix.unshift(basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+function containsPath(parent, child) {
+  const rel = relative(parent, child);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function pathsOverlap(a, b) {
+  return containsPath(a, b) || containsPath(b, a);
+}
+
+export function resolveBuildSha(value, version) {
+  if (value === undefined || value === "") {
+    if (/-nightly\.\d+$/.test(version)) throw new Error("Nightly Host package requires RAMULUS_BUILD_SHA");
+    return undefined;
+  }
+  if (typeof value !== "string" || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value)) {
+    throw new Error("RAMULUS_BUILD_SHA must be a full lower-case Git SHA");
+  }
+  return value;
+}
+
+export function resolveProfile(user, configured, port, create, version) {
+  const identity = standaloneIdentity(version);
+  const base = join(user, identity.profile);
+  const other = identity.profile === ".ramulus-host-preview" ? ".ramulus-host-nightly" : ".ramulus-host-preview";
   const home = configured?.trim() || join(base, port);
   if (!isAbsolute(home)) throw invalidProfile();
-  const desktop = join(user, ".ramulus");
-  const fromDesktop = relative(desktop, home);
+  const canonicalHome = comparisonPath(home);
+  const canonicalUser = comparisonPath(user);
+  const protectedHomes = [".ramulus", ".ramulus-nightly", "Ramulus", other].map((name) =>
+    comparisonPath(join(user, name)),
+  );
   if (
-    !relative(user, home) ||
-    (!isAbsolute(fromDesktop) && fromDesktop !== ".." && !fromDesktop.startsWith(`..${sep}`))
+    containsPath(canonicalHome, canonicalUser) ||
+    protectedHomes.some((protectedHome) => pathsOverlap(canonicalHome, protectedHome))
   ) {
     throw invalidProfile();
   }
   if (resolve(home) === resolve(base, port)) privateDirectory(base, create);
   privateDirectory(home, create);
-  const canonical = realpathSync(home);
-  if ([user, desktop].some((path) => existsSync(path) && realpathSync(path) === canonical)) {
-    throw invalidProfile();
-  }
   return resolve(home);
 }
 
-export function runtimeEnv(root, home, port, env) {
+export function runtimeEnv(root, home, port, env, releaseVersion, buildSha) {
   const safe = Object.fromEntries(Object.entries(env).filter(([key]) => !/^RAMULUS_/i.test(key)));
   return {
     ...safe,
     ...(process.platform === "win32" && !env.SHELL ? { SHELL: "cmd.exe" } : {}),
     ...(env.RAMULUS_LOCALE ? { RAMULUS_LOCALE: env.RAMULUS_LOCALE } : {}),
+    ...(releaseVersion ? { RAMULUS_RELEASE_VERSION: releaseVersion } : {}),
+    ...(buildSha ? { RAMULUS_BUILD_SHA: buildSha } : {}),
     RAMULUS_HOME: home,
     RAMULUS_SPACES_DIR: join(home, "spaces"),
     RAMULUS_HOST_LISTEN: "127.0.0.1",
@@ -148,17 +199,6 @@ function fail(message, code = 2) {
 async function main() {
   const t = locale(process.env) ? (_, cn) => cn : (en) => en;
   const args = process.argv.slice(2);
-  const usage = "ramulus-host [--port 14317] [serve | pair | status | doctor | cli <args...>]";
-  if (args[0] === "--help" || args[0] === "-h") {
-    console.log(usage);
-    console.log(
-      t(
-        "Start in the foreground. Use ramulus-host pair in another terminal to open the Web app. Stop with Ctrl+C.",
-        "默认前台运行。在另一个终端执行 ramulus-host pair 获取浏览器配对链接。按 Ctrl+C 停止。",
-      ),
-    );
-    return;
-  }
   if (process.env.RAMULUS_AGENT_TOKEN || process.env.RAMULUS_AGENT_ID) {
     return fail(
       t(
@@ -168,27 +208,45 @@ async function main() {
       3,
     );
   }
+  const root = import.meta.dirname;
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const identity = standaloneIdentity(manifest.version);
+  const usage = `${identity.bin} [--port ${identity.port}] [serve | pair | status | doctor | cli <args...>]`;
+  if (args[0] === "--help" || args[0] === "-h") {
+    console.log(usage);
+    console.log(
+      t(
+        `Start in the foreground. Use ${identity.bin} pair in another terminal to open the Web app. Stop with Ctrl+C.`,
+        `默认前台运行。在另一个终端执行 ${identity.bin} pair 获取浏览器配对链接。按 Ctrl+C 停止。`,
+      ),
+    );
+    return;
+  }
   const [major, minor, patch] = process.versions.node.split(".").map(Number);
   if (major !== 24 || minor < 22 || (minor === 22 && patch < 2)) {
     return fail(t("Use Node 24.x from 24.22.2.", "请使用 24.22.2 或更高的 24.x 系列 Node。"));
   }
-  const root = import.meta.dirname;
-  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   if (target()?.name !== manifest.name)
     return fail(t("Use a Host build for this platform.", "请安装对应平台的 Host。"));
-  const cmd = parseCommand(args, process.env);
+  let buildSha;
+  try {
+    buildSha = resolveBuildSha(manifest.buildSha, manifest.version);
+  } catch {
+    return fail(t("Invalid Host build metadata.", "Host 构建信息无效。"));
+  }
+  const cmd = parseCommand(args, process.env, manifest.version);
   if (!cmd) return fail(usage);
   const { mode, rest, port } = cmd;
   let home;
   try {
-    home = resolveProfile(homedir(), process.env.RAMULUS_HOME?.trim(), port, mode === "serve");
+    home = resolveProfile(homedir(), process.env.RAMULUS_HOME?.trim(), port, mode === "serve", manifest.version);
   } catch (error) {
     if (error.code === "ENOENT") return fail(t("Start this Host first.", "请先启动对应的 Host。"), 1);
     return fail(invalidProfile().message);
   }
-  const portable = existsSync(join(root, "ramulus-host"));
-  const bin = portable ? "./ramulus-host" : "ramulus-host";
-  const env = runtimeEnv(root, home, port, process.env);
+  const portable = existsSync(join(root, identity.bin));
+  const bin = portable ? `./${identity.bin}` : identity.bin;
+  const env = runtimeEnv(root, home, port, process.env, manifest.version, buildSha);
   for (const key of Object.keys(process.env)) if (/^RAMULUS_/i.test(key)) delete process.env[key];
   Object.assign(process.env, env);
   if (mode === "serve") {

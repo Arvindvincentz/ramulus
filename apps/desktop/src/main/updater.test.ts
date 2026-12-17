@@ -1,4 +1,8 @@
+import { createRequire } from "node:module";
+import type { DesktopUpgradeAttempt } from "@ramulus/workbench-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { type NightlyManifest, type NightlyUpdateTarget, resolveNightlyUpdateTarget } from "./nightly-updates.ts";
+import { classifyDesktopUpgradeAttempt, desktopUpgradeAttemptFailed } from "./update-install.ts";
 import { createDesktopUpdaterController, type DesktopUpdateHistory } from "./updater.ts";
 
 const hour = 3_600_000;
@@ -151,4 +155,349 @@ it("retries failed background checks, scopes cooldown to the channel and revalid
   await vi.advanceTimersByTimeAsync(1);
   expect(next.controller.status()).toMatchObject({ state: "available", channel: "beta", shouldNotify: true });
   expect(next.backend.downloadUpdate).not.toHaveBeenCalled();
+});
+
+function nightlyFixture() {
+  const target = resolveNightlyUpdateTarget("darwin", "arm64") as NightlyUpdateTarget;
+  const assetName = "Ramulus-Nightly-1.2.3-nightly.4-mac-arm64.zip";
+  const asset = {
+    name: assetName,
+    url: `https://releases.ramulus.dev/nightly/builds/1.2.3-nightly.4/${assetName}`,
+    size: 1234,
+    sha256: "b".repeat(64),
+    sha512: Buffer.alloc(64, 7).toString("base64"),
+    signing: "signed" as const,
+    kind: "desktop" as const,
+    target: target.target,
+  };
+  const manifest: NightlyManifest = {
+    schema: 1,
+    channel: "nightly",
+    appId: "dev.ramulus.desktop.nightly",
+    version: "1.2.3-nightly.4",
+    sha: "a".repeat(40),
+    builtAt: "2026-01-01T00:00:00.000Z",
+    summary: "Nightly fixes",
+    regressionRunId: 4012,
+    packagingRunId: 9081,
+    desktopHostProtocol: 1,
+    assets: [asset],
+  };
+  const updateInfo = {
+    version: manifest.version,
+    channel: manifest.channel,
+    appId: manifest.appId,
+    buildSha: manifest.sha,
+    builtAt: manifest.builtAt,
+    releaseName: "Nightly fixes",
+    ramulusSummary: manifest.summary,
+    target: target.target,
+    files: [{ url: asset.url, size: asset.size, sha512: asset.sha512 }],
+  };
+  return { target, asset, manifest, updateInfo };
+}
+
+function setupNightly(
+  mode: "manual" | "notify" | "auto",
+  feed?: () => Promise<NightlyManifest>,
+  config: {
+    arch?: string;
+    isArm64Mac?: boolean;
+    important?: boolean;
+    history?: DesktopUpdateHistory;
+  } = {},
+) {
+  const { target, manifest, asset, updateInfo } = nightlyFixture();
+  if (config.important) {
+    manifest.summary = `[important] ${manifest.summary}`;
+    updateInfo.ramulusSummary = manifest.summary;
+  }
+  const listeners = new Map<string, (info: unknown) => void>();
+  const filePath = `/nightly-cache/${asset.name}`;
+  const backend = {
+    on(event: string, fn: (info: unknown) => void) {
+      listeners.set(event, fn);
+    },
+    setFeedURL: vi.fn(),
+    checkForUpdates: vi.fn(async () => {
+      listeners.get("update-available")?.(updateInfo);
+      return { isUpdateAvailable: true };
+    }),
+    downloadUpdate: vi.fn(async () => [filePath]),
+    quitAndInstall: vi.fn(),
+  };
+  const nextManifest = feed ?? (async () => manifest);
+  const verifyNightlyFile = vi.fn(async () => {});
+  const saveHistory = vi.fn((_history: DesktopUpdateHistory) => true);
+  const controller = createDesktopUpdaterController({
+    currentVersion: "1.2.3-nightly.3",
+    isPackaged: true,
+    hasUpdateFeed: true,
+    distribution: "nightly",
+    buildSha: "c".repeat(40),
+    platform: "darwin",
+    arch: config.arch ?? "arm64",
+    isArm64Mac: config.isArm64Mac ?? false,
+    initialPolicy: { updateChannel: "stable", updateMode: mode },
+    ...(config.history ? { history: config.history } : {}),
+    saveHistory,
+    fetchNightlyManifest: nextManifest,
+    verifyNightlyFile,
+    loadAutoUpdater: async () => backend,
+  });
+  controller.start();
+  return {
+    controller,
+    backend,
+    listeners,
+    manifest,
+    asset,
+    filePath,
+    verifyNightlyFile,
+    updateInfo,
+    target,
+    saveHistory,
+  };
+}
+
+it("confirms installed Nightly upgrades by exact version, SHA, channel, and architecture", () => {
+  const attempt: DesktopUpgradeAttempt = {
+    result: "pending",
+    source: {
+      version: "1.2.3-nightly.3",
+      sha: "a".repeat(40),
+      channel: "nightly",
+      architecture: "darwin-arm64",
+    },
+    target: {
+      version: "1.2.3-nightly.4",
+      sha: "a".repeat(40),
+      channel: "nightly",
+      architecture: "darwin-arm64",
+    },
+    validatedDigest: { sha256: "b".repeat(64), sha512: Buffer.alloc(64, 7).toString("base64") },
+    attemptedAt: Date.now(),
+  };
+  const base = {
+    version: "1.2.3-nightly.4",
+    sha: "a".repeat(40),
+    channel: "nightly" as const,
+    architecture: "darwin-arm64",
+  };
+  expect(classifyDesktopUpgradeAttempt(attempt, base, 10).result).toBe("success");
+  expect(classifyDesktopUpgradeAttempt(attempt, { ...base, version: "1.2.3-nightly.3" }, 10).result).toBe("unchanged");
+  expect(classifyDesktopUpgradeAttempt(attempt, { ...base, architecture: "darwin-x64" }, 10).result).toBe("unexpected");
+  expect(classifyDesktopUpgradeAttempt(attempt, { version: base.version }, 10).result).toBe("unknown");
+  expect(desktopUpgradeAttemptFailed({ ...attempt, result: "unchanged" })).toBe(true);
+});
+
+it("selects the ARM64 archive under Rosetta using electron-updater's real MacUpdater filter", async () => {
+  const { controller, manifest, target } = setupNightly("notify", undefined, {
+    arch: "x64",
+    isArm64Mac: true,
+  });
+  expect(target).toMatchObject({ arch: "arm64", target: "darwin-arm64" });
+  expect(await controller.check()).toMatchObject({
+    state: "available",
+    availableVersion: manifest.version,
+    availableBuildSha: manifest.sha,
+  });
+  const { MacUpdater } = createRequire(import.meta.url)("electron-updater/out/MacUpdater.js") as {
+    MacUpdater: {
+      filterFilesForArch<T extends { url: URL; info: { url: string } }>(files: T[], isArm64Mac: boolean): T[];
+    };
+  };
+  const files = [
+    {
+      url: new URL("https://updates.test/Ramulus-mac-x64.zip"),
+      info: { url: "Ramulus-mac-x64.zip" },
+    },
+    {
+      url: new URL("https://updates.test/Ramulus-mac-arm64.zip"),
+      info: { url: "Ramulus-mac-arm64.zip" },
+    },
+  ];
+  expect(MacUpdater.filterFilesForArch(files, true)).toEqual([files[1]]);
+  expect(MacUpdater.filterFilesForArch(files, false)).toEqual([files[0]]);
+});
+
+it("surfaces important Nightly metadata and removes the marker from the visible summary", async () => {
+  const { controller, manifest } = setupNightly("notify", undefined, { important: true });
+  expect(await controller.check()).toMatchObject({
+    urgency: "important",
+    releaseSummary: "Nightly fixes",
+    availableBuildSha: manifest.sha,
+  });
+});
+
+it("does not auto-install again after an unchanged startup and leaves explicit recovery available", async () => {
+  const { target, manifest, asset } = nightlyFixture();
+  const history: DesktopUpdateHistory = {
+    pending: `nightly:${manifest.version}`,
+    installAttempt: {
+      result: "pending",
+      source: {
+        version: "1.2.3-nightly.3",
+        sha: "c".repeat(40),
+        channel: "nightly",
+        architecture: target.target,
+      },
+      target: {
+        version: manifest.version,
+        sha: manifest.sha,
+        channel: "nightly",
+        architecture: target.target,
+      },
+      validatedDigest: { sha256: asset.sha256, sha512: asset.sha512 },
+      attemptedAt: Date.now() - 1000,
+    },
+  };
+  const { controller, backend, saveHistory } = setupNightly("auto", undefined, { history });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(controller.status()).toMatchObject({ state: "available", upgradeAttempt: { result: "unchanged" } });
+  expect(saveHistory).toHaveBeenCalledWith(expect.objectContaining({ reviewed: `nightly:${manifest.version}` }));
+  expect(backend.downloadUpdate).not.toHaveBeenCalled();
+  await controller.download("nightly", manifest.version);
+  expect(backend.downloadUpdate).toHaveBeenCalledOnce();
+});
+
+it("pins Nightly checks to the dedicated generic feed and validates immutable metadata and downloaded digests", async () => {
+  const { controller, backend, manifest, asset, filePath, verifyNightlyFile } = setupNightly("notify");
+  expect(await controller.check()).toMatchObject({
+    state: "available",
+    channel: "nightly",
+    availableVersion: manifest.version,
+  });
+  expect(backend.setFeedURL).toHaveBeenCalledWith({
+    provider: "generic",
+    url: "https://releases.ramulus.dev/nightly/",
+    channel: "nightly",
+  });
+  const { GenericProvider } = createRequire(import.meta.url)("electron-updater/out/providers/GenericProvider.js");
+  const config = backend.setFeedURL.mock.calls[0]?.[0];
+  vi.stubEnv("TEST_UPDATER_ARCH", "x64");
+  try {
+    for (const [platform, name] of [
+      ["darwin", "nightly-mac"],
+      ["win32", "nightly"],
+      ["linux", "nightly-linux"],
+    ]) {
+      const provider = new GenericProvider(config, backend, { platform });
+      const request = vi.fn(async () => JSON.stringify({ version: manifest.version }));
+      provider.httpRequest = request;
+      await provider.getLatestVersion();
+      expect(request).toHaveBeenCalledWith(new URL(`${config.url}${name}.yml`));
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(backend.downloadUpdate).not.toHaveBeenCalled();
+  expect((await controller.download("nightly", manifest.version)).state).toBe("downloaded");
+  expect(verifyNightlyFile).toHaveBeenCalledWith(filePath, asset);
+  expect(await controller.revalidateForInstall()).toBe(true);
+  expect(controller.install()).toBe(true);
+  expect(backend.quitAndInstall).toHaveBeenCalledWith(false, true);
+});
+
+it("keeps Nightly running when the profile cannot persist the restart check", async () => {
+  const { controller, backend, saveHistory } = setupNightly("auto");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(await controller.revalidateForInstall()).toBe(true);
+  saveHistory.mockReturnValueOnce(false);
+  expect(controller.install()).toBe(false);
+  expect(controller.status()).toMatchObject({ state: "error" });
+  expect(controller.status().upgradeAttempt).toBeUndefined();
+  expect(controller.shouldInstallOnQuit()).toBe(false);
+  expect(backend.quitAndInstall).not.toHaveBeenCalled();
+});
+
+it("does not treat a manually started Nightly install as a second quit install", async () => {
+  const { controller, backend } = setupNightly("auto");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(controller.status()).toMatchObject({ state: "downloaded", channel: "nightly" });
+  expect(await controller.revalidateForInstall()).toBe(true);
+  expect(controller.install()).toBe(true);
+  expect(controller.shouldInstallOnQuit()).toBe(false);
+  expect(backend.quitAndInstall).toHaveBeenCalledWith(false, true);
+});
+
+it("does not fall back to the official feed when the Nightly manifest is unavailable", async () => {
+  const { controller, backend } = setupNightly("notify", async () => {
+    throw new Error("Nightly feed unavailable");
+  });
+  expect(await controller.check()).toMatchObject({ state: "error", channel: "nightly" });
+  expect(backend.setFeedURL).not.toHaveBeenCalled();
+  expect(backend.checkForUpdates).not.toHaveBeenCalled();
+  expect(backend.downloadUpdate).not.toHaveBeenCalled();
+});
+
+it("blocks invalid Nightly metadata and refuses auto-install after the pending build is withdrawn", async () => {
+  const { controller, backend, listeners, manifest, updateInfo } = setupNightly("auto");
+  backend.checkForUpdates.mockImplementationOnce(async () => {
+    listeners.get("update-available")?.({ ...updateInfo, appId: "dev.ramulus.desktop" });
+    return { isUpdateAvailable: true };
+  });
+  expect(await controller.check()).toMatchObject({ state: "error", channel: "nightly" });
+  expect(backend.downloadUpdate).not.toHaveBeenCalled();
+  expect(manifest.appId).toBe("dev.ramulus.desktop.nightly");
+});
+
+it("rejects a changed commit even if the same version and archive are still offered", async () => {
+  let current = nightlyFixture().manifest;
+  const { controller, backend } = setupNightly("auto", async () => current);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(controller.shouldInstallOnQuit()).toBe(true);
+  current = { ...current, sha: "d".repeat(40) };
+  expect(await controller.revalidateForInstall()).toBe(false);
+  expect(controller.installOnQuit()).toBe(false);
+  expect(backend.quitAndInstall).not.toHaveBeenCalled();
+});
+
+it("confirms the running package on restart and records Host availability separately", async () => {
+  const { controller, manifest, saveHistory } = setupNightly("auto");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(await controller.revalidateForInstall()).toBe(true);
+  expect(controller.installOnQuit()).toBe(true);
+  const history = structuredClone(saveHistory.mock.lastCall?.[0]);
+  expect(history?.installAttempt?.result).toBe("pending");
+  const restart = createDesktopUpdaterController({
+    isPackaged: true,
+    currentVersion: manifest.version,
+    buildSha: manifest.sha,
+    distribution: "nightly",
+    arch: "arm64",
+    platform: "darwin",
+    history: history ?? {},
+    saveHistory,
+  });
+  expect(restart.needsStartupHostHealth()).toBe(true);
+  restart.recordStartupHostHealth("unavailable");
+  expect(restart.status().upgradeAttempt).toMatchObject({ result: "success", hostHealth: "unavailable" });
+  expect(restart.needsStartupHostHealth()).toBe(false);
+  expect(saveHistory.mock.lastCall?.[0].pending).toBeUndefined();
+});
+
+it("requires the pending version to remain current before installing on quit", async () => {
+  let current = nightlyFixture().manifest;
+  const { controller, backend, manifest, filePath } = setupNightly("auto", async () => current);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(controller.status()).toMatchObject({ state: "downloaded", channel: "nightly" });
+  expect(controller.shouldInstallOnQuit()).toBe(true);
+  expect(controller.installOnQuit()).toBe(false);
+  current = {
+    ...manifest,
+    version: "1.2.3-nightly.5",
+    assets: manifest.assets.map((asset) => ({
+      ...asset,
+      name: asset.name.replace("nightly.4", "nightly.5"),
+      url: asset.url.replace("nightly.4", "nightly.5"),
+    })),
+  };
+  expect(await controller.revalidateForInstall()).toBe(false);
+  expect(controller.status()).toMatchObject({ state: "not_available", availableVersion: null });
+  expect(controller.shouldInstallOnQuit()).toBe(false);
+  expect(controller.install()).toBe(false);
+  expect(backend.quitAndInstall).not.toHaveBeenCalled();
+  expect(backend.downloadUpdate).toHaveBeenCalledOnce();
+  expect(filePath).toContain("Ramulus-Nightly");
 });

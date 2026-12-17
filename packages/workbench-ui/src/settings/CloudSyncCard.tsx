@@ -6,6 +6,7 @@ import {
   buildEmergencyKitHtml,
   type CloudClient,
   createCloudClient,
+  createEmptyLocalSyncState,
   createHandoffKeyPair,
   DEFAULT_SYNC_KDF_ITERATIONS,
   deriveSyncKeyMaterial,
@@ -28,6 +29,7 @@ import { Icon } from "../icons.tsx";
 import { ensureFreshCloudSession, setCloudSyncSnapshot } from "../model/use-cloud-account.ts";
 import {
   clearPortableSyncSnapshot,
+  isNightlyDistribution,
   runWorkbenchCloudE2eeSync,
   VISIBLE_CLOUD_SYNC_NAMESPACES,
 } from "../model/use-cloud-e2ee-sync.ts";
@@ -37,6 +39,15 @@ import { writeClipboardText } from "../workbench/actions.tsx";
 import { EncryptedSharesPanel } from "./EncryptedSharesPanel.tsx";
 import { openCloudSignInDialog } from "./host/CloudSignInDialog.tsx";
 import { PortableAssetsPanel } from "./PortableAssetsPanel.tsx";
+
+const CLOUD_SYNC_STATE_NIGHTLY = { distribution: "nightly" } as const;
+
+type PendingCloudConflict = {
+  namespace: CloudSyncNamespace;
+  syncId: string;
+  remoteVersion: number;
+  localDigest: string;
+};
 
 export interface CloudSyncCardProps {
   /** Optional injected CloudClient for deterministic unit tests. */
@@ -48,15 +59,29 @@ export interface CloudSyncCardProps {
 export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverride }: CloudSyncCardProps) {
   const api = useShell();
   const t = useT();
+  const nightly = isNightlyDistribution(api.platform);
+  const syncStateOptions = nightly ? CLOUD_SYNC_STATE_NIGHTLY : undefined;
   const [session, setSession] = useState(() => loadStoredCloudSession());
   const accountId = session?.user.id ?? null;
 
   const [vaultStatus, setVaultStatus] = useState<CloudSyncVaultStatus | null>(null);
   const [loadingVault, setLoadingVault] = useState(false);
-  const [unlockedKey, setUnlockedKey] = useState(() => (accountId ? loadStoredSyncKey(accountId) : null));
-  const [localState, setLocalState] = useState<LocalSyncState>(() =>
-    accountId ? loadLocalSyncState(accountId) : loadLocalSyncState("_anon"),
+  const [unlockedKey, setUnlockedKey] = useState(() =>
+    accountId ? loadStoredSyncKey(accountId, syncStateOptions) : null,
   );
+  const [localState, setLocalState] = useState<LocalSyncState>(() =>
+    accountId ? loadLocalSyncState(accountId, syncStateOptions) : loadLocalSyncState("_anon", syncStateOptions),
+  );
+  const [showDeferred, setShowDeferred] = useState(false);
+  const activeConflicts = localState.pendingConflicts.filter((item) => localState.enabledNamespaces[item.namespace]);
+  const pendingConflicts: PendingCloudConflict[] = activeConflicts
+    .filter((item) => !item.deferredAt || showDeferred)
+    .map((conflict) => ({
+      namespace: conflict.namespace,
+      syncId: conflict.syncId,
+      remoteVersion: conflict.remote.version,
+      localDigest: conflict.localDigest,
+    }));
 
   // Setup state (when cloud vault not configured yet)
   const [setupMode, setSetupMode] = useState<"recovery" | "passphrase">("recovery");
@@ -81,7 +106,10 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const cloud = useMemo(() => injectedClient ?? createCloudClient(), [injectedClient]);
+  const cloud = useMemo(
+    () => injectedClient ?? createCloudClient(nightly ? { distribution: "nightly" } : undefined),
+    [injectedClient, nightly],
+  );
   const effectiveIterations = kdfIterationsOverride ?? DEFAULT_SYNC_KDF_ITERATIONS;
 
   const ensureAccessToken = useCallback(async (): Promise<string | null> => {
@@ -102,24 +130,30 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
       const token = await ensureAccessToken();
       if (!token) return;
       const st = await cloud.getSyncVault(token);
+      if (loadStoredCloudSession()?.user.id !== accountId) return;
       setVaultStatus(st);
-      const cached = loadStoredSyncKey(accountId);
-      if (cached && st.vault && cached.keyCheck !== st.vault.keyCheck) {
-        saveStoredSyncKey(accountId, null);
+      const cached = loadStoredSyncKey(accountId, syncStateOptions);
+      if (
+        cached &&
+        (!st.vault || cached.keyCheck !== st.vault.keyCheck || cached.vaultVersion !== st.vault.vaultVersion)
+      ) {
+        if (nightly) saveLocalSyncState(accountId, null, syncStateOptions);
+        saveStoredSyncKey(accountId, null, syncStateOptions);
         setUnlockedKey(null);
       } else {
         setUnlockedKey(cached);
       }
       setCloudSyncSnapshot({ vaultConfigured: Boolean(st.configured && st.vault), syncError: null });
-      setLocalState(loadLocalSyncState(accountId));
+      setLocalState(loadLocalSyncState(accountId, syncStateOptions));
     } catch {
+      if (loadStoredCloudSession()?.user.id !== accountId) return;
       // Offline — keep cached unlocked key & local state usable
-      setUnlockedKey(loadStoredSyncKey(accountId));
-      setLocalState(loadLocalSyncState(accountId));
+      setUnlockedKey(loadStoredSyncKey(accountId, syncStateOptions));
+      setLocalState(loadLocalSyncState(accountId, syncStateOptions));
     } finally {
       setLoadingVault(false);
     }
-  }, [accountId, cloud, ensureAccessToken]);
+  }, [accountId, cloud, ensureAccessToken, nightly, syncStateOptions]);
 
   useEffect(() => {
     void refreshVaultStatus();
@@ -128,20 +162,26 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
   useEffect(() => {
     const onAuth = () => {
       const next = loadStoredCloudSession();
+      if (next?.user.id !== accountId) setVaultStatus(null);
       setSession(next);
-      setUnlockedKey(next ? loadStoredSyncKey(next.user.id) : null);
-      if (next) setLocalState(loadLocalSyncState(next.user.id));
+      setUnlockedKey(next ? loadStoredSyncKey(next.user.id, syncStateOptions) : null);
+      if (next) setLocalState(loadLocalSyncState(next.user.id, syncStateOptions));
     };
     const onSyncUpdated = () => {
-      if (accountId) setLocalState(loadLocalSyncState(accountId));
+      if (accountId) setLocalState(loadLocalSyncState(accountId, syncStateOptions));
     };
+    const onExternalChange = (event: StorageEvent) => {
+      if (nightly && (!event.key || event.key.startsWith("ramulus.cloud."))) onAuth();
+    };
+    window.addEventListener("storage", onExternalChange);
     window.addEventListener("ramulus:cloud-auth-updated", onAuth);
     window.addEventListener("ramulus:cloud-sync-updated", onSyncUpdated);
     return () => {
+      window.removeEventListener("storage", onExternalChange);
       window.removeEventListener("ramulus:cloud-auth-updated", onAuth);
       window.removeEventListener("ramulus:cloud-sync-updated", onSyncUpdated);
     };
-  }, [accountId]);
+  }, [accountId, syncStateOptions, nightly]);
 
   const handleEnableSync = async (ev: FormEvent) => {
     ev.preventDefault();
@@ -167,6 +207,7 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
       if (!token) throw new Error("Sign in first");
       const salt = generateSyncSalt();
       const derived = await deriveSyncKeyMaterial(secret, salt, effectiveIterations);
+      if (loadStoredCloudSession()?.user.id !== accountId) return;
       const updatedVault = await cloud.putSyncVault(token, {
         kdfSalt: derived.kdfSalt,
         kdfIterations: derived.kdfIterations,
@@ -175,6 +216,8 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
         ...(forceResetVault && vaultStatus?.vault ? { vaultVersion: vaultStatus.vault.vaultVersion } : {}),
       });
       if (!updatedVault.vault) throw new Error("Vault initialization failed");
+      if (loadStoredCloudSession()?.user.id !== accountId) return;
+      if (nightly) saveLocalSyncState(accountId, null, syncStateOptions);
 
       const storedRec = {
         rawKeyB64: derived.rawKeyB64,
@@ -184,7 +227,7 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
         vaultVersion: updatedVault.vault.vaultVersion,
         unlockedAt: Date.now(),
       };
-      saveStoredSyncKey(accountId, storedRec);
+      saveStoredSyncKey(accountId, storedRec, syncStateOptions);
       setVaultStatus(updatedVault);
       setUnlockedKey(storedRec);
       setForceResetVault(false);
@@ -194,10 +237,14 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
       const syncRes = await runWorkbenchCloudE2eeSync(api.host, api.ui, {
         cloudClient: cloud,
         vaultMetaOverride: updatedVault.vault,
+        platform: api.platform,
       });
       if (syncRes) {
         setLocalState(syncRes.state);
-        api.overlays.toast(t("cloudSync.syncDone", { pulled: syncRes.pulled, pushed: syncRes.pushed }), { kind: "ok" });
+        if (!syncRes.conflicts?.length && !syncRes.decryptFailures)
+          api.overlays.toast(t("cloudSync.syncDone", { pulled: syncRes.pulled, pushed: syncRes.pushed }), {
+            kind: "ok",
+          });
       }
       await refreshVaultStatus();
     } catch (err) {
@@ -227,17 +274,24 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
         vaultVersion: vault.vaultVersion,
         unlockedAt: Date.now(),
       };
-      saveStoredSyncKey(accountId, storedRec);
+      if (loadStoredCloudSession()?.user.id !== accountId) return;
+      if (nightly && localState.vaultVersion !== vault.vaultVersion)
+        saveLocalSyncState(accountId, null, syncStateOptions);
+      saveStoredSyncKey(accountId, storedRec, syncStateOptions);
       setUnlockedKey(storedRec);
       setUnlockInput("");
 
       const syncRes = await runWorkbenchCloudE2eeSync(api.host, api.ui, {
         cloudClient: cloud,
         vaultMetaOverride: vault,
+        platform: api.platform,
       });
       if (syncRes) {
         setLocalState(syncRes.state);
-        api.overlays.toast(t("cloudSync.syncDone", { pulled: syncRes.pulled, pushed: syncRes.pushed }), { kind: "ok" });
+        if (!syncRes.conflicts?.length && !syncRes.decryptFailures)
+          api.overlays.toast(t("cloudSync.syncDone", { pulled: syncRes.pulled, pushed: syncRes.pushed }), {
+            kind: "ok",
+          });
       }
       await refreshVaultStatus();
     } catch (err) {
@@ -247,43 +301,159 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
     }
   };
 
-  const handleSyncNow = async () => {
-    if (!accountId || syncing) return;
+  const handleSyncNow = async (
+    conflictResolutions?: readonly {
+      namespace: CloudSyncNamespace;
+      syncId: string;
+      remoteVersion: number;
+      localDigest: string;
+      resolution: "local" | "remote" | "defer";
+    }[],
+    allowWhenDisabled = false,
+  ) => {
+    if (!accountId || syncing || (nightly && !localState.syncEnabled && !allowWhenDisabled && !conflictResolutions))
+      return;
     setError(null);
     setSyncing(true);
     try {
       const res = await runWorkbenchCloudE2eeSync(api.host, api.ui, {
         cloudClient: cloud,
         reconcileRoutes: true,
+        platform: api.platform,
+        ...(conflictResolutions ? { conflictResolutions } : {}),
       });
+      if (loadStoredCloudSession()?.user.id !== accountId) return;
       if (res) {
         setLocalState(res.state);
-        api.overlays.toast(t("cloudSync.syncDone", { pulled: res.pulled, pushed: res.pushed }), { kind: "ok" });
+        if (res.decryptFailures) {
+          setError(t("cloudSync.wrongPassphrase"));
+        } else if (res.conflicts?.length) {
+          api.overlays.toast(t("cloudSync.nightlyConflictPending", { count: res.conflicts.length }), { kind: "info" });
+        } else {
+          api.overlays.toast(t("cloudSync.syncDone", { pulled: res.pulled, pushed: res.pushed }), { kind: "ok" });
+        }
       }
       await refreshVaultStatus();
     } catch (err) {
+      if (nightly && err instanceof Error && err.name === "AbortError") return;
       setError(formatUserError(err, t));
     } finally {
       setSyncing(false);
     }
   };
 
+  const updateConsent = (next: LocalSyncState): boolean => {
+    if (!accountId || loadStoredCloudSession()?.user.id !== accountId) return false;
+    const current = loadLocalSyncState(accountId, syncStateOptions);
+    // A confirmation belongs to the exact choices visible when the dialog opened.
+    if (
+      nightly &&
+      (current.pushEnabled !== localState.pushEnabled ||
+        current.syncEnabled !== localState.syncEnabled ||
+        VISIBLE_CLOUD_SYNC_NAMESPACES.some((ns) => localState.enabledNamespaces[ns] !== current.enabledNamespaces[ns]))
+    ) {
+      setLocalState(current);
+      return false;
+    }
+    const updated = {
+      ...current,
+      enabledNamespaces: next.enabledNamespaces,
+      syncEnabled: next.syncEnabled,
+      pushEnabled: next.pushEnabled,
+      lastSyncedAt: next.lastSyncedAt === null ? null : current.lastSyncedAt,
+    };
+    saveLocalSyncState(accountId, updated, syncStateOptions);
+    setLocalState(updated);
+    if (nightly) setCloudSyncSnapshot({});
+    return true;
+  };
+
   const handleToggleNamespace = (ns: CloudSyncNamespace) => {
     if (!accountId) return;
+    const enablesNamespace = nightly
+      ? localState.enabledNamespaces[ns] !== true
+      : localState.enabledNamespaces[ns] === false;
     const next: LocalSyncState = {
       ...localState,
       enabledNamespaces: {
         ...localState.enabledNamespaces,
-        [ns]: !localState.enabledNamespaces[ns],
+        [ns]: enablesNamespace,
       },
     };
-    saveLocalSyncState(accountId, next);
-    setLocalState(next);
+    if (nightly && enablesNamespace) {
+      next.syncEnabled = false;
+      next.pushEnabled = false;
+      next.lastSyncedAt = null;
+    }
+    if (nightly && !VISIBLE_CLOUD_SYNC_NAMESPACES.some((category) => next.enabledNamespaces[category] === true)) {
+      next.syncEnabled = false;
+      next.pushEnabled = false;
+    }
+    updateConsent(next);
+  };
+
+  const handleEnableNightlyPull = async () => {
+    if (!nightly || !accountId || syncing) return;
+    const selected = VISIBLE_CLOUD_SYNC_NAMESPACES.filter((ns) => localState.enabledNamespaces[ns] === true);
+    if (selected.length === 0) {
+      setError(t("cloudSync.nightlySelectCategory"));
+      return;
+    }
+    const confirmed = await api.overlays.confirm({
+      title: t("cloudSync.nightlyPullConfirmTitle"),
+      body: t("cloudSync.nightlyPullConfirmBody", { count: selected.length }),
+      ok: t("cloudSync.nightlyPullCta"),
+    });
+    if (!confirmed) return;
+    const next = { ...localState, syncEnabled: true, pushEnabled: false, lastSyncedAt: null };
+    if (!updateConsent(next)) return;
+    await handleSyncNow(undefined, true);
+  };
+
+  const handleEnableNightlyPush = async () => {
+    if (!nightly || !accountId || syncing) return;
+    const confirmed = await api.overlays.confirm({
+      title: t("cloudSync.nightlyPushConfirmTitle"),
+      body: t("cloudSync.nightlyPushConfirmBody"),
+      ok: t("cloudSync.nightlyPushCta"),
+    });
+    if (!confirmed) return;
+    const next = { ...localState, syncEnabled: true, pushEnabled: true };
+    if (!updateConsent(next)) return;
+    await handleSyncNow(undefined, true);
+  };
+
+  const handlePauseNightlySync = () => {
+    if (!nightly || !accountId || busy) return;
+    const next = { ...localState, syncEnabled: false, pushEnabled: false };
+    updateConsent(next);
+  };
+
+  const handleResolveConflict = async (conflict: PendingCloudConflict, resolution: "local" | "remote" | "defer") => {
+    if (!accountId || syncing || !localState.syncEnabled || !localState.enabledNamespaces[conflict.namespace]) return;
+    if (resolution === "defer") {
+      const current = loadLocalSyncState(accountId, syncStateOptions);
+      if (loadStoredCloudSession()?.user.id !== accountId || !current.syncEnabled) return;
+      const pending = current.pendingConflicts.find(
+        (item) =>
+          item.namespace === conflict.namespace &&
+          item.syncId === conflict.syncId &&
+          item.remote.version === conflict.remoteVersion &&
+          item.localDigest === conflict.localDigest,
+      );
+      if (!pending) return;
+      pending.deferredAt = Date.now();
+      saveLocalSyncState(accountId, current, syncStateOptions);
+      setLocalState(current);
+      setShowDeferred(false);
+      return;
+    }
+    await handleSyncNow([{ ...conflict, resolution }]);
   };
 
   const handleLockOnDevice = () => {
     if (!accountId) return;
-    saveStoredSyncKey(accountId, null);
+    saveStoredSyncKey(accountId, null, syncStateOptions);
     setUnlockedKey(null);
     setCloudSyncSnapshot({ vaultConfigured: Boolean(vaultStatus?.configured && vaultStatus.vault), syncError: null });
   };
@@ -349,11 +519,17 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
             if (poll.status === "approved") {
               stopHandoffPoll();
               const unwrapped = await openSealedSyncKeyHandoff(pair.privateKey, poll.sealedPayload);
-              saveStoredSyncKey(accountId, unwrapped);
+              if (loadStoredCloudSession()?.user.id !== accountId) return;
+              if (nightly && localState.vaultVersion !== unwrapped.vaultVersion)
+                saveLocalSyncState(accountId, null, syncStateOptions);
+              saveStoredSyncKey(accountId, unwrapped, syncStateOptions);
               setUnlockedKey(unwrapped);
               setCloudSyncSnapshot({ vaultConfigured: true, syncError: null });
               setHandoffWaiting(null);
-              const syncRes = await runWorkbenchCloudE2eeSync(api.host, api.ui, { cloudClient: cloud });
+              const syncRes = await runWorkbenchCloudE2eeSync(api.host, api.ui, {
+                cloudClient: cloud,
+                platform: api.platform,
+              });
               if (syncRes) {
                 setLocalState(syncRes.state);
                 api.overlays.toast(t("cloudSync.handoffUnlocked"), { kind: "ok" });
@@ -409,9 +585,9 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
 
   const handleRequestResetVault = async () => {
     const confirmed = await api.overlays.confirm({
-      title: t("cloudSync.resetVaultConfirmTitle"),
-      body: t("cloudSync.resetVaultConfirmBody"),
-      ok: t("cloudSync.resetVaultCta"),
+      title: t(nightly ? "cloudSync.nightlyResetVaultConfirmTitle" : "cloudSync.resetVaultConfirmTitle"),
+      body: t(nightly ? "cloudSync.nightlyResetVaultConfirmBody" : "cloudSync.resetVaultConfirmBody"),
+      ok: t(nightly ? "cloudSync.nightlyResetVaultCta" : "cloudSync.resetVaultCta"),
       danger: true,
     });
     if (confirmed) setForceResetVault(true);
@@ -420,9 +596,9 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
   const handleWipeCloud = async () => {
     if (!accountId) return;
     const ok = await api.overlays.confirm({
-      title: t("cloudSync.wipeConfirmTitle"),
-      body: t("cloudSync.wipeConfirmBody"),
-      ok: t("cloudSync.wipeCloud"),
+      title: t(nightly ? "cloudSync.nightlyWipeConfirmTitle" : "cloudSync.wipeConfirmTitle"),
+      body: t(nightly ? "cloudSync.nightlyWipeConfirmBody" : "cloudSync.wipeConfirmBody"),
+      ok: t(nightly ? "cloudSync.nightlyWipeCloud" : "cloudSync.wipeCloud"),
       danger: true,
     });
     if (!ok) return;
@@ -432,16 +608,21 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
       const token = await ensureAccessToken();
       if (!token) return;
       await cloud.clearSync(token, false, undefined, vaultStatus?.vault?.vaultVersion);
-      const resetState: LocalSyncState = {
-        ...localState,
-        cursor: 0,
-        versions: {},
-        digests: {},
-        tombstones: {},
-        lastSyncedAt: null,
-      };
-      saveLocalSyncState(accountId, resetState);
-      clearPortableSyncSnapshot();
+      if (loadStoredCloudSession()?.user.id !== accountId) return;
+      const resetState: LocalSyncState = nightly
+        ? createEmptyLocalSyncState(syncStateOptions)
+        : {
+            ...localState,
+            cursor: 0,
+            versions: {},
+            digests: {},
+            tombstones: {},
+            namespaceCursors: {},
+            pendingConflicts: [],
+            lastSyncedAt: null,
+          };
+      saveLocalSyncState(accountId, resetState, syncStateOptions);
+      if (!nightly) clearPortableSyncSnapshot(api.platform);
       setLocalState(resetState);
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("ramulus:cloud-sync-updated"));
@@ -469,6 +650,10 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
           unlockedKey.vaultVersion === vaultStatus.vault.vaultVersion)),
   );
   const isLocked = Boolean(accountId && isConfigured && !isUnlocked);
+  const nightlyHasSelectedCategories = VISIBLE_CLOUD_SYNC_NAMESPACES.some(
+    (ns) => localState.enabledNamespaces[ns] === true,
+  );
+  const nightlySyncActive = localState.syncEnabled && nightlyHasSelectedCategories;
   const handoffRemainSec = handoffWaiting ? Math.max(0, Math.ceil((handoffWaiting.expiresAt - handoffNow) / 1000)) : 0;
   const handoffRemainLabel = `${Math.floor(handoffRemainSec / 60)}:${String(handoffRemainSec % 60).padStart(2, "0")}`;
 
@@ -487,9 +672,17 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
           <div className="rm-sync-copy">
             <div className="rm-sync-title-row">
               <h3 className="rm-sync-title">{t("cloudSync.title")}</h3>
-              <span className={`rm-sync-badge ${isUnlocked ? "is-live" : isLocked ? "is-warn" : ""}`}>
+              <span
+                className={`rm-sync-badge ${isUnlocked && (!nightly || nightlySyncActive) ? "is-live" : isLocked || (nightly && isUnlocked) ? "is-warn" : ""}`}
+              >
                 {isUnlocked
-                  ? t("cloudSync.unlockedBadge")
+                  ? nightly
+                    ? nightlySyncActive
+                      ? localState.pushEnabled
+                        ? t("cloudSync.nightlyStatusTwoWay")
+                        : t("cloudSync.nightlyStatusPullOnly")
+                      : t("cloudSync.nightlyStatusStopped")
+                    : t("cloudSync.unlockedBadge")
                   : isLocked
                     ? t("cloudSync.lockedBadge")
                     : t("cloudSync.badge")}
@@ -504,15 +697,27 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
             <button
               type="button"
               className="btn sm primary"
-              disabled={syncing || busy}
-              onClick={() => void handleSyncNow()}
+              disabled={syncing || busy || (nightly && localState.syncEnabled && !nightlyHasSelectedCategories)}
+              onClick={() => void (nightly && !localState.syncEnabled ? handleEnableNightlyPull() : handleSyncNow())}
             >
               <Icon name="reload" cls="xs" />
-              <span>{syncing ? t("cloudSync.syncing") : t("cloudSync.syncNow")}</span>
+              <span>
+                {syncing
+                  ? t("cloudSync.syncing")
+                  : nightly
+                    ? localState.syncEnabled
+                      ? localState.pushEnabled
+                        ? t("cloudSync.nightlySyncNow")
+                        : t("cloudSync.nightlyPullNow")
+                      : t("cloudSync.nightlyPullCta")
+                    : t("cloudSync.syncNow")}
+              </span>
             </button>
           </div>
         ) : null}
       </div>
+
+      {nightly && accountId ? <div className="rm-sync-nightly-note">{t("cloudSync.nightlyIntro")}</div> : null}
 
       {error ? (
         <div className="rm-sync-alert" role="alert">
@@ -692,7 +897,7 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
               style={{ color: "var(--status-error)" }}
               onClick={() => void handleRequestResetVault()}
             >
-              {t("cloudSync.resetVaultCta")}
+              {t(nightly ? "cloudSync.nightlyResetVaultCta" : "cloudSync.resetVaultCta")}
             </button>
           </div>
           {handoffWaiting ? (
@@ -720,7 +925,9 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
         <>
           <div className="rm-sync-ns-list">
             {VISIBLE_CLOUD_SYNC_NAMESPACES.map((ns) => {
-              const checked = localState.enabledNamespaces[ns] !== false;
+              const checked = nightly
+                ? localState.enabledNamespaces[ns] === true
+                : localState.enabledNamespaces[ns] !== false;
               return (
                 <div key={ns} className="rm-sync-ns-row">
                   <div className="rm-sync-ns-copy">
@@ -733,12 +940,62 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
                     role="switch"
                     aria-checked={checked}
                     aria-label={t(`cloudSync.ns.${ns}`)}
+                    disabled={nightly && (syncing || busy)}
                     onClick={() => handleToggleNamespace(ns)}
                   />
                 </div>
               );
             })}
           </div>
+
+          {localState.syncEnabled && activeConflicts.length > 0 ? (
+            <div className="rm-sync-conflicts" role="status">
+              <span>{t("cloudSync.nightlyConflictPending", { count: activeConflicts.length })}</span>
+              {pendingConflicts.length < activeConflicts.length ? (
+                <button className="btn xs ghost" type="button" onClick={() => setShowDeferred(true)}>
+                  {t("cloudSync.nightlyConflictReviewCta")}
+                </button>
+              ) : null}
+              {pendingConflicts.length ? <span>{t("cloudSync.conflictChoicesSub")}</span> : null}
+              <div className="rm-sync-conflict-list">
+                {pendingConflicts.map((conflict) => (
+                  <div key={`${conflict.namespace}:${conflict.syncId}:${conflict.remoteVersion}`}>
+                    <span>{t(`cloudSync.ns.${conflict.namespace}`)}</span>
+                    {" · "}
+                    <code>{conflict.syncId}</code>
+                    {" · "}
+                    {t("cloudSync.nightlyConflictRevision", { version: conflict.remoteVersion })}
+                    <div className="rm-sync-acts">
+                      <button
+                        type="button"
+                        className="btn xs primary"
+                        disabled={busy || syncing}
+                        onClick={() => void handleResolveConflict(conflict, "local")}
+                      >
+                        {t("cloudSync.conflictKeepLocalCta")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn xs ghost"
+                        disabled={busy || syncing}
+                        onClick={() => void handleResolveConflict(conflict, "remote")}
+                      >
+                        {t("cloudSync.conflictKeepRemoteCta")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn xs ghost"
+                        disabled={busy || syncing}
+                        onClick={() => void handleResolveConflict(conflict, "defer")}
+                      >
+                        {t("cloudSync.conflictDeferCta")}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           <div className="rm-sync-panel-row">
             <span className="rm-sync-sub">
@@ -761,10 +1018,30 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
                 <Icon name="key" cls="xs" />
                 <span>{t("cloudSync.handoffApproveCta")}</span>
               </button>
-              <button type="button" className="btn xs ghost" disabled={busy} onClick={handleLockOnDevice}>
-                <Icon name="lock" cls="xs" />
-                <span>{t("cloudSync.lockDevice")}</span>
-              </button>
+              {nightly ? (
+                <>
+                  {localState.syncEnabled ? (
+                    <button type="button" className="btn xs ghost" disabled={busy} onClick={handlePauseNightlySync}>
+                      <Icon name="pause" cls="xs" />
+                      <span>{t("cloudSync.nightlyPauseCta")}</span>
+                    </button>
+                  ) : null}
+                  {localState.syncEnabled && localState.lastSyncedAt && !localState.pushEnabled ? (
+                    <button
+                      type="button"
+                      className="btn xs primary"
+                      disabled={busy || syncing}
+                      onClick={() => void handleEnableNightlyPush()}
+                    >
+                      <Icon name="arrowUp" cls="xs" />
+                      <span>{t("cloudSync.nightlyPushCta")}</span>
+                    </button>
+                  ) : null}
+                  {localState.syncEnabled && localState.pushEnabled ? (
+                    <span className="rm-sync-sub">{t("cloudSync.nightlyPushEnabled")}</span>
+                  ) : null}
+                </>
+              ) : null}
               <button
                 type="button"
                 className="btn xs ghost"
@@ -773,7 +1050,11 @@ export function CloudSyncCard({ cloudClient: injectedClient, kdfIterationsOverri
                 onClick={() => void handleWipeCloud()}
               >
                 <Icon name="trash" cls="xs" />
-                <span>{t("cloudSync.wipeCloud")}</span>
+                <span>{t(nightly ? "cloudSync.nightlyWipeCloud" : "cloudSync.wipeCloud")}</span>
+              </button>
+              <button type="button" className="btn xs ghost" disabled={busy} onClick={handleLockOnDevice}>
+                <Icon name="lock" cls="xs" />
+                <span>{t("cloudSync.lockDevice")}</span>
               </button>
             </div>
           </div>

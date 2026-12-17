@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { Locale } from "@ramulus/i18n/runtime";
 import type { DesktopShellPreferences } from "@ramulus/workbench-ui";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
+import { parseDesktopUpgradeAttempt } from "./update-install.ts";
 import type { DesktopUpdateHistory } from "./updater.ts";
 
 export const SHELL_PREFS_FILENAME = "shell-prefs.json";
@@ -360,24 +361,29 @@ export function loadDesktopUpdateHistory(desktopData: string): DesktopUpdateHist
     const now = Date.now();
     const validTime = (value: unknown): value is number =>
       typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= now;
+    const installAttempt = parseDesktopUpgradeAttempt(data.installAttempt);
     return {
       ...(validTime(data.checkedAt) ? { checkedAt: data.checkedAt } : {}),
-      ...(data.channel === "stable" || data.channel === "beta" ? { channel: data.channel } : {}),
+      ...(data.channel === "stable" || data.channel === "beta" || data.channel === "nightly"
+        ? { channel: data.channel }
+        : {}),
       ...(typeof data.pending === "string" ? { pending: data.pending } : {}),
       ...(typeof data.reviewed === "string" ? { reviewed: data.reviewed } : {}),
       ...(typeof data.dismissed === "string" ? { dismissed: data.dismissed } : {}),
+      ...(installAttempt ? { installAttempt } : {}),
     };
   } catch {
     return {};
   }
 }
 
-export function saveDesktopUpdateHistory(desktopData: string, history: DesktopUpdateHistory): void {
+export function saveDesktopUpdateHistory(desktopData: string, history: DesktopUpdateHistory): boolean {
   const target = join(desktopData, UPDATE_HISTORY_FILENAME);
   const temporary = join(desktopData, `.update-history.${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(temporary, JSON.stringify(history), { mode: 0o600, flag: "wx" });
     renameSync(temporary, target);
+    return true;
   } catch {
     // Keep the in-memory cooldown when this device's profile cannot be written.
     try {
@@ -385,5 +391,6 @@ export function saveDesktopUpdateHistory(desktopData: string, history: DesktopUp
     } catch {
       // A later launch reads only the committed history file.
     }
+    return false;
   }
 }

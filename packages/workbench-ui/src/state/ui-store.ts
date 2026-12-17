@@ -588,6 +588,9 @@ export interface Prefs {
   prefsSyncRevision: number;
   /** Host ID whose `prefsSyncRevision` is tracked locally (prevents cross-Host revision collisions). */
   prefsSyncHostId: string | null;
+  /** Local edit time covered by the last acknowledged Host revision. */
+  prefsSyncAcknowledgedAt: number;
+  prefsSyncNeedsReview: boolean;
 }
 
 /** Per-composer target (a draft tab key or `agent:<id>`): settings chosen before sending. */
@@ -1083,6 +1086,8 @@ export function defaultPrefs(): Prefs {
     prefsUpdatedAt: 0,
     prefsSyncRevision: 0,
     prefsSyncHostId: null,
+    prefsSyncAcknowledgedAt: 0,
+    prefsSyncNeedsReview: false,
   };
 }
 
@@ -1392,6 +1397,13 @@ function sanitizePrefs(raw: unknown, fallback: Prefs = defaultPrefs()): Prefs {
       typeof p.prefsSyncRevision === "number" && Number.isFinite(p.prefsSyncRevision) && p.prefsSyncRevision >= 0
         ? Math.floor(p.prefsSyncRevision)
         : fallback.prefsSyncRevision,
+    prefsSyncAcknowledgedAt:
+      typeof p.prefsSyncAcknowledgedAt === "number" &&
+      Number.isSafeInteger(p.prefsSyncAcknowledgedAt) &&
+      p.prefsSyncAcknowledgedAt >= 0
+        ? p.prefsSyncAcknowledgedAt
+        : 0,
+    prefsSyncNeedsReview: p.prefsSyncNeedsReview === true,
     prefsSyncHostId:
       p.prefsSyncHostId === null
         ? null
@@ -1663,6 +1675,7 @@ export function exportPreferencesBundle(prefs: Prefs, browserSettings?: BrowserS
 }
 
 export interface ParsedPreferencesBundle {
+  skippedFields: string[];
   prefs: Prefs;
   browserSettings: BrowserSettings | null;
   summary: {
@@ -1677,7 +1690,11 @@ export interface ParsedPreferencesBundle {
   };
 }
 
-export function parsePreferencesBundle(rawText: string, base: Prefs): ParsedPreferencesBundle | null {
+export function parsePreferencesBundle(
+  rawText: string,
+  base: Prefs,
+  browserBase = defaultBrowserSettings(),
+): ParsedPreferencesBundle | null {
   try {
     const parsed = JSON.parse(rawText) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
@@ -1688,7 +1705,35 @@ export function parsePreferencesBundle(rawText: string, base: Prefs): ParsedPref
         : rec.data && typeof rec.data === "object" && !Array.isArray(rec.data)
           ? rec.data
           : null;
-    if (!rawPrefs) return null;
+    if (!rawPrefs || (rec.version !== undefined && rec.version !== 1)) return null;
+    const skippedFields: string[] = [];
+    const reportUnknown = (value: object, fields: object, prefix = "") => {
+      for (const key of Object.keys(value)) if (!Object.hasOwn(fields, key)) skippedFields.push(prefix + key);
+    };
+    reportUnknown(rec, {
+      format: true,
+      version: true,
+      exportedAt: true,
+      prefs: true,
+      data: true,
+      updatedAt: true,
+      browserSettings: true,
+    });
+    const supported = extractSyncedPrefs(defaultPrefs(), 0).data;
+    reportUnknown(rawPrefs, supported);
+    for (const [key, value] of Object.entries(rawPrefs)) {
+      const shape = supported[key];
+      if (
+        Object.hasOwn(supported, key) &&
+        shape &&
+        typeof shape === "object" &&
+        !Array.isArray(shape) &&
+        value &&
+        typeof value === "object"
+      ) {
+        reportUnknown(value, shape, `${key}.`);
+      }
+    }
     const merged = applySyncedPrefs(base, {
       version: 1,
       updatedAt: Date.now(),
@@ -1696,12 +1741,14 @@ export function parsePreferencesBundle(rawText: string, base: Prefs): ParsedPref
     });
     let browserSettings: BrowserSettings | null = null;
     if (rec.browserSettings && typeof rec.browserSettings === "object" && !Array.isArray(rec.browserSettings)) {
-      browserSettings = sanitizeBrowserSettings(rec.browserSettings);
+      reportUnknown(rec.browserSettings, browserBase, "browserSettings.");
+      browserSettings = sanitizeBrowserSettings({ ...browserBase, ...rec.browserSettings });
     }
     const customShortcutsCount = Object.keys(merged.shortcuts.bindings).length;
     const hasRailCustomization = isRailCustomized(merged.rail);
     const hasTypographyCustomization = isTypographyCustomized(merged.typography);
     return {
+      skippedFields,
       prefs: merged,
       browserSettings,
       summary: {

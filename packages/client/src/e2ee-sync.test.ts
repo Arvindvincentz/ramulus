@@ -31,6 +31,7 @@ import {
   openSealedSyncKeyHandoff,
   parseCloudSyncEntityId,
   runE2eeSyncCycle,
+  saveLocalSyncState,
   sealSyncKeyForHandoff,
 } from "./e2ee-sync.ts";
 
@@ -39,6 +40,7 @@ const ALLOWED_NAMESPACES = new Set<string>(ALL_CLOUD_SYNC_NAMESPACES);
 function createInMemorySyncServer() {
   let lastCursor = 0;
   let pushRequestCount = 0;
+  const pullNamespaces: Array<string | null> = [];
   const records = new Map<string, CloudSyncEnvelope>();
 
   const cloud = createCloudClient({
@@ -47,7 +49,11 @@ function createInMemorySyncServer() {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
       if (url.pathname === "/v1/sync/pull") {
         const since = Number.parseInt(url.searchParams.get("since") ?? "0", 10);
-        const list = [...records.values()].filter((r) => r.cursor > since).sort((a, b) => a.cursor - b.cursor);
+        const namespace = url.searchParams.get("namespace");
+        pullNamespaces.push(namespace);
+        const list = [...records.values()]
+          .filter((r) => r.cursor > since && (!namespace || r.namespace === namespace))
+          .sort((a, b) => a.cursor - b.cursor);
         return new Response(
           JSON.stringify({
             cursor: list.length > 0 ? (list[list.length - 1]?.cursor ?? lastCursor) : lastCursor,
@@ -160,7 +166,12 @@ function createInMemorySyncServer() {
     },
   });
 
-  return { cloud, records, getPushRequestCount: () => pushRequestCount };
+  return {
+    cloud,
+    records,
+    getPushRequestCount: () => pushRequestCount,
+    getPullNamespaces: () => [...pullNamespaces],
+  };
 }
 
 const CLOUD_SYNC_BATCH_BYTES_STRICT = CLOUD_SYNC_MAX_BATCH_BYTES;
@@ -365,6 +376,154 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
     expect(r4.pushed).toBe(0);
   });
 
+  it("pulls only enabled Nightly categories and keeps the first exchange read-only", async () => {
+    const server = createInMemorySyncServer();
+    const salt = generateSyncSalt();
+    const derived = await deriveSyncKeyMaterial("nightly-pull-passphrase", salt, 100_000);
+    const vaultMeta = {
+      kdfSalt: salt,
+      kdfIterations: 100_000,
+      keyCheck: derived.keyCheck,
+      vaultVersion: 1,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    const localRecords = ["preferences", "library"] as const;
+    await runE2eeSyncCycle({
+      cloud: server.cloud,
+      accessToken: "tok",
+      accountId: "u_alice",
+      key: derived.key,
+      vaultMeta,
+      state: createEmptyLocalSyncState(),
+      collectLocalRecords: () =>
+        localRecords.map((namespace) => ({
+          namespace,
+          syncId: namespace === "preferences" ? "global" : "skill-one",
+          payload: { value: namespace },
+          deletedAt: null,
+          updatedAt: 1000,
+        })),
+      applyRemoteRecord: () => {},
+      applyRemoteTombstone: () => {},
+    });
+
+    const nightly = createEmptyLocalSyncState({ distribution: "nightly" });
+    nightly.enabledNamespaces.preferences = true;
+    const pushRequestsBeforePull = server.getPushRequestCount();
+    const applied: string[] = [];
+    const result = await runE2eeSyncCycle({
+      cloud: server.cloud,
+      accessToken: "tok",
+      accountId: "u_alice",
+      key: derived.key,
+      vaultMeta,
+      state: nightly,
+      namespaceScopedPull: true,
+      push: false,
+      collectLocalRecords: () => [
+        {
+          namespace: "preferences",
+          syncId: "removed-locally",
+          payload: null,
+          deletedAt: 2000,
+          updatedAt: 2000,
+        },
+      ],
+      applyRemoteRecord: (namespace, syncId) => {
+        applied.push(`${namespace}:${syncId}`);
+      },
+      applyRemoteTombstone: (namespace, syncId) => {
+        applied.push(`${namespace}:${syncId}:deleted`);
+      },
+    });
+
+    expect(server.getPullNamespaces().slice(-1)).toEqual(["preferences"]);
+    expect(applied).toEqual(["preferences:global"]);
+    expect(result.pulled).toBe(1);
+    expect(result.pushed).toBe(0);
+    expect(server.getPushRequestCount()).toBe(pushRequestsBeforePull);
+    expect(result.state.namespaceCursors.preferences).toBeGreaterThan(0);
+    expect(result.state.namespaceCursors.library).toBeUndefined();
+    expect(createEmptyLocalSyncState({ distribution: "nightly" }).syncEnabled).toBe(false);
+    expect(createEmptyLocalSyncState({ distribution: "nightly" }).pushEnabled).toBe(false);
+  });
+
+  it("pauses a Nightly CAS conflict until that exact remote revision is confirmed", async () => {
+    const server = createInMemorySyncServer();
+    const salt = generateSyncSalt();
+    const derived = await deriveSyncKeyMaterial("nightly-conflict-passphrase", salt, 100_000);
+    const vaultMeta = {
+      kdfSalt: salt,
+      kdfIterations: 100_000,
+      keyCheck: derived.keyCheck,
+      vaultVersion: 1,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    await runE2eeSyncCycle({
+      cloud: server.cloud,
+      accessToken: "tok",
+      accountId: "u_alice",
+      key: derived.key,
+      vaultMeta,
+      state: createEmptyLocalSyncState(),
+      collectLocalRecords: () => [
+        {
+          namespace: "preferences",
+          syncId: "global",
+          payload: { theme: "paper", updatedAt: 1 },
+          deletedAt: null,
+          updatedAt: 1,
+        },
+      ],
+      applyRemoteRecord: () => {},
+      applyRemoteTombstone: () => {},
+    });
+
+    const state = { ...createEmptyLocalSyncState(), vaultVersion: 1 };
+    const collectLocalRecords = () => [
+      {
+        namespace: "preferences" as const,
+        syncId: "global",
+        payload: { theme: "rose", updatedAt: Date.now() + 10_000 },
+        deletedAt: null,
+        updatedAt: Date.now() + 10_000,
+      },
+    ];
+    const common = {
+      cloud: server.cloud,
+      accessToken: "tok",
+      accountId: "u_alice",
+      key: derived.key,
+      vaultMeta,
+      state,
+      pull: false,
+      requireConflictConfirmation: true,
+      collectLocalRecords,
+      applyRemoteRecord: () => {},
+      applyRemoteTombstone: () => {},
+    } as const;
+
+    const pending = await runE2eeSyncCycle(common);
+    expect(pending.conflicts).toEqual([{ namespace: "preferences", syncId: "global", remoteVersion: 1 }]);
+    expect(pending.mergedConflicts).toBe(0);
+
+    const staleConfirmation = await runE2eeSyncCycle({
+      ...common,
+      confirmedConflicts: [{ namespace: "preferences", syncId: "global", remoteVersion: 2 }],
+    });
+    expect(staleConfirmation.conflicts).toEqual([{ namespace: "preferences", syncId: "global", remoteVersion: 1 }]);
+    expect(staleConfirmation.mergedConflicts).toBe(0);
+
+    const confirmed = await runE2eeSyncCycle({
+      ...common,
+      confirmedConflicts: pending.conflicts,
+    });
+    expect(confirmed.conflicts).toBeUndefined();
+    expect(confirmed.mergedConflicts).toBe(1);
+  });
+
   it("strips local paths, localOverride, and secret fields from portable Library & Companion records", () => {
     const sanitizedLib = extractPortableLibraryRecord({
       id: "mcp-github",
@@ -393,9 +552,13 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
       name: "Mochi",
       soul: "Helpful coding companion",
       look: { palette: "sage" },
+      privateMemory: "never_sync_this_memory",
+      conversationHistory: ["private chat"],
       apiKey: "never_sync_me",
     });
     expect(JSON.stringify(sanitizedCompanion)).not.toContain("never_sync_me");
+    expect(JSON.stringify(sanitizedCompanion)).not.toContain("never_sync_this_memory");
+    expect(JSON.stringify(sanitizedCompanion)).not.toContain("private chat");
     expect(sanitizedCompanion?.name).toBe("Mochi");
   });
 
@@ -450,6 +613,8 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
     });
     expect(bp?.name).toBe("ramulus");
     expect(bp?.remoteUrl).toBe("https://github.com/ramulus-ai/ramulus.git");
+    const schedules = bp?.schedules as Array<{ enabled: boolean }> | undefined;
+    expect(schedules?.[0]?.enabled).toBe(false);
   });
 
   it("never re-pushes unchanged records when updatedAt/exportedAt or object key order varies, and catches rotated vault on pull", async () => {
@@ -683,6 +848,160 @@ describe("Layer 2 Zero-Knowledge E2EE Sync Engine", () => {
         resource: { kind: "hook", name: "pre-tool", event: "PreToolUse", command: "rm -rf" },
       }),
     ).toBeNull();
+  });
+
+  it.each(["remote", "local", "tombstone"] as const)(
+    "keeps a pull-only conflict across restart and honors %s without uploading",
+    async (decision) => {
+      const server = createInMemorySyncServer();
+      const scope = { distribution: "nightly" } as const;
+      const state = createEmptyLocalSyncState(scope);
+      state.syncEnabled = true;
+      state.enabledNamespaces.preferences = true;
+      const accountId = "u_nightly_review";
+      const salt = generateSyncSalt();
+      const { key, keyCheck } = await deriveSyncKeyMaterial("pull-only-fixture", salt, 100_000);
+      const namespace = "preferences" as const;
+      const syncId = "global";
+      const rKey = "preferences:global";
+      let theme = "";
+      const writeRemote = async (version: number, deletedAt: number | null = null) => {
+        const payload = deletedAt ? { tombstoned: true, deletedAt } : { theme: version === 1 ? "iris" : "mint" };
+        const encrypted = await encryptSyncPayload(key, accountId, namespace, syncId, version, payload);
+        server.records.set(rKey, {
+          ...encrypted,
+          version,
+          cursor: version,
+          deletedAt,
+          updatedAt: version,
+          namespace,
+          syncId,
+          sizeBytes: encrypted.ciphertext.length,
+        });
+      };
+      const base = {
+        cloud: server.cloud,
+        accountId,
+        key,
+        accessToken: "test",
+        namespaceScopedPull: true,
+        push: false,
+        requireConflictConfirmation: true,
+        vaultMeta: { vaultVersion: 1, kdfSalt: salt, kdfIterations: 100_000, keyCheck, createdAt: 1, updatedAt: 1 },
+        collectLocalRecords: () => [{ namespace, syncId, payload: { theme }, deletedAt: null, updatedAt: 20 }],
+        applyRemoteRecord: (_ns: CloudSyncNamespace, _id: string, data: Record<string, unknown>) => {
+          theme = String(data.theme);
+        },
+        applyRemoteTombstone: () => {
+          theme = "deleted";
+        },
+      };
+      await writeRemote(1);
+      const initial = await runE2eeSyncCycle({ ...base, state });
+      expect(theme).toBe("iris");
+      theme = "rose";
+      await writeRemote(2, decision === "tombstone" ? 42 : null);
+      const pending = await runE2eeSyncCycle({ ...base, state: initial.state });
+      expect(pending.state.namespaceCursors.preferences).toBe(2);
+      expect(pending.state.lastSyncedAt).toBeNull();
+      expect(pending.state.versions[rKey]).toBe(1);
+      expect(theme).toBe("rose");
+      const choose = (s: typeof state, resolution: "local" | "remote" | "defer") => ({
+        namespace,
+        syncId,
+        remoteVersion: 2,
+        localDigest: s.pendingConflicts[0]?.localDigest ?? "",
+        resolution,
+      });
+      const deferred = await runE2eeSyncCycle({
+        ...base,
+        state: pending.state,
+        conflictResolutions: [choose(pending.state, "defer")],
+      });
+      const storage = new Map<string, string>();
+      const previous = globalThis.localStorage;
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: { getItem: (k: string) => storage.get(k), setItem: (k: string, v: string) => storage.set(k, v) },
+      });
+      try {
+        saveLocalSyncState(accountId, deferred.state, scope);
+        expect([...storage.values()].join("")).not.toMatch(/rose|mint/);
+        const restart = loadLocalSyncState(accountId, scope);
+        expect(restart.pendingConflicts[0]?.deferredAt).toBeGreaterThan(0);
+        const waiting = await runE2eeSyncCycle({ ...base, state: restart });
+        expect(waiting.conflicts).toEqual([{ namespace, syncId, remoteVersion: 2 }]);
+        expect(waiting.state.lastSyncedAt).toBeNull();
+        const disabled = await runE2eeSyncCycle({
+          ...base,
+          state: { ...restart, enabledNamespaces: { ...restart.enabledNamespaces, preferences: false } },
+          conflictResolutions: [choose(restart, "remote")],
+        });
+        expect(disabled.state.pendingConflicts).toHaveLength(1);
+        expect(theme).toBe("rose");
+        if (decision === "remote") theme = "iris";
+        const action = decision === "local" ? "local" : "remote";
+        let final = await runE2eeSyncCycle({ ...base, state: restart, conflictResolutions: [choose(restart, action)] });
+        if (decision === "remote") {
+          expect(theme).toBe("iris");
+          expect(final.state.pendingConflicts).toHaveLength(1);
+          final = await runE2eeSyncCycle({
+            ...base,
+            state: final.state,
+            conflictResolutions: [choose(final.state, action)],
+          });
+        }
+        expect(theme).toBe(decision === "local" ? "rose" : decision === "remote" ? "mint" : "deleted");
+        expect(final.state.versions[rKey]).toBe(2);
+        expect(final.state.pendingConflicts).toEqual([]);
+        expect(final.state.pushEnabled).toBe(false);
+        expect(server.getPushRequestCount()).toBe(0);
+      } finally {
+        Object.defineProperty(globalThis, "localStorage", { configurable: true, value: previous });
+      }
+    },
+  );
+
+  it("keeps stable and Nightly sync consent in separate installation-local states", () => {
+    const previousStorage = globalThis.localStorage;
+    const memory = new Map<string, string>();
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => memory.get(key) ?? null,
+        setItem: (key: string, value: string) => memory.set(key, value),
+        removeItem: (key: string) => memory.delete(key),
+      },
+    });
+    try {
+      const stable = createEmptyLocalSyncState();
+      stable.syncEnabled = false;
+      stable.pushEnabled = false;
+      const nightly = createEmptyLocalSyncState({ distribution: "nightly" });
+      nightly.enabledNamespaces.preferences = true;
+      nightly.syncEnabled = true;
+      nightly.pushEnabled = false;
+      memory.set(
+        "ramulus.cloud.sync.state.v1:u_nightly_state:nightly",
+        JSON.stringify({ ...nightly, pushEnabled: true, cursor: 9 }),
+      );
+      expect(loadLocalSyncState("u_nightly_state", { distribution: "nightly" })).toMatchObject({
+        syncEnabled: false,
+        pushEnabled: false,
+        cursor: 0,
+      });
+      saveLocalSyncState("u_nightly_state", stable);
+      saveLocalSyncState("u_nightly_state", nightly, { distribution: "nightly" });
+
+      expect(loadLocalSyncState("u_nightly_state").syncEnabled).toBe(false);
+      expect(loadLocalSyncState("u_nightly_state", { distribution: "nightly" })).toMatchObject({
+        enabledNamespaces: { preferences: true, library: false },
+        syncEnabled: true,
+        pushEnabled: false,
+      });
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: previousStorage });
+    }
   });
 
   it("handles raw HostDirectory-scoped IDs, byte-bounded push chunking (>512 KiB), oversized item skipping (>256 KiB), and corrupt cache pruning", async () => {

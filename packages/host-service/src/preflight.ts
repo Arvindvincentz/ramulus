@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { DESKTOP_HOST_PROTOCOL, type LocalHostBuild, type LocalHostStep } from "./index.ts";
 import { compatibleTarget } from "./maintenance.ts";
-import { ReleaseError } from "./maintenance-feed.ts";
+import { checkRelease, compareReleases, isNightlyHost, ReleaseError } from "./maintenance-feed.ts";
 import {
   buildEnv,
   desktopVersion,
@@ -43,8 +43,28 @@ export async function preflightReplacement({
   // before executing even the read-only database check.
   const verified = verifiedHostTarget(config, build, selected);
   const expectedVersion = verified?.version ?? (config.desktopEntry ? desktopVersion(build.entry) : undefined);
+  if (expectedVersion && isNightlyHost(expectedVersion) !== (config.distribution === "nightly"))
+    throw new ReleaseError("integrity");
+  // Only a forward switch needs a fresh publication receipt. Explicit rollback
+  // and failure recovery must still work offline after the candidate was withdrawn.
+  if (
+    selected &&
+    config.distribution === "nightly" &&
+    runningVersion &&
+    compareReleases(selected.version, runningVersion) > 0
+  ) {
+    const currentRelease = await checkRelease(runningVersion, "npm");
+    if (
+      currentRelease?.kind !== "download" ||
+      currentRelease.version !== selected.version ||
+      currentRelease.asset.digest !== selected.nightlyDigest
+    ) {
+      throw new ReleaseError("integrity");
+    }
+  }
   if (!(await readFile(build.entry)).includes("--preflight-host-db")) {
-    if (config.desktopEntry || selected) throw new ReleaseError("integrity");
+    if (config.desktopEntry || selected || (config.distribution === "nightly" && build.entry.endsWith(".mjs")))
+      throw new ReleaseError("integrity");
     return;
   }
 
@@ -94,6 +114,12 @@ export async function preflightReplacement({
     maintenanceProtocol: check.maintenanceProtocol as number | undefined,
     desktopHostProtocol: check.desktopHostProtocol as number | undefined,
   };
+  if (
+    config.distribution === "nightly" &&
+    build.entry.endsWith(".mjs") &&
+    (!metadata.releaseVersion || !isNightlyHost(metadata.releaseVersion))
+  )
+    throw new ReleaseError("integrity");
   if (expectedVersion && !compatibleTarget(config, metadata, expectedVersion)) throw new ReleaseError("integrity");
   return metadata;
 }

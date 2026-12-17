@@ -623,8 +623,12 @@ export class RemoteAccessService {
     const cfg = this.getConfig();
     const stored = this.readStored();
     const locked = this.envLocked();
+    const discovered = this.relayStatus.webAppUrl || stored.relayWebAppUrl || null;
     const webAppUrl =
-      this.env.RAMULUS_RELAY_WEB_APP_URL?.trim() || this.relayStatus.webAppUrl || stored.relayWebAppUrl || null;
+      this.env.RAMULUS_RELAY_WEB_APP_URL?.trim() ||
+      (this.env.RAMULUS_DISTRIBUTION === "nightly" && discovered === RAMULUS_URLS.webInvite
+        ? RAMULUS_URLS.webInviteNightly
+        : discovered);
     if (cfg.relayMode === "off" && !locked.relay) {
       return {
         state: "off",

@@ -1,9 +1,30 @@
 const pattern = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.(0|[1-9]\d*))?$/;
+const nightlyPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-nightly\.(0|[1-9]\d*)$/;
 
 export function releaseVersion(tag) {
   if (typeof tag !== "string" || !pattern.test(tag) || tag.length > 64)
     throw new Error("Expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N");
   return tag.slice(1);
+}
+
+export function buildVersion(version) {
+  if (typeof version !== "string" || version.length > 64) throw new Error("Invalid build version");
+  if (nightlyPattern.test(version)) return version;
+  if (!pattern.test(`v${version}`)) throw new Error("Invalid build version");
+  return releaseVersion(`v${version}`);
+}
+
+export function nativeBuildVersion(version) {
+  const checked = buildVersion(version);
+  const match = nightlyPattern.exec(checked);
+  if (!match) return checked;
+  const sequence = BigInt(match[4]);
+  const base = 65536n;
+  if (sequence >= base ** 3n) throw new Error("Nightly sequence exceeds native build number range");
+  const major = sequence / base ** 2n;
+  const minor = (sequence / base) % base;
+  const patch = sequence % base;
+  return `${major}.${minor}.${patch}`;
 }
 
 function parts(tag) {

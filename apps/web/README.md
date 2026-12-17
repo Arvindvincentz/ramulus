@@ -6,6 +6,8 @@ The [hosted Web procedure](../../docs/en/engineering/releases.md#hosted-web) use
 
 The production build writes project licenses, brand terms, third-party notices and dependency and font grants to `dist/legal/`. Preserve this directory when deploying and check that `/legal/dependencies.txt` returns the original text.
 
+`VITE_RAMULUS_DISTRIBUTION=nightly` identifies both the Web client bundled with a Nightly Host and the separately built remote PWA for `nightly.ramulus.app` (`VITE_RAMULUS_WEB_MODE=remote`). Both use `/manifest-nightly.webmanifest`, `ramulus-nightly-shell-*` caches, the Nightly icon and the verified installer revision. The remote build has its own origin and reads the [current release index](../../infra/releases-worker/README.md#nightly). Update checks reject other distributions. Refreshing the Web client leaves the Host version unchanged.
+
 A same-origin `/pair#…` launch waits for the cookie exchange before starting observation. It skips saved-target prefetch and previous cache hints. Each pairing link opens a fresh projection and SSE namespace. Only a successful exchange publishes that namespace for future visits. The key contains no pairing code. Remote Relay and conversation views load on demand. The build records extra dependencies for offline installation separately from first-load modules.
 
 Browser Web/H5 build of the shared Workbench.

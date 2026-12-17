@@ -7,7 +7,15 @@ import type { HostMaintenanceCommand } from "@ramulus/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { DESKTOP_HOST_PROTOCOL } from "./index.ts";
 import { compatibleTarget, Maintenance, type MaintenanceTarget } from "./maintenance.ts";
-import { checkRelease, selectChannelRelease, selectRelease, standaloneName } from "./maintenance-feed.ts";
+import {
+  checkRelease,
+  compareReleases,
+  nightlyArchiveUrl,
+  selectChannelRelease,
+  selectNightlyRelease,
+  selectRelease,
+  standaloneName,
+} from "./maintenance-feed.ts";
 import {
   confirmBundledUpgrade,
   desktopBundle,
@@ -24,6 +32,7 @@ import {
   verifyBuild,
   verifySwitch,
 } from "./maintenance-releases.ts";
+import { preflightReplacement } from "./preflight.ts";
 import { fileRevision, readJournal, type ServiceConfig, serviceDir } from "./private-state.ts";
 import { serviceStatus } from "./status.ts";
 
@@ -629,4 +638,127 @@ it("lets a newer bundle take over only after authentication, even at a different
   expect(selectedHostEntry(nextConfig)).toBeNull();
   expect(() => selectedHostEntry(cfg)).toThrow("integrity");
   expect(previousBuild(nextConfig)).toBeNull();
+});
+
+function nightlyManifest(version: string, bytes = Buffer.from("test")) {
+  const target = standaloneName().replace("@ramulus-ai/host-", "");
+  const asset = {
+    kind: "host",
+    target,
+    signing: "not-applicable",
+    name: `ramulus-ai-host-${target}-${version}.tgz`,
+    size: bytes.length,
+    sha256: sha(bytes),
+    url: nightlyArchiveUrl(version),
+  };
+  return {
+    schema: 1,
+    appId: "dev.ramulus.desktop.nightly",
+    channel: "nightly",
+    signing: { mac: true },
+    sha: "a".repeat(40),
+    version,
+    standalone: true,
+    assets: [asset, { ...asset, name: "portable.tar.gz" }],
+  };
+}
+
+it("binds Nightly updates to the current application and target, keeping the bundled Host on Desktop", async () => {
+  const current = "1.0.0-nightly.99";
+  const version = "1.0.0-nightly.100";
+  const manifest = nightlyManifest(version);
+  const asset = manifest.assets[0];
+  if (!asset) throw new Error("missing fixture");
+  expect(selectNightlyRelease(manifest, current, "npm")).toMatchObject({
+    kind: "download",
+    version,
+    asset: { url: asset.url, digest: asset.sha256 },
+  });
+  for (const source of ["desktop", "desktop-host"] as const) {
+    expect(selectNightlyRelease(manifest, current, source)).toEqual({ kind: "desktop", version });
+  }
+  expect(selectNightlyRelease({ ...manifest, standalone: false }, current, "npm")).toBeNull();
+  expect(selectNightlyRelease(manifest, version, "npm")).toBeNull();
+  expect(selectNightlyRelease(manifest, "1.1.0-nightly.201", "npm")).toBeNull();
+  for (const change of [
+    { version: "1.0.1" },
+    { version: "1.0.1-nightly.1" },
+    { channel: "stable" },
+    { appId: "dev.ramulus.desktop" },
+    { signing: { mac: false } },
+    { assets: [asset, asset] },
+    { assets: [] },
+  ]) {
+    expect(() => selectNightlyRelease({ ...manifest, ...change }, current, "npm")).toThrow("integrity");
+  }
+  for (const change of [
+    { kind: "desktop" },
+    { target: "unsupported" },
+    { url: `${asset.url}?redirect=1` },
+    { size: 0 },
+    { sha256: "x" },
+  ]) {
+    expect(() => selectNightlyRelease({ ...manifest, assets: [{ ...asset, ...change }] }, current, "npm")).toThrow(
+      "integrity",
+    );
+  }
+  for (const official of ["1.0.0", "1.0.1-beta.1"]) {
+    expect(() => compareReleases(official, version)).toThrow("integrity");
+    expect(() => selectNightlyRelease(manifest, official, "npm")).toThrow("integrity");
+  }
+  expect(() => selectChannelRelease({ schema: 1, channels: {} }, current, "npm")).toThrow("integrity");
+  expect(() => selectRelease([release("1.0.1")], current, "npm")).toThrow("integrity");
+  const fetcher = vi.fn(async () => new Response(null, { status: 503 }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(checkRelease(current, "npm")).rejects.toThrow("download");
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+    "https://releases.ramulus.dev/nightly/manifest.json",
+    expect.objectContaining({ redirect: "error" }),
+  );
+});
+
+it("checks a staged Nightly against the current feed before idle activation and fences incompatible rollback", async () => {
+  const cfg: ServiceConfig = { ...config(), distribution: "nightly" };
+  const old = "1.0.0-nightly.9";
+  const version = "1.0.0-nightly.10";
+  fixture(cfg.home, old, { releaseVersion: old, distribution: "npm" });
+  const previous = snapshotBuild(cfg, cfg.entry, old);
+  expect(installSource(cfg)).toBe("npm");
+  expect(() => snapshotBuild({ ...cfg, distribution: "stable" }, cfg.entry, old)).toThrow("integrity");
+  const dir = join(cfg.home, "candidate");
+  fixture(dir, version, { releaseVersion: version, distribution: "npm" });
+  execFileSync("tar", ["-czf", "target.tgz", "package"], { cwd: dir });
+  const bytes = readFileSync(join(dir, "target.tgz"));
+  const manifest = nightlyManifest(version, bytes);
+  const result = selectNightlyRelease(manifest, old, "npm");
+  if (result?.kind !== "download") throw new Error("missing update");
+  const stage = () => stageHost(cfg, result.asset, vi.fn(), vi.fn());
+  vi.stubGlobal("fetch", async () => Response.redirect("https://github.com/ramulus-ai/ramulus"));
+  await expect(stage()).rejects.toThrow("integrity");
+  vi.stubGlobal("fetch", async () => new Response(bytes));
+  const active = await stage();
+  expect(active.nightlyDigest).toBe(sha(bytes));
+  const revoked = vi.fn(async () => Response.json(nightlyManifest(old)));
+  vi.stubGlobal("fetch", revoked);
+  await expect(
+    preflightReplacement({
+      config: cfg,
+      build: active.build,
+      selected: active,
+      env: {},
+      runtime: { node: process.execPath, electronAsNode: false },
+      runningVersion: old,
+      expectedHostId: undefined,
+    }),
+  ).rejects.toThrow("integrity");
+  expect(revoked).toHaveBeenCalledTimes(1);
+  expect(selectedHostEntry(cfg)).toBeNull();
+  saveSelection(cfg, active, previous);
+  const upgraded = { ...cfg, entry: active.build.entry };
+  expect(selectedHostEntry(cfg, true)).toBe(active.build.entry);
+  expect(previousBuild(upgraded)).toEqual(previous);
+  saveSelection(cfg, active, previous, true);
+  expect(previousBuild(upgraded)).toBeNull();
+  expect(olderBuild(cfg.entry, version)).toBe(true);
+  expect(olderBuild(cfg.entry, "1.0.0")).toBe(true);
 });

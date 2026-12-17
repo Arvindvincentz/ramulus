@@ -12,6 +12,8 @@ export interface BuildMenuOptions {
   platform?: NodeJS.Platform;
   isDev?: boolean;
   locale?: Locale;
+  productName?: string;
+  distribution?: "stable" | "beta" | "nightly";
   windowActions?: { closeWorkbench: () => void; quitDesktop: () => void };
   onAction: (action: DesktopMenuAction, win: BaseWindow | undefined) => void;
   onOpenExternal?: (url: string) => void;
@@ -21,6 +23,8 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
   const isMac = (opts.platform ?? process.platform) === "darwin";
   const resolvedLocale = normalizeDesktopLocale(opts.locale);
   const copy = DESKTOP_MENU_COPY[resolvedLocale];
+  const productName = opts.productName ?? "Ramulus";
+  const webAppUrl = opts.distribution === "nightly" ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp;
   const dispatch = (action: DesktopMenuAction) => (_item: unknown, win: BaseWindow | undefined) => {
     opts.onAction(action, win);
   };
@@ -34,14 +38,17 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
           accelerator: "CmdOrCtrl+Q",
           click: opts.windowActions.closeWorkbench,
         },
-        { label: DESKTOP_TRAY_COPY[resolvedLocale].quit, click: opts.windowActions.quitDesktop },
+        {
+          label: DESKTOP_TRAY_COPY[resolvedLocale].quit.replaceAll("Ramulus", productName),
+          click: opts.windowActions.quitDesktop,
+        },
       ]
     : [{ role: "quit" }];
 
   const appMenu: MenuItemConstructorOptions[] = isMac
     ? [
         {
-          label: "Ramulus",
+          label: productName,
           submenu: [
             { role: "about" },
             { type: "separator" },
@@ -186,8 +193,8 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
         click: openUrl(ramulusSiteUrl("/docs/", resolvedLocale)),
       },
       {
-        label: copy.webApp,
-        click: openUrl(RAMULUS_URLS.webApp),
+        label: copy.webApp.replace("ramulus.app", new URL(webAppUrl).hostname),
+        click: openUrl(webAppUrl),
       },
       { type: "separator" },
       {

@@ -18,8 +18,27 @@ import { trackMotionVisibility } from "./ui/motion-visibility.ts";
 export type { IconName };
 
 /** Theme-adaptive Ramulus brand mark driven by --brand-mark-bg / --brand-mark-fg tokens with subtle glazed depth. */
-export function BrandMark({ size, className = "" }: { size?: number; className?: string }) {
+export function BrandMark({
+  size,
+  className = "",
+  nightly = false,
+}: {
+  size?: number;
+  className?: string;
+  nightly?: boolean;
+}) {
   const uid = useId();
+  if (nightly)
+    return (
+      <img
+        className={`brand-mark ${className}`.trim()}
+        width={size}
+        height={size}
+        alt=""
+        aria-hidden="true"
+        src={new URL("../../../design/assets/brand/ramulus-app-nightly.svg", import.meta.url).href}
+      />
+    );
   const glazeId = `${uid}-g`;
   const rimId = `${uid}-r`;
   return (

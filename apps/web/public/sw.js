@@ -5,12 +5,13 @@
 
 // The production build supplies exactly the files it can serve. Development never registers this worker.
 const build = /* BUILD_MANIFEST */ null;
-const CACHE_PREFIX = "ramulus-shell-";
+const CACHE_PREFIX = build?.release?.channel === "nightly" ? "ramulus-nightly-shell-" : "ramulus-shell-";
 const CACHE_NAME = CACHE_PREFIX + (build?.id ?? "dev");
 const assets = new Set(build?.assets ?? []);
+const manifestPath = build?.manifestPath ?? "/manifest.webmanifest";
 const SHELL_PRECACHE = [
   "/",
-  "/manifest.webmanifest",
+  manifestPath,
   "/favicon.ico",
   "/favicon.svg",
   "/apple-touch-icon.png",

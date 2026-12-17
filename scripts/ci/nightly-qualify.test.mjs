@@ -1,0 +1,907 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  canAutomaticallyRetryNightlyBuild,
+  decideNightlyAlert,
+  MAX_AUTOMATIC_RECOVERY_ATTEMPTS,
+  runNightlyAlert,
+} from "./nightly-alert.mjs";
+import { selectNightlyPlan } from "./nightly-plan.mjs";
+import {
+  buildAttemptEvidence,
+  findLastSuccessfulNightlySha,
+  formatQualificationOutputs,
+  manualVerificationJobName,
+  NIGHTLY_AUDIT_ONLY_JOB_NAME,
+  NIGHTLY_EVIDENCE_MAX_AGE_MS,
+  qualifyNightlyRegression,
+  validateFullNightlyJobs,
+} from "./nightly-qualify.mjs";
+import { buildNightlyStatusReport, collectNightlyStatus, nightlyDeadlineStatus } from "./nightly-status.mjs";
+
+const repo = "ramulus-ai/ramulus";
+const sha = "a".repeat(40);
+const regressionId = 1234;
+const attempt = 2;
+const now = Date.parse("2026-12-20T00:00:00Z");
+const workflow = { id: 11, path: ".github/workflows/nightly.yml" };
+const buildWorkflow = { id: 22, path: ".github/workflows/nightly-build.yml" };
+
+function passingJobs() {
+  const names = [
+    "Select Nightly scope",
+    "Dependency security audits",
+    "Policy, lint and release contracts",
+    "Cold typecheck and test",
+    "Build desktop",
+    "Build web",
+    "Build mobile",
+    ...[1, 2, 3].map((shard) => `Test host (${shard}/3)`),
+    ...[1, 2, 3, 4].map((shard) => `Test workbench-ui (${shard}/4)`),
+    "Full Host, Prod-H5, tablet, multi-Host and media bench",
+    "rust / Linux licenses, format, clippy, and tests",
+    "rust / Windows compile, clippy, and crate tests",
+    "rust / macOS compile, clippy, and crate tests",
+    "rust / macos-runner / Select macOS runner",
+    "platform_windows / Windows runtime & migrations",
+    "platform_windows / macos-runner",
+    "platform_windows / macOS runtime & migrations",
+    "android / Android debug APK",
+    "platform_macos / macos-runner / Select macOS runner",
+    "platform_macos / Windows runtime & migrations",
+    "platform_macos / macOS runtime & migrations",
+    "ios / macos-runner / Select macOS runner",
+    "ios / iOS Simulator launch",
+    "Nightly gate",
+    NIGHTLY_AUDIT_ONLY_JOB_NAME,
+  ];
+  const skipped = new Set([
+    "platform_windows / macos-runner",
+    "platform_windows / macOS runtime & migrations",
+    "platform_macos / Windows runtime & migrations",
+    NIGHTLY_AUDIT_ONLY_JOB_NAME,
+  ]);
+  return names.map((name, index) => ({
+    id: index + 1,
+    name,
+    status: "completed",
+    conclusion: skipped.has(name) ? "skipped" : "success",
+  }));
+}
+
+function makeRun(overrides = {}) {
+  return {
+    id: regressionId,
+    run_attempt: attempt,
+    workflow_id: workflow.id,
+    path: workflow.path,
+    repository: { full_name: repo },
+    head_repository: { full_name: repo },
+    head_branch: "main",
+    head_sha: sha,
+    event: "schedule",
+    status: "completed",
+    conclusion: "success",
+    created_at: new Date(now - 60 * 60_000).toISOString(),
+    run_started_at: new Date(now - 55 * 60_000).toISOString(),
+    updated_at: new Date(now - 5 * 60_000).toISOString(),
+    html_url: "https://github.com/ramulus-ai/ramulus/actions/runs/1234",
+    ...overrides,
+  };
+}
+
+function qualifyingApi({ run = makeRun(), jobs = passingJobs(), buildRuns = [], buildJobs = new Map() } = {}) {
+  return (path) => {
+    if (path === "actions/workflows/nightly.yml") return workflow;
+    if (path === "actions/workflows/nightly-build.yml") return buildWorkflow;
+    if (path === `actions/runs/${regressionId}/attempts/${attempt}` || /^actions\/runs\/\d+\/attempts\/\d+$/.test(path))
+      return run;
+    if (path === `actions/runs/${regressionId}` || /^actions\/runs\/\d+$/.test(path)) return run;
+    if (path.startsWith(`actions/runs/${regressionId}/attempts/${attempt}/jobs?`)) return { jobs };
+    if (path === `compare/${sha}...main`) {
+      return { status: "ahead", base_commit: { sha }, merge_base_commit: { sha } };
+    }
+    if (path.startsWith("actions/workflows/11/runs?")) return { workflow_runs: [run] };
+    if (path.startsWith("actions/workflows/22/runs?")) return { workflow_runs: buildRuns };
+    const buildMatch = path.match(/^actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs\?/);
+    if (buildMatch) return { jobs: buildJobs.get(`${buildMatch[1]}.${buildMatch[2]}`) ?? [] };
+    throw new Error(`Unexpected API request: ${path}`);
+  };
+}
+
+test("automatic retries are bounded to the same current source and never replay a successful distribution", () => {
+  const run = { status: "completed", conclusion: "failure", run_attempt: 1, event: "workflow_run" };
+  const qualification = {
+    eligible: true,
+    regression_id: String(regressionId),
+    attempt,
+    sha,
+    run: { event: "schedule" },
+  };
+  const packageFailure = [
+    {
+      name: "package / Desktop (linux-x64)",
+      status: "completed",
+      conclusion: "failure",
+      steps: [{ name: "Prepare Desktop bundle resources", conclusion: "failure" }],
+    },
+  ];
+  for (const name of [
+    "Build installers with electron-builder",
+    "Verify release signatures",
+    "Stage immutable files, read back and switch atomically",
+    "unknown",
+  ]) {
+    assert.equal(
+      canAutomaticallyRetryNightlyBuild({
+        run,
+        jobs: [{ ...packageFailure[0], steps: [{ name, conclusion: "failure" }] }],
+        qualification,
+        mainSha: sha,
+      }),
+      false,
+    );
+  }
+  for (const change of [{ conclusion: "cancelled" }, { event: "workflow_dispatch" }, { run_attempt: 0 }])
+    assert.equal(
+      canAutomaticallyRetryNightlyBuild({
+        run: { ...run, ...change },
+        jobs: packageFailure,
+        qualification,
+        mainSha: sha,
+      }),
+      false,
+    );
+  assert.equal(canAutomaticallyRetryNightlyBuild({ run, jobs: packageFailure, qualification, mainSha: sha }), true);
+  assert.equal(
+    canAutomaticallyRetryNightlyBuild({
+      run: { ...run, run_attempt: MAX_AUTOMATIC_RECOVERY_ATTEMPTS },
+      jobs: packageFailure,
+      qualification,
+      mainSha: sha,
+    }),
+    false,
+  );
+  assert.equal(
+    canAutomaticallyRetryNightlyBuild({ run, jobs: packageFailure, qualification, mainSha: "b".repeat(40) }),
+    false,
+  );
+  assert.equal(
+    canAutomaticallyRetryNightlyBuild({
+      run,
+      jobs: packageFailure,
+      qualification: { ...qualification, sha: "b".repeat(40) },
+      mainSha: sha,
+    }),
+    false,
+  );
+
+  const distribution = {
+    name: `Distribute Nightly ${regressionId}.${attempt} ${sha}`,
+    status: "completed",
+    conclusion: "success",
+  };
+  const publicFailure = {
+    name: `Check Nightly ${regressionId}.${attempt} ${sha}`,
+    status: "completed",
+    conclusion: "failure",
+  };
+  assert.equal(
+    canAutomaticallyRetryNightlyBuild({
+      run,
+      jobs: [
+        { ...distribution, name: manualVerificationJobName(regressionId, attempt, sha) },
+        distribution,
+        publicFailure,
+      ],
+      qualification,
+      mainSha: sha,
+    }),
+    true,
+    "a public probe may retry without replaying the successful distribution",
+  );
+  assert.equal(
+    canAutomaticallyRetryNightlyBuild({
+      run,
+      jobs: [packageFailure[0], publicFailure],
+      previousAttemptJobs: [distribution],
+      qualification,
+      mainSha: sha,
+    }),
+    false,
+    "after a successful distribution only the public probe can be retried",
+  );
+});
+
+test("an audit-only morning recovers the previous failed public check using the original receipts", () => {
+  const source = makeRun({
+    created_at: new Date(now - 27 * 3600000).toISOString(),
+    updated_at: new Date(now - 26 * 3600000).toISOString(),
+  });
+  const audit = makeRun({ id: 6789, run_attempt: 1 });
+  const auditJobs = [
+    "Select Nightly scope",
+    "Dependency security audits",
+    "Nightly gate",
+    NIGHTLY_AUDIT_ONLY_JOB_NAME,
+  ].map((name) => ({ name, status: "completed", conclusion: "success" }));
+  const delivery = makeRun({
+    id: 5555,
+    run_attempt: 2,
+    event: "workflow_run",
+    workflow_id: buildWorkflow.id,
+    path: buildWorkflow.path,
+    display_title: "Nightly Build regression 1234.2",
+    conclusion: "failure",
+    created_at: new Date(now - 25 * 3600000).toISOString(),
+  });
+  const [verified, distributed, checked] = ["Verify", "Distribute", "Check"].map((prefix) => ({
+    name: `${prefix} Nightly 1234.2 ${sha}`,
+    status: "completed",
+    conclusion: "success",
+  }));
+  const buildJobs = new Map([
+    ["5555.1", [verified, distributed, { ...checked, conclusion: "failure" }]],
+    ["5555.2", [{ ...checked, conclusion: "failure" }]],
+  ]);
+  const fallback = qualifyingApi({ run: source, buildJobs });
+  const api = (path) => {
+    if (path === "commits/main") return { sha };
+    if (path === "actions/runs/5555" || path === "actions/runs/5555/attempts/2") return delivery;
+    return fallback(path);
+  };
+  const history = {
+    now,
+    dates: ["2026-12-19", "2026-12-20"],
+    nightlyRuns: [source, audit],
+    nightlyJobsByRun: new Map([
+      ["1234.2", passingJobs()],
+      ["6789.1", auditJobs],
+    ]),
+    buildRunEvidence: {
+      available: true,
+      runs: [{ run: delivery, jobs: [verified, distributed, { ...checked, conclusion: "failure" }] }],
+    },
+  };
+  const retries = [];
+  const options = {
+    api,
+    repo,
+    event: "schedule",
+    now,
+    collectEvidence: () => history,
+    recordFailure: () => {},
+    recordRecovery: () => {},
+    rerunFailedJobs: (id) => retries.push(id),
+  };
+  assert.match(runNightlyAlert(options), /bounded recovery attempt 3\/3/);
+  assert.deepEqual(retries, [5555]);
+  assert.deepEqual(buildAttemptEvidence(api, delivery).evidence, [
+    { ...checked, conclusion: "failure" },
+    verified,
+    distributed,
+  ]);
+  buildJobs.set("5555.2", [checked]);
+  assert.equal(
+    decideNightlyAlert({
+      workflowPath: buildWorkflow.path,
+      run: { ...delivery, conclusion: "success" },
+      jobs: buildAttemptEvidence(api, delivery).evidence,
+      qualification: { eligible: true, regression_id: 1234, attempt: 2, sha },
+    }).reason,
+    "public-download-verified",
+  );
+  buildJobs.set("5555.2", [
+    { ...checked, conclusion: "failure" },
+    { ...distributed, conclusion: "skipped" },
+  ]);
+  runNightlyAlert(options);
+  buildJobs.set("5555.2", [{ ...checked, conclusion: "failure" }]);
+  history.buildRunEvidence.runs.push({
+    run: { ...delivery, event: "workflow_dispatch", created_at: audit.created_at },
+    jobs: [],
+  });
+  runNightlyAlert(options);
+  assert.deepEqual(retries, [5555]);
+});
+
+test("the 08:00 SGT deadline check distinguishes missed, clear, pending, and unavailable evidence", () => {
+  const deadline = Date.parse("2026-12-20T00:00:00Z");
+  const report = (state) =>
+    [
+      "### Nightly operating status · 14 days · Asia/Singapore",
+      "",
+      "| SGT date | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by 08:00 SGT |",
+      "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
+      `| 2026-12-20 | \`${sha.slice(0, 12)}\` | regression passed | download available | 1m | 10m | 7m | ${state} |`,
+    ].join("\n");
+  assert.equal(nightlyDeadlineStatus(report("yes"), deadline).state, "clear");
+  assert.equal(nightlyDeadlineStatus(report("no"), deadline).state, "missed");
+  assert.equal(nightlyDeadlineStatus(report("pending"), deadline - 1).state, "pending");
+  assert.throws(() => nightlyDeadlineStatus("Status evidence unavailable", deadline), /unavailable/);
+  assert.throws(() => nightlyDeadlineStatus(report("unknown"), deadline), /Unknown/);
+});
+
+test("qualification matrix matches the Nightly YAML matrices and job names", () => {
+  const nightlyWorkflow = readFileSync(new URL("../../.github/workflows/nightly.yml", import.meta.url), "utf8");
+  assert.match(nightlyWorkflow, /name: Build \$\{\{ matrix\.client \}\}/);
+  assert.match(nightlyWorkflow, /client: \$\{\{ fromJSON\(needs\.plan\.outputs\.plan\)\.builds \}\}/);
+  assert.match(
+    nightlyWorkflow,
+    /name: Test \$\{\{ matrix\.target\.package \}\} \(\$\{\{ matrix\.target\.shard \}\}\/\$\{\{ matrix\.target\.total \}\}\)/,
+  );
+  assert.match(nightlyWorkflow, /target: \$\{\{ fromJSON\(needs\.plan\.outputs\.plan\)\.testShards \}\}/);
+  assert.match(nightlyWorkflow, /name: Nightly audit-only marker/);
+  assert.match(nightlyWorkflow, /if: fromJSON\(needs\.plan\.outputs\.plan\)\.mode == 'audit-only'/);
+  assert.match(nightlyWorkflow, /audit_only, check, verify/);
+
+  const plan = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: null });
+  const matrixNames = [
+    ...plan.builds.map((client) => `Build ${client}`),
+    ...plan.testShards.map(({ package: packageName, shard, total }) => `Test ${packageName} (${shard}/${total})`),
+  ];
+  assert.deepEqual(
+    matrixNames,
+    passingJobs()
+      .map((job) => job.name)
+      .filter((name) => name.startsWith("Build ") || name.startsWith("Test ")),
+  );
+  assert.equal(validateFullNightlyJobs(passingJobs()), null);
+});
+
+test("the 08:00 SGT watchdog opens an issue for a missed result and closes it after recovery", () => {
+  const deadline = Date.parse("2026-12-20T00:00:00Z");
+  const status = (state) =>
+    [
+      "### Nightly operating status · 14 days · Asia/Singapore",
+      "| SGT date | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by 08:00 SGT |",
+      "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
+      `| 2026-12-20 | \`${sha.slice(0, 12)}\` | regression passed | download available | 1m | 10m | 7m | ${state} |`,
+    ].join("\n");
+  const failures = [];
+  const recoveries = [];
+  const api = (path) => {
+    if (path === "commits/main") return { sha };
+    throw new Error(`Unexpected API request: ${path}`);
+  };
+  const missed = runNightlyAlert({
+    api,
+    repo,
+    event: "schedule",
+    now: deadline,
+    status: () => status("no"),
+    recordFailure: (body, title) => failures.push({ body, title }),
+    recordRecovery: (...args) => recoveries.push(args),
+  });
+  assert.match(missed, /deadline was missed/);
+  assert.equal(failures[0].title, "Nightly deadline missed");
+  assert.equal(recoveries.length, 0);
+
+  runNightlyAlert({
+    api,
+    repo,
+    event: "schedule",
+    now: deadline,
+    status: () => status("yes"),
+    recordFailure: (body, title) => failures.push({ body, title }),
+    recordRecovery: (...args) => recoveries.push(args),
+  });
+  assert.equal(recoveries.length, 1);
+  assert.equal(recoveries[0][2], "Nightly deadline missed");
+});
+
+test("automatic workflow_run eligibility accepts only fresh full scheduled evidence on main", () => {
+  const api = qualifyingApi();
+  const result = qualifyNightlyRegression({
+    api,
+    repository: repo,
+    event: "workflow_run",
+    runId: regressionId,
+    attempt,
+    now,
+  });
+  assert.deepEqual(
+    {
+      eligible: result.eligible,
+      sha: result.sha,
+      reason: result.reason,
+      regression_id: result.regression_id,
+      attempt: result.attempt,
+    },
+    { eligible: true, sha, reason: "eligible_daily_schedule", regression_id: String(regressionId), attempt },
+  );
+});
+
+test("explicit workflow_dispatch packaging accepts scheduled and manual full regressions by exact ID and attempt", () => {
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const result = qualifyNightlyRegression({
+      api: qualifyingApi({ run: makeRun({ event }) }),
+      repository: repo,
+      event: "workflow_dispatch",
+      ref: "refs/heads/main",
+      runId: regressionId,
+      attempt,
+      now,
+    });
+    assert.equal(result.eligible, true, event);
+    assert.equal(result.sha, sha);
+    assert.equal(result.attempt, attempt);
+  }
+
+  const manualAutomatic = qualifyNightlyRegression({
+    api: qualifyingApi({ run: makeRun({ event: "workflow_dispatch" }) }),
+    repository: repo,
+    event: "workflow_run",
+    runId: regressionId,
+    attempt,
+    now,
+  });
+  assert.equal(manualAutomatic.eligible, false);
+  assert.equal(manualAutomatic.reason, "manual_requires_explicit_packaging_request");
+});
+
+test("qualification rejects wrong identity, branch, ancestry, attempt, incomplete matrix and stale evidence", () => {
+  const reject = (run, jobs = passingJobs(), apiPatch = () => null, extra = {}) => {
+    const api = (path) => {
+      const override = apiPatch(path);
+      return override ?? qualifyingApi({ run, jobs })(path);
+    };
+    return qualifyNightlyRegression({
+      api,
+      repository: repo,
+      event: "workflow_run",
+      runId: regressionId,
+      attempt,
+      now,
+      ...extra,
+    });
+  };
+
+  assert.equal(reject(makeRun({ workflow_id: 999 })).reason, "workflow_identity_mismatch");
+  assert.equal(reject(makeRun({ head_branch: "feature" })).reason, "wrong_branch");
+  assert.equal(reject(makeRun({ head_sha: "z".repeat(40) })).reason, "invalid_sha");
+  assert.equal(reject(makeRun({ repository: undefined })).reason, "repository_mismatch");
+  assert.equal(reject(makeRun({ head_repository: undefined })).reason, "head_repository_mismatch");
+  assert.equal(
+    reject(makeRun(), passingJobs(), (path) =>
+      path === `actions/runs/${regressionId}` ? makeRun({ run_attempt: attempt + 1 }) : null,
+    ).reason,
+    "not_latest_attempt_or_sha_mismatch",
+  );
+  assert.equal(
+    reject(makeRun(), passingJobs(), (path) =>
+      path === `actions/runs/${regressionId}` ? makeRun({ head_sha: "b".repeat(40) }) : null,
+    ).reason,
+    "not_latest_attempt_or_sha_mismatch",
+  );
+  assert.equal(
+    reject(makeRun({ updated_at: new Date(now - NIGHTLY_EVIDENCE_MAX_AGE_MS).toISOString() })).eligible,
+    true,
+  );
+  assert.equal(
+    reject(makeRun({ updated_at: new Date(now - NIGHTLY_EVIDENCE_MAX_AGE_MS - 1).toISOString() })).reason,
+    "stale_regression_evidence",
+  );
+  assert.equal(
+    reject(
+      makeRun(),
+      passingJobs().filter((job) => job.name !== "Test host (3/3)"),
+    ).reason,
+    "full_job_list_incomplete",
+  );
+  const ancestryFailure = reject(makeRun(), passingJobs(), (path) =>
+    path.startsWith("compare/")
+      ? { status: "behind", base_commit: { sha }, merge_base_commit: { sha: "b".repeat(40) } }
+      : null,
+  );
+  assert.equal(ancestryFailure.reason, "sha_not_on_main");
+  assert.equal(
+    qualifyNightlyRegression({
+      api: qualifyingApi(),
+      repository: "fork/ramulus",
+      event: "workflow_run",
+      runId: regressionId,
+      attempt,
+      now,
+    }).reason,
+    "repository_mismatch",
+  );
+  assert.equal(
+    qualifyNightlyRegression({
+      api: qualifyingApi(),
+      repository: repo,
+      event: "workflow_dispatch",
+      ref: "refs/heads/feature",
+      runId: regressionId,
+      attempt,
+      now,
+    }).reason,
+    "packaging_dispatch_must_target_main",
+  );
+  assert.equal(
+    qualifyNightlyRegression({
+      api: qualifyingApi(),
+      repository: repo,
+      event: "workflow_run",
+      runId: regressionId,
+      attempt: 1,
+      now,
+    }).reason,
+    "attempt_mismatch",
+  );
+});
+
+test("qualification fails closed for missing jobs and never admits audit-only evidence", () => {
+  const noJobs = qualifyNightlyRegression({
+    api: qualifyingApi({ jobs: [] }),
+    repository: repo,
+    event: "workflow_run",
+    runId: regressionId,
+    attempt,
+    now,
+  });
+  assert.equal(noJobs.eligible, false);
+  assert.equal(noJobs.reason, "full_job_list_incomplete");
+
+  const jobs = passingJobs();
+  assert.equal(jobs.length, 30);
+  assert.equal(validateFullNightlyJobs(jobs), null);
+  const missingShard = jobs.filter((job) => job.name !== "Test host (3/3)");
+  assert.equal(validateFullNightlyJobs(missingShard), "full_job_list_incomplete");
+  assert.notEqual(
+    validateFullNightlyJobs(
+      jobs.map((job) =>
+        job.name === "rust / Linux licenses, format, clippy, and tests" ? { ...job, name: "rust" } : job,
+      ),
+    ),
+    null,
+  );
+  assert.notEqual(
+    validateFullNightlyJobs(
+      jobs.map((job) =>
+        job.name === "platform_windows / macOS runtime & migrations" ? { ...job, conclusion: "success" } : job,
+      ),
+    ),
+    null,
+  );
+  const output = formatQualificationOutputs({
+    eligible: false,
+    sha,
+    reason: "audit-only",
+    regression_id: regressionId,
+    attempt,
+  });
+  assert.match(output, /eligible=false/);
+  assert.match(output, /regression_id=1234/);
+  assert.match(output, /attempt=2/);
+});
+
+test("qualification distinguishes an explicit audit-only run from missing full regression evidence", () => {
+  const auditJobs = [
+    { name: "Select Nightly scope", status: "completed", conclusion: "success" },
+    { name: "Dependency security audits", status: "completed", conclusion: "success" },
+    { name: "Nightly gate", status: "completed", conclusion: "success" },
+    { name: NIGHTLY_AUDIT_ONLY_JOB_NAME, status: "completed", conclusion: "success" },
+    { name: "Policy, lint and release contracts", status: "completed", conclusion: "skipped" },
+    { name: "Cold typecheck and test", status: "completed", conclusion: "skipped" },
+    { name: "Build", status: "completed", conclusion: "skipped" },
+    { name: "Test", status: "completed", conclusion: "skipped" },
+    { name: "Full Host, Prod-H5, tablet, multi-Host and media bench", status: "completed", conclusion: "skipped" },
+    { name: "rust", status: "completed", conclusion: "skipped" },
+    { name: "platform_windows", status: "completed", conclusion: "skipped" },
+    { name: "platform_macos", status: "completed", conclusion: "skipped" },
+    { name: "android", status: "completed", conclusion: "skipped" },
+    { name: "ios", status: "completed", conclusion: "skipped" },
+  ];
+  const result = qualifyNightlyRegression({
+    api: qualifyingApi({ run: makeRun(), jobs: auditJobs }),
+    repository: repo,
+    event: "workflow_run",
+    runId: regressionId,
+    attempt,
+    now,
+  });
+  assert.equal(result.eligible, false);
+  assert.equal(result.reason, "expected_audit_only");
+
+  const missingMarker = auditJobs.filter((job) => job.name !== NIGHTLY_AUDIT_ONLY_JOB_NAME);
+  const invalid = qualifyNightlyRegression({
+    api: qualifyingApi({ run: makeRun(), jobs: missingMarker }),
+    repository: repo,
+    event: "workflow_run",
+    runId: regressionId,
+    attempt,
+    now,
+  });
+  assert.equal(invalid.eligible, false);
+  assert.equal(invalid.reason, "full_job_list_incomplete");
+});
+
+test("the skip baseline ignores audit-only and unverified manual runs", () => {
+  const auditRun = makeRun({ event: "schedule" });
+  const manualRun = makeRun({ id: 5678, event: "workflow_dispatch", run_attempt: 1 });
+  const jobs = passingJobs();
+  const auditJobs = jobs
+    .filter((job) =>
+      ["Select Nightly scope", "Dependency security audits", "Nightly gate", NIGHTLY_AUDIT_ONLY_JOB_NAME].includes(
+        job.name,
+      ),
+    )
+    .map((job) => ({ ...job }));
+  auditJobs.find((job) => job.name === NIGHTLY_AUDIT_ONLY_JOB_NAME).conclusion = "success";
+  const buildRun = {
+    id: 9000,
+    run_attempt: 1,
+    workflow_id: buildWorkflow.id,
+    path: buildWorkflow.path,
+    repository: { full_name: repo },
+    head_repository: { full_name: repo },
+    head_branch: "main",
+    event: "workflow_dispatch",
+    status: "completed",
+    conclusion: "success",
+  };
+  const verify = {
+    name: manualVerificationJobName(manualRun.id, 1, sha),
+    status: "completed",
+    conclusion: "success",
+  };
+  const api = (path) => {
+    if (path === "actions/workflows/nightly.yml") return workflow;
+    if (path === "actions/workflows/nightly-build.yml") return buildWorkflow;
+    if (path.startsWith("actions/workflows/11/runs?")) return { workflow_runs: [manualRun, auditRun] };
+    if (path.startsWith("actions/workflows/22/runs?")) return { workflow_runs: [buildRun] };
+    if (path === `actions/runs/${manualRun.id}/attempts/1`) return manualRun;
+    if (path === `actions/runs/${manualRun.id}`) return manualRun;
+    if (path === `actions/runs/${auditRun.id}/attempts/${attempt}`) return auditRun;
+    if (path === `actions/runs/${auditRun.id}`) return auditRun;
+    if (path.startsWith(`actions/runs/${manualRun.id}/attempts/1/jobs?`)) return { jobs };
+    if (path.startsWith(`actions/runs/${auditRun.id}/attempts/${attempt}/jobs?`)) return { jobs: auditJobs };
+    if (path.startsWith(`actions/runs/${buildRun.id}/attempts/1/jobs?`)) return { jobs: [verify] };
+    if (path === `compare/${sha}...main`)
+      return { status: "identical", base_commit: { sha }, merge_base_commit: { sha } };
+    throw new Error(`Unexpected API request: ${path}`);
+  };
+  assert.equal(findLastSuccessfulNightlySha(api, "main", now), sha);
+
+  const noPackageEvidence = (path) => {
+    if (path.startsWith("actions/runs/9000/attempts/1/jobs?")) return { jobs: [] };
+    return api(path);
+  };
+  assert.equal(findLastSuccessfulNightlySha(noPackageEvidence, "main", now), null);
+});
+
+test("14-day report uses SGT dates and reports public download evidence separately", () => {
+  const date = "2026-12-20";
+  const run = makeRun({
+    id: 2222,
+    run_attempt: 1,
+    created_at: "2026-12-19T19:23:00Z",
+    run_started_at: "2026-12-19T19:30:00Z",
+    updated_at: "2026-12-19T20:30:00Z",
+  });
+  const verifyName = manualVerificationJobName(run.id, 1, sha);
+  const publicCheckName = `Check Nightly ${run.id}.1 ${sha}`;
+  const buildRunEvidence = {
+    available: true,
+    runs: [
+      {
+        run: {
+          created_at: "2026-12-19T20:30:00Z",
+          run_started_at: "2026-12-19T20:30:00Z",
+          updated_at: "2026-12-19T21:00:00Z",
+          status: "completed",
+          conclusion: "success",
+        },
+        jobs: [
+          { name: verifyName, status: "completed", conclusion: "success", completed_at: "2026-12-19T20:55:00Z" },
+          {
+            name: `Distribute Nightly ${run.id}.1 ${sha}`,
+            status: "completed",
+            conclusion: "success",
+            completed_at: "2026-12-19T21:00:00Z",
+          },
+          {
+            name: publicCheckName,
+            status: "completed",
+            conclusion: "success",
+            completed_at: "2026-12-19T21:07:00Z",
+          },
+        ],
+      },
+    ],
+  };
+  const report = buildNightlyStatusReport({
+    dates: [date],
+    nightlyRuns: [run],
+    nightlyJobsByRun: new Map([["2222.1", passingJobs()]]),
+    buildRunEvidence,
+    lastWorkingSha: sha,
+    now: Date.parse("2026-12-21T00:00:00Z"),
+  });
+  assert.match(report, /Asia\/Singapore/);
+  assert.match(report, /2026-12-20/);
+  assert.match(report, /download available/);
+  assert.match(report, /Last working SHA/);
+  assert.match(report, /7m/);
+});
+
+test("distribution success alone is not public availability", () => {
+  const regressionRun = makeRun({ id: 2222, run_attempt: 1 });
+  const verifyName = manualVerificationJobName(regressionRun.id, 1, sha);
+  const distributeName = `Distribute Nightly ${regressionRun.id}.1 ${sha}`;
+  const checkName = `Check Nightly ${regressionRun.id}.1 ${sha}`;
+  const report = (publicCheck) =>
+    buildNightlyStatusReport({
+      dates: ["2026-12-20"],
+      nightlyRuns: [regressionRun],
+      nightlyJobsByRun: new Map([["2222.1", passingJobs()]]),
+      buildRunEvidence: {
+        available: true,
+        runs: [
+          {
+            run: { status: "completed", conclusion: "success", updated_at: "2026-12-19T21:00:00Z" },
+            jobs: [
+              { name: verifyName, status: "completed", conclusion: "success" },
+              { name: distributeName, status: "completed", conclusion: "success" },
+              ...(publicCheck ? [publicCheck] : []),
+            ],
+          },
+        ],
+      },
+      lastWorkingSha: null,
+      now,
+    });
+
+  assert.match(report(), /missing public-check evidence/);
+  assert.doesNotMatch(report(), /download available/);
+  assert.match(report({ name: checkName, status: "completed", conclusion: "failure" }), /public check failed/);
+  assert.match(report({ name: checkName, status: "completed", conclusion: "success" }), /download available/);
+});
+
+test("recovery alerts surface qualification gaps and require public-check evidence", () => {
+  assert.equal(
+    decideNightlyAlert({ workflowPath: ".github/workflows/nightly.yml", run: makeRun({ event: "workflow_dispatch" }) })
+      .action,
+    "ignore",
+  );
+  assert.equal(
+    decideNightlyAlert({
+      workflowPath: ".github/workflows/nightly.yml",
+      run: makeRun(),
+      qualification: { eligible: false, reason: "full_job_list_incomplete" },
+    }).action,
+    "failure",
+  );
+  assert.equal(
+    decideNightlyAlert({
+      workflowPath: ".github/workflows/nightly.yml",
+      run: makeRun(),
+      qualification: { eligible: false, reason: "expected_audit_only", expectedAuditOnly: true },
+    }).action,
+    "ignore",
+  );
+  assert.equal(
+    decideNightlyAlert({ workflowPath: ".github/workflows/nightly.yml", run: makeRun({ conclusion: "failure" }) })
+      .action,
+    "failure",
+  );
+  assert.equal(
+    decideNightlyAlert({
+      workflowPath: ".github/workflows/nightly.yml",
+      run: makeRun(),
+      qualification: { eligible: true },
+    }).action,
+    "resolve",
+  );
+  const buildRun = makeRun({
+    id: 9000,
+    workflow_id: buildWorkflow.id,
+    path: buildWorkflow.path,
+    event: "workflow_dispatch",
+  });
+  const verify = {
+    name: manualVerificationJobName(regressionId, attempt, sha),
+    status: "completed",
+    conclusion: "success",
+  };
+  const distribution = {
+    name: `Distribute Nightly ${regressionId}.${attempt} ${sha}`,
+    status: "completed",
+    conclusion: "skipped",
+  };
+  const publicCheck = {
+    name: `Check Nightly ${regressionId}.${attempt} ${sha}`,
+    status: "completed",
+    conclusion: "skipped",
+  };
+  const qualification = { eligible: true, regression_id: String(regressionId), attempt, sha };
+  assert.equal(
+    decideNightlyAlert({
+      workflowPath: buildWorkflow.path,
+      run: buildRun,
+      jobs: [verify, distribution, publicCheck],
+      qualification,
+    }).action,
+    "resolve",
+  );
+  assert.equal(
+    decideNightlyAlert({
+      workflowPath: buildWorkflow.path,
+      run: buildRun,
+      jobs: [verify, { ...distribution, conclusion: "success" }],
+      qualification,
+    }).reason,
+    "missing_public_check_evidence",
+  );
+  assert.equal(
+    decideNightlyAlert({
+      workflowPath: buildWorkflow.path,
+      run: buildRun,
+      jobs: [verify, { ...distribution, conclusion: "success" }, { ...publicCheck, conclusion: "failure" }],
+      qualification,
+    }).reason,
+    "public_check_failed",
+  );
+  assert.equal(
+    decideNightlyAlert({
+      workflowPath: buildWorkflow.path,
+      run: { ...buildRun, conclusion: "failure" },
+      jobs: [verify, { ...distribution, conclusion: "failure" }, publicCheck],
+      qualification,
+    }).action,
+    "failure",
+  );
+});
+
+test("alert entry point ignores stale attempts and unselected manual checks without writing issues", () => {
+  const run = makeRun({ event: "workflow_dispatch" });
+  const options = {
+    api: qualifyingApi({ run }),
+    repo,
+    currentRunId: regressionId,
+    currentAttempt: attempt,
+    now,
+    status: () => "operating status",
+  };
+  assert.match(runNightlyAlert(options), /non-scheduled-run/);
+  assert.match(runNightlyAlert({ ...options, currentAttempt: 1 }), /superseded/);
+  assert.throws(
+    () => runNightlyAlert({ ...options, api: qualifyingApi({ run: { ...run, head_repository: null } }) }),
+    /evidence is incomplete/,
+  );
+});
+
+test("status separates a verified rehearsal with skipped distribution from the last real download", () => {
+  const buildRun = makeRun({
+    id: 999,
+    run_attempt: 1,
+    workflow_id: buildWorkflow.id,
+    path: buildWorkflow.path,
+    event: "workflow_run",
+  });
+  const jobs = [
+    { name: manualVerificationJobName(regressionId, attempt, sha), status: "completed", conclusion: "success" },
+    {
+      name: manualVerificationJobName(regressionId, attempt, sha).replace("Verify", "Distribute"),
+      status: "completed",
+      conclusion: "skipped",
+    },
+    {
+      name: `Check Nightly ${regressionId}.${attempt} ${sha}`,
+      status: "completed",
+      conclusion: "skipped",
+    },
+  ];
+  const api = qualifyingApi({ buildRuns: [buildRun], buildJobs: new Map([["999.1", jobs]]) });
+  const summary = collectNightlyStatus(api, { now });
+  assert.match(summary, /verified, internal only/);
+  assert.match(summary, /none in the verified evidence window/);
+  assert.doesNotMatch(summary, /packaging failed/);
+  jobs[1].conclusion = "success";
+  jobs[2].conclusion = "success";
+  const live = collectNightlyStatus(api, { now });
+  assert.match(live, /download available/);
+  assert.ok(live.includes(sha));
+});

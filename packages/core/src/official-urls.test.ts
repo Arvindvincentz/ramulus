@@ -3,12 +3,13 @@ import { isOfficialWebAppHost, officialWebAppChannel, RAMULUS_URLS, ramulusSiteU
 
 describe("official-urls", () => {
   it("keeps service origins independent of language and derives links from the matching origin", () => {
-    const { website, releases, webApp, webAppBeta, cloudApi, cloudRelay, pushGateway } = RAMULUS_URLS;
-    for (const origin of [website, releases, webApp, webAppBeta, cloudApi, cloudRelay, pushGateway]) {
+    const { website, releases, webApp, webAppBeta, webAppNightly, cloudApi, cloudRelay, pushGateway } = RAMULUS_URLS;
+    for (const origin of [website, releases, webApp, webAppBeta, webAppNightly, cloudApi, cloudRelay, pushGateway]) {
       expect(new URL(origin).origin).toBe(origin);
       expect(new URL(origin).protocol).toBe(origin === cloudRelay ? "wss:" : "https:");
     }
     expect(ramulusSiteUrl("/docs/", "zh-CN")).toBe(`${website}/zh-CN/docs/`);
+    expect(RAMULUS_URLS.webInviteNightly).toBe("https://nightly.ramulus.app/invite");
     expect(RAMULUS_URLS.webInvite).toBe(`${webApp}/invite`);
     expect(RAMULUS_URLS.waitlist).toBe(`${website}/pricing/#pricing-waitlist`);
     expect(RAMULUS_URLS.channelsManifest).toBe(`${releases}/channels.json`);
@@ -38,6 +39,8 @@ describe("official-urls", () => {
   it("classifies official hosted web app origins across stable and preview domains", () => {
     expect(officialWebAppChannel("ramulus.app")).toBe("stable");
     expect(officialWebAppChannel("WWW.RAMULUS.APP")).toBe("stable");
+    expect(officialWebAppChannel("Nightly.ramulus.app")).toBe("nightly");
+    expect(officialWebAppChannel("nightly.ramulus.app.invalid")).toBeNull();
     expect(officialWebAppChannel("beta.ramulus.app")).toBe("beta");
     expect(officialWebAppChannel("pr-42.preview.ramulus.app")).toBe("beta");
     expect(officialWebAppChannel("127.0.0.1")).toBeNull();

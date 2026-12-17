@@ -251,14 +251,7 @@ export const CloudSyncNamespace = z.enum([
 ]);
 export type CloudSyncNamespace = z.infer<typeof CloudSyncNamespace>;
 
-export const ALL_CLOUD_SYNC_NAMESPACES: readonly CloudSyncNamespace[] = [
-  "preferences",
-  "library",
-  "host_aliases",
-  "companion_personas",
-  "prompt_templates",
-  "workspace_blueprints",
-];
+export const ALL_CLOUD_SYNC_NAMESPACES: readonly CloudSyncNamespace[] = CloudSyncNamespace.options;
 
 /** Canonical Cloud Sync wire constraints enforced by `POST /v1/sync/push`. */
 export const CLOUD_SYNC_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;

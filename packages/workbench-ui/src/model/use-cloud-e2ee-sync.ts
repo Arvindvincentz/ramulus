@@ -2,6 +2,7 @@
 // Syncs Preferences & Themes, Host Aliases, Portable Library assets, and Companion Personas
 // through PBKDF2-SHA256 + AES-256-GCM when signed in and unlocked; zero traffic otherwise.
 import {
+  CloudApiError,
   type CloudClient,
   createCloudClient,
   extractPortableCompanionPersona,
@@ -45,6 +46,11 @@ const PREFS_PUSH_DEBOUNCE_MS = 3_500;
 const PERIODIC_SYNC_MS = 15 * 60_000;
 const VISIBILITY_SYNC_MIN_GAP_MS = 60_000;
 
+export function isNightlyDistribution(platform: unknown): boolean {
+  if (!platform || typeof platform !== "object") return false;
+  return (platform as { distribution?: unknown }).distribution === "nightly";
+}
+
 export interface PortableSyncSnapshot {
   library: Record<string, Record<string, unknown>>;
   companion_personas: Record<string, Record<string, unknown>>;
@@ -87,21 +93,27 @@ function formatCadenceSummary(cadence: ScheduleCadence): string {
   return `${cadence.kind} ${hh}:${mm}`;
 }
 
-export function readPortableSyncSnapshot(): PortableSyncSnapshot {
-  return loadPortableCache();
+function portableKey(platform: unknown, accountId?: string): string {
+  return isNightlyDistribution(platform)
+    ? `ramulus.cloud.sync.portable.v2:nightly:${encodeURIComponent(accountId ?? "")}`
+    : PORTABLE_SNAPSHOT_KEY;
 }
 
-export function clearPortableSyncSnapshot(): void {
+export function readPortableSyncSnapshot(platform?: unknown): PortableSyncSnapshot {
+  return loadPortableCache(portableKey(platform, loadStoredCloudSession()?.user.id));
+}
+
+export function clearPortableSyncSnapshot(platform?: unknown): void {
   try {
-    globalThis.localStorage?.removeItem(PORTABLE_SNAPSHOT_KEY);
+    globalThis.localStorage?.removeItem(portableKey(platform, loadStoredCloudSession()?.user.id));
   } catch {
     // Ignore storage limits
   }
 }
 
-function loadPortableCache(): PortableSyncSnapshot {
+function loadPortableCache(storageKey: string): PortableSyncSnapshot {
   try {
-    const raw = globalThis.localStorage?.getItem(PORTABLE_SNAPSHOT_KEY);
+    const raw = globalThis.localStorage?.getItem(storageKey);
     if (!raw) return emptyPortableSnapshot();
     const parsed = JSON.parse(raw) as Partial<PortableSyncSnapshot>;
     const legacyHostId =
@@ -127,9 +139,9 @@ function loadPortableCache(): PortableSyncSnapshot {
   }
 }
 
-function savePortableCache(cache: PortableSyncSnapshot): void {
+function savePortableCache(cache: PortableSyncSnapshot, storageKey: string): void {
   try {
-    globalThis.localStorage?.setItem(PORTABLE_SNAPSHOT_KEY, JSON.stringify(cache));
+    globalThis.localStorage?.setItem(storageKey, JSON.stringify(cache));
   } catch {
     // Ignore storage limits
   }
@@ -138,6 +150,20 @@ function savePortableCache(cache: PortableSyncSnapshot): void {
 export interface RunWorkbenchCloudSyncOptions {
   cloudClient?: CloudClient | undefined;
   vaultMetaOverride?: CloudSyncVaultMeta | undefined;
+  /** All entry points must pass their platform so Nightly cannot inherit official consent. */
+  platform: unknown;
+  /** Exact conflicts shown to and approved by the user before making a local/remote choice. */
+  conflictResolutions?:
+    | readonly {
+        namespace: CloudSyncNamespace;
+        syncId: string;
+        remoteVersion: number;
+        localDigest: string;
+        resolution: "local" | "remote" | "defer";
+      }[]
+    | undefined;
+  /** Exact conflicts shown to and approved by the user before retrying the legacy merge. */
+  confirmedConflicts?: readonly { namespace: CloudSyncNamespace; syncId: string; remoteVersion: number }[] | undefined;
   /** Force a preflight `GET /v1/sync/vault` call; omitted on periodic ticks since `GET /v1/sync/pull` carries vault metadata. */
   verifyVault?: boolean;
   reconcileRoutes?: boolean;
@@ -151,15 +177,48 @@ export interface RunWorkbenchCloudSyncOptions {
 export async function runWorkbenchCloudE2eeSync(
   hostStore: HostStore,
   uiStore: UiStore,
-  options: RunWorkbenchCloudSyncOptions = {},
+  options: RunWorkbenchCloudSyncOptions,
+): Promise<RunE2eeSyncResult | null> {
+  const account = loadStoredCloudSession()?.user.id;
+  try {
+    return await runCloudCycle(hostStore, uiStore, options);
+  } catch (error) {
+    // A pre-Nightly API has no isolated vault. Stop the background loop, keeping local edits and keys.
+    if (
+      isNightlyDistribution(options.platform) &&
+      error instanceof CloudApiError &&
+      [404, 405, 501].includes(error.status) &&
+      account &&
+      account === loadStoredCloudSession()?.user.id
+    ) {
+      const scope = { distribution: "nightly" } as const;
+      const state = loadLocalSyncState(account, scope);
+      saveLocalSyncState(account, { ...state, syncEnabled: false, pushEnabled: false, lastError: error.code }, scope);
+      setCloudSyncSnapshot({ syncError: error.message });
+      if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("ramulus:cloud-sync-updated"));
+    }
+    throw error;
+  }
+}
+
+async function runCloudCycle(
+  hostStore: HostStore,
+  uiStore: UiStore,
+  options: RunWorkbenchCloudSyncOptions,
 ): Promise<RunE2eeSyncResult | null> {
   let session = loadStoredCloudSession();
   if (!session) return null;
   const accountId = session.user.id;
-  const keyRec = loadStoredSyncKey(accountId);
+  const nightly = isNightlyDistribution(options.platform);
+  const syncStateOptions = nightly ? { distribution: "nightly" as const } : undefined;
+  const keyRec = loadStoredSyncKey(accountId, syncStateOptions);
   if (!keyRec) return null;
+  const localState: LocalSyncState = loadLocalSyncState(accountId, syncStateOptions);
+  if (nightly && (!localState.syncEnabled || !Object.values(localState.enabledNamespaces).some(Boolean))) {
+    return null;
+  }
 
-  const cloud = options.cloudClient ?? createCloudClient();
+  const cloud = options.cloudClient ?? createCloudClient(nightly ? { distribution: "nightly" } : undefined);
   if (session.expiresAt <= Date.now() + 60_000) {
     session = await ensureFreshCloudSession(cloud, options.signal);
     if (!session || session.user.id !== accountId) return null;
@@ -197,14 +256,33 @@ export async function runWorkbenchCloudE2eeSync(
     } else {
       void cloud
         .listHosts(session.accessToken, options.signal)
-        .then((hosts) => hostStore.directory?.reconcileCloudHostRoutes?.(hosts))
+        .then((hosts) => {
+          if (loadStoredCloudSession()?.user.id === accountId)
+            return hostStore.directory?.reconcileCloudHostRoutes?.(hosts);
+        })
         .catch(() => {});
     }
   }
 
   const key = await importCachedSyncKey(keyRec.rawKeyB64);
-  const localState: LocalSyncState = loadLocalSyncState(accountId);
-  const portable = loadPortableCache();
+  const storageKey = portableKey(options.platform, accountId);
+  const portable = loadPortableCache(storageKey);
+  // A pull can finish after the user pauses sync, switches accounts, locks the
+  // vault or changes categories in another window. Never restore old consent.
+  const assertActive = () => {
+    if (!nightly) return;
+    const current = loadLocalSyncState(accountId, syncStateOptions);
+    const currentKey = loadStoredSyncKey(accountId, syncStateOptions);
+    if (
+      !current.syncEnabled ||
+      current.pushEnabled !== localState.pushEnabled ||
+      loadStoredCloudSession()?.user.id !== accountId ||
+      currentKey?.keyCheck !== keyRec.keyCheck ||
+      currentKey.vaultVersion !== keyRec.vaultVersion ||
+      VISIBLE_CLOUD_SYNC_NAMESPACES.some((ns) => current.enabledNamespaces[ns] !== localState.enabledNamespaces[ns])
+    )
+      throw new DOMException("Sync preferences changed", "AbortError");
+  };
   let portableDirty = false;
 
   const result = await runE2eeSyncCycle({
@@ -214,6 +292,17 @@ export async function runWorkbenchCloudE2eeSync(
     key,
     vaultMeta,
     state: localState,
+    ...(nightly
+      ? {
+          assertActive,
+          namespaceScopedPull: true,
+          pull: localState.syncEnabled,
+          push: localState.syncEnabled && localState.pushEnabled,
+          requireConflictConfirmation: true,
+        }
+      : {}),
+    ...(options.conflictResolutions ? { conflictResolutions: options.conflictResolutions } : {}),
+    ...(options.confirmedConflicts ? { confirmedConflicts: options.confirmedConflicts } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     collectLocalRecords: async (enabled: readonly CloudSyncNamespace[]) => {
       const out: LocalSyncRecordInput[] = [];
@@ -431,12 +520,21 @@ export async function runWorkbenchCloudE2eeSync(
       return out;
     },
     applyRemoteRecord: async (namespace, syncId, payload, meta) => {
+      assertActive();
       if (namespace === "preferences" && syncId === "global") {
         const current = uiStore.getState();
         const parsed = parsePreferencesBundle(JSON.stringify(payload), current.prefs);
         if (parsed) {
           const remoteTs = typeof payload.updatedAt === "number" ? payload.updatedAt : meta.updatedAt;
-          if (remoteTs >= (current.prefs.prefsUpdatedAt ?? 0)) {
+          // The SDK has already checked the observed local digest and the latest cloud version.
+          const explicitlyAccepted = options.conflictResolutions?.some(
+            (choice) =>
+              choice.resolution === "remote" &&
+              choice.namespace === namespace &&
+              choice.syncId === syncId &&
+              choice.remoteVersion === meta.version,
+          );
+          if (explicitlyAccepted || remoteTs >= (current.prefs.prefsUpdatedAt ?? 0)) {
             uiStore.getState().set((s) => ({
               prefs: { ...parsed.prefs, prefsUpdatedAt: remoteTs },
               ...(parsed.browserSettings
@@ -464,6 +562,7 @@ export async function runWorkbenchCloudE2eeSync(
               const id = s.host?.id ?? s.key;
               const desired = cleanMap[id];
               if (desired && desired !== s.alias) {
+                assertActive();
                 await hostStore.directory.setAlias(s.key, desired).catch(() => {});
               }
             }
@@ -496,6 +595,7 @@ export async function runWorkbenchCloudE2eeSync(
       }
     },
     applyRemoteTombstone: (namespace, syncId) => {
+      assertActive();
       if (namespace === "library") {
         delete portable.library[syncId];
         portableDirty = true;
@@ -512,12 +612,14 @@ export async function runWorkbenchCloudE2eeSync(
     },
   });
 
+  assertActive();
   if (result.vaultConfigured === false) {
     setCloudSyncSnapshot({ vaultConfigured: false, syncError: null });
     return null;
   }
-  if (portableDirty) savePortableCache(portable);
-  saveLocalSyncState(accountId, result.state);
+  if (portableDirty) savePortableCache(portable, storageKey);
+  if (nightly && result.state.vaultVersion !== keyRec.vaultVersion) return null;
+  saveLocalSyncState(accountId, result.state, syncStateOptions);
   setCloudSyncSnapshot({
     vaultConfigured: true,
     syncError: result.decryptFailures ? "Cloud sync could not decrypt a record. Please unlock again." : null,
@@ -532,10 +634,11 @@ export async function runWorkbenchCloudE2eeSync(
  * Background E2EE Cloud Sync hook mounted once in `<Workbench>`.
  * Strictly silent & zero-traffic when signed out or when E2EE Sync has not been unlocked on this device.
  */
-export function useCloudE2eeSync(hostStore: HostStore, uiStore: UiStore): void {
+export function useCloudE2eeSync(hostStore: HostStore, uiStore: UiStore, platform?: unknown): void {
   const runningRef = useRef(false);
 
   useEffect(() => {
+    const nightly = isNightlyDistribution(platform);
     // Retire device metadata and decrypted copies even for signed-out clients.
     try {
       globalThis.sessionStorage?.removeItem("ramulus.continuity.tabId.v1");
@@ -546,12 +649,13 @@ export function useCloudE2eeSync(hostStore: HostStore, uiStore: UiStore): void {
       const storage = globalThis.localStorage;
       storage?.removeItem("ramulus.continuity.deviceId.v1");
       storage?.removeItem("ramulus.continuity.ledger.v1");
-      const raw = storage?.getItem(PORTABLE_SNAPSHOT_KEY);
+      const storageKey = portableKey(platform, loadStoredCloudSession()?.user.id);
+      const raw = storage?.getItem(storageKey);
       if (raw?.includes('"drafts"')) {
         const cache = JSON.parse(raw);
         if (Object.hasOwn(cache, "drafts")) {
           delete cache.drafts;
-          storage.setItem(PORTABLE_SNAPSHOT_KEY, JSON.stringify(cache));
+          storage.setItem(storageKey, JSON.stringify(cache));
         }
       }
     } catch {
@@ -566,10 +670,20 @@ export function useCloudE2eeSync(hostStore: HostStore, uiStore: UiStore): void {
       if (disposed || runningRef.current) return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       const session = loadStoredCloudSession();
-      if (!session || !loadStoredSyncKey(session.user.id)) return;
+      if (!session || !loadStoredSyncKey(session.user.id, nightly ? { distribution: "nightly" as const } : undefined))
+        return;
+      if (nightly) {
+        const state = loadLocalSyncState(session.user.id, { distribution: "nightly" });
+        if (!state.syncEnabled || !Object.values(state.enabledNamespaces).some((enabled) => enabled === true)) {
+          return;
+        }
+      }
       runningRef.current = true;
       lastSyncTriggerAt = Date.now();
-      void runWorkbenchCloudE2eeSync(hostStore, uiStore, { reconcileRoutes })
+      void runWorkbenchCloudE2eeSync(hostStore, uiStore, {
+        reconcileRoutes,
+        platform,
+      })
         .catch((err) => {
           const msg = err instanceof Error ? err.message : String(err);
           if (/rotated|unlock|401|expired/i.test(msg)) {
@@ -627,5 +741,5 @@ export function useCloudE2eeSync(hostStore: HostStore, uiStore: UiStore): void {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
     };
-  }, [hostStore, uiStore]);
+  }, [hostStore, platform, uiStore]);
 }

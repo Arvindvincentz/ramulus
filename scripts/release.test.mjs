@@ -17,10 +17,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { deflateRawSync } from "node:zlib";
 import { artifactBuildCompleted, artifactBuildStarted } from "../apps/desktop/scripts/dmg.mjs";
 import { verifyReleaseSignatures } from "../apps/desktop/scripts/verify-release-signatures.mjs";
 import { checkWeb, webDigest } from "./release.mjs";
-import { releaseVersion } from "./release-version.mjs";
+import { buildVersion, nativeBuildVersion, releaseVersion } from "./release-version.mjs";
 
 test("only stable and numbered beta releases share the Desktop version grammar", () => {
   assert.equal(releaseVersion("v1.20.0"), "1.20.0");
@@ -30,7 +31,57 @@ test("only stable and numbered beta releases share the Desktop version grammar",
   }
 });
 
-test("Desktop stamping resolves the installed Electron versions in the disposable build copy", (t) => {
+test("Nightly package versions remain separate from the official Stable/Beta release grammar", () => {
+  assert.equal(buildVersion("0.2.0-nightly.137"), "0.2.0-nightly.137");
+  assert.equal(nativeBuildVersion("0.2.0-nightly.137"), "0.0.137");
+  assert.equal(nativeBuildVersion("0.2.0-nightly.100000"), "0.1.34464");
+  assert.equal(nativeBuildVersion("0.2.0-nightly.65536"), "0.1.0");
+  assert.equal(nativeBuildVersion("0.2.0-beta.4"), "0.2.0-beta.4");
+  for (const version of ["0.2.0-nightly.01", "0.2.0-nightly.-1", "0.2.0-alpha.1"]) {
+    assert.throws(() => buildVersion(version), /Invalid build version/);
+  }
+  assert.throws(() => nativeBuildVersion("0.2.0-alpha.1"), /Invalid build version/);
+  assert.throws(() => nativeBuildVersion(`1.2.3-nightly.${65536 ** 3}`), /native build number range/);
+});
+
+test("Linux Desktop artifacts normalize to release names and checksums ignore unpacked duplicates", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "desktop-linux-packaging-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL("../apps/desktop/scripts/release-metadata.mjs", import.meta.url));
+
+  for (const { distribution, version, product } of [
+    { distribution: "", version: "1.2.3", product: "Ramulus" },
+    { distribution: "nightly", version: "1.2.3-nightly.42", product: "Ramulus-Nightly" },
+  ]) {
+    const dist = join(cwd, product);
+    mkdirSync(join(dist, "app-unpacked"), { recursive: true });
+    mkdirSync(join(dist, "linux-unpacked"), { recursive: true });
+    writeFileSync(join(dist, `${product}-${version}-linux-x64.AppImage`), "image");
+    writeFileSync(join(dist, `${product}-${version}-linux-x64.AppImage.blockmap`), "blockmap");
+    writeFileSync(join(dist, `${product}-${version}-linux-x64.deb`), "deb");
+    writeFileSync(join(dist, `${product}-${version}-linux-x64.rpm`), "rpm");
+    writeFileSync(join(dist, "builder-debug.yml"), "debug");
+    writeFileSync(join(dist, "nightly-mac.yml"), "per-arch");
+    writeFileSync(join(dist, "app-unpacked", "duplicate.bin"), "first");
+    writeFileSync(join(dist, "linux-unpacked", "duplicate.bin"), "second");
+    const env = { ...process.env, RAMULUS_DISTRIBUTION: distribution, RAMULUS_RELEASE_VERSION: version };
+
+    execFileSync(process.execPath, [script, "normalize-linux", dist], { cwd, env, stdio: "pipe" });
+    execFileSync(process.execPath, [script, "checksums", dist], { cwd, env, stdio: "pipe" });
+
+    for (const suffix of ["linux-x86_64.AppImage", "linux-amd64.deb", "linux-x86_64.rpm"]) {
+      const name = `${product}-${version}-${suffix}`;
+      assert.equal(existsSync(join(dist, name)), true);
+      assert.match(readFileSync(join(dist, `${name}.sha256`), "utf8"), new RegExp(`  ${name}\\n$`));
+    }
+    assert.equal(existsSync(join(dist, `${product}-${version}-linux-x86_64.AppImage.blockmap`)), true);
+    assert.equal(existsSync(join(dist, "builder-debug.yml.sha256")), false);
+    assert.equal(existsSync(join(dist, "nightly-mac.yml.sha256")), false);
+    assert.equal(existsSync(join(dist, "app-unpacked", "duplicate.bin.sha256")), false);
+    assert.equal(existsSync(join(dist, "linux-unpacked", "duplicate.bin.sha256")), false);
+  }
+});
+test("Desktop stamping resolves the installed Electron versions and Nightly build identity", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "desktop-stamp-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const desktop = join(cwd, "apps/desktop");
@@ -61,6 +112,114 @@ test("Desktop stamping resolves the installed Electron versions in the disposabl
   assert.equal(pkg.devDependencies.electron, "40.1.2");
   assert.equal(pkg.dependencies["electron-updater"], "6.1.2");
   assert.match(readFileSync(githubEnv, "utf8"), /^RELEASE_CHANNEL=beta$/m);
+
+  const nightlyEnv = join(cwd, "nightly-env");
+  const sha = "a".repeat(40);
+  const builtAt = "2026-04-21T02:03:04.000Z";
+  execFileSync(process.execPath, ["apps/desktop/scripts/release-metadata.mjs", "stamp"], {
+    cwd,
+    env: {
+      ...process.env,
+      GITHUB_ENV: nightlyEnv,
+      GITHUB_REF_NAME: "main",
+      GITHUB_REF_TYPE: "branch",
+      RAMULUS_DISTRIBUTION: "nightly",
+      RAMULUS_RELEASE_VERSION: "0.2.0-nightly.100000",
+      RAMULUS_RELEASE_SUMMARY: "Nightly update",
+      RAMULUS_BUILD_SHA: sha,
+      RAMULUS_BUILD_DATE: builtAt,
+    },
+  });
+  const nightlyPkg = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8"));
+  assert.equal(nightlyPkg.version, "0.2.0-nightly.100000");
+  assert.equal(nightlyPkg.productName, "Ramulus Nightly");
+  assert.equal(nightlyPkg.shortVersionWindows, "0.1.34464.0");
+  assert.match(readFileSync(nightlyEnv, "utf8"), /^VITE_RAMULUS_DISTRIBUTION=nightly$/m);
+  assert.match(readFileSync(nightlyEnv, "utf8"), new RegExp(`^VITE_RAMULUS_BUILD_SHA=${sha}$`, "m"));
+  assert.match(readFileSync(nightlyEnv, "utf8"), new RegExp(`^VITE_RAMULUS_BUILD_DATE=${builtAt}$`, "m"));
+});
+
+test("Nightly assembly verifies immutable Desktop and Host assets before writing updater manifests", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "desktop-nightly-package-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL("../apps/desktop/scripts/release-metadata.mjs", import.meta.url));
+  const inputs = join(cwd, "inputs");
+  const output = join(cwd, "manifests");
+  const version = "0.2.0-nightly.100000";
+  const builtAt = "2026-04-21T02:03:04.000Z";
+  const sha = "a".repeat(40);
+  const baseUrl = `https://releases.ramulus.dev/nightly/builds/${version}`;
+  const add = (name, content = Buffer.from(`fixture:${name}`)) => {
+    const path = join(inputs, "artifacts", name);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, content);
+  };
+  const blockmap = deflateRawSync(Buffer.from(JSON.stringify({ files: [] })));
+  const footer = Buffer.alloc(4);
+  footer.writeUInt32BE(blockmap.length);
+  const appImage = Buffer.concat([Buffer.from("app-image-payload"), blockmap, footer]);
+  for (const name of [
+    `Ramulus-Nightly-${version}-win-x64.exe`,
+    `Ramulus-Nightly-${version}-win-x64.exe.blockmap`,
+    `Ramulus-Nightly-${version}-mac-arm64.dmg`,
+    `Ramulus-Nightly-${version}-mac-arm64.zip`,
+    `Ramulus-Nightly-${version}-mac-arm64.zip.blockmap`,
+    `Ramulus-Nightly-${version}-mac-x64.dmg`,
+    `Ramulus-Nightly-${version}-mac-x64.zip`,
+    `Ramulus-Nightly-${version}-mac-x64.zip.blockmap`,
+    `Ramulus-Nightly-${version}-linux-amd64.deb`,
+    `Ramulus-Nightly-${version}-linux-x86_64.rpm`,
+    "Ramulus-computer-source.tar.gz",
+    ...["darwin-arm64", "darwin-x64", "win32-x64", "linux-arm64-gnu", "linux-x64-gnu"].map(
+      (target) => `ramulus-ai-host-${target}-${version}.tgz`,
+    ),
+    `ramulus-ai-host-linux-arm64-gnu-${version}.tar.gz`,
+    `ramulus-ai-host-linux-x64-gnu-${version}.tar.gz`,
+  ]) {
+    add(name);
+  }
+  add(`Ramulus-Nightly-${version}-linux-x86_64.AppImage`, appImage);
+  execFileSync(process.execPath, [script, "checksums", join(inputs, "artifacts")], { cwd, stdio: "pipe" });
+
+  const env = {
+    ...process.env,
+    RAMULUS_DISTRIBUTION: "nightly",
+    RAMULUS_RELEASE_VERSION: version,
+    RAMULUS_BUILD_SHA: sha,
+    RAMULUS_BUILD_DATE: builtAt,
+    RAMULUS_RELEASE_SUMMARY: "Nightly update",
+  };
+  const assemble = () =>
+    execFileSync(process.execPath, [script, "assemble-nightly", inputs, output, baseUrl], { cwd, env, stdio: "pipe" });
+  assemble();
+  const windows = JSON.parse(readFileSync(join(output, "nightly.yml"), "utf8"));
+  const mac = JSON.parse(readFileSync(join(output, "nightly-mac.yml"), "utf8"));
+  const linux = JSON.parse(readFileSync(join(output, "nightly-linux.yml"), "utf8"));
+  for (const manifest of [windows, mac, linux]) {
+    assert.equal(manifest.version, version);
+    assert.equal(manifest.channel, "nightly");
+    assert.equal(manifest.appId, "dev.ramulus.desktop.nightly");
+    assert.equal(manifest.buildSha, sha);
+    assert.equal(manifest.builtAt, builtAt);
+    assert.match(manifest.path, new RegExp(`^${baseUrl}/Ramulus-Nightly-`));
+    for (const entry of manifest.files) {
+      assert.equal(entry.url.startsWith(`${baseUrl}/`), true);
+      assert.equal(
+        entry.sha512,
+        createHash("sha512")
+          .update(
+            readFileSync(join(inputs, "artifacts", decodeURIComponent(new URL(entry.url).pathname.split("/").at(-1)))),
+          )
+          .digest("base64"),
+      );
+    }
+  }
+  assert.equal(mac.files.length, 2);
+  assert.equal(linux.path.endsWith(`Ramulus-Nightly-${version}-linux-x86_64.AppImage`), true);
+  assert.ok(linux.files[0].blockMapSize > 0);
+
+  writeFileSync(join(inputs, "artifacts", `ramulus-ai-host-darwin-arm64-${version}.tgz.sha256`), "invalid\n");
+  assert.throws(assemble, /Missing or invalid SHA-256 sidecar/);
 });
 
 test("Manual and tagged builds assemble all platforms and reject missing Linux packages", (t) => {

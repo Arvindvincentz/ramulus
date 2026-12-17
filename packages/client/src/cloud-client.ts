@@ -89,6 +89,8 @@ export class CloudApiError extends Error {
 export interface CloudClientOptions {
   controlPlaneUrl?: string;
   fetch?: typeof globalThis.fetch;
+  /** Selects Nightly's independent Cloud sync vault and billing status API. */
+  distribution?: "nightly";
 }
 
 export interface PreparedOAuthPkce {
@@ -178,6 +180,7 @@ function normalizeOrigin(raw?: string): string {
 export function createCloudClient(options: CloudClientOptions = {}) {
   const controlPlaneUrl = normalizeOrigin(options.controlPlaneUrl);
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const syncRoute = options.distribution === "nightly" ? "/v1/nightly/sync" : "/v1/sync";
 
   async function requestJson<T>(
     path: string,
@@ -508,7 +511,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
 
     async getSyncVault(accessToken: string, signal?: AbortSignal): Promise<CloudSyncVaultStatus> {
       const { data } = await requestJson(
-        "/v1/sync/vault",
+        `${syncRoute}/vault`,
         {
           method: "GET",
           headers: { authorization: `Bearer ${accessToken}` },
@@ -531,7 +534,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
       signal?: AbortSignal,
     ): Promise<CloudSyncVaultStatus> {
       const { data } = await requestJson(
-        "/v1/sync/vault",
+        `${syncRoute}/vault`,
         {
           method: "PUT",
           headers: {
@@ -558,7 +561,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
         params.set("limit", String(Math.max(1, Math.min(200, Math.trunc(options.limit)))));
       const qs = params.toString();
       const { data } = await requestJson(
-        `/v1/sync/pull${qs ? `?${qs}` : ""}`,
+        `${syncRoute}/pull${qs ? `?${qs}` : ""}`,
         {
           method: "GET",
           headers: { authorization: `Bearer ${accessToken}` },
@@ -575,7 +578,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
       signal?: AbortSignal,
       vaultVersion?: number,
     ): Promise<CloudSyncPushResult> {
-      const res = await fetchImpl(`${controlPlaneUrl}/v1/sync/push`, {
+      const res = await fetchImpl(`${controlPlaneUrl}${syncRoute}/push`, {
         method: "POST",
         credentials: "omit",
         cache: "no-store",
@@ -614,7 +617,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
       signal?: AbortSignal,
       vaultVersion?: number,
     ): Promise<{ ok: boolean }> {
-      const { data } = await requestJson<{ ok: boolean }>("/v1/sync", {
+      const { data } = await requestJson<{ ok: boolean }>(syncRoute, {
         method: "DELETE",
         headers: {
           authorization: `Bearer ${accessToken}`,
@@ -655,7 +658,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
       signal?: AbortSignal,
     ): Promise<CloudVaultHandoffStart> {
       const { data } = await requestJson(
-        "/v1/sync/handoff/start",
+        `${syncRoute}/handoff/start`,
         {
           method: "POST",
           headers: {
@@ -676,7 +679,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
       signal?: AbortSignal,
     ): Promise<CloudVaultHandoffLookup> {
       const { data } = await requestJson(
-        "/v1/sync/handoff/lookup",
+        `${syncRoute}/handoff/lookup`,
         {
           method: "POST",
           headers: {
@@ -697,7 +700,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
       sealedPayload: string,
       signal?: AbortSignal,
     ): Promise<{ ok: boolean }> {
-      const { data } = await requestJson<{ ok: boolean }>("/v1/sync/handoff/approve", {
+      const { data } = await requestJson<{ ok: boolean }>(`${syncRoute}/handoff/approve`, {
         method: "POST",
         headers: {
           authorization: `Bearer ${accessToken}`,
@@ -715,7 +718,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
       signal?: AbortSignal,
     ): Promise<CloudVaultHandoffPoll> {
       const { data } = await requestJson(
-        `/v1/sync/handoff/${encodeURIComponent(handoffId)}`,
+        `${syncRoute}/handoff/${encodeURIComponent(handoffId)}`,
         {
           method: "GET",
           headers: { authorization: `Bearer ${accessToken}` },
@@ -975,7 +978,7 @@ export function createCloudClient(options: CloudClientOptions = {}) {
 
     async getBillingStatus(accessToken: string, signal?: AbortSignal): Promise<CloudBillingStatus> {
       const { data } = await requestJson(
-        "/v1/billing/status",
+        options.distribution === "nightly" ? "/v1/nightly/billing/status" : "/v1/billing/status",
         {
           method: "GET",
           headers: { authorization: `Bearer ${accessToken}` },

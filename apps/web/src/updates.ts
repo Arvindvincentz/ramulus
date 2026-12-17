@@ -69,6 +69,14 @@ function readBuild(worker: ServiceWorker) {
           version: typeof release?.version === "string" ? release.version : "",
           summary: typeof release?.summary === "string" ? release.summary.trim().slice(0, 160) : "",
           important: release?.important === true,
+          ...(release?.channel === "stable" || release?.channel === "beta" || release?.channel === "nightly"
+            ? { channel: release.channel }
+            : {}),
+          ...(release?.channel === "nightly" &&
+          typeof release.revision === "string" &&
+          /^[a-f0-9]{40}$/.test(release.revision)
+            ? { revision: release.revision }
+            : {}),
           ...(hosted && hosted.version === release?.version && (hosted.level === "important") === release.important
             ? { hosted }
             : {}),
@@ -84,7 +92,11 @@ function readBuild(worker: ServiceWorker) {
   });
 }
 
-export function createWebUpdates(workers: ServiceWorkerContainer, reload: () => void) {
+export function createWebUpdates(
+  workers: ServiceWorkerContainer,
+  reload: () => void,
+  expectedDistribution?: "nightly",
+) {
   const listeners = new Set<() => void>();
   const watchedWorkers = new WeakSet<ServiceWorker>();
   let registration: ServiceWorkerRegistration | undefined;
@@ -148,6 +160,10 @@ export function createWebUpdates(workers: ServiceWorkerContainer, reload: () => 
     scheduleRetry();
   }
 
+  function matchesDistribution(channel?: "stable" | "beta" | "nightly"): boolean {
+    return expectedDistribution === "nightly" ? channel === "nightly" : channel !== "nightly";
+  }
+
   function present(worker: ServiceWorker, preloaded?: BuildInfo) {
     if (disposed || candidate === worker) return;
     candidate = worker;
@@ -157,6 +173,13 @@ export function createWebUpdates(workers: ServiceWorkerContainer, reload: () => 
     canReload = undefined;
     const commit = ({ id, release }: BuildInfo) => {
       if (disposed || candidate !== worker) return;
+      if (!matchesDistribution(release.channel)) {
+        candidate = undefined;
+        buildId = "";
+        clearRetryState();
+        publish({ state: "checkFailed" });
+        return;
+      }
       buildId = id;
       let deferred = false;
       try {
@@ -206,7 +229,9 @@ export function createWebUpdates(workers: ServiceWorkerContainer, reload: () => 
     const info = await readBuild(current);
     if (disposed || settled()) return true;
     if (workers.controller !== current) return false;
-    if (info.id === shellId) verifiedController = current;
+    if (!matchesDistribution(info.release.channel)) {
+      present(current, info);
+    } else if (info.id === shellId) verifiedController = current;
     else if (info.id || changed) present(current, info);
     else return false;
     return true;

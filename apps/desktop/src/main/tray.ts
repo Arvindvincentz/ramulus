@@ -29,6 +29,7 @@ export interface DesktopTrayOptions {
   appPath?: string;
   resourcesPath?: string;
   fallbackIconPath?: string;
+  productName?: string;
   showTrayCount?: boolean;
   getMainWindow?: () => BrowserWindow | null;
   onTogglePanel?: (anchorBounds?: Rectangle) => void;
@@ -77,6 +78,7 @@ export function formatTrayTooltip(
     runningCount?: number;
     connection?: DesktopTrayState["connection"];
     dndActive?: boolean;
+    productName?: string;
   },
 ): string {
   const clamped = clampBadgeCount(count);
@@ -90,7 +92,9 @@ export function formatTrayTooltip(
   if (running > 0) parts.push(copy.running(running));
   if (options?.dndActive) parts.push(copy.muted);
 
-  return parts.length > 0 ? `Ramulus (${parts.join(" · ")})` : "Ramulus";
+  return parts.length > 0
+    ? `${options?.productName ?? "Ramulus"} (${parts.join(" · ")})`
+    : (options?.productName ?? "Ramulus");
 }
 
 export function buildTrayMenuTemplate(options: {
@@ -103,6 +107,7 @@ export function buildTrayMenuTemplate(options: {
   quickEntryShortcut?: string;
   items?: DesktopTrayState["items"];
   updateStatus?: DesktopUpdateStatus | null;
+  productName?: string;
   localHostNotice?: DesktopTrayLocalHostNotice | null;
   includeStatusHeader?: boolean;
   workbenchClosed?: boolean;
@@ -115,6 +120,7 @@ export function buildTrayMenuTemplate(options: {
   onQuit: () => void;
 }): MenuItemConstructorOptions[] {
   const copy = TRAY_COPY[normalizeDesktopLocale(options.locale)];
+  const productName = options.productName ?? "Ramulus";
   const pending = clampBadgeCount(options.pendingCount);
   const running = clampBadgeCount(options.runningCount ?? 0);
   const header: MenuItemConstructorOptions[] = [];
@@ -247,7 +253,7 @@ export function buildTrayMenuTemplate(options: {
       ? { label: copy.viewUpdate(availableVersion), click: () => options.onViewUpdate?.() }
       : { label: copy.checkUpdates, click: () => options.onCheckForUpdates() },
     { type: "separator" },
-    { label: copy.quit, click: () => options.onQuit() },
+    { label: copy.quit.replaceAll("Ramulus", productName), click: () => options.onQuit() },
   ];
 }
 
@@ -583,6 +589,7 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
         ...(trayState.quickEntryShortcut ? { quickEntryShortcut: trayState.quickEntryShortcut } : {}),
         items: trayState.items,
         updateStatus,
+        ...(options.productName ? { productName: options.productName } : {}),
         localHostNotice,
         includeStatusHeader: true,
         workbenchClosed,
@@ -674,9 +681,10 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
     try {
       refreshTrayIcon(false);
       const nextTooltip = workbenchClosed
-        ? `Ramulus (${TRAY_COPY[trayState.locale].workbenchClosed})`
+        ? `${options.productName ?? "Ramulus"} (${TRAY_COPY[trayState.locale].workbenchClosed})`
         : formatTrayTooltip(badgeCount, {
             locale: trayState.locale,
+            ...(options.productName ? { productName: options.productName } : {}),
             runningCount: trayState.runningCount,
             connection: trayState.connection,
             dndActive: trayState.dndActive,

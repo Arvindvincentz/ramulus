@@ -56,6 +56,12 @@ jobs:
           GITLEAKS_LOG_OPTS: ${{ github.event_name == 'pull_request' && format('{0}..HEAD', github.event.pull_request.base.sha) || 'HEAD' }}
         run: GITLEAKS_CACHE_DIR="$HOME/.cache/ramulus-ci/gitleaks" bash scripts/scan-release-history.sh
       - run: pnpm check:ci
+      - name: Audit npm dependencies for high/critical advisories on lockfile changes
+        if: fromJSON(needs.plan.outputs.plan).npmAudit
+        run: node scripts/ci/audit-npm.mjs
+      - name: Audit Cargo lockfile via RustSec/OSV on lockfile changes
+        if: fromJSON(needs.plan.outputs.plan).cargoAudit
+        run: node scripts/ci/audit-cargo.mjs
       - run: node --test scripts/ci/*.test.mjs scripts/release*.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs
       - name: Check documentation outside the package cache
         run: pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts
@@ -234,10 +240,12 @@ jobs:
         env:
           TABLET_AUDIT: ${{ fromJSON(needs.plan.outputs.plan).tabletAudit }}
           MULTI_HOST_SMOKE: ${{ fromJSON(needs.plan.outputs.plan).multiHostSmoke }}
+          PROD_H5_SMOKE: ${{ fromJSON(needs.plan.outputs.plan).prodH5 }}
         run: |
           args=(smoke --root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --json)
           if [[ "$TABLET_AUDIT" == "true" ]]; then args+=(--tablet-cdp); fi
           if [[ "$MULTI_HOST_SMOKE" == "true" ]]; then args+=(--multi-host); fi
+          if [[ "$PROD_H5_SMOKE" == "true" ]]; then args+=(--prod-h5 --build); fi
           pnpm accept:env "${args[@]}"
 
       - name: Upload smoke logs on failure

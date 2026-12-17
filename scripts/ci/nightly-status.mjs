@@ -1,0 +1,355 @@
+import { appendFileSync } from "node:fs";
+import {
+  buildAttemptEvidence,
+  createGhApi,
+  distributionJobName,
+  fetchAllPages,
+  isExpectedAuditOnlyNightlyJobs,
+  manualVerificationJobName,
+  NIGHTLY_BUILD_WORKFLOW_PATH,
+  NIGHTLY_REPOSITORY,
+  NIGHTLY_WORKFLOW_PATH,
+  publicCheckJobName,
+  validateFullNightlyJobs,
+} from "./nightly-qualify.mjs";
+
+const SGT = "Asia/Singapore";
+const SCHEDULE_HOUR = 3;
+const SCHEDULE_MINUTE = 23;
+const STATUS_DAYS = 14;
+
+function sgtDate(value) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: SGT,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(value));
+  const fields = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+  return `${fields.year}-${fields.month}-${fields.day}`;
+}
+
+function recentSgtDates(now) {
+  const today = sgtDate(now);
+  const midnight = Date.parse(`${today}T00:00:00Z`);
+  return Array.from({ length: STATUS_DAYS }, (_, index) => {
+    const date = new Date(midnight - (STATUS_DAYS - index - 1) * 24 * 60 * 60 * 1000);
+    return date.toISOString().slice(0, 10);
+  });
+}
+
+function scheduledAt(day) {
+  return Date.parse(
+    `${day}T${String(SCHEDULE_HOUR).padStart(2, "0")}:${String(SCHEDULE_MINUTE).padStart(2, "0")}:00+08:00`,
+  );
+}
+
+function deadlineAt(day) {
+  return Date.parse(`${day}T00:00:00Z`);
+}
+
+function elapsedMs(start, end) {
+  const a = Date.parse(start ?? "");
+  const b = Date.parse(end ?? "");
+  return Number.isFinite(a) && Number.isFinite(b) && b >= a ? b - a : null;
+}
+
+function formatDuration(ms) {
+  if (ms === null || ms === undefined) return "—";
+  const minutes = Math.round(ms / 60_000);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function findJob(jobs, name) {
+  const matches = (jobs ?? []).filter((job) => job?.name === name);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function packageStatus(regressionRun, attempt, buildRunEvidence) {
+  if (!regressionRun || !buildRunEvidence.available)
+    return { label: "unavailable", durationMs: null, finishedAt: null };
+  const sha = regressionRun.head_sha;
+  const verifyName = manualVerificationJobName(regressionRun.id, attempt, sha);
+  const distributeName = distributionJobName(regressionRun.id, attempt, sha);
+  const publicCheckName = publicCheckJobName(regressionRun.id, attempt, sha);
+  const matches = buildRunEvidence.runs
+    .filter(({ jobs }) =>
+      jobs.some((job) => job.name === verifyName || job.name === distributeName || job.name === publicCheckName),
+    )
+    .sort((a, b) => Date.parse(b.run.created_at ?? "") - Date.parse(a.run.created_at ?? ""));
+  if (matches.length === 0) return { label: "not started", durationMs: null, finishedAt: null };
+  const { run, jobs } = matches[0];
+  const verify = findJob(jobs, verifyName);
+  const distribute = findJob(jobs, distributeName);
+  const publicCheck = findJob(jobs, publicCheckName);
+  const durationMs = elapsedMs(run.run_started_at, run.updated_at);
+  if (distribute?.status === "completed" && distribute.conclusion === "success") {
+    if (verify?.status !== "completed" || verify.conclusion !== "success")
+      return { label: "missing verification evidence", durationMs, finishedAt: run.updated_at };
+    if (!publicCheck) return { label: "missing public-check evidence", durationMs, finishedAt: run.updated_at };
+    if (publicCheck.status !== "completed")
+      return { label: "public check in progress", durationMs: null, finishedAt: null };
+    if (publicCheck.conclusion !== "success") {
+      return { label: "public check failed", durationMs, finishedAt: publicCheck.completed_at ?? run.updated_at };
+    }
+    return { label: "download available", durationMs, finishedAt: publicCheck.completed_at ?? run.updated_at };
+  }
+  if (distribute?.status === "completed" && !["success", "skipped"].includes(distribute.conclusion)) {
+    return { label: "packaging failed", durationMs, finishedAt: distribute.completed_at ?? run.updated_at };
+  }
+  if (verify?.conclusion === "skipped" && run.status === "completed" && run.conclusion === "success") {
+    const marker = findJob(jobs, "Nightly duplicate or superseded");
+    return {
+      label:
+        marker?.status === "completed" && marker.conclusion === "success" ? "skipped" : "missing verification evidence",
+      durationMs,
+      finishedAt: run.updated_at,
+    };
+  }
+  if (verify?.status === "completed" && verify.conclusion !== "success") {
+    return { label: "packaging failed", durationMs, finishedAt: verify.completed_at ?? run.updated_at };
+  }
+  if (verify?.status === "completed" && verify.conclusion === "success") {
+    if (run.status !== "completed") return { label: "packaging in progress", durationMs: null, finishedAt: null };
+    if (run.conclusion === "success" && distribute?.conclusion === "skipped" && publicCheck?.conclusion === "skipped") {
+      return { label: "verified, internal only", durationMs, finishedAt: run.updated_at };
+    }
+    return { label: "packaging failed", durationMs, finishedAt: run.updated_at };
+  }
+  if (verify && verify.status !== "completed")
+    return { label: "packaging in progress", durationMs: null, finishedAt: null };
+  return { label: "missing verification evidence", durationMs, finishedAt: run.updated_at };
+}
+
+function regressionState(run, jobs) {
+  if (!run) return null;
+  const fullMatrixError = validateFullNightlyJobs(jobs);
+  if (run.status !== "completed") return { label: "regression pending", full: false, auditOnly: false };
+  if (run.conclusion === "success" && !fullMatrixError)
+    return { label: "regression passed", full: true, auditOnly: false };
+  if (run.conclusion === "success" && isExpectedAuditOnlyNightlyJobs(jobs)) {
+    return { label: "unchanged source · audits passed", full: false, auditOnly: true };
+  }
+  if (run.conclusion === "failure" || jobs.some((job) => job.conclusion === "failure")) {
+    return { label: "regression failed", full: false, auditOnly: false };
+  }
+  if (
+    run.conclusion === "cancelled" ||
+    jobs.some((job) => ["cancelled", "timed_out", "action_required"].includes(job.conclusion))
+  ) {
+    return { label: "regression incomplete", full: false, auditOnly: false };
+  }
+  return { label: "regression evidence incomplete", full: false, auditOnly: false };
+}
+
+function clearByDeadline(day, run, regression, packaging, now) {
+  if (!run) return now < deadlineAt(day) ? "pending" : "no";
+  const deadline = deadlineAt(day);
+  const runKnown = Date.parse(run.updated_at ?? "") <= deadline;
+  if (
+    regression.auditOnly ||
+    regression.label === "regression failed" ||
+    regression.label === "regression incomplete"
+  ) {
+    return runKnown ? "yes" : now < deadline ? "pending" : "no";
+  }
+  if (!regression.full) return now < deadline ? "pending" : "no";
+  const packageTerminal = [
+    "download available",
+    "verified, internal only",
+    "packaging failed",
+    "public check failed",
+    "skipped",
+  ].includes(packaging.label);
+  const packageKnown = packageTerminal && Date.parse(packaging.finishedAt ?? "") <= deadline;
+  return runKnown && packageKnown ? "yes" : now < deadline ? "pending" : "no";
+}
+
+export function buildNightlyStatusReport({
+  dates,
+  nightlyRuns,
+  nightlyJobsByRun,
+  buildRunEvidence,
+  lastWorkingSha,
+  now = Date.now(),
+}) {
+  const nightlyByDate = new Map();
+  for (const run of nightlyRuns ?? []) {
+    if (run?.event !== "schedule" || run?.head_branch !== "main") continue;
+    const day = sgtDate(run.created_at ?? run.run_started_at);
+    const current = nightlyByDate.get(day);
+    if (!current || Date.parse(run.created_at ?? "") > Date.parse(current.created_at ?? ""))
+      nightlyByDate.set(day, run);
+  }
+
+  const rows = [];
+  const delays = [];
+  const regressionTimes = [];
+  const packagingTimes = [];
+  for (const day of dates) {
+    const run = nightlyByDate.get(day) ?? null;
+    const attempt = Number(run?.run_attempt ?? 0);
+    const jobs = run ? (nightlyJobsByRun.get(`${run.id}.${attempt}`) ?? []) : [];
+    const regression = regressionState(run, jobs);
+    const packaging = regression?.full
+      ? packageStatus(run, attempt, buildRunEvidence)
+      : { label: "—", durationMs: null, finishedAt: null };
+    const delay = run ? elapsedMs(new Date(scheduledAt(day)).toISOString(), run.run_started_at) : null;
+    const regressionMs = run ? elapsedMs(run.run_started_at, run.updated_at) : null;
+    if (delay !== null) delays.push(delay);
+    if (regressionMs !== null && regression?.full) regressionTimes.push(regressionMs);
+    if (packaging.durationMs !== null) packagingTimes.push(packaging.durationMs);
+    rows.push({
+      day,
+      sha: run?.head_sha?.slice(0, 12) ?? "—",
+      regression: regression?.label ?? (now < deadlineAt(day) ? "pending" : "missed"),
+      packaging: packaging.label,
+      delay: formatDuration(delay),
+      regressionTime: formatDuration(regressionMs),
+      packagingTime: formatDuration(packaging.durationMs),
+      by0800: run
+        ? clearByDeadline(day, run, regression, packaging, now)
+        : clearByDeadline(day, null, null, packaging, now),
+    });
+  }
+
+  const medianLabel = (values) => formatDuration(median(values));
+  return [
+    "### Nightly operating status · 14 days · Asia/Singapore",
+    "",
+    `Last working SHA from distribution history (check the [current manifest](https://releases.ramulus.dev/nightly/manifest.json) for withdrawals): ${lastWorkingSha ? `\`${lastWorkingSha}\`` : "none in the verified evidence window"}`,
+    "",
+    "| SGT date | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by 08:00 SGT |",
+    "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
+    ...rows.map(
+      (row) =>
+        `| ${row.day} | \`${row.sha}\` | ${row.regression} | ${row.packaging} | ${row.delay} | ${row.regressionTime} | ${row.packagingTime} | ${row.by0800} |`,
+    ),
+    "",
+    `14-day medians: scheduling delay ${medianLabel(delays)} · full regression ${medianLabel(regressionTimes)} · packaging ${medianLabel(packagingTimes)}.`,
+    "",
+  ].join("\n");
+}
+
+export function nightlyDeadlineStatus(report, now = Date.now()) {
+  const day = sgtDate(now);
+  if (now < deadlineAt(day)) return { day, state: "pending", row: "" };
+  if (/Status evidence unavailable/.test(report)) throw new Error("Nightly status evidence unavailable at 08:00 SGT");
+  const row = String(report)
+    .split("\n")
+    .find((line) => line.startsWith(`| ${day} |`));
+  if (!row) throw new Error(`Missing Nightly status row for ${day}`);
+  const columns = row.split("|").map((column) => column.trim());
+  const status = columns[8];
+  if (status !== "yes" && status !== "no" && status !== "pending") {
+    throw new Error(`Unknown Nightly deadline evidence for ${day}`);
+  }
+  return { day, state: status === "yes" ? "clear" : status === "no" ? "missed" : "pending", row };
+}
+
+export function collectNightlyEvidence(api, { now = Date.now() } = {}) {
+  const nightlyWorkflow = api(`actions/workflows/${NIGHTLY_WORKFLOW_PATH.split("/").at(-1)}`);
+  if (!nightlyWorkflow?.id || nightlyWorkflow.path !== NIGHTLY_WORKFLOW_PATH)
+    throw new Error("Nightly workflow identity unavailable");
+  const dates = recentSgtDates(now);
+  const start = Date.parse(`${dates[0]}T00:00:00+08:00`);
+  const nightlyRuns = fetchAllPages(
+    api,
+    `actions/workflows/${nightlyWorkflow.id}/runs?branch=main&created=${encodeURIComponent(`>=${new Date(start).toISOString()}`)}`,
+    "workflow_runs",
+  ).filter((run) => Date.parse(run.created_at ?? "") >= start && run.head_branch === "main");
+  const nightlyJobsByRun = new Map();
+  for (const run of nightlyRuns) {
+    const attempt = Number(run.run_attempt);
+    if (!Number.isInteger(attempt) || attempt < 1) continue;
+    try {
+      const jobs = fetchAllPages(api, `actions/runs/${run.id}/attempts/${attempt}/jobs`, "jobs");
+      nightlyJobsByRun.set(`${run.id}.${attempt}`, jobs);
+    } catch {
+      nightlyJobsByRun.set(`${run.id}.${attempt}`, []);
+    }
+  }
+
+  let buildRunEvidence = { available: false, runs: [] };
+  try {
+    const buildWorkflow = api(`actions/workflows/${NIGHTLY_BUILD_WORKFLOW_PATH.split("/").at(-1)}`);
+    if (buildWorkflow?.id && buildWorkflow.path === NIGHTLY_BUILD_WORKFLOW_PATH) {
+      const runs = fetchAllPages(
+        api,
+        `actions/workflows/${buildWorkflow.id}/runs?branch=main&created=${encodeURIComponent(`>=${new Date(start).toISOString()}`)}`,
+        "workflow_runs",
+      ).filter((run) => Date.parse(run.created_at ?? "") >= start && run.head_branch === "main");
+      const enriched = [];
+      for (const run of runs) {
+        const attempt = Number(run.run_attempt);
+        if (!Number.isInteger(attempt) || attempt < 1) continue;
+        try {
+          enriched.push({
+            run,
+            jobs: buildAttemptEvidence(api, run).evidence,
+          });
+        } catch {
+          enriched.push({ run, jobs: [] });
+        }
+      }
+      buildRunEvidence = { available: true, runs: enriched };
+    }
+  } catch {
+    // The report remains useful before the packaging workflow is installed.
+  }
+
+  const lastWorkingSha = buildRunEvidence.runs
+    .flatMap(({ jobs }) => {
+      const checked = jobs.find(
+        (job) =>
+          job.status === "completed" &&
+          job.conclusion === "success" &&
+          /^Check Nightly [1-9]\d*\.[1-9]\d* [a-f0-9]{40}$/.test(job.name),
+      );
+      if (!checked) return [];
+      const [, regressionId, attempt, sha] = checked.name.match(
+        /^Check Nightly ([1-9]\d*)\.([1-9]\d*) ([a-f0-9]{40})$/,
+      );
+      const distributed = jobs.some(
+        (job) =>
+          job.name === distributionJobName(regressionId, attempt, sha) &&
+          job.status === "completed" &&
+          job.conclusion === "success",
+      );
+      const verified = findJob(jobs, manualVerificationJobName(regressionId, attempt, sha));
+      return distributed && verified?.status === "completed" && verified.conclusion === "success" ? [checked] : [];
+    })
+    .sort((a, b) => Date.parse(b.completed_at) - Date.parse(a.completed_at))[0]
+    ?.name.slice(-40);
+  return { dates, nightlyRuns, nightlyJobsByRun, buildRunEvidence, lastWorkingSha, now };
+}
+
+export function collectNightlyStatus(api, options) {
+  return buildNightlyStatusReport(collectNightlyEvidence(api, options));
+}
+
+if (import.meta.main) {
+  const repo = process.env.GITHUB_REPOSITORY || "";
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  const token = process.env.GH_TOKEN || "";
+  let report;
+  if (repo !== NIGHTLY_REPOSITORY || !token) {
+    report =
+      "### Nightly operating status · 14 days · Asia/Singapore\n\nStatus evidence unavailable: GitHub repository or API credentials are missing.\n";
+  } else {
+    try {
+      report = collectNightlyStatus(createGhApi(repo, token));
+    } catch (error) {
+      report = `### Nightly operating status · 14 days · Asia/Singapore\n\nStatus evidence unavailable: ${String(error.message || "GitHub API error").replace(/[\r\n]/g, " ")}\n`;
+    }
+  }
+  if (summaryPath) appendFileSync(summaryPath, report);
+  else console.log(report);
+}

@@ -1,4 +1,4 @@
-// Desktop `ramulus://` deep-link parser, argv extractor, and cold-launch/live event queue.
+// Desktop protocol parser, argv extractor, and cold-launch/live event queue.
 import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseRamulusUri } from "@ramulus/core";
@@ -7,26 +7,26 @@ import type { DesktopDeepLinkPayload, DesktopOpenFilePayload } from "@ramulus/wo
 const MAX_PENDING_ITEMS = 32;
 
 /**
- * Parses supported `ramulus://` deep links via `@ramulus/core`'s unified `parseRamulusUri`:
- * - `ramulus://pair#<code>` (or `?code=...` / `/<code>`)
- * - `ramulus://invite#<token>` (or `?invite=...` / `?token=...` / `/<token>`)
- * - `ramulus://host/<hostId>`
- * - `ramulus://agent/[hostId/]<agentId>`
- * - `ramulus://companion/[hostId/]<companionId>`
- * - `ramulus://plan[s]/<scheduleId>`, `ramulus://run/<runId>`
- * - `ramulus://session/...`, `workspace`, `project`, `coordination`, `assignment`, `report`,
- *   `question`, `worktree-op`, `matter`, `design`, `spec`, `computer`, `file`, `diff`, `artifact`
- * Returns `null` for non-`ramulus://` URLs, malformed inputs, or unrecognized targets.
+ * Parses supported Desktop deep links via `@ramulus/core`'s unified `parseRamulusUri`. The Nightly
+ * protocol is normalized to `ramulus://` in the payload before it reaches Workbench. Supported
+ * targets include pairs, invites, Hosts, Agents, Companions, plans, runs, sessions, workspaces,
+ * projects, coordination, assignments, reports, questions, worktree operations, matters, designs,
+ * specs, Computer, files, diffs and artifacts. Returns `null` for another scheme, malformed input,
+ * or an unrecognized target.
  */
-export function parseDesktopDeepLink(rawUrl: string): DesktopDeepLinkPayload | null {
-  if (typeof rawUrl !== "string") return null;
-  const trimmed = rawUrl.trim();
-  if (!/^ramulus:\/\//i.test(trimmed)) return null;
+export function parseDesktopDeepLink(rawUrl: string, protocolScheme = "ramulus"): DesktopDeepLinkPayload | null {
+  if (typeof rawUrl !== "string" || !/^[a-z][a-z0-9+.-]*$/i.test(protocolScheme)) return null;
+  const inputUrl = rawUrl.trim();
+  const expectedPrefix = `${protocolScheme.toLowerCase()}://`;
+  if (!inputUrl.toLowerCase().startsWith(expectedPrefix)) return null;
+  const trimmed =
+    protocolScheme.toLowerCase() === "ramulus" ? inputUrl : inputUrl.replace(/^[^:]+:\/\//i, "ramulus://");
+  const coreUrl = trimmed;
 
   // Reserved OAuth 2.1 + PKCE callback & device-code deep links:
   // `ramulus://auth/callback?code=...&state=...` / `?linked=...` and `ramulus://device?code=...`
   try {
-    const parsedUrl = new URL(trimmed);
+    const parsedUrl = new URL(coreUrl);
     const hostLower = parsedUrl.hostname.toLowerCase();
     const cleanPath = parsedUrl.pathname.replace(/^\/+|\/+$/g, "").toLowerCase();
     if (hostLower === "auth" && cleanPath === "callback") {
@@ -56,7 +56,7 @@ export function parseDesktopDeepLink(rawUrl: string): DesktopDeepLinkPayload | n
     // Fall through to unified parseRamulusUri
   }
 
-  const target = parseRamulusUri(trimmed);
+  const target = parseRamulusUri(coreUrl);
   if (!target) return null;
 
   switch (target.kind) {
@@ -105,6 +105,7 @@ export interface ExtractedArgvItems {
 export interface ExtractArgvOptions {
   /** Skip `argv[1]` when Electron is launched unpackaged (`electron <appPath> ...`). */
   skipScriptArg?: boolean;
+  protocolScheme?: string;
 }
 
 /**
@@ -121,7 +122,8 @@ export function extractDeepLinksAndFilesFromArgv(
     return { deepLinks, filePaths };
   }
 
-  const startIndex = options.skipScriptArg && argv[1] && !argv[1].toLowerCase().startsWith("ramulus://") ? 2 : 1;
+  const protocolPrefix = `${(options.protocolScheme ?? "ramulus").toLowerCase()}://`;
+  const startIndex = options.skipScriptArg && argv[1] && !argv[1].toLowerCase().startsWith(protocolPrefix) ? 2 : 1;
 
   for (let i = startIndex; i < argv.length; i += 1) {
     const raw = argv[i];
@@ -129,8 +131,8 @@ export function extractDeepLinksAndFilesFromArgv(
     const arg = raw.trim();
     if (!arg || arg.startsWith("-")) continue;
 
-    if (arg.toLowerCase().startsWith("ramulus://")) {
-      const parsed = parseDesktopDeepLink(arg);
+    if (arg.toLowerCase().startsWith(`${(options.protocolScheme ?? "ramulus").toLowerCase()}://`)) {
+      const parsed = parseDesktopDeepLink(arg, options.protocolScheme);
       if (parsed) deepLinks.push(parsed);
       continue;
     }
@@ -154,6 +156,7 @@ export function extractDeepLinksAndFilesFromArgv(
 }
 
 export interface DesktopDeepLinkManagerOptions {
+  protocolScheme?: string;
   maxBuffered?: number;
   /** Attempts live delivery to the main renderer. Return `true` if delivered, `false` to buffer. */
   onDeepLink?: (payload: DesktopDeepLinkPayload) => boolean;
@@ -174,6 +177,7 @@ export interface DesktopDeepLinkManager {
 
 export function createDesktopDeepLinkManager(options: DesktopDeepLinkManagerOptions = {}): DesktopDeepLinkManager {
   const maxBuffered = options.maxBuffered ?? MAX_PENDING_ITEMS;
+  const protocolScheme = options.protocolScheme ?? "ramulus";
   const pendingDeepLinks: DesktopDeepLinkPayload[] = [];
   const pendingOpenFiles: DesktopOpenFilePayload[] = [];
   let ready = false;
@@ -193,7 +197,7 @@ export function createDesktopDeepLinkManager(options: DesktopDeepLinkManagerOpti
   }
 
   function enqueueDeepLink(rawUrl: string): DesktopDeepLinkPayload | null {
-    const parsed = parseDesktopDeepLink(rawUrl);
+    const parsed = parseDesktopDeepLink(rawUrl, protocolScheme);
     if (!parsed) return null;
     enqueueParsedDeepLink(parsed);
     return parsed;

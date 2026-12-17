@@ -129,7 +129,13 @@ export function WebAppInstallSetting() {
     <>
       <Row
         setting="webApp.install"
-        title={t(installation.state === "installed" ? "webApp.app" : "webApp.install")}
+        title={t(
+          installation.state === "installed"
+            ? "webApp.app"
+            : api.platform.distribution === "nightly"
+              ? "webApp.installNightly"
+              : "webApp.install",
+        )}
         sub={description}
         extra={showAddress ? <bdi className="set-sub web-app-address">{address}</bdi> : undefined}
       >

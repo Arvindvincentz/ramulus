@@ -1,0 +1,43 @@
+appId: dev.ramulus.desktop.nightly
+productName: Ramulus Nightly
+artifactName: Ramulus-Nightly-${version}-${os}-${arch}.${ext}
+extraMetadata:
+  name: ramulus-desktop-nightly
+
+protocols:
+  - name: Ramulus Nightly
+    schemes:
+      - ramulus-nightly
+
+mac:
+  icon: ../../design/assets/brand/ramulus-nightly.icns
+  extendInfo:
+    NSBonjourServices:
+      - _ramulus-nightly._tcp
+
+win:
+  icon: ../../design/assets/brand/ramulus-nightly.ico
+
+nsis:
+  shortcutName: Ramulus Nightly
+
+linux:
+  icon: ../../design/assets/brand/ramulus-app-nightly.png
+  executableName: ramulus-nightly
+  desktop:
+    entry:
+      Name: Ramulus Nightly
+      StartupWMClass: Ramulus Nightly
+  mimeTypes:
+    - x-scheme-handler/ramulus-nightly
+
+deb:
+  packageName: ramulus-nightly
+
+rpm:
+  packageName: ramulus-nightly
+
+publish:
+  provider: generic
+  url: https://releases.ramulus.dev/nightly
+  channel: nightly

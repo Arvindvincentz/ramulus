@@ -64,6 +64,8 @@ export const UserPreferencesDocument = z.object({
 export type UserPreferencesDocument = z.infer<typeof UserPreferencesDocument>;
 
 export const UserPreferencesPatch = z.object({
+  /** Refuse to merge if the Host has moved on since the user reviewed these settings. */
+  baseRevision: z.number().int().nonnegative().optional(),
   version: z.literal(1),
   updatedAt: z.number().int().nonnegative(),
   data: z.record(z.string(), z.unknown()),

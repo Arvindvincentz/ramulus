@@ -15,6 +15,19 @@ def releaseKeystorePassword = envOrProp('ANDROID_KEYSTORE_PASSWORD')
 def releaseKeyAlias = envOrProp('ANDROID_KEY_ALIAS')
 def releaseKeyPassword = envOrProp('ANDROID_KEY_PASSWORD')
 def hasReleaseSigning = releaseKeystorePath && releaseKeystorePassword && releaseKeyAlias && releaseKeyPassword && file(releaseKeystorePath).exists()
+def nightlyBuild = envOrProp('RAMULUS_DISTRIBUTION') == 'nightly'
+def nightlyVersion = envOrProp('RAMULUS_RELEASE_VERSION') ?: envOrProp('ANDROID_VERSION_NAME')
+def nightlyVersionCode = null
+if (nightlyBuild) {
+  def versionMatcher = nightlyVersion ? (nightlyVersion =~ /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-nightly\.([1-9][0-9]*)$/) : null
+  if (!versionMatcher || !versionMatcher.matches()) {
+    throw new GradleException('Nightly Android builds require X.Y.Z-nightly.N with a positive global sequence.')
+  }
+  nightlyVersionCode = versionMatcher.group(1).toLong()
+  if (nightlyVersionCode > 2100000000L) {
+    throw new GradleException('Nightly Android versionCode exceeds the supported Play Store range.')
+  }
+}
 
 android {
   namespace "dev.ramulus.mobile"
@@ -26,9 +39,23 @@ android {
     targetSdk (rootProject.ext.has('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 36)
     versionCode (envOrProp('ANDROID_VERSION_CODE')?.toInteger() ?: 1)
     versionName (envOrProp('ANDROID_VERSION_NAME') ?: "0.1.0")
+    manifestPlaceholders = [appLabel: 'Ramulus', customUrlScheme: 'ramulus']
     testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     aaptOptions {
       ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+  }
+
+  if (nightlyBuild) {
+    flavorDimensions += 'distribution'
+    productFlavors {
+      nightly {
+        dimension 'distribution'
+        applicationId 'dev.ramulus.mobile.nightly'
+        versionCode nightlyVersionCode.toInteger()
+        versionName nightlyVersion
+        manifestPlaceholders = [appLabel: 'Ramulus Nightly', customUrlScheme: 'ramulus-nightly']
+      }
     }
   }
 
@@ -81,6 +108,15 @@ android {
     main {
       // Include tracked adaptive launcher icon resources from apps/mobile/assets/android/res
       res.srcDirs += ['../../assets/android/res']
+    }
+    if (nightlyBuild) {
+      nightly {
+        res.srcDirs += ['../../assets/android/nightly-res']
+      }
+    } else {
+      // Only official installs may claim the production site's verified App Links.
+      debug.manifest.srcFile 'src/official/AndroidManifest.xml'
+      release.manifest.srcFile 'src/official/AndroidManifest.xml'
     }
   }
 }

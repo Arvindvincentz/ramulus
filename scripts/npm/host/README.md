@@ -61,8 +61,14 @@ Use `systemctl --user disable --now ramulus-host.service` to turn it off. Runnin
 ## Inspect and upgrade
 
 - Run `./ramulus-host status` or `./ramulus-host doctor` on the server. Use `./ramulus-host cli --help` for project commands.
-- If a port is busy, pass `--port 15321` before each command and change both ports in the tunnel. Each port has its own persistent profile at `~/.ramulus-host-preview/<port>`. Ports must be 1024–65535 excluding Desktop's 4317.
-- Set `RAMULUS_HOME` consistently to use a fixed private absolute directory separate from Desktop. A previously configured Host retains its LAN and Relay settings.
+- If a port is busy, pass `--port 15321` before each command and change both ports in the tunnel. By default each port has its own persistent profile at `~/.ramulus-host-preview/<port>`, separate from Desktop's data. Ports must be 1024–65535 excluding Desktop's 4317 and Nightly Desktop's 24784.
+- Set `RAMULUS_HOME` consistently to a private absolute directory that does not overlap either Desktop installation or your `~/Ramulus` workspaces. A previously configured Host retains its LAN and Relay settings.
 - Stop the Host, back up the profile and your workspaces, and unpack a verified update into a fresh directory. Use the same profile and port. Keep the old program and matching backup until you have verified the update. Removing the program leaves your data intact.
 
 See [legal](legal/) for dependency and runtime notices.
+
+## Nightly package versions
+
+Desktop Nightly packages its matching Host, CLI and Web under the same `MAJOR.MINOR.PATCH-nightly.N` version and source commit. Nightly Host archives are not published as npm releases; the npm release train keeps its Stable and Beta version rules.
+
+The standalone Nightly Host runs as `ramulus-host-nightly` on `127.0.0.1:24317` by default. Each port has a dedicated profile at `~/.ramulus-host-nightly/<port>`, even if both channels use the same port at different times. The portable Linux archive extracts into `ramulus-host-nightly/`. Adapt the command, tunnel port and directories above and use the separate `ramulus-host-nightly.service` unit.

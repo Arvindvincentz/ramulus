@@ -53,6 +53,7 @@ interface TrayPanelPayload {
 
 export interface TrayPanelControllerOptions {
   preloadPath: string;
+  productName?: string;
   platform?: NodeJS.Platform;
   initialLocale?: Locale;
   isQuitting: () => boolean;
@@ -140,10 +141,28 @@ export function computeTrayPanelPosition(options: {
   return { x, y };
 }
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    switch (character) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      default:
+        return "&#39;";
+    }
+  });
+}
+
 export function buildTrayPanelHtml(options: {
   dark: boolean;
   nonce: string;
   transparent: boolean;
+  productName?: string;
   nativeVibrancy?: boolean;
   theme?: DesktopTrayPalette;
   locale?: Locale;
@@ -153,6 +172,7 @@ export function buildTrayPanelHtml(options: {
   const initialLocale = normalizeDesktopLocale(options.locale);
   const initCopy = TRAY_PANEL_COPY[initialLocale];
   const isNativeVibrancy = Boolean(options.nativeVibrancy);
+  const productName = escapeHtml(options.productName ?? "Ramulus");
   const isFloatingCard = options.transparent && !isNativeVibrancy;
   const pad = isFloatingCard ? "8px" : "0px";
   const csp = [
@@ -168,11 +188,11 @@ export function buildTrayPanelHtml(options: {
   ].join("; ");
 
   return `<!doctype html>
-<html lang="${initialLocale}" data-appearance="${appearance}" data-theme="${initialTheme}"${isNativeVibrancy ? ' data-native-vibrancy="true"' : ""}${isFloatingCard ? ' data-floating="true"' : ""}>
+<html lang="${initialLocale}" data-product-name="${productName}" data-appearance="${appearance}" data-theme="${initialTheme}"${isNativeVibrancy ? ' data-native-vibrancy="true"' : ""}${isFloatingCard ? ' data-floating="true"' : ""}>
 <head>
 <meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy" content="${csp}" />
-<title>Ramulus</title>
+<title>${productName}</title>
 <style>
   :root {
     --radius-dialog: 24px;
@@ -1109,7 +1129,7 @@ export function buildTrayPanelHtml(options: {
         <div class="brand">
           <div class="mark">${RAMULUS_MARK_SVG}</div>
           <div class="brand-meta">
-            <div class="brand-title">Ramulus</div>
+            <div class="brand-title">${productName}</div>
             <div class="host-sub">
               <span class="dot" id="conn-dot"></span><span id="conn-text" class="num">Online</span>
               <span class="host-name" id="host-name" hidden></span>
@@ -1490,7 +1510,7 @@ export function buildTrayPanelHtml(options: {
 
         if (update && (update.state === "available" || update.state === "downloaded") && update.shouldNotify !== false) {
           const ver = (update.availableVersion || "").replace(/^v/i, "");
-          el.updateLabel.textContent = update.state === "available" ? "Ramulus v" + ver : c.updateReady(ver);
+          el.updateLabel.textContent = update.state === "available" ? (document.documentElement.dataset.productName || "Ramulus") + " v" + ver : c.updateReady(ver);
           el.updateView.textContent = c.viewUpdate;
           el.updateBar.classList.add("visible");
         } else {
@@ -1863,7 +1883,7 @@ export function createTrayPanelController(options: TrayPanelControllerOptions): 
     const created = new BrowserWindow({
       width: TRAY_PANEL_WIDTH,
       height: currentHeight,
-      title: "Ramulus",
+      title: options.productName ?? "Ramulus",
       frame: false,
       transparent: isMac,
       roundedCorners: true,
@@ -1908,6 +1928,7 @@ export function createTrayPanelController(options: TrayPanelControllerOptions): 
       dark,
       nonce,
       transparent: false,
+      ...(options.productName ? { productName: options.productName } : {}),
       nativeVibrancy: useVibrancy,
       theme: resolveActivePalette(trayState, dark),
       locale: normalizeDesktopLocale(trayState.locale),

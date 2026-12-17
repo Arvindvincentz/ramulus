@@ -61,8 +61,14 @@ systemctl --user status ramulus-host.service
 ## 排查与升级
 
 - 在服务器运行 `./ramulus-host status` 或 `./ramulus-host doctor`。项目命令见 `./ramulus-host cli --help`。
-- 如端口占用，请在每条命令前添加 `--port 15321`，并同步修改隧道两端的端口。每个端口使用独立的持久化目录 `~/.ramulus-host-preview/<port>`。可选范围为 1024–65535，桌面版的 4317 除外。
-- 如需固定路径，请始终把 `RAMULUS_HOME` 设置为独立于桌面版、仅当前用户可访问的绝对目录。已配置过的 Host 会沿用局域网和中继设置。
+- 如端口占用，请在每条命令前添加 `--port 15321`，并同步修改隧道两端的端口。默认情况下每个端口使用独立的持久化目录 `~/.ramulus-host-preview/<port>`，与桌面版数据分开。可选范围为 1024–65535，桌面版的 4317 和 Nightly 桌面版的 24784 除外。
+- 如需固定路径，请始终把 `RAMULUS_HOME` 设置为私有绝对目录，不得与两个桌面版的数据目录或 `~/Ramulus` 工作区重叠。已配置过的 Host 会沿用局域网和中继设置。
 - 停止 Host，备份数据目录和工作区，将校验过的新包解压到空目录。沿用原数据目录和端口。确认升级成功前请保留旧程序和对应备份。删除程序会保留用户数据。
 
 依赖与运行工具的许可说明见 [许可目录](legal/)。
+
+## Nightly 包版本
+
+Desktop Nightly 会将匹配的 Host、CLI 与 Web 编入相同的 `MAJOR.MINOR.PATCH-nightly.N` 版本和源代码提交。Nightly Host 压缩包不会作为 npm 发行版发布；npm 发行版仍遵循稳定版和测试版的版本规则。
+
+独立 Nightly Host 使用命令 `ramulus-host-nightly`，默认监听 `127.0.0.1:24317`，数据保存在 `~/.ramulus-host-nightly/<port>`。即使显式指定相同端口，两个渠道仍使用独立目录。Linux 便携版解压至 `ramulus-host-nightly/`。按上文操作时，请替换命令、隧道端口及目录，并使用独立的 `ramulus-host-nightly.service`。

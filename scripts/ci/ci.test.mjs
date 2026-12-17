@@ -20,7 +20,7 @@ import {
 } from "./bundle-sizes.mjs";
 import { verifyGate } from "./gate.mjs";
 import { classifyFailedJobs, verifyNightlyGate } from "./nightly-gate.mjs";
-import { findLastSuccessfulNightlySha, formatNightlyPlanSummary, selectNightlyPlan } from "./nightly-plan.mjs";
+import { formatNightlyPlanSummary, selectNightlyPlan } from "./nightly-plan.mjs";
 import { changes, eventScope, plan, workspaceAffected } from "./plan.mjs";
 import { isReleaseBranch, requireMainCI, verifyReleaseCI } from "./release.mjs";
 import { formatTimingsSummary } from "./timings.mjs";
@@ -86,6 +86,9 @@ test("unresolved diffs and global/shared files fail over to broad checks", () =>
     assert.equal(p.smoke, true);
   }
   assert.equal(plan("pull_request", diff("pnpm-lock.yaml"), () => []).platformWindows, true);
+  assert.equal(plan("pull_request", diff("pnpm-lock.yaml"), () => []).platformMacos, true);
+  assert.equal(plan("pull_request", diff("pnpm-lock.yaml"), () => []).npmAudit, true);
+  assert.equal(plan("pull_request", diff("native/computer/Cargo.lock"), () => []).cargoAudit, true);
   assert.equal(plan("pull_request", diff("packages/core/src/a.ts"), () => []).platformWindows, false);
 });
 
@@ -139,7 +142,6 @@ test("PR Windows guard selects windows-latest on platform-sensitive paths and bo
     "apps/cli/src/main.ts",
     "apps/desktop/src/main/bridge.ts",
     "apps/desktop/scripts/prepare-bundle.ts",
-    "apps/host/src/storage/migrations.ts",
     "scripts/npm/launcher/update.mjs",
   ]) {
     const p = scope(file, "host");
@@ -157,6 +159,27 @@ test("PR Windows guard selects windows-latest on platform-sensitive paths and bo
     labels: ["test-cross-platform"],
   });
   assert.deepEqual([labeled.platformWindows, labeled.platformMacos], [true, true]);
+});
+
+test("PR migration changes request Windows and macOS runtime coverage", () => {
+  for (const file of ["apps/host/src/storage/migrations.ts", "apps/host/src/storage/db.ts"]) {
+    const selected = scope(file, "host");
+    assert.deepEqual([selected.platformWindows, selected.platformMacos], [true, true]);
+  }
+});
+
+test("pairing paths add the production H5 check and build its Web bundle", () => {
+  for (const file of [
+    "apps/web/src/main.tsx",
+    "apps/web/src/paired-cache.ts",
+    "apps/host/src/server.ts",
+    "apps/host/src/auth.ts",
+  ]) {
+    const selected = scope(file, file.startsWith("apps/web/") ? "web" : "host");
+    assert.equal(selected.prodH5, true, file);
+    assert.equal(selected.smoke, true, file);
+    assert.ok(selected.builds.includes("web"), file);
+  }
 });
 
 test("Rust inputs select platform jobs narrowly when OS-specific and broadly when shared", () => {
@@ -280,7 +303,7 @@ test("CI gate rejects missing, failed, cancelled or unexpectedly skipped work", 
   assert.throws(() => verifyGate(null, passed));
 });
 
-test("nightly-plan switches between full and audit-only modes based on main advancement and manual flags", () => {
+test("nightly-plan chooses audit-only only from a verified baseline and manual requests default to the full matrix", () => {
   const unchanged = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: sha });
   assert.equal(unchanged.mode, "audit-only");
   assert.equal(unchanged.security, true);
@@ -299,30 +322,19 @@ test("nightly-plan switches between full and audit-only modes based on main adva
   const firstRun = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: null });
   assert.equal(firstRun.mode, "full");
 
-  const manualSelective = selectNightlyPlan({
+  const manualFull = selectNightlyPlan({ event: "workflow_dispatch", headSha: sha, lastSuccessSha: sha });
+  assert.equal(manualFull.mode, "full");
+  assert.equal(manualFull.ios && manualFull.platformWindows && manualFull.platformMacos, true);
+  assert.equal(manualFull.testShards.length, 7);
+  const partial = selectNightlyPlan({
     event: "workflow_dispatch",
     headSha: sha,
-    lastSuccessSha: sha,
-    inputs: { force: "true", includeIos: "false", includeCrossPlatform: "true" },
+    inputs: { includeIos: false, includeCrossPlatform: "false" },
   });
-  assert.equal(manualSelective.mode, "full");
-  assert.equal(manualSelective.ios, false);
-  assert.equal(manualSelective.platformWindows && manualSelective.platformMacos, true);
-
+  assert.equal(partial.platformWindows || partial.platformMacos || partial.ios, false);
   assert.equal(
-    findLastSuccessfulNightlySha(() => ({
-      workflow_runs: [
-        { event: "pull_request", head_branch: "main", conclusion: "success", head_sha: prevSha },
-        { event: "schedule", head_branch: "main", conclusion: "success", head_sha: sha },
-      ],
-    })),
-    sha,
-  );
-  assert.equal(
-    findLastSuccessfulNightlySha(() => {
-      throw new Error("not found");
-    }),
-    null,
+    selectNightlyPlan({ event: "workflow_dispatch", headSha: sha, lastSuccessSha: sha, inputs: { force: false } }).mode,
+    "audit-only",
   );
   assert.throws(() => selectNightlyPlan({ event: "push", headSha: sha }));
 });
@@ -332,6 +344,7 @@ test("nightly-gate enforces every selected check and classifies runner-capacity 
   const fullPass = {
     plan: "success",
     security: "success",
+    audit_only: "skipped",
     check: "success",
     verify: "success",
     build: "success",
@@ -349,7 +362,10 @@ test("nightly-gate enforces every selected check and classifies runner-capacity 
 
   const auditOnlyPlan = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: sha });
   const auditOnlyPass = Object.fromEntries(
-    Object.keys(fullPass).map((name) => [name, name === "plan" || name === "security" ? "success" : "skipped"]),
+    Object.keys(fullPass).map((name) => [
+      name,
+      name === "plan" || name === "security" ? "success" : name === "audit_only" ? "success" : "skipped",
+    ]),
   );
   verifyNightlyGate(auditOnlyPlan, auditOnlyPass);
   assert.throws(() => verifyNightlyGate(auditOnlyPlan, { ...auditOnlyPass, security: "failure" }));
@@ -667,6 +683,10 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(ci, /scripts\/ci\/smoke-electron\.mjs/);
   assert.match(ci, /--reporter=github-actions/);
   assert.match(ci, /uses: \.\/\.github\/workflows\/ci-platform\.yml/);
+  assert.match(ci, /if: fromJSON\(needs\.plan\.outputs\.plan\)\.npmAudit/);
+  assert.match(ci, /if: fromJSON\(needs\.plan\.outputs\.plan\)\.cargoAudit/);
+  assert.match(ci, /PROD_H5_SMOKE/);
+  assert.match(ci, /args\+=\(--prod-h5 --build\)/);
   assert.match(
     ci,
     /name: CI gate\s+needs: \[plan, check, verify, build, tests, smoke, rust, platform_windows, platform_macos, ios, android\]\s+if: always\(\)/,
@@ -686,6 +706,10 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(nightly, /ios:\s+needs: \[plan, build, rust, platform_macos\]/);
   assert.match(nightly, /CI_WORKFLOW_FILE: nightly\.yml/);
   assert.match(nightly, /node scripts\/ci\/nightly-gate\.mjs/);
+  assert.match(nightly, /Nightly audit-only marker/);
+  assert.match(nightly, /mode == 'audit-only'/);
+  assert.match(nightly, /needs: \[plan, security, audit_only, check/);
+  for (const field of ["include_cross_platform", "include_ios", "INPUT_FORCE"]) assert.ok(nightly.includes(field));
 
   // Reusable platform workflow covers Windows and macOS native addons, migrations, and optional staging.
   const platform = read("ci-platform");
@@ -709,15 +733,26 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(rust, /rust-macos:/);
   assert.match(rust, /rust-windows:/);
 
-  // Nightly alert tracks ONLY Nightly on main, distinguishes runner capacity, and never checks out code.
+  // Nightly alert tracks completed Nightly and Nightly Build runs, and checks out only trusted main.
   const alert = read("ci-nightly-alert");
-  assert.match(alert, /workflows: \["Nightly"\]/);
+  assert.match(alert, /workflows: \["Nightly", "Nightly Build"\]/);
+  assert.match(alert, /schedule:\s+- cron: "0 0 \* \* \*"/);
+  assert.match(alert, /actions: write/);
   assert.match(
     alert,
-    /github\.repository == 'ramulus-ai\/ramulus' && github\.event\.workflow_run\.head_branch == 'main'/,
+    /github\.repository == 'ramulus-ai\/ramulus' &&[\s\S]*github\.event_name == 'schedule' \|\| github\.event\.workflow_run\.head_branch == 'main'/,
   );
-  assert.match(alert, /infra-capacity/);
-  assert.doesNotMatch(alert, /actions\/checkout/);
+  assert.match(alert, /ref: main/);
+  assert.match(alert, /node scripts\/ci\/nightly-alert\.mjs/);
+  const alertScript = readFileSync(new URL("./nightly-alert.mjs", import.meta.url), "utf8");
+  assert.match(alertScript, /Runner capacity \/ unacquired jobs/);
+  assert.match(alertScript, /rerun-failed-jobs/);
+  assert.match(alertScript, /MAX_AUTOMATIC_RECOVERY_ATTEMPTS = 3/);
+  const nightlyBuild = read("nightly-build");
+  assert.match(
+    nightlyBuild,
+    /run-name: Nightly Build regression \$\{\{ inputs\.regression_id \|\| github\.event\.workflow_run\.id \}\}\.\$\{\{ inputs\.attempt \|\| github\.event\.workflow_run\.run_attempt \}\}/,
+  );
 
   // Supply-chain governance: Dependabot (npm, cargo, github-actions with cooldown) + weekly CodeQL.
   const dependabot = readFileSync(new URL("../../.github/dependabot.yml", import.meta.url), "utf8");

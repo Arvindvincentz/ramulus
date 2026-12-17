@@ -1,8 +1,9 @@
-// Inbound OS Share Intake for @ramulus/mobile (iOS Share Extension `ramulus://share#...` & Android `ACTION_SEND`).
+// Inbound OS Share Intake for @ramulus/mobile (iOS `ramulus://share#...`, Nightly Android `ramulus-nightly://share#...`, and Android `ACTION_SEND`).
 // Parses shared text, URLs, titles, and file/image references and routes Host invitations straight to pairing
 // or ordinary shares into the Workbench draft/composer.
 import { encodeHostInvitation, parseHostInviteInput } from "@ramulus/client";
 import { type Locale, resolveLocalePreference } from "@ramulus/i18n/runtime";
+import { isMobileDeepLinkForDistribution } from "./build-metadata.ts";
 
 export const MOBILE_SHARE_INTAKE_EVENT = "ramulus:share-intake";
 
@@ -199,12 +200,16 @@ function parseParamsIntoRecord(params: URLSearchParams): {
 }
 
 /**
- * Pure parser for inbound `ramulus://share#...` (from iOS Share Extension or custom share URLs).
+ * Pure parser for inbound channel-specific `ramulus://share#...` or `ramulus-nightly://share#...`
+ * (from iOS Share Extension or Android custom share URLs).
  * Supports URL-encoded hash/query params (`title`, `text`, `url`, `file`, `mime`, `name`),
  * base64url or JSON payloads, and plain text/URL hash payloads.
  * Returns `null` for non-share URLs or empty payloads.
  */
-export function parseIncomingShareUrl(rawUrl: string): IncomingSharePayload | null {
+export function parseIncomingShareUrl(
+  rawUrl: string,
+  distribution: string | undefined = undefined,
+): IncomingSharePayload | null {
   const trimmed = rawUrl.trim();
   if (!trimmed || /\s/.test(trimmed)) return null;
 
@@ -215,7 +220,7 @@ export function parseIncomingShareUrl(rawUrl: string): IncomingSharePayload | nu
     return null;
   }
 
-  if (parsed.protocol !== "ramulus:") return null;
+  if (!isMobileDeepLinkForDistribution(trimmed, distribution)) return null;
   const hostAction = parsed.hostname.toLowerCase();
   const pathParts = parsed.pathname.replace(/^\/+/, "").split("/").filter(Boolean).map(decodePart);
   const action = hostAction || (pathParts[0]?.toLowerCase() ?? "");
