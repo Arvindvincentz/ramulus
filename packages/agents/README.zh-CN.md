@@ -120,7 +120,8 @@ Gemini CLI 的 ACP 路径会派发 `AfterAgent` 并使用自身的工具执行�
 
 适配器通过 `tasks.updated` 上报所属原生会话的活跃作业。子 Agent 保留独立生命周期。工具返回、命令耗时和回合结束都不能证明进程的执行结果。
 
-- Codex 在可能有终端活动时通过 `thread/backgroundTerminals/list` 分页核对跨回合运行的终端。Claude Code 结合 `background_tasks_changed`、`task_started`、`task_updated` 和 `task_notification` 跟踪根会话的 Bash 作业。存在运行 ID 时按运行 ID 匹配，排除前台命令与系统维护任务。
+- 在 `exec_command` 等待结果期间，Codex 也会列出前台进程。适配器等到后续终端交互或发起命令的回合结束，再通过 `thread/backgroundTerminals/list` 同时核对调用 ID 和进程 ID。恢复空闲会话时可直接恢复仍在运行的终端。没有后续交互的后台进程可能到回合结束后才会显示。
+- Claude Code 只在收到明确的后台标志、转入后台的事件或 `background_tasks_changed` 快照后，才上报根会话的 Bash 作业。存在运行 ID 时按运行 ID 匹配，排除前台命令与系统维护任务。
 - Grok Build 跨回合跟踪原生 Bash 任务通知，在恢复会话或收到截断快照时通过 `_x.ai/task/list` 核对任务。Antigravity 将会话记录中运行中的根命令与原生任务 ID 和系统结束消息关联。无法唯一匹配命令时省略来源链接。
 - Kimi Code 将主 Agent 原生日志中的后台进程启动与结束事件关联到当前连接的 ACP 调用。适配器核对索引中的会话和工作区，忽略未匹配的历史记录。
 - 对于支持的本地 Hermes 网关，适配器读取原生运行进程记录，核实宿主机上的活跃进程属于该网关和根会话。Hermes 提供进程启动时间和 Linux PID 命名空间时会一并核对。仅在有活跃作业时持续复核，无法验证归属时撤下任务。

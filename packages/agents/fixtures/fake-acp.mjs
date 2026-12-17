@@ -805,6 +805,15 @@ function scenario(text, promptId) {
     };
     const kilo = (id, action, status) =>
       result(id, "background_process", { action }, { metadata: { processID: "bgp_1", status } });
+    result(
+      "rejected",
+      "background_process",
+      { action: "start" },
+      {
+        error: "Launch failed",
+        metadata: { processID: "bgp_failed", status: "starting" },
+      },
+    );
     kilo("foreign", "status", "ready");
     kilo("start", "start", "running");
     kilo("check", "status", "ready");
@@ -812,6 +821,8 @@ function scenario(text, promptId) {
     kilo("next", "start", "ready");
     const shell = { metadata: { shellID: "sh_1", status: "running" } };
     result("failed", "shell", {}, shell, "failed");
+    result("pending", "shell", {}, shell, "in_progress");
+    result("shell-error", "shell", {}, { ...shell, error: "Launch failed" });
     result("child", "shell", {}, shell, "completed", { _meta: { "opencode/child-session": { id: "sub1" } } });
     result("interrupted", "shell", {}, { metadata: { shellID: "sh_2", interrupted: true } }, "failed");
     result("shell", "shell", {}, shell);
@@ -822,6 +833,7 @@ function scenario(text, promptId) {
     result("another", "shell", {}, { metadata: { shellID: "sh_4", status: "running" } });
     const details = (status) => ({ details: { task_id: "bg_1", status } });
     result("delegate", "agent", {}, details("started"));
+    result("foreground", "bash", {}, { details: { task_id: "fg", status: "started", execution_mode: "foreground" } });
     result("bash", "bash", {}, details("auto_promoted"));
     result("poll", "task_output", {}, details("running"));
     result(
@@ -834,6 +846,8 @@ function scenario(text, promptId) {
           tasks: [
             { task_id: "bg_agent", kind: "subagent", status: "running" },
             { task_id: "bg_child", parent_task_id: "bg_agent", kind: "bash", status: "running" },
+            { task_id: "fg", kind: "bash", status: "running", execution_mode: "foreground" },
+            { task_id: "ended", kind: "bash", status: "running", ended_at: 123 },
             { task_id: "bg_other", kind: "bash", status: "running" },
           ],
         },

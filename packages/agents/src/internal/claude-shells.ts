@@ -34,7 +34,7 @@ export class ClaudeShells {
       const row = obj(value);
       const id = str(row.task_id);
       if (!id || !str(row.task_type)) return;
-      if (!rootShell(row)) continue;
+      if (!rootShell(row) || row.is_backgrounded === false) continue;
       const previous = this.#shells.get(id);
       const run = str(row.run_id);
       const same = !run || !previous?.run || previous.run === run;
@@ -64,7 +64,10 @@ export class ClaudeShells {
       this.#shells.set(id, {
         run: run || previous?.run || "",
         callId: str(frame.tool_use_id) || (same ? (previous?.callId ?? null) : null),
-        background: frame.is_backgrounded !== false,
+        // A start can supply only the tool link. Keep prior confirmation for
+        // the same run, otherwise wait for a background snapshot or promotion.
+        background:
+          typeof frame.is_backgrounded === "boolean" ? frame.is_backgrounded : same && previous?.background === true,
       });
     } else {
       if (!previous || !same) return null;

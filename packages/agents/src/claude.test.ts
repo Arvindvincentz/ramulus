@@ -22,6 +22,7 @@ import {
   createClaudeAdapter,
   toClaudeModels,
 } from "./claude.ts";
+import { ClaudeShells } from "./internal/claude-shells.ts";
 import { ClaudeTaskPlan } from "./internal/claude-tasks.ts";
 import { binaryOverrideVar } from "./internal/process.ts";
 import { EventLog, fixtureEnv, startOptions } from "./testing/harness.ts";
@@ -568,6 +569,25 @@ describe("claude adapter", () => {
       { type: "turn.nativeAnchor", nativeTurnId: "main-uuid-1" },
       { type: "turn.nativeAnchor", nativeTurnId: "main-uuid-2" },
     ]);
+  });
+
+  it("waits for native background confirmation and never inherits it from a different shell run", () => {
+    const shells = new ClaudeShells();
+    const job = { task_id: "s", task_type: "local_bash", run_id: "1" };
+    const start = { ...job, subtype: "task_started", tool_use_id: "bash1" };
+    expect(shells.apply(start)).toBeNull();
+    expect(shells.apply({ ...start, is_backgrounded: "true" })).toBeNull();
+    expect(
+      shells.apply({ subtype: "background_tasks_changed", tasks: [{ ...job, is_backgrounded: false }] }),
+    ).toBeNull();
+    expect(shells.apply({ ...job, subtype: "task_updated", patch: { is_backgrounded: true } })).toEqual([
+      { id: "s", callId: "bash1" },
+    ]);
+    expect(shells.apply({ ...start, run_id: "2", tool_use_id: "bash2" })).toEqual([]);
+    expect(shells.apply({ subtype: "background_tasks_changed", tasks: [{ ...job, run_id: "2" }] })).toEqual([
+      { id: "s", callId: "bash2" },
+    ]);
+    expect(shells.apply({ ...start, run_id: "2", tool_use_id: "bash2" })).toBeNull();
   });
 
   it("reconciles Claude shell snapshots, promotions and per-run completion without counting children", async () => {

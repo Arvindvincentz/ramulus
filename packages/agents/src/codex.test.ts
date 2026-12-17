@@ -33,7 +33,41 @@ async function open(extra: NodeJS.ProcessEnv = {}, mode: "ask" | "auto" | "full"
 const text = (t: string) => ({ text: t, mentions: [] });
 
 describe("codex adapter", () => {
-  it("reads active PTYs across pages and reconciles a late exit after the turn", async () => {
+  it("does not poll or publish a foreground PTY while exec_command is waiting", async () => {
+    const { fx, session, events } = await open();
+    await session.send(text("terminals-foreground"));
+    await events.waitFor("turn.done");
+    expect(events.of("tool.done")).toHaveLength(1);
+    expect(events.of("tasks.updated")).toEqual([]);
+    expect(fx.inbound().some((frame) => frame.method === "thread/backgroundTerminals/list")).toBe(false);
+  });
+
+  it("restores surviving terminals on an idle resume", async () => {
+    const fx = fixtureEnv("codex", "fake-codex.mjs", { FAKE_CODEX_RESUME_TERMINALS: "idle" });
+    const adapter = createCodexAdapter({ env: fx.env });
+    const session = await adapter.resume({ executor: "codex", nativeId: "thread-42" }, startOptions(fx.dir));
+    sessions.push(session);
+    const events = new EventLog(session);
+    expect(await events.waitFor("tasks.updated")).toMatchObject({
+      nativeId: "thread-42",
+      tasks: [{ id: "123" }, { id: "234" }],
+    });
+  });
+
+  it("only publishes the terminal Codex interacted with while a parallel foreground command is live", async () => {
+    const { session, events } = await open();
+    await session.send(text("terminals-mixed"));
+    expect((await events.waitFor("tasks.updated")).tasks).toEqual([{ id: "234", callId: "cmd-2" }]);
+    expect(events.of("turn.done")).toHaveLength(0);
+  });
+
+  it("discards a stale page on exit and ignores a mismatched process ID", async () => {
+    const { session, events } = await open();
+    await session.send(text("terminals-race"));
+    expect((await events.waitFor("tasks.updated")).tasks).toEqual([{ id: "234", callId: "cmd-2" }]);
+  });
+
+  it("reads active PTYs across pages and retires late exits without another list read", async () => {
     const { session, events } = await open();
     await session.send(text("terminals"));
     await events.waitFor("turn.done");
@@ -46,8 +80,13 @@ describe("codex adapter", () => {
       ],
     });
     await session.send(text("terminals-ended"));
-    await EventLog.until(() => events.of("tasks.updated").length === 2);
-    expect(events.of("tasks.updated")[1]?.tasks).toEqual([]);
+    await EventLog.until(() => events.of("turn.done").length === 2);
+    expect(
+      events
+        .of("tasks.updated")
+        .slice(1)
+        .map((event) => event.tasks),
+    ).toEqual([[{ id: "234", callId: "cmd-2" }], []]);
   });
   it("reports a managed preferences failure before dispatch as a retryable startup error", async () => {
     const fx = fixtureEnv("codex", "fake-codex.mjs", { FAKE_MANAGED_PREFERENCES: "1" });

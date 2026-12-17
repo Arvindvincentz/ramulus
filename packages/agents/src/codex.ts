@@ -1373,8 +1373,9 @@ class CodexSession implements AgentSession {
   #terminalReading = false;
   #terminalDirty = false;
   #terminalUnsupported = false;
-  #terminalSnapshot = "[]";
-  #terminalCandidates = new Set<string>();
+  #terminalSnapshot: { id: string; callId: string }[] = [];
+  #terminalCandidates = new Map<string, string>();
+  #backgroundTerminals = new Map<string, string>();
   #suppressedWaitTools = new Set<string>();
   #fileChanges = new Map<string, { paths: string[]; hasDelete: boolean }>();
   /** Native Codex subagents keyed by child threadId (or fallback collab tool call id). */
@@ -1632,7 +1633,8 @@ class CodexSession implements AgentSession {
       }
       this.#threadId = id;
       this.#core.setNativeId(id);
-      if (resumeId) this.#scheduleTerminalRead();
+      // Only an idle resume can restore a list without observing the launches.
+      if (resumeId && obj(obj(result.thread).status).type === "idle") void this.#readTerminals(true);
       // New threads have no goal. Refresh a resumed or forked thread without delaying first output.
       if (resumeId || forkOpts) void this.updateGoal({ kind: "refresh" }).catch(() => {});
       const bufferedTitle = this.#pendingTitles.get(id) ?? null;
@@ -1833,6 +1835,7 @@ class CodexSession implements AgentSession {
 
   #beginTurn() {
     this.#core.beginTurn();
+    this.#terminalCandidates.clear();
     this.#turnId = null;
     this.#emittedTurnAnchor = null;
     this.#interruptWanted = false;
@@ -2844,8 +2847,45 @@ class CodexSession implements AgentSession {
     return entry.lastAssistantText;
   }
 
-  // A PTY id is only a hint. Publish membership from the thread's own live
-  // terminal list, including processes surviving their originating turn.
+  // Codex registers the process before exec_command finishes waiting. Even
+  // backgroundTerminals/list includes foreground commands during this wait.
+  // A subsequent terminal interaction proves that Codex got the handle back.
+  #terminalInteraction(processId: string) {
+    for (const [callId, id] of this.#terminalCandidates) {
+      if (id !== processId) continue;
+      this.#terminalCandidates.delete(callId);
+      this.#backgroundTerminals.set(callId, id);
+      this.#scheduleTerminalRead();
+      return;
+    }
+  }
+
+  #publishTerminals(tasks: { id: string; callId: string }[]) {
+    const previous = this.#terminalSnapshot;
+    if (
+      previous.length === tasks.length &&
+      tasks.every(({ id, callId }, i) => previous[i]?.id === id && previous[i]?.callId === callId)
+    )
+      return;
+    this.#terminalSnapshot = tasks;
+    this.#core.emit({ type: "tasks.updated", nativeId: this.#threadId, tasks });
+  }
+
+  #terminalExited(callId: string, processId: string) {
+    const matches = (id: string | undefined) => id && (!processId || processId === id);
+    if (matches(this.#terminalCandidates.get(callId))) this.#terminalCandidates.delete(callId);
+    if (!matches(this.#backgroundTerminals.get(callId))) return;
+    this.#backgroundTerminals.delete(callId);
+    // Native exits are definitive even if a list read fails or an older page
+    // is still in flight. Never publish the other unconfirmed candidates here.
+    this.#publishTerminals(this.#terminalSnapshot.filter((task) => task.callId !== callId));
+    if (this.#terminalReading) this.#terminalDirty = true;
+    if (!this.#backgroundTerminals.size) {
+      clearTimeout(this.#terminalTimer);
+      this.#terminalTimer = undefined;
+    }
+  }
+
   #scheduleTerminalRead(delay = 250) {
     if (this.#terminalUnsupported || this.#core.closing || this.#proc.hasExited) return;
     if (this.#terminalReading) {
@@ -2863,7 +2903,7 @@ class CodexSession implements AgentSession {
     this.#terminalTimer.unref();
   }
 
-  async #readTerminals() {
+  async #readTerminals(restore = false) {
     this.#terminalReading = true;
     const threadId = this.#threadId;
     const tasks = new Map<string, { id: string; callId: string }>();
@@ -2881,16 +2921,14 @@ class CodexSession implements AgentSession {
           const id = str(obj(value).processId);
           const callId = str(obj(value).itemId);
           if (!id || !callId) return;
-          tasks.set(id, { id, callId });
+          if ((restore && !this.#core.turnActive) || this.#backgroundTerminals.get(callId) === id)
+            tasks.set(id, { id, callId });
         }
         cursor = str(result.nextCursor);
         if (cursor) continue;
         const snapshot = [...tasks.values()].sort((a, b) => a.id.localeCompare(b.id));
-        const key = JSON.stringify(snapshot);
-        if (this.#terminalSnapshot !== key) {
-          this.#terminalSnapshot = key;
-          this.#core.emit({ type: "tasks.updated", nativeId: threadId, tasks: snapshot });
-        }
+        this.#backgroundTerminals = new Map(snapshot.map(({ callId, id }) => [callId, id]));
+        this.#publishTerminals(snapshot);
         return;
       }
     } catch (error) {
@@ -2899,8 +2937,8 @@ class CodexSession implements AgentSession {
       this.#terminalReading = false;
       if (this.#terminalDirty) {
         this.#terminalDirty = false;
-        this.#scheduleTerminalRead();
-      } else if (this.#terminalSnapshot !== "[]" || this.#terminalCandidates.size) {
+        if (this.#backgroundTerminals.size) this.#scheduleTerminalRead();
+      } else if (this.#backgroundTerminals.size) {
         this.#scheduleTerminalRead(3000);
       }
     }
@@ -3081,24 +3119,25 @@ class CodexSession implements AgentSession {
     }
 
     const core = this.#core;
-    // A completion can arrive after turn/completed. Refresh the list even
-    // when that late item must not be appended to the next conversation turn.
+    // A late exit still retires the old job, but a stale start or poll must
+    // never affect the next turn.
+    const eventTurnId = str(params.turnId);
+    const staleTurn =
+      eventTurnId && (this.#settledTurns.has(eventTurnId) || (this.#turnId && eventTurnId !== this.#turnId));
     if (notifThreadId === this.#threadId && !this.#terminalUnsupported && method.startsWith("item/")) {
       const item = obj(params.item);
-      if (method === "item/commandExecution/terminalInteraction") this.#scheduleTerminalRead();
-      if (item.type === "commandExecution" && (str(item.processId) || str(item.source).startsWith("unifiedExec"))) {
-        if (method === "item/started") this.#terminalCandidates.add(str(item.id));
-        if (method === "item/completed") this.#terminalCandidates.delete(str(item.id));
-        this.#scheduleTerminalRead();
+      const callId = str(item.id);
+      if (item.type === "commandExecution" && callId && method === "item/completed") {
+        this.#terminalExited(callId, str(item.processId));
+      } else if (!staleTurn && core.turnActive) {
+        if (method === "item/commandExecution/terminalInteraction") this.#terminalInteraction(str(params.processId));
+        if (method === "item/started" && item.type === "commandExecution" && callId && str(item.processId)) {
+          if (item.source === "unifiedExecInteraction") this.#terminalInteraction(str(item.processId));
+          else this.#terminalCandidates.set(callId, str(item.processId));
+        }
       }
     }
-    const eventTurnId = str(params.turnId);
-    if (
-      eventTurnId &&
-      (method.startsWith("item/") || method === "turn/plan/updated") &&
-      (this.#settledTurns.has(eventTurnId) || (this.#turnId && eventTurnId !== this.#turnId))
-    )
-      return;
+    if (staleTurn && (method.startsWith("item/") || method === "turn/plan/updated")) return;
     switch (method) {
       case "thread/goal/updated": {
         const goal = this.#readGoal(params.goal);
@@ -3907,6 +3946,8 @@ class CodexSession implements AgentSession {
     }
     if (!this.#core.turnActive || (this.#turnId && turnId && turnId !== this.#turnId)) return;
     if (this.#terminalCandidates.size) {
+      // A job that survives its owning turn no longer has a foreground waiter.
+      for (const [callId, id] of this.#terminalCandidates) this.#backgroundTerminals.set(callId, id);
       this.#terminalCandidates.clear();
       this.#scheduleTerminalRead();
     }

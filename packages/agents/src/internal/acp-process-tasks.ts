@@ -14,6 +14,8 @@ export function observeAcpProcess(
 ) {
   if (!callId || (status !== "completed" && status !== "failed")) return;
   const output = obj(rawOutput);
+  // A completed ACP call can still carry a native tool error with a stale handle.
+  const succeeded = status === "completed" && output.isError !== true && !output.error;
   if (executor === "opencode") {
     const metadata = obj(output.metadata);
     const id = str(metadata.shellID);
@@ -30,7 +32,7 @@ export function observeAcpProcess(
       metadata.killed === true
     ) {
       tasks.finish(id, true);
-    } else if (status === "completed" && metadata.status === "running") tasks.start(id, callId);
+    } else if (succeeded && metadata.status === "running") tasks.start(id, callId);
   } else if (executor === "kilo" && status === "completed") {
     const metadata = obj(output.metadata);
     const id = str(metadata.processID);
@@ -40,12 +42,11 @@ export function observeAcpProcess(
     // Status/log queries can see persistent processes from other sessions.
     // Only the originating launch can establish ownership in this prompt.
     const input = obj(tool?.rawInput);
-    if (input.action === "start" && !input.inherit && ["starting", "running", "ready"].includes(state)) {
+    if (succeeded && input.action === "start" && !input.inherit && ["starting", "running", "ready"].includes(state)) {
       tasks.start(id, callId);
     }
-  } else if (executor === "minimax-code" && status === "completed") {
+  } else if (executor === "minimax-code" && succeeded) {
     const details = obj(output.details);
-    if (output.isError === true) return;
     const name = tool?.name || tool?.title;
     if (name === "task_query") {
       // Queries may be filtered or paginated. Only reconcile the rows present.
@@ -63,7 +64,13 @@ function miniMaxTask(tasks: NativeTaskList, details: Record<string, unknown>, ca
   const id = str(details.task_id);
   if (!/^[\w-]+$/.test(id)) return;
   const state = str(details.status);
-  if (["succeeded", "failed", "canceled", "lost"].includes(state)) tasks.finish(id);
-  else if (callId === null && state === "running") tasks.start(id, null);
+  // An explicit foreground mode or end time overrides a stale running status.
+  if (
+    details.ended_at != null ||
+    (details.execution_mode != null && details.execution_mode !== "background") ||
+    ["succeeded", "failed", "canceled", "lost"].includes(state)
+  ) {
+    tasks.finish(id);
+  } else if (callId === null && state === "running") tasks.start(id, null);
   else if (callId && (state === "started" || state === "auto_promoted")) tasks.start(id, callId);
 }

@@ -164,6 +164,7 @@ function scenario(text) {
       task_type: "local_bash",
       tool_use_id: "bash1",
       task_id: "bg1",
+      is_backgrounded: true,
     };
     send({ ...start, session_id: "foreign" });
     send({ ...start, skip_transcript: true });

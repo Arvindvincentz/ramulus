@@ -45,6 +45,7 @@ const THREAD = "019a0000-0000-7000-8000-00000000000a";
 let threadId = THREAD;
 let goal = null;
 let terminalActive = false;
+let exitDuringList = false;
 let threadName = process.env.FAKE_CODEX_THREAD_NAME || null;
 let turnN = 0;
 let activeTurn = null;
@@ -82,8 +83,9 @@ function complete(turnId, status, error = null) {
 
 function scenario(text, turnId) {
   const base = { threadId, turnId };
-  if (text === "terminals" || text === "terminals-ended") {
-    terminalActive = text === "terminals";
+  if (["terminals", "terminals-mixed", "terminals-foreground", "terminals-ended", "terminals-race"].includes(text)) {
+    terminalActive = text !== "terminals-ended";
+    exitDuringList = text === "terminals-race";
     const item = {
       type: "commandExecution",
       id: "cmd-1",
@@ -92,8 +94,27 @@ function scenario(text, turnId) {
       source: "unifiedExecStartup",
       status: "inProgress",
     };
-    if (terminalActive) notify("item/started", { ...base, item });
-    else notify("item/completed", { ...base, turnId: "turn-1", item: { ...item, status: "completed" } });
+    const second = { ...item, id: "cmd-2", processId: "234" };
+    if (terminalActive) {
+      notify("item/started", { ...base, item });
+      if (text === "terminals-foreground") {
+        setTimeout(() => {
+          terminalActive = false;
+          notify("item/completed", { ...base, item: { ...item, status: "completed", exitCode: 0 } });
+          complete(turnId, "completed");
+        }, 500);
+        return;
+      }
+      notify("item/started", { ...base, item: second });
+      if (text === "terminals-mixed") {
+        // Codex lists both live processes, even while still awaiting the first command.
+        notify("item/commandExecution/terminalInteraction", { ...base, itemId: "poll", processId: "234", stdin: "" });
+        return;
+      }
+    } else {
+      for (const command of [item, second])
+        notify("item/completed", { ...base, turnId: "turn-1", item: { ...command, status: "completed" } });
+    }
     complete(turnId, "completed");
     return;
   }
@@ -774,6 +795,10 @@ onFrames((frame) => {
       if (params.threadId === "missing")
         return send({ id, error: { code: -32600, message: "no rollout found for thread id missing" } });
       threadId = params.threadId;
+      if (process.env.FAKE_CODEX_RESUME_TERMINALS) {
+        terminalActive = true;
+        return reply({ thread: { id: threadId, status: { type: process.env.FAKE_CODEX_RESUME_TERMINALS } } });
+      }
       return reply({ thread: { id: threadId, ...(threadName ? { name: threadName } : {}) } });
     case "thread/fork":
       if (params.threadId === "missing")
@@ -790,6 +815,19 @@ onFrames((frame) => {
       });
     case "thread/backgroundTerminals/list":
       if (!terminalActive) return reply({ data: [], nextCursor: null });
+      if (exitDuringList && params.cursor) {
+        exitDuringList = false;
+        // Page one is now stale. The second exit belongs to another process.
+        for (const [call, pid] of [
+          ["cmd-1", "123"],
+          ["cmd-2", "999"],
+        ])
+          notify("item/completed", {
+            threadId,
+            turnId: "turn-1",
+            item: { type: "commandExecution", id: call, processId: pid, status: "completed" },
+          });
+      }
       return reply(
         params.cursor
           ? { data: [{ itemId: "cmd-2", processId: "234" }], nextCursor: null }

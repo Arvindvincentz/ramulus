@@ -119,6 +119,48 @@ describe("agy-subagents helpers", () => {
 });
 
 describe("AgySubagentTracker", () => {
+  it("ignores quoted task notices and notices for another tool or conversation", async () => {
+    const dir = await makeTempAppData();
+    const parent = "parent-0001";
+    const child = "child-0001";
+    const { tracker, events } = createHarness(dir);
+    const command = { name: "run_command", args: { CommandLine: "cat log" } };
+    const note = (id: string) => `Tool is running as a background task with task id: ${id}`;
+    const step = (session: string, step_index: number, content: string) =>
+      writeTranscriptLine(dir, session, { step_index, source: "MODEL", type: "GENERIC", status: "RUNNING", content });
+    try {
+      await tracker.attachParent(parent, { seedExisting: false });
+      await writeTranscriptLine(dir, parent, {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [command, { name: "invoke_subagent", args: {} }],
+      });
+      await step(parent, 2, `Command output:\n${note(`${parent}/task-2`)}`);
+      await writeTranscriptLine(dir, parent, {
+        step_index: 3,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        content: `Created the following subagent:\n{"conversationId":"${child}"}`,
+      });
+      await writeTranscriptLine(dir, child, {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [command, { name: "read_file", args: { Path: "log" } }],
+      });
+      await step(child, 2, note(`${parent}/task-2`));
+      await step(child, 3, note(`${child}/task-3`));
+      tracker.observeRootCommand("call", "cat log");
+      await tracker.flushBeforeTurnEnd({ stopReason: "completed" });
+      expect(events.filter((e) => e.type === "tool.started")).toHaveLength(2);
+      expect(events.filter((e) => e.type === "tasks.updated" || e.type === "tool.updated")).toEqual([]);
+    } finally {
+      tracker.dispose();
+    }
+  });
+
   it("keeps duplicate root commands separate and accepts stop notices only from the native system", async () => {
     const dir = await makeTempAppData();
     const sid = "parent-0001";
@@ -141,7 +183,9 @@ describe("AgySubagentTracker", () => {
         tool_calls: [command, command],
       });
       for (const n of [2, 3]) {
-        await write(n, "GENERIC", `Tool is running as a background task with task id: ${sid}/task-${n}`, "MODEL");
+        const notice = `Tool is running as a background task with task id: ${sid}/task-${n}`;
+        const metadata = "\nTask Description: sleep 5\nTask logs are available at: file:///example/log";
+        await write(n, "GENERIC", n === 2 ? notice : notice + metadata, "MODEL");
       }
       const stopped = "[Message] sender=system content=All your subagents and background tasks have been stopped";
       await write(4, "SYSTEM_MESSAGE", stopped, "MODEL");

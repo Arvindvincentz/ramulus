@@ -255,9 +255,13 @@ function parseExitCode(text: string): number | null {
   return Number.isSafeInteger(code) ? code : null;
 }
 
-function parseBackgroundTaskId(text: string): string | null {
-  const m = /Tool is running as a background task with task id:\s*([^\s]+)/i.exec(text);
-  return m?.[1]?.trim() || null;
+function backgroundCommandId(rec: JsonObject, sessionId: string | null, output: string): string | null {
+  if (!sessionId || rec.source !== "MODEL" || rec.status !== "RUNNING" || !Number.isSafeInteger(rec.step_index)) {
+    return null;
+  }
+  // The notice occupies the first line. AGY can append a description and a log URL.
+  const id = `${sessionId}/task-${rec.step_index}`;
+  return output.split("\n", 1)[0] === `Tool is running as a background task with task id: ${id}` ? id : null;
 }
 
 function parseBackgroundTaskCompletion(content: string): { output: string; exitCode: number | null; failed: boolean } {
@@ -1070,15 +1074,8 @@ export class AgySubagentTracker {
         const matches = [...this.#commands].filter(([, cmd]) => cmd === expected.command);
         for (const [key] of matches) this.#commands.delete(key);
         const callId = !expected.ambiguous && matches.length === 1 ? (matches[0]?.[0] ?? null) : null;
-        const id = parseBackgroundTaskId(stripAgyStepHeader(content));
-        if (
-          rec.status === "RUNNING" &&
-          Number.isSafeInteger(rec.step_index) &&
-          id &&
-          id === `${this.#parentSessionId}/task-${rec.step_index}`
-        ) {
-          this.#tasks.start(id, callId);
-        }
+        const id = backgroundCommandId(rec, this.#parentSessionId, stripAgyStepHeader(content));
+        if (id) this.#tasks.start(id, callId);
       }
       const spawn = parseAgySpawnOutput(content);
       if (spawn) {
@@ -1517,7 +1514,8 @@ export class AgySubagentTracker {
       if (queued.name === "update_steps") return;
 
       const cleanOutput = stripAgyStepHeader(str(rec.content));
-      const bgTaskId = status === "RUNNING" ? parseBackgroundTaskId(cleanOutput) : null;
+      const bgTaskId =
+        queued.name === "run_command" ? backgroundCommandId(rec, child.conversationId, cleanOutput) : null;
       if (bgTaskId) {
         child.pendingBgTasks.set(bgTaskId, { callId: queued.callId, name: queued.name });
         this.#cb.emit({
