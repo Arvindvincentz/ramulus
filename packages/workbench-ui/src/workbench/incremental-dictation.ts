@@ -6,7 +6,7 @@ const BYTES_PER_MS = 32; // mono 16 kHz PCM16
 const PAUSE_MS = 560;
 const PREVIEW_MS = 800;
 
-function appendText(previous: string, next: string) {
+export function appendText(previous: string, next: string) {
   if (!previous || !next) return previous || next;
   const separate = /[\p{Script=Latin}\d.!?]$/u.test(previous) && /^[\p{Script=Latin}\d]/u.test(next);
   return previous + (separate ? " " : "") + next;
@@ -38,6 +38,7 @@ export function startIncrementalDictation(
   let voicedBytes = 0;
   let lastSent = 0;
   let boundary = 0;
+  const finalOnly = modelId === "qwen3-asr-0.6b" || modelId === "fun-asr-nano";
   const interval = (modelId.startsWith("whisper") ? 2200 : PREVIEW_MS) * BYTES_PER_MS;
 
   const recognize = async (parts: PcmBlock[]) => {
@@ -56,6 +57,7 @@ export function startIncrementalDictation(
 
   function pump() {
     if (!ready || signal.aborted || finishing || failed || flight || !lastVoice) return;
+    if (!boundary && finalOnly) return;
     if (!boundary && (bytes - lastSent < interval || lastVoice <= lastSent || voicedBytes < 400 * BYTES_PER_MS)) return;
     const count = boundary || blocks.length;
     const final = boundary !== 0;

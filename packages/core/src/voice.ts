@@ -5,10 +5,18 @@ import { z } from "zod";
 export const LocalSttEngine = z.enum(["sherpa_onnx", "whisper_cpp", "os_dictation"]);
 export type LocalSttEngine = z.infer<typeof LocalSttEngine>;
 
-export const LocalSttModelKind = z.enum(["sense_voice", "whisper", "whisper_ggml"]);
+export const LocalSttModelKind = z.enum(["sense_voice", "whisper", "whisper_ggml", "x_asr", "qwen_asr", "fun_asr"]);
 export type LocalSttModelKind = z.infer<typeof LocalSttModelKind>;
 
-export const LocalSttModelId = z.enum(["sensevoice-small-int8", "whisper-tiny", "whisper-base", "whisper-turbo"]);
+export const LocalSttModelId = z.enum([
+  "sensevoice-small-int8",
+  "whisper-tiny",
+  "whisper-base",
+  "whisper-turbo",
+  "x-asr-160ms",
+  "qwen3-asr-0.6b",
+  "fun-asr-nano",
+]);
 export type LocalSttModelId = z.infer<typeof LocalSttModelId>;
 
 export const LocalSttModelTier = z.enum(["zh_en", "fast", "balanced", "high_accuracy"]);
@@ -27,6 +35,7 @@ export const QWEN_TTS_MODEL_ID = "qwen3-tts-1.7b-customvoice-4bit";
 export const QWEN_PCM_RATE = 24_000;
 /** RFC 2586 mono signed 16-bit PCM in network byte order. */
 export const QWEN_PCM_TYPE = "audio/L16;rate=24000;channels=1";
+export const RELAY_SPEECH_ACCEPT = "audio/mpeg, audio/wav;q=0.8";
 export const QWEN_TTS_SPEAKERS = [
   "Vivian",
   "Serena",
@@ -133,8 +142,58 @@ export const SherpaRuntimeStatus = z.object({
 });
 export type SherpaRuntimeStatus = z.infer<typeof SherpaRuntimeStatus>;
 
+export const VOICE_CATALOG_ACCEPT = "application/vnd.ramulus.voice.v2+json";
+export function extendedSttModel(id: string | null) {
+  return id === "x-asr-160ms" || id === "qwen3-asr-0.6b" || id === "fun-asr-nano";
+}
+
+export const VoiceTerm = z.object({
+  term: z
+    .string()
+    .trim()
+    .min(1)
+    .max(48)
+    .regex(/^[\p{L}\p{N}._+# /-]+$/u),
+  pronunciation: z
+    .string()
+    .trim()
+    .max(64)
+    .regex(/^[\p{L}\p{N}\p{M}._+# /-]*$/u)
+    .optional(),
+});
+export type VoiceTerm = z.infer<typeof VoiceTerm>;
+export const VoiceTerms = z
+  .array(VoiceTerm)
+  .max(48)
+  .refine((items) => new Set(items.map((i) => i.term.toLowerCase())).size === items.length);
+
+export const DEFAULT_VOICE_TERMS: readonly VoiceTerm[] = [
+  { term: "Ramulus" },
+  { term: "Workbench" },
+  { term: "Companion" },
+  { term: "GitHub" },
+  { term: "TypeScript" },
+  { term: "WebSocket" },
+  { term: "Node.js" },
+  { term: "Vitest" },
+  { term: "pnpm", pronunciation: "P N P M" },
+  { term: "API", pronunciation: "A P I" },
+  { term: "SDK", pronunciation: "S D K" },
+  { term: "CLI", pronunciation: "C L I" },
+];
+
+export const DictationChunk = z.object({
+  session: z.string().uuid(),
+  index: z.number().int().min(0).max(512),
+  final: z.boolean(),
+  pcm: z.string().max(256000).base64(),
+});
+export type DictationChunk = z.infer<typeof DictationChunk>;
+
 const voiceConfigFields = z.object({
   sttProvider: VoiceSttProvider,
+  terms: VoiceTerms.optional(),
+  livePreview: z.boolean().optional(),
   activeModelId: LocalSttModelId.nullable(),
   language: z.string().trim().min(2).max(16),
   mirror: VoiceDownloadMirror,
@@ -175,6 +234,7 @@ export type VoiceConfigUpdate = z.infer<typeof VoiceConfigUpdate>;
 
 export const LocalVoiceStatus = z.object({
   /** Host supports preparing a reusable recognizer before local PCM dictation. */
+  livePreviewReady: z.boolean().optional(),
   incrementalDictation: z.boolean().optional(),
   config: VoiceConfig,
   models: z.array(LocalSttModelStatus),
@@ -254,6 +314,32 @@ const SHERPA_ASR_BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download
 const SHERPA_TTS_BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models";
 const CN_GH_PROXY = "https://gh-proxy.com/";
 
+function sherpaModel(
+  id: LocalSttModelId,
+  modelKind: LocalSttModelKind,
+  dirName: string,
+  sizeMb: number,
+  sha256: string,
+  languages: string[],
+): LocalSttModelSpec {
+  const fileName = `${dirName}.tar.bz2`;
+  const officialUrl = `${SHERPA_ASR_BASE}/${fileName}`;
+  return {
+    id,
+    modelKind,
+    engine: "sherpa_onnx",
+    tier: modelKind === "x_asr" ? "fast" : "high_accuracy",
+    dirName,
+    fileName,
+    sizeMb,
+    sha256,
+    languages,
+    officialUrl,
+    cnMirrorUrl: CN_GH_PROXY + officialUrl,
+    recommended: false,
+  };
+}
+
 /** Curated local offline STT model catalog backed by auto-managed Sherpa-ONNX runtime. */
 export const LOCAL_STT_MODELS: readonly LocalSttModelSpec[] = [
   {
@@ -312,6 +398,30 @@ export const LOCAL_STT_MODELS: readonly LocalSttModelSpec[] = [
     sha256: null,
     recommended: false,
   },
+  sherpaModel(
+    "x-asr-160ms",
+    "x_asr",
+    "sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05",
+    128,
+    "8a6fca056e1a342546edd78be4d50274e2c01898e7b8ae8fc336f6410319c399",
+    ["zh", "en"],
+  ),
+  sherpaModel(
+    "qwen3-asr-0.6b",
+    "qwen_asr",
+    "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
+    838,
+    "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
+    ["multi", "zh", "en", "yue", "ja", "ko"],
+  ),
+  sherpaModel(
+    "fun-asr-nano",
+    "fun_asr",
+    "sherpa-onnx-funasr-nano-int8-2025-12-30",
+    803,
+    "eb43d7ccc2e86b243f6a03b7df361033dda66db9523d1a92bf6aca2b50c9476b",
+    ["zh", "en", "yue", "ja"],
+  ),
 ];
 
 /** Offline TTS models for the managed Sherpa-ONNX and MLX runtimes. */
@@ -379,6 +489,7 @@ export const LOCAL_TTS_MODELS: readonly LocalTtsModelSpec[] = [
 ];
 
 export const VoiceRoutes = {
+  preview: "/api/voice/preview",
   prepare: "/api/voice/prepare",
   status: "/api/voice/status",
   config: "/api/voice/config",

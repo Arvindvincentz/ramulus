@@ -1001,6 +1001,35 @@ describe("Wave 5 Voice, MCP Bundles, Usage, and Data Portability methods", () =>
     modelsDir: "/Users/test/.ramulus/models/stt",
   };
 
+  it("negotiates streaming dictation and compact Relay speech using the operator client", async () => {
+    const calls: RequestInit[] = [];
+    const client = createHostClient({
+      baseUrl: "http://127.0.0.1:4317",
+      token: "op",
+      getRouteKind: () => "relay",
+      fetch: async (input, init) => {
+        calls.push(init ?? {});
+        if (String(input).endsWith("/preview")) return Response.json({ text: "preview" });
+        return new Response("audio", { headers: { "content-type": "audio/mpeg" } });
+      },
+    });
+    const session = crypto.randomUUID();
+    expect(
+      await client.previewVoiceDictation!(
+        { session, index: 0, pcm: new Uint8Array([1, 2]), final: false },
+        new AbortController().signal,
+      ),
+    ).toBe("preview");
+    expect(JSON.parse(String(calls[0]?.body))).toEqual({ session, index: 0, pcm: "AQI=", final: false });
+    expect(new Headers(calls[0]?.headers).get("authorization")).toBe("Ramulus-Host op");
+    await client.synthesizeVoiceSpeech!({ text: "Hello", provider: "local_neural" }, undefined, {
+      preferCompact: true,
+    });
+    expect(new Headers(calls[1]?.headers).get("accept")).toContain("audio/mpeg");
+    await client.synthesizeVoiceSpeech!({ text: "Hello", provider: "local_neural" });
+    expect(new Headers(calls[2]?.headers).get("accept")).not.toBe("audio/mpeg, audio/wav;q=0.8");
+  });
+
   it("calls VoiceRoutes with operator headers and parses voice schemas", async () => {
     const calls: Array<{ url: string; method: string; auth: string; body: unknown }> = [];
     const client = createHostClient({

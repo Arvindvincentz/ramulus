@@ -43,6 +43,7 @@ import {
 import { notifyVoiceStatusUpdated } from "../workbench/voice-stt-router.ts";
 import { HostPicker, hostSourceLabel, PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import type { SettingPageId } from "./registry.ts";
+import { VoiceVocabulary } from "./VoiceVocabulary.tsx";
 
 const LANGUAGE_OPTIONS = ["auto", "zh", "en", "ja", "ko", "es", "fr", "de"] as const;
 const VOICE_PREVIEW_ID = "settings:voice-preview";
@@ -127,6 +128,8 @@ export function VoiceSettingsPage({
   const targetClient = api.host.directory?.clientForHost?.(effectiveKey) ?? api.host.client;
   const available = typeof targetClient.getVoiceStatus === "function";
 
+  const activeClient = useRef(targetClient);
+  activeClient.current = targetClient;
   const isLocalHost = !activeSource || activeSource.local;
   const grantReadOnly = Boolean(
     activeSource &&
@@ -352,10 +355,8 @@ export function VoiceSettingsPage({
   }, [anyBusy, loadStatus, targetClient]);
 
   const models = useMemo<LocalSttModelStatus[]>(() => {
-    const byId = new Map((status?.models ?? []).map((m) => [m.id, m]));
+    if (status?.models) return status.models;
     return LOCAL_STT_MODELS.map((spec) => {
-      const live = byId.get(spec.id);
-      if (live) return live;
       return {
         ...spec,
         installed: false,
@@ -397,7 +398,7 @@ export function VoiceSettingsPage({
     setSavingKey(key);
     try {
       const updated = await targetClient.updateVoiceConfig(patch);
-      if (!mountedRef.current) return;
+      if (targetClient !== activeClient.current || !mountedRef.current) return;
       abortRef.current?.abort();
       notifyVoiceConfigUpdated(targetClient, updated);
       setStatus((prev) => {
@@ -1082,6 +1083,28 @@ export function VoiceSettingsPage({
               </fieldset>
             </div>
 
+            {status?.livePreviewReady ? (
+              <Row title={t("voice.livePreview")} sub={t("voice.livePreviewSub")} saved={savedKey === "livePreview"}>
+                <button
+                  type="button"
+                  className="switch"
+                  role="switch"
+                  aria-label={t("voice.livePreview")}
+                  aria-checked={config.livePreview !== false}
+                  disabled={!canEdit || !!savingKey}
+                  onClick={() => void patchConfig({ livePreview: config.livePreview === false }, "livePreview")}
+                />
+              </Row>
+            ) : null}
+            {config.terms && canEdit ? (
+              <VoiceVocabulary
+                key={effectiveKey}
+                terms={config.terms}
+                disabled={!!savingKey}
+                saved={savedKey === "terms"}
+                save={(terms) => void patchConfig({ terms }, "terms")}
+              />
+            ) : null}
             <div className="voice-disc-anchor" data-setting="voice.modelsSection" tabIndex={-1}>
               <Disclosure
                 variant="section"

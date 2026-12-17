@@ -7675,6 +7675,21 @@ export const de: Record<keyof typeof zhCN, string> = {
   "voice.tier.natural": "Natürlich",
   "voice.engine.whisper_cpp": "whisper.cpp",
   "voice.engine.sherpa_onnx": "Sherpa-ONNX",
+  "voice.model.x-asr-160ms.name": "X-ASR · 160 ms",
+  "voice.model.x-asr-160ms.desc":
+    "Chinesisch und Englisch mit Satzzeichen in Echtzeit, auch als Vorschau für andere Modelle.",
+  "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
+  "voice.model.qwen3-asr-0.6b.desc": "Mehrsprachige Transkription mit Hinweisen zu Fachbegriffen.",
+  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
+  "voice.model.fun-asr-nano.desc": "Chinesisch, Englisch und Japanisch mit Begriffshinweisen.",
+  "voice.livePreview": "X-ASR-Livevorschau",
+  "voice.livePreviewSub":
+    "Bei direkter Verbindung erscheinen Chinesisch und Englisch sofort. Das gewählte Modell erstellt den endgültigen Text.",
+  "voice.terms": "Sprachwortschatz",
+  "voice.termsSub":
+    "Für diesen Host. Ein Begriff pro Zeile. Nach = kann die Aussprache für das Offline-Vorlesen stehen.",
+  "voice.termsInvalid": "Bis zu 48 verschiedene Begriffe mit je 48 Zeichen. Sonderzeichen prüfen.",
+  "voice.defaults": "Standard wiederherstellen",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Ultraschnelle Erkennung für Chinesisch, Englisch, Kantonesisch, Japanisch und Koreanisch mit automatischer Zeichensetzung.",

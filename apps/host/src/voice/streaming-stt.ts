@@ -209,7 +209,7 @@ export class SherpaOnlineRecognizerBackend implements StreamingRecognizerBackend
 
   finalize(): StreamingRecognitionResult | null {
     if (this.#disposed) return null;
-    const tailPadding = new Float32Array(Math.round(this.#sampleRate * 0.2));
+    const tailPadding = new Float32Array(Math.round(this.#sampleRate * (this.modelId.includes("x-asr") ? 1.4 : 0.2)));
     this.#stream.acceptWaveform({ sampleRate: this.#sampleRate, samples: tailPadding });
     this.#stream.inputFinished?.();
     while (this.#recognizer.isReady(this.#stream)) {

@@ -131,3 +131,10 @@ it("starts long read-aloud requests with a short complete phrase and preserves t
   expect(chunks.join("")).toBe(text);
   expect(chunks.every((s) => s.length <= 96)).toBe(true);
 });
+
+it("keeps an identifier together across a short Relay opening", () => {
+  const text = "正在检查TypeScript的类型错误，请稍等。";
+  const chunks = splitSpeechChunks(text, 80, 8);
+  expect(chunks[0]).toBe("正在检查TypeScript");
+  expect(chunks.join("")).toBe(text);
+});

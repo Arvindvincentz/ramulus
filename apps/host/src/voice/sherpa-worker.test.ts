@@ -108,3 +108,37 @@ it("falls back to the CLI, skipping a Git LFS model pointer and forwarding cance
     await worker.close();
   }
 });
+
+it("isolates online streams, rejects stale deltas and drains lookahead on release", async () => {
+  const { addon, env } = fixture();
+  writeFileSync(
+    addon,
+    `
+ module.exports={
+  createOnlineRecognizer(){return {}},createOnlineStream(){return {samples:0}},
+  acceptWaveformOnline(s,a){s.samples+=a.samples.length},
+  isOnlineStreamReady(){return false}, inputFinished(s){s.done=true},
+  getOnlineStreamResultAsJson(_,s){return JSON.stringify(s)}
+ };`,
+  );
+  const worker = new SherpaWorker();
+  const options = { addon, env, config: { modelConfig: { transducer: {} } } };
+  const send = (key: string, index: number, final = false) => worker.run(options, { key, index, final, pcm: "AAA=" });
+  try {
+    expect(await send("a", 0)).toBe('{"samples":1}');
+    expect(await send("b", 1)).toBe("");
+    expect(await send("a", 0)).toBe("");
+    expect(await send("b", 0)).toBe('{"samples":1}');
+    expect(await send("a", 1, true)).toBe('{"samples":22402,"done":true}');
+    expect(await send("a", 2)).toBe("");
+    expect(await send("b", 1)).toBe('{"samples":2}');
+    const controller = new AbortController();
+    const cancelled = worker.run(options, { key: "other", index: 0, pcm: "AAA=", final: false }, controller.signal);
+    await Promise.resolve();
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    expect(await send("b", 2, true)).toBe('{"samples":22403,"done":true}');
+  } finally {
+    await worker.close();
+  }
+});

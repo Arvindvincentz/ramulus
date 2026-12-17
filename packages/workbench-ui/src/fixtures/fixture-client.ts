@@ -108,6 +108,7 @@ import {
   DEFAULT_COMPANION_AVATAR_STYLE,
   DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
+  DEFAULT_VOICE_TERMS,
   type DeviceCapability,
   type DeviceGrant,
   type DiscoveredWorktree,
@@ -6370,6 +6371,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
 
   // ── Wave 5 synthetic state: Local Voice (Sherpa-ONNX STT/TTS + Edge Neural TTS), Usage & Backup ──
   let fixtureVoiceConfig: VoiceConfig = {
+    terms: [...DEFAULT_VOICE_TERMS],
     sttProvider: "auto",
     activeModelId: "sensevoice-small-int8",
     language: "auto",
@@ -7364,6 +7366,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       await wait();
       syncActiveVoiceModels();
       return {
+        livePreviewReady: fixtureVoiceModels.some((m) => m.id === "x-asr-160ms" && m.installed),
         config: clone(fixtureVoiceConfig),
         models: clone(fixtureVoiceModels),
         ttsModels: clone(fixtureTtsModels),
@@ -7379,6 +7382,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       await wait();
       fixtureVoiceConfig = {
         ...fixtureVoiceConfig,
+        ...(patch.terms !== undefined ? { terms: patch.terms } : {}),
+        ...(patch.livePreview !== undefined ? { livePreview: patch.livePreview } : {}),
         ...(patch.sttProvider !== undefined ? { sttProvider: patch.sttProvider } : {}),
         ...(patch.activeModelId !== undefined ? { activeModelId: patch.activeModelId } : {}),
         ...(patch.language !== undefined ? { language: patch.language } : {}),

@@ -13,7 +13,10 @@ export function resolveSherpaAddon(): string | null {
   }
 }
 
-type Job = { wav: string } | { output: string; text: string; sid: number };
+type Job =
+  | { key: string; index: number; pcm: string; final: boolean }
+  | { wav: string }
+  | { output: string; text: string; sid: number };
 interface WorkerOptions {
   addon: string;
   env: NodeJS.ProcessEnv;
@@ -25,14 +28,50 @@ interface WorkerOptions {
 const runner = `
 const api = require(process.argv[1]);
 let model;
+let online = false;
+const streams = new Map();
+setInterval(() => {
+  const now = Date.now();
+  for (const [key,s] of streams) if (now-s.last>15000) streams.delete(key);
+}, 5000).unref();
+function decode(stream, audio, final) {
+  if (audio.samples.length) api.acceptWaveformOnline(stream, audio);
+  if (final) {
+    // Drain the encoder's lookahead immediately, even if Done cut off the trailing silence.
+    api.acceptWaveformOnline(stream,{sampleRate:16000,samples:new Float32Array(22400)});
+    api.inputFinished(stream);
+  }
+  while (api.isOnlineStreamReady(model,stream)) api.decodeOnlineStream(model,stream);
+  return api.getOnlineStreamResultAsJson(model,stream);
+}
+function preview(job) {
+  const now=Date.now();
+  if (job.index===0 && !streams.has(job.key) && streams.size<8) {
+    streams.set(job.key,{handle:api.createOnlineStream(model),index:0,last:now,count:0});
+  }
+  const s=streams.get(job.key);
+  if (!s || s.index!==job.index) return "";
+  const bytes=Buffer.from(job.pcm,"base64");
+  s.count+=bytes.length;
+  if (s.count>32000*60) {streams.delete(job.key);return "";}
+  const samples=new Float32Array(bytes.length/2);
+  for(let i=0;i<samples.length;i++) samples[i]=bytes.readInt16LE(i*2)/32768;
+  s.index++;
+  s.last=now;
+  if(job.final) streams.delete(job.key);
+  return decode(s.handle,{sampleRate:16000,samples},job.final);
+}
 process.on("message", (job) => {
   try {
     let result = "";
     if (job.config) {
-      model = job.config.modelConfig
+      online = Boolean(job.config.modelConfig?.transducer);
+      model = online ? api.createOnlineRecognizer(job.config) : job.config.modelConfig
         ? api.createOfflineRecognizer(job.config)
         : api.createOfflineTts(job.config);
       if (!model) throw Error();
+    } else if(online) {
+      result = job.wav ? decode(api.createOnlineStream(model),api.readWave(job.wav,false),true) : preview(job);
     } else if (job.wav) {
       const stream = api.createOfflineStream(model);
       api.acceptWaveformOffline(stream, api.readWave(job.wav, false));
@@ -116,8 +155,11 @@ export class SherpaWorker {
         if (!this.available) return null;
         clearTimeout(this.#idle);
         const key = JSON.stringify(options.config);
-        const deadline = AbortSignal.timeout(job ? 120_000 : 30_000);
-        const stop = AbortSignal.any(signal ? [signal, lifetime, deadline] : [lifetime, deadline]);
+        // One preview request must not tear down another operator's stream or
+        // interrupt cold startup when the final recognizer wins the race.
+        const preview = job && "pcm" in job;
+        const deadline = AbortSignal.timeout(preview ? 45_000 : job ? 120_000 : 30_000);
+        const stop = AbortSignal.any(signal && !preview ? [signal, lifetime, deadline] : [lifetime, deadline]);
         try {
           if (this.#session?.key !== key || !this.#session.child.connected) {
             await this.#terminate();
@@ -135,7 +177,7 @@ export class SherpaWorker {
             this.#session = { child, key, closed };
             await exchange(child, { config: options.config }, stop);
           }
-          const value = job ? await exchange(this.#session.child, job, stop) : "";
+          const value = job && !signal?.aborted ? await exchange(this.#session.child, job, stop) : "";
           this.#idle = setTimeout(() => {
             void this.#terminate();
           }, 60_000);
@@ -153,7 +195,9 @@ export class SherpaWorker {
         this.#count--;
       });
     this.#tail = task.catch(() => {});
-    return task;
+    const value = await task;
+    signal?.throwIfAborted();
+    return value;
   }
 
   async #terminate() {

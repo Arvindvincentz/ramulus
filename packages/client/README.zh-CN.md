@@ -24,6 +24,8 @@ Host 目录在工作区树、Agent 详情和会话读取中，为当前会话、
 
 连接兼容的 Host 时，`prepareVoiceDictation` 在识别器就绪后返回 true。客户端使用同一个 Host 连接通过 `transcribeVoiceAudio` 发送预览与定稿用的 WAV 片段。准备失败时仍可提交完整录音。
 
+直连听写时，`previewVoiceDictation` 为每个语句使用独立的会话标识，按序发送增量音频。主机返回可替换的预览文字。所选模型完成定稿前需保留原录音。经 Relay 朗读时可请求 `preferCompact`，并按返回的媒体类型播放。获取文件的调用方仍能获得原始格式。
+
 Client SDK：类型化 HTTP/SSE 传输层、直连与 Relay 连接、命令发送、读模型与投影、统一 `ResourceCache`、本地优先 IndexedDB v2 缓存、`ConnectionMonitor` 以及回执匹配。
 
 E2EE 同步引擎支持按安装隔离的 Nightly 授权、按分类筛选并使用独立游标拉取、只读首次同步、单独授权推送，以及绑定确切远端版本的冲突确认。传入 `distribution: "nightly"` 后，`createCloudClient` 使用 `/v1/nightly/sync` 和 `/v1/nightly/billing/status`。服务器不支持时，客户端不会回退到 Stable/Beta 同步库。Nightly 默认暂停，重启后保留加密的冲突记录，获得上传授权后才会发送更改或删除标记。

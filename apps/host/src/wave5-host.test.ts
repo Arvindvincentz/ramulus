@@ -15,6 +15,7 @@ import {
   QWEN_TTS_MODEL_ID,
   Routes,
   UsageRoutes,
+  VOICE_CATALOG_ACCEPT,
   VoiceRoutes,
 } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -191,6 +192,23 @@ describe("Wave 5 Host Backend", () => {
 
       // Initially no models are installed; transcription returns clean structured 503 error.
       const statusBefore = h.host.voice.getStatus();
+      const legacy = (await (await fetch(h.origin + VoiceRoutes.status, { headers: h.operator })).json()) as {
+        models: unknown[];
+        config: object;
+      };
+      expect(legacy.models).toHaveLength(4);
+      expect(legacy.config).not.toHaveProperty("terms");
+      const current = (await (
+        await fetch(h.origin + VoiceRoutes.status, { headers: { ...h.operator, accept: VOICE_CATALOG_ACCEPT } })
+      ).json()) as { models: unknown[]; config: object };
+      expect(current.models).toHaveLength(LOCAL_STT_MODELS.length);
+      expect(current.config).toHaveProperty("terms");
+      const badChunk = await fetch(h.origin + VoiceRoutes.preview, {
+        method: "POST",
+        headers: { ...h.operator, "content-type": "application/json" },
+        body: JSON.stringify({ session: crypto.randomUUID(), index: 0, final: false, pcm: "AA==" }),
+      });
+      expect(badChunk.status).toBe(400);
       expect(statusBefore.models.length).toBe(LOCAL_STT_MODELS.length);
       expect(statusBefore.models.every((m) => !m.installed)).toBe(true);
       await expect(
@@ -363,7 +381,7 @@ describe("Wave 5 Host Backend", () => {
       const resumeDir = join(h.dir, "resume-models");
       mkdirSync(resumeDir, { recursive: true });
       const resumeSpec = {
-        ...LOCAL_STT_MODELS[1]!,
+        ...LOCAL_STT_MODELS.find((model) => model.id === "whisper-tiny")!,
         engine: "whisper_cpp" as const,
         modelKind: "whisper_ggml" as const,
         fileName: "ggml-tiny.bin",

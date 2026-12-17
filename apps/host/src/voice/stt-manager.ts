@@ -23,6 +23,8 @@ import { release, tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
+  DEFAULT_VOICE_TERMS,
+  type DictationChunk,
   LOCAL_STT_MODELS,
   LOCAL_TTS_MODELS,
   LocalSttModelId,
@@ -44,6 +46,7 @@ import { resolveExecutablesOnPath } from "../runtime/manager.ts";
 import type { Repo } from "../storage/repo.ts";
 import { installQwen, qwenDownloadBytes, qwenInstalled, qwenWav, streamQwen } from "./qwen-tts.ts";
 import { QwenWorker } from "./qwen-worker.ts";
+import { hasRecognitionFiles, parseSherpaAsrOutput, recognizerFor, VoiceError } from "./recognizer.ts";
 import {
   extractTarArchive,
   resolveExtractedRoot,
@@ -51,6 +54,7 @@ import {
   SherpaRuntimeManager,
 } from "./sherpa-runtime.ts";
 import { resolveSherpaAddon, SherpaWorker } from "./sherpa-worker.ts";
+import { compressSpeech } from "./speech-encoding.ts";
 import {
   defaultEdgeSynthesize,
   type EdgeSynthesizeFn,
@@ -59,23 +63,14 @@ import {
   synthesizeWithSherpaLocal,
 } from "./tts-service.ts";
 import type { VadMode } from "./vad.ts";
+import { applyVoiceTerms } from "./voice-terms.ts";
 
 const execFileAsync = promisify(execFile);
 const VOICE_CONFIG_KV_KEY = "voice_config";
 const DEFAULT_TRANSCRIBE_TIMEOUT_MS = 120_000;
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024; // 25 MiB
 
-export class VoiceError extends Error {
-  readonly status: 400 | 404 | 409 | 413 | 503;
-  readonly code: string;
-  constructor(status: 400 | 404 | 409 | 413 | 503, code: string, message: string) {
-    super(message);
-    this.name = "VoiceError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
+export { VoiceError } from "./recognizer.ts";
 export type VoiceExecFileFn = (
   file: string,
   args: readonly string[],
@@ -260,69 +255,6 @@ function directoryByteSize(dir: string): { hasOnnx: boolean; bytes: number } {
   return { hasOnnx, bytes };
 }
 
-function findInDir(dir: string, predicate: (name: string) => boolean): string | null {
-  try {
-    for (const name of readdirSync(dir)) {
-      if (predicate(name)) return join(dir, name);
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
-/** Parses `sherpa-onnx-offline` output (structured JSON on stdout or fallback stderr) and strips SenseVoice meta tags. */
-function parseSherpaAsrOutput(stdout: string, stderr = ""): { text: string; language: string | null } {
-  const cleanTags = (raw: string) =>
-    raw
-      .replace(/<\|[^|>]+\|>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-
-  const scanJsonLines = (raw: string): { text: string; language: string | null } | null => {
-    const lines = raw
-      .replace(/\r\n?/g, "\n")
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i];
-      if (!line || !line.startsWith("{") || !line.endsWith("}")) continue;
-      try {
-        const parsed = JSON.parse(line) as { text?: unknown; lang?: unknown };
-        if (typeof parsed.text === "string") {
-          const langMatch = typeof parsed.lang === "string" ? /^<\|([a-z-]+)\|>$/i.exec(parsed.lang.trim()) : null;
-          return {
-            text: cleanTags(parsed.text),
-            language:
-              langMatch?.[1] ?? (typeof parsed.lang === "string" && parsed.lang.trim() ? parsed.lang.trim() : null),
-          };
-        }
-      } catch {
-        // keep scanning
-      }
-    }
-    return null;
-  };
-
-  const fromStdout = scanJsonLines(stdout);
-  if (fromStdout) return fromStdout;
-  if (stderr) {
-    const fromStderr = scanJsonLines(stderr);
-    if (fromStderr) return fromStderr;
-  }
-
-  const plainLines = stdout
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-  return {
-    text: cleanTags(plainLines.join(" ")),
-    language: null,
-  };
-}
-
 function normalizeStoredVoiceConfig(raw: unknown): VoiceConfig {
   if (!raw || typeof raw !== "object") return VoiceConfig.parse({});
   const record = { ...(raw as Record<string, unknown>) };
@@ -352,6 +284,7 @@ export class LocalVoiceManager {
   readonly #downloads = new Map<string, DownloadProgressState>();
   readonly #inFlight = new Map<string, Promise<LocalSttModelStatus>>();
   readonly #ttsInFlight = new Map<string, Promise<LocalTtsModelStatus>>();
+  readonly #onlineWorker = new SherpaWorker();
   readonly #asrWorker = new SherpaWorker();
   readonly #ttsWorker = new SherpaWorker();
   readonly #addon = resolveSherpaAddon();
@@ -364,6 +297,7 @@ export class LocalVoiceManager {
     this.#qwenLifetime.abort();
     await Promise.allSettled([
       this.#asrWorker.close(),
+      this.#onlineWorker.close(),
       this.#ttsWorker.close(),
       this.#qwenWorker.close(),
       this.#qwenInference,
@@ -456,7 +390,8 @@ export class LocalVoiceManager {
 
   getConfig(): VoiceConfig {
     const stored = this.#repo.getKv<unknown>(VOICE_CONFIG_KV_KEY);
-    return normalizeStoredVoiceConfig(stored);
+    const config = normalizeStoredVoiceConfig(stored);
+    return config.terms === undefined ? { ...config, terms: DEFAULT_VOICE_TERMS.map((term) => ({ ...term })) } : config;
   }
 
   updateConfig(patch: VoiceConfigUpdate): VoiceConfig {
@@ -483,7 +418,8 @@ export class LocalVoiceManager {
     if (
       current.activeModelId !== merged.data.activeModelId ||
       current.language !== merged.data.language ||
-      current.sttProvider !== merged.data.sttProvider
+      current.sttProvider !== merged.data.sttProvider ||
+      patch.terms !== undefined
     )
       this.#asrWorker.reset();
     if (
@@ -541,7 +477,7 @@ export class LocalVoiceManager {
         const st = statSync(target);
         if (st.isDirectory()) {
           const info = directoryByteSize(target);
-          if (info.bytes > 0 && info.hasOnnx) {
+          if (info.bytes > 0 && info.hasOnnx && hasRecognitionFiles(spec, target)) {
             return { installed: true, bytes: info.bytes, path: target };
           }
         }
@@ -672,6 +608,7 @@ export class LocalVoiceManager {
     const models = this.#catalog.map((spec) => this.#buildSttStatus(spec, config));
     const ttsModels = this.#ttsCatalog.map((spec) => this.#buildTtsStatus(spec, config));
     const streaming = this.getStreamingReadiness();
+    const bridge = Boolean(this.#workerAddon(sherpaRuntime.asrPath));
     return {
       config,
       models,
@@ -682,7 +619,10 @@ export class LocalVoiceManager {
       sherpaAvailable: sherpaRuntime.asrPath !== null,
       sherpaTtsAvailable: sherpaRuntime.ttsPath !== null,
       modelsDir: this.#modelsDir,
-      incrementalDictation: this.#asrWorker.available && Boolean(this.#workerAddon(sherpaRuntime.asrPath)),
+      livePreviewReady:
+        models.some((m) => m.modelKind === "x_asr" && m.installed) && this.#onlineWorker.available && bridge,
+      incrementalDictation:
+        bridge && (config.activeModelId === "x-asr-160ms" ? this.#onlineWorker : this.#asrWorker).available,
       ...streaming,
     };
   }
@@ -963,7 +903,7 @@ export class LocalVoiceManager {
       throw new VoiceError(409, "download_in_progress", `Model '${spec.id}' is currently downloading`);
     }
 
-    this.#asrWorker.reset();
+    this.#recognitionWorker(spec).reset();
     const targetPath = this.#sttTargetPath(spec);
     const partPath = join(this.#modelsDir, `${spec.fileName}.part`);
     const rawArchivePath = join(this.#modelsDir, spec.fileName);
@@ -1247,84 +1187,51 @@ export class LocalVoiceManager {
     return this.#addon;
   }
 
-  #recognizer(activeSpec: LocalSttModelSpec, language: string) {
-    const modelPath = this.#sttTargetPath(activeSpec);
-    const args: string[] = [];
-    let modelConfig: Record<string, unknown>;
-
-    if (activeSpec.modelKind === "whisper") {
-      const encoder =
-        findInDir(modelPath, (n) => n.endsWith("encoder.int8.onnx")) ??
-        findInDir(modelPath, (n) => n.endsWith("encoder.onnx"));
-      const decoder =
-        findInDir(modelPath, (n) => n.endsWith("decoder.int8.onnx")) ??
-        findInDir(modelPath, (n) => n.endsWith("decoder.onnx"));
-      const tokens = findInDir(modelPath, (n) => n.endsWith("tokens.txt"));
-      if (!encoder || !decoder || !tokens) {
-        throw new VoiceError(
-          503,
-          "stt_model_corrupt",
-          `Whisper model '${activeSpec.id}' is incomplete on disk. Re-download it in Settings › Voice.`,
-        );
-      }
-      modelConfig = {
-        tokens,
-        whisper: { encoder, decoder, task: "transcribe", language: language === "auto" ? "" : language },
-      };
-      args.push(
-        `--whisper-encoder=${encoder}`,
-        `--whisper-decoder=${decoder}`,
-        `--tokens=${tokens}`,
-        "--whisper-task=transcribe",
-      );
-      if (language && language !== "auto") {
-        args.push(`--whisper-language=${language}`);
-      }
-    } else {
-      // SenseVoice Small (INT8)
-      const modelFile = activeSpec.dirName
-        ? (findInDir(modelPath, (n) => n === "model.int8.onnx") ??
-          findInDir(modelPath, (n) => n === "model.onnx") ??
-          findInDir(modelPath, (n) => n.endsWith(".onnx")))
-        : modelPath;
-      const tokensFile = activeSpec.dirName ? findInDir(modelPath, (n) => n.endsWith("tokens.txt")) : null;
-      if (!modelFile || (activeSpec.dirName && !tokensFile)) {
-        throw new VoiceError(
-          503,
-          "stt_model_corrupt",
-          `SenseVoice model '${activeSpec.id}' is incomplete on disk. Re-download it in Settings › Voice.`,
-        );
-      }
-      args.push(`--sense-voice-model=${modelFile}`);
-      if (tokensFile) args.push(`--tokens=${tokensFile}`);
-      args.push("--sense-voice-use-itn=true");
-      const svLang = ["auto", "zh", "en", "ja", "ko", "yue"].includes(language) ? language : "auto";
-      modelConfig = {
-        tokens: tokensFile,
-        senseVoice: { model: modelFile, language: svLang, useInverseTextNormalization: 1 },
-      };
-      args.push(`--sense-voice-language=${svLang}`);
-    }
-
-    return {
-      args,
-      config: {
-        featConfig: { sampleRate: 16000, featureDim: 80 },
-        modelConfig: { ...modelConfig, numThreads: 2, provider: "cpu" },
-        decodingMethod: "greedy_search",
-      },
-    };
+  #recognizer(model: LocalSttModelSpec, language: string, terms: VoiceConfig["terms"]) {
+    return recognizerFor(model, this.#sttTargetPath(model), language, terms);
   }
 
+  #recognitionWorker(model: LocalSttModelSpec) {
+    return model.modelKind === "x_asr" ? this.#onlineWorker : this.#asrWorker;
+  }
+
+  async previewDictation(owner: string, chunk: DictationChunk, signal: AbortSignal) {
+    const bin = this.#sherpa.resolveAsrBinary()?.path;
+    const addon = this.#workerAddon(bin ?? null);
+    const model = this.#findSpec("x-asr-160ms");
+    const config = this.getConfig();
+    const length = Buffer.byteLength(chunk.pcm, "base64");
+    if (length % 2 || (!length && !chunk.final)) throw new VoiceError(400, "invalid_pcm", "Expected mono 16 kHz PCM16");
+    if (
+      !bin ||
+      !addon ||
+      !this.#onlineWorker.available ||
+      config.livePreview === false ||
+      !existsSync(this.#sttTargetPath(model))
+    )
+      throw new VoiceError(409, "preview_unavailable", "Live preview unavailable");
+    const recognizer = this.#recognizer(model, "auto", undefined);
+    const result = await this.#onlineWorker.run(
+      { addon, env: this.#sherpa.buildExecEnv(bin), config: recognizer.config },
+      { key: JSON.stringify([owner, chunk.session]), index: chunk.index, pcm: chunk.pcm, final: chunk.final },
+      signal,
+    );
+    if (!result) throw new VoiceError(409, "preview_expired", "Preview session unavailable");
+    return applyVoiceTerms(parseSherpaAsrOutput(result).text, config.terms, "dictation");
+  }
   async prepareDictation(): Promise<boolean> {
     const config = this.getConfig();
     const model = this.#activeStt(config);
     const bin = this.#sherpa.resolveAsrBinary()?.path;
     const addon = this.#workerAddon(bin ?? null);
     if (!model || model.engine !== "sherpa_onnx" || !bin || !addon) return false;
-    const recognizer = this.#recognizer(model, config.language);
+    const recognizer = this.#recognizer(model, config.language, config.terms);
     return (
-      (await this.#asrWorker.run({ addon, config: recognizer.config, env: this.#sherpa.buildExecEnv(bin) })) !== null
+      (await this.#recognitionWorker(model).run({
+        addon,
+        config: recognizer.config,
+        env: this.#sherpa.buildExecEnv(bin),
+      })) !== null
     );
   }
 
@@ -1382,7 +1289,7 @@ export class LocalVoiceManager {
           .trim();
 
         return {
-          text,
+          text: applyVoiceTerms(text, config.terms, "dictation"),
           language: language === "auto" ? null : language,
           durationMs: Math.max(0, this.#now() - startedAt),
           engine: "whisper_cpp",
@@ -1400,7 +1307,7 @@ export class LocalVoiceManager {
       }
     }
 
-    // Unified Sherpa-ONNX offline engine (SenseVoice & Whisper)
+    // Resolve the managed bridge before selecting a model-specific CLI fallback.
     let sherpaBin = this.#sherpa.resolveAsrBinary()?.path ?? null;
     if (!sherpaBin && this.#autoInstallRuntime) {
       try {
@@ -1425,17 +1332,24 @@ export class LocalVoiceManager {
     const workDir = mkdtempSync(join(tmpdir(), "ramulus-stt-"));
     try {
       const wavPath = await this.#ensureWavInput(input, workDir, true);
-      const { args, config: recognizer } = this.#recognizer(activeSpec, language);
+      const { args, config: recognizer } = this.#recognizer(activeSpec, language, config.terms);
       const env = this.#sherpa.buildExecEnv(sherpaBin);
       const addon = this.#workerAddon(sherpaBin);
       const json = addon
-        ? await this.#asrWorker.run({ addon, env, config: recognizer }, { wav: wavPath }, input.signal)
+        ? await this.#recognitionWorker(activeSpec).run(
+            { addon, env, config: recognizer },
+            { wav: wavPath },
+            input.signal,
+          )
         : null;
       input.signal?.throwIfAborted();
+      const executable = activeSpec.modelKind === "x_asr" ? this.#sherpa.resolveOnlineAsrBinary()?.path : sherpaBin;
+      if (json === null && !executable)
+        throw new VoiceError(503, "stt_binary_unavailable", "Missing Sherpa online recognizer");
       const { stdout, stderr } =
         json !== null
           ? { stdout: json, stderr: "" }
-          : await this.#execFileFn(sherpaBin, [...args, "--num-threads=2", "--debug=false", wavPath], {
+          : await this.#execFileFn(executable ?? sherpaBin, [...args, "--num-threads=2", "--debug=false", wavPath], {
               env,
               timeout: DEFAULT_TRANSCRIBE_TIMEOUT_MS,
               maxBuffer: 4 * 1024 * 1024,
@@ -1443,7 +1357,7 @@ export class LocalVoiceManager {
             });
       const parsed = parseSherpaAsrOutput(stdout, stderr);
       return {
-        text: parsed.text,
+        text: applyVoiceTerms(parsed.text, config.terms, "dictation"),
         language: parsed.language ?? (language === "auto" ? null : language),
         durationMs: Math.max(0, this.#now() - startedAt),
         engine: "sherpa_onnx",
@@ -1480,7 +1394,7 @@ export class LocalVoiceManager {
     try {
       return await streamQwen({
         dir: this.#ttsTargetPath(spec),
-        text: input.text,
+        text: applyVoiceTerms(input.text, config.terms, "speech"),
         rate: input.rate ?? config.ttsRate,
         voice: input.voice,
         speakerId: input.speakerId ?? config.ttsLocalSpeakerId,
@@ -1502,7 +1416,16 @@ export class LocalVoiceManager {
     }
   }
 
-  async synthesizeSpeech(input: VoiceSynthesizeRequest, signal?: AbortSignal): Promise<SynthesizedSpeech> {
+  async synthesizeSpeech(
+    input: VoiceSynthesizeRequest,
+    signal?: AbortSignal,
+    preferCompressed = false,
+  ): Promise<SynthesizedSpeech> {
+    const clip = await this.#synthesizeClip(input, signal);
+    if (!preferCompressed || clip.mime !== "audio/wav") return clip;
+    return compressSpeech(clip, this.#resolveFfmpegBinary(), this.#getEnv(), signal);
+  }
+  async #synthesizeClip(input: VoiceSynthesizeRequest, signal?: AbortSignal): Promise<SynthesizedSpeech> {
     const config = this.getConfig();
     const provider = input.provider ?? (config.ttsProvider === "system" ? "edge_neural" : config.ttsProvider);
     const rate = input.rate ?? config.ttsRate ?? 1.0;
@@ -1571,7 +1494,7 @@ export class LocalVoiceManager {
         ttsBin,
         spec,
         modelDir: this.#ttsTargetPath(spec),
-        text: input.text,
+        text: applyVoiceTerms(input.text, config.terms, "speech"),
         rate,
         speakerId,
         execFileFn: this.#execFileFn,

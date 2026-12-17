@@ -22,6 +22,8 @@ The Voice API manages Host models for local offline speech-to-text (`transcribeV
 
 On a compatible Host, `prepareVoiceDictation` resolves to true when the recognizer is ready. The same Host client sends interim and final WAV segments through `transcribeVoiceAudio`. Callers can still submit a complete recording if preparation fails.
 
+For direct dictation, `previewVoiceDictation` sends sequential audio deltas with a fresh session ID per phrase. The Host returns replaceable text. Keep the original recording until the selected model has finalized it. Relay playback may request `preferCompact` and must honor the returned MIME type. File callers retain the original format.
+
 Client SDK: typed HTTP/SSE transport, direct/relay connections, commands, read models, projections, unified `ResourceCache`, local-first IndexedDB v2 caching, `ConnectionMonitor`, and receipt matching.
 
 The E2EE sync engine supports installation-scoped Nightly consent, category-filtered pulls with separate cursors, read-only first syncs, independent push authorization, and conflict confirmation tied to the exact remote version. With `distribution: "nightly"`, `createCloudClient` uses `/v1/nightly/sync` and `/v1/nightly/billing/status`. An unsupported server never redirects sync to the Stable/Beta vault. Nightly starts paused, preserves encrypted conflicts across restarts and requires upload consent before sending changes or deletion markers.

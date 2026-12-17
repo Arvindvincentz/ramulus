@@ -3562,6 +3562,39 @@
   max-width: none;
 }
 
+.voice-stack-row textarea.voice-terms {
+  height: auto;
+  min-height: 7em;
+  max-height: 35dvh;
+  resize: vertical;
+  line-height: 1.5;
+  border-radius: var(--radius-nav);
+}
+
+.voice-term-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.voice-term {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 11px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-meta);
+}
+.voice-term > span {
+  color: var(--secondary);
+}
+.voice-stack-row > .voice-model-acts {
+  justify-content: flex-end;
+}
+
 /* Disclosure anchor & refined offline model list */
 .voice-disc-anchor {
   border-top: 1px solid var(--hairline, var(--border));

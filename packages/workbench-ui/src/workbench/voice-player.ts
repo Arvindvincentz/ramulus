@@ -148,7 +148,13 @@ export function splitSpeechChunks(plain: string, maxChars = 320, openingChars = 
         break;
       }
     }
-    if (cut <= 0) cut = limit;
+    if (cut <= 0) {
+      cut = limit;
+      // Let a short first clip finish an identifier instead of reading two broken names.
+      if (limit < maxChars && /[a-z0-9]/i.test(rest[cut - 1] ?? "")) {
+        while (cut < maxChars && /[a-z0-9._+#-]/i.test(rest[cut] ?? "")) cut++;
+      }
+    }
     if (/[\uD800-\uDBFF]/.test(rest[cut - 1] ?? "")) cut++;
     const part = rest.slice(0, cut).trim();
     if (part) chunks.push(part);
@@ -441,12 +447,13 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
   const useQwen = provider === "local_neural" && effectiveConfig?.ttsLocalModelId === QWEN_TTS_MODEL_ID;
   const local = provider === "local_neural";
   const cjk = detectSpeechLang(plain) !== "en-US";
+  const relay = client?.getRouteKind?.() === "relay";
   const maxChars = useQwen ? 80 : local && cjk ? 96 : 320;
-  const opening = provider === "system" ? maxChars : cjk ? 32 : 96;
+  const opening = provider === "system" ? maxChars : relay && local ? (cjk ? 20 : 64) : cjk ? 32 : 96;
   let chunks = splitSpeechChunks(plain, maxChars, opening);
   if (useQwen && typeof Intl.Segmenter === "function") {
     const [opening] = new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(plain);
-    if (opening && opening.segment.length <= 48 && opening.segment.length < plain.length) {
+    if (opening && opening.segment.length <= (relay && cjk ? 20 : 48) && opening.segment.length < plain.length) {
       // Finish a short opening sentence while the listener starts hearing it.
       chunks = [opening.segment.trim(), ...splitSpeechChunks(plain.slice(opening.segment.length), 80)];
     }
@@ -472,16 +479,18 @@ export async function speakEntryMarkdown(options: SpeakEntryOptions): Promise<vo
       : {}),
   });
   const synthesizeSpeech = client.synthesizeVoiceSpeech.bind(client);
-  const synthesizeChunk = (text: string) => synthesizeSpeech(requestFor(text), ctrl.signal);
+  const synthesizeChunk = (text: string) =>
+    relay && local
+      ? synthesizeSpeech(requestFor(text), ctrl.signal, { preferCompact: true })
+      : synthesizeSpeech(requestFor(text), ctrl.signal);
 
   void (async () => {
     let nextPromise: ReturnType<typeof synthesizeChunk> | null = null;
     let played = 0;
     try {
       const streamQwenSpeech = client.streamQwenSpeech?.bind(client);
-      const isRelayRoute = client.getRouteKind?.() === "relay";
       // Over Relay, avoid streaming uncompressed 24kHz PCM (~48 KB/s); fall through to compressed audio synthesis.
-      if (useQwen && !isRelayRoute && streamQwenSpeech && typeof AudioContext !== "undefined") {
+      if (useQwen && !relay && streamQwenSpeech && typeof AudioContext !== "undefined") {
         await playQwenStream(
           chunks,
           (text) => streamQwenSpeech(requestFor(text), ctrl.signal),

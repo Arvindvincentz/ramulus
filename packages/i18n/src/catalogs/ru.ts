@@ -7613,6 +7613,21 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "voice.tier.natural": "Естественная",
   "voice.engine.whisper_cpp": "whisper.cpp",
   "voice.engine.sherpa_onnx": "Sherpa-ONNX",
+  "voice.model.x-asr-160ms.name": "X-ASR · 160 ms",
+  "voice.model.x-asr-160ms.desc":
+    "Китайская и английская речь с пунктуацией в реальном времени. Поддерживает предпросмотр для других моделей.",
+  "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
+  "voice.model.qwen3-asr-0.6b.desc": "Многоязычная расшифровка с подсказками для терминов.",
+  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
+  "voice.model.fun-asr-nano.desc": "Китайский, английский и японский языки с подсказками из словаря.",
+  "voice.livePreview": "Предпросмотр X-ASR",
+  "voice.livePreviewSub":
+    "При прямом подключении китайский и английский текст виден сразу. Выбранная модель готовит итог.",
+  "voice.terms": "Словарь речи",
+  "voice.termsSub":
+    "Общий для этого хоста. Один термин на строку. После = можно указать произношение для чтения офлайн.",
+  "voice.termsInvalid": "До 48 разных терминов по 48 символов. Проверьте специальные символы.",
+  "voice.defaults": "Восстановить значения",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Сверхбыстрое распознавание китайской, английской, кантонской, японской и корейской речи с автопунктуацией.",

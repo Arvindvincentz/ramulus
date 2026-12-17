@@ -109,6 +109,7 @@ import {
   type CustomAcpTestRequest,
   DataPortabilityRoutes,
   DeviceGrant,
+  type DictationChunk,
   EffectiveLibraryPreview,
   ExecutorBinding,
   type ExecutorBindingUpsertInput,
@@ -225,6 +226,7 @@ import {
   parseSnapshotResilient,
   QWEN_PCM_TYPE,
   QWEN_TTS_MODEL_ID,
+  RELAY_SPEECH_ACCEPT,
   ReadAnchor,
   Receipt,
   RecentTabEntry,
@@ -283,6 +285,7 @@ import {
   UserPreferencesDocument,
   type UserPreferencesPatch,
   VaultStatus,
+  VOICE_CATALOG_ACCEPT,
   VoiceConfig,
   type VoiceConfigUpdate,
   type VoiceDownloadMirror,
@@ -1484,6 +1487,10 @@ export interface HostClient {
   ): Promise<CheckpointRevertResult>;
   // Wave 5 — Local Offline Voice, .mcpb Bundles, Usage & Data Portability
   getVoiceStatus?(signal?: AbortSignal): Promise<LocalVoiceStatus>;
+  previewVoiceDictation?(
+    input: Omit<DictationChunk, "pcm"> & { pcm: Uint8Array },
+    signal: AbortSignal,
+  ): Promise<string>;
   prepareVoiceDictation?(signal?: AbortSignal): Promise<boolean>;
   updateVoiceConfig?(patch: VoiceConfigUpdate, signal?: AbortSignal): Promise<VoiceConfig>;
   installVoiceRuntime?(
@@ -1509,6 +1516,7 @@ export interface HostClient {
   synthesizeVoiceSpeech?(
     input: VoiceSynthesizeRequest,
     signal?: AbortSignal,
+    playback?: { preferCompact: boolean },
   ): Promise<{ blob: Blob; mime: string; provider: string; voice: string }>;
   streamQwenSpeech?(input: VoiceSynthesizeRequest, signal: AbortSignal): Promise<ReadableStream<Uint8Array>>;
   getUsageSummary?(query?: UsageRange | UsageSummaryQuery, signal?: AbortSignal): Promise<UsageSummaryReport>;
@@ -2738,6 +2746,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
     signal: signal ?? null,
     ...(method ? { method } : {}),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const voiceOperator = (signal?: AbortSignal, method?: "POST" | "PUT", body?: unknown) => ({
+    ...operator(signal, method, body),
+    headers: { accept: `${VOICE_CATALOG_ACCEPT}, application/json` },
   });
   const readConnections = (signal?: AbortSignal) =>
     json(HostConnections, HostAccessRoutes.connections, operator(signal));
@@ -4259,10 +4271,19 @@ export function createHostClient(options: HostClientOptions): HostClient {
         body: JSON.stringify(input ?? {}),
         signal: signal ?? null,
       }),
-    getVoiceStatus: (signal) => json(LocalVoiceStatus, VoiceRoutes.status, operator(signal)),
+    getVoiceStatus: (signal) => json(LocalVoiceStatus, VoiceRoutes.status, voiceOperator(signal)),
+    previewVoiceDictation: async (input, signal) =>
+      (
+        await json(z.object({ text: z.string() }), VoiceRoutes.preview, {
+          ...voiceOperator(signal, "POST", { ...input, pcm: bytesToBase64(input.pcm) }),
+          retry: false,
+          timeoutMs: 30_000,
+        })
+      ).text,
     prepareVoiceDictation: async (signal) =>
       (await json(OkResponse, VoiceRoutes.prepare, operator(signal, "POST", {}))).ok,
-    updateVoiceConfig: (patch, signal) => json(VoiceConfigResponse, VoiceRoutes.config, operator(signal, "PUT", patch)),
+    updateVoiceConfig: (patch, signal) =>
+      json(VoiceConfigResponse, VoiceRoutes.config, voiceOperator(signal, "PUT", patch)),
     installVoiceRuntime: (mirror, signal, opts) =>
       json(SherpaRuntimeStatus, VoiceRoutes.installRuntime, {
         ...operator(signal, "POST", {
@@ -4329,14 +4350,14 @@ export function createHostClient(options: HostClientOptions): HostClient {
         form.append("file", uploadBlob, fileName);
         if (input.language) form.append("language", input.language);
         return json(VoiceTranscribeResult, VoiceRoutes.transcribe, {
-          ...operator(signal),
+          ...voiceOperator(signal),
           method: "POST",
           body: form,
           timeoutMs: 120_000,
         });
       }
       return json(VoiceTranscribeResult, VoiceRoutes.transcribe, {
-        ...operator(signal, "POST", input),
+        ...voiceOperator(signal, "POST", input),
         timeoutMs: 120_000,
       });
     },
@@ -4352,9 +4373,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
       }
       return res.body;
     },
-    async synthesizeVoiceSpeech(input, signal) {
+    async synthesizeVoiceSpeech(input, signal, playback) {
       const res = await request(VoiceRoutes.synthesize, {
         ...operator(signal, "POST", input),
+        ...(playback?.preferCompact && options.getRouteKind?.() === "relay"
+          ? { headers: { accept: RELAY_SPEECH_ACCEPT } }
+          : {}),
         timeoutMs:
           input.modelId === QWEN_TTS_MODEL_ID || (!input.modelId && input.provider !== "edge_neural")
             ? 185_000

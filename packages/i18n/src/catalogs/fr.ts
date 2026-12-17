@@ -7709,6 +7709,21 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "voice.tier.natural": "Naturel",
   "voice.engine.whisper_cpp": "whisper.cpp",
   "voice.engine.sherpa_onnx": "Sherpa-ONNX",
+  "voice.model.x-asr-160ms.name": "X-ASR · 160 ms",
+  "voice.model.x-asr-160ms.desc":
+    "Dictée en direct en chinois et en anglais avec ponctuation. Permet un aperçu avec un autre modèle.",
+  "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
+  "voice.model.qwen3-asr-0.6b.desc": "Transcription multilingue avec aide du vocabulaire technique.",
+  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
+  "voice.model.fun-asr-nano.desc": "Dictée en chinois, anglais et japonais avec aide du vocabulaire.",
+  "voice.livePreview": "Aperçu X-ASR en direct",
+  "voice.livePreviewSub":
+    "En connexion directe, le chinois et l’anglais s’affichent en direct. Le modèle choisi finalise le texte.",
+  "voice.terms": "Vocabulaire vocal",
+  "voice.termsSub":
+    "Partagé sur cet hôte. Un terme par ligne. Ajoutez = puis la prononciation pour la lecture hors ligne.",
+  "voice.termsInvalid": "Vérifiez les symboles. Jusqu’à 48 termes distincts de 48 caractères chacun.",
+  "voice.defaults": "Valeurs par défaut",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Reconnaissance ultra-rapide du chinois, de l’anglais, du cantonais, du japonais et du coréen avec ponctuation automatique.",

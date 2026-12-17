@@ -3,13 +3,24 @@ import { createHostStore, type HostClient, HostRequestError } from "@ramulus/cli
 import { LOCAL_STT_MODELS, QWEN_TTS_MODEL_ID } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import type { T } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
 import { defaultShortcutPrefs } from "../state/shortcuts.ts";
-import { Workbench } from "../Workbench.tsx";
+import { preloadSettings, Workbench } from "../Workbench.tsx";
 import { searchSettings } from "./registry.ts";
+
+// Load the same lazy surfaces before timed interaction assertions, even on a cold disk.
+beforeAll(async () => {
+  await Promise.all([
+    preloadSettings(),
+    import("./VoiceSettingsPage.tsx"),
+    import("./UsagePage.tsx"),
+    import("./DataPage.tsx"),
+    import("./AboutPage.tsx"),
+  ]);
+}, 30_000);
 
 afterEach(() => {
   cleanup();
@@ -93,6 +104,16 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
         expect(dlg.querySelector(`[data-voice-model="${spec.id}"]`)).not.toBeNull();
       }
 
+      const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
+      fireEvent.click(group.querySelector("summary")!);
+      expect(within(group).getByText("TypeScript")).toBeTruthy();
+      fireEvent.click(within(group).getByRole("button", { name: "编辑" }));
+      const input = within(group).getByRole("textbox");
+      fireEvent.change(input, { target: { value: "API\napi" } });
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      fireEvent.change(input, { target: { value: "" } });
+      fireEvent.click(within(group).getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ terms: [] }));
       const localProvider = within(dlg).getByRole("button", { name: /本地离线神经 TTS/ });
       fireEvent.click(localProvider);
       await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ ttsProvider: "local_neural" }));

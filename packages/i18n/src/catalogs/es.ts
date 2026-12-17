@@ -7645,6 +7645,21 @@ export const es: Record<keyof typeof zhCN, string> = {
   "voice.tier.natural": "Natural",
   "voice.engine.whisper_cpp": "whisper.cpp",
   "voice.engine.sherpa_onnx": "Sherpa-ONNX",
+  "voice.model.x-asr-160ms.name": "X-ASR · 160 ms",
+  "voice.model.x-asr-160ms.desc":
+    "Dictado en chino e inglés con puntuación en directo. Permite vistas previas con otros modelos.",
+  "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
+  "voice.model.qwen3-asr-0.6b.desc": "Transcripción multilingüe con pistas para términos técnicos.",
+  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
+  "voice.model.fun-asr-nano.desc": "Dictado en chino, inglés y japonés con pistas de vocabulario.",
+  "voice.livePreview": "Vista previa de X-ASR",
+  "voice.livePreviewSub":
+    "Con conexión directa, muestra chino e inglés al instante. El modelo elegido finaliza el texto.",
+  "voice.terms": "Vocabulario de voz",
+  "voice.termsSub":
+    "Compartido en este host. Un término por línea. Añade = y la pronunciación para la lectura sin conexión.",
+  "voice.termsInvalid": "Hasta 48 términos únicos de 48 caracteres cada uno. Revisa los símbolos.",
+  "voice.defaults": "Restaurar valores",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Reconocimiento ultrarrápido en chino, inglés, cantonés, japonés y coreano con puntuación automática.",

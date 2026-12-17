@@ -23,6 +23,8 @@ import {
   type WavRecorderHandle,
 } from "./audio-wav.ts";
 import { type IncrementalDictation, startIncrementalDictation } from "./incremental-dictation.ts";
+import { startLiveDictation } from "./live-dictation.ts";
+import { stopSpeechIfActive } from "./voice-player.ts";
 import {
   invalidateCachedVoiceStatus,
   peekVoiceDictationPlan,
@@ -301,6 +303,9 @@ function pickRecorderMimeType(): string {
 
 function shortModelName(modelId: string | null | undefined): string | null {
   if (!modelId) return null;
+  if (modelId === "x-asr-160ms") return "X-ASR";
+  if (modelId === "qwen3-asr-0.6b") return "Qwen3-ASR";
+  if (modelId === "fun-asr-nano") return "Fun-ASR Nano";
   if (modelId === "sensevoice-small-int8") return "SenseVoice";
   if (modelId === "whisper-tiny") return "Whisper Tiny";
   if (modelId === "whisper-base") return "Whisper Base";
@@ -906,6 +911,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
             setPhase("listening");
           }
           rec.start();
+          stopSpeechIfActive();
           if (!isRestart) triggerHaptic(api.platform, api.ui, "selection");
           return true;
         } catch (err) {
@@ -1017,6 +1023,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         return;
       }
 
+      stopSpeechIfActive();
       mediaStreamRef.current = stream;
       startedAtRef.current = Date.now();
       hadVoiceActivityRef.current = false;
@@ -1343,12 +1350,17 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         const model = plan.readiness.activeModel;
         if (
           plan.status.incrementalDictation &&
+          (!plan.status.livePreviewReady || plan.status.config.livePreview !== false) &&
           model?.engine === "sherpa_onnx" &&
           plan.candidate.client.getRouteKind?.() !== "relay"
         ) {
-          dictationRef.current = startIncrementalDictation(plan.candidate.client, language, model.id, (text) => {
+          const show = (text: string) => {
             if (mountedRef.current && sessionSeqRef.current === sessionId) setInterimText(text);
-          });
+          };
+          const live = plan.status.livePreviewReady && /^(auto|zh|en)(-|$)/i.test(language);
+          dictationRef.current =
+            (live ? startLiveDictation(plan.candidate.client, language, model.id, show) : null) ??
+            startIncrementalDictation(plan.candidate.client, language, model.id, show);
         }
         hasRealMeterRef.current = true;
         wavRecorderRef.current = wavRec;

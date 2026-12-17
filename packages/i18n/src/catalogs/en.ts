@@ -7514,6 +7514,20 @@ export const en: Record<keyof typeof zhCN, string> = {
   "voice.tier.natural": "Natural",
   "voice.engine.whisper_cpp": "whisper.cpp",
   "voice.engine.sherpa_onnx": "Sherpa-ONNX",
+  "voice.model.x-asr-160ms.name": "X-ASR · 160 ms",
+  "voice.model.x-asr-160ms.desc":
+    "Live Chinese and English dictation with punctuation. Can preview speech for another model.",
+  "voice.model.qwen3-asr-0.6b.name": "Qwen3-ASR 0.6B",
+  "voice.model.qwen3-asr-0.6b.desc": "Multilingual transcription with vocabulary hints for technical terms.",
+  "voice.model.fun-asr-nano.name": "Fun-ASR Nano",
+  "voice.model.fun-asr-nano.desc": "Chinese, English and Japanese dictation with vocabulary hints.",
+  "voice.livePreview": "Live X-ASR preview",
+  "voice.livePreviewSub":
+    "On direct connections, see Chinese and English as you speak. The selected model writes the final text.",
+  "voice.terms": "Speech vocabulary",
+  "voice.termsSub": "Shared by this Host. Enter one term per line. Add = and a pronunciation for offline reading.",
+  "voice.termsInvalid": "Use up to 48 unique terms, each up to 48 characters. Check the spelling and punctuation.",
+  "voice.defaults": "Restore defaults",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Ultra-fast Chinese, English, Cantonese, Japanese and Korean speech with automatic punctuation.",

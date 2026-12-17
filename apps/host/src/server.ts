@@ -59,6 +59,7 @@ import {
   canMaintainHost,
   DataPortabilityRoutes,
   type DeviceGrant,
+  DictationChunk,
   DirectIceBatch,
   DirectOffer,
   decodeTerminalClientPacket,
@@ -66,6 +67,7 @@ import {
   ExecutorId,
   encodeTerminalDataPacket,
   encodeTerminalExitPacket,
+  extendedSttModel,
   FileCreateInput,
   FileRenameInput,
   FileWriteInput,
@@ -91,6 +93,7 @@ import {
   isLoopbackHostname,
   LibrarySyncKind,
   LibraryTarget,
+  type LocalVoiceStatus,
   McpMarketView,
   type McpOAuthStreamEvent,
   NativeImportItemSpec,
@@ -119,6 +122,7 @@ import {
   QWEN_PCM_TYPE,
   RELAY_INITIAL_PROOF,
   RELAY_INITIAL_READ,
+  RELAY_SPEECH_ACCEPT,
   RecentTabEntry,
   RedeemInvite,
   RelayProvisionInput,
@@ -145,10 +149,13 @@ import {
   UsageRoutes,
   UserPreferencesDocument,
   UserPreferencesPatch,
+  VOICE_CATALOG_ACCEPT,
+  type VoiceConfig,
   VoiceConfigUpdate,
   VoiceDownloadMirror,
   VoiceRoutes,
   VoiceSynthesizeRequest,
+  type VoiceTranscribeResult,
   type WorkspaceChangesStreamEvent,
   type WorktreeDiscoveryStreamEvent,
 } from "@ramulus/core";
@@ -9015,16 +9022,33 @@ export function createApp(
       background: record.background === true,
     };
   };
+  // Older SDKs validate model IDs with a closed enum. Keep their response shape usable.
+  const extendedVoice = (c: Context<HostEnv>) => c.req.header("accept")?.includes(VOICE_CATALOG_ACCEPT);
+  const voiceConfigFor = (c: Context<HostEnv>, config: VoiceConfig) => {
+    const { terms, ...rest } = config;
+    return {
+      ...rest,
+      ...(extendedVoice(c) && !requireVoiceAdmin(c) ? { terms } : {}),
+      activeModelId: !extendedVoice(c) && extendedSttModel(config.activeModelId) ? null : config.activeModelId,
+    };
+  };
+  const voiceStatusFor = (c: Context<HostEnv>, status: LocalVoiceStatus) => ({
+    ...status,
+    config: voiceConfigFor(c, status.config),
+    models: extendedVoice(c) ? status.models : status.models.filter((m) => !extendedSttModel(m.id)),
+  });
+  const transcriptionFor = (c: Context<HostEnv>, result: VoiceTranscribeResult) =>
+    !extendedVoice(c) && extendedSttModel(result.modelId) ? { ...result, modelId: null } : result;
   app.get(VoiceRoutes.status, (c) => {
     c.header("cache-control", "no-store");
-    return c.json(host.voice.getStatus());
+    return c.json(voiceStatusFor(c, host.voice.getStatus()));
   });
   app.put(VoiceRoutes.config, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const denied = requireVoiceAdmin(c);
     if (denied) return denied;
     const parsed = VoiceConfigUpdate.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "invalid", formatZodIssue(parsed.error, "Invalid voice config"));
-    return c.json(host.voice.updateConfig(parsed.data));
+    return c.json(voiceConfigFor(c, host.voice.updateConfig(parsed.data)));
   });
   app.post(VoiceRoutes.installRuntime, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const denied = requireVoiceAdmin(c);
@@ -9051,7 +9075,8 @@ export function createApp(
   app.delete("/api/voice/models/:id", (c) => {
     const denied = requireVoiceAdmin(c);
     if (denied) return denied;
-    return c.json(host.voice.deleteModel(c.req.param("id")));
+    const { deleted, status } = host.voice.deleteModel(c.req.param("id"));
+    return c.json({ deleted, status: voiceStatusFor(c, status) });
   });
   app.post("/api/voice/tts-models/:id/download", limitBody(CONTROL_BODY_BYTES), async (c) => {
     const denied = requireVoiceAdmin(c);
@@ -9067,7 +9092,8 @@ export function createApp(
   app.delete("/api/voice/tts-models/:id", (c) => {
     const denied = requireVoiceAdmin(c);
     if (denied) return denied;
-    return c.json(host.voice.deleteTtsModel(c.req.param("id")));
+    const { deleted, status } = host.voice.deleteTtsModel(c.req.param("id"));
+    return c.json({ deleted, status: voiceStatusFor(c, status) });
   });
   app.post(VoiceRoutes.synthesize, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const accessInfo = c.get("access");
@@ -9094,7 +9120,11 @@ export function createApp(
         },
       });
     }
-    const synthesized = await host.voice.synthesizeSpeech(parsed.data, c.req.raw.signal);
+    const synthesized = await host.voice.synthesizeSpeech(
+      parsed.data,
+      c.req.raw.signal,
+      c.req.header("accept") === RELAY_SPEECH_ACCEPT,
+    );
     return new Response(new Uint8Array(synthesized.bytes), {
       status: 200,
       headers: {
@@ -9116,6 +9146,15 @@ export function createApp(
     }
     return null;
   };
+  app.post(VoiceRoutes.preview, limitBody(260000), async (c) => {
+    const denied = requireTranscription(c);
+    if (denied) return denied;
+    const parsed = DictationChunk.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "invalid", "Invalid preview audio");
+    const text = await host.voice.previewDictation(grantOf(c)?.id ?? "local", parsed.data, c.req.raw.signal);
+    c.header("cache-control", "no-store");
+    return c.json({ text });
+  });
   app.post(VoiceRoutes.prepare, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const denied = requireTranscription(c);
     if (denied) return denied;
@@ -9138,7 +9177,7 @@ export function createApp(
         language,
         signal: c.req.raw.signal,
       });
-      return c.json(result);
+      return c.json(transcriptionFor(c, result));
     }
     const body = z
       .object({
@@ -9157,7 +9196,7 @@ export function createApp(
       language: body.data.language,
       signal: c.req.raw.signal,
     });
-    return c.json(result);
+    return c.json(transcriptionFor(c, result));
   });
   // ── Aggregate Usage, Cost & Quota Analytics ──
   function requireUsageRead(c: Context<HostEnv>) {

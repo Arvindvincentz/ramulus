@@ -52,6 +52,8 @@ Voice contracts cover Host models for local offline speech-to-text (`VoiceSttPro
 
 Hosts can advertise `LocalVoiceStatus.incrementalDictation`. Clients that see this flag can call `VoiceRoutes.prepare` before sending speech segments. A missing flag keeps single-upload dictation available with older Hosts.
 
+`VoiceConfig.terms` is a Host vocabulary of up to 48 unique terms with optional pronunciations. A missing value uses developer presets. An explicit empty list stays empty. `LocalVoiceStatus.livePreviewReady` advertises the managed X-ASR bridge. Clients negotiate the extended model catalog with `VOICE_CATALOG_ACCEPT` so older SDKs can still parse status and results.
+
 `VoiceConfig` supplies defaults when loading settings. `VoiceConfigUpdate` carries only the fields being changed, so adjusting a playback preference preserves the active transcription model.
 
 The Host advertises supported offline TTS models in `LocalVoiceStatus.ttsModels`. Qwen CustomVoice uses a named speaker from the shared preset list and an optional delivery instruction saved in the Host voice configuration. The opt-in keep-warm preference applies while Qwen is the selected, enabled local model. The Qwen streaming media type specifies mono signed 16-bit network-order samples at 24 kHz.

@@ -31,6 +31,20 @@ describe("LocalVoiceManager remote-safe downloads & transcription", () => {
     return dir;
   }
 
+  it("prefills only missing vocabularies and persists an intentional clear", async () => {
+    const repo = createFakeRepo();
+    const modelsDir = makeModelsDir();
+    const manager = new LocalVoiceManager({ repo, modelsDir });
+    expect(manager.getConfig().terms).toContainEqual({ term: "Ramulus" });
+    manager.updateConfig({ terms: [] });
+    manager.updateConfig({ language: "zh" });
+    await manager.close();
+    const reopened = new LocalVoiceManager({ repo, modelsDir });
+    expect(reopened.getConfig().terms).toEqual([]);
+    expect(() => reopened.updateConfig({ terms: [{ term: "pnpm" }, { term: "PNPM" }] })).toThrow();
+    await reopened.close();
+  });
+
   it("starts STT model and Sherpa runtime downloads in the background immediately (Relay/tunnel-safe)", async () => {
     const modelsDir = makeModelsDir();
     let releaseDownload!: () => void;
