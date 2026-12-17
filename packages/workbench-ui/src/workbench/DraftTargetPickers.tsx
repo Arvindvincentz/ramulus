@@ -23,6 +23,7 @@ import {
 import { ShellContext, useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
+import { useWorkspaceGitBranches } from "./model/worktree-telemetry.ts";
 import { useListScrollFade } from "./use-list-scroll-fade.ts";
 
 const WS_SEARCH_THRESHOLD = 5;
@@ -1099,7 +1100,133 @@ export function DraftTargetBar({
 export interface DraftWorktreeState {
   mode: "current" | "new";
   branch: string;
+  baseRef: string | null;
   carry: "none" | "copy" | "move";
+}
+
+function WorktreeBaseOptions({
+  workspace,
+  selected,
+  select,
+}: {
+  workspace: Workspace;
+  selected: string;
+  select: (ref: string) => void;
+}) {
+  const t = useT();
+  const { data, loading, error, refresh } = useWorkspaceGitBranches(workspace);
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(50);
+  const current = workspace.branch ?? "HEAD";
+  const options = useMemo(() => {
+    // Checked-out branches are valid starting points for a *new* branch.
+    const refs = new Set([current]);
+    if (data) {
+      const { defaultBranch, local, remote } = data;
+      if (defaultBranch && local.some((b) => b.name === defaultBranch)) refs.add(defaultBranch);
+      for (const branch of local) refs.add(branch.name);
+      for (const branch of remote) refs.add(branch.name);
+    }
+    const exact = query.trim();
+    const needle = exact.toLowerCase();
+    const matches = [...refs].filter((name) => name.toLowerCase().includes(needle));
+    if (refs.has(exact)) return [exact, ...matches.filter((name) => name !== exact)];
+    return matches;
+  }, [current, data, query]);
+
+  return (
+    <>
+      <div className="input-wrap tpk-search">
+        <Icon name="search" cls="sm" />
+        <input
+          type="search"
+          aria-label={t("wt.pr.baseBranch")}
+          placeholder={t("wt.pr.baseBranch")}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.currentTarget.value);
+            setLimit(50);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && options[0]) {
+              e.preventDefault();
+              select(options[0]);
+            }
+          }}
+        />
+      </div>
+      <div className="wt-base-options">
+        {options.slice(0, limit).map((name) => (
+          <button type="button" key={name} className="mi" aria-pressed={selected === name} onClick={() => select(name)}>
+            <Icon name="branch" cls="sm" />
+            <span className="mono grow">{name}</span>
+            {selected === name ? <Icon name="check" cls="sm" /> : null}
+          </button>
+        ))}
+        {options.length > limit ? (
+          <button type="button" className="mi" onClick={() => setLimit(limit + 50)}>
+            {t("files.showMore", { n: options.length - limit })}
+          </button>
+        ) : null}
+        {error ? (
+          <button type="button" className="mi" onClick={() => void refresh()} data-tip={error}>
+            <Icon name="reset" cls="sm" />
+            {t("common.retry")}
+          </button>
+        ) : loading || !options.length ? (
+          <div className="mi" role="status">
+            {t(loading ? "common.loading" : "composer.trigger.none")}
+          </div>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+export function DraftWorktreeBase({
+  workspace,
+  baseRef,
+  disabled,
+  onChange,
+}: {
+  workspace: Workspace;
+  baseRef: string | null;
+  disabled: boolean;
+  onChange: (ref: string | null) => void;
+}) {
+  const api = useShell();
+  const t = useT();
+  const current = workspace.branch ?? "HEAD";
+  const selected = baseRef ?? current;
+  const label = t("draft.wt.fromHint", { ref: selected });
+  return (
+    <button
+      type="button"
+      className="draft-wt-from"
+      aria-haspopup="dialog"
+      disabled={disabled}
+      data-tip={label}
+      onClick={(e) =>
+        api.overlays.popover(
+          e.currentTarget,
+          (close) => (
+            <WorktreeBaseOptions
+              workspace={workspace}
+              selected={selected}
+              select={(name) => {
+                onChange(name === current ? null : name);
+                close();
+              }}
+            />
+          ),
+          { role: "dialog", cls: "wt-base-pop", align: "end", side: "top", toggle: true },
+        )
+      }
+    >
+      <span className="mono ell">{label}</span>
+      <Icon name="down" cls="xs" />
+    </button>
+  );
 }
 
 function DraftWorktreePopover({
@@ -1124,11 +1251,9 @@ function DraftWorktreePopover({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const commit = (patch: Partial<DraftWorktreeState>) => {
-    setSt((prev) => {
-      const next = { ...prev, ...patch };
-      onChange(next);
-      return next;
-    });
+    const next = { ...st, ...patch };
+    setSt(next);
+    onChange(next);
   };
 
   useEffect(() => {
@@ -1144,7 +1269,14 @@ function DraftWorktreePopover({
           <Icon name="branch" cls="xs" />
           <b>{t("draft.wt.new")}</b>
         </span>
-        {ws.branch ? <span className="draft-wt-from mono">{t("draft.wt.fromHint", { ref: ws.branch })}</span> : null}
+        {st.mode === "new" ? (
+          <DraftWorktreeBase
+            workspace={ws}
+            baseRef={st.baseRef}
+            disabled={disabled}
+            onChange={(baseRef) => commit({ baseRef })}
+          />
+        ) : null}
       </div>
 
       <fieldset className="seg wt-pop-mode" aria-label={t("draft.wt.new")}>
@@ -1173,6 +1305,7 @@ function DraftWorktreePopover({
             type="text"
             className="input sm mono wt-pop-branch"
             value={st.branch}
+            aria-label={t("wt.wizard.branch")}
             placeholder={t("draft.wt.branchPlaceholder")}
             disabled={disabled}
             onChange={(e) => commit({ branch: e.currentTarget.value })}
@@ -1258,7 +1391,7 @@ export function DraftTrayActions({
   const openWorktreePopover = (anchor: HTMLElement) => {
     if (disabled || !onChangeWorktree) return;
     triggerHaptic(api.platform, api.ui, "selection");
-    const cur = latestWtRef.current.worktreeState ?? { mode: "current", branch: "", carry: "none" };
+    const cur = latestWtRef.current.worktreeState ?? { mode: "current", branch: "", baseRef: null, carry: "none" };
     api.overlays.popover(
       anchor,
       (close) => (

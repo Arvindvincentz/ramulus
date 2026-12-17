@@ -1,13 +1,19 @@
-import type { HostSourceSummary } from "@ramulus/client";
-import type { Agent, Host, Project, Workspace } from "@ramulus/core";
+import { createHostStore, type HostSourceSummary } from "@ramulus/client";
+import { type Agent, GitBranchListResult, type Host, type Project, type Workspace } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../i18n.tsx";
+import { createFixtureClient } from "../fixtures/index.ts";
+import { HostProvider } from "../host.tsx";
+import { I18nProvider, useT } from "../i18n.tsx";
+import { webPlatform } from "../platform.ts";
+import { createShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
-import { createUiStore } from "../state/ui-store.ts";
+import { activeKey, createGroup } from "../state/layout.ts";
+import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
+import { createWorkbenchActions } from "./actions.tsx";
 import {
   buildProjectSummaries,
   buildWorkspaceTargetSections,
@@ -17,6 +23,8 @@ import {
   orderProjectWorkspaces,
   pickDefaultWorkspaceForProject,
 } from "./DraftTargetPickers.tsx";
+import { workbenchDest } from "./index.tsx";
+import { NewAgentDraft } from "./NewAgent.tsx";
 
 afterEach(() => cleanup());
 
@@ -516,7 +524,7 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
 
     function TrayInner() {
       const overlays = useOverlays();
-      const [wt, setWt] = useState<DraftWorktreeState>({ mode: "current", branch: "", carry: "none" });
+      const [wt, setWt] = useState<DraftWorktreeState>({ mode: "current", branch: "", baseRef: null, carry: "none" });
       const [ui] = useState(() => createUiStore(null));
       return (
         <ShellContext.Provider value={{ overlays, ui, host: { client: {} } } as never}>
@@ -554,7 +562,108 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
 
     // Explicitly selecting "New Worktree" inside the popover activates it
     fireEvent.click(within(pop!).getByRole("button", { name: "New Worktree" }));
-    expect(onChangeWorktree).toHaveBeenCalledWith({ mode: "new", branch: "", carry: "none" });
+    expect(onChangeWorktree).toHaveBeenCalledWith({ mode: "new", branch: "", baseRef: null, carry: "none" });
     expect(wtBtn.getAttribute("aria-pressed")).toBe("true");
   });
+
+  it.each(["main", "origin/main", null])(
+    "sends the selected worktree base %s independently of the new branch",
+    async (baseRef) => {
+      const client = createFixtureClient({ script: false, latencyMs: 0 });
+      const current = "rebuild-desktop-renderer";
+      const branches = vi.fn(async () =>
+        GitBranchListResult.parse({
+          current,
+          defaultBranch: "main",
+          local: [
+            { name: current, current: true },
+            { name: "main", worktreePath: "/repo" },
+          ],
+          remote: [{ name: "origin/main", isRemote: true }],
+        }),
+      );
+      client.gitBranches = branches;
+      const command = vi.spyOn(client, "command");
+      const host = createHostStore(client);
+      const ui = createUiStore(null);
+      const i18n = createI18n("en");
+      const tabKey = "new:w-renderer:base";
+      ui.getState().set(() => ({
+        ws: "w-renderer",
+        groups: { "workbench@w-renderer": createGroup([tabKey]) },
+        drafts: { [tabKey]: "Check branch" },
+      }));
+      function Draft() {
+        const api = createShellApi({
+          ui,
+          host,
+          overlays: useOverlays(),
+          platform: webPlatform(),
+          actions: createWorkbenchActions,
+          dests: { workbench: workbenchDest() } as never,
+          t: useT(),
+        });
+        return (
+          <ShellContext.Provider value={api}>
+            <NewAgentDraft tabKey={tabKey} />
+            <OverlayLayer />
+          </ShellContext.Provider>
+        );
+      }
+      try {
+        host.start();
+        await waitFor(() => expect(host.getState().connection).toBe("live"));
+        render(
+          <I18nProvider i18n={i18n}>
+            <HostProvider store={host}>
+              <UiContext.Provider value={ui}>
+                <OverlayProvider>
+                  <Draft />
+                </OverlayProvider>
+              </UiContext.Provider>
+            </HostProvider>
+          </I18nProvider>,
+        );
+        fireEvent.click(screen.getByRole("button", { name: "New Worktree" }));
+        const pop = within(document.querySelector<HTMLElement>(".wt-draft-pop")!);
+        fireEvent.click(pop.getByRole("button", { name: "New Worktree" }));
+        fireEvent.change(pop.getByRole("textbox", { name: "New branch name" }), { target: { value: "feat/check" } });
+        expect(branches).not.toHaveBeenCalled();
+        if (baseRef) {
+          fireEvent.click(pop.getByRole("button", { name: `From ${current}` }));
+          const search = await screen.findByRole("searchbox", { name: "Base branch" });
+          fireEvent.change(search, { target: { value: "missing" } });
+          expect(await screen.findByText("No matches")).toBeTruthy();
+          fireEvent.change(search, { target: { value: "main" } });
+          fireEvent.click(await screen.findByRole("button", { name: baseRef }));
+          expect(branches).toHaveBeenCalledTimes(1);
+          expect(pop.getByRole("button", { name: `From ${baseRef}` })).toBeTruthy();
+        }
+        fireEvent.click(pop.getByRole("button", { name: "Done" }));
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+        await waitFor(() =>
+          expect(command.mock.calls.find(([type]) => type === "worktree.create")?.[1]).toMatchObject({
+            sourceWorkspaceId: "w-renderer",
+            baseRef: baseRef ?? current,
+            branch: "feat/check",
+            createBranch: true,
+          }),
+        );
+        await waitFor(() =>
+          expect(command.mock.calls.find(([type]) => type === "agent.create")?.[1]).toMatchObject({
+            workspaceId: expect.stringMatching(/^w-wt/),
+          }),
+        );
+        await waitFor(() => {
+          const { groups, ws } = ui.getState();
+          const group = groups[`workbench@${ws}`];
+          expect(group && activeKey(group)).toMatch(/^agent:/);
+        });
+      } finally {
+        ui.dispose();
+        host.stop();
+        client.dispose();
+      }
+    },
+  );
 });

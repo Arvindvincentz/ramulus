@@ -9581,7 +9581,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "draft.wt.carryLabel": "Uncommitted edits",
   "draft.wt.toggleTip": "Start this session in an isolated Git worktree branch",
   "draft.wt.toggleActiveTip": "Isolated worktree enabled — click to return to current workspace",
-  "draft.wt.branchPlaceholder": "Branch name (leave blank to auto-name from prompt)",
+  "draft.wt.branchPlaceholder": "New branch (auto-named if blank)",
   "draft.wt.fromHint": "From {ref}",
   "draft.wt.carryClean": "Clean tree",
   "draft.wt.carryCopy": "Copy edits",

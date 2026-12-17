@@ -1101,20 +1101,53 @@
   box-shadow: var(--elevation-raised);
   animation: orch-quick-in 180ms var(--ease-expo) both;
 }
-.draft-wt-ic {
-  color: var(--brand-accent);
-  flex: none;
-}
 .draft-wt-branch {
-  flex: 1 1 200px;
-  min-width: 160px;
+  flex: 1 1 270px;
+  min-width: 0;
 }
 .draft-wt-from {
-  font-size: var(--text-micro);
-  color: var(--secondary);
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  font-size: var(--text-caption);
+  color: var(--text);
+  padding: 4px 10px;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--text) 5%, transparent);
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+.draft-wt-from .i {
+  color: var(--secondary);
+  flex: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .draft-wt-from:hover {
+    background: var(--hover);
+  }
+}
+.wt-base-options {
+  max-height: min(300px, calc(var(--vp-h) * 0.44));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.wt-base-options .mono {
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-size: var(--text-caption);
+}
+.wt-base-options .mi[aria-pressed="true"] {
+  color: var(--brand-accent);
+  background: var(--hover);
+}
+@media (pointer: coarse) {
+  .draft-wt-from,
+  .wt-base-options .mi,
+  .wt-base-pop .tpk-search {
+    min-height: 44px;
+  }
 }
 .draft-wt-carry {
   border-radius: var(--radius-pill);

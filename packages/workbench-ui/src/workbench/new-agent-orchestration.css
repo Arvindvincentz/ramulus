@@ -252,6 +252,7 @@
 }
 .wt-pop-title {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   font-size: var(--text-caption);
