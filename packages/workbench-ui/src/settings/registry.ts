@@ -710,6 +710,13 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
     keywords: LANGUAGE_SEARCH_KEYWORDS,
   },
   {
+    id: "general.webLinks",
+    page: "general",
+    label: "set.general.webLinks",
+    scope: "device",
+    keywords: ["browser", "link", "external", "internal", "url", "浏览器", "外部", "内置", "链接", "localhost"],
+  },
+  {
     id: "general.openMode",
     page: "general",
     label: "set.general.openMode",

@@ -33,6 +33,7 @@ import { compactActivity } from "./CompanionActivityLabel.tsx";
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import { CompanionComposer } from "./CompanionComposer.tsx";
 import { CompanionList } from "./CompanionList.tsx";
+import { CompanionMattersView, matterBody } from "./CompanionMattersView.tsx";
 import { CompanionPanel } from "./CompanionPanel.tsx";
 import { CompanionSettingsView } from "./CompanionSettingsView.tsx";
 import { CompanionStream } from "./CompanionStream.tsx";
@@ -126,6 +127,53 @@ function mountWithShell(
 
   return { ...utils, host, ui, fixture, go, openTab, openExternal, setRight, openSettings };
 }
+
+describe("Companion note ownership", () => {
+  it("keeps the body, including user dividers, and removes only the generated header", () => {
+    const body = "# One\n\n---\n\nTwo\n";
+    expect(matterBody(`---\nid: "1"\nslug: "a"\ntitle: "Original"\n---\n\n${body}`)).toBe(body);
+    expect(matterBody(body)).toBe(body);
+  });
+
+  it("keeps an edit pinned across both kinds of navigation, without retargeting the talk draft", async () => {
+    const { ui, host, container } = mountWithShell(() => <CompanionMattersView />);
+    ui.getState().set(() => ({
+      dest: "companion",
+      companionView: "matters",
+      companionTalkTargets: { "companion-ramulus": "release-readiness" },
+    }));
+    await waitFor(() => expect(host.getState().connection).toBe("live"));
+    const edit = await screen.findByRole("button", { name: "编辑" }, { timeout: 5000 });
+    const update = vi.spyOn(host, "command");
+    fireEvent.click(edit);
+    const area = () => container.querySelector<HTMLTextAreaElement>(".companion-note-editor textarea");
+    const choices = () => container.querySelectorAll<HTMLButtonElement>(".companion-matter-item");
+    fireEvent.change(area()!, { target: { value: "Only for A" } });
+    fireEvent.click(choices()[0]!);
+    expect(area()?.value).toBe("Only for A");
+    fireEvent.click(choices()[1]!);
+    expect(area()).toBeNull();
+    expect(ui.getState().companionTalkTargets["companion-ramulus"]).toBe("release-readiness");
+    expect(update).not.toHaveBeenCalledWith("companion.matter.update", expect.anything(), expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "已归档" }));
+    expect(area()).toBeNull();
+    await act(async () => ui.getState().set(() => ({ matterPreview: { "companion-ramulus": "release-readiness" } })));
+    await waitFor(() => expect(area()?.value).toBe("Only for A"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "保存" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(container.querySelector(".companion-matter-md-box")?.textContent).toContain("Only for A"),
+    );
+    const writes = update.mock.calls.filter(([type]) => type === "companion.matter.update");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.[1]).toMatchObject({
+      matterId: host.getState().companionMatters?.["companion-ramulus"]?.find((m) => m.slug === "release-readiness")
+        ?.matterId,
+      notes: "Only for A",
+      expectedVersion: expect.any(String),
+    });
+  });
+});
 
 describe("Companion executor settings", () => {
   it("saves a worker model independently and restores its inherited selection", async () => {
@@ -542,7 +590,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     // TopActions open Look Studio and Settings as real Companion Stage tabs.
     const studioBtn = screen.getAllByRole("button", { name: "形象工坊" })[0]!;
     fireEvent.click(studioBtn);
-    expect(ctx.openTab).toHaveBeenCalledWith("companion-studio:companion-ramulus", { dest: "companion" });
+    expect(ctx.openTab).toHaveBeenCalledWith("companion-studio:companion-ramulus", { dest: "companion", beside: true });
 
     // Extra details use the Overview stack rather than adding more tabs.
     expect(companionDestination.right?.tabs.map((tab) => tab.id)).toEqual(["overview", "work", "files"]);
@@ -1173,13 +1221,15 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / 1.2s recon
               createdAt: Date.now(),
               updatedAt: Date.now(),
             }}
-            stageContext={{
-              key: "file:w-1:README.md",
-              tabKey: "file:w-1:README.md",
-              label: "README.md",
-              icon: "file",
-              ref: { kind: "file", workspaceId: "w-1", path: "README.md" },
-            }}
+            stageContexts={[
+              {
+                key: "file:w-1:README.md",
+                tabKey: "file:w-1:README.md",
+                label: "README.md",
+                icon: "file",
+                ref: { kind: "file", workspaceId: "w-1", path: "README.md" },
+              },
+            ]}
             isEmpty={isEmpty}
             draft={{
               companionId: companion.companionId,

@@ -8,6 +8,8 @@ export interface PaneNode {
   act: number;
   /** A manually arranged pane accepts content in place and survives its last tab closing. */
   keepEmpty?: true;
+  /** Created by smart opening. Explicit splits never acquire this role. */
+  auxiliary?: true;
 }
 interface SplitNode {
   kind: "split";
@@ -68,6 +70,7 @@ export function restoreGroup(raw: unknown): Group | null {
       typeof selected === "string" && selected ? tabs.indexOf(selected) : Math.max(0, Math.min(index, tabs.length - 1));
     const pane: PaneNode = { kind: "pane", id: uniqueId(node.id), tabs, act };
     if (node.keepEmpty === true) pane.keepEmpty = true;
+    else if (node.auxiliary === true) pane.auxiliary = true;
     return pane;
   }
 
@@ -314,14 +317,25 @@ export function splitWith(
   side: Side,
   targetId: string,
   newId: NewId,
-  { fill, keepSource = false, fromId }: { fill?: Fill | undefined; keepSource?: boolean; fromId?: string | null } = {},
+  {
+    fill,
+    keepSource = false,
+    fromId,
+    auxiliary,
+  }: { fill?: Fill | undefined; keepSource?: boolean; fromId?: string | null; auxiliary?: boolean } = {},
 ): Group {
   const target = findPane(g, targetId);
   if (!target) return g;
   const from = keepSource ? null : fromId ? findPane(g, fromId) : paneOfKey(g, key);
   const next = from && from.id !== targetId ? withPane(g, from.id, (p) => removeFrom(p, key)) : g;
   const cleanTarget = from?.id === targetId ? removeFrom(target, key) : target;
-  const fresh: PaneNode = { kind: "pane", id: newId("p"), tabs: [key], act: 0 };
+  const fresh: PaneNode = {
+    kind: "pane",
+    id: newId("p"),
+    tabs: [key],
+    act: 0,
+    ...(auxiliary ? { auxiliary: true } : {}),
+  };
   return prune(insertPane(next, cleanTarget, fresh, side, newId), fill);
 }
 
@@ -393,6 +407,92 @@ export function closePane(g: Group, paneId: string, fill?: Fill): { group: Group
     ),
     closed: p.tabs,
   };
+}
+
+export const PANE_PAIR_WIDTH = 606;
+export const STACK_HEIGHT = 740;
+
+/** Pure, reversible rendering projection. The saved tree (including every divider ratio)
+ * remains authoritative for tab actions and is shown again as soon as it fits. */
+export function fitStage(group: Group, width: number, height: number, lastFocus: ReadonlyMap<string, string>) {
+  const folded = new Map<string, PaneNode[]>();
+  const project = (node: LayoutNode, w: number, h: number): LayoutNode => {
+    if (node.kind === "pane") return node;
+    const vertical = node.dir === "col" || (w < PANE_PAIR_WIDTH && h >= STACK_HEIGHT);
+    const span = vertical ? h : w;
+    const minimum = vertical ? 240 : 300;
+    const edit = activeKey(group);
+    const immersive = node === group.root && w < 880 && !!edit && /^companion-(settings|studio):/.test(edit);
+    if (span < 2 * minimum + 6 || immersive) {
+      const leaves = panes(node);
+      const shown =
+        leaves.find((p) => p.id === group.focus) ??
+        leaves.find((p) => p.id === lastFocus.get(node.id)) ??
+        focusedPane({ root: node, focus: group.focus });
+      folded.set(
+        shown.id,
+        leaves.filter((p) => p !== shown),
+      );
+      return shown;
+    }
+    const available = span - 6;
+    const minA = !vertical && node.a.kind === "split" && node.a.dir === "row" ? PANE_PAIR_WIDTH : minimum;
+    const minB = !vertical && node.b.kind === "split" && node.b.dir === "row" ? PANE_PAIR_WIDTH : minimum;
+    const fits = available >= minA + minB;
+    const first = Math.max(
+      fits ? minA : minimum,
+      Math.min(available - (fits ? minB : minimum), available * node.ratio),
+    );
+    const a = project(node.a, vertical ? w : first, vertical ? first : h);
+    const b = project(node.b, vertical ? w : available - first, vertical ? available - first : h);
+    return { ...node, dir: vertical ? "col" : "row", ratio: first / available, a, b };
+  };
+  const root = width && height ? project(group.root, width, height) : group.root;
+  return { root, folded };
+}
+
+/** Collapse is a layout operation. Move the tabs without visiting close guards or draft stashes. */
+export function mergePane(g: Group, id: string): Group {
+  const source = findPane(g, id);
+  const sibling = siblingOf(g, id);
+  if (!source || !sibling) return g;
+  const next = closePane(g, id).group;
+  return withPane({ ...next, focus: sibling }, sibling, (p) => {
+    const tabs = [...new Set([...p.tabs, ...source.tabs])];
+    return { ...p, tabs, act: p.tabs.length ? p.act : Math.min(source.act, Math.max(0, tabs.length - 1)) };
+  });
+}
+
+/** Reinsert removed views without replacing later layout or focus changes. */
+export function undoTabRemoval(current: Group, before: Group, after: Group): Group {
+  if (current === after) return before;
+  let result = current;
+  for (const original of panes(before.root)) {
+    const retained = findPane(after, original.id);
+    const removed = original.tabs.filter((key) => !retained?.tabs.includes(key) && !allKeys(result).includes(key));
+    if (!removed.length) continue;
+    const target = findPane(result, original.id);
+    if (target) {
+      result = withPane(result, target.id, (p) => ({ ...p, tabs: [...p.tabs, ...removed] }));
+      continue;
+    }
+    const parent = parentOf(before.root, original.id);
+    const sibling = siblingOf(before, original.id);
+    const anchor = (sibling && findPane(result, sibling)) || focusedPane(result);
+    if (!parent) {
+      result = withPane(result, anchor.id, (p) => ({ ...p, tabs: [...p.tabs, ...removed] }));
+      continue;
+    }
+    const restored = {
+      ...original,
+      tabs: removed,
+      act: Math.max(0, removed.indexOf(original.tabs[original.act] ?? "")),
+    };
+    const split =
+      parent.a.id === original.id ? { ...parent, a: restored, b: anchor } : { ...parent, a: anchor, b: restored };
+    result = { ...result, root: replaceNode(result.root, anchor.id, split) };
+  }
+  return result;
 }
 
 export function setRatio(g: Group, splitId: string, ratio: number): Group {

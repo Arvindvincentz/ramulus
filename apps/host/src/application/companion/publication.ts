@@ -31,6 +31,7 @@ import {
   assertCompanionPathContained,
   atomicWriteText,
   companionArtifactsDir,
+  companionFileVersion,
   companionTurnOutputDir,
   isPathInside,
 } from "./workspace-sync.ts";
@@ -556,6 +557,12 @@ export class CompanionPublicationService {
     };
 
     const mdTarget = assertCompanionPathContained(companion.workspacePath, next.fileRelPath, { allowMissing: true });
+    if (
+      cmd.expectedVersion !== undefined &&
+      (!existsSync(mdTarget.absPath) || companionFileVersion(readFileSync(mdTarget.absPath)) !== cmd.expectedVersion)
+    ) {
+      throw new CommandError("conflict", "Matter notes changed since this edit started.");
+    }
     let body = cmd.notes;
     if (body === undefined && existsSync(mdTarget.absPath)) {
       body = parseMatterMd(readFileSync(mdTarget.absPath, "utf8")).body;

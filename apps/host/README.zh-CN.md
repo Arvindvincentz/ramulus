@@ -151,6 +151,8 @@ Agent 权限偏好保存在 Host SQLite 中，通过快照和 `host.permissions.
 
 ## 命令与恢复语义
 
+更新伙伴事项时，Host 在替换文件前将可选的 `expectedVersion` 与当前 `MATTER.md` 的指纹对比。发生冲突时，重新读取最新文件并核对本地草稿。元数据文件头由 Host 生成。升级时已有文件保持原样。若要防止旧稿覆盖新内容，请使用配套版本的 Host 与工作台。
+
 Host 将每条命令回执保存在对应的 `commandId` 下，并与原始调用身份及归一化负载绑定。响应丢失后，可使用原始身份向原 Host 查询 `GET /api/receipts/:id`；匹配的操作者亦可查看已存储的设备回执。显式重试必须沿用原始 `commandId` 与原始负载。对于本地变更，状态、事件与回执在同一事务内原子提交；对于原生外部操作，Host 会在发起效果前先预留 `commandId`，一旦结果未明便记录 `outcome_unknown` 回执以保留未决事实。读模型展示元数据（`Assignment.blockerDetail`、`ComputerTarget`、`Agent.pendingNativeTitle` 与 Companion 流式阶段预览）及持久化的 Companion 配置记录（`CompanionInstanceConfig`、`HostCompanionDefaults`）在写入与 SQLite 读取两侧均会归一化，使超长或跨版本演进的历史行自愈而不破坏快照、轮次派发或 SSE 流。生成的 CLI 垫片（`<dataDir>/bin/ramulus` 与用户安装的 `ramulus` 垫片）在运行时动态解析 Node.js（依次尝试 `RAMULUS_NODE_BIN` -> `PATH` -> 稳定的非版本号工具链符号链接 -> 打包 Electron 回退），避免硬编码绑定特定版本的安装路径。
 
 ## 运行时容错与自愈

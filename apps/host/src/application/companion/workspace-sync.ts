@@ -252,6 +252,10 @@ interface StatCachedText {
   mtimeMs: number;
 }
 
+export function companionFileVersion(bytes: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex").slice(0, 24)}`;
+}
+
 export class CompanionWorkspaceSyncService {
   private readonly repo: Pick<CommandStore, "library" | "libraryEntryRevision">;
   private readonly dataDir: string;
@@ -934,7 +938,7 @@ export class CompanionWorkspaceSyncService {
     const slice = truncated ? buf.subarray(0, MAX_READ_FILE_BYTES) : buf;
     const isBinary = slice.includes(0);
     const text = isBinary ? null : slice.toString("utf8");
-    const version = `sha256:${createHash("sha256").update(slice).digest("hex").slice(0, 24)}`;
+    const version = companionFileVersion(slice);
     return {
       kind: "file",
       path: checked.relPath,

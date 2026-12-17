@@ -71,6 +71,23 @@
   }
 }
 
+/* A split can be much shorter than the viewport. Let the choices scroll
+   inside their existing stage so a long question never displaces the editor. */
+.grp[data-multi="true"] .conv > .dock:has(.qdock) {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  & > .dock-in {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    & .composer {
+      flex: none;
+    }
+  }
+}
+
 /* The header stays in place while the answer changes below it. */
 .qdock-top {
   display: flex;

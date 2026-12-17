@@ -288,6 +288,7 @@ export function useStageSplitCapability(): StageSplitCapability {
 }
 
 export interface SeatInput {
+  split?: boolean;
   sbw: number;
   rbw: number;
   /** Persisted user intent for the left sidebar on dock-capable viewports. */
@@ -485,12 +486,13 @@ export function computeSeats(w: number, h: number, o: SeatInput): Seats {
   const railW = o.railVisible === false ? 0 : RAIL;
   const avail = Math.max(0, w - railW);
 
-  if (tier === "medium-dock") {
+  const comfort = o.split ? 632 : STAGE_COMFORT;
+  if (tier === "medium-dock" || (o.split && wantLeft && wantRight && avail < SB_FLOOR + RB_FLOOR + comfort)) {
     const rightDocked = wantRight && (!wantLeft || priority === "right");
     const leftDocked = wantLeft && !rightDocked;
     // Gently yield preferred sidebar width toward floors so the reading stage stays generous when zoomed or narrow.
-    const maxSingleLeft = Math.max(SB_FLOOR, avail - STAGE_COMFORT);
-    const maxSingleRight = Math.max(RB_FLOOR, avail - STAGE_COMFORT);
+    const maxSingleLeft = Math.max(SB_FLOOR, avail - comfort);
+    const maxSingleRight = Math.max(RB_FLOOR, avail - comfort);
     const leftW = leftDocked ? Math.round(Math.max(SB_FLOOR, Math.min(prefLeft, maxSingleLeft))) : 0;
     const rightW = rightDocked ? Math.round(Math.max(RB_FLOOR, Math.min(prefRight, maxSingleRight))) : 0;
     return {
@@ -514,7 +516,7 @@ export function computeSeats(w: number, h: number, o: SeatInput): Seats {
   let rw = rightDocked ? prefRight : 0;
 
   if (leftDocked && rightDocked) {
-    const deficit = lw + rw + STAGE_COMFORT - avail;
+    const deficit = lw + rw + comfort - avail;
     if (deficit > 0) {
       const sbSlack = Math.max(0, lw - SB_FLOOR);
       const rbSlack = Math.max(0, rw - RB_FLOOR);
@@ -533,9 +535,9 @@ export function computeSeats(w: number, h: number, o: SeatInput): Seats {
       rw = Math.max(220, rw - half);
     }
   } else if (leftDocked) {
-    lw = Math.max(SB_FLOOR, Math.min(lw, Math.max(SB_FLOOR, avail - STAGE_COMFORT)));
+    lw = Math.max(SB_FLOOR, Math.min(lw, Math.max(SB_FLOOR, avail - comfort)));
   } else if (rightDocked) {
-    rw = Math.max(RB_FLOOR, Math.min(rw, Math.max(RB_FLOOR, avail - STAGE_COMFORT)));
+    rw = Math.max(RB_FLOOR, Math.min(rw, Math.max(RB_FLOOR, avail - comfort)));
   }
 
   return {

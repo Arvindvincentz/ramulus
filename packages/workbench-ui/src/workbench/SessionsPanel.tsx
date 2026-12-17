@@ -34,6 +34,7 @@ import {
   type RuntimeSessionView,
   sortRuntimeSessions,
 } from "./model/runtime-sessions.ts";
+import { openWebLink } from "./model/web-links.ts";
 
 function serverOriginKey(rawUrl: string | null | undefined): string | null {
   if (!rawUrl) return null;
@@ -63,9 +64,11 @@ const DevServerRow = memo(function DevServerRow({
   server,
   openBrowser,
   onOpen,
+  workspaceId,
   onCopyUrl,
 }: {
   server: BrowserDiscoveredServer;
+  workspaceId: string;
   openBrowser: RuntimeSessionView | null;
   onOpen: (server: BrowserDiscoveredServer, existing: RuntimeSessionView | null) => void;
   onCopyUrl: (url: string) => void;
@@ -95,7 +98,12 @@ const DevServerRow = memo(function DevServerRow({
     .filter((part): part is string => Boolean(part))
     .join(" · ");
 
-  const actionLabel = openBrowser ? t("sessions.focusBrowserUrl") : t("sessions.openBrowserUrl");
+  const external = useUi((s) => s.prefs.webLinks === "external");
+  const actionLabel = external
+    ? t("links.openExternal")
+    : openBrowser
+      ? t("sessions.focusBrowserUrl")
+      : t("sessions.openBrowserUrl");
 
   const handleCopy = () => {
     onCopyUrl(server.url);
@@ -111,6 +119,9 @@ const DevServerRow = memo(function DevServerRow({
         className="sess-dev-main"
         title={`${title} — ${server.url}`}
         aria-label={`${title} (${server.url}) · ${actionLabel}`}
+        data-dev-url={server.url}
+        data-link-ws={workspaceId}
+        data-existing-tab={openBrowser?.tabKey}
         onClick={() => onOpen(server, openBrowser)}
       >
         <span className="sess-dev-ic" data-kind={isApi ? "api" : "web"} aria-hidden="true">
@@ -254,15 +265,18 @@ export const SessionsPanel = memo(function SessionsPanel({ ws, visible = true }:
   const wsBrowsers = useMemo(() => wsSessions.filter((s) => s.kind === "browser"), [wsSessions]);
   const wsComputers = useMemo(() => wsSessions.filter((s) => s.kind === "computer"), [wsSessions]);
 
+  const profileId = useUi((s) => s.browserData.activeProfileId);
   const openBrowserByOrigin = useMemo(() => {
     const map = new Map<string, RuntimeSessionView>();
+    const owner = host.scopeForResource?.(ws.id)?.hostId;
     for (const s of [...wsBrowsers, ...unboundSessions]) {
-      if (s.kind !== "browser" || !s.browser?.url) continue;
+      if (s.kind !== "browser" || !s.browser?.url || s.browser.profileId !== profileId) continue;
+      if (!s.browser.workspaceId && host.scopeForResource?.(s.id)?.hostId !== owner) continue;
       const origin = serverOriginKey(s.browser.url);
       if (origin && !map.has(origin)) map.set(origin, s);
     }
     return map;
-  }, [unboundSessions, wsBrowsers]);
+  }, [host, profileId, unboundSessions, wsBrowsers, ws.id]);
 
   // Group workspace + unbound sessions by owning Agent for the "By Agent" view.
   const agentGrouped = useMemo(() => {
@@ -357,16 +371,14 @@ export const SessionsPanel = memo(function SessionsPanel({ ws, visible = true }:
 
   const openDevServer = useCallback(
     (srv: BrowserDiscoveredServer, existing: RuntimeSessionView | null) => {
-      if (existing) {
-        openSession(existing);
-        return;
-      }
-      api.actions.newBrowser(ws.id, {
-        url: srv.url,
+      openWebLink(api, srv.url, {
+        server: true,
+        existingKey: existing?.tabKey,
+        workspaceId: ws.id,
         name: srv.title || srv.framework || srv.process || `port-${srv.port}`,
       });
     },
-    [api.actions, openSession, ws.id],
+    [api, ws.id],
   );
 
   const copyServerUrl = useCallback(
@@ -560,6 +572,7 @@ export const SessionsPanel = memo(function SessionsPanel({ ws, visible = true }:
     return (
       <DevServerRow
         key={srv.url}
+        workspaceId={ws.id}
         server={srv}
         openBrowser={openBrowser}
         onOpen={openDevServer}

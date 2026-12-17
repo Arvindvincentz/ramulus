@@ -151,6 +151,8 @@ Browser login handoffs survive navigation in the original session. Agents cannot
 
 ## Command and recovery semantics
 
+Companion matter updates compare an optional `expectedVersion` with the current `MATTER.md` fingerprint before replacing the file. On conflict, read the latest file and review the local draft. The Host generates the metadata header. Existing files are left untouched on upgrade. Use matching Host and Workbench versions for stale-write protection.
+
 The Host stores each command receipt under its `commandId` and binds it to the original authority and normalized payload. After a lost response, query `GET /api/receipts/:id` on the original Host using the original authority. A matching operator can also inspect stored device receipts. An explicit retry must use the original ID and payload. For a local mutation, its state, events and receipt commit together. For a native operation, the Host reserves the ID before requesting the effect. An `outcome_unknown` receipt preserves the unresolved effect. Read-model display metadata (`Assignment.blockerDetail`, `ComputerTarget`, `Agent.pendingNativeTitle`, and Companion stream phase previews) and persisted Companion configuration records (`CompanionInstanceConfig` and `HostCompanionDefaults`) are normalized on both write and SQLite read so oversized or schema-evolved historical rows self-heal without breaking snapshots, turn dispatch, or SSE streams. Generated CLI shims (`<dataDir>/bin/ramulus` and user-installed `ramulus` shims) resolve Node.js dynamically at runtime (`RAMULUS_NODE_BIN` -> `PATH` -> stable non-versioned toolchain symlinks -> packaged Electron fallback) instead of hardcoding version-pinned install paths.
 
 ## Runtime fault tolerance and self-healing

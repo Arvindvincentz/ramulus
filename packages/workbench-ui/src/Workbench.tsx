@@ -1476,7 +1476,9 @@ function Root({
           return {
             ...(primaryCompanion ? { selectedCompanionRef: toCompanionRef(primaryCompanion) } : {}),
             companionView: "talk",
-            companionActiveMatterSlug: null,
+            ...(primaryCompanion
+              ? { companionTalkTargets: { ...s.companionTalkTargets, [primaryCompanion.companionId]: null } }
+              : {}),
             ...(nextText !== existing ? { drafts: { ...s.drafts, [companionTarget]: nextText } } : {}),
             ...(imageMat
               ? { draftMaterials: { ...s.draftMaterials, [companionTarget]: [...prevMats, imageMat] } }

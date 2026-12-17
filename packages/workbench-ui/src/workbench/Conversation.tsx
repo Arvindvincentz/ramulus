@@ -659,6 +659,10 @@ function collectLocalFindHits(
   return out;
 }
 
+function linkedDestination(api: ReturnType<typeof useShell>) {
+  return api.ui.getState().dest === "companion" ? ("companion" as const) : ("workbench" as const);
+}
+
 export const Conversation = memo(function Conversation({ agentId, paneId }: { agentId: string; paneId: string }) {
   const api = useShell();
   const t = useT();
@@ -3130,8 +3134,15 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               });
             },
             openDiff: (path, targetWsId) =>
-              api.openTab(diffKey(targetWsId ?? wsId, "unstaged", path), { beside: { paneId } }),
-            openGoalEditor: () => api.openTab(goalKey(agentId), { dest: "workbench", beside: { paneId } }),
+              api.openTab(diffKey(targetWsId ?? wsId, "unstaged", path), {
+                dest: linkedDestination(api),
+                beside: { paneId },
+              }),
+            openGoalEditor: () =>
+              api.openTab(goalKey(agentId), {
+                dest: linkedDestination(api),
+                beside: { paneId },
+              }),
             readToolOutput: (itemId, offset, limit, signal) => {
               if (!api.host.client.readToolOutput) {
                 return Promise.resolve({ itemId, offset, text: "", totalBytes: 0, hasMore: false });
@@ -3375,18 +3386,32 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                 paneId,
               });
             },
-            openAgent: (targetId) => api.openTab(agentKey(targetId), { dest: "workbench", beside: { paneId } }),
+            openAgent: (targetId) =>
+              api.openTab(agentKey(targetId), {
+                dest: linkedDestination(api),
+                beside: { paneId },
+              }),
             openGraph: (coordinationId) =>
-              api.openTab(graphKey(coordinationId), { dest: "workbench", beside: { paneId } }),
+              api.openTab(graphKey(coordinationId), {
+                dest: linkedDestination(api),
+                beside: { paneId },
+              }),
             openWorkspace: (targetWsId) => {
               const targetAgent = api.host
                 .getState()
                 .agents.find((a) => a.workspaceId === targetWsId && !a.archived && !a.parentId);
-              if (targetAgent) api.openTab(agentKey(targetAgent.id), { dest: "workbench", beside: { paneId } });
+              if (targetAgent)
+                api.openTab(agentKey(targetAgent.id), {
+                  dest: linkedDestination(api),
+                  beside: { paneId },
+                });
               else api.actions.newAgent(targetWsId);
             },
             compareWorktree: (baseWsId, targetWsId) => {
-              api.openTab(wtDiffKey(baseWsId, targetWsId), { dest: "workbench", beside: { paneId } });
+              api.openTab(wtDiffKey(baseWsId, targetWsId), {
+                dest: linkedDestination(api),
+                beside: { paneId },
+              });
             },
             openWorktreeDelivery: (targetWsId) => {
               const targetWs = api.host.getState().workspaces.find((w) => w.id === targetWsId);
@@ -3765,7 +3790,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     (sibling: Agent | null, newTab: boolean) => {
       if (!sibling) return;
       if (newTab) {
-        api.openTab(agentKey(sibling.id), { dest: "workbench" });
+        api.openTab(agentKey(sibling.id), { dest: linkedDestination(api) });
       } else {
         api.replaceKey(agentKey(agentId), agentKey(sibling.id));
       }
@@ -4111,7 +4136,11 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                 {
                   label: t("orch.subagent.openParent"),
                   icon: "tree" as const,
-                  run: () => api.openTab(agentKey(parentId), { dest: "workbench", beside: { paneId } }),
+                  run: () =>
+                    api.openTab(agentKey(parentId), {
+                      dest: linkedDestination(api),
+                      beside: { paneId },
+                    }),
                 },
               ];
             })()
@@ -5076,8 +5105,8 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                             className="btn xs"
                             onClick={() =>
                               api.openTab(agentKey(activeWorkerAgentId), {
-                                dest: "workbench",
-                                ...(mobile ? {} : { beside: { paneId } }),
+                                dest: linkedDestination(api),
+                                ...(mobile ? {} : { beside: { paneId, force: true } }),
                               })
                             }
                           >
@@ -5105,7 +5134,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                   <button
                     type="button"
                     className="pill conv-lineage-chip"
-                    onClick={() => api.openTab(agentKey(parent.id), { dest: "workbench", beside: { paneId } })}
+                    onClick={() =>
+                      api.openTab(agentKey(parent.id), {
+                        dest: linkedDestination(api),
+                        beside: { paneId },
+                      })
+                    }
                   >
                     <Icon name={isNativeSubagent ? "child" : "tree"} cls="xs" />
                     <span>
@@ -5183,7 +5217,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                     type="button"
                     className="pill conv-lineage-chip"
                     data-fork-mode={agent.forkMode ?? undefined}
-                    onClick={() => api.openTab(agentKey(forkSrc.id), { beside: { paneId } })}
+                    onClick={() =>
+                      api.openTab(agentKey(forkSrc.id), { dest: linkedDestination(api), beside: { paneId } })
+                    }
                   >
                     <Icon name="branch" cls="xs" />
                     <span>
@@ -5200,7 +5236,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                       key={tr.id}
                       type="button"
                       className="pill conv-lineage-chip conv-lineage-transfer"
-                      onClick={() => api.openTab(agentKey(tr.id), { dest: "workbench", beside: { paneId } })}
+                      onClick={() =>
+                        api.openTab(agentKey(tr.id), {
+                          dest: linkedDestination(api),
+                          beside: { paneId },
+                        })
+                      }
                     >
                       <Icon name="fwd" cls="xs" />
                       <span>{trWs?.branch || tr.title}</span>
@@ -5423,7 +5464,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                   <button
                     type="button"
                     className={`btn sm${parent.attention ? " primary" : ""}`}
-                    onClick={() => api.openTab(agentKey(parent.id), { dest: "workbench", beside: { paneId } })}
+                    onClick={() =>
+                      api.openTab(agentKey(parent.id), { dest: linkedDestination(api), beside: { paneId } })
+                    }
                   >
                     <Icon name="tree" cls="xs" />
                     <span>{t("orch.subagent.openParent")}</span>

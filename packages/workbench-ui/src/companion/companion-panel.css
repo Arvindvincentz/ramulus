@@ -1874,9 +1874,21 @@ button.companion-orow-main:focus-visible {
 }
 
 /* ── CompanionComposer Stage Context & Attached Ref Chips ─────────────────────── */
-.companion-stage-ctx-chip {
+.draft-material.companion-stage-ctx-chip {
+  gap: 5px;
+  padding-inline: 9px;
+  cursor: pointer;
+  border-style: dashed;
+  max-width: 100%;
+
   background: color-mix(in oklab, var(--brand-accent) 9%, var(--raised));
   border-color: color-mix(in oklab, var(--brand-accent) 26%, var(--border));
+}
+
+@media (pointer: coarse) {
+  .draft-material.companion-stage-ctx-chip {
+    min-height: 44px;
+  }
 }
 
 .companion-ctx-chip-tag {

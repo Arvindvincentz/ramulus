@@ -113,7 +113,10 @@ function wsOfKey(key: string, host: HostState, ui?: UiState): string | null {
   if (type === "file" || type === "diff") return wsAndRest(key).ws;
   if (type === "wtdiff") return wtDiffTarget(key).targetWs || wtDiffTarget(key).baseWs || null;
   if (type === "browser")
-    return host.browserSessions?.find((b) => b.id === arg)?.workspaceId ?? (wsAndRest(key).ws || null);
+    return (
+      host.browserSessions?.find((b) => b.id === arg)?.workspaceId ??
+      (arg.includes(":") ? wsAndRest(key).ws || null : null)
+    );
   if (type === "computer") return host.computerSessions?.find((s) => s.id === arg)?.workspaceId ?? null;
   if (type === "term")
     return ui?.terms[arg]?.workspaceId ?? host.terminals?.find((t) => t.id === arg)?.workspaceId ?? null;

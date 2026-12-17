@@ -166,7 +166,7 @@ describe("BrowserView end-to-end interactions", () => {
 
     // Open a new Browser tab via the pane "+" menu
     fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "浏览器" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^浏览器\s+(?:⌥⌘\/|Ctrl\+Alt\+\/)/ }));
     await act(async () => BrowserView.preload());
 
     // Start page shows discovered workspace servers & Import browser data button
@@ -284,7 +284,7 @@ describe("BrowserView end-to-end interactions", () => {
     await waitFor(() => expect(store.getState().connection).toBe("live"));
 
     fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "浏览器" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^浏览器\s+(?:⌥⌘\/|Ctrl\+Alt\+\/)/ }));
     fireEvent.click(await screen.findByRole("button", { name: "导入浏览器数据" }, { timeout: 5000 }));
 
     // Auto-detected browsers & profiles appear as guided option cards
@@ -367,7 +367,7 @@ describe("BrowserView end-to-end interactions", () => {
     await waitFor(() => expect(store.getState().connection).toBe("live"));
 
     fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "浏览器" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^浏览器\s+(?:⌥⌘\/|Ctrl\+Alt\+\/)/ }));
     await waitFor(
       () => {
         const btn = screen.getByRole("button", { name: /127\.0\.0\.1:5173/ });
@@ -724,7 +724,7 @@ describe("BrowserView end-to-end interactions", () => {
 
     // Open a Host-backed Browser tab so Host <-> Renderer sync is active.
     fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "浏览器" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^浏览器\s+(?:⌥⌘\/|Ctrl\+Alt\+\/)/ }));
 
     const omnibox = await waitFor(() => screen.getByRole("combobox", { name: "搜索或输入网址" }) as HTMLInputElement);
 
@@ -1106,7 +1106,7 @@ describe("BrowserView end-to-end interactions", () => {
 
     // Open that browser tab via UI by clicking new browser or opening through Host session list.
     fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "浏览器" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^浏览器\s+(?:⌥⌘\/|Ctrl\+Alt\+\/)/ }));
     const omnibox = await waitFor(() => screen.getByRole("combobox", { name: "搜索或输入网址" }) as HTMLInputElement);
     fireEvent.focus(omnibox);
     fireEvent.change(omnibox, { target: { value: "http://127.0.0.1:5173" } });
@@ -1395,7 +1395,7 @@ describe("BrowserView end-to-end interactions", () => {
 
     // Open a Browser tab in Workbench and navigate so a live <webview> is mounted.
     fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "浏览器" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^浏览器\s+(?:⌥⌘\/|Ctrl\+Alt\+\/)/ }));
     const omnibox = await waitFor(() => screen.getByRole("combobox", { name: "搜索或输入网址" }) as HTMLInputElement);
     fireEvent.focus(omnibox);
     fireEvent.change(omnibox, { target: { value: "https://example.com/keepalive" } });

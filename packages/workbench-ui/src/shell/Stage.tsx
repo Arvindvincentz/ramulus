@@ -23,6 +23,7 @@ import {
   createGroup,
   type DropTarget,
   dropKey,
+  fitStage,
   focusPane,
   type Group,
   type LayoutNode,
@@ -395,11 +396,6 @@ function findSplitRatio(node: LayoutNode, splitId: string): number | null {
   return findSplitRatio(node.a, splitId) ?? findSplitRatio(node.b, splitId);
 }
 
-function hasRowSplit(node: LayoutNode): boolean {
-  if (node.kind === "pane") return false;
-  return node.dir === "row" || hasRowSplit(node.a) || hasRowSplit(node.b);
-}
-
 interface CssRectExpr {
   left: string;
   top: string;
@@ -415,7 +411,7 @@ function addCssExpr(base: string, delta: string): string {
   return base === "0px" ? `(${delta})` : `(${base} + ${delta})`;
 }
 
-function computeTreeRects(node: LayoutNode, box: CssRectExpr, stackRows: boolean, out: Map<string, CssRectExpr>): void {
+function computeTreeRects(node: LayoutNode, box: CssRectExpr, out: Map<string, CssRectExpr>): void {
   if (node.kind === "pane") {
     out.set(node.id, {
       left: toCssLength(box.left),
@@ -425,7 +421,7 @@ function computeTreeRects(node: LayoutNode, box: CssRectExpr, stackRows: boolean
     });
     return;
   }
-  const dir = stackRows && node.dir === "row" ? "col" : node.dir;
+  const dir = node.dir;
   const r = `var(${splitRatioVar(node.id)}, ${node.ratio})`;
   const gap = "var(--pane-gap, 6px)";
   if (dir === "row") {
@@ -433,15 +429,15 @@ function computeTreeRects(node: LayoutNode, box: CssRectExpr, stackRows: boolean
     const sizeA = `(${avail} * ${r})`;
     const sizeB = `(${avail} * (1 - ${r}))`;
     const startB = addCssExpr(box.left, `${avail} * ${r} + ${gap}`);
-    computeTreeRects(node.a, { left: box.left, top: box.top, width: sizeA, height: box.height }, stackRows, out);
-    computeTreeRects(node.b, { left: startB, top: box.top, width: sizeB, height: box.height }, stackRows, out);
+    computeTreeRects(node.a, { left: box.left, top: box.top, width: sizeA, height: box.height }, out);
+    computeTreeRects(node.b, { left: startB, top: box.top, width: sizeB, height: box.height }, out);
   } else {
     const avail = `(${box.height} - ${gap})`;
     const sizeA = `(${avail} * ${r})`;
     const sizeB = `(${avail} * (1 - ${r}))`;
     const startB = addCssExpr(box.top, `${avail} * ${r} + ${gap}`);
-    computeTreeRects(node.a, { left: box.left, top: box.top, width: box.width, height: sizeA }, stackRows, out);
-    computeTreeRects(node.b, { left: box.left, top: startB, width: box.width, height: sizeB }, stackRows, out);
+    computeTreeRects(node.a, { left: box.left, top: box.top, width: box.width, height: sizeA }, out);
+    computeTreeRects(node.b, { left: box.left, top: startB, width: box.width, height: sizeB }, out);
   }
 }
 
@@ -593,6 +589,40 @@ export const Stage = memo(function Stage({
       : ws;
   const group: Group = stored ?? createGroup(dest.tabs?.seed(api.host.getState(), scopeWs) ?? []);
   const mobile = tier === "mobile";
+  const [bounds, setBounds] = useState({ w: 0, h: 0 });
+  const splitVisible = !hidden && !mobile && group.root.kind === "split";
+  const recentFocus = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (!splitVisible || !grpRef.current) return;
+    const elem = grpRef.current;
+    const measure = () => {
+      if (isShellResizing()) return;
+      const w = elem.clientWidth,
+        h = elem.clientHeight;
+      if (w && h) setBounds((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(elem);
+    const stop = subscribeShellResizing((busy) => {
+      if (!busy) measure();
+    });
+    return () => {
+      observer.disconnect();
+      stop();
+    };
+  }, [splitVisible]);
+  useLayoutEffect(() => {
+    const remember = (node: LayoutNode): boolean => {
+      if (node.kind === "pane") return node.id === group.focus;
+      if (!remember(node.a) && !remember(node.b)) return false;
+      recentFocus.current.set(node.id, group.focus);
+      return true;
+    };
+    remember(group.root);
+  }, [group.focus, group.root]);
+  const fitted = fitStage(group, mobile ? 0 : bounds.w, bounds.h, recentFocus.current);
+  const tucked = new Set([...fitted.folded.values()].flat().map((p) => p.id));
   const mobilePairView = !dest.Single && mobile ? resolveMobileSplitPair(group) : null;
   const mobilePair = Boolean(mobile && splitCap.mode === "mobile-pair" && mobilePairView?.kind === "pair");
   const mobileSplitDir: "row" | "col" =
@@ -756,27 +786,35 @@ export const Stage = memo(function Stage({
     if (!hidden && !stored && dest.tabs) api.updateGroup((g) => g, dest.id);
   }, [hidden, stored, dest, api]);
 
-  // Keep split-pane focus in sync when clicking directly inside an embedded <webview> or <iframe>
-  // (cross-origin iframes and Electron webviews blur the embedder window without firing pointerdown).
+  // Tab contents are portals owned by Stage, so React capture on <Pane> misses
+  // their events. Track the actual DOM owner before the IME folds a sibling.
   useEffect(() => {
-    if (hidden || dest.Single) return;
-    const syncEmbeddedFocus = () => {
-      const grpEl = grpRef.current;
-      const active = document.activeElement;
-      if (!grpEl || !(active instanceof HTMLElement) || !grpEl.contains(active)) return;
-      const tag = active.tagName;
-      if (tag !== "IFRAME" && tag !== "WEBVIEW") return;
-      const paneEl = active.closest<HTMLElement>(".pane[data-pane]");
-      const id = paneEl?.dataset.pane;
-      if (!id || paneEl.getAttribute("aria-hidden") === "true" || paneEl.dataset.mobileFolded === "true") return;
-      const currentGroup = api.group(api.ui.getState(), dest.id);
-      if (currentGroup.focus !== id) {
+    const root = grpRef.current;
+    if (!root || hidden || dest.Single || group.root.kind !== "split") return;
+    const focusOwner = (target: EventTarget | null) => {
+      if (!(target instanceof Element) || target.closest("[inert]")) return;
+      const pane = target.closest<HTMLElement>(".pane[data-pane]");
+      const id = pane?.dataset.pane;
+      if (!id || pane.dataset.mobileFolded || !root.contains(pane)) return;
+      const state = api.ui.getState();
+      if (api.scope(state) === scope && api.group(state, dest.id).focus !== id)
         api.updateGroup((g) => focusPane(g, id), dest.id);
-      }
     };
+    const enter = (e: Event) => focusOwner(e.target);
+    // Guest documents blur the embedder without firing pointerdown.
+    const syncEmbeddedFocus = () => {
+      const active = document.activeElement;
+      if (active?.matches("iframe, webview")) focusOwner(active);
+    };
+    root.addEventListener("pointerdown", enter, true);
+    root.addEventListener("focusin", enter, true);
     window.addEventListener("blur", syncEmbeddedFocus);
-    return () => window.removeEventListener("blur", syncEmbeddedFocus);
-  }, [api, dest.Single, dest.id, hidden]);
+    return () => {
+      root.removeEventListener("pointerdown", enter, true);
+      root.removeEventListener("focusin", enter, true);
+      window.removeEventListener("blur", syncEmbeddedFocus);
+    };
+  }, [api, dest.Single, dest.id, hidden, group.root.kind, scope]);
 
   const land = useCallback(
     (key: string, from: string | null, h: Hint) => {
@@ -1109,7 +1147,7 @@ export const Stage = memo(function Stage({
 
   for (const pane of allPanes) {
     const key = pane.tabs[pane.act];
-    const mobileHidden = mobile && !mobileVisibleIds.has(pane.id);
+    const mobileHidden = mobile ? !mobileVisibleIds.has(pane.id) : tucked.has(pane.id);
     const mobileFolded = mobileKbFolded && !mobileHidden && pane.id !== focusedId;
     const paneHidden = hidden || mobileHidden || mobileFolded;
     let mru = paneMruRef.current.get(pane.id);
@@ -1323,18 +1361,17 @@ export const Stage = memo(function Stage({
     : null;
 
   const colSplitPaneIds = new Set<string>();
-  collectColSplitPaneIds(group.root, false, colSplitPaneIds);
+  collectColSplitPaneIds(fitted.root, false, colSplitPaneIds);
 
   let grpStyle: CSSProperties | undefined;
   let flatSlots: FlatPaneSlotAssignment | null = null;
   let flatNormalRects: Map<string, CssRectExpr> | null = null;
-  let flatStackedRects: Map<string, CssRectExpr> | null = null;
   const paneById = new Map<string, PaneNode>();
   for (const pane of allPanes) paneById.set(pane.id, pane);
 
   if (flatPanes) {
     const ratioVars: Record<string, string> = {};
-    collectSplitRatioVars(group.root, ratioVars);
+    collectSplitRatioVars(fitted.root, ratioVars);
     if (Object.keys(ratioVars).length > 0) grpStyle = ratioVars as CSSProperties;
 
     const committedTabs = committedTabPanesRef.current;
@@ -1371,11 +1408,7 @@ export const Stage = memo(function Stage({
     const fullBox: CssRectExpr = { left: "0px", top: "0px", width: "100%", height: "100%" };
     flatNormalRects = new Map<string, CssRectExpr>();
     if (!mobile) {
-      computeTreeRects(group.root, fullBox, false, flatNormalRects);
-      if (hasRowSplit(group.root)) {
-        flatStackedRects = new Map<string, CssRectExpr>();
-        computeTreeRects(group.root, fullBox, true, flatStackedRects);
-      }
+      computeTreeRects(fitted.root, fullBox, flatNormalRects);
     } else if (mobilePair && mobilePairView?.kind === "pair") {
       const pairSplit: LayoutNode = {
         kind: "split",
@@ -1385,7 +1418,7 @@ export const Stage = memo(function Stage({
         a: mobilePairView.first,
         b: mobilePairView.second,
       };
-      computeTreeRects(pairSplit, fullBox, false, flatNormalRects);
+      computeTreeRects(pairSplit, fullBox, flatNormalRects);
     } else {
       for (const pane of allPanes) flatNormalRects.set(pane.id, fullBox);
     }
@@ -1404,11 +1437,12 @@ export const Stage = memo(function Stage({
           paneHosts.set(pane.id, host);
           paneHostVersionRef.current += 1;
         }
-        const mobileHidden = mobile && !mobileVisibleIds.has(pane.id);
+        const mobileHidden = mobile ? !mobileVisibleIds.has(pane.id) : tucked.has(pane.id);
         const slotsSig = paneHostSigs.get(pane.id)?.join("\0") ?? "";
         return createPortal(
           <Pane
             pane={pane}
+            foldedTabs={fitted.folded.get(pane.id)}
             focused={group.focus === pane.id}
             multi={allPanes.length > 1}
             inColSplit={colSplitPaneIds.has(pane.id)}
@@ -1480,10 +1514,9 @@ export const Stage = memo(function Stage({
               const paneId = flatSlots.slotToPane.get(slotId);
               const pane = paneId ? paneById.get(paneId) : undefined;
               if (!pane) return null;
-              const mobileHidden = mobile && !mobileVisibleIds.has(pane.id);
+              const mobileHidden = mobile ? !mobileVisibleIds.has(pane.id) : tucked.has(pane.id);
               const slotsSig = paneHostSigs.get(pane.id)?.join("\0") ?? "";
               const rect = flatNormalRects?.get(pane.id);
-              const stacked = flatStackedRects?.get(pane.id);
               const hostStyle: CSSProperties = {
                 ...(rect
                   ? {
@@ -1493,20 +1526,14 @@ export const Stage = memo(function Stage({
                       "--p-h": rect.height,
                     }
                   : {}),
-                ...(stacked
-                  ? {
-                      "--ps-l": stacked.left,
-                      "--ps-t": stacked.top,
-                      "--ps-w": stacked.width,
-                      "--ps-h": stacked.height,
-                    }
-                  : {}),
+
                 ...(mobileHidden ? { display: "none" } : {}),
               } as CSSProperties;
               return (
                 <div key={slotId} className="pane-host" data-pane-host={pane.id} style={hostStyle}>
                   <Pane
                     pane={pane}
+                    foldedTabs={fitted.folded.get(pane.id)}
                     focused={group.focus === pane.id}
                     multi={allPanes.length > 1}
                     inColSplit={colSplitPaneIds.has(pane.id)}
@@ -1530,7 +1557,7 @@ export const Stage = memo(function Stage({
           </div>
           <div className="grp-layout">
             <NodeView
-              node={group.root}
+              node={fitted.root}
               paneHosts={paneHosts}
               paneHostVersion={paneHostVersionRef.current}
               flatPanes
@@ -1546,7 +1573,7 @@ export const Stage = memo(function Stage({
       ) : (
         <>
           <NodeView
-            node={group.root}
+            node={fitted.root}
             paneHosts={paneHosts}
             paneHostVersion={paneHostVersionRef.current}
             flatPanes={false}
@@ -1557,6 +1584,16 @@ export const Stage = memo(function Stage({
             mobileVisibleIds={mobileVisibleIds}
             mobileKbFolded={mobileKbFolded}
           />
+          {tucked.size ? (
+            <div hidden inert>
+              {allPanes
+                .filter((p) => tucked.has(p.id))
+                .map((p) => {
+                  const host = paneHosts.get(p.id);
+                  return host ? <PaneSlot key={p.id} host={host} /> : null;
+                })}
+            </div>
+          ) : null}
           {paneViews}
         </>
       )}
@@ -2040,6 +2077,7 @@ const TabPanelContent = memo(function TabPanelContent({
 
 const Pane = memo(function Pane(p: {
   pane: PaneNode;
+  foldedTabs: PaneNode[] | undefined;
   focused: boolean;
   multi: boolean;
   inColSplit?: boolean;
@@ -2331,6 +2369,9 @@ const Pane = memo(function Pane(p: {
         run: () => api.closeOtherTabs(pane.id),
       },
       { sep: true },
+      ...(multi
+        ? [{ label: t("shell.closeSplitPane"), icon: "panels" as const, run: () => api.collapsePane(pane.id) }]
+        : []),
       {
         label: t("shell.closeGroup"),
         icon: "x",
@@ -2352,12 +2393,6 @@ const Pane = memo(function Pane(p: {
       aria-hidden={mobileHidden ? true : undefined}
       inert={mobileHidden ? true : undefined}
       style={mobileHidden ? { display: "none" } : undefined}
-      onPointerDownCapture={() => {
-        if (!focused && !mobileFolded) api.updateGroup((g) => focusPane(g, pane.id), dest.id);
-      }}
-      onFocusCapture={() => {
-        if (!focused && !paneHidden) api.updateGroup((g) => focusPane(g, pane.id), dest.id);
-      }}
     >
       {showMobilePairChrome && tabs ? (
         mobileFolded ? (
@@ -2394,6 +2429,20 @@ const Pane = memo(function Pane(p: {
               }
             />
           ) : null}
+          {p.foldedTabs?.flatMap((other) =>
+            other.tabs.map((k) => (
+              <TabView
+                key={`folded:${other.id}:${k}`}
+                tabKey={k}
+                paneId={other.id}
+                paneTabs={other.tabs}
+                selected={false}
+                beforeSelected={false}
+                dest={dest}
+                startDrag={p.startTabDrag}
+              />
+            )),
+          )}
           {pane.tabs.map((k, i) => (
             <TabView
               key={k}
@@ -2458,10 +2507,10 @@ const Pane = memo(function Pane(p: {
             className="ibtn"
             data-act="close-group"
             data-tip={t(multi ? "shell.closeSplitPane" : "shell.closeGroupTip")}
-            data-kbd={closeGroupKbd}
+            data-kbd={multi ? undefined : closeGroupKbd}
             aria-label={t(multi ? "shell.closeSplitPane" : "shell.closeGroup")}
             disabled={!pane.tabs.length && !multi}
-            onClick={() => api.closeGroup(pane.id)}
+            onClick={() => (multi ? api.collapsePane(pane.id) : api.closeGroup(pane.id))}
           >
             <Icon name="x" cls="sm" />
           </button>
@@ -2563,7 +2612,7 @@ function MobilePaneBar({
         {
           label: t("shell.closeSplitPane"),
           icon: "x",
-          run: () => api.closeGroup(pane.id),
+          run: () => api.collapsePane(pane.id),
         },
       ];
       api.overlays.menu(el, items, { point: { x, y } });
@@ -2589,8 +2638,15 @@ function MobilePaneBar({
       <button
         type="button"
         className="mob-pane-title"
-        onClick={() => {
+        aria-haspopup={pane.tabs.length > 1 ? "menu" : undefined}
+        onClick={(event) => {
           if (!focused) api.updateGroup((g) => focusPane(g, pane.id));
+          if (pane.tabs.length > 1) {
+            const anchor = event.currentTarget;
+            void import("./MobileShell.tsx").then((m) => {
+              if (anchor.isConnected) m.openMobileTabs(api, tabs, tabKey, anchor);
+            });
+          }
         }}
       >
         <span className="mob-pane-dot" aria-hidden="true" />
@@ -2620,7 +2676,7 @@ function MobilePaneBar({
           onClick={(e) => {
             e.stopPropagation();
             triggerHaptic(api.platform, api.ui, "light");
-            api.closeGroup(pane.id);
+            api.collapsePane(pane.id);
           }}
         >
           <Icon name="x" cls="xs" />

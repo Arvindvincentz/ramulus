@@ -20,6 +20,7 @@ import {
   type WorkspacePathCandidate,
 } from "../rich/workspace-href.ts";
 import { requestFileJump } from "./file-sessions.ts";
+import { openWebLink } from "./web-links.ts";
 
 export function toWorkspaceCandidates(workspaces: readonly Workspace[]): WorkspacePathCandidate[] {
   return workspaces.map((w) => ({
@@ -120,8 +121,7 @@ export function openWorkspaceFileLink(api: ShellApi, opts: OpenFileLinkOptions):
   }
 
   if (/^https?:\/\//i.test(trimmed)) {
-    if (api.platform.openExternal) api.platform.openExternal(trimmed);
-    else globalThis.open?.(trimmed, "_blank", "noopener,noreferrer");
+    openWebLink(api, trimmed, { workspaceId: opts.activeWorkspaceId, paneId: opts.paneId });
     return;
   }
 

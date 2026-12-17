@@ -8,6 +8,7 @@ import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
 import { computeSeats, resolveFormTier } from "../shell/context.ts";
 import { resolveCornerClearance, resolveFormFactor } from "../shell/environment.ts";
+import { createGroup, fitStage, splitWith } from "../state/layout.ts";
 import { BOOT_PALETTES, generateWorkbenchBootScript, PALETTE_CHROME_COLORS } from "../theme-chrome.ts";
 import { Workbench } from "../Workbench.tsx";
 
@@ -347,7 +348,12 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     const kbVpBlock = /\.app\[data-keyboard-viewport\]\s*\{[^}]*\}/.exec(shellCss)?.[0] ?? "";
     expect(kbVpBlock).toContain("--inset-bottom: var(--sab-eff);");
     // Landscape tablet (640px height) row splits must NOT collapse vertically into tiny slits
-    expect(shellCss).toContain("@container stage (max-width: 600px) and (min-height: 740px)");
+    const group = splitWith(createGroup(["agent:a"]), "file:w:f", "right", "p1", (prefix) => `${prefix}2`, {
+      keepSource: true,
+    });
+    expect(fitStage(group, 560, 640, new Map()).folded.size).toBe(1);
+    expect(fitStage(group, 560, 740, new Map()).root).toMatchObject({ kind: "split", dir: "col" });
+    expect(fitStage(group, 640, 640, new Map()).root).toMatchObject({ kind: "split", dir: "row" });
     expect(shellCss).not.toContain("@container stage (max-width: 600px) and (min-height: 460px)");
     // Right Inspector sheet track must avoid <fieldset> Chromium overflow bug and Settings must hide dest HeaderAction
     expect(shellTsx).toContain('role="toolbar" className="rtab-track"');

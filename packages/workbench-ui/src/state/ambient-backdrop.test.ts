@@ -51,6 +51,7 @@ describe("ambient backdrop storage & mobile floating header routing", () => {
     expect(mobileTopBarFloats("hub", "create", null, false)).toBe(true);
     expect(mobileTopBarFloats("hub", "more", null, false)).toBe(true);
     expect(mobileTopBarFloats("hub", "companion", null, false)).toBe(true);
+    expect(mobileTopBarFloats("hub", "companion", "companion-talk:p1", true)).toBe(false);
     expect(mobileTopBarFloats("hub", "computer", null, false)).toBe(true);
 
     expect(mobileTopBarFloats("detail", "workbench", "agent:a1", false)).toBe(true);

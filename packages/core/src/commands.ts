@@ -730,6 +730,8 @@ export const Command = z
       notes: z.string().max(64_000).optional(),
     }),
     cmd("companion.matter.update", {
+      /** Fingerprint from the complete MATTER.md read that started this edit. */
+      expectedVersion: z.string().min(1).max(128).optional(),
       companionId: Id,
       matterId: Id,
       title: z.string().trim().min(1).max(160).optional(),

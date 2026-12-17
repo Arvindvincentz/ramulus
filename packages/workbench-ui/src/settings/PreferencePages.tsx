@@ -110,6 +110,32 @@ export function General() {
             onClose={() => setLangSheetOpen(false)}
           />
         ) : null}
+        <Row
+          setting="set.general.webLinks"
+          title={t("set.general.webLinks")}
+          sub={t(
+            api.platform.kind === "web"
+              ? "links.webHelp"
+              : api.platform.kind === "mobile"
+                ? "links.mobileHelp"
+                : "links.desktopHelp",
+          )}
+          saved={saved === "webLinks"}
+        >
+          <Seg
+            label={t("set.general.webLinks")}
+            value={prefs.webLinks}
+            options={[
+              ["auto", t("links.auto")],
+              ["internal", t("links.internal")],
+              ["external", t("links.external")],
+            ]}
+            onChange={(v) => {
+              set({ webLinks: v });
+              markSaved("webLinks");
+            }}
+          />
+        </Row>
         {showOpenMode ? (
           <Row
             setting="set.general.openMode"

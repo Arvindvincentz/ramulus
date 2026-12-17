@@ -495,12 +495,11 @@ function CompanionActivity({ companion }: { companion: CompanionSummary }) {
         matter={matter}
         onBack={() => setRoute({ kind: "overview" })}
         onFocusInTalk={(m) => {
-          openMatter(m.slug);
+          openMatter(m.slug, companion.companionId);
           setView("talk", { companionId: companion.companionId });
         }}
         onOpenFull={(m) => {
-          openMatter(m.slug);
-          setView("matters", { companionId: companion.companionId });
+          setView("matters", { companionId: companion.companionId, matterSlug: m.slug });
         }}
         onOpenDoc={(m) => {
           if (m.fileRelPath) openFile(m.fileRelPath, { companionId: companion.companionId });
@@ -707,7 +706,7 @@ function ActivityOverview({
   const progressCount = (activeTurn ? 1 : 0) + liveWorkers.length + liveDelegations.length;
 
   const openGraph = (coordinationId: string | null) => {
-    if (coordinationId) api.openTab(graphKey(coordinationId), { dest: "companion" });
+    if (coordinationId) api.openTab(graphKey(coordinationId), { dest: "companion", beside: true });
   };
 
   return (
@@ -1244,7 +1243,7 @@ function TurnRow({ turn, onOpen }: { turn: CompanionTurn; onOpen: () => void }) 
 function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSummary }) {
   const api = useShell();
   const t = useT();
-  const { setView, openMatter, openFile } = useCompanionActions();
+  const { setView, openFile } = useCompanionActions();
   const { activeMatters, matters, resolveMatter } = useCompanionMatters(companion.companionId);
   const { workers, stopWorker, archiveWorker } = useCompanionWorkers(companion.companionId);
   const { delegations, targets, replyDelegation, cancelDelegation } = useCompanionDelegations(companion.companionId);
@@ -1308,8 +1307,7 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
                 subtitle={m.fileRelPath}
                 meta={m.status === "blocked" ? t("companion.matter.status.blocked") : undefined}
                 onClick={() => {
-                  openMatter(m.slug);
-                  setView("talk", { companionId: companion.companionId });
+                  setView("matters", { companionId: companion.companionId, matterSlug: m.slug });
                 }}
                 actions={
                   <>
@@ -1998,7 +1996,7 @@ function CompanionComputerPane({ companion }: { companion: CompanionSummary }) {
   };
 
   const openSession = (sess: ComputerSession) => {
-    api.openTab(computerKey(sess.id), { dest: "companion" });
+    api.openTab(computerKey(sess.id), { dest: "companion", beside: true });
   };
 
   const takeOver = async (sess: ComputerSession) => {

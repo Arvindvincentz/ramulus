@@ -2,6 +2,27 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const fr: Record<keyof typeof zhCN, string> = {
+  "set.general.webLinks": "Ouverture des liens web",
+  "links.auto": "Auto",
+  "links.internal": "Interne",
+  "links.external": "Externe",
+  "links.desktopHelp":
+    "En mode auto, les services de développement s’ouvrent ici et les autres sites dans le navigateur par défaut.",
+  "links.webHelp":
+    "En mode auto, les services de développement s’ouvrent ici et les autres sites dans un nouvel onglet.",
+  "links.mobileHelp":
+    "En mode auto, les services de développement s’ouvrent ici et les autres sites dans le navigateur de l’appareil.",
+  "links.openInside": "Ouvrir à côté dans le navigateur intégré",
+  "links.openExternal": "Ouvrir dans le navigateur externe",
+  "links.remoteTitle": "Ouvrir sur cet appareil ?",
+  "links.remoteHelp":
+    "Le service tourne sur {name}. L’adresse locale de cet appareil peut mener à un autre service.\n{url}",
+  "matter.keepEditing": "Continuer après comparaison",
+  "matter.editConflict": "Les notes ont changé. Comparez votre brouillon conservé à la dernière version.",
+  "matter.attachPane": "Joindre depuis le volet voisin · {name}",
+  "shell.groupRemoved":
+    "{n, plural, one {# onglet du groupe fermé} other {# onglets du groupe fermés}}. Les Agents continuent de fonctionner.",
+  "links.newTab": "Ouvrir dans un nouvel onglet du navigateur",
   "goal.readOnly": "Les outils requis pour démarrer ou reprendre un objectif sont indisponibles en lecture seule.",
   "goal.retryCommands": "Recharger les commandes",
   "goal.placeholder": "Décrivez l’objectif et ses critères de réussite",
@@ -3921,7 +3942,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "set.general.openModeSplit": "Division intelligente",
   "set.general.openModeTab": "Volet actuel",
   "set.general.openModeSplitSub":
-    "Ouvre les fichiers, diffs, outils et liens associés dans un volet latéral en réutilisant une division existante ; le changement d’Agent dans la barre latérale gauche reste sur place.",
+    "Réutiliser le volet voisin pour les fichiers et les différences, en conservant les divisions manuelles.",
   "set.general.openModeTabSub": "Ouvre les onglets dans le volet actuel ; divise uniquement sur action manuelle.",
   "set.general.conversation": "Conversation",
   "set.general.closeTabsOnArchive": "Fermer les onglets de conversation à l’archivage",
@@ -10129,7 +10150,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "companion.ws.changeOne": "1 modification",
   "companion.ws.changesCount": "{n, plural, one {# modification} other {# modifications}}",
   "companion.ws.contextDismiss": "Ne plus joindre le contexte de cet onglet",
-  "companion.ws.contextLabel": "Volet latéral",
+  "companion.ws.contextLabel": "Joindre",
   "companion.ws.emptyBody":
     "Ajoutez un dossier de Projet sur ce Host afin que {name} puisse inspecter les fichiers, suivre les Agents et examiner les diffs.",
   "companion.ws.emptyTitle": "Aucun Projet sur ce Host pour le moment",

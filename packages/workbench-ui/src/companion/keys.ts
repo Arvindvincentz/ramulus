@@ -44,6 +44,7 @@ const BORROWED_WORKBENCH_TAB_TYPES = new Set([
   "browser",
   "computer",
   "context",
+  "goal",
   "graph",
   "project",
 ]);
@@ -65,6 +66,7 @@ export const COMPANION_FLEX_TYPES = new Set([
   "context",
   "browser",
   "computer",
+  "goal",
   "graph",
 ]);
 
@@ -148,7 +150,10 @@ export function openCompanionViewTab(
     null;
 
   if (opts?.matterSlug !== undefined) {
-    api.ui.getState().set(() => ({ companionActiveMatterSlug: opts.matterSlug ?? null }));
+    if (companionId)
+      api.ui.getState().set((s) => ({
+        matterPreview: { ...s.matterPreview, [companionId]: opts.matterSlug ?? null },
+      }));
   }
   if (!companionId) {
     api.go("companion");
@@ -161,6 +166,6 @@ export function openCompanionViewTab(
   }));
   api.openTab(key, {
     dest: "companion",
-    ...(opts?.paneId ? { paneId: opts.paneId } : opts?.beside ? { beside: opts.beside } : {}),
+    ...(opts?.paneId ? { paneId: opts.paneId } : view === "talk" ? {} : { beside: opts?.beside ?? true }),
   });
 }

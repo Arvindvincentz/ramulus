@@ -11,8 +11,10 @@ import type { Overlays } from "../ui/overlays.tsx";
 import { preloadSettings, Workbench } from "../Workbench.tsx";
 import { createWorkbenchActions } from "../workbench/actions.tsx";
 import { workbenchDest } from "../workbench/index.tsx";
+import { openWebLink } from "../workbench/model/web-links.ts";
 import { createShellApi, draftKey } from "./api.ts";
 import type { DestDef } from "./types.ts";
+import { useWebLinks } from "./use-web-links.ts";
 
 function setViewport(width: number, height: number) {
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
@@ -99,16 +101,37 @@ describe("Workbench default split opening (openMode)", () => {
     localStorage.clear();
   });
 
+  it("keeps the old matter address with its owner and restores each Companion independently", () => {
+    const key = "ramulus.test.companionTargets";
+    const owner = { companionId: "pet-a", hostId: "host", dataEpoch: "e" };
+    localStorage.setItem(
+      key,
+      JSON.stringify({ state: { selectedCompanionRef: owner, companionActiveMatterSlug: "topic-a" }, version: 1 }),
+    );
+    const s = createUiStore(key);
+    expect(s.getState().companionTalkTargets).toEqual({ "pet-a": "topic-a" });
+    s.getState().set((state) => ({
+      selectedCompanionRef: { ...owner, companionId: "pet-b" },
+      companionTalkTargets: { ...state.companionTalkTargets, "pet-b": "topic-b" },
+    }));
+    s.dispose();
+    const again = createUiStore(key);
+    expect(again.getState().companionTalkTargets).toEqual({ "pet-a": "topic-a", "pet-b": "topic-b" });
+    again.dispose();
+  });
+
   it("defaults prefs.openMode to 'split' and persists valid values", () => {
     const key = "ramulus.test.openMode";
     localStorage.removeItem(key);
     const s1: UiStore = createUiStore(key);
     expect(s1.getState().prefs.openMode).toBe("split");
-    s1.getState().set((s) => ({ prefs: { ...s.prefs, openMode: "tab" } }));
+    expect(s1.getState().prefs.webLinks).toBe("auto");
+    s1.getState().set((s) => ({ prefs: { ...s.prefs, openMode: "tab", webLinks: "external" } }));
     s1.dispose();
 
     const s2: UiStore = createUiStore(key);
     expect(s2.getState().prefs.openMode).toBe("tab");
+    expect(s2.getState().prefs.webLinks).toBe("external");
     s2.dispose();
 
     localStorage.setItem(key, JSON.stringify({ state: { prefs: { openMode: "invalid" } }, version: 1 }));
@@ -154,6 +177,198 @@ describe("Workbench default split opening (openMode)", () => {
       const afterReopen = panes(api.group().root);
       expect(afterReopen).toHaveLength(2);
       expect(afterReopen[1]?.tabs[afterReopen[1].act]).toBe("file:ws-1:src/a.ts");
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("keeps the active file and draft stable on repeated opens and sidebar switches", () => {
+    const file = "file:ws-1:README.md";
+    const { api, client } = makeTestApi("ws-1", ["agent:a1", file]);
+    try {
+      api.openTab(file, { beside: true });
+      const focus = api.group().focus;
+      expect(panes(api.group().root).map((p) => p.tabs)).toEqual([["agent:a1"], [file]]);
+      api.openTab(file, { beside: true });
+      expect(api.group().focus).toBe(focus);
+      api.openTab("agent:a2");
+      expect(panes(api.group().root).map((p) => p.tabs[p.act])).toEqual(["agent:a2", file]);
+      api.collapsePane(focus);
+      expect(panes(api.group().root).map((p) => p.tabs)).toEqual([["agent:a1", "agent:a2", file]]);
+      api.openTab(file);
+      api.openTab("file:ws-1:app.txt", { beside: true });
+      expect(panes(api.group().root)).toHaveLength(1);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("routes a single Desktop link click, keyboard override and menu without changing preferences", () => {
+    const { api, ui, client } = makeTestApi();
+    const external = vi.fn(),
+      internal = vi.fn();
+    const desktop = {
+      ...api,
+      actions: { ...api.actions, newBrowser: internal },
+      platform: { ...api.platform, kind: "desktop" as const, openExternal: external },
+    };
+    const menu = vi.spyOn(api.overlays, "menu");
+    const url = "https://example.org/docs?q=1#topic";
+    function View() {
+      useWebLinks(desktop);
+      return (
+        <div className="md">
+          <a href={url}>Docs</a>
+        </div>
+      );
+    }
+    try {
+      render(<View />);
+      const anchor = screen.getByRole("link", { name: "Docs" });
+      fireEvent.click(anchor);
+      expect(external).toHaveBeenCalledExactlyOnceWith(url);
+      fireEvent.click(anchor, { altKey: true });
+      expect(internal).toHaveBeenCalledExactlyOnceWith(
+        "ws-1",
+        expect.objectContaining({ url, beside: { force: true } }),
+      );
+      fireEvent.keyDown(anchor, { key: "Enter", ctrlKey: true });
+      expect(internal).toHaveBeenCalledTimes(2);
+      fireEvent.keyDown(anchor, { key: "Enter", ctrlKey: true, isComposing: true });
+      expect(internal).toHaveBeenCalledTimes(2);
+      ui.getState().set((s) => ({ prefs: { ...s.prefs, webLinks: "internal" } }));
+      fireEvent.click(anchor, { shiftKey: true });
+      fireEvent.keyDown(anchor, { key: "Enter", shiftKey: true });
+      expect(external).toHaveBeenCalledTimes(3);
+      fireEvent.contextMenu(anchor);
+      expect(menu.mock.calls[0]?.[1]).toHaveLength(3);
+      expect(menu.mock.calls[0]?.[1].map((item) => item.kbd)).toEqual(["⌃↵", "⇧↵", undefined]);
+      menu.mock.calls[0]?.[1][0]?.run?.();
+      expect(internal).toHaveBeenCalledTimes(3);
+      expect(ui.getState().prefs.webLinks).toBe("internal");
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("opens one session for repeated clicks during startup and reuses it after closing the tab", async () => {
+    const { api, client, host } = makeTestApi();
+    try {
+      const url = "http://localhost:8787/";
+      if (!client.browser) throw new Error("missing browser client");
+      const open = vi.spyOn(client.browser, "openSession");
+      openWebLink(api, url);
+      openWebLink(api, url);
+      expect(open).toHaveBeenCalledTimes(1);
+      const session = await open.mock.results[0]?.value;
+      await waitFor(() => expect(api.activeKey()).toBe(`browser:${session.id}`));
+      api.closeTab(`browser:${session.id}`);
+      const state = host.getState();
+      vi.spyOn(host, "getState").mockReturnValue({ ...state, browserSessions: [session] });
+      openWebLink(api, url);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(panes(api.group().root).map((p) => p.tabs[p.act])).toEqual(["agent:a1", `browser:${session.id}`]);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("keeps virtual Companion files out of browser workspace IDs and confirms remote loopback links", async () => {
+    const { api, client, host, ui } = makeTestApi();
+    try {
+      const url = "http://localhost:8787/";
+      const launch = vi.spyOn(api.actions, "newBrowser").mockImplementation(() => {});
+      openWebLink(api, url, { workspaceId: "companionfs_pet" });
+      expect(launch).toHaveBeenCalledWith("ws-1", expect.objectContaining({ url }));
+
+      const state = host.getState();
+      vi.spyOn(host, "getState").mockReturnValue({
+        ...state,
+        hostSources: [
+          {
+            key: "studio",
+            reference: null,
+            name: "Studio",
+            local: false,
+            enabled: true,
+            host: { id: "remote", name: "Studio", kind: "remote", status: "online", version: "1" },
+            path: "relay",
+            observations: [],
+            observedAt: null,
+            capabilities: null,
+            authorization: null,
+            paths: ["relay"],
+            mode: "auto",
+            connection: "live",
+            error: null,
+          },
+        ],
+      });
+      ui.getState().set(() => ({
+        dest: "companion",
+        selectedCompanionRef: { hostId: "remote", dataEpoch: "e", companionId: "pet" },
+      }));
+      openWebLink(api, url);
+      expect(launch).toHaveBeenLastCalledWith(
+        null,
+        expect.objectContaining({ dest: "companion", hostKey: "studio", url }),
+      );
+      const confirm = vi.spyOn(api.overlays, "confirm").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      const external = vi.fn();
+      const desktop = { ...api, platform: { ...api.platform, kind: "desktop" as const, openExternal: external } };
+      openWebLink(desktop, url, { target: "external" });
+      await Promise.resolve();
+      expect(confirm.mock.calls[0]?.[0].body).toContain("Studio");
+      expect(external).not.toHaveBeenCalled();
+      openWebLink(desktop, url, { target: "external" });
+      await Promise.resolve();
+      expect(external).toHaveBeenCalledExactlyOnceWith(url);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("keeps the source visible when explicitly opening beside an already borrowed conversation", () => {
+    const { api, client } = makeTestApi();
+    try {
+      api.openTab("agent:a2", { beside: true });
+      api.openTab("browser:b", { beside: { paneId: "p1", force: true } });
+      expect(panes(api.group().root).map((p) => p.tabs)).toEqual([["agent:a1"], ["agent:a2", "browser:b"]]);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("moves a second hidden file into the reading pane without hiding the draft", () => {
+    const one = "file:ws-1:one",
+      two = "file:ws-1:two";
+    const { api, client } = makeTestApi("ws-1", ["agent:a1", one, two]);
+    try {
+      api.openTab(one, { beside: true });
+      api.openTab(two, { beside: true });
+      api.openTab(two, { beside: true });
+      const views = panes(api.group().root);
+      expect(views.map((p) => p.tabs)).toEqual([["agent:a1"], [one, two]]);
+      expect(views.map((p) => p.tabs[p.act])).toEqual(["agent:a1", two]);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("respects explicit beside even in current-pane mode and keeps later edits on undo", () => {
+    const { api, ui, client } = makeTestApi();
+    try {
+      ui.getState().set((s) => ({ prefs: { ...s.prefs, openMode: "tab" } }));
+      api.openTab("agent:a2", { beside: { paneId: "p1", force: true } });
+      expect(panes(api.group().root)).toHaveLength(2);
+      const toast = vi.spyOn(api.overlays, "toast");
+      api.closeGroup(api.group().focus);
+      const undo = toast.mock.calls.at(-1)?.[1]?.action;
+      const fresh = draftKey("ws-1");
+      api.openTab(fresh);
+      undo?.run();
+      expect(api.activeKey()).toBe(fresh);
+      expect(panes(api.group().root).map((p) => p.tabs)).toEqual([["agent:a1", fresh], ["agent:a2"]]);
     } finally {
       client.dispose();
     }

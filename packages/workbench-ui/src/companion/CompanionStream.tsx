@@ -39,7 +39,6 @@ import { Markdown } from "../markdown.tsx";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
 import { useWindowForeground } from "../model/window-foreground.ts";
 import type { SaveClientFileMode } from "../platform.ts";
-import { openExternalUrl } from "../platform-io.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { isTouchContextMenu, triggerHaptic } from "../shell/environment.ts";
 import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
@@ -49,6 +48,7 @@ import { Disclosure } from "../ui/Disclosure.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { writeClipboardText } from "../workbench/actions.tsx";
+import { openWebLink } from "../workbench/model/web-links.ts";
 import { type LightboxImageItem, useImageLightbox } from "../workbench/rich/ImageLightbox.tsx";
 import {
   canCopyFileNatively,
@@ -1679,7 +1679,7 @@ export const CompanionStream = memo(function CompanionStream({
         openFile(trimmed, { companionId: companion.companionId });
         return;
       }
-      void openExternalUrl(trimmed);
+      openWebLink(api, trimmed);
     },
     [api, openFile, companion.companionId],
   );

@@ -33,10 +33,11 @@ export function mobileHubCoversStage(mobileView: "hub" | "detail", mobileTab: Mo
 /** Whether the mobile top bar floats as translucent Liquid Glass over scrollable content. */
 export function mobileTopBarFloats(
   mobileView: "hub" | "detail",
-  _mobileTab: MobileTabId,
+  mobileTab: MobileTabId,
   activeKey: string | null,
   isMobileSplit: boolean,
 ): boolean {
+  if (isMobileSplit && mobileTab === "companion") return false;
   if (mobileView === "hub") return true;
   if (isMobileSplit || !activeKey) return false;
   return (

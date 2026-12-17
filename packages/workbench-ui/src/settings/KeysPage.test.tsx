@@ -72,7 +72,7 @@ describe("Settings › Keyboard shortcuts", () => {
       fireEvent.click(within(dlg).getByRole("button", { name: "全部" }));
 
       // Assign a conflicting chord to "新建浏览器" (⌘O is owned by 打开文件夹) and resolve by moving it
-      fireEvent.click(screen.getByRole("button", { name: "为「新建浏览器」设置快捷键" }));
+      fireEvent.click(screen.getByRole("button", { name: `修改「新建浏览器」的快捷键 ${formatChordText("⌥⌘/")}` }));
       fireEvent.keyDown(window, { key: "o", code: "KeyO", metaKey: true });
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toContain("已用于「打开文件夹」");

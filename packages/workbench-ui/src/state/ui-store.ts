@@ -558,6 +558,7 @@ export interface Prefs {
   locale: LocalePreference;
   /** Default opening behavior for Workbench jumps and auxiliary views (`split` vs `tab`, Settings › General). */
   openMode: OpenMode;
+  webLinks: "auto" | "internal" | "external";
   /** Maximum visible rows in each pane's tab strip on this device. */
   tabRows: 1 | 2 | 3;
   /** Close Workbench conversation tabs when their Agent is archived. */
@@ -994,7 +995,10 @@ export interface UiState {
   selectedCompanionRef: CompanionRef | null;
   /** Session-only: turn whose detail page is open in the Companion right sidebar. */
   companionPeekRunId: string | null;
-  companionActiveMatterSlug: string | null;
+  /** Addressed by the same Host-scoped companion ID as its conversation draft. */
+  companionTalkTargets: Record<string, string | null>;
+  /** Browsing the notes never retargets a conversation. */
+  matterPreview: Record<string, string | null>;
   /** Plans destination source filter (`all` | `workbench` | `companion`). */
   plansSourceFilter: PlansSourceFilter;
   /** Persisted: whether the user has finished or skipped the first-run onboarding walkthrough. */
@@ -1002,7 +1006,7 @@ export interface UiState {
   /** Persisted: one-time contextual coach-mark hints already acknowledged by the user. */
   seenHints: Record<string, boolean>;
   /** Session-only: back/forward history. */
-  nav: { stack: { dest: DestId; key: string | null }[]; i: number };
+  nav: { stack: { dest: DestId; key: string | null; scope?: string; paneId?: string }[]; i: number };
   /** Session-only: the left tree is open as a temporary sheet (`medium-sheet`). */
   sheet: boolean;
   /** Session-only: the right inspector is open as a temporary sheet (`medium-sheet` / `mobile`). */
@@ -1071,6 +1075,7 @@ export function defaultPrefs(): Prefs {
     lowBandwidthMode: "auto",
     locale: DEFAULT_LOCALE_PREFERENCE,
     openMode: "split",
+    webLinks: "auto",
     tabRows: 2,
     closeTabsOnArchive: true,
     sendBusy: "steer",
@@ -1371,6 +1376,7 @@ function sanitizePrefs(raw: unknown, fallback: Prefs = defaultPrefs()): Prefs {
     lowBandwidthMode: isLowBandwidthMode(p.lowBandwidthMode) ? p.lowBandwidthMode : fallback.lowBandwidthMode,
     locale,
     openMode: isOpenMode(p.openMode) ? p.openMode : fallback.openMode,
+    webLinks: p.webLinks === "external" || p.webLinks === "internal" ? p.webLinks : "auto",
     tabRows: p.tabRows === 1 || p.tabRows === 2 || p.tabRows === 3 ? p.tabRows : fallback.tabRows,
     closeTabsOnArchive: typeof p.closeTabsOnArchive === "boolean" ? p.closeTabsOnArchive : fallback.closeTabsOnArchive,
     sendBusy,
@@ -1440,7 +1446,7 @@ export function syncedPrefsEqual(a: Prefs, b: Prefs): boolean {
 /**
  * Extracts strictly portable preferences into a Host-syncable document.
  * Excludes all device/OS/viewport-local settings: appearance (light/dark), locale, notifications/DND,
- * shortcuts, openMode, sendKey, tabRows, zoom/glass/textScale/cornerFit/fontSmoothing, rail.visible/showGuide,
+ * shortcuts, openMode, webLinks, sendKey, tabRows, zoom/glass/textScale/cornerFit/fontSmoothing, rail.visible/showGuide,
  * typography sizes/density/readingWidth/custom OS fonts, editor sizes/diffLayout, terminal OS/sizes/scrollback,
  * per-device Full-Access confirmations & remote-host protection, and Host-authoritative autoResume.
  */
@@ -1847,7 +1853,8 @@ const PERSISTED_KEY_MAP: Record<PersistedKey, true> = {
   computerPrefs: true,
   companionView: true,
   selectedCompanionRef: true,
-  companionActiveMatterSlug: true,
+  companionTalkTargets: true,
+  matterPreview: true,
   plansSourceFilter: true,
   onboarded: true,
   seenHints: true,
@@ -1911,6 +1918,16 @@ function extractPersistedUiState(state: UiState): PersistedUiState {
     out[k] = k === "open" ? boundOpenMap(state.open) : state[k];
   }
   return out as PersistedUiState;
+}
+
+function restoreTalkTargets(saved: Partial<UiState>): UiState["companionTalkTargets"] {
+  if (saved.companionTalkTargets)
+    return Object.fromEntries(
+      Object.entries(saved.companionTalkTargets).filter(([, v]) => typeof v === "string" || v === null),
+    );
+  // Older clients kept a single target. Unscoped selections belonged to the primary Companion.
+  const legacy = "companionActiveMatterSlug" in saved ? saved.companionActiveMatterSlug : null;
+  return typeof legacy === "string" ? { [saved.selectedCompanionRef?.companionId ?? "-"]: legacy } : {};
 }
 
 function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiState): UiState {
@@ -2074,7 +2091,10 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
           }
         : null,
     companionPeekRunId: null,
-    companionActiveMatterSlug: typeof p.companionActiveMatterSlug === "string" ? p.companionActiveMatterSlug : null,
+    matterPreview: Object.fromEntries(
+      Object.entries(p.matterPreview ?? {}).filter(([, v]) => typeof v === "string" || v === null),
+    ),
+    companionTalkTargets: restoreTalkTargets(persisted),
     plansSourceFilter:
       p.plansSourceFilter === "workbench" || p.plansSourceFilter === "companion" || p.plansSourceFilter === "all"
         ? p.plansSourceFilter
@@ -2175,7 +2195,8 @@ export function createUiStore(
     companionView: "talk",
     selectedCompanionRef: null,
     companionPeekRunId: null,
-    companionActiveMatterSlug: null,
+    companionTalkTargets: {},
+    matterPreview: {},
     plansSourceFilter: "all",
     onboarded: false,
     seenHints: {},
@@ -2341,6 +2362,7 @@ export function createUiStore(
         cornerFit: cur.prefs.cornerFit,
         fontSmoothing: cur.prefs.fontSmoothing,
         openMode: cur.prefs.openMode,
+        webLinks: cur.prefs.webLinks,
         tabRows: cur.prefs.tabRows,
         rail: {
           ...merged.prefs.rail,

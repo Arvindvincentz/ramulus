@@ -6,6 +6,7 @@ import { useHostResource } from "../../model/use-host-resource.ts";
 import type { BrowserAppearanceOverride, BrowserExtensionInfo } from "../../platform.ts";
 import { useDeviceEnvironment } from "../../shell/environment.ts";
 import type { BrowserProfile, BrowserViewportPreset } from "../../state/ui-store.ts";
+import { useShortcutChord } from "../../state/ui-store.ts";
 import { BROWSER_ZOOMS, VIEWPORT_PRESETS } from "./model.ts";
 import type { CaptureMode } from "./types.ts";
 
@@ -56,6 +57,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
   const host = useHostStore();
   const env = useDeviceEnvironment();
   const t = useT();
+  const externalKbd = useShortcutChord("browser-open-external");
   const isVirtualKb = env.input.keyboardMode === "virtual";
   const webFallback = p.webFallback ?? !p.nativeDesktop;
   const [view, setView] = useState<SubView>("root");
@@ -360,7 +362,8 @@ export function BrowserMenu(p: BrowserMenuProps) {
           onClick={() => p.hasPage && runAndClose(p.onOpenExternal)}
         >
           <Icon name="externalLink" cls="sm" />
-          <span className="grow ell">{t("browser.openSystem")}</span>
+          <span className="grow ell">{t(env.runtime === "browser" ? "links.newTab" : "browser.openSystem")}</span>
+          {!isVirtualKb && externalKbd ? <Kbd k={externalKbd} /> : null}
         </button>
 
         <hr className="msep" />
@@ -620,6 +623,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
       >
         <Icon name="externalLink" cls="sm" />
         <span className="grow ell">{t("browser.openExternal")}</span>
+        {!isVirtualKb && externalKbd ? <Kbd k={externalKbd} /> : null}
       </button>
 
       <hr className="msep" />

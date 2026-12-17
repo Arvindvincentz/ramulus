@@ -1332,7 +1332,7 @@ export function openEntityChipContextMenu(
         label: t ? t("entityChip.openBeside") : "Open beside",
         icon: "splitR",
         run: () => {
-          openRamulusUri(shellApi, ramulusHref, { activeWorkspaceId, beside: true });
+          openRamulusUri(shellApi, ramulusHref, { activeWorkspaceId, beside: { force: true } });
         },
       },
       { sep: true },

@@ -647,11 +647,17 @@ export function useCompanionStream(
   }, [hidden, hostStore, matterId, companionId]);
 
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushPendingDraft = useRef<(() => void) | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: flush the previous companion before changing draft owners.
   useEffect(
     () => () => {
-      if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+      if (draftTimerRef.current) {
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = null;
+        flushPendingDraft.current?.();
+      }
     },
-    [],
+    [companionId],
   );
 
   const loadOlder = useCallback(
@@ -713,7 +719,13 @@ export function useCompanionStream(
         });
       };
       if (opts?.immediate) flush();
-      else draftTimerRef.current = setTimeout(flush, 250);
+      else {
+        flushPendingDraft.current = flush;
+        draftTimerRef.current = setTimeout(() => {
+          draftTimerRef.current = null;
+          flush();
+        }, 250);
+      }
     },
     [hostStore, matterId, companionId],
   );
@@ -989,7 +1001,16 @@ export function useCompanionMatters(companionId: string | null | undefined) {
   const tabHidden = useTabHidden();
   const dest = useUi((s) => s.dest);
   const companionView = useUi((s) => s.companionView);
-  const companionActiveMatterSlug = useUi((s) => s.companionActiveMatterSlug);
+  const primary = useHostTree((s) => s.primaryCompanionId);
+  const companionActiveMatterSlug = useUi((s) => {
+    if (!companionId) return null;
+    const targets = s.companionTalkTargets;
+    return targets[companionId] !== undefined
+      ? targets[companionId]
+      : companionId === primary
+        ? (targets["-"] ?? null)
+        : null;
+  });
   const companionPanelTab = useUi((s) => s.rtab.companion ?? "activity");
   const rightOpen = useUi((s) => s.right);
   const matters = useSyncExternalStore(
@@ -1026,7 +1047,9 @@ export function useCompanionMatters(companionId: string | null | undefined) {
   const shouldAutoFetch =
     !tabHidden &&
     dest === "companion" &&
-    (companionView !== "talk" || companionActiveMatterSlug !== null || (rightOpen && companionPanelTab === "activity"));
+    (companionView !== "talk" ||
+      companionActiveMatterSlug !== null ||
+      (rightOpen && (companionPanelTab === "activity" || companionPanelTab === "work")));
 
   useEffect(() => {
     if (!companionId || !shouldAutoFetch) return;
@@ -1095,6 +1118,7 @@ export function useCompanionMatters(companionId: string | null | undefined) {
   return {
     matters,
     activeMatters,
+    companionActiveMatterSlug,
     archivedMatters,
     refresh,
     createMatter,
@@ -1998,39 +2022,33 @@ export function useCompanionNotifications(companionId: string | null | undefined
 /** Companion directory file & content inspection hook (`GET /api/companions/:companionId/files`). */
 export function useCompanionFiles(companionId: string | null | undefined, path = "") {
   const hostStore = useHostStore();
-  const [result, setResult] = useState<CompanionFilesResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(
-    async (targetPath?: string) => {
-      const nextPath = targetPath ?? path;
-      if (!companionId || !hostStore.client.companion) return null;
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await hostStore.client.companion.files(companionId, nextPath);
-        setResult(res);
-        return res;
-      } catch (err) {
-        setError(formatUserError(err));
-        return null;
-      } finally {
-        setLoading(false);
-      }
-    },
-    [hostStore, path, companionId],
-  );
-
-  useEffect(() => {
-    if (!companionId) {
-      setResult(null);
-      return;
+  const [read, setRead] = useState<{ owner: string; result?: CompanionFilesResult; error?: string }>({ owner: "" });
+  const seq = useRef(0);
+  const owner = JSON.stringify([companionId, path]);
+  const currentOwner = useRef(owner);
+  currentOwner.current = owner;
+  const refresh = useCallback(async () => {
+    if (currentOwner.current !== owner || !companionId || !path || !hostStore.client.companion) return;
+    const ticket = ++seq.current;
+    setRead({ owner });
+    try {
+      const result = await hostStore.client.companion.files(companionId, path);
+      if (seq.current === ticket && result.path === path) setRead({ owner, result });
+    } catch (err) {
+      if (seq.current === ticket) setRead({ owner, error: formatUserError(err) });
     }
-    void refresh(path);
-  }, [path, companionId, refresh]);
-
-  return { result, loading, error, refresh };
+  }, [hostStore, path, companionId, owner]);
+  useEffect(() => {
+    void refresh();
+    return () => {
+      seq.current++;
+    };
+  }, [refresh]);
+  return {
+    result: read.owner === owner ? read.result : null,
+    error: read.owner === owner ? read.error : null,
+    refresh,
+  };
 }
 
 /** Fetches and pools a Companion artifact thumbnail or full image via `MediaFetchScheduler`. */
@@ -2299,7 +2317,7 @@ export function useCompanionActions() {
         path,
         ...(opts?.line !== undefined ? { line: opts.line } : {}),
         ...(opts?.endLine !== undefined ? { endLine: opts.endLine } : {}),
-        beside: opts?.beside ?? false,
+        beside: opts?.beside ?? true,
       });
     },
     [api, resolveActiveCompanionId],
@@ -2318,14 +2336,14 @@ export function useCompanionActions() {
   /** Opens the Companion right sidebar on a tab (docked or as a sheet, per layout tier). */
   const openPanel = useCallback((tab: CompanionPanelTab) => api.setRtab(tab), [api]);
 
-  /** Open the trace in the current pane. Keep explicitly created splits intact. */
+  /** Trace views follow the same opening preference as other Companion links. */
   const peekRun = useCallback(
     (companionPeekRunId: string | null, companionId?: string | null) => {
       api.ui.getState().set(() => ({ companionPeekRunId }));
       if (companionPeekRunId) {
         const targetCompanionId = resolveActiveCompanionId(companionId);
         if (targetCompanionId) {
-          api.openTab(companionTurnKey(targetCompanionId, companionPeekRunId), { dest: "companion" });
+          api.openTab(companionTurnKey(targetCompanionId, companionPeekRunId), { dest: "companion", beside: true });
         }
       }
     },
@@ -2333,10 +2351,12 @@ export function useCompanionActions() {
   );
 
   const openMatter = useCallback(
-    (slug: string | null) => {
-      api.ui.getState().set(() => ({ companionActiveMatterSlug: slug }));
+    (slug: string | null, owner?: string | null) => {
+      const id = resolveActiveCompanionId(owner);
+      if (!id) return;
+      api.ui.getState().set((s) => ({ companionTalkTargets: { ...s.companionTalkTargets, [id]: slug } }));
     },
-    [api.ui],
+    [api.ui, resolveActiveCompanionId],
   );
 
   const configure = useCallback(

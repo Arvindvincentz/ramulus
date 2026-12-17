@@ -2,6 +2,23 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const ja: Record<keyof typeof zhCN, string> = {
+  "set.general.webLinks": "ウェブリンクの開き方",
+  "links.auto": "自動",
+  "links.internal": "内蔵",
+  "links.external": "外部",
+  "links.desktopHelp": "自動では開発サーバーを内部で、他のサイトを既定のブラウザーで開きます。",
+  "links.webHelp": "自動では開発サーバーを内部で、他のサイトを新しいタブで開きます。",
+  "links.mobileHelp": "自動では開発サーバーを内部で、他のサイトを端末のブラウザーで開きます。",
+  "links.openInside": "内蔵ブラウザーで横に開く",
+  "links.openExternal": "外部ブラウザーで開く",
+  "links.remoteTitle": "この端末で開きますか？",
+  "links.remoteHelp":
+    "サービスは {name} で実行中です。外部ブラウザーはこの端末のローカルアドレスを使用するため、別のサービスに接続する可能性があります。\n{url}",
+  "matter.keepEditing": "比較して編集を続ける",
+  "matter.editConflict": "メモが変更されました。下書きは保持されています。最新版と比較してください。",
+  "matter.attachPane": "隣のペインから添付 · {name}",
+  "shell.groupRemoved": "グループのタブを {n} 件閉じました。Agent は実行を続けます。",
+  "links.newTab": "ブラウザーの新しいタブで開く",
   "goal.readOnly": "読み取り専用モードでは目標の開始や再開に必要なツールを使えません。",
   "goal.retryCommands": "コマンドを再読み込み",
   "goal.placeholder": "目標と完了の条件を入力してください",
@@ -3831,8 +3848,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "set.general.tabRowsThree": "3 行",
   "set.general.openModeSplit": "スマート分割",
   "set.general.openModeTab": "現在のペイン",
-  "set.general.openModeSplitSub":
-    "ファイル、差分、ツール、関連項目へのジャンプをサイドペインで開き、既存の分割があれば再利用します。左サイドバーでの Agent 切り替えは現在のペインのまま行われます。",
+  "set.general.openModeSplitSub": "会話の隣でファイルや差分を開き、そのペインを再利用します。手動の分割は維持します。",
   "set.general.openModeTabSub": "タブを現在のペインで開きます。手動で操作した場合のみ画面を分割します。",
   "set.general.conversation": "会話",
   "set.general.closeTabsOnArchive": "アーカイブ時に会話タブを閉じる",
@@ -9883,7 +9899,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "companion.ws.changeOne": "1 件の変更",
   "companion.ws.changesCount": "{n} 件の変更",
   "companion.ws.contextDismiss": "このタブのコンテキスト添付を解除",
-  "companion.ws.contextLabel": "サイドペイン",
+  "companion.ws.contextLabel": "参照を追加",
   "companion.ws.emptyBody":
     "この Host にプロジェクトフォルダーを追加すると、{name} がファイルの確認、Agent の追跡、差分のレビューを行えるようになります。",
   "companion.ws.emptyTitle": "この Host にはまだプロジェクトがありません",

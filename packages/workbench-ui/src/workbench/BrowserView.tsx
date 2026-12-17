@@ -58,6 +58,7 @@ import {
 } from "./browser/model.ts";
 import type { BrowserCaptureDockHandle, BrowserLoadError, BrowserSurfaceHandle, CaptureMode } from "./browser/types.ts";
 import { browserKey, keyArg, wsAndRest } from "./keys.ts";
+import { openWebLink } from "./model/web-links.ts";
 import { sendVisualContextToAgent } from "./visual-context.ts";
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -753,7 +754,10 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
             profileId: tab.profileId,
           })
           .then((sess) => {
-            api.openTab(browserKey(sess.id), { dest: "workbench" });
+            api.openTab(browserKey(sess.id), {
+              dest: api.ui.getState().dest === "companion" ? "companion" : "workbench",
+              ...(paneId ? { paneId } : {}),
+            });
           })
           .catch(() => {
             const nextKey = `browser:${wsId}:${newId("b")}`;
@@ -767,7 +771,10 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
                 },
               },
             }));
-            api.openTab(nextKey, { dest: "workbench" });
+            api.openTab(nextKey, {
+              dest: api.ui.getState().dest === "companion" ? "companion" : "workbench",
+              ...(paneId ? { paneId } : {}),
+            });
           });
         return;
       }
@@ -782,7 +789,10 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
           },
         },
       }));
-      api.openTab(nextKey, { dest: "workbench" });
+      api.openTab(nextKey, {
+        dest: api.ui.getState().dest === "companion" ? "companion" : "workbench",
+        ...(paneId ? { paneId } : {}),
+      });
     };
     const unsubOpen = adapter.onOpenTab(openTab);
     const unsubSearch = adapter.onSearchSelection?.((id, query) => {
@@ -822,7 +832,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
       unsubCrashed?.();
       unsubMedia?.();
     };
-  }, [adapter, api, guestId, tab.profileId, wsId]);
+  }, [adapter, api, guestId, tab.profileId, wsId, paneId]);
 
   // Auto-focus omnibox on fresh start page
   useEffect(() => {
@@ -1374,7 +1384,10 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
               lazy: true,
             });
             api.ui.getState().set((s) => ({ browserData: { ...s.browserData, activeProfileId: profileId } }));
-            api.openTab(browserKey(next.id), { dest: "workbench" });
+            api.openTab(browserKey(next.id), {
+              dest: api.ui.getState().dest === "companion" ? "companion" : "workbench",
+              ...(paneId ? { paneId } : {}),
+            });
             return;
           }
           if (hostSession?.id && api.host.client.browser) {
@@ -1403,7 +1416,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
       const label = prof.id === "default" ? t("browser.profileDefault") : prof.name;
       api.overlays.toast(t("browser.profileSwitched", { name: label }));
     },
-    [api, hostSession?.id, t, updateTab, webFallback, wsId],
+    [api, hostSession?.id, t, updateTab, webFallback, wsId, paneId],
   );
 
   const clearProfile = useCallback(
@@ -1695,6 +1708,11 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     [api, devToolsDock, devToolsRatio],
   );
 
+  const openExternalCurrent = useCallback(() => {
+    const url = tabRef.current.url;
+    if (url) openWebLink(api, url, { target: "external", workspaceId: wsId });
+  }, [api, wsId]);
+
   // Pane-scoped keyboard shortcuts (capture phase so focused browser shortcuts take precedence over global Shell chords).
   useEffect(() => {
     if (hidden) return;
@@ -1716,6 +1734,12 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
       };
       if (action) {
         switch (action) {
+          case "browser-open-external":
+            if (tab.url) {
+              consume();
+              openExternalCurrent();
+            }
+            return;
           case "browser-focus-url":
             consume();
             omniboxRef.current?.focus();
@@ -1800,6 +1824,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     hidden,
     navigateUrl,
     stepZoom,
+    openExternalCurrent,
     tab.url,
     tab.profileId,
     toggleCaptureDock,
@@ -1821,13 +1846,6 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
       !api.overlays.hasOverlay()
     );
   };
-
-  const openExternalCurrent = useCallback(() => {
-    const currentUrl = tabRef.current.url;
-    if (!currentUrl) return;
-    if (api.platform.openExternal) api.platform.openExternal(currentUrl);
-    else globalThis.open(currentUrl, "_blank", "noopener,noreferrer");
-  }, [api.platform]);
 
   const handleGoStart = useCallback(() => navigateUrl(""), [navigateUrl]);
   const handleNavigateUrl = useCallback((u: string) => navigateUrl(u), [navigateUrl]);
@@ -2162,8 +2180,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
                   }}
                   onOpenExternal={() => {
                     if (!tab.url) return;
-                    if (api.platform.openExternal) api.platform.openExternal(tab.url);
-                    else globalThis.open(tab.url, "_blank", "noopener,noreferrer");
+                    openExternalCurrent();
                   }}
                 />
               ) : webFallback && hostSession && remoteShot ? (
@@ -2186,8 +2203,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
                       type="button"
                       className="btn xs primary"
                       onClick={() => {
-                        if (api.platform.openExternal) api.platform.openExternal(tab.url);
-                        else globalThis.open(tab.url, "_blank", "noopener,noreferrer");
+                        openExternalCurrent();
                       }}
                     >
                       <Icon name="externalLink" cls="xs" />

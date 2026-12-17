@@ -527,6 +527,17 @@ describe("Touch drag, foldable/tablet 4-way split & mobile top/bottom split", ()
         expect(document.querySelectorAll(".stage .pane.is-mobile-pair").length).toBe(2);
       });
 
+      // The editor lives in a Stage portal, outside its pane's React subtree.
+      // The file was opened last, but it must fold when we type in the Agent.
+      const editor = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(".pane.is-mobile-pair .conv .composer-editor");
+        if (!el) throw new Error("expected split conversation editor");
+        return el;
+      });
+      const agentPane = editor.closest(".pane");
+      fireEvent.pointerDown(editor, { pointerType: "touch", pointerId: 4 });
+      expect(agentPane?.getAttribute("data-focus")).toBe("true");
+
       // Simulate virtual keyboard opening (height 320px)
       await act(async () => {
         dispatchNativeKeyboardEvent({ height: 320, phase: "open" });
@@ -535,6 +546,8 @@ describe("Touch drag, foldable/tablet 4-way split & mobile top/bottom split", ()
       await waitFor(() => {
         expect(document.querySelector('.stage .grp[data-mobile-kb-folded="true"]')).toBeTruthy();
         expect(document.querySelector(".mob-pane-folded")).toBeTruthy();
+        expect(agentPane?.matches(".is-mobile-folded")).toBe(false);
+        expect(agentPane?.contains(editor)).toBe(true);
       });
 
       // Close virtual keyboard -> vertical split restores cleanly

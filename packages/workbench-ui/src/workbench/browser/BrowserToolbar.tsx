@@ -60,6 +60,7 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
   const backKbd = useShortcutChord("browser-back");
   const forwardKbd = useShortcutChord("browser-forward");
   const reloadKbd = useShortcutChord("browser-reload");
+  const externalKbd = useShortcutChord("browser-open-external");
   const captureKbd = useShortcutChord("browser-capture");
   const devToolsKbd = useShortcutChord("browser-devtools");
   const [editing, setEditing] = useState(false);
@@ -432,8 +433,9 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
             <button
               type="button"
               className="ibtn wbb-nav-btn"
-              aria-label={t("browser.openSystem")}
-              data-tip={t("browser.openSystem")}
+              aria-label={t(env.runtime === "browser" ? "links.newTab" : "browser.openSystem")}
+              data-tip={t(env.runtime === "browser" ? "links.newTab" : "browser.openSystem")}
+              data-kbd={isVirtualKb ? undefined : externalKbd}
               onClick={p.onOpenExternal}
             >
               <Icon name="externalLink" cls="sm" />

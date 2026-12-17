@@ -214,11 +214,15 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
         prefetch: () => {
           if (ws) prefetchWorkspaceFile(api.host, ws, f.path, { priority: "hover" });
         },
-        run: () =>
+        run: (force = false) =>
           ws &&
           api.openTab(`file:${ws}:${f.path}`, {
-            dest: "workbench",
-            ...(palettePaneId ? { paneId: palettePaneId } : { beside: true }),
+            dest: api.ui.getState().dest === "companion" ? "companion" : "workbench",
+            ...(force
+              ? { beside: { force: true, ...(palettePaneId ? { paneId: palettePaneId } : {}) } }
+              : palettePaneId
+                ? { paneId: palettePaneId }
+                : { beside: true }),
           }),
       })),
     [api, files, palettePaneId, ws],
@@ -853,12 +857,12 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
     if (bounds.bottom > frame.bottom) region.scrollTop += (bounds.bottom - frame.bottom) / zoom;
     else if (bounds.top < frame.top) region.scrollTop -= (frame.top - bounds.top) / zoom;
   }, [cur, shown[cur]?.label, shown.length]);
-  const run = (i: number) => {
+  const run = (i: number, beside = false) => {
     const x = shown[i];
     if (!x) return;
     triggerHaptic(api.platform, api.ui, "selection");
     close();
-    x.run();
+    x.run(beside);
   };
   let lastGroup = "";
   const seenRowKeys = new Map<string, number>();
@@ -907,7 +911,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
                 e.preventDefault();
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                run(cur);
+                run(cur, e.ctrlKey);
               }
             }}
           />
@@ -950,7 +954,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
                     aria-selected={i === cur}
                     onMouseMove={() => setSel(i)}
                     onPointerDown={() => x.prefetch?.()}
-                    onClick={() => run(i)}
+                    onClick={(e) => run(i, e.altKey)}
                   >
                     {x.mark ?? (x.icon ? <Icon name={x.icon} cls="sm" /> : null)}
                     {x.snippet || x.badge ? (

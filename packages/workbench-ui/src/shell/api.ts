@@ -29,18 +29,23 @@ import {
   focusedPane,
   type Group,
   type LayoutNode,
+  mergePane,
+  moveTab,
   openTab,
   openTabInPane,
+  PANE_PAIR_WIDTH,
   type PaneNode,
   paneOfKey,
   panes,
   prune,
   replaceKey,
   type Side,
+  STACK_HEIGHT,
   selectTab,
   splitEmptyPane,
   splitMobileAware,
   splitWith,
+  undoTabRemoval,
 } from "../state/layout.ts";
 import {
   type DestId,
@@ -86,6 +91,7 @@ export interface ShellApi {
   closeTab(key: string, paneId?: string, o?: { silent?: boolean }): void;
   closeOtherTabs(paneId?: string, o?: { keepKey?: string; allPanes?: boolean }): void;
   closeGroup(paneId: string): void;
+  collapsePane(paneId: string): void;
   cycleTab(dir: -1 | 1): void;
   focusAdjacentGroup(dir: -1 | 1): void;
   navigateHistory(dir: -1 | 1): void;
@@ -114,7 +120,17 @@ export interface ShellApi {
 export interface WorkbenchActions {
   newAgent(ws?: string | null, opts?: { paneId?: string }): void;
   newTerminal(ws?: string | null, opts?: { paneId?: string }): void;
-  newBrowser(ws?: string | null, opts?: { url?: string; name?: string; paneId?: string }): void;
+  newBrowser(
+    ws?: string | null,
+    opts?: {
+      hostKey?: string;
+      url?: string;
+      name?: string;
+      paneId?: string;
+      beside?: OpenBesideOption;
+      dest?: "companion" | "workbench";
+    },
+  ): void;
   createProject(): void;
   addWorkspace(
     projectId?: string | null,
@@ -784,6 +800,23 @@ export function createShellApi(o: {
           if (target) return openTabInPane(g, target, key);
         }
         const target = (besideOpt?.paneId && findPane(g, besideOpt.paneId)) || focusedPane(g);
+        if (
+          !besideOpt &&
+          !isMobile &&
+          dest === "workbench" &&
+          key.startsWith("agent:") &&
+          target.auxiliary &&
+          !target.keepEmpty &&
+          !paneOfKey(g, key)
+        ) {
+          const primary = panes(g.root).find((p) => !p.auxiliary && !p.keepEmpty && isPrimaryTab(state, p.tabs[p.act]));
+          if (primary) return openTabInPane(g, primary, key);
+        }
+        if (besideOpt) {
+          const displayed = panes(g.root).filter((p) => p.tabs[p.act] === key);
+          const currentView = displayed.find((p) => p.id === g.focus) ?? displayed[0];
+          if (currentView && !target.keepEmpty) return selectTab(g, currentView.id, key);
+        }
         if (target.keepEmpty && !besideOpt?.force && (!besideOpt?.paneId || !target.tabs.length)) {
           return openTabInPane(g, target, key);
         }
@@ -995,6 +1028,7 @@ export function createShellApi(o: {
       const run = () => {
         let closedCount = 0;
         let snapshot: Group | null = null;
+        let after: Group | null = null;
         let closedBatch: string[] = [];
         const isMobile = currentFormTier(undefined, api) === "mobile";
         ui.getState().set((st) => {
@@ -1004,6 +1038,7 @@ export function createShellApi(o: {
             : closeOtherTabs(prevGroup, targetId, keepKey);
           if (!latest.closed.length) return {};
           snapshot = prevGroup;
+          after = latest.group;
           closedBatch = latest.closed;
           closedCount = latest.closed.length;
           const kept = activeKey(latest.group) ?? undefined;
@@ -1020,7 +1055,8 @@ export function createShellApi(o: {
             ...pruneOrphanedTabState(st, groups, nextClosed),
           };
         });
-        if (isMobile && closedCount > 0 && snapshot) {
+        if (isMobile && closedCount > 0 && snapshot && after) {
+          const afterClose = after;
           const restoreSnapshot = snapshot;
           const batchSet = new Set(closedBatch);
           o.overlays.toast(o.t("shell.otherTabsClosed", { n: closedCount }), {
@@ -1029,7 +1065,10 @@ export function createShellApi(o: {
               label: o.t("common.undo"),
               run: () =>
                 ui.getState().set((st) => ({
-                  groups: { ...st.groups, [sc]: restoreSnapshot },
+                  groups: {
+                    ...st.groups,
+                    [sc]: undoTabRemoval(st.groups[sc] ?? afterClose, restoreSnapshot, afterClose),
+                  },
                   closed: st.closed.filter((c) => c.scope !== sc || !batchSet.has(c.key)),
                 })),
             },
@@ -1049,6 +1088,15 @@ export function createShellApi(o: {
         return;
       }
       run();
+    },
+    collapsePane(paneId) {
+      const s = get();
+      const sc = scope(s);
+      const next = mergePane(group(s), paneId);
+      s.set(() => ({
+        groups: { ...s.groups, [sc]: next },
+        ...(currentFormTier(undefined, api) === "mobile" ? mobilePostClosePatch(s, s.dest, sc, sc, next) : {}),
+      }));
     },
     closeGroup(paneId) {
       const s = get();
@@ -1080,12 +1128,14 @@ export function createShellApi(o: {
             ...pruneOrphanedTabState(st, groups, nextClosed),
           };
         });
-        o.overlays.toast(o.t("shell.groupClosed"), {
+        const batch = new Set(closed);
+        o.overlays.toast(closed.length ? o.t("shell.groupRemoved", { n: closed.length }) : o.t("shell.groupClosed"), {
           action: {
             label: o.t("common.undo"),
             run: () =>
               ui.getState().set((st) => ({
-                groups: { ...st.groups, [sc]: snapshot },
+                groups: { ...st.groups, [sc]: undoTabRemoval(st.groups[sc] ?? g, snapshot, g) },
+                closed: st.closed.filter((c) => c.scope !== sc || !batch.has(c.key)),
                 ...(isMobile && st.dest === closedDest ? { mobileView: "detail" as const } : {}),
               })),
           },
@@ -1113,23 +1163,64 @@ export function createShellApi(o: {
     },
     navigateHistory(dir) {
       const s = get();
-      const to = s.nav.stack[s.nav.i + dir];
-      if (!to) return;
-      // The hub and its bottom bar follow the destination together on Android Back.
-      const mobileTab =
-        s.dest !== to.dest && currentFormTier(undefined, api) === "mobile" ? mobileTabForDest(to.dest) : null;
-      s.set((x) => ({
-        nav: { ...x.nav, i: x.nav.i + dir },
-        dest: to.dest,
-        ...(mobileTab ? { mobileTab, mobileReturnTab: null, mobileView: mobileTab === "more" ? "detail" : "hub" } : {}),
-        settings: null,
-        palette: null,
-        palettePaneId: null,
-      }));
-      if (to.key) {
-        const g = group(get(), to.dest);
-        const p = panes(g.root).find((x) => x.tabs.includes(to.key as string));
-        if (p) updateGroup((gg) => selectTab(gg, p.id, to.key as string), to.dest);
+      const stack = [...s.nav.stack];
+      let cursor = s.nav.i;
+      for (;;) {
+        const i = cursor + dir;
+        const to = stack[i];
+        if (!to) {
+          s.set(() => ({ nav: { stack, i: cursor } }));
+          return;
+        }
+        const st = host.getState();
+        const patch: Partial<UiState> = {
+          dest: to.dest,
+          settings: null,
+          palette: null,
+          palettePaneId: null,
+          sheet: false,
+          rightSheet: false,
+          browsing: null,
+        };
+        let valid = true;
+        if (to.scope?.startsWith("workbench@")) {
+          const ws = to.scope.slice("workbench@".length);
+          valid = ws === "-" || st.workspaces.some((w) => w.id === ws && !w.archived);
+          patch.ws = ws === "-" ? null : ws;
+          patch.inspectedWorktreeId = null;
+        } else if (to.scope?.startsWith("companion@")) {
+          const id = to.scope.slice("companion@".length);
+          const match = (st.allCompanions ?? st.companions ?? []).find(
+            (p) => p.companionId === id && p.status !== "archived",
+          );
+          valid = !!match;
+          if (match) {
+            patch.selectedCompanionRef = { hostId: match.hostId, dataEpoch: match.dataEpoch, companionId: id };
+            if (to.key && isCompanionViewTabKey(to.key)) patch.companionView = companionViewOfTabKey(to.key);
+          }
+        }
+        if (s.dest !== to.dest && currentFormTier(undefined, api) === "mobile") {
+          const tab = mobileTabForDest(to.dest);
+          patch.mobileTab = tab;
+          patch.mobileReturnTab = null;
+          patch.mobileView = tab === "more" ? "detail" : "hub";
+        }
+        if (valid && !dests[to.dest].Single) {
+          const g = group({ ...s, ...patch }, to.dest);
+          const p = to.paneId ? findPane(g, to.paneId) : focusedPane(g);
+          if (!p || (to.key ? !p.tabs.includes(to.key) : p.tabs.length > 0)) valid = false;
+          else
+            patch.groups = {
+              ...s.groups,
+              [to.scope ?? scope(s, to.dest)]: to.key ? selectTab(g, p.id, to.key) : { ...g, focus: p.id },
+            };
+        }
+        if (valid) {
+          s.set(() => ({ ...patch, nav: { stack, i } }));
+          return;
+        }
+        stack.splice(i, 1);
+        if (dir < 0) cursor--;
       }
     },
     reopenClosed() {
@@ -1505,13 +1596,31 @@ export function createShellApi(o: {
     const all = panes(g.root);
     const srcActive = src.tabs[src.act];
 
+    if (srcActive === key) return selectTab(g, src.id, key);
+    const existing = all.find((p) => p.id !== src.id && p.tabs.includes(key));
+    if (existing) {
+      // A file left behind the conversation belongs in the auto-created reading pane.
+      if (
+        !force &&
+        !existing.keepEmpty &&
+        src.auxiliary &&
+        !isPrimaryTab(state, srcActive) &&
+        isPrimaryTab(state, existing.tabs[existing.act]) &&
+        !isPrimaryTab(state, key)
+      ) {
+        return moveTab(g, key, existing.id, src.id);
+      }
+      return selectTab(g, existing.id, key);
+    }
     if (!force) {
-      // If the target is already open in another pane, focus it there instead of duplicating or collapsing panes.
-      const existingOther = all.find((p) => p.id !== src.id && p.tabs.includes(key));
-      if (existingOther) return selectTab(g, existingOther.id, key);
-
-      // Clicking the active tab in the source pane stays in place rather than duplicating it beside itself.
-      if (srcActive === key) return selectTab(g, src.id, key);
+      // Successive file opens are browsing, not an implicit comparison.
+      if (
+        !isPrimaryTab(state, srcActive) &&
+        (all.length === 1 || src.auxiliary) &&
+        /^(file|diff|wtdiff|browser|term):/.test(srcActive ?? "") &&
+        /^(file|diff|wtdiff|browser|term):/.test(key)
+      )
+        return openTabInPane(g, src, key);
 
       // An empty pane or untouched blank New-Agent draft opens in place rather than splitting an empty screen.
       if (src.tabs.length === 0 || isEmptyDraftTab(state, srcActive)) {
@@ -1575,8 +1684,10 @@ export function createShellApi(o: {
     const source = rectOf(src.id);
     if (!source || (source.width <= 0 && source.height <= 0)) return openTab({ ...g, focus: src.id }, key);
 
-    // Shares the stage container-query thresholds used to stack column-sized panes.
-    const stacked = stageW <= 600 && stageH >= 460;
+    // Match the Stage projection so short windows never split into unusable rows.
+    const stacked = stageW < PANE_PAIR_WIDTH && stageH >= STACK_HEIGHT;
+    if (!force && /^companion-(studio|settings):/.test(key) && all.length === 1 && stageW < 880)
+      return openTabInPane(g, src, key);
     const isAuxiliaryPane = (pane: PaneNode): boolean => {
       const active = pane.tabs[pane.act];
       return pane.tabs.length === 0 || !isPrimaryTab(state, active);
@@ -1589,26 +1700,40 @@ export function createShellApi(o: {
     const auxSide = sideNeighbors.find(isAuxiliaryPane);
     const auxNeighbor = neighbors.find(isAuxiliaryPane);
     const side = auxSide ?? sideNeighbors[0];
-    const split = (direction: Side) => splitWith(g, key, direction, src.id, newId, { keepSource: true });
+    const split = (direction: Side) => splitWith(g, key, direction, src.id, newId, { fromId: src.id, auxiliary: true });
+    const place = (p: PaneNode) => (src.tabs.includes(key) ? moveTab(g, key, src.id, p.id) : openTabInPane(g, p, key));
+
+    // An auto-created neighbor may itself contain a borrowed conversation. Prefer
+    // another tab there over splitting the originating chat out of sight.
+    const autoNeighbor = neighbors.find((p) => p.auxiliary && !p.keepEmpty);
+    if (autoNeighbor && !src.auxiliary && isPrimaryTab(state, srcActive))
+      return place(auxSide ?? auxNeighbor ?? autoNeighbor);
+    if (src.auxiliary && all.length >= 3 && autoNeighbor) return place(autoNeighbor);
 
     // For external triggers (`!hasExplicitSource`, `!force`) in an existing multi-pane layout where
     // every neighbor also holds a primary conversation/draft, keep the user's focused pane rather
     // than overwriting a different primary pane.
     if (!force && !hasExplicitSource && all.length >= 2) {
-      if (auxSide) return openTabInPane(g, auxSide, key);
-      if (auxNeighbor) return openTabInPane(g, auxNeighbor, key);
+      if (auxSide) return place(auxSide);
+      if (auxNeighbor) return place(auxNeighbor);
       return openTab({ ...g, focus: src.id }, key);
     }
 
-    // Match `@container stage (max-width: 600px)` so side-by-side splits work whenever the stage
-    // stays unstacked (including 1280px dual-dock windows where stageW ≈ 614px).
-    const minRowSplitWidth = 2 * 300 + 4;
-    if (auxSide) return openTabInPane(g, auxSide, key);
-    if (!stacked && source.width >= minRowSplitWidth) return split("right");
-    if (side) return openTabInPane(g, side, key);
-    const fallbackNeighbor = auxNeighbor ?? neighbors[0];
-    if (fallbackNeighbor) return openTabInPane(g, fallbackNeighbor, key);
-    if (source.height >= 2 * 240 + 4) return split(stacked ? "right" : "down");
+    const reusable = auxSide ?? auxNeighbor;
+    if (reusable) return place(reusable);
+    // When inspecting a borrowed conversation, keep the partner visible. Narrow
+    // stages can fold the related items into one tab strip without losing their layout.
+    const companionNearby = neighbors.some((p) => p.tabs[p.act]?.startsWith("companion-talk:"));
+    if (companionNearby && src.auxiliary && isPrimaryTab(state, srcActive)) {
+      if (force || source.width >= PANE_PAIR_WIDTH) return split("right");
+      return openTabInPane(g, src, key);
+    }
+    if (!stacked && source.width >= PANE_PAIR_WIDTH) return split("right");
+    const adjacent = side ?? neighbors[0];
+    if (adjacent && force && isPrimaryTab(state, adjacent.tabs[adjacent.act])) return split("right");
+    if (adjacent) return place(adjacent);
+    if (stacked || force) return split("right");
+    if (source.height >= STACK_HEIGHT) return split("down");
     return openTab({ ...g, focus: src.id }, key);
   }
 }

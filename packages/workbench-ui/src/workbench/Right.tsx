@@ -1083,8 +1083,11 @@ export const FilesPanel = memo(function FilesPanel({
   }, [isPanelActive]);
 
   const openFileTab = useCallback(
-    (path: string, split?: "right" | "down" | "up") => {
-      api.openTab(fileKey(wsId, path), { dest: openDest, ...(split ? { split } : { beside: true }) });
+    (path: string, split?: "right" | "down" | "up", force = false) => {
+      api.openTab(fileKey(wsId, path), {
+        dest: openDest,
+        ...(split ? { split } : { beside: force ? { force: true } : true }),
+      });
       if (overlay) {
         api.setRight(false);
         requestAnimationFrame(() =>
@@ -1380,9 +1383,9 @@ export const FilesPanel = memo(function FilesPanel({
   );
 
   const handleActivateEntry = useCallback(
-    (entry: FileEntry) => {
+    (entry: FileEntry, force = false) => {
       if (entry.kind === "dir") toggle(entry.path);
-      else openFileTab(entry.path);
+      else openFileTab(entry.path, undefined, force);
     },
     [openFileTab, toggle],
   );
@@ -1892,7 +1895,7 @@ const FileTreeRow = memo(function FileTreeRow({
   isDirty: boolean;
   gitStatus: GitFileStatus | undefined;
   canWrite: boolean;
-  onActivate: (entry: FileEntry) => void;
+  onActivate: (entry: FileEntry, force?: boolean) => void;
   onCreateFile: (dirPath: string) => void;
   onOpenMenu: (entry: FileEntry, anchor: HTMLElement, point?: { x: number; y: number }) => void;
 }) {
@@ -1998,7 +2001,7 @@ const FileTreeRow = memo(function FileTreeRow({
       onPointerCancel={longPress.onPointerCancel}
       onClick={(ev) => {
         if ((ev.target as Element).closest(".frow-acts")) return;
-        onActivate(e);
+        onActivate(e, ev.altKey);
       }}
       onContextMenu={(ev) => {
         ev.preventDefault();
@@ -2011,7 +2014,7 @@ const FileTreeRow = memo(function FileTreeRow({
           (dir && ((!expanded && ev.key === "ArrowRight") || (expanded && ev.key === "ArrowLeft")))
         ) {
           ev.preventDefault();
-          onActivate(e);
+          onActivate(e, ev.key === "Enter" && ev.ctrlKey);
         }
       }}
     >

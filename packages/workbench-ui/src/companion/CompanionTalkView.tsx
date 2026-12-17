@@ -66,12 +66,11 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const hostStore = useHostStore();
   const t = useT();
   const conn = useConnectionOverview();
-  const companionActiveMatterSlug = useUi((s) => s.companionActiveMatterSlug);
   const computerSessions = useVisibleHostTree((s) => s.computerSessions ?? EMPTY_COMPUTER_SESSIONS);
   const workspaces = useVisibleHostTree((s) => s.workspaces);
   const agents = useVisibleHostTree((s) => s.agents);
   const [replyQuote, setReplyQuote] = useState<CompanionReplyQuote | null>(null);
-  const [dismissedStageTabKey, setDismissedStageTabKey] = useState<string | null>(null);
+
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchCursor, setSearchCursor] = useState(0);
@@ -99,14 +98,14 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
 
   const companionId = companion?.companionId ?? (companionRef ? rawCompanionId(companionRef.companionId) : null);
   const selectedConfig = useSelectedCompanionConfig(companionId);
-  const { activeMatters, matters } = useCompanionMatters(companionId);
+  const { activeMatters, matters, companionActiveMatterSlug } = useCompanionMatters(companionId);
 
   const prevCompanionIdRef = useRef(companionId);
   useEffect(() => {
     if (prevCompanionIdRef.current === companionId) return;
     prevCompanionIdRef.current = companionId;
     setReplyQuote(null);
-    setDismissedStageTabKey(null);
+
     setSearchOpen(false);
     setSearchQuery("");
     setSearchCursor(0);
@@ -114,35 +113,18 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     dragDepthRef.current = 0;
   }, [companionId]);
 
-  const siblingSplitTabKey = useUi((s) => {
-    if (!companionId) return null;
-    const grp = s.groups[`companion@${companionId}`];
-    if (!grp) return null;
-    const allPanes = panes(grp.root);
-    if (allPanes.length < 2) return null;
-    const talkKey = companionTalkKey(companionId);
-    for (const p of allPanes) {
-      const active = p.tabs[p.act] ?? p.tabs[0];
-      if (active && active !== talkKey && isBorrowedWorkbenchTabKey(active)) {
-        return active;
-      }
+  const layout = useUi((s) => (companionId ? s.groups[`companion@${companionId}`]?.root : null));
+  const stageContexts = useMemo(() => {
+    if (!layout || !companionId) return [];
+    const items = new Map<string, NonNullable<ReturnType<typeof deriveStageContextRef>>>();
+    for (const pane of panes(layout)) {
+      const key = pane.tabs[pane.act];
+      if (!key || key === companionTalkKey(companionId) || !isBorrowedWorkbenchTabKey(key)) continue;
+      const item = deriveStageContextRef(key, { workspaces, agents, host: hostStore.getState().host });
+      if (item) items.set(item.key, item);
     }
-    return null;
-  });
-
-  useEffect(() => {
-    if (!siblingSplitTabKey || dismissedStageTabKey !== siblingSplitTabKey) {
-      setDismissedStageTabKey(null);
-    }
-  }, [dismissedStageTabKey, siblingSplitTabKey]);
-
-  const stageContext = useMemo(() => {
-    if (!siblingSplitTabKey || dismissedStageTabKey === siblingSplitTabKey) return null;
-    // Reference `workspaces` & `agents` so context titles stay fresh if renamed
-    void workspaces;
-    void agents;
-    return deriveStageContextRef(siblingSplitTabKey, hostStore.getState());
-  }, [agents, dismissedStageTabKey, hostStore, siblingSplitTabKey, workspaces]);
+    return Array.from(items.values());
+  }, [layout, companionId, hostStore, workspaces, agents]);
 
   const activeMatter = useMemo(() => {
     if (!companionActiveMatterSlug) return null;
@@ -295,7 +277,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     async (sess: ComputerSession) => {
       try {
         await api.host.client.computer?.takeControl(sess.id);
-        api.openTab(computerKey(sess.id), { dest: "companion" });
+        api.openTab(computerKey(sess.id), { dest: "companion", beside: true });
       } catch (err) {
         api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
       }
@@ -400,7 +382,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     },
     [answerPermission, api.overlays, configure, resolvedCompanionId, t],
   );
-  const handleClearMatter = useCallback(() => openMatter(null), [openMatter]);
+  const handleClearMatter = useCallback(() => openMatter(null, companionId), [openMatter, companionId]);
   const handleSend = useCallback(
     ({
       text,
@@ -552,7 +534,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
             <button
               type="button"
               className="btn xs primary"
-              onClick={() => api.openTab(computerKey(liveComputerSession.id), { dest: "companion" })}
+              onClick={() => api.openTab(computerKey(liveComputerSession.id), { dest: "companion", beside: true })}
             >
               <Icon name="inspect" cls="xs" />
               <span>{t("companion.computer.watch")}</span>
@@ -595,7 +577,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
               className="ibtn sm"
               aria-label={t("common.close")}
               data-tip={t("common.close")}
-              onClick={() => openMatter(null)}
+              onClick={handleClearMatter}
             >
               <Icon name="x" cls="xs" />
             </button>
@@ -735,8 +717,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
         replyQuote={replyQuote}
         onClearReplyQuote={handleClearReplyQuote}
         onClearMatter={handleClearMatter}
-        stageContext={stageContext}
-        onDismissStageContext={siblingSplitTabKey ? () => setDismissedStageTabKey(siblingSplitTabKey) : undefined}
+        stageContexts={stageContexts}
         onRegisterDropIngest={registerDropIngest}
         onCompactExpand={handleCompactExpand}
         onSend={handleSend}

@@ -1,5 +1,5 @@
 import "./companion-dest-styles.ts";
-import type { Agent, CompanionDelegation, CompanionMatter, CompanionRef, CompanionWorkerSession } from "@ramulus/core";
+import type { Agent, CompanionDelegation, CompanionRef, CompanionWorkerSession } from "@ramulus/core";
 import { useMemo, useState } from "react";
 import { useConnectionOverview } from "../host/use-connection-state.ts";
 import { useT } from "../i18n.tsx";
@@ -116,9 +116,20 @@ function StartWorkerDialog({
   );
 }
 
-function stripMatterFrontmatter(raw: string): string {
-  const match = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/);
-  return match ? raw.slice(match[0].length).trimStart() : raw;
+/** Only remove the single Host-owned header. Anything else is user text. */
+export function matterBody(raw: string): string {
+  const match = raw.match(/^---\r?\nid: [^\r\n]*\r?\nslug: [\s\S]*?\r?\n---(?:\r?\n|$)/);
+  return match ? raw.slice(match[0].length).replace(/^\r?\n/, "") : raw;
+}
+
+function parseNoteDraft(raw?: string): { version: string; text: string } | null {
+  if (!raw) return null;
+  try {
+    const d = JSON.parse(raw);
+    return typeof d?.version === "string" && typeof d.text === "string" ? d : null;
+  } catch {
+    return null;
+  }
 }
 
 function slugifyMatter(raw: string): string {
@@ -139,7 +150,6 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
   const api = useShell();
   const t = useT();
   const conn = useConnectionOverview();
-  const companionActiveMatterSlug = useUi((s) => s.companionActiveMatterSlug);
 
   const { allCompanions, primaryCompanion } = useCompanionsDirectory();
   const summaryState = useCompanionSummary(companionRef);
@@ -155,11 +165,24 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
   const { delegations, targets, replyDelegation, cancelDelegation } = useCompanionDelegations(companionId);
   const { openMatter, setView, openFile } = useCompanionActions();
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [filterStatus, setFilterStatus] = useState<"all" | "active" | "archived">("active");
-  const [editingMd, setEditingMd] = useState(false);
-  const [mdDraft, setMdDraft] = useState("");
-  const [savingMd, setSavingMd] = useState(false);
+  const selection = useUi((s) => (companionId ? s.matterPreview[companionId] : null));
+  type Filter = "all" | "active" | "archived";
+  const [preferredFilter, setPreferredFilter] = useState<Filter>("active");
+  const requested = matters.find((m) => m.matterId === selection || m.slug === selection);
+  // Deep links remain addressable even when the last filter would hide the target.
+  const filterStatus =
+    preferredFilter === "all" || !requested
+      ? preferredFilter
+      : requested.status === "archived" || requested.status === "resolved"
+        ? "archived"
+        : "active";
+  const setFilterStatus = (next: Filter) => {
+    if (filterStatus === next) return;
+    setPreferredFilter(next);
+    if (companionId && next !== "all")
+      api.ui.getState().set((s) => ({ matterPreview: { ...s.matterPreview, [companionId]: null } }));
+  };
+  const [saving, setSaving] = useState<string | null>(null);
   const [workerReplyDrafts, setWorkerReplyDrafts] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -169,22 +192,65 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
     return matters.filter((m) => m.status === "active" || m.status === "blocked");
   }, [filterStatus, matters]);
 
-  const activeMatter = useMemo<CompanionMatter | null>(() => {
-    if (selectedId) {
-      const hit = matters.find((m) => m.matterId === selectedId);
-      if (hit) return hit;
-    }
-    if (companionActiveMatterSlug) {
-      const slugHit = matters.find(
-        (m) => m.slug === companionActiveMatterSlug || m.matterId === companionActiveMatterSlug,
-      );
-      if (slugHit) return slugHit;
-    }
-    return visibleMatters[0] ?? matters[0] ?? null;
-  }, [matters, companionActiveMatterSlug, selectedId, visibleMatters]);
-
+  const activeMatter =
+    visibleMatters.find((m) => m.matterId === selection || m.slug === selection) ?? visibleMatters[0] ?? null;
   const matterFile = useCompanionFiles(companionId, activeMatter?.fileRelPath ?? "");
-  const matterMdText = matterFile.result?.kind === "file" ? (matterFile.result.file.text ?? "") : "";
+  const file = matterFile.result?.kind === "file" ? matterFile.result.file : null;
+  const readable = !!file && file.text !== null && !file.truncated;
+  const body = readable ? matterBody(file.text ?? "") : "";
+  const noteKey =
+    "companion-note:" +
+    JSON.stringify([
+      companion?.hostId,
+      companion?.dataEpoch,
+      companionId,
+      activeMatter?.matterId,
+      activeMatter?.fileRelPath,
+    ]);
+  const rawDraft = useUi((s) => s.drafts[noteKey]);
+  const edit = parseNoteDraft(rawDraft);
+  const conflict = !!edit && !!file && file.version !== edit.version;
+  const setNote = (next: typeof edit) => {
+    api.ui.getState().set((s) => {
+      // A late acknowledgement must not erase newer edits in another view.
+      if (s.drafts[noteKey] !== rawDraft) return {};
+      const drafts = { ...s.drafts };
+      if (next) drafts[noteKey] = JSON.stringify(next);
+      else delete drafts[noteKey];
+      return { drafts };
+    });
+  };
+  const cancelEdit = async () => {
+    if (
+      edit &&
+      edit.text !== body &&
+      !(await api.overlays.confirm({
+        title: t("file.reloadDiscardTitle"),
+        body: t("file.reloadDiscardBody"),
+        ok: t("file.reloadDiscardOk"),
+        danger: true,
+      }))
+    )
+      return;
+    setNote(null);
+  };
+  const saveEdit = async () => {
+    if (!activeMatter || saving || !edit || conflict || !readable) return;
+    if (edit.text === body) {
+      setNote(null);
+      return;
+    }
+    setSaving(noteKey);
+    setErrorMsg(null);
+    try {
+      const res = await updateMatter(activeMatter.matterId, { notes: edit.text, expectedVersion: edit.version });
+      if (!res.error) setNote(null);
+      else if (res.receipt?.error?.code !== "conflict") setErrorMsg(res.error);
+      await matterFile.refresh();
+    } finally {
+      setSaving(null);
+    }
+  };
 
   const linkedWorkers = useMemo<CompanionWorkerSession[]>(() => {
     if (!activeMatter) return [];
@@ -337,9 +403,9 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                   className="companion-matter-item"
                   aria-current={activeMatter?.matterId === matter.matterId ? "true" : undefined}
                   onClick={() => {
-                    setSelectedId(matter.matterId);
-                    openMatter(matter.slug);
-                    setEditingMd(false);
+                    api.ui.getState().set((s) => ({
+                      matterPreview: { ...s.matterPreview, [companion.companionId]: matter.matterId },
+                    }));
                   }}
                 >
                   <div className="companion-matter-item-head">
@@ -370,7 +436,7 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                         type="button"
                         className="btn sm primary"
                         onClick={() => {
-                          openMatter(activeMatter.slug);
+                          openMatter(activeMatter.slug, companion.companionId);
                           setView("talk");
                         }}
                       >
@@ -383,7 +449,7 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                           className="btn sm"
                           onClick={() => {
                             if (activeMatter.coordinationId) {
-                              api.openTab(graphKey(activeMatter.coordinationId));
+                              api.openTab(graphKey(activeMatter.coordinationId), { dest: "companion", beside: true });
                             }
                           }}
                         >
@@ -429,14 +495,11 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                           <span>MATTER.md</span>
                         </button>
                       ) : null}
-                      {!editingMd ? (
+                      {!edit && readable ? (
                         <button
                           type="button"
                           className="btn xs ghost"
-                          onClick={() => {
-                            setMdDraft(matterMdText || `# ${activeMatter.title}\n`);
-                            setEditingMd(true);
-                          }}
+                          onClick={() => setNote({ version: file.version, text: body })}
                         >
                           <Icon name="edit" cls="xs" />
                           <span>{t("common.edit")}</span>
@@ -444,51 +507,66 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                       ) : null}
                     </div>
                   </div>
-
-                  {editingMd ? (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {matterFile.error || (matterFile.result && !readable) ? (
+                    <div className="notice err">
+                      {matterFile.error || t("file.error")}{" "}
+                      <button type="button" className="btn xs" onClick={() => void matterFile.refresh()}>
+                        {t("common.retry")}
+                      </button>
+                    </div>
+                  ) : null}
+                  {edit ? (
+                    <div className="companion-note-editor">
+                      {conflict ? (
+                        <div className="notice err" role="alert">
+                          <span>{t("matter.editConflict")}</span>
+                          {readable ? (
+                            <button
+                              className="btn xs"
+                              type="button"
+                              onClick={() => setNote({ version: file.version, text: edit.text })}
+                            >
+                              {t("matter.keepEditing")}
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
                       <textarea
+                        aria-label={activeMatter.title}
                         className="input mono"
                         rows={8}
-                        value={mdDraft}
-                        onChange={(e) => setMdDraft(e.target.value)}
+                        maxLength={64000}
+                        value={edit.text}
+                        disabled={saving === noteKey}
+                        onChange={(e) => setNote({ ...edit, text: e.target.value })}
                       />
-                      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                      <div className="companion-page-head-acts">
                         <button
                           type="button"
                           className="btn sm"
-                          disabled={savingMd}
-                          onClick={() => setEditingMd(false)}
+                          disabled={saving === noteKey}
+                          onClick={() => void cancelEdit()}
                         >
                           {t("common.cancel")}
                         </button>
                         <button
                           type="button"
                           className="btn sm primary"
-                          disabled={savingMd}
-                          onClick={async () => {
-                            setSavingMd(true);
-                            try {
-                              const res = await updateMatter(activeMatter.matterId, { notes: mdDraft });
-                              if (res.error) setErrorMsg(res.error);
-                              else {
-                                setEditingMd(false);
-                                await matterFile.refresh(activeMatter.fileRelPath);
-                              }
-                            } finally {
-                              setSavingMd(false);
-                            }
-                          }}
+                          disabled={!!saving || conflict || !readable || !conn.online}
+                          onClick={() => void saveEdit()}
                         >
                           {t("common.save")}
                         </button>
                       </div>
                     </div>
-                  ) : (
+                  ) : null}
+                  {readable && (!edit || conflict) ? (
                     <div className="companion-matter-md-box prose-a">
-                      <Markdown text={stripMatterFrontmatter(matterMdText) || `# ${activeMatter.title}`} />
+                      <Markdown text={body || `# ${activeMatter.title}`} />
                     </div>
-                  )}
+                  ) : !edit && !matterFile.error && !matterFile.result ? (
+                    <span className="muted">{t("common.loading")}</span>
+                  ) : null}
                 </section>
 
                 <section className="companion-card">
@@ -536,7 +614,7 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                                   className="btn xs ghost"
                                   onClick={() => {
                                     if (w.coordinationId) {
-                                      api.openTab(graphKey(w.coordinationId));
+                                      api.openTab(graphKey(w.coordinationId), { dest: "companion", beside: true });
                                     }
                                   }}
                                 >
@@ -636,7 +714,7 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                           type="button"
                           className="companion-linked-card"
                           style={{ textAlign: "left" }}
-                          onClick={() => api.openTab(agentKey(agent.id))}
+                          onClick={() => api.openTab(agentKey(agent.id), { dest: "companion", beside: true })}
                         >
                           <div className="companion-matter-item-head">
                             <b>{agent.title}</b>

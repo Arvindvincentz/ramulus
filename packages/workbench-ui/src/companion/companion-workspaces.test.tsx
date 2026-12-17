@@ -413,9 +413,8 @@ describe("Companion inspector workspace navigation", () => {
     expect(rwGroup.querySelectorAll(".companion-ws-row").length).toBeGreaterThanOrEqual(1);
   });
 
-  it("renders side-pane context and attached ref chips in CompanionComposer and submits merged refs", async () => {
+  it.each(["attach", "remove", "ignore"])("only sends side-pane references on explicit consent (%s)", async (mode) => {
     const onSend = vi.fn().mockResolvedValue(undefined);
-    const onDismissStageContext = vi.fn();
 
     function ComposerHarness() {
       const voice = useCompanionVoice();
@@ -443,14 +442,15 @@ describe("Companion inspector workspace navigation", () => {
           setDraft={vi.fn()}
           clearDraft={vi.fn()}
           onClearMatter={vi.fn()}
-          stageContext={{
-            key: "diff:w-1:src/app.ts",
-            tabKey: "diff:w-1:unstaged:src/app.ts",
-            label: "Diff · app.ts",
-            icon: "branch",
-            ref: { kind: "diff", workspaceId: "w-1", path: "src/app.ts" },
-          }}
-          onDismissStageContext={onDismissStageContext}
+          stageContexts={[
+            {
+              key: "diff:w-1:src/app.ts",
+              tabKey: "diff:w-1:unstaged:src/app.ts",
+              label: "Diff · app.ts",
+              icon: "branch",
+              ref: { kind: "diff", workspaceId: "w-1", path: "src/app.ts" },
+            },
+          ]}
           onSend={onSend}
         />
       );
@@ -464,7 +464,15 @@ describe("Companion inspector workspace navigation", () => {
 
     mountCompanionWorkspaces("en", <ComposerHarness />);
 
-    expect(await screen.findByText("Side pane")).toBeTruthy();
+    const suggestion = await screen.findByText("Attach");
+    if (mode !== "ignore") fireEvent.click(suggestion);
+    if (mode === "remove") {
+      const attached = screen.getByText("Diff · app.ts").closest(".companion-attached-ref-chip");
+      const remove = attached?.querySelector("button");
+      if (!remove) throw Error("Expected a removable explicit reference");
+      fireEvent.click(remove);
+      expect(await screen.findByText("Attach")).toBeTruthy();
+    }
     expect(await screen.findByText("Diff · app.ts")).toBeTruthy();
     expect(await screen.findByText("Fix auth")).toBeTruthy();
 
@@ -477,7 +485,7 @@ describe("Companion inspector workspace navigation", () => {
         text: "Please review this",
         refs: [
           { kind: "agent", hostId: "host-local", agentId: "a-42", workspaceId: "w-1", title: "Fix auth" },
-          { kind: "diff", workspaceId: "w-1", path: "src/app.ts" },
+          ...(mode === "attach" ? [{ kind: "diff", workspaceId: "w-1", path: "src/app.ts" }] : []),
         ],
       }),
     );

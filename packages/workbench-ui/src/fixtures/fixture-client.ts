@@ -4376,6 +4376,12 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           createdAt: now,
           updatedAt: now,
         };
+        state.companionFiles[cmd.companionId] ??= [];
+        state.companionFiles[cmd.companionId]?.push({
+          path: matter.fileRelPath,
+          text: cmd.notes ?? "",
+          size: (cmd.notes ?? "").length,
+        });
         matters.unshift(matter);
         emit({ type: "companion.matter.upserted", matter: clone(matter) });
         return { matterId, slug };
@@ -4385,6 +4391,13 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       case "companion.matter.archive": {
         const matters = state.companionMatters[cmd.companionId] ?? [];
         const matter = matters.find((m) => m.matterId === cmd.matterId) ?? reject("not_found", "找不到 Matter");
+        if (cmd.type === "companion.matter.update" && cmd.notes !== undefined) {
+          const f = state.companionFiles[cmd.companionId]?.find((x) => x.path === matter.fileRelPath);
+          if (!f || (cmd.expectedVersion !== undefined && fixtureVersion(f) !== cmd.expectedVersion))
+            return reject("conflict", "Matter changed");
+          f.text = cmd.notes;
+          f.size = cmd.notes.length;
+        }
         if (cmd.type === "companion.matter.resolve") matter.status = "resolved";
         else if (cmd.type === "companion.matter.archive") matter.status = "archived";
         else {

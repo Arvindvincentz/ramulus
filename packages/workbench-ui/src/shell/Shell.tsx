@@ -126,6 +126,7 @@ import { useNavigationSheet } from "./navigation-sheet.ts";
 import { beginShellResize, isShellResizing, subscribeShellResizing } from "./resize-phase.ts";
 import { Stage } from "./Stage.tsx";
 import { UpdateNotice, useWebUpdateAttention } from "./UpdateNotice.tsx";
+import { useWebLinks } from "./use-web-links.ts";
 
 const LazyPalette = deferredSurface(() => import("./Palette.tsx").then((m) => ({ default: m.Palette })));
 const LazyShortcutCheatsheet = deferredSurface(() =>
@@ -185,6 +186,7 @@ function useSeats(keyboardAware = false): Seats {
   const dockPriority = useUi((s) => s.dockPriority);
   const destId = useUi((s) => s.dest);
   const dest = api.dests[destId];
+  const split = useUi((s) => s.groups[api.scope(s)]?.root.kind === "split");
   const hasSidebar = !!dest.SidebarBody;
   const hasRight = !!dest.right;
   const prevTier = useRef<FormTier | undefined>(undefined);
@@ -192,6 +194,7 @@ function useSeats(keyboardAware = false): Seats {
   const kbStableH = kbOpen ? stableHeight / cssZoom : undefined;
   return useMemo(() => {
     const next = computeSeats(effW, effH, {
+      split,
       sbw,
       rbw,
       left,
@@ -206,7 +209,7 @@ function useSeats(keyboardAware = false): Seats {
     });
     prevTier.current = next.tier;
     return next;
-  }, [effW, effH, sbw, rbw, left, right, hasSidebar, hasRight, railVisible, dockPriority, kbOpen, kbStableH]);
+  }, [effW, effH, sbw, rbw, left, right, split, hasSidebar, hasRight, railVisible, dockPriority, kbOpen, kbStableH]);
 }
 
 function useActiveKey(): string | null {
@@ -932,6 +935,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   // The inbox owns one navigation entry. Opening individual chats uses the local detail stack.
   useNavHistory(destId, seats.compact && destId === "companion" ? null : key);
   useShortcuts(seats, rightOn, rememberOpener);
+  useWebLinks(api);
 
   // Wire Desktop native menu actions, webview forwarded shortcuts & notification click deep-links.
   useEffect(() => {
@@ -2473,14 +2477,20 @@ function NavPair({ inert = false }: { inert?: boolean }) {
 }
 
 function useNavHistory(dest: DestId, key: string | null) {
+  const api = useShell();
   const ui = useUiStore();
+  const scope = useUi((s) => api.scope(s));
+  const paneId = useUi((s) => (api.dests[s.dest].Single ? undefined : api.group(s).focus));
   useEffect(() => {
     const s = ui.getState();
+    if (s.dest !== dest || api.scope(s) !== scope) return;
     const cur = s.nav.stack[s.nav.i];
-    if (cur && cur.dest === dest && cur.key === key) return;
-    const stack = [...s.nav.stack.slice(0, s.nav.i + 1), { dest, key }].slice(-50);
+    if (cur && cur.dest === dest && cur.key === key && cur.scope === scope && cur.paneId === paneId) return;
+    const stack = [...s.nav.stack.slice(0, s.nav.i + 1), { dest, key, scope, ...(paneId ? { paneId } : {}) }].slice(
+      -50,
+    );
     s.set(() => ({ nav: { stack, i: stack.length - 1 } }));
-  }, [dest, key, ui]);
+  }, [api, dest, key, scope, paneId, ui]);
 }
 
 function MultiTag() {

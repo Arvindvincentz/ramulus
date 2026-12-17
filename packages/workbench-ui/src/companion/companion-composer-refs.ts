@@ -149,11 +149,11 @@ export function attachRefToCompanionComposer(
 
 /**
  * Derives a soft contextual `CompanionMessageRef` from a borrowed Workbench tab currently open
- * in a sibling split pane inside Companion Stage (so Companion automatically knows what you're looking at).
+ * in a sibling split pane inside Companion Stage (for explicit attachment only).
  */
 export function deriveStageContextRef(
   tabKey: string | null | undefined,
-  host: HostState,
+  host: Pick<HostState, "workspaces" | "agents" | "host">,
 ): CompanionStageContextItem | null {
   if (!tabKey) return null;
   const type = keyType(tabKey);

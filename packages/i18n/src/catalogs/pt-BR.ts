@@ -2,6 +2,24 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const ptBR: Record<keyof typeof zhCN, string> = {
+  "set.general.webLinks": "Abrir links da web",
+  "links.auto": "Auto",
+  "links.internal": "Interno",
+  "links.external": "Externo",
+  "links.desktopHelp": "Auto abre os serviços de desenvolvimento aqui e outros sites no navegador padrão.",
+  "links.webHelp": "Auto abre os serviços de desenvolvimento aqui e outros sites em outra aba.",
+  "links.mobileHelp": "Auto abre os serviços de desenvolvimento aqui e outros sites no navegador do dispositivo.",
+  "links.openInside": "Abrir ao lado no navegador integrado",
+  "links.openExternal": "Abrir no navegador externo",
+  "links.remoteTitle": "Abrir neste dispositivo?",
+  "links.remoteHelp":
+    "O serviço é executado em {name}. O endereço local deste dispositivo pode levar a outro serviço.\n{url}",
+  "matter.keepEditing": "Continuar após comparar",
+  "matter.editConflict": "As notas mudaram. Compare o rascunho salvo com a versão mais recente.",
+  "matter.attachPane": "Anexar do painel lateral · {name}",
+  "shell.groupRemoved":
+    "{n, plural, one {# aba do grupo fechada} other {# abas do grupo fechadas}}. Os Agents continuam em execução.",
+  "links.newTab": "Abrir em nova aba do navegador",
   "goal.readOnly": "As ferramentas para iniciar ou retomar uma meta não estão disponíveis no modo somente leitura.",
   "goal.retryCommands": "Recarregar comandos",
   "goal.placeholder": "Descreva a meta e como saber se foi atingida",
@@ -3879,7 +3897,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.general.openModeSplit": "Divisão inteligente",
   "set.general.openModeTab": "Painel atual",
   "set.general.openModeSplitSub":
-    "Abre arquivos, diffs, ferramentas e atalhos relacionados em um painel lateral, reutilizando uma divisão existente; trocas de Agente na barra lateral esquerda permanecem no lugar.",
+    "Reutilize o painel ao lado da conversa para arquivos e diferenças. As divisões manuais são mantidas.",
   "set.general.openModeTabSub": "Abre abas no painel atual; divide apenas quando acionado manualmente.",
   "set.general.conversation": "Conversa",
   "set.general.closeTabsOnArchive": "Fechar abas da conversa ao arquivar",
@@ -9972,7 +9990,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "companion.ws.changeOne": "1 alteração",
   "companion.ws.changesCount": "{n, plural, one {# alteração} other {# alterações}}",
   "companion.ws.contextDismiss": "Parar de anexar o contexto desta aba",
-  "companion.ws.contextLabel": "Painel lateral",
+  "companion.ws.contextLabel": "Anexar",
   "companion.ws.emptyBody":
     "Adicione uma pasta de projeto neste Host para que {name} possa inspecionar arquivos, acompanhar Agentes e revisar diffs.",
   "companion.ws.emptyTitle": "Nenhum projeto neste Host ainda",

@@ -42,7 +42,7 @@ import { buildDeviceEnvironment, getInputModality } from "../shell/environment.t
 import { type DraftMaterial, revokeDraftMaterialUrls } from "../state/draft-store.ts";
 import { allKeys, findPane, focusedPane, panes } from "../state/layout.ts";
 import { primaryChord } from "../state/shortcuts.ts";
-import { composerOf, newId } from "../state/ui-store.ts";
+import { composerOf, defaultBrowserTab, newId } from "../state/ui-store.ts";
 import { formDialog } from "../ui/form-dialog.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { canSwitchAgentExecutor, triggerSwitchAgentForConversation } from "./AgentPicker.tsx";
@@ -54,6 +54,7 @@ import { buildAgentAuthMenuItems, resolveAgentAuthFromApi } from "./model/agent-
 import { usePendingForks } from "./model/pending-forks.ts";
 import { agentContainerKey, promoteIdInOrder } from "./model/sidebar-order.ts";
 import { displayTerminalTitle, getTerminalRuntime } from "./model/terminal.ts";
+import { browserLocation } from "./model/web-links.ts";
 
 // Per-entity in-flight guards prevent duplicate menu/shortcut mutations on high-RTT remote links.
 const inFlightAgentStop = new Set<string>();
@@ -140,6 +141,7 @@ export function switchWorkspace(api: ShellApi, workspaceId: string): void {
 
 export function createWorkbenchActions(api: ShellApi): WorkbenchActions {
   const t = api.t;
+  const openingLinks = new Set<string>();
   function focusOpenedDraft(tab: string) {
     const env = buildDeviceEnvironment(getShellFormTier(api) ?? "wide", api.platform.kind, getInputModality());
     if (env.keyboardAware || env.input.keyboardMode === "virtual") return;
@@ -302,54 +304,54 @@ export function createWorkbenchActions(api: ShellApi): WorkbenchActions {
       });
     },
     newBrowser(ws, opts) {
-      const target = ws === undefined ? currentWs(api, opts?.paneId) : ws;
-      const targetPaneId = resolveCreationTargetPaneId(api, opts?.paneId);
-      const openOpts = {
-        dest: "workbench" as const,
-        ...(targetPaneId ? { paneId: targetPaneId } : { beside: true as const }),
+      const origin = api.ui.getState();
+      const dest = opts?.dest ?? (origin.dest === "companion" ? "companion" : "workbench");
+      const location = ws === undefined && dest === "companion" ? browserLocation(api, opts ?? {}) : null;
+      const target = location ? location.ws : ws === undefined ? currentWs(api, opts?.paneId) : ws;
+      const hostKey = opts?.hostKey ?? location?.source?.key;
+      const scope = api.scope(origin, dest);
+      const targetPaneId =
+        opts?.paneId ?? (!opts?.beside && dest === "workbench" ? resolveCreationTargetPaneId(api) : undefined);
+      const openOpts = { dest, ...(targetPaneId ? { paneId: targetPaneId } : { beside: opts?.beside ?? true }) };
+      const show = (key: string) => {
+        const current = api.ui.getState();
+        if (current.dest !== origin.dest || api.scope(current, dest) !== scope) return;
+        api.openTab(key, openOpts);
       };
       const browserClient = api.host.client.browser;
+      const url = opts?.url?.trim();
+      const profileId = origin.browserData.activeProfileId;
       if (browserClient) {
-        const url = opts?.url?.trim();
+        // A repeated click can arrive before the Host publishes the new session.
+        const request = url && JSON.stringify([scope, target, hostKey, profileId, url]);
+        if (request && openingLinks.has(request)) return;
+        if (request) openingLinks.add(request);
         void browserClient
           .openSession({
-            profileId: api.ui.getState().browserData.activeProfileId,
-            ...(target ? { workspaceId: target } : {}),
+            profileId,
+            ...(target ? { workspaceId: target } : hostKey ? { hostKey } : {}),
             ...(url ? { url } : {}),
             ...(opts?.name ? { name: opts.name } : {}),
             lazy: !url || Boolean(api.platform.browser?.nativeWebview),
           })
-          .then((session) => {
-            api.openTab(browserKey(session.id), openOpts);
-          })
+          .then((session) => show(browserKey(session.id)))
           .catch((err) => {
             api.overlays.toast(formatUserError(err, t), { kind: "err" });
-            const fallbackKey = `browser:${target ?? ""}:${newId("b")}`;
-            if (url) {
-              api.ui.getState().set((s) => ({
-                browsers: {
-                  ...s.browsers,
-                  [fallbackKey]: {
-                    ...(s.browsers[fallbackKey] ?? {
-                      url,
-                      title: url,
-                      favicon: null,
-                      profileId: s.browserData.activeProfileId,
-                      zoom: 1,
-                      viewport: "responsive",
-                      appearance: "system",
-                      annotations: [],
-                    }),
-                    url,
-                  },
-                },
-              }));
-            }
-            api.openTab(fallbackKey, openOpts);
+          })
+          .finally(() => {
+            if (request) openingLinks.delete(request);
           });
         return;
       }
-      api.openTab(`browser:${target ?? ""}:${newId("b")}`, openOpts);
+      const key = `browser:${target ?? ""}:${newId("b")}`;
+      if (url)
+        origin.set((s) => ({
+          browsers: {
+            ...s.browsers,
+            [key]: { ...defaultBrowserTab(profileId, s.browserData.settings), url, title: url },
+          },
+        }));
+      show(key);
     },
     createProject() {
       void import("./CreationDialogs.tsx").then((m) => m.openCreateProjectDialog(api));

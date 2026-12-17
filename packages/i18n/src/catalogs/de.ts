@@ -2,6 +2,24 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const de: Record<keyof typeof zhCN, string> = {
+  "set.general.webLinks": "Weblinks öffnen",
+  "links.auto": "Auto",
+  "links.internal": "Intern",
+  "links.external": "Extern",
+  "links.desktopHelp": "Automatisch werden lokale Dienste hier und andere Seiten im Standardbrowser geöffnet.",
+  "links.webHelp": "Automatisch werden lokale Dienste hier und andere Seiten in einem neuen Tab geöffnet.",
+  "links.mobileHelp": "Automatisch werden lokale Dienste hier und andere Seiten im Gerätebrowser geöffnet.",
+  "links.openInside": "Daneben im integrierten Browser öffnen",
+  "links.openExternal": "Im externen Browser öffnen",
+  "links.remoteTitle": "Auf diesem Gerät öffnen?",
+  "links.remoteHelp":
+    "Der Dienst läuft auf {name}. Die lokale Adresse dieses Geräts kann zu einem anderen Dienst führen.\n{url}",
+  "matter.keepEditing": "Nach Vergleich weiter bearbeiten",
+  "matter.editConflict": "Die Notizen wurden geändert. Vergleiche den gesicherten Entwurf mit der neuen Version.",
+  "matter.attachPane": "Aus Nebenbereich anhängen · {name}",
+  "shell.groupRemoved":
+    "{n, plural, one {# Tab dieser Gruppe geschlossen} other {# Tabs dieser Gruppe geschlossen}}. Agents laufen weiter.",
+  "links.newTab": "In neuem Browser-Tab öffnen",
   "goal.readOnly": "Im Lesemodus fehlen die Werkzeuge zum Starten oder Fortsetzen eines Ziels.",
   "goal.retryCommands": "Befehle erneut laden",
   "goal.placeholder": "Beschreibe das Ziel und wann es erreicht ist",
@@ -3913,7 +3931,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.general.openModeSplit": "Intelligente Teilung",
   "set.general.openModeTab": "Aktueller Bereich",
   "set.general.openModeSplitSub":
-    "Öffnet Dateien, Diffs, Tools und verknüpfte Sprünge in einem Seitenbereich und nutzt vorhandene Teilungen weiter; Agent-Wechsel in der linken Seitenleiste bleiben am aktuellen Ort.",
+    "Dateien und Änderungen neben dem Chat öffnen. Den Bereich wiederverwenden und manuelle Teilungen beibehalten.",
   "set.general.openModeTabSub": "Öffnet Tabs im aktuellen Bereich; geteilt wird nur bei manueller Auslösung.",
   "set.general.conversation": "Unterhaltung",
   "set.general.closeTabsOnArchive": "Unterhaltungs-Tabs beim Archivieren schließen",
@@ -10085,7 +10103,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "companion.ws.changeOne": "1 Änderung",
   "companion.ws.changesCount": "{n, plural, one {# Änderung} other {# Änderungen}}",
   "companion.ws.contextDismiss": "Diesen Tab-Kontext nicht mehr anhängen",
-  "companion.ws.contextLabel": "Seitenbereich",
+  "companion.ws.contextLabel": "Anhängen",
   "companion.ws.emptyBody":
     "Füge einen Projektordner auf diesem Host hinzu, damit {name} Dateien einsehen, Agents verfolgen und Diffs prüfen kann.",
   "companion.ws.emptyTitle": "Noch keine Projekte auf diesem Host",

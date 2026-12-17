@@ -581,6 +581,14 @@ describe("Stage 1 Companion Core (M1A)", () => {
     const matterId = mCreate.result!.matterId!;
     const mattersRes = await http(`/api/companions/${companionId}/matters`);
     expect(mattersRes.status).toBe(200);
+    const notesUrl = `/api/companions/${companionId}/files?path=matters/${mCreate.result!.slug}/MATTER.md`;
+    const readNote = async () =>
+      ((await (await http(notesUrl)).json()) as { file: { version: string; text: string } }).file;
+    const initial = await readNote();
+    const update = { companionId, matterId, expectedVersion: initial.version };
+    expect((await cmd("companion.matter.update", { ...update, notes: "new notes" })).status).toBe("accepted");
+    expect((await cmd("companion.matter.update", { ...update, notes: "old draft" })).status).toBe("rejected");
+    expect((await readNote()).text.trimEnd()).toMatch(/new notes$/);
     const mResolve = await cmd("companion.matter.resolve", { companionId, matterId, summary: "Patched" });
     expect(mResolve.status).toBe("accepted");
 

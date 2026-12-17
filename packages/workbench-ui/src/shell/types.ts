@@ -71,7 +71,7 @@ export interface PaletteItem {
   kbd?: string | undefined;
   /** Optional speculative prefetch triggered when the palette highlights or presses this item. */
   prefetch?: () => void;
-  run: () => void;
+  run: (beside?: boolean) => void;
 }
 
 export interface DestDef {

@@ -1,7 +1,4 @@
 import "@xterm/xterm/css/xterm.css";
-// Terminal tab: full-bleed xterm.js over the Host terminal API (create · stream · input · resize · close).
-// Actions live in the window topbar (TopActions), context menus and contextual overlays; no redundant header bar.
-// Closing the tab does not end the process; 终止进程 does.
 import { HostRequestError, type TerminalConnection } from "@ramulus/client";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -50,6 +47,10 @@ import {
   registerTerminalViewer,
   releaseTerminalWebgl,
 } from "./model/terminal-webgl-pool.ts";
+// Terminal tab: full-bleed xterm.js over the Host terminal API (create · stream · input · resize · close).
+// Actions live in the window topbar (TopActions), context menus and contextual overlays; no redundant header bar.
+// Closing the tab does not end the process; 终止进程 does.
+import { openWebLink } from "./model/web-links.ts";
 import { TerminalAccessoryBar } from "./TerminalAccessoryBar.tsx";
 
 function cssVar(name: string, fallback: string): string {
@@ -166,6 +167,8 @@ function TerminalSession({
   const prevHiddenRef = useRef(hidden);
   const connRef = useRef<TerminalConnection | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
+  const linkSource = useRef({ workspaceId: meta.workspaceId, paneId });
+  linkSource.current = { workspaceId: meta.workspaceId, paneId };
   const terminalIdRef = useRef<string | null>(meta.terminalId);
   const lastCursorRef = useRef<number | undefined>(undefined);
   const lastSizeRef = useRef("");
@@ -411,10 +414,7 @@ function TerminalSession({
     const unicode11 = new Unicode11Addon();
     const search = new SearchAddon({ highlightLimit: 1000 });
     const webLinks = new WebLinksAddon((_event, uri) => {
-      const parsed = URL.parse(uri);
-      if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return;
-      if (api.platform.openExternal) api.platform.openExternal(parsed.href);
-      else globalThis.open?.(parsed.href, "_blank", "noopener,noreferrer");
+      openWebLink(api, uri, linkSource.current);
     });
 
     term.loadAddon(fit);

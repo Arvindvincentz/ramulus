@@ -2,6 +2,23 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const ko: Record<keyof typeof zhCN, string> = {
+  "set.general.webLinks": "웹 링크 열기",
+  "links.auto": "자동",
+  "links.internal": "내장",
+  "links.external": "외부",
+  "links.desktopHelp": "자동은 개발 서버를 여기서, 다른 사이트는 기본 브라우저에서 엽니다.",
+  "links.webHelp": "자동은 개발 서버를 여기서, 다른 사이트는 새 탭에서 엽니다.",
+  "links.mobileHelp": "자동은 개발 서버를 여기서, 다른 사이트는 기기 브라우저에서 엽니다.",
+  "links.openInside": "내장 브라우저에서 나란히 열기",
+  "links.openExternal": "외부 브라우저에서 열기",
+  "links.remoteTitle": "이 기기에서 열까요?",
+  "links.remoteHelp":
+    "서비스는 {name}에서 실행됩니다. 외부 브라우저는 이 기기의 로컬 주소를 사용하므로 다른 서비스에 연결될 수 있습니다.\n{url}",
+  "matter.keepEditing": "비교 후 편집 계속",
+  "matter.editConflict": "메모가 변경되었습니다. 초안은 보관되어 있습니다. 최신 사본과 비교하세요.",
+  "matter.attachPane": "옆 창에서 첨부 · {name}",
+  "shell.groupRemoved": "그룹의 탭 {n}개를 닫았습니다. Agent는 계속 실행됩니다.",
+  "links.newTab": "브라우저의 새 탭에서 열기",
   "goal.readOnly": "읽기 전용 모드에서는 목표를 시작하거나 재개하는 데 필요한 도구를 사용할 수 없습니다.",
   "goal.retryCommands": "명령 다시 불러오기",
   "goal.placeholder": "목표와 완료 조건을 입력하세요",
@@ -3789,8 +3806,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.general.tabRowsThree": "3줄",
   "set.general.openModeSplit": "스마트 분할",
   "set.general.openModeTab": "현재 패널",
-  "set.general.openModeSplitSub":
-    "파일, diff, 도구 및 관련 항목을 열 때 기존 분할을 재사용해 옆 패널에 표시합니다. 왼쪽 사이드바에서 Agent를 전환할 때는 현재 위치가 유지됩니다.",
+  "set.general.openModeSplitSub": "대화 옆에 파일과 변경 사항을 열고 창을 다시 사용합니다. 수동 분할은 유지합니다.",
   "set.general.openModeTabSub": "현재 패널에 새 탭으로 열며, 수동으로 실행할 때만 화면을 분할합니다.",
   "set.general.conversation": "대화",
   "set.general.closeTabsOnArchive": "보관 시 대화 탭 닫기",
@@ -9716,7 +9732,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "companion.ws.changeOne": "변경 1건",
   "companion.ws.changesCount": "변경 {n}건",
   "companion.ws.contextDismiss": "이 탭 컨텍스트 첨부 중지",
-  "companion.ws.contextLabel": "사이드 창",
+  "companion.ws.contextLabel": "참조 추가",
   "companion.ws.emptyBody":
     "이 Host에 프로젝트 폴더를 추가하면 {name}이(가) 파일을 확인하고 Agent를 팔로우하며 변경 사항을 검토할 수 있습니다.",
   "companion.ws.emptyTitle": "이 Host에 아직 프로젝트가 없습니다",

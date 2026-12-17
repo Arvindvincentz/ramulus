@@ -4600,27 +4600,6 @@ html.touch-dragging * {
   }
 }
 
-/* A narrow, tall stage (e.g., portrait tablet) stacks row splits; a short landscape tablet stage
-   keeps them side by side so two stacked panes don't crush both the reading position and composer. */
-@container stage (max-width: 600px) and (min-height: 740px) {
-  .grp[data-flat-panes="true"] > .grp-stage > .grp-panes > .pane-host {
-    left: var(--ps-l, var(--p-l, 0px));
-    top: var(--ps-t, var(--p-t, 0px));
-    width: var(--ps-w, var(--p-w, 100%));
-    height: var(--ps-h, var(--p-h, 100%));
-  }
-  .split.split-row {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, var(--a, 1fr)) var(--pane-gap) minmax(0, var(--b, 1fr));
-  }
-  .split.split-row > .divider {
-    cursor: row-resize;
-  }
-  .split.split-row > .divider::after {
-    inset: 1px 0;
-  }
-}
-
 /* Keep back/forward throughout. Companion and Archive are also in the respective menus. */
 @container shelltop (max-width: 880px) {
   .topbar > .navgrp ~ .conn-tag:has(.host-chip-state) :is(.host-chip-name, .host-chip-sep),

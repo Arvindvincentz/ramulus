@@ -27,6 +27,7 @@ import { copyClientText, openExternalUrl } from "../../platform-io.ts";
 import { ShellContext, useTabHidden } from "../../shell/context.ts";
 import { popSystemChromeOverride, pushSystemChromeOverride } from "../../theme-transition.ts";
 import { observeMotionVisibility } from "../../ui/motion-visibility.ts";
+import { openWebLink } from "../model/web-links.ts";
 import { usePageHidden, useWindowInactive } from "../use-now.ts";
 import { CodeBlock } from "./CodeBlock.tsx";
 import {
@@ -1628,7 +1629,7 @@ export const InlineGenui = memo(function InlineGenui({
           }
           if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
           haptics?.impact("light");
-          const launch = () => openExternalUrl(parsed.href, api?.platform);
+          const launch = () => (api ? openWebLink(api, parsed.href) : openExternalUrl(parsed.href));
           if (api?.overlays.confirm) {
             void api.overlays
               .confirm({

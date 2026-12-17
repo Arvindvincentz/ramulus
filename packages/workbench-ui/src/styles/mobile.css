@@ -189,9 +189,20 @@
   grid-row: 3;
 }
 
+/* A window resized from desktop keeps its flat pane hosts. Let the folded
+   pill and the active editor share the same grid as a phone-first stage. */
+.app[data-tier="mobile"] .grp[data-mobile-kb-folded="true"] .grp-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 0 minmax(0, 1fr);
+  & > .pane-host {
+    display: contents;
+  }
+}
+
 .mob-pane-bar {
   flex: none;
-  height: 34px;
+  height: 45px;
   padding: 0 6px 0 10px;
   display: flex;
   align-items: center;
@@ -256,8 +267,8 @@
 }
 
 .mob-pane-btn {
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--radius-round);
   display: grid;
   place-items: center;
@@ -272,7 +283,7 @@
 .mob-pane-btn::after {
   content: "";
   position: absolute;
-  inset: -6px;
+  inset: 0;
 }
 
 .mob-pane-btn:active {
@@ -283,7 +294,7 @@
 
 .mob-pane-folded {
   width: 100%;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 12px;
   display: flex;
   align-items: center;
@@ -4683,15 +4694,42 @@ button.mob-title-btn:active {
 .app[data-kb-open="true"] .grp[data-mobile-pair="row"] {
   padding-block: 0;
 }
+/* In landscape the keyboard can leave less room than a question header
+   and one choice. Scroll the whole card, including its prompt, in that case. */
+@container split-panes (height < 220px) {
+  .app[data-tier="mobile"] .pane.is-mobile-pair {
+    & .mob-pane-bar {
+      display: none;
+    }
+    & .qdock:not([data-collapsed]) {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      & .qdock-stage {
+        flex: none;
+        overflow: visible;
+      }
+    }
+  }
+}
 /* In a short phone split the page header already identifies the focused
    pane. Keep the editable row in view without replacing either editor or
    changing the saved divider. */
-@container split-panes (height < 112px) {
-  .split-row.is-mobile-pair:has(.composer:focus-within) {
+@container split-panes (height < 136px) {
+  .grp[data-mobile-pair="row"] .grp-panes:has(.composer:focus-within) + .grp-layout {
+    display: none;
+  }
+  .split-row.is-mobile-pair:has(.composer:focus-within),
+  .grp[data-mobile-pair="row"][data-flat-panes="true"] .grp-panes:has(.composer:focus-within) {
     & > :not(:focus-within),
     & .mob-pane-bar,
+    & .qdock,
     & .newwrap > :not(.dock) {
       display: none;
+    }
+    & > .pane-host:focus-within {
+      inset: 0;
+      width: 100%;
+      height: 100%;
     }
     & .pane.is-mobile-pair {
       grid-column: 1 / -1;

@@ -2,6 +2,24 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const en: Record<keyof typeof zhCN, string> = {
+  "set.general.webLinks": "Open web links",
+  "links.auto": "Auto",
+  "links.internal": "Built-in",
+  "links.external": "External",
+  "links.desktopHelp": "Auto opens development servers here and other sites in your default browser.",
+  "links.webHelp": "Auto opens development servers here and other sites in a new browser tab.",
+  "links.mobileHelp": "Auto opens development servers here and other sites in your device browser.",
+  "links.openInside": "Open alongside in the built-in browser",
+  "links.openExternal": "Open in external browser",
+  "links.remoteTitle": "Open on this device?",
+  "links.remoteHelp":
+    "The service runs on {name}. The external browser will use this device’s local address and may reach a different service.\n{url}",
+  "matter.keepEditing": "Continue editing after review",
+  "matter.editConflict":
+    "These notes changed. Your draft is still here. Compare it with the latest copy before editing again.",
+  "matter.attachPane": "Attach from side pane · {name}",
+  "shell.groupRemoved": "{n, plural, one {Closed # tab} other {Closed # tabs}} in this group. Agents keep running.",
+  "links.newTab": "Open in new browser tab",
   "goal.readOnly": "Starting or resuming a goal requires tools unavailable in read-only mode.",
   "goal.retryCommands": "Retry loading commands",
   "goal.placeholder": "Describe the goal and how you’ll know it’s complete",
@@ -3822,7 +3840,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.general.openModeSplit": "Smart split",
   "set.general.openModeTab": "Current pane",
   "set.general.openModeSplitSub":
-    "Opens files, diffs, tools and related jumps in a side pane, reusing an existing split; left-sidebar Agent switches stay in place.",
+    "Open files, diffs and related items beside the conversation. Reuse that pane and preserve manual splits.",
   "set.general.openModeTabSub": "Opens tabs in the current pane; splits only when triggered manually.",
   "set.general.conversation": "Conversation",
   "set.general.closeTabsOnArchive": "Close conversation tabs on archive",
@@ -9919,7 +9937,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "companion.ws.changeOne": "1 change",
   "companion.ws.changesCount": "{n, plural, one {# change} other {# changes}}",
   "companion.ws.contextDismiss": "Stop attaching this tab context",
-  "companion.ws.contextLabel": "Side pane",
+  "companion.ws.contextLabel": "Attach",
   "companion.ws.emptyBody":
     "Add a project folder on this Host so {name} can inspect files, follow Agents, and review diffs.",
   "companion.ws.emptyTitle": "No projects on this Host yet",

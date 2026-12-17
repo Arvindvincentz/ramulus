@@ -2,6 +2,24 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const ru: Record<keyof typeof zhCN, string> = {
+  "set.general.webLinks": "Открывать ссылки",
+  "links.auto": "Авто",
+  "links.internal": "Внутри",
+  "links.external": "Внешне",
+  "links.desktopHelp": "В режиме «Авто» серверы разработки открываются здесь, а другие сайты в браузере по умолчанию.",
+  "links.webHelp": "В режиме «Авто» серверы разработки открываются здесь, а другие сайты в новой вкладке.",
+  "links.mobileHelp": "В режиме «Авто» серверы разработки открываются здесь, а другие сайты в браузере устройства.",
+  "links.openInside": "Открыть рядом во встроенном браузере",
+  "links.openExternal": "Открыть во внешнем браузере",
+  "links.remoteTitle": "Открыть на этом устройстве?",
+  "links.remoteHelp":
+    "Сервис запущен на {name}. Локальный адрес этого устройства может вести к другому сервису.\n{url}",
+  "matter.keepEditing": "Продолжить после сравнения",
+  "matter.editConflict": "Заметки изменились. Сравните сохранённый черновик с новой версией.",
+  "matter.attachPane": "Прикрепить из соседней панели · {name}",
+  "shell.groupRemoved":
+    "{n, plural, one {Закрыта # вкладка} few {Закрыты # вкладки} many {Закрыто # вкладок} other {Закрыто # вкладки}}. Агенты продолжают работу.",
+  "links.newTab": "Открыть в новой вкладке браузера",
   "goal.readOnly": "В режиме чтения недоступны инструменты для запуска или возобновления цели.",
   "goal.retryCommands": "Загрузить команды повторно",
   "goal.placeholder": "Опишите цель и критерии её достижения",
@@ -3908,8 +3926,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.general.tabRowsThree": "3 ряда",
   "set.general.openModeSplit": "Умное разделение",
   "set.general.openModeTab": "Текущая панель",
-  "set.general.openModeSplitSub":
-    "Открывает файлы, diff, инструменты и связанные переходы в боковой панели, переиспользуя существующее разделение; переключение агента на левой панели остаётся на месте.",
+  "set.general.openModeSplitSub": "Использовать соседнюю панель для файлов и изменений, сохраняя ручное разделение.",
   "set.general.openModeTabSub": "Открывает вкладки в текущей панели; разделение создаётся только вручную.",
   "set.general.conversation": "Диалог",
   "set.general.closeTabsOnArchive": "Закрывать вкладки диалога при архивации",
@@ -10015,7 +10032,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "companion.ws.changesCount":
     "{n, plural, one {# изменение} few {# изменения} many {# изменений} other {# изменения}}",
   "companion.ws.contextDismiss": "Не прикреплять контекст этой вкладки",
-  "companion.ws.contextLabel": "Боковая панель",
+  "companion.ws.contextLabel": "Прикрепить",
   "companion.ws.emptyBody":
     "Добавьте папку проекта на этом Host, чтобы предоставить {name} доступ к файлам, Агентам и проверке изменений.",
   "companion.ws.emptyTitle": "На этом Host пока нет проектов",

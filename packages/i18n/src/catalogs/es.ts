@@ -2,6 +2,24 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const es: Record<keyof typeof zhCN, string> = {
+  "set.general.webLinks": "Abrir enlaces web",
+  "links.auto": "Auto",
+  "links.internal": "Interno",
+  "links.external": "Externo",
+  "links.desktopHelp": "Auto abre los servicios de desarrollo aquí y otros sitios en el navegador predeterminado.",
+  "links.webHelp": "Auto abre los servicios de desarrollo aquí y otros sitios en una pestaña nueva.",
+  "links.mobileHelp": "Auto abre los servicios de desarrollo aquí y otros sitios en el navegador del dispositivo.",
+  "links.openInside": "Abrir al lado en el navegador integrado",
+  "links.openExternal": "Abrir en el navegador externo",
+  "links.remoteTitle": "¿Abrir en este dispositivo?",
+  "links.remoteHelp":
+    "El servicio se ejecuta en {name}. La dirección local de este dispositivo podría llevar a otro servicio.\n{url}",
+  "matter.keepEditing": "Seguir editando tras comparar",
+  "matter.editConflict": "Las notas cambiaron. Compara tu borrador guardado con la última versión.",
+  "matter.attachPane": "Adjuntar desde el panel lateral · {name}",
+  "shell.groupRemoved":
+    "{n, plural, one {Se cerró # pestaña del grupo} other {Se cerraron # pestañas del grupo}}. Los Agents siguen activos.",
+  "links.newTab": "Abrir en una pestaña nueva del navegador",
   "goal.readOnly": "Las herramientas para iniciar o reanudar un objetivo no están disponibles en modo de solo lectura.",
   "goal.retryCommands": "Volver a cargar comandos",
   "goal.placeholder": "Describe el objetivo y cómo saber si se ha cumplido",
@@ -3899,7 +3917,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.general.openModeSplit": "División inteligente",
   "set.general.openModeTab": "Panel actual",
   "set.general.openModeSplitSub":
-    "Abre archivos, diferencias, herramientas y saltos relacionados en un panel lateral, reutilizando una división existente; los cambios de Agente en la barra lateral izquierda permanecen en su lugar.",
+    "Reutiliza el panel junto a la conversación para archivos y diferencias. Se conservan las divisiones manuales.",
   "set.general.openModeTabSub":
     "Abre las pestañas en el panel actual; solo divide la vista cuando se activa manualmente.",
   "set.general.conversation": "Conversación",
@@ -10061,7 +10079,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "companion.ws.changeOne": "1 cambio",
   "companion.ws.changesCount": "{n, plural, one {# cambio} other {# cambios}}",
   "companion.ws.contextDismiss": "Dejar de adjuntar el contexto de esta pestaña",
-  "companion.ws.contextLabel": "Panel lateral",
+  "companion.ws.contextLabel": "Adjuntar",
   "companion.ws.emptyBody":
     "Agrega una carpeta de proyecto en este Host para que {name} pueda inspeccionar archivos, seguir Agentes y revisar diffs.",
   "companion.ws.emptyTitle": "Aún no hay proyectos en este Host",

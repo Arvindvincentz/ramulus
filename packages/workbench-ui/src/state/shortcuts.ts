@@ -63,6 +63,7 @@ export type ShortcutId =
   | "go-library"
   | "go-companion"
   // Pane-scoped
+  | "browser-open-external"
   | "browser-focus-url"
   | "browser-reload"
   | "browser-hard-reload"
@@ -140,7 +141,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // Tabs & window groups
   { id: "new-agent", group: "tabs", scope: "tabs", label: "keys.newAgent", defaults: ["⌘T"] },
   { id: "new-terminal", group: "tabs", scope: "tabs", label: "keys.newTerminal", defaults: ["⇧⌘T"] },
-  { id: "new-browser", group: "tabs", scope: "tabs", label: "keys.newBrowser", defaults: [] },
+  { id: "new-browser", group: "tabs", scope: "tabs", label: "keys.newBrowser", defaults: ["⌥⌘/"] },
   { id: "close-tab", group: "tabs", scope: "tabs", label: "keys.closeTab", defaults: ["⌘W"] },
   {
     id: "close-group",
@@ -284,6 +285,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   },
 
   // Pane-scoped shortcuts (active only when the corresponding pane has focus)
+  { id: "browser-open-external", group: "pane", scope: "browser", label: "browser.openExternal", defaults: ["⌥⌘O"] },
   { id: "browser-focus-url", group: "pane", scope: "browser", label: "keys.browserFocusUrl", defaults: ["⌘L"] },
   { id: "browser-reload", group: "pane", scope: "browser", label: "keys.browserReload", defaults: ["⌘R"] },
   { id: "browser-hard-reload", group: "pane", scope: "browser", label: "keys.browserHardReload", defaults: ["⇧⌘R"] },

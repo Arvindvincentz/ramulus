@@ -1470,6 +1470,22 @@ function Tooltips() {
       lastTouchAt = Date.now();
       clear();
     };
+    let alt = false;
+    let shift = false;
+    const modifierText = (el: HTMLElement) =>
+      (alt && el.dataset.tipAlt) || (shift && el.dataset.tipShift) || el.dataset.tip || "";
+    const modifier = (e: KeyboardEvent) => {
+      alt = e.altKey;
+      shift = e.shiftKey;
+      if (
+        activeEl &&
+        (activeEl.dataset.tipAlt || activeEl.dataset.tipShift) &&
+        (e.key === "Alt" || e.key === "Shift")
+      ) {
+        const text = modifierText(activeEl);
+        if (tipVisible) setTip((prev) => (prev ? { ...prev, text } : prev));
+      } else if (e.type === "keydown") clear();
+    };
     const schedule = (target: EventTarget | null) => {
       if (lastPointerType === "touch" || Date.now() - lastTouchAt < 800) {
         clear();
@@ -1496,7 +1512,7 @@ function Tooltips() {
         () => {
           timer = 0;
           if (!el.isConnected || lastPointerType === "touch" || activeEl !== el) return;
-          const text = el.dataset.tip ?? "";
+          const text = modifierText(el);
           const path = el.dataset.tipFile;
           if (!text && !path) return;
           tipVisible = true;
@@ -1512,6 +1528,8 @@ function Tooltips() {
       );
     };
     const onPointerOver = (e: PointerEvent) => {
+      alt = e.altKey;
+      shift = e.shiftKey;
       if (e.pointerType === "touch") {
         markTouch();
         return;
@@ -1562,7 +1580,8 @@ function Tooltips() {
     document.addEventListener("touchstart", markTouch, { passive: true });
     // A tooltip caches its anchor rect. Nested scrollers do not bubble scroll events.
     document.addEventListener("scroll", clear, { capture: true, passive: true });
-    document.addEventListener("keydown", clear);
+    document.addEventListener("keydown", modifier);
+    document.addEventListener("keyup", modifier);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("focusin", onFocus);
@@ -1575,7 +1594,8 @@ function Tooltips() {
       document.removeEventListener("mousedown", clear);
       document.removeEventListener("touchstart", markTouch);
       document.removeEventListener("scroll", clear, true);
-      document.removeEventListener("keydown", clear);
+      document.removeEventListener("keydown", modifier);
+      document.removeEventListener("keyup", modifier);
     };
   }, []);
   useLayoutEffect(() => {

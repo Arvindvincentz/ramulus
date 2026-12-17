@@ -3,6 +3,24 @@
    and Full-Stage Turn Trace Detail View. */
 
 /* ── 1. Matters Panorama ──────────────────────────────────────────────────── */
+.companion-note-editor {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.companion-note-editor textarea {
+  width: 100%;
+  min-width: 0;
+}
+.companion-note-editor .companion-page-head-acts {
+  justify-content: flex-end;
+}
+.companion-matter-detail,
+.companion-matter-list,
+.companion-linked-grid > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .companion-matters-layout {
   display: grid;
   grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
@@ -622,14 +640,14 @@
 /* ── 6. Responsive Tiers & Motion Safety ──────────────────────────────────── */
 @container pane (max-width: 680px) {
   .companion-matters-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @container pane (max-width: 520px) {
   .companion-compaction-diff,
   .companion-linked-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .companion-turn-bar {
     padding: 10px 12px;
@@ -644,12 +662,12 @@
 
 @media (max-width: 820px) {
   .companion-matters-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 :root[data-tier="mobile"] .companion-matters-layout {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media (pointer: coarse) {
