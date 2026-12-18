@@ -1,0 +1,40 @@
+name: PR visual evidence
+
+on:
+  pull_request:
+    branches: [main, "release/*"]
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-visual-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Visual evidence (advisory)
+    if: github.repository == 'ramulus-ai/ramulus'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Review PR metadata using the base revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [[ -f scripts/pr-visual.mjs ]]; then
+            node scripts/pr-visual.mjs check --pr "$PR_NUMBER" --advisory
+          else
+            echo "::notice::Visual checker is not yet available on the base branch."
+          fi

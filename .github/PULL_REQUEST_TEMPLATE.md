@@ -2,6 +2,17 @@
 
 <!-- Briefly explain what this PR changes and why. -->
 
+<!-- ramulus-visual:start -->
+## Visual changes
+
+<!-- Drafts can leave this pending. Before review, use pnpm pr:visual prepare or attach
+scrubbed images with descriptive alt text or a captioned video of the changed state.
+For visual fixes show before and after. Label simulated data, crops and sampled clips.
+For a false positive write "No visible change — <specific reason>".
+Include a separate line reading "Reviewed at `<full PR head SHA>`" after review.
+Remove this whole block including markers for unrelated changes. -->
+<!-- ramulus-visual:end -->
+
 ## Compatibility and rollout
 
 <!-- Link the issue or decision. Identify changes to released interfaces, data, configuration or mixed-version behavior. Include migration, recovery and user-facing release notes when applicable. -->
@@ -10,7 +21,7 @@
 
 - [ ] Lightweight feedback (`pnpm verify:local`) and review of the submitted diff recorded
 - [ ] Current PR CI gate and [acceptance tiers](https://github.com/ramulus-ai/ramulus/blob/main/docs/en/engineering/verification.md#acceptance-tiers) checked before merge
-- [ ] Visual evidence attached where helpful (short video for animations, complex interactions, multi-step UI flows, or dynamic visual effects; screenshots/before-after for frontend or styling changes; supporting images whenever they aid understanding)
+- [ ] Reviewed the changed UI in the attached media or explained why it is unaffected (`pnpm pr:visual check --pr NUMBER`)
 - [ ] Bilingual docs / `packages/i18n` parity updated (if user-facing)
 - [ ] `host.db` forward migration included (if `SCHEMA_VERSION` changed)
 - [ ] No secrets, tokens, or personal machine paths included
@@ -22,11 +33,7 @@
 - Visual review findings and relevant native or live checks
 - Missing, failed or blocked checks and remaining risk
 
-<!-- Keep pending checks unchecked. A draft can start CI before acceptance is complete.
-Recommended visual media (scrubbed of private data):
-- Animations, complex interactions, multi-step interaction flows, or dynamic visual effects: prefer a short video/recording (note if frames are sampled or include a slow-motion pass; if unavailable, explain why and share key frames).
-- Frontend, layout, theme, or styling changes (static visuals): attach relevant screenshots across affected states/viewports/themes (and before/after views when fixing visual issues).
-- Any change where visuals aid understanding: attach diagrams, annotated captures, or screenshots when they help reviewers grasp the context faster. -->
+<!-- Keep pending checks unchecked. A draft can start CI before acceptance is complete. -->
 
 ## AI disclosure
 

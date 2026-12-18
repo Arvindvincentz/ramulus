@@ -59,6 +59,7 @@ export function devPlan(tree, scope, scenario) {
     scenario,
     tasks,
     affected: workspaceAffected(files.filter((f) => !/(?:^|\/)README(?:\.zh-CN)?\.md$/.test(f))),
+    visualReview: impact.visualReview,
     nativeReview: files.some((f) => !f.endsWith(".md") && /^(native\/computer|apps\/(mobile|desktop))\//.test(f)),
     liveReview: files.some((f) =>
       /^(packages\/(agents|engine)|apps\/host\/src\/application\/(agents|library))\//.test(f),

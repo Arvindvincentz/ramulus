@@ -29,6 +29,29 @@
 
 各工作进程应统一设置 `RAMULUS_VERIFY_SLOTS` 和 `RAMULUS_VERIFY_WAIT_MS`（默认 30000）。多个克隆可将 `RAMULUS_VERIFY_DIR` 指向相同的私有绝对路径。本机重型验证初始限制为一个 Turbo 任务（`RAMULUS_VERIFY_TURBO`）、两个 Vitest 工作进程（`VITEST_MAX_WORKERS`）、两个 Cargo 编译任务（`CARGO_BUILD_JOBS`）。超时会报告占用者。不要删除协调文件来释放活跃名额。下一次申请会检查进程及隔离环境状态。GitHub 任务独立运行。
 
+### PR 视觉证据
+
+用 `pnpm verify:remote plan` 中的 `plan.visualReview` 查找可能受影响的界面，并核对实际差异。截图待补时可先用草稿启动 CI。请求评审或合并前，在摘要后的 `## Visual changes` 中展示改动对应的状态。一般改动放一两张代表图，视觉修复放同一场景的前后对比，交互流程放短视频。录制失败时说明原因并提供关键帧。图注注明平台、视口、主题以及模拟数据、裁剪或采样情况。完整矩阵和临时 Actions 链接保留在验证部分。
+
+先检查已收集的素材。通用导航截图无法展示编辑冲突或更新恢复。缺失状态用隔离工作区和虚构数据补拍。检查最终画面、元数据和音轨中的隐私信息。隐私或采集问题未解决时，在草稿中注明阻塞原因。
+
+可使用 GitHub 编辑器，或在可信检出中运行工具。将变量替换为 PR 编号、实际拍摄版本和文件路径。只有 `publish` 会写入 GitHub，执行前需已获该 PR 的更新授权。
+
+```sh
+pnpm pr:visual prepare --pr "$PR" --capture "$HEAD_SHA" \
+  --media "$SHOT" --caption "H5 草稿恢复，390 × 844，深色，模拟冲突"
+pnpm pr:visual publish --pr "$PR" --dir "$DIRECTORY" --reviewed "$REVIEW_DIGEST"
+pnpm pr:visual check --pr "$PR"
+```
+
+- 按展示顺序重复 `--media` 和 `--caption`，支持 PNG、JPEG、GIF 和 MP4。对比时再用 `--before "$OLD_SHOT" --baseline "$OLD_SHA"` 标明旧图及其版本。提交编号使用完整 SHA。`--capture` 声明本地拍摄版本，须与当前 PR 提交一致。
+- 使用 PR CI 素材时传入 `--collection "$DIRECTORY_FROM_COLLECT"`，从该目录的视觉产物中逐个选取文件。当前素材全部来自该集合时可省略 `--capture`。开发验证仅作补充。
+- `prepare` 返回 `directory`、`reviewDigest` 和 `gaps`。只选择 CI 素材且仍有界面未覆盖时，须先补拍再发布。在该私有目录中对比 `original.md` 和 `body.md`，检查 `selection.json` 和**每个选中的文件**，再把目录和摘要传给 `publish`。摘要将审查结果与预览及文件内容绑定。将下载的素材视为不可信数据，禁止用上传凭据运行 PR 代码。
+- 工具只管理 `<!-- ramulus-visual:start -->` 和 `<!-- ramulus-visual:end -->` 之间的区域。在执行 `gh pr edit --attach` 前检查正文和版本，完成后回读结果。上传期间避免并发修改。遇到失败或结果不明时，先核实线上正文并重新准备。工具会复用内容相同的已管理附件。提交更新后重新检查受影响的状态。
+- 无 CLI 附件权限时使用 GitHub 编辑器。嵌入带描述性替代文字的图片，或为视频添加说明并把附件地址单独成段。检查画面后另起一行写 ``Reviewed at `<完整 PR 提交 SHA>` ``。误报时可用 `No visible change — <具体原因>` 说明免附理由，并保留版本审查行。无关改动可省略整个区域。
+
+独立的只读工作流 `PR visual evidence` 在编辑 PR、推送和切换草稿状态时给出提示。本地 `check` 在缺失、待补或过期时返回非零退出码。工具仅检查结构与版本，相关性、隐私和视觉质量仍需评审者检查。现有 `CI gate` 和发布规则保持不变。
+
 ## 日常流程
 
 1. **首次或换环境先体检。** 运行 `pnpm doctor:dev` 检查钉死的 Node/pnpm 与可选工具链（Rust、Chrome、Android SDK、Xcode simctl），再按[本地开发指南](../../../README.zh-CN.md#本地开发)启动项目。

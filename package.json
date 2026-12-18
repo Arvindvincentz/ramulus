@@ -30,6 +30,7 @@
     "verify": "node scripts/verify.ts",
     "verify:local": "node scripts/verify-local.mjs",
     "verify:remote": "node scripts/verify-remote.mjs",
+    "pr:visual": "node scripts/pr-visual.mjs",
     "verify:budget": "node scripts/ci/local-budget.mjs",
     "verify:fast": "node scripts/verify.ts --fast",
     "verify:changed": "node scripts/verify.ts --changed",

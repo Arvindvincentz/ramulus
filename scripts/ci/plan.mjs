@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { visualSurfaces } from "./pr-visual.mjs";
 
 const clients = ["desktop", "web", "mobile"];
 const large = ["host", "workbench-ui"];
@@ -213,6 +214,7 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
     testShards,
     smoke: ["host", "cli", "web", "relay", "relay-transport"].some(includes),
     tabletAudit: includes("workbench-ui") || includes("web"),
+    visualReview: visualSurfaces(files),
     multiHostSmoke:
       full ||
       includes("relay") ||

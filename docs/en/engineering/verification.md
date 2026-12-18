@@ -29,6 +29,29 @@ Use `pnpm verify:budget` to inspect active local slots. The default is one per u
 
 Configure `RAMULUS_VERIFY_SLOTS` and `RAMULUS_VERIFY_WAIT_MS` (default 30000) consistently across workers. For multiple clones use the same private absolute `RAMULUS_VERIFY_DIR`. Heavy local verification defaults to one Turbo task (`RAMULUS_VERIFY_TURBO`), two Vitest workers (`VITEST_MAX_WORKERS`) and two Cargo build jobs (`CARGO_BUILD_JOBS`). A timeout reports the occupant. Never delete the coordinator to free a live slot. The next admission checks process liveness and the isolated environment state. GitHub jobs run independently.
 
+### PR visual evidence
+
+Use `plan.visualReview` from `pnpm verify:remote plan` to identify likely surfaces. Check the actual diff as well. A draft can start CI while capture is pending. Before requesting review or merging, put the changed state under `## Visual changes` after Summary. Show one or two representative views, matched before/after images for fixes or a short recording for an interaction. If recording fails, explain why and show key frames. Include the platform, viewport, theme and any simulation, crop or sampling in the captions. Keep the complete matrix and temporary Actions links under Verification.
+
+Inspect the collection first. General shell navigation cannot demonstrate an editor conflict or update recovery. Capture missing states in an isolated workspace with disposable data. Inspect the final pixels, metadata and audio for personal information. Keep an unresolved privacy or capture issue visible on the draft.
+
+Use GitHub's editor or run the helper from a trusted checkout. Substitute the PR number, actual capture SHA and file paths. Only `publish` writes to GitHub, and it requires authorization to update that PR.
+
+```sh
+pnpm pr:visual prepare --pr "$PR" --capture "$HEAD_SHA" \
+  --media "$SHOT" --caption "Draft recovery on H5, 390 × 844, dark, simulated conflict"
+pnpm pr:visual publish --pr "$PR" --dir "$DIRECTORY" --reviewed "$REVIEW_DIGEST"
+pnpm pr:visual check --pr "$PR"
+```
+
+- Repeat `--media` and `--caption` in display order for PNG, JPEG, GIF or MP4 files. For a comparison, also mark the earlier file with `--before "$OLD_SHOT" --baseline "$OLD_SHA"`. Use full commit IDs. `--capture` attests to the local capture revision and must match the current PR head.
+- For PR CI media, supply `--collection "$DIRECTORY_FROM_COLLECT"` and select the exact files in its visual artifact. Omit `--capture` when all current files come from that collection. A development run remains supplemental.
+- `prepare` returns `directory`, `reviewDigest` and `gaps`. A CI-only selection with uncovered surfaces needs a supplemental capture before publication. Compare `original.md` with `body.md`, then inspect `selection.json` and **every selected file** in that private directory before supplying the directory and digest to `publish`. The digest binds the review to the preview and file bytes. Treat collected material as untrusted. Never run PR code with upload credentials.
+- The helper manages only the section between `<!-- ramulus-visual:start -->` and `<!-- ramulus-visual:end -->`. It checks the body and revisions before `gh pr edit --attach`, then reads back the result. Avoid concurrent edits during upload. After a failure or unknown response, inspect the current body and prepare again. Matching managed attachments are reused. Recheck the affected states if the head changes.
+- Without CLI attachment access, use the GitHub editor. Embed images with descriptive alt text or place a video attachment URL in its own paragraph with a caption. Add the line ``Reviewed at `<full PR head SHA>` `` after inspecting the visuals. For a false positive, write `No visible change — <specific reason>` instead of attaching files and include the same review line. Unrelated changes may omit the section.
+
+The separate read-only `PR visual evidence` workflow reports advisory findings on PR edits, pushes and draft transitions. Local `check` exits nonzero for missing, pending or stale evidence. It checks structure and revision only. Reviewers still evaluate relevance, privacy and visual quality. The existing `CI gate` and release rules remain unchanged.
+
 ## Daily workflow
 
 1. **Check local readiness once.** Run `pnpm doctor:dev` to confirm pinned Node/pnpm versions and optional toolchains (Rust, Chrome, Android SDK, Xcode simctl). Follow [local setup](../../../README.md#develop-locally) to run interactive dev surfaces.

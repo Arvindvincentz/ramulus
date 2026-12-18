@@ -135,18 +135,43 @@ export function evidenceNames(run, plan, list, loadJobs) {
   return evidence;
 }
 
+function resolveEvidence(run, plan, list) {
+  return evidenceNames(
+    run,
+    plan,
+    list,
+    (attempt) => api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`).jobs,
+  );
+}
+
+export function checkVisualRun(selection) {
+  if (!Number.isSafeInteger(selection.run) || selection.run <= 0) throw new Error("Invalid visual run ID");
+  const run = api(`actions/runs/${selection.run}`);
+  if (
+    run.repository.full_name !== repo ||
+    run.path !== ".github/workflows/ci.yml" ||
+    run.event !== "pull_request" ||
+    run.head_sha !== selection.head ||
+    run.run_attempt !== selection.attempt ||
+    run.status !== "completed" ||
+    run.conclusion !== "success"
+  )
+    throw new Error("PR CI changed. Collect the current successful attempt again.");
+  const list = artifacts(run);
+  if (
+    !list.some((item) => item.name === summaryName(run)) ||
+    resolveEvidence(run, { tabletAudit: true }, list).visual !== selection.artifact
+  )
+    throw new Error("Missing or expired collection. Collect current PR evidence again.");
+}
+
 function receiptFor(run, list, dir) {
   const item = list.find((a) => a.name === summaryName(run));
   if (!item) throw new Error("No current verification receipt. Check the run and its attempt.");
   const file = join(download(run, item, dir), "summary.json");
   const receipt = JSON.parse(readFileSync(file, "utf8"));
   assertReceipt(run, receipt);
-  const evidence = evidenceNames(
-    run,
-    receipt.plan,
-    list,
-    (attempt) => api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`).jobs,
-  );
+  const evidence = resolveEvidence(run, receipt.plan, list);
   return { ...receipt, evidence };
 }
 
