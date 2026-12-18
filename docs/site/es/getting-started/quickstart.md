@@ -67,7 +67,7 @@ Reenvía el puerto 14317 con el comando SSH de abajo. La primera vez, abre otra 
 [Guía del servidor](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
 
 [desktop]: https://ramulus.dev/es/download/
-[android]: https://releases.ramulus.dev/download/stable/android-apk
+[android]: https://ramulus.dev/es/download/#mobile
 [linux]: https://ramulus.dev/es/download/#portable-linux
 [linux-arm64]: https://releases.ramulus.dev/download/stable/portable-linux-arm64
 [linux-arm64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256

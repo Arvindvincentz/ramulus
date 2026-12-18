@@ -19,18 +19,19 @@ try {
         import { app } from "electron";
         import { readFileSync } from "node:fs";
         import { basename, join } from "node:path";
-        import { parseNightlyManifest, resolveNightlyUpdateTarget, selectNightlyDesktopAsset, verifyNightlyUpdateFile } from "../src/main/nightly-updates.ts";
+        import { parseNightlyManifest } from "../src/main/nightly-updates.ts";
+        import { resolveDesktopUpdateTarget, selectDesktopAsset, verifyDesktopUpdateFile } from "../src/main/update-package.ts";
         app.disableHardwareAcceleration();
         app.dock?.hide();
         app.whenReady().then(async () => {
           process.env.TMPDIR = __dirname;
           const { REFERENCE, MANIFEST, ARCHIVE } = process.env;
           const manifest = parseNightlyManifest(JSON.parse(readFileSync(MANIFEST, "utf8")));
-          const target = resolveNightlyUpdateTarget("darwin", process.arch, true, app.runningUnderARM64Translation);
-          const asset = selectNightlyDesktopAsset(manifest, target);
+          const target = resolveDesktopUpdateTarget("darwin", process.arch, true, app.runningUnderARM64Translation);
+          const asset = selectDesktopAsset(manifest, target);
           if (basename(ARCHIVE) !== asset.name) throw new Error("Unexpected archive for this Mac");
           const currentExecutable = join(REFERENCE, "Contents", "MacOS", "Ramulus Nightly");
-          await verifyNightlyUpdateFile(ARCHIVE, asset, "darwin", { currentExecutable });
+          await verifyDesktopUpdateFile(ARCHIVE, asset, "darwin", { currentExecutable });
           console.log("Verified", asset.name, "in Electron", process.versions.electron);
           app.exit(0);
         }).catch((error) => {

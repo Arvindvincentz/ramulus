@@ -7,10 +7,15 @@ import worker from "../infra/releases-worker/worker.mjs";
 import {
   buildChannelsManifest,
   PUBLIC_NPM_PACKAGES,
+  refreshChecksums,
+  sha256File,
   updateMobileChannel,
   validateChannelsManifest,
   writeSha256Sums,
 } from "./release-channels.mjs";
+import { mergePublication } from "./release-cloudflare.mjs";
+import { compatibilityFiles } from "./release-desktop-compat.mjs";
+import { probeRelease, verifyFeed } from "./release-probe.mjs";
 import { checkRegistryPackage, isAlreadyPublishedConflict, waitForPublishedPackages } from "./release-publish-npm.mjs";
 
 function populateReleaseDir(dir, version, includeDesktop = true) {
@@ -23,6 +28,8 @@ function populateReleaseDir(dir, version, includeDesktop = true) {
   if (includeDesktop) {
     for (const suffix of [
       "-mac-arm64.dmg",
+      "-mac-arm64.zip",
+      "-mac-x64.zip",
       "-mac-x64.dmg",
       "-win-x64.exe",
       "-linux-x86_64.AppImage",
@@ -162,6 +169,16 @@ test("releases.ramulus.dev Cloudflare Worker serves channels.json, split feeds, 
   const resBeta = await worker.fetch(new Request("https://releases.ramulus.dev/beta.json"), env);
   assert.equal(resBeta.status, 404);
 
+  for (const [channel, path] of [
+    ["stable", "/download/"],
+    ["beta", "/download/beta/"],
+  ]) {
+    for (const slash of ["", "/"]) {
+      const response = await worker.fetch(new Request(`https://releases.ramulus.dev/download/${channel}${slash}`), env);
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get("location"), `https://ramulus.dev${path}`);
+    }
+  }
   const resMac = await worker.fetch(new Request("https://releases.ramulus.dev/download/stable/mac-arm64"), env);
   assert.equal(resMac.status, 302);
   assert.equal(
@@ -174,6 +191,10 @@ test("releases.ramulus.dev Cloudflare Worker serves channels.json, split feeds, 
     env,
   );
   assert.equal(resPortableSha.status, 200);
+  assert.equal(
+    resPortableSha.headers.get("content-disposition"),
+    `attachment; filename="ramulus-ai-host-linux-arm64-gnu-0.2.0.tar.gz.sha256"`,
+  );
   assert.match(resPortableSha.headers.get("content-type") ?? "", /^text\/plain/);
   assert.equal(
     await resPortableSha.text(),
@@ -327,4 +348,126 @@ test("release-publish-npm detects idempotent conflicts and polls npm async proce
       }),
     /Timed out waiting for npm packages.*ramulus-ai \(version not yet visible\)/,
   );
+});
+
+function publicationFixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "release-check-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  function build(version, existing, scope = "full") {
+    return buildChannelsManifest({
+      existing,
+      channel: version.includes("-beta.") ? "beta" : "stable",
+      version,
+      scope,
+      buildSha: "c".repeat(40),
+      filesMap: populateReleaseDir(dir, version, scope === "full"),
+    });
+  }
+  return { dir, build };
+}
+
+test("downloads bind primary and fallback URLs to the component tag and target", (t) => {
+  const { dir, build } = publicationFixture(t);
+  const apkPath = join(dir, "Ramulus-1.0.0-android.apk");
+  writeFileSync(apkPath, "apk");
+  const index = updateMobileChannel({
+    existing: build("1.0.1", build("1.0.0"), "host-npm"),
+    channel: "stable",
+    version: "1.0.0",
+    apkPath,
+  });
+  const { desktop, host, mobile } = index.channels.stable;
+  for (const asset of [
+    desktop.installers["mac-arm64"],
+    desktop.linuxDriverSource,
+    host.targets["win32-x64"],
+    host.portable["linux-arm64"],
+    mobile.android.apk,
+  ]) {
+    const original = asset.url;
+    asset.url = original.replace(/\/v1\.0\.\d\//, "/v1.0.2-beta.1/");
+    assert.throws(() => validateChannelsManifest(index), /identity/);
+    asset.fallbackUrl = asset.url;
+    asset.url = original;
+    assert.throws(() => validateChannelsManifest(index), /identity/);
+    delete asset.fallbackUrl;
+  }
+  desktop.installers["mac-x64"] = desktop.installers["mac-arm64"];
+  assert.throws(() => validateChannelsManifest(index), /identity/);
+});
+
+test("replaying a Beta snapshot cannot roll back Stable or overwrite a newer component", (t) => {
+  const { build } = publicationFixture(t);
+  const original = build("1.0.0");
+  const beta = build("1.0.1-beta.1", original);
+  const current = build("1.0.1", beta);
+  const merged = mergePublication(current, beta, "v1.0.1-beta.1");
+  assert.deepEqual(merged, current);
+  const stalePatch = build("1.0.2", original, "host-npm");
+  const newer = mergePublication(current, stalePatch, "v1.0.2");
+  assert.equal(newer.channels.stable.desktop.version, "1.0.1");
+  assert.equal(newer.channels.stable.host.version, "1.0.2");
+  assert.deepEqual(newer.channels.beta, current.channels.beta);
+  assert.throws(() => mergePublication(current, original, "v1.0.0"), /Refusing/);
+  assert.throws(() => mergePublication(current, beta, "v1.0.1"), /tag/);
+  assert.throws(() => mergePublication(null, current, "v1.0.1"), /schema/);
+});
+
+test("Host-only compatibility includes feeds, actual updater packages and sidecars for the right channel", (t) => {
+  const { build } = publicationFixture(t);
+  const stable = build("1.0.0").channels.stable.desktop;
+  const files = compatibilityFiles(stable, "stable");
+  assert.equal(files.length, 11);
+  assert.ok(files.includes("Ramulus-computer-source.tar.gz"));
+  for (const file of Object.values(stable.updates)) {
+    assert.ok(files.includes(file.name));
+    if (!file.name.endsWith(".AppImage")) assert.ok(files.includes(`${file.name}.blockmap`));
+  }
+  assert.throws(() => compatibilityFiles(stable, "beta"));
+  const beta = build("1.0.1-beta.2").channels.beta.desktop;
+  assert.deepEqual(
+    compatibilityFiles(beta, "beta").filter((name) => name.endsWith(".yml")),
+    ["beta.yml", "beta-linux.yml", "beta-mac.yml"],
+  );
+});
+
+test("mobile attachment refreshes the draft digest even when only TestFlight changed", (t) => {
+  const { dir } = publicationFixture(t);
+  const previous = join(dir, "previous");
+  const manifest = join(dir, "channels.json");
+  const sums = join(dir, "SHA256SUMS");
+  const apk = join(dir, "Ramulus-1.0.0-android.apk");
+  writeFileSync(apk, "signed");
+  writeFileSync(manifest, "new");
+  writeFileSync(previous, `${"a".repeat(64)}  channels.json\n${"b".repeat(64)}  installer.zip\n`);
+  refreshChecksums(previous, dir);
+  const first = readFileSync(sums, "utf8");
+  assert.equal(first, `${sha256File(manifest)}  channels.json\n${"b".repeat(64)}  installer.zip\n`);
+  refreshChecksums(previous, dir, apk);
+  assert.ok(readFileSync(sums, "utf8").includes(`${sha256File(apk)}  Ramulus-1.0.0-android.apk`));
+  writeFileSync(previous, `${first}${first}`);
+  assert.throws(() => refreshChecksums(previous, dir), /Malformed/);
+});
+
+test("published update metadata must contain all platforms and match what the Desktop provider reads", async (t) => {
+  const { build } = publicationFixture(t);
+  const manifest = build("1.0.0");
+  const desktop = manifest.channels.stable.desktop;
+  const files = Object.values(desktop.updates)
+    .filter((asset) => asset.name.endsWith(".zip"))
+    .map((asset) => ({ url: asset.name, size: asset.size, sha512: asset.sha512 }));
+  const feed = { version: "1.0.0", files };
+  assert.equal(verifyFeed(desktop, "-mac", feed).length, 2);
+  assert.throws(() => verifyFeed(desktop, "-mac", { ...feed, files: files.slice(1) }));
+  assert.throws(() => verifyFeed(desktop, "-mac", { ...feed, files: [files[0], files[0]] }));
+  files[0].sha512 = "wrong";
+  assert.throws(() => verifyFeed(desktop, "-mac", feed));
+  const index = async () => Response.json(manifest);
+  await assert.rejects(() => probeRelease("stable", "v1.0.1", index), /Unexpected published tag/);
+  delete manifest.channels.stable.host.targets["win32-x64"];
+  await assert.rejects(() => probeRelease("stable", undefined, index), /Incomplete/);
+  desktop.updates["win32-x64"].sha512 = "bad";
+  assert.throws(() => validateChannelsManifest(manifest), /identity/);
+  delete desktop.updates["win32-x64"];
+  assert.throws(() => validateChannelsManifest(manifest), /Desktop update/);
 });

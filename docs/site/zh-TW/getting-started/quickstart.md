@@ -67,7 +67,7 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 [伺服器指南](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
 
 [desktop]: https://ramulus.dev/zh-TW/download/
-[android]: https://releases.ramulus.dev/download/stable/android-apk
+[android]: https://ramulus.dev/zh-TW/download/#mobile
 [linux]: https://ramulus.dev/zh-TW/download/#portable-linux
 [linux-arm64]: https://releases.ramulus.dev/download/stable/portable-linux-arm64
 [linux-arm64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256

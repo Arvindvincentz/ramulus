@@ -1,0 +1,25 @@
+name: Public download health
+on:
+  schedule:
+    - cron: '43 */8 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  downloads:
+    if: github.repository == 'ramulus-ai/ramulus'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: node --input-type=module -e 'import { probeRelease } from "./scripts/release-probe.mjs"; await probeRelease("${{ matrix.channel }}")'

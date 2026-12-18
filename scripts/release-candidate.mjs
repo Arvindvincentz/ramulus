@@ -86,7 +86,7 @@ export function formatReleaseNotes({
   sections.push("## Downloads", "");
   if (scope === "host-npm") {
     sections.push(
-      "This is a fast **Host + CLI + SDK** patch release (Desktop installers remain on the latest full release).",
+      `This patch updates the **Host + CLI + SDK**. For a new installation, [download Ramulus Desktop](https://ramulus.dev/download/${isBeta ? "beta/" : ""}).`,
       "",
       "| Target | Install / Download |",
       "| --- | --- |",
@@ -129,7 +129,7 @@ export function formatReleaseNotes({
             "- **Windows (unsigned by design):** The Windows `.exe` installer does not yet carry a paid Authenticode certificate, so browser downloads may trigger a one-time Microsoft SmartScreen notice:",
             `  - **Recommended (verified, no browser SmartScreen prompt):** Run in PowerShell — downloads \`Ramulus-${version}-win-x64.exe\`, verifies its exact SHA-256 hash against \`channels.json\`, and launches the per-user installer (no administrator UAC required):`,
             "    ```powershell",
-            `    irm ${ps1Url} | iex`,
+            `    irm '${ps1Url}' | iex`,
             "    ```",
             `  - **Or via Node 24 CLI:** \`${npxCmd} app\` (downloads with SHA-256 verification) or \`${npxCmd}\` (runs the browser Workbench directly with no \`.exe\` installer).`,
             "  - **Direct browser `.exe` download:** Click **More info → Run anyway** on the one-time SmartScreen dialog (optionally verify with `Get-FileHash` against [`SHA256SUMS`](" +
@@ -158,7 +158,10 @@ export function formatReleaseNotes({
           `| \`${updaterPrefix}.yml\`, \`${updaterPrefix}-mac.yml\`, \`${updaterPrefix}-linux.yml\` | Desktop auto-updater metadata manifests. |`,
           "| `Ramulus-computer-source.tar.gz` | Corresponding LGPL source archive for the Linux Plasma Wayland dependency. |",
         ]
-      : []),
+      : [
+          "| Earlier Desktop `.zip`, `.exe`, `.AppImage`, `.blockmap` and `.yml` files | Older Desktop clients look for updates on this tag. These files come unchanged from the last full release on this channel. |",
+          "| `Ramulus-computer-source.tar.gz` | Matching Linux driver source for the included AppImage. |",
+        ]),
     `| \`ramulus-ai-host-<platform>-${version}.tgz\` | Native Host runtime bundles downloaded on demand by \`npx ramulus-ai\` and Desktop Host hot-updates. |`,
     `| \`ramulus-ai-${version}.tgz\` | Launcher package archive carrying verified \`assets.json\` for offline \`ramulus-ai update --install\`. |`,
     "| `channels.json` & `SHA256SUMS` | Unified channel manifest and consolidated SHA-256 checksums for all release artifacts (verified with GitHub SLSA attestations). |",

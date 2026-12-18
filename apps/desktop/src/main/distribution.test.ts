@@ -6,7 +6,7 @@ import {
   isNightlyReleaseVersion,
   resolveDesktopDistribution,
   resolveDesktopRuntimeEnvironment,
-  resolveNightlyUpdateTarget,
+  resolveDesktopUpdateTarget,
 } from "./distribution.ts";
 
 describe("Desktop distribution identity", () => {
@@ -60,11 +60,11 @@ describe("Desktop distribution identity", () => {
     expect(compareNightlyVersions("1.2.9-nightly.99", "1.3.0-nightly.8")).toBeNull();
     expect(compareNightlyVersions("1.2.9-nightly.99", "1.3.0-nightly.99")).toBeNull();
     expect(compareNightlyVersions("1.2.3-beta.1", "1.2.3-nightly.8")).toBeNull();
-    expect(resolveNightlyUpdateTarget("darwin", "arm64")).toBe("darwin-arm64");
-    expect(resolveNightlyUpdateTarget("win32", "arm64")).toBeNull();
-    expect(resolveNightlyUpdateTarget("win32", "x64")).toBe("win32-x64");
-    expect(resolveNightlyUpdateTarget("linux", "x64")).toBe("linux-x64-gnu");
-    expect(resolveNightlyUpdateTarget("linux", "arm64")).toBeNull();
-    expect(resolveNightlyUpdateTarget("linux", "x64", false)).toBeNull();
+    expect(resolveDesktopUpdateTarget("darwin", "arm64")).toBe("darwin-arm64");
+    expect(resolveDesktopUpdateTarget("win32", "arm64")).toBeNull();
+    expect(resolveDesktopUpdateTarget("win32", "x64")).toBe("win32-x64");
+    expect(resolveDesktopUpdateTarget("linux", "x64")).toBe("linux-x64-gnu");
+    expect(resolveDesktopUpdateTarget("linux", "arm64")).toBeNull();
+    expect(resolveDesktopUpdateTarget("linux", "x64", false)).toBeNull();
   });
 });

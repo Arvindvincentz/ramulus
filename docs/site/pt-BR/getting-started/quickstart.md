@@ -67,7 +67,7 @@ Encaminhe a porta 14317 com o comando SSH abaixo. Na primeira conexão, execute 
 [Guia do servidor](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
 
 [desktop]: https://ramulus.dev/pt-BR/download/
-[android]: https://releases.ramulus.dev/download/stable/android-apk
+[android]: https://ramulus.dev/pt-BR/download/#mobile
 [linux]: https://ramulus.dev/pt-BR/download/#portable-linux
 [linux-arm64]: https://releases.ramulus.dev/download/stable/portable-linux-arm64
 [linux-arm64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256

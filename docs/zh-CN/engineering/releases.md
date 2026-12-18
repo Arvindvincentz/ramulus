@@ -51,7 +51,7 @@ pnpm release prepare stable "Fix Host reconnect" --scope host-npm
   3. `desktop`（macOS arm64/x64、Windows x64、Linux x64）与 `host`（macOS arm64/x64、Windows x64、Linux x64/arm64 及 2 个便携 Linux 包）并行构建，统一消费 [runtime-pins.json](../../../scripts/runtime-pins.json) 并复用同一份同源 Web 产物。
   4. `assemble-draft` 打包 `ramulus-ai`（动态注入本次 Desktop 与 Host 的精确 SHA-256，不再维护静态 `desktop-assets.json`）、清理逐文件 `.sha256` 碎片、生成 `latest*.yml` / `beta*.yml`、汇总 `channels.json` 与统一 `SHA256SUMS`、签发 SLSA 构建证明，并创建或更新 **GitHub Draft Release（`vX.Y.Z`）**（顶部附带直观下载表、明确签名与首次启动指引、变更记录，以及折叠的自动更新器/运行时内部文件说明）。
 - **`scope=host-npm`（快速 Host + CLI + SDK 补丁）：**
-  复用同一 `vX.Y.Z` 标签序列，跳过桌面端打包与苹果公证。构建 5 平台原生 Host、2 个便携 Linux 包和 `ramulus-ai`，在 `channels.json` 写入 `desktopHostProtocol`（`releases.ramulus.dev` 与经过 SHA-256 校验的 GitHub 回退路径均直接读取 `channels.json`，不再附带 `.desktop-v1.sha256` 碎片文件），并保留上一版 `desktop` 条目，使兼容的桌面端无需重装 250 MB 安装包即可直接热更新本机 Host。
+  复用同一 `vX.Y.Z` 标签序列，跳过桌面端打包与苹果公证。构建 5 平台原生 Host、2 个便携 Linux 包和 `ramulus-ai`，在 `channels.json` 写入 `desktopHostProtocol`（`releases.ramulus.dev` 与经过 SHA-256 校验的 GitHub 回退路径均直接读取 `channels.json`，不再附带 `.desktop-v1.sha256` 碎片文件），并保留上一版 `desktop` 条目，使兼容的桌面端无需重装 250 MB 安装包即可直接热更新本机 Host。该通道须已有完整的桌面端发行。草稿会在确认原发行不可变并逐项核对 GitHub SHA-256 后，沿用三份更新清单、四个更新包、三个 blockmap 和配套的 Linux 驱动源码，使旧版 GitHubProvider 能继续解析相对链接。
 - **`scope=rehearsal`（快速无签名排演）：**
   可在任意分支无密钥运行。使用轻量 Rust 优化（`opt-level=1`、关闭 LTO）和快速压缩，跑完原生冒烟验证且不创建 Draft Release。仅在专门测试证书时在 `main`/`release/*` 上开启 `sign_macos=true` 或 `require_signing=true`。
 
@@ -63,7 +63,7 @@ pnpm release prepare stable "Fix Host reconnect" --scope host-npm
    - GitHub 自动将其锁定为**不可变 Release**并创建正式 `vX.Y.Z` 标签。
    - [Post-Release Distribution](../../../.github/workflows/post-release.yml) 自动在 `release` 环境下检出不可变标签 `refs/tags/vX.Y.Z` 并运行：
      1. 校验不可变 Release 与 `ramulus-ai-<ver>.tgz` 的 SHA-256，从不可变标签直接打包 4 个纯 JS 开发者 SDK，并通过 OIDC 批量发布全部 5 个公开 npm 包（`npm publish --provenance --tag latest|beta`，已发版本幂等跳过）。
-     2. 下载 Release 中的 `channels.json`，在内存中派生 `stable.json` / `beta.json` 一并写入支撑 `https://releases.ramulus.dev` 的 Cloudflare KV（若已配置），并触发 `ramulus.dev` 部署钩子。
+     2. 跨标签串行分发。读取 Cloudflare KV 中的当前索引，只合并本次发布的通道。拒绝旧标签覆盖新标签，保留较新的组件和另一通道。Worker 从 `channels.json` 派生公开清单。各项 KV 写入和缓存传播需要时间。
      3. 核验 npm 注册表 dist-tag 与 GitHub Release 校验和，输出验收摘要。
 
 ## Cloudflare 分发（`releases.ramulus.dev`）与官网（`ramulus.dev`）
@@ -74,7 +74,9 @@ pnpm release prepare stable "Fix Host reconnect" --scope host-npm
   - `GET /download/{stable|beta}/{target}.sha256` — 直接依据 `channels.json` 返回 `200 text/plain`（`<sha256>  <filename>`），无需在 GitHub Releases 堆砌逐文件 `.sha256`。
   - `GET /install.ps1[?channel=stable|beta]` — 返回可审计的 PowerShell 安装脚本，从 `channels.json` 下载 Windows 安装包并用 `Get-FileHash` 严格校验字节大小与 SHA-256 后启动用户级 NSIS 安装程序，避免浏览器 Mark-of-the-Web 触发的 SmartScreen 拦截。
   - `GET /v{version}/{filename}` — 当前 `302` 跳转到 GitHub Releases；未来只需绑定可选 `RELEASES_R2` 即可零改动切为 R2 零出口费直传。
-- **`ramulus.dev`** 通过 Cloudflare Pages/Workers 独立部署：下载页与 10 语种快速上手文档读取 `releases.ramulus.dev/channels.json` 并使用稳定 `/download/stable/*` 短链；用户文档直接从主仓 `docs/site/` 自动同步，不再需要手工 `site-handoff` 源码导出。
+- **`ramulus.dev`** 默认打开本地化稳定版下载页。测试版与 Nightly 各有独立页面。官网按组件各自验证过的版本固定下载链接。通道没有 APK 时，移动端区域提供网页版入口。十种语言的快速入门从 `docs/site/` 同步。
+- 附加 APK 或 TestFlight 链接时，使用对应草稿的清单。仅修改 TestFlight 链接时也要重新生成 `channels.json` 和 `SHA256SUMS` 并签发证明。
+- [公网下载巡检](../../../.github/workflows/release-health.yml)每八小时检查一次两个通道。分发后运行 `node scripts/release-probe.mjs <tag>` 验证发布通道。检查内容包括跳转、校验文本、平台更新清单，以及每个安装包的单字节范围请求。
 
 ## 桌面端更新器与代码签名
 
@@ -88,7 +90,7 @@ pnpm release prepare stable "Fix Host reconnect" --scope host-npm
 | Windows | `latest.yml` | `beta.yml` | x64 EXE |
 | Linux | `latest-linux.yml` | `beta-linux.yml` | x64 AppImage；DEB 与 RPM 供包管理器安装 |
 
-[桌面端更新器](../../../apps/desktop/src/main/updater.ts)在正式版与测试版启动 60 秒后首次检查更新，随后正式版每四小时、测试版每两小时检查一次。[Nightly](nightly-builds.md) 在启动 10 秒后首次检查，随后每 15 分钟检查一次。提醒模式发现新版本后立即提醒。手动检查与下载分开执行。[UpdateNotice.tsx](../../../packages/workbench-ui/src/shell/UpdateNotice.tsx) 保护未保存文件。无需重装桌面端即可单独更新本机 Host 的机制见[单独更新 Host](../architecture/host-continuity.md#单独更新-host)。
+[桌面端更新器](../../../apps/desktop/src/main/updater.ts)按通道索引中的桌面端版本固定 GitHub 更新源，安装前核对两项摘要和平台签名策略。稳定版启动 30 秒后检查，随后每两小时一次。测试版启动 20 秒后检查，随后每小时一次。两者均在失败五分钟后重试。[Nightly](nightly-builds.md) 在启动 10 秒后首次检查，随后每 15 分钟检查一次。提醒模式发现新版本后立即提醒。手动检查与下载分开执行。[UpdateNotice.tsx](../../../packages/workbench-ui/src/shell/UpdateNotice.tsx) 保护未保存文件。无需重装桌面端即可单独更新本机 Host 的机制见[单独更新 Host](../architecture/host-continuity.md#单独更新-host)。
 
 ## 托管 Web
 
@@ -117,6 +119,6 @@ pnpm release prepare stable "Fix Host reconnect" --scope host-npm
 ## 故障恢复与旧版平滑迁移
 
 - **Draft 阶段发现问题：** 直接在分支修复后重跑 `release.yml`，自动覆盖尚未公开的 Draft，不浪费版本号。
-- **`post-release.yml` 中途失败：** 在已公开的精确标签上手动触发 `post-release.yml` 重跑（`gh workflow run post-release.yml --ref vX.Y.Z -f tag=vX.Y.Z`）——`release-publish-npm.mjs`（自动跳过已发包）与 `release-cloudflare.mjs`（幂等覆盖 KV）均可安全重试。
+- **`post-release.yml` 中途失败：** 先检查两个通道及各自的组件版本。选择已包含通道合并逻辑的受保护发行分支或标签，以 `tag` 参数传入待恢复的已公开标签。若发行环境允许 `main`，可执行 `gh workflow run post-release.yml --ref main -f tag=vX.Y.Z`。打包源码仍固定在已公开标签。重跑历史工作流可能覆盖整个索引。
 - **已公开版本存在缺陷：** 严禁删除或移动 `v*` 标签；从 `main` 或 `release/*` 热修分支发布更高补丁号（若仅需修 Host/CLI/SDK 可直接走 `scope=host-npm`）。
 - **旧版过渡（`0.1.0-beta.4` npm 与 `0.1.0` 桌面端）：** 已装 `0.1.0` 桌面端通过 GitHub Release 附带的 `latest*.yml` 直接升级；已装 `0.1.0-beta.4` npm 用户执行一次 `npx --yes --ignore-scripts ramulus-ai` 或 `npm i -g --ignore-scripts ramulus-ai@latest` 后，即全面切换到 `channels.json` 与统一 `v*` 发行线。

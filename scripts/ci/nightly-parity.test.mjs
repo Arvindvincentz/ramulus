@@ -7,11 +7,8 @@ import test from "node:test";
 import { rootCertificates } from "node:tls";
 import { nightlyBuilderConfig } from "../../apps/desktop/electron-builder-nightly.mjs";
 import { desktopRuntimeIdentity } from "../../apps/desktop/src/main/distribution.ts";
-import {
-  NIGHTLY_DESKTOP_APP_ID,
-  NIGHTLY_FEED_URL,
-  resolveNightlyUpdateTarget,
-} from "../../apps/desktop/src/main/nightly-updates.ts";
+import { NIGHTLY_DESKTOP_APP_ID, NIGHTLY_FEED_URL } from "../../apps/desktop/src/main/nightly-updates.ts";
+import { resolveDesktopUpdateTarget } from "../../apps/desktop/src/main/update-package.ts";
 import {
   expectedAssets,
   feeds,
@@ -68,14 +65,14 @@ test("shared packaging jobs, platform feeds, native targets and Nightly manifest
   assert.deepEqual(targets, [...hostTargets].sort());
   for (const { platform, arch, runtime_target: runtime } of native) {
     const [os] = runtime.split("-");
-    const target = resolveNightlyUpdateTarget(os, arch, true);
+    const target = resolveDesktopUpdateTarget(os, arch, true);
     assert.equal(target.target, runtime);
     const extensions = desktop[platform].target.map((format) => (format === "nsis" ? "exe" : format));
     assert.deepEqual(config[platform].target, desktop[platform].target);
     const names = installers.filter((file) => file.target === runtime).map((file) => file.name);
     assert.deepEqual(names.map((name) => name.split(".").at(-1)).sort(), extensions.sort());
     assert.ok(
-      feeds[`${target.feedChannel}.yml`].some((suffix) => names.includes(`Ramulus-Nightly-${version}-${suffix}`)),
+      feeds[`nightly${target.feedSuffix}.yml`].some((suffix) => names.includes(`Ramulus-Nightly-${version}-${suffix}`)),
     );
   }
   for (const target of targets)

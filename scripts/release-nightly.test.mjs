@@ -489,7 +489,8 @@ test("unsigned CLI rehearsal uses the production platform metadata generator and
   });
   const manifest = await verifyBuild(out, info, { rehearsal: true });
   assert.equal(manifest.version, info.version);
-  const { parseNightlyManifest, resolveNightlyUpdateTarget, validateNightlyUpdateInfo } = await import(
+  const { resolveDesktopUpdateTarget } = await import("../apps/desktop/src/main/update-package.ts");
+  const { parseNightlyManifest, validateNightlyUpdateInfo } = await import(
     "../apps/desktop/src/main/nightly-updates.ts"
   );
   const parsed = parseNightlyManifest(manifest);
@@ -503,8 +504,8 @@ test("unsigned CLI rehearsal uses the production platform metadata generator and
     ["win32", "x64"],
     ["linux", "x64"],
   ]) {
-    const target = resolveNightlyUpdateTarget(platform, arch);
-    const feed = JSON.parse(await readFile(join(out, `${target.feedChannel}.yml`), "utf8"));
+    const target = resolveDesktopUpdateTarget(platform, arch);
+    const feed = JSON.parse(await readFile(join(out, `nightly${target.feedSuffix}.yml`), "utf8"));
     const attempt = (metadata, build = parsed) => validateNightlyUpdateInfo(metadata, build, target);
     if (platform === "darwin") assert.throws(() => attempt(feed), /signing status/);
     else assert.equal(attempt(feed).target, target.target);

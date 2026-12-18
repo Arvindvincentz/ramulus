@@ -2,8 +2,8 @@ import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import { downloadNightlyPackage } from "./nightly-download.ts";
-import { NightlyPartial } from "./nightly-partial.ts";
+import { downloadUpdatePackage } from "./update-download.ts";
+import { UpdatePartial } from "./update-partial.ts";
 
 vi.mock("node:timers/promises", () => ({
   setTimeout: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
@@ -29,7 +29,7 @@ function part(text: string, offset = 0, headers: Record<string, string> = {}, st
   });
 }
 
-function setup(partial?: NightlyPartial) {
+function setup(partial?: UpdatePartial, source = asset) {
   const fetch = vi.fn<typeof globalThis.fetch>();
   const retry = vi.fn();
   let handle: (request: Request) => Response | Promise<Response>;
@@ -41,9 +41,9 @@ function setup(partial?: NightlyPartial) {
     unhandle: vi.fn(),
   };
   const session = { protocol, fetch } as unknown as Electron.Session;
-  const request = async (url = asset.url) => handle(new Request(url));
+  const request = async (url = source.url) => handle(new Request(url));
   const run = (download = async () => (await request()).text()) =>
-    downloadNightlyPackage(session, asset, download, retry, partial);
+    downloadUpdatePackage(session, source, download, retry, partial);
   return { fetch, retry, run, protocol, request };
 }
 
@@ -62,7 +62,7 @@ async function cacheDirectory() {
 
 it("restores a failed transfer in a new session, fetches just the suffix and removes the blocks", async () => {
   const directory = await cacheDirectory();
-  const first = setup(await NightlyPartial.open(directory, asset));
+  const first = setup(await UpdatePartial.open(directory, asset));
   first.fetch
     .mockResolvedValueOnce(part("ab"))
     .mockResolvedValueOnce(new Response(null, { status: 503, headers: { "retry-after": "120" } }));
@@ -70,7 +70,7 @@ it("restores a failed transfer in a new session, fetches just the suffix and rem
   await vi.waitFor(() => expect(first.retry).toHaveBeenCalledWith(true, 2));
   await vi.advanceTimersByTimeAsync(1000);
   await failed;
-  const restored = await NightlyPartial.open(directory, asset);
+  const restored = await UpdatePartial.open(directory, asset);
   expect(restored?.bytes).toBe(2);
   const second = setup(restored);
   second.fetch.mockResolvedValueOnce(part("cdef", 2));
@@ -81,7 +81,7 @@ it("restores a failed transfer in a new session, fetches just the suffix and rem
 
 it("keeps the valid prefix and refetches a damaged block and everything after it", async () => {
   const directory = await cacheDirectory();
-  const partial = await NightlyPartial.open(directory, asset);
+  const partial = await UpdatePartial.open(directory, asset);
   for (const text of ["ab", "cd", "e"]) {
     await partial?.append(Buffer.from(text));
     await partial?.flush();
@@ -89,7 +89,7 @@ it("keeps the valid prefix and refetches a damaged block and everything after it
   const damaged = (await readdir(directory)).find((name) => name.includes("-2-"));
   if (!damaged) throw new Error("Missing saved block");
   await writeFile(join(directory, damaged), "xx");
-  const { fetch, run } = setup(await NightlyPartial.open(directory, asset));
+  const { fetch, run } = setup(await UpdatePartial.open(directory, asset));
   fetch.mockResolvedValueOnce(part("cdef", 2));
   expect(await run()).toBe("abcdef");
   expect(fetch.mock.calls[0]?.[1]?.headers).toEqual({ Range: "bytes=2-", "If-Range": etag });
@@ -100,11 +100,11 @@ it.each([{ url: `${asset.url}.new` }, { size: 7 }, { sha256: "f".repeat(64) }, {
   "clears only stale Nightly blocks on identity change %#",
   async (change) => {
     const directory = await cacheDirectory();
-    const partial = await NightlyPartial.open(directory, asset);
+    const partial = await UpdatePartial.open(directory, asset);
     await partial?.append(Buffer.from("ab"));
     await partial?.flush();
     await writeFile(join(directory, "other.part"), "unrelated");
-    expect((await NightlyPartial.open(directory, { ...asset, ...change }))?.bytes).toBe(0);
+    expect((await UpdatePartial.open(directory, { ...asset, ...change }))?.bytes).toBe(0);
     expect(await readdir(directory)).toEqual(["other.part"]);
     expect(await readFile(join(directory, "other.part"), "utf8")).toBe("unrelated");
   },
@@ -113,17 +113,17 @@ it.each([{ url: `${asset.url}.new` }, { size: 7 }, { sha256: "f".repeat(64) }, {
 it("saves bounded checkpoints before exit and expires them on the next check", async () => {
   const directory = await cacheDirectory();
   const large = { ...asset, size: 10 * 1024 * 1024 };
-  const partial = await NightlyPartial.open(directory, large);
+  const partial = await UpdatePartial.open(directory, large);
   await partial?.append(Buffer.alloc(5 * 1024 * 1024));
-  expect((await NightlyPartial.open(directory, large))?.bytes).toBe(4 * 1024 * 1024);
+  expect((await UpdatePartial.open(directory, large))?.bytes).toBe(4 * 1024 * 1024);
   for (const name of await readdir(directory)) await utimes(join(directory, name), 1, 1);
-  expect((await NightlyPartial.open(directory, large))?.bytes).toBe(0);
+  expect((await UpdatePartial.open(directory, large))?.bytes).toBe(0);
   expect(await readdir(directory)).toEqual([]);
 });
 
 it("discards a previously saved prefix on a mismatched server response", async () => {
   const directory = await cacheDirectory();
-  const partial = await NightlyPartial.open(directory, asset);
+  const partial = await UpdatePartial.open(directory, asset);
   await partial?.append(Buffer.from("ab"));
   await partial?.flush();
   const { fetch, run } = setup(partial);
@@ -244,4 +244,45 @@ it("leaves existing protocol handlers alone and forwards unrelated requests", as
   fetch.mockResolvedValueOnce(new Response("other"));
   expect(await run(async () => (await request(`${asset.url}.other`)).text())).toBe("other");
   expect(fetch).toHaveBeenCalledWith(expect.any(Request), { bypassCustomProtocolHandlers: true });
+});
+
+const githubAsset = {
+  ...asset,
+  url: "https://github.com/ramulus-ai/ramulus/releases/download/v1.0.0/Ramulus-1.0.0-mac-arm64.zip",
+};
+it("resumes a GitHub download across restarts using a fresh CDN URL and opaque ETag", async () => {
+  const directory = await cacheDirectory();
+  const partial = await UpdatePartial.open(directory, githubAsset);
+  await partial?.append(Buffer.from("ab"));
+  await partial?.flush();
+  const { run, fetch: sessionFetch } = setup(await UpdatePartial.open(directory, githubAsset), githubAsset);
+  const location = "https://release-assets.githubusercontent.com/file?temporary=1";
+  const network = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.redirect(location, 302))
+    .mockResolvedValueOnce(part("cdef", 2, { etag: '"opaque"' }));
+  vi.stubGlobal("fetch", network);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  expect(await run()).toBe("abcdef");
+  expect(sessionFetch).not.toHaveBeenCalled();
+  expect(network).toHaveBeenCalledWith(
+    location,
+    expect.objectContaining({ redirect: "error", credentials: "omit", headers: { Range: "bytes=2-" } }),
+  );
+});
+it.each([
+  "http://release-assets.githubusercontent.com/file",
+  "https://release-assets.githubusercontent.com.example.com/file",
+  "https://user@objects.githubusercontent.com/file",
+  "https://objects.githubusercontent.com:8080/file",
+])("rejects an untrusted GitHub CDN redirect %s", async (location) => {
+  const network = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.redirect(location, 302));
+  vi.stubGlobal("fetch", network);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  await expect(setup(undefined, githubAsset).run()).rejects.toMatchObject({ kind: "verification" });
+  expect(network).toHaveBeenCalledOnce();
 });

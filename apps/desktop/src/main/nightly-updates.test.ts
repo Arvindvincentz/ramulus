@@ -7,12 +7,14 @@ import {
   expectedNightlyFeedMetadataUrl,
   type NightlyManifest,
   parseNightlyManifest,
-  resolveNightlyUpdateTarget,
-  selectNightlyDesktopAsset,
   validateNightlyUpdateInfo,
-  validateWindowsUpdateSignatureTransition,
-  verifyNightlyUpdateFile,
 } from "./nightly-updates.ts";
+import {
+  resolveDesktopUpdateTarget,
+  selectDesktopAsset,
+  validateWindowsUpdateSignatureTransition,
+  verifyDesktopUpdateFile,
+} from "./update-package.ts";
 
 const tempDirs: string[] = [];
 afterEach(async () => {
@@ -99,12 +101,12 @@ describe("Nightly Desktop update metadata", () => {
 
   it("selects the exact platform package and validates every updater file against the manifest", () => {
     const manifest = parseNightlyManifest(makeManifest());
-    const target = resolveNightlyUpdateTarget("darwin", "arm64")!;
+    const target = resolveDesktopUpdateTarget("darwin", "arm64")!;
     expect(expectedNightlyFeedMetadataUrl(target).href).toBe("https://releases.ramulus.dev/nightly/nightly-mac.yml");
-    const asset = selectNightlyDesktopAsset(manifest, target);
+    const asset = selectDesktopAsset(manifest, target);
     expect(asset.name).toContain("mac-arm64.zip");
     expect(() =>
-      selectNightlyDesktopAsset(
+      selectDesktopAsset(
         { ...manifest, assets: manifest.assets.map((candidate) => ({ ...candidate, signing: "unsigned" as const })) },
         target,
       ),
@@ -184,7 +186,7 @@ describe("Nightly Desktop update metadata", () => {
     const file = join(dir, "Ramulus-Nightly-1.2.3-nightly.4-win-x64.exe");
     const installed = join(dir, "installed.exe");
     await writeFile(file, contents);
-    const target = resolveNightlyUpdateTarget("win32", "x64")!;
+    const target = resolveDesktopUpdateTarget("win32", "x64")!;
     const unsignedAsset = {
       name: file.split(/[\\/]/).at(-1)!,
       url: "https://releases.ramulus.dev/nightly/builds/1.2.3-nightly.4/Ramulus-Nightly-1.2.3-nightly.4-win-x64.exe",
@@ -199,21 +201,21 @@ describe("Nightly Desktop update metadata", () => {
       ...makeManifest(),
       assets: [...makeManifest().assets, unsignedAsset],
     });
-    expect(selectNightlyDesktopAsset(manifest, target)).toEqual(unsignedAsset);
+    expect(selectDesktopAsset(manifest, target)).toEqual(unsignedAsset);
 
-    await verifyNightlyUpdateFile(file, unsignedAsset, "win32", {
+    await verifyDesktopUpdateFile(file, unsignedAsset, "win32", {
       currentExecutable: installed,
       inspectWindowsSignature: (_path) => ({ status: "unsigned" }),
     });
     await expect(
-      verifyNightlyUpdateFile(file, unsignedAsset, "win32", {
+      verifyDesktopUpdateFile(file, unsignedAsset, "win32", {
         currentExecutable: installed,
         inspectWindowsSignature: (path) =>
           path === installed ? { status: "unsigned" } : { status: "signed", thumbprint: "A1" },
       }),
     ).rejects.toThrow(/does not match its verified manifest/);
     await expect(
-      verifyNightlyUpdateFile(file, unsignedAsset, "win32", {
+      verifyDesktopUpdateFile(file, unsignedAsset, "win32", {
         currentExecutable: installed,
         inspectWindowsSignature: (path) =>
           path === installed ? { status: "signed", thumbprint: "A1" } : { status: "unsigned" },
@@ -221,7 +223,7 @@ describe("Nightly Desktop update metadata", () => {
     ).rejects.toThrow(/cannot downgrade a signed installation/);
 
     const signedAsset = { ...unsignedAsset, signing: "signed" as const };
-    await verifyNightlyUpdateFile(file, signedAsset, "win32", {
+    await verifyDesktopUpdateFile(file, signedAsset, "win32", {
       currentExecutable: installed,
       inspectWindowsSignature: (_path) => ({ status: "signed", thumbprint: "A1" }),
     });
@@ -239,7 +241,7 @@ describe("Nightly Desktop update metadata", () => {
     const contents = Buffer.from("verified nightly update");
     const file = join(dir, "update.AppImage");
     await writeFile(file, contents);
-    const target = resolveNightlyUpdateTarget("linux", "x64")!;
+    const target = resolveDesktopUpdateTarget("linux", "x64")!;
     const asset = {
       name: "update.AppImage",
       url: "https://releases.ramulus.dev/nightly/builds/1.2.3-nightly.4/update.AppImage",
@@ -250,8 +252,8 @@ describe("Nightly Desktop update metadata", () => {
       kind: "desktop" as const,
       target: target.target,
     };
-    await verifyNightlyUpdateFile(file, asset, "linux");
-    await expect(verifyNightlyUpdateFile(file, { ...asset, sha256: "0".repeat(64) }, "linux")).rejects.toThrow(
+    await verifyDesktopUpdateFile(file, asset, "linux");
+    await expect(verifyDesktopUpdateFile(file, { ...asset, sha256: "0".repeat(64) }, "linux")).rejects.toThrow(
       /SHA-256 or SHA-512/,
     );
   });

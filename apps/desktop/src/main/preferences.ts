@@ -6,6 +6,7 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Locale } from "@ramulus/i18n/runtime";
 import type { DesktopShellPreferences } from "@ramulus/workbench-ui";
+import type { DesktopDistribution } from "./distribution.ts";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
 import { parseDesktopUpgradeAttempt } from "./update-install.ts";
 import type { DesktopUpdateHistory } from "./updater.ts";
@@ -332,12 +333,18 @@ export function mergeDesktopShellPreferences(
 export function loadDesktopShellPreferences(
   desktopData: string,
   platform: NodeJS.Platform = process.platform,
-  newNightlyProfile = false,
+  newProfile?: DesktopDistribution,
 ): DesktopShellPreferences {
   const file = join(desktopData, SHELL_PREFS_FILENAME);
-  if (newNightlyProfile) {
+  if (newProfile === "nightly" || newProfile === "beta") {
     try {
-      writeFileSync(file, JSON.stringify({ updateMode: "auto" }), { mode: 0o600, flag: "wx" });
+      writeFileSync(
+        file,
+        JSON.stringify(
+          newProfile === "nightly" ? { updateMode: "auto" } : { updateChannel: "beta", updateMode: "notify" },
+        ),
+        { mode: 0o600, flag: "wx" },
+      );
     } catch {
       return loadDesktopShellPreferences(desktopData, platform);
     }

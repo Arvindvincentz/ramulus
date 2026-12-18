@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, statfs, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { NightlyManifestAsset } from "./nightly-updates.ts";
+import type { UpdateAsset } from "./update-package.ts";
 
 const BLOCK_SIZE = 2 * 1024 * 1024;
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const BLOCK_NAME = /^([a-f0-9]{64})-(\d{1,16})-([a-f0-9]{64})\.part$/;
 
-type Identity = Pick<NightlyManifestAsset, "url" | "size" | "sha256" | "sha512">;
+type Identity = Pick<UpdateAsset, "url" | "size" | "sha256" | "sha512">;
 type Block = { path: string; size: number; digest: string };
 
 function digest(data: string | Uint8Array) {
@@ -18,7 +18,7 @@ async function remove(path: string) {
   await unlink(path).catch(() => {});
 }
 
-export class NightlyPartial {
+export class UpdatePartial {
   private readonly directory: string;
   private readonly key: string;
   private readonly blocks: Block[] = [];
@@ -36,12 +36,12 @@ export class NightlyPartial {
     return this.saved;
   }
 
-  static async open(directory: string, asset?: Identity): Promise<NightlyPartial | undefined> {
+  static async open(directory: string, asset?: Identity): Promise<UpdatePartial | undefined> {
     try {
       if (asset) await mkdir(directory, { recursive: true, mode: 0o700 });
       if (!(await lstat(directory)).isDirectory()) return;
       const key = asset && digest(JSON.stringify([asset.url, asset.size, asset.sha256, asset.sha512]));
-      const partial = key ? new NightlyPartial(directory, key) : undefined;
+      const partial = key ? new UpdatePartial(directory, key) : undefined;
       const matches = (await readdir(directory)).map((name) => BLOCK_NAME.exec(name)).filter((match) => match !== null);
       matches.sort((left, right) => Number(left[2]) - Number(right[2]));
       for (const match of matches) {

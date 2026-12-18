@@ -59,7 +59,7 @@ function resolveDownloadAsset(entry, rawTarget) {
   if (!asset?.url) return null;
   if (isChecksum) {
     if (typeof asset.sha256 === "string" && /^[a-f0-9]{64}$/.test(asset.sha256) && typeof asset.name === "string") {
-      return { kind: "checksum", body: `${asset.sha256}  ${asset.name}\n` };
+      return { kind: "checksum", name: asset.name, body: `${asset.sha256}  ${asset.name}\n` };
     }
     return { kind: "redirect", location: `${GITHUB_DOWNLOADS}${entry.tag}/SHA256SUMS` };
   }
@@ -78,10 +78,13 @@ function renderWindowsInstallScript(defaultChannel = "stable") {
     '  throw "No Windows installer found for channel: $Channel"',
     "}",
     '$asset = $entry.desktop.installers."win-x64"',
+    '$version = $entry.desktop.version',
+    'if (($Channel -eq "beta") -ne ($version -match "-beta\\.[0-9]+$")) { throw "Unexpected Windows channel" }',
+    'if ($entry.desktop.tag -cne "v$version" -or $asset.name -cne "Ramulus-$version-win-x64.exe") { throw "Unexpected Windows version" }',
     'if ($asset.name -notmatch "^Ramulus-[0-9]+\\.[0-9]+\\.[0-9]+(?:-beta\\.[0-9]+)?-win-x64\\.exe$") {',
     '  throw "Unexpected Windows installer filename: $($asset.name)"',
     "}",
-    'if ($asset.url -notmatch "^https://(github\\.com/ramulus-ai/ramulus/releases/download|releases\\.ramulus\\.dev)/") {',
+    'if ($asset.url -cnotin @("https://github.com/ramulus-ai/ramulus/releases/download/v$version/$($asset.name)", "https://releases.ramulus.dev/v$version/$($asset.name)")) {',
     '  throw "Untrusted Windows installer URL: $($asset.url)"',
     "}",
     'if ($asset.sha256 -notmatch "^[a-f0-9]{64}$") { throw "Invalid SHA-256 digest in release manifest" }',
@@ -145,6 +148,7 @@ export default {
       if (redirect) return redirect;
     }
     if (path === "/download/stable" || path === "/download/stable/") return Response.redirect("https://ramulus.dev/download/", 302);
+    if (path === "/download/beta" || path === "/download/beta/") return Response.redirect("https://ramulus.dev/download/beta/", 302);
     if (path === "/nightly" || path.startsWith("/nightly/")) return serveNightly(request, env.NIGHTLY_STORE ?? githubDownloads());
 
     if (path === "/channels.json" || path === "/stable.json" || path === "/beta.json") {
@@ -185,6 +189,7 @@ export default {
           status: 200,
           headers: {
             "content-type": "text/plain; charset=utf-8",
+            "content-disposition": `attachment; filename="${resolved.name.replace(/[^A-Za-z0-9._-]/g, "_")}.sha256"`,
             "cache-control": "public, max-age=60, stale-while-revalidate=300",
             "access-control-allow-origin": "*",
           },

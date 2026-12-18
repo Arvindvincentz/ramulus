@@ -2,6 +2,7 @@ import { trayExecutorLogo } from "@ramulus/workbench-ui/tray-icons";
 import { describe, expect, it, vi } from "vitest";
 import { parseDesktopDeepLink } from "./deep-links.ts";
 import { buildDesktopMenuTemplate } from "./menu.ts";
+import { officialFixture } from "./official-update-fixture.ts";
 import { buildQuickEntryHtml } from "./quick-entry.ts";
 import {
   buildTrayMenuTemplate,
@@ -263,18 +264,20 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     // Packaged build with mocked electron-updater walks full lifecycle
     const listeners = new Map<string, ((...args: unknown[]) => void)[]>();
     const quitAndInstall = vi.fn();
+    const fixture = officialFixture("0.2.0", true);
     const fakeAutoUpdater: ElectronAutoUpdaterLike = {
+      setFeedURL: vi.fn(),
       on(event, listener) {
         const list = listeners.get(event) ?? [];
         list.push(listener);
         listeners.set(event, list);
       },
       async checkForUpdates() {
-        for (const cb of listeners.get("update-available") ?? []) cb({ version: "0.2.0" });
+        for (const cb of listeners.get("update-available") ?? []) cb(fixture.info);
       },
       async downloadUpdate() {
         for (const cb of listeners.get("download-progress") ?? []) cb({ percent: 48.6 });
-        for (const cb of listeners.get("update-downloaded") ?? []) cb({ version: "0.2.0" });
+        return [fixture.asset.name];
       },
       quitAndInstall,
     };
@@ -282,6 +285,7 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     const states: string[] = [];
     const onBeforeInstall = vi.fn();
     const prodUpdater = createDesktopUpdaterController({
+      ...fixture.options,
       isPackaged: true,
       currentVersion: "0.1.0",
       initialPolicy: { updateChannel: "stable" },
@@ -299,8 +303,8 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     expect(states).not.toContain("downloading");
     expect(prodUpdater.install()).toBe(false);
     const finalStatus = await prodUpdater.download("beta", "0.2.0");
-    expect(fakeAutoUpdater.channel).toBe("beta");
-    expect(fakeAutoUpdater.allowPrerelease).toBe(true);
+    expect(fakeAutoUpdater.channel).toBe("latest");
+    expect(fakeAutoUpdater.allowPrerelease).toBe(false);
     expect(fakeAutoUpdater.allowDowngrade).toBe(false);
     expect(finalStatus).toMatchObject({
       state: "downloaded",
@@ -316,6 +320,7 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     expect(states).toContain("downloading");
     expect(states).toContain("downloaded");
 
+    expect(await prodUpdater.revalidateForInstall()).toBe(true);
     expect(prodUpdater.install()).toBe(true);
     expect(onBeforeInstall).toHaveBeenCalledTimes(1);
     expect(quitAndInstall).toHaveBeenCalledWith(true, true);
@@ -326,19 +331,22 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     try {
       vi.setSystemTime(new Date("2026-01-10T00:00:00Z"));
       const hours = (n: number) => n * 60 * 60 * 1000;
+      const fixture = officialFixture("0.2.0");
       let releaseName = "v0.2.0";
       let available: ((info: unknown) => void) | undefined;
       const backend: ElectronAutoUpdaterLike = {
+        setFeedURL: vi.fn(),
         on(event, listener) {
           if (event === "update-available") available = listener;
         },
         checkForUpdates: vi.fn(async () =>
-          available?.({ version: "0.2.0", releaseName, ramulusSummary: "Restore reconnect" }),
+          available?.({ ...fixture.info, releaseName, ramulusSummary: "Restore reconnect" }),
         ),
-        downloadUpdate: vi.fn(async () => {}),
+        downloadUpdate: vi.fn(async () => [fixture.asset.name]),
         quitAndInstall: vi.fn(),
       };
       const update = createDesktopUpdaterController({
+        ...fixture.options,
         isPackaged: true,
         currentVersion: "0.1.0",
         initialPolicy: { updateChannel: "stable", updateMode: "notify" },
@@ -346,7 +354,7 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
         loadAutoUpdater: async () => backend,
       });
       update.start();
-      await vi.advanceTimersByTimeAsync(59_999);
+      await vi.advanceTimersByTimeAsync(29_999);
       expect(backend.checkForUpdates).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(update.status()).toMatchObject({ state: "available", shouldNotify: true });
@@ -376,6 +384,7 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
       expect(update.installOnQuit()).toBe(false);
       update.setPolicy({ updateChannel: "stable", updateMode: "auto" });
       expect(update.installOnQuit()).toBe(false);
+      expect(await update.revalidateForInstall()).toBe(true);
       expect(update.install()).toBe(true);
       expect(backend.autoRunAppAfterInstall).toBe(true);
       expect(backend.quitAndInstall).toHaveBeenCalledOnce();
@@ -387,6 +396,10 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
   });
 
   it("checks the new channel after an older download finishes without installing the older candidate", async () => {
+    const fixture = officialFixture("0.2.0-beta.1");
+    fixture.options.fetchOfficialManifest
+      .mockResolvedValueOnce(fixture.manifest)
+      .mockResolvedValue(officialFixture("0.2.0").manifest);
     let signalDownloading!: () => void;
     const downloading = new Promise<void>((resolve) => {
       signalDownloading = resolve;
@@ -397,11 +410,12 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     });
     let available: ((info: unknown) => void) | undefined;
     const backend: ElectronAutoUpdaterLike = {
+      setFeedURL: vi.fn(),
       on(event, listener) {
         if (event === "update-available") available = listener;
       },
       async checkForUpdates() {
-        if (this.allowPrerelease) available?.({ version: "0.2.0-beta.1" });
+        if (this.allowPrerelease) available?.(fixture.info);
       },
       async downloadUpdate() {
         signalDownloading();
@@ -410,6 +424,7 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
       quitAndInstall: vi.fn(),
     };
     const update = createDesktopUpdaterController({
+      ...fixture.options,
       isPackaged: true,
       currentVersion: "0.1.0",
       initialPolicy: { updateChannel: "beta" },

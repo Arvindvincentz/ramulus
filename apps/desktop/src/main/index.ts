@@ -294,7 +294,7 @@ function syncEmbeddedComputerHostEnv(): void {
 let shellPrefs = loadDesktopShellPreferences(
   desktopData,
   process.platform,
-  createdDesktopData && DESKTOP_DISTRIBUTION === "nightly" && app.isPackaged && !localPreview,
+  createdDesktopData && app.isPackaged && !localPreview ? DESKTOP_DISTRIBUTION : undefined,
 );
 if (DESKTOP_DISTRIBUTION === "nightly") shellPrefs = { ...shellPrefs, updateChannel: "stable" };
 const autoUpgradeEligible = () =>
@@ -685,9 +685,8 @@ function sendWorkbenchEvent(win: BrowserWindow | null, ...event: WorkbenchEvent)
   }
 }
 
-let updateQuitTimer: ReturnType<typeof setTimeout> | undefined;
-let nightlyQuitValidationPending = false;
-let nightlyQuitResolved = false;
+let updateQuitValidationPending = false;
+let updateQuitResolved = false;
 const updaterController = createDesktopUpdaterController({
   isPackaged: Boolean(app.isPackaged),
   distribution: DESKTOP_DISTRIBUTION,
@@ -697,7 +696,11 @@ const updaterController = createDesktopUpdaterController({
   buildSha: import.meta.env.VITE_RAMULUS_BUILD_SHA || "",
   appId: DESKTOP_APP_ID,
   currentExecutable: process.execPath,
-  nightlyPartialDirectory: join(desktopData, "cache", "nightly-partial"),
+  partialDirectory: join(
+    desktopData,
+    "cache",
+    DESKTOP_DISTRIBUTION === "nightly" ? "nightly-partial" : "desktop-partial",
+  ),
   hasUpdateFeed: Boolean(
     process.resourcesPath &&
       existsSync(join(process.resourcesPath, "app-update.yml")) &&
@@ -719,9 +722,7 @@ const updaterController = createDesktopUpdaterController({
   onInstallFailed: () => {
     computerStopped = false;
     if (!shutdown.signal.aborted) quitting = false;
-    if (updateQuitTimer !== undefined || (nightlyQuitResolved && !nightlyQuitValidationPending)) {
-      clearTimeout(updateQuitTimer);
-      updateQuitTimer = undefined;
+    if (updateQuitResolved && !updateQuitValidationPending) {
       setImmediate(() => app.quit());
     }
   },
@@ -1898,7 +1899,7 @@ handle("ramulus:desktop-updater-install", async () => {
   let stoppedForInstall = false;
   if (updaterController.status().state === "downloaded" && !computerStopped && embeddedComputer.isRunning()) {
     // Only preflight when shutdown would interrupt active sessions. Always verify again after shutdown.
-    if (DESKTOP_DISTRIBUTION === "nightly" && !(await updaterController.revalidateForInstall())) return false;
+    if (!(await updaterController.revalidateForInstall())) return false;
     await Promise.allSettled([
       localHost
         .connection()
@@ -1914,7 +1915,7 @@ handle("ramulus:desktop-updater-install", async () => {
     computerStopped = true;
     stoppedForInstall = true;
   }
-  if (DESKTOP_DISTRIBUTION === "nightly" && !(await updaterController.revalidateForInstall())) {
+  if (!(await updaterController.revalidateForInstall())) {
     if (stoppedForInstall) {
       computerStopped = false;
       embeddedComputer.start();
@@ -2692,7 +2693,7 @@ if (gotSingleInstanceLock) {
   app.on("window-all-closed", () => {});
 
   app.on("before-quit", (event) => {
-    if (nightlyQuitResolved) return;
+    if (updateQuitResolved) return;
     quitting = true;
     void desktopHangWatchdog?.stop();
     shutdown.abort();
@@ -2725,24 +2726,28 @@ if (gotSingleInstanceLock) {
       computerStopped = true;
       void embeddedComputer.stop(0);
       if (activeBrowserBridge) void activeBrowserBridge.close().catch(() => {});
-      clearTimeout(updateQuitTimer);
-      updateQuitTimer = undefined;
-      if (DESKTOP_DISTRIBUTION === "nightly" && updaterController.shouldInstallOnQuit()) {
+      if (updaterController.shouldInstallOnQuit()) {
         event.preventDefault();
-        if (nightlyQuitValidationPending) return;
-        nightlyQuitValidationPending = true;
+        if (updateQuitValidationPending) return;
+        updateQuitValidationPending = true;
+        // A stalled network or platform verifier must never trap the user on quit.
+        const deadline = setTimeout(() => {
+          updateQuitResolved = true;
+          updateQuitValidationPending = false;
+          app.quit();
+        }, 15000);
         void updaterController.revalidateForInstall().then((valid) => {
-          nightlyQuitResolved = true;
+          clearTimeout(deadline);
+          if (updateQuitResolved) return;
+          updateQuitResolved = true;
           const started = valid && updaterController.installOnQuit();
-          nightlyQuitValidationPending = false;
+          updateQuitValidationPending = false;
           if (!started) setImmediate(() => app.quit());
+          else setTimeout(() => app.quit(), 10000).unref();
         });
         return;
       }
-      if (updaterController.installOnQuit()) {
-        event.preventDefault();
-        updateQuitTimer = setTimeout(() => app.quit(), 10_000);
-      }
+
       return;
     }
     event.preventDefault();

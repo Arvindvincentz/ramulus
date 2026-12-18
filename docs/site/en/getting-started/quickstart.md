@@ -67,7 +67,7 @@ Forward port 14317 over SSH as shown below. For the first connection, run `./ram
 [Server guide](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
 
 [desktop]: https://ramulus.dev/download/
-[android]: https://releases.ramulus.dev/download/stable/android-apk
+[android]: https://ramulus.dev/download/#mobile
 [linux]: https://ramulus.dev/download/#portable-linux
 [linux-arm64]: https://releases.ramulus.dev/download/stable/portable-linux-arm64
 [linux-arm64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256

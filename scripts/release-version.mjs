@@ -32,7 +32,7 @@ function parts(tag) {
   return [BigInt(m[1]), BigInt(m[2]), BigInt(m[3]), m[4] === undefined ? null : BigInt(m[4])];
 }
 
-function compare(a, b) {
+export function compareReleaseTags(a, b) {
   const right = parts(b);
   for (const [i, value] of parts(a).entries()) {
     if (value === right[i]) continue;
@@ -44,14 +44,14 @@ function compare(a, b) {
 // An open beta series graduates to its stable version. After stable, start the next patch.
 export function selectVersion(tags, channel, requested = "") {
   if (!["beta", "stable"].includes(channel)) throw new Error("Unknown release channel");
-  const sorted = tags.filter((t) => pattern.test(t)).sort(compare);
+  const sorted = tags.filter((t) => pattern.test(t)).sort(compareReleaseTags);
   const latest = sorted.at(-1);
   const [major, minor, patch, beta] = latest ? parts(latest) : [0n, 1n, 0n, 0n];
   const base = `v${major}.${minor}.${patch + (beta === null ? 1n : 0n)}`;
   const tag = requested || (channel === "beta" ? `${base}-beta.${(beta ?? 0n) + 1n}` : base);
   const version = releaseVersion(tag);
   if (version.includes("-beta.") !== (channel === "beta")) throw new Error("Release channel and tag disagree");
-  if (latest && compare(tag, latest) <= 0) throw new Error(`Choose a version newer than ${latest}`);
+  if (latest && compareReleaseTags(tag, latest) <= 0) throw new Error(`Choose a version newer than ${latest}`);
   const previous = channel === "beta" ? latest : sorted.filter((t) => !t.includes("-beta.")).at(-1);
   return { tag, version, channel, previous: previous ?? "" };
 }

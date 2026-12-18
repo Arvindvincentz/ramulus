@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isTrustedAssetUrl } from "./npm/launcher/assets.mjs";
 import { releaseVersion } from "./release-version.mjs";
@@ -15,7 +15,7 @@ export const PUBLIC_NPM_PACKAGES = [
   "@ramulus-ai/create-plugin",
 ];
 
-const DESKTOP_TARGET_SUFFIXES = [
+export const DESKTOP_TARGET_SUFFIXES = [
   ["mac-arm64", "-mac-arm64.dmg"],
   ["mac-x64", "-mac-x64.dmg"],
   ["win-x64", "-win-x64.exe"],
@@ -24,8 +24,8 @@ const DESKTOP_TARGET_SUFFIXES = [
   ["linux-rpm", "-linux-x86_64.rpm"],
 ];
 
-const HOST_TARGETS = ["darwin-arm64", "darwin-x64", "win32-x64", "linux-x64-gnu", "linux-arm64-gnu"];
-const PORTABLE_TARGETS = ["linux-x64", "linux-arm64"];
+export const HOST_TARGETS = ["darwin-arm64", "darwin-x64", "win32-x64", "linux-x64-gnu", "linux-arm64-gnu"];
+export const PORTABLE_TARGETS = ["linux-x64", "linux-arm64"];
 
 export function sha256File(file) {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -67,6 +67,7 @@ export function validateAssetRecord(asset, label = "asset") {
   if (
     !asset ||
     typeof asset.name !== "string" ||
+    !/^[a-zA-Z0-9][\w.-]+$/.test(asset.name) ||
     typeof asset.url !== "string" ||
     !isTrustedAssetUrl(asset.url, asset.name) ||
     typeof asset.sha256 !== "string" ||
@@ -82,8 +83,25 @@ export function validateAssetRecord(asset, label = "asset") {
   }
 }
 
+function validateComponentAsset(asset, component, name, label) {
+  validateAssetRecord(asset, label);
+  const path = `/v${component.version}/${name}`;
+  if (
+    asset.name !== name ||
+    !asset.url.endsWith(path) ||
+    (asset.fallbackUrl !== undefined && !asset.fallbackUrl.endsWith(path))
+  )
+    throw new Error(`${label} identity mismatch`);
+}
+
 export function validateChannelsManifest(manifest) {
-  if (!manifest || manifest.schema !== 1 || typeof manifest.channels !== "object" || manifest.channels === null) {
+  if (
+    !manifest ||
+    manifest.schema !== 1 ||
+    typeof manifest.channels !== "object" ||
+    manifest.channels === null ||
+    Array.isArray(manifest.channels)
+  ) {
     throw new Error("Invalid channels.json schema");
   }
   for (const channelName of ["stable", "beta"]) {
@@ -91,16 +109,53 @@ export function validateChannelsManifest(manifest) {
     if (!entry) continue;
     const version = releaseVersion(entry.tag);
     if (entry.version !== version) throw new Error(`Channel ${channelName} version/tag mismatch`);
-    if (channelName === "stable" && version.includes("-beta.")) {
-      throw new Error("Stable channel cannot contain a beta version");
+    if (version.includes("-beta.") !== (channelName === "beta")) throw new Error("Channel/tag mismatch");
+    for (const component of [entry.desktop, entry.host, entry.npm, entry.mobile?.android, entry.mobile?.ios]) {
+      if (!component) continue;
+      const componentVersion = releaseVersion(`v${component.version}`);
+      if (
+        componentVersion.includes("-beta.") !== (channelName === "beta") ||
+        (component.tag !== undefined && component.tag !== `v${componentVersion}`)
+      )
+        throw new Error("Component channel mismatch");
     }
     if (entry.desktop) {
-      releaseVersion(entry.desktop.tag);
+      if (
+        releaseVersion(entry.desktop.tag) !== entry.desktop.version ||
+        entry.desktop.version.includes("-beta.") !== (channelName === "beta")
+      )
+        throw new Error("Invalid Desktop channel");
+      if (entry.desktop.updates !== undefined || entry.desktop.buildSha !== undefined) {
+        if (!/^[a-f0-9]{40}$/.test(entry.desktop.buildSha)) throw new Error("Invalid Desktop revision");
+        for (const [key, suffix] of Object.entries(UPDATE_SUFFIXES)) {
+          const asset = entry.desktop.updates?.[key];
+          validateAssetRecord(asset, "Desktop update");
+          const name = `Ramulus-${entry.desktop.version}-${suffix}`;
+          if (
+            asset.name !== name ||
+            asset.url !== `${GITHUB_DOWNLOADS}${entry.desktop.tag}/${name}` ||
+            !/^[A-Za-z0-9+/]{86}==$/.test(asset.sha512)
+          )
+            throw new Error("Desktop update identity mismatch");
+        }
+      }
       for (const [key, item] of Object.entries(entry.desktop.installers ?? {})) {
-        validateAssetRecord(item, `${channelName}.desktop.installers.${key}`);
+        const suffix = DESKTOP_TARGET_SUFFIXES.find(([target]) => target === key)?.[1];
+        if (!suffix) throw new Error(`Unknown Desktop installer ${key}`);
+        validateComponentAsset(
+          item,
+          entry.desktop,
+          `Ramulus-${entry.desktop.version}${suffix}`,
+          `${channelName}.desktop.installers.${key}`,
+        );
       }
       if (entry.desktop.linuxDriverSource) {
-        validateAssetRecord(entry.desktop.linuxDriverSource, `${channelName}.desktop.linuxDriverSource`);
+        validateComponentAsset(
+          entry.desktop.linuxDriverSource,
+          entry.desktop,
+          "Ramulus-computer-source.tar.gz",
+          `${channelName}.desktop.linuxDriverSource`,
+        );
       }
     }
     if (entry.host) {
@@ -109,10 +164,20 @@ export function validateChannelsManifest(manifest) {
         throw new Error(`Invalid desktopHostProtocol in ${channelName}.host`);
       }
       for (const [key, item] of Object.entries(entry.host.targets ?? {})) {
-        validateAssetRecord(item, `${channelName}.host.targets.${key}`);
+        validateComponentAsset(
+          item,
+          entry.host,
+          `ramulus-ai-host-${key}-${entry.host.version}.tgz`,
+          `${channelName}.host.targets.${key}`,
+        );
       }
       for (const [key, item] of Object.entries(entry.host.portable ?? {})) {
-        validateAssetRecord(item, `${channelName}.host.portable.${key}`);
+        validateComponentAsset(
+          item,
+          entry.host,
+          `ramulus-ai-host-${key}-gnu-${entry.host.version}.tar.gz`,
+          `${channelName}.host.portable.${key}`,
+        );
       }
     }
     if (entry.npm) {
@@ -123,13 +188,43 @@ export function validateChannelsManifest(manifest) {
       }
     }
     if (entry.mobile?.android?.apk) {
-      validateAssetRecord(entry.mobile.android.apk, `${channelName}.mobile.android.apk`);
+      const android = entry.mobile.android;
+      if (android.tag !== `v${android.version}`) throw new Error("Missing Android tag");
+      validateComponentAsset(
+        android.apk,
+        android,
+        `Ramulus-${android.version}-android.apk`,
+        `${channelName}.mobile.android.apk`,
+      );
     }
   }
   return manifest;
 }
 
+export const UPDATE_SUFFIXES = {
+  "darwin-arm64": "mac-arm64.zip",
+  "darwin-x64": "mac-x64.zip",
+  "win32-x64": "win-x64.exe",
+  "linux-x64-gnu": "linux-x86_64.AppImage",
+};
+
+function desktopUpdates(filesMap, version, buildSha) {
+  if (!/^[a-f0-9]{40}$/.test(buildSha)) throw new Error("Missing Desktop revision");
+  const updates = {};
+  for (const [key, suffix] of Object.entries(UPDATE_SUFFIXES)) {
+    const name = `Ramulus-${version}-${suffix}`;
+    const path = filesMap.get(name);
+    if (!path) throw new Error(`Missing updater package ${name}`);
+    updates[key] = {
+      ...makeAsset(name, path, `v${version}`),
+      sha512: createHash("sha512").update(readFileSync(path)).digest("base64"),
+    };
+  }
+  return { buildSha, updates };
+}
+
 export function buildChannelsManifest({
+  buildSha,
   existing = null,
   version,
   channel,
@@ -168,6 +263,7 @@ export function buildChannelsManifest({
       version,
       tag,
       desktopHostProtocol,
+      ...(buildSha ? desktopUpdates(filesMap, version, buildSha) : {}),
       signing: { mac: Boolean(signing.mac), win: Boolean(signing.win) },
       installers,
       ...(driverSourcePath
@@ -290,19 +386,32 @@ export function writeSha256Sums(dir, outPath) {
   return lines.length;
 }
 
+export function refreshChecksums(previous, out, apk) {
+  const replacements = [join(out, "channels.json"), ...(apk ? [apk] : [])];
+  const sums = new Map();
+  for (const line of readFileSync(previous, "utf8").trimEnd().split("\n")) {
+    const match = /^([a-f0-9]{64}) {2}([A-Za-z0-9._-]+)$/.exec(line);
+    if (!match || sums.has(match[2])) throw new Error("Malformed draft checksums");
+    sums.set(match[2], match[1]);
+  }
+  for (const file of replacements) sums.set(basename(file), sha256File(file));
+  writeFileSync(
+    join(out, "SHA256SUMS"),
+    [...sums.keys()]
+      .sort()
+      .map((name) => `${sums.get(name)}  ${name}\n`)
+      .join(""),
+  );
+}
+
 async function loadExisting(source) {
   if (!source) return null;
   if (/^https:\/\//.test(source)) {
-    try {
-      const res = await fetch(source, { signal: AbortSignal.timeout(10_000) });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch {
-      return null;
-    }
+    const res = await fetch(source, { redirect: "error", signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(`Cannot load existing release index (HTTP ${res.status})`);
+    return validateChannelsManifest(await res.json());
   }
-  if (!existsSync(source)) return null;
-  return JSON.parse(readFileSync(source, "utf8"));
+  return validateChannelsManifest(JSON.parse(readFileSync(source, "utf8")));
 }
 
 async function main() {
@@ -334,6 +443,7 @@ async function main() {
     const filesMap = walkFiles(resolve(values.dir));
     const manifest = buildChannelsManifest({
       existing,
+      buildSha: process.env.GITHUB_SHA,
       version: values.version,
       channel: values.channel,
       scope: values.scope,
@@ -351,11 +461,15 @@ async function main() {
     console.log(
       `Assembled channels.json for v${values.version} (${values.channel}, ${values.scope}, ${count} checksums)`,
     );
+  } else if (command === "refresh-checksums") {
+    refreshChecksums(values.existing, values.out, values.apk);
   } else if (command === "update-mobile") {
     if (!values.version || !values.channel || !values.out) {
       throw new Error("release-channels.mjs update-mobile --version <ver> --channel <stable|beta> --out <out>");
     }
     const existing = await loadExisting(values.existing);
+    if (existing?.channels?.[values.channel]?.tag !== `v${values.version}`)
+      throw new Error("Mobile assets must match the draft tag");
     const manifest = updateMobileChannel({
       existing,
       version: values.version,

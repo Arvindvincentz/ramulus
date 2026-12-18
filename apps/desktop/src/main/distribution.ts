@@ -70,7 +70,7 @@ export function resolveDesktopRuntimeEnvironment(
   };
 }
 
-export function resolveNightlyUpdateTarget(platform: NodeJS.Platform, arch: string, glibc = true): string | null {
+export function resolveDesktopUpdateTarget(platform: NodeJS.Platform, arch: string, glibc = true): string | null {
   if (platform === "darwin" && (arch === "arm64" || arch === "x64")) return `darwin-${arch}`;
   if (platform === "win32" && arch === "x64") return "win32-x64";
   if (platform === "linux" && arch === "x64" && glibc) return "linux-x64-gnu";

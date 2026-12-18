@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DesktopUpgradeAttempt } from "@ramulus/workbench-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { NightlyDownloadError } from "./nightly-download.ts";
-import { NightlyPartial } from "./nightly-partial.ts";
-import { type NightlyManifest, type NightlyUpdateTarget, resolveNightlyUpdateTarget } from "./nightly-updates.ts";
+import type { NightlyManifest } from "./nightly-updates.ts";
+import { officialFixture } from "./official-update-fixture.ts";
+import { UpdateDownloadError } from "./update-download.ts";
 import { classifyDesktopUpgradeAttempt, desktopUpgradeAttemptFailed } from "./update-install.ts";
+import { type DesktopUpdateTarget, resolveDesktopUpdateTarget } from "./update-package.ts";
+import { UpdatePartial } from "./update-partial.ts";
 import { createDesktopUpdaterController, type DesktopUpdateHistory } from "./updater.ts";
 
 const hour = 3_600_000;
@@ -20,25 +22,29 @@ afterEach(() => {
 });
 
 function setup(mode: "manual" | "notify" | "auto", history: DesktopUpdateHistory = {}) {
+  const fixture = officialFixture("0.1.1");
   const listeners = new Map<string, (info: unknown) => void>();
   const offer = () =>
     listeners.get("update-available")?.({
-      version: "0.1.1",
-      files: [{ url: "app.zip", size: 180000000 }],
+      ...fixture.info,
       ramulusSummary: "A newer build",
     });
   const backend = {
+    setFeedURL: vi.fn(),
     on(event: string, fn: (info: unknown) => void) {
       listeners.set(event, fn);
     },
     checkForUpdates: vi.fn(async () => {
       offer();
     }),
-    downloadUpdate: vi.fn(async () => {}),
+    downloadUpdate: vi.fn(async () => {
+      listeners.get("update-downloaded")?.({ downloadedFile: `/mock/${fixture.asset.name}` });
+    }),
     quitAndInstall: vi.fn(),
   };
-  const saveHistory = vi.fn();
+  const saveHistory = vi.fn((_history: DesktopUpdateHistory) => true);
   const controller = createDesktopUpdaterController({
+    ...fixture.options,
     currentVersion: "0.1.0",
     isPackaged: true,
     platform: "darwin",
@@ -48,13 +54,14 @@ function setup(mode: "manual" | "notify" | "auto", history: DesktopUpdateHistory
     loadAutoUpdater: async () => backend,
   });
   controller.start();
-  return { controller, backend, offer, saveHistory, listeners };
+  return { controller, backend, offer, saveHistory, listeners, fixture };
 }
 
 it("reports real delta transfer sizes independently of full package size and clears them on completion", async () => {
   const { controller, backend, listeners } = setup("notify");
   await controller.check();
   backend.downloadUpdate.mockImplementationOnce(async () => {
+    listeners.get("update-downloaded")?.({ downloadedFile: "/mock/update.zip" });
     const report = listeners.get("download-progress")!;
     report({ percent: 42, total: 1000, transferred: 420, bytesPerSecond: 80 });
     expect(controller.status()).toMatchObject({
@@ -95,17 +102,18 @@ it.each(["auto", "notify", "manual"] as const)(
     expect(backend.downloadUpdate).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(24 * hour);
     expect(controller.status().state).toBe("downloaded");
+    expect(await controller.revalidateForInstall()).toBe(true);
     expect(controller.installOnQuit()).toBe(mode === "auto");
   },
 );
 
 it.each([
-  ["stable", 4],
-  ["beta", 2],
+  ["stable", 2],
+  ["beta", 1],
 ] as const)("polls %s at the channel interval without downloading", async (channel, interval) => {
   const { controller, backend } = setup("notify");
   controller.setPolicy({ updateChannel: channel, updateMode: "notify" });
-  await vi.advanceTimersByTimeAsync(60_000 + interval * hour - 1);
+  await vi.advanceTimersByTimeAsync((channel === "beta" ? 20_000 : 30_000) + interval * hour - 1);
   expect(backend.checkForUpdates).toHaveBeenCalledOnce();
   expect(controller.status().shouldNotify).toBe(true);
   await vi.advanceTimersByTimeAsync(1);
@@ -115,10 +123,11 @@ it.each([
 
 it("honors automatic transfers only for scheduled checks and never repeats a ready download", async () => {
   const { controller, backend } = setup("auto");
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(30_000);
   expect(controller.status()).toMatchObject({ state: "downloaded", shouldNotify: true });
   await vi.advanceTimersByTimeAsync(24 * hour);
   expect(backend.downloadUpdate).toHaveBeenCalledOnce();
+  expect(await controller.revalidateForInstall()).toBe(true);
   expect(controller.installOnQuit()).toBe(true);
   expect(backend.quitAndInstall).toHaveBeenCalledWith(false, false);
 });
@@ -135,7 +144,7 @@ it("lets a manual check join a background check without consenting to a transfer
         };
       }),
   );
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(30_000);
   const joined = controller.check();
   finish();
   expect((await joined).state).toBe("available");
@@ -146,15 +155,15 @@ it("lets a manual check join a background check without consenting to a transfer
 it("retries failed background checks, scopes cooldown to the channel and revalidates pending offers on launch", async () => {
   const { controller, backend, saveHistory } = setup("notify");
   backend.checkForUpdates.mockRejectedValueOnce(new Error("offline"));
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(30_000);
   expect(controller.status().state).toBe("error");
   expect(saveHistory).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
   expect(controller.status()).toMatchObject({ state: "available", shouldNotify: true });
   controller.dismiss();
   controller.stop();
   const next = setup("notify", saveHistory.mock.lastCall![0]);
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(30_000);
   expect(next.controller.status()).toMatchObject({ state: "available", shouldNotify: false });
   next.controller.setPolicy({ updateChannel: "beta", updateMode: "notify" });
   await vi.advanceTimersByTimeAsync(1);
@@ -163,7 +172,7 @@ it("retries failed background checks, scopes cooldown to the channel and revalid
 });
 
 function nightlyFixture() {
-  const target = resolveNightlyUpdateTarget("darwin", "arm64") as NightlyUpdateTarget;
+  const target = resolveDesktopUpdateTarget("darwin", "arm64") as DesktopUpdateTarget;
   const assetName = "Ramulus-Nightly-1.2.3-nightly.4-mac-arm64.zip";
   const asset = {
     name: assetName,
@@ -209,7 +218,7 @@ function setupNightly(
     arch?: string;
     isArm64Mac?: boolean;
     important?: boolean;
-    nightlyPartialDirectory?: string;
+    partialDirectory?: string;
     history?: DesktopUpdateHistory;
   } = {},
 ) {
@@ -233,14 +242,14 @@ function setupNightly(
     quitAndInstall: vi.fn(),
   };
   const nextManifest = feed ?? (async () => manifest);
-  const verifyNightlyFile = vi.fn(async () => {});
+  const verifyFile = vi.fn(async () => {});
   const saveHistory = vi.fn((_history: DesktopUpdateHistory) => true);
   const controller = createDesktopUpdaterController({
     currentVersion: "1.2.3-nightly.3",
     isPackaged: true,
     hasUpdateFeed: true,
     distribution: "nightly",
-    ...(config.nightlyPartialDirectory ? { nightlyPartialDirectory: config.nightlyPartialDirectory } : {}),
+    ...(config.partialDirectory ? { partialDirectory: config.partialDirectory } : {}),
     buildSha: "c".repeat(40),
     platform: "darwin",
     arch: config.arch ?? "arm64",
@@ -249,7 +258,7 @@ function setupNightly(
     ...(config.history ? { history: config.history } : {}),
     saveHistory,
     fetchNightlyManifest: nextManifest,
-    verifyNightlyFile,
+    verifyFile,
     loadAutoUpdater: async () => backend,
   });
   controller.start();
@@ -260,7 +269,7 @@ function setupNightly(
     manifest,
     asset,
     filePath,
-    verifyNightlyFile,
+    verifyFile,
     updateInfo,
     target,
     saveHistory,
@@ -269,11 +278,11 @@ function setupNightly(
 
 it("offers saved progress in manual mode only while the updater can resume", async () => {
   const directory = await mkdtemp(join(tmpdir(), "nightly-offer-"));
-  const { backend, controller, asset } = setupNightly("manual", undefined, { nightlyPartialDirectory: directory });
+  const { backend, controller, asset } = setupNightly("manual", undefined, { partialDirectory: directory });
   const isProtocolHandled = vi.fn(() => false);
   Object.assign(backend, { netSession: { protocol: { isProtocolHandled } } });
   try {
-    const partial = await NightlyPartial.open(directory, asset);
+    const partial = await UpdatePartial.open(directory, asset);
     await partial?.append(Buffer.alloc(512));
     await partial?.flush();
     expect(await controller.check()).toMatchObject({
@@ -328,7 +337,7 @@ it("coalesces wake and online events and respects pause, manual mode and stop", 
 it("retries an offline check after two minutes and keeps verified packages across outages", async () => {
   const { manifest } = nightlyFixture();
   const feed = vi.fn(async () => manifest).mockRejectedValueOnce(new Error("offline"));
-  const { controller, backend, verifyNightlyFile } = setupNightly("auto", feed);
+  const { controller, backend, verifyFile } = setupNightly("auto", feed);
   await vi.advanceTimersByTimeAsync(129_999);
   expect(controller.status().state).toBe("error");
   expect(feed).toHaveBeenCalledOnce();
@@ -341,7 +350,7 @@ it("retries an offline check after two minutes and keeps verified packages acros
   await vi.advanceTimersByTimeAsync(120_000);
   expect(controller.status()).toMatchObject({ state: "downloaded", message: null });
   expect(feed).toHaveBeenCalledTimes(4);
-  expect(verifyNightlyFile).toHaveBeenCalledOnce();
+  expect(verifyFile).toHaveBeenCalledOnce();
   expect(backend.downloadUpdate).toHaveBeenCalledOnce();
   expect(controller.install()).toBe(false);
   expect(await controller.revalidateForInstall()).toBe(true);
@@ -349,10 +358,7 @@ it("retries an offline check after two minutes and keeps verified packages acros
 
 it("replaces a pending Nightly only after checking the next offer and its downloaded file", async () => {
   let current = nightlyFixture().manifest;
-  const { controller, backend, updateInfo, asset, verifyNightlyFile, filePath } = setupNightly(
-    "auto",
-    async () => current,
-  );
+  const { controller, backend, updateInfo, asset, verifyFile, filePath } = setupNightly("auto", async () => current);
   await vi.advanceTimersByTimeAsync(10_000);
   const next = {
     ...asset,
@@ -365,7 +371,7 @@ it("replaces a pending Nightly only after checking the next offer and its downlo
   const newPath = filePath.replace(asset.name, next.name);
   backend.downloadUpdate.mockResolvedValueOnce([newPath]);
   await vi.advanceTimersByTimeAsync(15 * 60_000);
-  await vi.waitFor(() => expect(verifyNightlyFile).toHaveBeenLastCalledWith(newPath, next));
+  await vi.waitFor(() => expect(verifyFile).toHaveBeenLastCalledWith(newPath, next));
   expect(controller.status()).toMatchObject({ state: "downloaded", availableVersion: current.version });
   expect(controller.install()).toBe(false);
   await vi.advanceTimersByTimeAsync(15 * 60_000);
@@ -388,7 +394,7 @@ it.each([true, false])("keeps only important automatic downloads prominent (impo
 
 it.each(["network", "unavailable"] as const)("retains the Nightly download failure reason (%s)", async (kind) => {
   const { controller, backend, manifest } = setupNightly("notify");
-  backend.downloadUpdate.mockRejectedValueOnce(new NightlyDownloadError(kind, "failed"));
+  backend.downloadUpdate.mockRejectedValueOnce(new UpdateDownloadError(kind, "failed"));
   await controller.check();
   const failed = await controller.download("nightly", manifest.version);
   expect(failed).toMatchObject({ state: "available", downloadFailure: kind, downloadFailed: true });
@@ -397,14 +403,14 @@ it.each(["network", "unavailable"] as const)("retains the Nightly download failu
 });
 
 it("shows verification separately, evicts a rejected package and allows a fresh check", async () => {
-  const { controller, backend, verifyNightlyFile, manifest, asset } = setupNightly("notify");
+  const { controller, backend, verifyFile, manifest, asset } = setupNightly("notify");
   const directory = await mkdtemp(join(tmpdir(), "nightly-rejected-"));
   const file = join(directory, asset.name);
   try {
     await writeFile(file, "corrupt");
     backend.downloadUpdate.mockResolvedValueOnce([file]);
     const observed: unknown[] = [];
-    verifyNightlyFile.mockImplementationOnce(async () => {
+    verifyFile.mockImplementationOnce(async () => {
       observed.push(controller.status());
       throw new Error("invalid signature");
     });
@@ -553,7 +559,7 @@ it("does not auto-install again after an unchanged startup and leaves explicit r
 });
 
 it("pins Nightly checks to the dedicated generic feed and validates immutable metadata and downloaded digests", async () => {
-  const { controller, backend, manifest, asset, filePath, verifyNightlyFile } = setupNightly("notify");
+  const { controller, backend, manifest, asset, filePath, verifyFile } = setupNightly("notify");
   expect(await controller.check()).toMatchObject({
     state: "available",
     channel: "nightly",
@@ -584,7 +590,7 @@ it("pins Nightly checks to the dedicated generic feed and validates immutable me
   }
   expect(backend.downloadUpdate).not.toHaveBeenCalled();
   expect((await controller.download("nightly", manifest.version)).state).toBe("downloaded");
-  expect(verifyNightlyFile).toHaveBeenCalledWith(filePath, asset);
+  expect(verifyFile).toHaveBeenCalledWith(filePath, asset);
   expect(await controller.revalidateForInstall()).toBe(true);
   expect(controller.install()).toBe(true);
   expect(backend.quitAndInstall).toHaveBeenCalledWith(false, true);
@@ -691,4 +697,85 @@ it("requires the pending version to remain current before installing on quit", a
   expect(backend.quitAndInstall).not.toHaveBeenCalled();
   expect(backend.downloadUpdate).toHaveBeenCalledOnce();
   expect(filePath).toContain("Ramulus-Nightly");
+});
+
+it("keeps a verified Stable download offline but blocks a later withdrawal", async () => {
+  const { controller, fixture, backend } = setup("auto");
+  await vi.advanceTimersByTimeAsync(30000);
+  fixture.options.fetchOfficialManifest.mockRejectedValueOnce(new Error("offline"));
+  expect(await controller.revalidateForInstall()).toBe(false);
+  expect(controller.status().state).toBe("downloaded");
+  expect(controller.installOnQuit()).toBe(false);
+  fixture.options.fetchOfficialManifest.mockResolvedValueOnce(null);
+  expect(await controller.revalidateForInstall()).toBe(false);
+  expect(controller.status().state).toBe("not_available");
+  expect(backend.quitAndInstall).not.toHaveBeenCalled();
+});
+it("replaces a downloaded Stable release when a newer Desktop is available", async () => {
+  const { controller, fixture, backend, listeners } = setup("notify");
+  await controller.check();
+  await controller.download("stable", "0.1.1");
+  const next = officialFixture("0.1.2");
+  fixture.options.fetchOfficialManifest.mockResolvedValueOnce(next.manifest);
+  backend.checkForUpdates.mockImplementationOnce(async () => {
+    listeners.get("update-available")?.(next.info);
+  });
+  expect(await controller.check()).toMatchObject({ state: "available", availableVersion: "0.1.2" });
+  expect(controller.install()).toBe(false);
+  expect(backend.downloadUpdate).toHaveBeenCalledOnce();
+});
+it("does not publish a completed verification after changing channels", async () => {
+  const { controller, fixture } = setup("notify");
+  await controller.check();
+  fixture.options.verifyFile.mockImplementationOnce(async () => {
+    controller.setPolicy({ updateChannel: "beta", updateMode: "notify" });
+  });
+  expect(await controller.download("stable", "0.1.1")).toMatchObject({ state: "idle", channel: "beta" });
+  expect(await controller.revalidateForInstall()).toBe(false);
+});
+it.each([
+  ["stable", 15],
+  ["beta", 5],
+] as const)("throttles %s wake checks and respects manual mode", async (updateChannel, minutes) => {
+  const { controller, backend } = setup("notify");
+  controller.setPolicy({ updateChannel, updateMode: "notify" });
+  await controller.check();
+  await vi.advanceTimersByTimeAsync(minutes * 60000 - 1);
+  controller.resume();
+  expect(backend.checkForUpdates).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  controller.resume();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(backend.checkForUpdates).toHaveBeenCalledTimes(2);
+  controller.setPolicy({ updateChannel, updateMode: "manual" });
+  await vi.advanceTimersByTimeAsync(hour);
+  controller.resume();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(backend.checkForUpdates).toHaveBeenCalledTimes(2);
+});
+it("records the actual Stable target picked by Beta policy and checks the next launch and Host", async () => {
+  const { controller, fixture, saveHistory } = setup("auto");
+  controller.setPolicy({ updateChannel: "beta", updateMode: "auto" });
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(await controller.revalidateForInstall()).toBe(true);
+  expect(controller.install()).toBe(true);
+  controller.stop();
+  const history = saveHistory.mock.lastCall![0];
+  expect(history.installAttempt?.target.channel).toBe("stable");
+  const next = createDesktopUpdaterController({
+    ...fixture.options,
+    distribution: "stable",
+    currentVersion: "0.1.1",
+    isPackaged: true,
+    buildSha: fixture.manifest.sha,
+    history,
+  });
+  expect(next.needsStartupHostHealth()).toBe(true);
+  next.recordStartupHostHealth("healthy");
+  expect(next.status().upgradeAttempt).toMatchObject({ result: "success", hostHealth: "healthy" });
+  const failed = setup("auto", history);
+  failed.controller.setPolicy({ updateChannel: "beta", updateMode: "auto" });
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(failed.controller.status().upgradeAttempt?.result).toBe("unchanged");
+  expect(failed.backend.downloadUpdate).not.toHaveBeenCalled();
 });

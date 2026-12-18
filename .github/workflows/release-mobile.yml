@@ -693,13 +693,9 @@ jobs:
           assets_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/$draft_id/assets?per_page=100")
           channels_asset_id=$(echo "$assets_json" | node -e 'const a = JSON.parse(require("node:fs").readFileSync(0,"utf8")).find(x => x.name === "channels.json"); console.log(a?.id ?? "");')
           sums_asset_id=$(echo "$assets_json" | node -e 'const a = JSON.parse(require("node:fs").readFileSync(0,"utf8")).find(x => x.name === "SHA256SUMS"); console.log(a?.id ?? "");')
-          existing_arg=()
-          if [[ -n "$channels_asset_id" ]]; then
-            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$channels_asset_id" > "$work/existing-channels.json"
-            existing_arg=(--existing "$work/existing-channels.json")
-          else
-            existing_arg=(--existing "https://releases.ramulus.dev/channels.json")
-          fi
+          test -n "$channels_asset_id" && test -n "$sums_asset_id" || { echo "Incomplete draft manifests" >&2; exit 1; }
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$channels_asset_id" > "$work/existing-channels.json"
+          existing_arg=(--existing "$work/existing-channels.json")
           tf_arg=()
           if [[ -n "$TESTFLIGHT_URL" ]]; then
             tf_arg=(--testflight-url "$TESTFLIGHT_URL")
@@ -713,20 +709,16 @@ jobs:
             "${tf_arg[@]}" \
             --out "$work/out"
 
-          if [[ -n "$sums_asset_id" && -n "$apk_path" ]]; then
-            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$sums_asset_id" > "$work/SHA256SUMS.prev"
-            apk_hash=$(sha256sum "$apk_path" | awk '{print $1}')
-            apk_base=$(basename "$apk_path")
-            {
-              grep -vF "  ${apk_base}" "$work/SHA256SUMS.prev" || true
-              echo "${apk_hash}  ${apk_base}"
-            } | LC_ALL=C sort -k2,2 > "$work/out/SHA256SUMS"
-          fi
-      - name: Generate GitHub native SLSA build provenance attestation for signed APK
-        if: steps.stage.outputs.apk_path != ''
-        uses: actions/attest-build-provenance@v2
+          # Both APK and TestFlight edits replace channels.json in the draft.
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$sums_asset_id" > "$work/SHA256SUMS.prev"
+          node scripts/release-channels.mjs refresh-checksums --existing "$work/SHA256SUMS.prev" --out "$work/out" "${apk_arg[@]}"
+      - name: Attest updated manifests and any signed APK
+        uses: actions/attest-build-provenance@v4
         with:
-          subject-path: ${{ steps.stage.outputs.apk_path }}
+          subject-path: |
+            ${{ runner.temp }}/mobile-draft/out/channels.json
+            ${{ runner.temp }}/mobile-draft/out/SHA256SUMS
+            ${{ steps.stage.outputs.apk_path }}
       - name: Upload signed APK and updated manifests to Draft Release
         env:
           GH_TOKEN: ${{ github.token }}

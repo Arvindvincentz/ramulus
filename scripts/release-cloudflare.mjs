@@ -1,11 +1,57 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { validateChannelsManifest } from "./release-channels.mjs";
+import { compareReleaseTags, releaseVersion } from "./release-version.mjs";
+
+// Immutable attachments contain snapshots of *both* channels at draft time.
+// Only the tag being distributed can advance its own components.
+export function mergePublication(current, snapshot, tag) {
+  const channel = releaseVersion(tag).includes("-beta.") ? "beta" : "stable";
+  const incoming = validateChannelsManifest(snapshot).channels[channel];
+  if (incoming?.tag !== tag) throw new Error("Release tag does not match the attached channel");
+  const merged = structuredClone(validateChannelsManifest(current));
+  const previous = merged.channels[channel];
+  if (previous && compareReleaseTags(tag, previous.tag) < 0)
+    throw new Error(`Refusing to replace ${previous.tag} with ${tag}`);
+  const next = structuredClone(incoming);
+  function retain(old, candidate) {
+    if (!old) return candidate;
+    if (!candidate || compareReleaseTags(`v${old.version}`, `v${candidate.version}`) > 0) return old;
+    if (old.version === candidate.version && candidate.version !== incoming.version) return old;
+    return candidate;
+  }
+  for (const name of ["desktop", "host", "npm"]) {
+    const component = retain(previous?.[name], next[name]);
+    if (component) next[name] = component;
+  }
+  for (const platform of ["android", "ios"]) {
+    const item = retain(previous?.mobile?.[platform], next.mobile?.[platform]);
+    if (item) {
+      next.mobile ??= {};
+      next.mobile[platform] = item;
+    }
+  }
+  merged.channels[channel] = next;
+  if (Date.parse(snapshot.updatedAt) > Date.parse(merged.updatedAt)) merged.updatedAt = snapshot.updatedAt;
+  return validateChannelsManifest(merged);
+}
+
+async function readCurrent(accountId, namespaceId, token) {
+  const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/storage/kv/namespaces/${encodeURIComponent(namespaceId)}/values/channels.json`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`Cannot read current channel index (HTTP ${res.status}). Refusing blind replacement.`);
+  return validateChannelsManifest(await res.json());
+}
 
 async function putKvValue({ accountId, namespaceId, token, key, value }) {
   const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/storage/kv/namespaces/${encodeURIComponent(namespaceId)}/values/${encodeURIComponent(key)}`;
   const res = await fetch(url, {
     method: "PUT",
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json; charset=utf-8",
@@ -32,7 +78,7 @@ async function main() {
   const dir = resolve(process.argv[2] || ".");
   const channelsPath = join(dir, "channels.json");
   const channelsText = readFileSync(channelsPath, "utf8");
-  const manifest = validateChannelsManifest(JSON.parse(channelsText));
+  const snapshot = validateChannelsManifest(JSON.parse(channelsText));
 
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || "";
   const namespaceId = process.env.CLOUDFLARE_RELEASES_KV_NAMESPACE_ID?.trim() || "";
@@ -40,7 +86,11 @@ async function main() {
   const hookUrl = process.env.SITE_DEPLOY_HOOK_URL?.trim() || "";
   const summaryLines = [];
 
+  if ((accountId || namespaceId || token) && !(accountId && namespaceId && token))
+    throw new Error("Incomplete Cloudflare KV configuration");
   if (accountId && namespaceId && token) {
+    const current = await readCurrent(accountId, namespaceId, token);
+    const manifest = mergePublication(current, snapshot, process.env.RELEASE_TAG);
     const entries = [["channels.json", `${JSON.stringify(manifest, null, 2)}\n`]];
     for (const channel of ["stable", "beta"]) {
       if (manifest.channels[channel]) {

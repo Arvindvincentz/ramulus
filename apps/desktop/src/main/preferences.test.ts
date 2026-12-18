@@ -127,13 +127,28 @@ describe("Desktop shell preferences and shortcut validation", () => {
     expect(loadDesktopShellPreferences(dir, "linux")).toEqual(defaultDesktopShellPreferences("linux"));
   });
 
+  it("seeds Beta notifications only on fresh installs and keeps an existing Stable preference", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ramulus-beta-prefs-"));
+    tempDirs.push(dir);
+    expect(loadDesktopShellPreferences(dir, "darwin", "beta")).toMatchObject({
+      updateChannel: "beta",
+      updateMode: "notify",
+    });
+    expect(loadDesktopShellPreferences(dir, "darwin").updateChannel).toBe("beta");
+    await writeFile(join(dir, SHELL_PREFS_FILENAME), JSON.stringify({ updateChannel: "stable", updateMode: "manual" }));
+    expect(loadDesktopShellPreferences(dir, "darwin", "beta")).toMatchObject({
+      updateChannel: "stable",
+      updateMode: "manual",
+    });
+  });
+
   it("seeds automatic updates only for new Nightly profiles without overwriting saved choices", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramulus-nightly-prefs-"));
     tempDirs.push(dir);
-    expect(loadDesktopShellPreferences(dir, "darwin", true).updateMode).toBe("auto");
+    expect(loadDesktopShellPreferences(dir, "darwin", "nightly").updateMode).toBe("auto");
     expect(loadDesktopShellPreferences(dir, "darwin").updateMode).toBe("auto");
     await writeFile(join(dir, SHELL_PREFS_FILENAME), JSON.stringify({ updateMode: "manual" }));
-    expect(loadDesktopShellPreferences(dir, "darwin", true).updateMode).toBe("manual");
+    expect(loadDesktopShellPreferences(dir, "darwin", "nightly").updateMode).toBe("manual");
   });
 
   it("persists preferences atomically with 0o600 permissions and reloads them", async () => {

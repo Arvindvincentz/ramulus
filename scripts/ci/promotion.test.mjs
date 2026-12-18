@@ -247,7 +247,7 @@ test("formatReleaseNotes renders direct download tables, beta Mac signing notice
   assert.match(betaFull, /Beta pre-release \(`v0\.2\.0-beta\.1`\)/);
   assert.match(betaFull, /formally signed with Apple Developer ID and notarized by Apple/i);
   assert.match(betaFull, /Ramulus-0\.2\.0-beta\.1-mac-arm64\.dmg/);
-  assert.match(betaFull, /irm https:\/\/releases\.ramulus\.dev\/install\.ps1\?channel=beta \| iex/);
+  assert.match(betaFull, /irm 'https:\/\/releases\.ramulus\.dev\/install\.ps1\?channel=beta' \| iex/);
   assert.match(betaFull, /ramulus-ai@beta/);
   assert.match(betaFull, /beta\.yml/);
   assert.match(betaFull, /<details>/);
@@ -263,6 +263,19 @@ test("formatReleaseNotes renders direct download tables, beta Mac signing notice
     changes: "## Changes\n\n    def5678 Patch",
   });
   assert.match(stablePatch, /Host \+ CLI \+ SDK/);
+  assert.ok(stablePatch.includes("(https://ramulus.dev/download/)"));
+  assert.ok(stablePatch.includes("Ramulus-computer-source.tar.gz"));
+  const betaPatch = formatReleaseNotes({
+    version: "0.2.1-beta.1",
+    tag: "v0.2.1-beta.1",
+    channel: "beta",
+    scope: "host-npm",
+    revision: sha,
+    summary: "Beta patch",
+    signing: { mac: false, win: false },
+    changes: "Patch",
+  });
+  assert.ok(betaPatch.includes("(https://ramulus.dev/download/beta/)"));
   assert.match(stablePatch, /ramulus-ai-host-linux-x64-gnu-0\.2\.1\.tar\.gz/);
   assert.doesNotMatch(stablePatch, /Ramulus-0\.2\.1-mac-arm64\.dmg/);
 });

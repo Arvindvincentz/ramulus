@@ -158,6 +158,15 @@ jobs:
         with:
           pattern: ramulus-*
           path: ${{ runner.temp }}/release-inputs
+      - name: Verify previous Desktop packages for existing GitHub update clients
+        if: inputs.scope == 'host-npm'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 "https://releases.ramulus.dev/channels.json" -o "$RUNNER_TEMP/existing-channels.json"
+          mkdir -p "$RUNNER_TEMP/desktop-compat"
+          node scripts/release-desktop-compat.mjs "$RUNNER_TEMP/existing-channels.json" "$CHANNEL" "$RUNNER_TEMP/desktop-compat"
       - name: Assemble launcher, updater manifests, channels.json, and SHA256SUMS
         id: assemble
         env:
@@ -176,7 +185,6 @@ jobs:
             find "$inputs"/ramulus-desktop-* -type f -exec cp {} "$stage"/ \;
             desktop_source="$stage"
           else
-            curl -fsSL "https://releases.ramulus.dev/channels.json" -o "$RUNNER_TEMP/existing-channels.json" || true
             desktop_source="$RUNNER_TEMP/existing-channels.json"
           fi
 
@@ -193,6 +201,8 @@ jobs:
           if [[ "$SCOPE" != host-npm ]]; then
             RAMULUS_CANDIDATE_TAG="$TAG" CANDIDATE_SUMMARY="$SUMMARY" INPUT_CHANNEL="$CHANNEL" \
               node apps/desktop/scripts/release-metadata.mjs assemble "$inputs" "$stage"
+          else
+            cp "$RUNNER_TEMP/desktop-compat/"* "$stage/"
           fi
 
           # Exercise channels.json, SHA256SUMS, and release-notes generation on rehearsals too
