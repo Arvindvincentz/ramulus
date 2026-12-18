@@ -18,11 +18,11 @@ Lightweight edge router serving Ramulus's canonical release manifest and stable 
 
 ## Nightly
 
-The two exact website paths `ramulus.dev/nightly` and `ramulus.dev/nightly/` redirect to the Nightly download page. Other website routes stay on the existing site Worker.
+The two exact website paths `ramulus.dev/nightly` and `ramulus.dev/nightly/` redirect to the localized Nightly page under `ramulus.dev/download/nightly/`. Other website routes stay on the existing site Worker.
 
 Both Workers read the [Nightly distribution repository](https://github.com/ramulus-ai/nightly) without credentials. No R2 or additional Cloudflare write token is required. The publisher reads back each draft asset and checks SHA-256 before publishing an immutable prerelease. It then updates `nightly/index.json` on main using the previous blob SHA as a precondition. The tag belongs to the distribution repository. The manifest and release notes identify the source revision.
 
-- `/nightly/` serves the bilingual download page. The manifest and three update feeds resolve to the current verified build.
+- `/nightly/` redirects browser navigation to the same website page. Non-browser probes and `?view=basic` keep the server-rendered download list. The manifest and three update feeds resolve to the current verified build.
 - `/nightly/builds/<version>/<file>` supports GET, HEAD and single byte ranges. The Worker handles GitHub redirects internally. Clients keep checking origin, digests and signatures.
 - Allow for brief cache propagation after rollback. Switching the index leaves direct GitHub downloads accessible until cleanup. Assess removal of the affected release separately for serious incidents.
 

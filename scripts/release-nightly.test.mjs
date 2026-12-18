@@ -757,6 +757,28 @@ test("website Nightly links send users to the isolated downloads page", async ()
   for (const url of ["https://ramulus.dev/nightly", "https://ramulus.dev/nightly/"]) {
     const response = await worker.fetch(new Request(url), {});
     assert.equal(response.status, 302);
-    assert.equal(response.headers.get("location"), nightlyOrigin);
+    assert.equal(response.headers.get("location"), "https://ramulus.dev/download/nightly/");
   }
+});
+
+test("browser visits share the website shell while feeds and the basic page stay local", async (t) => {
+  const { get, build } = await fixture(t);
+  const release = await build(1);
+  await release.publish();
+  const headers = { accept: "text/html", "accept-language": "zh-CN,zh;q=0.9" };
+  for (const [query, locale] of [
+    ["", "zh-CN/"],
+    ["?lang=en", ""],
+    ["?lang=zh-TW", "zh-TW/"],
+    ["?lang=//evil.test", ""],
+  ]) {
+    const result = await get(query, { headers });
+    assert.equal(result.status, 302);
+    assert.equal(result.headers.get("location"), `https://ramulus.dev/${locale}download/nightly/`);
+    assert.equal(result.headers.get("cache-control"), "no-store");
+  }
+  assert.match(await (await get("?view=basic", { headers })).text(), /下载 .dmg/);
+  assert.equal((await (await get("manifest.json", { headers })).json()).version, release.version);
+  for (const name of Object.keys(feeds)) assert.equal((await get(name, { headers })).status, 200);
+  assert.equal((await get(release.manifest.assets[0].url, { headers })).status, 200);
 });

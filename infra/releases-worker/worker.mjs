@@ -103,6 +103,29 @@ function renderWindowsInstallScript(defaultChannel = "stable") {
   ].join("\n");
 }
 
+// Only the human-facing landing page moves to the site. Preserve the original
+// HTML response for machine probes and the explicit no-script fallback.
+function nightlyLanding(request, url) {
+  const site = url.hostname === "ramulus.dev";
+  const browser = request.headers.get("sec-fetch-dest") === "document" ||
+    request.headers.get("accept")?.includes("text/html");
+  if (!site && (!browser || url.searchParams.get("view") === "basic")) return null;
+  const language = url.searchParams.get("lang") || request.headers.get("accept-language")?.split(/[,;]/)[0] || "en";
+  const [base, region] = language.toLowerCase().split("-");
+  let prefix = "";
+  if (base === "zh") prefix = ["tw", "hk", "hant"].includes(region) ? "/zh-TW" : "/zh-CN";
+  else if (base === "pt") prefix = "/pt-BR";
+  else if (["ja", "ko", "fr", "es", "de", "ru"].includes(base)) prefix = "/" + base;
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: `https://ramulus.dev${prefix}/download/nightly/`,
+      vary: "Accept, Accept-Language, Sec-Fetch-Dest",
+      "cache-control": "no-store",
+    },
+  });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -117,8 +140,10 @@ export default {
 
     const url = new URL(request.url);
     const path = url.pathname;
-    if (url.hostname === "ramulus.dev" && (path === "/nightly" || path === "/nightly/"))
-      return Response.redirect("https://releases.ramulus.dev/nightly/", 302);
+    if (path === "/nightly" || path === "/nightly/") {
+      const redirect = nightlyLanding(request, url);
+      if (redirect) return redirect;
+    }
     if (path === "/download/stable" || path === "/download/stable/") return Response.redirect("https://ramulus.dev/download/", 302);
     if (path === "/nightly" || path.startsWith("/nightly/")) return serveNightly(request, env.NIGHTLY_STORE ?? githubDownloads());
 
