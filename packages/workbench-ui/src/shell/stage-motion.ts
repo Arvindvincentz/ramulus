@@ -43,7 +43,7 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
-/** The shell paints one stationary tint behind all visible panes in this mode. */
+/** The layout paints a stationary tint behind each visible pane in this mode. */
 function hasGlassBackdrop(): boolean {
   const root = document.documentElement;
   // A solid canvas removes the wallpaper, but the reading tint can still be translucent.
@@ -392,7 +392,7 @@ export function animateStageLayoutChange(
   }
 }
 
-/** Smoothly glides the displaced split branch when double-clicking a divider to reset 50/50. */
+/** Settle the displaced branch when double-clicking a divider to reset 50/50. */
 export function animateDividerReset(splitEl: HTMLElement | null, prevRatio: number, nextRatio: number): void {
   if (!splitEl || !canAnimateStage() || Math.abs(prevRatio - nextRatio) < 0.01) return;
   const isCol = splitEl.classList.contains("split-col");
@@ -409,6 +409,11 @@ export function animateDividerReset(splitEl: HTMLElement | null, prevRatio: numb
     if (slotPaneId && grpEl) target = findPaneElement(grpEl, slotPaneId);
   }
   if (!target || hasEmbeddedSurface(target)) return;
+  // A translated border would detach from its stationary rounded tint.
+  if (hasGlassBackdrop()) {
+    animateTabPanelReveal(target);
+    return;
+  }
   const dx = isCol ? 0 : clamp(delta, -28, 28);
   const dy = isCol ? clamp(delta, -24, 24) : 0;
   runAnimation(target, [{ transform: `translate3d(${dx}px, ${dy}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], {

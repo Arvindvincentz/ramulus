@@ -15,7 +15,6 @@
 }
 .file-preview .fv-head {
   gap: 8px;
-  background: var(--surface);
 }
 .file-preview .fv-head > .ibtn,
 .file-preview .fv-head > .btn {
@@ -798,9 +797,6 @@
   opacity: 0.8;
 }
 
-.doc-scroll {
-  background: var(--surface);
-}
 .preview-document {
   font-family: var(--font-prose);
   font-size: var(--text-body);
@@ -1327,7 +1323,6 @@
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: 1.55;
-  background: var(--surface);
   outline: none;
 }
 .json-virt-canvas {

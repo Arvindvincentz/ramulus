@@ -8,6 +8,7 @@ import {
   createGroup,
   cycleFocusPane,
   dropKey,
+  fitStage,
   type Group,
   moveTab,
   openTab,
@@ -24,6 +25,35 @@ const fill = () => "new:ws:d";
 const keys = (g: Group) => panes(g.root).map((p) => p.tabs);
 
 describe("window group layout", () => {
+  it("exposes the fitted divider stops for side-by-side, stacked and nested panes", () => {
+    const group = splitEmptyPane(createGroup(["a"]), "p1", "right", id);
+    const split = group.root.id;
+    const wide = fitStage(setRatio(group, split, 0.68), 824, 626, new Map());
+    expect(wide.limits.get(split)).toEqual({ min: 300 / 818, max: 518 / 818 });
+    expect(wide.root).toMatchObject({ kind: "split", ratio: wide.limits.get(split)?.max });
+    const tall = fitStage(group, 560, 820, new Map());
+    expect(tall.limits.get(split)).toEqual({ min: 240 / 814, max: 574 / 814 });
+    const nested = splitEmptyPane(group, "p1", "right", id);
+    expect(fitStage(nested, 1000, 640, new Map()).limits.get(split)).toEqual({ min: 606 / 994, max: 694 / 994 });
+    expect(fitStage(group, 560, 640, new Map()).limits.size).toBe(0);
+    expect(fitStage(group, 0, 820, new Map()).limits.size).toBe(0);
+  });
+
+  it("refits nested panes while dragging and restores the saved ratio on the way back", () => {
+    const pair = splitEmptyPane(createGroup(["a"]), "p1", "right", id);
+    const triple = splitEmptyPane(pair, pair.focus, "right", id);
+    if (triple.root.kind !== "split" || triple.root.b.kind !== "split") throw new Error("Expected three panes");
+    const parent = triple.root.id;
+    const group = setRatio(setRatio(triple, parent, 0.32), triple.root.b.id, 0.64);
+    const layout = fitStage(group, 1289, 564, new Map());
+    const stop = layout.limits.get(parent)!.max;
+    const preview = layout.preview(parent, stop);
+    expect(preview).toMatchObject({ b: { kind: "split", ratio: 0.5 } });
+    expect(preview).toEqual(fitStage(setRatio(group, parent, stop), 1289, 564, new Map()).root);
+    expect(layout.preview(parent, 0.32)).toEqual(layout.root);
+    expect(group.root).toMatchObject({ ratio: 0.32, b: { ratio: 0.64 } });
+  });
+
   it("opens after the active tab and selects an already open key", () => {
     let g = createGroup(["a", "b"]);
     g = openTab(g, "c");

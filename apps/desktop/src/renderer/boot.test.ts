@@ -191,7 +191,7 @@ describe("Desktop renderer boot shell", () => {
     }
   });
 
-  it.each(["light", "dark"])("boots %s with 30% window and 10% stage translucency", async (appearance) => {
+  it.each(["light", "dark"])("boots %s with 50% window and 30% stage translucency", async (appearance) => {
     const setWindowTranslucency = vi.fn(async () => true);
     const h = createHarness({
       bridge: {
@@ -217,9 +217,9 @@ describe("Desktop renderer boot shell", () => {
     expect(h.documentElement.dataset.backdropActive).toBeUndefined();
     expect(h.documentElement.dataset.glass).toBeUndefined();
     expect(h.documentElement.dataset.stageGlass).toBeUndefined();
-    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.3");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.3");
-    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.1");
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.5");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.5");
+    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
     expect(h.documentElement.style.getPropertyValue("--stage-scale")).toBe("1");
     expect(setWindowTranslucency).toHaveBeenCalledExactlyOnceWith(true, appearance === "dark" ? "#131418" : "#f4f5f7");
   });
@@ -250,8 +250,52 @@ describe("Desktop renderer boot shell", () => {
       expect(ok).toBe(true);
       expect(h.documentElement.dataset.backdrop).toBe(preset);
       expect(h.documentElement.dataset.backdropActive).toBe(active);
+      expect(h.documentElement.getAttribute("data-native-translucency")).toBeNull();
+      expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0");
+      expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.5");
+      expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
     },
   );
+
+  it.each(["darwin", "win32", "linux"])("rounds sliders and respects reduced transparency on %s", async (platform) => {
+    for (const reducedTransparency of [false, true]) {
+      const harness = createHarness({
+        bridge: { platform, host: vi.fn(async () => ({ baseUrl: "http://127.0.0.1:4317", token: null })) },
+        savedPrefs: { state: { prefs: { appearance: "dark", darkGlass: 49.8, backdrop: "aurora" } } },
+        reducedTransparency,
+      });
+      await runDesktopBoot({
+        elements: harness.elements,
+        documentElement: harness.documentElement,
+        win: harness.win,
+        loadApp: async () => ({ startDesktopWorkbench: vi.fn() }),
+        logError: vi.fn(),
+      });
+      const root = harness.documentElement;
+      expect(root.style.getPropertyValue("--glass-surface")).toBe(reducedTransparency ? "0" : "0.5");
+      expect(root.style.getPropertyValue("--stage-tl")).toBe(reducedTransparency ? "0" : "0.3");
+      expect(root.dataset.backdropActive).toBe(!reducedTransparency && platform !== "darwin" ? "true" : undefined);
+      expect(root.getAttribute("data-native-translucency")).toBe(
+        !reducedTransparency && platform === "darwin" ? "" : null,
+      );
+    }
+  });
+
+  it("keeps a narrow macOS window opaque when only a hidden desktop stage override is set", async () => {
+    const h = createHarness({
+      bridge: { platform: "darwin", host: vi.fn(async () => ({ baseUrl: "http://127.0.0.1:4317", token: null })) },
+      savedPrefs: { state: { prefs: { appearance: "light", glass: 0, stageGlass: 75, zoom: 1.25 } } },
+    });
+    await runDesktopBoot({
+      elements: h.elements,
+      documentElement: h.documentElement,
+      win: { ...h.win, innerWidth: 860, innerHeight: 640 },
+      loadApp: async () => ({ startDesktopWorkbench: vi.fn() }),
+      logError: vi.fn(),
+    });
+    expect(h.documentElement.dataset.stageGlass).toBe("off");
+    expect(h.documentElement.getAttribute("data-native-translucency")).toBeNull();
+  });
 
   it("enables macOS native vibrancy when chrome glass is 0% but center-stage translucency override is active", async () => {
     const setWindowTranslucency = vi.fn(async () => true);
@@ -353,7 +397,7 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(false);
     expect(h.documentElement.dataset.theme).toBe("neutral");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.3");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.5");
     expect(loadApp).not.toHaveBeenCalled();
     expect(h.shell.dataset.bootState).toBe("error");
     expect(h.status.textContent).toBe("Desktop bridge is unavailable.");
@@ -412,8 +456,8 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(true);
     expect(loadHostBindings).not.toHaveBeenCalled();
-    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.3");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.3");
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.5");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.5");
     expect(startDesktopWorkbench).toHaveBeenCalledWith(
       expect.objectContaining({
         savedBindings: null,

@@ -29,6 +29,8 @@ void runDesktopBoot({
     get ramulusDesktop() {
       return window.ramulusDesktop;
     },
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
     localStorage: window.localStorage,
     navigator: window.navigator,
     matchMedia: window.matchMedia?.bind(window),

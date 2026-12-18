@@ -2028,24 +2028,22 @@ const KeepAliveStage = memo(function KeepAliveStage({
       finish();
       return;
     }
-    // Keep the incoming content readable from the first frame. The previous
-    // scope stays mounted but is already hidden.
-    const anim = el.animate([{ opacity: 0.84 }, { opacity: 1 }], {
-      duration: 165,
-      easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-    });
-    let cancelled = false;
-    void anim.finished.then(
-      () => {
-        if (!cancelled) finish();
-      },
-      () => {
-        if (!cancelled) finish();
-      },
+    // Split tints live inside the scope. Reveal only the panes so the
+    // wallpaper never flashes through the grid or its gutters.
+    const panes = el.querySelectorAll<HTMLElement>(":scope > [data-split-layout] .pane");
+    const animations = (panes.length ? Array.from(panes) : [el]).map((target) =>
+      target.animate([{ opacity: 0.84 }, { opacity: 1 }], {
+        duration: 165,
+        easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+      }),
     );
+    let cancelled = false;
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (!cancelled) finish();
+    });
     return () => {
       cancelled = true;
-      anim.cancel();
+      for (const animation of animations) animation.cancel();
     };
   }, [visit]);
   if (visit.scope !== scope || visit.destId !== destId || (visit.leaving && !canFade)) {

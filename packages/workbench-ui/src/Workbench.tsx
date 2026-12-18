@@ -181,7 +181,7 @@ function headerHeightForDensity(density: "compact" | "standard" | "comfortable")
 }
 
 /** Applies palette, dual dark palette, accent tint, 4-role typography, density, display scale, reading width, and system chrome to :root. */
-function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchPlatform; persistBootCache?: boolean }) {
+function ThemeSync({ platform, persistBootCache }: { platform: WorkbenchPlatform; persistBootCache: boolean }) {
   const prefs = useUi((s) => s.prefs);
   const theme = prefs.theme;
   const darkTheme = prefs.darkTheme;
@@ -195,8 +195,11 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
   const editorLineHeight = prefs.editor.lineHeight;
   const glass = prefs.glass;
   const darkGlass = prefs.darkGlass;
-  const stageGlass = prefs.stageGlass;
-  const darkStageGlass = prefs.darkStageGlass;
+  // Compact layouts have one slider. Keep desktop overrides saved, but don't
+  // let a hidden override keep native blur or a photo active on a phone.
+  const mobile = useFormTier() === "mobile";
+  const stageGlass = mobile ? null : prefs.stageGlass;
+  const darkStageGlass = mobile ? null : prefs.darkStageGlass;
   const backdrop = prefs.backdrop;
   const stageScale = prefs.stageScale;
   const { appearance: observedAppearance } = useResolvedTheme();
@@ -419,11 +422,11 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const customChrome = applyCustomThemeToDocument(root, prefs, resolvedAppearance);
-    if (persistBootCache) syncCustomThemeBootCache(lightCustomPreset, darkCustomPreset);
+    const customChrome = applyCustomThemeToDocument(root, prefsRef.current, resolvedAppearance);
     const effective = resolveEffectivePalette(theme, darkTheme, resolvedAppearance);
     syncSystemChromeColor(root, effective, resolvedAppearance, customChrome);
-  }, [prefs, resolvedAppearance, lightCustomPreset, darkCustomPreset, theme, darkTheme, persistBootCache]);
+    if (persistBootCache) syncCustomThemeBootCache(lightCustomPreset, darkCustomPreset);
+  }, [resolvedAppearance, lightCustomPreset, darkCustomPreset, theme, darkTheme, persistBootCache]);
 
   // Lazy-load only the bundled variable fonts actively selected in typography preferences.
   const bundledFontKey = requiredBundledFonts(typography).join(",");
@@ -1150,10 +1153,12 @@ function Root({
   synthetic,
   platform,
   autoOnboard,
+  persistBootCache,
 }: {
   synthetic: boolean;
   platform: WorkbenchPlatform;
   autoOnboard: boolean;
+  persistBootCache: boolean;
 }) {
   const t = useT();
   const overlays = useOverlays();
@@ -1795,8 +1800,9 @@ function Root({
     [formTier, platform.kind, inputModality],
   );
 
-  if (pairCode)
-    return (
+  let pairingScreen: ReactNode = null;
+  if (pairCode) {
+    pairingScreen = (
       <PairRoute
         client={store.client}
         code={pairCode}
@@ -1820,28 +1826,33 @@ function Root({
         }}
       />
     );
-  if (unauthorized && !isRemoteOnlyPlatform(platform)) return <PairingScreen />;
+  } else if (unauthorized && !isRemoteOnlyPlatform(platform)) {
+    pairingScreen = <PairingScreen />;
+  }
   return (
-    <DeviceEnvironmentContext.Provider value={deviceEnv}>
-      <ShellContext.Provider value={api}>
-        <WorkbenchEffects
-          platform={platform}
-          api={api}
-          autoOnboard={autoOnboard}
-          pairCode={pairCode}
-          autoOnboardAttemptedRef={autoOnboardAttempted}
-          pendingAgentDeepLinkRef={pendingAgentDeepLinkRef}
-        />
-        {platform.distribution === "nightly" ? <NightlyFirstRun /> : null}
-        <Shell synthetic={synthetic} settings={settingsNode} />
-        {onboardingOpen ? (
-          <ErrorBoundary label={surfaceErrorLabel} retry={retryLabel}>
-            <Onboarding />
-          </ErrorBoundary>
-        ) : null}
-        <OverlayLayer />
-      </ShellContext.Provider>
-    </DeviceEnvironmentContext.Provider>
+    <ShellContext.Provider value={api}>
+      <ThemeSync platform={platform} persistBootCache={persistBootCache} />
+      {pairingScreen ?? (
+        <DeviceEnvironmentContext.Provider value={deviceEnv}>
+          <WorkbenchEffects
+            platform={platform}
+            api={api}
+            autoOnboard={autoOnboard}
+            pairCode={pairCode}
+            autoOnboardAttemptedRef={autoOnboardAttempted}
+            pendingAgentDeepLinkRef={pendingAgentDeepLinkRef}
+          />
+          {platform.distribution === "nightly" ? <NightlyFirstRun /> : null}
+          <Shell synthetic={synthetic} settings={settingsNode} />
+          {onboardingOpen ? (
+            <ErrorBoundary label={surfaceErrorLabel} retry={retryLabel}>
+              <Onboarding />
+            </ErrorBoundary>
+          ) : null}
+          <OverlayLayer />
+        </DeviceEnvironmentContext.Provider>
+      )}
+    </ShellContext.Provider>
   );
 }
 
@@ -2083,8 +2094,12 @@ export function Workbench({
               <MediaPreviewProvider platform={platform}>
                 <LocaleSync i18n={inst} />
                 <OutboxAnswerDrainer />
-                <ThemeSync platform={platform} persistBootCache={Boolean(storageKey) && !synthetic} />
-                <Root synthetic={synthetic} platform={platform} autoOnboard={autoOnboard} />
+                <Root
+                  synthetic={synthetic}
+                  platform={platform}
+                  autoOnboard={autoOnboard}
+                  persistBootCache={Boolean(storageKey) && !synthetic}
+                />
               </MediaPreviewProvider>
             </ImageLightboxProvider>
           </OverlayProvider>

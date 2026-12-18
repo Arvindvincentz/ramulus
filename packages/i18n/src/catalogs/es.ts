@@ -4421,6 +4421,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.appearance.display": "Pantalla y ventana",
   "set.appearance.modeSub": "Sigue la apariencia del sistema o mantén el modo claro u oscuro.",
   "set.appearance.window": "Ventana",
+  "set.appearance.frameGlassSub":
+    "Ajusta la transparencia del marco de la ventana. El área central se ajusta por separado.",
   "set.appearance.glassSub":
     "Deja entrever suavemente el escritorio a través de la ventana y el área central; 0 % es opaco.",
   "set.appearance.surfaceGlassSub":
@@ -4452,11 +4454,12 @@ export const es: Record<keyof typeof zhCN, string> = {
     "Escala solo el espacio de trabajo central y el contenido de lectura manteniendo fijas las barras laterales.",
   "set.appearance.previewAria":
     "Vista previa en vivo de la translucidez de la ventana, el material del área central, la escala del contenido y la legibilidad de las capas superpuestas",
-  "set.appearance.previewChrome": "Ventana {pct}%",
-  "set.appearance.previewGlass": "Cristal {pct}%",
-  "set.appearance.previewStageFollow": "Área central {pct}% · Automático",
-  "set.appearance.previewStageCustom": "Área central {pct}% · Personalizado",
-  "set.appearance.previewScale": "App {zoom}% · Área central {stage}%",
+  "set.appearance.previewChrome": "Transparencia de ventana {pct}%",
+  "set.appearance.previewGlass": "Transparencia {pct}%",
+  "set.appearance.previewStageFollow": "Transparencia del área central {pct}% · Automática",
+  "set.appearance.previewStageCustom": "Transparencia del área central {pct}% · Personalizada",
+  "set.appearance.previewScale": "Zoom · App {zoom}% · Área central {stage}%",
+  "set.appearance.previewZoom": "Zoom {zoom}%",
   "set.appearance.previewOverlayToggle": "Comprobar superposición",
   "set.appearance.previewWorkspace": "espacio de trabajo",
   "set.appearance.previewTabActive": "Hilo",

@@ -112,7 +112,7 @@
 }
 
 :root[data-native-translucency] {
-  --boot-tl: var(--tl, 0.3);
+  --boot-tl: var(--tl, 0.5);
   --boot-tl-curve: calc(var(--boot-tl) * (2 - var(--boot-tl)));
   --boot-fill: color-mix(in srgb, var(--boot-bg) calc(100% - var(--boot-tl-curve) * 86%), transparent);
 }

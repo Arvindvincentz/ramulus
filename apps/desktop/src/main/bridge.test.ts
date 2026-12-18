@@ -409,7 +409,7 @@ describe("Desktop renderer bridge", () => {
       expect(options).toMatchObject({
         transparent: true,
         backgroundColor: "#00000000",
-        vibrancy: "sidebar",
+        vibrancy: "popover",
         visualEffectState: "active",
       });
     } else {
@@ -654,7 +654,7 @@ describe("Desktop renderer bridge", () => {
     await expect(bridge.setWindowTranslucency(true, "#f4f5f1")).resolves.toBe(true);
     if (process.platform === "darwin") {
       expect(native.win.setBackgroundColor).toHaveBeenLastCalledWith("#00000000");
-      expect(native.win.setVibrancy).toHaveBeenLastCalledWith("sidebar");
+      expect(native.win.setVibrancy).toHaveBeenLastCalledWith("popover");
       // Attaches vibrancy before clearing the opaque canvas so enabling translucency never paints an unbacked frame.
       expect(native.win.setVibrancy.mock.invocationCallOrder.at(-1)).toBeLessThan(
         native.win.setBackgroundColor.mock.invocationCallOrder.at(-1) ?? Number.POSITIVE_INFINITY,
@@ -673,13 +673,13 @@ describe("Desktop renderer bridge", () => {
     await expect(native.invoke("ramulus:set-window-zoom", "bad")).rejects.toThrow("Invalid window zoom factor");
   });
 
-  it("toggles macOS sidebar vibrancy in non-flashing order without redundant native calls", async () => {
+  it("toggles macOS popover vibrancy in non-flashing order without redundant native calls", async () => {
     await bridge.setWindowTranslucency(false, "#f1eff8");
     native.win.setVibrancy.mockClear();
     native.win.setBackgroundColor.mockClear();
     await expect(bridge.setWindowTranslucency(true, "#f1eff8")).resolves.toBe(true);
     if (process.platform === "darwin") {
-      expect(native.win.setVibrancy).toHaveBeenCalledExactlyOnceWith("sidebar");
+      expect(native.win.setVibrancy).toHaveBeenCalledExactlyOnceWith("popover");
       expect(native.win.setBackgroundColor).toHaveBeenCalledExactlyOnceWith("#00000000");
       expect(native.win.setVibrancy.mock.invocationCallOrder[0]).toBeLessThan(
         native.win.setBackgroundColor.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
@@ -702,7 +702,7 @@ describe("Desktop renderer bridge", () => {
     }
     await expect(bridge.setWindowTranslucency(true, "#f1eff8")).resolves.toBe(true);
     if (process.platform === "darwin") {
-      expect(native.win.setVibrancy).toHaveBeenLastCalledWith("sidebar");
+      expect(native.win.setVibrancy).toHaveBeenLastCalledWith("popover");
       expect(native.win.setBackgroundColor).toHaveBeenLastCalledWith("#00000000");
       expect(native.win.setVibrancy.mock.invocationCallOrder.at(-1)).toBeLessThan(
         native.win.setBackgroundColor.mock.invocationCallOrder.at(-1) ?? Number.POSITIVE_INFINITY,

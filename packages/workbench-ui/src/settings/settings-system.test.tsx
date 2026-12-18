@@ -706,6 +706,37 @@ describe("Setting Registry, Sync & Cross-Tab Storage", () => {
     expect(needsPreferenceReview({ ...local, theme: "iris" }, incoming, scope)).toBe(false);
   });
 
+  it("persists only edited preferences across windows, including edits pending during a storage event", () => {
+    const key = "ramulus.test.glass-tabs";
+    const a = createUiStore(key);
+    const b = createUiStore(key);
+    try {
+      a.getState().set((s) => ({
+        prefs: { ...s.prefs, darkGlass: 65, darkStageGlass: 25, zoom: 1.1, backdropBlur: 10 },
+      }));
+      b.getState().set((s) => ({ prefs: { ...s.prefs, backdropBlur: 32 } }));
+      a.dispose();
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) }));
+      expect(b.getState().prefs).toMatchObject({ darkGlass: 50, darkStageGlass: null, zoom: 1, backdropBlur: 32 });
+      b.dispose();
+      const restored = createUiStore(key);
+      try {
+        expect(restored.getState().prefs).toMatchObject({
+          darkGlass: 65,
+          darkStageGlass: 25,
+          zoom: 1.1,
+          backdropBlur: 32,
+        });
+      } finally {
+        restored.dispose();
+      }
+    } finally {
+      a.dispose();
+      b.dispose();
+      localStorage.removeItem(key);
+    }
+  });
+
   it("merges dirty keys per tab on flush and isolates per-window layout/zoom across storage events", () => {
     const key = "ramulus.test.sync";
     const tabA = createUiStore(key);
@@ -1091,8 +1122,12 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       expect(preview()?.style.backgroundImage).toBe(canvas()?.style.backgroundImage);
       expect(slider("图片不透明度").value).toBe("70");
       expect(slider("图片模糊度").value).toBe("20");
+      const margins = () => [canvas(), preview()].map((el) => el?.style.getPropertyValue("--photo-bleed"));
+      const initialMargins = margins();
+      expect(initialMargins).toEqual(["80px", "20px"]);
       fireEvent.change(slider("图片不透明度"), { target: { value: "45" } });
       fireEvent.change(slider("图片模糊度"), { target: { value: "12" } });
+      expect(margins()).toEqual(initialMargins);
       expect(canvas()?.style.opacity).toBe("0.45");
       expect(preview()?.style.opacity).toBe("0.45");
       expect(canvas()?.style.getPropertyValue("--photo-blur")).toBe("12px");
@@ -1137,7 +1172,31 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     });
   });
 
-  it("defaults both appearances to 30% and resets each separately without overwriting an explicit zero", async () => {
+  it("keeps theme boot storage untouched during slider changes and distinguishes zoom from translucency", async () => {
+    const key = "ramulus.test.glass-cache";
+    const app = mountWorkbench(key);
+    try {
+      const dlg = await openAppearanceSettings();
+      const remove = vi.spyOn(Storage.prototype, "removeItem");
+      const write = vi.spyOn(Storage.prototype, "setItem");
+      try {
+        const slider = within(dlg).getByRole("slider", { name: "透明度" });
+        for (const value of ["60", "80", "100"]) fireEvent.change(slider, { target: { value } });
+        expect(dlg.querySelector(".disp-prev-badges")?.textContent).toContain("主区透明度 55% · 跟随");
+        expect(dlg.querySelector(".disp-prev-badges")?.textContent).toContain("缩放 · 整窗 100%");
+        expect(remove).not.toHaveBeenCalledWith("ramulus.custom-theme.boot.v1");
+        expect(write).not.toHaveBeenCalledWith("ramulus.custom-theme.boot.v1", expect.any(String));
+      } finally {
+        remove.mockRestore();
+        write.mockRestore();
+      }
+    } finally {
+      app.dispose();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("defaults both appearances to 50% and resets each separately without overwriting an explicit zero", async () => {
     const app = mountWorkbench();
     try {
       const dlg = await openAppearanceSettings();
@@ -1146,22 +1205,22 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       const expectGlass = (value: number) => {
         expect(slider.value).toBe(String(value));
         expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe(String(value / 100));
-        expect(resetBtn.disabled).toBe(value === 30);
+        expect(resetBtn.disabled).toBe(value === 50);
       };
 
-      expectGlass(30);
+      expectGlass(50);
       fireEvent.change(slider, { target: { value: "0" } });
       await waitFor(() => expectGlass(0));
       fireEvent.click(within(dlg).getByRole("button", { name: "深色" }));
-      await waitFor(() => expectGlass(30));
+      await waitFor(() => expectGlass(50));
       fireEvent.change(slider, { target: { value: "20" } });
       await waitFor(() => expectGlass(20));
       fireEvent.click(resetBtn);
-      await waitFor(() => expectGlass(30));
+      await waitFor(() => expectGlass(50));
       fireEvent.click(within(dlg).getByRole("button", { name: "浅色" }));
       await waitFor(() => expectGlass(0));
       fireEvent.click(resetBtn);
-      await waitFor(() => expectGlass(30));
+      await waitFor(() => expectGlass(50));
     } finally {
       app.dispose();
     }
@@ -1450,14 +1509,27 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       await within(dlg).findByRole("heading", { name: "外观" });
       expect(dlg.querySelector(".disp-prev-desk")).toBeTruthy();
       expect(within(dlg).getByText("自动跟随")).toBeTruthy();
-      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.1");
+      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
 
       // Dragging the Stage translucency slider overrides follow mode and shows Restore Follow button.
       const stageSlider = within(dlg).getByLabelText("主区透明度") as HTMLInputElement;
+      const follow = within(dlg).getByRole("button", { name: /自动跟随/ }) as HTMLButtonElement;
+      expect(follow.disabled).toBe(true);
+      const reservedLabels = () =>
+        Array.from(dlg.querySelectorAll(".set-sub .glass-label"), (label) =>
+          [label.textContent, label.getAttribute("data-reserve")].sort(),
+        );
+      const initialLabels = reservedLabels();
+      expect(initialLabels).toHaveLength(2);
+      expect(dlg.querySelector(".disp-prev-badges .glass-label")?.getAttribute("data-reserve")).toContain("100%");
       fireEvent.change(stageSlider, { target: { value: "45" } });
       await waitFor(() => {
         expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.45");
-        expect(within(dlg).getByRole("button", { name: /恢复跟随/ })).toBeTruthy();
+        expect(within(dlg).getByRole("button", { name: /恢复跟随/ })).toBe(follow);
+        expect(follow.disabled).toBe(false);
+        expect(within(dlg).getByLabelText("主区透明度")).toBe(stageSlider);
+        expect(reservedLabels()).toEqual(initialLabels);
+        expect(within(dlg).getByText("调节窗口外围的透明度。主区单独设置。")).toBeTruthy();
       });
 
       // Setting Stage translucency to 0% makes the stage solid opaque while keeping master translucency intact.
@@ -1468,12 +1540,13 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
         expect(document.documentElement.dataset.glass).toBeUndefined();
       });
 
-      // Restoring follow returns to gentle follow (30% master -> 10% stage).
+      // Restoring follow returns to gentle follow (50% master -> 30% stage).
       fireEvent.click(within(dlg).getByRole("button", { name: /恢复跟随/ }));
       await waitFor(() => {
-        expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.1");
+        expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
         expect(document.documentElement.dataset.stageGlass).toBeUndefined();
         expect(within(dlg).getByText("自动跟随")).toBeTruthy();
+        expect(within(dlg).queryByText("调节窗口外围的透明度。主区单独设置。")).toBeNull();
       });
 
       // Toggling overlay check in the live preview adds/removes the mock popover.

@@ -1354,8 +1354,9 @@ handle("ramulus:copy-file", async (_win, payload: unknown) => fileIo.copyFileToC
 handle("ramulus:copy-image", async (_win, payload: unknown) => fileIo.copyImageToClipboard(payload));
 
 const WINDOW_CHROME_FILE = join(desktopData, "window-chrome.json");
-// Let macOS frost the desktop once. The renderer controls the frame and reading tints.
-const MAC_WINDOW_VIBRANCY = "sidebar" as const;
+// The renderer already tints the frame and stage. Keep the native blur light
+// enough to show desktop colors through both tints without losing text contrast.
+const MAC_WINDOW_VIBRANCY = "popover" as const;
 interface WindowChromePrefs {
   appearance: "system" | "light" | "dark";
   bgColor: string;

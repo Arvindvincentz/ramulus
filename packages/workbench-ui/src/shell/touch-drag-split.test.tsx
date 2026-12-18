@@ -421,6 +421,7 @@ describe("Touch drag, foldable/tablet 4-way split & mobile top/bottom split", ()
       const divider = document.querySelector<HTMLElement>(".divider.is-mobile-pair");
       expect(splitEl).toBeTruthy();
       expect(divider).toBeTruthy();
+      expect(splitEl?.closest("[data-split-layout]")).toBeNull();
       if (!splitEl || !divider) throw new Error("expected mobile split divider");
       mockRect(splitEl, { left: 0, top: 50, width: 390, height: 794 });
       mockRect(divider, { left: 0, top: 440, width: 390, height: 14 });
@@ -617,6 +618,7 @@ describe("Touch drag, foldable/tablet 4-way split & mobile top/bottom split", ()
       });
 
       // Touch-drag the 2nd pane's tab onto the bottom edge of the 1st pane -> rearranges into a vertical split
+      expect(document.querySelectorAll(".stage [data-split-layout] .split > .pane-slot > .pane-tint")).toHaveLength(2);
       const tabsNow = [...document.querySelectorAll<HTMLElement>(".stage .tab")];
       const readmeTab = tabsNow.find((el) => el.dataset.key?.includes("README.md"));
       const firstPane = document.querySelectorAll<HTMLElement>(".stage .pane")[0];

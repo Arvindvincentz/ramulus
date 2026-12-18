@@ -4398,6 +4398,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.appearance.display": "Exibição e janela",
   "set.appearance.modeSub": "Siga a aparência do sistema ou mantenha o modo claro ou escuro.",
   "set.appearance.window": "Janela",
+  "set.appearance.frameGlassSub":
+    "Ajusta a transparência da moldura da janela. A área central é ajustada separadamente.",
   "set.appearance.glassSub":
     "Permite que a área de trabalho apareça levemente pela janela e pela área principal; 0% é opaco.",
   "set.appearance.surfaceGlassSub":
@@ -4429,11 +4431,12 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
     "Dimensiona apenas a área central de trabalho e o conteúdo de leitura, mantendo as barras laterais estáveis.",
   "set.appearance.previewAria":
     "Pré-visualização em tempo real da translucidez da janela, material da área central, tamanho do conteúdo e legibilidade de sobreposições",
-  "set.appearance.previewChrome": "Janela {pct}%",
-  "set.appearance.previewGlass": "Vidro {pct}%",
-  "set.appearance.previewStageFollow": "Área central {pct}% · Auto",
-  "set.appearance.previewStageCustom": "Área central {pct}% · Personalizado",
-  "set.appearance.previewScale": "App {zoom}% · Conteúdo {stage}%",
+  "set.appearance.previewChrome": "Transparência da janela {pct}%",
+  "set.appearance.previewGlass": "Transparência {pct}%",
+  "set.appearance.previewStageFollow": "Transparência da área central {pct}% · Automática",
+  "set.appearance.previewStageCustom": "Transparência da área central {pct}% · Personalizada",
+  "set.appearance.previewScale": "Zoom · App {zoom}% · Área central {stage}%",
+  "set.appearance.previewZoom": "Zoom {zoom}%",
   "set.appearance.previewOverlayToggle": "Testar sobreposição",
   "set.appearance.previewWorkspace": "workspace",
   "set.appearance.previewTabActive": "Conversa",

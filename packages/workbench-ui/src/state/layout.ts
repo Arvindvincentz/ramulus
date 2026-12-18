@@ -411,11 +411,13 @@ export function closePane(g: Group, paneId: string, fill?: Fill): { group: Group
 
 export const PANE_PAIR_WIDTH = 606;
 export const STACK_HEIGHT = 740;
+export type SplitLimits = { min: number; max: number };
 
 /** Pure, reversible rendering projection. The saved tree (including every divider ratio)
  * remains authoritative for tab actions and is shown again as soon as it fits. */
 export function fitStage(group: Group, width: number, height: number, lastFocus: ReadonlyMap<string, string>) {
   const folded = new Map<string, PaneNode[]>();
+  const limits = new Map<string, SplitLimits>();
   const project = (node: LayoutNode, w: number, h: number): LayoutNode => {
     if (node.kind === "pane") return node;
     const vertical = node.dir === "col" || (w < PANE_PAIR_WIDTH && h >= STACK_HEIGHT);
@@ -439,16 +441,22 @@ export function fitStage(group: Group, width: number, height: number, lastFocus:
     const minA = !vertical && node.a.kind === "split" && node.a.dir === "row" ? PANE_PAIR_WIDTH : minimum;
     const minB = !vertical && node.b.kind === "split" && node.b.dir === "row" ? PANE_PAIR_WIDTH : minimum;
     const fits = available >= minA + minB;
-    const first = Math.max(
-      fits ? minA : minimum,
-      Math.min(available - (fits ? minB : minimum), available * node.ratio),
-    );
+    // The drag preview and the committed layout must stop at the same edge,
+    // including nested splits that reserve space for two panes on one side.
+    const min = fits ? minA : minimum;
+    const max = available - (fits ? minB : minimum);
+    limits.set(node.id, { min: min / available, max: max / available });
+    const first = Math.max(min, Math.min(max, available * node.ratio));
     const a = project(node.a, vertical ? w : first, vertical ? first : h);
     const b = project(node.b, vertical ? w : available - first, vertical ? available - first : h);
     return { ...node, dir: vertical ? "col" : "row", ratio: first / available, a, b };
   };
   const root = width && height ? project(group.root, width, height) : group.root;
-  return { root, folded };
+  // Refit from the saved ratios, so a child that hit its minimum can expand
+  // again during the same drag. The preview never writes to the saved tree.
+  const preview = (id: string, ratio: number): LayoutNode =>
+    fitStage(setRatio(group, id, ratio), width, height, lastFocus).root;
+  return { root, folded, limits, preview };
 }
 
 /** Collapse is a layout operation. Move the tabs without visiting close guards or draft stashes. */

@@ -3,6 +3,7 @@
 // always surface an actionable error state instead of stalling on static HTML.
 import type { LocalHostConnection } from "@ramulus/host-service";
 import type { RamulusDesktopBridge } from "../preload/index.ts";
+import { DEFAULT_WINDOW_GLASS } from "../shared/floating-theme.ts";
 
 export interface DesktopBootstrapArgs {
   root: HTMLElement;
@@ -204,6 +205,8 @@ export interface BootUiElements {
 }
 
 export interface BootWindow {
+  innerWidth?: number;
+  innerHeight?: number;
   ramulusDesktop?: RamulusDesktopBridge | undefined;
   localStorage?: Pick<Storage, "getItem"> | undefined;
   navigator?: { language?: string | undefined; languages?: readonly string[] | undefined } | undefined;
@@ -285,7 +288,7 @@ const READING_WIDTHS: Record<string, string> = {
   full: "100%",
 };
 
-const STAGE_GLASS_FOLLOW_RATIO = 0.35;
+const STAGE_GLASS_FOLLOW_RATIO = 0.55;
 const STAGE_SCALE_MIN = 0.75;
 const STAGE_SCALE_MAX = 1.5;
 
@@ -295,8 +298,8 @@ function applySavedBootPrefs(documentElement: HTMLElement, win: BootWindow): Boo
   let customThemeId: string | null = null;
   let darkCustomThemeId: string | null = null;
   let appearance: "light" | "dark" | "system" = "light";
-  let glass = 30;
-  let darkGlass = 30;
+  let glass = DEFAULT_WINDOW_GLASS;
+  let darkGlass = DEFAULT_WINDOW_GLASS;
   let hasGlass = false;
   let hasDarkGlass = false;
   let stageGlass: number | null = null;
@@ -364,11 +367,11 @@ function applySavedBootPrefs(documentElement: HTMLElement, win: BootWindow): Boo
         appearance = prefs.appearance;
       }
       if (typeof prefs?.glass === "number" && Number.isFinite(prefs.glass)) {
-        glass = Math.min(100, Math.max(0, prefs.glass));
+        glass = Math.min(100, Math.max(0, Math.round(prefs.glass)));
         hasGlass = true;
       }
       if (typeof prefs?.darkGlass === "number" && Number.isFinite(prefs.darkGlass)) {
-        darkGlass = Math.min(100, Math.max(0, prefs.darkGlass));
+        darkGlass = Math.min(100, Math.max(0, Math.round(prefs.darkGlass)));
         hasDarkGlass = true;
       }
       if (typeof prefs?.stageGlass === "number" && Number.isFinite(prefs.stageGlass)) {
@@ -462,7 +465,10 @@ function applySavedBootPrefs(documentElement: HTMLElement, win: BootWindow): Boo
           ? glass
           : darkGlass
       : glass;
-  const stageOverride = resolvedAppearance === "dark" ? darkStageGlass : stageGlass;
+  const width = (win.innerWidth ?? Number.POSITIVE_INFINITY) / zoom;
+  const height = (win.innerHeight ?? Number.POSITIVE_INFINITY) / zoom;
+  const mobile = width < 720 || (width <= 900 && height <= 500);
+  const stageOverride = mobile ? null : resolvedAppearance === "dark" ? darkStageGlass : stageGlass;
   const effectiveStageGlass =
     stageOverride !== null
       ? stageOverride

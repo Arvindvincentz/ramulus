@@ -1,11 +1,11 @@
-import type { CapsuleMaterial, CapsuleTheme } from "../shared/floating-theme.ts";
+import { type CapsuleMaterial, type CapsuleTheme, DEFAULT_WINDOW_GLASS } from "../shared/floating-theme.ts";
 
 export type { CapsuleMaterial, CapsuleTheme } from "../shared/floating-theme.ts";
 export function capsuleMaterial(theme: CapsuleTheme, dark: boolean, reduced: boolean): CapsuleMaterial {
-  const level = (dark ? theme.darkGlass : theme.glass) ?? 30;
+  const level = (dark ? theme.darkGlass : theme.glass) ?? DEFAULT_WINDOW_GLASS;
   return {
     theme: (dark ? theme.darkTheme : undefined) ?? theme.theme ?? "neutral",
-    glass: reduced ? 0 : Math.min(100, Math.max(0, Number.isFinite(level) ? level : 30)),
+    glass: reduced ? 0 : Math.min(100, Math.max(0, Number.isFinite(level) ? level : DEFAULT_WINDOW_GLASS)),
     custom: (dark ? theme.customPalette?.dark : theme.customPalette?.light) ?? null,
   };
 }
@@ -114,7 +114,7 @@ export const FLOATING_SURFACE = `
   --radius-menu: 18px;
   --radius-card: 22px;
   --radius-composer: 28px;
-  --glass: 0.3;
+  --glass: ${DEFAULT_WINDOW_GLASS / 100};
   --curve: calc(var(--glass) * (2 - var(--glass)));
   --wash: color-mix(in srgb, var(--p-surface) calc(100% - var(--curve) * 32%), transparent);
   --edge: color-mix(in srgb, var(--p-text) 13%, transparent);

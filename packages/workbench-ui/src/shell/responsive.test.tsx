@@ -700,6 +700,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
   });
 
   it("keeps the tablet dock and sheets across keyboard resizes, including the pending dismissal frame", async () => {
+    const storageKey = "ramulus.test.tablet-glass-keyboard";
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");
@@ -707,14 +708,24 @@ describe("responsive shell transitions and mobile-native UX", () => {
     const store = createHostStore(client);
     try {
       setViewport(860, 640);
-      const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      localStorage.setItem(
+        storageKey,
+        JSON.stringify({ state: { prefs: { glass: 0, stageGlass: 75, backdrop: "aurora" } } }),
+      );
+      const { container, unmount } = render(
+        <Workbench store={store} platform={webPlatform()} storageKey={storageKey} synthetic />,
+      );
+      const stageGlass = () => document.documentElement.style.getPropertyValue("--stage-tl");
       await waitFor(() => expect(store.getState().connection).toBe("live"));
+      expect(stageGlass()).toBe("0.75");
       const app = container.querySelector<HTMLElement>(".app")!;
       const filter = app.querySelector<HTMLInputElement>(".sb-filter input")!;
       act(() => filter.focus());
       act(() => setViewport(860, 254));
       expect(app.dataset.tier).toBe("medium-dock");
       expect(app.dataset.kbOpen).toBe("true");
+      expect(stageGlass()).toBe("0.75");
+      expect(document.documentElement.dataset.backdropActive).toBe("true");
 
       // Browser resizes are coalesced into rAF. The IME reports zero occlusion immediately.
       act(() => {
@@ -738,12 +749,17 @@ describe("responsive shell transitions and mobile-native UX", () => {
       act(() => sheetFilter.focus());
       act(() => setViewport(715, 254));
       expect(app.dataset.tier).toBe("medium-sheet");
+      expect(stageGlass()).toBe("0.75");
       expect(document.activeElement).toBe(sheetFilter);
       act(() => setViewport(715, 640));
       expect(app.dataset.tier).toBe("medium-sheet");
       act(() => setViewport(711, 640));
       expect(app.dataset.tier).toBe("mobile");
+      expect(stageGlass()).toBe("0");
+      expect(document.documentElement.dataset.backdropActive).toBeUndefined();
+      unmount();
     } finally {
+      localStorage.removeItem(storageKey);
       ua.mockRestore();
       setViewport(prevW, prevH);
       store.stop();
@@ -2092,7 +2108,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       fireEvent.change(glass(), { target: { value: "0" } });
       expect(glass().getAttribute("aria-valuetext")).toBe("0%");
       fireEvent.click(menu.getByRole("button", { name: "深色" }));
-      await waitFor(() => expect(glass().getAttribute("aria-valuetext")).toBe("30%"));
+      await waitFor(() => expect(glass().getAttribute("aria-valuetext")).toBe("50%"));
       fireEvent.change(glass(), { target: { value: "75" } });
       fireEvent.click(menu.getByRole("button", { name: "浅色" }));
       await waitFor(() => expect(glass().getAttribute("aria-valuetext")).toBe("0%"));

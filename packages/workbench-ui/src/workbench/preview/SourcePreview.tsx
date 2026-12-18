@@ -172,7 +172,7 @@ const editorTheme = EditorView.theme({
   "&": {
     height: "100%",
     color: "var(--text)",
-    backgroundColor: "var(--surface)",
+    backgroundColor: "transparent",
     fontFamily: "var(--font-mono)",
     fontSize: "var(--text-editor, var(--editor-font-size, 13px))",
   },
@@ -190,7 +190,8 @@ const editorTheme = EditorView.theme({
   },
   ".cm-line": { paddingInline: "12px 20px" },
   ".cm-gutters": {
-    backgroundColor: "var(--surface)",
+    // Keep sticky line numbers legible over horizontally scrolling source.
+    backgroundColor: "color-mix(in srgb, var(--surface) 94%, transparent)",
     borderRight: "1px solid var(--hairline)",
     color: "var(--secondary)",
     userSelect: "none",

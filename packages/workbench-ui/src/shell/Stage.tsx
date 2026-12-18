@@ -32,6 +32,7 @@ import {
   panes,
   resolveMobileSplitPair,
   type Side,
+  type SplitLimits,
   selectTab,
   setRatio,
   splitMobileAware,
@@ -1470,6 +1471,7 @@ export const Stage = memo(function Stage({
       ref={grpRef}
       className="grp"
       data-multi={String(multi)}
+      data-split-layout={!mobile && fitted.root.kind === "split" ? "" : undefined}
       data-flat-panes={flatPanes ? "true" : undefined}
       data-mobile-single={mobile && !mobilePair && group.root.kind === "split" ? "true" : undefined}
       data-mobile-pair={mobilePair ? mobileSplitDir : undefined}
@@ -1558,6 +1560,7 @@ export const Stage = memo(function Stage({
           <div className="grp-layout">
             <NodeView
               node={fitted.root}
+              fitted={fitted}
               paneHosts={paneHosts}
               paneHostVersion={paneHostVersionRef.current}
               flatPanes
@@ -1574,6 +1577,7 @@ export const Stage = memo(function Stage({
         <>
           <NodeView
             node={fitted.root}
+            fitted={fitted}
             paneHosts={paneHosts}
             paneHostVersion={paneHostVersionRef.current}
             flatPanes={false}
@@ -1633,11 +1637,16 @@ const PaneSlot = memo(function PaneSlot({ host }: { host: HTMLElement }) {
     },
     [host],
   );
-  return <div className="pane-slot" ref={attach} />;
+  return (
+    <div className="pane-slot" ref={attach}>
+      <span className="pane-tint" aria-hidden="true" />
+    </div>
+  );
 });
 
 interface NodeViewProps {
   node: LayoutNode;
+  fitted: ReturnType<typeof fitStage>;
   paneHosts: ReadonlyMap<string, HTMLElement>;
   paneHostVersion: number;
   flatPanes: boolean;
@@ -1693,7 +1702,7 @@ const SplitView = memo(function SplitView(
   return (
     <div
       className={`split split-${effectiveDir}${isActiveMobilePairSplit ? " is-mobile-pair" : ""}`}
-      data-split=""
+      data-split={node.id}
       data-mobile-single={mobile && !isActiveMobilePairSplit ? "true" : undefined}
       data-mobile-pair={isActiveMobilePairSplit ? effectiveDir : undefined}
       aria-hidden={mobile && !hasVisible ? true : undefined}
@@ -1703,6 +1712,7 @@ const SplitView = memo(function SplitView(
       <NodeView {...p} node={node.a} />
       <Divider
         splitId={node.id}
+        fitted={p.fitted}
         dir={effectiveDir}
         ratio={node.ratio}
         hidden={dividerHidden}
@@ -1717,14 +1727,20 @@ const SplitView = memo(function SplitView(
 
 const NodeView = memo(function NodeView(p: NodeViewProps) {
   if (p.node.kind === "pane") {
-    if (p.flatPanes) return <div className="pane-slot" data-slot-pane={p.node.id} />;
+    if (p.flatPanes)
+      return (
+        <div className="pane-slot" data-slot-pane={p.node.id}>
+          <span className="pane-tint" aria-hidden="true" />
+        </div>
+      );
     const host = p.paneHosts.get(p.node.id);
     return host ? <PaneSlot host={host} /> : null;
   }
   return <SplitView {...p} node={p.node} />;
 });
 
-function clampSplitRatio(f: number, size: number, mobilePair = false): number {
+function clampSplitRatio(f: number, size: number, mobilePair: boolean, limits: SplitLimits | undefined): number {
+  if (limits) return Math.max(limits.min, Math.min(limits.max, f));
   const minPx = mobilePair ? 120 : 220;
   const lo = Math.min(0.4, minPx / Math.max(size, 1));
   return Math.max(lo, Math.min(1 - lo, f));
@@ -1733,8 +1749,47 @@ function clampSplitRatio(f: number, size: number, mobilePair = false): number {
 const EDGE_CLOSE_LOW = 0.12;
 const EDGE_CLOSE_HIGH = 0.88;
 
+// Cache DOM targets at pointer-down. A nested divider can hit its own stop
+// while the parent is moving. Keep the grid, flat pane hosts and ARIA in sync
+// without measuring layout or updating the store on each frame.
+function dividerPainter(id: string, split: HTMLElement, el: HTMLElement, fitted: ReturnType<typeof fitStage>) {
+  const grp = split.closest<HTMLElement>(".grp");
+  const target = (splitId: string, grid: HTMLElement, handle: HTMLElement) => {
+    const key = splitRatioVar(splitId);
+    let painted: number | undefined;
+    return (value: number) => {
+      if (value === painted) return;
+      painted = value;
+      grid.style.setProperty("--a", `${value}fr`);
+      grid.style.setProperty("--b", `${1 - value}fr`);
+      grp?.style.setProperty(key, String(value));
+      handle.setAttribute("aria-valuenow", String(Math.round(value * 100)));
+    };
+  };
+  const paint = target(id, split, el);
+  if (!fitted.limits.has(id)) return paint;
+  const children = new Map<string, (value: number) => void>();
+  for (const grid of split.querySelectorAll<HTMLElement>(".split[data-split]")) {
+    const handle = grid.querySelector<HTMLElement>(":scope > .divider");
+    const childId = grid.dataset.split;
+    if (childId && handle) children.set(childId, target(childId, grid, handle));
+  }
+  if (!children.size) return paint;
+  const visit = (node: LayoutNode) => {
+    if (node.kind === "pane") return;
+    children.get(node.id)?.(node.ratio);
+    visit(node.a);
+    visit(node.b);
+  };
+  return (value: number) => {
+    paint(value);
+    visit(fitted.preview(id, value));
+  };
+}
+
 const Divider = memo(function Divider({
   splitId,
+  fitted,
   dir,
   ratio,
   hidden = false,
@@ -1743,6 +1798,7 @@ const Divider = memo(function Divider({
   onEdgeClose,
 }: {
   splitId: string;
+  fitted: ReturnType<typeof fitStage>;
   dir: "row" | "col";
   ratio: number;
   hidden?: boolean;
@@ -1751,6 +1807,7 @@ const Divider = memo(function Divider({
   onEdgeClose?: (which: "a" | "b") => void;
 }) {
   const api = useShell();
+  const limits = fitted.limits.get(splitId);
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const fallbackVertical = (axisOverride ?? dir) === "row";
@@ -1762,9 +1819,7 @@ const Divider = memo(function Divider({
     pointerType: string;
     bounds: DOMRect;
     vertical: boolean;
-    split: HTMLElement;
-    grp: HTMLElement | null;
-    ratioVar: string;
+    paint: (value: number) => void;
     el: HTMLDivElement;
     ratio: number | null;
     paintedRatio: number | null;
@@ -1830,10 +1885,7 @@ const Divider = memo(function Divider({
       // Ignore capture release errors on detached elements
     }
     if (shouldCommit && current.ratio !== null && current.ratio !== current.paintedRatio) {
-      current.split.style.setProperty("--a", `${current.ratio}fr`);
-      current.split.style.setProperty("--b", `${1 - current.ratio}fr`);
-      current.grp?.style.setProperty(current.ratioVar, String(current.ratio));
-      current.el.setAttribute("aria-valuenow", String(Math.round(current.ratio * 100)));
+      current.paint(current.ratio);
     }
     current.endShellResize();
     const pendingClose = snapCloseRef.current;
@@ -1848,10 +1900,7 @@ const Divider = memo(function Divider({
     if (shouldCommit && current.ratio !== null) {
       commit(current.ratio);
     } else if (!shouldCommit) {
-      current.split.style.setProperty("--a", `${ratio}fr`);
-      current.split.style.setProperty("--b", `${1 - ratio}fr`);
-      current.grp?.style.setProperty(current.ratioVar, String(ratio));
-      current.el.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+      current.paint(ratio);
     }
   };
   const snapLabel =
@@ -1899,6 +1948,9 @@ const Divider = memo(function Divider({
           // Synthetic pointer events in tests may not have an active pointer id
         }
         const isVert = alongX();
+        const start = isVert ? e.clientX : e.clientY;
+        const grip = el.getBoundingClientRect();
+        const gap = isVert ? grip.width : grip.height;
         setVertical(isVert);
         const paintRatio = () => {
           const current = drag.current;
@@ -1906,12 +1958,8 @@ const Divider = memo(function Divider({
           current.rafId = null;
           const next = current.ratio;
           if (next === null) return;
-          if (current.paintedRatio !== null && Math.abs(next - current.paintedRatio) < 0.0005) return;
           current.paintedRatio = next;
-          current.split.style.setProperty("--a", `${next}fr`);
-          current.split.style.setProperty("--b", `${1 - next}fr`);
-          current.grp?.style.setProperty(current.ratioVar, String(next));
-          current.el.setAttribute("aria-valuenow", String(Math.round(next * 100)));
+          current.paint(next);
         };
         const onWindowMove = (ev: PointerEvent) => {
           const current = drag.current;
@@ -1936,7 +1984,16 @@ const Divider = memo(function Divider({
             setSnapClose(nextSnap);
             if (nextSnap) triggerHaptic(api.platform, api.ui, "light");
           }
-          const next = clampSplitRatio(raw, span / getActiveCssZoom(), mobilePair);
+          // The hit area extends beyond the visible grip. Keep the original
+          // grab point, using only the space shared by the two grid tracks.
+          const delta = (isV ? ev.clientX : ev.clientY) - start;
+          const available = span - gap;
+          const next = clampSplitRatio(
+            available > 0 ? ratio + delta / available : ratio,
+            available / getActiveCssZoom(),
+            mobilePair,
+            limits,
+          );
           current.ratio = next;
           if (typeof requestAnimationFrame !== "function") {
             paintRatio();
@@ -1977,9 +2034,7 @@ const Divider = memo(function Divider({
           pointerType: e.pointerType,
           bounds: split.getBoundingClientRect(),
           vertical: isVert,
-          split,
-          grp: split.closest<HTMLElement>(".grp"),
-          ratioVar: splitRatioVar(splitId),
+          paint: dividerPainter(splitId, split, el, fitted),
           el,
           ratio: null,
           paintedRatio: null,
@@ -2023,7 +2078,7 @@ const Divider = memo(function Divider({
                 : null;
         if (f === null) return;
         e.preventDefault();
-        commit(clampSplitRatio(f, r ? (x ? r.width : r.height) : 800, mobilePair));
+        commit(clampSplitRatio(f, r ? (x ? r.width : r.height) / getActiveCssZoom() : 800, mobilePair, limits));
       }}
     >
       <span className="divider-grip" aria-hidden="true" />
@@ -2775,7 +2830,9 @@ function SplitPaneStart({ dest, paneId, focused }: { dest: DestDef; paneId: stri
             })}
           </fieldset>
         ) : null}
-        <span className="split-pane-hint">{t("shell.dropTabHere")}</span>
+        <span className="split-pane-hint">
+          <span>{t("shell.dropTabHere")}</span>
+        </span>
       </div>
     </div>
   );

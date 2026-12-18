@@ -20,7 +20,19 @@
   text-align: center;
   color: var(--secondary);
   min-width: 0;
-  animation: es-enter 320ms var(--es-ease) both;
+  /* Background windows pause keyframes. Keep actions readable even when
+     the first rendered frame is also the last one before suspension. */
+  transition:
+    opacity var(--motion-surface) var(--es-ease),
+    transform var(--motion-surface) var(--es-ease);
+  @starting-style {
+    opacity: 0.84;
+    transform: translateY(7px) scale(0.99);
+  }
+}
+
+:root:is([data-page-hidden="true"], [data-window-inactive="true"]) .es {
+  transition: none;
 }
 
 :root[data-appearance="dark"] .es {
@@ -251,7 +263,7 @@
   inset: 0;
   pointer-events: none;
   background: radial-gradient(
-    420px 260px at 50% 44%,
+    min(420px, 66%) min(260px, 58%) at 50% 44%,
     color-mix(in srgb, var(--es-accent) 6%, transparent) 0%,
     transparent 74%
   );
@@ -668,17 +680,6 @@
   .es-rail .es-art {
     width: 108px;
     height: 81px;
-  }
-}
-
-@keyframes es-enter {
-  from {
-    opacity: 0;
-    transform: translateY(7px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: none;
   }
 }
 

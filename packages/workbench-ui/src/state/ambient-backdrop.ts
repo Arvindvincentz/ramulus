@@ -53,6 +53,10 @@ export function defaultBackdropOpacity(native: boolean): number {
 const DB_NAME = "ramulus-workbench-backdrop-v1";
 const STORE_NAME = "wallpaper";
 const RECORD_KEY = "main";
+// Only an invalidation token crosses documents. The image stays in IndexedDB.
+const REVISION_KEY = "ramulus.workbench.backdrop.revision";
+let photoRevision: string | null = null;
+let readGeneration = 0;
 
 // Undefined until the first local read, null when no photo is stored.
 let memWallpaper: Blob | null | undefined;
@@ -72,17 +76,54 @@ function publishPhoto(blob: Blob | null, decodedUrl?: string): void {
   for (const listener of listeners) listener();
 }
 
-// The canvas, settings thumbnail and live preview share one read and one decoded image.
-function subscribePhoto(listener: () => void): () => void {
-  listeners.add(listener);
-  if (listeners.size === 1) {
+function announcePhotoChange(): void {
+  try {
+    const revision = crypto.getRandomValues(new Uint32Array(2)).join("-");
+    localStorage.setItem(REVISION_KEY, revision);
+    photoRevision = revision;
+  } catch {
+    // Storage can be unavailable even when IndexedDB works.
+  }
+}
+
+function refreshPhoto(): void {
+  try {
+    const revision = localStorage.getItem(REVISION_KEY);
+    if (revision !== photoRevision) {
+      photoRevision = revision;
+      readGeneration++;
+      memWallpaper = undefined;
+      if (photoUrl) URL.revokeObjectURL(photoUrl);
+      photoUrl = undefined;
+      for (const listener of listeners) listener();
+    }
+  } catch {
+    // A session-only image is still usable without local storage.
+  }
+  if (photoUrl === undefined) {
     void loadWorkbenchCustomBackdrop().then((blob) => {
       if (photoUrl === undefined && listeners.size && blob === memWallpaper) publishPhoto(blob);
     });
   }
+}
+
+function onPhotoStorage(event: StorageEvent): void {
+  if (event.key === REVISION_KEY || event.key === null) refreshPhoto();
+}
+
+// The canvas, settings thumbnail and live preview share one read and one decoded image.
+function subscribePhoto(listener: () => void): () => void {
+  listeners.add(listener);
+  if (listeners.size === 1) {
+    window.addEventListener("storage", onPhotoStorage);
+    window.addEventListener("pageshow", refreshPhoto);
+    refreshPhoto();
+  }
   return () => {
     listeners.delete(listener);
     if (!listeners.size) {
+      window.removeEventListener("storage", onPhotoStorage);
+      window.removeEventListener("pageshow", refreshPhoto);
       if (photoUrl) URL.revokeObjectURL(photoUrl);
       photoUrl = undefined;
     }
@@ -156,6 +197,7 @@ export async function saveWorkbenchCustomBackdrop(blob: Blob): Promise<boolean> 
     image.src = url;
     await image.decode();
     const persisted = await writePhoto(blob);
+    if (persisted) announcePhotoChange();
     publishPhoto(blob, url);
     return persisted;
   } catch (error) {
@@ -166,6 +208,7 @@ export async function saveWorkbenchCustomBackdrop(blob: Blob): Promise<boolean> 
 
 export async function loadWorkbenchCustomBackdrop(): Promise<Blob | null> {
   if (memWallpaper !== undefined) return memWallpaper;
+  const generation = readGeneration;
   const db = await openBackdropDb();
   const loaded = db
     ? await new Promise<Blob | null>((resolve) => {
@@ -180,12 +223,12 @@ export async function loadWorkbenchCustomBackdrop(): Promise<Blob | null> {
       })
     : null;
   // A completed save or removal takes precedence over an earlier read.
-  if (memWallpaper === undefined) memWallpaper = loaded;
-  return memWallpaper;
+  if (generation === readGeneration && memWallpaper === undefined) memWallpaper = loaded;
+  return memWallpaper ?? null;
 }
 
 export async function clearWorkbenchCustomBackdrop(): Promise<void> {
-  await writePhoto(null);
+  if (await writePhoto(null)) announcePhotoChange();
   publishPhoto(null);
 }
 

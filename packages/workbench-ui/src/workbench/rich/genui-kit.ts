@@ -10,6 +10,12 @@ import type { GenuiLib, GenuiSurfaceDocument } from "@ramulus/core";
 
 import { ICON_PATHS } from "../../icon-paths.ts";
 import { standaloneClipboardCopy } from "../../platform-io.ts";
+import {
+  defaultGlassForAppearance,
+  GLASS_DARK_DEFAULT,
+  GLASS_DEFAULT,
+  resolveFollowedStageGlass,
+} from "../../theme-chrome.ts";
 import { transpileGenuiJsxScript } from "./react-sandbox.ts";
 
 export const GENUI_OFFLINE_CSP =
@@ -215,9 +221,9 @@ const LIGHT_DEFAULTS: Record<string, string> = {
   "--elevation-raised": "0 1px 3px rgba(22,35,43,0.05)",
   "--elevation-overlay": "0 2px 6px rgba(22,35,43,0.06), 0 14px 36px -4px rgba(22,35,43,0.10)",
   "--elevation-sheet": "0 -2px 8px rgba(22,35,43,0.055), 0 -14px 38px -6px rgba(22,35,43,0.14)",
-  "--tl": "0.3",
+  "--tl": String(GLASS_DEFAULT / 100),
   "--tl-curve": "calc(var(--tl) * (2 - var(--tl)))",
-  "--glass-surface": "0.3",
+  "--glass-surface": String(GLASS_DEFAULT / 100),
   "--glass-surface-curve": "calc(var(--glass-surface) * (2 - var(--glass-surface)))",
   "--glass-chrome": "color-mix(in srgb, var(--sidebar) calc(100% - var(--tl-curve) * 100%), transparent)",
   "--glass-sheen": "color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 8%), transparent)",
@@ -247,7 +253,7 @@ const LIGHT_DEFAULTS: Record<string, string> = {
     "linear-gradient(180deg, color-mix(in srgb, #ffffff 82%, var(--selection)) 0%, color-mix(in srgb, var(--selection) 64%, var(--raised)) 100%)",
   "--glass-lens-shadow":
     "0 1px 5px -1px color-mix(in srgb, #121c17 13%, transparent), inset 0 1px 0 color-mix(in srgb, #ffffff 90%, transparent), inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 16%, transparent)",
-  "--stage-tl": "0.1",
+  "--stage-tl": String(resolveFollowedStageGlass(GLASS_DEFAULT, GLASS_DARK_DEFAULT, "light") / 100),
   "--stage-tl-curve": "calc(var(--stage-tl) * (2 - var(--stage-tl)))",
   "--stage-fill": "var(--surface)",
   "--stage-border": "color-mix(in oklab, var(--border) 90%, transparent)",
@@ -294,9 +300,9 @@ const DARK_DEFAULTS: Record<string, string> = {
   "--elevation-raised": "0 1px 3px rgba(0,0,0,0.28)",
   "--elevation-overlay": "0 2px 8px rgba(0,0,0,0.34), 0 16px 40px -4px rgba(0,0,0,0.48)",
   "--elevation-sheet": "0 -2px 10px rgba(0,0,0,0.28), 0 -16px 42px -6px rgba(0,0,0,0.54)",
-  "--tl": "0.1",
+  "--tl": String(GLASS_DARK_DEFAULT / 100),
   "--tl-curve": "calc(var(--tl) * (2 - var(--tl)))",
-  "--glass-surface": "0.1",
+  "--glass-surface": String(GLASS_DARK_DEFAULT / 100),
   "--glass-surface-curve": "calc(var(--glass-surface) * (2 - var(--glass-surface)))",
   "--glass-chrome": "color-mix(in srgb, var(--sidebar) calc(100% - var(--tl-curve) * 100%), transparent)",
   "--glass-sheen": "color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 2.2%), transparent)",
@@ -325,7 +331,7 @@ const DARK_DEFAULTS: Record<string, string> = {
     "linear-gradient(180deg, color-mix(in srgb, #ffffff 14%, var(--selection)) 0%, color-mix(in srgb, var(--selection) 78%, var(--raised)) 100%)",
   "--glass-lens-shadow":
     "0 2px 8px -2px #00000062, inset 0 1px 0 color-mix(in srgb, #ffffff 22%, transparent), inset 0 0 0 1px color-mix(in srgb, #ffffff 10%, transparent)",
-  "--stage-tl": "0.05",
+  "--stage-tl": String(resolveFollowedStageGlass(GLASS_DEFAULT, GLASS_DARK_DEFAULT, "dark") / 100),
   "--stage-tl-curve": "calc(var(--stage-tl) * (2 - var(--stage-tl)))",
   "--stage-fill": "var(--surface)",
   "--stage-border": "color-mix(in oklab, #ffffff 7%, var(--border))",
@@ -393,7 +399,8 @@ export function readRamulusVisualSnapshot(opts?: {
   const appearance: "light" | "dark" = opts?.appearance ?? (root?.dataset.appearance === "dark" ? "dark" : "light");
   const palette = root?.dataset.theme || "neutral";
   const density = root?.dataset.density || "standard";
-  const glass = root?.dataset.glass || "on";
+  const backdropActive = root?.dataset.backdropActive === "true";
+  const nativeTranslucency = root?.hasAttribute("data-native-translucency") ?? false;
   const stageGlass = root?.dataset.stageGlass || "on";
   const themeTransition = root?.dataset.themeTransition || "";
   const tier = root?.dataset.tier || "wide";
@@ -405,11 +412,11 @@ export function readRamulusVisualSnapshot(opts?: {
       ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
       : false;
   const reducedTransparency =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-reduced-transparency: reduce)").matches
-      : false;
+    root?.dataset.nativeReducedTransparency === "true" ||
+    !!globalThis.matchMedia?.("(prefers-reduced-transparency: reduce)")?.matches;
+  const glass = reducedTransparency ? "off" : root?.dataset.glass || "on";
   const styleSig = root?.style?.cssText ?? "";
-  const cacheKey = `${appearance}|${palette}|${density}|${glass}|${stageGlass}|${themeTransition}|${tier}|${fontSmoothing}|${codeLigatures}|${locale}|${reducedMotion ? 1 : 0}|${reducedTransparency ? 1 : 0}|${styleSig}`;
+  const cacheKey = `${appearance}|${palette}|${density}|${glass}|${stageGlass}|${backdropActive}|${nativeTranslucency}|${themeTransition}|${tier}|${fontSmoothing}|${codeLigatures}|${locale}|${reducedMotion ? 1 : 0}|${reducedTransparency ? 1 : 0}|${styleSig}`;
   if (cachedVisualSnapshot && cachedVisualSnapshotKey === cacheKey) {
     return cachedVisualSnapshot;
   }
@@ -424,7 +431,7 @@ export function readRamulusVisualSnapshot(opts?: {
     if (val) tokens[name] = val;
   }
 
-  if (glass === "off" || reducedTransparency) {
+  if (glass === "off") {
     tokens["--tl"] = "0";
     tokens["--tl-curve"] = "0";
     tokens["--glass-surface"] = "0";
@@ -434,6 +441,8 @@ export function readRamulusVisualSnapshot(opts?: {
     tokens["--glass-veil-blur"] = "none";
     tokens["--glass-tip-blur"] = "none";
     tokens["--glass-pop"] = "var(--raised)";
+    tokens["--glass-chrome"] = "var(--sidebar)";
+    tokens["--glass-bnav"] = "var(--raised)";
     tokens["--glass-dialog"] = "var(--raised)";
     tokens["--glass-sheet"] = "var(--sidebar)";
     tokens["--glass-sheen-pop"] = "linear-gradient(transparent, transparent)";
@@ -483,11 +492,11 @@ export function readRamulusVisualSnapshot(opts?: {
 
   const rawGlassSurface = Number.parseFloat(tokens["--glass-surface"] ?? "");
   const glassSurface =
-    glass === "off" || reducedTransparency
+    glass === "off"
       ? 0
       : Number.isFinite(rawGlassSurface)
         ? Math.min(1, Math.max(0, rawGlassSurface))
-        : 0.3;
+        : defaultGlassForAppearance(appearance) / 100;
 
   const snapshot: RamulusVisualSnapshot = {
     palette,
@@ -551,6 +560,10 @@ function startThemeWatcher(): void {
       "data-appearance",
       "data-density",
       "data-glass",
+      "data-stage-glass",
+      "data-backdrop-active",
+      "data-native-translucency",
+      "data-native-reduced-transparency",
       "data-theme-transition",
       "data-tier",
       "data-font-smoothing",

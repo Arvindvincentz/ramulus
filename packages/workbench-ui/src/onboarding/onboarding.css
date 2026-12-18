@@ -1450,7 +1450,7 @@
 
 /* Desktop Miniature Window Preview */
 .ob-pv-frame {
-  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 30%) * 0.72), transparent);
+  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 50%) * 0.72), transparent);
   display: grid;
   grid-template-columns: 32px 104px minmax(0, 1fr);
   min-height: 224px;
@@ -1689,7 +1689,7 @@
 
 /* Tablet Miniature Preview */
 .ob-pv-tablet {
-  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 30%) * 0.72), transparent);
+  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 50%) * 0.72), transparent);
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr);
   min-height: 214px;
@@ -1867,7 +1867,7 @@
   padding: 5px 8px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
-  background: color-mix(in srgb, var(--raised) calc(100% - var(--ob-glass-pct, 30%) * 0.4), transparent);
+  background: color-mix(in srgb, var(--raised) calc(100% - var(--ob-glass-pct, 50%) * 0.4), transparent);
 }
 
 .ob-pv-p-bnav span {
@@ -2575,7 +2575,7 @@
 
 /* Interactive Live Rail Layout Preview */
 .ob-rpv-frame {
-  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 30%) * 0.72), transparent);
+  --pv-chrome-bg: color-mix(in srgb, var(--sidebar) calc(100% - var(--ob-glass-pct, 50%) * 0.72), transparent);
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr);
   min-height: 296px;

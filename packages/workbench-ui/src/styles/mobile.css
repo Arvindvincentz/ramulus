@@ -159,13 +159,16 @@
   background: var(--sidebar);
 }
 
+/* Keep the canvas tint continuous behind both panes and the divider. */
+:root:is([data-backdrop-active="true"], [data-native-translucency]) .app[data-tier="mobile"] .grp[data-mobile-pair] {
+  background: transparent;
+}
+
 .app[data-tier="mobile"] .pane.is-mobile-pair {
   border: 1px solid var(--stage-border);
   border-radius: var(--radius-control);
   background: var(--stage-fill);
-  box-shadow:
-    var(--stage-shadow),
-    inset 0 1px 0 var(--stage-rim);
+  box-shadow: var(--stage-shadow);
 }
 
 .app[data-tier="mobile"] .pane.is-mobile-pair[data-focus="true"] {
@@ -5181,6 +5184,27 @@ button.mob-title-btn:active {
     padding-top: calc(var(--mob-top-total) + 4px);
     padding-bottom: calc(var(--mob-bnav-h) + var(--sab-eff) + 16px);
     gap: 5px;
+  }
+  /* Keep the first action above the floating navigation in landscape. */
+  .mob-hub-scroll > .ptr-content .es-stage {
+    padding-block: var(--space-3);
+    & .es-inner {
+      flex-direction: row;
+      gap: var(--space-3);
+    }
+    & .es-art {
+      width: 132px;
+      height: 99px;
+      margin: 0;
+    }
+    & .es-acts {
+      margin-top: var(--space-3);
+    }
+  }
+  @media (max-width: 520px) {
+    .mob-hub-scroll > .ptr-content .es-stage .es-art {
+      display: none;
+    }
   }
   .app[data-tier="mobile"] .mob-welcome-banner {
     padding: 5px 10px;

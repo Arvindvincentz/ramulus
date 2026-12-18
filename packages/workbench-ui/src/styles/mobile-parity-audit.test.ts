@@ -66,13 +66,52 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
       preview.indexOf(".disp-prev-wrap {"),
       preview.indexOf(".set-row.set-row-backdrop {"),
     );
+    expect(miniature).toContain("background: var(--mob-glass-bg, var(--glass-bnav))");
+    expect(miniature).toContain("background: var(--glass-sheen-pop), var(--glass-pop)");
+    const mobile = readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8");
+    expect(mobile).toMatch(
+      /:root:is\(\[data-backdrop-active="true"\], \[data-native-translucency\]\)\s+\.app\[data-tier="mobile"\] \.grp\[data-mobile-pair\]\s*\{\s*background: transparent;/,
+    );
     expect(miniature).toContain(".disp-prev-pop {");
     expect(miniature).not.toContain("backdrop-filter:");
     expect(preview).toMatch(/\.disp-prev-win::before\s*\{[^}]*var\(--glass-chrome\)/);
     expect(preview).toMatch(/\.disp-prev-pane\s*\{[^}]*background: var\(--stage-fill\)/);
+    expect(miniature).not.toMatch(/\.disp-prev-pane\s*\{[^}]*transition:[^;]*background/);
+    expect(preview).toMatch(/\.glass-label::before\s*\{[^}]*content: attr\(data-reserve\);[^}]*visibility: hidden/);
     expect(shell).toMatch(
       /(?:^|\})\s*\.stage\s*>\s*\[data-mode-layer\]\[data-stage-active="false"\]\s*\{[^}]*content-visibility: hidden;[^}]*opacity: 0;/,
     );
+  });
+
+  it("keeps the window tint between rounded panes and paints each stage edge once", () => {
+    const shell = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
+    expect(shell).toMatch(
+      /:not\(\[data-settings="on"\]\):has\([^)]*\[data-stage-active="true"\] > \[data-split-layout\]\)::before\s*\{[^}]*background: transparent/,
+    );
+    expect(shell).toMatch(/\.pane-slot > \.pane-tint\s*\{[^}]*overflow: clip/);
+    expect(shell).toMatch(/\.pane-tint::before\s*\{[^}]*var\(--stage-fill\)[^}]*var\(--glass-chrome\)/);
+    expect(shell).not.toMatch(/\.pane-tint(?:::before)?\s*\{[^}]*clip-path:/);
+    expect(shell).toMatch(/grid-area: 1 \/ 2 \/ 2 \/ 3;\s*background: var\(--glass-chrome\)/);
+    expect(shell).toMatch(/\.split-col::before\s*\{\s*grid-area: 2 \/ 1 \/ 3 \/ 2/);
+    for (const file of ["shell", "settings", "settings-pages", "mobile"]) {
+      expect(readFileSync(resolve(STYLES_DIR, `${file}.css`), "utf8")).not.toMatch(
+        /var\(--stage-shadow\),\s*inset 0 1px 0 var\(--stage-rim\)/,
+      );
+    }
+  });
+
+  it("keeps empty-state actions visible when background windows pause animations", () => {
+    const empty = readFileSync(resolve(STYLES_DIR, "empty-state.css"), "utf8");
+    const shell = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
+    for (const [css, selector] of [
+      [empty, ".es"],
+      [shell, ".split-pane-start-inner"],
+    ] as const) {
+      const rule = css.slice(css.indexOf(`${selector} {`)).split("\n}")[0];
+      expect(rule).not.toContain("animation:");
+      expect(rule).toMatch(/@starting-style\s*\{\s*opacity: 0\.[1-9]/);
+      expect(css).toContain(`[data-window-inactive="true"]) ${selector} {\n  transition: none;`);
+    }
   });
 
   it("keeps PALETTE_CHROME_COLORS SSOT in exact hex sync with styles/palettes.css", () => {
@@ -329,13 +368,14 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     }
   });
 
-  it("defaults both appearances to 30% and preserves saved values including opaque", () => {
+  it("defaults both appearances to 50% and preserves saved values including opaque", () => {
     const cases = [
-      { prefs: { appearance: "dark" }, expected: "0.3" },
-      { prefs: { appearance: "dark", glass: 45 }, expected: String(DEFAULT_DARK_SURFACE_GLASS) },
+      { prefs: { appearance: "dark" }, expected: "0.5" },
+      { prefs: { appearance: "dark", glass: 45 }, expected: "0.45" },
+      { prefs: { appearance: "dark", glass: 75 }, expected: String(DEFAULT_DARK_SURFACE_GLASS) },
       { prefs: { appearance: "dark", glass: 0 }, expected: "0" },
       { prefs: { appearance: "dark", glass: 45, darkGlass: 25 }, expected: "0.25" },
-      { prefs: { appearance: "light" }, expected: "0.3" },
+      { prefs: { appearance: "light" }, expected: "0.5" },
       { prefs: { appearance: "light", glass: 30 }, expected: "0.3" },
     ];
     for (const c of cases) {
@@ -350,12 +390,29 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     }
   });
 
+  it.each([
+    [390, 844],
+    [860, 430],
+  ])("ignores a hidden stage override at %i × %i before mount", (innerWidth, innerHeight) => {
+    const root = document.createElement("html");
+    runInNewContext(generateWorkbenchBootScript(), {
+      document: { documentElement: root, querySelector: () => null },
+      window: { innerWidth, innerHeight, matchMedia: () => ({ matches: false }) },
+      localStorage: {
+        getItem: () => JSON.stringify({ state: { prefs: { glass: 0, stageGlass: 85, backdrop: "custom" } } }),
+      },
+      navigator: { language: "en" },
+    });
+    expect(root.dataset.backdropActive).toBeUndefined();
+    expect(root.dataset.stageGlass).toBe("off");
+  });
+
   it("hydrates center-stage follow/override translucency and stageScale cleanly before first paint", () => {
     const cases = [
-      // Follow master translucency at gentle ratio (Light 30% -> 10%, Dark 10% -> 5%, 0% -> 0%)
+      // Follow master translucency at gentle ratio (Light 30% -> 15%, Dark 10% -> 5%, 0% -> 0%)
       {
         prefs: { appearance: "light", glass: 30 },
-        stageTl: "0.1",
+        stageTl: "0.15",
         stageOff: undefined,
         stageScale: "1",
       },

@@ -4345,6 +4345,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "set.appearance.modeSub": "システムの外観に合わせるか、ライトモードまたはダークモードに固定します。",
   "set.appearance.window": "ウィンドウ",
   "set.appearance.glassSub": "ウィンドウとステージの背後にデスクトップをうっすら透過させます。0% で不透明になります。",
+  "set.appearance.frameGlassSub": "ウィンドウ枠の透明度を調整します。ステージの透明度は個別に設定できます。",
   "set.appearance.surfaceGlassSub":
     "メニューやフローティングパネルの背後の透け具合を調整します。0% で不透明になります。",
   "set.appearance.stageSurfaceGlassSub":
@@ -4372,11 +4373,12 @@ export const ja: Record<keyof typeof zhCN, string> = {
     "サイドバーのサイズを保ったまま、中央ワークスペースと本文コンテンツのみを拡大・縮小します。",
   "set.appearance.previewAria":
     "ウィンドウの透過度、中央ステージの質感、コンテンツの倍率、およびオーバーレイの視認性のライブプレビュー",
-  "set.appearance.previewChrome": "ウィンドウ {pct}%",
-  "set.appearance.previewGlass": "ガラス {pct}%",
-  "set.appearance.previewStageFollow": "ステージ {pct}% · 自動",
-  "set.appearance.previewStageCustom": "ステージ {pct}% · カスタム",
-  "set.appearance.previewScale": "アプリ {zoom}% · ステージ {stage}%",
+  "set.appearance.previewChrome": "ウィンドウの透明度 {pct}%",
+  "set.appearance.previewGlass": "透明度 {pct}%",
+  "set.appearance.previewStageFollow": "ステージの透明度 {pct}% · 自動",
+  "set.appearance.previewStageCustom": "ステージの透明度 {pct}% · カスタム",
+  "set.appearance.previewScale": "拡大率 · アプリ {zoom}% · ステージ {stage}%",
+  "set.appearance.previewZoom": "拡大率 {zoom}%",
   "set.appearance.previewOverlayToggle": "オーバーレイ確認",
   "set.appearance.previewWorkspace": "workspace",
   "set.appearance.previewTabActive": "スレッド",

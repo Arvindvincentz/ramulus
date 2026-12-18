@@ -32,6 +32,7 @@ import {
   GENUI_OFFLINE_CSP,
   inferGenuiLibs,
   readRamulusVisualSnapshot,
+  subscribeRamulusVisualTheme,
 } from "./genui-kit.ts";
 import { loadOfflineGenuiLibs } from "./genui-libs.ts";
 import { patchGenuiSurfaceState, readGenuiSurfaceState, resetGenuiSurfaceStateStoreForTests } from "./genui-state.ts";
@@ -97,6 +98,43 @@ function renderInWorkbench(ui: React.ReactNode, client = createFixtureClient({ s
 }
 
 describe("ramulus-genui Workbench rendering, live theme kit, security invariants & bridge", () => {
+  it.each(["light", "dark"] as const)("uses Workbench defaults before %s CSS is ready", (appearance) => {
+    const snapshot = readRamulusVisualSnapshot({ appearance });
+    expect(snapshot.glassSurface).toBe(0.5);
+    expect(snapshot.tokens["--stage-tl"]).toBe("0.3");
+  });
+
+  it("updates embedded cards when native transparency or the backdrop changes without inline style edits", async () => {
+    const root = document.documentElement;
+    const notify = vi.fn();
+    const unsubscribe = subscribeRamulusVisualTheme(notify);
+    try {
+      const initial = readRamulusVisualSnapshot();
+      root.dataset.backdropActive = "true";
+      expect(readRamulusVisualSnapshot()).not.toBe(initial);
+      await waitFor(() => expect(notify).toHaveBeenCalled());
+      root.dataset.nativeReducedTransparency = "true";
+      await waitFor(() =>
+        expect(notify).toHaveBeenLastCalledWith(
+          expect.objectContaining({ glass: "off", glassSurface: 0, reducedTransparency: true }),
+        ),
+      );
+      const solid = readRamulusVisualSnapshot();
+      expect(solid.tokens["--stage-tl"]).toBe("0");
+      expect(solid.tokens["--glass-bnav"]).toBe("var(--raised)");
+      delete root.dataset.nativeReducedTransparency;
+      await waitFor(() =>
+        expect(notify).toHaveBeenLastCalledWith(
+          expect.objectContaining({ glassSurface: 0.5, reducedTransparency: false }),
+        ),
+      );
+    } finally {
+      unsubscribe();
+      delete root.dataset.nativeReducedTransparency;
+      delete root.dataset.backdropActive;
+    }
+  });
+
   it("builds strict offline byte-0 CSP srcDoc with native Ramulus tokens, .rm-* kit, and window.ramulus bridge", () => {
     document.documentElement.dataset.theme = "ramulus";
     document.documentElement.dataset.appearance = "dark";

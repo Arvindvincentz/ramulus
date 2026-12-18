@@ -418,7 +418,9 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       mockRect(dividerEl, { left: 497, top: 0, width: 6, height: 700 });
       const setPropSpy = vi.spyOn(splitEl.style, "setProperty");
 
-      fireEvent.pointerDown(dividerEl, { pointerId: 19, pointerType: "mouse", button: 0, clientX: 500, clientY: 300 });
+      // Grab the extended hit area 8px left of center. The first movement
+      // must not pull the divider back toward the pointer.
+      fireEvent.pointerDown(dividerEl, { pointerId: 19, pointerType: "mouse", button: 0, clientX: 492, clientY: 300 });
       expect(isShellResizing()).toBe(true);
       setPropSpy.mockClear();
       // Dispatch 5 rapid pointermoves before a single rAF ticks -> 0 synchronous CSS writes!
@@ -426,19 +428,20 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
         fireEvent.pointerMove(window, { pointerId: 19, pointerType: "mouse", buttons: 1, clientX: x, clientY: 300 });
       }
       expect(setPropSpy).not.toHaveBeenCalled();
-      // Flush 1 animation frame -> paints latest ratio (0.62) in a single coalesced pass!
+      // Only the two pane tracks share the pointer delta. The grip stays 6px wide.
       act(() => {
         flushRaf();
       });
-      expect(setPropSpy).toHaveBeenCalledWith("--a", "0.62fr");
-      expect(setPropSpy).toHaveBeenCalledWith("--b", `${1 - 0.62}fr`);
+      const preview = 0.5 + (620 - 492) / 994;
+      expect(setPropSpy).toHaveBeenCalledWith("--a", `${preview}fr`);
+      expect(setPropSpy).toHaveBeenCalledWith("--b", `${1 - preview}fr`);
       expect(setPropSpy).toHaveBeenCalledTimes(2);
 
       // Final pointermove followed immediately by pointerup (without waiting for rAF) commits cleanly!
       fireEvent.pointerMove(window, { pointerId: 19, pointerType: "mouse", buttons: 1, clientX: 650, clientY: 300 });
       fireEvent.pointerUp(window, { pointerId: 19, pointerType: "mouse", clientX: 650, clientY: 300 });
       expect(isShellResizing()).toBe(false);
-      expect(splitEl.style.getPropertyValue("--a")).toBe("0.65fr");
+      expect(splitEl.style.getPropertyValue("--a")).toBe(`${0.5 + (650 - 492) / 994}fr`);
     } finally {
       vi.stubGlobal("requestAnimationFrame", origRaf);
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
@@ -942,6 +945,9 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       act(() => {
         api.updateGroup((g) => splitWith(g, "term:t1", "right", "p1", (prefix) => `${prefix}-r`));
       });
+      expect(
+        document.querySelectorAll("[data-split-layout] .grp-layout .split > .pane-slot > .pane-tint"),
+      ).toHaveLength(2);
       expect(domMoves).toEqual([]);
       expect(wv.isConnected).toBe(true);
 
@@ -975,6 +981,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
         }
       }
       expect(panes(api.group().root)).toHaveLength(1);
+      expect(document.querySelector("[data-split-layout]")).toBeNull();
       expect(domMoves).toEqual([]);
       expect(wv.isConnected).toBe(true);
 

@@ -12,6 +12,7 @@ import type {
 } from "@ramulus/workbench-ui";
 import { BRAND_EMBLEM_VIEWBOX, BRAND_MARK_BRANCH_PATH, ICON_PATHS } from "@ramulus/workbench-ui/tray-icons";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, systemPreferences } from "electron";
+import { DEFAULT_WINDOW_GLASS } from "../shared/floating-theme.ts";
 import { FLOATING_PALETTES } from "./floating-palettes.ts";
 import { normalizeDesktopLocale, QUICK_ENTRY_COPY } from "./i18n.ts";
 import { validateQuickEntryShortcut } from "./preferences.ts";
@@ -207,7 +208,7 @@ export function buildQuickEntryHtml(options: {
     --ease-standard: cubic-bezier(0.2, 0, 0, 1);
     --font-sans: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 
-    --glass: 0.3;
+    --glass: ${DEFAULT_WINDOW_GLASS / 100};
     --glass-curve: calc(var(--glass) * (2 - var(--glass)));
 
     --surface-bg: var(--p-surface);
@@ -1009,7 +1010,7 @@ export function buildQuickEntryHtml(options: {
         else delete rootEl.dataset.nativeVibrancy;
 
         const glassPct = dark ? state.darkGlass : state.glass;
-        const effGlass = typeof glassPct === "number" && Number.isFinite(glassPct) ? Math.max(0, Math.min(100, glassPct)) : 30;
+        const effGlass = typeof glassPct === "number" && Number.isFinite(glassPct) ? Math.max(0, Math.min(100, glassPct)) : ${DEFAULT_WINDOW_GLASS};
         rootEl.style.setProperty("--glass", (effGlass / 100).toFixed(2));
         if (effGlass <= 0) rootEl.dataset.glass = "off";
         else delete rootEl.dataset.glass;
@@ -1691,7 +1692,7 @@ export function createQuickEntryController(options: QuickEntryControllerOptions)
   const shouldUseNativeVibrancy = (): boolean => {
     if (!isMac || nativeTheme?.prefersReducedTransparency) return false;
     const dark = Boolean(nativeTheme?.shouldUseDarkColors);
-    const activeGlass = (dark ? themeState.darkGlass : themeState.glass) ?? 30;
+    const activeGlass = (dark ? themeState.darkGlass : themeState.glass) ?? DEFAULT_WINDOW_GLASS;
     return activeGlass > 0;
   };
 

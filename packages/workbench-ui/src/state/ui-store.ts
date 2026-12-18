@@ -1440,6 +1440,9 @@ function shallowOrDeepEqual(a: unknown, b: unknown): boolean {
 }
 
 export function syncedPrefsEqual(a: Prefs, b: Prefs): boolean {
+  // Local sliders leave the portable branches untouched. Avoid rebuilding
+  // workspace and composer projections on every input event.
+  if (SYNCED_PREF_KEYS.every((key) => Object.is(a[key], b[key]))) return true;
   return shallowOrDeepEqual(extractSyncedPrefs(a, 0).data, extractSyncedPrefs(b, 0).data);
 }
 
@@ -2265,6 +2268,10 @@ export function createUiStore(
   let prevNewDraftStash = initialState.newDraftStash;
   let uiTimer: ReturnType<typeof setTimeout> | null = null;
   const dirtyKeys = new Set<PersistedKey>();
+  // A tab keeps its own layout and translucency. Only persist the individual
+  // preferences edited here, never an old copy of another tab's settings.
+  let pendingPrefs: Partial<Prefs> = {};
+
   let unsub: (() => void) | null = null;
   let attached = false;
 
@@ -2275,7 +2282,6 @@ export function createUiStore(
     }
     if (dirtyKeys.size === 0) return;
     const keysToWrite = [...dirtyKeys];
-    dirtyKeys.clear();
     const storage = safeLocalStorage();
     if (!storage) return;
     try {
@@ -2285,9 +2291,15 @@ export function createUiStore(
         ? { ...extractPersistedUiState(state), ...existing }
         : { ...extractPersistedUiState(state) };
       for (const k of keysToWrite) {
-        basePayload[k] = k === "open" ? boundOpenMap(state.open) : state[k];
+        if (k === "prefs") {
+          basePayload.prefs = { ...sanitizePrefs(existing?.prefs, state.prefs), ...pendingPrefs };
+        } else {
+          basePayload[k] = k === "open" ? boundOpenMap(state.open) : state[k];
+        }
       }
       storage.setItem(storageKey, JSON.stringify({ state: basePayload, version: PERSIST_VERSION }));
+      dirtyKeys.clear();
+      pendingPrefs = {};
     } catch {
       // Ignore quota / private-mode storage errors
     }
@@ -2326,6 +2338,14 @@ export function createUiStore(
       prevNewDraftStash = state.newDraftStash;
       newDraftStashWriter.schedule(state.newDraftStash);
     }
+    const previousPrefs = lastSeen.prefs as Prefs;
+    if (state.prefs !== previousPrefs) {
+      for (const key of Object.keys(state.prefs) as (keyof Prefs)[]) {
+        if (!Object.is(state.prefs[key], previousPrefs[key])) {
+          Object.assign(pendingPrefs, { [key]: state.prefs[key] });
+        }
+      }
+    }
     let changed = false;
     for (const k of PERSISTED_KEYS) {
       if (!Object.is(state[k], lastSeen[k])) {
@@ -2352,6 +2372,7 @@ export function createUiStore(
       // cornerFit, rail.visible, openMode, tabRows, sbw/rbw/left/right/groups/ws, computerPrefs).
       const nextPrefs: Prefs = {
         ...merged.prefs,
+        ...pendingPrefs,
         glass: cur.prefs.glass,
         darkGlass: cur.prefs.darkGlass,
         stageGlass: cur.prefs.stageGlass,
@@ -2365,7 +2386,7 @@ export function createUiStore(
         webLinks: cur.prefs.webLinks,
         tabRows: cur.prefs.tabRows,
         rail: {
-          ...merged.prefs.rail,
+          ...(pendingPrefs.rail ?? merged.prefs.rail),
           visible: cur.prefs.rail.visible,
           showGuide: cur.prefs.rail.showGuide,
         },

@@ -17,6 +17,7 @@ import {
   trayExecutorLogo,
 } from "@ramulus/workbench-ui/tray-icons";
 import { BrowserWindow, ipcMain, nativeTheme, type Rectangle, screen } from "electron";
+import { DEFAULT_WINDOW_GLASS } from "../shared/floating-theme.ts";
 import { normalizeDesktopLocale, TRAY_PANEL_COPY } from "./i18n.ts";
 
 const TRAY_PANEL_WIDTH = 368;
@@ -226,7 +227,7 @@ export function buildTrayPanelHtml(options: {
     --status-att: #9a5514;
     --status-err: #b63b40;
 
-    --glass: 0.3;
+    --glass: ${DEFAULT_WINDOW_GLASS / 100};
     --glass-curve: calc(var(--glass) * (2 - var(--glass)));
 
     --surface-bg: var(--p-surface);
@@ -291,7 +292,7 @@ export function buildTrayPanelHtml(options: {
   /* ── Six curated palettes (Dark) ── */
   :root[data-appearance="dark"] {
     color-scheme: dark;
-    --glass: 0.3;
+    --glass: ${DEFAULT_WINDOW_GLASS / 100};
     --p-surface: #18191e; --p-raised: #202229; --p-inset: #101114;
     --p-text: #edeff4; --p-secondary: #9fa5b2; --p-muted: #8c93a2;
     --p-border: #2a2d36; --p-selection: #282c36; --p-accent: #d5dae5;
@@ -1313,8 +1314,8 @@ export function buildTrayPanelHtml(options: {
         const tray = payload.tray || {};
         const activeTheme = dark ? (tray.darkTheme || tray.theme || "neutral") : (tray.theme || "neutral");
         const glassPct = dark
-          ? (typeof tray.darkGlass === "number" && Number.isFinite(tray.darkGlass) ? tray.darkGlass : 30)
-          : (typeof tray.glass === "number" && Number.isFinite(tray.glass) ? tray.glass : 30);
+          ? (typeof tray.darkGlass === "number" && Number.isFinite(tray.darkGlass) ? tray.darkGlass : ${DEFAULT_WINDOW_GLASS})
+          : (typeof tray.glass === "number" && Number.isFinite(tray.glass) ? tray.glass : ${DEFAULT_WINDOW_GLASS});
         const glass = matchMedia("(prefers-reduced-transparency: reduce)").matches ? 0 : Math.max(0, Math.min(1, glassPct / 100));
         const root = document.documentElement;
         root.dataset.appearance = dark ? "dark" : "light";
@@ -1765,7 +1766,7 @@ export function createTrayPanelController(options: TrayPanelControllerOptions): 
   const shouldUseNativeVibrancy = (): boolean => {
     if (!isMac || nativeTheme.prefersReducedTransparency) return false;
     const dark = Boolean(nativeTheme.shouldUseDarkColors);
-    const activeGlass = (dark ? trayState.darkGlass : trayState.glass) ?? 30;
+    const activeGlass = (dark ? trayState.darkGlass : trayState.glass) ?? DEFAULT_WINDOW_GLASS;
     return activeGlass > 0;
   };
 

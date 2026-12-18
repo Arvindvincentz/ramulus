@@ -65,6 +65,54 @@
     background: var(--stage-fill);
     box-shadow: 0 0 0 max(var(--vp-w), var(--vp-h)) var(--glass-chrome);
   }
+  /* A fitted split owns the whole rectangular opening. A shared rounded
+     fill here would bridge adjacent corners and tint the divider twice. */
+  &:not([data-settings="on"]):has(> .stage > [data-stage-active="true"] > [data-split-layout])::before {
+    border-radius: 0;
+    background: transparent;
+  }
+  /* Both the flat desktop layout and the touch layout have a grid slot
+     for each visible pane. Keep its tint stationary during pane reveals. */
+  [data-split-layout] .split {
+    position: relative;
+    & > .pane-slot {
+      position: relative;
+      display: flex;
+      min-width: 0;
+      min-height: 0;
+    }
+    &::before,
+    & > .pane-slot > .pane-tint {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+    }
+    /* Snap the tint clip to the same device pixels as the grid gap. A
+       clip-path antialiases fractional edges and lets the wallpaper through.
+       Clip only the tint so touch panes keep their outer focus ring. */
+    & > .pane-slot > .pane-tint {
+      display: block;
+      overflow: clip;
+    }
+    & > .pane-slot > .pane-tint::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: var(--radius-menu);
+      background: var(--stage-fill);
+      box-shadow: 0 0 0 var(--radius-menu) var(--glass-chrome);
+    }
+    /* Paint the actual grid gap behind the focus ring and drag handle. */
+    &::before {
+      grid-area: 1 / 2 / 2 / 3;
+      background: var(--glass-chrome);
+    }
+    &.split-col::before {
+      grid-area: 2 / 1 / 3 / 2;
+    }
+  }
   &[data-settings="on"]::before {
     grid-column-end: -1;
     inset: 0 calc(8px + var(--sar)) calc(8px + var(--inset-bottom)) 0;
@@ -2630,13 +2678,14 @@ img.wm {
   background: var(--stage-fill);
   border: 1px solid var(--stage-border);
   border-radius: var(--radius-menu);
-  box-shadow:
-    var(--stage-shadow),
-    inset 0 1px 0 var(--stage-rim);
+  box-shadow: var(--stage-shadow);
   will-change: transform, opacity;
 }
 .pane-slot {
   display: contents;
+}
+.pane-tint {
+  display: none;
 }
 .split {
   display: grid;
@@ -2777,9 +2826,7 @@ img.wm {
   background: var(--pane-fill, var(--stage-fill));
   border: 1px solid var(--stage-border);
   border-radius: var(--radius-menu);
-  box-shadow:
-    var(--stage-shadow),
-    inset 0 1px 0 var(--stage-rim);
+  box-shadow: var(--stage-shadow);
   overflow: clip;
   position: relative;
   transition:
@@ -2810,8 +2857,7 @@ img.wm {
   border-color: color-mix(in oklab, var(--focus) 55%, var(--border));
   box-shadow:
     0 0 0 2px color-mix(in oklab, var(--focus) 14%, transparent),
-    var(--stage-shadow),
-    inset 0 1px 0 var(--stage-rim);
+    var(--stage-shadow);
 }
 .grp[data-multi="true"] .pane[data-focus="false"] > .tabs {
   background: color-mix(in oklab, var(--sidebar) 62%, var(--stage-fill));
@@ -3542,25 +3588,26 @@ html.touch-dragging * {
   min-height: 0;
   display: flex;
   overflow: auto;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-1) var(--space-4);
+  container: split-start / size;
 }
 .split-pane-start-inner {
   width: min(100%, 260px);
   min-width: 0;
   margin: auto;
-  display: grid;
-  gap: var(--space-3);
-  animation: split-start-enter 200ms var(--ease-expo) both;
-}
-@keyframes split-start-enter {
-  from {
-    opacity: 0;
+  display: flex;
+  flex-direction: column;
+  /* Paused keyframes can strand a restored window on an invisible frame. */
+  transition:
+    opacity var(--motion-surface) var(--ease-expo),
+    transform var(--motion-surface) var(--ease-expo);
+  @starting-style {
+    opacity: 0.84;
     transform: translate3d(0, 6px, 0) scale(0.985);
   }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+}
+:root:is([data-page-hidden="true"], [data-window-inactive="true"]) .split-pane-start-inner {
+  transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
   [data-drag-armed="true"],
@@ -3571,11 +3618,9 @@ html.touch-dragging * {
   .pane,
   .tabs,
   .drop-zone,
-  .tab-ghost {
-    transition: none;
-  }
+  .tab-ghost,
   .split-pane-start-inner {
-    animation: none;
+    transition: none;
   }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -3587,6 +3632,7 @@ html.touch-dragging * {
   }
 }
 .split-pane-options {
+  flex: none;
   min-width: 0;
   margin: 0;
   padding: calc(var(--radius-menu) - var(--radius-nav) - 1px);
@@ -3599,6 +3645,36 @@ html.touch-dragging * {
   text-align: center;
   color: var(--secondary);
   font-size: var(--text-meta);
+}
+/* Give the actions priority in a short stack. Shrink the space below them
+   continuously so dropping the hint never moves the menu by half a line. */
+@container split-start (height < 240px) {
+  .split-pane-start-inner {
+    max-height: 100%;
+  }
+  .split-pane-options + .split-pane-hint {
+    container: split-hint / size;
+    flex: 0 1 calc(1lh + var(--space-3));
+    display: grid;
+    align-items: end;
+    overflow: clip;
+  }
+}
+@container split-start (height >= 240px) {
+  .split-pane-options + .split-pane-hint {
+    margin-top: var(--space-3);
+  }
+}
+@container split-hint (height < 1.9em) {
+  .split-pane-hint > span {
+    visibility: hidden;
+  }
+}
+/* Six actions share three quarters of a short pane, leaving room for the
+   separator and drop hint without a size jump as the divider moves. */
+.split-pane-options.create-menu .mi {
+  min-height: clamp(var(--ctl-h-sm), 12.5cqh, var(--row-menu));
+  padding-block: var(--space-1);
 }
 :root:is([data-tier="mobile"], [data-pointer="coarse"]) .split-pane-options .mi {
   min-height: 44px;

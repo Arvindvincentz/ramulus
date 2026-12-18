@@ -254,9 +254,9 @@
      Tier 4 (float):   popovers, menus, toasts, pills (.pop, .toast, .jump) and porcelain-crisp dialogs (.dlg) */
   --tl: 0;
   --tl-curve: calc(var(--tl) * (2 - var(--tl)));
-  --glass-surface: 0.3;
+  --glass-surface: 0.5;
   --glass-surface-curve: calc(var(--glass-surface) * (2 - var(--glass-surface)));
-  --stage-tl: 0.1;
+  --stage-tl: 0.3;
   --stage-tl-curve: calc(var(--stage-tl) * (2 - var(--stage-tl)));
   --stage-opacity: calc(100% - var(--stage-tl-curve) * 38%);
   --overlay-stage-lift: calc(var(--stage-tl-curve) * 4%);
@@ -355,8 +355,8 @@
 }
 :root[data-appearance="dark"] {
   --tl: 0;
-  --glass-surface: 0.3;
-  --stage-tl: 0.1;
+  --glass-surface: 0.5;
+  --stage-tl: 0.3;
   --stage-opacity: calc(100% - var(--stage-tl-curve) * 26%);
   --overlay-stage-lift: calc(var(--stage-tl-curve) * 3%);
   --brand-mark-fg: var(--button-text);
@@ -1160,10 +1160,10 @@ html:is([data-backdrop-active="true"], [data-native-translucency])[data-tier="mo
 :root[data-backdrop="custom"] {
   --photo-secondary: color-mix(in srgb, var(--text) 42%, var(--secondary));
 }
-/* Keep the photograph below both surfaces. Extend its edges to cover the blur radius. */
+/* Reserve the maximum blur margin once so changing blur never zooms the cover image. */
 .rm-backdrop-img {
   position: fixed;
-  inset: calc(-2 * var(--photo-blur));
+  inset: calc(-1 * var(--photo-bleed));
   z-index: 0;
   pointer-events: none;
   background-size: cover;
@@ -1180,7 +1180,7 @@ html:is([data-backdrop-active="true"], [data-native-translucency])[data-tier="mo
   content: "";
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--surface) 46%, transparent);
+  background: color-mix(in srgb, var(--surface) 28%, transparent);
 }
 .rm-backdrop-img ~ .app {
   --secondary: var(--photo-secondary);

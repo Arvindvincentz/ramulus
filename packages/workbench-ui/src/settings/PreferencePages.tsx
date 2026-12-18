@@ -46,7 +46,7 @@ import { TranslucencySlider } from "../ui/TranslucencySlider.tsx";
 import { CustomThemesSection } from "./CustomThemeStudio.tsx";
 import { PageHead, Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
 import { DesktopSettingsSection } from "./DesktopSettingsSection.tsx";
-import { DisplayAppearancePreview } from "./DisplayAppearancePreview.tsx";
+import { DisplayAppearancePreview, GlassLabel } from "./DisplayAppearancePreview.tsx";
 import { FullscreenSetting, WebAppInstallSetting } from "./WebAppSettings.tsx";
 import { WorktreeDiscoverySection } from "./WorktreeDiscoverySection.tsx";
 
@@ -329,6 +329,11 @@ export function Appearance() {
   const [saved, markSaved] = useSavedFlash();
   const backdropFileRef = useRef<HTMLInputElement>(null);
   const hasNativeTranslucency = Boolean(api.platform.window?.translucency);
+  const modeLabel = (follow: string, custom: string) => (
+    <GlassLabel reserve={isStageGlassOverridden ? follow : custom}>
+      {isStageGlassOverridden ? custom : follow}
+    </GlassLabel>
+  );
   const backdrops = hasNativeTranslucency ? NATIVE_BACKDROP_META : AMBIENT_BACKDROP_META;
   // Older macOS profiles used "palette" for the untinted system desktop.
   const selectedBackdrop = backdrops.find(({ id }) => id === prefs.backdrop)?.id ?? DEFAULT_AMBIENT_BACKDROP;
@@ -634,13 +639,14 @@ export function Appearance() {
         <Row
           setting="appearance.glass"
           title={t("appearance.glass")}
-          sub={t(
+          sub={
             isMobileTier
-              ? "set.appearance.surfaceGlassSub"
-              : api.platform.window?.translucency
-                ? "set.appearance.glassSub"
-                : "set.appearance.stageSurfaceGlassSub",
-          )}
+              ? t("set.appearance.surfaceGlassSub")
+              : modeLabel(
+                  t(hasNativeTranslucency ? "set.appearance.glassSub" : "set.appearance.stageSurfaceGlassSub"),
+                  t("set.appearance.frameGlassSub"),
+                )
+          }
           saved={saved === "glass"}
         >
           <TranslucencySlider onChange={() => markSaved("glass")} />
@@ -661,27 +667,22 @@ export function Appearance() {
           <Row
             setting="appearance.stageGlass"
             title={t("appearance.stageGlass")}
-            sub={
-              isStageGlassOverridden ? t("set.appearance.stageGlassCustomSub") : t("set.appearance.stageGlassFollowSub")
-            }
+            sub={modeLabel(t("set.appearance.stageGlassFollowSub"), t("set.appearance.stageGlassCustomSub"))}
             saved={saved === "stageGlass"}
           >
             <StageTranslucencySlider onChange={() => markSaved("stageGlass")} />
-            {isStageGlassOverridden ? (
-              <button
-                type="button"
-                className="btn xs"
-                aria-label={`${t("set.appearance.stageGlassFollowAction")} · ${t("appearance.stageGlass")}`}
-                onClick={() => {
-                  set(isDarkGlass ? { darkStageGlass: null } : { stageGlass: null });
-                  markSaved("stageGlass");
-                }}
-              >
-                {t("set.appearance.stageGlassFollowAction")}
-              </button>
-            ) : (
-              <span className="tag set-stage-follow-tag">{t("set.appearance.stageGlassFollowing")}</span>
-            )}
+            <button
+              type="button"
+              className="btn xs"
+              disabled={!isStageGlassOverridden}
+              aria-label={`${t(isStageGlassOverridden ? "set.appearance.stageGlassFollowAction" : "set.appearance.stageGlassFollowing")} · ${t("appearance.stageGlass")}`}
+              onClick={() => {
+                set(isDarkGlass ? { darkStageGlass: null } : { stageGlass: null });
+                markSaved("stageGlass");
+              }}
+            >
+              {modeLabel(t("set.appearance.stageGlassFollowing"), t("set.appearance.stageGlassFollowAction"))}
+            </button>
           </Row>
         ) : null}
         <Row
@@ -734,7 +735,7 @@ export function Appearance() {
                       >
                         {preset.id === "custom" && !customBackdropUrl ? <Icon name="camera" cls="xs" /> : null}
                       </span>
-                      <span className="backdrop-label ell">{t(preset.labelKey)}</span>
+                      <span className="backdrop-label">{t(preset.labelKey)}</span>
                     </button>
                   );
                 })}

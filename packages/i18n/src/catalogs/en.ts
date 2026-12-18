@@ -4337,6 +4337,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.appearance.modeSub": "Match your system appearance or keep light or dark mode.",
   "set.appearance.window": "Window",
   "set.appearance.glassSub": "Lets the desktop show faintly through the window and stage; 0% is opaque.",
+  "set.appearance.frameGlassSub": "Adjusts the window frame. The stage has its own translucency setting.",
   "set.appearance.surfaceGlassSub":
     "Lets content and backdrop show softly through floating bars and sheets; 0% is opaque.",
   "set.appearance.stageSurfaceGlassSub":
@@ -4363,11 +4364,12 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.appearance.stageScaleSub": "Scale only the center workspace and reading content while keeping sidebars steady.",
   "set.appearance.previewAria":
     "Live preview of window translucency, center stage material, content scale and overlay legibility",
-  "set.appearance.previewChrome": "Window {pct}%",
-  "set.appearance.previewGlass": "Glass {pct}%",
-  "set.appearance.previewStageFollow": "Stage {pct}% · Auto",
-  "set.appearance.previewStageCustom": "Stage {pct}% · Custom",
-  "set.appearance.previewScale": "App {zoom}% · Stage {stage}%",
+  "set.appearance.previewChrome": "Window translucency {pct}%",
+  "set.appearance.previewGlass": "Translucency {pct}%",
+  "set.appearance.previewStageFollow": "Stage translucency {pct}% · Auto",
+  "set.appearance.previewStageCustom": "Stage translucency {pct}% · Custom",
+  "set.appearance.previewScale": "Zoom · App {zoom}% · Stage {stage}%",
+  "set.appearance.previewZoom": "Zoom {zoom}%",
   "set.appearance.previewOverlayToggle": "Overlay check",
   "set.appearance.previewWorkspace": "workspace",
   "set.appearance.previewTabActive": "Thread",

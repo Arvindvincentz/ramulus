@@ -52,12 +52,12 @@ export const PALETTE_CHROME_COLORS: Record<BootPalette, Record<BootAppearance, P
   },
 };
 
-export const GLASS_DEFAULT = 30;
-export const GLASS_DARK_DEFAULT = 30;
+export const GLASS_DEFAULT = 50;
+export const GLASS_DARK_DEFAULT = 50;
 export const DEFAULT_SURFACE_GLASS = GLASS_DEFAULT / 100;
 export const DEFAULT_DARK_SURFACE_GLASS = GLASS_DARK_DEFAULT / 100;
 /** Subtle follow ratio applied when stage translucency follows the master translucency slider (`stageGlass === null`). */
-export const STAGE_GLASS_FOLLOW_RATIO = 0.35;
+export const STAGE_GLASS_FOLLOW_RATIO = 0.55;
 export const STAGE_SCALE_MIN = 0.75;
 export const STAGE_SCALE_MAX = 1.5;
 export const STAGE_SCALE_DEFAULT = 1;
@@ -262,7 +262,10 @@ export function generateWorkbenchBootScript(): string {
     '  r.style.setProperty("--editor-line-height", String(editorLineHeight));',
     '  r.style.setProperty("--reading-width", readingWidths[readingWidth] || "780px");',
     '  const effectiveGlass = resolved === "dark" ? (hasDarkGlass ? darkGlass : hasGlass && glass < darkGlass ? glass : darkGlass) : glass;',
-    `  const stageOverride = resolved === "dark" ? darkStageGlass : stageGlass;`,
+    "  const effW = window.innerWidth / zoom;",
+    "  const effH = window.innerHeight / zoom;",
+    "  const isMobileVp = effW < 720 || (effW <= 900 && effH <= 500);",
+    '  const stageOverride = isMobileVp ? null : resolved === "dark" ? darkStageGlass : stageGlass;',
     `  const effectiveStageGlass = stageOverride !== null ? stageOverride : effectiveGlass <= 0 ? 0 : Math.min(100, Math.max(5, Math.round((effectiveGlass * ${STAGE_GLASS_FOLLOW_RATIO}) / 5) * 5));`,
     '  const nativeTl = r.hasAttribute("data-native-translucency");',
     '  const reducedTp = (window.matchMedia?.("(prefers-reduced-transparency: reduce)").matches ?? false) || r.dataset.nativeReducedTransparency === "true";',
@@ -329,9 +332,6 @@ export function generateWorkbenchBootScript(): string {
     "  }",
     '  r.style.setProperty("--launch-surface", surfaceColor);',
     '  r.style.setProperty("--launch-ink", launchInk);',
-    "  const effW = window.innerWidth / zoom;",
-    "  const effH = window.innerHeight / zoom;",
-    "  const isMobileVp = effW < 720 || (effW <= 900 && effH <= 500);",
     "  const chromeColor = isMobileVp ? surfaceColor : sidebarColor;",
     '  const scheme = resolved === "dark" ? "dark" : "only light";',
     "  r.style.colorScheme = scheme;",

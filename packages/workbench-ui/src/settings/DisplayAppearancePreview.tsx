@@ -7,6 +7,15 @@ import { useUi } from "../state/ui-store.ts";
 import { resolveEffectiveGlass, resolveEffectiveStageGlass } from "../theme-chrome.ts";
 import { BackdropPhoto } from "../ui/BackdropPhoto.tsx";
 
+/** Size to both localized labels so a change of value or mode cannot move the control under the pointer. */
+export function GlassLabel({ children, reserve }: { children: string; reserve: string }) {
+  return (
+    <span className="glass-label" data-reserve={reserve}>
+      <span>{children}</span>
+    </span>
+  );
+}
+
 /**
  * Live interactive diorama inside Settings › Appearance › Display.
  * Mirrors the active palette, light/dark appearance, outer chrome translucency,
@@ -36,27 +45,28 @@ export function DisplayAppearancePreview() {
   const stageOverride = isDark ? darkStageGlass : stageGlass;
   const effectiveStageGlass = resolveEffectiveStageGlass(glass, darkGlass, stageGlass, darkStageGlass, appearance);
   const isStageOverridden = stageOverride !== null;
-  const hasAmbientBackdrop = !hasNativeTl && backdrop !== "none" && (effectiveGlass > 0 || effectiveStageGlass > 0);
+  const showBackdrop = effectiveGlass > 0 || (!isMobileTier && effectiveStageGlass > 0);
+  const glassKey = isMobileTier ? "set.appearance.previewGlass" : "set.appearance.previewChrome";
 
   const previewStyle = {
     "--dp-stage-scale": String(isMobileTier ? 1 : stageScale),
   } as CSSProperties;
-  const deskPreset = hasNativeTl ? "native" : hasAmbientBackdrop ? backdrop : "none";
+  const deskPreset = showBackdrop ? (hasNativeTl ? "native" : backdrop) : "none";
 
   return (
     <div className="disp-prev-wrap" data-appearance={appearance} data-mobile={isMobileTier ? "true" : undefined}>
       <div className="disp-prev-head">
         <div className="disp-prev-badges" aria-live="polite">
           <span className="disp-prev-badge num">
-            {isMobileTier
-              ? t("set.appearance.previewGlass", { pct: effectiveGlass })
-              : t("set.appearance.previewChrome", { pct: effectiveGlass })}
+            <GlassLabel reserve={t(glassKey, { pct: 100 })}>{t(glassKey, { pct: effectiveGlass })}</GlassLabel>
           </span>
           {!isMobileTier ? (
             <span className={`disp-prev-badge num${isStageOverridden ? " is-accent" : ""}`}>
-              {isStageOverridden
-                ? t("set.appearance.previewStageCustom", { pct: effectiveStageGlass })
-                : t("set.appearance.previewStageFollow", { pct: effectiveStageGlass })}
+              <GlassLabel reserve={t("set.appearance.previewStageCustom", { pct: 100 })}>
+                {isStageOverridden
+                  ? t("set.appearance.previewStageCustom", { pct: effectiveStageGlass })
+                  : t("set.appearance.previewStageFollow", { pct: effectiveStageGlass })}
+              </GlassLabel>
             </span>
           ) : null}
           {!isMobileTier ? (
@@ -67,7 +77,9 @@ export function DisplayAppearancePreview() {
               })}
             </span>
           ) : (
-            <span className="disp-prev-badge num">{`${Math.round(zoom * 100)}%`}</span>
+            <span className="disp-prev-badge num">
+              {t("set.appearance.previewZoom", { zoom: Math.round(zoom * 100) })}
+            </span>
           )}
         </div>
         <button
@@ -88,9 +100,7 @@ export function DisplayAppearancePreview() {
         role="img"
         aria-label={t("set.appearance.previewAria")}
       >
-        {backdrop === "custom" && (effectiveGlass > 0 || effectiveStageGlass > 0) ? (
-          <BackdropPhoto native={hasNativeTl} preview />
-        ) : null}
+        {backdrop === "custom" && showBackdrop ? <BackdropPhoto native={hasNativeTl} preview /> : null}
         {isMobileTier ? (
           <div className="disp-prev-phone" aria-hidden="true">
             <div className="disp-prev-phone-top">
@@ -104,13 +114,11 @@ export function DisplayAppearancePreview() {
             <div className="disp-prev-phone-body">
               <div className="disp-prev-msg-user">{t("set.appearance.previewSampleUser")}</div>
               <div className="disp-prev-msg-agent">{t("set.appearance.previewSampleAgent")}</div>
-            </div>
-            {showOverlay ? (
-              <div className="disp-prev-pop is-phone">
+              <div className="disp-prev-pop is-phone" style={{ visibility: showOverlay ? undefined : "hidden" }}>
                 <span className="disp-prev-pop-row is-active">{t("set.appearance.previewMenuA")}</span>
                 <span className="disp-prev-pop-row">{t("set.appearance.previewMenuB")}</span>
               </div>
-            ) : null}
+            </div>
             <div className="disp-prev-bnav">
               <i className="is-on" />
               <i />
@@ -150,15 +158,15 @@ export function DisplayAppearancePreview() {
                 <div className="disp-prev-comp">
                   <span className="disp-prev-comp-ph">{t("set.appearance.previewComposerPh")}</span>
                   <span className="disp-prev-comp-send" />
+                  {showOverlay ? (
+                    <div className="disp-prev-pop">
+                      <span className="disp-prev-pop-row is-active">{t("set.appearance.previewMenuA")}</span>
+                      <span className="disp-prev-pop-row">{t("set.appearance.previewMenuB")}</span>
+                      <span className="disp-prev-pop-row">{t("set.appearance.previewMenuC")}</span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
-              {showOverlay ? (
-                <div className="disp-prev-pop">
-                  <span className="disp-prev-pop-row is-active">{t("set.appearance.previewMenuA")}</span>
-                  <span className="disp-prev-pop-row">{t("set.appearance.previewMenuB")}</span>
-                  <span className="disp-prev-pop-row">{t("set.appearance.previewMenuC")}</span>
-                </div>
-              ) : null}
             </div>
           </div>
         )}

@@ -4434,6 +4434,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.appearance.modeSub": "An das Systemdesign anpassen oder dauerhaft hell bzw. dunkel verwenden.",
   "set.appearance.window": "Fenster",
   "set.appearance.glassSub": "Lässt den Schreibtisch leicht durch Fenster und Hauptbereich schimmern; 0 % ist deckend.",
+  "set.appearance.frameGlassSub":
+    "Regelt die Transparenz des Fensterrahmens. Der Hauptbereich wird separat eingestellt.",
   "set.appearance.surfaceGlassSub":
     "Passt an, wie stark Inhalte durch Menüs und schwebende Panels schimmern. Bei 0 % sind sie deckend.",
   "set.appearance.stageSurfaceGlassSub":
@@ -4464,11 +4466,12 @@ export const de: Record<keyof typeof zhCN, string> = {
     "Skaliert nur den mittleren Arbeitsbereich und Leseinhalte, während Seitenleisten unverändert bleiben.",
   "set.appearance.previewAria":
     "Live-Vorschau von Fenstertransparenz, Hauptbereich-Material, Inhaltsskalierung und Lesbarkeit von Überlagerungen",
-  "set.appearance.previewChrome": "Fenster {pct} %",
-  "set.appearance.previewGlass": "Glas {pct} %",
-  "set.appearance.previewStageFollow": "Bereich {pct} % · Auto",
-  "set.appearance.previewStageCustom": "Bereich {pct} % · Eigener Wert",
-  "set.appearance.previewScale": "App {zoom} % · Bereich {stage} %",
+  "set.appearance.previewChrome": "Fenstertransparenz {pct} %",
+  "set.appearance.previewGlass": "Transparenz {pct} %",
+  "set.appearance.previewStageFollow": "Bereichstransparenz {pct} % · Auto",
+  "set.appearance.previewStageCustom": "Bereichstransparenz {pct} % · Eigener Wert",
+  "set.appearance.previewScale": "Zoom · App {zoom} % · Bereich {stage} %",
+  "set.appearance.previewZoom": "Zoom {zoom} %",
   "set.appearance.previewOverlayToggle": "Overlay-Test",
   "set.appearance.previewWorkspace": "Arbeitsbereich",
   "set.appearance.previewTabActive": "Unterhaltung",

@@ -16,6 +16,7 @@ import { workbenchDest } from "../workbench/index.tsx";
 import { createShellApi } from "./api.ts";
 import { computeSeats, ShellContext } from "./context.ts";
 import {
+  animateDividerReset,
   animateMobileCreate,
   animateMobileDetailEnter,
   animateRailReveal,
@@ -211,6 +212,11 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
           expect(grp.querySelector(".pane-exit-ghost")).toBeNull();
           expect(animatedCalls.map((call) => call.el)).toEqual([p1]);
           expect(animatedCalls[0]?.frames.every((frame) => !frame.transform)).toBe(true);
+          const split = document.createElement("div");
+          split.append(divider, p2);
+          animateDividerReset(split, 0.68, 0.5);
+          expect(animatedCalls.at(-1)?.el).toBe(p2);
+          expect(animatedCalls.at(-1)?.frames.every((frame) => !frame.transform)).toBe(true);
         } finally {
           document.documentElement.removeAttribute(attr);
         }

@@ -4230,6 +4230,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.appearance.display": "Экран и окно",
   "set.appearance.modeSub": "Следовать системной теме или выбрать светлую либо тёмную.",
   "set.appearance.window": "Окно",
+  "set.appearance.frameGlassSub": "Меняет прозрачность рамки окна. Прозрачность центральной области задаётся отдельно.",
   "set.appearance.glassSub":
     "Рабочий стол слегка просвечивает через окно и основную область; 0% — полностью непрозрачно.",
   "set.appearance.surfaceGlassSub":
@@ -4260,11 +4261,12 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "Масштабирует только центральную рабочую область и читаемый контент, не меняя размер боковых панелей.",
   "set.appearance.previewAria":
     "Предпросмотр полупрозрачности окна, материала центральной области, масштаба контента и читаемости наложений",
-  "set.appearance.previewChrome": "Окно {pct}%",
-  "set.appearance.previewGlass": "Стекло {pct}%",
-  "set.appearance.previewStageFollow": "Область {pct}% · Авто",
-  "set.appearance.previewStageCustom": "Область {pct}% · Своё",
-  "set.appearance.previewScale": "Приложение {zoom}% · Область {stage}%",
+  "set.appearance.previewChrome": "Прозрачность окна {pct} %",
+  "set.appearance.previewGlass": "Прозрачность {pct} %",
+  "set.appearance.previewStageFollow": "Прозрачность области {pct} % · Авто",
+  "set.appearance.previewStageCustom": "Прозрачность области {pct} % · Своя",
+  "set.appearance.previewScale": "Масштаб · Приложение {zoom} % · Область {stage} %",
+  "set.appearance.previewZoom": "Масштаб {zoom} %",
   "set.appearance.previewOverlayToggle": "Проверка наложения",
   "set.appearance.previewWorkspace": "workspace",
   "set.appearance.previewTabActive": "Диалог",

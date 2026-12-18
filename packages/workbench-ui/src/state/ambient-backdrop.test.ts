@@ -1,3 +1,4 @@
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mobileTopBarFloats } from "../shell/MobileShell.tsx";
 import {
@@ -7,10 +8,17 @@ import {
   MAX_WORKBENCH_BACKDROP_BYTES,
   resetWorkbenchBackdropMemoryForTest,
   saveWorkbenchCustomBackdrop,
+  useWorkbenchCustomBackdropUrl,
 } from "./ambient-backdrop.ts";
 
 describe("ambient backdrop storage & mobile floating header routing", () => {
+  const revisionKey = "ramulus.workbench.backdrop.revision";
+
   afterEach(async () => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.removeItem(revisionKey);
     await clearWorkbenchCustomBackdrop();
     resetWorkbenchBackdropMemoryForTest();
   });
@@ -44,6 +52,33 @@ describe("ambient backdrop storage & mobile floating header routing", () => {
 
     const oversized = new Blob([new Uint8Array(MAX_WORKBENCH_BACKDROP_BYTES + 1)], { type: "image/png" });
     await expect(saveWorkbenchCustomBackdrop(oversized)).rejects.toThrow(/12 MiB/i);
+  });
+
+  it("discards stale photo URLs on remote changes, including changes while unsubscribed", async () => {
+    // Simulate an empty backing store after another document removed the saved photo.
+    vi.stubGlobal("indexedDB", undefined);
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined);
+    const revoke = vi.spyOn(URL, "revokeObjectURL");
+    const photo = new Blob(["image"], { type: "image/png" });
+    const active = renderHook(useWorkbenchCustomBackdropUrl);
+    await act(async () => {
+      await saveWorkbenchCustomBackdrop(photo);
+    });
+    const url = active.result.current;
+    expect(url).toBeTruthy();
+    act(() => {
+      localStorage.setItem(revisionKey, "remote-1");
+      window.dispatchEvent(new StorageEvent("storage", { key: revisionKey, newValue: "remote-1" }));
+    });
+    await waitFor(() => expect(active.result.current).toBeNull());
+    expect(revoke).toHaveBeenCalledWith(url);
+    active.unmount();
+
+    await saveWorkbenchCustomBackdrop(photo);
+    localStorage.setItem(revisionKey, "remote-2");
+    const resumed = renderHook(useWorkbenchCustomBackdropUrl);
+    await waitFor(() => expect(resumed.result.current).toBeNull());
+    expect(await loadWorkbenchCustomBackdrop()).toBeNull();
   });
 
   it("floats mobile Liquid Glass topbar over scrollable Hub, Conversation, New Agent & Companion views but stays in flow for toolbars/splits", () => {
