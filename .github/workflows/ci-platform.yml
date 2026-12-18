@@ -52,13 +52,20 @@ jobs:
         run: pnpm --filter @ramulus/host test src/storage/migrations.test.ts src/config.test.ts src/main.test.ts
       - name: Run Desktop main-process tests on Windows
         run: pnpm --filter @ramulus/desktop test
+      - uses: actions/download-artifact@v8
+        if: inputs.desktop_staging && github.workflow == 'Nightly'
+        with:
+          pattern: regression-clients
+          path: ${{ runner.temp }}/regression-clients
+          merge-multiple: true
+          digest-mismatch: error
       - name: Verify Desktop bundle staging on Windows
         if: inputs.desktop_staging
         env:
           NODE_OPTIONS: --max-old-space-size=5120
         run: |
           set -euo pipefail
-          node apps/desktop/scripts/prepare-bundle.ts --skip-computer --resources-dir "$RUNNER_TEMP/desktop-resources"
+          node scripts/ci/desktop-clients.mjs prepare-check
           node scripts/ci/smoke-platform.mjs --resources "$RUNNER_TEMP/desktop-resources"
 
   macos-runner:
@@ -67,6 +74,8 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/ci-macos-runner.yml
+    with:
+      nightly_job: ${{ github.workflow == 'Nightly' && 'runtime' || '' }}
 
   macos:
     needs: macos-runner
@@ -101,11 +110,18 @@ jobs:
         run: pnpm --filter @ramulus/host test src/storage/migrations.test.ts src/config.test.ts src/main.test.ts
       - name: Run Desktop main-process tests on macOS
         run: pnpm --filter @ramulus/desktop test
+      - uses: actions/download-artifact@v8
+        if: inputs.desktop_staging && github.workflow == 'Nightly'
+        with:
+          pattern: regression-clients
+          path: ${{ runner.temp }}/regression-clients
+          merge-multiple: true
+          digest-mismatch: error
       - name: Verify Desktop bundle staging on macOS
         if: inputs.desktop_staging
         env:
           NODE_OPTIONS: --max-old-space-size=5120
         run: |
           set -euo pipefail
-          node apps/desktop/scripts/prepare-bundle.ts --skip-computer --resources-dir "$RUNNER_TEMP/desktop-resources"
+          node scripts/ci/desktop-clients.mjs prepare-check
           node scripts/ci/smoke-platform.mjs --resources "$RUNNER_TEMP/desktop-resources"

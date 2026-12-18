@@ -20,6 +20,8 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/ci-macos-runner.yml
+    with:
+      nightly_job: ${{ github.workflow == 'Nightly' && 'ios' || '' }}
 
   ios:
     needs: macos-runner
@@ -44,21 +46,27 @@ jobs:
           path: apps/mobile/dist
           github-token: ${{ github.token }}
           run-id: ${{ inputs.nightly_run }}
+      - name: Boot Simulator while building the unsigned app
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --silent accept:mobile boot --platform ios --headless --timeout 6m --json > "$RUNNER_TEMP/boot.json" &
+          boot_pid=$!
+          build_status=0
+          pnpm accept:mobile build --platform ios --skip-web-build --out-dir "$RUNNER_TEMP/ios" || build_status=$?
+          wait "$boot_pid"
+          device=$(jq -er 'select(.ok and .platform == "ios") | .deviceId' "$RUNNER_TEMP/boot.json")
+          [[ "$device" =~ ^[0-9A-Fa-f-]{36}$ ]]
+          echo "SIMULATOR_UDID=$device" >> "$GITHUB_ENV"
+          echo "device=$device" >> "$GITHUB_OUTPUT"
+          exit "$build_status"
       - name: Check unsigned Simulator app and privacy manifests
         run: |
-          pnpm accept:mobile build --platform ios --skip-web-build --out-dir "$RUNNER_TEMP/ios"
           app="$RUNNER_TEMP/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app"
           node apps/mobile/scripts/verify-package.mjs "$app"
           echo "SIMULATOR_APP=$app" >> "$GITHUB_ENV"
-      - name: Boot the Simulator and record its device ID
-        id: boot
-        run: |
-          set -euo pipefail
-          device=$(pnpm --silent accept:mobile boot --platform ios --headless --timeout 6m --json |
-            jq -er 'select(.ok and .platform == "ios") | .deviceId')
-          [[ "$device" =~ ^[0-9A-Fa-f-]{36}$ ]]
-          echo "SIMULATOR_UDID=$device" >> "$GITHUB_ENV"
       - run: pnpm accept:mobile install --platform ios --device "$SIMULATOR_UDID" --app "$SIMULATOR_APP"
       - run: pnpm accept:mobile launch --platform ios --device "$SIMULATOR_UDID"
-      - if: always() && steps.boot.outcome == 'success'
+      - if: always() && steps.prepare.outputs.device != ''
         run: pnpm accept:mobile shutdown --platform ios --device "$SIMULATOR_UDID"

@@ -18,7 +18,7 @@ export function webDigest(root) {
   return hash.digest("hex");
 }
 
-export function checkWeb(root, version) {
+export function checkWeb(root, version, { sameOrigin = false } = {}) {
   const html = readFileSync(join(root, "index.html"), "utf8");
   const worker = readFileSync(join(root, "sw.js"), "utf8");
   const build = JSON.parse(/^const build = (\{.*\});$/m.exec(worker)?.[1] ?? "null");
@@ -31,6 +31,7 @@ export function checkWeb(root, version) {
   ) {
     throw new Error("Web entry, service worker and release version must match");
   }
+  if (sameOrigin && build.remote !== false) throw new Error("Desktop requires a same-origin Web bundle");
   for (const path of build.assets) {
     if (!path.startsWith("/assets/") || path.includes("..") || !readFileSync(join(root, path)).length) {
       throw new Error(`Invalid Web asset ${path}`);

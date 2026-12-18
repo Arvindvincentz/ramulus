@@ -56,6 +56,8 @@ The [planner](../../../scripts/ci/nightly-plan.mjs) can select dependency audits
 3. **Share packaging.** Extract platform builds, native smoke tests, signature checks and checksum generation into `package.yml`, callable only through `workflow_call`. Callers supply the verified commit, version, app identity, target matrix and signing policy. Rebuild from the pinned source so jobs with signing access never execute files uploaded by regression jobs. Scope permissions to each job. Callers own distribution and draft creation.
 4. **Retry independently.** Record separate run links, the commit and the failing stage for regression and packaging. A packaging retry can reference the original regression run even when the main branch has no new commits. Repeat full regression if the evidence has expired. A packaging failure leaves the regression result intact and does not block an official release.
 
+For macOS Nightly packaging, the Computer driver uses ThinLTO and eight code generation units. The workflow sets both options before the Rust cache lookup. Stable and Beta keep the standard release profile. When comparing builds, check the driver build time and binary size separately for arm64 and x64, and distinguish cold caches from warm ones.
+
 ## Versioning and official releases
 
 Derive the target `X.Y.Z` from the [official version selection rules](../../../scripts/release-version.mjs). Use the target of an open Beta series or the next patch otherwise. Nightly uses `X.Y.Z-nightly.N`, where `N` increases across target versions. Display the build date and commit SHA separately.
@@ -168,7 +170,7 @@ Reuse the [platform manifest generator](../../../apps/desktop/scripts/release-me
 
 On older macOS builds, a download can reach 100% and then fail with `ENOTEMPTY` while Electron cleans up the extracted `app.asar` after signature verification. If this prevents an update, quit Nightly and replace only `Ramulus Nightly.app` with a newer signed build from the official Nightly DMG for your Mac. Keep the Nightly profile. Verify the running version in About & Updates.
 
-1. Stage the complete build, verify each file and read it back. After all targets pass, conditionally advance a single current-build pointer based on commit and version order. Resolve the fixed download URL and platform manifests through that pointer. A cached older manifest can reference only files from its own build.
+1. Upload and read back up to three files at a time, starting with the largest. Verify every digest before uploading `manifest.json` last. After all targets pass, conditionally advance a single current-build pointer based on commit and version order. Resolve the fixed download URL and platform manifests through that pointer. A cached older manifest can reference only files from its own build.
 2. Leave the pointer untouched if any platform fails, signing is incomplete or an upload is interrupted. If the result of switching the pointer is unknown, reconcile the current version and digests before retrying. Alert separately with the failed platform, version, SHA and run link.
 3. Withdraw a bad update and restore the previous verified download. Users already on the affected build receive a fix with a higher number. Keep the last 7 days of builds and always protect the current working build, its recovery predecessor and files referenced by valid manifests.
 

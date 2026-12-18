@@ -7,11 +7,11 @@ import { restoreClients, stageClients } from "./desktop-clients.mjs";
 
 const env = { GITHUB_SHA: "a".repeat(40), RAMULUS_RELEASE_VERSION: "0.0.0-beta.0" };
 
-function fixture(t) {
+function fixture(t, version = env.RAMULUS_RELEASE_VERSION, remote = false) {
   const root = mkdtempSync(join(tmpdir(), "desktop-clients-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const source = join(root, "source");
-  const build = { id: "local", assets: ["/assets/app.js"], release: { version: env.RAMULUS_RELEASE_VERSION } };
+  const build = { id: "local", assets: ["/assets/app.js"], remote, release: { version } };
   for (const [path, data] of Object.entries({
     "web/dist/index.html": '<meta name="ramulus-shell" content="local">',
     "web/dist/sw.js": `const build = ${JSON.stringify(build)};`,
@@ -36,6 +36,21 @@ test("packaging can start before Web finishes and shares only the two portable b
   assert.equal(restoreClients(target, dir, env), true);
   assert.equal(readFileSync(join(target, "web/dist/assets/app.js"), "utf8"), "same-origin");
   assert.equal(readFileSync(join(target, "desktop/out/preload/index.cjs"), "utf8"), "preload");
+  assert.ok(!existsSync(join(target, "desktop/resources")));
+});
+
+test("regression clients require an unstamped same-origin build from this run's revision", (t) => {
+  const options = { regression: true };
+  const { source, dir, target } = fixture(t, "");
+  const remote = fixture(t, "", true);
+  const stamped = fixture(t);
+  assert.throws(() => stageClients(remote.source, dir, env, options), /same-origin/);
+  assert.throws(() => stageClients(stamped.source, dir, env, options), /version/);
+  assert.equal(restoreClients(target, dir, env, options), false);
+  stageClients(source, dir, env, options);
+  assert.throws(() => restoreClients(target, dir, env), /version/);
+  assert.throws(() => restoreClients(target, dir, { GITHUB_SHA: "c".repeat(40) }, options), /revision/);
+  assert.equal(restoreClients(target, dir, env, options), true);
   assert.ok(!existsSync(join(target, "desktop/resources")));
 });
 

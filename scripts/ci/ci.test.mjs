@@ -327,6 +327,7 @@ test("nightly-plan chooses audit-only only from a verified baseline and manual r
   const manualFull = selectNightlyPlan({ event: "workflow_dispatch", headSha: sha, lastSuccessSha: sha });
   assert.equal(manualFull.mode, "full");
   assert.equal(manualFull.ios && manualFull.platformWindows && manualFull.platformMacos, true);
+  assert.match(formatNightlyPlanSummary(manualFull), /iOS Simulator.*after client builds/);
   assert.equal(manualFull.testShards.length, 7);
   const partial = selectNightlyPlan({
     event: "workflow_dispatch",
@@ -361,6 +362,15 @@ test("nightly-gate enforces every selected check and classifies runner-capacity 
   verifyNightlyGate(fullPlan, fullPass);
   assert.throws(() => verifyNightlyGate(fullPlan, { ...fullPass, ios: "cancelled" }));
   assert.throws(() => verifyNightlyGate(fullPlan, { ...fullPass, platform_windows: "skipped" }));
+
+  const manual = selectNightlyPlan({ event: "workflow_dispatch", headSha: sha });
+  const manualPass = { ...fullPass, ios: "success" };
+  verifyNightlyGate(manual, manualPass);
+  for (const job of ["rust", "platform_macos", "ios"]) {
+    for (const result of ["failure", "cancelled", "skipped"]) {
+      assert.throws(() => verifyNightlyGate(manual, { ...manualPass, [job]: result }), new RegExp(job));
+    }
+  }
 
   const auditOnlyPlan = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: sha });
   const auditOnlyPass = Object.fromEntries(
@@ -645,6 +655,12 @@ test("main requires an up-to-date PR, resolved reviews and the GitHub Actions ga
 test("native jobs consume one shared mobile build and have no release credentials", () => {
   const ios = readFileSync(new URL("../../.github/workflows/ci-ios.yml", import.meta.url), "utf8");
   assert.match(ios, /boot --platform ios --headless --timeout 6m --json/);
+  assert.match(
+    ios,
+    /boot\.json" &\s+boot_pid=\$![\s\S]*accept:mobile build .* \|\| build_status=\$\?\s+wait "\$boot_pid"/,
+  );
+  assert.match(ios, /echo "device=\$device" >> "\$GITHUB_OUTPUT"\s+exit "\$build_status"/);
+  assert.match(ios, /always\(\) && steps\.prepare\.outputs\.device != ''/);
   for (const command of ["install", "launch", "shutdown"]) {
     assert.ok(ios.includes(`accept:mobile ${command} --platform ios --device "$SIMULATOR_UDID"`));
   }
@@ -694,7 +710,6 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
     /name: CI gate\s+needs: \[plan, check, verify, build, tests, smoke, rust, platform_windows, platform_macos, ios, android\]\s+if: always\(\)/,
   );
 
-  // Standalone Nightly workflow owns scheduled full/audit-only regression and staggers macOS jobs.
   const nightly = read("nightly");
   assert.match(nightly, /schedule:\s+- cron: "23 3,11,19 \* \* \*"/);
   assert.match(nightly, /node scripts\/ci\/nightly-plan\.mjs/);
@@ -704,8 +719,8 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(nightly, /--prod-h5 --build --multi-host/);
   assert.match(nightly, /scripts\/bench-media-pipeline\.ts/);
   assert.match(nightly, /scripts\/ci\/smoke-electron\.mjs/);
-  assert.match(nightly, /platform_macos:\s+needs: \[plan, rust\]/);
-  assert.match(nightly, /ios:\s+needs: \[plan, build, rust, platform_macos\]/);
+  assert.match(nightly, /platform_macos:\s+needs: plan\s+if: fromJSON\(needs\.plan\.outputs\.plan\)\.platformMacos/);
+  assert.match(nightly, /ios:\s+needs: \[plan, build\]\s+if: fromJSON\(needs\.plan\.outputs\.plan\)\.ios/);
   assert.match(nightly, /Record independent Nightly iOS verification/);
   const independentIos = read("nightly-ios");
   assert.match(independentIos, /workflows: \[Nightly\]/);
@@ -719,7 +734,10 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(nightly, /node scripts\/ci\/nightly-gate\.mjs/);
   assert.match(nightly, /Nightly audit-only marker/);
   assert.match(nightly, /mode == 'audit-only'/);
-  assert.match(nightly, /needs: \[plan, security, audit_only, check/);
+  assert.match(
+    nightly,
+    /name: Nightly gate\s+needs: \[plan, security, audit_only, check, verify, build, tests, smoke, rust, platform_windows, platform_macos, android, ios\]\s+if: always\(\)/,
+  );
   for (const field of ["include_cross_platform", "include_ios", "INPUT_FORCE"]) assert.ok(nightly.includes(field));
 
   // Reusable platform workflow covers Windows and macOS native addons, migrations, and optional staging.
@@ -729,7 +747,14 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(platform, /pnpm install --frozen-lockfile --ignore-scripts/);
   assert.match(platform, /node scripts\/ci\/smoke-platform\.mjs/);
   assert.match(platform, /src\/storage\/migrations\.test\.ts/);
-  assert.match(platform, /prepare-bundle\.ts --skip-computer/);
+  assert.match(nightly, /--filter @ramulus\/web --filter @ramulus\/desktop --parallel build/);
+  assert.match(nightly, /desktop-clients\.mjs stage-check/);
+  assert.match(nightly, /name: regression-clients/);
+  assert.equal(
+    platform.match(/pattern: regression-clients\s+path: .*\/regression-clients\s+merge-multiple: true/g)?.length,
+    2,
+  );
+  assert.equal(platform.match(/desktop-clients\.mjs prepare-check/g)?.length, 2);
 
   // Rust CI enforces fmt, clippy, and auto-discovered nextest coverage across all 15 workspace crates on Linux/macOS/Windows.
   const rust = read("ci-rust");

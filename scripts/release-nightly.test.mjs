@@ -322,6 +322,54 @@ test("rehearsals, partial targets, invalid feeds and unauthorized bytes never re
   assert.equal((await store.readIndex()).index.history.length, 0);
 });
 
+test("distribution bounds concurrent transfers and verifies all assets before staging the manifest", async (t) => {
+  const { store, build } = await fixture(t);
+  const candidate = await build(1);
+  const verified = new Set();
+  let active = 0;
+  let peak = 0;
+  await candidate.publish({
+    ...store,
+    async upload(key, ...args) {
+      if (key.endsWith("/manifest.json")) assert.equal(verified.size, candidate.manifest.assets.length);
+      peak = Math.max(peak, ++active);
+      await store.upload(key, ...args);
+    },
+    async verify(key, digest) {
+      await store.verify(key, digest);
+      verified.add(key);
+      active--;
+    },
+  });
+  assert.equal(peak, 3);
+  assert.equal(active, 0);
+  assert.equal(verified.size, candidate.manifest.assets.length + 1);
+});
+
+test("a transfer failure drains running transfers without starting more or publishing", async (t) => {
+  const { store, build } = await fixture(t);
+  const candidate = await build(1);
+  let started = 0;
+  let finished = 0;
+  await assert.rejects(
+    candidate.publish({
+      ...store,
+      async upload() {
+        if (++started === 1) throw new Error("upload interrupted");
+      },
+      async verify() {
+        await new Promise((resolve) => setImmediate(resolve));
+        finished++;
+      },
+      publish: () => assert.fail("incomplete distribution"),
+    }),
+    /upload interrupted/,
+  );
+  assert.equal(started, 3);
+  assert.equal(finished, 2);
+  assert.equal((await store.readIndex()).index.history.length, 0);
+});
+
 test("readback failure keeps the last build and reconciles a lost switch receipt without re-upload", async (t) => {
   const { store, build, get } = await fixture(t);
   const first = await build(1);

@@ -43,6 +43,28 @@ test("an unassigned macOS job selects the other standard pool for the next run",
   assert.equal(select([cancelled, intel]), "macos-15");
 });
 
+test("Nightly splits runtime and Rust, routes iOS around sustained queues and honors capacity failures", () => {
+  const queued = { status: "queued", labels: ["macos-15"], created_at: recent };
+  const intel = { ...queued, labels: ["macos-15-intel"] };
+  const choose = (nightlyJob, jobs = [], failures = []) => {
+    const api = (path) => {
+      if (path === "runs/9/jobs?per_page=100") return { jobs };
+      if (path === "runs?status=failure&per_page=10") return { workflow_runs: [run] };
+      assert.equal(path, "runs/7/jobs?per_page=100");
+      return { jobs: failures };
+    };
+    return chooseMacosRunner(api, { repository, runId: "9", attempt: 1, nightlyJob, now }).runner;
+  };
+  assert.equal(choose("runtime"), "macos-15-intel");
+  assert.equal(choose("runtime", [], [{ ...cancelled, labels: intel.labels }]), "macos-15");
+  assert.equal(choose("ios", [queued]), "macos-15-intel");
+  assert.equal(choose("ios", [intel], [cancelled]), "macos-15");
+  assert.equal(choose("ios", [queued, intel]), "macos-15");
+  assert.equal(choose("ios", [{ ...queued, created_at: new Date(now - 59000).toISOString() }]), "macos-15");
+  assert.equal(choose("ios", [{ ...queued, runner_id: 32 }]), "macos-15");
+  assert.equal(choose("ios", [{ ...queued, labels: ["self-hosted", "macos-15"] }]), "macos-15");
+});
+
 test("unrelated test failures do not hide an unassigned job on the same page", () => {
   const runs = [1, 2, 3, 4].map((id) => ({ ...run, id, updated_at: new Date(now - id * 1000).toISOString() }));
   const api = (path) => {
@@ -116,6 +138,9 @@ test("all macOS checks retain a single required job on a fixed hosted label", ()
     /rust-macos:[\s\S]*?timeout-minutes: \$\{\{ needs\.macos-runner\.outputs\.intel == 'true' && 45 \|\| 25 \}\}/,
   );
   const selector = workflow("ci-macos-runner");
+  assert.match(selector, /NIGHTLY_JOB: \$\{\{ inputs.nightly_job \}\}/);
+  assert.match(workflow("ci-platform"), /github.workflow == 'Nightly' && 'runtime'/);
+  assert.match(workflow("ci-ios"), /github.workflow == 'Nightly' && 'ios'/);
   assert.match(selector, /runs-on: ubuntu-24.04/);
   assert.match(selector, /actions: read/);
   assert.doesNotMatch(selector, /self-hosted|: write\s|secrets\./);

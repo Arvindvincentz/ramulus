@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       include_ios:
-        description: "Include iOS Simulator build and launch check (staggered after macOS jobs)"
+        description: "Include iOS Simulator build and launch check after client builds"
         type: boolean
         default: true
 
@@ -124,6 +124,8 @@ jobs:
     name: Build ${{ matrix.client }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      STAGE_CLIENTS: ${{ matrix.client == 'desktop' && (fromJSON(needs.plan.outputs.plan).platformMacos || fromJSON(needs.plan.outputs.plan).platformWindows) }}
     strategy:
       fail-fast: false
       matrix:
@@ -141,7 +143,22 @@ jobs:
           if [[ "$CLIENT" == web ]]; then
             export VITE_RAMULUS_WEB_MODE=remote VITE_RAMULUS_BUILD_SHA=dev VITE_RAMULUS_BUILD_TIME=dev
           fi
-          pnpm --filter "@ramulus/$CLIENT" build
+          if [[ "$STAGE_CLIENTS" == true ]]; then
+            pnpm --filter @ramulus/web --filter @ramulus/desktop --parallel build
+            node scripts/ci/desktop-clients.mjs stage-check
+          else
+            pnpm --filter "@ramulus/$CLIENT" build
+          fi
+      - uses: actions/upload-artifact@v7
+        if: env.STAGE_CLIENTS == 'true'
+        with:
+          name: regression-clients
+          path: ${{ runner.temp }}/regression-clients/
+          compression-level: 1
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
       - name: Report client bundle size and enforce budget
         env:
           CLIENT: ${{ matrix.client }}
@@ -284,11 +301,9 @@ jobs:
       macos: false
       desktop_staging: true
 
-  # Stagger macOS-hosted jobs (rust -> platform_macos -> ios) so peak macos-15 demand stays 1
-  # and hosted runner queues do not abandon iOS Simulator launch.
   platform_macos:
-    needs: [plan, rust]
-    if: always() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).platformMacos
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).platformMacos
     uses: ./.github/workflows/ci-platform.yml
     with:
       windows: false
@@ -301,8 +316,8 @@ jobs:
     uses: ./.github/workflows/ci-android.yml
 
   ios:
-    needs: [plan, build, rust, platform_macos]
-    if: always() && needs.plan.result == 'success' && needs.build.result == 'success' && fromJSON(needs.plan.outputs.plan).ios
+    needs: [plan, build]
+    if: fromJSON(needs.plan.outputs.plan).ios
     uses: ./.github/workflows/ci-ios.yml
 
   gate:

@@ -263,6 +263,12 @@ jobs:
           RAMULUS_BUILD_DATE: ${{ inputs.built_at }}
         run: node apps/desktop/scripts/release-metadata.mjs stamp
       - uses: dtolnay/rust-toolchain@stable
+      - name: Enable parallel driver optimization for macOS Nightly
+        if: inputs.scope == 'nightly' && matrix.platform == 'mac'
+        shell: bash
+        run: |
+          echo "CARGO_PROFILE_RELEASE_LTO=thin" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/computer

@@ -53,6 +53,18 @@ test("Nightly forwards signing context to both trusted packaging workflows", () 
   for (const key of ["android", "package"]) assert.deepEqual(jobs[key].needs, ["qualify", "plan"]);
 });
 
+test("only macOS Nightly sets the parallel release profile before Rust cache lookup", () => {
+  const { steps } = packages.desktop;
+  const profile = steps.findIndex((step) => step.run?.includes("CARGO_PROFILE_RELEASE_LTO=thin"));
+  const cache = steps.findIndex((step) => step.uses?.startsWith("Swatinem/rust-cache@"));
+  const build = steps.findIndex((step) => step.run?.includes("cargo build --locked --release"));
+  assert.ok(profile >= 0 && profile < cache && cache < build);
+  assert.equal(steps[profile].if, "inputs.scope == 'nightly' && matrix.platform == 'mac'");
+  assert.match(steps[profile].run, /CARGO_PROFILE_RELEASE_LTO=thin" >> "\$GITHUB_ENV"/);
+  assert.match(steps[profile].run, /CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8" >> "\$GITHUB_ENV"/);
+  assert.doesNotMatch(steps[profile].run, /CARGO_PROFILE_RELEASE_OPT_LEVEL/);
+});
+
 test("shared packaging jobs, platform feeds, native targets and Nightly manifest stay in lockstep", () => {
   for (const workflow of ["release", "nightly-build"]) {
     const jobs = Object.values(parse(read(`.github/workflows/${workflow}.yml`)).jobs);

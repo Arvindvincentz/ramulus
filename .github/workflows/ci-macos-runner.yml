@@ -2,9 +2,13 @@ name: Choose a hosted macOS runner
 
 on:
   workflow_call:
+    inputs:
+      nightly_job:
+        type: string
+        default: ""
     outputs:
       intel:
-        description: "Use the macOS 15 Intel pool after an unassigned ARM64 job"
+        description: "Use the macOS 15 Intel pool for this check"
         value: ${{ jobs.select.outputs.intel }}
 
 permissions:
@@ -30,4 +34,5 @@ jobs:
       - id: choose
         env:
           GH_TOKEN: ${{ github.token }}
+          NIGHTLY_JOB: ${{ inputs.nightly_job }}
         run: node scripts/ci/macos-runner.mjs

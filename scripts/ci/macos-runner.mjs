@@ -24,16 +24,37 @@ function unassigned(job) {
   );
 }
 
-export function chooseMacosRunner(api, { repository, branch, runId, attempt, now = Date.now() }) {
+export function chooseMacosRunner(api, { repository, branch, runId, attempt, nightlyJob, now = Date.now() }) {
   const primary = "macos-15";
   const fallback = "macos-15-intel";
+  if (nightlyJob === "ios" && attempt === 1) {
+    const { jobs } = api(`runs/${runId}/jobs?per_page=100`);
+    const waiting = new Set(
+      jobs
+        .filter(
+          (job) =>
+            job.status === "queued" &&
+            !job.runner_id &&
+            !job.runner_name &&
+            job.labels?.length === 1 &&
+            now - Date.parse(job.created_at) >= 60_000,
+        )
+        .map((job) => job.labels[0]),
+    );
+    if (waiting.has(primary) !== waiting.has(fallback)) {
+      const busy = waiting.has(primary) ? primary : fallback;
+      return {
+        runner: busy === primary ? fallback : primary,
+        reason: `A ${busy} job has waited at least one minute in this Nightly run.`,
+      };
+    }
+  }
   let candidates;
   if (attempt > 1) {
     // Rerun the selector and its dependents to reconsider capacity for the same commit.
     const path = `runs/${runId}/attempts/${attempt - 1}`;
     candidates = api(path).conclusion === "failure" ? [{ path, since: null }] : [];
   } else {
-    // Sequential macOS jobs and a base-branch update can span more than an hour.
     const since = (run) => now - (branch && run.head_branch === branch ? 2 : 1) * hour;
     candidates = api("runs?status=failure&per_page=10")
       .workflow_runs.filter(
@@ -62,6 +83,7 @@ export function chooseMacosRunner(api, { repository, branch, runId, attempt, now
       };
     }
   }
+  if (nightlyJob === "runtime") return { runner: fallback, reason: "Split Nightly runtime checks from Rust." };
   return { runner: primary, reason: "No recent unassigned macOS job found." };
 }
 
@@ -82,6 +104,7 @@ if (import.meta.main) {
       branch: process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF_NAME,
       runId: GITHUB_RUN_ID,
       attempt: Number(GITHUB_RUN_ATTEMPT),
+      nightlyJob: process.env.NIGHTLY_JOB,
     });
   } catch {
     choice = { runner: "macos-15", reason: "Runner history unavailable. Using the default pool." };

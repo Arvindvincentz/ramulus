@@ -73,7 +73,7 @@ export function formatNightlyPlanSummary(plan) {
     `- **Revision**: \`${(plan.headSha || "unknown").slice(0, 12)}\``,
     `- **Reason**: ${reason}`,
     `- **Cross-platform runtime**: ${plan.platformWindows || plan.platformMacos ? "windows + macos" : "skipped"}`,
-    `- **iOS Simulator**: ${plan.independentIos ? "independent Nightly iOS workflow" : plan.ios ? "enabled (staggered after macOS jobs)" : "skipped"}`,
+    `- **iOS Simulator**: ${plan.independentIos ? "independent Nightly iOS workflow" : plan.ios ? "after client builds" : "skipped"}`,
     "",
   ].join("\n");
 }

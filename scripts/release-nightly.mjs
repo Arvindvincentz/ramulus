@@ -263,11 +263,25 @@ export async function distribute(store, dir, expected, { now = new Date(), isAnc
   if (!current) throw new Error("Missing Nightly allocation");
   if (!check(current.index)) return receipt;
   await store.prepare?.(manifest);
-  for (const file of [...manifest.assets, { name: "manifest.json", sha256: digest }]) {
+  async function stage(file) {
     const key = buildKey(version, file.name);
     await store.upload(key, join(dir, file.name), file.sha256);
     await store.verify(key, file.sha256);
   }
+  const pending = [...manifest.assets].sort((left, right) => right.size - left.size);
+  let failure;
+  async function worker() {
+    while (!failure && pending.length) {
+      try {
+        await stage(pending.shift());
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 3 }, worker));
+  if (failure) throw failure.error;
+  await stage({ name: "manifest.json", sha256: digest });
   if (store.publish) {
     if (!check((await store.readIndex()).index)) return receipt;
     await store.publish(manifest, digest);
