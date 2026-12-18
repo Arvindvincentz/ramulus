@@ -1,6 +1,7 @@
 import { BROWSER_STREAM_TYPE, BrowserRoutes, encodeBrowserFrame, encodeBrowserVideoFrame } from "@ramulus/core";
 import { expect, it, vi } from "vitest";
-import { createBrowserClient } from "./browser-client.ts";
+import { type BrowserVideoPlayback, createBrowserClient } from "./browser-client.ts";
+import { HostRequestError } from "./errors.ts";
 
 function captureSocket(opened: (url: string) => void): typeof WebSocket {
   return class extends EventTarget {
@@ -108,6 +109,272 @@ it.each(["http://host.example/stream", "//other.example/stream"])(
     }
   },
 );
+
+it.each(["connecting", "ready", "slow", "static"])(
+  "bounds the Browser WebSocket first-frame wait when %s",
+  async (state) => {
+    vi.useFakeTimers();
+    let socket!: TestSocket;
+    class TestSocket extends EventTarget {
+      close = vi.fn();
+      constructor() {
+        super();
+        socket = this;
+      }
+    }
+    const screenshot = vi.fn(async () => Response.json({ base64: "fallback", mime: "image/jpeg" }));
+    const client = createBrowserClient({
+      baseUrl: "https://host.example",
+      request: async (path) =>
+        path === BrowserRoutes.streamTicket("s")
+          ? Response.json({
+              id: "ticket",
+              sessionId: "s",
+              wsPath: BrowserRoutes.stream("s"),
+              expiresAt: Date.now() + 30_000,
+            })
+          : screenshot(),
+    });
+    const onFrame = vi.fn();
+    const stream = client.connectStream!(
+      "s",
+      { onFrame },
+      { WebSocketImpl: TestSocket as unknown as typeof WebSocket },
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      if (state !== "connecting") {
+        socket.dispatchEvent(new Event("open"));
+        socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "ready" }) }));
+      }
+      const jpeg = new Uint8Array([255, 216, 255, 192, 0, 7, 8, 1, 44, 1, 244, 255, 217]);
+      const sendFrame = () =>
+        socket.dispatchEvent(new MessageEvent("message", { data: encodeBrowserFrame(jpeg, 500, 300) }));
+      if (state === "static") sendFrame();
+      await vi.advanceTimersByTimeAsync(1_499);
+      expect(screenshot).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      if (state !== "static") expect(screenshot).toHaveBeenCalledOnce();
+      if (state === "slow") sendFrame();
+      await vi.advanceTimersByTimeAsync(8_500);
+      if (state === "static") {
+        expect(socket.close).not.toHaveBeenCalled();
+        expect(screenshot).not.toHaveBeenCalled();
+        expect(onFrame).toHaveBeenCalledOnce();
+      } else if (state === "slow") {
+        expect(socket.close).not.toHaveBeenCalled();
+        expect(screenshot).toHaveBeenCalledOnce();
+        expect(onFrame).toHaveBeenCalledTimes(2);
+      } else {
+        expect(socket.close).toHaveBeenCalledOnce();
+        const count = onFrame.mock.calls.length;
+        sendFrame();
+        expect(onFrame).toHaveBeenCalledTimes(count);
+        expect(onFrame).toHaveBeenCalledWith(expect.objectContaining({ dataBase64: "fallback" }));
+      }
+    } finally {
+      stream.close();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each(["recover", "timeout", "close", "reroute"])(
+  "bounds direct recovery during screenshot polling (%s)",
+  async (outcome) => {
+    vi.useFakeTimers();
+    const sockets: TestSocket[] = [];
+    class TestSocket extends EventTarget {
+      readyState = 1;
+      send = vi.fn();
+      close = vi.fn();
+      constructor() {
+        super();
+        sockets.push(this);
+      }
+    }
+    const screenshot = vi.fn(async () => Response.json({ base64: "shot", mime: "image/jpeg" }));
+    const input = vi.fn(async () => Response.json({ ok: true }));
+    const onReady = vi.fn();
+    const onReconnecting = vi.fn();
+    const onFrame = vi.fn();
+    let reroute!: () => void;
+    const client = createBrowserClient({
+      baseUrl: "https://host.example",
+      onRouteChange: (restart) => {
+        reroute = restart;
+      },
+      request: async (path) => {
+        if (path === BrowserRoutes.input("s")) return input();
+        if (path === BrowserRoutes.streamTicket("s")) {
+          return Response.json({
+            id: "ticket",
+            sessionId: "s",
+            wsPath: BrowserRoutes.stream("s"),
+            expiresAt: Date.now() + 30_000,
+          });
+        }
+        return screenshot();
+      },
+    });
+    const stream = client.connectStream!(
+      "s",
+      { onFrame, onReady, onReconnecting },
+      { WebSocketImpl: TestSocket as unknown as typeof WebSocket },
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets[0]?.close).toHaveBeenCalledOnce();
+      expect(screenshot).toHaveBeenCalled();
+      screenshot.mockClear();
+      if (outcome === "close") stream.close();
+      if (outcome === "reroute") reroute();
+      await vi.advanceTimersByTimeAsync(5_000);
+      if (outcome === "close" || outcome === "reroute") {
+        expect(sockets).toHaveLength(outcome === "close" ? 1 : 2);
+        expect(onReconnecting).toHaveBeenCalledTimes(outcome === "close" ? 0 : 1);
+        expect(screenshot).toHaveBeenCalledTimes(outcome === "close" ? 0 : 3);
+        return;
+      }
+      const probe = sockets[1]!;
+      probe.dispatchEvent(new Event("open"));
+      const receive = (data: unknown) => probe.dispatchEvent(new MessageEvent("message", { data }));
+      receive(JSON.stringify({ type: "ready" }));
+      receive(encodeBrowserVideoFrame(new Uint8Array([1]), 500, 300, false));
+      expect(onReady).toHaveBeenCalledOnce();
+      expect(onFrame.mock.lastCall?.[0]).toMatchObject({ dataBase64: "shot" });
+      await stream.sendInput({ kind: "text", text: "a" });
+      expect(input).toHaveBeenCalledOnce();
+      expect(probe.send).not.toHaveBeenCalled();
+      screenshot.mockClear();
+      if (outcome === "recover") {
+        receive(encodeBrowserFrame(new Uint8Array([255, 216, 255, 192, 0, 7, 8, 1, 44, 1, 244, 255, 217]), 500, 300));
+        expect(onReady).toHaveBeenLastCalledWith({ sessionId: "s", backend: "cdp" });
+        await stream.sendInput({ kind: "text", text: "b" });
+        expect(probe.send).toHaveBeenCalledOnce();
+        expect(input).toHaveBeenCalledOnce();
+      }
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(sockets).toHaveLength(2);
+      expect(probe.close).toHaveBeenCalledTimes(outcome === "recover" ? 0 : 1);
+      expect(screenshot.mock.calls.length > 0).toBe(outcome === "timeout");
+    } finally {
+      stream.close();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("keeps screenshots active after decoder failure until the socket supplies a JPEG", async () => {
+  vi.useFakeTimers();
+  let socket!: TestSocket;
+  class TestSocket extends EventTarget {
+    readyState = 1;
+    send = vi.fn();
+    close = vi.fn();
+    constructor() {
+      super();
+      socket = this;
+    }
+  }
+  const screenshot = vi.fn(async () => Response.json({ base64: "preview", mime: "image/jpeg" }));
+  const client = createBrowserClient({
+    baseUrl: "https://host.example",
+    request: async (path) =>
+      path === BrowserRoutes.streamTicket("s")
+        ? Response.json({
+            id: "ticket",
+            sessionId: "s",
+            wsPath: BrowserRoutes.stream("s"),
+            expiresAt: Date.now() + 30_000,
+          })
+        : screenshot(),
+  });
+  const onFrame = vi.fn();
+  const stream = client.connectStream!("s", { onFrame }, { WebSocketImpl: TestSocket as unknown as typeof WebSocket });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    socket.dispatchEvent(new Event("open"));
+    const receive = (data: Uint8Array) => socket.dispatchEvent(new MessageEvent("message", { data }));
+    stream.sendCapabilities?.({ h264: true });
+    const video = encodeBrowserVideoFrame(new Uint8Array([1]), 500, 300, true);
+    receive(video);
+    expect(onFrame).toHaveBeenCalledOnce();
+    stream.sendCapabilities?.({ h264: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onFrame.mock.lastCall?.[0]).toMatchObject({ dataBase64: "preview" });
+    receive(video);
+    expect(onFrame).toHaveBeenCalledTimes(2);
+    receive(encodeBrowserFrame(new Uint8Array([255, 216, 255, 192, 0, 7, 8, 1, 44, 1, 244, 255, 217]), 500, 300));
+    expect(onFrame.mock.lastCall?.[0]).toMatchObject({ width: 500, height: 300 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(screenshot).toHaveBeenCalledOnce();
+    expect(socket.close).not.toHaveBeenCalled();
+  } finally {
+    stream.close();
+    vi.useRealTimers();
+  }
+});
+
+it("does not retry a rejected Browser ticket or send input after rejection", async () => {
+  const denied = new HostRequestError(403, "forbidden", "denied");
+  const request = vi.fn(async () => {
+    throw denied;
+  });
+  const callbacks = { onFrame: vi.fn(), onError: vi.fn(), onClose: vi.fn() };
+  const client = createBrowserClient({ baseUrl: "https://host.example", request });
+  const connection = client.connectStream!("s", callbacks, { WebSocketImpl: captureSocket(vi.fn()) });
+  try {
+    await vi.waitFor(() => expect(callbacks.onClose).toHaveBeenCalledOnce());
+    await connection.sendInput({ kind: "text", text: "late" });
+    expect(request).toHaveBeenCalledOnce();
+    expect(callbacks.onError).toHaveBeenCalledExactlyOnceWith(denied);
+  } finally {
+    connection.close();
+  }
+});
+
+it("cancels a pending screenshot when a slow direct socket delivers its first image", async () => {
+  vi.useFakeTimers();
+  let socket!: TestSocket;
+  class TestSocket extends EventTarget {
+    constructor() {
+      super();
+      socket = this;
+    }
+    close() {}
+  }
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  let signal: AbortSignal | null | undefined;
+  const client = createBrowserClient({
+    baseUrl: "https://host.example",
+    request: async (path, options) => {
+      if (path === BrowserRoutes.streamTicket("s")) {
+        return Response.json({ id: "ticket", sessionId: "s", wsPath: BrowserRoutes.stream("s"), expiresAt: 30_000 });
+      }
+      signal = options?.signal;
+      return pending;
+    },
+  });
+  const onFrame = vi.fn();
+  const stream = client.connectStream!("s", { onFrame }, { WebSocketImpl: TestSocket as unknown as typeof WebSocket });
+  try {
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(signal?.aborted).toBe(false);
+    const jpeg = new Uint8Array([255, 216, 255, 192, 0, 7, 8, 1, 44, 1, 244, 255, 217]);
+    socket.dispatchEvent(new MessageEvent("message", { data: encodeBrowserFrame(jpeg, 500, 300) }));
+    expect(signal?.aborted).toBe(true);
+    finish(Response.json({ base64: "stale", mime: "image/jpeg" }));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onFrame).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ jpeg }));
+  } finally {
+    stream.close();
+    vi.useRealTimers();
+  }
+});
 
 it("refreshes after Relay input even while a periodic screenshot is in flight", async () => {
   vi.useFakeTimers();
@@ -272,6 +539,110 @@ it("cancels a silent stream, then resumes screenshot fallback without delaying c
     vi.useRealTimers();
   }
 });
+
+it.each(["idle", "timeout", "route", "stalled", "loopback"])(
+  "keeps Browser JPEG until WebRTC paint and retires the right peer on %s",
+  async (scenario) => {
+    vi.useFakeTimers();
+    let socket!: Socket;
+    let peer!: Peer;
+    let restart!: () => void;
+    class Socket extends EventTarget {
+      readyState = 1;
+      send = vi.fn((data: string) => JSON.parse(data));
+      close = vi.fn();
+      constructor() {
+        super();
+        socket = this;
+      }
+      receive(data: object) {
+        this.dispatchEvent(
+          new MessageEvent("message", { data: data instanceof ArrayBuffer ? data : JSON.stringify(data) }),
+        );
+      }
+    }
+    class Peer {
+      addTransceiver = vi.fn();
+      createOffer = vi.fn(async () => ({ type: "offer", sdp: "video" }));
+      setLocalDescription = vi.fn();
+      setRemoteDescription = vi.fn(async () => {});
+      close = vi.fn();
+      ontrack?: (event: { track: EventTarget & { kind: string } }) => void;
+      constructor() {
+        peer = this;
+      }
+    }
+    vi.stubGlobal("RTCPeerConnection", Peer);
+    const onFrame = vi.fn();
+    const onVideoTrack = vi.fn<(playback: BrowserVideoPlayback) => void>();
+    const client = createBrowserClient({
+      baseUrl: scenario === "loopback" ? "http://127.0.0.1:4317" : "https://host.lan",
+      onRouteChange: (fn) => {
+        restart = fn;
+      },
+      request: async () =>
+        Response.json({
+          id: "viewer",
+          sessionId: "s",
+          wsPath: BrowserRoutes.stream("s"),
+          expiresAt: Date.now() + 30_000,
+        }),
+    });
+    const stream = client.connectStream!(
+      "s",
+      { onFrame, onVideoTrack },
+      { WebSocketImpl: Socket as unknown as typeof WebSocket },
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      socket.dispatchEvent(new Event("open"));
+      if (scenario === "loopback") {
+        expect(socket.send).not.toHaveBeenCalled();
+        return;
+      }
+      expect(socket.send).toHaveReturnedWith({ type: "capabilities", h264: false, webrtc: true });
+      const jpeg = encodeBrowserFrame(
+        new Uint8Array([255, 216, 255, 192, 0, 7, 8, 1, 44, 1, 244, 255, 217]),
+        1200,
+        720,
+      ).buffer;
+      socket.receive({ type: "rtc_start", id: 7, width: 1200, height: 720 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(peer.addTransceiver).toHaveBeenCalledWith("video", { direction: "recvonly" });
+      expect(socket.send).toHaveReturnedWith({ type: "rtc_offer", id: 7, sdp: "video" });
+      socket.receive({ type: "rtc_answer", id: 6, sdp: "old" });
+      expect(peer.setRemoteDescription).not.toHaveBeenCalled();
+      socket.receive({ type: "rtc_answer", id: 7, sdp: "new" });
+      expect(peer.setRemoteDescription).toHaveBeenCalledWith({ type: "answer", sdp: "new" });
+      peer.ontrack?.({ track: Object.assign(new EventTarget(), { kind: "video" }) });
+      const playback = onVideoTrack.mock.calls[0]![0];
+      socket.receive(jpeg);
+      expect(onFrame).toHaveBeenCalledOnce();
+      if (scenario !== "timeout") {
+        playback.presented();
+        expect(socket.send).toHaveReturnedWith({ type: "rtc_playing", id: 7 });
+        socket.receive(jpeg);
+        expect(onFrame).toHaveBeenCalledOnce();
+      }
+      const original = socket;
+      if (scenario === "route") restart();
+      else if (scenario === "idle") socket.receive({ type: "rtc_stop", id: 7 });
+      else {
+        await vi.advanceTimersByTimeAsync(scenario === "timeout" ? 4_000 : 2_000);
+        expect(socket.send).toHaveReturnedWith({ type: "rtc_failed", id: 7 });
+      }
+      expect(playback.signal.aborted).toBe(true);
+      expect(peer.close).toHaveBeenCalledOnce();
+      playback.presented();
+      original.receive(jpeg);
+      expect(onFrame).toHaveBeenCalledTimes(scenario === "route" ? 1 : 2);
+    } finally {
+      stream.close();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("negotiates H.264 capabilities, demultiplexes binary H.264 + JPEG frames, and surfaces stream_mode", async () => {
   const sent: string[] = [];

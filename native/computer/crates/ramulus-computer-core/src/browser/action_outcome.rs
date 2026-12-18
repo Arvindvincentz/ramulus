@@ -11,8 +11,8 @@
 use serde_json::Value;
 
 use crate::action_record::{
-    ActionEffect, ActionEscalation, ActionExecutionRecord, ActionExecutionRecordBuilder, ActionTransport,
-    ActualDelivery, EscalationKind, RequestedDelivery,
+    ActionEffect, ActionEscalation, ActionEvidence, ActionExecutionRecord, ActionExecutionRecordBuilder,
+    ActionTransport, ActualDelivery, EscalationKind, EvidenceKind, RequestedDelivery,
 };
 use crate::protocol::ToolResult;
 
@@ -73,6 +73,29 @@ impl BrowserAction {
             })
             .build()
             .expect("a dialog-blocked browser action record satisfies the stable contract")
+    }
+
+    pub(crate) fn typed(self, present: Option<bool>, delivered: u32) -> ActionExecutionRecord {
+        let record = match present {
+            None => self.unverifiable(ActualDelivery::Background),
+            Some(found) => {
+                let (effect, detail) = if found {
+                    (ActionEffect::Confirmed, "the field contains the typed text")
+                } else {
+                    (ActionEffect::SuspectedNoop, "the field does not contain the typed text")
+                };
+                self.record(effect)
+                    .actual_delivery(ActualDelivery::Background)
+                    .evidence(ActionEvidence {
+                        kind: EvidenceKind::BrowserReadback,
+                        detail: detail.to_owned(),
+                    })
+            }
+        };
+        record
+            .delivered_count(delivered)
+            .build()
+            .expect("a typing record satisfies the stable contract")
     }
 
     /// Only the first `delivered` characters of a typing request landed.

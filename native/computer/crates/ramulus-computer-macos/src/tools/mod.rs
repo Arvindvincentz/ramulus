@@ -902,6 +902,45 @@ pub(crate) async fn finish_window_observation(
     snapshot.detect_async().await
 }
 
+enum FocusPoint {
+    Native(f64, f64),
+    Screenshot(f64, f64),
+    Zoom(f64, f64),
+}
+
+impl FocusPoint {
+    fn supplied(horizontal: f64, vertical: f64, args: &serde_json::Value) -> Self {
+        use ramulus_computer_core::snapshot_store::NATIVE_WINDOW_PIXELS_ARG;
+        if args.get("from_zoom").and_then(serde_json::Value::as_bool) == Some(true) {
+            Self::Zoom(horizontal, vertical)
+        } else if args.get(NATIVE_WINDOW_PIXELS_ARG) == Some(&serde_json::Value::Bool(true)) {
+            Self::Native(horizontal, vertical)
+        } else {
+            Self::Screenshot(horizontal, vertical)
+        }
+    }
+
+    fn resolve(
+        self,
+        snapshots: &Snapshots,
+        pid: i32,
+        window_id: Option<u32>,
+        session: Option<&str>,
+    ) -> Result<(f64, f64), ramulus_computer_core::protocol::ToolResult> {
+        let window = window_id.map(u64::from);
+        match self {
+            Self::Native(horizontal, vertical) => Ok((horizontal, vertical)),
+            Self::Screenshot(horizontal, vertical) => {
+                let ratio = snapshots.screenshot_context(pid, window, session)?.scale;
+                Ok((horizontal * ratio, vertical * ratio))
+            }
+            Self::Zoom(horizontal, vertical) => Ok(snapshots
+                .zoom(pid, window, session)?
+                .zoom_to_window(horizontal, vertical)),
+        }
+    }
+}
+
 /// px-focus for the keyboard family (type_text / press_key / hotkey): focus the
 /// element at (x,y) before a keystroke — the *element px action* form of a
 /// keyboard tool. When the exact window's focused element already covers the
@@ -911,21 +950,22 @@ pub(crate) async fn finish_window_observation(
 /// Reuses ClickTool's exact coordinate translation and delivery mode.
 /// `Ok(())` on success; `Err(ToolResult)` short-circuits the caller.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn focus_by_pixel(
+async fn focus_by_pixel(
     state: &Arc<ToolState>,
     pid: i32,
     window_id: Option<u32>,
-    x: f64,
-    y: f64,
+    point: FocusPoint,
     foreground: bool,
     session: Option<String>,
     session_id: Option<String>,
-    from_zoom: bool,
     mutation_lease: Option<&BackgroundMutationLease>,
 ) -> Result<(), ramulus_computer_core::protocol::ToolResult> {
+    use ramulus_computer_core::snapshot_store::NATIVE_WINDOW_PIXELS_ARG;
     use ramulus_computer_core::tool::Tool;
+    let (x, y) = point.resolve(&state.snapshots, pid, window_id, session_id.as_deref())?;
     let mut click_args = serde_json::json!({
         "pid": pid, "x": x, "y": y,
+        NATIVE_WINDOW_PIXELS_ARG: true,
         "delivery_mode": "background",
         "action": "focus",
     });
@@ -955,11 +995,8 @@ pub(crate) async fn focus_by_pixel(
     if let Some(ref s) = session_id {
         click_args["_session_id"] = serde_json::json!(s);
     }
-    if from_zoom {
-        click_args["from_zoom"] = serde_json::json!(true);
-    }
     let click_tool = click::ClickTool::new(state.clone());
-    let click = click_tool.invoke(click_args);
+    let click = click_tool.invoke(click_args.clone());
     let focus = if let Some(lease) = mutation_lease {
         crate::background_mutation::with_held_lease(lease.pid, click).await
     } else {
@@ -985,24 +1022,9 @@ pub(crate) async fn focus_by_pixel(
 
     // Some renderer surfaces do not expose a usable AX focus action. The
     // explicit foreground rung retains its real-click fallback for them.
-    let mut click_args = serde_json::json!({
-        "pid": pid, "x": x, "y": y,
-        "delivery_mode": "foreground",
-        "action": "press",
-    });
-    if let Some(wid) = window_id {
-        click_args["window_id"] = serde_json::json!(wid);
-    }
-    if let Some(ref s) = session {
-        click_args["session"] = serde_json::json!(s);
-    }
-    if let Some(ref s) = session_id {
-        click_args["_session_id"] = serde_json::json!(s);
-    }
-    if from_zoom {
-        click_args["from_zoom"] = serde_json::json!(true);
-    }
-    let focus = click::ClickTool::new(state.clone()).invoke(click_args).await;
+    click_args["delivery_mode"] = serde_json::json!("foreground");
+    click_args["action"] = serde_json::json!("press");
+    let focus = click_tool.invoke(click_args).await;
     if focus.is_error == Some(true) {
         return Err(ramulus_computer_core::protocol::ToolResult::error(format!(
             "focus pixel-click at ({x:.0},{y:.0}) failed."
@@ -1895,6 +1917,40 @@ mod ramulus_computer_overlay_facility_tests {
 #[cfg(test)]
 mod pixel_focus_readback_tests {
     use super::{focus_holds_pixel, point_within_rect, PixelFocusEvidence};
+
+    #[test]
+    fn focus_and_readback_use_the_same_native_pixels() {
+        use super::{FocusPoint, Snapshots, ZoomContext};
+        use crate::ax::snapshot::AxSnapshot;
+        let snapshots = Snapshots::new();
+        let resolve = |point: FocusPoint| point.resolve(&snapshots, 1, Some(2), None);
+        let supplied = || FocusPoint::supplied(100.0, 80.0, &serde_json::json!({}));
+        snapshots.publish(1, 2, AxSnapshot::from_nodes(&[]));
+        assert!(resolve(supplied()).is_err());
+        let adapter = FocusPoint::supplied(100.0, 80.0, &serde_json::json!({"_native_window_pixels": true}));
+        assert_eq!(resolve(adapter).unwrap(), (100.0, 80.0));
+        assert_eq!(resolve(FocusPoint::Native(100.0, 80.0)).unwrap(), (100.0, 80.0));
+        snapshots
+            .publish_for_session(1, 2, AxSnapshot::from_nodes(&[]), None, Some(2.5))
+            .unwrap();
+        assert_eq!(resolve(supplied()).unwrap(), (250.0, 200.0));
+        assert_eq!(resolve(FocusPoint::Native(100.0, 80.0)).unwrap(), (100.0, 80.0));
+        let zoom = || FocusPoint::supplied(100.0, 80.0, &serde_json::json!({"from_zoom": true}));
+        assert!(resolve(zoom()).is_err());
+        snapshots
+            .set_zoom(
+                1,
+                None,
+                ZoomContext {
+                    screenshot: snapshots.screenshot_context(1, Some(2), None).unwrap(),
+                    origin_x: 20.0,
+                    origin_y: 10.0,
+                    scale_inv: 0.5,
+                },
+            )
+            .unwrap();
+        assert_eq!(resolve(zoom()).unwrap(), (70.0, 50.0));
+    }
 
     #[test]
     fn a_focused_container_around_the_point_does_not_hold_it() {

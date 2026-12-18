@@ -71,7 +71,11 @@ Host 目录会为每个已授权来源组合一个独立存储，并将共享同
 
 本地连接校验配置源回显的挑战，在上线、回到前台及约每 30 秒测量，取最近三个有效样本的中位数。配对路由校验 Host 签名和设备授权，最多保留五个热态样本，分别在 3.5 秒和 1.5 秒后复核明显的上升和下降。暂停、隐藏或离线时跳过自动探测。流配置档会依据实际请求的响应时间调整，回环 Host 忽略广域网 `navigator.connection` 提示。免费 Relay 和未上报中继预算的 Host 保持较低的媒体并发，并跳过会话预取。
 
-同源 Web/H5 使用页面源建立经过票据认证的 Browser WebSocket。连接建立失败时回退到截图轮询。在非计量 Relay 上，[浏览器客户端](src/browser-client.ts) 向 Host 请求二进制 JPEG 串流。推流不可用或停滞时，每 750 毫秒轮询一次截图。计量 Relay 或预算未知时，初始截图间隔为 2.5 秒。同一时刻只发起一个截图请求。用户输入可触发提前刷新。文档隐藏时取消 Relay 传输，再次可见时恢复。详见[远程浏览器画面](../../docs/zh-CN/architecture/browser.md)。
+同源 Web/H5 使用页面源建立经过票据认证的 Browser WebSocket。创建套接字后 1.5 秒内没有收到首张图片或视频关键帧时，可见的查看器会开始轮询截图，同时继续等待直连。10 秒仍无首帧时，客户端关闭该套接字，5 秒后重试一次。在直连收到图片或关键帧前，截图轮询和 HTTP 输入保持可用。收到首帧后，静态页面可以保持空闲。路由变更通过 `onReconnecting` 通知查看器丢弃待发送的输入和旧的解码任务。
+
+提供 `onVideoTrack` 的查看器可在私网直连时通过 WebRTC 接收动态画面。每次绘制成功后调用 `presented()`，播放失败时调用 `failed()`，`signal` 取消时停止绘制。首帧绘出前持续接收 JPEG，画面静止或播放失败后恢复 JPEG。旧版查看器和 Host 继续使用原有套接字协议。
+
+在非计量 Relay 上，[浏览器客户端](src/browser-client.ts) 向 Host 请求二进制 JPEG 串流。推流不可用或停滞时，每 750 毫秒轮询一次截图。计量 Relay 或预算未知时，初始截图间隔为 2.5 秒。同一时刻只发起一个截图请求。用户输入可触发提前刷新。文档隐藏时取消 Relay 传输，再次可见时恢复。详见[远程浏览器画面](../../docs/zh-CN/architecture/browser.md)。
 
 在 HTTPS 页面上，Browser 和 Computer 在申请串流票据前检查每条直连路由。HTTPS Host 使用 WSS。只有回环地址可以使用明文 WS。连接其他 HTTP Host 时，Browser 轮询截图，Computer 在当前路由上使用 WebRTC 或 HTTP 串流。HTTP 流量仍需经过可信网络。
 
@@ -177,7 +181,7 @@ Companion 详情订阅跟踪每个 Companion 的消息、触发器运行、通�
 
 会话画质变更在所有媒体传输方式下均通过带确认的 HTTP 控制端点下发，确保后续订阅以已保存的预设打开。
 
-对于高刷 WebCodecs 查看器，连接可在经验证的直连 Host 路由上优先选择二进制 WebSocket；当该套接字打开失败或超时时，自动协商仍可选择 WebRTC 或 Relay。
+远程直连时，Computer 自动协商依次尝试 WebRTC、二进制 WebSocket 和 HTTP。提供 `prepareVideoTrack` 的查看器会等控制通道打开且首帧可解码后再切换。直连时，ICE 连通后单独留出一个 `iceBudgetMs` 周期（默认两秒）做这项检查。拒绝访问或会话不存在时停止协商。`preferDirectFrames` 可在经验证的直连路由上显式优先使用二进制 WebSocket。指定 `preferVideoTrack` 且 WebRTC 可用时，视频尝试失败后直接回退到 HTTP。Relay 媒体升级仍需单独授权。
 
 当经验证的 Host 实例报告其 Computer 守护进程不可用时，Computer 请求返回该错误，但已配对设备会保持其活跃传输与 Host 事件流不断开。
 

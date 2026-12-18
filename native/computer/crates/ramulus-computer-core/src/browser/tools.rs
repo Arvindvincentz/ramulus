@@ -2132,6 +2132,36 @@ const EDITABLE_AND_FOCUSED_CHECK: &str = "function() { \
         .includes((this.type || 'text').toLowerCase()); \
 }";
 
+const TYPED_TEXT_PRESENT: &str = r#"function(text) {
+    if (!this.isConnected) return null;
+    const active = this.getRootNode().activeElement;
+    const field = active && this.contains(active) ? active : this;
+    if (field.tagName === 'TEXTAREA' ||
+        (field.tagName === 'INPUT' && ['text', 'search', 'tel', 'password'].includes(field.type))) {
+        return field.value.includes(text);
+    }
+    if (!field.isContentEditable || typeof field.innerText !== 'string') return null;
+    const normalize = value => value.replace(/[\s\u00a0]+/g, ' ');
+    return normalize(field.innerText).includes(normalize(text));
+}"#;
+
+async fn typed_text_present(conn: &CdpConnection, cdp: &str, object_id: &str, text: &str) -> Option<bool> {
+    conn.call_with_timeout(
+        Some(cdp),
+        "Runtime.callFunctionOn",
+        json!({
+            "objectId": object_id,
+            "functionDeclaration": TYPED_TEXT_PRESENT,
+            "arguments": [{ "value": text }],
+            "returnByValue": true,
+        }),
+        Duration::from_millis(300),
+    )
+    .await
+    .ok()
+    .and_then(|reply| reply["result"]["value"].as_bool())
+}
+
 /// Whether the element is a single-line field, where a newline cannot be
 /// content and conventionally means "submit". A textarea or contenteditable
 /// keeps a newline as text, so this is false for them.
@@ -2153,6 +2183,17 @@ const FOCUS_EMULATION_READY_CHECK: &str = "function() { \
 const SELECT_ALL_IN_ELEMENT: &str = "function() { \
     if (this.tagName === 'INPUT' || this.tagName === 'TEXTAREA') { \
         const value = this.value || ''; \
+        if (this.tagName === 'INPUT' && (this.type === 'email' || this.type === 'number')) { \
+            try { this.select(); } catch (_) { return -1; } \
+            const root = this.getRootNode(); \
+            if (!this.isConnected || root.activeElement !== this) return -1; \
+            const owner = ('getSelection' in root) ? root : this.ownerDocument; \
+            const selection = owner.getSelection(); \
+            if (!selection) return -1; \
+            const selected = selection.toString(); \
+            if (!selected && (value.length > 0 || this.validity.badInput)) return -1; \
+            return Array.from(selected).length; \
+        } \
         try { this.setSelectionRange(0, value.length); } catch (e) { \
             try { this.select(); } catch (_) { return -1; } \
         } \
@@ -2542,6 +2583,9 @@ impl BrowserTypeTool {
             None => (text, false),
         };
 
+        let verify_text =
+            !submit_enter && !text.is_empty() && typed_text_present(conn, cdp, &object_id, &text).await == Some(false);
+
         // Give the recording a visual target before text delivery. Keep this
         // best-effort: editability/input semantics never depend on the overlay.
         if let Ok((x, y)) = ref_point(conn, cdp, entry.backend_node_id).await {
@@ -2839,6 +2883,11 @@ impl BrowserTypeTool {
         };
 
         let enter_pressed = enter == EnterDelivery::Pressed;
+        let text_present = if typed.is_ok() && verify_text {
+            typed_text_present(conn, cdp, &object_id, &text).await
+        } else {
+            None
+        };
         let delivered_count = u32::try_from(delivered_chars).unwrap_or(u32::MAX);
         match typed {
             Ok(()) => Ok(ToolResult::text(format!(
@@ -2869,13 +2918,7 @@ impl BrowserTypeTool {
                 // real Enter rather than typed; say so instead of counting it.
                 "enter_pressed": enter_pressed,
             }))
-            .with_action_record(
-                action
-                    .unverifiable(ActualDelivery::Background)
-                    .delivered_count(delivered_count)
-                    .build()
-                    .expect("a typing record satisfies the stable contract"),
-            )),
+            .with_action_record(action.typed(text_present, delivered_count))),
             Err(e) => {
                 let refusal = BrowserRefusal::new(
                     BrowserRefusalCode::BrowserInputIncomplete,

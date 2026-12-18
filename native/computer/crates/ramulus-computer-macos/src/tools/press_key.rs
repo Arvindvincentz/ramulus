@@ -482,17 +482,14 @@ impl Tool for PressKeyTool {
         // plain background path (the focus-click already handled fronting if fg).
         let px_focus = {
             if let (Some(cx), Some(cy)) = (px, py) {
-                let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
                 if let Err(e) = super::focus_by_pixel(
                     &self.state,
                     pid,
                     window_id,
-                    cx,
-                    cy,
+                    super::FocusPoint::supplied(cx, cy, &args),
                     fg,
                     args.opt_str("session"),
                     args.opt_str("_session_id"),
-                    from_zoom,
                     _mutation_lease.as_ref(),
                 )
                 .await

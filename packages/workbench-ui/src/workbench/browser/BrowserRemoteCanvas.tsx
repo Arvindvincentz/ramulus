@@ -55,6 +55,8 @@ function probeBrowserH264Codec(): Promise<string | null> {
 }
 
 const AUTO_RECONNECT_DELAYS_MS = [800, 1600, 3200] as const;
+const H264_FIRST_OUTPUT_MS = 2_000;
+type PaintedMode = BrowserStreamMode | "webrtc";
 
 export interface BrowserRemoteCanvasProps {
   session: BrowserSession;
@@ -74,6 +76,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const inputRef = useRef<ReturnType<typeof remoteInputQueue> | null>(null);
+  const inputFactoryRef = useRef<(() => ReturnType<typeof remoteInputQueue>) | null>(null);
   const reportError = useRef((reason: unknown) => api.overlays.toast(formatUserError(reason, t), { kind: "err" }));
   reportError.current = (reason) => api.overlays.toast(formatUserError(reason, t), { kind: "err" });
   const cachedRectRef = useRef<DOMRect | null>(null);
@@ -94,6 +97,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const pendingFrameRef = useRef<BrowserStreamFrame | null>(null);
   const readyPaintRef = useRef<{
     source: CanvasImageSource | null;
+    mode: PaintedMode;
     srcW: number;
     srcH: number;
     cssViewportW?: number | undefined;
@@ -106,15 +110,14 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const paintRafRef = useRef<number | null>(null);
   const imageUrlRef = useRef<string | null>(null);
   const h264DecoderRef = useRef<VideoDecoder | null>(null);
+  const firstOutputTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const h264CodecRef = useRef<string | null>(null);
   const h264WaitKeyRef = useRef(true);
   const h264ViewportRef = useRef<{ w?: number | undefined; h?: number | undefined }>({});
   const h264TsUsRef = useRef(0);
-  const hasFrameRef = useRef(false);
   const connectedRef = useRef(false);
   const streamErrorRef = useRef<string | null>(null);
-  const streamClosedRef = useRef(false);
-  const streamModeRef = useRef<BrowserStreamMode>("still_jpeg");
+  const streamModeRef = useRef<PaintedMode>("still_jpeg");
   const autoReconnectAttemptsRef = useRef(0);
   const autoReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -129,7 +132,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const [connected, setConnected] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [streamClosed, setStreamClosed] = useState(false);
-  const [streamMode, setStreamMode] = useState<BrowserStreamMode>("still_jpeg");
+  const [streamMode, setStreamMode] = useState<PaintedMode>("still_jpeg");
   const [reconnectSeq, setReconnectSeq] = useState(0);
   const [pageHidden, setPageHidden] = useState(() => globalThis.document?.hidden === true);
   const [zoom, setZoom] = useState(1);
@@ -164,17 +167,14 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     });
   }, [applyCanvasTransform]);
 
-  const flushReadyPaint = useCallback(() => {
-    paintRafRef.current = null;
-    const ready = readyPaintRef.current;
-    readyPaintRef.current = null;
-    if (!ready) return;
+  const paint = useCallback((ready: NonNullable<typeof readyPaintRef.current>) => {
     if (decodeGenRef.current !== ready.gen) {
       ready.onPainted?.();
       return;
     }
     const canvas = canvasRef.current;
-    if (canvas) {
+    try {
+      if (!canvas || !ready.source) return;
       const w = Math.max(1, ready.srcW);
       const h = Math.max(1, ready.srcH);
       const ratioW = ready.cssViewportW ?? w;
@@ -183,25 +183,45 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         cachedRectRef.current = null;
         canvas.width = w;
         canvas.height = h;
-        canvas.style.aspectRatio = `${ratioW} / ${ratioH}`;
       }
-      if (ready.source) {
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(ready.source, 0, 0, w, h);
-        }
+      const aspectRatio = `${ratioW} / ${ratioH}`;
+      if (canvas.style.aspectRatio !== aspectRatio) {
+        cachedRectRef.current = null;
+        canvas.style.aspectRatio = aspectRatio;
       }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(ready.source, 0, 0, w, h);
+    } finally {
+      ready.onPainted?.();
     }
-    ready.onPainted?.();
-    if (!hasFrameRef.current) {
-      hasFrameRef.current = true;
+    if (streamModeRef.current !== ready.mode) {
+      streamModeRef.current = ready.mode;
+      setStreamMode(ready.mode);
+    }
+    if (!connectedRef.current) {
+      connectedRef.current = true;
+      autoReconnectAttemptsRef.current = 0;
+      streamErrorRef.current = null;
+      setStreamError(null);
+      setStreamClosed(false);
+      setConnected(true);
       setHasFrame(true);
     }
+    return true;
   }, []);
+
+  const flushReadyPaint = useCallback(() => {
+    paintRafRef.current = null;
+    const ready = readyPaintRef.current;
+    readyPaintRef.current = null;
+    if (ready) paint(ready);
+  }, [paint]);
 
   const commitSharedDrawable = useCallback(
     (
       source: CanvasImageSource | null,
+      mode: BrowserStreamMode,
       srcW: number,
       srcH: number,
       gen: number,
@@ -211,7 +231,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     ) => {
       // Drop any superseded unpresented bitmap/VideoFrame immediately so GPU VRAM never grows.
       readyPaintRef.current?.onPainted?.();
-      readyPaintRef.current = { source, srcW, srcH, cssViewportW, cssViewportH, gen, onPainted };
+      readyPaintRef.current = { source, mode, srcW, srcH, cssViewportW, cssViewportH, gen, onPainted };
       if (typeof requestAnimationFrame === "function") {
         if (paintRafRef.current === null) {
           paintRafRef.current = requestAnimationFrame(flushReadyPaint);
@@ -224,6 +244,8 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   );
 
   const closeH264Decoder = useCallback(() => {
+    if (firstOutputTimer.current !== null) clearTimeout(firstOutputTimer.current);
+    firstOutputTimer.current = null;
     const dec = h264DecoderRef.current;
     h264DecoderRef.current = null;
     h264WaitKeyRef.current = true;
@@ -237,8 +259,8 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   }, []);
 
   const feedH264Frame = useCallback(
-    (frame: Extract<BrowserStreamFrame, { h264: Uint8Array<ArrayBuffer> }>) => {
-      if (typeof VideoDecoder === "undefined" || typeof EncodedVideoChunk === "undefined") return;
+    (frame: Extract<BrowserStreamFrame, { h264: Uint8Array<ArrayBuffer> }>, fallback: () => void) => {
+      if (typeof VideoDecoder === "undefined" || typeof EncodedVideoChunk === "undefined") return fallback();
       const gen = decodeGenRef.current;
       h264ViewportRef.current = {
         w: frame.viewportWidth && frame.viewportWidth > 0 ? frame.viewportWidth : undefined,
@@ -250,37 +272,40 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       if (!dec || dec.state !== "configured") {
         closeH264Decoder();
         const codec = h264CodecRef.current ?? "avc1.64002a";
+        const failed = () => {
+          if (decodeGenRef.current === gen && h264DecoderRef.current === dec) fallback();
+        };
         try {
           dec = new VideoDecoder({
             output: (videoFrame) => {
-              if (decodeGenRef.current !== gen) {
+              if (decodeGenRef.current !== gen || h264DecoderRef.current !== dec) {
                 videoFrame.close();
                 return;
               }
+              if (firstOutputTimer.current !== null) clearTimeout(firstOutputTimer.current);
+              firstOutputTimer.current = null;
               const w = videoFrame.displayWidth || videoFrame.codedWidth || frame.width;
               const h = videoFrame.displayHeight || videoFrame.codedHeight || frame.height;
               const vp = h264ViewportRef.current;
-              commitSharedDrawable(videoFrame, w, h, gen, vp.w, vp.h, () => {
+              commitSharedDrawable(videoFrame, "dynamic_h264", w, h, gen, vp.w, vp.h, () => {
                 videoFrame.close();
               });
             },
-            error: () => {
-              h264WaitKeyRef.current = true;
-            },
+            error: failed,
           });
+          h264DecoderRef.current = dec;
           dec.configure({
             codec,
             hardwareAcceleration: "prefer-hardware",
             optimizeForLatency: true,
           });
-          h264DecoderRef.current = dec;
+          firstOutputTimer.current = setTimeout(failed, H264_FIRST_OUTPUT_MS);
         } catch {
-          closeH264Decoder();
-          return;
+          return fallback();
         }
       }
 
-      if (dec.decodeQueueSize > 6 && !frame.isKeyframe) return;
+      if (dec.decodeQueueSize > 6 && !frame.isKeyframe) return fallback();
       h264WaitKeyRef.current = false;
       const tsUs = Math.max(h264TsUsRef.current + 1, Math.round(frame.timestamp * 1000));
       h264TsUsRef.current = tsUs;
@@ -293,7 +318,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
           }),
         );
       } catch {
-        h264WaitKeyRef.current = true;
+        fallback();
       }
     },
     [closeH264Decoder, commitSharedDrawable],
@@ -309,7 +334,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     pendingFrameRef.current = null;
     decodingRef.current = true;
     // Static crisp JPEG supersedes in-flight H.264 motion without clearing the canvas.
-    h264WaitKeyRef.current = true;
+    closeH264Decoder();
     const gen = decodeGenRef.current;
     const mime = next.mime || "image/jpeg";
     const fallbackW = next.width;
@@ -318,7 +343,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     const cssViewportH = next.viewportHeight && next.viewportHeight > 0 ? next.viewportHeight : undefined;
 
     const commitDrawable = (source: CanvasImageSource | null, srcW: number, srcH: number, onPainted?: () => void) => {
-      commitSharedDrawable(source, srcW, srcH, gen, cssViewportW, cssViewportH, onPainted);
+      commitSharedDrawable(source, "still_jpeg", srcW, srcH, gen, cssViewportW, cssViewportH, onPainted);
       // Pipeline decode-ahead: start decoding the next arrived frame immediately in parallel with VSync!
       decodingRef.current = false;
       if (pendingFrameRef.current) {
@@ -383,7 +408,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       }
     }
     decodeWithImage();
-  }, [commitSharedDrawable]);
+  }, [closeH264Decoder, commitSharedDrawable]);
 
   const clearAutoReconnect = useCallback(() => {
     if (autoReconnectTimerRef.current !== null) {
@@ -419,7 +444,6 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
 
   const discardFrames = useCallback(() => {
     pauseStreamDecoding();
-    hasFrameRef.current = false;
     const canvas = canvasRef.current;
     if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
     setHasFrame(false);
@@ -435,7 +459,6 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     discardFrames();
     connectedRef.current = false;
     streamErrorRef.current = null;
-    streamClosedRef.current = false;
     zoomRef.current = 1;
     panRef.current = { x: 0, y: 0 };
     applyCanvasTransform(panRef.current, 1);
@@ -482,69 +505,107 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
 
   useEffect(() => {
     void reconnectSeq;
+    connectedRef.current = false;
+    setConnected(false);
     if (hidden || pageHidden || isHibernated || !api.host.client.browser?.connectStream) {
       clearAutoReconnect();
       autoReconnectAttemptsRef.current = 0;
-      if (connectedRef.current) {
-        connectedRef.current = false;
-        setConnected(false);
-      }
       return;
     }
     clearAutoReconnect();
     streamErrorRef.current = null;
-    streamClosedRef.current = false;
     setStreamError(null);
     setStreamClosed(false);
     let disposed = false;
     const browser = api.host.client.browser;
+    const suspend = () => {
+      pauseStreamDecoding();
+      connectedRef.current = false;
+      setConnected(false);
+      inputRef.current?.dispose();
+      inputRef.current = null;
+      if (stageRef.current) {
+        stageRef.current.style.cursor = "";
+        stageRef.current.removeAttribute("aria-busy");
+      }
+    };
+    let videoFailed = false;
+    const fallbackToJpeg = () => {
+      if (disposed || videoFailed) return;
+      videoFailed = true;
+      suspend();
+      queueMicrotask(() => {
+        if (!disposed) conn.sendCapabilities?.({ h264: false });
+      });
+    };
     const conn = api.host.client.browser.connectStream(session.id, {
-      onReady: () => {
-        if (disposed) return;
-        autoReconnectAttemptsRef.current = 0;
-        clearAutoReconnect();
-        if (!connectedRef.current) {
-          connectedRef.current = true;
-          setConnected(true);
-        }
-        if (streamErrorRef.current !== null) {
-          streamErrorRef.current = null;
-          setStreamError(null);
-        }
-        if (streamClosedRef.current) {
-          streamClosedRef.current = false;
-          setStreamClosed(false);
-        }
+      onVideoTrack: ({ track, width, height, signal, presented, failed }) => {
+        if (disposed || signal.aborted) return;
+        const video = document.createElement("video");
+        if (typeof video.requestVideoFrameCallback !== "function") return failed();
+        video.muted = true;
+        video.playsInline = true;
+        video.srcObject = new MediaStream([track]);
+        let callback: number;
+        let started = false;
+        const draw = () => {
+          if (signal.aborted || disposed) return;
+          try {
+            if (!started) {
+              started = true;
+              decodeGenRef.current++;
+              pendingFrameRef.current = null;
+              decodingRef.current = false;
+              readyPaintRef.current?.onPainted?.();
+              readyPaintRef.current = null;
+              closeH264Decoder();
+            }
+            if (
+              !video.videoWidth ||
+              !video.videoHeight ||
+              !paint({
+                source: video,
+                mode: "webrtc",
+                srcW: video.videoWidth,
+                srcH: video.videoHeight,
+                cssViewportW: width,
+                cssViewportH: height,
+                gen: decodeGenRef.current,
+              })
+            )
+              return failed();
+            presented();
+            callback = video.requestVideoFrameCallback(draw);
+          } catch {
+            failed();
+          }
+        };
+        signal.addEventListener(
+          "abort",
+          () => {
+            video.cancelVideoFrameCallback(callback);
+            video.pause();
+            video.srcObject = null;
+          },
+          { once: true },
+        );
+        callback = video.requestVideoFrameCallback(draw);
+        void video.play().catch(failed);
       },
-      onStreamMode: ({ mode }) => {
-        if (disposed) return;
-        if (streamModeRef.current !== mode) {
-          streamModeRef.current = mode;
-          setStreamMode(mode);
-        }
+      onReconnecting: () => {
+        if (!disposed) suspend();
       },
       onFrame: (next) => {
         if (disposed) return;
-        autoReconnectAttemptsRef.current = 0;
         clearAutoReconnect();
-        if (!connectedRef.current) {
-          connectedRef.current = true;
-          setConnected(true);
-        }
-        if (streamErrorRef.current !== null) {
-          streamErrorRef.current = null;
-          setStreamError(null);
-        }
-        if (streamClosedRef.current) {
-          streamClosedRef.current = false;
-          setStreamClosed(false);
-        }
         if ("h264" in next && next.h264) {
-          if (streamModeRef.current !== "dynamic_h264") {
-            streamModeRef.current = "dynamic_h264";
-            setStreamMode("dynamic_h264");
+          if (videoFailed) return;
+          if (next.isKeyframe && decodingRef.current) {
+            decodeGenRef.current++;
+            pendingFrameRef.current = null;
+            decodingRef.current = false;
           }
-          feedH264Frame(next);
+          feedH264Frame(next, fallbackToJpeg);
           return;
         }
         pendingFrameRef.current = next;
@@ -554,16 +615,13 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       },
       onError: (err) => {
         if (disposed) return;
-        connectedRef.current = false;
+        suspend();
         streamErrorRef.current = err.message;
-        setConnected(false);
         setStreamError(err.message);
       },
       onClose: () => {
         if (disposed) return;
-        pauseStreamDecoding();
-        connectedRef.current = false;
-        setConnected(false);
+        suspend();
         const attempt = autoReconnectAttemptsRef.current;
         if (!streamErrorRef.current && attempt < AUTO_RECONNECT_DELAYS_MS.length) {
           const delay = AUTO_RECONNECT_DELAYS_MS[attempt] ?? 3200;
@@ -575,61 +633,58 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
           }, delay);
           return;
         }
-        streamClosedRef.current = true;
         setStreamClosed(true);
       },
     });
     if (conn.sendCapabilities) {
       void probeBrowserH264Codec().then((codec) => {
-        if (disposed || !codec) return;
+        if (disposed || !codec || videoFailed) return;
         h264CodecRef.current = codec;
         conn.sendCapabilities?.({ h264: true });
       });
     }
-    const input = remoteInputQueue({
-      take: () => browser.takeControl(session.id),
-      release: (id) => browser.releaseControl(session.id, id),
-      send: (action) => conn.sendInput(action),
-      waiting: (active) => {
-        if (stageRef.current) {
-          stageRef.current.style.cursor = active ? "progress" : "";
-          stageRef.current.setAttribute("aria-busy", String(active));
-        }
-      },
-      error: (reason) => {
-        pointerDownRef.current = null;
-        reportError.current(reason);
-      },
-    });
-    inputRef.current = input;
+    inputFactoryRef.current = () =>
+      remoteInputQueue({
+        take: () => browser.takeControl(session.id),
+        release: (id) => browser.releaseControl(session.id, id),
+        send: (action) => conn.sendInput(action),
+        waiting: (active) => {
+          if (stageRef.current) {
+            stageRef.current.style.cursor = active ? "progress" : "";
+            stageRef.current.setAttribute("aria-busy", String(active));
+          }
+        },
+        error: (reason) => {
+          pointerDownRef.current = null;
+          reportError.current(reason);
+        },
+      });
     return () => {
       disposed = true;
       clearAutoReconnect();
-      connectedRef.current = false;
-      inputRef.current = null;
-      input.dispose();
-      if (stageRef.current) {
-        stageRef.current.style.cursor = "";
-        stageRef.current.removeAttribute("aria-busy");
-      }
-      pauseStreamDecoding();
+      inputFactoryRef.current = null;
+      suspend();
       conn.close();
     };
   }, [
     api.host.client.browser,
     clearAutoReconnect,
+    closeH264Decoder,
     drainNextFrame,
     feedH264Frame,
     hidden,
     isHibernated,
     pageHidden,
+    paint,
     pauseStreamDecoding,
     reconnectSeq,
     session.id,
   ]);
 
   const sendRawInput = useCallback((action: BrowserRawInputAction) => {
-    if (connectedRef.current && hasFrameRef.current && !document.hidden) inputRef.current?.send(action);
+    if (!connectedRef.current || document.hidden || !inputFactoryRef.current) return;
+    inputRef.current ??= inputFactoryRef.current();
+    inputRef.current.send(action);
   }, []);
 
   const flushPendingMove = useCallback(() => {
@@ -711,7 +766,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const toNorm = useCallback(
     (clientX: number, clientY: number, useCached = false, clamp = false): { nx: number; ny: number } | null => {
       const canvas = canvasRef.current;
-      if (!canvas || !hasFrameRef.current) return null;
+      if (!canvas || !connectedRef.current) return null;
       const rect = (useCached ? cachedRectRef.current : null) ?? canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       // The transformed canvas may be letterboxed by object-fit: contain.
@@ -944,7 +999,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
 
   const commitImeText = useCallback(() => {
     const clean = imeText;
-    if (!clean) return;
+    if (!clean || !connectedRef.current || document.hidden) return;
 
     sendRawInput({ kind: "text", text: clean });
     setImeText("");
@@ -990,11 +1045,11 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
           <span>{connected ? t("browser.remote.live") : t("browser.remote.connecting")}</span>
           <span className="wbb-remote-sep">·</span>
           <span>{backendBadge}</span>
-          {streamMode === "dynamic_h264" ? (
+          {streamMode !== "still_jpeg" ? (
             <>
               <span className="wbb-remote-sep">·</span>
               <span className="wbb-remote-codec" data-testid="browser-stream-codec">
-                H.264
+                {streamMode === "webrtc" ? "WebRTC" : "H.264"}
               </span>
             </>
           ) : null}

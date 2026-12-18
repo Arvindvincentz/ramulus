@@ -504,6 +504,52 @@ describe("PreviewPager & ImageLightbox hold-repeat and gesture integration", () 
     expect(document.querySelector(".img-lightbox")).toBeTruthy();
   });
 
+  it("ImageLightbox releases distant slides while keeping the current slide and neighbors available", async () => {
+    mediaUrlPool.purgeScope("lightbox");
+    let seq = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:gallery-${++seq}`);
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined);
+    const slides = Array.from({ length: 8 }, (_, index) => ({
+      id: `slide-${index}`,
+      name: `${index}.png`,
+      blob: new Blob([String(index)], { type: "image/png" }),
+    }));
+    function Launcher() {
+      const lightbox = useImageLightbox();
+      return (
+        <button type="button" onClick={() => lightbox?.open(slides, 0)}>
+          Gallery
+        </button>
+      );
+    }
+    const view = render(
+      <I18nProvider i18n={createI18n("en")}>
+        <OverlayProvider>
+          <ImageLightboxProvider>
+            <Launcher />
+          </ImageLightboxProvider>
+          <OverlayLayer />
+        </OverlayProvider>
+      </I18nProvider>,
+    );
+    try {
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Gallery" })));
+      for (let step = 0; step < 5; step++) {
+        await act(async () => fireEvent.keyDown(window, { key: "ArrowRight" }));
+      }
+      const retained = () => slides.filter((slide) => mediaUrlPool.peek("lightbox", slide.id)).map((slide) => slide.id);
+      act(() => mediaUrlPool.trimUnused());
+      expect(retained()).toEqual(["slide-4", "slide-5", "slide-6"]);
+      view.unmount();
+      mediaUrlPool.trimUnused();
+      expect(retained()).toEqual([]);
+    } finally {
+      mediaUrlPool.purgeScope("lightbox");
+      clearDecodedImageCacheForTest();
+    }
+  });
+
   it("ImageLightbox pre-warms Blob-returning prefetch neighbors into mediaUrlPool & filmstrip and passes directional transitions", async () => {
     mediaUrlPool.purgeScope("lightbox");
     clearDecodedImageCacheForTest();

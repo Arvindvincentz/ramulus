@@ -651,29 +651,40 @@ function ShareViewerApp({ shareId }: { shareId: string }) {
   }, [theme, palette.bg]);
 
   useEffect(() => {
-    let active = true;
-    const fragmentKey = extractFragmentKey();
-    if (!fragmentKey) {
-      setState({ status: "error", message: strings.missingKey });
-      return;
-    }
-    const cloud = createCloudClient();
-    void cloud
-      .getEncryptedShare(shareId)
-      .then(async (env) => {
+    let currentKey: string | null | undefined;
+    let controller: AbortController | undefined;
+    const load = async () => {
+      const fragmentKey = extractFragmentKey();
+      if (fragmentKey === currentKey) return;
+      currentKey = fragmentKey;
+      controller?.abort();
+      setCopied(false);
+      if (!fragmentKey) {
+        setState({ status: "error", message: strings.missingKey });
+        return;
+      }
+      setState({ status: "loading" });
+      controller = new AbortController();
+      const { signal } = controller;
+      try {
+        const env = await createCloudClient().getEncryptedShare(shareId, signal);
+        if (signal.aborted) return;
         const doc = await decryptShareSnapshot(env.kind, env.ciphertext, env.iv, fragmentKey);
-        if (!active) return;
+        if (signal.aborted) return;
         setState({ status: "ready", doc, expiresAt: env.expiresAt });
-      })
-      .catch((err) => {
-        if (!active) return;
+      } catch (err) {
+        if (signal.aborted) return;
         setState({
           status: "error",
           message: err instanceof Error ? err.message : strings.decryptFailed,
         });
-      });
+      }
+    };
+    window.addEventListener("hashchange", load);
+    void load();
     return () => {
-      active = false;
+      controller?.abort();
+      window.removeEventListener("hashchange", load);
     };
   }, [shareId, strings]);
 
@@ -1021,6 +1032,8 @@ function ShareViewerApp({ shareId }: { shareId: string }) {
   );
 }
 
-export function mountShareViewer(root: HTMLElement, shareId: string): void {
-  createRoot(root).render(<ShareViewerApp shareId={shareId} />);
+export function mountShareViewer(root: HTMLElement, shareId: string): () => void {
+  const viewer = createRoot(root);
+  viewer.render(<ShareViewerApp key={shareId} shareId={shareId} />);
+  return () => viewer.unmount();
 }

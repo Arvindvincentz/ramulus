@@ -959,8 +959,8 @@ function TerminalSession({
         (ack) =>
           term.write(data, () => {
             ack();
-            connRef.current?.ack(chunkLen);
             if (cancelled) return;
+            activeConn?.ack(chunkLen);
             if (cursor !== undefined) lastCursorRef.current = cursor;
             if (replayingRef.current) {
               // Keep replay reply-suppression armed across multi-chunk replays until xterm settles for 120ms.

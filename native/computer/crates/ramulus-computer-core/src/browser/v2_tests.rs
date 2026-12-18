@@ -63,6 +63,7 @@ pub(super) struct FixtureState {
     fail_enter_char: bool,
     /// The single-line field probe errors instead of answering.
     single_line_probe_fails: bool,
+    typing_reads: std::collections::VecDeque<Value>,
     /// A synthetic `this.click()` opens a confirm() dialog: the mock emits
     /// `Page.javascriptDialogOpening` and never answers the call.
     click_opens_dialog: bool,
@@ -189,6 +190,7 @@ impl Default for FixtureState {
             completed_key_pairs: 0,
             fail_enter_char: false,
             single_line_probe_fails: false,
+            typing_reads: Default::default(),
             click_opens_dialog: false,
             dialog_vanished: false,
             trusted_click_opens_dialog: None,
@@ -1003,6 +1005,14 @@ fn fixture_handler(state: SharedState) -> MockHandler {
                 } else {
                     MockReply::ok(json!({ "result": { "value": !st.multiline_field } }))
                 }
+            }
+            "Runtime.callFunctionOn"
+                if call.params["functionDeclaration"]
+                    .as_str()
+                    .is_some_and(|script| script.contains("field.value.includes(text)")) =>
+            {
+                let result = st.typing_reads.pop_front().unwrap_or(Value::Null);
+                MockReply::ok(json!({"result": {"value": result}}))
             }
             "Runtime.callFunctionOn" => {
                 st.dom_click_focused = true;
@@ -4941,6 +4951,42 @@ async fn typing_into_composed_shadow_input_uses_the_tab_session() {
     );
     assert!(recorded_calls(&f, "Page.bringToFront").is_empty());
     assert!(recorded_calls(&f, "Target.activateTarget").is_empty());
+}
+
+#[tokio::test]
+async fn typing_confirms_only_a_newly_observed_value_without_echoing_it() {
+    for (text, reads, effect, expected_reads) in [
+        ("typed-value", vec![json!(false), json!(true)], "confirmed", 2),
+        ("typed-value", vec![json!(false), json!(false)], "suspected_noop", 2),
+        ("typed-value", vec![json!(false), Value::Null], "unverifiable", 2),
+        ("typed-value", vec![json!(true)], "unverifiable", 1),
+        ("typed-value", vec![Value::Null], "unverifiable", 1),
+        ("typed-value\n", vec![], "unverifiable", 0),
+    ] {
+        let fixture = fixture().await;
+        let (target, tab) = bind(&fixture).await;
+        let snapshot = snapshot(&fixture, &target, &tab).await;
+        fixture.state.lock().unwrap().typing_reads = reads.into();
+        let result = BrowserTypeTool::new(fixture.engine.clone())
+            .invoke(json!({
+                "target_id": target, "tab_id": tab, "ref": ref_of(&snapshot, "main", "Shadow Input"),
+                "text": text, "session": SESSION
+            }))
+            .await;
+        let public = serde_json::to_value(result.action_record.unwrap().public_result().unwrap()).unwrap();
+        assert_eq!(public["effect"], effect);
+        assert!(!public.to_string().contains("typed-value"));
+        let count = recorded_calls(&fixture, "Runtime.callFunctionOn")
+            .iter()
+            .filter(|(_, params)| {
+                params["functionDeclaration"]
+                    .as_str()
+                    .is_some_and(|script| script.contains("field.value.includes(text)"))
+            })
+            .count();
+        assert_eq!(count, expected_reads);
+        assert_eq!(recorded_calls(&fixture, "Input.insertText").len(), 1);
+    }
 }
 
 #[tokio::test]

@@ -137,7 +137,7 @@ fn focus_hotkey_element(pid: i32, element_ptr: usize) -> anyhow::Result<()> {
     }
 }
 
-/// The screenshot-pixel centre of a snapshot element in web content, so the
+/// The native-window-pixel centre of a snapshot element in web content, so the
 /// pixel focus click can move the page's focus to it. `None` for an element
 /// outside a web area.
 async fn web_ax_focus_point(
@@ -340,11 +340,13 @@ impl Tool for HotkeyTool {
                     // can be acknowledged without moving the page's focus),
                     // is focused with the pixel focus click (#5355).
                     let focus_xy = match (px, py) {
-                        (Some(x), Some(y)) => Some((x, y)),
-                        (None, None) => web_ax_focus_point(pid, wid, element_guard.clone(), element_index).await,
+                        (Some(x), Some(y)) => Some(super::FocusPoint::supplied(x, y, &args)),
+                        (None, None) => web_ax_focus_point(pid, wid, element_guard.clone(), element_index)
+                            .await
+                            .map(|(horizontal, vertical)| super::FocusPoint::Native(horizontal, vertical)),
                         _ => None,
                     };
-                    if let Some((x, y)) = focus_xy {
+                    if let Some(point) = focus_xy {
                         let lease = match super::gate_background_window_action(
                             pid,
                             wid,
@@ -362,12 +364,10 @@ impl Tool for HotkeyTool {
                             &self.state,
                             pid,
                             Some(wid),
-                            x,
-                            y,
+                            point,
                             false,
                             args.opt_str("session"),
                             args.opt_str("_session_id"),
-                            args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false),
                             Some(&lease),
                         )
                         .await
@@ -485,22 +485,19 @@ impl Tool for HotkeyTool {
         // the previous app before returning.
         let coordinate_focus = {
             let focus_xy = match ((px, py), web_ax_focus_xy) {
-                ((Some(cx), Some(cy)), _) => Some((cx, cy)),
-                ((None, None), Some(center)) => Some(center),
+                ((Some(cx), Some(cy)), _) => Some(super::FocusPoint::supplied(cx, cy, &args)),
+                ((None, None), Some((cx, cy))) => Some(super::FocusPoint::Native(cx, cy)),
                 _ => None,
             };
-            if let Some((cx, cy)) = focus_xy {
-                let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
+            if let Some(point) = focus_xy {
                 if let Err(e) = super::focus_by_pixel(
                     &self.state,
                     pid,
                     window_id,
-                    cx,
-                    cy,
+                    point,
                     fg,
                     args.opt_str("session"),
                     args.opt_str("_session_id"),
-                    from_zoom,
                     _mutation_lease.as_ref(),
                 )
                 .await

@@ -1,4 +1,4 @@
-import { createHostStore } from "@ramulus/client";
+import { type BrowserVideoPlayback, createHostStore } from "@ramulus/client";
 import { createI18n } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef, Profiler } from "react";
@@ -17,6 +17,13 @@ import { BrowserToolbar } from "./BrowserToolbar.tsx";
 import type { BrowserSurfaceHandle } from "./types.ts";
 
 afterEach(() => cleanup());
+
+function mockRemoteCanvas() {
+  return vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(),
+    clearRect: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+}
 
 function makeMockAdapter(): WorkbenchBrowserAdapter {
   return {
@@ -506,6 +513,7 @@ describe("BrowserView end-to-end interactions", () => {
   });
 
   it("renders streamed frames onto BrowserRemoteCanvas <canvas> without per-frame React re-renders and coalesces non-passive wheel input", async () => {
+    const context = mockRemoteCanvas();
     const i18n = createI18n("en");
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const hostStore = createHostStore(client, { reconnectDelayMs: 50 });
@@ -703,6 +711,7 @@ describe("BrowserView end-to-end interactions", () => {
     } finally {
       hostStore.stop();
       client.dispose();
+      context.mockRestore();
       vi.stubGlobal("createImageBitmap", origBitmap);
       vi.stubGlobal("requestAnimationFrame", origRaf);
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
@@ -795,12 +804,14 @@ describe("BrowserView end-to-end interactions", () => {
     client.dispose();
   });
 
-  it("BrowserRemoteCanvas announces H.264 WebCodecs capability and switches seamlessly between H.264 video and crisp JPEG settle frames on one canvas", async () => {
+  it("BrowserRemoteCanvas switches between H.264, WebRTC and still images only after paint", async () => {
+    const context = mockRemoteCanvas();
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const hostStore = createHostStore(client, { reconnectDelayMs: 50 });
     const i18n = createI18n("en");
     let streamCbs: {
       onFrame: (frame: Record<string, unknown>) => void;
+      onVideoTrack: (playback: BrowserVideoPlayback) => void;
       onStreamMode?: (info: { mode: "still_jpeg" | "dynamic_h264"; fps: number }) => void;
     } | null = null;
     const sendCapabilities = vi.fn();
@@ -832,6 +843,7 @@ describe("BrowserView end-to-end interactions", () => {
     const vfClose = vi.fn();
     const bmpClose = vi.fn();
     let decodedCount = 0;
+    let failDecode: (() => void) | undefined;
     const origVD = globalThis.VideoDecoder;
     const origChunk = globalThis.EncodedVideoChunk;
     const origBitmap = globalThis.createImageBitmap;
@@ -845,8 +857,9 @@ describe("BrowserView end-to-end interactions", () => {
       static async isConfigSupported() {
         return { supported: true };
       }
-      constructor(init: { output: (vf: unknown) => void }) {
+      constructor(init: { output: (vf: unknown) => void; error: () => void }) {
         this.onOut = init.output;
+        failDecode = init.error;
       }
       configure() {
         this.state = "configured";
@@ -930,6 +943,9 @@ describe("BrowserView end-to-end interactions", () => {
 
       await waitFor(() => expect(sendCapabilities).toHaveBeenCalledWith({ h264: true }));
 
+      act(() => streamCbs?.onStreamMode?.({ mode: "dynamic_h264", fps: 60 }));
+      expect(container.querySelector('[data-testid="browser-stream-codec"]')).toBeNull();
+
       // 1. Escalate to H.264 video stream: decodes IDR + delta and lights up subtle H.264 badge
       await act(async () => {
         streamCbs?.onStreamMode?.({ mode: "dynamic_h264", fps: 60 });
@@ -952,10 +968,60 @@ describe("BrowserView end-to-end interactions", () => {
       expect(container.querySelector('[data-testid="browser-stream-codec"]')?.textContent).toBe("H.264");
       expect(decodedCount).toBe(1);
       expect(vfClose).toHaveBeenCalledTimes(1);
+      const staleError = failDecode;
+
+      const lifetime = new AbortController();
+      const presented = vi.fn();
+      const failed = vi.fn();
+      const video = document.createElement("video");
+      let draw!: () => void;
+      const cancel = vi.fn();
+      Object.defineProperties(video, {
+        srcObject: { value: null, writable: true },
+        videoWidth: { value: 640 },
+        videoHeight: { value: 360 },
+        play: { value: async () => {} },
+        pause: { value: vi.fn() },
+        requestVideoFrameCallback: {
+          value: (callback: () => void) => {
+            draw = callback;
+            return 1;
+          },
+        },
+        cancelVideoFrameCallback: { value: cancel },
+      });
+      const originalStream = globalThis.MediaStream;
+      const createElement = vi.spyOn(document, "createElement").mockReturnValueOnce(video);
+      vi.stubGlobal("MediaStream", class {});
+      try {
+        act(() =>
+          streamCbs?.onVideoTrack({
+            track: {} as MediaStreamTrack,
+            width: 1280,
+            height: 720,
+            signal: lifetime.signal,
+            presented,
+            failed,
+          }),
+        );
+        expect(presented).not.toHaveBeenCalled();
+        expect(canvas.dataset.streamMode).toBe("dynamic_h264");
+        act(() => draw());
+        expect(canvas.dataset.streamMode).toBe("webrtc");
+        expect(canvas.style.aspectRatio).toBe("1280 / 720");
+        expect(canvas.width).toBe(640);
+        expect(presented).toHaveBeenCalledOnce();
+        expect(failed).not.toHaveBeenCalled();
+      } finally {
+        lifetime.abort();
+        createElement.mockRestore();
+        vi.stubGlobal("MediaStream", originalStream);
+      }
+      expect(cancel).toHaveBeenCalledWith(1);
+      expect(video.srcObject).toBeNull();
 
       // 2. De-escalate to crisp static JPEG settle frame on the exact same canvas (zero blanking)
       await act(async () => {
-        streamCbs?.onStreamMode?.({ mode: "still_jpeg", fps: 0 });
         streamCbs?.onFrame({
           mime: "image/jpeg",
           jpeg: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
@@ -972,9 +1038,32 @@ describe("BrowserView end-to-end interactions", () => {
       expect(canvas.dataset.streamMode).toBe("still_jpeg");
       expect(container.querySelector('[data-testid="browser-stream-codec"]')).toBeNull();
       expect(bmpClose).toHaveBeenCalledTimes(1);
+      act(() => draw());
+      expect(presented).toHaveBeenCalledOnce();
+      expect(canvas.dataset.streamMode).toBe("still_jpeg");
+      act(() => staleError?.());
+      expect(sendCapabilities).toHaveBeenCalledOnce();
+      await act(async () => {
+        streamCbs?.onFrame({
+          mime: "video/h264",
+          h264: new Uint8Array([0, 0, 0, 1, 0x65]),
+          isKeyframe: true,
+          width: 1280,
+          height: 720,
+          timestamp: 700,
+        });
+        failDecode?.();
+        failDecode?.();
+        flushRaf();
+      });
+      expect(sendCapabilities).toHaveBeenCalledTimes(2);
+      expect(sendCapabilities).toHaveBeenLastCalledWith({ h264: false });
+      expect(canvas.dataset.streamMode).toBe("still_jpeg");
+      expect(vfClose).toHaveBeenCalledTimes(2);
     } finally {
       hostStore.stop();
       client.dispose();
+      context.mockRestore();
       vi.stubGlobal("VideoDecoder", origVD);
       vi.stubGlobal("EncodedVideoChunk", origChunk);
       vi.stubGlobal("createImageBitmap", origBitmap);
@@ -1220,6 +1309,7 @@ describe("BrowserView end-to-end interactions", () => {
   });
 
   it("BrowserRemoteCanvas holds the last painted frame across hide/reveal and auto-reconnects on transient close", async () => {
+    const context = mockRemoteCanvas();
     vi.useFakeTimers();
     const i18n = createI18n("en");
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -1227,6 +1317,7 @@ describe("BrowserView end-to-end interactions", () => {
     let connectCount = 0;
     let latestCbs: {
       onReady?: () => void;
+      onReconnecting?: () => void;
       onFrame?: (frame: { mime: string; jpeg?: Uint8Array; width: number; height: number }) => void;
       onClose?: () => void;
     } | null = null;
@@ -1335,13 +1426,44 @@ describe("BrowserView end-to-end interactions", () => {
       expect(canvas.dataset.ready).toBe("true");
       expect(connectCount).toBe(2);
 
+      const stage = container.querySelector<HTMLElement>(".wbb-remote-stage")!;
+      await act(async () => {
+        latestCbs?.onReady?.();
+        fireEvent.keyDown(stage, { key: "Enter" });
+        latestCbs?.onFrame?.({ mime: "image/jpeg", jpeg: new Uint8Array([3]), width: 1280, height: 800 });
+        await Promise.resolve();
+        fireEvent.keyDown(stage, { key: "Enter" });
+      });
+      expect(sentInputs).toHaveLength(0);
+      expect(container.querySelector(".wbb-remote-pill.is-live")).toBeNull();
+      act(flushRaf);
+      expect(container.querySelector(".wbb-remote-pill.is-live")).toBeTruthy();
+      await act(async () => {
+        fireEvent.keyDown(stage, { key: "Enter" });
+      });
+      expect(sentInputs).toHaveLength(1);
+      sentInputs.length = 0;
+
+      await act(async () => {
+        latestCbs?.onReconnecting?.();
+        fireEvent.keyDown(stage, { key: "Enter" });
+      });
+      expect(sentInputs).toHaveLength(0);
+      expect(canvas.dataset.ready).toBe("true");
+      expect(container.querySelector(".wbb-remote-pill.is-live")).toBeNull();
+      await act(async () => {
+        latestCbs?.onFrame?.({ mime: "image/jpeg", jpeg: new Uint8Array([4]), width: 1280, height: 800 });
+        await Promise.resolve();
+        flushRaf();
+      });
+      expect(container.querySelector(".wbb-remote-pill.is-live")).toBeTruthy();
+
       // 2. Transient onClose holds the last frame and automatically retries after 800ms backoff.
       act(() => {
         latestCbs?.onClose?.();
       });
       expect(canvas.dataset.ready).toBe("true");
       // Input while disconnected (holding stale frame) is ignored.
-      const stage = container.querySelector<HTMLElement>(".wbb-remote-stage")!;
       fireEvent.keyDown(stage, { key: "Enter" });
       expect(sentInputs).toHaveLength(0);
 
@@ -1374,6 +1496,7 @@ describe("BrowserView end-to-end interactions", () => {
         within(container.querySelector<HTMLElement>(".wbb-remote-bar")!).getByRole("button", { name: "Retry" }),
       ).toBeTruthy();
     } finally {
+      context.mockRestore();
       vi.useRealTimers();
       hostStore.stop();
       client.dispose();

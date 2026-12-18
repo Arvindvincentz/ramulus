@@ -4,6 +4,12 @@
 
 基于 **MIT 许可证**的 Ramulus 跨平台原生桌面观测与后台输入守护进程。
 
+## 浏览器输入和快照
+
+原生 CDP 适配器使用 CSS 像素比较 `semantic_v2` 的布局边界和视口。文档宽度和 CSS 内容宽度均可用时，以两者的比例换算坐标。快照选中节点数包含没有可操作引用的节点。
+
+`browser_type` 使用输入框的原生选区替换邮箱和数字。对于可读取的文本控件，驱动检查请求的文字是否在输入前不存在、输入后出现。操作记录只保存判断结果，不包含字段内容。提交表单、原本已有相同文本、字段会自动规范化输入或无法回读时，效果仍标为无法验证。若操作疑似未生效，请先检查字段再重试。
+
 ## 架构
 
 - `ramulus-computer-contract` — 共享工具与线缆协议 Schema，包含 `live_ipc.rs`（`BlackoutMode`/`PrivacyBlackoutSyncParams`、`LiveAnnotation`/`OverlayAnnotationsUpsertParams`/`OverlayAnnotationsClearParams`、`FrameAnchor`/`StaleFrameNack`、`ObserveAfterParams`/`ObserveAfterResult` 与 `GlobalSafetyEvent`）。

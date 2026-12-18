@@ -157,6 +157,20 @@ pub(crate) fn windows_command_line(program: &[u16], args: &[Vec<u16>]) -> Result
     Ok(line)
 }
 
+pub(crate) fn join_windows_args(args: &[String]) -> Result<String, String> {
+    let mut line = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        if arg.contains('\0') {
+            return Err("An application argument contains a NUL character".to_owned());
+        }
+        if index != 0 {
+            line.push(b' ' as u16);
+        }
+        append_quoted_argument(&mut line, &arg.encode_utf16().collect::<Vec<_>>());
+    }
+    Ok(String::from_utf16(&line).expect("quoting preserves valid UTF-16"))
+}
+
 fn append_quoted_argument(line: &mut Vec<u16>, arg: &[u16]) {
     let needs_quotes = arg.is_empty()
         || arg
@@ -437,6 +451,23 @@ mod tests {
         let line = command_line(program, &args).expect("quotable");
         assert!(line.starts_with(&format!("\"{program}\" ")));
         assert_eq!(parse_arguments(&line), args);
+    }
+
+    #[test]
+    fn additional_arguments_preserve_boundaries_after_a_shortcut_tail() {
+        let args = [
+            "--profile-directory=My Profile",
+            "",
+            "文档",
+            r#"x\"y z"#,
+            r"C:\My Dir\",
+            "tab\there",
+        ];
+        let tail = join_windows_args(&args.map(str::to_owned)).unwrap();
+        let line = format!(r#""app.exe" "existing argument" {tail}"#);
+        assert_eq!(parse_arguments(&line), [&["existing argument"][..], &args].concat());
+        assert_eq!(join_windows_args(&[]).unwrap(), "");
+        assert!(join_windows_args(&["invalid\0argument".to_owned()]).is_err());
     }
 
     #[test]

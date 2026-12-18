@@ -54,6 +54,11 @@ pub(crate) const DEFAULT_EXPECT_TIMEOUT_MS: u64 = 2_000;
 /// Longest wait any single check may ask for.
 pub(crate) const MAX_CHECK_TIMEOUT_MS: u64 = 10_000;
 use crate::expectation::STATE_POLL_INTERVAL as POLL_INTERVAL;
+const EARLY_RETRY_PAUSES: [Duration; 3] = [
+    Duration::from_millis(15),
+    Duration::from_millis(30),
+    Duration::from_millis(60),
+];
 const CANDIDATES_SHOWN: usize = 5;
 /// Most windows of one app a lookup reads per poll.
 const MAX_WINDOWS_SEARCHED: usize = 4;
@@ -698,21 +703,25 @@ impl<'a> Locator<'a> {
     pub async fn find(&self, window: &WindowSpec, element: &ElementSpec, timeout: Duration) -> Result<Found, Miss> {
         let started = Instant::now();
         let deadline = (started + timeout).min(self.deadline);
+        let mut misses = 0;
         loop {
+            let read_started = Instant::now();
             let attempt = self.find_once(window, element).await;
             match attempt {
                 Ok(found) => return Ok(found),
                 Err(miss) if !miss.worth_waiting() => return Err(miss),
-                Err(miss) => {
-                    if Instant::now() + POLL_INTERVAL > deadline {
+                Err(mut miss) => {
+                    let now = Instant::now();
+                    let Some(pause) = next_pause(misses, now - read_started, deadline.saturating_duration_since(now))
+                    else {
                         let waited = started.elapsed().as_millis();
-                        let mut miss = miss;
                         if waited > 0 {
                             miss.message = format!("{} (waited {waited} ms)", miss.message);
                         }
                         return Err(miss);
-                    }
-                    tokio::time::sleep(POLL_INTERVAL).await;
+                    };
+                    misses += 1;
+                    tokio::time::sleep(pause).await;
                 }
             }
         }
@@ -811,22 +820,34 @@ impl<'a> Locator<'a> {
         };
         let started = Instant::now();
         let deadline = (started + check.timeout).min(self.deadline);
+        let mut misses = 0;
         loop {
+            let read_started = Instant::now();
             let outcome = self.check_once(check, &window_spec, started).await;
             match outcome {
                 Ok(checked) => return Ok(checked),
                 Err(miss) if !miss.worth_waiting() => return Err(miss),
-                Err(miss) => {
-                    if Instant::now() + POLL_INTERVAL > deadline {
-                        let mut miss = miss;
+                Err(mut miss) => {
+                    let now = Instant::now();
+                    let Some(pause) = next_pause(misses, now - read_started, deadline.saturating_duration_since(now))
+                    else {
                         miss.message = format!("{} (checked for {} ms)", miss.message, started.elapsed().as_millis());
                         return Err(miss);
-                    }
-                    tokio::time::sleep(POLL_INTERVAL).await;
+                    };
+                    misses += 1;
+                    tokio::time::sleep(pause).await;
                 }
             }
         }
     }
+}
+
+fn next_pause(misses: usize, last_read: Duration, remaining: Duration) -> Option<Duration> {
+    let budget = remaining.checked_sub(last_read).filter(|left| !left.is_zero())?;
+    let pause = EARLY_RETRY_PAUSES
+        .get(misses)
+        .map_or(POLL_INTERVAL, |early| (*early).max(last_read).min(POLL_INTERVAL));
+    Some(pause.min(budget))
 }
 
 /// Elements of a read that match `spec`. Exact name matches win over
@@ -1465,6 +1486,22 @@ fn role_matches(wanted: &str, actual: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_pauses_respect_read_cost_and_deadline() {
+        let millis = Duration::from_millis(1);
+        let long = Duration::from_secs(3);
+        let pauses: Vec<_> = (0..5).map(|misses| next_pause(misses, millis, long).unwrap()).collect();
+        assert_eq!(
+            pauses,
+            [15 * millis, 30 * millis, 60 * millis, POLL_INTERVAL, POLL_INTERVAL]
+        );
+        assert_eq!(next_pause(0, 40 * millis, long), Some(40 * millis));
+        assert_eq!(next_pause(0, 400 * millis, long), Some(POLL_INTERVAL));
+        assert_eq!(next_pause(3, 2 * millis, 50 * millis), Some(48 * millis));
+        assert_eq!(next_pause(0, 20 * millis, 20 * millis), None);
+        assert_eq!(next_pause(0, 30 * millis, 20 * millis), None);
+    }
 
     fn read(elements: Vec<Value>, markdown: &str) -> Read {
         Read {

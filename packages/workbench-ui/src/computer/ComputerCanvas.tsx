@@ -149,6 +149,7 @@ const H264_OUTPUT_TIMEOUT_MS = 125;
 
 interface PreviewVideoFrame {
   frame: VideoFrame;
+  frameSeq: number;
   codec: string;
   decodeMs: number;
   readyAt: number;
@@ -198,13 +199,8 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
   const workerVisibleRef = useRef(false);
   const [detailVisible, setDetailVisible] = useState(false);
   const detailVisibleRef = useRef(false);
-  const detailLayerMetaRef = useRef<{
-    generation: number;
-    geometryEpoch: number;
-    baseFrameSeq: number;
-    active: boolean;
-  }>({ generation: 0, geometryEpoch: 0, baseFrameSeq: 0, active: false });
-  const latestVideoSeqRef = useRef(0);
+  const latestVideoRef = useRef<ComputerBinaryFrameMeta | null>(null);
+  const workerPresentedRef = useRef<number | null>(null);
   const renderModeRef = useRef<"worker_offscreen" | "webrtc_video" | "main_webcodecs" | "image">("main_webcodecs");
   const previewContextRef = useRef<CanvasRenderingContext2D | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -263,7 +259,9 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
   const trackRvfcRef = useRef<number | null>(null);
   const activeTrackRef = useRef<MediaStreamTrack | null>(null);
   const frameTimesRef = useRef<number[]>([]);
-  const decodeSamplesRef = useRef(new Map<number, { startedAt: number; order: number; epoch: number }>());
+  const decodeSamplesRef = useRef(
+    new Map<number, { startedAt: number; frameSeq: number; order: number; epoch: number }>(),
+  );
   const decodeOutputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const preferSoftwareH264Ref = useRef(false);
   const decoderModeRef = useRef<"hardware" | "software" | "webrtc" | "image">("hardware");
@@ -430,12 +428,6 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
     if (detail && detail.width > 0 && detail.height > 0) {
       detail.getContext("2d")?.clearRect?.(0, 0, detail.width, detail.height);
     }
-    detailLayerMetaRef.current = {
-      generation: generationRef.current,
-      geometryEpoch: incomingEpochRef.current ?? 0,
-      baseFrameSeq: 0,
-      active: false,
-    };
     if (detailVisibleRef.current) {
       detailVisibleRef.current = false;
       setDetailVisible(false);
@@ -443,17 +435,15 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
   }, []);
 
   const presentVideoFrame = useCallback(
-    ({ frame, codec, decodeMs, readyAt, order, epoch }: PreviewVideoFrame) => {
+    ({ frame, frameSeq, codec, decodeMs, readyAt, order, epoch }: PreviewVideoFrame) => {
       try {
         if (order <= paintedOrderRef.current || epoch !== incomingEpochRef.current) return;
-        if (detailLayerMetaRef.current.active) clearDetailOverlay();
+        if (detailVisibleRef.current) clearDetailOverlay();
         renderModeRef.current = "main_webcodecs";
         if (paintSurface(frame)) {
           paintedOrderRef.current = order;
           canvasEpochRef.current = epoch;
-          if (lastFrameSeqRef.current !== null) {
-            playbackRef.current.onFramePresented?.({ frameSeq: lastFrameSeqRef.current, decodeMs });
-          }
+          playbackRef.current.onFramePresented?.({ frameSeq, decodeMs });
           const interval = refreshSampleRef.current.interval;
           const tolerance = interval / 4;
           // Pace from decoder output. A frame drawn by rAF already waited
@@ -538,7 +528,7 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
       // frame sequence has been superseded by newer motion video!
       if (generation !== generationRef.current) return false;
       if (incomingEpochRef.current !== null && meta.geometryEpoch !== incomingEpochRef.current) return false;
-      if (meta.frameSeq < latestVideoSeqRef.current) return false;
+      if (workerVisibleRef.current && workerPresentedRef.current !== latestVideoRef.current?.frameSeq) return false;
       const detail = detailCanvasRef.current;
       if (!detail) return false;
       const fullW = roi ? roi.fullWidth : width;
@@ -557,12 +547,6 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
         ctx.clearRect?.(0, 0, fullW, fullH);
         ctx.drawImage(image, 0, 0, fullW, fullH);
       }
-      detailLayerMetaRef.current = {
-        generation,
-        geometryEpoch: meta.geometryEpoch,
-        baseFrameSeq: meta.frameSeq,
-        active: true,
-      };
       if (!detailVisibleRef.current) {
         detailVisibleRef.current = true;
         setDetailVisible(true);
@@ -583,7 +567,8 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
       }
       clearDetailOverlay();
       lastFrameSeqRef.current = null;
-      latestVideoSeqRef.current = 0;
+      latestVideoRef.current = null;
+      workerPresentedRef.current = null;
       lastDecodeTimestampRef.current = -1;
       nextVideoPaintRef.current = -Infinity;
       lastIdrRequestRef.current = -Infinity;
@@ -853,8 +838,6 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
             presentVideoFrame(pending);
           }
           const canvas = canvasRef.current;
-          // RMC2 has no explicit patch base. Only composite over a complete,
-          // contiguous presentation of the last source frame in this generation.
           const frame = frameSizeRef.current;
           if (
             !canvas ||
@@ -1009,6 +992,7 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
             const readyAt = performance.now();
             queueVideoFrame({
               frame: videoFrame,
+              frameSeq: sample.frameSeq,
               codec: chosenCodec,
               decodeMs: Math.max(0.1, readyAt - sample.startedAt),
               readyAt,
@@ -1071,7 +1055,14 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
         if (previousEpoch !== meta.geometryEpoch) {
           incomingEpochRef.current = meta.geometryEpoch;
           latestBaseOrderRef.current = 0;
+          latestVideoRef.current = null;
+          workerPresentedRef.current = null;
           clearDetailOverlay();
+        }
+        const videoBase = latestVideoRef.current;
+        if (isClearDetail && videoBase && meta.version === 2) {
+          if ("baseFrameSeq" in meta && meta.baseFrameSeq !== videoBase.frameSeq) return;
+          if ("generation" in meta && "generation" in videoBase && meta.generation !== videoBase.generation) return;
         }
         if (isRoi && !latestBaseOrderRef.current && !activeTrackRef.current && !workerVisibleRef.current) return;
         if (!isRoi) latestBaseOrderRef.current = order;
@@ -1099,18 +1090,17 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
         }
         if (isRoi) return;
         latestVideoOrderRef.current = order;
-        latestVideoSeqRef.current = meta.frameSeq;
-        if (detailLayerMetaRef.current.active) clearDetailOverlay();
+        latestVideoRef.current = meta;
+        if (detailVisibleRef.current) clearDetailOverlay();
         imageQueueRef.current.next = null;
 
         // Off-main-thread Dedicated Worker + OffscreenCanvas path (gracefully bypassed when unavailable).
         if (!workerFailedRef.current && workerCanvasRef.current && !workerBridgeRef.current) {
           workerBridgeRef.current = createOffscreenDecodeBridge(workerCanvasRef.current, {
             onPresented: (ev) => {
-              if (!mountedRef.current || activeTrackRef.current) return;
-              if (detailLayerMetaRef.current.active && ev.frameSeq > detailLayerMetaRef.current.baseFrameSeq) {
-                clearDetailOverlay();
-              }
+              if (!mountedRef.current || activeTrackRef.current || ev.geometryEpoch !== incomingEpochRef.current)
+                return;
+              workerPresentedRef.current = ev.frameSeq;
               decoderModeRef.current = ev.decoderMode;
               renderModeRef.current = "worker_offscreen";
               updateFrameSize(ev.width, ev.height);
@@ -1187,7 +1177,12 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
           const tsUs = Math.max(meta.captureTsUs || meta.frameSeq * 16_667, lastDecodeTimestampRef.current + 1);
           lastDecodeTimestampRef.current = tsUs;
           const samples = decodeSamplesRef.current;
-          samples.set(tsUs, { startedAt: performance.now(), order, epoch: meta.geometryEpoch });
+          samples.set(tsUs, {
+            startedAt: performance.now(),
+            frameSeq: meta.frameSeq,
+            order,
+            epoch: meta.geometryEpoch,
+          });
           if (samples.size > 64) {
             const oldest = samples.keys().next().value;
             if (oldest !== undefined) samples.delete(oldest);
@@ -1258,7 +1253,9 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
         const reportVideoFrame = (decodeMs: number, presentWaitMs?: number) => {
           const { videoWidth, videoHeight } = video;
           if (video.readyState < 2 || !videoWidth || !videoHeight) return;
-          if (detailLayerMetaRef.current.active) clearDetailOverlay();
+          latestVideoOrderRef.current = ++packetOrderRef.current;
+          imageQueueRef.current.next = null;
+          if (detailVisibleRef.current) clearDetailOverlay();
           renderModeRef.current = "webrtc_video";
           decoderModeRef.current = "webrtc";
           updateFrameSize(videoWidth, videoHeight);

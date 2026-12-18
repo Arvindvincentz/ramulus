@@ -79,6 +79,7 @@ import {
 } from "./driver.ts";
 import { browserLiveFrames } from "./live-frames.ts";
 import { buildBrowserSettleScript } from "./snapshot-script.ts";
+import { BrowserVideo, browserVideoRoute } from "./video.ts";
 
 export class BrowserError extends Error {
   readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 500 | 503;
@@ -122,6 +123,7 @@ function autonomousBrowserActorId(actor: BrowserActor): string | null {
 }
 
 export interface BrowserCoordinatorOptions {
+  watchDevice?: (grant: DeviceGrant, stop: () => void) => () => void;
   repo: CommandStore;
   dataDir: string;
   desktopDataDir?: string | null;
@@ -255,6 +257,7 @@ export function sanitizeBrowserUrl(raw: string | undefined | null): string {
 }
 
 export class BrowserCoordinator {
+  private readonly watchDevice: BrowserCoordinatorOptions["watchDevice"];
   readonly repo: CommandStore;
   private readonly dataDir: string;
   private readonly now: () => number;
@@ -267,7 +270,10 @@ export class BrowserCoordinator {
   private readonly activeBackends = new Map<string, BrowserDriver>();
   private readonly snapshotRevisions = new Map<string, { revision: number; nodes: BrowserSnapshotNode[] }>();
   private readonly agentActionTimestamps = new Map<string, number[]>();
-  private readonly streamTickets = new Map<string, { sessionId: string; actor: BrowserActor; expiresAt: number }>();
+  private readonly streamTickets = new Map<
+    string,
+    { sessionId: string; actor: BrowserActor; expiresAt: number; direct: boolean }
+  >();
   private readonly streamWss = new WebSocketServer({ noServer: true });
   private readonly activeStreamSockets = new Set<WebSocket>();
   private readonly streamCleanupsBySession = new Map<string, Set<() => void>>();
@@ -277,6 +283,7 @@ export class BrowserCoordinator {
   private lastHeadlessReady = false;
 
   constructor(options: BrowserCoordinatorOptions) {
+    this.watchDevice = options.watchDevice;
     this.repo = options.repo;
     this.dataDir = options.dataDir;
     this.now = options.now ?? Date.now;
@@ -1596,7 +1603,7 @@ export class BrowserCoordinator {
     });
   }
 
-  issueStreamTicket(sessionId: string, actor: BrowserActor): BrowserStreamTicket {
+  issueStreamTicket(sessionId: string, actor: BrowserActor, direct = true): BrowserStreamTicket {
     const session = this.getSession(sessionId, actor);
     const sid = session.id;
     this.assertCanObserve(actor);
@@ -1613,7 +1620,7 @@ export class BrowserCoordinator {
     const raw = randomBytes(24).toString("base64url");
     const hash = createHash("sha256").update(raw).digest("hex");
     const expiresAt = now + 30_000;
-    this.streamTickets.set(hash, { sessionId: sid, actor, expiresAt });
+    this.streamTickets.set(hash, { sessionId: sid, actor, expiresAt, direct });
     return {
       id: raw,
       sessionId: sid,
@@ -1642,7 +1649,11 @@ export class BrowserCoordinator {
     this.streamTickets.delete(hash);
 
     this.streamWss.handleUpgrade(req, socket, head, (ws) => {
-      this.attachStreamSocket(ws, sessionId, ticket.actor);
+      const route =
+        ticket.direct && !isAutonomousBrowserActor(ticket.actor)
+          ? browserVideoRoute(req.socket.localAddress, req.socket.remoteAddress)
+          : null;
+      this.attachStreamSocket(ws, sessionId, ticket.actor, route);
     });
     return true;
   }
@@ -1691,14 +1702,23 @@ export class BrowserCoordinator {
     void reason;
   }
 
-  private attachStreamSocket(ws: WebSocket, sessionId: string, actor: BrowserActor): void {
+  private attachStreamSocket(
+    ws: WebSocket,
+    sessionId: string,
+    actor: BrowserActor,
+    route: ReturnType<typeof browserVideoRoute>,
+  ): void {
     this.activeStreamSockets.add(ws);
     let unsub: (() => void) | null = null;
+    let unwatch: (() => void) | undefined;
     let closed = false;
 
     const cleanup = () => {
       if (closed) return;
       closed = true;
+      unwatch?.();
+      video.stop();
+      cancelSettle();
       this.activeStreamSockets.delete(ws);
       const set = this.streamCleanupsBySession.get(sessionId);
       if (set) {
@@ -1732,11 +1752,16 @@ export class BrowserCoordinator {
       return ws.bufferedAmount < 512 * 1024;
     };
 
+    let lastVideoImage: { jpeg: Uint8Array; width: number; height: number } | null = null;
+    const video = new BrowserVideo(route, sendJson);
     let clientSupportsH264 = false;
     const escalator = new BrowserMotionEscalator();
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let settleCapture: AbortController | null = null;
     let activeDriver: BrowserDriver | null = null;
-    const clearSettleTimer = () => {
+    const cancelSettle = () => {
+      settleCapture?.abort();
+      settleCapture = null;
       if (settleTimer) {
         clearTimeout(settleTimer);
         settleTimer = null;
@@ -1745,28 +1770,40 @@ export class BrowserCoordinator {
     let sendBinaryRef: ((packet: Uint8Array) => boolean) | null = null;
 
     const scheduleIdleSettle = () => {
-      clearSettleTimer();
+      cancelSettle();
       if (escalator.currentMode !== "dynamic_h264" || closed) return;
       settleTimer = setTimeout(() => {
         settleTimer = null;
         if (closed) return;
         const settled = escalator.checkIdle(Date.now());
+        if (settled.mode === "dynamic_h264") return scheduleIdleSettle();
+        video.stop();
+        if (lastVideoImage) {
+          const { jpeg, width, height } = lastVideoImage;
+          lastVideoImage = null;
+          sendBinaryRef?.(encodeBrowserFrame(jpeg, width, height));
+        }
         if (settled.changed) {
           sendJson({ type: "stream_mode", mode: settled.mode, fps: settled.fps });
         }
         if (settled.needsCrispSettleFrame && activeDriver && sendBinaryRef) {
           const driverRef = activeDriver;
           const emitBin = sendBinaryRef;
+          const capture = new AbortController();
+          settleCapture = capture;
           void driverRef
-            .screenshot(sessionId, { format: "jpeg", quality: 92, maxWidth: 1600, maxHeight: 1000 })
+            .screenshot(sessionId, { format: "jpeg", quality: 92, maxWidth: 1600, maxHeight: 1000 }, capture.signal)
             .then((shot) => {
-              if (closed || !shot.base64) return;
+              if (closed || capture.signal.aborted || !shot.base64) return;
               const bytes = Buffer.from(shot.base64, "base64");
               const vw = shot.viewportWidth || shot.width || 0;
               const vh = shot.viewportHeight || shot.height || 0;
               emitBin(encodeBrowserFrame(bytes, vw, vh));
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(() => {
+              if (settleCapture === capture) settleCapture = null;
+            });
         }
       }, BROWSER_DEESCALATE_IDLE_MS);
     };
@@ -1785,21 +1822,26 @@ export class BrowserCoordinator {
         };
         sendBinaryRef = sendBinary;
         const pushFrame = (frame: BrowserScreencastFrame): boolean => {
+          if (closed || ws.readyState !== WebSocket.OPEN) return false;
+          lastVideoImage = null;
           const nowMs = Date.now();
-          const transition = escalator.recordFrame(nowMs, clientSupportsH264);
-          if (transition.changed) {
+          const transition = escalator.recordFrame(nowMs, clientSupportsH264 || video.available);
+          if (transition.changed && !video.available) {
             sendJson({ type: "stream_mode", mode: transition.mode, fps: transition.fps });
           }
-          if (transition.mode === "dynamic_h264") {
-            scheduleIdleSettle();
-          }
+          scheduleIdleSettle();
           const vw = frame.viewportWidth || frame.width || 0;
           const vh = frame.viewportHeight || frame.height || 0;
           if (clientSupportsH264 && frame.h264 && frame.h264.byteLength > 0) {
+            video.stop();
             return sendBinary(encodeBrowserVideoFrame(frame.h264, vw, vh, Boolean(frame.isKeyframe)));
           }
           const rawBytes = frame.jpeg ?? (frame.dataBase64 ? Buffer.from(frame.dataBase64, "base64") : null);
           if (!rawBytes || rawBytes.byteLength === 0) return false;
+          if (transition.mode === "dynamic_h264" && video.push(rawBytes, vw, vh, nowMs)) {
+            lastVideoImage = { jpeg: rawBytes, width: vw, height: vh };
+            return true;
+          }
           return sendBinary(encodeBrowserFrame(rawBytes, vw, vh));
         };
         if (driver.subscribeScreencast) {
@@ -1841,6 +1883,15 @@ export class BrowserCoordinator {
       }
     };
 
+    ws.once("close", cleanup);
+    ws.on("error", cleanup);
+    if (actor.kind === "device" && actor.deviceGrant) {
+      unwatch = this.watchDevice?.(actor.deviceGrant, forceClose);
+      if (closed) {
+        unwatch?.();
+        return;
+      }
+    }
     void startStream();
 
     ws.on("message", (raw: RawData) => {
@@ -1853,23 +1904,38 @@ export class BrowserCoordinator {
         }
         if (msg?.type === "capabilities") {
           clientSupportsH264 = Boolean(msg.h264);
-          if (!clientSupportsH264 && escalator.currentMode !== "still_jpeg") {
-            clearSettleTimer();
+          video.enable(msg.webrtc === true);
+          if (!clientSupportsH264 && !video.available) {
+            cancelSettle();
+            if (escalator.currentMode === "still_jpeg") return;
             escalator.reset();
             sendJson({ type: "stream_mode", mode: "still_jpeg", fps: 0 });
           }
           return;
         }
+        if (msg?.type === "rtc_offer" || msg?.type === "rtc_playing" || msg?.type === "rtc_failed") {
+          void video.signal(msg);
+          return;
+        }
         if (msg?.type === "input") {
           const parsedAction = BrowserRawInputAction.safeParse(msg.action);
           if (!parsedAction.success) return;
+          lastVideoImage = null;
           if (parsedAction.data.kind === "wheel") {
             escalator.recordWheel(Date.now());
+            scheduleIdleSettle();
+          } else {
+            settleCapture?.abort();
           }
           void this.dispatchRawInput(sessionId, parsedAction.data, actor).catch((err) => {
             sendJson({ type: "input_error", message: err instanceof Error ? err.message : "Input failed" });
           });
           return;
+        }
+        if (["navigate", "back", "forward", "reload"].includes(msg?.type)) {
+          lastVideoImage = null;
+          video.stop();
+          cancelSettle();
         }
         if (msg?.type === "navigate" && typeof msg.url === "string") {
           void this.navigate(sessionId, msg.url, actor).catch(() => {});
@@ -1882,15 +1948,6 @@ export class BrowserCoordinator {
       } catch {
         // ignore malformed message
       }
-    });
-
-    ws.once("close", () => {
-      clearSettleTimer();
-      cleanup();
-    });
-    ws.on("error", () => {
-      clearSettleTimer();
-      cleanup();
     });
   }
 

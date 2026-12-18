@@ -126,6 +126,8 @@ Host SQLite 数据库（`host.db`，见 `src/storage/db.ts` 与 `src/storage/mig
 
 ## 流式输出、分页对话、工具输出与附件
 
+[浏览器视频发送端](src/browser/video.ts) 可在私网直连时将动态画面升级为 WebRTC。Host 从 `PATH` 查找支持 `libvpx` 的 `ffmpeg`。经票据认证的套接字负责视频生命周期、视口和输入。不支持升级时继续发送 JPEG。无需额外的信令接口或公网 ICE 服务器。
+
 Host 只接受当前原生会话的 `tasks.updated` 事件。任务 ID 可以跨回合保留，仍有任务的会话不会被当作空闲会话回收。关闭或切换会话、派生新 Agent 或重启恢复时会清除对应投影，不推断外部进程的最终结果。
 
 [远程浏览器](../../docs/zh-CN/architecture/browser.md) 的 `GET /api/browser/sessions/:id/stream-http` 要求请求来自已配对且具备会话读取权限的 Relay 设备。在非计量 Relay 上，CDP 订阅者共享页面采集，每个订阅最多保留一张待发送的 JPEG。撤销授权或将会话移至其他工作区会关闭串流。对于计量线路或不支持推流的驱动，Host 返回 `204`，客户端回退到截图。输入操作仍需单独授权。

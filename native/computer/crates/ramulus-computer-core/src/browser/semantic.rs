@@ -174,7 +174,6 @@ pub(crate) struct OmissionCounts {
 pub(crate) struct SemanticPage {
     pub(crate) outline: String,
     pub(crate) selected: Vec<SemanticNode>,
-    pub(crate) selected_nodes: usize,
     pub(crate) total_nodes: usize,
     pub(crate) next_offset: Option<usize>,
     pub(crate) omissions: OmissionCounts,
@@ -271,7 +270,6 @@ impl SemanticDocument {
         SemanticPage {
             outline,
             selected: selected_nodes,
-            selected_nodes: page_slice.len(),
             total_nodes: candidates.len(),
             next_offset: (end < candidates.len()).then_some(end),
             omissions,
@@ -396,7 +394,24 @@ pub(crate) fn build_dom_index(root: &Value) -> DomIndex {
     index
 }
 
-pub(crate) fn build_layout_index(snapshot: &Value) -> LayoutIndex {
+pub(crate) fn build_layout_index(snapshot: &Value, metrics: &Value) -> LayoutIndex {
+    let layout_width = snapshot.pointer("/documents/0/contentWidth").and_then(Value::as_f64);
+    let css_width = metrics.pointer("/cssContentSize/width").and_then(Value::as_f64);
+    let scale = css_width
+        .zip(layout_width)
+        .filter(|(css, layout)| *css > 0.0 && *layout > 0.0)
+        .map(|(css, layout)| css / layout)
+        .filter(|ratio| (0.1..=10.0).contains(ratio))
+        .unwrap_or(1.0);
+    let css_rect = |value: &Value| {
+        let rect = Rect::from_value(value)?;
+        Some(Rect {
+            x: rect.x * scale,
+            y: rect.y * scale,
+            width: rect.width * scale,
+            height: rect.height * scale,
+        })
+    };
     let Some(strings) = snapshot.get("strings").and_then(Value::as_array) else {
         return LayoutIndex::default();
     };
@@ -417,36 +432,19 @@ pub(crate) fn build_layout_index(snapshot: &Value) -> LayoutIndex {
             continue;
         };
         let layout = document.get("layout").unwrap_or(&Value::Null);
-        let node_indices = layout
-            .get("nodeIndex")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let bounds = layout
-            .get("bounds")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let styles = layout
-            .get("styles")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let paint_orders = layout
-            .get("paintOrders")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let client_rects = layout
-            .get("clientRects")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let scroll_rects = layout
-            .get("scrollRects")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let column = |key: &str| {
+            layout
+                .get(key)
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+        };
+        let node_indices = column("nodeIndex");
+        let bounds = column("bounds");
+        let styles = column("styles");
+        let paint_orders = column("paintOrders");
+        let client_rects = column("clientRects");
+        let scroll_rects = column("scrollRects");
 
         for (layout_idx, node_index) in node_indices.iter().enumerate() {
             let Some(node_index) = node_index.as_u64().and_then(|v| usize::try_from(v).ok()) else {
@@ -469,9 +467,9 @@ pub(crate) fn build_layout_index(snapshot: &Value) -> LayoutIndex {
             out.nodes.insert(
                 backend,
                 LayoutMeta {
-                    bounds: bounds.get(layout_idx).and_then(Rect::from_value),
-                    client_rect: client_rects.get(layout_idx).and_then(Rect::from_value),
-                    scroll_rect: scroll_rects.get(layout_idx).and_then(Rect::from_value),
+                    bounds: bounds.get(layout_idx).and_then(css_rect),
+                    client_rect: client_rects.get(layout_idx).and_then(css_rect),
+                    scroll_rect: scroll_rects.get(layout_idx).and_then(css_rect),
                     styles: computed,
                     paint_order: paint_orders.get(layout_idx).and_then(Value::as_i64),
                 },
@@ -1138,6 +1136,32 @@ mod tests {
 
     use super::*;
 
+    fn unscaled_layout(snapshot: &Value) -> LayoutIndex {
+        build_layout_index(snapshot, &Value::Null)
+    }
+
+    #[test]
+    fn viewport_and_layout_use_css_pixels_even_on_retina() {
+        let snapshot = json!({"strings": [], "documents": [{
+            "contentWidth": 2000,
+            "nodes": {"backendNodeId": [7]},
+            "layout": {"nodeIndex": [0], "bounds": [[20, 800, 30, 30]],
+                       "clientRects": [[0, 0, 100, 80]], "scrollRects": [[0, 0, 100, 500]]}
+        }]});
+        let metrics = json!({"cssContentSize": {"width": 1000},
+            "cssVisualViewport": {"clientWidth": 1000, "clientHeight": 634}});
+        let layout = build_layout_index(&snapshot, &metrics);
+        let node = &layout.nodes[&7];
+        assert!(node.bounds.unwrap().intersects(parse_viewport(&metrics).rect.unwrap()));
+        assert_eq!(node.bounds.unwrap().y, 400.0);
+        assert_eq!(node.client_rect.unwrap().width, 50.0);
+        assert_eq!(node.scroll_rect.unwrap().height, 250.0);
+        for width in [0, -1, 1, 2000, 50000] {
+            let layout = build_layout_index(&snapshot, &json!({"cssContentSize": {"width": width}}));
+            assert_eq!(layout.nodes[&7].bounds.unwrap().y, 800.0);
+        }
+    }
+
     #[test]
     fn file_inputs_expose_upload_instead_of_text_typing() {
         let dom = DomMeta {
@@ -1231,7 +1255,7 @@ mod tests {
             "scoped container lost its same-process iframe content"
         );
         let queried = document.page(0, 300, Some("Inner button"), Some(&main_scope(101)));
-        assert_eq!(queried.selected_nodes, 1);
+        assert_eq!(queried.selected.len(), 1);
         assert_eq!(
             queried.outline,
             "- group \"Container\"\n  - iframe \"Embedded frame\"\n    - button \"Inner button\""
@@ -1356,7 +1380,7 @@ mod tests {
                 ]}),
             );
             let page = document.page(0, 300, None, None);
-            assert_eq!(page.selected_nodes, 2);
+            assert_eq!(page.selected.len(), 2);
             assert_eq!(page.outline, expected);
         }
     }
@@ -1455,7 +1479,7 @@ mod tests {
                  ]}
             ]
         }));
-        let layout = build_layout_index(&json!({
+        let layout = unscaled_layout(&json!({
             "strings": ["block", "visible", "1", "auto"],
             "documents": [{
                 "nodes": {"backendNodeId": [2, 5]},
@@ -1500,7 +1524,7 @@ mod tests {
                  "attributes": ["aria-label", "Static panel"]}
             ]
         }));
-        let layout = build_layout_index(&json!({
+        let layout = unscaled_layout(&json!({
             "strings": ["block", "visible", "1", "auto"],
             "documents": [{
                 "nodes": {"backendNodeId": [1, 2]},
@@ -1547,7 +1571,7 @@ mod tests {
                  "attributes": ["aria-label", "Overflow-visible panel"]}
             ]
         }));
-        let layout = build_layout_index(&json!({
+        let layout = unscaled_layout(&json!({
             "strings": ["block", "visible", "1", "auto", "default", "static", "0", "scroll"],
             "documents": [{
                 "nodes": {"backendNodeId": [1, 2]},
@@ -1598,7 +1622,7 @@ mod tests {
                 {"nodeType": 1, "nodeName": "BUTTON", "backendNodeId": 2}
             ]
         }));
-        let layout = build_layout_index(&json!({
+        let layout = unscaled_layout(&json!({
             "strings": ["block", "visible", "1", "auto", "pointer"],
             "documents": [{
                 "nodes": {"backendNodeId": [1, 2]},
@@ -1640,7 +1664,7 @@ mod tests {
                 {"nodeType": 1, "nodeName": "DIV", "backendNodeId": 2}
             ]
         }));
-        let layout = build_layout_index(&json!({
+        let layout = unscaled_layout(&json!({
             "strings": ["block", "visible", "1", "auto", "fixed", "100"],
             "documents": [{
                 "nodes": {"backendNodeId": [1, 2]},
@@ -1687,7 +1711,7 @@ mod tests {
                 ]
             }]
         }));
-        let layout = build_layout_index(&json!({
+        let layout = unscaled_layout(&json!({
             "strings": ["block", "visible", "1", "auto", "default", "static", "0", "fixed", "100"],
             "documents": [{
                 "nodes": {"backendNodeId": [10, 11, 12]},

@@ -326,7 +326,8 @@ pub(crate) async fn overlay_glide_to_target(key: &str, sx: f64, sy: f64, target:
                 target,
             },
         );
-        tokio::time::sleep(std::time::Duration::from_millis(motion.glide_duration_ms as u64)).await;
+        let duration = std::time::Duration::from_millis(motion.glide_duration_ms as u64);
+        tokio::time::sleep(ramulus_computer_core::step_pacing::glide_wait_limit(duration)).await;
         return;
     }
     crate::overlay::animate_cursor_to_target(key.to_owned(), sx, sy, target).await;

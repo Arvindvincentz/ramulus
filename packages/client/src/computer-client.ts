@@ -318,7 +318,7 @@ export interface ComputerStreamCallbacks {
 }
 
 export interface ComputerStreamOptions {
-  /** Verify a frame can be presented before retiring the HTTP subscription. */
+  /** Verify a frame can be presented before selecting WebRTC. */
   prepareVideoTrack?(track: MediaStreamTrack, signal: AbortSignal): Promise<void>;
   transportLock?: "auto" | ComputerActiveTransport;
   /** Try the binary media route first when a direct Host address is available. */
@@ -1733,6 +1733,8 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         }
 
         const socket = ws;
+        lastPresentedFrameSeq = undefined;
+        lastPresentedDecodeUs = undefined;
         activeTransport = "local_ws";
 
         const sendWsControl = (env: ComputerControlEnvelope) =>
@@ -2048,34 +2050,64 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           }
 
           await iceReady;
-          if (upgrade) {
-            if (!pendingTrack.event)
-              await new Promise<void>((resolve, reject) => {
-                const cancel = () => reject(signal.reason);
-                signal.addEventListener("abort", cancel, { once: true });
-                notifyTrack = () => {
-                  signal.removeEventListener("abort", cancel);
-                  resolve();
+          if (upgrade || options.prepareVideoTrack) {
+            const prepare = options.prepareVideoTrack;
+            if (!prepare) throw new Error("Video warmup unavailable");
+            const warmup = new AbortController();
+            const readySignal = AbortSignal.any([signal, warmup.signal]);
+            const deadline = upgrade
+              ? undefined
+              : setTimeout(() => warmup.abort(new Error("WebRTC first frame timeout")), iceBudgetMs);
+            try {
+              readySignal.throwIfAborted();
+              if (!pendingTrack.event)
+                await new Promise<void>((resolve, reject) => {
+                  const cancel = () => reject(readySignal.reason);
+                  readySignal.addEventListener("abort", cancel, { once: true });
+                  notifyTrack = () => {
+                    readySignal.removeEventListener("abort", cancel);
+                    resolve();
+                  };
+                });
+              readySignal.throwIfAborted();
+              const next = pendingTrack.event;
+              if (!next) throw new Error("Video track unavailable");
+              const readyControl = new Promise<void>((resolve, reject) => {
+                const finish = () => {
+                  readySignal.removeEventListener("abort", finish);
+                  controlDc.removeEventListener("open", finish);
+                  controlDc.removeEventListener("close", finish);
+                  if (readySignal.aborted || controlDc.readyState !== "open") {
+                    reject(new Error("Control channel unavailable"));
+                    return;
+                  }
+                  try {
+                    controlDc.send(JSON.stringify({ type: "stream.request_idr", reason: "reconnect" }));
+                    resolve();
+                  } catch (error) {
+                    reject(error);
+                  }
                 };
-                if (signal.aborted) cancel();
+                if (controlDc.readyState !== "connecting") return finish();
+                readySignal.addEventListener("abort", finish, { once: true });
+                controlDc.addEventListener("open", finish);
+                controlDc.addEventListener("close", finish);
               });
-            signal.throwIfAborted();
-            const next = pendingTrack.event;
-            if (!next || !options.prepareVideoTrack) throw new Error("Video warmup unavailable");
-            const readyControl = new Promise<void>((resolve, reject) => {
-              if (controlDc.readyState === "open") return resolve();
-              const finish = () => {
-                signal.removeEventListener("abort", finish);
-                controlDc.removeEventListener("open", finish);
-                controlDc.removeEventListener("close", finish);
-                if (!signal.aborted && controlDc.readyState === "open") resolve();
-                else reject(new Error("Control channel unavailable"));
-              };
-              signal.addEventListener("abort", finish, { once: true });
-              controlDc.addEventListener("open", finish);
-              controlDc.addEventListener("close", finish);
-            });
-            await Promise.all([readyControl, options.prepareVideoTrack(next.track, signal)]);
+              const cancelled = new Promise<never>((_resolve, reject) => {
+                readySignal.addEventListener("abort", () => reject(readySignal.reason), { once: true });
+              });
+              const presented = Promise.resolve().then(() => prepare(next.track, readySignal));
+              await Promise.race([Promise.all([readyControl, presented]), cancelled]);
+              readySignal.throwIfAborted();
+              if (next.track.readyState === "ended" || controlDc.readyState !== "open")
+                throw new Error("WebRTC media unavailable");
+            } finally {
+              clearTimeout(deadline);
+              notifyTrack = undefined;
+              warmup.abort();
+            }
+          }
+          if (upgrade) {
             if (inputsBusy()) await waitForInputDrain(signal);
             signal.throwIfAborted();
             // Never strand a receipt or transfer a held key or button to a different sender.
@@ -2084,7 +2116,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
               deps.getRouteKind?.() !== "relay" ||
               initialInputGeneration !== inputGen ||
               inputsBusy() ||
-              next.track.readyState === "ended" ||
+              pendingTrack.event?.track.readyState === "ended" ||
               controlDc.readyState !== "open" ||
               pc.connectionState === "disconnected" ||
               pc.connectionState === "failed" ||
@@ -2217,7 +2249,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           startRttProbes(async (env) => {
             if (controlDc.readyState === "open") controlDc.send(JSON.stringify(env));
           });
-          if (controlDc.readyState === "open") {
+          if (!options.prepareVideoTrack && controlDc.readyState === "open") {
             void activeSendControl?.({ type: "stream.request_idr", reason: "reconnect" }).catch(() => {});
           }
         }
@@ -2537,58 +2569,18 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
             await connectWebRtc(signal);
             return;
           }
-          // Auto-negotiation:
-          if (options.preferVideoTrack && RtcCtor) {
+          const loopback = isLoopbackBaseUrl(origin);
+          const videoOnly = options.preferVideoTrack === true && Boolean(RtcCtor);
+          const socketFirst = loopback || (options.preferDirectFrames === true && Boolean(directBase));
+          const socket = WsCtor && socketBase && !videoOnly ? () => connectLocalWs(signal, socketBase) : null;
+          const video = RtcCtor && (!loopback || videoOnly) ? () => connectWebRtc(signal) : null;
+          for (const connect of socketFirst ? [socket, video] : [video, socket]) {
+            if (!connect) continue;
             try {
-              await connectWebRtc(signal);
-              return;
-            } catch (error) {
-              if (signal.aborted) throw error;
-              await connectRelayHttp(signal);
-              return;
-            }
-          }
-          if (isLoopbackBaseUrl(origin)) {
-            if (WsCtor && socketBase) {
-              try {
-                await connectLocalWs(signal, socketBase);
-                return;
-              } catch (error) {
-                if (signal.aborted) throw error;
-                // Some same-origin web proxies only forward HTTP.
-              }
-            }
-            await connectRelayHttp(signal);
-            return;
-          }
-          // WebCodecs can present high-refresh binary streams without WebRTC's video
-          // playout scheduler. Keep the other routes available if direct WS fails.
-          const directFramesFirst = options.preferDirectFrames === true && Boolean(directBase);
-          if (directFramesFirst && WsCtor && socketBase) {
-            try {
-              await connectLocalWs(signal, socketBase);
+              await connect();
               return;
             } catch (error) {
               if (closed || signal.aborted || isTerminalStreamError(error)) throw error;
-              // Fall back to WebRTC and then Relay.
-            }
-          }
-          if (RtcCtor) {
-            try {
-              await connectWebRtc(signal);
-              return;
-            } catch (error) {
-              if (closed || signal.aborted || isTerminalStreamError(error)) throw error;
-              // Silent fallback to Path A WS
-            }
-          }
-          if (WsCtor && socketBase && !directFramesFirst) {
-            try {
-              await connectLocalWs(signal, socketBase);
-              return;
-            } catch (error) {
-              if (closed || signal.aborted || isTerminalStreamError(error)) throw error;
-              // Fallback to Relay ABR
             }
           }
           if (closed || signal.aborted) return;
@@ -2793,7 +2785,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         },
         markFramePresented(frameSeq, decodeUs) {
           lastPresentedFrameSeq = frameSeq;
-          if (decodeUs !== undefined) lastPresentedDecodeUs = Math.max(0, Math.round(decodeUs));
+          lastPresentedDecodeUs = decodeUs === undefined ? undefined : Math.max(0, Math.round(decodeUs));
         },
         async reconfigure(opts) {
           const envelope = { type: "stream.reconfigure", ...opts } as const;

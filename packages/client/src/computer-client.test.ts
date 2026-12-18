@@ -537,72 +537,136 @@ describe("ComputerClient REST & stream negotiation", () => {
     }
   });
 
-  it("falls back silently from Path B WebRTC to Path A Binary WS when ICE fails within budget", async () => {
-    class FailingRtc extends EventTarget {
-      iceConnectionState = "checking";
-      connectionState = "connecting";
-      addTransceiver() {}
-      createDataChannel() {
-        return new EventTarget() as unknown as RTCDataChannel;
-      }
-      async createOffer() {
-        return { type: "offer" as const, sdp: "v=0" };
-      }
-      async setLocalDescription() {}
-      async setRemoteDescription() {
-        setTimeout(() => {
-          this.iceConnectionState = "failed";
-          this.dispatchEvent(new Event("iceconnectionstatechange"));
-        }, 5);
-      }
-      async addIceCandidate() {}
-      close() {}
-    }
-
-    class FallbackWs extends EventTarget {
-      readyState = 1;
-      binaryType = "arraybuffer";
-      constructor() {
-        super();
-        queueMicrotask(() => this.dispatchEvent(new Event("open")));
-      }
-      send() {}
-      close() {}
-    }
-
-    const client = createComputerClient({
-      baseUrl: "https://remote.lan.example:4317",
-      request: async (path) => {
-        if (path.endsWith("/webrtc/offer")) return Response.json({ peerId: "p1", type: "answer", sdp: "v=0" });
-        if (path.endsWith("/stream-ticket")) {
-          return Response.json({
-            ticket: "ws-fallback",
-            expiresAt: Date.now() + 30_000,
-            wsPath: "/api/computer/sessions/cs-1/stream",
+  it.each(["ice", "missing track", "stalled frame", "hung decoder", "control", "decoder", "codec"])(
+    "falls back to binary WS when remote WebRTC fails at %s",
+    async (failure) => {
+      const disposed = vi.fn();
+      const onTrack = vi.fn();
+      const prepareVideoTrack = vi.fn(async (_track: MediaStreamTrack, signal: AbortSignal) => {
+        if (failure === "decoder") throw new Error("Decoder failed");
+        if (failure === "hung decoder") return new Promise<void>(() => {});
+        if (failure === "control") return;
+        await new Promise<void>((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      });
+      class FailingRtc extends EventTarget {
+        iceConnectionState = "checking";
+        connectionState = "connecting";
+        addTransceiver() {}
+        createDataChannel() {
+          return Object.assign(new EventTarget(), {
+            readyState: failure === "control" ? "connecting" : "open",
+            send: vi.fn(),
+            close: vi.fn(),
           });
         }
-        return new Response(null, { status: 404 });
-      },
-    });
+        async createOffer() {
+          return { type: "offer" as const, sdp: "v=0" };
+        }
+        async setLocalDescription() {}
+        async setRemoteDescription() {
+          setTimeout(() => {
+            if (failure !== "missing track")
+              this.dispatchEvent(Object.assign(new Event("track"), { track: { kind: "video" } }));
+            this.iceConnectionState = failure === "ice" ? "failed" : "connected";
+            this.dispatchEvent(new Event("iceconnectionstatechange"));
+          }, 5);
+        }
+        async addIceCandidate() {}
+        close = disposed;
+      }
 
-    const transports: string[] = [];
-    const conn = client.connectStream(
-      "cs-1",
-      {
-        onFrame: () => {},
-        onTransportChange: (t) => transports.push(t),
-      },
-      {
-        RTCPeerConnectionImpl: FailingRtc as unknown as typeof RTCPeerConnection,
-        WebSocketImpl: FallbackWs as unknown as typeof WebSocket,
-        iceBudgetMs: 100,
-        reconnect: false,
-      },
-    );
+      class FallbackWs extends EventTarget {
+        readyState = 1;
+        binaryType = "arraybuffer";
+        constructor() {
+          super();
+          queueMicrotask(() => this.dispatchEvent(new Event("open")));
+        }
+        send() {}
+        close() {}
+      }
 
-    await vi.waitFor(() => expect(transports).toEqual(["local_ws"]));
-    conn.close();
-  });
+      const client = createComputerClient({
+        baseUrl: "https://remote.lan.example:4317",
+        request: async (path) => {
+          if (path.endsWith("/webrtc/offer")) {
+            if (failure === "codec") throw Object.assign(new Error("No H.264"), { status: 409 });
+            return Response.json({ peerId: "p1", type: "answer", sdp: "v=0" });
+          }
+          if (path.endsWith("/stream-ticket")) {
+            return Response.json({
+              ticket: "ws-fallback",
+              expiresAt: Date.now() + 30_000,
+              wsPath: "/api/computer/sessions/cs-1/stream",
+            });
+          }
+          return new Response(null, { status: 404 });
+        },
+      });
+
+      const transports: string[] = [];
+      const conn = client.connectStream(
+        "cs-1",
+        {
+          onFrame: () => {},
+          onTrack,
+          onTransportChange: (t) => transports.push(t),
+        },
+        {
+          RTCPeerConnectionImpl: FailingRtc as unknown as typeof RTCPeerConnection,
+          WebSocketImpl: FallbackWs as unknown as typeof WebSocket,
+          prepareVideoTrack,
+          iceBudgetMs: 100,
+          reconnect: false,
+        },
+      );
+
+      await vi.waitFor(() => expect(transports).toEqual(["local_ws"]));
+      expect(disposed).toHaveBeenCalledOnce();
+      expect(onTrack).not.toHaveBeenCalled();
+      if (failure === "stalled frame") expect(prepareVideoTrack.mock.calls[0]?.[1].aborted).toBe(true);
+      conn.close();
+    },
+  );
+
+  it.each(["https://remote.lan.example", "http://127.0.0.1"])(
+    "stops negotiation after a rejected viewer grant on %s",
+    async (baseUrl) => {
+      const denied = Object.assign(new Error("Access denied"), { status: 403 });
+      const request = vi.fn(async () => {
+        throw denied;
+      });
+      class Peer extends EventTarget {
+        addTransceiver() {}
+        createDataChannel() {
+          return Object.assign(new EventTarget(), { close: vi.fn() });
+        }
+        async createOffer() {
+          return { type: "offer", sdp: "v=0" };
+        }
+        async setLocalDescription() {}
+        close() {}
+      }
+      const onTerminalError = vi.fn();
+      const conn = createComputerClient({ baseUrl, request }).connectStream(
+        "cs-1",
+        { onFrame: vi.fn(), onTerminalError },
+        {
+          preferVideoTrack: baseUrl.startsWith("https"),
+          RTCPeerConnectionImpl: Peer as unknown as typeof RTCPeerConnection,
+          WebSocketImpl: EventTarget as unknown as typeof WebSocket,
+        },
+      );
+      try {
+        await vi.waitFor(() => expect(onTerminalError).toHaveBeenCalledWith(denied));
+        expect(request).toHaveBeenCalledOnce();
+      } finally {
+        conn.close();
+      }
+    },
+  );
 
   it("cleans up RTCPeerConnection on offer error, honors abort during WS open, runs teardown when reconnect=false, and throttles relay sendPose", async () => {
     let pcClosed = 0;
@@ -817,6 +881,7 @@ describe("ComputerClient weak-network & direct LAN/Tailscale optimizations", () 
   it("uses direct WebRTC/WS when paired remote Host is on lan/tailscale instead of forcing Relay HTTP", async () => {
     const wsUrls: string[] = [];
     const postedIce: unknown[] = [];
+    const keyframes = vi.fn();
 
     class EarlyCandidateRtc extends EventTarget {
       iceConnectionState = "checking";
@@ -831,7 +896,9 @@ describe("ComputerClient weak-network & direct LAN/Tailscale optimizations", () 
         };
         dc.binaryType = "arraybuffer";
         dc.readyState = "open";
-        dc.send = () => {};
+        dc.send = (...messages: string[]) => {
+          if (messages[0] && JSON.parse(messages[0]).type === "stream.request_idr") keyframes();
+        };
         dc.close = () => {};
         return dc as unknown as RTCDataChannel;
       }
@@ -846,6 +913,7 @@ describe("ComputerClient weak-network & direct LAN/Tailscale optimizations", () 
       }
       async setRemoteDescription() {
         queueMicrotask(() => {
+          this.dispatchEvent(Object.assign(new Event("track"), { track: { kind: "video" } }));
           this.iceConnectionState = "connected";
           this.dispatchEvent(new Event("iceconnectionstatechange"));
         });
@@ -869,13 +937,27 @@ describe("ComputerClient weak-network & direct LAN/Tailscale optimizations", () 
     });
 
     const transports: string[] = [];
+    let present!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      present = resolve;
+    });
+    const prepareVideoTrack = vi.fn(() => ready);
     const conn = client.connectStream(
       "cs-1",
       { onFrame: () => {}, onTransportChange: (t) => transports.push(t) },
-      { RTCPeerConnectionImpl: EarlyCandidateRtc as unknown as typeof RTCPeerConnection, reconnect: false },
+      {
+        RTCPeerConnectionImpl: EarlyCandidateRtc as unknown as typeof RTCPeerConnection,
+        reconnect: false,
+        prepareVideoTrack,
+      },
     );
 
+    await vi.waitFor(() => expect(prepareVideoTrack).toHaveBeenCalledOnce());
+    expect(transports).toEqual([]);
+    expect(keyframes).toHaveBeenCalledOnce();
+    present();
     await vi.waitFor(() => expect(transports).toEqual(["webrtc"]));
+    expect(keyframes).toHaveBeenCalledOnce();
     // Early ICE candidate emitted during setLocalDescription MUST have been buffered and flushed!
     await vi.waitFor(() => expect(postedIce).toHaveLength(1));
     expect(postedIce[0]).toEqual({
@@ -1551,6 +1633,73 @@ describe("Computer relay media consent", () => {
 });
 
 describe("Direct Rust WS candidate racing & Relay HTTP control-batch (T10/T11)", () => {
+  it("keeps flow-v2 presentation feedback local to the socket and the displayed frame", async () => {
+    let restart!: () => void;
+    let socket!: DirectSocket;
+    const acks: unknown[] = [];
+    class DirectSocket extends EventTarget {
+      readyState = 1;
+      protocol = "ramulus-computer-flow-v2";
+      constructor() {
+        super();
+        socket = this;
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      send(packet: Uint8Array) {
+        const wrapped = decodeComputerStreamPacket(packet);
+        const value = wrapped && JSON.parse(new TextDecoder().decode(wrapped.payload));
+        if (value?.type === "frame_ack") acks.push(value);
+      }
+      frame(seq: number) {
+        this.dispatchEvent(new MessageEvent("message", { data: makeMediaPacket(seq, 1) }));
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    const client = createComputerClient({
+      baseUrl: "http://127.0.0.1:4317",
+      onRouteChange: (change) => {
+        restart = change;
+      },
+      request: async () =>
+        Response.json({
+          ticket: "tok-direct-1234567890",
+          expiresAt: Date.now() + 30_000,
+          wsPath: ComputerRoutes.stream("cs-1"),
+          directCandidates: [{ kind: "loopback", url: "ws://127.0.0.1:49900/media" }],
+        }),
+    });
+    const conn = client.connectStream(
+      "cs-1",
+      { onFrame: vi.fn() },
+      {
+        WebSocketImpl: DirectSocket as unknown as typeof WebSocket,
+        transportLock: "local_ws",
+      },
+    );
+    try {
+      await vi.waitFor(() => expect(conn.transport).toBe("local_ws"));
+      socket.frame(10);
+      conn.markFramePresented?.(10, 1800);
+      socket.frame(11);
+      socket.frame(12);
+      conn.markFramePresented?.(12);
+      socket.frame(13);
+      restart();
+      await vi.waitFor(() => expect(conn.transport).toBe("local_ws"));
+      socket.frame(100);
+      socket.frame(101);
+      expect(acks).toEqual([
+        { type: "frame_ack", frameSeq: 11, presentedFrameSeq: 10, decodeUs: 1800 },
+        { type: "frame_ack", frameSeq: 13, presentedFrameSeq: 12 },
+        { type: "frame_ack", frameSeq: 101 },
+      ]);
+    } finally {
+      conn.close();
+    }
+  });
+
   it("races directCandidates concurrently, negotiates flow-v2, and falls back to fallbackWsPath on failure", async () => {
     const dialedUrls: string[] = [];
     class RacingMockWs {

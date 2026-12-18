@@ -6,7 +6,15 @@ This repository maintains an explicit open-source license compliance policy enfo
 
 ## Computer Control (`native/computer/`)
 
-The `native/computer/` Rust driver workspace incorporates and builds upon the MIT-licensed `libs/cua-driver/rust` core of [`trycua/cua`](https://github.com/trycua/cua) (baseline `v0.75.2`, commit `d9566517240c77bbeda2415ca0b1c1b7c0e41bfe`). The following upstream MIT attributions apply and must be preserved in every source and binary distribution:
+The `native/computer/` Rust driver workspace incorporates and builds upon the MIT-licensed `libs/cua-driver/rust` core of [`trycua/cua`](https://github.com/trycua/cua) (baseline `v0.75.2`, commit `d9566517240c77bbeda2415ca0b1c1b7c0e41bfe`). It also adapts selected changes through `cua-driver-rs-v0.76.8` (`afa160b60648a5f5bca5a78b4eff3ad8cdb3ad99`).
+
+- Batch targeting, element tokens and lookup retries — [#9425](https://github.com/trycua/cua/pull/9425), [#9556](https://github.com/trycua/cua/pull/9556), [#9649](https://github.com/trycua/cua/pull/9649).
+- Browser snapshot coverage, selection counts and CSS geometry — [#9580](https://github.com/trycua/cua/pull/9580), [#9581](https://github.com/trycua/cua/pull/9581), [#9585](https://github.com/trycua/cua/pull/9585).
+- Browser field replacement and typing readback — [#9593](https://github.com/trycua/cua/pull/9593), [#9605](https://github.com/trycua/cua/pull/9605).
+- macOS text delivery and web element focus — [#9523](https://github.com/trycua/cua/pull/9523), [#9531](https://github.com/trycua/cua/pull/9531).
+- Windows text delivery, window-scoped UI Automation, argument quoting and cursor timing — [#9516](https://github.com/trycua/cua/pull/9516), [#9534](https://github.com/trycua/cua/pull/9534), [#9537](https://github.com/trycua/cua/pull/9537), [#9699](https://github.com/trycua/cua/pull/9699).
+
+Preserve the following MIT attributions in every source and binary distribution.
 
 - **Cua Driver (`trycua/cua`, `libs/cua-driver`)** — MIT License, Copyright (c) 2025 Cua AI, Inc. and Copyright (c) 2026 Cua AI, Inc.
 - **[Omarchy keymap patch](https://github.com/omacom/omarchy-pkgs/pull/473)** — MIT License, Copyright (c) David Heinemeier Hansson. Spencer Bull’s patch was adapted for the optional Hyprland helper.

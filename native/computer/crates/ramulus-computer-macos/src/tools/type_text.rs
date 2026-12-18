@@ -269,17 +269,14 @@ impl Tool for TypeTextTool {
                 let wid = window_id.expect("gate ran only with window_id");
                 return super::background_refusal_result(pid, wid, refusal);
             }
-            let from_zoom = args.get("from_zoom").and_then(|v| v.as_bool()).unwrap_or(false);
             if let Err(e) = super::focus_by_pixel(
                 &self.state,
                 pid,
                 window_id,
-                cx,
-                cy,
+                super::FocusPoint::supplied(cx, cy, &args),
                 delivery_mode.is_foreground(),
                 args.opt_str("session"),
                 args.opt_str("_session_id"),
-                from_zoom,
                 _mutation_lease.as_ref(),
             )
             .await
@@ -669,7 +666,7 @@ fn after_unlanded_ax_write(progress: Option<TypedProgress>, write_applies_late: 
         Some(TypedProgress::Unchanged) => UnlandedAxWrite::TypeKeys(AxAttempt::Unchanged),
         Some(TypedProgress::Unverifiable) => UnlandedAxWrite::TypeKeys(AxAttempt::Unverifiable),
         None => UnlandedAxWrite::TypeKeys(AxAttempt::Rejected),
-        Some(TypedProgress::Complete | TypedProgress::Partial(_)) => unreachable!(),
+        Some(TypedProgress::Complete | TypedProgress::Partial(_) | TypedProgress::Changed) => unreachable!(),
     }
 }
 
@@ -988,8 +985,23 @@ struct TypeTextOutcome {
 enum TypedProgress {
     Complete,
     Partial(usize),
+    Changed,
     Unchanged,
     Unverifiable,
+}
+
+fn unconfirmed_ax_write(progress: Option<TypedProgress>, target: impl FnOnce() -> String) -> Option<TypeTextOutcome> {
+    let (via, delivered_chars) = match progress? {
+        TypedProgress::Partial(delivered) => ("partial AX write", Some(delivered)),
+        TypedProgress::Changed => ("AX write", None),
+        TypedProgress::Complete | TypedProgress::Unchanged | TypedProgress::Unverifiable => return None,
+    };
+    Some(TypeTextOutcome {
+        detail: format!(" via {via} into{}", target()),
+        path: PATH_AX,
+        verified: false,
+        delivered_chars,
+    })
 }
 
 fn foreground_settle_ms(pid: i32, frontmost_pid: Option<i32>) -> u64 {
@@ -1046,15 +1058,12 @@ fn typed_progress(
     let Some(before) = before else {
         return TypedProgress::Unverifiable;
     };
-    let delivered = after
-        .chars()
-        .count()
-        .saturating_sub(before.chars().count())
-        .min(text.chars().count());
-    if delivered == 0 {
-        TypedProgress::Unchanged
-    } else {
-        TypedProgress::Partial(delivered)
+    if after == before {
+        return TypedProgress::Unchanged;
+    }
+    match after.chars().count().saturating_sub(before.chars().count()) {
+        0 => TypedProgress::Changed,
+        delivered => TypedProgress::Partial(delivered.min(text.chars().count())),
     }
 }
 
@@ -1494,6 +1503,7 @@ fn await_typed_delivery(
                 best_partial = Some(best_partial.map_or(delivered, |best: usize| best.max(delivered)));
             }
             TypedProgress::Unverifiable => return (false, None),
+            TypedProgress::Changed => best_partial = None,
             TypedProgress::Unchanged => {
                 // A readable unchanged value is an observed zero-character
                 // delivery, not an unverifiable success.
@@ -2033,14 +2043,11 @@ fn type_text_in_key_window(
                 delivered_chars: None,
             }));
         }
-        if let Some(TypedProgress::Partial(delivered_chars)) = ax_progress {
-            let idx_str = idx_opt.map(|i| format!(" [{i}]")).unwrap_or_default();
-            return Ok(TypeTextDelivery::Typed(TypeTextOutcome {
-                detail: format!(" via partial AX write into{idx_str} {role} \"{title}\""),
-                path: PATH_AX,
-                verified: false,
-                delivered_chars: Some(delivered_chars),
-            }));
+        if let Some(outcome) = unconfirmed_ax_write(ax_progress, || {
+            let idx_str = idx_opt.map(|idx| format!(" [{idx}]")).unwrap_or_default();
+            format!("{idx_str} {role} \"{title}\"")
+        }) {
+            return Ok(TypeTextDelivery::Typed(outcome));
         }
         ax_attempt = match after_unlanded_ax_write(ax_progress, write_applies_late) {
             UnlandedAxWrite::TypeKeys(attempt) => attempt,
@@ -2935,6 +2942,8 @@ mod tests {
             // An observable prefix is partial delivery, never completion.
             (Some(""), Some("BEGINpayload"), "BEGINpayloadEND", Partial(12)),
             (Some("ab"), Some("ab"), "hi", Unchanged),
+            (Some("xy"), Some("HI"), "hi", Changed),
+            (Some("abc"), Some("É"), "é", Changed),
             (None, None, "", Complete),
             // A submitted field rewrites itself; the shortfall proves nothing.
             (Some("A1"), Some("A1xx"), "$Controls.A1\n", Unverifiable),
@@ -2946,6 +2955,16 @@ mod tests {
                 "before={before:?} after={after:?} text={text:?}"
             );
         }
+    }
+
+    #[test]
+    fn normalized_selection_is_not_replayed_as_keys() {
+        let progress = ax_insert_progress(Some("xyz"), Some("AB"), "ab", false);
+        let result = unconfirmed_ax_write(Some(progress), || " name".to_owned()).unwrap();
+        assert!(!result.verified);
+        assert_eq!(result.delivered_chars, None);
+        assert_eq!(result.path, PATH_AX);
+        assert!(unconfirmed_ax_write(Some(TypedProgress::Unchanged), || unreachable!()).is_none());
     }
 
     #[test]
@@ -3113,7 +3132,7 @@ mod tests {
             (ran, "$ git push\nok\n$ git pu", true, Partial(6)),
             ("$ ", "$ git push", true, Complete),
             (ran, "$ git push\nok\n$ git push", true, Complete),
-            ("$ git push\nok\n$ clear", "$ git push", true, Unchanged),
+            ("$ git push\nok\n$ clear", "$ git push", true, Changed),
             (ran, ran, true, Unchanged),
             ("git push", "git push", false, Complete),
             (ran, "$ git push\nok\n$ git pu", false, Complete),

@@ -18,7 +18,7 @@ export type DecodeWorkerInbound =
       isConfigChange: boolean;
       payload: ArrayBuffer;
     }
-  | { type: "reset" }
+  | { type: "reset"; generation: number }
   | { type: "dispose" };
 
 export type DecodeWorkerOutbound =
@@ -50,7 +50,7 @@ function codecCandidates(codec: ComputerFrameCodec, codecString?: string): strin
 /** Runs inside the Dedicated Worker global scope when loaded via `new Worker(new URL(..., import.meta.url), { type: "module" })`. */
 function bootstrapWorkerScope(): void {
   const scope = globalThis as unknown as {
-    postMessage?: (msg: DecodeWorkerOutbound) => void;
+    postMessage?: (msg: DecodeWorkerOutbound & { generation: number }) => void;
     onmessage?: ((ev: MessageEvent<DecodeWorkerInbound>) => void) | null;
     location?: { origin?: string };
     document?: unknown;
@@ -63,6 +63,9 @@ function bootstrapWorkerScope(): void {
   let canvas: OffscreenCanvas | null = null;
   let ctx: OffscreenCanvasRenderingContext2D | null = null;
   let decoder: VideoDecoder | null = null;
+  let decoderGeneration = 0;
+  let playbackGeneration = 0;
+  let initPromise: Promise<VideoDecoder | null> | null = null;
   let decoderKey: string | null = null;
   let decoderProfile: string | undefined;
   let decoderMode: "hardware" | "software" = "hardware";
@@ -81,7 +84,7 @@ function bootstrapWorkerScope(): void {
   const samples = new Map<number, { startedAt: number; frameSeq: number; geometryEpoch: number }>();
 
   const post = (msg: DecodeWorkerOutbound) => {
-    scope.postMessage?.(msg);
+    scope.postMessage?.({ ...msg, generation: playbackGeneration });
   };
 
   const requestKey = (reason: "loss" | "reconnect" = "loss") => {
@@ -94,6 +97,8 @@ function bootstrapWorkerScope(): void {
   };
 
   const closeDecoder = () => {
+    decoderGeneration++;
+    initPromise = null;
     if (pendingPaint) {
       pendingPaint.frame.close();
       pendingPaint = null;
@@ -127,7 +132,11 @@ function bootstrapWorkerScope(): void {
           canvas.height = h;
           ctx = canvas.getContext("2d", { alpha: false });
         }
-        ctx?.drawImage(frame, 0, 0, w, h);
+        if (!ctx) {
+          post({ type: "unavailable" });
+          return;
+        }
+        ctx.drawImage(frame, 0, 0, w, h);
         post({
           type: "presented",
           frameSeq,
@@ -175,6 +184,7 @@ function bootstrapWorkerScope(): void {
       return decoder;
     }
     closeDecoder();
+    const generation = decoderGeneration;
     activeCodec = codec;
     const candidates = codecCandidates(codec, codecString);
     const prefs: Array<"prefer-hardware" | "prefer-software"> = ["prefer-hardware", "prefer-software"];
@@ -191,13 +201,14 @@ function bootstrapWorkerScope(): void {
         };
         try {
           const support = await VideoDecoder.isConfigSupported(cfg);
+          if (generation !== decoderGeneration) return null;
           if (support.supported) {
             chosenConfig = cfg;
             chosenMode = hw === "prefer-hardware" ? "hardware" : "software";
             break;
           }
         } catch {
-          // try next
+          if (generation !== decoderGeneration) return null;
         }
       }
       if (chosenConfig) break;
@@ -210,21 +221,26 @@ function bootstrapWorkerScope(): void {
     const next = new VideoDecoder({
       output: (frame) => {
         const info = samples.get(frame.timestamp);
-        if (info) samples.delete(frame.timestamp);
-        const decodeMs = info ? Math.max(0, performance.now() - info.startedAt) : 0;
+        if (decoder !== next || !info) {
+          frame.close();
+          return;
+        }
+        samples.delete(frame.timestamp);
+        const decodeMs = Math.max(0, performance.now() - info.startedAt);
         if (pendingPaint) {
           pendingPaint.frame.close();
           post({ type: "dropped", count: 1 });
         }
         pendingPaint = {
           frame,
-          frameSeq: info?.frameSeq ?? 0,
-          geometryEpoch: info?.geometryEpoch ?? 0,
+          frameSeq: info.frameSeq,
+          geometryEpoch: info.geometryEpoch,
           decodeMs,
         };
         schedulePaint();
       },
       error: () => {
+        if (decoder !== next) return;
         closeDecoder();
         requestKey("loss");
       },
@@ -238,8 +254,6 @@ function bootstrapWorkerScope(): void {
     return next;
   };
 
-  let initPromise: Promise<VideoDecoder | null> | null = null;
-
   scope.onmessage = (ev: MessageEvent<DecodeWorkerInbound>) => {
     if (ev.origin && ev.origin !== scope.location?.origin) return;
     const msg = ev.data;
@@ -249,7 +263,10 @@ function bootstrapWorkerScope(): void {
       return;
     }
     if (msg.type === "reset") {
+      playbackGeneration = msg.generation;
       closeDecoder();
+      lastTsUs = -1;
+      lastIdrAt = -Infinity;
       if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
       return;
     }
@@ -313,9 +330,10 @@ function bootstrapWorkerScope(): void {
         submit(decoder);
       } else if (msg.isKey || initPromise) {
         if (!initPromise || msg.isKey) {
-          initPromise = ensureDecoder(msg.codec, msg.width, msg.height, codecString).finally(() => {
-            initPromise = null;
+          const pending = ensureDecoder(msg.codec, msg.width, msg.height, codecString).finally(() => {
+            if (initPromise === pending) initPromise = null;
           });
+          initPromise = pending;
         }
         void initPromise.then(submit);
       } else {
@@ -367,8 +385,10 @@ export function createOffscreenDecodeBridge(
   try {
     const offscreen = canvas.transferControlToOffscreen();
     const worker = new Worker(new URL("./computer-decode-worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = (ev: MessageEvent<DecodeWorkerOutbound>) => {
+    let generation = 0;
+    worker.onmessage = (ev: MessageEvent<DecodeWorkerOutbound & { generation: number }>) => {
       const msg = ev.data;
+      if (msg.generation !== generation) return;
       if (msg.type === "presented") handlers.onPresented(msg);
       else if (msg.type === "requestIdr") handlers.onRequestIdr(msg.reason);
       else if (msg.type === "unavailable") handlers.onUnavailable();
@@ -398,9 +418,12 @@ export function createOffscreenDecodeBridge(
         );
       },
       reset() {
-        worker.postMessage({ type: "reset" } satisfies DecodeWorkerInbound);
+        generation++;
+        worker.postMessage({ type: "reset", generation } satisfies DecodeWorkerInbound);
       },
       dispose() {
+        worker.onmessage = null;
+        worker.onerror = null;
         try {
           worker.postMessage({ type: "dispose" } satisfies DecodeWorkerInbound);
         } catch {

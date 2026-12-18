@@ -1531,6 +1531,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     : Promise.resolve(agentHolderStatus());
   agentAccess.setListTerminals(() => terminals.list());
   const browser = new BrowserCoordinator({
+    watchDevice: (grant, stop) => devices.watch(grant, stop),
     repo,
     dataDir: config.dataDir,
     isAgentWorkspaceVisible: (principal, workspaceId) => agentAccess.workspaceVisible(principal, workspaceId),

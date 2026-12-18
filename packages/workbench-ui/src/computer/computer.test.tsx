@@ -186,6 +186,15 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
         for (const callback of callbacks) callback(timestamp);
       });
     let capturedOutput: ((frame: VideoFrame) => void) | null = null;
+    const emitDecoded = (timestamp: number) =>
+      capturedOutput?.({
+        timestamp,
+        displayWidth: 640,
+        displayHeight: 360,
+        codedWidth: 640,
+        codedHeight: 360,
+        close: closeSpy,
+      } as unknown as VideoFrame);
     class MockVideoDecoder {
       state = "configured";
       get decodeQueueSize() {
@@ -201,15 +210,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
         configureSpy(config);
       }
       decode(chunk: { init: EncodedVideoChunkInit }) {
-        if (delayDecodeOutput) return;
-        capturedOutput?.({
-          timestamp: chunk.init.timestamp,
-          displayWidth: 640,
-          displayHeight: 360,
-          codedWidth: 640,
-          codedHeight: 360,
-          close: closeSpy,
-        } as unknown as VideoFrame);
+        if (!delayDecodeOutput) emitDecoded(chunk.init.timestamp);
       }
       close() {
         decoderClosed();
@@ -233,10 +234,11 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
 
     const ref = createRef<ComputerCanvasHandle>();
     const onStats = vi.fn();
+    const onFramePresented = vi.fn();
     const requestIdr = vi.fn();
     const { container, rerender } = render(
       <I18nProvider i18n={testI18n}>
-        <ComputerCanvas ref={ref} onStats={onStats} onRequestIdr={requestIdr} />
+        <ComputerCanvas ref={ref} onStats={onStats} onRequestIdr={requestIdr} onFramePresented={onFramePresented} />
       </I18nProvider>,
     );
 
@@ -272,12 +274,19 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     act(() => {
       push(5, COMPUTER_FRAME_FLAG_KEYFRAME);
       push(6, 0);
+      delayDecodeOutput = true;
       push(7, 0);
+      delayDecodeOutput = false;
     });
     expect(drawImage).toHaveBeenCalledTimes(1);
-    expect(closeSpy).toHaveBeenCalledTimes(3);
+    expect(closeSpy).toHaveBeenCalledTimes(2);
     present();
     expect(drawImage).toHaveBeenCalledTimes(2);
+    expect(drawImage.mock.lastCall?.[0]).toMatchObject({ timestamp: 6000 });
+    expect(onFramePresented.mock.calls.map(([info]) => info.frameSeq)).toEqual([1, 6]);
+    now.mockReturnValue(20);
+    act(() => emitDecoded(7000));
+    expect(drawImage).toHaveBeenCalledTimes(3);
     expect(drawImage.mock.lastCall?.[0]).toMatchObject({ timestamp: 7000 });
     expect(closeSpy).toHaveBeenCalledTimes(4);
     decodeQueueSize = 12;
@@ -286,7 +295,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       push(9, COMPUTER_FRAME_FLAG_KEYFRAME);
     });
     expect(requestIdr).toHaveBeenCalledTimes(1);
-    expect(drawImage).toHaveBeenCalledTimes(2);
+    expect(drawImage).toHaveBeenCalledTimes(3);
     expect(decoderClosed).not.toHaveBeenCalled();
     decodeQueueSize = 0;
     act(() => push(10, COMPUTER_FRAME_FLAG_KEYFRAME));
@@ -455,6 +464,98 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(decode).toHaveBeenCalledTimes(2);
     await act(async () => send(4, 2, true));
     expect(drawImage).toHaveBeenCalledTimes(2);
+  });
+
+  it("ComputerCanvas binds detail to the displayed worker frame across wrap, resize and reset", async () => {
+    let deliver!: (data: unknown) => void;
+    class TestWorker {
+      onmessage?: (event: MessageEvent) => void;
+      constructor() {
+        deliver = (data) => this.onmessage?.(new MessageEvent("message", { data }));
+      }
+      postMessage() {}
+      terminate() {}
+    }
+    vi.stubGlobal("Worker", TestWorker);
+    vi.stubGlobal("OffscreenCanvas", class {});
+    vi.stubGlobal("VideoDecoder", class {});
+    const prototype = HTMLCanvasElement.prototype;
+    const original = Object.getOwnPropertyDescriptor(prototype, "transferControlToOffscreen");
+    Object.defineProperty(prototype, "transferControlToOffscreen", { configurable: true, value: () => ({}) });
+    const drawImage = vi.fn();
+    const onFramePresented = vi.fn();
+    const decode = vi.fn().mockResolvedValue({ width: 80, height: 60, close: vi.fn() });
+    vi.stubGlobal("createImageBitmap", decode);
+    vi.spyOn(prototype, "getContext").mockReturnValue({
+      drawImage,
+      clearRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const ref = createRef<ComputerCanvasHandle>();
+    try {
+      render(
+        <I18nProvider i18n={testI18n}>
+          <ComputerCanvas ref={ref} onFramePresented={onFramePresented} />
+        </I18nProvider>,
+      );
+      const push = (frameSeq: number, baseFrameSeq?: number, generation = 8) => {
+        const detail = baseFrameSeq !== undefined;
+        const bytes = new Uint8Array([1]);
+        const payload = detail
+          ? encodeComputerRoiPayload({ x: 10, y: 10, fullWidth: 800, fullHeight: 600 }, bytes)
+          : bytes;
+        const meta = {
+          ...liveFixtureFrame(frameSeq).meta,
+          codec: detail ? ("png_lossless" as const) : ("h264_annexb" as const),
+          flags: detail ? COMPUTER_FRAME_FLAG_ROI_REFRESH : COMPUTER_FRAME_FLAG_KEYFRAME,
+          width: detail ? 80 : 800,
+          height: detail ? 60 : 600,
+          payloadLen: payload.length,
+          version: 2,
+          generation,
+          baseFrameSeq: baseFrameSeq ?? 0,
+        };
+        ref.current?.pushFrame(meta, payload);
+      };
+      const present = (frameSeq: number, geometryEpoch = 1, generation = 0) =>
+        deliver({
+          type: "presented",
+          generation,
+          frameSeq,
+          geometryEpoch,
+          width: 800,
+          height: 600,
+          codec: "h264_annexb",
+          decodeMs: 2,
+        });
+      act(() => {
+        push(0xfffffffe);
+        present(0xfffffffe);
+      });
+      await act(async () => push(0xffffffff, 0xfffffffe));
+      expect(drawImage).toHaveBeenCalledOnce();
+      act(() => push(0));
+      await act(async () => push(1, 0));
+      expect(drawImage).toHaveBeenCalledOnce();
+      act(() => present(0));
+      await act(async () => push(2, 0xfffffffe));
+      await act(async () => push(3, 0, 7));
+      expect(decode).toHaveBeenCalledTimes(2);
+      await act(async () => push(4, 0));
+      expect(drawImage).toHaveBeenCalledTimes(2);
+      onFramePresented.mockClear();
+      act(() => {
+        present(5, 2);
+        ref.current?.clearFrame?.();
+        push(1);
+        present(6);
+      });
+      expect(onFramePresented).not.toHaveBeenCalled();
+      act(() => present(1, 1, 1));
+      expect(onFramePresented).toHaveBeenCalledExactlyOnceWith({ frameSeq: 1, decodeMs: 2 });
+    } finally {
+      if (original) Object.defineProperty(prototype, "transferControlToOffscreen", original);
+      else Reflect.deleteProperty(prototype, "transferControlToOffscreen");
+    }
   });
 
   it("ComputerCanvas keeps the viewport surface stable and exports a full-size composite", async () => {
@@ -2381,6 +2482,42 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       }
     },
   );
+
+  it.each([true, false])("lets the SDK select the remote media route with WebCodecs=%s", async (canDecode) => {
+    vi.stubGlobal("VideoDecoder", canDecode ? class {} : undefined);
+    const connect = vi.fn(() => ({
+      transport: null,
+      sendControl: vi.fn(async () => {}),
+      sendPose: vi.fn(),
+      reconfigure: vi.fn(async () => {}),
+      requestIdr: vi.fn(async () => {}),
+      close: vi.fn(),
+    }));
+    render(
+      <TestHarness
+        customizeClient={({ computer }) => {
+          vi.spyOn(computer, "connectStream").mockImplementation(connect);
+        }}
+      >
+        <ComputerTabView sessionId="cs-fx-1" />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(connect).toHaveBeenCalledOnce());
+    expect(connect).toHaveBeenCalledWith(
+      "cs-fx-1",
+      expect.anything(),
+      expect.objectContaining({
+        transportLock: "auto",
+        preferVideoTrack: !canDecode,
+        prepareVideoTrack: expect.any(Function),
+      }),
+    );
+    expect(connect).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ preferDirectFrames: true }),
+    );
+  });
 
   it("ComputerTabView clears pixels and deck thumbnails on terminal denial, ignores late packets and permits explicit retry", async () => {
     const subscriptions: Parameters<ReturnType<typeof createFixtureClient>["computer"]["connectStream"]>[1][] = [];

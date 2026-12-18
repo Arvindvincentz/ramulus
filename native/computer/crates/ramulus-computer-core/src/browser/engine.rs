@@ -426,24 +426,28 @@ const MAX_SEMANTIC_DOM_SCAN_NODES: usize = 50_000;
 struct DomCoverageScan {
     truncated: Vec<i64>,
     visited_nodes: usize,
-    budget_exhausted: bool,
+}
+
+impl DomCoverageScan {
+    fn budget_exhausted(&self) -> bool {
+        self.visited_nodes > MAX_SEMANTIC_DOM_SCAN_NODES
+    }
 }
 
 fn scan_dom_coverage(value: &Value, scan: &mut DomCoverageScan) {
-    if scan.budget_exhausted {
-        return;
-    }
     match value {
         Value::Array(values) => {
             for value in values {
                 scan_dom_coverage(value, scan);
+                if scan.budget_exhausted() {
+                    break;
+                }
             }
         }
         Value::Object(object) => {
             if object.contains_key("nodeType") {
                 scan.visited_nodes += 1;
-                if scan.visited_nodes > MAX_SEMANTIC_DOM_SCAN_NODES {
-                    scan.budget_exhausted = true;
+                if scan.budget_exhausted() {
                     return;
                 }
                 let expected = object.get("childNodeCount").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -456,6 +460,9 @@ fn scan_dom_coverage(value: &Value, scan: &mut DomCoverageScan) {
             }
             for value in object.values() {
                 scan_dom_coverage(value, scan);
+                if scan.budget_exhausted() {
+                    break;
+                }
             }
         }
         _ => {}
@@ -2560,7 +2567,7 @@ impl BrowserEngine {
         )
         .map_err(|error| route_err("semantic layout collection failed", error))?;
         let dom = build_dom_index(&root);
-        let layout = build_layout_index(&layout);
+        let layout = build_layout_index(&layout, &metrics);
         let viewport = parse_viewport(&metrics);
 
         let identities = tree.map(LocalFrameTree::identities).unwrap_or_default();
@@ -2668,7 +2675,7 @@ impl BrowserEngine {
         for _ in 0..MAX_SEMANTIC_DOM_HYDRATION_CALLS {
             let mut scan = DomCoverageScan::default();
             scan_dom_coverage(&document, &mut scan);
-            if scan.budget_exhausted {
+            if scan.budget_exhausted() {
                 break;
             }
             let Some(backend_node_id) = scan
@@ -2754,7 +2761,7 @@ impl BrowserEngine {
                 content_refs,
                 complete,
                 scope,
-                selected_nodes: page.selected_nodes,
+                selected_nodes: page.selected.len(),
                 total_nodes: page.total_nodes,
                 omissions: page.omissions,
                 continuation: page.next_offset.map(|_| format!("bc-{}", Uuid::new_v4())),
@@ -3211,6 +3218,19 @@ async fn live_title(conn: &Arc<CdpConnection>, cdp_target_id: &str, fallback: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dom_coverage_stops_at_the_first_node_over_budget() {
+        let mut scan = DomCoverageScan {
+            visited_nodes: MAX_SEMANTIC_DOM_SCAN_NODES - 1,
+            ..Default::default()
+        };
+        let node = |id: i64| json!({"nodeType": 1, "backendNodeId": id, "childNodeCount": 1});
+        scan_dom_coverage(&json!([node(101), [node(102), node(103)], node(104)]), &mut scan);
+        assert_eq!(scan.truncated, vec![101]);
+        assert_eq!(scan.visited_nodes, MAX_SEMANTIC_DOM_SCAN_NODES + 1);
+        assert!(scan.budget_exhausted());
+    }
 
     /// A platform whose remote-debugging cleanup blocks the calling thread
     /// for `delay` and then fails, as a stuck browser UI would.

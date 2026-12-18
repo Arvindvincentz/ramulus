@@ -415,6 +415,51 @@ async fn bad_v2_steps_are_rejected_before_anything_runs() {
 }
 
 #[tokio::test]
+async fn typed_target_overrides_batch_window_and_drives_observation() {
+    let harness = Harness::new();
+    let result = harness
+        .run(json!({
+            "pid": 42, "window_id": 7,
+            "steps": [{"press_key": {"key": "tab", "target": {"kind": "window", "pid": 43, "window_id": 8}}}],
+            "observe": true
+        }))
+        .await;
+    assert_ne!(result.is_error, Some(true), "{}", text(&result));
+    for tool in ["press_key", "get_window_state"] {
+        let calls = harness.calls(tool);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["pid"], 43);
+        assert_eq!(calls[0]["window_id"], 8);
+    }
+    assert!(harness.calls("list_windows").is_empty());
+}
+
+#[tokio::test]
+async fn typed_target_supplies_the_first_window_and_rejects_ambiguous_steps_before_acting() {
+    let harness = Harness::new();
+    let target = json!({"kind": "window", "pid": 42, "window_id": 7});
+    for selector in [json!({"app": "Demo"}), json!({"role": "button"}), json!({"pid": 42})] {
+        let mut args = selector;
+        args["target"] = target.clone();
+        args["key"] = json!("tab");
+        let result = harness
+            .run(json!({"steps": [{"press_key": {"key": "a"}}, {"press_key": args}]}))
+            .await;
+        assert_eq!(result.is_error, Some(true));
+        assert!(text(&result).contains("`target`"));
+    }
+    assert!(harness.calls("press_key").is_empty());
+    let result = harness
+        .run(json!({"steps": [
+            {"press_key": {"key": "tab", "target": target}},
+            {"click": {"role": "button", "name": "Next"}}
+        ]}))
+        .await;
+    assert_ne!(result.is_error, Some(true), "{}", text(&result));
+    assert_eq!(harness.calls("click")[0]["window_id"], 7);
+}
+
+#[tokio::test]
 async fn later_steps_inherit_the_window() {
     let harness = Harness::new();
     let result = harness

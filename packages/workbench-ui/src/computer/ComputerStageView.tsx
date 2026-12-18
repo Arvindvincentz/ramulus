@@ -176,9 +176,6 @@ export function ComputerStageView({
 
   const [lease, setLease] = useState<ComputerInputLease | null>(null);
   const quality = session?.qualityPreset ?? settings.streaming.qualityPreset;
-  // Prefer direct Binary WS + hardware WebCodecs over pure-JS Node WebRTC on direct LAN/Tailscale
-  // routes whenever WebCodecs is available (eliminates werift RTP packetization jitter and CPU load).
-  const preferDirectFrames = typeof VideoDecoder !== "undefined" && quality !== "saver";
   const geometryEpoch = session?.target.geometryEpoch ?? 0;
   const [transport, setTransport] = useState<string>(session?.transport ?? "none");
   const [relayLite, setRelayLite] = useState(false);
@@ -943,7 +940,6 @@ export function ComputerStageView({
       {
         prepareVideoTrack,
         transportLock: settings.advanced.transportLock,
-        preferDirectFrames,
         preferVideoTrack,
         getPlaybackFpsLimit: () => canvasRef.current?.getPlaybackFpsLimit(),
       },
@@ -976,7 +972,6 @@ export function ComputerStageView({
     computer,
     endView,
     isHidden,
-    preferDirectFrames,
     preferVideoTrack,
     sessionId,
     settings.advanced.transportLock,

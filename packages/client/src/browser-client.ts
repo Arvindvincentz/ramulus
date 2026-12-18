@@ -28,13 +28,17 @@ import {
   type BrowserViewportPreset,
   type BrowserWaitInput,
   BrowserWaitResult,
+  isLoopbackHostname,
   probeImageDimensionsFromBytes,
   type RouteKind,
   type RuntimeSessionLifecycle,
 } from "@ramulus/core";
 import { z } from "zod";
+import { type BrowserVideoPlayback, browserVideoReceiver } from "./browser-video.ts";
 import { HostRequestError } from "./errors.ts";
 import { viewerSocketBase, viewerSocketUrl } from "./viewer-websocket.ts";
+
+export type { BrowserVideoPlayback } from "./browser-video.ts";
 
 export type BrowserStreamFrame = {
   mime: string;
@@ -58,6 +62,10 @@ const Screenshot = z.object({
   viewportHeight: z.number().optional(),
 });
 
+const FIRST_FRAME_TIMEOUT_MS = 10_000;
+const DIRECT_PREVIEW_DELAY_MS = 1_500;
+const DIRECT_RETRY_DELAY_MS = 5_000;
+
 function frameDimensions(data: string, mime: string) {
   try {
     const bytes = Uint8Array.from(atob(data.slice(0, 8192)), (ch) => ch.charCodeAt(0));
@@ -69,6 +77,8 @@ function frameDimensions(data: string, mime: string) {
 
 export interface BrowserStreamCallbacks {
   onFrame(frame: BrowserStreamFrame): void;
+  onVideoTrack?(playback: BrowserVideoPlayback): void;
+  onReconnecting?(): void;
   onReady?(info: { sessionId: string; backend: string }): void;
   onStreamMode?(info: { mode: BrowserStreamMode; fps: number }): void;
   onError?(error: Error): void;
@@ -372,6 +382,15 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
       }
       const WsCtor = options.WebSocketImpl ?? (typeof WebSocket !== "undefined" ? WebSocket : undefined);
       let ws: WebSocket | null = null;
+      let video: ReturnType<typeof browserVideoReceiver> | null = null;
+      let firstFrameTimer: ReturnType<typeof setTimeout> | null = null;
+      let previewTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearFirstFrameTimer = () => {
+        if (firstFrameTimer !== null) clearTimeout(firstFrameTimer);
+        if (previewTimer !== null) clearTimeout(previewTimer);
+        firstFrameTimer = null;
+        previewTimer = null;
+      };
       let pollTimer: ReturnType<typeof setTimeout> | null = null;
       let actionRefreshTimer: ReturnType<typeof setTimeout> | null = null;
       let triggerFallbackTick: (() => void) | null = null;
@@ -380,6 +399,31 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
 
       let httpActive = false;
       let page: AbortController | null = null;
+      let retryTimer: ReturnType<typeof setTimeout> | null = null;
+      let retriedDirect = false;
+      let generation = 0;
+      const stopSocket = () => {
+        generation++;
+        video?.close();
+        video = null;
+        clearFirstFrameTimer();
+        const previous = ws;
+        ws = null;
+        try {
+          previous?.close();
+        } catch {}
+      };
+      const stopHttp = () => {
+        removeVisibilityListener?.();
+        removeVisibilityListener = null;
+        httpActive = false;
+      };
+      const forbidden = (err: unknown): err is HostRequestError =>
+        err instanceof HostRequestError && (err.status === 401 || err.status === 403);
+      const deny = (error: HostRequestError) => {
+        callbacks.onError?.(error);
+        close();
+      };
 
       const scheduleActionRefresh = () => {
         if (!triggerFallbackTick || closed || actionRefreshTimer) return;
@@ -394,13 +438,26 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
         );
       };
 
-      const startHttpFallback = (relay: boolean) => {
-        if (closed || httpActive) return;
+      const scheduleRetry = () => {
+        if (closed || ws || retriedDirect || retryTimer !== null || globalThis.document?.hidden) return;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          retriedDirect = true;
+          void start();
+        }, DIRECT_RETRY_DELAY_MS);
+      };
+
+      const startHttpFallback = (relay: boolean, retryDirect = false) => {
+        if (closed) return;
+        if (httpActive) {
+          if (!relay && retryDirect) scheduleRetry();
+          return;
+        }
         httpActive = true;
         const metered = () => relay && deps.isRelayMetered?.() !== false;
-        const forbidden = (err: unknown) =>
-          err instanceof HostRequestError && (err.status === 401 || err.status === 403);
         const stopPage = () => {
+          if (retryTimer !== null) clearTimeout(retryTimer);
+          retryTimer = null;
           page?.abort();
           page = null;
           triggerFallbackTick = null;
@@ -445,7 +502,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
                 }
               }
             } catch (error) {
-              if (!signal.aborted && forbidden(error)) close();
+              if (!signal.aborted && forbidden(error)) deny(error);
             } finally {
               inFlight = false;
               if (refreshPending) void tick();
@@ -459,7 +516,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
                 void tick();
                 schedulePoll();
               },
-              relay ? (metered() ? 2_500 : 750) : 450,
+              relay ? (metered() ? 2_500 : 750) : ws ? DIRECT_PREVIEW_DELAY_MS : 450,
             );
           };
           callbacks.onReady?.({ sessionId, backend: "http_fallback" });
@@ -475,7 +532,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
             void reader?.cancel().catch(() => {});
           };
           signal.addEventListener("abort", cancel, { once: true });
-          let deadline = setTimeout(cancel, 10_000);
+          let deadline = setTimeout(cancel, FIRST_FRAME_TIMEOUT_MS);
           try {
             const res = await deps.request(BrowserRoutes.streamHttp(sessionId), {
               signal: abort.signal,
@@ -519,7 +576,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
               }
             }
           } catch (error) {
-            if (!signal.aborted && forbidden(error)) close();
+            if (!signal.aborted && forbidden(error)) deny(error);
           } finally {
             clearTimeout(deadline);
             signal.removeEventListener("abort", cancel);
@@ -532,6 +589,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
         const onVisibility = () => {
           if (closed) return;
           if (globalThis.document?.hidden) {
+            if (!relay) stopSocket();
             stopPage();
             return;
           }
@@ -539,6 +597,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
           page = new AbortController();
           if (relay && !metered()) void stream(page.signal);
           else poll(page.signal, relay);
+          if (!relay && retryDirect) scheduleRetry();
         };
         globalThis.document?.addEventListener?.("visibilitychange", onVisibility);
         removeVisibilityListener = () => {
@@ -548,10 +607,11 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
         onVisibility();
       };
 
-      let generation = 0;
       let advertisedCaps: { h264: boolean } | null = null;
+      let receivingVideo = false;
       const start = async () => {
         if (closed) return;
+        receivingVideo = false;
         const attempt = ++generation;
         const stale = () => closed || generation !== attempt;
         const directBase = deps.getDirectBaseUrl?.() ?? deps.getBaseUrl?.() ?? deps.baseUrl ?? "";
@@ -570,25 +630,68 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
           sock.binaryType = "arraybuffer";
           ws = sock;
           let opened = false;
+          let backend = "cdp";
+          const acceptFrame = () => {
+            clearFirstFrameTimer();
+            if (httpActive) {
+              stopHttp();
+              callbacks.onReady?.({ sessionId, backend });
+            }
+          };
+          const fallback = () => {
+            if (stale() || ws !== sock) return;
+            stopSocket();
+            startHttpFallback(deps.getRouteKind?.() === "relay", true);
+          };
+          firstFrameTimer = setTimeout(fallback, FIRST_FRAME_TIMEOUT_MS);
+          if (!httpActive) {
+            previewTimer = setTimeout(() => {
+              if (!stale() && ws === sock) startHttpFallback(false, true);
+            }, DIRECT_PREVIEW_DELAY_MS);
+          }
           const binaryParser = new BrowserFrameReader();
+          if (
+            callbacks.onVideoTrack &&
+            !isLoopbackHostname(streamBase.hostname) &&
+            typeof RTCPeerConnection !== "undefined"
+          ) {
+            video = browserVideoReceiver(
+              (message) => {
+                if (!stale() && ws === sock && sock.readyState === 1) sock.send(JSON.stringify(message));
+              },
+              callbacks.onVideoTrack,
+              acceptFrame,
+            );
+          }
           sock.addEventListener("open", () => {
             opened = true;
-            if (advertisedCaps && ws === sock && sock.readyState === 1) {
-              sock.send(JSON.stringify({ type: "capabilities", h264: advertisedCaps.h264 }));
+            if ((advertisedCaps || video) && ws === sock && sock.readyState === 1) {
+              sock.send(
+                JSON.stringify({
+                  type: "capabilities",
+                  h264: advertisedCaps?.h264 ?? false,
+                  ...(video && { webrtc: true }),
+                }),
+              );
             }
           });
           sock.addEventListener("message", (ev) => {
             if (stale() || ws !== sock) return;
             // Unified binary Browser frame path (8-byte BE header + raw JPEG or H.264 Annex-B).
             if (ev.data instanceof ArrayBuffer || ArrayBuffer.isView(ev.data)) {
+              if (video?.playing) return;
               const bytes =
                 ev.data instanceof ArrayBuffer
                   ? new Uint8Array(ev.data)
                   : new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
               try {
                 binaryParser.pushWithMeta(bytes, (payload, viewportWidth, viewportHeight, meta) => {
-                  if (stale() || payload.byteLength === 0) return;
+                  if (stale() || ws !== sock || payload.byteLength === 0) return;
                   if (meta.codec === "h264") {
+                    if (advertisedCaps?.h264 === false) return;
+                    if (meta.isKeyframe) acceptFrame();
+                    else if (httpActive) return;
+                    receivingVideo = true;
                     callbacks.onFrame({
                       h264: payload,
                       isKeyframe: meta.isKeyframe,
@@ -603,6 +706,8 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
                   }
                   const size = probeImageDimensionsFromBytes(payload, "image/jpeg");
                   if (!size) return;
+                  receivingVideo = false;
+                  acceptFrame();
                   callbacks.onFrame({
                     jpeg: payload,
                     mime: "image/jpeg",
@@ -620,8 +725,15 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
             }
             try {
               const msg = JSON.parse(String(ev.data));
-              if (msg?.type === "frame" && typeof msg.dataBase64 === "string") {
+              if (msg?.type === "rtc_start" || msg?.type === "rtc_answer" || msg?.type === "rtc_stop") {
+                video?.signal(msg);
+              } else if (msg?.type === "frame" && typeof msg.dataBase64 === "string") {
+                if (video?.playing) return;
                 const dimensions = frameDimensions(msg.dataBase64, msg.mime || "image/jpeg");
+                if (dimensions) {
+                  receivingVideo = false;
+                  acceptFrame();
+                } else if (httpActive) return;
                 callbacks.onFrame({
                   dataBase64: msg.dataBase64,
                   mime: msg.mime || "image/jpeg",
@@ -632,10 +744,12 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
                   timestamp: Number(msg.timestamp) || Date.now(),
                 });
               } else if (msg?.type === "ready") {
-                callbacks.onReady?.({ sessionId, backend: String(msg.backend || "cdp") });
+                backend = String(msg.backend || "cdp");
+                if (!httpActive) callbacks.onReady?.({ sessionId, backend });
               } else if (msg?.type === "stream_mode" && (msg.mode === "still_jpeg" || msg.mode === "dynamic_h264")) {
-                callbacks.onStreamMode?.({ mode: msg.mode, fps: Number(msg.fps ?? 0) });
+                if (!httpActive) callbacks.onStreamMode?.({ mode: msg.mode, fps: Number(msg.fps ?? 0) });
               } else if (msg?.type === "error") {
+                if (httpActive) return fallback();
                 callbacks.onError?.(new Error(String(msg.message || "Browser stream error")));
               }
             } catch {
@@ -643,22 +757,24 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
             }
           });
           sock.addEventListener("error", () => {
-            if (!opened && !stale() && ws === sock) {
-              ws = null;
-              startHttpFallback(deps.getRouteKind?.() === "relay");
-            }
+            if (!opened) fallback();
           });
           sock.addEventListener("close", (ev) => {
             if (stale() || ws !== sock) return;
+            clearFirstFrameTimer();
+            video?.close();
+            video = null;
             ws = null;
-            if ((!opened || ev.code === 1011) && !closed) {
-              startHttpFallback(deps.getRouteKind?.() === "relay");
+            if (httpActive || !opened || ev.code === 1011) {
+              startHttpFallback(deps.getRouteKind?.() === "relay", true);
             } else if (!closed) {
               callbacks.onClose?.("closed");
             }
           });
-        } catch {
-          if (!stale()) startHttpFallback(deps.getRouteKind?.() === "relay");
+        } catch (error) {
+          if (stale()) return;
+          if (forbidden(error)) deny(error);
+          else startHttpFallback(deps.getRouteKind?.() === "relay");
         }
       };
 
@@ -667,34 +783,17 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
         closed = true;
         if (parentSignal) parentSignal.removeEventListener("abort", onParentAbort);
         lifetime.abort();
-        if (pollTimer) {
-          clearTimeout(pollTimer);
-          pollTimer = null;
-        }
-        if (actionRefreshTimer) {
-          clearTimeout(actionRefreshTimer);
-          actionRefreshTimer = null;
-        }
-        triggerFallbackTick = null;
-        removeVisibilityListener?.();
-        removeVisibilityListener = null;
-        if (ws) {
-          try {
-            ws.close(1000, "closed");
-          } catch {}
-          ws = null;
-        }
+        stopSocket();
+        stopHttp();
         callbacks.onClose?.("closed");
       };
 
       deps.onRouteChange?.(() => {
         if (closed) return;
-        removeVisibilityListener?.();
-        removeVisibilityListener = null;
-        httpActive = false;
-        const previous = ws;
-        ws = null;
-        previous?.close(1000, "route changed");
+        stopSocket();
+        stopHttp();
+        retriedDirect = false;
+        callbacks.onReconnecting?.();
         void start();
       }, lifetime.signal);
       void start();
@@ -702,7 +801,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
       return {
         async sendInput(action) {
           if (closed) return;
-          if (ws && ws.readyState === 1) {
+          if (!httpActive && ws && ws.readyState === 1) {
             ws.send(JSON.stringify({ type: "input", action }));
             return;
           }
@@ -713,12 +812,18 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
           if (closed) return;
           advertisedCaps = { h264: Boolean(caps.h264) };
           if (ws && ws.readyState === 1) {
-            ws.send(JSON.stringify({ type: "capabilities", h264: advertisedCaps.h264 }));
+            ws.send(
+              JSON.stringify({ type: "capabilities", h264: advertisedCaps.h264, ...(video && { webrtc: true }) }),
+            );
+            if (receivingVideo && !advertisedCaps.h264) {
+              receivingVideo = false;
+              startHttpFallback(false, true);
+            }
           }
         },
         navigate(url) {
           if (closed) return;
-          if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "navigate", url }));
+          if (!httpActive && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "navigate", url }));
           else
             void client
               .navigate(sessionId, url, lifetime.signal)
@@ -727,7 +832,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
         },
         back() {
           if (closed) return;
-          if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "back" }));
+          if (!httpActive && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "back" }));
           else
             void client
               .back(sessionId, lifetime.signal)
@@ -736,7 +841,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
         },
         forward() {
           if (closed) return;
-          if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "forward" }));
+          if (!httpActive && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "forward" }));
           else
             void client
               .forward(sessionId, lifetime.signal)
@@ -745,7 +850,8 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
         },
         reload(hard) {
           if (closed) return;
-          if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "reload", hard: Boolean(hard) }));
+          if (!httpActive && ws && ws.readyState === 1)
+            ws.send(JSON.stringify({ type: "reload", hard: Boolean(hard) }));
           else
             void client
               .reload(sessionId, { hard: Boolean(hard) }, lifetime.signal)

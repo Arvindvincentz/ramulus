@@ -925,8 +925,15 @@ impl<S: SnapshotPayload> SnapshotStore<S> {
     }
 
     pub fn resolve(&self, pid: i32, args: &serde_json::Value) -> Result<ResolvedElement<S::Element>, ToolResult> {
-        let Some(token) = args.get("element_token").and_then(serde_json::Value::as_str) else {
-            return Ok(ResolvedElement::None);
+        let token = match args.get("element_token") {
+            None | Some(serde_json::Value::Null) => return Ok(ResolvedElement::None),
+            Some(serde_json::Value::String(token)) => token.as_str(),
+            Some(_) => {
+                return Err(refusal(
+                    "invalid_element_token",
+                    "element_token must be a string. Pass the full token returned by get_window_state.".to_owned(),
+                ))
+            }
         };
         let window_arg = args["window_id"].as_u64();
         let session = args.get("_session_id").and_then(serde_json::Value::as_str);
@@ -1096,6 +1103,23 @@ mod tests {
         assert_eq!(cache.pid_for_token(&serde_json::json!({})), None);
         let unknown = serde_json::json!({ "element_token": token_for(id + 1000, 0) });
         assert_eq!(cache.pid_for_token(&unknown), None);
+    }
+
+    #[test]
+    fn invalid_token_types_never_resolve_as_untargeted() {
+        use serde_json::json;
+
+        let cache = SnapshotStore::<Payload>::new();
+        for value in [json!(1), json!(true), json!(["s00000001:1"]), json!({"row": 1})] {
+            let error = cache.resolve(42, &json!({"element_token": value})).unwrap_err();
+            assert_eq!(
+                error.structured_content.unwrap()["refusal"]["code"],
+                "invalid_element_token"
+            );
+        }
+        for args in [json!({}), json!({"element_token": null})] {
+            assert!(matches!(cache.resolve(42, &args), Ok(ResolvedElement::None)));
+        }
     }
 
     #[test]

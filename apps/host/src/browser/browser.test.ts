@@ -323,9 +323,27 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
       [new Uint8Array([1]), 390, 844],
       [new Uint8Array([3]), 390, 844],
     ]);
+    const ticket = host.browser.issueStreamTicket(session.id, {
+      kind: "device",
+      deviceGrant: grant,
+      actorId: grant.id,
+    });
+    const server = createServer();
+    server.on("upgrade", (req, socket, head) => host.browser.handleUpgrade(req, socket, head));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${(server.address() as AddressInfo).port}${ticket.wsPath}?ticket=${ticket.id}`,
+    );
+    cleanups.push(() => {
+      socket.terminate();
+      server.close();
+    });
+    const closed = new Promise<number>((resolve) => socket.once("close", resolve));
+    await vi.waitFor(() => expect(driver.subscribeScreencast).toHaveBeenCalledTimes(2));
     host.devices.revoke(grant.id);
+    expect(await closed).toBe(1001);
     expect((await reader.read()).done).toBe(true);
-    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
   });
 
   it("keeps login handoff on the original page and rejects retired backend requests before session creation", async () => {
@@ -966,7 +984,7 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
     }
   });
 
-  it("forwards DesktopBrowserBridgeDriver raw input & downscaled screenshot options and deduplicates unchanged stream frames by hash", async () => {
+  it("forwards DesktopBrowserBridgeDriver raw input and downscaled screenshot options", async () => {
     const receivedPaths: Array<{ url: string; body: Record<string, unknown> }> = [];
     const frameVersion = 1;
     const server = createServer((req, res) => {
@@ -1035,21 +1053,11 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
       maxWidth: 1280,
       maxHeight: 800,
     });
+  });
 
-    // Verify Coordinator pushes binary 8-byte frames via subscribeScreencast (zero Base64 JSON on WS)
+  it("sends binary Browser frames and discards idle screenshots superseded by motion", async () => {
     const stub = new StubBrowserDriver("desktop_bridge");
-    let pushCb:
-      | ((frame: {
-          jpeg?: Uint8Array;
-          dataBase64: string;
-          mime: "image/jpeg" | "image/png";
-          width: number;
-          height: number;
-          viewportWidth?: number;
-          viewportHeight?: number;
-          timestamp: number;
-        }) => void)
-      | null = null;
+    let pushCb!: (frame: BrowserScreencastFrame) => void;
     stub.subscribeScreencast = async (_sid, _opts, onFrame) => {
       pushCb = onFrame;
       queueMicrotask(() => {
@@ -1074,9 +1082,7 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
           timestamp: Date.now(),
         });
       });
-      return () => {
-        pushCb = null;
-      };
+      return () => {};
     };
     const { host } = await bootHost(stub);
     const operator = { kind: "local-operator" as const, actorId: "local-operator" };
@@ -1107,6 +1113,7 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
         binaryReader.push(bytes, (jpeg, viewportWidth, viewportHeight) => {
           sent.push({
             type: "binary_frame",
+            content: Buffer.from(jpeg).toString(),
             binaryBytes: jpeg.byteLength,
             width: viewportWidth,
             height: viewportHeight,
@@ -1126,13 +1133,62 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
       },
       { timeout: 2500 },
     );
-    clientWs.close();
     const frames = sent.filter((m) => m.type === "binary_frame");
     expect(frames).toHaveLength(2);
     expect(frames[0]).toMatchObject({ width: 1280, height: 800, binaryBytes: 8 });
     // Confirm ZERO legacy Base64 JSON `type: "frame"` messages were emitted over WS
     expect(sent.some((m) => m.type === "frame")).toBe(false);
-    expect(pushCb === null || typeof pushCb === "function").toBe(true);
-    void frameVersion;
+    let complete!: (value: Awaited<ReturnType<typeof stub.screenshot>>) => void;
+    const delayed = new Promise<Awaited<ReturnType<typeof stub.screenshot>>>((resolve) => {
+      complete = resolve;
+    });
+    const screenshot = vi
+      .spyOn(stub, "screenshot")
+      .mockReturnValueOnce(delayed)
+      .mockResolvedValue({
+        mime: "image/jpeg",
+        base64: Buffer.from("settled").toString("base64"),
+      });
+    const ping = async (id: number) => {
+      clientWs.send(JSON.stringify({ type: "ping", id }));
+      await vi.waitFor(() => expect(sent).toContainEqual({ type: "pong", id }));
+    };
+    clientWs.send(JSON.stringify({ type: "capabilities", h264: true }));
+    const wheel = { kind: "wheel", nx: 0.5, ny: 0.5, deltaX: 0, deltaY: 80 };
+    const scroll = async (id: number) => {
+      clientWs.send(JSON.stringify({ type: "input", action: wheel }));
+      clientWs.send(JSON.stringify({ type: "input", action: wheel }));
+      await ping(id);
+    };
+    await scroll(1);
+    const push = () =>
+      pushCb({
+        jpeg: Buffer.from("motion"),
+        dataBase64: "",
+        mime: "image/jpeg",
+        width: 1280,
+        height: 800,
+        timestamp: Date.now(),
+      });
+    push();
+    push();
+    await vi.waitFor(() => expect(screenshot).toHaveBeenCalledOnce(), { timeout: 2_000 });
+    push();
+    complete({ mime: "image/jpeg", base64: Buffer.from("outdated").toString("base64") });
+    await scroll(2);
+    push();
+    push();
+    await vi.waitFor(() => expect(sent.at(-1)?.content).toBe("settled"), { timeout: 2_000 });
+    expect(sent.filter((packet) => packet.type === "binary_frame").map((packet) => packet.content)).toEqual([
+      "frame-v1",
+      "frame-v2",
+      "motion",
+      "motion",
+      "motion",
+      "motion",
+      "motion",
+      "settled",
+    ]);
+    clientWs.close();
   });
 });

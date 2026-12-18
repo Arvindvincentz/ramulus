@@ -113,13 +113,13 @@ export function ImageLightboxModal({
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(
     item.width && item.height ? { width: item.width, height: item.height } : null,
   );
-  const loadedBlobsRef = useRef(new WeakMap<LightboxImageItem, Blob>());
+  const loadedBlobsRef = useRef(new Map<LightboxImageItem, { blob: Blob; url: string }>());
   const loadedRawBlobsRef = useRef(new WeakMap<LightboxImageItem, Blob>());
   const warmLeasesRef = useRef(new Map<string, string>());
   const [busyAction, setBusyAction] = useState<"copy" | "download" | null>(null);
   const [media, setMedia] = useState<{ item: LightboxImageItem; blob?: Blob; url?: string; failed?: boolean } | null>(
     () => {
-      const warmUrl = mediaUrlPool.peek("lightbox", item.id);
+      const warmUrl = item.blob && mediaUrlPool.peekBlob("lightbox", item.id, item.blob);
       if (warmUrl && item.blob) {
         return { item, blob: item.blob, url: warmUrl };
       }
@@ -186,6 +186,19 @@ export function ImageLightboxModal({
     [],
   );
 
+  useEffect(
+    () =>
+      mediaUrlPool.onDrop((url) => {
+        for (const [slide, cached] of loadedBlobsRef.current) {
+          if (cached.url !== url) continue;
+          loadedBlobsRef.current.delete(slide);
+          loadedRawBlobsRef.current.delete(slide);
+          setWarmThumbSeq((previous) => previous + 1);
+        }
+      }),
+    [],
+  );
+
   // Focus trap and restore focus on close.
   useEffect(() => {
     const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -226,15 +239,15 @@ export function ImageLightboxModal({
     setPullY(0);
     setNatural(item.width && item.height ? { width: item.width, height: item.height } : null);
     // Warm pool lookup: flipping back to a recently viewed or prefetched slide renders on Frame 0 with zero flash.
-    const cachedBlob = loadedBlobsRef.current.get(item);
-    const warmUrl = cachedBlob ? mediaUrlPool.peek("lightbox", item.id) : null;
+    const cachedBlob = loadedBlobsRef.current.get(item)?.blob;
+    const warmUrl = cachedBlob ? mediaUrlPool.peekBlob("lightbox", item.id, cachedBlob) : null;
     if (cachedBlob && warmUrl) {
       setMedia({ item, blob: cachedBlob, url: warmUrl });
     } else if (item.blob) {
       const fastBlob = getPreparedImageBlobSync(item.blob);
       const pooledForBlob = fastBlob ? mediaUrlPool.peekBlob("lightbox", item.id, fastBlob) : null;
       if (fastBlob && pooledForBlob) {
-        loadedBlobsRef.current.set(item, fastBlob);
+        loadedBlobsRef.current.set(item, { blob: fastBlob, url: pooledForBlob });
         setMedia({ item, blob: fastBlob, url: pooledForBlob });
       } else {
         setMedia(null);
@@ -249,8 +262,8 @@ export function ImageLightboxModal({
   useEffect(() => {
     if (!item.blob && !item.loadFull) return;
     if (retrySeq === 0) {
-      const cachedBlob = loadedBlobsRef.current.get(item);
-      if (cachedBlob && mediaUrlPool.peek("lightbox", item.id)) {
+      const cachedBlob = loadedBlobsRef.current.get(item)?.blob;
+      if (cachedBlob && mediaUrlPool.peekBlob("lightbox", item.id, cachedBlob)) {
         const warmUrl = mediaUrlPool.acquire("lightbox", item.id, cachedBlob);
         setMedia({ item, blob: cachedBlob, url: warmUrl });
         return () => {
@@ -279,7 +292,7 @@ export function ImageLightboxModal({
           acquiredUrl,
           pre.naturalWidth > 0 && pre.naturalHeight > 0 ? { width: pre.naturalWidth, height: pre.naturalHeight } : null,
         );
-        loadedBlobsRef.current.set(item, prepared);
+        loadedBlobsRef.current.set(item, { blob: prepared, url: acquiredUrl });
         setMedia({ item, blob: prepared, url: acquiredUrl });
         setWarmThumbSeq((n) => n + 1);
       } catch {
@@ -295,12 +308,27 @@ export function ImageLightboxModal({
 
   // Low-priority P2 prefetch + offscreen pre-decode of adjacent gallery slides (skipped on Save-Data networks).
   useEffect(() => {
-    if (items.length <= 1) return;
     const nav = globalThis.navigator as (Navigator & { connection?: { saveData?: boolean } }) | undefined;
-    if (nav?.connection?.saveData) return;
-    const ac = new AbortController();
     const neighborIndices = new Set([(index + 1) % items.length, (index - 1 + items.length) % items.length]);
     neighborIndices.delete(index);
+    if (nav?.connection?.saveData) neighborIndices.clear();
+    const neighborIds = new Set(Array.from(neighborIndices, (position) => items[position]?.id));
+    for (const [id, url] of warmLeasesRef.current) {
+      if (neighborIds.has(id)) continue;
+      mediaUrlPool.release(url);
+      warmLeasesRef.current.delete(id);
+    }
+    if (!neighborIndices.size) return;
+    const ac = new AbortController();
+
+    const retainNeighbor = (neighbor: LightboxImageItem, blob: Blob) => {
+      const previous = warmLeasesRef.current.get(neighbor.id);
+      const url = mediaUrlPool.acquire("lightbox", neighbor.id, blob);
+      warmLeasesRef.current.set(neighbor.id, url);
+      if (previous) mediaUrlPool.release(previous);
+      loadedBlobsRef.current.set(neighbor, { blob, url });
+      return url;
+    };
 
     const warmNeighborBlob = async (neighbor: LightboxImageItem, rawBlob: Blob) => {
       if (ac.signal.aborted) return;
@@ -308,11 +336,7 @@ export function ImageLightboxModal({
         getPreparedImageBlobSync(rawBlob) ??
         (isSvgBlob(rawBlob) ? await prepareImageBlobForImg(rawBlob).catch(() => rawBlob) : rawBlob);
       if (ac.signal.aborted) return;
-      const prevLease = warmLeasesRef.current.get(neighbor.id);
-      const nextUrl = mediaUrlPool.acquire("lightbox", neighbor.id, prepared);
-      warmLeasesRef.current.set(neighbor.id, nextUrl);
-      if (prevLease) mediaUrlPool.release(prevLease);
-      loadedBlobsRef.current.set(neighbor, prepared);
+      const nextUrl = retainNeighbor(neighbor, prepared);
       await predecodeImageUrl(nextUrl, ac.signal);
       if (!ac.signal.aborted) setWarmThumbSeq((n) => n + 1);
     };
@@ -323,7 +347,9 @@ export function ImageLightboxModal({
       if (neighbor.previewUrl) {
         void predecodeImageUrl(neighbor.previewUrl, ac.signal);
       }
-      if (loadedBlobsRef.current.has(neighbor) && mediaUrlPool.peek("lightbox", neighbor.id)) {
+      const cached = loadedBlobsRef.current.get(neighbor);
+      if (cached && mediaUrlPool.peekBlob("lightbox", neighbor.id, cached.blob)) {
+        if (warmLeasesRef.current.get(neighbor.id) !== cached.url) retainNeighbor(neighbor, cached.blob);
         continue;
       }
       if (neighbor.blob) {

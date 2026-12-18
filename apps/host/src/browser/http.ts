@@ -443,7 +443,7 @@ export function browserHttpRoutes(host: HostInstance, relay = false): Hono<Brows
 
   app.post("/sessions/:id/stream-ticket", (c) => {
     c.header("cache-control", "no-store");
-    return c.json(browser.issueStreamTicket(c.req.param("id"), actorFrom(c)), 201);
+    return c.json(browser.issueStreamTicket(c.req.param("id"), actorFrom(c), !relay), 201);
   });
 
   app.post("/sessions/:id/emergency-stop", limitBody(CONTROL_BODY_BYTES), async (c) => {
