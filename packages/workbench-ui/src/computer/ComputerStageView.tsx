@@ -349,14 +349,9 @@ export function ComputerStageView({
       Math.abs(frameSize.w * targetBounds.height - frameSize.h * targetBounds.width) <=
         Math.max(frameSize.w, frameSize.h, targetBounds.width, targetBounds.height) * 4);
   const stopped = Boolean(emergencyReceipt || session?.state === "stopped");
-  const streamActive =
-    canView &&
-    !isHidden &&
-    !pageHidden &&
-    hostConnection === "live" &&
-    !!session &&
-    session.state !== "closed" &&
-    !stopped;
+  const viewerAvailable =
+    canView && !isHidden && hostConnection === "live" && !!session && session.state !== "closed" && !stopped;
+  const streamActive = viewerAvailable && !pageHidden;
   const livePicture = streamActive && streamStatus === "live" && pictureFitsTarget;
   const interactive = Boolean(lease) && canControl && livePicture && session?.state !== "stopped";
   const retainedPicture = frameSize.w > 0 && frameSize.h > 0;
@@ -1517,6 +1512,19 @@ export function ComputerStageView({
   const currentLiveSubMode: ComputerLiveSubMode = session?.liveSubMode ?? liveSettings.defaultSubMode ?? "act";
   const liveClient = computer as typeof computer & ComputerLiveLoopClientExt;
 
+  // Minimizing the main window stops media and input. A separate desktop
+  // capsule still needs the run status to stop showing a retired reply.
+  const capsuleShownSessionRef = useRef<string | null>(null);
+  const followCapsule = Boolean(
+    pageHidden &&
+      viewerAvailable &&
+      canControl &&
+      api.platform.computerLive &&
+      capsuleShownSessionRef.current === sessionId &&
+      liveLoop?.running &&
+      liveLoop.effectiveProvider === "standard_agent",
+  );
+
   // Keep polling for older Hosts, idle views and lost hints. Only a fresh
   // authorized read can supply status, including after a different client
   // stops or replaces a run while the previous GET is still in flight.
@@ -1527,7 +1535,8 @@ export function ComputerStageView({
       return;
     }
     const getStatus = liveClient.getLiveLoopStatus;
-    if (!streamActive || busyLiveLoop || busyModeTransfer || typeof getStatus !== "function") return;
+    if ((!streamActive && !followCapsule) || busyLiveLoop || busyModeTransfer || typeof getStatus !== "function")
+      return;
     const ac = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reading = false;
@@ -1594,6 +1603,7 @@ export function ComputerStageView({
     canView,
     isLiveSession,
     liveClient.getLiveLoopStatus,
+    followCapsule,
     sessionId,
     stopped,
     streamActive,
@@ -1607,6 +1617,7 @@ export function ComputerStageView({
     loop: liveLoop,
     allowDirect: liveSettings.allowRealtimeModelDirect,
     compact: viewport.h <= 520,
+    followCapsule: followCapsule && !statusUnknown && !busyModeTransfer && !busyLiveLoop,
     enabled: !!(
       isLiveSession &&
       canControl &&
@@ -1632,7 +1643,8 @@ export function ComputerStageView({
       !imePillOpen &&
       isLiveSession &&
       liveSettings.voiceBargeIn &&
-      task.ready &&
+      (task.ready || task.awaitingVoiceAgent) &&
+      !task.voiceBacklogFull &&
       liveLoop?.running &&
       !session?.preempted &&
       liveLoop.state !== "paused" &&
@@ -1675,8 +1687,8 @@ export function ComputerStageView({
     onBargeIn: () => {
       if (!canUseLiveMic || realtimeAudio) return;
       setLocalCaption(null);
-      warmLiveAgent(api.host, session, liveLoop);
-      void computer.triggerBargeIn?.(sessionId, "vad_speech_onset").catch(() => {});
+      task.beginSpeech();
+      warmLiveAgent(api.host, session, liveLoop, task.agentId);
       setStreamBargeInActive(true);
       if (streamBargeInTimerRef.current) clearTimeout(streamBargeInTimerRef.current);
       streamBargeInTimerRef.current = setTimeout(() => {
@@ -1981,7 +1993,6 @@ export function ComputerStageView({
   const platformComputerLive = api.platform.computerLive;
   const platformComputerLiveRef = useRef(platformComputerLive);
   platformComputerLiveRef.current = platformComputerLive;
-  const capsuleShownSessionRef = useRef<string | null>(null);
   const handleTransferModeRef = useRef(handleTransferMode);
   handleTransferModeRef.current = handleTransferMode;
   voiceCancelRef.current = activeVoice.cancel;
@@ -2029,7 +2040,12 @@ export function ComputerStageView({
   const capsuleProviderLabel = stopped
     ? emergencyReceipt || t("computer.state.stopped")
     : liveWarning || (session?.preempted ? t("computer.liveBar.preempted") : liveStatusLabel);
-  const capsuleCanTalk = canUseLiveMic && !busyModeTransfer && !busyLiveLoop && (!realtimeAudio || livePicture);
+  const capsuleCanTalk =
+    canUseLiveMic &&
+    (task.ready || voice.phase === "listening") &&
+    !busyModeTransfer &&
+    !busyLiveLoop &&
+    (!realtimeAudio || livePicture);
   const capsuleMicOpen = voice.phase === "listening";
   const capsuleActionRef = useRef({ run: liveLoop?.liveRunId, task, voice, capsuleCanTalk, capsuleActive });
   capsuleActionRef.current = { run: liveLoop?.liveRunId, task, voice, capsuleCanTalk, capsuleActive };
@@ -3758,6 +3774,7 @@ export function ComputerStageView({
                   aria-busy={voice.phase === "starting" || undefined}
                   disabled={
                     !canUseLiveMic ||
+                    (!task.ready && voice.phase !== "listening") ||
                     busyLiveLoop ||
                     busyModeTransfer ||
                     (realtimeAudio && (!livePicture || !liveLoop?.liveRunId))

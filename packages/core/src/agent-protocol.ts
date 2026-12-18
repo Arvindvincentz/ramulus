@@ -567,12 +567,16 @@ export const AgentEvent = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("text.delta"),
+    /** Native message started after this echoed steer. Null means no verified boundary. */
+    afterInputId: z.string().nullable().optional(),
     key: z.string(),
     delta: z.string(),
     subagentId: z.string().nullable().optional(),
   }),
   z.object({
     type: z.literal("text.done"),
+    /** Native message started after this echoed steer. Null means no verified boundary. */
+    afterInputId: z.string().nullable().optional(),
     key: z.string(),
     text: z.string(),
     subagentId: z.string().nullable().optional(),
@@ -698,6 +702,8 @@ export const AgentEvent = z.discriminatedUnion("type", [
     type: z.literal("commands.updated"),
     commands: z.array(SlashCommand),
   }),
+  /** The running native turn echoed a specific steering input. This conveys ordering only. */
+  z.object({ type: z.literal("turn.steerEcho"), inputItemId: Id }),
   /** Native turn/entry anchor captured from the Agent protocol for turn-level fork. */
   z.object({
     type: z.literal("turn.nativeAnchor"),
@@ -786,8 +792,10 @@ export interface AgentSession {
   nativeRef(): NativeRef | null;
   /** Start a turn. Resolves once the Agent accepted the input; output arrives on events(). */
   send(input: TurnInput): Promise<void>;
+  /** Live steering needs a matching turn.steerEcho before automated input can resume. */
+  readonly expectsSteerEcho?: boolean;
   /** Inject input into the running turn (only when capabilities.steer). */
-  steer?(input: TurnInput): Promise<void>;
+  steer?(input: TurnInput, options?: { inputItemId: string }): Promise<void>;
   cancel(): Promise<void>;
   answer(requestId: string, answer: RequestAnswer): Promise<void>;
   /** Update permission mode on this session. Return false if applying it requires a native resume. */

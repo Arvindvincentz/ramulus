@@ -4290,9 +4290,9 @@ export function createHostDirectoryStore(
         const sess = await target.transferMode(rawId, req, signal);
         return src ? scopeComputerSession(sess, src) : sess;
       },
-      async triggerBargeIn(sessionId, reason, signal) {
+      async triggerBargeIn(sessionId, reason, signal, speech) {
         const { target, rawId, src } = unwrapForEntry(sessionId);
-        const res = await target.triggerBargeIn(rawId, reason, signal);
+        const res = await target.triggerBargeIn(rawId, reason, signal, speech);
         return src ? { ...res, sessionId: scoped(src, res.sessionId) } : res;
       },
       async getAiVisionFrame(sessionId, opts, signal) {
@@ -4648,9 +4648,9 @@ export function createHostDirectoryStore(
       const sess = await resolved.computer.transferMode(resolved.sessionId, req, signal);
       return resolved.source ? scopeComputerSession(sess, resolved.source) : sess;
     },
-    async triggerBargeIn(sessionId, reason, signal) {
+    async triggerBargeIn(sessionId, reason, signal, speech) {
       const resolved = resolveComputerSession(sessionId);
-      const res = await resolved.computer.triggerBargeIn(resolved.sessionId, reason, signal);
+      const res = await resolved.computer.triggerBargeIn(resolved.sessionId, reason, signal, speech);
       return resolved.source ? { ...res, sessionId: scoped(resolved.source, res.sessionId) } : res;
     },
     async getAiVisionFrame(sessionId, opts, signal) {

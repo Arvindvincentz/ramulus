@@ -16,8 +16,9 @@ import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import {
   closeAudioContextQuietly,
+  createPcmEncoder,
   createUnlockedAudioContext,
-  downsampleTo16k,
+  LIVE_PCM_QUEUE_BYTES,
   startStreamLevelMeter,
   startWavRecorder,
   type WavRecorderHandle,
@@ -166,15 +167,6 @@ function buildVoiceStreamWsUrl(
   } catch {
     return null;
   }
-}
-
-function float32ToPcm16Buffer(samples: Float32Array): ArrayBuffer {
-  const out = new Int16Array(samples.length);
-  for (let i = 0; i < samples.length; i += 1) {
-    const s = Math.max(-1, Math.min(1, samples[i] ?? 0));
-    out[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
-  }
-  return out.buffer;
 }
 
 const TOGGLE_DOUBLE_TAP_GUARD_MS = 550;
@@ -1090,6 +1082,23 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         if (wsUrl) {
           const startedStreaming = await new Promise<boolean>((resolve) => {
             let settled = false;
+            const live = Boolean(computerSessionIdRef.current);
+            const failLiveStream = () => {
+              cleanupHardware(true);
+              resetVisuals();
+              setMode(null);
+              const message = t("computer.liveTask.audioFailed");
+              api.overlays.toast(message, { kind: "err" });
+              failWith({
+                code: "transcribe_failed",
+                message,
+                canRetry: false,
+                canUploadFile: false,
+                canOpenSettings: false,
+                canOpenMicPermission: false,
+                targetHostKey: plan.candidate.key,
+              });
+            };
             const settle = (ok: boolean) => {
               if (settled) return;
               settled = true;
@@ -1124,6 +1133,10 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
               }
               if (streamSessionRef.current?.ws === ws) {
                 const handle = streamSessionRef.current;
+                if (live && !handle.finishing) {
+                  failLiveStream();
+                  return;
+                }
                 streamSessionRef.current = null;
                 if (handle.flushTimer) {
                   clearTimeout(handle.flushTimer);
@@ -1154,7 +1167,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
             };
             ws.onopen = () => {
               clearTimeout(openTimer);
-              if (!mountedRef.current || sessionSeqRef.current !== sessionId) {
+              if (settled || !mountedRef.current || sessionSeqRef.current !== sessionId) {
                 try {
                   ws.close();
                 } catch {
@@ -1211,13 +1224,13 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
                 typeof audioCtx.createScriptProcessor === "function"
               ) {
                 try {
-                  const inputRate = audioCtx.sampleRate || 48_000;
+                  const encode = createPcmEncoder(audioCtx.sampleRate || 48_000);
                   sourceNode = audioCtx.createMediaStreamSource(stream);
-                  procNode = audioCtx.createScriptProcessor(computerSessionIdRef.current ? 512 : 2048, 1, 1);
+                  procNode = audioCtx.createScriptProcessor(live ? 512 : 2048, 1, 1);
                   gainNode = audioCtx.createGain();
                   gainNode.gain.value = 0;
                   procNode.onaudioprocess = (ev) => {
-                    if (audioStopped || ws.readyState !== WebSocket.OPEN) return;
+                    if (audioStopped || ws.readyState !== WebSocket.OPEN || streamSessionRef.current?.ws !== ws) return;
                     const input = ev.inputBuffer.getChannelData(0);
                     if (!input || input.length === 0) return;
                     let sumSq = 0;
@@ -1232,12 +1245,18 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
                       lastMeterAt = now;
                       pushAudioLevel(lvl);
                     }
-                    const pcm16k = downsampleTo16k(input, inputRate);
-                    try {
-                      ws.send(float32ToPcm16Buffer(pcm16k));
-                    } catch {
-                      // ignore closed socket write
+                    const pcm = encode(input);
+                    if (!pcm.length) return;
+                    if (!live || (ws.bufferedAmount ?? 0) + pcm.length <= LIVE_PCM_QUEUE_BYTES) {
+                      try {
+                        ws.send(pcm.buffer);
+                        return;
+                      } catch {
+                        if (!live) return;
+                      }
                     }
+                    // Do not skip a correction or splice a later command onto a partial one.
+                    failLiveStream();
                   };
                   sourceNode.connect(procNode);
                   procNode.connect(gainNode);
@@ -1258,9 +1277,16 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
                 language,
               };
               streamSessionRef.current = handle;
+              if (live && (!procNode || audioStopped)) {
+                // A connected socket alone cannot supply continuous microphone input.
+                settle(true);
+                failLiveStream();
+                return;
+              }
 
               ws.onmessage = (ev) => {
-                if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
+                if (!mountedRef.current || sessionSeqRef.current !== sessionId || streamSessionRef.current !== handle)
+                  return;
                 if (typeof ev.data !== "string") return;
                 let msg: Record<string, unknown>;
                 try {
@@ -1506,6 +1532,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       }
     },
     [
+      api.overlays,
       api.platform,
       api.ui,
       attachTrackEndedGuard,

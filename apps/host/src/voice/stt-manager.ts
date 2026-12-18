@@ -1219,20 +1219,40 @@ export class LocalVoiceManager {
     if (!result) throw new VoiceError(409, "preview_expired", "Preview session unavailable");
     return applyVoiceTerms(parseSherpaAsrOutput(result).text, config.terms, "dictation");
   }
+
+  discardPreview(owner: string, session: string): void {
+    this.#onlineWorker.discardPreview(JSON.stringify([owner, session]));
+  }
+
+  /** Start loading the installed preview model without delaying the Live socket or microphone. */
+  prepareLivePreview(): boolean {
+    const model = this.#catalog.find((spec) => spec.id === "x-asr-160ms");
+    if (!model || !this.#onlineWorker.available || !this.#isSttInstalledOnDisk(model).installed) return false;
+    const config = this.getConfig();
+    if (config.livePreview === false) return false;
+    const ready = this.#prepareRecognizer(model, config);
+    if (!ready) return false;
+    void ready.catch(() => {}); // A failed worker is handled by the per-utterance fallback.
+    return true;
+  }
+
   async prepareDictation(): Promise<boolean> {
     const config = this.getConfig();
-    const model = this.#activeStt(config);
+    return this.#prepareRecognizer(this.#activeStt(config), config) ?? false;
+  }
+
+  #prepareRecognizer(model: LocalSttModelSpec | undefined, config: VoiceConfig) {
     const bin = this.#sherpa.resolveAsrBinary()?.path;
     const addon = this.#workerAddon(bin ?? null);
-    if (!model || model.engine !== "sherpa_onnx" || !bin || !addon) return false;
+    if (!model || model.engine !== "sherpa_onnx" || !bin || !addon) return null;
     const recognizer = this.#recognizer(model, config.language, config.terms);
-    return (
-      (await this.#recognitionWorker(model).run({
+    return this.#recognitionWorker(model)
+      .run({
         addon,
         config: recognizer.config,
         env: this.#sherpa.buildExecEnv(bin),
-      })) !== null
-    );
+      })
+      .then((result) => result !== null);
   }
 
   async transcribeAudio(input: TranscribeAudioInput): Promise<VoiceTranscribeResult> {

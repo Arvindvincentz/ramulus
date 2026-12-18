@@ -120,6 +120,12 @@ const AnnotationsClearBody = z.object({
 });
 
 const BargeInBody = z.object({
+  speech: z
+    .object({
+      liveRunId: z.string().min(1).max(128),
+      pendingCommandId: z.string().min(8).max(128).optional(),
+    })
+    .optional(),
   reason: z.string().max(256).optional(),
 });
 
@@ -776,7 +782,9 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
   app.post("/sessions/:id/barge-in", limitBody(CONTROL_BODY_BYTES), async (c) => {
     const parsed = BargeInBody.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return fail(c, 400, "bad_request", "Invalid barge-in payload");
-    return c.json(await computer.triggerBargeIn(c.req.param("id"), parsed.data.reason, actorFrom(c)));
+    return c.json(
+      await computer.triggerBargeIn(c.req.param("id"), parsed.data.reason, actorFrom(c), parsed.data.speech),
+    );
   });
 
   app.get("/sessions/:id/ai-frame", async (c) => {

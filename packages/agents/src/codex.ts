@@ -1326,6 +1326,15 @@ class CodexSession implements AgentSession {
   #threadId = "";
   #turnId: string | null = null;
   #emittedTurnAnchor: string | null = null;
+  // Older app servers omit clientId entirely. A null ID on the initial
+  // user message still advertises support for client-tagged steering.
+  #hasClientIds = false;
+  get expectsSteerEcho() {
+    return this.#hasClientIds;
+  }
+  // Only the most recent steer can open a caption. A delta alone cannot
+  // distinguish a new answer from an earlier message arriving late.
+  #steerBoundary: { inputId: string; echoed: boolean; messageId: string } | null = null;
   readonly #settledTurns = new Set<string>();
   #finishHydration: (() => void) | null = null;
   #interruptWanted = false;
@@ -1835,6 +1844,7 @@ class CodexSession implements AgentSession {
 
   #beginTurn() {
     this.#core.beginTurn();
+    this.#steerBoundary = null;
     this.#terminalCandidates.clear();
     this.#turnId = null;
     this.#emittedTurnAnchor = null;
@@ -1913,10 +1923,12 @@ class CodexSession implements AgentSession {
     this.#core.emit({ type: "turn.nativeAnchor", nativeTurnId: turnId });
   }
 
-  async steer(input: TurnInput): Promise<void> {
+  async steer(input: TurnInput, options?: { inputItemId: string }): Promise<void> {
     if (!this.#core.turnActive || !this.#turnId) throw new AgentError("unsupported", "No active Codex turn");
+    this.#steerBoundary = options ? { inputId: options.inputItemId, echoed: false, messageId: "" } : null;
     await this.#call("turn/steer", {
       threadId: this.#threadId,
+      ...(options ? { clientUserMessageId: options.inputItemId } : {}),
       input: this.#userInput(input),
       expectedTurnId: this.#turnId,
     });
@@ -2944,6 +2956,12 @@ class CodexSession implements AgentSession {
     }
   }
 
+  #afterInput(messageId: string) {
+    const boundary = this.#steerBoundary;
+    if (!boundary) return {};
+    return { afterInputId: messageId && boundary.messageId === messageId ? boundary.inputId : null };
+  }
+
   #onNotification(method: string, params: JsonObject) {
     if (method === "thread/started") {
       const thread = obj(params.thread);
@@ -3179,7 +3197,8 @@ class CodexSession implements AgentSession {
       case "item/agentMessage/delta":
         if (str(params.delta)) {
           this.#turnProducedActivity = true;
-          core.emit({ type: "text.delta", key: str(params.itemId), delta: str(params.delta) });
+          const key = str(params.itemId);
+          core.emit({ type: "text.delta", key, delta: str(params.delta), ...this.#afterInput(key) });
         }
         return;
       case "item/plan/delta": {
@@ -3238,6 +3257,18 @@ class CodexSession implements AgentSession {
             }
           }
           return;
+        }
+        const boundary = this.#steerBoundary;
+        if (method === "item/started" && eventTurnId === this.#turnId && notifThreadId === this.#threadId) {
+          if (item.type === "userMessage" && "clientId" in item) this.#hasClientIds = true;
+          if (boundary && item.type === "userMessage") {
+            const matches = item.clientId === boundary.inputId;
+            if (matches && !boundary.echoed) core.emit({ type: "turn.steerEcho", inputItemId: boundary.inputId });
+            boundary.echoed = matches;
+            boundary.messageId = "";
+          } else if (item.type === "agentMessage" && boundary?.echoed && item.delivery !== "async") {
+            boundary.messageId = str(item.id);
+          }
         }
         if (method === "item/started") this.#itemStarted(item);
         else this.#itemCompleted(item);
@@ -3752,7 +3783,13 @@ class CodexSession implements AgentSession {
       } else {
         this.#turnProducedActivity = true;
       }
-      this.#core.emit({ type: "text.done", key: id, text: msgText, ...subProp });
+      this.#core.emit({
+        type: "text.done",
+        key: id,
+        text: msgText,
+        ...subProp,
+        ...(!subagentId && this.#afterInput(id)),
+      });
       return;
     }
     if (type === "plan") {

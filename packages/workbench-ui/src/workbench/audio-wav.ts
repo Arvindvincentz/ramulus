@@ -65,9 +65,13 @@ export function wavFromPcm(parts: readonly PcmBlock[], sampleRate = TARGET_SAMPL
   return new Blob([buffer, ...parts], { type: "audio/wav" });
 }
 
+// 320 ms of mono 16 kHz PCM16. A stalled stream must not replay arbitrarily old speech.
+export const LIVE_PCM_QUEUE_BYTES = (TARGET_SAMPLE_RATE * 2 * 320) / 1000;
+
+// One encoder per microphone activation. Keep its phase through pauses and transcript boundaries.
 // Track absolute sample positions so callback boundaries never duplicate or skip a fractional sample.
 // Defer interpolation across a boundary until the next block supplies its first sample.
-function createPcmEncoder(rate: number) {
+export function createPcmEncoder(rate: number) {
   const ratio = rate / TARGET_SAMPLE_RATE;
   let inputCount = 0;
   let outputCount = 0;

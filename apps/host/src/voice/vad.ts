@@ -232,6 +232,10 @@ export class VoiceActivityDetector {
     return this.#sampleRate;
   }
 
+  get endpointMs(): number {
+    return this.#endpointHintMs ?? this.#minSilenceMs;
+  }
+
   get frameDurationMs(): number {
     return this.#frameDurationMs;
   }
@@ -332,7 +336,7 @@ export class VoiceActivityDetector {
     } else {
       this.#silenceAccumMs += base.durationMs;
       this.#speechDurationMs += base.durationMs;
-      if (this.#silenceAccumMs >= (this.#endpointHintMs ?? this.#minSilenceMs)) {
+      if (this.#silenceAccumMs >= this.endpointMs) {
         const spokenDuration = Math.max(0, Math.round(this.#speechDurationMs - this.#silenceAccumMs));
         const endedSilence = Math.round(this.#silenceAccumMs);
         this.#inSpeech = false;

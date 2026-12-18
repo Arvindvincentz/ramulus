@@ -500,6 +500,7 @@ export interface ComputerClient {
     sessionId: string,
     reason?: string,
     signal?: AbortSignal,
+    speech?: { liveRunId: string; pendingCommandId?: string },
   ): Promise<{ ok: true; sessionId: string; paused: boolean }>;
   getAiVisionFrame(
     sessionId: string,
@@ -996,11 +997,11 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         signal,
       ),
 
-    triggerBargeIn: (sessionId, reason, signal) =>
+    triggerBargeIn: (sessionId, reason, signal, speech) =>
       postJson(
         ComputerBargeInResult,
         ComputerRoutes.bargeIn(sessionId),
-        reason !== undefined ? { reason } : {},
+        { ...(reason !== undefined ? { reason } : {}), ...(reason === "vad_speech_onset" && speech ? { speech } : {}) },
         signal,
       ),
 
@@ -1343,7 +1344,16 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         });
       }
 
-      async function sendOnReliableChannel(env: ComputerControlEnvelope, send: () => void): Promise<void> {
+      async function sendOnReliableChannel(
+        env: ComputerControlEnvelope,
+        bufferedBytes: number,
+        send: () => void,
+      ): Promise<void> {
+        // These transports resolve writes at enqueue time. Keep stale microphone
+        // audio out of a congested control channel, but always allow close/stop.
+        if (env.type === "live.audio.input" && bufferedBytes + env.pcm16.length > 16 * 1024) {
+          throw new Error("Live audio send buffer is full");
+        }
         if (env.type !== "input") {
           send();
           return;
@@ -1731,7 +1741,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           );
         activeSendControl = async (env) => {
           if (socket.readyState === 1) {
-            await sendOnReliableChannel(env, () => sendWsControl(env));
+            await sendOnReliableChannel(env, socket.bufferedAmount, () => sendWsControl(env));
           } else {
             await sendHttpControl(env);
           }
@@ -2131,7 +2141,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
 
         activeSendControl = async (env) => {
           if (controlDc.readyState === "open") {
-            await sendOnReliableChannel(env, () => controlDc.send(JSON.stringify(env)));
+            await sendOnReliableChannel(env, controlDc.bufferedAmount, () => controlDc.send(JSON.stringify(env)));
           } else {
             await sendHttpControl(env);
           }

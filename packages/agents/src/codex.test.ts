@@ -676,6 +676,7 @@ rl.on("line", (line) => {
     expect(events.of("question.requested")).toHaveLength(1);
     expect(events.of("text.done")).toHaveLength(1);
     await expect(session.answer(request.requestId, { kind: "question", answers: {} })).rejects.toThrow(/No pending/);
+    expect(session.expectsSteerEcho).toBe(false);
     await session.steer!(text("Staging, release A"));
     expect(fx.inbound().find((f) => f.method === "turn/steer")?.params).toMatchObject({
       threadId: session.nativeRef()?.nativeId,
@@ -689,6 +690,28 @@ rl.on("line", (line) => {
     await EventLog.until(() => events.of("turn.done").length === 2);
     expect(events.of("question.requested")).toHaveLength(2);
     expect(events.of("question.requested")[1]?.requestId).not.toBe(request.requestId);
+  });
+
+  it("links only a new message started after the native steer echo, even before the RPC returns", async () => {
+    const { session, events, fx } = await open({ FAKE_STEER_BOUNDARY: "1" });
+    await session.send(text("hang"));
+    await events.waitFor("permission.requested");
+    expect(session.expectsSteerEcho).toBe(true);
+    await session.steer!(text("Use the right button"), { inputItemId: "input-2" });
+    await events.waitFor("text.done");
+    expect(fx.inbound().find((f) => f.method === "turn/steer")?.params).toMatchObject({
+      clientUserMessageId: "input-2",
+    });
+    expect(events.of("turn.steerEcho")).toEqual([{ type: "turn.steerEcho", inputItemId: "input-2" }]);
+    expect(events.of("text.delta").map((e) => [e.key, e.afterInputId])).toEqual([
+      ["unrelated", null],
+      ["older", null],
+      ["no-start", null],
+      ["fresh", "input-2"],
+    ]);
+    expect(events.of("text.done")[0]?.afterInputId).toBe("input-2");
+    await session.cancel();
+    await events.waitFor("turn.done");
   });
 
   it("cancels with turn/interrupt and withdraws the pending approval", async () => {

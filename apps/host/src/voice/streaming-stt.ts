@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import type { VoiceTranscribeResult } from "@ramulus/core";
+import type { VoiceConfig, VoiceTranscribeResult } from "@ramulus/core";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import {
   type OnlineSttModelFiles,
@@ -44,6 +44,15 @@ const DEFAULT_INTERIM_INTERVAL_MS = 500;
 const DEFAULT_INTERIM_WINDOW_MS = 4_000;
 const DEFAULT_MIN_INTERIM_AUDIO_MS = 240;
 const DEFAULT_MIN_FINAL_AUDIO_MS = 100;
+const LIVE_PRE_ROLL_MS = 240;
+const LIVE_MAX_ENDPOINT_HINT_MS = 900;
+// Keep the start of a long phrase while waiting to distinguish a pause from its end.
+const LIVE_WINDOW_MS = DEFAULT_MAX_UTTERANCE_MS + LIVE_PRE_ROLL_MS + LIVE_MAX_ENDPOINT_HINT_MS;
+const LIVE_FIRST_CAPTION_MS = 400;
+const LIVE_DECODE_LEAD_MS = 140;
+const LIVE_RETRY_AFTER_MS = 1000;
+const FIRST_CAPTION_PADDING_MS = 120;
+const PREVIEW_BYTES_PER_MS = 32;
 const DEFAULT_MAX_CONCURRENT_SESSIONS = 16;
 const DEFAULT_WS_MAX_PAYLOAD_BYTES = 256 * 1024;
 const DEFAULT_WS_PING_INTERVAL_MS = 25_000;
@@ -241,7 +250,62 @@ export class SherpaOnlineRecognizerBackend implements StreamingRecognizerBackend
   }
 }
 
+function supportsLivePreview(language?: string) {
+  return /^(auto|zh|en)(-|$)/i.test(language ?? "auto");
+}
+
+interface LivePreview {
+  push: LocalVoiceManager["previewDictation"];
+  discard?: LocalVoiceManager["discardPreview"];
+  useFinal: boolean;
+  earlySenseVoice?: boolean;
+  senseVoiceKey?: () => string | undefined;
+}
+
+/** A new key per utterance keeps decoder history private even across reused socket IDs. */
+class LivePhrase {
+  readonly key = randomUUID();
+  index = 0;
+  sent = 0;
+  failed = false;
+
+  discard(preview?: LivePreview) {
+    if (this.index) preview?.discard?.("computer-live", this.key);
+  }
+
+  async send(preview: LivePreview, bytes: Buffer, final: boolean, signal: AbortSignal) {
+    if (this.failed || signal.aborted) return null;
+    // Limit each IPC message to four seconds, including audio accumulated
+    // during a cold start. An empty final still drains encoder lookahead.
+    let text = "";
+    try {
+      do {
+        const chunk = bytes.subarray(0, 4000 * PREVIEW_BYTES_PER_MS);
+        bytes = bytes.subarray(chunk.length);
+        text = await preview.push(
+          "computer-live",
+          {
+            session: this.key,
+            index: this.index++,
+            pcm: chunk.toString("base64"),
+            final: final && !bytes.length,
+          },
+          signal,
+        );
+        if (signal.aborted) return null;
+        this.sent += chunk.length;
+      } while (bytes.length);
+      return text.trim();
+    } catch {
+      // Never resume from a guessed cursor or promote a partial to a final.
+      this.failed = true;
+      return null;
+    }
+  }
+}
+
 export interface SlidingWindowOfflineSttOptions {
+  livePreview?: LivePreview;
   transcriber: OfflineTranscriber;
   language?: string;
   sampleRate?: number;
@@ -258,8 +322,17 @@ export interface SlidingWindowOfflineSttOptions {
  * Guarantees single-flight interim calls and strict memory bounds across arbitrarily long utterances.
  */
 export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBackend {
-  readonly mode: StreamingVoiceMode = "offline_fallback";
-  readonly modelId: string | null = null;
+  get mode(): StreamingVoiceMode {
+    return this.#liveBound && this.#livePreview && supportsLivePreview(this.#language)
+      ? "sherpa_online"
+      : "offline_fallback";
+  }
+  get modelId() {
+    return this.mode === "sherpa_online" && this.#livePreview?.useFinal ? "x-asr-160ms" : null;
+  }
+  readonly #livePreview: LivePreview | undefined;
+  #liveBound = true;
+  #phrase: LivePhrase | undefined;
   readonly #transcriber: OfflineTranscriber;
   readonly #sampleRate: number;
   readonly #interimIntervalMs: number;
@@ -272,17 +345,27 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
   #language: string | undefined;
   #chunks: Buffer[] = [];
   #bufferedBytes = 0;
-  #lastInterimAt = 0;
+  #lastInterimAt: number | undefined;
   #lastInterimText = "";
   #interimInFlight = false;
   #interimDisabled = false;
   #interimAbort: AbortController | null = null;
   #retirePreview: ReturnType<typeof setTimeout> | undefined;
   #finalAbort: AbortController | null = null;
+  #prepared:
+    | {
+        pcm: Buffer;
+        key: string;
+        controller: AbortController;
+        settled: boolean;
+        result: Promise<VoiceTranscribeResult | null>;
+      }
+    | undefined;
   #disposed = false;
 
   constructor(options: SlidingWindowOfflineSttOptions) {
     this.#transcriber = options.transcriber;
+    this.#livePreview = options.livePreview;
     this.#language = options.language;
     this.#sampleRate = options.sampleRate ?? VAD_DEFAULT_SAMPLE_RATE;
     const bytesPerMs = (this.#sampleRate * 2) / 1000;
@@ -307,7 +390,18 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
   }
 
   setLanguage(language: string | undefined): void {
+    if (this.#language !== language) this.#prepared = undefined;
     this.#language = language;
+    if (this.#phrase && !supportsLivePreview(language)) this.#phrase.failed = true;
+  }
+
+  setLiveBound(bound: boolean): void {
+    if (!bound) this.#prepared = undefined;
+    this.#liveBound = bound;
+  }
+
+  get needsTrailingSamples(): boolean {
+    return Boolean(this.#phrase && !this.#phrase.failed);
   }
 
   /** Interim text is disposable. Keep appending queued PCM until finalize
@@ -316,6 +410,10 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
     this.#interimDisabled = true;
     const current = this.#interimAbort;
     if (!current || this.#retirePreview) return;
+    if (this.#phrase) {
+      if (!this.#livePreview?.useFinal) current.abort();
+      return;
+    }
     // Killing the resident recognizer also discards its loaded model. Give
     // only an already-running preview a short chance to return and suppress
     // its result immediately. Cancellation and disposal still abort at once.
@@ -327,15 +425,63 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
     samples: Int16Array,
     _sampleRate?: number,
     preview = true,
+    speechMs?: number,
+    paddingBytes = 0,
   ): Promise<StreamingRecognitionResult | null> {
     if (this.#disposed || samples.length === 0) return null;
+    // A full-window rollover invalidates the incremental cursor.
+    const rollover = this.#bufferedBytes + samples.byteLength > this.#maxUtteranceBytes;
     this.#appendPcm(int16ToPcm16Bytes(samples));
+    const online = this.mode === "sherpa_online";
+    if (online && paddingBytes > 0 && !rollover && !this.#interimDisabled) this.#prepareFinal(paddingBytes);
+    // SenseVoice can caption the first short window before X-ASR has enough
+    // lookahead. Keep its PCM in the first incremental packet, with no overlap.
+    const early =
+      online &&
+      this.#livePreview?.earlySenseVoice &&
+      !this.#phrase &&
+      this.#lastInterimAt === undefined &&
+      this.#bufferedBytes <= (LIVE_FIRST_CAPTION_MS + LIVE_PRE_ROLL_MS) * PREVIEW_BYTES_PER_MS;
+    if (early && (speechMs ?? this.#bufferedBytes / PREVIEW_BYTES_PER_MS) < LIVE_FIRST_CAPTION_MS) return null;
+    if (online && this.#livePreview && !early) {
+      this.#phrase ??= new LivePhrase();
+      const phrase = this.#phrase;
+      if (rollover) phrase.failed = true;
+      const pending = this.#bufferedBytes - phrase.sent;
+      if (
+        !preview ||
+        this.#interimDisabled ||
+        this.#interimInFlight ||
+        phrase.failed ||
+        pending < 160 * PREVIEW_BYTES_PER_MS
+      )
+        return null;
+      const abort = new AbortController();
+      this.#interimAbort = abort;
+      this.#interimInFlight = true;
+      try {
+        const sent = phrase.send(this.#livePreview, this.#sliceLatestPcm(pending), false, abort.signal);
+        const text = await Promise.race([
+          sent,
+          new Promise<null>((resolve) => abort.signal.addEventListener("abort", () => resolve(null), { once: true })),
+        ]);
+        if (!text || this.#interimDisabled || phrase !== this.#phrase || this.#lastInterimText.startsWith(text))
+          return null;
+        this.#lastInterimText = text;
+        return { text, isFinal: false };
+      } finally {
+        if (this.#interimAbort === abort) {
+          this.#interimAbort = null;
+          this.#interimInFlight = false;
+        }
+      }
+    }
 
     if (!preview || this.#interimDisabled || this.#interimInFlight || this.#bufferedBytes < this.#minInterimBytes) {
       return null;
     }
     const now = this.#now();
-    if (this.#lastInterimAt > 0 && now - this.#lastInterimAt < this.#interimIntervalMs) {
+    if (this.#lastInterimAt !== undefined && now - this.#lastInterimAt < this.#interimIntervalMs) {
       return null;
     }
 
@@ -347,7 +493,9 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
 
     try {
       const result = await this.#transcriber.transcribeAudio({
-        bytes: wrapPcm16kMonoWav(windowPcm),
+        bytes: wrapPcm16kMonoWav(
+          early ? Buffer.concat([windowPcm, Buffer.alloc(FIRST_CAPTION_PADDING_MS * PREVIEW_BYTES_PER_MS)]) : windowPcm,
+        ),
         mime: "audio/wav",
         fileName: "stream-interim.wav",
         ...(this.#language ? { language: this.#language } : {}),
@@ -377,33 +525,84 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
         clearTimeout(this.#retirePreview);
         this.#retirePreview = undefined;
         this.#interimAbort = null;
+        this.#interimInFlight = false;
       }
-      this.#interimInFlight = false;
     }
+  }
+
+  async #transcribe(pcm: Buffer, signal: AbortSignal) {
+    return this.#transcriber.transcribeAudio({
+      bytes: wrapPcm16kMonoWav(pcm),
+      mime: "audio/wav",
+      fileName: "stream-final.wav",
+      ...(this.#language ? { language: this.#language } : {}),
+      signal,
+    });
+  }
+
+  // Predict only digital silence. After a correction, wait for both the old
+  // decode to settle and a second of fresh audio before trying again.
+  #prepareFinal(paddingBytes: number) {
+    const bytes = this.#bufferedBytes + paddingBytes;
+    if (
+      (this.#prepared &&
+        (!this.#prepared.settled || bytes - this.#prepared.pcm.length < LIVE_RETRY_AFTER_MS * PREVIEW_BYTES_PER_MS)) ||
+      this.#livePreview?.useFinal ||
+      this.#bufferedBytes < this.#minFinalBytes ||
+      bytes > Math.min(this.#maxUtteranceBytes, DEFAULT_INTERIM_WINDOW_MS * PREVIEW_BYTES_PER_MS)
+    )
+      return;
+    const key = this.#livePreview?.senseVoiceKey?.();
+    if (!key) return;
+    const pcm = Buffer.concat(this.#chunks, bytes); // concat zero-fills the unused tail
+    const controller = new AbortController();
+    const result = this.#transcribe(pcm, controller.signal).catch(() => null);
+    const prepared = { key, pcm, controller, result, settled: false };
+    this.#prepared = prepared;
+    void result.then(() => {
+      prepared.settled = true;
+    });
   }
 
   async finalize(): Promise<StreamingRecognitionResult | null> {
     if (this.#disposed) return null;
     this.#interimAbort?.abort();
     this.#interimAbort = null;
+    this.#interimInFlight = false;
 
     const pcm = this.#drainPcm();
-    this.#lastInterimAt = 0;
+    const prepared = this.#prepared;
+    this.#prepared = undefined;
+    const phrase = this.#phrase;
+    this.#phrase = undefined;
+    this.#lastInterimAt = undefined;
     this.#lastInterimText = "";
     this.#interimDisabled = false;
 
-    if (pcm.byteLength < this.#minFinalBytes) return null;
+    if (pcm.byteLength < this.#minFinalBytes) {
+      phrase?.discard(this.#livePreview);
+      return null;
+    }
 
-    const abort = new AbortController();
+    const match = prepared?.pcm.equals(pcm) && this.mode === "sherpa_online" ? prepared : undefined;
+    const abort = match?.controller ?? new AbortController();
     this.#finalAbort = abort;
     try {
-      const result = await this.#transcriber.transcribeAudio({
-        bytes: wrapPcm16kMonoWav(pcm),
-        mime: "audio/wav",
-        fileName: "stream-final.wav",
-        ...(this.#language ? { language: this.#language } : {}),
-        signal: abort.signal,
-      });
+      if (this.#livePreview?.useFinal && phrase && !phrase.failed) {
+        const text = await phrase.send(this.#livePreview, pcm.subarray(phrase.sent), true, abort.signal);
+        if (abort.signal.aborted || this.#disposed) return null;
+        if (text) return { text, isFinal: true };
+      }
+      phrase?.discard(this.#livePreview);
+      let result = match ? await match.result : null;
+      if (abort.signal.aborted || this.#disposed) return null;
+      if (
+        !result?.text.trim() ||
+        result.modelId !== "sensevoice-small-int8" ||
+        match?.key !== this.#livePreview?.senseVoiceKey?.()
+      ) {
+        result = await this.#transcribe(pcm, abort.signal);
+      }
       if (abort.signal.aborted || this.#disposed) return null;
       const text = result.text.trim();
       if (!text) return null;
@@ -422,11 +621,16 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
     this.#retirePreview = undefined;
     this.#interimAbort?.abort();
     this.#interimAbort = null;
+    this.#prepared?.controller.abort();
+    this.#prepared = undefined;
     this.#finalAbort?.abort();
     this.#finalAbort = null;
     this.#chunks = [];
     this.#bufferedBytes = 0;
-    this.#lastInterimAt = 0;
+    this.#phrase?.discard(this.#livePreview);
+    this.#phrase = undefined;
+    this.#interimInFlight = false;
+    this.#lastInterimAt = undefined;
     this.#lastInterimText = "";
     this.#interimDisabled = false;
   }
@@ -555,11 +759,14 @@ export class StreamingSttSession {
   #framesProcessed = 0;
   #audioDurationMs = 0;
   #utteranceAudioMs = 0;
+  #splitBeforeSpeech = false;
   #utterance = 0;
+  #heldText = "";
   readonly #adaptiveEndpoint: boolean;
   // One bounded tail per utterance. Merge only samples that have not yet
   // entered the offline recognizer. The first block never waits for a timer.
-  #offlineTail: { chunks: Int16Array[]; preview: boolean } | null = null;
+  #offlineTail: { chunks: Int16Array[]; preview: boolean; speechMs: number; paddingBytes: number } | null = null;
+  #incomplete = false;
   #queuedFrames = 0;
   #droppedFrames = 0;
   #interimCount = 0;
@@ -567,6 +774,7 @@ export class StreamingSttSession {
   #bargeInCount = 0;
   #reportedMissingModel = false;
   #pendingWork: Promise<void> = Promise.resolve();
+  #generation = 0;
   #closed = false;
 
   constructor(options: StreamingSttSessionOptions = {}) {
@@ -583,7 +791,10 @@ export class StreamingSttSession {
       now: this.#now,
     });
     this.#recognizer = options.recognizer ?? null;
-    const preRollMs = Math.max(0, options.maxPreRollMs ?? (options.computerSessionId ? 240 : DEFAULT_MAX_PRE_ROLL_MS));
+    const preRollMs = Math.max(
+      0,
+      options.maxPreRollMs ?? (options.computerSessionId ? LIVE_PRE_ROLL_MS : DEFAULT_MAX_PRE_ROLL_MS),
+    );
     this.#maxPreRollSamples = Math.round((this.#sampleRate * preRollMs) / 1000);
     this.#maxUtteranceMs = Math.max(1_000, options.maxUtteranceMs ?? DEFAULT_MAX_UTTERANCE_MS);
     this.#maxQueuedFrames = Math.max(8, options.maxQueuedFrames ?? DEFAULT_MAX_QUEUED_FRAMES);
@@ -622,10 +833,15 @@ export class StreamingSttSession {
   }
 
   bindComputerSession(computerSessionId: string | undefined): void {
+    if (this.#computerSessionId !== computerSessionId) this.reset();
     this.#computerSessionId = computerSessionId;
+    if (this.#recognizer instanceof SlidingWindowOfflineSttBackend) {
+      this.#recognizer.setLiveBound(Boolean(computerSessionId));
+    }
   }
 
   setLanguage(language: string | undefined): void {
+    if (this.#language !== language) this.reset();
     this.#language = language;
     if (this.#recognizer instanceof SlidingWindowOfflineSttBackend) {
       this.#recognizer.setLanguage(language);
@@ -736,7 +952,10 @@ export class StreamingSttSession {
   /** Resets VAD, pre-roll, and recognizer state for a clean restart without emitting a final transcript. */
   reset(): void {
     if (this.#closed) return;
+    this.#generation++;
+    this.#incomplete = false;
     this.#offlineTail = null;
+    this.#heldText = "";
     this.#vad.reset();
     this.#clearPreRoll();
     this.#utteranceAudioMs = 0;
@@ -750,6 +969,7 @@ export class StreamingSttSession {
       return;
     }
     this.#closed = true;
+    this.#heldText = "";
     this.#clearPreRoll();
     this.#utteranceAudioMs = 0;
     this.#vad.dispose();
@@ -769,6 +989,7 @@ export class StreamingSttSession {
     switch (result.transition) {
       case "speech_start": {
         this.#utterance++;
+        this.#splitBeforeSpeech = false;
         this.#utteranceAudioMs = result.speechDurationMs;
         this.#emit({
           type: "speech_start",
@@ -795,11 +1016,35 @@ export class StreamingSttSession {
         break;
       }
       case "speech_continue": {
+        const live = this.#computerSessionId && this.#recognizer instanceof SlidingWindowOfflineSttBackend;
+        const voiced = result.silenceDurationMs === 0;
+        if (live && this.#splitBeforeSpeech && voiced) {
+          this.#scheduleFinalize(Math.round(this.#utteranceAudioMs), this.#now(), true);
+          this.#utteranceAudioMs = 0;
+          this.#splitBeforeSpeech = false;
+        }
         this.#utteranceAudioMs += result.metrics.durationMs;
-        this.#scheduleAcceptSamples(frame, this.#now(), result.silenceDurationMs === 0);
-        // Enforce strict per-utterance bound so continuous long speech never leaks memory.
-        if (this.#utteranceAudioMs >= this.#maxUtteranceMs) {
-          this.#scheduleFinalize(Math.round(this.#utteranceAudioMs), this.#now());
+        // The endpoint frame itself stays with the detector. If the hint
+        // changes while decoding, the actual PCM length will no longer match.
+        let paddingBytes = 0;
+        if (live && this.#adaptiveEndpoint && !voiced && result.metrics.peak === 0) {
+          const remaining = this.#vad.endpointMs - result.silenceDurationMs;
+          if (remaining <= LIVE_DECODE_LEAD_MS) {
+            paddingBytes = (Math.ceil(remaining / result.metrics.durationMs) - 1) * frame.byteLength;
+          }
+        }
+        this.#scheduleAcceptSamples(frame, this.#now(), voiced, paddingBytes);
+        if (live) {
+          // Prefer a small gap near the buffer limit to cutting a word. Wait
+          // for speech to resume so trailing silence alone never starts a segment.
+          const remaining = this.#maxUtteranceMs - this.#utteranceAudioMs;
+          if (
+            remaining <= 0 ||
+            (remaining <= Math.min(3000, this.#maxUtteranceMs / 4) && result.silenceDurationMs >= 100)
+          )
+            this.#splitBeforeSpeech = true;
+        } else if (this.#utteranceAudioMs >= this.#maxUtteranceMs) {
+          this.#scheduleFinalize(Math.round(this.#utteranceAudioMs), this.#now(), true);
           this.#utteranceAudioMs = 0;
         }
         break;
@@ -854,26 +1099,30 @@ export class StreamingSttSession {
     this.#preRollSamples = 0;
   }
 
-  #scheduleAcceptSamples(samples: Int16Array, receivedAtMs: number, preview = true): void {
+  #scheduleAcceptSamples(samples: Int16Array, receivedAtMs: number, preview = true, paddingBytes = 0): void {
     const recognizer = this.#recognizer;
     if (!recognizer || this.#closed) return;
     const offline = this.#computerSessionId && recognizer instanceof SlidingWindowOfflineSttBackend;
     if (offline && this.#offlineTail && this.#offlineTail.chunks.length < 10) {
       this.#offlineTail.chunks.push(samples);
       this.#offlineTail.preview = preview;
+      this.#offlineTail.paddingBytes = paddingBytes;
+      this.#offlineTail.speechMs = this.#utteranceAudioMs;
       return;
     }
     if (this.#queuedFrames >= this.#maxQueuedFrames) {
       this.#droppedFrames += 1;
+      if (offline) this.#incomplete = true;
       return;
     }
+    const generation = this.#generation;
     const utterance = this.#utterance;
-    const tail = offline ? { chunks: [samples], preview } : null;
+    const tail = offline ? { chunks: [samples], preview, speechMs: this.#utteranceAudioMs, paddingBytes } : null;
     this.#offlineTail = tail;
     this.#queuedFrames += 1;
     this.#enqueueWork(async () => {
       try {
-        if (this.#closed) return;
+        if (this.#closed || generation !== this.#generation) return;
         if (this.#offlineTail === tail) this.#offlineTail = null;
         if (tail && tail.chunks.length > 1) {
           samples = new Int16Array(tail.chunks.reduce((n, c) => n + c.length, 0));
@@ -883,17 +1132,20 @@ export class StreamingSttSession {
             offset += chunk.length;
           }
         }
-        // Keep trailing samples for the final decode without scheduling a
-        // speculative decode during the short Live endpoint window.
+        // Trailing silence advances online lookahead without another offline decode.
         const result =
           this.#computerSessionId && recognizer instanceof SlidingWindowOfflineSttBackend
             ? await recognizer.acceptSamples(
                 samples,
                 this.#sampleRate,
-                (tail?.preview ?? preview) && utterance === this.#utterance && this.#now() - receivedAtMs < 200,
+                ((tail?.preview ?? preview) || recognizer.needsTrailingSamples) &&
+                  utterance === this.#utterance &&
+                  this.#now() - receivedAtMs < 200,
+                tail?.speechMs,
+                tail?.paddingBytes,
               )
             : await recognizer.acceptSamples(samples, this.#sampleRate);
-        if (this.#closed || !result) return;
+        if (this.#closed || generation !== this.#generation || !result) return;
         const text = result.text.trim();
         if (!text) return;
         const now = this.#now();
@@ -916,7 +1168,7 @@ export class StreamingSttSession {
             // never executes a draft, and a native final needs no VAD timeout.
             const unfinished =
               /(?:[，,、:：…]|然后|还有|但是|如果|帮我把|把这个|把那个|\b(?:and|but|then|with|to|the))$/iu.test(text);
-            this.#vad.setEndpointHint(unfinished ? 900 : /[。！？!?]$/u.test(text) ? 260 : 360);
+            this.#vad.setEndpointHint(unfinished ? LIVE_MAX_ENDPOINT_HINT_MS : /[。！？!?]$/u.test(text) ? 260 : 360);
           }
           this.#interimCount += 1;
           this.#emit({
@@ -934,8 +1186,10 @@ export class StreamingSttSession {
     });
   }
 
-  #scheduleFinalize(durationMs: number, requestedAtMs: number): void {
+  #scheduleFinalize(durationMs: number, requestedAtMs: number, segment = false): void {
     this.#offlineTail = null;
+    const incomplete = this.#incomplete;
+    if (!segment) this.#incomplete = false;
     const recognizer = this.#recognizer;
     if (!recognizer) {
       if (!this.#reportedMissingModel) {
@@ -955,12 +1209,32 @@ export class StreamingSttSession {
     if (this.#computerSessionId && recognizer instanceof SlidingWindowOfflineSttBackend) {
       recognizer.prioritizeFinal();
     }
+    const generation = this.#generation;
+    const utterance = this.#utterance;
     this.#enqueueWork(async () => {
-      if (this.#closed) return;
+      if (this.#closed || generation !== this.#generation) return;
+      const held = this.#heldText;
+      this.#heldText = "";
+      if (incomplete) {
+        // A missing correction can reverse an instruction. Never dispatch a
+        // partial Live command, even if it spans multiple window segments.
+        recognizer.reset();
+        if (!segment) throw new Error("Live audio queue overflow");
+        return;
+      }
       const result = await recognizer.finalize();
-      if (this.#closed || !result) return;
-      const text = result.text.trim();
+      if (this.#closed || generation !== this.#generation || !result) return;
+      let text = result.text.trim();
       if (!text) return;
+      if (this.#computerSessionId && recognizer instanceof SlidingWindowOfflineSttBackend) {
+        // Neither a buffer boundary nor a late transcript during a correction
+        // should launch a separate action. Keep only complete phrases that fit.
+        if (held && held.length + 1 + text.length <= 4000) text = `${held}\n${text}`;
+        if (segment || utterance !== this.#utterance) {
+          this.#heldText = text;
+          return;
+        }
+      }
       const now = this.#now();
       const latencyMs = Math.max(0, Math.round(now - requestedAtMs));
       this.#finalCount += 1;
@@ -978,8 +1252,9 @@ export class StreamingSttSession {
   }
 
   #enqueueWork(task: () => Promise<void>): void {
+    const generation = this.#generation;
     const next = this.#pendingWork.then(task).catch((err) => {
-      if (this.#closed) return;
+      if (this.#closed || generation !== this.#generation) return;
       const code = err instanceof VoiceError ? err.code : "streaming_stt_error";
       const message = err instanceof Error ? err.message : String(err);
       this.#emit({
@@ -1022,7 +1297,15 @@ export interface StreamingVoiceHostAdapter extends OfflineTranscriber {
   readonly modelsDir: string;
   readonly sherpaRuntime: SherpaRuntimeManager;
   getStreamingReadiness(): StreamingVoiceReadiness;
-  getConfig(): { language: string };
+  getConfig(): {
+    language: string;
+    activeModelId?: string | null;
+    livePreview?: boolean | undefined;
+    terms?: VoiceConfig["terms"];
+  };
+  prepareLivePreview?: LocalVoiceManager["prepareLivePreview"];
+  previewDictation?: LocalVoiceManager["previewDictation"];
+  discardPreview?: LocalVoiceManager["discardPreview"];
 }
 
 export interface CreateRecognizerContext {
@@ -1043,7 +1326,10 @@ export interface StreamingVoiceCoordinatorOptions {
   onEvent?: (event: StreamingVoiceEvent & { readonly computerSessionId?: string }) => void;
   maxConcurrentSessions?: number;
   vadDefaults?: VoiceActivityDetectorOptions;
-  offlineFallbackOptions?: Omit<SlidingWindowOfflineSttOptions, "transcriber" | "language" | "sampleRate" | "now">;
+  offlineFallbackOptions?: Omit<
+    SlidingWindowOfflineSttOptions,
+    "transcriber" | "language" | "sampleRate" | "now" | "livePreview"
+  >;
   now?: () => number;
 }
 
@@ -1254,9 +1540,50 @@ export class StreamingVoiceCoordinator {
     }
     if (!this.#voice) return null;
 
+    // Prefer managed X-ASR for Live when the same preview is enabled
+    // for dictation. Preserve explicit language choices and custom loaders.
+    const voice = this.#voice;
+    const config = voice.getConfig();
+    const compatible = ctx.sampleRate === 16000 && supportsLivePreview(ctx.language) && config.livePreview !== false;
+    if (
+      live &&
+      compatible &&
+      ctx.readiness.offlineFallbackReady &&
+      voice.previewDictation &&
+      voice.prepareLivePreview?.()
+    ) {
+      const push = voice.previewDictation.bind(voice);
+      const useFinal = config.activeModelId === "x-asr-160ms";
+      return new SlidingWindowOfflineSttBackend({
+        transcriber: voice,
+        maxUtteranceMs: LIVE_WINDOW_MS,
+        ...(ctx.language ? { language: ctx.language } : {}),
+        sampleRate: ctx.sampleRate,
+        ...this.#offlineFallbackOptions,
+        now: this.#now,
+        livePreview: {
+          discard: (owner, session) => voice.discardPreview?.(owner, session),
+          async push(owner, chunk, signal) {
+            const text = await push(owner, chunk, signal);
+            // A change of final model while decoding must use the current selection.
+            if (chunk.final && useFinal && voice.getConfig().activeModelId !== config.activeModelId) return "";
+            return text;
+          },
+          useFinal,
+          earlySenseVoice: config.activeModelId === "sensevoice-small-int8",
+          senseVoiceKey() {
+            if (config.activeModelId !== "sensevoice-small-int8") return;
+            const current = voice.getConfig();
+            if (current.activeModelId !== config.activeModelId || current.livePreview === false) return;
+            return JSON.stringify([current.language, current.terms]);
+          },
+        },
+      });
+    }
+
     // 1. Prefer native in-process Sherpa-ONNX `OnlineRecognizer` when a streaming model + addon are available.
     const onlineModel = this.#voice.sherpaRuntime.resolveOnlineModel(this.#voice.modelsDir);
-    if (onlineModel) {
+    if (onlineModel && !(live && /x-asr/i.test(onlineModel.modelId))) {
       const addon = await this.#voice.sherpaRuntime.loadOnlineAddon();
       if (addon?.OnlineRecognizer) {
         try {
@@ -1277,7 +1604,7 @@ export class StreamingVoiceCoordinator {
         transcriber: this.#voice,
         ...(ctx.language ? { language: ctx.language } : {}),
         sampleRate: ctx.sampleRate,
-        ...(live ? { interimIntervalMs: 320 } : {}),
+        ...(live ? { interimIntervalMs: 320, maxUtteranceMs: LIVE_WINDOW_MS } : {}),
         ...this.#offlineFallbackOptions,
         now: this.#now,
       });

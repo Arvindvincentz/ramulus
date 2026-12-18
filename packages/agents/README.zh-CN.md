@@ -120,6 +120,8 @@ Gemini CLI 的 ACP 路径会派发 `AfterAgent` 并使用自身的工具执行�
 
 ## 会话行为
 
+实时协同中改口时，Codex 通过 `turn/steer` 的 `clientUserMessageId` 传递 Host 消息标识。原生用户消息出现 `clientId` 字段后，即便首条消息的值为空，会话也会声明 `expectsSteerEcho`。旧版服务端省略此字段时，仍沿用原生确认机制。适配器等待同一线程和回合中匹配的 `userMessage.clientId`，再等新的助手消息开始。输入匹配时适配器会立即发出 `turn.steerEcho`，无须等待追加指令调用返回。只有新的助手消息能携带 `afterInputId`。再次改口会重置关联。普通追加指令不发送此标识。
+
 适配器通过 `tasks.updated` 上报所属原生会话的活跃作业。子 Agent 保留独立生命周期。工具返回、命令耗时和回合结束都不能证明进程的执行结果。
 
 - 在 `exec_command` 等待结果期间，Codex 也会列出前台进程。适配器等到后续终端交互或发起命令的回合结束，再通过 `thread/backgroundTerminals/list` 同时核对调用 ID 和进程 ID。恢复空闲会话时可直接恢复仍在运行的终端。没有后续交互的后台进程可能到回合结束后才会显示。

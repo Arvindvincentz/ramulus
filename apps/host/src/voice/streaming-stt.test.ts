@@ -576,6 +576,480 @@ describe("StreamingSttSession & StreamingVoiceCoordinator", () => {
     await manager.close();
   });
 
+  it("streams only new PCM and drains the unsent tail once per utterance", async () => {
+    const push = vi.fn<LocalVoiceManager["previewDictation"]>(async (_owner, chunk) =>
+      chunk.final ? "done" : "speaking",
+    );
+    const transcribeAudio = vi.fn();
+    const backend = new SlidingWindowOfflineSttBackend({
+      transcriber: { transcribeAudio },
+      livePreview: { push, useFinal: true },
+    });
+    const speech = makeSpeechTone(160);
+    const tail = makeSilence(60);
+    for (let n = 0; n < 2; n++) {
+      expect(await backend.acceptSamples(speech)).toMatchObject({ text: "speaking", isFinal: false });
+      await backend.acceptSamples(speech);
+      backend.prioritizeFinal();
+      await backend.acceptSamples(tail);
+      expect(await backend.finalize()).toEqual({ text: "done", isFinal: true });
+    }
+    const chunks = push.mock.calls.map(([, chunk]) => chunk);
+    expect(chunks.map((c) => [c.index, c.final, Buffer.from(c.pcm, "base64").length])).toEqual([
+      [0, false, 5120],
+      [1, false, 5120],
+      [2, true, 1920],
+      [0, false, 5120],
+      [1, false, 5120],
+      [2, true, 1920],
+    ]);
+    expect(new Set(chunks.map((c) => c.session)).size).toBe(2);
+    expect(transcribeAudio).not.toHaveBeenCalled();
+    backend.dispose();
+  });
+
+  it("waits for speech after pre-roll and keeps first-caption padding out of both decoders' subsequent audio", async () => {
+    const push = vi.fn<LocalVoiceManager["previewDictation"]>(async () => "点左边");
+    const transcribeAudio = vi.fn<LocalVoiceManager["transcribeAudio"]>().mockImplementation(async (input) => ({
+      text: input.fileName === "stream-interim.wav" ? "点左" : "点右边",
+      engine: "sherpa_onnx",
+      language: "zh",
+      durationMs: 1,
+      modelId: "sensevoice-small-int8",
+    }));
+    const backend = new SlidingWindowOfflineSttBackend({
+      transcriber: { transcribeAudio },
+      livePreview: { push, useFinal: false, earlySenseVoice: true },
+      now: () => 0,
+    });
+    const preRoll = makeSilence(240);
+    const audio = makeSpeechTone(580);
+    expect(await backend.acceptSamples(preRoll, 16000, true, 0)).toBeNull();
+    expect(transcribeAudio).not.toHaveBeenCalled();
+    expect(await backend.acceptSamples(audio.subarray(0, 6400), 16000, true, 400)).toMatchObject({ text: "点左" });
+    expect(await backend.acceptSamples(audio.subarray(6400, 6720))).toMatchObject({ text: "点左边" });
+    await backend.acceptSamples(audio.subarray(6720));
+    expect(transcribeAudio).toHaveBeenCalledOnce();
+    const pcm = Buffer.concat([int16ToPcm16Bytes(preRoll), int16ToPcm16Bytes(audio)]);
+    expect(Buffer.concat(push.mock.calls.map(([, c]) => Buffer.from(c.pcm, "base64")))).toEqual(pcm);
+    expect(await backend.finalize()).toMatchObject({ text: "点右边", isFinal: true });
+    expect(Buffer.from(transcribeAudio.mock.calls[1]![0].bytes).subarray(44)).toEqual(pcm);
+    backend.dispose();
+  });
+
+  function liveSenseVoice(hint = "left", minSilenceMs?: number) {
+    const events: StreamingVoiceEvent[] = [];
+    const transcript = {
+      text: "left",
+      engine: "sherpa_onnx",
+      language: "en",
+      durationMs: 1,
+      modelId: "sensevoice-small-int8",
+    } as const;
+    const transcribeAudio = vi.fn<LocalVoiceManager["transcribeAudio"]>().mockResolvedValue(transcript);
+    const senseVoiceKey = vi.fn(() => "initial");
+    const recognizer = new SlidingWindowOfflineSttBackend({
+      transcriber: { transcribeAudio },
+      livePreview: { push: async () => hint, useFinal: false, senseVoiceKey },
+    });
+    const session = new StreamingSttSession({
+      computerSessionId: "live",
+      recognizer,
+      maxQueuedFrames: 8,
+      ...(minSilenceMs && { vad: { minSilenceMs } }),
+      onEvent: (e) => events.push(e),
+    });
+    const feed = async (samples: Int16Array) => {
+      session.pushAudio(samples);
+      await session.drain();
+    };
+    return {
+      session,
+      feed,
+      transcribeAudio,
+      transcript,
+      senseVoiceKey,
+      events,
+      finals: () => events.filter((e) => e.type === "final").map((e) => e.text),
+    };
+  }
+
+  it.each([
+    ["left", 360],
+    ["left!", 260],
+    ["left and", 900],
+  ] as const)("decodes once during digital silence and waits for the actual endpoint (%s)", async (hint, ms) => {
+    const { session, feed, transcribeAudio, events, finals } = liveSenseVoice(hint);
+    const speech = makeSpeechTone(400);
+    await feed(speech);
+    await feed(makeSilence(ms - 140));
+    expect(transcribeAudio).toHaveBeenCalledOnce();
+    const expected = Buffer.concat([int16ToPcm16Bytes(speech), int16ToPcm16Bytes(makeSilence(ms - 20))]);
+    expect(Buffer.from(transcribeAudio.mock.calls[0]![0].bytes).subarray(44).equals(expected)).toBe(true);
+    await feed(makeSilence(120));
+    expect(finals()).toEqual([]);
+    await feed(makeSilence(20));
+    expect(events.slice(-2).map((e) => e.type)).toEqual(["speech_end", "final"]);
+    expect(finals()).toEqual(["left"]);
+    expect(transcribeAudio).toHaveBeenCalledOnce();
+    await session.close();
+  });
+
+  it.each(["one sample", "correction", "config", "failed", "empty", "flush", "model"])(
+    "uses the actual recording when the prepared final cannot be reused (%s)",
+    async (reason) => {
+      const { session, feed, transcribeAudio, transcript, senseVoiceKey, finals } = liveSenseVoice();
+      if (reason === "failed") transcribeAudio.mockRejectedValueOnce(new Error("decode failed"));
+      if (reason === "empty") transcribeAudio.mockResolvedValueOnce({ ...transcript, text: " " });
+      if (reason === "model") transcribeAudio.mockResolvedValueOnce({ ...transcript, modelId: "x-asr-160ms" });
+      await feed(makeSpeechTone(400));
+      await feed(makeSilence(220));
+      expect(transcribeAudio).toHaveBeenCalledOnce();
+      transcribeAudio.mockResolvedValue({ ...transcript, text: "right" });
+      if (reason === "config") senseVoiceKey.mockReturnValue("terms changed");
+      const tail = makeSilence(140);
+      if (reason === "one sample") tail[1] = 1;
+      if (reason === "correction") await feed(makeSpeechTone(320));
+      if (reason === "flush") await session.flush();
+      else await feed(reason === "correction" ? makeSilence(360) : tail);
+      expect(transcribeAudio).toHaveBeenCalledTimes(2);
+      expect(finals()).toEqual(["right"]);
+      if (reason === "one sample")
+        expect(Buffer.from(transcribeAudio.mock.calls[1]![0].bytes).readInt16LE(44 + 620 * 32 + 2)).toBe(1);
+      await session.close();
+    },
+  );
+
+  it.each([true, false])("prepares a correction only when the earlier decode has settled (%s)", async (settled) => {
+    const { session, feed, transcribeAudio, transcript, finals } = liveSenseVoice();
+    let release = () => {};
+    if (!settled)
+      transcribeAudio.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(transcript);
+          }),
+      );
+    await feed(makeSpeechTone(400));
+    await feed(makeSilence(220));
+    transcribeAudio.mockResolvedValue({ ...transcript, text: "right" });
+    await feed(makeSpeechTone(1100));
+    await feed(makeSilence(220));
+    expect(transcribeAudio).toHaveBeenCalledTimes(settled ? 2 : 1);
+    expect(finals()).toEqual([]);
+    await feed(makeSilence(140));
+    release();
+    await session.drain();
+    expect(finals()).toEqual(["right"]);
+    expect(transcribeAudio).toHaveBeenCalledTimes(2);
+    await session.close();
+  });
+
+  it.each(["language", "target", "close"])("retires pending local work on %s", async (reason) => {
+    const { session, feed, transcribeAudio, transcript, finals } = liveSenseVoice();
+    let release!: () => void;
+    transcribeAudio.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(transcript);
+        }),
+    );
+    await feed(makeSpeechTone(400));
+    await feed(makeSilence(220));
+    const signal = transcribeAudio.mock.calls[0]![0].signal;
+    if (reason === "target") session.bindComputerSession("other");
+    else if (reason === "language") session.setLanguage("zh");
+    else await session.close();
+    expect(signal?.aborted).toBe(true);
+    release();
+    await feed(makeSilence(360));
+    expect(finals()).toEqual([]);
+    await session.close();
+  });
+
+  it.each(["explicit", "noise", "long"])("avoids extra work for %s input", async (reason) => {
+    const { session, feed, transcribeAudio, finals } = liveSenseVoice("left", reason === "explicit" ? 360 : undefined);
+    for (let n = 0; n < (reason === "long" ? 11 : 1); n++) await feed(makeSpeechTone(400));
+    await feed(reason === "noise" ? makeBroadbandNoise(260, 0.001) : makeSilence(260));
+    expect(transcribeAudio).not.toHaveBeenCalled();
+    await feed(makeSilence(100));
+    expect(finals()).toEqual(["left"]);
+    expect(transcribeAudio).toHaveBeenCalledOnce();
+    await session.close();
+  });
+
+  it("drops a Live command with missing audio and recovers on the next phrase", async () => {
+    const { session, feed, events, transcribeAudio, transcript, finals } = liveSenseVoice();
+    await feed(makeSpeechTone(400));
+    await feed(makeSilence(220));
+    session.pushAudio(makeSpeechTone(2000));
+    await feed(makeSilence(360));
+    expect(session.getStats().droppedFrames).toBeGreaterThan(0);
+    expect(events.filter((e) => e.type === "error")).toMatchObject([{ recoverable: true }]);
+    expect(finals()).toEqual([]);
+    transcribeAudio.mockResolvedValue({ ...transcript, text: "new" });
+    await feed(makeSpeechTone(400));
+    await feed(makeSilence(360));
+    expect(finals()).toEqual(["new"]);
+    await session.close();
+  });
+
+  it("lets the selected model finish while a separate preview is still pending", async () => {
+    let release!: (text: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const transcribeAudio = vi.fn<LocalVoiceManager["transcribeAudio"]>().mockResolvedValue({
+      text: "new target",
+      language: "en",
+      engine: "sherpa_onnx",
+      modelId: "sensevoice-small-int8",
+      durationMs: 1,
+    });
+    const backend = new SlidingWindowOfflineSttBackend({
+      transcriber: { transcribeAudio },
+      livePreview: { push: async (_owner, c) => (c.final ? "" : pending), useFinal: false },
+    });
+    const draft = backend.acceptSamples(makeSpeechTone(320));
+    backend.prioritizeFinal();
+    expect(await draft).toBeNull();
+    expect(await backend.finalize()).toMatchObject({ text: "new target", isFinal: true });
+    release("old target");
+    backend.dispose();
+  });
+
+  it("advances online lookahead during silence and waits when the connective really is unfinished", async () => {
+    for (const complete of [true, false]) {
+      const events: StreamingVoiceEvent[] = [];
+      const recognizer = new SlidingWindowOfflineSttBackend({
+        transcriber: { transcribeAudio: vi.fn() },
+        livePreview: {
+          useFinal: true,
+          push: async (_owner, chunk) => (complete && chunk.index > 0 ? "use the button" : "use the"),
+        },
+      });
+      const session = new StreamingSttSession({
+        computerSessionId: "live",
+        recognizer,
+        onEvent: (e) => events.push(e),
+      });
+      session.pushAudio(makeSpeechTone(200));
+      await session.drain();
+      session.pushAudio(makeSilence(180));
+      await session.drain();
+      session.pushAudio(makeSilence(220));
+      await session.drain();
+      expect(events.filter((e) => e.type === "final")).toHaveLength(complete ? 1 : 0);
+      await session.close();
+    }
+  });
+
+  it.each(["correction", "segment", "reset", "empty"])(
+    "never sends a late Live phrase as a separate action (%s)",
+    async (scenario) => {
+      const events: StreamingVoiceEvent[] = [];
+      let release!: () => void;
+      const first = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let calls = 0;
+      const recognizer = new SlidingWindowOfflineSttBackend({
+        transcriber: {
+          transcribeAudio: async () => {
+            if (++calls === 1) await first;
+            return {
+              text: calls === 1 ? "use the left one" : scenario === "empty" ? "" : "actually the right one",
+              engine: "sherpa_onnx",
+              modelId: "sensevoice-small-int8",
+              language: "en",
+              durationMs: 1,
+            };
+          },
+        },
+      });
+      const session = new StreamingSttSession({
+        computerSessionId: "live",
+        recognizer,
+        maxUtteranceMs: 1000,
+        onEvent: (e) => events.push(e),
+      });
+      if (scenario === "segment") session.pushAudio(makeSpeechTone(1020));
+      else {
+        session.pushAudio(makeSpeechTone(200));
+        session.pushAudio(makeSilence(600));
+      }
+      await vi.waitFor(() => expect(calls).toBe(1));
+      session.pushAudio(makeSpeechTone(180));
+      release();
+      await session.drain();
+      expect(session.getStats().finalCount).toBe(0);
+      if (scenario === "reset") {
+        session.bindComputerSession("new");
+        session.pushAudio(makeSpeechTone(180));
+      }
+      session.pushAudio(makeSilence(600));
+      await session.drain();
+      expect(events.filter((event) => event.type === "final").map((event) => event.text)).toEqual(
+        scenario === "empty"
+          ? []
+          : [scenario === "reset" ? "actually the right one" : "use the left one\nactually the right one"],
+      );
+      await session.close();
+    },
+  );
+
+  it.each(["end", "flush", "resume"])("keeps one Live command at a long speech boundary (%s)", async (scenario) => {
+    const events: StreamingVoiceEvent[] = [];
+    const lengths: number[] = [];
+    const recognizer = new SlidingWindowOfflineSttBackend({
+      transcriber: {
+        transcribeAudio: async ({ bytes }) => {
+          lengths.push((bytes.byteLength - 44) / 32);
+          return {
+            text: lengths.length === 1 ? "first" : "second",
+            engine: "sherpa_onnx",
+            modelId: "sensevoice-small-int8",
+            language: "en",
+            durationMs: 1,
+          };
+        },
+      },
+    });
+    const session = new StreamingSttSession({
+      computerSessionId: "live",
+      recognizer,
+      maxUtteranceMs: 1000,
+      onEvent: (e) => events.push(e),
+    });
+    session.pushAudio(makeSpeechTone(scenario === "resume" ? 800 : 1000));
+    session.pushAudio(makeSilence(120));
+    if (scenario === "resume") session.pushAudio(makeSpeechTone(240));
+    if (scenario === "flush") await session.flush();
+    else session.pushAudio(makeSilence(600));
+    await session.drain();
+    expect(events.filter((e) => e.type === "final").map((e) => e.text)).toEqual([
+      scenario === "resume" ? "first\nsecond" : "first",
+    ]);
+    if (scenario === "resume") expect(lengths[0]).toBe(920);
+    else expect(lengths).toHaveLength(1);
+    await session.close();
+  });
+
+  it.each(["expired", "empty", "separate final"])(
+    "retains all audio for the selected recognizer (%s)",
+    async (reason) => {
+      const push = vi.fn<LocalVoiceManager["previewDictation"]>(async (_owner, chunk) => {
+        if (chunk.final && reason === "expired") throw Error("expired");
+        if (chunk.final && reason === "empty") return "";
+        return "draft";
+      });
+      const transcribeAudio = vi.fn<LocalVoiceManager["transcribeAudio"]>().mockResolvedValue({
+        text: "confirmed",
+        engine: "sherpa_onnx",
+        language: "zh",
+        durationMs: 1,
+        modelId: "sensevoice-small-int8",
+      });
+      const backend = new SlidingWindowOfflineSttBackend({
+        transcriber: { transcribeAudio },
+        livePreview: { push, useFinal: reason !== "separate final" },
+      });
+      const audio = makeSpeechTone(320);
+      await backend.acceptSamples(audio.subarray(0, 2560));
+      await backend.acceptSamples(audio.subarray(2560));
+      expect(await backend.finalize()).toMatchObject({ text: "confirmed", isFinal: true });
+      expect(transcribeAudio).toHaveBeenCalledOnce();
+      expect(Buffer.from(transcribeAudio.mock.calls[0]![0].bytes).subarray(44)).toEqual(int16ToPcm16Bytes(audio));
+      backend.dispose();
+    },
+  );
+
+  it.each(["reset", "language", "target"])("drops pending speech and finalization after %s changes", async (action) => {
+    const recognizer = createFakeStreamingRecognizer();
+    const events: StreamingVoiceEvent[] = [];
+    const session = new StreamingSttSession({ recognizer, computerSessionId: "a", onEvent: (e) => events.push(e) });
+    session.pushAudio(makeSpeechTone(400));
+    session.pushAudio(makeSilence(1000));
+    if (action === "reset") session.reset();
+    if (action === "language") session.setLanguage("ja");
+    if (action === "target") session.bindComputerSession("b");
+    await session.drain();
+    expect(recognizer.acceptedSamples).toBe(0);
+    expect(recognizer.finalizeCalls).toBe(0);
+    session.pushAudio(makeSpeechTone(300));
+    session.pushAudio(makeSilence(1000));
+    await session.drain();
+    expect(events.filter((e) => e.type === "final")).toHaveLength(1);
+    await session.close();
+  });
+
+  it("uses the managed stream only with Live, a compatible language and preview consent", async () => {
+    const voice = new LocalVoiceManager({
+      repo: createFakeRepo(),
+      modelsDir: makeModelsDir(),
+      autoInstallRuntime: false,
+      getEnv: () => ({}),
+      loadOnlineAddonFn: async () => null,
+    });
+    const config = { ...voice.getConfig(), livePreview: true, activeModelId: "x-asr-160ms" as const };
+    vi.spyOn(voice, "getConfig").mockReturnValue(config);
+    const warm = vi.spyOn(voice, "prepareLivePreview").mockReturnValue(true);
+    vi.spyOn(voice, "getStreamingReadiness").mockReturnValue({
+      ...voice.getStreamingReadiness(),
+      offlineFallbackReady: true,
+    });
+    const push = vi
+      .spyOn(voice, "previewDictation")
+      .mockImplementation(async (_o, c) => (c.final ? "finished" : "preview"));
+    const coord = new StreamingVoiceCoordinator({ voice });
+    try {
+      const events: StreamingVoiceEvent[] = [];
+      const live = await coord.createSession({
+        computerSessionId: "one",
+        language: "zh",
+        onEvent: (e) => events.push(e),
+      });
+      expect(live.recognizerMode).toBe("sherpa_online");
+      live.pushAudio(makeSpeechTone(400));
+      await live.drain();
+      live.pushAudio(makeSilence(1000));
+      await live.drain();
+      expect(events.filter((e) => e.type === "final")).toMatchObject([{ text: "finished" }]);
+      expect(push).toHaveBeenCalled();
+      push.mockClear();
+      live.bindComputerSession(undefined);
+      expect(live.recognizerMode).toBe("offline_fallback");
+      live.bindComputerSession("one");
+      expect(live.recognizerMode).toBe("sherpa_online");
+      live.setLanguage("ja");
+      const selected = vi.spyOn(voice, "transcribeAudio").mockResolvedValue({
+        text: "こんにちは",
+        language: "ja",
+        engine: "sherpa_onnx",
+        durationMs: 1,
+        modelId: "sensevoice-small-int8",
+      });
+      live.pushAudio(makeSpeechTone(400));
+      live.pushAudio(makeSilence(1000));
+      await live.drain();
+      expect(selected).toHaveBeenCalledWith(expect.objectContaining({ language: "ja" }));
+      expect(push).not.toHaveBeenCalled();
+      expect((await coord.createSession()).recognizerMode).toBe("offline_fallback");
+      expect((await coord.createSession({ computerSessionId: "two", language: "ja" })).recognizerMode).toBe(
+        "offline_fallback",
+      );
+      expect((await coord.createSession({ computerSessionId: "three", sampleRate: 8000 })).recognizerMode).toBe(
+        "offline_fallback",
+      );
+      config.livePreview = false;
+      expect((await coord.createSession({ computerSessionId: "off" })).recognizerMode).toBe("offline_fallback");
+      expect(warm).toHaveBeenCalledOnce();
+    } finally {
+      await coord.close();
+      await voice.close();
+    }
+  });
+
   it("falls back cleanly to sliding-window offline SttManager when online model is not downloaded, and runs VAD-only when no models exist", async () => {
     const modelsDir = makeModelsDir();
 

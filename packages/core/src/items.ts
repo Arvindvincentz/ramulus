@@ -139,6 +139,8 @@ export const Item = z.discriminatedUnion("kind", [
   z.object({
     ...base,
     kind: z.literal("agent_message"),
+    /** Host-checked Live user item preceding this native message in the same turn. */
+    computerLiveInputId: Id.optional(),
     text: z.string(),
     streaming: z.boolean(),
     subagentId: z.string().nullable().optional(),

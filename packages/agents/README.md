@@ -120,6 +120,8 @@ Gemini CLI's ACP path dispatches `AfterAgent` and uses its own tool execution pa
 
 ## Session behavior
 
+For a Live correction, Codex passes the Host item ID as `clientUserMessageId` on `turn/steer`. Once a native user message exposes the `clientId` field, even with a null initial value, the session signals `expectsSteerEcho`. Older servers that omit this field retain acknowledgement-based behavior. The adapter waits for the matching `userMessage.clientId` and the start of a new assistant message on the same thread and turn. The adapter reports the matching input through `turn.steerEcho` even if the steering call has yet to return. Only the new assistant message can carry `afterInputId`. A new steer resets this association. Ordinary steering sends no identifier.
+
 The adapter publishes active jobs as `tasks.updated` for the owning native session. Subagents have a separate lifecycle. A tool returning, a long command or a turn ending cannot establish a process outcome.
 
 - Codex can list a foreground process while `exec_command` is still waiting. The adapter waits for a subsequent terminal interaction or the end of the originating turn, then matches both the call and process IDs against `thread/backgroundTerminals/list`. An idle resume can restore surviving terminals directly. A detached process with no interaction may first appear after its turn ends.

@@ -201,6 +201,7 @@ describe("ComputerClient REST & stream negotiation", () => {
     const sent: Uint8Array[] = [];
     class FakeWebSocket extends EventTarget {
       static OPEN = 1;
+      bufferedAmount = 0;
       readyState = 1;
       binaryType = "arraybuffer";
       url: string;
@@ -430,6 +431,14 @@ describe("ComputerClient REST & stream negotiation", () => {
       reply(seq, { ok: true });
     }
     await Promise.all(scroll);
+    const channel = { liveRunId: "live", channelId: "mic" };
+    const sendAudio = () => conn.sendControl({ ...channel, type: "live.audio.input", seq: 0, pcm16: "AAA=" });
+    const before = sent.length;
+    createdWs.bufferedAmount = 16 * 1024;
+    await expect(sendAudio()).rejects.toThrow("Live audio send buffer is full");
+    expect(sent).toHaveLength(before);
+    await conn.sendControl({ ...channel, type: "live.audio.close" });
+    expect(sent).toHaveLength(before + 1);
     conn.close();
     expect(rtts).toEqual([rtt, null]);
   });
@@ -1829,6 +1838,10 @@ describe("Direct Rust WS candidate racing & Relay HTTP control-batch (T10/T11)",
 
     const barged = await client.triggerBargeIn("cs-1", "user_spoke");
     expect(barged).toEqual({ ok: true, sessionId: "cs-1", paused: true });
+    expect(calls.at(-1)?.body).toEqual({ reason: "user_spoke" });
+    const speech = { liveRunId: "live-run", pendingCommandId: "first-command" };
+    await client.triggerBargeIn("cs-1", "vad_speech_onset", undefined, speech);
+    expect(calls.at(-1)?.body).toEqual({ reason: "vad_speech_onset", speech });
 
     const frame = await client.getAiVisionFrame("cs-1", { maxEdge: 768 });
     expect(frame.width).toBe(1024);

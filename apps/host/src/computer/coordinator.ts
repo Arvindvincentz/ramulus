@@ -4945,6 +4945,7 @@ export class ComputerCoordinator {
     sessionId: string,
     reason: string | undefined,
     actor: ComputerActor,
+    speech?: { liveRunId: string; pendingCommandId?: string | undefined },
   ): Promise<{ ok: true; sessionId: string; paused: boolean }> {
     const session = this.getSession(sessionId, actor);
     this.assertSessionVisible(session, actor);
@@ -4954,6 +4955,7 @@ export class ComputerCoordinator {
       const settings = this.getSettings();
       if (
         !runnerWasRunning ||
+        (speech && status.liveRunId !== speech.liveRunId) ||
         !settings.live.enabled ||
         !settings.live.voiceBargeIn ||
         session.mode !== "live" ||
@@ -4962,14 +4964,22 @@ export class ComputerCoordinator {
       ) {
         return { ok: true, sessionId, paused: false };
       }
-      if (status.effectiveProvider === "standard_agent" && status.liveRunId && session.agentId) {
-        // Spoken corrections must retire queued work on onset, before ASR
-        // produces a final. The Computer channel rechecks the initiating actor.
-        this.beginStandardCorrection(sessionId, status.liveRunId, actor);
+      const active = this.leases.get(sessionId);
+      const working = this.liveRunner.hasInterruptibleResponse(sessionId) || active?.lease.holderKind === "agent";
+      if (status.effectiveProvider === "standard_agent" && status.liveRunId && (session.agentId || !working)) {
+        // Retire pending actions first. Use the authenticated Computer
+        // channel to warm only the existing permission probe, never pixels.
+        this.assertHumanOnly(actor, "Only an operator can prepare a Live instruction.");
+        this.assertCanControl(session, actor);
+        const signal =
+          session.agentId || speech?.pendingCommandId
+            ? this.beginStandardCorrection(sessionId, status.liveRunId, actor, speech?.pendingCommandId)
+            : this.liveRunner.standardPreparationSignal(sessionId, status.liveRunId, actor.actorId);
+        // A final still checks the permission cache and privacy policy. A
+        // failed or expired probe cannot admit the instruction by itself.
+        void this.checkCapturePermission(signal).catch(() => {});
         return { ok: true, sessionId, paused: false };
       }
-      const active = this.leases.get(sessionId);
-      const working = status.state === "acting" || status.state === "speaking" || active?.lease.holderKind === "agent";
       if (!working) return { ok: true, sessionId, paused: false };
       const interrupted = this.liveRunner.interrupt(sessionId, reason);
       if (active?.lease.holderKind === "agent") {
@@ -5287,12 +5297,17 @@ export class ComputerCoordinator {
     };
   }
 
-  /** Called only for an explicit, non-replayed steer. Invalidate old work
+  /** Invalidate old work on authenticated speech onset or an explicit steer,
    * before waiting for the Agent or taking the next screenshot. */
-  beginStandardCorrection(sessionId: string, liveRunId: string, actor: ComputerActor): AbortSignal {
+  beginStandardCorrection(
+    sessionId: string,
+    liveRunId: string,
+    actor: ComputerActor,
+    pendingCommandId?: string,
+  ): AbortSignal {
     this.assertHumanOnly(actor, "Only an operator can correct a Live instruction.");
     this.assertCanControl(this.getSession(sessionId, actor), actor);
-    const signal = this.liveRunner.beginStandardCorrection(sessionId, liveRunId, actor.actorId);
+    const signal = this.liveRunner.beginStandardCorrection(sessionId, liveRunId, actor.actorId, pendingCommandId);
     // Keep the sequence high-water mark for drivers using Host-issued anchors.
     const anchor = this.latestFrameAnchors.get(sessionId);
     if (anchor) this.latestFrameAnchors.set(sessionId, { ...anchor, retired: true });

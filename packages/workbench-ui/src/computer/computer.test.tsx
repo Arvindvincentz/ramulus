@@ -3353,7 +3353,13 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     await waitFor(() => expect(screen.getByText(/No closed-loop steps recorded yet/i)).toBeTruthy());
   });
 
-  it("chooses a Live model in place and creates a new Agent only on first send", async () => {
+  it.each(["text", "voice"])("creates one Live Agent on first %s input", async (source) => {
+    const stream = source === "voice" ? mockVoiceStream() : null;
+    let resumeEvents!: () => void;
+    const projection = new Promise<void>((resolve) => {
+      resumeEvents = resolve;
+    });
+    let holdEvents = false;
     // The DOM fixture has no screen decoder. Deliver one real frame event
     // so slow model selection cannot race the viewer's first-frame timeout.
     const drawImage = vi.fn();
@@ -3371,6 +3377,17 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     render(
       <TestHarness
         customizeClient={(client) => {
+          if (stream) {
+            Object.defineProperty(client, "baseUrl", { value: "http://127.0.0.1:4317", configurable: true });
+            invalidateCachedVoiceStatus(client);
+            const observe = client.observe.bind(client);
+            client.observe = async function* (...args) {
+              for await (const event of observe(...args)) {
+                if (holdEvents) await projection;
+                yield event;
+              }
+            };
+          }
           vi.spyOn(client.computer, "connectStream").mockImplementation((_id, callbacks) => {
             const timer = setTimeout(() => {
               callbacks.onTransportChange?.("local_ws");
@@ -3416,13 +3433,8 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(start).not.toHaveBeenCalled();
     expect(screen.queryByTestId("computer-live-mic")).toBeNull();
     const setup = await screen.findByTestId("live-setup");
-    const command = vi.spyOn(host, "command").mockImplementation(async (_t, _i, cid) => ({
-      status: "accepted",
-      commandId: cid!,
-      at: 1,
-      error: null,
-      result: { agentId: "a-scroll" },
-    }));
+    const sendCommand = host.command.bind(host);
+    const command = vi.spyOn(host, "command");
     fireEvent.click(within(setup).getByRole("button", { name: "Choose an Agent" }));
     fireEvent.click(await screen.findByText("New Agent"));
     const codex = await waitFor(() => {
@@ -3447,6 +3459,37 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     const task = await screen.findByTestId("computer-live-task", {}, { timeout: 5000 });
     expect(start).toHaveBeenCalledOnce();
     expect(document.querySelector(".comp-stage-top-stack")).toBeNull();
+    if (stream) {
+      const mic = await screen.findByTestId("computer-live-mic");
+      fireEvent.click(mic);
+      await waitFor(() => expect(mic.getAttribute("aria-pressed")).toBe("true"));
+      const socket = stream.createdSockets.at(-1)!;
+      const say = (text: string) => socket.onmessage?.({ data: JSON.stringify({ type: "final", text }) });
+      holdEvents = true;
+      let agentId: string | undefined;
+      command.mockImplementationOnce(async (...args) => {
+        const receipt = await sendCommand(...args);
+        agentId = receipt.result?.agentId;
+        return { ...receipt, result: { ...receipt.result, turnId: "created-turn" } };
+      });
+      try {
+        act(() => say("Read the chart"));
+        await waitFor(() => expect(agentId).toBeTruthy());
+        expect(host.getState().agents.some((a) => a.id === agentId)).toBe(false);
+        expect(stream.stop).not.toHaveBeenCalled();
+        act(() => say("Only the legend"));
+        expect(command).toHaveBeenCalledOnce();
+      } finally {
+        holdEvents = false;
+        resumeEvents();
+      }
+      await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+      expect(command.mock.calls[1]?.[0]).toBe("agent.send");
+      expect(command.mock.calls[1]?.[1]).toMatchObject({ agentId, mode: "steer", text: "Only the legend" });
+      expect(stream.getUserMedia).toHaveBeenCalledOnce();
+      expect(stream.stop).not.toHaveBeenCalled();
+      return;
+    }
     const field = within(task).getByRole<HTMLInputElement>("textbox");
     fireEvent.change(field, { target: { value: "Read the chart" } });
     expect(field.value).toBe("Read the chart");
@@ -3646,6 +3689,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       });
       await computer.transferMode(sessionId, { mode: "live", liveSubMode: "guide" });
     });
+    const focus = vi.spyOn(host, "setObservedAgents");
     const warmAtStart = vi.fn();
     host.warmAgent = warmAtStart;
     if (canReceiveImages) fireEvent.click(await screen.findByTestId("computer-live-loop-toggle"));
@@ -3663,7 +3707,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       act(() => {
         for (const listener of listeners) listener(action);
       });
-    return { host, push, dispatch, resolve, field, scope, warmAtStart };
+    return { host, push, dispatch, resolve, field, scope, warmAtStart, focus };
   }
 
   it.each([
@@ -3703,6 +3747,132 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(warmAtStart).not.toHaveBeenCalled();
     warmLiveAgent(host, { ...session, agentId: null }, loop, "a-scroll");
     expect(warmAtStart).toHaveBeenCalledExactlyOnceWith("a-scroll");
+  });
+
+  it("observes the visible Live recipient for streaming deltas and releases it on stop", async () => {
+    const { focus } = await capsuleHarness();
+    await waitFor(() => expect(focus).toHaveBeenLastCalledWith(["a-scroll"]));
+    fireEvent.click(screen.getByTestId("computer-live-loop-toggle"));
+    await waitFor(() => expect(focus).toHaveBeenLastCalledWith([]));
+  });
+
+  it("keeps a desktop capsule following the accepted reply while the main window releases input", async () => {
+    const { host, dispatch, scope, push, focus } = await capsuleHarness();
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const show = (value: DocumentVisibilityState) =>
+      act(() => {
+        visibility.mockReturnValue(value);
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    const agentId = "a-scroll",
+      turnId = "live-minimize";
+    const { turns } = await host.client.conversation(agentId);
+    const turn = { ...turns.at(-1)!, id: turnId, status: "running" as const };
+    const input: ItemOf<"user_message"> = {
+      id: "new",
+      agentId,
+      turnId,
+      order: 1,
+      createdAt: 1,
+      kind: "user_message",
+      text: "Right",
+      mentions: [],
+      computerLiveInput: true,
+    };
+    const reply: ItemOf<"agent_message"> = {
+      id: "answer",
+      agentId,
+      turnId,
+      order: 2,
+      createdAt: 2,
+      kind: "agent_message",
+      text: "Right is blue",
+      computerLiveInputId: input.id,
+      streaming: true,
+    };
+    const read = vi
+      .spyOn(host.client, "conversation")
+      .mockResolvedValue({ agentId, turns: [turn], items: [input, reply] });
+    const command = vi.spyOn(host, "command").mockImplementation(async (_type, _input, cid) => ({
+      commandId: cid!,
+      status: "accepted",
+      result: { agentId, turnId, itemId: input.id },
+      error: null,
+      at: 1,
+    }));
+    const last = () => push.mock.calls.at(-1)?.[0];
+    try {
+      dispatch({ ...scope, kind: "submit", submissionId: "first", text: input.text });
+      await waitFor(() => expect(last()?.transcript).toBe(reply.text));
+      show("hidden");
+      await waitFor(() =>
+        expect(last()).toMatchObject({
+          transcript: reply.text,
+          canTalk: false,
+          canSubmit: false,
+          micOpen: false,
+          progressLabel: null,
+        }),
+      );
+      expect(focus).toHaveBeenLastCalledWith([agentId]);
+      const text = "Right is blue. Left is red.";
+      read.mockResolvedValue({ agentId, turns: [turn], items: [input, { ...reply, text }] });
+      await act(() => host.loadConversation(agentId, { silent: true }));
+      await waitFor(() => expect(last()?.transcript).toBe(text));
+      show("visible");
+      await waitFor(() => expect(last()).toMatchObject({ transcript: text, canSubmit: true, micOpen: false }));
+      expect(command).toHaveBeenCalledOnce();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it("streams a new Live turn when the Agent projection still says running and the initial receipt matches", async () => {
+    const { host, dispatch, scope, resolve, push } = await capsuleHarness();
+    const agentId = "a-scroll",
+      turnId = "new-live-turn";
+    expect(host.getState().agents.find((a) => a.id === agentId)?.state).toBe("running");
+    const original = await host.client.conversation(agentId);
+    const turn = { ...original.turns.at(-1)!, id: turnId, status: "running" as const };
+    const input: ItemOf<"user_message"> = {
+      agentId,
+      turnId,
+      createdAt: 1,
+      id: "new-question",
+      order: 0,
+      kind: "user_message",
+      computerLiveInput: true,
+      text: "Right",
+      mentions: [],
+    };
+    const reply: ItemOf<"agent_message"> = {
+      agentId,
+      turnId,
+      createdAt: 2,
+      id: "reply",
+      order: 1,
+      kind: "agent_message",
+      text: "Right is blue",
+      streaming: true,
+    };
+    const read = vi
+      .spyOn(host.client, "conversation")
+      .mockResolvedValue({ agentId, turns: [turn], items: [{ ...input, id: "unrelated" }, reply] });
+    vi.spyOn(host, "command").mockImplementation(async (_type, _input, cid) => ({
+      commandId: cid!,
+      status: "accepted",
+      result: { agentId, turnId, itemId: input.id },
+      error: null,
+      at: 1,
+    }));
+    dispatch({ ...scope, kind: "submit", submissionId: "new", text: input.text });
+    await waitFor(() => expect(resolve).toHaveBeenCalledWith({ ...scope, submissionId: "new", status: "accepted" }));
+    await act(() => host.loadConversation(agentId, { silent: true }));
+    expect(screen.queryByText(reply.text)).toBeNull();
+    read.mockResolvedValue({ agentId, turns: [turn], items: [input, reply] });
+    await act(() => host.loadConversation(agentId, { silent: true }));
+    await waitFor(() => expect(push.mock.calls.at(-1)?.[0]?.transcript).toBe(reply.text));
+    expect(screen.getByTestId("computer-live-whisper").textContent).toBe(reply.text);
   });
 
   it.each([true, false])("keeps old same-turn output out of a corrected caption (initially idle %s)", async (idle) => {
@@ -3750,7 +3920,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     vi.spyOn(host, "command").mockImplementation(async (_type, _input, cid) => ({
       commandId: cid!,
       status: "accepted",
-      result: { agentId, turnId },
+      result: { agentId, turnId, ...("text" in _input && _input.text === second.text ? { itemId: second.id } : {}) },
       error: null,
       at: 1,
     }));
@@ -3773,6 +3943,48 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     await act(() => host.loadConversation(agentId, { silent: true }));
     expect(screen.queryByText(late.text)).toBeNull();
     expect(push.mock.calls.at(-1)?.[0]?.transcript).toBeNull();
+    const stream = { ...final, text: "Corrected", streaming: true, computerLiveInputId: second.id };
+    read.mockResolvedValue({
+      agentId,
+      turns: [turn],
+      items: [first, old, second, { ...stream, computerLiveInputId: first.id }],
+    });
+    await act(() => host.loadConversation(agentId, { silent: true }));
+    expect(screen.queryByText(stream.text)).toBeNull();
+    read.mockResolvedValue({ agentId, turns: [turn], items: [first, old, second, late, stream] });
+    await act(() => host.loadConversation(agentId, { silent: true }));
+    await waitFor(() => expect(screen.getByTestId("computer-live-whisper").textContent).toBe(stream.text));
+    await waitFor(() => expect(push.mock.calls.at(-1)?.[0]?.transcript).toBe(stream.text));
+    // A different command in the same turn can reach the projection first.
+    const other = { ...second, id: "prompt3", order: 5 };
+    read.mockResolvedValue({
+      agentId,
+      turns: [turn],
+      items: [
+        first,
+        old,
+        second,
+        stream,
+        other,
+        { ...stream, id: "reply4", order: 6, computerLiveInputId: other.id, text: "Other operator" },
+      ],
+    });
+    await act(() => host.loadConversation(agentId, { silent: true }));
+    expect(screen.queryByText("Other operator")).toBeNull();
+    expect(screen.queryByText(stream.text)).toBeNull();
+    read.mockResolvedValue({
+      agentId,
+      turns: [{ ...turn, status: "completed" }],
+      items: [
+        first,
+        old,
+        second,
+        { ...final, computerLiveInputId: second.id },
+        { ...late, order: 5, streaming: false },
+      ],
+    });
+    await act(() => host.loadConversation(agentId, { silent: true }));
+    expect(screen.getByTestId("computer-live-whisper").textContent).toBe(final.text);
     read.mockResolvedValue({
       agentId,
       turns: [{ ...turn, status: "completed" }],
@@ -4530,6 +4742,26 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
   });
 
   function mockVoiceStream() {
+    const tap = {
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      onaudioprocess: null as ((event: AudioProcessingEvent) => void) | null,
+    };
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        state = "running";
+        sampleRate = 48_000;
+        createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+        createScriptProcessor = () => tap;
+        createGain = () => ({ gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() });
+        async close() {}
+      },
+    );
+    const push = () =>
+      tap.onaudioprocess?.({
+        inputBuffer: { getChannelData: () => new Float32Array(512).fill(0.25) },
+      } as unknown as AudioProcessingEvent);
     const stop = vi.fn();
     const track = Object.assign(new EventTarget(), { stop });
     const getUserMedia = vi.fn(async () => ({ getTracks: () => [track] }));
@@ -4540,6 +4772,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
 
     const createdSockets: Array<{
       url: string;
+      bufferedAmount: number;
       readyState: number;
       sent: unknown[];
       onopen: (() => void) | null;
@@ -4551,6 +4784,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     }> = [];
 
     class FakeVoiceWs {
+      bufferedAmount = 0;
       static CONNECTING = 0;
       static OPEN = 1;
       static CLOSING = 2;
@@ -4580,7 +4814,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       }
     }
     vi.stubGlobal("WebSocket", FakeVoiceWs);
-    return { getUserMedia, stop, createdSockets, track, FakeVoiceWs };
+    return { getUserMedia, stop, createdSockets, track, FakeVoiceWs, push };
   }
 
   it("keeps explicit Live notes within one Host, workspace and grant, and clears memory without clearing preferences", async () => {
@@ -4694,14 +4928,16 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       push();
     });
     expect(sent).toHaveLength(1);
-    act(() => {
+    await act(async () => {
       audio.receive({ ...channel, type: "live.audio.state", state: "ready" });
-      expect(sent).toHaveLength(3);
+      expect(sent).toHaveLength(2);
       push();
     });
+    expect(sent).toHaveLength(3);
     expect(screen.getByText("listening")).toBeTruthy();
     expect(sent[1]).toMatchObject({ ...channel, type: "live.audio.input", seq: 0 });
-    if (sent[1]?.type === "live.audio.input") expect(atob(sent[1].pcm16)).toHaveLength(640);
+    if (sent[1]?.type === "live.audio.input") expect(atob(sent[1].pcm16)).toHaveLength(1280);
+    if (sent[2]?.type === "live.audio.input") expect(atob(sent[2].pcm16)).toHaveLength(640);
     const chunk = { ...channel, type: "live.audio.output" as const, seq: 1, pcm16: "AAA=", sampleRateHz: 24000 };
     act(() => {
       audio.receive({ ...chunk, channelId: "other" });
@@ -4787,6 +5023,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     sendControl.mockClear();
     const gate = pendingReceipt();
     const initial = pendingReceipt();
+    const interrupt = vi.spyOn(computer, "triggerBargeIn");
     const sending = vi
       .spyOn(api!.host, "command")
       .mockReturnValueOnce(initial.promise)
@@ -4802,6 +5039,11 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
         socket?.onmessage?.({ data: JSON.stringify({ type: "final", text }) });
     });
     expect(sending).toHaveBeenCalledOnce();
+    const emit = (type: string, text?: string) => socket?.onmessage?.({ data: JSON.stringify({ type, text }) });
+    act(() => {
+      emit("barge_in");
+      emit("interim", "Actually");
+    });
     await act(async () =>
       initial.resolve({
         commandId: sending.mock.calls[0]![2]!,
@@ -4811,12 +5053,38 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
         at: Date.now(),
       }),
     );
+    expect(sending).toHaveBeenCalledOnce();
+    expect(interrupt).toHaveBeenCalledWith("cs-fx-1", "vad_speech_onset", undefined, {
+      liveRunId: expect.any(String),
+      pendingCommandId: sending.mock.calls[0]![2],
+    });
+    act(() => {
+      emit("final", "Actually use the blue one");
+      emit("barge_in");
+    });
+    expect(sending).toHaveBeenCalledOnce();
+    act(() => emit("final", "Wait, just highlight it"));
     await waitFor(() => expect(sending).toHaveBeenCalledTimes(2));
-    expect(sending.mock.calls[1]?.[1]).toMatchObject({ text: "Second sentence" });
+    expect(sending.mock.calls[1]?.[1]).toMatchObject({
+      text: "Second sentence\nActually use the blue one\nWait, just highlight it",
+      mode: "steer",
+    });
     expect(mic.getAttribute("aria-pressed")).toBe("true");
     sending.mockRestore();
     const sendInstruction = vi.spyOn(api!.host, "command").mockReturnValueOnce(gate.promise);
-    act(() => socket?.onmessage?.({ data: JSON.stringify({ type: "final", text: "Which button?" }) }));
+    let release!: () => void;
+    interrupt.mockImplementationOnce(async (sessionId) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { ok: true, sessionId, paused: false };
+    });
+    act(() => {
+      emit("barge_in");
+      emit("final", "Which button?");
+    });
+    expect(sendInstruction).not.toHaveBeenCalled();
+    await act(async () => release());
     expect(sendInstruction).toHaveBeenCalledWith(
       "agent.send",
       expect.objectContaining({ agentId: "a-scroll", text: "Which button?", computerLiveRunId: expect.any(String) }),
@@ -4843,6 +5111,16 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Discard saved draft · Show the next row" }));
     expect(activeField.value).toBe("Show the next row");
     expect(screen.queryByTestId("live-held-drafts")).toBeNull();
+    // An unresolved backlog cannot keep collecting speech indefinitely.
+    const longCorrection = "X".repeat(3999);
+    act(() => emit("final", longCorrection));
+    await waitFor(() => expect(mic.getAttribute("aria-pressed")).toBe("false"));
+    expect(sendInstruction).toHaveBeenCalledOnce();
+    expect(activeField.value).toBe("Show the next row");
+    fireEvent.click(screen.getByRole("button", { name: "Discard saved draft · Show the next row" }));
+    expect(activeField.value).toBe(longCorrection);
+    expect(mic.hasAttribute("disabled")).toBe(false);
+    expect(mic.getAttribute("aria-pressed")).toBe("false");
     expect(sendControl).not.toHaveBeenCalledWith(expect.objectContaining({ type: "input" }));
     fireEvent.click(screen.getByRole("button", { name: "Stop Live" }));
     const restart = await screen.findByRole("button", { name: "Start Live" });
@@ -4856,6 +5134,31 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     const newMic = screen.getByRole("button", { name: "Microphone" });
     fireEvent.click(newMic);
     await waitFor(() => expect(newMic.getAttribute("aria-pressed")).toBe("true"));
+    const last = pendingReceipt();
+    sendInstruction.mockReturnValueOnce(last.promise);
+    const newSocket = createdSockets.at(-1)!;
+    act(() => {
+      for (const text of ["Open the chart", "Just show the legend"]) {
+        newSocket.onmessage?.({ data: JSON.stringify({ type: "final", text }) });
+      }
+    });
+    expect(sendInstruction).toHaveBeenCalledTimes(2);
+    fireEvent.click(newMic);
+    await act(async () =>
+      last.resolve({
+        commandId: sendInstruction.mock.calls[1]![2]!,
+        status: "accepted",
+        result: { agentId: "a-scroll", turnId: "turn-new" },
+        at: Date.now(),
+        error: null,
+      }),
+    );
+    fireEvent.click(newMic);
+    await waitFor(() => expect(newMic.getAttribute("aria-pressed")).toBe("true"));
+    expect(sendInstruction).toHaveBeenCalledTimes(2);
+    expect(within(screen.getByTestId("computer-live-task")).getByRole<HTMLInputElement>("textbox").value).toBe(
+      "Just show the legend",
+    );
     await act(async () => {
       await computer.triggerBargeIn("cs-fx-1", "manual");
     });
@@ -4864,10 +5167,12 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(createdSockets.at(-1)?.readyState).toBe(3);
   });
 
-  it("streams interim text and voice barge-in, then flushes once when the microphone disconnects", async () => {
+  const streamEndings = ["track ended", "overload", "disconnect", "no processor"];
+  it.each(streamEndings)("never commits a draft on %s", async (condition) => {
     const onCommit = vi.fn();
     const onBargeIn = vi.fn();
-    const { createdSockets, track, FakeVoiceWs } = mockVoiceStream();
+    const { createdSockets, track, FakeVoiceWs, push } = mockVoiceStream();
+    if (condition === "no processor") vi.stubGlobal("AudioContext", undefined);
 
     function VoiceProbe() {
       const voice = useVoiceDictation({
@@ -4956,10 +5261,27 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Voice" }));
+    if (condition === "no processor") {
+      await waitFor(() => expect(screen.getByTestId("voice-phase").textContent).toBe("error"));
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(createdSockets[0]?.readyState).toBe(FakeVoiceWs.CLOSED);
+      return;
+    }
     await waitFor(() => expect(screen.getByTestId("voice-phase").textContent).toBe("listening"));
     expect(screen.getByTestId("voice-mode").textContent).toBe("host_stream");
     expect(createdSockets[0]?.url).toContain("/api/voice/stream");
     expect(createdSockets[0]?.url).toContain("computerSessionId=cs-live-42");
+    const socket = createdSockets[0]!;
+    act(() => {
+      push();
+      socket.onmessage?.({ data: JSON.stringify({ type: "speech_end" }) });
+      push();
+      socket.onmessage?.({ data: JSON.stringify({ type: "speech_start" }) });
+      push();
+    });
+    expect(socket.sent.map((block) => (block as ArrayBuffer).byteLength)).toEqual([342, 342, 340]);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(createdSockets).toHaveLength(1);
 
     // Emit streaming barge-in + interim + final messages
     act(() => {
@@ -4982,13 +5304,30 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
       expect.objectContaining({ computerSessionId: "cs-live-42", reason: "vad_speech_onset" }),
     );
 
+    if (condition !== "track ended") {
+      const late = socket.onmessage;
+      act(() => {
+        if (condition === "overload") {
+          socket.bufferedAmount = 10240;
+          push();
+        } else socket.close();
+        late?.({ data: JSON.stringify({ type: "final", text: "obsolete" }) });
+      });
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(socket.readyState).toBe(FakeVoiceWs.CLOSED);
+      expect(socket.sent).toHaveLength(3);
+      expect(onCommit).not.toHaveBeenCalled();
+      expect(screen.getByTestId("voice-phase").textContent).toBe("error");
+      return;
+    }
+
     act(() => {
       track.dispatchEvent(new Event("ended"));
       track.dispatchEvent(new Event("ended"));
     });
     expect(screen.getByTestId("voice-phase").textContent).toBe("transcribing");
     expect(track.stop).toHaveBeenCalledTimes(1);
-    expect(createdSockets[0]?.sent).toEqual([JSON.stringify({ type: "flush" })]);
+    expect(socket.sent.slice(3)).toEqual([JSON.stringify({ type: "flush" })]);
 
     act(() => {
       createdSockets[0]?.onmessage?.({

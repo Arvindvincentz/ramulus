@@ -155,7 +155,11 @@ When opening a Computer or Live session through the Host directory, the selected
 
 When supported, `getAiVisionFrame` includes `captureMetrics`. Live status exposes the most recent measured pull in `lastCaptureMetrics`. Omitted measurements are unknown. A connected viewer alone cannot establish a cache hit.
 
+For Live microphone input over WebSocket or an ordered WebRTC control channel, `sendControl` resolves when the transport queues a packet. If the queued bytes plus the encoded audio exceed 16 KiB, it rejects that packet. Stop capture and discard unsent speech on failure. Close and stop controls remain available.
+
 Live clients keep `sessionId` scoped to the owning Host and use the opaque `liveRunId` returned by `startLiveLoop`. Standard instructions use `agent.create` or `agent.send` with `computerSessionId` and `computerLiveRunId`. Realtime instructions use `sendLiveInstruction` with the original command ID on retries. Text and audio never fall back to a different Host. A missing run ID on an older Host leaves Live task submission unavailable. After a target change, reconnect with a fresh stream ticket. Audio uses the authenticated Computer control channel and closes on interruption of the connection.
+
+For `vad_speech_onset`, `triggerBargeIn` accepts an optional fourth argument `{ liveRunId, pendingCommandId? }`. Use the original command ID while a Standard instruction awaits its receipt. Both directory routes forward these opaque values to the session owner. Older Hosts ignore the extra fields and cannot distinguish an overtaken command from a new instruction.
 
 Pass the optional fourth argument `requestId` to `computer.emergencyStop` to correlate a response with one gesture. Use the owning Host client for a Host-wide stop. Older Hosts may return only a count, so keep the result unconfirmed. Retry a new stop gesture with a new identifier.
 

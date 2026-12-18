@@ -89,14 +89,20 @@ export class LiveFeedback {
     return at - entry.started;
   }
 
-  /** Standard runtime routes output to the latest live steer. That callback
-   * alone cannot disambiguate multiple outstanding instructions. */
-  standard(id: string): number | undefined {
+  /** An echoed input followed by a new message establishes order, not a
+   * provider response ID. Keep such measurements in the estimated count. */
+  standard(id: string, afterEcho = false): number | undefined {
     const at = performance.now();
     this.expire(at);
     const entry = this.pending.get(id);
     if (!entry) return;
     if (!entry.overlapped) return this.match(id, at, true);
+    if (afterEcho) {
+      for (const [key, other] of this.pending) {
+        if (other.source === "standard" && other.started < entry.started) this.miss(key);
+      }
+      return this.match(id, at, true);
+    }
     for (const key of this.pending.keys()) this.miss(key);
   }
 

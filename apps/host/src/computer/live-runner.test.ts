@@ -25,7 +25,7 @@ import type {
   LiveRealtimeToolResultInput,
   LiveRealtimeVideoFrame,
 } from "./live-runner.ts";
-import { createDefaultLiveRealtimeAdapter } from "./live-runner.ts";
+import { createDefaultLiveRealtimeAdapter, openAiLivePolicy } from "./live-runner.ts";
 import { LiveTimingWindow } from "./telemetry.ts";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -363,6 +363,20 @@ describe("ComputerLiveCredentialsStore", () => {
 });
 
 describe("Live provider wire protocol on loopback", () => {
+  it("selects semantic endpoints for known OpenAI sessions without changing proxies or manual turns", () => {
+    const config = { provider: "openai_realtime", model: "gpt-realtime" } as const;
+    expect(openAiLivePolicy(config)).toEqual({
+      turnDetection: { type: "semantic_vad", eagerness: "auto" },
+      truncation: { type: "retention_ratio", retention_ratio: 0.8 },
+    });
+    expect(openAiLivePolicy({ ...config, vadEnabled: false }).turnDetection).toBeNull();
+    for (const endpointUrl of ["wss://example.com/v1/realtime", "wss://api.openai.com/v1/realtime?model=custom"]) {
+      expect(openAiLivePolicy({ ...config, endpointUrl })).toEqual({
+        turnDetection: { type: "server_vad" },
+        truncation: undefined,
+      });
+    }
+  });
   it("keeps only the 64 most recent measured timings and does not fill absent stages with zeros", () => {
     const window = new LiveTimingWindow();
     expect(window.record("tool", NaN)).toEqual({});
@@ -409,8 +423,11 @@ describe("Live provider wire protocol on loopback", () => {
     const { send, connecting, received, ready } = await receiver("openai_realtime");
     expect(received[0]).toMatchObject({
       type: "session.update",
-      session: { audio: { input: { format: { type: "audio/pcm", rate: 24000 } } } },
+      session: {
+        audio: { input: { format: { type: "audio/pcm", rate: 24000 }, turn_detection: { type: "server_vad" } } },
+      },
     });
+    expect(received[0]?.session).not.toHaveProperty("truncation");
     send({ type: "session.created", session: { id: "provider-session" } });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(ready()).toBe(false);
@@ -460,6 +477,73 @@ describe("Live provider wire protocol on loopback", () => {
     await client.close();
   });
 
+  it("prunes only acknowledged screen items in send order, keeping speech, progress and the latest views", async () => {
+    const { send, connecting, received } = await receiver("openai_realtime");
+    send({ type: "session.updated" });
+    const client = await connecting;
+    const events: LiveRealtimeOutputEvent[] = [];
+    client.onEvent((event) => events.push(event));
+    const image = () => client.sendVideoFrame({ dataBase64: "AQID", mimeType: "image/jpeg", width: 1, height: 1 });
+    const images = () =>
+      received.flatMap(({ item }) => {
+        const sent = item as { id?: string } | undefined;
+        return sent?.id ? [sent.id] : [];
+      });
+    const deletes = () => received.filter((e) => e.type === "conversation.item.delete");
+    const ack = (id: string) => {
+      for (const type of ["conversation.item.added", "conversation.item.done"])
+        send({ type, item: { type: "message", role: "user", id } });
+    };
+    await image();
+    client.markSpeechStart?.();
+    await image();
+    send({ type: "input_audio_buffer.speech_started" });
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("interrupted"));
+    await client.sendToolResult({ toolName: "computer_act", callId: "step", output: { status: "sent" } });
+    for (let i = 0; i < 6; i++) await image();
+    await vi.waitFor(() => expect(images()).toHaveLength(8));
+    const ids = images();
+    expect(new Set(ids).size).toBe(8);
+    ack("other-user-or-audio");
+    for (const i of [0, 2, 3, 5, 4, 7, 6]) ack(ids[i]!);
+    await vi.waitFor(() => expect(deletes().map((e) => e.item_id)).toEqual([ids[3], ids[4]]));
+    send({ type: "conversation.item.deleted", item_id: ids[3] });
+    send({ type: "error", error: { code: "item_not_found", event_id: deletes()[1]!.event_id } });
+    send({ type: "error", error: { code: "item_not_found", event_id: "unrelated" } });
+    // A late acknowledgement must not push a more recent image out.
+    ack(ids[1]!);
+    await vi.waitFor(() => expect(deletes()[2]?.item_id).toBe(ids[1]));
+    await client.sendText("Use the other side");
+    await image();
+    await vi.waitFor(() => expect(images()).toHaveLength(9));
+    ack(images()[8]!);
+    await vi.waitFor(() => expect(deletes().map((e) => e.item_id)).toEqual([ids[3], ids[4], ids[1], ids[0], ids[5]]));
+    expect(events.filter((event) => event.type === "error")).toHaveLength(1);
+    send({ type: "error", error: { code: "unsupported_event", event_id: deletes()[3]!.event_id } });
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "error", code: "unsupported_event" }));
+    await image();
+    await vi.waitFor(() => expect(images()).toHaveLength(10));
+    ack(images()[9]!);
+    send({ type: "response.created", response: { id: "still-active" } });
+    await vi.waitFor(() => expect(client.responseActive).toBe(true));
+    expect(deletes()).toHaveLength(5);
+    await client.close();
+  });
+
+  it("keeps streaming audio and images when a compatibility server never echoes their IDs", async () => {
+    const { send, connecting, received } = await receiver("openai_realtime");
+    send({ type: "session.updated" });
+    const client = await connecting;
+    for (let i = 0; i < 40; i++) {
+      await client.sendVideoFrame({ dataBase64: "AQID", mimeType: "image/jpeg", width: 1, height: 1 });
+      await client.sendAudioChunk({ pcm16Base64: "AAA=", channels: 1, sampleRateHz: 16000 });
+    }
+    await vi.waitFor(() => expect(received).toHaveLength(81));
+    expect(received.filter((event) => event.type === "input_audio_buffer.append")).toHaveLength(40);
+    expect(received.some((event) => event.type === "conversation.item.delete")).toBe(false);
+    await client.close();
+  });
+
   it("carries only a fresh token across OpenAI create, deltas and completion", async () => {
     const { send, connecting, received } = await receiver("openai_realtime");
     send({ type: "session.updated", session: { id: "test-session" } });
@@ -489,6 +573,56 @@ describe("Live provider wire protocol on loopback", () => {
       { type: "transcript_delta", responseId: "r2", delta: "two" },
       { type: "turn_complete", responseId: "r2", requestId },
     ]);
+    await client.close();
+  });
+
+  it("retires a response before its first output while continuing the same audio stream", async () => {
+    const { send, connecting, received } = await receiver("openai_realtime");
+    send({ type: "session.updated" });
+    const client = await connecting;
+    const events: LiveRealtimeOutputEvent[] = [];
+    client.onEvent((event) => events.push(event));
+    const audio = () => client.sendAudioChunk({ pcm16Base64: "AQACAA==", sampleRateHz: 16000, channels: 1 });
+    const image = (dataBase64: string) =>
+      client.sendVideoFrame({ dataBase64, mimeType: "image/jpeg", width: 1, height: 1 });
+    await image("AQID");
+    send({ type: "response.created", response: { id: "thinking" } });
+    await vi.waitFor(() => expect(client.responseActive).toBe(true));
+    expect(events).toHaveLength(0);
+    await audio();
+    await client.interrupt("barge_in");
+    expect(client.responseActive).toBe(false);
+    await image("BAUG");
+    await audio();
+    send({
+      type: "response.function_call_arguments.done",
+      response_id: "thinking",
+      call_id: "stale",
+      name: "computer_act",
+      arguments: "{}",
+    });
+    send({ type: "response.created", response: { id: "correction" } });
+    send({ type: "response.done", response: { id: "thinking", status: "cancelled" } });
+    send({ type: "response.output_text.delta", response_id: "correction", delta: "Updated" });
+    await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: "transcript_delta", delta: "Updated" }));
+    expect(client.responseActive).toBe(true);
+    expect(events.some((e) => e.type === "action")).toBe(false);
+    await vi.waitFor(() => expect(received).toHaveLength(6));
+    expect(received.slice(1)).toMatchObject([
+      {
+        type: "conversation.item.create",
+        item: { content: [{ type: "input_image", image_url: "data:image/jpeg;base64,AQID" }] },
+      },
+      { type: "input_audio_buffer.append" },
+      { type: "response.cancel" },
+      {
+        type: "conversation.item.create",
+        item: { content: [{ type: "input_image", image_url: "data:image/jpeg;base64,BAUG" }] },
+      },
+      { type: "input_audio_buffer.append" },
+    ]);
+    send({ type: "response.done", response: { id: "correction", status: "completed" } });
+    await vi.waitFor(() => expect(client.responseActive).toBe(false));
     await client.close();
   });
 
@@ -788,6 +922,64 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({ framesCaptured: 2, captureFailures: 0 });
     });
 
+    it("brings the next static sample forward on speech, coalesces onsets and retires the old timer", async () => {
+      vi.useFakeTimers();
+      const { coordinator, handles, ipc, open } = liveHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      const { liveRunId } = await coordinator.startLiveLoop(id, { maxFps: 1 }, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      expect(rt.config.systemInstruction).toContain("prepare the next step silently");
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(rt.frames).toHaveLength(1);
+      const speak = () => coordinator.liveRunner.markSpeechStart(id, liveRunId!);
+      speak();
+      speak();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rt.frames).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(900);
+      expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR).framesCaptured).toBe(3);
+      await vi.advanceTimersByTimeAsync(200);
+      speak();
+      await coordinator.stopLiveLoop(id, HUMAN_ACTOR);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(rt.frames).toHaveLength(2);
+    });
+
+    it("refreshes a static view for new speech at the next available frame, never ahead of audio", async () => {
+      vi.useFakeTimers();
+      const { coordinator, handles, ipc, open } = liveHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      const { liveRunId } = await coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      expect(rt.config.systemInstruction).toContain("Follow the latest correction");
+      await vi.advanceTimersByTimeAsync(200);
+      coordinator.liveRunner.markSpeechStart(id, liveRunId!);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(rt.frames).toHaveLength(1);
+      coordinator.liveRunner.markSpeechStart(id, "retired");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(rt.frames).toHaveLength(1);
+      let busy = true;
+      Object.defineProperty(rt.session, "videoBackpressured", { get: () => busy });
+      const voice = coordinator.openLiveAudio(id, liveRunId!, "mic", HUMAN_ACTOR, vi.fn());
+      const samples = Int16Array.from({ length: 640 }, (_, i) => Math.sin((i * Math.PI) / 20) * 18000);
+      voice.push(0, Buffer.from(samples.buffer).toString("base64"));
+      expect(rt.audioChunks).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(rt.frames).toHaveLength(1);
+      voice.push(1, Buffer.from(samples.buffer).toString("base64"));
+      expect(rt.audioChunks).toHaveLength(2);
+      busy = false;
+      await vi.advanceTimersByTimeAsync(199);
+      expect(rt.frames).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(401);
+      expect(rt.frames).toHaveLength(2);
+      voice.close();
+      await coordinator.stopLiveLoop(id, HUMAN_ACTOR);
+    });
+
     it("skips queued video under transport pressure, keeps microphone delivery and resumes on the latest frame", async () => {
       vi.useFakeTimers();
       const { coordinator, handles, open } = liveHarness();
@@ -1024,6 +1216,26 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
         args: { kind: "click", nx: 0.4, ny: 0.2 },
       });
     }
+
+    it("keeps the action receipt and AX progress without putting raw pixels into tool text", async () => {
+      const { coordinator, handles, open, ipc } = liveHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      await coordinator.transferMode(id, { mode: "live", liveSubMode: "act" }, HUMAN_ACTOR);
+      await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      await vi.waitFor(() => expect(rt.frames).toHaveLength(1));
+      vi.spyOn(coordinator, "dispatchInput").mockResolvedValueOnce({
+        status: "sent",
+        observe: { frameBase64: "AQID", frameSeq: 103, axDiff: { changed: true } },
+      });
+      click(rt, "check");
+      await drain();
+      expect(rt.toolResults[0]?.output).toEqual({
+        status: "sent",
+        observe: { frameSeq: 103, axDiff: { changed: true } },
+      });
+    });
 
     it("lets a correction pass a retired annotation and ignores its late completion", async () => {
       const { coordinator, handles, open } = liveHarness();
@@ -1263,6 +1475,45 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     });
   });
 
+  it("keeps interleaved user corrections and assistant progress separate across a long reply", async () => {
+    const { coordinator, handles, open } = liveHarness();
+    const { id } = await open();
+    await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+    const rt = handles[0]!;
+    const status = () => coordinator.getLiveLoopStatus(id, HUMAN_ACTOR);
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "Saved " });
+    rt.emit({ type: "transcript_delta", role: "user", delta: "Use " });
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "one " });
+    rt.emit({ type: "transcript_delta", role: "user", delta: "blue" });
+    expect(status()).toMatchObject({ lastAssistantText: "Saved one", lastTranscript: "Use blue" });
+    rt.emit({ type: "transcript_delta", role: "user", delta: "Use blue instead", final: true });
+    rt.emit({ type: "transcript_delta", role: "assistant", delta: "step" });
+    expect(status().lastAssistantText).toBe("Saved one step");
+    rt.emit({ type: "transcript_delta", role: "user", delta: `${"x".repeat(2100)}correction`, final: true });
+    expect(status().lastTranscript).toHaveLength(2000);
+    expect(status().lastTranscript).toMatch(/correction$/);
+  });
+
+  it("interrupts a thinking provider on local speech onset without waiting for speech output or pausing capture", async () => {
+    const { coordinator, handles, open } = liveHarness();
+    const { id } = await open();
+    const { liveRunId } = await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+    const voice = coordinator.openLiveAudio(id, liveRunId!, "speech", HUMAN_ACTOR, vi.fn());
+    const rt = handles[0]!;
+    Object.defineProperty(rt.session, "responseActive", { get: () => rt.interrupts.length === 0 });
+    expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR).state).toBe("listening");
+    const samples = Int16Array.from({ length: 640 }, (_, i) => Math.sin((i * Math.PI) / 20) * 18000);
+    for (let seq = 0; seq < 3; seq++) voice.push(seq, Buffer.from(samples.buffer).toString("base64"));
+    expect(rt.interrupts).toEqual(["barge_in"]);
+    expect(rt.audioChunks).toHaveLength(3);
+    expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({
+      liveRunId,
+      state: "listening",
+      running: true,
+    });
+    voice.close();
+  });
+
   it("clears queued speech at the next utterance even after the provider has finished sending", async () => {
     const { coordinator, handles, open } = liveHarness();
     const { id } = await open();
@@ -1446,12 +1697,57 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     return { coordinator, ipc, id, actor, correct, click, pointer, capture };
   }
 
+  it("overlaps an authorized Standard permission check with speech but waits for a final before capture", async () => {
+    const clock = vi.spyOn(Date, "now");
+    const { coordinator, ipc, open } = liveHarness();
+    const { id } = await open();
+    const { liveRunId } = await coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+    clock.mockReturnValue(Date.now() + 3000);
+    const probe = deferred<Awaited<ReturnType<typeof ipc.permissionsStatus>>>();
+    const check = vi.spyOn(ipc, "permissionsStatus").mockReturnValueOnce(probe.promise);
+    const capture = vi.spyOn(ipc, "aiVisionFrame");
+    const speak = (actor = HUMAN_ACTOR) => coordinator.triggerBargeIn(id, "vad_speech_onset", actor);
+    await expect(speak({ ...HUMAN_ACTOR, actorId: "other" })).rejects.toMatchObject({ code: "forbidden" });
+    expect(check).not.toHaveBeenCalled();
+    await speak();
+    await speak();
+    expect(check).toHaveBeenCalledOnce();
+    expect(capture).not.toHaveBeenCalled();
+    const frame = coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
+    probe.resolve({ accessibility: true, screen_recording: false });
+    await expect(frame).rejects.toMatchObject({ code: "computer_permissions_required" });
+    expect(check).toHaveBeenCalledOnce();
+    expect(capture).not.toHaveBeenCalled();
+    clock.mockReturnValue(Date.now() + 3000);
+    await speak();
+    await coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(capture).toHaveBeenCalledOnce();
+  });
+
   it("blocks Standard actions on speech onset before the final transcript", async () => {
     const { coordinator, id, click, pointer, capture } = await standardActions();
     await coordinator.triggerBargeIn(id, "vad_speech_onset", HUMAN_ACTOR);
     await expect(click()).rejects.toMatchObject({ code: "cancelled" });
     expect(pointer()).toHaveLength(0);
     (await capture()).accepted();
+    await click();
+    expect(pointer()).toHaveLength(1);
+  });
+
+  it("keeps automation blocked when speech overtakes an in-flight Standard command", async () => {
+    const { coordinator, id, click, pointer, correct, capture } = await standardActions();
+    const { liveRunId } = coordinator.getLiveLoopStatus(id, HUMAN_ACTOR);
+    const ongoing = { liveRunId: liveRunId!, pendingCommandId: "older-command" };
+    const speak = (context: typeof ongoing) => coordinator.triggerBargeIn(id, "vad_speech_onset", HUMAN_ACTOR, context);
+    await speak(ongoing);
+    const delayed = correct();
+    (await capture()).accepted(delayed, ongoing.pendingCommandId);
+    await expect(click()).rejects.toMatchObject({ code: "cancelled" });
+    expect(pointer()).toHaveLength(0);
+    const fresh = correct();
+    (await capture()).accepted(fresh, "fresh-command");
+    await speak({ ...ongoing, liveRunId: "old-run" });
     await click();
     expect(pointer()).toHaveLength(1);
   });
@@ -1567,6 +1863,27 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     await expect(mark(fresh.frame.anchor.frameSeq)).resolves.toMatchObject({ ok: true });
   });
 
+  it("keeps a click blocked between a steer acknowledgement and its native echo", async () => {
+    const { click, correct, capture, pointer } = await standardActions();
+    const signal = correct();
+    const input = await capture();
+    input.accepted(signal, "first", true);
+    await expect(click()).rejects.toMatchObject({ code: "cancelled" });
+    const next = correct();
+    input.echoed();
+    const latest = await capture();
+    latest.accepted(next, "second", true);
+    input.echoed();
+    await expect(click()).rejects.toMatchObject({ code: "cancelled" });
+    expect(pointer()).toHaveLength(0);
+    latest.echoed();
+    await click();
+    expect(pointer()).toHaveLength(1);
+    correct();
+    latest.echoed();
+    await expect(click()).rejects.toMatchObject({ code: "cancelled" });
+  });
+
   it("keeps Standard automation blocked through out-of-order ACKs and failed corrections until a fresh send", async () => {
     const { click, correct, capture, pointer } = await standardActions();
     const original = await capture();
@@ -1627,6 +1944,16 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     };
     return { coordinator, id, rt, now, send, status: () => coordinator.getLiveLoopStatus(id, HUMAN_ACTOR) };
   }
+
+  it("also retires a pending response on a typed correction without repeating a replay", async () => {
+    const { rt, send } = await feedbackRun(true);
+    await send("initial");
+    Object.defineProperty(rt.session, "responseActive", { value: true });
+    await send("update");
+    await send("update");
+    expect(rt.interrupts).toEqual(["barge_in"]);
+    expect(rt.session.sendText).toHaveBeenCalledTimes(2);
+  });
 
   it.each([false, true])("correlates interleaved feedback once per request, reversed = %s", async (reversed) => {
     const { rt, now, send, status } = await feedbackRun(true);
@@ -1797,6 +2124,30 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     await start();
     capture.timing("turnElapsed", 1200);
     expect(coordinator.liveRunner.getStatus(id).timings).toBeUndefined();
+  });
+
+  it("times a new message after a native input echo as an estimate, retiring only older Standard inputs", async () => {
+    const { coordinator, open } = liveHarness();
+    const { id } = await open();
+    const { liveRunId } = await coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const input = async () => {
+      const capture = await coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
+      capture.accepted();
+      return capture;
+    };
+    const old = await input();
+    now.mockReturnValue(50);
+    const correction = await input();
+    now.mockReturnValue(60);
+    await input();
+    now.mockReturnValue(180);
+    correction.responded(true);
+    old.responded();
+    expect(coordinator.liveRunner.getStatus(id)).toMatchObject({
+      firstFeedbackMs: 130,
+      feedbackCoverage: { matched: 1, estimated: 1, missing: 1, pending: 1 },
+    });
   });
 
   it("does not time a merged Standard steer against only the newest instruction", async () => {

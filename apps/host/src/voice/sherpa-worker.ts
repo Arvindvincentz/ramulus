@@ -62,6 +62,10 @@ function preview(job) {
   return decode(s.handle,{sampleRate:16000,samples},job.final);
 }
 process.on("message", (job) => {
+  if (job.discard) {
+    streams.delete(job.discard);
+    return;
+  }
   try {
     let result = "";
     if (job.config) {
@@ -140,6 +144,12 @@ export class SherpaWorker {
 
   get available() {
     return Date.now() >= this.#retryAt && !this.#lifetime.signal.aborted;
+  }
+
+  discardPreview(key: string): void {
+    const child = this.#session?.child;
+    // A one-way release must never answer an unrelated in-flight exchange.
+    if (child?.connected) child.send({ discard: key }, () => {});
   }
 
   async run(options: WorkerOptions, job?: Job, signal?: AbortSignal): Promise<string | null> {

@@ -17,6 +17,8 @@ Use `ramulus-computer-live` **only** when the user explicitly asks for live voic
 3. **Anchor Every Step to Live Frames**: Ground coordinates in normalized `0..1` space with `observedFrameSeq` and `expectedGeometryEpoch`, and prefer compact `observeAfter` (`ax_diff`, `frame`, or `both`) instead of blind delays.
 4. **Yield Immediately on Safety Signals**: Stop acting and clear active overlays immediately on `physical_preempt` (user moved mouse/typed), `stale_frame_nack`, `voice.barge_in`, or `emergency_stop` (`CommandOrControl+Shift+.` / double-Esc). Never probe privacy blackout zones, blocklisted apps, or password fields.
 5. **Keep the original task.** The operator can transfer authorized, unfinished work to the same background-capable window. Check the resulting session, use background-only actions and report verified outcomes in the original chat. A transfer receipt alone provides no evidence of completion.
+6. **Follow the conversation across pauses.** Use the latest complete correction. Treat partial speech and screen changes as context only. Standard Live supplies a snapshot per instruction. Realtime can deliver ongoing audio and sampled images out of order. Verify the current target when uncertain and avoid narrating every frame.
+7. **Track verified progress.** While listening, identify likely targets silently. Keep the goal, latest correction, confirmed results and pending step distinct as older images expire. Wait for a complete request before acting.
 
 ## References
 | Need | Read |

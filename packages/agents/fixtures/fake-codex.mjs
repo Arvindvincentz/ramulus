@@ -933,6 +933,9 @@ onFrames((frame) => {
         threadId,
         turn: turnObj(process.env.FAKE_CODEX_OMIT_START_TURN_ID ? "" : turnId, "inProgress"),
       });
+      if (process.env.FAKE_STEER_BOUNDARY) {
+        notify("item/started", { threadId, turnId, item: { type: "userMessage", id: "original", clientId: null } });
+      }
       const text = params.input?.[0]?.text ?? "";
       setTimeout(() => scenario(text, turnId), 5);
       return;
@@ -982,6 +985,23 @@ onFrames((frame) => {
         },
       });
     case "turn/steer":
+      if (process.env.FAKE_STEER_BOUNDARY) {
+        const base = { threadId, turnId: activeTurn };
+        const start = (item) => notify("item/started", { ...base, item });
+        const delta = (itemId) => notify("item/agentMessage/delta", { ...base, itemId, delta: itemId });
+        const user = { type: "userMessage", id: "correction", clientId: params.clientUserMessageId };
+        const answer = { type: "agentMessage", phase: "final_answer" };
+        start({ ...answer, id: "older" });
+        start({ ...user, clientId: "another" });
+        start({ ...answer, id: "unrelated" });
+        delta("unrelated");
+        start(user);
+        delta("older");
+        delta("no-start");
+        start({ ...answer, id: "fresh" });
+        delta("fresh");
+        notify("item/completed", { ...base, item: { ...answer, id: "fresh", text: "fresh" } });
+      }
       return reply({ turnId: params.expectedTurnId });
     case "turn/interrupt": {
       reply({});

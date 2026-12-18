@@ -132,6 +132,10 @@ it("isolates online streams, rejects stale deltas and drains lookahead on releas
     expect(await send("a", 1, true)).toBe('{"samples":22402,"done":true}');
     expect(await send("a", 2)).toBe("");
     expect(await send("b", 1)).toBe('{"samples":2}');
+    expect(await send("temporary", 0)).toBe('{"samples":1}');
+    worker.discardPreview("temporary");
+    expect(await send("temporary", 1)).toBe("");
+    expect(await send("temporary", 0)).toBe('{"samples":1}');
     const controller = new AbortController();
     const cancelled = worker.run(options, { key: "other", index: 0, pcm: "AAA=", final: false }, controller.signal);
     await Promise.resolve();

@@ -3,7 +3,12 @@ import type { ComputerControlEnvelope } from "@ramulus/core";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n.tsx";
 import { useShell } from "../shell/context.ts";
-import { closeAudioContextQuietly, createUnlockedAudioContext, downsampleTo16k } from "../workbench/audio-wav.ts";
+import {
+  closeAudioContextQuietly,
+  createPcmEncoder,
+  createUnlockedAudioContext,
+  LIVE_PCM_QUEUE_BYTES,
+} from "../workbench/audio-wav.ts";
 import { type ComputerAudioPlayer, createComputerAudioPlayer } from "./computer-audio.ts";
 
 type Microphone = {
@@ -11,8 +16,8 @@ type Microphone = {
   source?: MediaStreamAudioSourceNode;
   processor?: ScriptProcessorNode;
   stream?: MediaStream;
-  outstanding: number;
-  opening: string[];
+  sending: boolean;
+  pending: string;
 };
 type Channel = {
   id: string;
@@ -42,7 +47,7 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
     const mic = current?.mic;
     if (!current || !mic) return;
     delete current.mic;
-    mic.opening.length = 0;
+    mic.pending = "";
     if (mic.processor) {
       mic.processor.onaudioprocess = null;
       mic.processor.disconnect();
@@ -124,7 +129,7 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
       fail(current);
       return;
     }
-    const mic: Microphone = { context, outstanding: 0, opening: [] };
+    const mic: Microphone = { context, sending: false, pending: "" };
     current.mic = mic;
     setPhase("starting");
     const valid = () =>
@@ -155,26 +160,29 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
       mic.source = context.createMediaStreamSource(stream);
       const processor = context.createScriptProcessor(context.sampleRate >= 32000 ? 512 : 256, 1, 1);
       mic.processor = processor;
+      const encode = createPcmEncoder(context.sampleRate);
+      let callbacks = 0;
       processor.onaudioprocess = (event) => {
         if (!valid()) return;
-        const samples = downsampleTo16k(event.inputBuffer.getChannelData(0), context.sampleRate);
-        const data = new DataView(new ArrayBuffer(samples.length * 2));
-        let peak = 0;
-        for (let i = 0; i < samples.length; i++) {
-          const sample = Math.max(-1, Math.min(1, samples[i] ?? 0));
-          data.setInt16(i * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
-          peak = Math.max(peak, Math.abs(sample));
+        const samples = event.inputBuffer.getChannelData(0);
+        if (!samples.length) return;
+        const pcm = encode(samples);
+        if (!pcm.length) return;
+        if (current.ready && callbacks++ % 6 === 0) {
+          let peak = 0;
+          for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+          setLevels([Math.min(1, peak)]);
         }
-        const pcm16 = btoa(String.fromCharCode(...new Uint8Array(data.buffer)));
+        // Store raw bytes until dispatch so consecutive callbacks can share one
+        // envelope without concatenating independently padded base64 strings.
+        mic.pending += String.fromCharCode(...pcm);
         if (!current.ready) {
-          // Bound the opening syllable to this microphone and channel. Leave
-          // one send slot for the next live callback when the ACK arrives.
-          if (mic.opening.length >= 7) mic.opening.shift();
-          mic.opening.push(pcm16);
+          // Only the recent lead-in is eligible once this channel is authorized.
+          if (mic.pending.length > LIVE_PCM_QUEUE_BYTES) mic.pending = mic.pending.slice(-LIVE_PCM_QUEUE_BYTES);
           return;
         }
-        if (current.nextInput % 6 === 0) setLevels([peak]);
-        sendMic(current, mic, pcm16);
+        if (mic.pending.length > LIVE_PCM_QUEUE_BYTES) return fail(current);
+        void drainMic(current, mic);
       };
       mic.source.connect(processor);
       processor.connect(context.destination);
@@ -184,23 +192,33 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
     }
   }
 
-  function sendMic(current: Channel, mic: Microphone, pcm16: string) {
-    if (current !== channel.current || current.mic !== mic || !current.ready) return;
-    if (mic.outstanding >= 8) {
-      fail(current);
-      return;
+  async function drainMic(current: Channel, mic: Microphone) {
+    if (mic.sending || !current.ready) return;
+    const active = () =>
+      current === channel.current &&
+      current.mic === mic &&
+      current.run === owner.current &&
+      connection.current === current.connection;
+    mic.sending = true;
+    try {
+      // Send the first callback immediately. Only batch audio that arrived
+      // during an outstanding write, up to 160 ms (below the 6144-byte limit).
+      while (mic.pending && active()) {
+        const raw = mic.pending.slice(0, 5120);
+        mic.pending = mic.pending.slice(raw.length);
+        await current.connection.sendControl({
+          type: "live.audio.input",
+          liveRunId: current.run,
+          channelId: current.id,
+          seq: current.nextInput++,
+          pcm16: btoa(raw),
+        });
+      }
+    } catch {
+      if (active()) fail(current);
+    } finally {
+      mic.sending = false;
     }
-    mic.outstanding++;
-    void current.connection
-      .sendControl({
-        type: "live.audio.input",
-        liveRunId: current.run,
-        channelId: current.id,
-        seq: current.nextInput++,
-        pcm16,
-      })
-      .catch(() => fail(current))
-      .finally(() => mic.outstanding--);
   }
 
   function receive(message: ComputerControlEnvelope) {
@@ -220,7 +238,7 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
         current.ready = true;
         const mic = current.mic;
         if (mic?.processor) {
-          for (const pcm16 of mic.opening.splice(0)) sendMic(current, mic, pcm16);
+          void drainMic(current, mic);
           setPhase("listening");
         }
       } else if (message.state === "clear") current.player.clear?.();

@@ -179,7 +179,13 @@ interface ActiveTurn {
   readonly protectedInput?: TurnStartMeta["protectedInput"];
   /** At most one correction can join the initial Guide send before it leaves the Host. */
   guideCorrection?: { text: string; image: ResolvedAttachment; guard: NonNullable<TurnStartMeta["protectedInput"]> };
-  liveSteers?: NonNullable<TurnStartMeta["protectedInput"]>[];
+  liveSteers?: {
+    itemId: string;
+    guard: NonNullable<TurnStartMeta["protectedInput"]>;
+    sentAt: number;
+    echoedAt?: number;
+    firstText?: boolean;
+  }[];
   /** Wake only the Live corrections waiting for this exact turn's first send. */
   liveAdmission?: AbortController;
   liveSendStarted?: number;
@@ -326,9 +332,11 @@ export interface TurnStartMeta {
     admission?: { signal: AbortSignal; waitMs: number };
     context: string;
     verify: () => void;
-    sent: () => void;
+    initialItemId?: string;
+    sent: (waitForEcho?: boolean) => void;
+    echoed?: () => void;
     failed: () => void;
-    responded: () => void;
+    responded: (afterEcho?: boolean) => void;
     timing?: (stage: ComputerLiveStandardStage, elapsedMs: number) => void;
   };
   initialGoal?: { action: Extract<CommandOf<"agent.goal">["action"], { kind: "set" }>; nativeId: string | null };
@@ -2844,7 +2852,7 @@ export class AgentRuntime {
       if (latestTurn && !meta?.messageReply) expireMessageQuestions(this.repo, agentId);
       this.repo.saveTurn(turn);
       this.repo.saveItem({
-        id: newId("i"),
+        id: meta?.protectedInput?.initialItemId ?? newId("i"),
         agentId,
         turnId: turn.id,
         order: 0,
@@ -3636,7 +3644,7 @@ export class AgentRuntime {
     const recordInput = () =>
       this.repo.write(() => {
         if (attachmentRefs?.length) this.attachments?.bindToAgent(agent.workspaceId, agentId, attachmentRefs);
-        this.addItem(
+        return this.addItem(
           agentId,
           {
             kind: "user_message",
@@ -3659,30 +3667,36 @@ export class AgentRuntime {
     }
     if (!active.dispatched || !session) throw new RuntimeError("not_running", "Agent is not currently running");
     if (!session.steer) throw new RuntimeError("unsupported", "This Agent does not support mid-turn steering");
-    recordInput();
+    const itemId = recordInput().id;
     // Register before steer(), as an adapter may emit output before its ACK.
     // Only the latest accepted steer and newer pending ones need to stay alive.
+    const sentAt = protectedInput ? performance.now() : 0;
     if (protectedInput) {
       active.liveSteers ??= [];
-      active.liveSteers.push(protectedInput);
+      active.liveSteers.push({ itemId, guard: protectedInput, sentAt });
     }
     try {
-      const sentAt = protectedInput ? performance.now() : 0;
-      await session.steer({
-        text: protectedInput ? `${input.text}\n\n${protectedInput.context}` : input.text,
-        mentions: input.mentions,
-        ...(resolvedAttachments?.length ? { attachments: resolvedAttachments } : {}),
-      });
+      await session.steer(
+        {
+          text: protectedInput ? `${input.text}\n\n${protectedInput.context}` : input.text,
+          mentions: input.mentions,
+          ...(resolvedAttachments?.length ? { attachments: resolvedAttachments } : {}),
+        },
+        protectedInput ? { inputItemId: itemId } : undefined,
+      );
       if (protectedInput && active.liveSteers) {
-        const index = active.liveSteers.indexOf(protectedInput);
+        const index = active.liveSteers.findIndex((entry) => entry.itemId === itemId);
         if (index > 0) active.liveSteers.splice(0, index);
         protectedInput.timing?.("nativeSteer", performance.now() - sentAt);
-        protectedInput.sent();
-        return { agentId, turnId: active.turn.id };
+        const steer = active.liveSteers.at(-1);
+        protectedInput.sent(
+          session.expectsSteerEcho === true && (steer?.itemId !== itemId || steer.echoedAt === undefined),
+        );
+        return { agentId, turnId: active.turn.id, itemId };
       }
     } catch (err) {
       if (protectedInput && active.liveSteers) {
-        const index = active.liveSteers.indexOf(protectedInput);
+        const index = active.liveSteers.findIndex((entry) => entry.itemId === itemId);
         if (index >= 0) active.liveSteers.splice(index, 1);
         protectedInput.failed();
       }
@@ -5540,22 +5554,39 @@ export class AgentRuntime {
     }
   }
 
-  private liveText(turn: ActiveTurn, key: string, text: string) {
-    const input = turn.liveSteers?.at(-1) ?? turn.guideCorrection?.guard ?? turn.protectedInput;
+  private liveText(turn: ActiveTurn, key: string, text: string, afterInputId?: string | null) {
+    const steer = turn.liveSteers?.at(-1);
+    const input = steer?.guard ?? turn.guideCorrection?.guard ?? turn.protectedInput;
     if (!input) return;
     const prior = turn.liveTextStarts?.get(key);
     if (!prior && turn.keys.has(`agent_message:${key}`)) return;
+    // Preserve the owner from the first fragment, including a whitespace
+    // start. An adapter with no boundary support keeps serial estimation.
+    if (!prior && afterInputId !== undefined && afterInputId !== steer?.itemId) return;
+    const linked = afterInputId && afterInputId === steer?.itemId ? afterInputId : undefined;
+    const respond =
+      prior ??
+      (linked && steer
+        ? () => {
+            if (steer === turn.liveSteers?.at(-1) && !steer.firstText && steer.echoedAt !== undefined) {
+              steer.firstText = true;
+              input.timing?.("steerFirstText", performance.now() - steer.echoedAt);
+            }
+            input.responded(true);
+          }
+        : input.responded);
     if (!text.trim()) {
       turn.liveTextStarts ??= new Map();
-      if (!prior) turn.liveTextStarts.set(key, input.responded);
-      return;
+      if (!prior) turn.liveTextStarts.set(key, respond);
+      return linked;
     }
     turn.liveTextStarts?.delete(key);
     if (turn.liveSendStarted !== undefined && !turn.liveFirstText) {
       turn.liveFirstText = true;
       turn.protectedInput?.timing?.("turnFirstText", performance.now() - turn.liveSendStarted);
     }
-    (prior ?? input.responded)();
+    respond();
+    return linked;
   }
 
   private streamed(
@@ -6389,6 +6420,14 @@ export class AgentRuntime {
         });
         return;
       }
+      case "turn.steerEcho": {
+        const steer = t?.liveSteers?.at(-1);
+        if (!steer || steer.itemId !== ev.inputItemId || steer.echoedAt !== undefined) return;
+        steer.echoedAt = performance.now();
+        steer.guard.echoed?.();
+        steer.guard.timing?.("steerEcho", steer.echoedAt - steer.sentAt);
+        return;
+      }
       case "turn.nativeAnchor": {
         const patch: Partial<Turn> = {};
         if (ev.nativeTurnId !== undefined) patch.nativeTurnId = ev.nativeTurnId;
@@ -6751,7 +6790,10 @@ export class AgentRuntime {
           this.commitSpeculativeFreshSession(agentId, target.targetTurn);
         }
         const kind = ev.type === "text.delta" ? "agent_message" : "reasoning";
-        if (!target.sub && kind === "agent_message") this.liveText(target.targetTurn, ev.key, ev.delta);
+        const computerLiveInputId =
+          !target.sub && ev.type === "text.delta"
+            ? this.liveText(target.targetTurn, ev.key, ev.delta, ev.afterInputId)
+            : undefined;
         if (target.sub && kind === "agent_message" && ev.delta.trim().length > 0) {
           target.sub.producedMessage = true;
         }
@@ -6768,6 +6810,7 @@ export class AgentRuntime {
               target.targetAgentId,
               {
                 kind,
+                ...(computerLiveInputId ? { computerLiveInputId } : {}),
                 text: ev.delta,
                 streaming: true,
               },
@@ -6785,7 +6828,10 @@ export class AgentRuntime {
           this.commitSpeculativeFreshSession(agentId, target.targetTurn);
         }
         const kind = ev.type === "text.done" ? "agent_message" : "reasoning";
-        if (!target.sub && kind === "agent_message") this.liveText(target.targetTurn, ev.key, ev.text);
+        const computerLiveInputId =
+          !target.sub && ev.type === "text.done"
+            ? this.liveText(target.targetTurn, ev.key, ev.text, ev.afterInputId)
+            : undefined;
         if (target.sub && kind === "agent_message" && ev.text.trim().length > 0) {
           target.sub.producedMessage = true;
         }
@@ -6798,6 +6844,7 @@ export class AgentRuntime {
               target.targetAgentId,
               {
                 kind,
+                ...(computerLiveInputId ? { computerLiveInputId } : {}),
                 text: ev.text,
                 streaming: false,
               },

@@ -1750,6 +1750,13 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
     if (url.pathname === "/api/computer/targets") {
       return Response.json([remoteSession.target]);
     }
+    if (url.pathname === "/api/computer/sessions/cs-remote-1/barge-in" && init?.method === "POST") {
+      expect(JSON.parse(String(init.body))).toEqual({
+        reason: "vad_speech_onset",
+        speech: { liveRunId: "run-remote", pendingCommandId: "previous-command" },
+      });
+      return Response.json({ ok: true, sessionId: remoteSession.id, paused: false });
+    }
     if (url.pathname === "/api/computer/sessions/cs-remote-1/live-loop/instruction" && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
       expect(body).toMatchObject({ liveRunId: "run-remote", commandId: "instruction-remote", text: "Explain" });
@@ -1828,6 +1835,15 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
   const remoteTargets = await scopedComp!.listTargets();
   expect(remoteTargets).toHaveLength(1);
   expect(remoteTargets[0]!.label).toBe("Studio Display");
+
+  for (const computer of [scopedComp!, store.client.computer]) {
+    const stopped = await computer.triggerBargeIn(scopedSess.id, "vad_speech_onset", undefined, {
+      liveRunId: "run-remote",
+      pendingCommandId: "previous-command",
+    });
+    expect(stopped.sessionId).toBe(scopedSess.id);
+  }
+  expect(localCalls.some((path) => path.endsWith("/barge-in"))).toBe(false);
 
   expect(await scopedComp!.emergencyStop(scopedSess.id, "stop", undefined, "request-1")).toEqual({
     sessionId: scopedSess.id,

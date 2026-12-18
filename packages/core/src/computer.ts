@@ -513,7 +513,7 @@ const LiveTiming = z.object({
 });
 
 /** Host monotonic intervals. Session startup and attachment resolution
- * overlap. First text and completion describe a turn, not a particular steer. */
+ * overlap. Turn series keep their original start across corrections. */
 const standardTimingFields = {
   steerWait: LiveTiming.optional(),
   attachmentSave: LiveTiming.optional(),
@@ -521,6 +521,10 @@ const standardTimingFields = {
   sessionReady: LiveTiming.optional(),
   nativeSend: LiveTiming.optional(),
   nativeSteer: LiveTiming.optional(),
+  /** Steer dispatch to matching native input echo, independent of RPC acknowledgement. */
+  steerEcho: LiveTiming.optional(),
+  /** Matching echo to first nonblank text in a new linked root message. */
+  steerFirstText: LiveTiming.optional(),
   turnFirstText: LiveTiming.optional(),
   turnElapsed: LiveTiming.optional(),
 };
