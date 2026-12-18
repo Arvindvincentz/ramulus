@@ -114,6 +114,22 @@ interface DialogEntry {
   render: (close: () => void) => ReactNode;
 }
 type Entry = PopEntry | DialogEntry;
+
+// Nested readers and draft forms can consume a user dismissal before their
+// owning dialog leaves. A successful save can still call the explicit close.
+const DismissContext = createContext<DialogEntry | null>(null);
+const dismissHandlers = new WeakMap<DialogEntry, () => boolean>();
+export function useDialogDismiss(handler: (() => boolean) | undefined) {
+  const entry = useContext(DismissContext);
+  useLayoutEffect(() => {
+    if (!entry || !handler) return;
+    dismissHandlers.set(entry, handler);
+    return () => {
+      if (dismissHandlers.get(entry) === handler) dismissHandlers.delete(entry);
+    };
+  }, [entry, handler]);
+}
+
 type ToastLeaveReason = "auto" | "dismiss" | "overflow" | "swipe";
 
 interface Toast {
@@ -1328,6 +1344,10 @@ const Dialog = memo(function Dialog({
     const fromVeilOpacity = veil.current?.style.opacity;
 
     if (!cancelled && (dy > 100 || (vy > 0.55 && dy > 28))) {
+      if (dismissHandlers.get(entry)?.()) {
+        resetDrag(true, effDy, fromVeilOpacity);
+        return;
+      }
       // Preserve live transform & veil opacity on DOM so OverlayProvider's detached exit clone
       // continues the dismiss fling cleanly from the exact finger release point and velocity.
       contactsRef.current?.abort();
@@ -1357,7 +1377,7 @@ const Dialog = memo(function Dialog({
       data-dlg-id={entry.id}
       style={zIndex > 80 ? { zIndex } : undefined}
       onPointerDown={(e) => {
-        if (e.target === veil.current && closable) close();
+        if (e.target === veil.current && closable && !dismissHandlers.get(entry)?.()) close();
       }}
     >
       <div
@@ -1386,7 +1406,14 @@ const Dialog = memo(function Dialog({
           onPointerCancel={(e) => onDragEnd(e, true)}
         >
           <h3>{opts.title}</h3>
-          <button type="button" className="ibtn" aria-label={t("common.close")} onClick={close}>
+          <button
+            type="button"
+            className="ibtn"
+            aria-label={t("common.close")}
+            onClick={() => {
+              if (!dismissHandlers.get(entry)?.()) close();
+            }}
+          >
             <Icon name="x" cls="sm" />
           </button>
         </div>
@@ -1399,7 +1426,7 @@ const Dialog = memo(function Dialog({
           onPointerUp={(e) => onDragEnd(e, false)}
           onPointerCancel={(e) => onDragEnd(e, true)}
         >
-          {entry.render(close)}
+          <DismissContext.Provider value={entry}>{entry.render(close)}</DismissContext.Provider>
         </div>
         {opts.foot ? <div className="dlg-f">{opts.foot(close)}</div> : null}
       </div>
@@ -2005,6 +2032,9 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
       const s = stackRef.current;
       const top = s[s.length - 1];
       if (e.key === "Escape" && top && !e.defaultPrevented) {
+        // Let a populated, opted-in search clear itself before dismissing its overlay.
+        if (e.target instanceof HTMLInputElement && e.target.hasAttribute("data-escape-clear") && e.target.value)
+          return;
         e.preventDefault();
         e.stopPropagation();
         if (top.kind === "pop") {
@@ -2015,6 +2045,7 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
             return;
           }
         }
+        if (top.kind === "dlg" && dismissHandlers.get(top)?.()) return;
         closeEntry(top.id);
         return;
       }

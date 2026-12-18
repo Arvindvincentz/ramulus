@@ -1,0 +1,392 @@
+.lib-picker {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 6px;
+}
+.lib-pick-summary,
+.lib-pick-all {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  min-width: 40px;
+  white-space: nowrap;
+  padding: 4px 10px;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  background: var(--raised);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  transition:
+    color var(--motion-feedback) var(--ease-standard),
+    background var(--motion-feedback) var(--ease-standard);
+}
+.lib-pick-all {
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--raised));
+  color: var(--text);
+  min-width: 4.5em;
+  font-weight: var(--weight-medium);
+}
+.lib-pick-summary {
+  color: var(--text);
+  min-width: 0;
+  padding-inline-end: 8px;
+}
+.lib-pick-summary .num {
+  min-width: 4ch;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-sans);
+}
+.lib-pick-icon {
+  display: inline-flex;
+  align-items: center;
+}
+.lib-pick-all[aria-pressed="true"] {
+  background: transparent;
+  color: var(--secondary);
+  border-color: var(--border);
+}
+.lib-pick-summary.has-problem {
+  color: var(--status-attention);
+  border-color: currentColor;
+}
+.lib-pick-fan {
+  display: none;
+}
+
+/* Keep each destination in its own hit area. Reserve space for the copy
+ * before placing the toolbar, even with a large installation. */
+@media (pointer: fine) and (hover: hover) {
+  .lib-pick-summary:hover,
+  .lib-pick-all:hover:not(:disabled) {
+    background: var(--inset);
+    color: var(--text);
+  }
+  @container pane (min-width: 820px) {
+    .lib-row-actions > .lib-picker:not(.is-compact) {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .lib-row-actions > .lib-picker:not(.is-compact) .lib-pick-fan:not(:empty) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 2px;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .lib-row-actions > .lib-picker:not(.is-compact) .lib-pick-fan:not(:empty) ~ .lib-pick-summary .lib-pick-icon {
+      display: none;
+    }
+    .library-page .library-rows :is(.lib-flat-row, .lib-expandable-row):has(.lib-pick-fan:not(:empty)) > .lib-row-lead {
+      flex: 1 1 355px;
+    }
+  }
+  .lib-pick-chip {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    background: var(--raised);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-round);
+    transition:
+      background var(--motion-feedback) var(--ease-standard),
+      border-color var(--motion-feedback) var(--ease-standard),
+      transform var(--motion-feedback) var(--ease-standard);
+  }
+  .lib-pick-chip .logo {
+    width: 15px;
+    height: 15px;
+  }
+  .lib-pick-chip[aria-pressed="false"] .logo {
+    filter: grayscale(1);
+    opacity: 0.56;
+  }
+  .lib-pick-chip:not([aria-pressed="false"]) {
+    background: color-mix(in oklab, var(--brand-accent) 10%, var(--raised));
+    border-color: color-mix(in oklab, var(--brand-accent) 44%, var(--border));
+  }
+  .lib-pick-chip:is([data-state="inherited"], [aria-pressed="mixed"]) {
+    border-style: dashed;
+  }
+  .lib-pick-chip[aria-disabled="true"] {
+    cursor: help;
+  }
+  .lib-pick-chip:is([aria-busy="true"], .has-problem, [data-state="shared"])::before {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-round);
+    background: var(--brand-accent);
+    box-shadow: 0 0 0 1px var(--raised);
+  }
+  .lib-pick-chip.has-problem::before {
+    background: var(--status-attention);
+  }
+  .lib-pick-chip:is(:hover, :focus-visible) {
+    z-index: 1;
+    border-color: var(--brand-accent);
+    transform: translateY(-2px);
+  }
+  .lib-pick-chip:is(:hover, :focus-visible) .logo {
+    filter: none;
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lib-picker .lib-pick-fan .lib-pick-chip,
+  .lib-pick-choice .lib-pick-switch,
+  .lib-pick-choice .lib-pick-switch::after,
+  .lib-picker .lib-pick-fan .logo {
+    transition: none;
+    transform: none;
+  }
+}
+
+.lib-pick-inline {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.lib-pick-inline .lib-pick-results {
+  height: auto;
+  overflow: visible;
+}
+@media (max-height: 720px) {
+  .lib-pick-inline .lib-pick-choice {
+    min-height: 48px;
+    padding-block: 6px;
+  }
+}
+.lib-pick-inline .lib-pick-controls {
+  padding-top: 0;
+}
+.lib-pick-dialog .dlg-h h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-pick-dialog .dlg-b,
+.lib-pick-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding-top: 0;
+}
+.lib-pick-results {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 2px;
+  height: min(56dvh, calc(72px * var(--lib-options) + 12px));
+}
+@container pane (max-width: 470px) {
+  .lib-mcp-badge-btn ~ .lib-picker .lib-pick-icon {
+    display: inline-flex;
+  }
+}
+.lib-pick-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-block: 10px;
+}
+.lib-pick-search {
+  position: relative;
+  flex: 1;
+  min-width: 96px;
+}
+.lib-pick-search > svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--secondary);
+  pointer-events: none;
+}
+.lib-pick-search .input {
+  width: 100%;
+  min-width: 0;
+  padding-inline-start: 34px;
+}
+.lib-pick-total {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+.lib-pick-controls .lib-pick-all {
+  min-width: 44px;
+}
+.lib-pick-mark {
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, var(--text) 4%, var(--raised));
+}
+.lib-pick-choice[aria-checked="true"] .lib-pick-mark {
+  background: color-mix(in oklab, var(--brand-accent) 8%, var(--raised));
+}
+@media (hover: hover) and (pointer: fine) {
+  .lib-pick-choice:hover:not(:disabled) {
+    background: var(--hover);
+  }
+}
+@media (max-width: 480px) {
+  .lib-pick-total {
+    order: 3;
+    flex-basis: 100%;
+    padding-inline: 4px;
+  }
+}
+.lib-pick-list .wiz-row {
+  padding: 0;
+  gap: 0;
+}
+.lib-pick-list .ibtn {
+  margin-inline-end: 6px;
+}
+.lib-pick-choice {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 7px 12px;
+  flex: 1;
+  min-width: 0;
+  gap: 12px;
+  text-align: start;
+  border-radius: var(--radius-nav);
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+.lib-pick-choice .logo {
+  width: 20px;
+  height: 20px;
+}
+.lib-pick-choice .wiz-row-t {
+  overflow-wrap: anywhere;
+}
+.lib-pick-choice .wiz-row-t .lib-pick-problem {
+  color: var(--status-attention);
+}
+.lib-pick-choice:disabled {
+  opacity: 1;
+}
+.lib-pick-choice:disabled :is(.logo, .lib-pick-switch) {
+  opacity: 0.5;
+}
+.lib-pick-choice[aria-checked="true"] .lib-pick-switch {
+  background: var(--button);
+}
+.lib-pick-choice[aria-checked="true"] .lib-pick-switch::after {
+  transform: translateX(14px);
+}
+.lib-pick-results + .btn {
+  margin-top: 10px;
+}
+@media (pointer: coarse), (hover: none), (max-width: 720px) {
+  .lib-pick-summary,
+  .lib-pick-all,
+  .lib-pick-list .ibtn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .lib-pick-list .ibtn {
+    margin: 0;
+  }
+}
+
+.lib-pick-search:has(.lib-pick-clear) input {
+  padding-inline-end: 36px;
+}
+.lib-pick-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.lib-pick-search .lib-pick-clear {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  translate: 0 -50%;
+}
+.lib-pick-source-note {
+  margin: 0 4px 10px;
+  color: var(--secondary);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+.lib-pick-choice .wiz-row-t .lib-pick-via {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--brand-accent);
+}
+.lib-pick-via .ic,
+.lib-pick-linked {
+  flex: none;
+  color: var(--brand-accent);
+}
+.lib-pick-list .lib-pick-choice:focus-visible {
+  outline-offset: -3px;
+}
+@media (pointer: fine) and (hover: hover) {
+  .lib-pick-chip[data-via] {
+    border-style: dashed;
+    border-color: color-mix(in oklab, var(--brand-accent) 42%, var(--border));
+  }
+  .lib-pick-chip[data-via] .logo {
+    filter: none;
+    opacity: 1;
+  }
+  .lib-pick-chip:is(:focus-visible, .has-problem) {
+    z-index: 1;
+  }
+  .lib-pick-chip:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  @container pane (min-width: 820px) {
+    .library-page .library-rows > li:has(.lib-row-actions > .lib-picker) {
+      padding: 9px 14px;
+    }
+  }
+}
+
+/* Long target lists form a second, left-aligned line under the resource text. */
+@media (pointer: fine) and (hover: hover) {
+  @container pane (min-width: 820px) {
+    .library-rows .lib-row-actions:has(> .lib-picker:not(.is-compact) .lib-pick-chip:nth-child(11)) {
+      flex-basis: 100%;
+      padding-inline-start: 44px;
+      justify-content: flex-start;
+    }
+    .library-rows .lib-row-lead:has(.lib-row-switch) + .lib-row-actions:has(.lib-pick-chip:nth-child(11)) {
+      padding-inline-start: 92px;
+    }
+    .lib-row-actions > .lib-picker:not(.is-compact):has(.lib-pick-chip:nth-child(11)) {
+      flex: 1 1 420px;
+      justify-content: flex-start;
+    }
+    .lib-row-actions > .lib-picker:not(.is-compact) .lib-pick-fan:has(.lib-pick-chip:nth-child(11)) {
+      gap: 4px;
+      flex: 1 1 340px;
+    }
+  }
+}

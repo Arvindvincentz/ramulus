@@ -8,6 +8,7 @@ import { useOverlays } from "../../ui/overlays.tsx";
 import type { AggregatedNativeItem } from "./aggregate.ts";
 import { describeBringInOutcome, executeNativeBringIn, partitionBringInGroups } from "./bring-in.ts";
 import { LibraryItemIcon } from "./LibraryItemIcon.tsx";
+import { SkillVariantReview } from "./SkillVariantReview.tsx";
 import { AgentSourceCluster, EXECUTOR_NAMES, nativeItemIconProps } from "./shared.tsx";
 
 /**
@@ -198,7 +199,7 @@ export function InYourAgentsSection({
         inert={!expanded || undefined}
       >
         <div className="lib-collapse-inner">
-          <p className="dim lib-found-sub">{sectionHint}</p>
+          {bulkActionableCount > 0 ? <p className="dim lib-found-sub">{sectionHint}</p> : null}
           <ul className="library-rows lib-found-rows">
             {aggregated.map((group) => {
               const rmKey = `rm:${group.key}`;
@@ -210,6 +211,9 @@ export function InYourAgentsSection({
                     <div className="library-entry-copy lib-entry-grow">
                       <strong>
                         <span className="mono">{group.name}</span>
+                        {group.primary.meta?.skillVariant ? (
+                          <span className="orch-pill is-warn">{t("library.variant.tag")}</span>
+                        ) : null}
                         {group.isLegacy ? (
                           <span className="orch-pill is-warn lib-inline-pill">{t("library.nativeSync.legacyTag")}</span>
                         ) : null}
@@ -229,7 +233,16 @@ export function InYourAgentsSection({
 
                   <div className="acts lib-row-actions">
                     <AgentSourceCluster sources={group.sources} />
-                    {canHandOver ? (
+                    {group.primary.meta?.skillVariant ? (
+                      <SkillVariantReview
+                        group={group}
+                        disabled={busyKey !== null}
+                        changed={() => {
+                          onChanged();
+                          void onRefresh();
+                        }}
+                      />
+                    ) : canHandOver ? (
                       <button
                         type="button"
                         className="btn xs lib-soft-btn"
@@ -255,7 +268,7 @@ export function InYourAgentsSection({
                       <span className="orch-pill is-muted">{t("library.nativeSync.hookUnmapped")}</span>
                     ) : null}
 
-                    {host.client.libraryNativeRemoveFound ? (
+                    {!group.primary.meta?.skillVariant && host.client.libraryNativeRemoveFound ? (
                       <button
                         type="button"
                         className="ibtn sm lib-found-remove-btn"

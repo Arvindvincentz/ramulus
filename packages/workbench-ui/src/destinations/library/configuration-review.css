@@ -1,0 +1,136 @@
+.lib-config-dialog .dlg-b:has(.lib-config),
+.lib-config {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.lib-config-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 3px 5px 16px;
+}
+.lib-set-pair,
+.lib-config-targets,
+.lib-config .dlg-f,
+.lib-config-file,
+.lib-config-file strong,
+.lib-config-pages {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.lib-config .dlg-f {
+  flex: none;
+  justify-content: flex-end;
+}
+.lib-config-pages,
+.lib-config-file {
+  justify-content: space-between;
+}
+.lib-config-file strong {
+  font-size: var(--text-body);
+}
+.lib-config .logo {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.lib-config-targets {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.lib-config-targets .btn[aria-pressed="true"] {
+  background: var(--selection);
+  border-color: var(--brand-accent);
+}
+.lib-config-body p,
+.lib-config-body pre {
+  margin: 0;
+}
+.lib-config-body pre {
+  overflow: auto;
+  max-height: 42dvh;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.lib-config-note {
+  flex: 1 1 210px;
+}
+.lib-config-note,
+.lib-config-body,
+.lib-config-impact code,
+.lib-config-file span {
+  font-size: var(--text-meta);
+  color: var(--secondary);
+  line-height: 1.55;
+}
+.lib-config-impact,
+.lib-config-skips {
+  display: grid;
+  gap: 6px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  padding: 12px 14px;
+  color: var(--text);
+}
+.lib-config-impact code {
+  white-space: pre-wrap;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.lib-config-impact .is-add {
+  color: var(--diff-added-text);
+}
+.lib-config-impact .is-remove {
+  color: var(--diff-removed-text);
+}
+.lib-config-skips strong,
+.lib-config-impact [data-warning] {
+  color: var(--status-attention);
+}
+.lib-config-dialog .dlg-b .lib-config .dlg-f {
+  margin-inline: 0;
+}
+@media (pointer: coarse), (hover: none) {
+  .lib-config .btn,
+  .lib-set-pair button {
+    min-height: 44px;
+  }
+}
+@media (max-height: 500px) {
+  .lib-config-body {
+    gap: 8px;
+  }
+  .lib-config .dlg-f {
+    padding-block: 6px;
+  }
+  .lib-config-note {
+    max-height: 3em;
+    overflow: auto;
+  }
+}
+@media (max-width: 540px) {
+  .lib-config .dlg-f {
+    gap: 6px;
+  }
+  .lib-config-note {
+    flex: 1 1 110px;
+  }
+  .lib-config .dlg-f .btn {
+    padding-inline: 12px;
+  }
+  .lib-config .dlg-f:has(.notice) .lib-config-note {
+    flex-basis: 100%;
+  }
+}

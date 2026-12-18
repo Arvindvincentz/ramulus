@@ -94,13 +94,25 @@ Desktop 与操作者 CLI 共用本机 Host 加密保存的连接注册表。更�
 
 ## Workspace 能力库
 
+操作者通过 `LibrarySettings.nativeAssets` 管理原生斜杠命令、Markdown 规则和环境变量引用。全局条目和工作区条目可以重名，工作区文件只写入选中的工作区。原生同步可向 Claude Code、OpenCode、Pi、Gemini CLI 和 Factory Droid 写入命令文件。仅 Claude Code、OpenCode 和 Pi 支持 `$1` 等位置参数，所有目标均支持 `$ARGUMENTS`。规则支持 Claude Code、Kiro 和不设置路径筛选的 Cline 全局规则。每次写入都会记录哈希。冲突文件会保留原样，等待操作者处理。替换或删除已有普通文件前会先备份。便携备份还原的原生资源初始为暂停状态。
+
+例如，在 Host 中导出非敏感变量 `RAMULUS_EXPORT_REGION`，然后在「环境变量」中把名称 `PROJECT_REGION` 绑定到该引用。只有选中的 Agent 启动时才收到此别名。工作区引用优先于全局引用，账号配置中的凭据优先级更高。来源缺失会在能力库中提示。变量值不会写入能力库设置、采纳快照、原生文件或备份。凭据请使用保险库。
+
+本机资源清单仅在可能重名时比较技能目录。Host 保留文件正文，提供相对文件名供核对，另存的副本独立于原目录且默认不分配。无法读取时保留待核对状态。
+
 指令、Skill、Profile、Suite、MCP 服务器与 Hook 均作为能力库目录条目管理，支持两级生效目标（`Global default` 全局默认 + 按工作区启停覆盖）、单条暂停/恢复（`library.setDisabled`）、批量目标配置（`library.targetBatch`）及命名指令集（`library.settings.update`）。目录变更与命令回执随序号事件及历史修订记录（`library_entry_revisions`）在同一事务中提交。`LibraryCatalogService`（`src/application/library/catalog.ts`）按能力库条目优先于内置包的顺序合并 Skill、Profile 与 Suite，并提供 `GET /api/library/effective`。每个新建、分叉或切换执行器的 Agent 都会在提交 Agent 的同一事务中解析并固化不可变的采用快照（`libraryAdoption`，携带 `guidanceScenario`、`systemRouter`、经 `src/application/agents/env-context.ts` 中 `collectWorkspaceEnvContext` 生成的零 I/O `RamulusEnvContext` L0 引导、Profile/Suite 以及多文件 Skill 的 `references/*.md`），并将内置 Skill 自动折叠至 Host 私有会话目录内的零安装 `ramulus-env` 路由器，不污染用户主目录或代码仓库；`buildLibrarySkillCommands`（`src/application/agents/slash-commands.ts`）过滤掉 `source === "builtin"` 的 Skill 以保持 `/` 命令选择器整洁，会话恢复时直接复用已持久化的采用快照。
 
 启用 Hook 必须由操作者对当前目录修订版本显式批准（`Ramulus-Agent` 令牌被严格禁止启用 Hook、修改 `library.settings.update`、运行 Hook 演练或管理原生同步）。一旦命令、事件、匹配器或超时发生变更，Host 会清空全部批准记录。打开会话或发送轮次前，Host 会逐一校验已采用的 Hook 仍具备匹配的定义与生效目标。仅限操作者的 `POST /api/library/hooks/:id/test` 可使用样例 stdin JSON 负载执行有界演练。
 
 Host 对 MCP 凭据仅保存环境变量引用或 Host `SecretVault` 凭据 ID，以及通过回环保护本地代理（`/mcp/proxy/:entryId`）提供的加密 OAuth 2.1/PKCE 令牌。`McpHealthService` 探测 stdio/HTTP/SSE 服务器并缓存工具列表（`GET /api/library/mcp/health`、`POST /api/library/mcp/check`）。健康报告只列出该条目的 MCP OAuth 账号和已配置的请求头账号。探测不会读取 Claude 或 Codex 的原生凭据文件来猜测登录状态。开启后，`McpRouterService` 在 `/mcp/router/*` 聚合共享 MCP 后端，提供双语按需工具发现（`find_tools`、`describe_tool`、`call_tool`）与隔离的 `run_code` 代码模式子进程工作器（`src/application/library/mcp-code-worker.ts`）。`SkillsSourceService` 驱动 Skill 市场发现（`skills.sh` + 精选目录）、GitHub/Git/本地探测安装、带本地编辑漂移保护的 ETag 缓存更新检查，以及便携的 Skill/Profile/Suite 目录导出与导入。
 
-默认情况下，各适配器仅在 Host 数据目录下生成按 Agent 隔离的启动文件，绝不改写工作区文件或用户 Agent 主目录。仅限操作者的全局原生文件端点（`GET /api/library/global-files`、`GET/PUT /api/library/global-files/:executor`、`POST /api/library/global-files/:executor/write-block`）支持对全部 21 个内置外部 Agent 的机器级全局指令文件进行显式查看、编辑（带写入前自动备份）与标记块写入，`GET /api/library/effective` 也会将对应执行器的全局原生指令文件排在工作区文件之前。当操作者显式开启 **Host 原生同步**（`src/application/library/native-sync/`）时，Host 会将全局作用域条目同步至所选外部 Agent 的原生路径，覆盖全部 21 个内置外部 Agent（并配合自定义 ACP Agent 支持；具备写入前滚动备份、所有权账本 `library_native_applied`、冲突保护、干净撤回、Skill 路由器折叠、覆盖指令/含 Goose YAML 的 MCP/含共享 `~/.agents/skills` 的 Skill/Hook/子 Agent 的只读原生资产盘点与导入，以及启动期去重）。历史修订可通过 `GET /api/library/entries/:id/revisions` 读取。
+适配器在 Host 数据目录下暂存会话文件。对已安装的内置适配器，原生同步默认开启，操作者可以全局或按 Agent 关闭。分配资源可能写入全局和项目文件。自定义 ACP 执行器可按其协议能力接收会话资源。账号配置的额外分配仅在会话中生效。原生文件操作限操作者使用，包括 `GET /api/library/global-files`、`GET/PUT /api/library/global-files/:executor` 和 `POST /api/library/global-files/:executor/write-block`。使用 `GET /api/library/effective` 检查预计启动配置，通过 `GET /api/library/entries/:id/revisions` 查看历史。请结合写入记录和冲突状态判断文件是否仍然有效。回执确认了文件操作，运行中的会话可能仍使用旧快照。
+
+项目指令按文件归组。相同分配共用一个区块；内容不同时暂停向共享文件写入，备份后撤回未经修改的托管区块。本地改动需要确认。只有主动开启的工作区会向未注册的同仓库工作树写入。操作者通过 `GET` 和 `POST /api/workspaces/:id/agent-files/write-block` 预览并写入，版本同时绑定文件内容和选中的指令。旧客户端可以新建文件或首次追加区块，替换区块需要最新预览。手动写入原本自动管理的文件后，该文件改由本机管理。
+
+只有操作者可提交 `library.editBatch`。每批先核对修订，再在一次事务中提交。修订过期或条目重复会拒绝整批，已提交的其他批次保留回执。恢复工作区继承时，如果会重新启用全局 Hook，必须确认当前修订。
+
+仅操作者可生成目标 Agent 的项目 MCP 配置片段并预览指令集影响。两种预览均不写文件。确认切换集合时，Host 在命令事务内重新计算预览版本，随后执行文件交付。核实各检出目录时按完整路径、执行器与生效集合匹配交付状态。撤回列表仅含最近一次处理时已确认移除的路径。
 
 便携式跨端 UI 偏好（`user_preferences` 表，服务端强制剥离 Host 策略与本机外观明暗/语言/通知/快捷键/硬件配置）通过 `GET/PATCH/PUT /api/preferences` 以 Host 单调 `revision` 同步，随操作者/设备的 `Snapshot.userPreferences` 下发（对 `Ramulus-Agent` 会话脱敏置为 `null`），并通过 SSE 广播 `preferences.updated`。Host 权威的断线/重启自动恢复策略独立持久化于 `host_kv`（`host.auto_resume`），提供 `GET/PUT /api/host/auto-resume`、随 `Snapshot.autoResumeSettings` 下发（对 Agent/Companion 会话脱敏）并通过 SSE 广播 `host.autoResume.updated`。跨设备持久化通知（`notifications` 表，`src/application/notifications.ts` 中的 `NotificationService`）经由 Host 统一的 `publishNotification()` 管道记录 Agent 审批/提问/完成/失败、Computer/Browser 人工交接、编排门禁/跨 Agent 提问、Companion 消息（遵循 Companion 的 `silent_inbox`/`urgent` 提醒节奏）与失败的计划运行，按 `groupKey` 合并去重，并在对应 Agent、Companion、交接、门禁、提问或计划运行被处理/恢复后自动消解。同时提供 `GET /api/notifications` 与 `POST /api/notifications/{:id/read,read-all,:id/dismiss,clear}`（支持 `agentId`、`companionId`、`scheduleId`、`groupKey`、`groupPrefix` 与 `kinds` 过滤，严格按 `DeviceGrant` 裁权并对 `Ramulus-Agent`/`CompanionTokenPrincipal` 脱敏），通过 `notification.upserted`/`notification.removed`/`notifications.cleared` SSE 事件同步，并统一扇出至本地化零泄露的移动端 APNs/FCM 推送（`src/connections/push.ts`，遵循各设备独立 `device_push_tokens` 语言、`mutedKinds` 与免打扰/勿扰时段规则并自动清理失效令牌）以及云端 Web Push / 邮件告警桥接（`src/connections/cloud-account.ts`）。
 

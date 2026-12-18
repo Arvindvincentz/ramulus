@@ -37,6 +37,7 @@ import {
   isNativeSubagent,
   isRetryableAgentErrorCode,
   type LibraryAdoption,
+  libraryProfileExecutor,
   type ModelSelection,
   type NativeGoal,
   type NativeRef,
@@ -53,6 +54,7 @@ import {
   type StreamDelta,
   sameLibraryHook,
   sanitizeNativeTitle,
+  selectLibraryAccount,
   stripInjectedPromptEnvelopes,
   stripRedundantEditToolInput,
   type ToolOutputChunk,
@@ -380,7 +382,7 @@ export interface AgentRuntimeHooks {
   }) => ResolvedAgentLaunchAuth;
   accountPools?: AccountPoolService;
   effectivePoolIdForAgent?: (agent: Agent) => string | null;
-  prepareLibraryLaunch?: (agent: Agent, adoption: LibraryAdoption) => LibraryAdoption;
+  prepareLibraryLaunch?: (agent: Agent, adoption: LibraryAdoption, profileId?: string) => LibraryAdoption;
   onAgentImported?: (agent: Agent, workspace: Workspace, now: number) => void;
   onTurnStarted?: (agentId: string) => void;
   onTurnFinished?: (agentId: string, turn: Turn) => void;
@@ -1770,10 +1772,15 @@ export class AgentRuntime {
 
   // ── sessions ──
 
-  private hookEnabled(agent: Agent, { id, hook }: LibraryAdoption["hooks"][number]): boolean {
+  private hookEnabled(agent: Agent, { id, hook }: LibraryAdoption["hooks"][number], profileId?: string): boolean {
     const entry = this.repo.libraryEntry(id);
     if (!entry) return false;
-    const target = resolveLibraryTarget(entry, agent.workspaceId, agent.executor);
+    let target = resolveLibraryTarget(entry, agent.workspaceId, agent.executor);
+    if (!target.enabled && entry.targets.some((t) => t.executor.startsWith("@profile/"))) {
+      const profile = profileId ?? this.agentHooks?.launchAuthForAgent?.(agent, null).resolvedProfileId;
+      if (profile)
+        target = resolveLibraryTarget(entry, agent.workspaceId, libraryProfileExecutor(agent.executor, profile));
+    }
     if (!target.enabled) return false;
     const { resource } = resolveEntryResource(this.repo, entry, target);
     return resource.kind === "hook" && sameLibraryHook(hook, resource);
@@ -1784,21 +1791,28 @@ export class AgentRuntime {
     if (!ws) throw new RuntimeError("not_found", "Agent workspace not found");
     if (ws.unavailable) throw new RuntimeError("workspace_unavailable", ws.unavailable);
     const rawAdoption = this.repo.libraryAdoption(agent.id);
+    // Select the account once, including a pool lease, before resolving its extra resources.
+    const accountAuth = rawAdoption?.accountAdditions
+      ? this.agentHooks?.launchAuthForAgent?.(agent, rawAdoption)
+      : undefined;
+    const profileId = accountAuth?.resolvedProfileId;
+    const selected = rawAdoption ? selectLibraryAccount(rawAdoption, profileId) : null;
     const adoption =
-      rawAdoption && this.agentHooks?.prepareLibraryLaunch
-        ? this.agentHooks.prepareLibraryLaunch(agent, rawAdoption)
-        : rawAdoption;
-    const hooks = adoption?.hooks.filter((hook) => this.hookEnabled(agent, hook)) ?? [];
+      selected && this.agentHooks?.prepareLibraryLaunch
+        ? this.agentHooks.prepareLibraryLaunch(agent, selected, profileId)
+        : selected;
+    const hooks = adoption?.hooks.filter((hook) => this.hookEnabled(agent, hook, profileId)) ?? [];
     if (adoption && !this.libraryRoot)
       throw new RuntimeError("library_configuration", "Host Library directory is not configured");
     const gitCommonDir = ws.git?.gitCommonDir;
     const writableRoots = gitCommonDir && ws.worktree ? [gitCommonDir] : undefined;
     const agentEnv = this.agentHooks?.envForAgent?.(agent.id) ?? {};
-    const authLaunch = this.agentHooks?.launchAuthForAgent?.(agent, adoption) ?? {
-      env: {},
-      extraArgs: [],
-      binaryOverride: null,
-    };
+    const authLaunch = accountAuth ??
+      this.agentHooks?.launchAuthForAgent?.(agent, adoption) ?? {
+        env: {},
+        extraArgs: [],
+        binaryOverride: null,
+      };
     const mergedEnv = { ...authLaunch.env, ...agentEnv };
     const turnOrigin = this.runs.get(agent.id)?.turn?.turn.origin;
     return {

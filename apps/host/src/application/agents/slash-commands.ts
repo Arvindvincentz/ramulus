@@ -16,6 +16,7 @@ import {
   type SlashCommandCatalog,
   SlashCommand as SlashCommandSchema,
   type SlashCommandsStreamEvent,
+  selectLibraryAccount,
 } from "@ramulus/core";
 import { resolveSafeTempDir } from "@ramulus/host-service/shell-env";
 import { z } from "zod";
@@ -389,9 +390,10 @@ export class SlashCommandCatalogService {
     executor: ExecutorId,
     authBindingOverride: Agent["authBindingOverride"] | null | undefined,
     adoption: LibraryAdoption,
+    poolLease?: Agent["poolLease"],
   ) {
     const auth = this.#authResolver.resolveForTarget(
-      { workspaceId, executor, authBindingOverride: authBindingOverride ?? null },
+      { workspaceId, executor, authBindingOverride: authBindingOverride ?? null, poolLease: poolLease ?? null },
       adoption,
     );
     const authKey = createHash("sha256")
@@ -401,6 +403,7 @@ export class SlashCommandCatalogService {
           args: auth.extraArgs,
           // Profiles can share env names and differ in every value. Persist only the digest.
           target: authBindingOverride ?? null,
+          account: auth.resolvedTargetKey,
           env: Object.keys(auth.env)
             .sort()
             .map((key) => [key, auth.env[key]]),
@@ -502,13 +505,20 @@ export class SlashCommandCatalogService {
     const now = this.#now();
     const execInfo = this.#executors.info(agent.executor);
     const settings = this.#repo.librarySettings();
-    const adoption =
+    const snapshot =
       this.#repo.libraryAdoption(agent.id) ??
       adoptLibrary(this.#repo.library(), agent.workspaceId, agent.executor, {
         activeInstructionSetId: settings.activeInstructionSetId,
         resolveRevision: (entryId, rev) => this.#repo.libraryEntryRevision(entryId, rev),
       });
-    const { authKey } = this.#computeAuthKey(agent.workspaceId, agent.executor, agent.authBindingOverride, adoption);
+    const { auth, authKey } = this.#computeAuthKey(
+      agent.workspaceId,
+      agent.executor,
+      agent.authBindingOverride,
+      snapshot,
+      agent.poolLease,
+    );
+    const adoption = selectLibraryAccount(snapshot, auth.resolvedProfileId);
     const digest = adoptionDigest(adoption);
     if (this.#liveByAgent.has(agent.id)) {
       this.#liveByAgent.delete(agent.id);
@@ -556,7 +566,7 @@ export class SlashCommandCatalogService {
     const execInfo = this.#executors.info(executor);
     const agent = agentId ? this.#repo.agent(agentId) : null;
     const settings = this.#repo.librarySettings();
-    const adoption =
+    const snapshot =
       (agent ? this.#repo.libraryAdoption(agent.id) : null) ??
       adoptLibrary(this.#repo.library(), workspaceId, executor, {
         activeInstructionSetId: settings.activeInstructionSetId,
@@ -564,7 +574,14 @@ export class SlashCommandCatalogService {
       });
     const now = this.#now();
 
-    const { auth, authKey } = this.#computeAuthKey(workspaceId, executor, agent?.authBindingOverride, adoption);
+    const { auth, authKey } = this.#computeAuthKey(
+      workspaceId,
+      executor,
+      agent?.authBindingOverride,
+      snapshot,
+      agent?.poolLease,
+    );
+    const adoption = selectLibraryAccount(snapshot, auth.resolvedProfileId);
     const digest = adoptionDigest(adoption);
     const exactCatalog = (): SlashCommandCatalog | null => {
       const live = agentId && this.#liveByAgent.get(agentId);

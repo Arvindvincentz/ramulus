@@ -389,6 +389,43 @@ export const LibraryTarget = z.object({
 });
 export type LibraryTarget = z.infer<typeof LibraryTarget>;
 
+/** Profile addresses are session-only. Older Hosts see an opaque target, never the parent executor. */
+export function libraryProfileExecutor(executor: string, profileId: string): string {
+  return `@profile/${encodeURIComponent(executor)}/${encodeURIComponent(profileId)}`;
+}
+
+export function libraryProfileAddress(id: string): { executor: string; profileId: string } | null {
+  if (!id.startsWith("@profile/")) return null;
+  const parts = id.split("/");
+  if (parts.length !== 3 || !parts[1] || !parts[2]) return null;
+  try {
+    return { executor: decodeURIComponent(parts[1]), profileId: decodeURIComponent(parts[2]) };
+  } catch {
+    return null;
+  }
+}
+
+/** Shared optimistic and committed projection. An untouched slot keeps its revision pin. */
+export function changeLibraryTarget(
+  targets: LibraryTarget[],
+  target: LibraryTarget,
+  enabled: boolean,
+  inherit = false,
+): LibraryTarget[] {
+  const { workspaceId, executor, pinnedRevision } = target;
+  const rest = targets.filter((t) => t.executor !== executor || t.workspaceId !== workspaceId);
+  const globalOn = rest.some((t) => t.executor === executor && t.workspaceId === null && t.mode !== "disable");
+  const next = { workspaceId, executor, ...(pinnedRevision !== undefined ? { pinnedRevision } : {}) };
+  if (workspaceId === null) {
+    return enabled
+      ? [...rest, next]
+      : rest.filter((t) => !(t.workspaceId !== null && t.executor === executor && t.mode === "disable"));
+  }
+  if (inherit) return rest;
+  if (enabled) return globalOn && !pinnedRevision ? rest : [...rest, next];
+  return globalOn ? [...rest, { executor, workspaceId, mode: "disable" }] : rest;
+}
+
 export const LibraryEntry = z.object({
   id: Id,
   revision: z.number().int().positive(),
@@ -416,12 +453,52 @@ export const LibraryEntry = z.object({
 });
 export type LibraryEntry = z.infer<typeof LibraryEntry>;
 
+export const LibraryBatchChange = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("disabled"), value: z.boolean() }),
+  z.object({ kind: z.literal("offHere"), value: z.boolean() }),
+  z.object({ kind: z.literal("group"), value: z.string().trim().min(1).max(128).nullable() }),
+]);
+export type LibraryBatchChange = z.infer<typeof LibraryBatchChange>;
+
+/** Project a single metadata edit. The Host adds revision/time only for changed entries. */
+export function editLibraryEntry(entry: LibraryEntry, change: LibraryBatchChange): LibraryEntry {
+  if (change.kind === "group") {
+    if ((entry.group ?? null) === change.value) return entry;
+    const { group: _group, ...rest } = entry;
+    return change.value === null ? rest : { ...rest, group: change.value };
+  }
+  if (Boolean(entry[change.kind]) === change.value) return entry;
+  const next = { ...entry };
+  if (change.value) next[change.kind] = true;
+  else delete next[change.kind];
+  return next;
+}
+
 /** Start and resume use the immutable resources adopted when the Agent was created. */
-export const LibraryAdoption = z.object({
+const LibraryPayload = z.object({
+  /** Profiles projected as process-scoped native subagents when enabled and supported. */
+  subagents: z
+    .array(
+      z.object({
+        name: slug,
+        description: z.string(),
+        text: z.string(),
+        model: z.string().nullable().optional(),
+        effort: z.string().nullable().optional(),
+        skills: z.array(slug).optional(),
+        mcpServers: z.array(z.string()).optional(),
+      }),
+    )
+    .optional(),
+
   instructions: z.string(),
   skills: z.array(LibrarySkill),
   servers: z.array(z.object({ name: z.string(), server: LibraryMcp })),
   hooks: z.array(z.object({ id: Id, hook: LibraryHook })).default([]),
+});
+export const LibraryAdoption = LibraryPayload.extend({
+  /** Frozen, additive, isolated-account resources. Removed before passing data to any adapter. */
+  accountAdditions: z.array(LibraryPayload.extend({ profileId: Id })).optional(),
   /** Compact scenario-tailored L0 Environment Guidance header. */
   l0Bootstrap: z.string().optional(),
   /** Launch instructions supplied by the workflow, retained when refreshing adoption. */
@@ -449,20 +526,6 @@ export const LibraryAdoption = z.object({
     })
     .nullable()
     .optional(),
-  /** Profiles projected as process-scoped native subagents when enabled and supported. */
-  subagents: z
-    .array(
-      z.object({
-        name: slug,
-        description: z.string(),
-        text: z.string(),
-        model: z.string().nullable().optional(),
-        effort: z.string().nullable().optional(),
-        skills: z.array(slug).optional(),
-        mcpServers: z.array(z.string()).optional(),
-      }),
-    )
-    .optional(),
   /** Whether Skill Router should fold eligible skills into a single index skill during launch. */
   skillRouter: z
     .object({
@@ -480,6 +543,26 @@ export const LibraryAdoption = z.object({
   guidanceScenario: GuidanceScenario.default("default"),
 });
 export type LibraryAdoption = z.infer<typeof LibraryAdoption>;
+
+export function selectLibraryAccount(snapshot: LibraryAdoption, profileId?: string): LibraryAdoption {
+  if (!snapshot.accountAdditions) return snapshot;
+  const { accountAdditions, ...base } = snapshot;
+  const extra = accountAdditions.find((x) => x.profileId === profileId);
+  if (!extra) return base;
+  const merge = <T extends { name: string }>(left: T[], right: T[]) => [
+    ...left,
+    ...right.filter((item) => !left.some((x) => x.name === item.name)),
+  ];
+  const subagents = merge(base.subagents ?? [], extra.subagents ?? []);
+  return {
+    ...base,
+    skills: merge(base.skills, extra.skills),
+    instructions: [base.instructions, extra.instructions].filter(Boolean).join("\n\n"),
+    servers: merge(base.servers, extra.servers),
+    hooks: [...base.hooks, ...extra.hooks],
+    ...(subagents.length ? { subagents } : {}),
+  };
+}
 export type LibraryLaunch = LibraryAdoption & { directory: string };
 
 export interface EffectiveTargetResolution {
@@ -516,6 +599,7 @@ export function resolveLibraryTarget(
 }
 
 export interface AdoptLibraryOptions {
+  accountTargets?: boolean;
   /** Active instruction set ID (default: "default"). Instructions in other sets are skipped. */
   activeInstructionSetId?: string;
   /** Optional historical revision lookup for pinnedRevision > 0 targets. */
@@ -529,6 +613,41 @@ export function adoptLibrary(
   options: AdoptLibraryOptions = {},
 ): LibraryAdoption {
   const activeSetId = options.activeInstructionSetId ?? "default";
+  const additions = new Map<string, LibraryEntry[]>();
+  if (options.accountTargets !== false) {
+    for (const entry of entries) {
+      if (
+        !entry.targets.some((t) => t.executor.startsWith("@profile/")) ||
+        resolveLibraryTarget(entry, workspaceId, executor).enabled
+      )
+        continue;
+      const ids = new Set(entry.targets.map((t) => t.executor));
+      for (const id of ids) {
+        const address = libraryProfileAddress(id);
+        if (address?.executor !== executor || !resolveLibraryTarget(entry, workspaceId, id).enabled) continue;
+        const list = additions.get(address.profileId) ?? [];
+        list.push({
+          ...entry,
+          targets: entry.targets.filter((t) => t.executor === id).map((t) => ({ ...t, executor })),
+        });
+        additions.set(address.profileId, list);
+      }
+    }
+  }
+  const accountAdditions = Array.from(additions, ([profileId, items]) => {
+    const { skills, servers, hooks, subagents, instructions } = adoptLibrary(items, workspaceId, executor, {
+      ...options,
+      accountTargets: false,
+    });
+    return {
+      profileId,
+      skills,
+      hooks,
+      instructions,
+      subagents,
+      servers: servers.map(({ name, server }) => ({ name, server: { ...server, routerPolicy: "direct" as const } })),
+    };
+  });
   const resolvedPairs: Array<{ entry: LibraryEntry; resource: LibraryResource }> = [];
   for (const entry of entries) {
     const res = resolveLibraryTarget(entry, workspaceId, executor);
@@ -608,6 +727,7 @@ export function adoptLibrary(
 
   return {
     instructions,
+    ...(accountAdditions.length ? { accountAdditions } : {}),
     skills,
     hooks: resolvedPairs.flatMap(({ entry, resource }) =>
       resource.kind === "hook" ? [{ id: entry.id, hook: resource }] : [],

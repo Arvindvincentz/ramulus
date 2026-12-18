@@ -1,7 +1,9 @@
 import { newCommandId } from "@ramulus/client";
 import {
   type CommandOf,
+  changeLibraryTarget,
   DEFAULT_LIBRARY_SETTINGS,
+  EXECUTOR_DISPLAY_ORDER,
   type ExecutorId,
   type LibraryEntry,
   type LibraryExecutor,
@@ -9,24 +11,30 @@ import {
   type LibrarySettings,
   type LibrarySyncKind,
   libraryNativeHookEvent,
+  libraryProfileAddress,
   type NativeInventorySource,
   type NativeSyncStatus,
-  PRIMARY_LIBRARY_EXECUTORS,
   resolveLibraryTarget,
 } from "@ramulus/core";
 import type { MessageKey } from "@ramulus/i18n";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useMemo, useRef, useState } from "react";
+import { formatUserError } from "../../errors.ts";
 import { runCommand, useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
-import { ExecLogo, Icon, type IconName, syncCustomExecutorIcons } from "../../icons.tsx";
+import { ExecLogo, Icon, type IconName } from "../../icons.tsx";
 import { copyClientText } from "../../platform-io.ts";
 import { useFormTier, useShell } from "../../shell/context.ts";
 import { useUi } from "../../state/ui-store.ts";
 import { usePanelVisible } from "../../ui/KeepAlivePanels.tsx";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
 import { useSlidingThumb } from "../../ui/use-sliding-thumb.ts";
+import { type Assignment, AssignmentQueue } from "./assignments.ts";
 import { extractGitHubOwner, type LibraryItemIconProps } from "./LibraryItemIcon.tsx";
+import { TargetPicker, type TargetPickerOption } from "./TargetPicker.tsx";
+import { useTargetCatalog } from "./TargetSelection.tsx";
+import { inheritsParentTarget, readsSharedSkill, targetDetails } from "./target-catalog.ts";
 
+export { useTargetExecutors } from "./TargetSelection.tsx";
 export const SECTIONS = [
   {
     id: "skills",
@@ -53,6 +61,33 @@ export const SECTIONS = [
     shortTitleKey: "library.section.short.instructions",
     leadKey: "library.lead.instructions",
     kind: "instruction",
+    group: "assets",
+  },
+  {
+    id: "command",
+    icon: "term",
+    titleKey: "library.assets.command",
+    shortTitleKey: "library.assets.command",
+    leadKey: "library.assets.commandHelp",
+    kind: null,
+    group: "assets",
+  },
+  {
+    id: "rule",
+    icon: "read",
+    titleKey: "library.assets.rule",
+    shortTitleKey: "library.assets.rule",
+    leadKey: "library.assets.ruleHelp",
+    kind: null,
+    group: "assets",
+  },
+  {
+    id: "environment",
+    icon: "sliders",
+    titleKey: "library.assets.environment",
+    shortTitleKey: "library.assets.environment",
+    leadKey: "library.assets.environmentHelp",
+    kind: null,
     group: "assets",
   },
   {
@@ -135,32 +170,7 @@ export type NativeStatusSummary = {
   full?: NativeSyncStatus | null;
 };
 
-export const ALL_EXTERNAL_EXECUTORS: readonly ExecutorId[] = [
-  "codex",
-  "claude",
-  "opencode",
-  "gemini",
-  "pi",
-  "copilot",
-  "kiro",
-  "kimi",
-  "codebuddy",
-  "hermes",
-  "cline",
-  "grok",
-  "qoder",
-  "goose",
-  "omp",
-  "deepseek-harness",
-  "kilo",
-  "factory-droid",
-  "minimax-code",
-  "devin",
-  "agy",
-];
-
-export const ALL_LIBRARY_EXECUTORS: readonly ExecutorId[] = [...ALL_EXTERNAL_EXECUTORS];
-
+export const ALL_LIBRARY_EXECUTORS = EXECUTOR_DISPLAY_ORDER;
 export const EXECUTOR_NAMES: Record<string, string> = {
   ramulus: "Ramulus",
   codex: "Codex",
@@ -191,11 +201,14 @@ export type LibraryMutationCommand = CommandOf<
   | "library.update"
   | "library.remove"
   | "library.removeBatch"
+  | "library.editBatch"
   | "library.setDisabled"
   | "library.setOffHere"
   | "library.target"
+  | "library.assign"
   | "library.targetBatch"
   | "library.settings.update"
+  | "library.switchInstructionSet"
 >;
 
 export function useRawLibrarySectionId(): string {
@@ -232,10 +245,10 @@ export function useLibraryScope() {
     () =>
       isGlobal
         ? (available.find((w) => w.id === activeWs) ?? available[0] ?? null)
-        : (available.find((w) => w.id === scopeValue) ?? available[0] ?? null),
+        : (available.find((w) => w.id === scopeValue) ?? null),
     [available, activeWs, isGlobal, scopeValue],
   );
-  const scopeWorkspaceId: string | null = isGlobal ? null : (workspace?.id ?? null);
+  const scopeWorkspaceId: string | null = isGlobal ? null : scopeValue;
 
   const setScope = (next: string) => {
     api.ui.getState().set((state) => ({
@@ -248,7 +261,7 @@ export function useLibraryScope() {
   };
 
   return {
-    scopeValue: isGlobal ? "global" : (workspace?.id ?? "global"),
+    scopeValue,
     isGlobal,
     scopeWorkspaceId,
     workspace,
@@ -256,102 +269,6 @@ export function useLibraryScope() {
     projects,
     setScope,
   };
-}
-
-export function useLibraryViewMode(): ["item" | "agent", (mode: "item" | "agent") => void] {
-  const api = useShell();
-  const mode = useUi((state) => (state.filter["library:view"] === "agent" ? "agent" : "item"));
-  const setMode = (next: "item" | "agent") => {
-    api.ui.getState().set((state) => ({ filter: { ...state.filter, "library:view": next } }));
-  };
-  return [mode, setMode];
-}
-
-const DEFAULT_CHIP_ORDER: readonly ExecutorId[] = [
-  "claude",
-  "codex",
-  "opencode",
-  "gemini",
-  "pi",
-  "grok",
-  "agy",
-  "copilot",
-  "kiro",
-  "kimi",
-  "codebuddy",
-  "hermes",
-  "cline",
-  "goose",
-  "omp",
-  "qoder",
-  "deepseek-harness",
-  "kilo",
-  "factory-droid",
-  "minimax-code",
-  "devin",
-];
-
-const DEFAULT_MAX_CHIPS = 5;
-
-function rawLibraryExecutorId(id: string): ExecutorId {
-  const sep = id.indexOf("~");
-  if (sep < 0) return id as ExecutorId;
-  try {
-    return decodeURIComponent(id.slice(sep + 1)) as ExecutorId;
-  } catch {
-    return id.slice(sep + 1) as ExecutorId;
-  }
-}
-
-export function useTargetExecutors(showAll: boolean, nativeStatus?: NativeSyncStatus | null) {
-  const executors = useHostTree((state) => state.executors);
-  useEffect(() => {
-    syncCustomExecutorIcons(executors);
-  }, [executors]);
-  return useMemo(() => {
-    const knownSet = new Set<string>(ALL_LIBRARY_EXECUTORS);
-    const customIds: ExecutorId[] = [];
-    const seenCustom = new Set<string>();
-    for (const ex of executors) {
-      if (ex.kind !== "external") continue;
-      const rawId = rawLibraryExecutorId(ex.id);
-      if (!knownSet.has(rawId) && !seenCustom.has(rawId)) {
-        seenCustom.add(rawId);
-        customIds.push(rawId);
-      }
-    }
-    if (showAll) return [...ALL_LIBRARY_EXECUTORS, ...customIds];
-    const installedSet = new Set<ExecutorId>();
-    if (nativeStatus?.executors.length) {
-      for (const ex of nativeStatus.executors) {
-        if (ex.installed || ex.enabled) installedSet.add(ex.executor);
-      }
-    }
-    for (const ex of executors) {
-      const rawId = rawLibraryExecutorId(ex.id);
-      const isCustom = !knownSet.has(rawId) || ex.manifest?.category === "custom" || ex.manifest?.tier === "custom";
-      if (
-        ex.kind === "external" &&
-        (ex.readiness.status === "ready" || (isCustom && ex.readiness.status !== "not-installed"))
-      ) {
-        installedSet.add(rawId);
-      }
-    }
-    const out: ExecutorId[] = [];
-    for (const candidate of [...DEFAULT_CHIP_ORDER, ...customIds]) {
-      if (out.length >= DEFAULT_MAX_CHIPS) break;
-      if (installedSet.has(candidate) && !out.includes(candidate)) {
-        out.push(candidate);
-      }
-    }
-    if (out.length === 0) {
-      for (const fallback of PRIMARY_LIBRARY_EXECUTORS) {
-        if (out.length >= DEFAULT_MAX_CHIPS) break;
-        if (!out.includes(fallback)) out.push(fallback);
-      }
-    }
-    return out;
-  }, [executors, nativeStatus, showAll]);
 }
 
 export function estimateTokens(text: string): number {
@@ -371,24 +288,59 @@ export function useLibraryMutation(workspaceId?: string | null) {
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set());
   const [problem, setProblem] = useState<{ message: string; unresolved: LibraryMutationCommand | null } | null>(null);
 
-  const perform = async (command: LibraryMutationCommand) => {
+  const queues = useRef(new Map<string, AssignmentQueue>());
+  const [intents, setIntents] = useState(new Map<string, Map<string, Assignment>>());
+  const unresolved = useRef<LibraryMutationCommand | null>(null);
+  const perform = async (
+    command: LibraryMutationCommand,
+    onAccepted?: (result: Record<string, string> | null) => void,
+  ) => {
     if (inFlight.current || !live || (problem?.unresolved && problem.unresolved !== command)) return false;
     inFlight.current = true;
     setBusy(true);
-    const result = await runCommand(host, command.type, command, command.commandId);
+    // Query the original owning Host first. If no receipt exists, only the same
+    // command ID and payload are safe to submit again.
+    let receipt = null;
+    if (unresolved.current === command && host.recoverReceipt) {
+      try {
+        receipt = await host.recoverReceipt(command);
+      } catch (error) {
+        setProblem({ message: formatUserError(error), unresolved: command });
+        setBusy(false);
+        inFlight.current = false;
+        return false;
+      }
+    }
+    const result = receipt
+      ? {
+          receipt,
+          transportUnknown: false,
+          error: receipt.status === "rejected" ? formatUserError(receipt.error ?? receipt.status) : null,
+        }
+      : await runCommand(host, command.type, command, command.commandId);
     inFlight.current = false;
+    unresolved.current = result.transportUnknown ? command : null;
     setBusy(false);
     setProblem(result.error ? { message: result.error, unresolved: result.transportUnknown ? command : null } : null);
-    return result.receipt?.status === "accepted";
+    if (result.receipt?.status !== "accepted") return false;
+    onAccepted?.(result.receipt.result);
+    return true;
   };
 
   const performItem = async (itemKey: string, command: LibraryMutationCommand) => {
-    if (inFlightKeys.current.has(itemKey) || !live || problem?.unresolved) return false;
+    if (inFlightKeys.current.has(itemKey) || !live || unresolved.current) return false;
     inFlightKeys.current.add(itemKey);
     setPendingKeys((prev) => new Set(prev).add(itemKey));
     try {
       const result = await runCommand(host, command.type, command, command.commandId);
-      setProblem(result.error ? { message: result.error, unresolved: result.transportUnknown ? command : null } : null);
+      if (result.transportUnknown) unresolved.current = command;
+      setProblem((current) =>
+        current?.unresolved
+          ? current
+          : result.error
+            ? { message: result.error, unresolved: result.transportUnknown ? command : null }
+            : null,
+      );
       return result.receipt?.status === "accepted";
     } finally {
       inFlightKeys.current.delete(itemKey);
@@ -400,15 +352,91 @@ export function useLibraryMutation(workspaceId?: string | null) {
     }
   };
 
-  return { busy, pendingKeys, live, problem, perform, performItem, locked: busy || !live || !!problem?.unresolved };
+  const rowKey = (entryId: string) => JSON.stringify([workspaceId ?? null, entryId]);
+  const assign = (entryId: string, changes: Assignment[], atomic: boolean) => {
+    if (!changes.length || !live || unresolved.current) return;
+    const key = rowKey(entryId);
+    setIntents((prev) => {
+      const row = new Map(prev.get(key));
+      for (const change of changes) row.set(change.executor, change);
+      return new Map(prev).set(key, row);
+    });
+    let queue = queues.current.get(key);
+    if (!queue) {
+      queue = new AssignmentQueue(
+        async (batch) => {
+          if (atomic && batch.length > 1)
+            return performItem(key, {
+              type: "library.assign",
+              commandId: newCommandId(),
+              entryId,
+              workspaceId: workspaceId ?? null,
+              changes: batch,
+            });
+          for (const change of batch) {
+            if (
+              !(await performItem(key, {
+                type: "library.target",
+                commandId: newCommandId(),
+                entryId,
+                target: { workspaceId: workspaceId ?? null, executor: change.executor },
+                enabled: change.enabled,
+                ...(change.inherit ? { inherit: true } : {}),
+              }))
+            )
+              return false;
+          }
+          return true;
+        },
+        () => {
+          queues.current.delete(key);
+          setIntents((prev) => {
+            const next = new Map(prev);
+            next.delete(key);
+            return next;
+          });
+        },
+      );
+      queues.current.set(key, queue);
+    }
+    return queue.push(changes);
+  };
+  const projected = (entry: LibraryEntry) => {
+    const row = intents.get(rowKey(entry.id));
+    if (!row) return entry;
+    let targets = entry.targets;
+    for (const change of row.values())
+      targets = changeLibraryTarget(
+        targets,
+        { workspaceId: workspaceId ?? null, executor: change.executor },
+        change.enabled,
+        change.inherit,
+      );
+    return { ...entry, targets };
+  };
+  return {
+    assign,
+    projected,
+    intentsFor: (id: string) => intents.get(rowKey(id)),
+    busy,
+    pendingKeys,
+    live,
+    problem,
+    clearRejected: () => setProblem((prev) => (prev?.unresolved ? prev : null)),
+    perform,
+    performItem,
+    locked: busy || !live || !!problem?.unresolved,
+  };
 }
 
 export function LibraryError({
   mutation,
   done,
+  onRecovered,
 }: {
   mutation: ReturnType<typeof useLibraryMutation>;
   done?: () => void;
+  onRecovered?: (result: Record<string, string> | null) => void;
 }) {
   const t = useT();
   const problem = mutation.problem;
@@ -422,7 +450,7 @@ export function LibraryError({
           className="btn sm"
           disabled={!mutation.live || mutation.busy}
           onClick={async () => {
-            if (problem.unresolved && (await mutation.perform(problem.unresolved))) done?.();
+            if (problem.unresolved && (await mutation.perform(problem.unresolved, onRecovered))) done?.();
           }}
         >
           {t("library.checkResult")}
@@ -439,9 +467,13 @@ export async function confirmHookEnable(
   entry: LibraryEntry,
   executor: ExecutorId,
   workspaceName: string | null,
+  label?: string,
 ): Promise<boolean> {
   if (entry.resource.kind !== "hook") return true;
-  const nativeEvent = libraryNativeHookEvent(executor, entry.resource.event);
+  const nativeEvent = libraryNativeHookEvent(
+    libraryProfileAddress(executor)?.executor ?? executor,
+    entry.resource.event,
+  );
   if (!nativeEvent) return false;
   return overlays.confirm({
     title: t("library.hook.confirmTitle"),
@@ -450,10 +482,10 @@ export async function confirmHookEnable(
         <p>
           {workspaceName
             ? t("library.hook.confirmBody", {
-                agent: EXECUTOR_NAMES[executor] ?? executor,
+                agent: label ?? EXECUTOR_NAMES[executor] ?? executor,
                 workspace: workspaceName,
               })
-            : t("library.hook.confirmGlobalBody", { agent: EXECUTOR_NAMES[executor] ?? executor })}
+            : t("library.hook.confirmGlobalBody", { agent: label ?? EXECUTOR_NAMES[executor] ?? executor })}
         </p>
         <p>
           {nativeEvent} · {t("library.hook.seconds", { seconds: entry.resource.timeout })}
@@ -661,6 +693,8 @@ export function TargetChipMatrix({
   targetExecutors,
   mutation,
   onToggleTarget,
+  onBatchRow,
+  onReview,
   nativeStatus,
   sharedSkillsDir,
   compact,
@@ -672,117 +706,163 @@ export function TargetChipMatrix({
   mutation: ReturnType<typeof useLibraryMutation>;
   onToggleTarget: (entry: LibraryEntry, executor: LibraryExecutor, nextEnabled: boolean, inherit?: boolean) => void;
   onBatchRow?: ((enabled: boolean) => void) | undefined;
+  onReview?: (() => void) | undefined;
   nativeStatus?: NativeSyncStatus | null | undefined;
   sharedSkillsDir?: boolean | undefined;
   compact?: boolean;
 }) {
   const t = useT();
-  const hostExecutors = useHostTree((state) => state.executors);
-  const dynamicNames = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const ex of hostExecutors) {
-      map.set(rawLibraryExecutorId(ex.id), ex.name);
-    }
-    return map;
-  }, [hostExecutors]);
-  const statusMap = useMemo(() => new Map((nativeStatus?.executors ?? []).map((e) => [e.executor, e])), [nativeStatus]);
-  const entryInactive = Boolean(entry.disabled || entry.offHere);
-
-  // Filter out "gone" agents unless this entry still holds an active target for them
-  const visibleExecutors = useMemo(
-    () =>
-      targetExecutors.filter((ex) => {
-        const info = statusMap.get(ex);
-        if (info?.gone) {
-          return resolveLibraryTarget(entry, scopeWorkspaceId, ex).enabled;
-        }
-        return true;
-      }),
-    [entry, scopeWorkspaceId, statusMap, targetExecutors],
-  );
-
+  const api = useShell();
+  const agents = useTargetCatalog(nativeStatus, scopeWorkspaceId);
+  const current = mutation.projected?.(entry) ?? entry;
+  const pending = mutation.intentsFor?.(entry.id);
+  // Historical assignments are removable only on their own resource.
+  const rowTargets = new Set(targetExecutors);
+  for (const { executor } of current.targets)
+    if (resolveLibraryTarget(current, scopeWorkspaceId, executor).enabled) rowTargets.add(executor);
+  const options: TargetPickerOption[] = Array.from(rowTargets, (executor) => {
+    const agent = agents.get(executor);
+    const res = resolveLibraryTarget(current, scopeWorkspaceId, executor);
+    const details = targetDetails(t, agent, entry.resource, scopeWorkspaceId, nativeStatus, current);
+    const shared = readsSharedSkill(current, agent, sharedSkillsDir, scopeWorkspaceId);
+    const via = shared ? "shared" : inheritsParentTarget(current, agent, scopeWorkspaceId) ? "parent" : undefined;
+    const state =
+      scopeWorkspaceId === null
+        ? undefined
+        : res.source === "workspace-disabled"
+          ? "override-off"
+          : res.source === "workspace"
+            ? "override-on"
+            : res.source === "global"
+              ? "inherited"
+              : undefined;
+    return {
+      ...details,
+      executor,
+      label: agent?.name ?? EXECUTOR_NAMES[executor] ?? executor,
+      enabled: res.enabled,
+      via,
+      path:
+        shared && !details.problem
+          ? readsSharedSkill(current, agent, sharedSkillsDir)
+            ? nativeStatus?.sharedSkillsDir
+            : undefined
+          : details.path,
+      state,
+      pending: pending?.has(executor) || mutation.pendingKeys.has(`${entry.id}:${executor}`),
+      hint: [
+        scopeWorkspaceId && workspaceName,
+        scopeWorkspaceId === null && res.enabled && t("library.delivery.direct"),
+        details.hint,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    };
+  });
+  const batch =
+    onBatchRow ??
+    ((enabled: boolean) =>
+      void mutation.assign(
+        entry.id,
+        options
+          .filter((o) => o.enabled !== enabled && (!enabled || !o.reason))
+          .map((o) => ({ executor: o.executor, enabled })),
+        !!nativeStatus?.supportsAssignment,
+      ));
   return (
-    <fieldset
-      className={`library-targets${compact ? " is-compact" : ""}`}
-      aria-label={t("library.targets", { name: entry.resource.name })}
-    >
-      {visibleExecutors.map((executor) => {
-        const resolved = resolveLibraryTarget(entry, scopeWorkspaceId, executor);
-        const label = EXECUTOR_NAMES[executor] ?? dynamicNames.get(executor) ?? executor;
-        const info = statusMap.get(executor);
-        const isGone = Boolean(info?.gone);
-        const isSharedSkill = Boolean(sharedSkillsDir && entry.resource.kind === "skill" && info?.readsSharedSkills);
-        const reason =
-          entry.resource.kind === "hook" && !libraryNativeHookEvent(executor, entry.resource.event)
-            ? t("library.hook.unsupported")
-            : null;
-        const chipKey = `${entry.id}:${executor}`;
-        const chipPending = mutation.pendingKeys.has(chipKey);
+    <TargetPicker
+      resourceRow
+      label={t("library.targets", { name: entry.resource.name })}
+      disabled={mutation.locked || entry.disabled || entry.offHere}
+      options={options}
+      compact={compact}
+      disabledReason={entry.disabled || entry.offHere ? t("library.target.pausedHint") : undefined}
+      onReview={onReview}
+      onCopyPath={(path) =>
+        void copyClientText(path, api.platform).then((ok) =>
+          api.overlays.toast(t(ok ? "ws.pathCopied" : "common.copyFailed"), { kind: ok ? "ok" : "err" }),
+        )
+      }
+      onBatch={entry.resource.kind === "hook" ? undefined : batch}
+      onInherit={
+        scopeWorkspaceId === null
+          ? undefined
+          : (id) =>
+              onToggleTarget(
+                entry,
+                id,
+                !!entry.targets.find((x) => x.workspaceId === null && x.executor === id && x.mode !== "disable"),
+                true,
+              )
+      }
+      onToggle={(id, on) => onToggleTarget(entry, id, on)}
+    />
+  );
+}
 
-        // Distinguish Global vs Inherited vs Workspace Override
-        let stateKind: "off" | "on" | "inherited" | "override-off" | "override-on" = "off";
-        const statusWord = resolved.enabled ? t("library.target.enabled") : t("library.target.disabled");
-        let stateHint = `${label} · ${statusWord}`;
-        if (scopeWorkspaceId === null) {
-          stateKind = resolved.enabled ? "on" : "off";
-        } else if (resolved.source === "global" && resolved.enabled) {
-          stateKind = "inherited";
-          stateHint = `${label} · ${t("library.scope.inheritedOn")}`;
-        } else if (resolved.source === "workspace-disabled") {
-          stateKind = "override-off";
-          stateHint = `${label} · ${t("library.scope.overrideOff")}${workspaceName ? ` (${workspaceName})` : ""}`;
-        } else if (resolved.source === "workspace" && resolved.enabled) {
-          stateKind = "override-on";
-          stateHint = `${label} · ${t("library.scope.overrideOn")}${workspaceName ? ` (${workspaceName})` : ""}`;
+export function LibraryScopeButton({
+  scope,
+  compactLabel,
+  showScopeGlobal = true,
+}: {
+  scope: ReturnType<typeof useLibraryScope>;
+  compactLabel?: boolean;
+  showScopeGlobal?: boolean;
+}) {
+  const t = useT();
+  const overlays = useOverlays();
+  const showingGlobal = showScopeGlobal && scope.isGlobal;
+  const activeWs = scope.workspace;
+  const activeProjectName = activeWs ? (scope.projects.find((p) => p.id === activeWs.projectId)?.name ?? "") : "";
+  const triggerLabel = showingGlobal
+    ? t("library.scope.global")
+    : activeWs
+      ? activeProjectName
+        ? `${activeProjectName} / ${activeWs.name}`
+        : activeWs.name
+      : t("lib.selectWorkspace");
+  const triggerIcon: IconName = showingGlobal
+    ? "globe"
+    : activeWs?.role === "home"
+      ? "home"
+      : activeWs?.role === "companion"
+        ? "mark"
+        : "work";
+  return (
+    <button
+      type="button"
+      className="lib-scope-trigger"
+      aria-haspopup="menu"
+      aria-label={t("library.scope.label")}
+      title={triggerLabel}
+      onClick={(event) => {
+        const items: MenuItem[] = [];
+        if (showScopeGlobal) {
+          items.push({
+            label: t("library.scope.global"),
+            icon: "globe",
+            checked: scope.isGlobal,
+            run: () => scope.setScope("global"),
+          });
+          if (scope.available.length > 0) items.push({ sep: true });
         }
-        if (isGone) stateHint = `${stateHint} · ${t("library.wysiwyg.goneAgent")}`;
-        if (isSharedSkill) stateHint = `${stateHint} · ${t("library.wysiwyg.sharedHandled")}`;
-
-        const chipAriaLabel = reason
-          ? `${stateHint} · ${reason}`
-          : entryInactive
-            ? `${stateHint} · ${t("library.target.pausedHint")}`
-            : stateHint;
-        const chipTitle = entryInactive ? t("library.target.pausedHint") : reason ? `${label} · ${reason}` : stateHint;
-
-        const handleClick = () => {
-          if (scopeWorkspaceId === null) {
-            onToggleTarget(entry, executor, !resolved.enabled);
-          } else if (stateKind === "override-off") {
-            // Re-enable by clearing workspace disable override (inherit global)
-            onToggleTarget(entry, executor, true, true);
-          } else if (stateKind === "inherited") {
-            // Override off in this workspace
-            onToggleTarget(entry, executor, false);
-          } else if (stateKind === "override-on") {
-            // Clear workspace-only enable
-            onToggleTarget(entry, executor, false);
-          } else {
-            onToggleTarget(entry, executor, true);
-          }
-        };
-
-        return (
-          <button
-            key={executor}
-            type="button"
-            className={`library-chip state-${stateKind} ${resolved.enabled ? "is-active-target" : "is-inactive-target"}${isGone ? " is-gone" : ""}${isSharedSkill ? " is-shared" : ""}${entryInactive ? " is-entry-paused" : ""}`}
-            aria-pressed={resolved.enabled}
-            aria-label={chipAriaLabel}
-            aria-busy={chipPending || undefined}
-            title={chipTitle}
-            aria-description={reason ?? undefined}
-            disabled={!mutation.live || !!mutation.problem?.unresolved || chipPending || !!reason || entryInactive}
-            onClick={handleClick}
-          >
-            {chipPending ? <span className="spin" /> : <ExecLogo executor={executor} />}
-            {stateKind === "inherited" ? <span className="lib-chip-dot is-global" aria-hidden="true" /> : null}
-            {isSharedSkill && resolved.enabled ? <span className="lib-chip-dot is-shared" aria-hidden="true" /> : null}
-            {stateKind === "override-off" ? <span className="lib-chip-slash" aria-hidden="true" /> : null}
-          </button>
-        );
-      })}
-    </fieldset>
+        for (const w of scope.available) {
+          const projectName = scope.projects.find((p) => p.id === w.projectId)?.name ?? "";
+          items.push({
+            label: w.name,
+            ...(projectName ? { sub: projectName } : {}),
+            icon: (w.role === "home" ? "home" : w.role === "companion" ? "mark" : "work") as IconName,
+            checked: !showingGlobal && w.id === activeWs?.id,
+            run: () => scope.setScope(w.id),
+          });
+        }
+        if (items.length > 0) overlays.menu(event.currentTarget, items);
+      }}
+    >
+      <Icon name={triggerIcon} cls="xs" />
+      <span className="lib-scope-label ell">{compactLabel && activeWs ? activeWs.name : triggerLabel}</span>
+      <Icon name="down" cls="xs" />
+    </button>
   );
 }
 
@@ -792,9 +872,7 @@ export function LibraryTopChrome({
   onClearSearch,
   searchAll,
   onToggleSearchAll,
-  showAllAgents,
-  onToggleAllAgents,
-  showViewSwitch = true,
+  agentControls,
   showScope = true,
   showScopeGlobal = true,
   nativeStatus,
@@ -802,22 +880,18 @@ export function LibraryTopChrome({
   onOpenBringIn,
   onOpenNativeSync,
   onOpenBackups,
-  onOpenEffectivePreview,
   onExportBundle,
   onImportBundle,
   selectMode,
   onToggleSelectMode,
   extraMenuItems,
-  extraRight,
 }: {
   query?: string;
-  onQueryChange?: (q: string) => void;
+  onQueryChange?: ((q: string) => void) | undefined;
   onClearSearch?: (() => void) | undefined;
   searchAll?: boolean;
   onToggleSearchAll?: () => void;
-  showAllAgents?: boolean;
-  onToggleAllAgents?: (() => void) | undefined;
-  showViewSwitch?: boolean;
+  agentControls?: React.ReactNode;
   showScope?: boolean;
   showScopeGlobal?: boolean;
   nativeStatus?: NativeStatusSummary | null;
@@ -825,13 +899,11 @@ export function LibraryTopChrome({
   onOpenBringIn?: (() => void) | undefined;
   onOpenNativeSync?: (() => void) | undefined;
   onOpenBackups?: (() => void) | undefined;
-  onOpenEffectivePreview?: (() => void) | undefined;
   onExportBundle?: (() => void) | undefined;
   onImportBundle?: (() => void) | undefined;
   selectMode?: boolean | undefined;
   onToggleSelectMode?: (() => void) | undefined;
   extraMenuItems?: MenuItem[] | undefined;
-  extraRight?: React.ReactNode;
 }) {
   const t = useT();
   const api = useShell();
@@ -847,26 +919,18 @@ export function LibraryTopChrome({
     }
     searchInput.current?.focus({ preventScroll: true });
   };
-  const [viewMode, setViewMode] = useLibraryViewMode();
-  const hostExecutors = useHostTree((state) => state.executors);
-  const totalExecutorCount = useMemo(() => {
-    const known = new Set<string>(ALL_LIBRARY_EXECUTORS);
-    let customCount = 0;
-    const seen = new Set<string>();
-    for (const ex of hostExecutors) {
-      if (ex.kind !== "external") continue;
-      const rawId = rawLibraryExecutorId(ex.id);
-      if (!known.has(rawId) && !seen.has(rawId)) {
-        seen.add(rawId);
-        customCount += 1;
-      }
-    }
-    return ALL_LIBRARY_EXECUTORS.length + customCount;
-  }, [hostExecutors]);
-  const hiddenCount = Math.max(0, totalExecutorCount - DEFAULT_MAX_CHIPS);
 
   const openOverflowMenu = (anchor: HTMLElement) => {
     const items: MenuItem[] = [
+      ...(unmanagedCount && onOpenBringIn
+        ? [
+            {
+              label: t("library.found.pillCount", { count: unmanagedCount }),
+              icon: "importData" as const,
+              run: onOpenBringIn,
+            },
+          ]
+        : []),
       ...(extraMenuItems ?? []),
       ...(extraMenuItems?.length ? [{ sep: true as const }] : []),
       ...(onToggleSelectMode
@@ -879,31 +943,24 @@ export function LibraryTopChrome({
             },
           ]
         : []),
-      ...(onToggleAllAgents && hiddenCount > 0
+      ...(onOpenNativeSync || onOpenBackups || nativeStatus?.libraryDir ? [{ sep: true }] : []),
+      ...(onOpenNativeSync
+        ? [{ label: t("library.nativeSync.title"), icon: "sliders" as const, run: onOpenNativeSync }]
+        : []),
+      ...(onOpenBackups
         ? [
             {
-              label: showAllAgents ? t("library.fewerAgents") : t("library.moreAgents", { count: hiddenCount }),
-              icon: "sliders" as const,
-              checked: Boolean(showAllAgents),
-              run: onToggleAllAgents,
+              label: t("library.nativeSync.tab.conflicts"),
+              icon: "history" as const,
+              run: onOpenBackups,
+              ...(nativeStatus?.conflicts ? { r: String(nativeStatus.conflicts) } : {}),
             },
           ]
         : []),
-      ...(onOpenEffectivePreview && scope.workspace
-        ? [
-            {
-              label: t("library.instr.effectiveTitle"),
-              icon: "read" as const,
-              run: onOpenEffectivePreview,
-            },
-          ]
-        : []),
-      ...(onOpenBackups || nativeStatus?.libraryDir ? [{ sep: true as const }] : []),
-      ...(onOpenBackups ? [{ label: t("library.wysiwyg.backups"), icon: "history" as const, run: onOpenBackups }] : []),
       ...(nativeStatus?.libraryDir
         ? [
             {
-              label: t("library.wysiwyg.folder"),
+              label: t("library.assignment.copyPath"),
               icon: "copyFullPath" as const,
               run: () => {
                 if (!nativeStatus.libraryDir) return;
@@ -935,19 +992,17 @@ export function LibraryTopChrome({
   const hasOverflowMenu = Boolean(
     extraMenuItems?.length ||
       onToggleSelectMode ||
-      (onToggleAllAgents && hiddenCount > 0) ||
-      (onOpenEffectivePreview && scope.workspace) ||
       onExportBundle ||
       onImportBundle ||
       nativeStatus?.libraryDir ||
+      onOpenNativeSync ||
       onOpenBackups,
   );
 
   const isMinimalRight =
-    !showViewSwitch &&
-    !onOpenNativeSync &&
+    !agentControls &&
+    !nativeStatus?.conflicts &&
     !(unmanagedCount && unmanagedCount > 0 && onOpenBringIn) &&
-    !extraRight &&
     !(selectMode && onToggleSelectMode);
 
   return (
@@ -995,65 +1050,7 @@ export function LibraryTopChrome({
           </div>
         ) : null}
 
-        {!isMobile && showScope
-          ? (() => {
-              const showingGlobal = showScopeGlobal && scope.isGlobal;
-              const activeWs = scope.workspace;
-              const activeProjectName = activeWs
-                ? (scope.projects.find((p) => p.id === activeWs.projectId)?.name ?? "")
-                : "";
-              const triggerLabel = showingGlobal
-                ? t("library.scope.global")
-                : activeWs
-                  ? activeProjectName
-                    ? `${activeProjectName} / ${activeWs.name}`
-                    : activeWs.name
-                  : t("lib.selectWorkspace");
-              const triggerIcon: IconName = showingGlobal
-                ? "globe"
-                : activeWs?.role === "home"
-                  ? "home"
-                  : activeWs?.role === "companion"
-                    ? "mark"
-                    : "work";
-              return (
-                <button
-                  type="button"
-                  className="lib-scope-trigger"
-                  aria-haspopup="menu"
-                  aria-label={t("library.scope.label")}
-                  title={triggerLabel}
-                  onClick={(event) => {
-                    const items: MenuItem[] = [];
-                    if (showScopeGlobal) {
-                      items.push({
-                        label: t("library.scope.global"),
-                        icon: "globe",
-                        checked: scope.isGlobal,
-                        run: () => scope.setScope("global"),
-                      });
-                      if (scope.available.length > 0) items.push({ sep: true });
-                    }
-                    for (const w of scope.available) {
-                      const projectName = scope.projects.find((p) => p.id === w.projectId)?.name ?? "";
-                      items.push({
-                        label: w.name,
-                        ...(projectName ? { sub: projectName } : {}),
-                        icon: (w.role === "home" ? "home" : w.role === "companion" ? "mark" : "work") as IconName,
-                        checked: !showingGlobal && w.id === activeWs?.id,
-                        run: () => scope.setScope(w.id),
-                      });
-                    }
-                    if (items.length > 0) overlays.menu(event.currentTarget, items);
-                  }}
-                >
-                  <Icon name={triggerIcon} cls="xs" />
-                  <span className="lib-scope-label ell">{triggerLabel}</span>
-                  <Icon name="down" cls="xs" />
-                </button>
-              );
-            })()
-          : null}
+        {!isMobile && showScope ? <LibraryScopeButton scope={scope} showScopeGlobal={showScopeGlobal} /> : null}
       </div>
 
       <div className="lib-chrome-right">
@@ -1063,20 +1060,8 @@ export function LibraryTopChrome({
             <span>{t("library.wysiwyg.selectDone")}</span>
           </button>
         ) : null}
-        {extraRight}
-        {showViewSwitch ? (
-          <LibrarySegmentedTabs
-            value={viewMode}
-            onChange={setViewMode}
-            ariaLabel={t("library.viewModeAria")}
-            options={[
-              { value: "item", label: t("library.view.byItem") },
-              { value: "agent", label: t("library.view.byAgent") },
-            ]}
-          />
-        ) : null}
-
-        {unmanagedCount && unmanagedCount > 0 && onOpenBringIn ? (
+        {agentControls}
+        {!selectMode && unmanagedCount && unmanagedCount > 0 && onOpenBringIn ? (
           <button
             type="button"
             className="lib-bring-in-pill"
@@ -1092,20 +1077,10 @@ export function LibraryTopChrome({
           </button>
         ) : null}
 
-        {onOpenNativeSync ? (
-          <button
-            type="button"
-            className={`lib-sync-pill${nativeStatus?.conflicts ? " is-warn" : nativeStatus?.enabled ? " is-on" : ""}`}
-            onClick={onOpenNativeSync}
-          >
+        {nativeStatus?.conflicts && onOpenBackups ? (
+          <button type="button" className="lib-sync-pill is-warn" onClick={onOpenBackups}>
             <span className="lib-sync-dot" aria-hidden="true" />
-            <span>
-              {nativeStatus?.conflicts
-                ? t("library.nativeSync.pillConflicts", { count: nativeStatus.conflicts })
-                : nativeStatus?.enabled
-                  ? t("library.syncShort")
-                  : t("library.wysiwyg.paused")}
-            </span>
+            {t("library.nativeSync.pillConflicts", { count: nativeStatus.conflicts })}
           </button>
         ) : null}
 

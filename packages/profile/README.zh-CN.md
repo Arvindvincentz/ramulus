@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+`accountAdditions` 快照为每个指定的账号配置冻结额外的 Library 资源。身份验证选定账号后，Host 仅合并该账号的资源，移除内部映射后再启动适配器。没有该字段的旧会话快照仍可使用。
+
 自包含的 Skill、Profile（角色包）、Suite（编排模式包）以及离线 L3 帮助主题的加载器、注册表、校验器与 L0–L3 采纳解析器，由仓库根目录统一的 [`builtins/`](../../builtins/README.zh-CN.md) 目录驱动。
 
 ## 包模型

@@ -272,6 +272,180 @@ it("refreshes only the owning Host when two catalogs share an executor ID", asyn
   expect(network).not.toHaveBeenCalled();
 });
 
+function pairedLibraryDirectory() {
+  const network = vi.fn(async () => {
+    throw new Error("unexpected request");
+  });
+  const store = createHostDirectoryStore(
+    createHostClient({ baseUrl: "https://unused.invalid", fetch: network }),
+    () => network,
+    { remoteOnly: true, initialHosts: ["library-a", "library-b"].map((id) => ({ ...source(id), enabled: true })) },
+  );
+  cleanup.push(() => store.dispose?.());
+  const [a, b] = store.getState().workspaces;
+  if (!a || !b) throw Error("Missing paired Hosts");
+  const scope = (ws: string, id: string) => ws.replace(/~same-workspace$/, `~${encodeURIComponent(id)}`);
+  const client = store.directory.clientForHost!("library-b")!;
+  const commands: unknown[] = [];
+  client.command = async (type, input, id) => {
+    commands.push({ type, input, id });
+    return { commandId: id ?? "command", at: 1, status: "accepted", result: { updatedCount: "1" }, error: null };
+  };
+  return {
+    store,
+    client,
+    commands,
+    network,
+    workspace: b.id,
+    entry: scope(b.id, "lib-1"),
+    other: scope(a.id, "lib-1"),
+    second: scope(b.id, "lib-2"),
+  };
+}
+
+it("routes Library metadata, removals and receipt recovery by their nested entry IDs, including global scope", async () => {
+  const { store, client, commands, network, workspace, entry, second } = pairedLibraryDirectory();
+  const entries = [
+    { entryId: entry, revision: 4 },
+    { entryId: second, revision: 7 },
+  ];
+  const local = [
+    { entryId: "lib-1", revision: 4 },
+    { entryId: "lib-2", revision: 7 },
+  ];
+  const change = { kind: "group" as const, value: "Release" };
+  await store.command("library.editBatch", { entries, change }, "edit");
+  await store.command("library.removeBatch", { entries, putBack: true }, "remove");
+  await store.command(
+    "library.targetBatch",
+    {
+      entryIds: [entry, second],
+      workspaceId: null,
+      executor: "codex",
+      enabled: true,
+      revisions: { [entry]: 4, [second]: 7 },
+    },
+    "global",
+  );
+  await store.command(
+    "library.target",
+    { entryId: entry, target: { workspaceId: workspace, executor: "@profile/codex/main" }, enabled: true },
+    "single",
+  );
+  expect(commands).toEqual([
+    { type: "library.editBatch", id: "edit", input: { entries: local, change } },
+    { type: "library.removeBatch", id: "remove", input: { entries: local, putBack: true } },
+    {
+      type: "library.targetBatch",
+      id: "global",
+      input: {
+        entryIds: ["lib-1", "lib-2"],
+        workspaceId: null,
+        executor: "codex",
+        enabled: true,
+        revisions: { "lib-1": 4, "lib-2": 7 },
+      },
+    },
+    {
+      type: "library.target",
+      id: "single",
+      input: {
+        entryId: "lib-1",
+        target: { workspaceId: "same-workspace", executor: "@profile/codex/main" },
+        enabled: true,
+      },
+    },
+  ]);
+  const receipt = {
+    commandId: "remove",
+    status: "accepted" as const,
+    at: 10,
+    result: { removedCount: "2" },
+    error: null,
+  };
+  client.getReceipt = vi.fn(async () => receipt);
+  expect(
+    await store.recoverReceipt?.({ type: "library.removeBatch", commandId: "remove", entries, putBack: true }),
+  ).toEqual(receipt);
+  expect(client.getReceipt).toHaveBeenCalledWith("remove", undefined);
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("rejects mixed Library Hosts before transport even for scoped revision maps and overlapping raw IDs", async () => {
+  const { store, client, commands, network, workspace, entry, other } = pairedLibraryDirectory();
+  const entries = [
+    { entryId: entry, revision: 1 },
+    { entryId: other, revision: 1 },
+  ];
+  client.getReceipt = vi.fn(async () => null);
+  const mismatch = { code: "cross_host_resource" };
+  await expect(store.command("library.removeBatch", { entries })).rejects.toMatchObject(mismatch);
+  await expect(
+    store.command("library.editBatch", { entries, change: { kind: "offHere", value: true } }),
+  ).rejects.toMatchObject(mismatch);
+  await expect(
+    store.command("library.targetBatch", {
+      entryIds: [entry, other],
+      workspaceId: null,
+      executor: "codex",
+      enabled: false,
+    }),
+  ).rejects.toMatchObject(mismatch);
+  await expect(
+    store.command("library.targetBatch", {
+      entryIds: [entry],
+      workspaceId: workspace,
+      executor: "codex",
+      enabled: true,
+      revisions: { [other]: 1 },
+    }),
+  ).rejects.toMatchObject(mismatch);
+  await expect(
+    store.command("library.target", {
+      entryId: other,
+      target: { workspaceId: workspace, executor: "codex" },
+      enabled: false,
+    }),
+  ).rejects.toMatchObject(mismatch);
+  await expect(
+    store.recoverReceipt!({ type: "library.removeBatch", commandId: "mixed", entries }),
+  ).rejects.toMatchObject(mismatch);
+  await expect(store.client.libraryMcpCheck!([entry, other])).rejects.toMatchObject(mismatch);
+  await expect(store.client.libraryHookTest!(other, workspace)).rejects.toMatchObject(mismatch);
+  expect(client.getReceipt).not.toHaveBeenCalled();
+  expect(commands).toEqual([]);
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("round-trips selected MCP checks and scoped Skill files through the owning Host", async () => {
+  const { store, client, network, entry, second } = pairedLibraryDirectory();
+  client.libraryMcpCheck = vi.fn(async () => [
+    {
+      entryId: "lib-1",
+      name: "notes",
+      status: "ok" as const,
+      step: "done" as const,
+      latencyMs: 2,
+      checkedAt: 10,
+      tools: [],
+      error: null,
+    },
+  ]);
+  expect(await store.client.libraryMcpCheck!([entry, second])).toMatchObject([{ entryId: entry, name: "notes" }]);
+  expect(client.libraryMcpCheck).toHaveBeenCalledWith(["lib-1", "lib-2"], undefined);
+  client.librarySkillFiles = vi.fn(async () => ({
+    entryId: "lib-1",
+    name: "notes",
+    dirPath: "/library",
+    linkedDir: null,
+    hasCode: false,
+    files: [],
+  }));
+  expect((await store.client.librarySkillFiles!(entry)).entryId).toBe(entry);
+  expect(client.librarySkillFiles).toHaveBeenCalledWith("lib-1", undefined);
+  expect(network).not.toHaveBeenCalled();
+});
+
 it("isolates overlapping IDs, scopes cached trees to the grant, and waits for persistence before forgetting", async () => {
   const a = source("host-a");
   const b = source("host-b");
@@ -419,6 +593,20 @@ it("causes ZERO slice reference churn during streaming item.delta and propagates
       if (url.pathname === "/api/agents/a1/conversation") {
         return Response.json({ agentId: "a1", turns: [turn], items: [userItem, streamItem], seq: 1 });
       }
+      if (url.pathname === "/api/library/composio/connect/oauth") {
+        postedCommands.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return Response.json({
+          entryId: "connector",
+          authUrl: "https://example.invalid/authorize",
+          state: "pending",
+          expiresAt: 123,
+          redirectUri: "https://example.invalid/done",
+        });
+      }
+      if (url.pathname === "/api/library/skills/install") {
+        postedCommands.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return Response.json({ installed: [], skipped: [] });
+      }
       if (url.pathname === "/api/workspaces/w1/tree") {
         return Response.json({ files: ["src/a.ts"], truncated: false, scannedAt: 10 });
       }
@@ -527,6 +715,49 @@ it("causes ZERO slice reference churn during streaming item.delta and propagates
   expect(requestedUrls).toContain("GET /api/workspaces/w1/tree");
   expect(requestedUrls).toContain("GET /api/workspaces/w1/terminals");
 
+  // Library entry IDs belong to the owning Host. Executor names stay local.
+  const entryId = scopedWsId.replace(/~w1$/, "~lib-1");
+  await store.command("library.targetBatch", {
+    workspaceId: scopedWsId,
+    executor: "codex",
+    entryIds: [entryId],
+    enabled: true,
+    revisions: { [entryId]: 3 },
+  });
+  expect(postedCommands.at(-1)).toMatchObject({
+    entryIds: ["lib-1"],
+    executor: "codex",
+    workspaceId: "w1",
+    revisions: { "lib-1": 3 },
+  });
+  await store.command("library.add", {
+    resource: { kind: "instruction", text: "Review", name: "Guide", order: 0 },
+    targets: [{ workspaceId: scopedWsId, executor: "codex" }],
+  });
+  expect(postedCommands.at(-1)).toMatchObject({ targets: [{ workspaceId: "w1", executor: "codex" }] });
+
+  await store.client.librarySkillsInstall!({
+    source: "example/toolkit",
+    targets: [
+      { workspaceId: scopedWsId, executor: "codex" },
+      { workspaceId: null, executor: "claude" },
+    ],
+  });
+  expect(postedCommands.at(-1)).toMatchObject({
+    targets: [
+      { workspaceId: "w1", executor: "codex" },
+      { workspaceId: null, executor: "claude" },
+    ],
+  });
+
+  await store.client.libraryComposioConnectOAuth!({
+    targets: [{ workspaceId: scopedWsId, executor: "codex" }],
+    companionTarget: "none",
+  });
+  expect(postedCommands.at(-1)).toMatchObject({
+    targets: [{ workspaceId: "w1", executor: "codex" }],
+    companionTarget: "none",
+  });
   // Command routing & scopeReceipt scope sessionId cleanly!
   const receipt = await store.command("computer.session.close", {
     sessionId: `${scopedWsId.split("~")[0]}~cs-9`,

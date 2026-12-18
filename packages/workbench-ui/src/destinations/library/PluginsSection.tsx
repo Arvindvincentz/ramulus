@@ -18,14 +18,22 @@ import { EmptyState } from "../../ui/EmptyState.tsx";
 import { useOverlays } from "../../ui/overlays.tsx";
 import { WizardOptionCard, WizardOptionGroup } from "../../ui/Wizard.tsx";
 import { isNativePluginManaged, useUnmanagedNativeSummary } from "./bring-in.ts";
+import { useInitialCatalog } from "./InitialTargets.tsx";
 import { LibraryItemIcon, libraryEntryIconProps } from "./LibraryItemIcon.tsx";
-import { AgentSourceCluster, LibraryTopChrome, type NativeStatusSummary } from "./shared.tsx";
+import { AgentSourceCluster, LibraryTopChrome, type NativeStatusSummary, useLibraryScope } from "./shared.tsx";
+import { TargetSelection } from "./TargetSelection.tsx";
+import { targetEligibility } from "./target-catalog.ts";
 
 function PluginImportModal({ onDone, close }: { onDone: () => void; close: () => void }) {
   const t = useT();
   const locale = useLocale();
   const api = useShell();
   const host = useHostStore();
+  const { catalog, status, initialAgent } = useInitialCatalog();
+  const [executors, setExecutors] = useState<string[]>(() =>
+    initialAgent && catalog.has(initialAgent) ? [initialAgent] : [],
+  );
+  const valid = executors.length > 0 && executors.every((id) => !targetEligibility(catalog.get(id)));
   const gitCloneProgress = useHostTree((s) => s.gitCloneProgress);
   const [tab, setTab] = useState<"source" | "market">("source");
   const [sourceInput, setSourceInput] = useState("");
@@ -100,7 +108,7 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
   };
 
   const installProbed = async () => {
-    if (!host.client.libraryPluginsInstall || !probe || selectedNames.size === 0) return;
+    if (!valid || !host.client.libraryPluginsInstall || !probe || selectedNames.size === 0) return;
     const src = sourceInput.trim();
     const opId = `gitcl-${newCommandId()}`;
     const ac = new AbortController();
@@ -113,6 +121,7 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
         {
           source: src,
           names: [...selectedNames],
+          executors,
           replaceExisting: true,
           operationId: opId,
         },
@@ -139,7 +148,7 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
   };
 
   const installMarketItem = async (item: MarketPluginItem) => {
-    if (!host.client.libraryPluginsInstall) return;
+    if (!valid || !host.client.libraryPluginsInstall) return;
     const opId = `gitcl-${newCommandId()}`;
     const ac = new AbortController();
     activeAbortRef.current = ac;
@@ -147,7 +156,10 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
     setCancellingOp(false);
     setActiveOp({ id: opId, label: item.source, startedAt: Date.now() });
     try {
-      const res = await host.client.libraryPluginsInstall({ source: item.source, operationId: opId }, ac.signal);
+      const res = await host.client.libraryPluginsInstall(
+        { source: item.source, operationId: opId, executors },
+        ac.signal,
+      );
       api.overlays.toast(t("library.plugins.installed", { name: res.installed[0]?.name ?? item.name }), { kind: "ok" });
       onDone();
       void loadMarket();
@@ -195,6 +207,17 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
       </div>
 
       <div className="lib-modal-scroll">
+        <div className="lib-initial-targets">
+          <span className="lbl">{valid ? t("library.scope.global") : t("library.market.pluginScope")}</span>
+          <TargetSelection
+            label={t("library.byAgent.agentsAria")}
+            executors={Array.from(new Set([...catalog.keys(), ...executors]))}
+            nativeStatus={status}
+            selected={executors}
+            onChange={setExecutors}
+            disabled={!!installing}
+          />
+        </div>
         <div className="notice">
           <Icon name="shield" cls="xs" />
           <span>{t("library.plugins.hookNote")}</span>
@@ -334,7 +357,7 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
                       <button
                         type="button"
                         className="btn xs primary"
-                        disabled={installing !== null}
+                        disabled={!valid || installing !== null}
                         onClick={() => void installMarketItem(item)}
                       >
                         {installing === item.id ? <span className="spin" /> : <Icon name="download" cls="xs" />}
@@ -359,7 +382,7 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
             <button
               type="button"
               className="btn primary"
-              disabled={selectedNames.size === 0 || installing !== null}
+              disabled={!valid || selectedNames.size === 0 || installing !== null}
               onClick={() => void installProbed()}
             >
               {installing === "probe" ? <span className="spin" /> : <Icon name="download" cls="xs" />}
@@ -410,6 +433,7 @@ export function PluginsSection({
   const api = useShell();
   const host = useHostStore();
   const overlays = useOverlays();
+  const scope = useLibraryScope();
   const library = useHostTree((s) => s.library);
   const [busyName, setBusyName] = useState<string | null>(null);
   const [expandedPlugin, setExpandedPlugin] = useState<string | null>(null);
@@ -478,11 +502,15 @@ export function PluginsSection({
   };
 
   const bringInNativePlugin = async (np: NativePluginInventoryItem) => {
+    if (!scope.isGlobal) {
+      api.overlays.toast(t("library.market.pluginScope"), { kind: "info" });
+      return;
+    }
     if (!host.client.libraryPluginsInstall || !np.importSource) return;
     const key = `native:${np.format}:${np.name}`;
     setBusyName(key);
     try {
-      const res = await host.client.libraryPluginsInstall({ source: np.importSource });
+      const res = await host.client.libraryPluginsInstall({ source: np.importSource, executors: [np.format] });
       api.overlays.toast(t("library.plugins.installed", { name: res.installed[0]?.name ?? np.name }), { kind: "ok" });
       await loadAll();
       onRefreshNative();
@@ -494,6 +522,10 @@ export function PluginsSection({
   };
 
   const bringAllNativePlugins = async () => {
+    if (!scope.isGlobal) {
+      api.overlays.toast(t("library.market.pluginScope"), { kind: "info" });
+      return;
+    }
     if (!host.client.libraryPluginsInstall || importableNativePlugins.length === 0) return;
     setBusyName("native:all");
     let count = 0;
@@ -502,7 +534,7 @@ export function PluginsSection({
       for (const np of importableNativePlugins) {
         if (!np.importSource) continue;
         try {
-          const res = await host.client.libraryPluginsInstall({ source: np.importSource });
+          const res = await host.client.libraryPluginsInstall({ source: np.importSource, executors: [np.format] });
           count += res.installed.length;
         } catch (err) {
           errors.push(`${np.name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -608,18 +640,25 @@ export function PluginsSection({
             <Icon name="globe" cls="xs" />
             <span>{t("library.section.market")}</span>
           </button>
-          <button type="button" className="btn primary" onClick={openImport}>
+          <button type="button" className="btn primary" onClick={openImport} disabled={!scope.isGlobal}>
             <Icon name="plus" cls="sm" />
             <span>{t("library.plugins.import")}</span>
           </button>
         </div>
       </div>
 
+      {!scope.isGlobal ? (
+        <div className="notice" role="status">
+          {t("library.market.pluginScope")}{" "}
+          <button type="button" className="btn xs" onClick={() => scope.setScope("global")}>
+            {t("library.scope.global")}
+          </button>
+        </div>
+      ) : null}
       <LibraryTopChrome
         query={query}
         onQueryChange={setQuery}
         showScope={false}
-        showViewSwitch={false}
         nativeStatus={nativeStatus}
         unmanagedCount={unmanagedSummary.totalActionable}
         onOpenBringIn={() => onOpenNativeSync("inventory")}

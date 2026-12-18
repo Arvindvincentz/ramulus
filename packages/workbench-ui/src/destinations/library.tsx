@@ -8,7 +8,7 @@ import { deferredSurface, lazyModule, SurfacePending } from "../ui/lazy-chunk.ts
 import { useOverlays } from "../ui/overlays.tsx";
 
 const EffectivePreviewModal = deferredSurface(() =>
-  import("./library/InstructionsAndFiles.tsx").then((m) => ({ default: m.EffectivePreviewModal })),
+  import("./library/EffectivePreview.tsx").then((m) => ({ default: m.EffectivePreviewModal })),
 );
 
 function useLibraryCommands() {
@@ -16,6 +16,7 @@ function useLibraryCommands() {
   const t = useT();
   const overlays = useOverlays();
   const workspaces = useHostTree((state) => state.workspaces);
+  const agent = useUi((s) => s.filter["library:agentFilter"] || undefined);
   const activeWs = useUi((state) => state.ws);
   const rawScope = useUi((state) => state.filter["library:scope"]);
   const legacyWs = useUi((state) => state.filter["library:workspace"]);
@@ -23,7 +24,7 @@ function useLibraryCommands() {
     const available = workspaces.filter((w) => !w.archived);
     const scopeValue = rawScope ?? (legacyWs ? legacyWs : "global");
     const targetId = scopeValue === "global" ? activeWs : scopeValue;
-    return available.find((w) => w.id === targetId) ?? available[0] ?? null;
+    return available.find((w) => w.id === targetId) ?? (scopeValue === "global" ? available[0] : null) ?? null;
   }, [activeWs, legacyWs, rawScope, workspaces]);
   return useMemo(
     () =>
@@ -35,17 +36,15 @@ function useLibraryCommands() {
               icon: "read" as const,
               run: () => {
                 api.go("library");
-                overlays.dialog(
-                  (close) => (
-                    <EffectivePreviewModal workspaceId={workspace.id} initialExecutor="claude" close={close} />
-                  ),
-                  { title: t("library.instr.effectiveTitle"), cls: "wide library-editor-dialog" },
-                );
+                overlays.dialog(() => <EffectivePreviewModal workspaceId={workspace.id} focusedExecutor={agent} />, {
+                  title: t("library.instr.previewEffective"),
+                  cls: "wide library-editor-dialog lib-preview-dialog",
+                });
               },
             },
           ]
         : [],
-    [api, overlays, workspace, t],
+    [api, overlays, workspace, t, agent],
   );
 }
 

@@ -1,0 +1,38 @@
+.lib-health,
+.lib-health-status,
+.lib-health-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 6px 12px;
+}
+.lib-health {
+  justify-content: space-between;
+  margin-block: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  font-size: var(--text-meta);
+}
+.lib-health-status strong {
+  font-weight: var(--weight-semibold);
+}
+.lib-health-status span {
+  color: var(--secondary);
+}
+.lib-health-actions {
+  margin-left: auto;
+  gap: 6px;
+}
+@media (pointer: coarse), (hover: none) {
+  .lib-health .btn,
+  .lib-health .ibtn,
+  .lib-mcp-badge-btn {
+    min-height: 44px;
+  }
+  .lib-health .ibtn {
+    min-width: 44px;
+  }
+}

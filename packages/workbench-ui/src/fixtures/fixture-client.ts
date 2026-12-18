@@ -99,6 +99,7 @@ import {
   type ConversationSearchResponse,
   type CustomAcpAgent,
   type CustomAcpProbeResult,
+  changeLibraryTarget,
   classifyDiscoveredWorktrees,
   collectArchivedAncestors,
   collectUnarchivedSubtree,
@@ -113,9 +114,11 @@ import {
   type DeviceGrant,
   type DiscoveredWorktree,
   defaultPermissionPrefs,
+  EXECUTOR_DISPLAY_ORDER,
   type ExecutorBinding,
   type ExecutorId,
   type ExecutorInfo,
+  editLibraryEntry,
   executorDisplayRank,
   extractSnippetWithHighlights,
   type FacetCount,
@@ -176,6 +179,8 @@ import {
   type LocalTtsModelId,
   type LocalTtsModelStatus,
   type LocalVoiceStatus,
+  libraryNativeHookEvent,
+  libraryProfileAddress,
   type MarketMcpItem,
   type McpHealthReport,
   type McpMarketView,
@@ -1885,77 +1890,121 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         emit({ type: "library.removed", entryId: cmd.entryId });
         return null;
       }
-      case "library.removeBatch": {
-        let removedCount = 0;
-        for (const item of cmd.entries) {
-          const idx = state.library.findIndex((e) => e.id === item.entryId);
-          if (idx < 0) continue;
-          state.library.splice(idx, 1);
-          libraryRevisionMap.delete(item.entryId);
-          emit({ type: "library.removed", entryId: item.entryId });
-          removedCount += 1;
-        }
-        return { removedCount: String(removedCount) };
-      }
-      case "library.setDisabled": {
-        const idx = state.library.findIndex((e) => e.id === cmd.entryId);
-        const cur = state.library[idx] ?? reject("not_found", "找不到这条 Library 资源");
-        const { disabled: _prev, ...rest } = cur;
-        const next = { ...rest, ...(cmd.disabled ? { disabled: true } : {}), revision: cur.revision + 1 };
-        state.library[idx] = next;
-        emit({ type: "library.upserted", entry: clone(next) });
-        return null;
-      }
-      case "library.setOffHere": {
-        const idx = state.library.findIndex((e) => e.id === cmd.entryId);
-        const cur = state.library[idx] ?? reject("not_found", "找不到这条 Library 资源");
-        const { offHere: _prev, ...rest } = cur;
-        const next = { ...rest, ...(cmd.offHere ? { offHere: true } : {}), revision: cur.revision + 1 };
-        state.library[idx] = next;
-        emit({ type: "library.upserted", entry: clone(next) });
-        return null;
-      }
-      case "library.target": {
-        const idx = state.library.findIndex((e) => e.id === cmd.entryId);
-        const cur = state.library[idx] ?? reject("not_found", "找不到这条 Library 资源");
-        const { workspaceId, executor } = cmd.target;
-        const sameSlot = (t: (typeof cur.targets)[number]) => t.workspaceId === workspaceId && t.executor === executor;
-        const globalOn = cur.targets.some(
-          (t) => t.workspaceId === null && t.executor === executor && (t.mode ?? "enable") !== "disable",
-        );
-        const rest = cur.targets.filter((t) => !sameSlot(t));
-        let targets: typeof cur.targets;
-        if (workspaceId === null) {
-          targets = cmd.enabled
-            ? [...rest, cmd.target]
-            : rest.filter((t) => !(t.workspaceId !== null && t.executor === executor && t.mode === "disable"));
-        } else if (cmd.inherit) {
-          targets = rest;
-        } else if (cmd.enabled) {
-          targets = globalOn && !cmd.target.pinnedRevision ? rest : [...rest, cmd.target];
-        } else if (globalOn) {
-          targets = [...rest, { workspaceId, executor, mode: "disable" }];
-        } else {
-          targets = rest;
-        }
-        const next = { ...cur, revision: cur.revision + 1, targets };
-        state.library[idx] = next;
-        emit({ type: "library.upserted", entry: clone(next) });
-        return null;
-      }
+      case "library.removeBatch":
+      case "library.editBatch":
+      case "library.setDisabled":
+      case "library.setOffHere":
+      case "library.assign":
+      case "library.target":
       case "library.targetBatch": {
-        for (const entryId of cmd.entryIds) {
-          apply({
-            type: "library.target",
-            commandId: `${cmd.commandId}:${entryId}`,
-            entryId,
-            target: { workspaceId: cmd.workspaceId, executor: cmd.executor },
-            enabled: cmd.enabled,
-            ...(cmd.inherit ? { inherit: cmd.inherit } : {}),
-            ...(cmd.revisions?.[entryId] ? { revision: cmd.revisions[entryId] } : {}),
-          });
+        // Validate and stage all entries before publishing events. The real Host
+        // rolls back the entire command if even the last entry is out of date.
+        const ids =
+          "entries" in cmd ? cmd.entries.map((item) => item.entryId) : "entryIds" in cmd ? cmd.entryIds : [cmd.entryId];
+        if (new Set(ids).size !== ids.length) reject("invalid", "Repeated Library entry");
+        const byId = new Map(state.library.map((entry, index) => [entry.id, index]));
+        const updates = new Map<number, LibraryEntry>();
+        const removed = new Set<string>();
+        for (const [position, id] of ids.entries()) {
+          const index = byId.get(id);
+          if (index === undefined && cmd.type === "library.removeBatch") continue;
+          const idx = index ?? reject("not_found", "Library entry not found");
+          const cur = state.library[idx] ?? reject("not_found", "Library entry not found");
+          const revision =
+            "entries" in cmd
+              ? cmd.entries[position]?.revision
+              : cmd.type === "library.targetBatch"
+                ? cmd.revisions?.[id]
+                : cmd.type === "library.target"
+                  ? cmd.revision
+                  : undefined;
+          if (revision !== undefined && revision !== cur.revision) reject("library_changed", "Entry was modified");
+          if (cmd.type === "library.removeBatch") {
+            removed.add(id);
+            continue;
+          }
+          let next: LibraryEntry;
+          if (
+            cmd.type === "library.editBatch" ||
+            cmd.type === "library.setDisabled" ||
+            cmd.type === "library.setOffHere"
+          ) {
+            next = editLibraryEntry(
+              cur,
+              cmd.type === "library.editBatch"
+                ? cmd.change
+                : cmd.type === "library.setDisabled"
+                  ? { kind: "disabled", value: cmd.disabled }
+                  : { kind: "offHere", value: cmd.offHere },
+            );
+            if (next === cur) continue;
+          } else {
+            const changes =
+              cmd.type === "library.assign"
+                ? cmd.changes.map((change) => ({
+                    ...change,
+                    target: { workspaceId: cmd.workspaceId, executor: change.executor },
+                  }))
+                : [
+                    {
+                      enabled: cmd.enabled,
+                      inherit: cmd.inherit,
+                      target:
+                        cmd.type === "library.target"
+                          ? cmd.target
+                          : { workspaceId: cmd.workspaceId, executor: cmd.executor },
+                    },
+                  ];
+            if (cmd.type === "library.assign" && (cur.resource.kind === "suite" || cur.resource.kind === "hook"))
+              reject("unsupported", "This resource cannot be assigned in bulk");
+            const seen = new Set<string>();
+            let targets = cur.targets;
+            for (const { target, enabled, inherit } of changes) {
+              const { workspaceId, executor } = target;
+              if (seen.has(executor)) reject("invalid", "Repeated assignment target");
+              seen.add(executor);
+              const activates =
+                enabled ||
+                (inherit &&
+                  workspaceId !== null &&
+                  cur.targets.some((t) => t.workspaceId === workspaceId && t.executor === executor) &&
+                  resolveLibraryTarget({ targets: cur.targets }, null, executor).enabled);
+              if (workspaceId !== null && workspaceOf(workspaceId).archived && activates)
+                reject("not_found", "Workspace unavailable");
+              if (activates && cur.resource.kind === "hook") {
+                if (revision !== cur.revision) reject("library_changed", "Hook approval requires the current revision");
+                if (!libraryNativeHookEvent(libraryProfileAddress(executor)?.executor ?? executor, cur.resource.event))
+                  reject("unsupported", "Unsupported Hook event");
+              }
+              if (
+                cmd.type === "library.targetBatch" &&
+                !inherit &&
+                resolveLibraryTarget({ targets }, workspaceId, executor).enabled === enabled
+              )
+                continue;
+              targets = changeLibraryTarget(targets, target, enabled, inherit);
+            }
+            if (JSON.stringify(cur.targets) === JSON.stringify(targets)) continue;
+            next = { ...cur, targets };
+          }
+          updates.set(idx, { ...next, updatedAt: now, revision: cur.revision + 1 });
         }
-        return { updatedCount: String(cmd.entryIds.length) };
+        if (cmd.type === "library.removeBatch") {
+          state.library = state.library.filter((entry) => !removed.has(entry.id));
+          for (const id of removed) {
+            libraryRevisionMap.delete(id);
+            emit({ type: "library.removed", entryId: id });
+          }
+          return { removedCount: String(removed.size) };
+        }
+        for (const [idx, next] of updates) {
+          state.library[idx] = next;
+          recordLibraryRevision(next);
+          emit({ type: "library.upserted", entry: clone(next) });
+        }
+        return cmd.type === "library.editBatch" || cmd.type === "library.targetBatch"
+          ? { updatedCount: String(updates.size) }
+          : null;
       }
       case "library.settings.update": {
         state.librarySettings = clone(cmd.settings);
@@ -11286,37 +11335,18 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
     async libraryNativeStatus(): Promise<NativeSyncStatus> {
       await wait(30);
       const ns = (state.librarySettings ?? DEFAULT_LIBRARY_SETTINGS).nativeSync;
-      const allExt = [
-        "codex",
-        "claude",
-        "opencode",
-        "gemini",
-        "pi",
-        "copilot",
-        "cline",
-        "grok",
-        "qoder",
-        "goose",
-        "omp",
-        "deepseek-harness",
-        "kilo",
-        "factory-droid",
-        "minimax-code",
-        "devin",
-        "agy",
-        "kiro",
-        "kimi",
-        "codebuddy",
-        "hermes",
-      ] as const;
+      const allExt = EXECUTOR_DISPLAY_ORDER;
       const installedSet = new Set(["codex", "claude", "opencode", "gemini", "grok"]);
       return NativeSyncStatus.parse({
+        supportsAssignment: true,
+        supportsBatchEdit: true,
         enabled: ns.enabled,
         projectSync: ns.projectSync,
         lastSyncedAt: ns.enabled ? Date.now() - 60_000 : null,
         libraryDir: "~/.ramulus/host/library",
         skillsDir: "~/.ramulus/host/library/skills",
         sharedSkillsDir: "~/.agents/skills",
+        nativeAssets: [],
         backupsDir: "~/.ramulus/native-sync-backups",
         backups: ns.enabled
           ? [

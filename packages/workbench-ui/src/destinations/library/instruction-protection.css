@@ -1,0 +1,178 @@
+.lib-protect,
+.lib-protect-scope {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  font-size: var(--text-meta);
+}
+.lib-protect {
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in oklab, var(--status-attention) 32%, var(--hairline));
+  background: color-mix(in oklab, var(--status-attention) 6%, var(--raised));
+}
+.lib-conflict-quick-list .lib-protect {
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.lib-conflict-quick-list .lib-protect + .lib-protect {
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+.lib-protect-lead,
+.lib-protect-actions,
+.lib-protect-local,
+.lib-protect-paths li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.lib-protect-lead > .ic {
+  color: var(--status-attention);
+}
+.lib-protect .lib-protect-path {
+  background: transparent;
+  padding: 0;
+  font-size: var(--text-meta);
+}
+.lib-protect-lead strong {
+  font-size: var(--text-nav);
+  margin-inline-end: 4px;
+}
+.lib-protect-agent {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 5px;
+  font-size: var(--text-meta);
+  color: var(--text);
+}
+.lib-protect-agent .logo {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.lib-protect p {
+  margin: 0;
+  color: var(--text);
+}
+.lib-protect-path,
+.lib-protect-paths code,
+.lib-protect-local code {
+  display: block;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: var(--text-caption);
+  color: var(--muted);
+  user-select: text;
+}
+.lib-protect-scope {
+  margin-block-end: 12px;
+}
+.lib-project-card .lib-protect-scope {
+  margin: 0;
+}
+.lib-protect-scope .wiz-row-t b {
+  flex-wrap: wrap;
+}
+.lib-protect-paths {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  padding: 0 12px;
+  margin: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.lib-protect-paths b {
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-meta);
+}
+.lib-protect-local {
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  background: var(--raised);
+  border-radius: var(--radius-card);
+}
+.lib-protect-local code {
+  flex: 1 1 150px;
+  color: var(--text);
+  background: transparent;
+}
+.lib-protect-actions .btn,
+.lib-protect-local .btn {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  padding-block: 5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.lib-conflict-inline .lib-conflict-quick-list:only-child {
+  padding-top: 0;
+  border: 0;
+}
+.lib-shared-rules {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.lib-shared-rule {
+  min-width: 0;
+  padding: 12px 0 16px;
+  margin: 0;
+  border: 0;
+}
+.lib-shared-rule + .lib-shared-rule {
+  border-top: 1px solid var(--hairline);
+}
+.lib-shared-rule legend {
+  float: inline-start;
+  margin-bottom: 6px;
+  padding: 0;
+  width: 100%;
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.lib-shared-rule p {
+  clear: both;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-meta);
+  color: var(--secondary);
+  line-height: 1.6;
+  margin: 0 0 12px;
+  max-height: 9.6em;
+  overflow: auto;
+}
+.lib-shared-rule .btn[aria-pressed="true"] {
+  background: var(--selection);
+  border-color: color-mix(in oklab, var(--brand-accent) 40%, var(--border));
+  color: var(--text);
+}
+.lib-shared-rule .btn .logo {
+  width: 17px;
+  height: 17px;
+}
+.lib-shared-dialog .lib-ac-footer {
+  padding-block-start: 12px;
+  border-top: 1px solid var(--hairline);
+}
+@media (pointer: coarse), (hover: none) {
+  .lib-shared-rule .btn,
+  .lib-protect-actions .btn,
+  .lib-protect-local .btn {
+    min-height: 44px;
+  }
+}

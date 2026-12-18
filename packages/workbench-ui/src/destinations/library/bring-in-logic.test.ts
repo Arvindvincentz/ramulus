@@ -193,3 +193,90 @@ describe("bring-in shared orchestration helpers", () => {
     ).toContain("library.found.bringAllHooksDone");
   });
 });
+
+it("surfaces same-name local skill variants separately and never hands them over or imports them in bulk", () => {
+  const native: NativeInventoryItem = {
+    kind: "skill",
+    name: "review",
+    executor: "codex",
+    summary: "Local copy",
+    path: "codex/skills/review",
+    homeOriginEligible: true,
+    managedByRamulus: false,
+    libraryEntryId: "existing",
+    meta: { skillVariant: "library", skillChanges: "SKILL.md" },
+  };
+  const groups = filterUnmanagedNativeItems(
+    [
+      native,
+      { ...native, executor: "claude", path: "claude/skills/review" },
+      { ...native, managedByRamulus: true, executor: "shared-agents" },
+    ],
+    [],
+  );
+  expect(groups).toHaveLength(2);
+  expect(groups.every((g) => !g.canHandOver)).toBe(true);
+  expect(
+    partitionBringInGroups(groups, { libraryNativeHandOver: vi.fn(), libraryNativeImport: vi.fn() }).actionableCount,
+  ).toBe(0);
+});
+
+it("bounds native requests, keeps copies together and retains earlier successes after a later failure", async () => {
+  const items: NativeInventoryItem[] = Array.from({ length: 401 }, (_, i) => ({
+    executor: "codex",
+    kind: "mcp",
+    name: `server-${i}`,
+    path: "config.toml",
+    summary: "server",
+    managedByRamulus: false,
+    libraryEntryId: null,
+  }));
+  const groups = filterUnmanagedNativeItems(items, []);
+  const calls: number[] = [];
+  const result = await executeNativeBringIn({
+    groups,
+    client: {
+      libraryNativeImportBatch: async (specs) => {
+        calls.push(specs.length);
+        if (calls.length === 3) throw new Error("Last chunk failed");
+        return {
+          imported: specs.map((s) => ({ entryId: s.name, name: s.name, kind: s.kind })),
+          skipped: [],
+          status: null,
+        };
+      },
+    },
+  });
+  expect(calls).toEqual([200, 200, 1]);
+  expect(result.importedCount).toBe(400);
+  expect(result.errors).toEqual(["Last chunk failed"]);
+  const moves: number[] = [];
+  const skills = filterUnmanagedNativeItems(
+    items.slice(0, 67).flatMap((item) =>
+      ["codex", "claude", "pi"].map((executor) => ({
+        ...item,
+        kind: "skill" as const,
+        homeOriginEligible: true,
+        executor,
+        path: `/${executor}/skills/${item.name}`,
+      })),
+    ),
+    [],
+  );
+  const outcome = await executeNativeBringIn({
+    groups: skills,
+    client: {
+      libraryNativeHandOver: async (payload) => {
+        moves.push(payload.length);
+        const unique = new Set(payload.map((i) => i.name));
+        expect(unique.size * 3).toBe(payload.length);
+        return {
+          handedOver: [...unique].map((name) => ({ entryId: name, name, homeOrigin: name })),
+          status: {} as never,
+        };
+      },
+    },
+  });
+  expect(moves).toEqual([198, 3]);
+  expect(outcome.movedCount).toBe(67);
+});

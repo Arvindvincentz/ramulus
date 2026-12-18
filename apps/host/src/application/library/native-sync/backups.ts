@@ -1,7 +1,18 @@
 // Automatic pre-write backup manager for Opt-in Host Native Sync (keeps last 30 snapshots).
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import type { NativeSyncBackupSummary } from "@ramulus/core";
 
 const MAX_BACKUPS = 30;
@@ -93,13 +104,45 @@ export class NativeSyncBackupStore {
     const manifestPath = join(snapDir, "manifest.json");
     if (!existsSync(manifestPath)) throw new Error(`Backup not found: ${backupId}`);
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as BackupManifest;
+    if (manifest.id !== backupId || !manifest.files.length) throw new Error("Invalid backup manifest");
+    // Read every source before creating a new snapshot: retention may prune the oldest backup.
+    const writes = manifest.files.map(({ originalPath: path, relFile }) => {
+      if (!isAbsolute(path) || !/^files\/\d+\.bak$/.test(relFile)) throw new Error("Invalid backup path");
+      const src = join(snapDir, relFile);
+      if (!lstatSync(src).isFile()) throw new Error("Invalid backup file");
+      const info = lstatSync(path, { throwIfNoEntry: false });
+      if (info && !info.isFile()) throw new Error("Restore requires a regular file");
+      return {
+        path,
+        bytes: readFileSync(src),
+        before: info ? readFileSync(path) : null,
+        mode: info ? info.mode & 0o777 : 0o600,
+      };
+    });
+    const existing = writes.filter((w) => w.before !== null && !w.bytes.equals(w.before)).map((w) => w.path);
+    if (existing.length) {
+      const saved = this.snapshot(existing, "before-restore");
+      if (!existing.every((path) => saved?.paths.includes(path)))
+        throw new Error("Could not back up current files before restoring");
+    }
     const restoredPaths: string[] = [];
-    for (const file of manifest.files) {
-      const src = join(snapDir, file.relFile);
-      if (!existsSync(src)) continue;
-      mkdirSync(dirname(file.originalPath), { recursive: true });
-      writeFileSync(file.originalPath, readFileSync(src));
-      restoredPaths.push(file.originalPath);
+    for (const { path, bytes, before, mode } of writes) {
+      if (!before?.equals(bytes)) {
+        mkdirSync(dirname(path), { recursive: true });
+        const temp = `${path}.${randomUUID()}.tmp`;
+        try {
+          writeFileSync(temp, bytes, { flag: "wx", mode });
+          if (before === null) linkSync(temp, path);
+          else {
+            if (!lstatSync(path).isFile() || !readFileSync(path).equals(before))
+              throw new Error("File changed while restoring");
+            renameSync(temp, path);
+          }
+        } finally {
+          rmSync(temp, { force: true });
+        }
+      }
+      restoredPaths.push(path);
     }
     return { restoredPaths };
   }

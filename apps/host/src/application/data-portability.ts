@@ -836,6 +836,18 @@ export class DataPortabilityService {
       const curSettings = this.#repo.librarySettings();
       const nextSettings = {
         ...curSettings,
+        // A portable import must never activate native prompts or environment bindings.
+        ...(incomingSettings.nativeAssets
+          ? {
+              nativeAssets: incomingSettings.nativeAssets
+                .filter(
+                  (asset) =>
+                    asset.workspaceId === null ||
+                    (data.meta.hostId === this.#hostId && this.#repo.workspace(asset.workspaceId)),
+                )
+                .map((asset) => ({ ...asset, disabled: true })),
+            }
+          : {}),
         activeInstructionSetId: incomingSettings.activeInstructionSetId,
         instructionSets: incomingSettings.instructionSets,
         mcpRouter: incomingSettings.mcpRouter,

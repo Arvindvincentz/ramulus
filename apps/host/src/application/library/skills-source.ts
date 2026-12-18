@@ -16,6 +16,7 @@ import type {
   LibraryTarget,
   MarketSkillItem,
   MarketSkillPreview,
+  PackageInitialTargets,
   PackageKind,
   PackageSourceCandidate,
   PackageSourceInstallResult,
@@ -28,6 +29,7 @@ import type {
   SkillUpdateReport,
   SuitePackage,
 } from "@ramulus/core";
+import { libraryProfileAddress } from "@ramulus/core";
 import {
   computeTreeDigest,
   discoverBuiltinStandaloneProfileNames,
@@ -1719,6 +1721,7 @@ export class SkillsSourceService {
     resource: LibraryResource,
     origin: LibraryOrigin,
     replaceExisting: boolean,
+    initialTargets: LibraryTarget[] = [],
   ): { entryId: string; updated: boolean; skipped?: string } {
     const now = this.#now();
     const existing = this.#repo
@@ -1748,7 +1751,7 @@ export class SkillsSourceService {
         createdAt: now,
         updatedAt: now,
         origin,
-        targets: [],
+        targets: initialTargets,
       };
       this.#repo.saveLibraryEntry(entry);
     });
@@ -1874,6 +1877,7 @@ export class SkillsSourceService {
           digest: pkg?.digest ?? validation.digest ?? "",
           ...(pkg?.category ? { category: pkg.category } : {}),
           ...(pkg?.archetype ? { archetype: pkg.archetype } : {}),
+          nativeSubagentEligible: pkg?.nativeSubagentEligible ?? false,
           requiresProfiles: [],
           requiresSkills: pkg?.optionalLibrarySkills ?? [],
           entryTokens: validation.stats.entryTokens,
@@ -1907,6 +1911,7 @@ export class SkillsSourceService {
       ref: fetched.ref || parsed.ref || null,
       commit: fetched.commit,
       candidates,
+      supportsInitialTargets: true,
     };
   }
 
@@ -1916,6 +1921,7 @@ export class SkillsSourceService {
    */
   async installPackageFromSource(options: {
     source: string;
+    initialTargets?: readonly PackageInitialTargets[];
     kinds?: readonly PackageKind[];
     subpaths?: readonly string[];
     replaceExisting?: boolean;
@@ -1978,6 +1984,42 @@ export class SkillsSourceService {
       const key = `${item.kind}:${item.dir}`;
       if (!queue.has(key)) queue.set(key, item);
     };
+
+    // Validate the entire selection before saving any package. Only explicitly
+    // selected directories may receive assignments, never automatic dependencies.
+    const assignments = new Map<string, LibraryTarget[]>();
+    for (const group of options.initialTargets ?? []) {
+      const match = selectedDirs.find(
+        (item) =>
+          item.kind === group.kind &&
+          relative(parsed.kind === "local_dir" ? scanRoot : baseRoot, item.dir)
+            .split(sep)
+            .join("/") === group.subpath,
+      );
+      if (!match || assignments.has(match.dir)) throw new Error("Invalid package assignment");
+      const pkg =
+        group.kind === "profile"
+          ? loadProfileDirectory(match.dir, "library").pkg
+          : loadSkillDirectory(match.dir, "library").pkg;
+      if (!pkg || pkg.digest !== group.digest) throw new Error("Package changed. Inspect the source again");
+      if ("nativeSubagentEligible" in pkg && !pkg.nativeSubagentEligible) {
+        throw new Error("This Profile cannot be assigned as a native subagent");
+      }
+      const targets = group.targets.map(({ workspaceId, executor }) => {
+        if (workspaceId !== null) {
+          const workspace = this.#repo.workspace(workspaceId);
+          if (!workspace || workspace.archived) throw new Error("Available workspace not found");
+        }
+        if (executor.startsWith("@profile/")) {
+          const profile = libraryProfileAddress(executor);
+          if (!profile || this.#repo.agentProfile(profile.profileId)?.executor !== profile.executor) {
+            throw new Error("Agent profile unavailable");
+          }
+        }
+        return { workspaceId, executor, mode: "enable" as const };
+      });
+      assignments.set(match.dir, targets);
+    }
 
     const requiredProfilesToCheck = new Set<string>();
     const requiredSkillsToCheck = new Set<string>();
@@ -2057,6 +2099,7 @@ export class SkillsSourceService {
           },
           origin,
           replaceExisting,
+          assignments.get(item.dir),
         );
         if (res.skipped) {
           skipped.push({ kind: "skill", name: pkg.name, reason: res.skipped });
@@ -2075,7 +2118,12 @@ export class SkillsSourceService {
           continue;
         }
         const origin = this.#buildOrigin(parsed, fetched, item.rel, pkg.digest);
-        const res = this.#saveLibraryPackageEntry(profilePackageToLibraryResource(pkg), origin, replaceExisting);
+        const res = this.#saveLibraryPackageEntry(
+          profilePackageToLibraryResource(pkg),
+          origin,
+          replaceExisting,
+          assignments.get(item.dir),
+        );
         if (res.skipped) {
           skipped.push({ kind: "profile", name: pkg.name, reason: res.skipped });
         } else {

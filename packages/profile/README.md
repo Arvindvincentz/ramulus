@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+The `accountAdditions` snapshot freezes additional Library resources for each targeted launch profile. The Host selects the active account after resolving authentication, then strips the private map before starting the adapter. Existing snapshots without this field remain valid.
+
 Self-contained Skill, Profile (role package), Suite (orchestration mode package), and offline L3 Help Topic loader, registry, validator, and L0–L3 adoption resolver backed by the unified root [`builtins/`](../../builtins/README.md) catalog.
 
 ## Package model

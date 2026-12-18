@@ -1,7 +1,8 @@
 // HTTP surface of the Host: commands, reads, SSE observation, terminals, pairing and Web/H5 assets.
+
 import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { constants, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { constants, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { access, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import type { Server as HttpServer, IncomingMessage } from "node:http";
 import { homedir } from "node:os";
@@ -102,12 +103,14 @@ import {
   NotificationReadAllInput,
   NotificationRoutes,
   normalizePersistedHostConnections,
+  PackageInitialTargets,
   PeerHostRoutes,
   PermissionPrefs,
   ProfileImportPreviewRequest,
   ProfileImportRequest,
   ProjectExportBundle,
   ProjectImportItemSpec,
+  ProjectMcpSelection,
   PushTokenRegistration,
   parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
@@ -185,7 +188,12 @@ import { registerCompanionRoutes } from "./application/companion/http-routes.ts"
 import { BACKUP_REQUEST_LIMIT, DataPortabilityError } from "./application/data-portability.ts";
 import { runHookDryRun } from "./application/library/hook-test.ts";
 import { preinstallNpxMcp } from "./application/library/mcp-npx.ts";
-import { mergeMarkerBlock } from "./application/library/native-sync/markers.ts";
+import {
+  InstructionWriteError,
+  prepareInstructionWrite,
+  writeReviewedInstructions,
+} from "./application/library/native-sync/explicit-instructions.ts";
+import { previewProjectMcp } from "./application/library/native-sync/project-mcp-preview.ts";
 import { UsageError } from "./application/usage.ts";
 import { LEGACY_SESSION_COOKIE, SESSION_MAX_AGE } from "./auth.ts";
 import { BrowserError } from "./browser/coordinator.ts";
@@ -3784,16 +3792,42 @@ export function createApp(
     return c.json(host.mcpHealth.getAllHealth());
   });
 
+  app.post(Routes.libraryProjectMcpPreview, async (c) => {
+    const denied = requireOperator(c);
+    if (denied) return denied;
+    c.header("cache-control", "no-store");
+    const parsed = ProjectMcpSelection.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "invalid", "Invalid MCP selection");
+    if (!host.executors.info(parsed.data.executor)) return fail(c, 400, "unsupported", "Unavailable project target");
+    const preview = previewProjectMcp(host.repo, parsed.data, (spec) => host.nativeSync.isExecutorInstalled(spec));
+    if (!preview) return fail(c, 400, "unsupported", "Unavailable project target");
+    return c.json(preview);
+  });
+  app.post(Routes.libraryInstructionSetPreview, async (c) => {
+    const denied = requireOperator(c);
+    if (denied) return denied;
+    c.header("cache-control", "no-store");
+    const parsed = z.object({ setId: z.string().min(1).max(64) }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "invalid", "Invalid instruction set");
+    if (!host.repo.librarySettings().instructionSets.some((s) => s.id === parsed.data.setId))
+      return fail(c, 409, "library_changed", "Instruction set no longer available");
+    return c.json(host.nativeSync.instructionSetPreview(parsed.data.setId));
+  });
+
   app.post(Routes.libraryMcpCheck, async (c) => {
     const denied = requireOperator(c);
     if (denied) return denied;
+    const id = z.string().trim().min(1);
     const body = z
       .object({
-        entryId: z.string().min(1).optional(),
-        entryIds: z.array(z.string().min(1)).optional(),
+        entryId: id.optional(),
+        entryIds: z.array(id).min(1).optional(),
       })
-      .safeParse(await c.req.json().catch(() => ({})));
-    const ids = body.success ? (body.data.entryId ? [body.data.entryId] : body.data.entryIds) : undefined;
+      .strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success || (body.data.entryId && body.data.entryIds))
+      return fail(c, 400, "invalid", "Specify one MCP entry, a non-empty selection, or {} for all entries");
+    const ids = body.data.entryId ? [body.data.entryId] : body.data.entryIds;
     const reports = await host.mcpHealth.checkMany(ids, c.req.raw.signal);
     return c.json(reports);
   });
@@ -3838,12 +3872,14 @@ export function createApp(
       .object({
         label: z.string().max(120).optional(),
         targets: z.array(LibraryTarget).optional(),
+        replaceGlobalTargets: z.boolean().optional(),
         companionId: z.string().nullable().optional(),
         companionTarget: z.enum(["host_shared", "companion_scoped", "none"]).optional(),
       })
       .safeParse(await c.req.json().catch(() => ({})));
     try {
-      const flow = await host.composio.connectOAuth(body.success ? body.data : undefined);
+      if (!body.success) return fail(c, 400, "invalid", "Invalid connector settings");
+      const flow = await host.composio.connectOAuth(body.data);
       return c.json(flow);
     } catch (err) {
       return fail(c, 400, "composio_oauth_error", err instanceof Error ? err.message : String(err));
@@ -3858,6 +3894,7 @@ export function createApp(
         apiKey: z.string().min(1).max(512),
         userId: z.string().max(120).optional(),
         targets: z.array(LibraryTarget).optional(),
+        replaceGlobalTargets: z.boolean().optional(),
         companionId: z.string().nullable().optional(),
         companionTarget: z.enum(["host_shared", "companion_scoped", "none"]).optional(),
       })
@@ -4508,6 +4545,7 @@ export function createApp(
         source: z.string().trim().min(1),
         kinds: z.array(z.enum(["skill", "profile", "suite"])).optional(),
         subpaths: z.array(z.string()).optional(),
+        initialTargets: z.array(PackageInitialTargets).max(256).optional(),
         replaceExisting: z.boolean().optional(),
         skipCache: z.boolean().optional(),
         operationId: z.string().trim().min(1).max(128).optional(),
@@ -4518,6 +4556,7 @@ export function createApp(
       const knownProfileNames = new Set(host.libraryCatalog.listProfiles().map((p) => p.name));
       const knownSkillNames = new Set(host.libraryCatalog.listSkills().map((s) => s.name));
       const res = await host.skillsSource.installPackageFromSource({
+        ...(body.data.initialTargets?.length ? { initialTargets: body.data.initialTargets } : {}),
         source: body.data.source,
         ...(body.data.kinds?.length ? { kinds: body.data.kinds } : {}),
         ...(body.data.subpaths?.length ? { subpaths: body.data.subpaths } : {}),
@@ -4551,32 +4590,47 @@ export function createApp(
     return c.json(result);
   });
 
-  app.post("/api/workspaces/:id/agent-files/write-block", async (c) => {
+  const blockTarget = z.object({ file: z.string().trim().min(1).max(120), executor: ExecutorId });
+  app.get("/api/workspaces/:id/agent-files/write-block", (c) => {
     const denied = requireOperator(c);
     if (denied) return denied;
     const ws = host.repo.workspace(c.req.param("id"));
-    if (!ws || ws.unavailable) return fail(c, 404, "not_found", "Available workspace not found");
-    const body = z
-      .object({
-        file: z.string().trim().min(1).max(120),
-        executor: ExecutorId,
+    if (!ws || ws.unavailable || ws.archived) return fail(c, 404, "not_found", "Available workspace not found");
+    const query = blockTarget.safeParse(c.req.query());
+    if (!query.success) return fail(c, 400, "invalid", "Invalid instruction preview target");
+    c.header("cache-control", "no-store");
+    try {
+      return c.json(prepareInstructionWrite(host.libraryCatalog, ws, query.data));
+    } catch (err) {
+      return fail(c, 400, "invalid", err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  app.post("/api/workspaces/:id/agent-files/write-block", async (c) => {
+    const denied = requireOperator(c);
+    if (denied) return denied;
+    const body = blockTarget
+      .extend({
+        version: z
+          .string()
+          .regex(/^sha256:[0-9a-f]{64}$/)
+          .optional(),
         addToGitExclude: z.boolean().optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
-    if (!body.success || body.data.file.includes("..") || isAbsolute(body.data.file)) {
-      return fail(c, 400, "invalid", "Invalid relative file path");
+    if (!body.success) return fail(c, 400, "invalid", "Invalid instruction write target");
+    const ws = host.repo.workspace(c.req.param("id"));
+    if (!ws || ws.unavailable || ws.archived) return fail(c, 404, "not_found", "Available workspace not found");
+    let written: ReturnType<typeof writeReviewedInstructions>;
+    try {
+      written = writeReviewedInstructions(host.repo, host.libraryCatalog, host.nativeSync.backups, ws, body.data);
+    } catch (err) {
+      if (err instanceof InstructionWriteError)
+        return fail(c, err.code === "preview_changed" ? 409 : 400, err.code, err.message);
+      return fail(c, 400, "write_block_failed", err instanceof Error ? err.message : String(err));
     }
-    const preview = host.libraryCatalog.previewEffective(ws.id, body.data.executor);
-    if (!preview.instructions.trim()) {
-      return fail(c, 400, "empty", "No Library instructions available to write for this workspace and executor");
-    }
-    const targetPath = join(ws.path, body.data.file);
-    const existed = existsSync(targetPath);
-    const existing = existed ? readFileSync(targetPath, "utf8") : null;
-    const merged = mergeMarkerBlock(existing, preview.instructions);
-    if (merged.nextContent === null) return fail(c, 400, "empty", "No content to write");
-    mkdirSync(dirname(targetPath), { recursive: true });
-    writeFileSync(targetPath, merged.nextContent, "utf8");
+    const { existed, bytes } = written;
+    host.projectSync.dismissFile(ws.id, body.data.file);
     let excluded = false;
     if (!existed && body.data.addToGitExclude) {
       const gitExclude = join(ws.git?.gitCommonDir ?? join(ws.path, ".git"), "info", "exclude");
@@ -4597,7 +4651,7 @@ export function createApp(
     invalidateChangesCache(ws.path);
     host.workspaceWatcher.acknowledgeMutation(ws.id);
     repo.delta({ type: "workspace.changes.dirty", workspaceId: ws.id, reason: "file_api", at: Date.now() });
-    return c.json({ path: body.data.file, existed, excluded, bytes: Buffer.byteLength(merged.nextContent, "utf8") });
+    return c.json({ path: body.data.file, existed, excluded, bytes });
   });
 
   // ── workspace locate, host directory browse, worktrees & diff/conflict probes ──

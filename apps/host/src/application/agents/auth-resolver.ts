@@ -9,17 +9,18 @@ import {
 } from "@ramulus/agents";
 import {
   type Agent,
-  type ExecutorBinding,
   type ExecutorId,
   type HostCredentialKind,
   type LibraryAdoption,
   resolveProviderBaseUrl,
   resolveProviderProtocol,
+  selectLibraryAccount,
 } from "@ramulus/core";
 import { type AccountPoolService, accountPoolMemberTargetKey } from "../../agents/account-pools.ts";
 import { profileLaunchConfig } from "../../agents/profiles.ts";
 import type { SecretVault } from "../../security/vault.ts";
 import type { Repo } from "../../storage/repo.ts";
+import { findEffectiveBinding } from "./library-account.ts";
 
 export interface ResolvedAgentLaunchAuth {
   env: Record<string, string>;
@@ -34,6 +35,7 @@ export interface ResolvedAgentLaunchAuth {
   resolvedPoolLabel?: string | null;
   /** Canonical target identity (e.g. `profile:<id>`, `cred:<id>`, `native_default`) for per-account native sessions. */
   resolvedTargetKey?: string | null;
+  resolvedProfileId?: string;
   /** Present when an `account_pool` has zero healthy enabled members available. */
   poolExhausted?: {
     poolId: string;
@@ -263,24 +265,9 @@ export class AuthResolver {
     executor: ExecutorId;
     authBindingOverride?: Agent["authBindingOverride"];
   }): string | null {
-    const binding = this.findEffectiveBinding(target.workspaceId, target.executor);
+    const binding = findEffectiveBinding(this.#repo, target.workspaceId, target.executor);
     const effective = target.authBindingOverride ?? binding?.target ?? { kind: "native_default" as const };
     return effective.kind === "account_pool" ? effective.poolId : null;
-  }
-
-  private findEffectiveBinding(workspaceId: string, executor: ExecutorId): ExecutorBinding | null {
-    const bindings = this.#repo.executorBindings(executor);
-    if (bindings.length === 0) return null;
-    if (workspaceId) {
-      const wsMatch = bindings.find((b) => b.scope.kind === "workspace" && b.scope.workspaceId === workspaceId);
-      if (wsMatch) return wsMatch;
-      const ws = this.#repo.workspace(workspaceId);
-      if (ws) {
-        const projMatch = bindings.find((b) => b.scope.kind === "project" && b.scope.projectId === ws.projectId);
-        if (projMatch) return projMatch;
-      }
-    }
-    return bindings.find((b) => b.scope.kind === "executor_default") ?? null;
   }
 
   /**
@@ -301,13 +288,14 @@ export class AuthResolver {
     const env: Record<string, string> = {};
     const extraArgs: string[] = [];
     let binaryOverride: string | null = null;
+    let resolvedProfileId: string | undefined;
     let resolvedPoolId: string | null = null;
     let resolvedPoolMemberId: string | null = null;
     let resolvedPoolLabel: string | null = null;
     let resolvedTargetKey: string | null = "native_default";
     let poolExhausted: ResolvedAgentLaunchAuth["poolExhausted"] = null;
 
-    const binding = this.findEffectiveBinding(target.workspaceId, target.executor);
+    const binding = findEffectiveBinding(this.#repo, target.workspaceId, target.executor);
     if (binding) {
       Object.assign(env, binding.envOverrides);
       if (binding.customBinary) binaryOverride = binding.customBinary;
@@ -323,7 +311,8 @@ export class AuthResolver {
       if (concrete.kind === "isolated_profile") {
         resolvedTargetKey = `profile:${concrete.profileId}`;
         const profile = this.#repo.agentProfile(concrete.profileId);
-        if (profile) {
+        if (profile && profile.executor === target.executor) {
+          resolvedProfileId = profile.id;
           const cfg = profileLaunchConfig(profile, this.#vault);
           Object.assign(env, cfg.env);
           extraArgs.push(...cfg.extraArgs);
@@ -397,7 +386,7 @@ export class AuthResolver {
 
     // Inject Vault-backed Library MCP secrets directly into child env (never written to disk files).
     if (adoption) {
-      for (const { server } of adoption.servers) {
+      for (const { server } of selectLibraryAccount(adoption, resolvedProfileId).servers) {
         if (server.transport === "stdio") {
           const effectiveEnv = server.localOverride?.env ?? server.env;
           for (const entry of effectiveEnv) {
@@ -455,6 +444,7 @@ export class AuthResolver {
       resolvedPoolMemberId,
       resolvedPoolLabel,
       resolvedTargetKey,
+      ...(resolvedProfileId ? { resolvedProfileId } : {}),
       poolExhausted,
     };
   }

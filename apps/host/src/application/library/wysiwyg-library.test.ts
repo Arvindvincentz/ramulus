@@ -271,6 +271,12 @@ it("Workspace Project Sync writes native project files, manages .git/info/exclud
     const wsId = addWs.result?.workspaceId ?? "";
     expect(wsId).toBeTruthy();
 
+    const settings = host.repo.librarySettings();
+    await send({
+      type: "library.settings.update",
+      commandId: "follow-linked-worktrees",
+      settings: { ...settings, nativeSync: { ...settings.nativeSync, followWorktrees: [wsId] } },
+    });
     // Add a workspace-scoped Skill & MCP
     await send({
       type: "library.add",

@@ -31,6 +31,7 @@ import {
   WizardToggleRow,
 } from "../../ui/Wizard.tsx";
 import { currentWs } from "../../workbench/actions.tsx";
+import { useInitialTargets } from "./InitialTargets.tsx";
 import { ARCHETYPE_ICON, getOrderedExternalExecutors, ROLE_ARCHETYPES } from "./SuiteMiniTopology.tsx";
 import { LibraryError, promptPathDialog, useLibraryMutation } from "./shared.tsx";
 
@@ -70,7 +71,8 @@ export function ProfileWizard({ entry, close }: { entry?: LibraryEntry | undefin
   const api = useShell();
   const host = useHostStore();
   const overlays = useOverlays();
-  const mutation = useLibraryMutation(null);
+  const initial = useInitialTargets({ kind: "profile" });
+  const mutation = useLibraryMutation(initial.workspaceId);
   const library = useHostTree((s) => s.library);
   const executorsRaw = useHostTree((s) => s.executors);
   useEnsureExecutorModels(true);
@@ -216,7 +218,9 @@ export function ProfileWizard({ entry, close }: { entry?: LibraryEntry | undefin
   const slugInvalid = trimmedName.length > 0 && !PackageSlug.safeParse(trimmedName).success;
   const canAdvanceStep0 = Boolean(trimmedName && !slugInvalid && description.trim());
 
+  const invalidTargets = !entry && nativeSubagent && initial.invalid;
   const submit = async () => {
+    if (invalidTargets) return;
     const references: Record<string, string> = {};
     for (const r of refs) {
       const p = r.path.trim();
@@ -230,8 +234,8 @@ export function ProfileWizard({ entry, close }: { entry?: LibraryEntry | undefin
       access,
       ...(archetype ? { archetype } : {}),
       executor: pinnedExecutor ?? null,
-      model: pinnedExecutor ? model.trim() || null : null,
-      effort: pinnedExecutor ? effort.trim() || null : null,
+      model: model.trim() || null,
+      effort: effort.trim() || null,
       ...(preferHetero.size > 0 ? { preferHeterogeneousFrom: [...preferHetero] } : {}),
       ...(existing?.requiredHostTags?.length ? { requiredHostTags: existing.requiredHostTags } : {}),
       nativeSubagentEligible: nativeSubagent,
@@ -261,6 +265,7 @@ export function ProfileWizard({ entry, close }: { entry?: LibraryEntry | undefin
         : {
             type: "library.add",
             commandId,
+            targets: nativeSubagent ? initial.targets : [],
             resource: parsed.data,
             ...(note.trim() ? { note: note.trim() } : {}),
           },
@@ -464,7 +469,7 @@ export function ProfileWizard({ entry, close }: { entry?: LibraryEntry | undefin
                   onChange={setNativeSubagent}
                 />
               </WizardToggleList>
-
+              {!entry && nativeSubagent ? initial.field(mutation.locked) : null}
               <WizardSection title={t("library.profile.wizard.executorBind")}>
                 <div className="profile-wiz-pill-row">
                   <button
@@ -803,7 +808,7 @@ export function ProfileWizard({ entry, close }: { entry?: LibraryEntry | undefin
         onCancel={close}
         primaryType="submit"
         primaryArrow={step === 0}
-        primaryDisabled={mutation.locked || (step === 0 && !canAdvanceStep0)}
+        primaryDisabled={mutation.locked || (step === 0 ? !canAdvanceStep0 : invalidTargets)}
         primaryLabel={
           step === 0
             ? t("wizard.next")

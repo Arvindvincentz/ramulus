@@ -22,9 +22,10 @@ import { copyClientText } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
 import { useUi } from "../../state/ui-store.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
-import { useOverlays } from "../../ui/overlays.tsx";
+import { useDialogDismiss, useOverlays } from "../../ui/overlays.tsx";
 import { WizardToggleList, WizardToggleRow } from "../../ui/Wizard.tsx";
 import { localizeBuiltinSkillMeta } from "./builtin-l10n.ts";
+import { useInitialTargets } from "./InitialTargets.tsx";
 import { extractSkillEmoji, LibraryItemIcon } from "./LibraryItemIcon.tsx";
 import { SkillFilesModal, SkillMarkdownDocument } from "./SkillFilesModal.tsx";
 import { estimateTokens, LibraryError, promptPathDialog, useLibraryMutation, useLibrarySettings } from "./shared.tsx";
@@ -276,7 +277,8 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
   const api = useShell();
   const host = useHostStore();
   const overlays = useOverlays();
-  const mutation = useLibraryMutation(null);
+  const initial = useInitialTargets({ kind: "skill" });
+  const mutation = useLibraryMutation(initial.workspaceId);
   const existing = entry?.resource.kind === "skill" ? entry.resource : null;
 
   const initialRefs = useMemo(
@@ -353,6 +355,16 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
     text,
   ]);
 
+  const [leaving, setLeaving] = useState(false);
+  const dismiss = () => {
+    if (mutation.busy) return true;
+    if (isDirty) {
+      setLeaving(!leaving);
+      return true;
+    }
+    return false;
+  };
+  useDialogDismiss(dismiss);
   const totalTokens = useMemo(
     () => estimateTokens(text) + refs.reduce((sum, r) => sum + estimateTokens(r.text), 0),
     [text, refs],
@@ -382,6 +394,7 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
       setValidation(t("library.invalid.skill"));
       return;
     }
+    if (!entry && initial.invalid) return;
     setValidation(null);
     const commandId = newCommandId();
     const saved = await mutation.perform(
@@ -399,6 +412,7 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
         : {
             type: "library.add",
             commandId,
+            targets: initial.targets,
             resource: parsed.data,
             ...(note.trim() ? { note: note.trim() } : {}),
             ...(localOnly ? { localOnly: true } : {}),
@@ -485,6 +499,7 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
             </label>
           </div>
 
+          {!entry && initial.field(mutation.locked)}
           <div className="lib-multifile-editor">
             <div className="lib-multifile-tree">
               <div className={`lib-file-tab-row${activeFileId === "SKILL.md" ? " is-active" : ""}`}>
@@ -667,47 +682,69 @@ export function SkillEditorModal({ entry, close }: { entry?: LibraryEntry | unde
         <LibraryError mutation={mutation} done={close} />
       </div>
 
-      <div className="dlg-f">
-        {entry ? (
+      <div className="dlg-f lr-actions">
+        {leaving ? (
           <>
+            <span role="alert">{t("library.editor.unsavedTitle")}</span>
+            <button type="button" className="btn" onClick={() => setLeaving(false)}>
+              {t("library.reader.continue")}
+            </button>
+            <button type="button" className="btn danger" disabled={mutation.busy} onClick={close}>
+              {t("library.editor.discard")}
+            </button>
+          </>
+        ) : (
+          <>
+            {entry ? (
+              <>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={mutation.locked}
+                  onClick={async () => {
+                    if (
+                      !(await overlays.confirm({ title: t("library.remove"), body: entry.resource.name, danger: true }))
+                    )
+                      return;
+                    if (
+                      await mutation.perform({
+                        type: "library.remove",
+                        commandId: newCommandId(),
+                        entryId: entry.id,
+                        revision: entry.revision,
+                      })
+                    )
+                      close();
+                  }}
+                >
+                  {t("library.remove")}
+                </button>
+                {host.client.librarySkillFiles ? (
+                  <button type="button" className="btn ghost" onClick={() => void openManageAllFiles()}>
+                    <Icon name="folder" cls="xs" />
+                    <span>{t("library.skill.files")}</span>
+                  </button>
+                ) : null}
+                {host.client.libraryPackageExport ? (
+                  <button type="button" className="btn ghost" onClick={() => void exportPkg()}>
+                    <Icon name="download" cls="xs" />
+                    <span>{t("library.skill.exportPkg")}</span>
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            <span className="sp" />
             <button
               type="button"
-              className="btn ghost"
-              disabled={mutation.locked}
-              onClick={async () => {
-                if (!(await overlays.confirm({ title: t("library.remove"), body: entry.resource.name, danger: true })))
-                  return;
-                if (
-                  await mutation.perform({
-                    type: "library.remove",
-                    commandId: newCommandId(),
-                    entryId: entry.id,
-                    revision: entry.revision,
-                  })
-                )
-                  close();
+              className="btn"
+              onClick={() => {
+                if (!dismiss()) close();
               }}
             >
-              {t("library.remove")}
+              {t("common.cancel")}
             </button>
-            {host.client.librarySkillFiles ? (
-              <button type="button" className="btn ghost" onClick={() => void openManageAllFiles()}>
-                <Icon name="folder" cls="xs" />
-                <span>{t("library.skill.files")}</span>
-              </button>
-            ) : null}
-            {host.client.libraryPackageExport ? (
-              <button type="button" className="btn ghost" onClick={() => void exportPkg()}>
-                <Icon name="download" cls="xs" />
-                <span>{t("library.skill.exportPkg")}</span>
-              </button>
-            ) : null}
           </>
-        ) : null}
-        <span className="sp" />
-        <button type="button" className="btn" onClick={close}>
-          {t("common.cancel")}
-        </button>
+        )}
         <button type="submit" className="btn primary" disabled={mutation.locked}>
           {t("common.save")}
         </button>
@@ -996,7 +1033,7 @@ export function BuiltinSkillsSection({
                   className="btn xs ghost"
                   onClick={() => onOpenNativeSync("sync", { includeBuiltins: true })}
                 >
-                  <Icon name="reload" cls="xs" />
+                  <Icon name="sliders" cls="xs" />
                   <span>{t("library.builtin.syncCta")}</span>
                 </button>
               ) : null}

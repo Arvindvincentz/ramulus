@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
-import { copyClientText, openExternalUrl } from "../../platform-io.ts";
+import { openExternalUrl } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
 import { useOverlays } from "../../ui/overlays.tsx";
@@ -22,25 +22,30 @@ import {
   WizardToggleList,
   WizardToggleRow,
 } from "../../ui/Wizard.tsx";
+import { ProjectCopy } from "./ConfigurationReview.tsx";
+import { useInitialTargets } from "./InitialTargets.tsx";
 import { LibraryItemIcon } from "./LibraryItemIcon.tsx";
 import { LibraryError, useLibraryMutation } from "./shared.tsx";
 
 export function McpHealthBadge({
   report,
+  missing,
   checking,
   onClick,
   expanded,
 }: {
   report?: McpHealthReport | undefined;
+  missing?: boolean | undefined;
   checking?: boolean | undefined;
   onClick?: (() => void) | undefined;
   expanded?: boolean | undefined;
 }) {
   const t = useT();
-  if (checking) {
+  if (checking || report?.status === "checking") {
     return (
       <span className="orch-pill is-muted lib-inline-pill">
         <span className="spin" />
+        {t("recovery.checking")}
       </span>
     );
   }
@@ -53,8 +58,9 @@ export function McpHealthBadge({
         : status === "error"
           ? "is-err"
           : "is-muted";
-  const label =
-    status === "ok"
+  const label = missing
+    ? t("library.health.missing")
+    : status === "ok"
       ? `${t("library.mcp.status.ok")} · ${t("library.mcp.toolsCount", { count: report?.tools.length ?? 0 })}`
       : t(`library.mcp.status.${status}` as "library.mcp.status.unchecked");
 
@@ -102,6 +108,7 @@ export function McpInlineToolsDrawer({
   const t = useT();
   const api = useShell();
   const host = useHostStore();
+  const locale = useLocale();
   const mutation = useLibraryMutation(null);
   const [preinstalling, setPreinstalling] = useState(false);
   const [toolQuery, setToolQuery] = useState("");
@@ -201,6 +208,12 @@ export function McpInlineToolsDrawer({
                   })
               : t(`library.mcp.status.${report?.status ?? "unchecked"}` as "library.mcp.status.unchecked")}
           </span>
+          {report?.checkedAt ? (
+            <time dateTime={new Date(report.checkedAt).toISOString()} className="dim">
+              {new Date(report.checkedAt).toLocaleString(locale)}
+            </time>
+          ) : null}
+          {report?.step && report.step !== "done" ? <code>{report.step}</code> : null}
           {report?.latencyMs != null ? <span className="dim num">· {report.latencyMs} ms</span> : null}
         </div>
         <div className="acts">
@@ -624,7 +637,6 @@ export function McpEditorModal({
   const api = useShell();
   const host = useHostStore();
   const overlays = useOverlays();
-  const mutation = useLibraryMutation(null);
   const vaultCredentials = useHostTree((s) => s.vaultCredentials ?? []);
   const mcpVaultCreds = useMemo<readonly HostCredential[]>(
     () => vaultCredentials.filter((c) => c.kind === "mcp_secret" || c.kind === "api_key"),
@@ -1050,11 +1062,18 @@ export function McpEditorModal({
     return true;
   };
 
+  const jsonDraft = tab === "json" ? parseJsonDraft(jsonText) : null;
+  const initial = useInitialTargets({
+    kind: "mcp",
+    server: { transport: jsonDraft?.ok ? jsonDraft.server.transport : transport },
+  });
+  const mutation = useLibraryMutation(initial.workspaceId);
+
   const submit = async () => {
     let finalName = name.trim();
     let finalServer: LibraryMcp;
-    if (tab === "json") {
-      const drafted = parseJsonDraft(jsonText);
+    if (jsonDraft) {
+      const drafted = jsonDraft;
       if (!drafted.ok) {
         setValidation(drafted.error);
         return;
@@ -1069,6 +1088,7 @@ export function McpEditorModal({
       setValidation(t("library.invalid.mcp"));
       return;
     }
+    if (!entry && initial.invalid) return;
     setValidation(null);
     const commandId = newCommandId();
     const saved = await mutation.perform(
@@ -1086,6 +1106,7 @@ export function McpEditorModal({
         : {
             type: "library.add",
             commandId,
+            targets: initial.targets,
             resource: parsed.data,
             ...(note.trim() ? { note: note.trim() } : {}),
             ...(localOnly ? { localOnly: true } : {}),
@@ -1121,24 +1142,13 @@ export function McpEditorModal({
   };
 
   const copyAgentConfig = () => {
-    let targetName = name.trim() || "server";
-    let srv: LibraryMcp;
-    if (tab === "json") {
-      if (!applyJsonToForm(jsonText)) return;
-      const drafted = parseJsonDraft(jsonText);
-      if (!drafted.ok) {
-        setValidation(drafted.error);
-        return;
-      }
-      targetName = drafted.name || targetName;
-      srv = drafted.server;
-    } else {
-      srv = buildServerFromForm();
-    }
-    const snippet = JSON.stringify({ mcpServers: { [targetName]: srv } }, null, 2);
-    void copyClientText(snippet, api.platform).then((ok) => {
-      if (ok) api.overlays.toast(t("set.copied"), { kind: "ok" });
-    });
+    if (!entry) return;
+    overlays.dialog(
+      (closeReview) => (
+        <ProjectCopy entries={[entry]} workspaceId={initial.workspaceId} status={initial.status} close={closeReview} />
+      ),
+      { title: t("library.scope.copyMcp"), cls: "wide lib-config-dialog" },
+    );
   };
 
   const allTools = report?.tools ?? [];
@@ -1209,6 +1219,7 @@ export function McpEditorModal({
 
       <div className="library-editor-body">
         <fieldset disabled={mutation.locked}>
+          {!entry && initial.field(mutation.locked)}
           {tab === "form" ? (
             <>
               <div className="lib-editor-identity">
@@ -1835,10 +1846,12 @@ export function McpEditorModal({
             {t("library.remove")}
           </button>
         ) : null}
-        <button type="button" className="btn ghost" onClick={copyAgentConfig}>
-          <Icon name="copy" cls="xs" />
-          <span>{t("library.mcp.copyConfig")}</span>
-        </button>
+        {entry ? (
+          <button type="button" className="btn ghost" onClick={copyAgentConfig}>
+            <Icon name="copy" cls="xs" />
+            <span>{t("library.scope.copyMcp")}</span>
+          </button>
+        ) : null}
         <span className="sp" />
         <button type="button" className="btn" onClick={close}>
           {t("common.cancel")}

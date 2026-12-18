@@ -421,7 +421,7 @@ export function stripHostInternalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
   let next: NodeJS.ProcessEnv | null = null;
   for (const key of Object.keys(env)) {
     const normalized = process.platform === "win32" ? key.toUpperCase() : key;
-    if (!HOST_INTERNAL_ENV_KEYS.has(normalized)) continue;
+    if (!HOST_INTERNAL_ENV_KEYS.has(normalized) && !normalized.startsWith("RAMULUS_EXPORT_")) continue;
     next ??= { ...env };
     delete next[key];
   }

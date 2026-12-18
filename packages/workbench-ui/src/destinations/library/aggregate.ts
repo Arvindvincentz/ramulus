@@ -78,7 +78,9 @@ export function aggregateNativeInventory(items: readonly NativeInventoryItem[]):
   for (const item of items) {
     let key: string;
     let endpointSig: string | null = null;
-    if (item.kind === "mcp") {
+    if (item.kind === "skill" && item.meta?.skillVariant) {
+      key = JSON.stringify(["skill-variant", item.executor, item.name, item.path]);
+    } else if (item.kind === "mcp") {
       key = `mcp:${canonicalAssetSlug(item.name)}`;
       endpointSig = normalizeEndpointSignature(item.summary);
     } else if (item.kind === "hook") {
@@ -136,7 +138,10 @@ export function aggregateNativeInventory(items: readonly NativeInventoryItem[]):
       const anyManaged = sorted.some((m) => m.managedByRamulus);
       const libraryEntryId = sorted.find((m) => m.libraryEntryId)?.libraryEntryId ?? null;
       const canHandOver =
-        group.kind === "skill" && !isLegacy && sorted.some((m) => Boolean(m.homeOriginEligible) && !m.managedByRamulus);
+        group.kind === "skill" &&
+        !primary.meta?.skillVariant &&
+        !isLegacy &&
+        sorted.some((m) => Boolean(m.homeOriginEligible) && !m.managedByRamulus);
       const hookUnmapped = group.kind === "hook" && !sorted.some((m) => Boolean(m.meta?.event));
 
       return [

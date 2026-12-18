@@ -180,7 +180,7 @@ export class McpHealthService {
   readonly #getEnv: () => NodeJS.ProcessEnv;
   readonly #now: () => number;
   readonly #cache = new Map<string, CachedHealth>();
-  readonly #inFlight = new Map<string, Promise<McpHealthReport>>();
+  readonly #inFlight = new Map<string, { key: string; promise: Promise<McpHealthReport> }>();
 
   constructor(options: {
     repo: CommandStore;
@@ -239,7 +239,7 @@ export class McpHealthService {
       return {
         entryId: entry.id,
         name: entry.resource.name,
-        status: this.#inFlight.has(entry.id) ? "checking" : "unchecked",
+        status: this.#inFlight.get(entry.id)?.key === key ? "checking" : "unchecked",
         step: null,
         latencyMs: null,
         checkedAt: null,
@@ -261,11 +261,11 @@ export class McpHealthService {
     if (!entry || entry.resource.kind !== "mcp") {
       throw new Error(`MCP entry not found: ${entryId}`);
     }
+    const key = this.cacheKey(entry);
     const existing = this.#inFlight.get(entryId);
-    if (existing) return existing;
+    if (existing?.key === key) return existing.promise;
 
     const promise = (async (): Promise<McpHealthReport> => {
-      const key = this.cacheKey(entry);
       const oauthAccounts = this.#oauth.listAccounts(entry.id);
       const srv = entry.resource as Extract<LibraryEntry["resource"], { kind: "mcp" }>;
       try {
@@ -303,7 +303,13 @@ export class McpHealthService {
           ...headerAccountSummary(entry),
         };
         // Don't cache transient timeouts so the next check retries fresh.
-        if (probe.status !== "timeout") {
+        const latest = this.#repo.libraryEntry(entryId);
+        if (
+          probe.status !== "timeout" &&
+          latest &&
+          this.cacheKey(latest) === key &&
+          this.#inFlight.get(entryId)?.key === key
+        ) {
           this.#cache.set(entry.id, { key, report });
         }
         return report;
@@ -320,19 +326,22 @@ export class McpHealthService {
           oauthAccounts,
         };
         return report;
-      } finally {
-        this.#inFlight.delete(entryId);
       }
     })();
 
-    this.#inFlight.set(entryId, promise);
-    return promise;
+    this.#inFlight.set(entryId, { key, promise });
+    try {
+      return await promise;
+    } finally {
+      if (this.#inFlight.get(entryId)?.promise === promise) this.#inFlight.delete(entryId);
+    }
   }
 
   async checkMany(entryIds?: readonly string[], signal?: AbortSignal): Promise<McpHealthReport[]> {
-    const entries = this.#repo.library().filter((e) => e.resource.kind === "mcp" && !e.disabled);
-    const targets = entryIds?.length
-      ? entries.filter((e) => entryIds.includes(e.id))
+    const entries = this.#repo.library().filter((e) => e.resource.kind === "mcp" && !e.disabled && !e.offHere);
+    const requested = entryIds ? new Set(entryIds) : undefined;
+    const targets = requested
+      ? entries.filter((e) => requested.has(e.id))
       : entries.filter((e) => e.targets.some((t) => (t.mode ?? "enable") !== "disable"));
     return Promise.all(targets.map((e) => this.checkOne(e.id, signal)));
   }

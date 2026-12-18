@@ -518,7 +518,7 @@ describe("rebuilt destination sidebars", () => {
       expect(librarySidebar.getByText("技能 Skills")).toBeTruthy();
       expect(librarySidebar.getByText("连接器")).toBeTruthy();
       expect(librarySidebar.getByText("市场")).toBeTruthy();
-      expect(librarySidebar.getByText("全局指令")).toBeTruthy();
+      expect(librarySidebar.getByText("指令")).toBeTruthy();
     } finally {
       store.stop();
       client.dispose();

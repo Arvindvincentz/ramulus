@@ -138,7 +138,7 @@ export function McpConnectModal({ close }: { close: () => void }) {
                           {agent.state === "not_configured" ? (
                             <button type="button" className="btn xs" onClick={openNativeSync}>
                               <Icon name="sliders" cls="xs" />
-                              <span>{t("library.nativeSync.syncNow")}</span>
+                              <span>{t("library.nativeSync.title")}</span>
                             </button>
                           ) : null}
                         </li>

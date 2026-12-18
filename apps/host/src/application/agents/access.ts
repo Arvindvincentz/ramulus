@@ -35,6 +35,7 @@ import {
   type Workspace,
 } from "@ramulus/core";
 import { CommandError } from "../command-error.ts";
+import { restoresGlobalTarget } from "../library/target-policy.ts";
 import type { CommandStore } from "../ports.ts";
 import { computeWorktreeDepth } from "./env-context.ts";
 
@@ -812,20 +813,52 @@ export class AgentAccessService {
     if ((cmd.type === "library.add" || cmd.type === "library.update") && cmd.resource.kind === "hook") {
       return deny("human_only", "Library Hook script approval requires a human operator");
     }
-    if (cmd.type === "library.settings.update" || cmd.type === "library.setOffHere") {
+    if (cmd.type === "library.editBatch")
+      return deny("human_only", "Editing Library metadata in bulk requires a human operator");
+    if (
+      cmd.type === "library.switchInstructionSet" ||
+      cmd.type === "library.settings.update" ||
+      cmd.type === "library.setOffHere"
+    ) {
       return deny("human_only", "Library global routing and Host sync settings require a human operator");
     }
-    if (cmd.type === "library.target" && cmd.enabled) {
+    if (
+      cmd.type === "library.setDisabled" &&
+      !cmd.disabled &&
+      this.repo.libraryEntry(cmd.entryId)?.resource.kind === "hook"
+    )
+      return deny("human_only", "Resuming a Library Hook requires human operator approval");
+    if (cmd.type === "library.target" && (cmd.enabled || cmd.inherit)) {
       const targetEntry = this.repo.libraryEntry(cmd.entryId);
-      if (targetEntry?.resource.kind === "hook") {
+      if (
+        targetEntry?.resource.kind === "hook" &&
+        (cmd.enabled || restoresGlobalTarget(targetEntry, cmd.target.workspaceId, cmd.target.executor))
+      ) {
         return deny("human_only", "Enabling a Library Hook requires human operator approval");
       }
     }
-    if (cmd.type === "library.targetBatch" && cmd.enabled) {
+    if (cmd.type === "library.targetBatch") {
+      if (cmd.workspaceId !== null && !this.workspaceVisible(p, cmd.workspaceId)) return denyOutOfScope("Workspace");
       for (const entryId of cmd.entryIds) {
-        if (this.repo.libraryEntry(entryId)?.resource.kind === "hook") {
+        const targetEntry = this.repo.libraryEntry(entryId);
+        if (
+          targetEntry?.targets.length &&
+          !targetEntry.targets.some((t) => t.workspaceId === null || this.workspaceVisible(p, t.workspaceId))
+        )
+          return denyOutOfScope("Library entry");
+        if (
+          targetEntry?.resource.kind === "hook" &&
+          (cmd.enabled || (cmd.inherit && restoresGlobalTarget(targetEntry, cmd.workspaceId, cmd.executor)))
+        ) {
           return deny("human_only", "Enabling a Library Hook requires human operator approval");
         }
+      }
+    }
+    if (cmd.type === "library.removeBatch") {
+      for (const { entryId } of cmd.entries) {
+        const item = this.repo.libraryEntry(entryId);
+        if (item?.targets.some((t) => t.workspaceId !== null && !this.workspaceVisible(p, t.workspaceId)))
+          return denyOutOfScope("Library entry");
       }
     }
     if (cmd.type === "project.delete") {
@@ -1379,6 +1412,7 @@ export class AgentAccessService {
       case "library.removeBatch":
       case "library.setDisabled":
       case "library.target":
+      case "library.assign":
       case "library.targetBatch":
         return fullWorkspace
           ? null
@@ -1906,7 +1940,9 @@ export class AgentAccessService {
       cmd.type === "computer.settings.update" ||
       cmd.type === "browser.handoff.resume" ||
       cmd.type === "spec.delete" ||
+      cmd.type === "library.switchInstructionSet" ||
       cmd.type === "library.settings.update" ||
+      cmd.type === "library.editBatch" ||
       cmd.type === "library.setOffHere" ||
       cmd.type === "companion.permission.answer"
     ) {

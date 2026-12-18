@@ -28,7 +28,14 @@ import {
   HostCompanionDefaultsPatch,
 } from "./companion.ts";
 import { ComputerHandoffKind, ComputerOpenSession, ComputerScope, ComputerSettings } from "./computer.ts";
-import { LibraryExecutor, LibraryOrigin, LibraryResource, LibrarySkillHomeOrigin, LibraryTarget } from "./library.ts";
+import {
+  LibraryBatchChange,
+  LibraryExecutor,
+  LibraryOrigin,
+  LibraryResource,
+  LibrarySkillHomeOrigin,
+  LibraryTarget,
+} from "./library.ts";
 import { LibrarySettings } from "./library-ops.ts";
 import {
   AgentAuthOverride,
@@ -79,6 +86,11 @@ export const AssignmentDagNodeInput = z
   .strict();
 export type AssignmentDagNodeInput = z.infer<typeof AssignmentDagNodeInput>;
 
+const LibraryBatchEntries = z
+  .array(z.object({ entryId: Id, revision: z.number().int().positive() }))
+  .min(1)
+  .max(200);
+
 const cmd = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
   z.object({ type: z.literal(type), commandId: z.string().min(8), ...shape });
 
@@ -89,7 +101,7 @@ export const Command = z
       note: z.string().trim().max(200).optional(),
       group: z.string().trim().max(128).optional(),
       origin: LibraryOrigin.optional(),
-      targets: z.array(LibraryTarget).max(64).optional(),
+      targets: z.array(LibraryTarget).max(256).optional(),
       offHere: z.boolean().optional(),
       localOnly: z.boolean().optional(),
       pluginBundle: z.string().trim().min(1).max(128).optional(),
@@ -115,17 +127,10 @@ export const Command = z
       noBackup: z.boolean().optional(),
     }),
     cmd("library.removeBatch", {
-      entries: z
-        .array(
-          z.object({
-            entryId: Id,
-            revision: z.number().int().positive(),
-          }),
-        )
-        .min(1)
-        .max(200),
+      entries: LibraryBatchEntries,
       putBack: z.boolean().optional(),
     }),
+    cmd("library.editBatch", { entries: LibraryBatchEntries, change: LibraryBatchChange }),
     cmd("library.setDisabled", { entryId: Id, disabled: z.boolean() }),
     cmd("library.setOffHere", { entryId: Id, offHere: z.boolean() }),
     cmd("library.target", {
@@ -137,16 +142,30 @@ export const Command = z
       /** The exact command definition shown in the Hook approval dialog. */
       revision: z.number().int().positive().optional(),
     }),
+    // One atomic resource-row edit. Hooks still use individual, revision-checked approvals.
+    cmd("library.assign", {
+      entryId: Id,
+      workspaceId: Id.nullable(),
+      changes: z
+        .array(z.object({ executor: LibraryExecutor, enabled: z.boolean(), inherit: z.boolean().optional() }))
+        .min(1)
+        .max(256),
+    }),
     cmd("library.targetBatch", {
       entryIds: z.array(Id).min(1).max(200),
       workspaceId: Id.nullable(),
       executor: LibraryExecutor,
       enabled: z.boolean(),
       inherit: z.boolean().optional(),
-      /** Revision map for any Hook entries included in an enable batch. */
+      /** Guard supplied revisions. Required for Hook entries that are enabled, including via inheritance. */
       revisions: z.record(Id, z.number().int().positive()).optional(),
     }),
-    cmd("library.settings.update", { settings: LibrarySettings }),
+    cmd("library.switchInstructionSet", { setId: Id, version: z.string().regex(/^sha256:[0-9a-f]{64}$/) }),
+    cmd("library.settings.update", {
+      settings: LibrarySettings,
+      expectedActiveSetId: Id.optional(),
+      removeEmptySetId: Id.optional(),
+    }),
     cmd("project.create", {
       name: z.string().trim().min(1),
       groupKey: z.string().trim().min(1).max(160).nullable().optional(),

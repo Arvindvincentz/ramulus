@@ -78,6 +78,7 @@ export interface CommandContext {
   terminals?: { list(): readonly import("@ramulus/core").TerminalInfo[] };
   profileCatalog?: ProfileCatalog;
   libraryCatalog?: LibraryCatalogService;
+  nativeSync?: { instructionSetPreview(setId: string): import("@ramulus/core").InstructionSetPreview };
   notifications?: NotificationService;
   onLibraryChanged?: () => void;
   onLibrarySkillSaved?: (entryId: string) => void;
@@ -439,16 +440,36 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number, turnMeta?: 
     case "library.update":
     case "library.remove":
     case "library.removeBatch":
+    case "library.editBatch":
     case "library.setDisabled":
     case "library.setOffHere":
     case "library.target":
+    case "library.assign":
     case "library.targetBatch":
+    case "library.switchInstructionSet":
     case "library.settings.update": {
       if (
         (authorityId !== null || ctx.authority?.agentPrincipal != null || ctx.authority?.companionPrincipal != null) &&
-        (cmd.type === "library.settings.update" || cmd.type === "library.setOffHere")
+        (cmd.type === "library.switchInstructionSet" ||
+          cmd.type === "library.settings.update" ||
+          cmd.type === "library.setOffHere" ||
+          cmd.type === "library.editBatch")
       ) {
-        throw new CommandError("forbidden", "Only the local operator can modify Library global and sync settings");
+        throw new CommandError(
+          "forbidden",
+          "Only the local operator can change Library metadata in bulk and manage Host settings",
+        );
+      }
+      if (cmd.type === "library.switchInstructionSet") {
+        if (!ctx.nativeSync) throw new CommandError("unsupported", "Instruction set preview unavailable");
+        if (ctx.nativeSync.instructionSetPreview(cmd.setId).version !== cmd.version)
+          throw new CommandError("library_changed", "Instruction assignments or files have changed");
+        const current = repo.librarySettings();
+        if (current.activeInstructionSetId !== cmd.setId) {
+          repo.saveLibrarySettings({ ...current, activeInstructionSetId: cmd.setId });
+          repo.afterCommit(() => ctx.onLibraryChanged?.());
+        }
+        return { activeInstructionSetId: cmd.setId };
       }
       const removedSkills: Array<{ entry: import("@ramulus/core").LibraryEntry; putBack: boolean }> = [];
       if (cmd.type === "library.remove") {
@@ -481,7 +502,12 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number, turnMeta?: 
           }
         });
       }
-      if (ctx.onLibraryChanged) {
+      if (
+        ctx.onLibraryChanged &&
+        res?.updatedCount !== "0" &&
+        res?.removedCount !== "0" &&
+        !(cmd.type === "library.editBatch" && cmd.change.kind === "group")
+      ) {
         repo.afterCommit(() => ctx.onLibraryChanged?.());
       }
       return res;

@@ -23,6 +23,7 @@ import { EmptyState } from "../../ui/EmptyState.tsx";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
 import { currentWs } from "../../workbench/actions.tsx";
 import { localizeBuiltinProfileMeta } from "./builtin-l10n.ts";
+import type { GallerySelection } from "./gallery-selection.ts";
 import { ProfileDetailSheet, profileDisplayTitle } from "./ProfileDetailSheet.tsx";
 import { ARCHETYPE_ICON, inferArchetype, ROLE_ARCHETYPES, useHorizontalFade } from "./SuiteMiniTopology.tsx";
 import { EXECUTOR_NAMES, promptPathDialog, type useLibraryMutation, useLibrarySettings } from "./shared.tsx";
@@ -105,6 +106,7 @@ function libraryEntryToProfilePackage(entry: LibraryEntry): ProfilePackage | nul
 }
 
 function ProfileCard({
+  selection,
   profile,
   entry,
   usedSuites,
@@ -122,6 +124,7 @@ function ProfileCard({
 }: {
   profile: ProfilePackage;
   entry?: LibraryEntry | undefined;
+  selection?: GallerySelection | undefined;
   usedSuites: readonly string[];
   scopeWorkspaceId: string | null;
   targetExecutors: readonly ExecutorId[];
@@ -199,11 +202,18 @@ function ProfileCard({
 
   return (
     <article
+      data-library-entry={entry?.id}
+      data-picked={(entry && selection?.ids.has(entry.id)) || undefined}
       className={`prof-card${isTurnedOff ? " is-paused" : ""}`}
       data-profile={profile.name}
       data-archetype={arch}
     >
-      <button type="button" className="prof-card-body" onClick={onOpenDetail}>
+      <button
+        type="button"
+        className="prof-card-body"
+        aria-pressed={selection && entry ? selection.ids.has(entry.id) : undefined}
+        onClick={(e) => (selection && entry ? selection.toggle(entry.id, e.shiftKey) : onOpenDetail())}
+      >
         <div className="prof-card-head">
           <span className="prof-card-tile" data-archetype={arch}>
             <Icon name={ARCHETYPE_ICON[arch]} cls="sm" />
@@ -267,27 +277,43 @@ function ProfileCard({
           ) : null}
         </div>
 
-        <div className="prof-card-acts">
-          <button type="button" className="btn xs lib-soft-btn" disabled={isTurnedOff} onClick={onStartChat}>
-            <Icon name="spark" cls="xs" />
-            <span>{t("library.profile.startShort")}</span>
-          </button>
-          <button
-            type="button"
-            className="ibtn sm prof-card-more"
-            aria-label={t("common.more")}
-            aria-haspopup="menu"
-            onClick={(e) => openCardMenu(e.currentTarget)}
-          >
-            <Icon name="more" cls="xs" />
-          </button>
-        </div>
+        {selection && entry ? (
+          <label className="lib-gallery-check">
+            <input
+              type="checkbox"
+              className="lib-select-cb"
+              aria-label={entry.resource.name}
+              checked={selection.ids.has(entry.id)}
+              onChange={(e) =>
+                selection.toggle(entry.id, "shiftKey" in e.nativeEvent && e.nativeEvent.shiftKey === true)
+              }
+            />
+          </label>
+        ) : (
+          <div className="prof-card-acts">
+            <button type="button" className="btn xs lib-soft-btn" disabled={isTurnedOff} onClick={onStartChat}>
+              <Icon name="spark" cls="xs" />
+              <span>{t("library.profile.startShort")}</span>
+            </button>
+            <button
+              type="button"
+              className="ibtn sm prof-card-more"
+              aria-label={t("common.more")}
+              aria-haspopup="menu"
+              onClick={(e) => openCardMenu(e.currentTarget)}
+            >
+              <Icon name="more" cls="xs" />
+            </button>
+          </div>
+        )}
       </div>
     </article>
   );
 }
 
 export function ProfileGallery({
+  selection,
+  onMatches,
   query,
   hasDiscoveredMatches = false,
   customEntries,
@@ -304,6 +330,8 @@ export function ProfileGallery({
   onClearQuery,
 }: {
   query: string;
+  selection?: GallerySelection | undefined;
+  onMatches?: (ids: string[]) => void;
   hasDiscoveredMatches?: boolean;
   customEntries: readonly LibraryEntry[];
   scopeWorkspaceId: string | null;
@@ -483,7 +511,7 @@ export function ProfileGallery({
     return counts;
   }, [customOnly, searchedBuiltins, searchedCustom]);
 
-  const filteredCustom = useMemo(
+  const matchedCustom = useMemo(
     () =>
       archFilter === "all"
         ? searchedCustom
@@ -491,6 +519,8 @@ export function ProfileGallery({
     [archFilter, searchedCustom],
   );
 
+  useEffect(() => onMatches?.(matchedCustom.map((p) => p.entry.id)), [matchedCustom, onMatches]);
+  const filteredCustom = selection?.only ? customPairs.filter((p) => selection.ids.has(p.entry.id)) : matchedCustom;
   const filteredBuiltins = useMemo(
     () =>
       customOnly
@@ -695,6 +725,7 @@ export function ProfileGallery({
             {filteredCustom.map(({ profile, entry }) => (
               <ProfileCard
                 key={entry.id}
+                selection={selection}
                 profile={profile}
                 entry={entry}
                 usedSuites={suitesByProfile.get(profile.name) ?? []}
@@ -715,7 +746,7 @@ export function ProfileGallery({
         </section>
       ) : null}
 
-      {filteredBuiltins.length > 0 ? (
+      {!selection && filteredBuiltins.length > 0 ? (
         <section className="prof-section">
           {filteredCustom.length > 0 ? (
             <div className="lib-subhead">
@@ -742,7 +773,12 @@ export function ProfileGallery({
         </section>
       ) : null}
 
-      {filteredCustom.length === 0 && filteredBuiltins.length === 0 && !res.loading && !hasDiscoveredMatches ? (
+      {selection && !filteredCustom.length ? <p className="empty-note">{t("library.noMatches")}</p> : null}
+      {!selection &&
+      filteredCustom.length === 0 &&
+      filteredBuiltins.length === 0 &&
+      !res.loading &&
+      !hasDiscoveredMatches ? (
         <EmptyState
           surface="doc"
           scene={needle ? "search" : "library"}

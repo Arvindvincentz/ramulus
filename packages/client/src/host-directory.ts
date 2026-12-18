@@ -3142,6 +3142,16 @@ export function createHostDirectoryStore(
     return selected;
   }
 
+  function localTargets<T extends { workspaceId: string | null }>(target: Entry, targets: readonly T[]) {
+    return targets.map((assignment) => {
+      if (assignment.workspaceId === null) return assignment;
+      const workspace = route(assignment.workspaceId);
+      if (workspace.entry !== target)
+        throw new HostRequestError(400, "host_mismatch", "Library and workspace must share the same Host");
+      return { ...assignment, workspaceId: workspace.value };
+    });
+  }
+
   function routeMaybeScoped(id: string | undefined) {
     if (id?.includes("~")) return route(id);
     const target = primaryEntry();
@@ -3149,10 +3159,50 @@ export function createHostDirectoryStore(
     return { entry: target, source: src, value: id ?? "" };
   }
 
+  function libraryOwner(refs: readonly unknown[]) {
+    let selected: Entry | undefined;
+    for (const ref of refs) {
+      if (typeof ref !== "string" || !ref.includes("~")) continue;
+      const next = resolve(ref).entry;
+      if (selected && selected !== next)
+        throw new HostRequestError(400, "cross_host_resource", "Library resources belong to different Hosts");
+      selected = next;
+    }
+    const target = selected ?? activePrimaryEntry();
+    if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+    return target;
+  }
+
+  function routeLibraryEntry(id: string) {
+    if (id.includes("~")) return route(id);
+    return { entry: libraryOwner([id]), value: id };
+  }
+
+  function scopeLibraryItems<T extends { entryId: string }>(entry: Entry, items: T[]) {
+    const source = sourceId(entry.store.getState(), entry.binding);
+    return source ? items.map((item) => ({ ...item, entryId: scoped(source, item.entryId) })) : items;
+  }
+
   function owner(command: Record<string, unknown>): Entry {
+    // Route both initial writes and receipt recovery from the entries themselves.
+    // Global batches have no workspace and scoped ids can appear in a revision map.
+    if (Array.isArray(command.entries)) return libraryOwner(command.entries.map((item) => item.entryId));
+    if (Array.isArray(command.entryIds)) {
+      return libraryOwner([command.workspaceId, ...command.entryIds, ...Object.keys(command.revisions ?? {})]);
+    }
+    if (typeof command.entryId === "string") {
+      const target = command.target as { workspaceId?: string } | undefined;
+      return libraryOwner([command.entryId, command.workspaceId, target?.workspaceId]);
+    }
     for (const key of ownerKeys) {
       const value = command[key];
       if (typeof value === "string" && value.includes("~")) return resolve(value).entry;
+    }
+    if (Array.isArray(command.targets)) {
+      for (const target of command.targets) {
+        const ws = target?.workspaceId;
+        if (typeof ws === "string" && ws.includes("~")) return resolve(ws).entry;
+      }
     }
     if (Array.isArray(command.agentIds)) {
       for (const id of command.agentIds) {
@@ -3204,7 +3254,11 @@ export function createHostDirectoryStore(
       topTargetHostId !== null &&
       topTargetHostId !== entryHostId;
     const mapped = mapResourceFields(input, (ref, field, container, inheritedTargetHostId) => {
-      if ((type === "library.target" || type === "library.targetBatch") && field === "executor") return ref;
+      if (
+        (type === "library.target" || type === "library.assign" || type === "library.targetBatch") &&
+        field === "executor"
+      )
+        return ref;
       if ((field === "mainExecutor" || field === "matterExecutor") && !ref.includes("~")) return ref;
       if (!ref.includes("~")) return ref;
       const containerTargetHost =
@@ -3241,6 +3295,44 @@ export function createHostDirectoryStore(
         throw new HostRequestError(400, "cross_host_resource", "Resources belong to different Hosts");
       return resource.value;
     });
+    const localLibraryId = (ref: string) => {
+      if (!ref.includes("~")) return ref;
+      const selected = resolve(ref);
+      if (selected.entry !== entry)
+        throw new HostRequestError(400, "cross_host_resource", "Library resources belong to different Hosts");
+      return selected.value;
+    };
+    if (type === "library.editBatch" || type === "library.removeBatch") {
+      const batch = input as unknown as CommandInput<"library.removeBatch"> | CommandInput<"library.editBatch">;
+      mapped.entries = batch.entries.map((item) => ({ ...item, entryId: localLibraryId(item.entryId) }));
+    }
+    if (type === "library.targetBatch") {
+      const batch = input as unknown as CommandInput<"library.targetBatch">;
+      mapped.entryIds = batch.entryIds.map(localLibraryId);
+      if (batch.revisions)
+        mapped.revisions = Object.fromEntries(
+          Object.entries(batch.revisions).map(([id, rev]) => [localLibraryId(id), rev]),
+        );
+    }
+    if (type === "library.add") {
+      const add = input as unknown as CommandInput<"library.add">;
+      if (add.targets)
+        mapped.targets = add.targets.map((t) => ({
+          ...t,
+          workspaceId: t.workspaceId === null ? null : localLibraryId(t.workspaceId),
+        }));
+    }
+    if (type === "library.settings.update") {
+      const { settings } = input as unknown as CommandInput<"library.settings.update">;
+      if (settings.nativeAssets)
+        mapped.settings = {
+          ...settings,
+          nativeAssets: settings.nativeAssets.map((asset) => ({
+            ...asset,
+            workspaceId: asset.workspaceId === null ? null : localLibraryId(asset.workspaceId),
+          })),
+        };
+    }
     if (type === "companion.delegate.start" && mapped.toCompanion && typeof mapped.toCompanion === "object") {
       const toCompanion = mapped.toCompanion as { hostId: string; dataEpoch: string; companionId: string };
       if (typeof toCompanion.companionId === "string" && toCompanion.companionId.includes("~")) {
@@ -6769,12 +6861,37 @@ export function createHostDirectoryStore(
     async libraryMcpHealth(signal) {
       const target = activePrimaryEntry();
       if (!target?.store.client.libraryMcpHealth) return [];
-      return target.store.client.libraryMcpHealth(signal);
+      return scopeLibraryItems(target, await target.store.client.libraryMcpHealth(signal));
+    },
+    async libraryProjectMcpPreview(input, signal) {
+      const target = libraryOwner(input.entries.map((e) => e.entryId));
+      if (!target?.store.client.libraryProjectMcpPreview)
+        throw new HostRequestError(404, "unsupported", "MCP project preview unavailable");
+      assertConnected(target);
+      return target.store.client.libraryProjectMcpPreview(
+        {
+          ...input,
+          entries: input.entries.map((e) => ({
+            ...e,
+            entryId: e.entryId.includes("~") ? resolve(e.entryId).value : e.entryId,
+          })),
+        },
+        signal,
+      );
+    },
+    async libraryInstructionSetPreview(setId, signal) {
+      const target = activePrimaryEntry();
+      if (!target?.store.client.libraryInstructionSetPreview)
+        throw new HostRequestError(404, "unsupported", "Instruction set preview unavailable");
+      assertConnected(target);
+      return target.store.client.libraryInstructionSetPreview(setId, signal);
     },
     async libraryMcpCheck(entryIds, signal) {
-      const target = activePrimaryEntry();
+      const target = entryIds?.length ? libraryOwner(entryIds) : activePrimaryEntry();
       if (!target?.store.client.libraryMcpCheck) return [];
-      return target.store.client.libraryMcpCheck(entryIds, signal);
+      assertConnected(target);
+      const ids = entryIds?.map((id) => (id.includes("~") ? resolve(id).value : id));
+      return scopeLibraryItems(target, await target.store.client.libraryMcpCheck(ids, signal));
     },
     async libraryMcpMarket(query, signal, options) {
       const target = activePrimaryEntry();
@@ -6805,7 +6922,10 @@ export function createHostDirectoryStore(
       if (!target.store.client.libraryComposioConnectOAuth) {
         throw new HostRequestError(404, "composio_unavailable", "Composio OAuth is unavailable on this Host");
       }
-      return target.store.client.libraryComposioConnectOAuth(input, signal);
+      return target.store.client.libraryComposioConnectOAuth(
+        input?.targets?.length ? { ...input, targets: localTargets(target, input.targets) } : input,
+        signal,
+      );
     },
     async libraryComposioConnectApiKey(input, signal) {
       const target = activePrimaryEntry();
@@ -6813,7 +6933,10 @@ export function createHostDirectoryStore(
       if (!target.store.client.libraryComposioConnectApiKey) {
         throw new HostRequestError(404, "composio_unavailable", "Composio API key setup is unavailable on this Host");
       }
-      return target.store.client.libraryComposioConnectApiKey(input, signal);
+      return target.store.client.libraryComposioConnectApiKey(
+        input?.targets?.length ? { ...input, targets: localTargets(target, input.targets) } : input,
+        signal,
+      );
     },
     async libraryComposioDisconnect(input, signal) {
       const target = activePrimaryEntry();
@@ -6856,35 +6979,33 @@ export function createHostDirectoryStore(
       return target.store.client.libraryMcpRouterConnect(signal);
     },
     async libraryMcpPreinstall(entryId, signal) {
-      const target = activePrimaryEntry();
-      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      const { entry: target, value } = routeLibraryEntry(entryId);
       if (!target.store.client.libraryMcpPreinstall) {
         throw new HostRequestError(404, "mcp_preinstall_unavailable", "MCP preinstall is unavailable");
       }
-      return target.store.client.libraryMcpPreinstall(entryId, signal);
+      return target.store.client.libraryMcpPreinstall(value, signal);
     },
     async libraryMcpOAuthStart(entryId, label, signal) {
-      const target = activePrimaryEntry();
-      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      const { entry: target, value } = routeLibraryEntry(entryId);
       if (!target.store.client.libraryMcpOAuthStart) {
         throw new HostRequestError(404, "mcp_oauth_unavailable", "MCP OAuth is unavailable on this Host");
       }
-      return target.store.client.libraryMcpOAuthStart(entryId, label, signal);
+      return target.store.client.libraryMcpOAuthStart(value, label, signal);
     },
     async libraryMcpOAuthAccounts(entryId, signal) {
-      const target = activePrimaryEntry();
-      if (!target?.store.client.libraryMcpOAuthAccounts) return [];
-      return target.store.client.libraryMcpOAuthAccounts(entryId, signal);
+      const { entry: target, value } = routeLibraryEntry(entryId);
+      if (!target.store.client.libraryMcpOAuthAccounts) return [];
+      return target.store.client.libraryMcpOAuthAccounts(value, signal);
     },
     async libraryMcpOAuthUseAccount(entryId, accountId, signal) {
-      const target = activePrimaryEntry();
-      if (!target?.store.client.libraryMcpOAuthUseAccount) return [];
-      return target.store.client.libraryMcpOAuthUseAccount(entryId, accountId, signal);
+      const { entry: target, value } = routeLibraryEntry(entryId);
+      if (!target.store.client.libraryMcpOAuthUseAccount) return [];
+      return target.store.client.libraryMcpOAuthUseAccount(value, accountId, signal);
     },
     async libraryMcpOAuthRemoveAccount(entryId, accountId, signal) {
-      const target = activePrimaryEntry();
-      if (!target?.store.client.libraryMcpOAuthRemoveAccount) return [];
-      return target.store.client.libraryMcpOAuthRemoveAccount(entryId, accountId, signal);
+      const { entry: target, value } = routeLibraryEntry(entryId);
+      if (!target.store.client.libraryMcpOAuthRemoveAccount) return [];
+      return target.store.client.libraryMcpOAuthRemoveAccount(value, accountId, signal);
     },
     async librarySkillsMarket(query, signal, options) {
       const target = activePrimaryEntry();
@@ -6913,59 +7034,59 @@ export function createHostDirectoryStore(
       if (!target.store.client.librarySkillsInstall) {
         throw new HostRequestError(404, "skills_install_unavailable", "Skill installation is unavailable on this Host");
       }
-      return target.store.client.librarySkillsInstall(input, signal);
+
+      if (!input.targets?.length) return target.store.client.librarySkillsInstall(input, signal);
+      const targets = localTargets(target, input.targets);
+      return target.store.client.librarySkillsInstall({ ...input, targets }, signal);
     },
     async librarySkillsUpdates(signal) {
       const target = activePrimaryEntry();
       if (!target?.store.client.librarySkillsUpdates) {
         return { checkedAt: Date.now(), items: [], discoveredNew: [] };
       }
-      return target.store.client.librarySkillsUpdates(signal);
+      const report = await target.store.client.librarySkillsUpdates(signal);
+      return { ...report, items: scopeLibraryItems(target, report.items) };
     },
     async librarySkillsUpdate(entryId, opts) {
-      const target = activePrimaryEntry();
-      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      const { entry: target, value } = routeLibraryEntry(entryId);
       if (!target.store.client.librarySkillsUpdate) {
         throw new HostRequestError(404, "skills_update_unavailable", "Skill updates are unavailable on this Host");
       }
-      return target.store.client.librarySkillsUpdate(entryId, opts);
+      return target.store.client.librarySkillsUpdate(value, opts);
     },
     async librarySkillsRemoveGone(signal) {
       const target = activePrimaryEntry();
       if (!target?.store.client.librarySkillsRemoveGone) return { removed: [] };
-      return target.store.client.librarySkillsRemoveGone(signal);
+      const result = await target.store.client.librarySkillsRemoveGone(signal);
+      return { ...result, removed: scopeLibraryItems(target, result.removed) };
     },
     async librarySkillFiles(entryId, signal) {
-      const target = activePrimaryEntry();
-      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      const { entry: target, value } = routeLibraryEntry(entryId);
       if (!target.store.client.librarySkillFiles) {
         throw new HostRequestError(404, "skill_files_unavailable", "Skill file store is unavailable on this Host");
       }
-      return target.store.client.librarySkillFiles(entryId, signal);
+      return { ...(await target.store.client.librarySkillFiles(value, signal)), entryId };
     },
     async librarySkillFileRead(entryId, path, signal) {
-      const target = activePrimaryEntry();
-      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      const { entry: target, value } = routeLibraryEntry(entryId);
       if (!target.store.client.librarySkillFileRead) {
         throw new HostRequestError(404, "skill_files_unavailable", "Skill file store is unavailable on this Host");
       }
-      return target.store.client.librarySkillFileRead(entryId, path, signal);
+      return { ...(await target.store.client.librarySkillFileRead(value, path, signal)), entryId };
     },
     async librarySkillFileWrite(entryId, input, signal) {
-      const target = activePrimaryEntry();
-      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      const { entry: target, value } = routeLibraryEntry(entryId);
       if (!target.store.client.librarySkillFileWrite) {
         throw new HostRequestError(404, "skill_files_unavailable", "Skill file store is unavailable on this Host");
       }
-      return target.store.client.librarySkillFileWrite(entryId, input, signal);
+      return { ...(await target.store.client.librarySkillFileWrite(value, input, signal)), entryId };
     },
     async librarySkillFileDelete(entryId, path, signal) {
-      const target = activePrimaryEntry();
-      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      const { entry: target, value } = routeLibraryEntry(entryId);
       if (!target.store.client.librarySkillFileDelete) {
         throw new HostRequestError(404, "skill_files_unavailable", "Skill file store is unavailable on this Host");
       }
-      return target.store.client.librarySkillFileDelete(entryId, path, signal);
+      return target.store.client.librarySkillFileDelete(value, path, signal);
     },
     async libraryProjects(signal) {
       const target = activePrimaryEntry();
@@ -7070,12 +7191,11 @@ export function createHostDirectoryStore(
       return target.store.client.libraryPluginRemove(name, signal);
     },
     async libraryPackageExport(entryId, outDir, options) {
-      const target = activePrimaryEntry();
-      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      const { entry: target, value } = routeLibraryEntry(entryId);
       if (!target.store.client.libraryPackageExport) {
         throw new HostRequestError(404, "pkg_export_unavailable", "Package export is unavailable on this Host");
       }
-      return target.store.client.libraryPackageExport(entryId, outDir, options);
+      return target.store.client.libraryPackageExport(value, outDir, options);
     },
     async libraryPackageExportCatalog(input, signal) {
       const target = activePrimaryEntry();
@@ -7111,16 +7231,38 @@ export function createHostDirectoryStore(
           "Package source installation is unavailable on this Host",
         );
       }
-      return target.store.client.libraryPackagesInstall(input, signal);
+      if (!input.initialTargets?.length) return target.store.client.libraryPackagesInstall(input, signal);
+      const initialTargets = input.initialTargets.map((group) => ({
+        ...group,
+        targets: group.targets.map((assignment) => {
+          if (assignment.workspaceId === null) return assignment;
+          const workspace = route(assignment.workspaceId);
+          if (workspace.entry !== target) {
+            throw new HostRequestError(400, "host_mismatch", "Package and workspace must share the same Host");
+          }
+          return { ...assignment, workspaceId: workspace.value };
+        }),
+      }));
+      return target.store.client.libraryPackagesInstall({ ...input, initialTargets }, signal);
     },
     async libraryHookTest(entryId, workspaceId, signal) {
-      const target = workspaceId ? resolve(workspaceId).entry : activePrimaryEntry();
-      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      const target = libraryOwner([entryId, workspaceId]);
+      assertConnected(target);
       if (!target.store.client.libraryHookTest) {
         throw new HostRequestError(404, "hook_test_unavailable", "Hook dry-run testing is unavailable on this Host");
       }
-      const ws = workspaceId ? resolve(workspaceId).value : undefined;
-      return target.store.client.libraryHookTest(entryId, ws, signal);
+      const ws = workspaceId?.includes("~") ? resolve(workspaceId).value : workspaceId;
+      return target.store.client.libraryHookTest(entryId.includes("~") ? resolve(entryId).value : entryId, ws, signal);
+    },
+    async libraryAgentFilesPreviewBlock(workspaceId, input, signal) {
+      const resource = resolve(workspaceId);
+      if (!resource.entry.store.client.libraryAgentFilesPreviewBlock)
+        throw new HostRequestError(
+          404,
+          "agent_files_preview_unavailable",
+          "Previewing workspace instruction blocks is unavailable on this Host",
+        );
+      return resource.entry.store.client.libraryAgentFilesPreviewBlock(resource.value, input, signal);
     },
     async libraryAgentFilesWriteBlock(workspaceId, input, signal) {
       const resource = resolve(workspaceId);

@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+Library targets follow registered external executors. Factory Droid accepts native subagent Profiles in global and project `.factory/droids` directories. Native Sync retains source-specific frontmatter at the original destination when updating imported Profiles.
+
 External Agent adapters, protocols and native-session integration covering 21 built-in external Agent adapters plus Custom ACP.
 
 Each adapter runs the user's installed Agent CLI and speaks the structured protocol it already provides. Ramulus does not change the Agent's configuration, and the Agent keeps its own sessions and history. See [Agent integration](../../docs/en/architecture/agent-integration.md) and [Native capabilities](../../docs/en/architecture/native-capabilities.md).

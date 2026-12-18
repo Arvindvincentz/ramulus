@@ -14,6 +14,7 @@ import { useHostStore, useHostTree } from "../../host.tsx";
 import type { useT } from "../../i18n.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { type AggregatedNativeItem, aggregateNativeInventory, canonicalAssetSlug } from "./aggregate.ts";
+import { batchLimit, entryChunks } from "./bulk.ts";
 
 /** Checks whether a discovered native plugin is already managed in Ramulus Library (handling Claude `name@marketplace` keys). */
 export function isNativePluginManaged(
@@ -50,7 +51,9 @@ export function filterUnmanagedNativeItems(
 
   const raw = items.filter((item) => {
     if (options.kind && item.kind !== options.kind) return false;
-    if (item.managedByRamulus || item.libraryEntryId) return false;
+    if (item.managedByRamulus) return false;
+    if (item.kind === "skill" && item.meta?.skillVariant) return true;
+    if (item.libraryEntryId) return false;
     if (item.meta?.builtinSkill === "true") return false;
     if (item.kind !== "hook") {
       const slugs = managedSlugsByKind.get(item.kind);
@@ -86,7 +89,13 @@ export function partitionBringInGroups(
 
   const importGroups = canImportApi
     ? groups.filter(
-        (g) => !handOverKeys.has(g.key) && !g.isLegacy && !g.hookUnmapped && !g.anyManaged && !g.libraryEntryId,
+        (g) =>
+          !g.primary.meta?.skillVariant &&
+          !handOverKeys.has(g.key) &&
+          !g.isLegacy &&
+          !g.hookUnmapped &&
+          !g.anyManaged &&
+          !g.libraryEntryId,
       )
     : [];
 
@@ -110,8 +119,8 @@ export interface BringInExecutionResult {
 
 /**
  * Executes a unified batch Bring In across:
- * 1. Hand-over eligible skill folders (`libraryNativeHandOver` in one request)
- * 2. Remaining native Skills, MCP, Instructions, Hooks, and Subagents (`libraryNativeImportBatch` in one request + one sync)
+ * 1. Hand over eligible skill folders, keeping all copies of one skill together.
+ * 2. Import the other native resources in bounded requests.
  * 3. Importable native Plugins (`libraryPluginsInstall`)
  */
 export async function executeNativeBringIn({
@@ -138,11 +147,21 @@ export async function executeNativeBringIn({
 
   if (handOverGroups.length > 0 && client.libraryNativeHandOver) {
     try {
-      const payload = handOverGroups.flatMap((g) =>
-        g.occurrences.map((occ) => ({ executor: occ.executor, name: occ.name })),
-      );
-      const res = await client.libraryNativeHandOver(payload);
-      movedCount = res.handedOver.length;
+      const send = client.libraryNativeHandOver;
+      let batch: Parameters<typeof send>[0] = [];
+      for (const group of handOverGroups) {
+        const copies = group.occurrences.map(({ executor, name }) => ({ executor, name }));
+        if (copies.length > batchLimit) {
+          skippedCount++;
+          continue;
+        }
+        if (batch.length + copies.length > batchLimit) {
+          movedCount += (await send(batch)).handedOver.length;
+          batch = [];
+        }
+        batch = [...batch, ...copies];
+      }
+      if (batch.length) movedCount += (await send(batch)).handedOver.length;
     } catch (err) {
       errors.push(err instanceof Error ? err.message : String(err));
     }
@@ -158,12 +177,14 @@ export async function executeNativeBringIn({
 
     if (client.libraryNativeImportBatch) {
       try {
-        const res = await client.libraryNativeImportBatch(specs);
-        importedCount += res.imported.length;
-        hooksImported += res.imported.filter((x) => x.kind === "hook").length;
-        skippedCount += res.skipped.length;
-        if (res.imported.length === 0 && res.skipped.length > 0) {
-          errors.push(`${res.skipped[0]?.name ?? "Item"}: ${res.skipped[0]?.reason ?? "Skipped"}`);
+        for (const chunk of entryChunks(specs)) {
+          const res = await client.libraryNativeImportBatch(chunk);
+          importedCount += res.imported.length;
+          hooksImported += res.imported.filter((x) => x.kind === "hook").length;
+          skippedCount += res.skipped.length;
+          if (res.imported.length === 0 && res.skipped.length > 0) {
+            errors.push(`${res.skipped[0]?.name ?? "Item"}: ${res.skipped[0]?.reason ?? "Skipped"}`);
+          }
         }
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err));
@@ -191,7 +212,7 @@ export async function executeNativeBringIn({
     for (const np of importablePlugins) {
       if (!np.importSource) continue;
       try {
-        const res = await client.libraryPluginsInstall({ source: np.importSource });
+        const res = await client.libraryPluginsInstall({ source: np.importSource, executors: [np.format] });
         pluginCount += res.installed.length;
         skippedCount += res.skipped.length;
       } catch (err) {

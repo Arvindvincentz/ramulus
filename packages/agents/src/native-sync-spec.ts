@@ -19,6 +19,7 @@ export type NativeMcpFormat =
 export type NativeHookFormat = "claude" | "codex" | "gemini" | "agy";
 export type NativeSubagentFormat =
   | "claude-md"
+  | "droid-md"
   | "codex-toml"
   | "opencode-md"
   | "gemini-md"
@@ -940,7 +941,8 @@ export const NATIVE_SYNC_SPECS: readonly NativeSyncTargetSpec[] = [
     executor: "factory-droid",
     configRoot: (home) => join(home, ".factory"),
     binaryNames: ["droid"],
-    supportedKinds: ["instruction", "skill", "mcp", "hook"],
+    supportedKinds: ["instruction", "skill", "mcp", "hook", "profile"],
+    subagents: { dir: (home) => join(home, ".factory", "droids"), format: "droid-md", ext: ".md" },
     instructionsFile: (home) => join(home, ".factory", "AGENTS.md"),
     skillsDir: (home) => join(home, ".factory", "skills"),
     mcp: {
@@ -956,6 +958,7 @@ export const NATIVE_SYNC_SPECS: readonly NativeSyncTargetSpec[] = [
     project: {
       // Shared AGENTS.md is discovery-only. Keep executor-specific addenda in the per-session launch.
       skillsDir: ".factory/skills",
+      subagents: { dir: ".factory/droids", format: "droid-md", ext: ".md" },
       mcp: { path: ".factory/mcp.json", format: "standard" },
       hooks: { path: ".factory/settings.json", format: "claude" },
       ownFiles: {

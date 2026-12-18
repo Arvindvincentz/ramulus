@@ -1,8 +1,9 @@
 // Operational Library contracts: Settings, Opt-in Native Sync, Native Inventory,
 // MCP Health / OAuth / Router / Market, Skills Market / Updates, Hook Dry-run, and Effective Preview.
 import { z } from "zod";
-import { LibraryKind, LibraryMcp } from "./library.ts";
+import { LibraryKind, LibraryMcp, LibraryTarget } from "./library.ts";
 import { AgentAccessMode, ExecutorId, Id } from "./model.ts";
+import { LibraryAssets } from "./native-assets.ts";
 import { OrchestrationMode, PackageSlug } from "./skills.ts";
 import { BuiltinSkillsPolicy, RoleArchetype, SuiteCategory } from "./skills-meta.ts";
 
@@ -97,6 +98,7 @@ export const LibraryNativeSyncExecutorConfig = z.object({
 export type LibraryNativeSyncExecutorConfig = z.infer<typeof LibraryNativeSyncExecutorConfig>;
 
 export const LibrarySettings = z.object({
+  nativeAssets: LibraryAssets.optional(),
   activeInstructionSetId: z.string().trim().min(1).max(64).default("default"),
   instructionSets: z
     .array(LibraryInstructionSet)
@@ -123,6 +125,10 @@ export const LibrarySettings = z.object({
     .object({
       enabled: z.boolean().default(true),
       projectSync: z.boolean().default(true),
+      /** Checkout-local by default. Only unregistered Git siblings may follow a workspace. */
+      followWorktrees: z.array(Id).optional(),
+      /** Local file ownership overrides the automated writer, without changing session assignments. */
+      localInstructionFiles: z.array(z.object({ workspaceId: Id, file: z.string().min(1).max(256) })).optional(),
       skillDelivery: z.enum(["link", "copy"]).default("link"),
       sharedAgentsSkillsDir: z.boolean().default(false),
       includeBuiltinSkills: z.boolean().default(false),
@@ -152,6 +158,10 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = LibrarySettings.parse({
 // ── Opt-in Host Native Sync Status, Conflicts & Backups ──
 
 export const NativeSyncProblem = z.object({
+  instructionIssue: z.enum(["shared_path", "modified", "unreadable", "backup_failed", "write_failed"]).optional(),
+  affectedExecutors: z.array(ExecutorId).optional(),
+  workspaceId: Id.optional(),
+  nativeAsset: z.object({ kind: z.enum(["command", "rule"]), workspaceId: Id.nullable() }).optional(),
   id: z.string().min(1),
   executor: ExecutorId,
   kind: LibrarySyncKind,
@@ -243,6 +253,25 @@ export const ProjectExportBundle = z.object({
 export type ProjectExportBundle = z.infer<typeof ProjectExportBundle>;
 
 export const NativeSyncExecutorStatus = z.object({
+  projectMcpFile: z.string().optional(),
+  projectKinds: z.array(LibrarySyncKind).optional(),
+  enabledKinds: z.array(LibrarySyncKind).optional(),
+  mcpTransports: z.array(z.enum(["stdio", "http", "sse"])).optional(),
+  /** Last successful materializations. A receipt does not confirm a running app loaded a file. */
+  appliedItems: z
+    .array(
+      z.object({
+        kind: LibrarySyncKind,
+        entryId: Id.nullable(),
+        entryKey: z.string(),
+        path: z.string().optional(),
+        /** This receipt came from a shared skill directory, not a direct assignment. */
+        shared: z.boolean().optional(),
+        workspaceId: Id.nullable(),
+        syncedAt: z.number().int(),
+      }),
+    )
+    .optional(),
   executor: ExecutorId,
   enabled: z.boolean(),
   installed: z.boolean().default(true),
@@ -259,7 +288,59 @@ export const NativeSyncExecutorStatus = z.object({
 });
 export type NativeSyncExecutorStatus = z.infer<typeof NativeSyncExecutorStatus>;
 
+export const ProjectMcpSelection = z.object({
+  executor: ExecutorId,
+  entries: z
+    .array(z.object({ entryId: Id, revision: z.number().int().positive() }))
+    .min(1)
+    .max(200),
+});
+export type ProjectMcpSelection = z.infer<typeof ProjectMcpSelection>;
+export const ProjectMcpPreview = z.object({
+  executor: ExecutorId,
+  file: z.string(),
+  format: z.enum(["json", "toml"]),
+  text: z.string(),
+  included: z.array(z.string()),
+  variables: z.array(z.string()),
+  skipped: z.array(
+    z.object({ name: z.string(), reason: z.enum(["sensitive", "unsupported", "unavailable", "changed"]) }),
+  ),
+});
+export type ProjectMcpPreview = z.infer<typeof ProjectMcpPreview>;
+
+export const InstructionSetPreview = z.object({
+  from: Id,
+  to: Id,
+  version: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  changes: z.array(
+    z.object({
+      executor: ExecutorId,
+      workspaceId: Id.nullable(),
+      workspaceName: z.string().nullable(),
+      file: z.string().nullable(),
+      state: z.enum(["local", "conflict", "unverified", "session", "write", "withdraw"]),
+      addenda: z.array(z.string()).optional(),
+      added: z.array(z.string()),
+      removed: z.array(z.string()),
+    }),
+  ),
+});
+export type InstructionSetPreview = z.infer<typeof InstructionSetPreview>;
+
 export const NativeSyncStatus = z.object({
+  instructionFiles: z
+    .array(z.object({ executor: ExecutorId, workspaceId: Id.nullable(), setId: Id, path: z.string() }))
+    .optional(),
+  withdrawnInstructionFiles: z.array(z.string()).optional(),
+  supportsProjectMcpCopy: z.boolean().optional(),
+  supportsInstructionSetPreview: z.boolean().optional(),
+  supportsAssignment: z.boolean().optional(),
+  supportsBatchEdit: z.boolean().optional(),
+  supportsInstructionProtection: z.boolean().optional(),
+  nativeAssets: z
+    .array(z.object({ key: z.string(), executors: z.array(ExecutorId), missingVariable: z.boolean() }))
+    .optional(),
   enabled: z.boolean(),
   projectSync: z.boolean().default(true),
   lastSyncedAt: z.number().int().nullable(),
@@ -781,6 +862,7 @@ export const PackageSourceCandidate = z.object({
   digest: z.string(),
   category: SuiteCategory.optional(),
   archetype: RoleArchetype.optional(),
+  nativeSubagentEligible: z.boolean().optional(),
   mode: OrchestrationMode.optional(),
   requiresProfiles: z.array(PackageSlug).default([]),
   requiresSkills: z.array(PackageSlug).default([]),
@@ -791,6 +873,7 @@ export const PackageSourceCandidate = z.object({
 export type PackageSourceCandidate = z.infer<typeof PackageSourceCandidate>;
 
 export const PackageSourceProbeResult = z.object({
+  supportsInitialTargets: z.boolean().optional(),
   sourceKind: z.enum(["github", "git", "local_dir"]),
   label: z.string(),
   repo: z.string().nullable(),
@@ -799,6 +882,19 @@ export const PackageSourceProbeResult = z.object({
   candidates: z.array(PackageSourceCandidate),
 });
 export type PackageSourceProbeResult = z.infer<typeof PackageSourceProbeResult>;
+
+/** The selected package must still match the inspected path and digest.
+ * Dependencies, suites and updates never receive implicit assignments. */
+export const PackageInitialTargets = z.object({
+  kind: z.enum(["skill", "profile"]),
+  subpath: z.string(),
+  digest: z.string().min(1),
+  targets: z
+    .array(LibraryTarget.pick({ executor: true, workspaceId: true }))
+    .min(1)
+    .max(256),
+});
+export type PackageInitialTargets = z.infer<typeof PackageInitialTargets>;
 
 export const PackageSourceInstallResult = z.object({
   installed: z.array(
@@ -856,6 +952,8 @@ export type HookTestResult = z.infer<typeof HookTestResult>;
 
 // ── Effective Library Preview ──
 
+/** Identity of the resource actually resolved by the Host, including renamed pins. */
+const effectiveIdentity = { entryId: Id.optional(), revision: z.number().int().positive().optional() };
 export const EffectiveLibraryPreview = z.object({
   workspaceId: Id,
   executor: ExecutorId,
@@ -863,6 +961,7 @@ export const EffectiveLibraryPreview = z.object({
   instructions: z.string(),
   instructionBlocks: z.array(
     z.object({
+      ...effectiveIdentity,
       source: z.enum(["global_native_file", "native_file", "global", "workspace", "profile", "suite", "l0"]),
       label: z.string(),
       bytes: z.number().int().nonnegative(),
@@ -870,17 +969,20 @@ export const EffectiveLibraryPreview = z.object({
       text: z.string(),
     }),
   ),
-  skills: z.array(z.object({ name: z.string(), source: z.string(), routed: z.boolean() })),
+  skills: z.array(z.object({ ...effectiveIdentity, name: z.string(), source: z.string(), routed: z.boolean() })),
   servers: z.array(
     z.object({
+      ...effectiveIdentity,
       name: z.string(),
       transport: z.enum(["stdio", "http", "sse"]),
       routed: z.boolean(),
       disabledTools: z.array(z.string()),
     }),
   ),
-  hooks: z.array(z.object({ id: Id, name: z.string(), event: z.string(), nativeEvent: z.string() })),
-  subagents: z.array(z.object({ name: z.string(), model: z.string().nullable().optional() })),
+  hooks: z.array(
+    z.object({ ...effectiveIdentity, id: Id, name: z.string(), event: z.string(), nativeEvent: z.string() }),
+  ),
+  subagents: z.array(z.object({ ...effectiveIdentity, name: z.string(), model: z.string().nullable().optional() })),
   deduplicatedByNativeSync: z.array(z.object({ kind: LibraryKind, name: z.string() })),
 });
 export type EffectiveLibraryPreview = z.infer<typeof EffectiveLibraryPreview>;

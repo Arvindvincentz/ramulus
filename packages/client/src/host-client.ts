@@ -166,6 +166,7 @@ import {
   HostProof,
   HostWorktreeDiscoverySettings,
   type HostWorktreeDiscoverySettingsUpdate,
+  InstructionSetPreview,
   type InviteRequest,
   Item,
   LibraryPluginEntry,
@@ -202,6 +203,7 @@ import {
   type NotificationReadAllInput,
   NotificationRecord,
   NotificationRoutes,
+  type PackageInitialTargets,
   type PackageKind,
   PackageSourceInstallResult,
   PackageSourceProbeResult,
@@ -218,6 +220,8 @@ import {
   ProjectExportBundle,
   type ProjectImportItemSpec,
   ProjectImportResult,
+  ProjectMcpPreview,
+  type ProjectMcpSelection,
   ProjectNativeStatus,
   type ProtocolDecodeIssue,
   type PushTokenRegistration,
@@ -1121,6 +1125,8 @@ export interface HostClient {
   libraryGlobalFileWrite?(executor: ExecutorId, text: string, signal?: AbortSignal): Promise<GlobalAgentFileContent>;
   libraryGlobalFileWriteBlock?(executor: ExecutorId, signal?: AbortSignal): Promise<GlobalAgentFileContent>;
   libraryMcpHealth?(signal?: AbortSignal): Promise<McpHealthReport[]>;
+  libraryProjectMcpPreview?(input: ProjectMcpSelection, signal?: AbortSignal): Promise<ProjectMcpPreview>;
+  libraryInstructionSetPreview?(setId: string, signal?: AbortSignal): Promise<InstructionSetPreview>;
   libraryMcpCheck?(entryIds?: readonly string[], signal?: AbortSignal): Promise<McpHealthReport[]>;
   libraryMcpMarket?(
     query?: string,
@@ -1137,6 +1143,7 @@ export interface HostClient {
     input?: {
       label?: string;
       targets?: LibraryTarget[];
+      replaceGlobalTargets?: boolean;
       companionId?: string | null;
       companionTarget?: "host_shared" | "companion_scoped" | "none";
     },
@@ -1147,6 +1154,7 @@ export interface HostClient {
       apiKey: string;
       userId?: string;
       targets?: LibraryTarget[];
+      replaceGlobalTargets?: boolean;
       companionId?: string | null;
       companionTarget?: "host_shared" | "companion_scoped" | "none";
     },
@@ -1275,6 +1283,7 @@ export interface HostClient {
   libraryPackagesInstall?(
     input: {
       source: string;
+      initialTargets?: PackageInitialTargets[];
       kinds?: PackageKind[];
       subpaths?: string[];
       replaceExisting?: boolean;
@@ -1284,9 +1293,14 @@ export interface HostClient {
     signal?: AbortSignal,
   ): Promise<PackageSourceInstallResult>;
   libraryHookTest?(entryId: string, workspaceId?: string, signal?: AbortSignal): Promise<HookTestResult>;
+  libraryAgentFilesPreviewBlock?(
+    workspaceId: string,
+    input: { file: string; executor: ExecutorId },
+    signal?: AbortSignal,
+  ): Promise<{ version: string; preview: EffectiveLibraryPreview; local: boolean }>;
   libraryAgentFilesWriteBlock?(
     workspaceId: string,
-    input: { file: string; executor: ExecutorId; addToGitExclude?: boolean },
+    input: { file: string; executor: ExecutorId; addToGitExclude?: boolean; version?: string },
     signal?: AbortSignal,
   ): Promise<{ path: string; existed: boolean; excluded: boolean; bytes: number }>;
   workspaceLocate?(
@@ -3567,6 +3581,20 @@ export function createHostClient(options: HostClientOptions): HostClient {
         signal: signal ?? null,
       }),
     libraryMcpHealth: (signal) => json(z.array(McpHealthReport), Routes.libraryMcpHealth, { signal: signal ?? null }),
+    libraryProjectMcpPreview: (input, signal) =>
+      json(ProjectMcpPreview, Routes.libraryProjectMcpPreview, {
+        method: "POST",
+        body: JSON.stringify(input),
+        cache: "no-store",
+        signal: signal ?? null,
+      }),
+    libraryInstructionSetPreview: (setId, signal) =>
+      json(InstructionSetPreview, Routes.libraryInstructionSetPreview, {
+        method: "POST",
+        body: JSON.stringify({ setId }),
+        cache: "no-store",
+        signal: signal ?? null,
+      }),
     libraryMcpCheck: (entryIds, signal) =>
       json(z.array(McpHealthReport), Routes.libraryMcpCheck, {
         method: "POST",
@@ -3873,6 +3901,16 @@ export function createHostClient(options: HostClientOptions): HostClient {
         body: JSON.stringify(workspaceId ? { workspaceId } : {}),
         signal: signal ?? null,
       }),
+    libraryAgentFilesPreviewBlock: (workspaceId, input, signal) =>
+      json(
+        z.object({
+          version: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+          preview: EffectiveLibraryPreview,
+          local: z.boolean(),
+        }),
+        `${Routes.libraryAgentFilesWriteBlock(workspaceId)}?${new URLSearchParams(input).toString()}`,
+        { signal: signal ?? null, cache: "no-store" },
+      ),
     libraryAgentFilesWriteBlock: (workspaceId, input, signal) =>
       json(
         z.object({ path: z.string(), existed: z.boolean(), excluded: z.boolean(), bytes: z.number() }),

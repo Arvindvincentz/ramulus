@@ -285,6 +285,19 @@ describe("ComposioService lifecycle, SecretVault encryption, Connect Links, and 
 
       // 8. Connecting from Library (no companionTarget specified) auto-binds host_shared so all Companions get Composio immediately
       await svc.connectApiKey({ apiKey: "ak_live_super_secret_12345" });
+      await svc.connectApiKey({
+        apiKey: "ak_live_super_secret_12345",
+        targets: [{ executor: "codex", workspaceId: null }],
+        replaceGlobalTargets: true,
+      });
+      expect(
+        svc
+          .findEntry()
+          ?.targets.filter((t) => t.workspaceId === null)
+          .map((t) => t.executor),
+      ).toEqual(["codex"]);
+      await svc.connectApiKey({ apiKey: "ak_live_super_secret_12345", targets: [], replaceGlobalTargets: true });
+      expect(svc.findEntry()?.targets.filter((t) => t.workspaceId === null)).toEqual([]);
       const defaults = host.snapshot().companionDefaults;
       expect(defaults?.libraryBindings.some((b) => b.entryId === entry.id && b.mode === "enable")).toBe(true);
     } finally {

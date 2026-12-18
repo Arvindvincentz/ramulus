@@ -22,6 +22,7 @@ import { currentWs } from "../../workbench/actions.tsx";
 import { suiteShortTitle } from "../../workbench/DraftOrchPickers.tsx";
 import { localizeBuiltinSuiteMeta } from "./builtin-l10n.ts";
 import { CapabilityRoutingStrip } from "./CapabilityRoutingPage.tsx";
+import type { GallerySelection } from "./gallery-selection.ts";
 import { collectResolvedSuiteProfiles, computeLocalSuitePreview, SuiteDetailSheet } from "./SuiteDetailSheet.tsx";
 import {
   CATEGORY_ICON,
@@ -177,6 +178,7 @@ function libraryEntryToSuitePackage(entry: LibraryEntry): SuitePackage | null {
 }
 
 function SuiteCard({
+  selection,
   suite,
   entry,
   profileCatalog,
@@ -190,6 +192,7 @@ function SuiteCard({
 }: {
   suite: SuitePackage;
   entry?: LibraryEntry | undefined;
+  selection?: GallerySelection | undefined;
   profileCatalog?: readonly ProfilePackage[] | null | undefined;
   mutationLocked: boolean;
   onOpenDetail: () => void;
@@ -274,8 +277,19 @@ function SuiteCard({
   };
 
   return (
-    <article className="suite-card" data-suite={suite.name} data-category={cat}>
-      <button type="button" className="suite-card-body" onClick={onOpenDetail}>
+    <article
+      data-library-entry={entry?.id}
+      data-picked={(entry && selection?.ids.has(entry.id)) || undefined}
+      className="suite-card"
+      data-suite={suite.name}
+      data-category={cat}
+    >
+      <button
+        type="button"
+        className="suite-card-body"
+        aria-pressed={selection && entry ? selection.ids.has(entry.id) : undefined}
+        onClick={(e) => (selection && entry ? selection.toggle(entry.id, e.shiftKey) : onOpenDetail())}
+      >
         <div className="suite-card-head">
           <span className="suite-card-tile" data-category={cat}>
             <Icon name={CATEGORY_ICON[cat]} cls="sm" />
@@ -341,27 +355,43 @@ function SuiteCard({
           <span>{t("library.suite.gallery.details")}</span>
           <Icon name="arrowR" cls="xs" />
         </button>
-        <div className="suite-card-acts">
-          <button type="button" className="btn xs lib-soft-btn" onClick={onStartChat}>
-            <Icon name="spark" cls="xs" />
-            <span>{t("library.suite.gallery.startNow")}</span>
-          </button>
-          <button
-            type="button"
-            className="ibtn sm prof-card-more"
-            aria-label={t("common.more")}
-            aria-haspopup="menu"
-            onClick={(e) => openCardMenu(e.currentTarget)}
-          >
-            <Icon name="more" cls="xs" />
-          </button>
-        </div>
+        {selection && entry ? (
+          <label className="lib-gallery-check">
+            <input
+              type="checkbox"
+              className="lib-select-cb"
+              aria-label={entry.resource.name}
+              checked={selection.ids.has(entry.id)}
+              onChange={(e) =>
+                selection.toggle(entry.id, "shiftKey" in e.nativeEvent && e.nativeEvent.shiftKey === true)
+              }
+            />
+          </label>
+        ) : (
+          <div className="suite-card-acts">
+            <button type="button" className="btn xs lib-soft-btn" onClick={onStartChat}>
+              <Icon name="spark" cls="xs" />
+              <span>{t("library.suite.gallery.startNow")}</span>
+            </button>
+            <button
+              type="button"
+              className="ibtn sm prof-card-more"
+              aria-label={t("common.more")}
+              aria-haspopup="menu"
+              onClick={(e) => openCardMenu(e.currentTarget)}
+            >
+              <Icon name="more" cls="xs" />
+            </button>
+          </div>
+        )}
       </div>
     </article>
   );
 }
 
 export function SuiteGallery({
+  selection,
+  onMatches,
   query,
   customEntries,
   onOpenWizard,
@@ -371,6 +401,8 @@ export function SuiteGallery({
   onRemoveEntry,
 }: {
   query: string;
+  selection?: GallerySelection | undefined;
+  onMatches?: (ids: string[]) => void;
   customEntries: readonly LibraryEntry[];
   onOpenWizard: (entry?: LibraryEntry) => void;
   onOpenRouting: () => void;
@@ -509,11 +541,13 @@ export function SuiteGallery({
     return counts;
   }, [customOnly, searchedBuiltins, searchedCustom]);
 
-  const filteredCustom = useMemo(
+  const matchedCustom = useMemo(
     () =>
       category === "all" ? searchedCustom : searchedCustom.filter((p) => (p.suite.category ?? "delivery") === category),
     [category, searchedCustom],
   );
+  useEffect(() => onMatches?.(matchedCustom.map((p) => p.entry.id)), [matchedCustom, onMatches]);
+  const filteredCustom = selection?.only ? customPairs.filter((p) => selection.ids.has(p.entry.id)) : matchedCustom;
   const filteredBuiltins = useMemo(
     () =>
       customOnly
@@ -687,6 +721,7 @@ export function SuiteGallery({
             {filteredCustom.map(({ suite, entry }) => (
               <SuiteCard
                 key={entry.id}
+                selection={selection}
                 suite={suite}
                 entry={entry}
                 profileCatalog={profilesRes.data}
@@ -703,7 +738,7 @@ export function SuiteGallery({
         </section>
       ) : null}
 
-      {filteredBuiltins.length > 0 ? (
+      {!selection && filteredBuiltins.length > 0 ? (
         <section className="prof-section">
           {filteredCustom.length > 0 ? (
             <div className="lib-subhead">
@@ -728,7 +763,8 @@ export function SuiteGallery({
         </section>
       ) : null}
 
-      {filteredCustom.length === 0 && filteredBuiltins.length === 0 && !res.loading ? (
+      {selection && !filteredCustom.length ? <p className="empty-note">{t("library.noMatches")}</p> : null}
+      {!selection && filteredCustom.length === 0 && filteredBuiltins.length === 0 && !res.loading ? (
         <EmptyState
           surface="doc"
           scene={needle ? "search" : "library"}

@@ -1794,6 +1794,91 @@ describe("store", () => {
     expect(store.resources.peek("nativeSessions:w1")?.stale).toBe(false);
   });
 
+  it("projects only selected Library rows, rolls back rejected batches and keeps newer SSE revisions", async () => {
+    const stream = eventStream();
+    const pending = new Map<string, ReturnType<typeof deferred<Response>>>();
+    const library: Snapshot["library"] = ["a", "b", "c"].map((id) => ({
+      id,
+      revision: 1,
+      createdAt: 1,
+      resource: { kind: "instruction", name: id, order: 0, text: "Test rules" },
+      targets: id === "a" ? [{ executor: "codex", workspaceId: null, pinnedRevision: 1 }] : [],
+    }));
+    const store = makeStore(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/snapshot") return Response.json({ ...snapshot, library });
+      if (path === "/api/events") return stream.response();
+      if (path === "/api/commands") {
+        const { commandId } = JSON.parse(String(init?.body)) as { commandId: string };
+        const wait = deferred<Response>();
+        pending.set(commandId, wait);
+        return wait.promise;
+      }
+      return new Response(null, { status: 404 });
+    });
+    await waitForState(store, (s) => s.connection === "live");
+    const reject = async (id: string, command: Promise<unknown>) => {
+      await vi.waitFor(() => expect(pending.has(id)).toBe(true));
+      pending.get(id)!.resolve(
+        Response.json({
+          commandId: id,
+          status: "rejected",
+          result: null,
+          error: { code: "library_changed", message: "changed" },
+          at: 1,
+        }),
+      );
+      await command;
+    };
+    const entries = [
+      { entryId: "a", revision: 1 },
+      { entryId: "b", revision: 1 },
+    ];
+    const rows = () => store.getState().library;
+    const original = rows();
+    const pendingTargets = store.command(
+      "library.targetBatch",
+      { entryIds: ["a", "b"], executor: "codex", workspaceId: null, enabled: true, revisions: { a: 1, b: 1 } },
+      "targets",
+    );
+    expect(rows()[0]).toBe(original[0]);
+    expect(rows()[0]?.targets[0]?.pinnedRevision).toBe(1);
+    expect(rows()[1]?.targets).toEqual([{ workspaceId: null, executor: "codex" }]);
+    expect(rows()[2]).toBe(original[2]);
+    await reject("targets", pendingTargets);
+    expect(rows()).toEqual(original);
+
+    const pendingDelete = store.command("library.removeBatch", { entries }, "delete");
+    expect(rows().map((e) => e.id)).toEqual(["c"]);
+    await reject("delete", pendingDelete);
+    expect(rows()).toEqual(original);
+
+    const pendingPause = store.command(
+      "library.editBatch",
+      { entries, change: { kind: "disabled", value: true } },
+      "pause",
+    );
+    expect(rows().map((e) => !!e.disabled)).toEqual([true, true, false]);
+    const pendingLocal = store.command(
+      "library.editBatch",
+      { entries, change: { kind: "offHere", value: true } },
+      "local",
+    );
+    expect(rows()[1]).toMatchObject({ disabled: true, offHere: true });
+    await reject("pause", pendingPause);
+    expect(rows()[1]?.disabled).toBeUndefined();
+    expect(rows()[1]?.offHere).toBe(true);
+    await reject("local", pendingLocal);
+
+    const group = store.command("library.editBatch", { entries, change: { kind: "group", value: "pending" } }, "group");
+    expect(rows().map((e) => e.group)).toEqual(["pending", "pending", undefined]);
+    stream.send({ seq: 4, type: "library.upserted", entry: { ...library[0]!, group: "authoritative", revision: 2 } });
+    await waitForState(store, (s) => s.seq >= 4);
+    expect(rows().map((e) => e.group)).toEqual(["authoritative", "pending", undefined]);
+    await reject("group", group);
+    expect(rows().map((e) => e.group)).toEqual(["authoritative", undefined, undefined]);
+  });
+
   it("applies reversible optimistic overlays keyed by commandId and reconciles or rolls back cleanly", async () => {
     const stream = eventStream();
     const pendingCmds = new Map<string, ReturnType<typeof deferred<Response>>>();

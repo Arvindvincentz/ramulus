@@ -345,7 +345,12 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
   ) {
     return false;
   }
-  if (cmd.type === "library.settings.update" || cmd.type === "library.setOffHere") {
+  if (
+    cmd.type === "library.switchInstructionSet" ||
+    cmd.type === "library.settings.update" ||
+    cmd.type === "library.setOffHere" ||
+    cmd.type === "library.editBatch"
+  ) {
     return false;
   }
   if (cmd.type === "library.add") {
@@ -362,12 +367,26 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
   }
   if (cmd.type === "library.removeBatch") {
     if (!has("operate")) return false;
-    return cmd.entries.every((item) => visibleLibraryEntry(host, grant, host.repo.libraryEntry(item.entryId)));
+    return cmd.entries.every(({ entryId }) => {
+      const entry = host.repo.libraryEntry(entryId);
+      return (
+        entry &&
+        entry.resource.kind !== "hook" &&
+        entry.targets.every((t) => t.workspaceId === null || visibleWorkspace(host, grant, t.workspaceId))
+      );
+    });
   }
   if (cmd.type === "library.target") {
     if (!has("operate")) return false;
     if (cmd.target.workspaceId !== null && !visibleWorkspace(host, grant, cmd.target.workspaceId)) return false;
     return visibleLibraryEntry(host, grant, host.repo.libraryEntry(cmd.entryId));
+  }
+  if (cmd.type === "library.assign") {
+    return (
+      has("operate") &&
+      (cmd.workspaceId === null || visibleWorkspace(host, grant, cmd.workspaceId)) &&
+      visibleLibraryEntry(host, grant, host.repo.libraryEntry(cmd.entryId))
+    );
   }
   if (cmd.type === "library.targetBatch") {
     if (!has("operate")) return false;

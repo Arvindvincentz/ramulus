@@ -4,6 +4,14 @@
 
 `companion.matter.update` accepts an optional `expectedVersion` from a complete Companion file read. A supporting Host rejects a stale edit with `conflict`. Existing callers may omit the field. The `notes` field contains the Markdown body only.
 
+Library assignments are keyed by executor and optional workspace. The `library.assign` command commits multiple changes to a single entry in one revision. Hook approval still requires the current revision. The `changeLibraryTarget` projection preserves unrelated assignments. The optional `shared` flag in native write records distinguishes files in shared directories from direct assignments.
+
+`NativeSyncStatus.supportsInstructionProtection` identifies Hosts that report `instructionIssue` and `affectedExecutors` for project files. The optional `nativeSync.followWorktrees` list contains Host workspace IDs. Each `nativeSync.localInstructionFiles` entry pairs a workspace ID with a relative file name. Omitted settings preserve existing choices.
+
+Hosts advertising `NativeSyncStatus.supportsBatchEdit` accept `library.editBatch` for a single disabled, local availability or group change. The command takes 1–200 unique entry IDs with their reviewed revisions. `library.targetBatch` accepts a revision map for assignment changes and checks supplied revisions before modifying the selection.
+
+Library previews carry optional entry IDs and revisions. Native delivery status can include verified instruction paths, withdrawn files and the supported project MCP filename. The version on `library.switchInstructionSet` binds the requested set, assignments and current file contents. Older Hosts can omit the preview capabilities. `portableMcpServer` builds a restricted configuration using distinct per-service variable references and rejects unsafe values or ambiguous keys.
+
 `EXECUTOR_DISPLAY_ORDER` includes `kilo`, `factory-droid` and `minimax-code`. `AgentCapabilities.readOnlyEnforcement` describes the adapter's protection for read-only tasks. Treat missing values as unknown. `AuthSessionView.requiresLogin` can signal a separate native account requirement after a gateway is saved. Custom ACP definitions can opt into `isolateHome`. The optional `HostCredential.gatewayAuth` hint distinguishes anonymous catalogs from gateway or Agent keys without exposing values. Older records may omit these fields.
 
 The optional `QuestionMode` on `question.requested` and conversation questions distinguishes blocking native requests (the default), `non_blocking` requests and `message` replies. The latter carry a Host-bound `replyTo` native reference. All three use the same human-only `agent.answer` command.

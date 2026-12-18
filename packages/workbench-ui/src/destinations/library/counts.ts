@@ -1,5 +1,6 @@
 import type {
   ComposioStatus,
+  LibraryAsset,
   LibraryEntry,
   LibraryPluginEntry,
   NativeInventorySnapshot,
@@ -12,8 +13,9 @@ import { useHostStore, useHostTree } from "../../host.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { aggregateNativeInventory, canonicalAssetSlug } from "./aggregate.ts";
 import { isNativePluginManaged } from "./bring-in.ts";
-import { useLibrarySettings } from "./shared.tsx";
+import { useLibraryScope, useLibrarySettings } from "./shared.tsx";
 
+import { rawLibraryId } from "./target-catalog.ts";
 export interface LibrarySectionCountDetail {
   total: number;
   managed: number;
@@ -25,6 +27,8 @@ export type LibrarySectionCounts = Record<string, LibrarySectionCountDetail | nu
 
 export interface LibraryCountInputs {
   entries: readonly LibraryEntry[];
+  assets?: readonly LibraryAsset[] | undefined;
+  workspaceId?: string | null;
   activeInstructionSetId: string;
   inventory?: NativeInventorySnapshot | null | undefined;
   skillsCatalog?: readonly SkillPackage[] | null | undefined;
@@ -42,6 +46,8 @@ export interface LibraryCountInputs {
  */
 export function computeLibrarySectionCounts({
   entries,
+  assets,
+  workspaceId = null,
   activeInstructionSetId,
   inventory,
   skillsCatalog,
@@ -60,9 +66,8 @@ export function computeLibrarySectionCounts({
       (item) =>
         item.kind === "skill" &&
         !item.managedByRamulus &&
-        !item.libraryEntryId &&
         item.meta?.builtinSkill !== "true" &&
-        !managedSkillSlugs.has(canonicalAssetSlug(item.name)),
+        (!!item.meta?.skillVariant || (!item.libraryEntryId && !managedSkillSlugs.has(canonicalAssetSlug(item.name)))),
     ),
   );
   const builtinSkills = (skillsCatalog ?? []).filter(
@@ -135,7 +140,14 @@ export function computeLibrarySectionCounts({
     (p) => p.source === "builtin" && !managedProfileSlugs.has(canonicalAssetSlug(p.name)),
   );
 
+  const assetCount = (kind: LibraryAsset["kind"]) => {
+    const total = assets?.filter((a) => a.workspaceId === workspaceId && a.kind === kind).length ?? 0;
+    return { total, managed: total, builtin: 0, discovered: 0 };
+  };
   return {
+    environment: assetCount("environment"),
+    rule: assetCount("rule"),
+    command: assetCount("command"),
     skills: {
       total: managedSkills.length + discoveredSkills.length + builtinSkills.length,
       managed: managedSkills.length,
@@ -203,6 +215,7 @@ export function useLibrarySectionCounts(): LibrarySectionCounts {
       : state.connection === "live",
   );
   const settings = useLibrarySettings();
+  const { scopeWorkspaceId } = useLibraryScope();
 
   const invFn = host.client.libraryNativeInventory;
   const invRes = useHostResource<NativeInventorySnapshot>(
@@ -259,6 +272,8 @@ export function useLibrarySectionCounts(): LibrarySectionCounts {
     () =>
       computeLibrarySectionCounts({
         entries,
+        workspaceId: scopeWorkspaceId ? rawLibraryId(scopeWorkspaceId) : null,
+        assets: settings.nativeAssets,
         activeInstructionSetId: settings.activeInstructionSetId,
         inventory: invRes.data,
         skillsCatalog: skillsRes.data,
@@ -269,6 +284,8 @@ export function useLibrarySectionCounts(): LibrarySectionCounts {
       }),
     [
       entries,
+      scopeWorkspaceId,
+      settings.nativeAssets,
       settings.activeInstructionSetId,
       invRes.data,
       skillsRes.data,

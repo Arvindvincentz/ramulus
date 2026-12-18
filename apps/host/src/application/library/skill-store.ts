@@ -433,6 +433,7 @@ export class SkillStoreService {
     mkdirSync(this.#rootDir, { recursive: true });
 
     if (skill.linkedDir) {
+      this.#requireExistingDirectory(skill);
       const absLinked = resolve(skill.linkedDir);
       if (existsSync(absLinked)) {
         try {
@@ -460,7 +461,7 @@ export class SkillStoreService {
     const targetDir = this.skillDirPath(skill.name);
     mkdirSync(this.#rootDir, { recursive: true });
 
-    if (skill.linkedDir && existsSync(resolve(skill.linkedDir))) {
+    if (skill.linkedDir) {
       this.ensureMaterialized(skill);
       const scanned = this.scanAssets(skill.name);
       return { dirPath: targetDir, ...scanned };
@@ -622,15 +623,37 @@ export class SkillStoreService {
     return { hasCode, assetFiles: assetFiles.slice(0, 256) };
   }
 
+  /** Reading a Skill must never create files, repair a missing link, or replace
+   * the directory that used to be at the managed path. */
+  #existingDirectory(skill: LibrarySkill) {
+    const managed = this.skillDirPath(skill.name);
+    const dir = skill.linkedDir ? resolve(skill.linkedDir) : managed;
+    try {
+      if (!skill.linkedDir && lstatSync(managed).isSymbolicLink()) return null;
+      const root = realpathSync(dir);
+      const main = lstatSync(join(root, "SKILL.md"));
+      return main.isFile() ? root : null;
+    } catch {
+      return null;
+    }
+  }
+
+  #requireExistingDirectory(skill: LibrarySkill) {
+    const root = this.#existingDirectory(skill);
+    if (!root) throw new Error("Skill directory or SKILL.md is unavailable");
+    return root;
+  }
+
   listFiles(entry: LibraryEntry & { resource: LibrarySkill }): SkillFileList {
-    const dirPath = this.ensureMaterialized(entry.resource);
-    const files = walkSkillDirFiles(dirPath);
+    const dirPath = this.skillDirPath(entry.resource.name);
+    const root = this.#existingDirectory(entry.resource);
+    const files = root ? walkSkillDirFiles(root) : [];
     const hasCode = files.some((f) => f.path === "code.js");
     return {
       entryId: entry.id,
       name: entry.resource.name,
       dirPath,
-      linkedDir: this.linkedTarget(entry.resource.name) ?? entry.resource.linkedDir ?? null,
+      linkedDir: entry.resource.linkedDir ?? null,
       hasCode,
       files,
     };
@@ -638,7 +661,7 @@ export class SkillStoreService {
 
   readFile(entry: LibraryEntry & { resource: LibrarySkill }, relPath: string): SkillFileContent {
     const safeRel = assertSafeSkillRelPath(relPath);
-    const dirPath = this.ensureMaterialized(entry.resource);
+    const dirPath = this.#requireExistingDirectory(entry.resource);
     const full = resolve(dirPath, safeRel);
     const rootReal = realpathSync(dirPath);
     const fullReal = realpathSync(full);
@@ -677,14 +700,15 @@ export class SkillStoreService {
     if (byteLen > MAX_EDITABLE_FILE_BYTES) {
       throw new Error(`File exceeds editable size limit (${MAX_EDITABLE_FILE_BYTES} bytes)`);
     }
-    const dirPath = this.ensureMaterialized(entry.resource);
+    const dirPath = this.#requireExistingDirectory(entry.resource);
     const rootReal = realpathSync(dirPath);
     const full = resolve(rootReal, safeRel);
     if (full !== rootReal && !full.startsWith(`${rootReal}${sep}`)) {
       throw new Error("Path escapes skill directory");
     }
 
-    if (options.expectedHash && existsSync(full)) {
+    if (options.expectedHash) {
+      if (!existsSync(full)) throw new Error("File was removed since you opened it");
       const currentHash = sha256Hex(readFileSync(full));
       if (currentHash !== options.expectedHash) {
         throw new Error("File was modified on disk since you opened it; reload before saving");
@@ -725,7 +749,7 @@ export class SkillStoreService {
     if (safeRel === "SKILL.md") {
       throw new Error("Cannot delete SKILL.md from a skill");
     }
-    const dirPath = this.ensureMaterialized(entry.resource);
+    const dirPath = this.#requireExistingDirectory(entry.resource);
     const rootReal = realpathSync(dirPath);
     const full = resolve(rootReal, safeRel);
     if (full !== rootReal && !full.startsWith(`${rootReal}${sep}`)) {

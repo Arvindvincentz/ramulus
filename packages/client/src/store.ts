@@ -37,11 +37,13 @@ import {
   type ComputerSession,
   type ComputerSettings,
   type CrossAgentQuestion,
+  changeLibraryTarget,
   companionMessagePreview,
   DEFAULT_COMPUTER_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
   type ExecutorBinding,
   type ExecutorInfo,
+  editLibraryEntry,
   executorCatalogNeedsRefresh,
   type GitCloneProgressEvent,
   type Host,
@@ -72,6 +74,7 @@ import {
   type Receipt,
   type RouteKind,
   Routes,
+  resolveLibraryTarget,
   type Schedule,
   type SlashCommand,
   type Snapshot,
@@ -2223,51 +2226,91 @@ function buildOptimisticOverlay(type: CommandType, input: unknown, commandId: st
         },
       };
     }
-    case "library.setDisabled": {
-      const payload = input as CommandInput<"library.setDisabled">;
+    case "library.setDisabled":
+    case "library.setOffHere":
+    case "library.editBatch":
+    case "library.removeBatch":
+    case "library.targetBatch": {
+      const payload = input as
+        | CommandInput<"library.setDisabled">
+        | CommandInput<"library.setOffHere">
+        | CommandInput<"library.editBatch">
+        | CommandInput<"library.removeBatch">
+        | CommandInput<"library.targetBatch">;
+      const revisions = new Map<string, number | undefined>();
+      if ("entries" in payload) {
+        for (const item of payload.entries) revisions.set(item.entryId, item.revision);
+      } else if ("entryIds" in payload) {
+        for (const id of payload.entryIds) revisions.set(id, payload.revisions?.[id]);
+      } else revisions.set(payload.entryId, undefined);
       return {
         commandId,
         treeChanged: true,
         apply(s) {
-          const idx = s.library.findIndex((entry) => entry.id === payload.entryId);
-          const entry = idx === -1 ? undefined : s.library[idx];
-          if (!entry) return s;
-          const { disabled: _prev, ...rest } = entry;
-          const library = s.library.slice();
-          library[idx] = { ...rest, ...(payload.disabled ? { disabled: true } : {}) };
-          return { ...s, library };
+          let changed = false;
+          const library: LibraryEntry[] = [];
+          for (const entry of s.library) {
+            const expected = revisions.get(entry.id);
+            // Keep concurrent Host events authoritative, including events arriving
+            // for only part of an accepted batch before its receipt.
+            if (!revisions.has(entry.id) || (expected !== undefined && expected !== entry.revision)) {
+              library.push(entry);
+              continue;
+            }
+            if ("entries" in payload && !("change" in payload)) {
+              changed = true;
+              continue;
+            }
+            let next: LibraryEntry;
+            if ("entryIds" in payload) {
+              const target = { workspaceId: payload.workspaceId, executor: payload.executor };
+              const same =
+                resolveLibraryTarget({ targets: entry.targets }, target.workspaceId, target.executor).enabled ===
+                payload.enabled;
+              next =
+                !payload.inherit && same
+                  ? entry
+                  : { ...entry, targets: changeLibraryTarget(entry.targets, target, payload.enabled, payload.inherit) };
+            } else if ("change" in payload) {
+              next = editLibraryEntry(entry, payload.change);
+            } else {
+              next = editLibraryEntry(
+                entry,
+                "disabled" in payload
+                  ? { kind: "disabled", value: payload.disabled }
+                  : { kind: "offHere", value: payload.offHere },
+              );
+            }
+            if (next !== entry) changed = true;
+            library.push(next);
+          }
+          return changed ? { ...s, library } : s;
         },
       };
     }
+    case "library.assign":
     case "library.target": {
-      const payload = input as CommandInput<"library.target">;
+      const payload = input as CommandInput<"library.target"> | CommandInput<"library.assign">;
       return {
         commandId,
         treeChanged: true,
         apply(s) {
           const idx = s.library.findIndex((entry) => entry.id === payload.entryId);
-          const entry = idx === -1 ? undefined : s.library[idx];
+          const entry = s.library[idx];
           if (!entry) return s;
-          const { workspaceId, executor } = payload.target;
-          const sameSlot = (t: LibraryEntry["targets"][number]) =>
-            t.workspaceId === workspaceId && t.executor === executor;
-          const globalTarget = entry.targets.find((t) => t.workspaceId === null && t.executor === executor);
-          const globalEnabled = Boolean(globalTarget && (globalTarget.mode ?? "enable") !== "disable");
-          const rest = entry.targets.filter((t) => !sameSlot(t));
-          let targets: LibraryEntry["targets"];
-          if (workspaceId === null) {
-            targets = payload.enabled
-              ? [...rest, payload.target]
-              : rest.filter((t) => !(t.workspaceId !== null && t.executor === executor && t.mode === "disable"));
-          } else if (payload.inherit) {
-            targets = rest;
-          } else if (payload.enabled) {
-            targets = globalEnabled && !payload.target.pinnedRevision ? rest : [...rest, payload.target];
-          } else if (globalEnabled) {
-            targets = [...rest, { workspaceId, executor, mode: "disable" }];
-          } else {
-            targets = rest;
-          }
+          const targets =
+            "changes" in payload
+              ? payload.changes.reduce(
+                  (all, change) =>
+                    changeLibraryTarget(
+                      all,
+                      { workspaceId: payload.workspaceId, executor: change.executor },
+                      change.enabled,
+                      change.inherit,
+                    ),
+                  entry.targets,
+                )
+              : changeLibraryTarget(entry.targets, payload.target, payload.enabled, payload.inherit);
           const library = s.library.slice();
           library[idx] = { ...entry, targets };
           return { ...s, library };

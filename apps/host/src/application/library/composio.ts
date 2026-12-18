@@ -757,12 +757,23 @@ export class ComposioService {
     server: LibraryMcp,
     options?: {
       targets?: readonly LibraryTarget[] | undefined;
+      replaceGlobalTargets?: boolean | undefined;
       note?: string;
     },
   ): LibraryEntry {
     const now = this.#now();
     const existing = this.findEntry();
     const mergedTargets = (prev: readonly LibraryTarget[], incoming?: readonly LibraryTarget[]): LibraryTarget[] => {
+      if (options?.replaceGlobalTargets && incoming) {
+        const globals = incoming
+          .filter((item) => item.workspaceId === null)
+          .map(
+            (target) =>
+              prev.find((t) => t.workspaceId === null && t.executor === target.executor && t.mode !== "disable") ??
+              target,
+          );
+        return [...prev.filter((item) => item.workspaceId !== null), ...globals];
+      }
       if (!incoming?.length) return [...prev];
       const out = [...prev];
       for (const t of incoming) {
@@ -819,6 +830,7 @@ export class ComposioService {
   async connectOAuth(options?: {
     label?: string | undefined;
     targets?: readonly LibraryTarget[] | undefined;
+    replaceGlobalTargets?: boolean | undefined;
     companionId?: string | null | undefined;
     companionTarget?: "host_shared" | "companion_scoped" | "none" | undefined;
   }): Promise<ComposioConnectOAuthResult> {
@@ -828,8 +840,11 @@ export class ComposioService {
       bearerTokenEnv: null,
       oauth: { mode: "auto", scopes: [...COMPOSIO_OAUTH_SCOPES] },
     };
-    const effectiveTargets = options?.targets?.length ? options.targets : this.#deps.defaultTargets?.();
-    const entry = this.ensureEntry(server, { targets: effectiveTargets });
+    const effectiveTargets = options?.targets ?? this.#deps.defaultTargets?.();
+    const entry = this.ensureEntry(server, {
+      targets: effectiveTargets,
+      replaceGlobalTargets: options?.replaceGlobalTargets,
+    });
     if (options?.companionTarget !== "none" && this.#deps.bindToCompanion) {
       const companionTarget = options?.companionTarget ?? "host_shared";
       this.#deps.bindToCompanion(
@@ -850,6 +865,7 @@ export class ComposioService {
     apiKey: string;
     userId?: string | undefined;
     targets?: readonly LibraryTarget[] | undefined;
+    replaceGlobalTargets?: boolean | undefined;
     companionId?: string | null | undefined;
     companionTarget?: "host_shared" | "companion_scoped" | "none" | undefined;
   }): Promise<ComposioStatus> {
@@ -929,8 +945,11 @@ export class ComposioService {
       bearerTokenEnv: null,
       headers: [{ name: headerName, value: "", credentialId }, ...extraHeaders],
     };
-    const effectiveTargets = input.targets?.length ? input.targets : this.#deps.defaultTargets?.();
-    const entry = this.ensureEntry(server, { targets: effectiveTargets });
+    const effectiveTargets = input.targets ?? this.#deps.defaultTargets?.();
+    const entry = this.ensureEntry(server, {
+      targets: effectiveTargets,
+      replaceGlobalTargets: input.replaceGlobalTargets,
+    });
     // Clear stale OAuth tokens if switching from OAuth to API Key
     this.#deps.mcpOAuth.clearAccounts(entry.id);
     if (input.companionTarget !== "none" && this.#deps.bindToCompanion) {

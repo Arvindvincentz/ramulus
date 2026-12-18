@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   buildSkillRouterDescription,
   checkExecutorHooksDisabled,
@@ -66,10 +66,22 @@ import { newId } from "../../../util/ids.ts";
 import type { CommandStore, NativeAppliedRecord } from "../../ports.ts";
 import { resolveEntryResource, resolveInstructionText } from "../catalog.ts";
 import { copySkillDirFiltered, extractSkillMetadataFromDir, SkillStoreService } from "../skill-store.ts";
+import { nativeAssetStatus, syncNativeAssets } from "./assets.ts";
 import { NativeSyncBackupStore } from "./backups.ts";
-import { extractMarkerBlock, mergeMarkerBlock, sha256Hex } from "./markers.ts";
+import { previewInstructionSet } from "./instruction-set-preview.ts";
+import { extractMarkerBlock, mergeInstructionBlock, mergeMarkerBlock, sha256Hex } from "./markers.ts";
 import { parseMcpFromNativeFile } from "./mcp-import.ts";
+import {
+  appliedInstructionBody,
+  instructionOffset,
+  MAX_INSTRUCTION_BYTES,
+  preserveProjectFile,
+  projectInstructionPath,
+  readInstructionFile,
+} from "./project-instructions.ts";
 import { ProjectSyncService } from "./project-sync.ts";
+import { markNativeSkillVariants } from "./skill-variants.ts";
+import { importNativeSubagent, preserveNativeFields } from "./subagent-import.ts";
 import {
   extractCodexMcpSection,
   listCodexMcpServers,
@@ -117,8 +129,6 @@ export interface NativeSyncServiceOptions {
   getHostBaseUrl?: () => string | null;
   /** Shared disk-backed Skill Store (`<dataDir>/library/skills/<name>/`). */
   skillStore?: SkillStoreService;
-  /** Workspace / Project native sync service. */
-  projectSync?: ProjectSyncService;
   /** Whether installation detection may also inspect PATH binaries (defaults to true only for real user home). */
   checkPath?: boolean;
 }
@@ -491,6 +501,7 @@ export class NativeSyncService {
   readonly projectSync: ProjectSyncService;
   readonly backups: NativeSyncBackupStore;
   #problems: NativeSyncProblem[] = [];
+  readonly #withdrawnInstructions = new Set<string>();
   #lastSyncedAt: number | null = null;
   #queue: Promise<NativeSyncStatus> = Promise.resolve({
     enabled: true,
@@ -518,9 +529,14 @@ export class NativeSyncService {
     this.#getHostBaseUrl = options.getHostBaseUrl;
     this.#checkPath = options.checkPath ?? options.home === undefined;
     this.skillStore = options.skillStore ?? new SkillStoreService(this.#dataDir);
-    this.projectSync =
-      options.projectSync ?? new ProjectSyncService({ repo: this.#repo, skillStore: this.skillStore, now: this.#now });
     this.backups = new NativeSyncBackupStore(join(this.#dataDir, "library", "backups"));
+    this.projectSync = new ProjectSyncService({
+      repo: this.#repo,
+      skillStore: this.skillStore,
+      now: this.#now,
+      installed: (spec) => this.isExecutorInstalled(spec),
+      backup: (path) => !!this.backups.snapshot([path], "project_write", this.#now())?.paths.includes(path),
+    });
   }
 
   isExecutorInstalled(spec: NativeSyncTargetSpec): boolean {
@@ -617,13 +633,82 @@ export class NativeSyncService {
     return this.#queue;
   }
 
+  instructionSetPreview(setId: string) {
+    return previewInstructionSet(this.#repo, setId, this.#home, this.#env, (spec) => this.isExecutorSyncActive(spec));
+  }
+
   status(): NativeSyncStatus {
     const settings = this.#repo.librarySettings();
-    const applied = this.#repo.nativeApplied();
+    const records = this.#repo.nativeApplied();
+    const instructionFiles: NonNullable<NativeSyncStatus["instructionFiles"]> = [];
+    if (
+      records.some((r) => r.kind === "instruction") &&
+      settings.instructionSets.some((s) => s.id === settings.activeInstructionSetId)
+    ) {
+      previewInstructionSet(
+        this.#repo,
+        settings.activeInstructionSetId,
+        this.#home,
+        this.#env,
+        (spec) => this.isExecutorSyncActive(spec, settings),
+        instructionFiles,
+      );
+    }
+    const applied = records.filter(
+      (record) =>
+        record.kind !== "instruction" ||
+        (!record.meta?.mirrorFile &&
+          instructionFiles.some(
+            (item) =>
+              item.path === record.path &&
+              item.setId === record.entryKey &&
+              record.executor ===
+                (item.workspaceId === null ? item.executor : `ws:${item.workspaceId}:${item.executor}`),
+          )),
+    );
+    const withdrawnInstructionFiles = [...this.#withdrawnInstructions].filter((file) => {
+      try {
+        const text = readInstructionFile(dirname(file), basename(file));
+        mergeInstructionBlock(text, null);
+        return !extractMarkerBlock(text ?? "").hasBlock;
+      } catch {
+        return false;
+      }
+    });
     const sharedSkillsDir = join(this.#home, ".agents", "skills");
-    const executors = NATIVE_SYNC_SPECS.map((spec) => {
+    const executors = NATIVE_SYNC_SPECS.map((spec): NativeSyncStatus["executors"][number] => {
       const cfg = settings.nativeSync.executors[spec.executor];
       const execApplied = applied.filter((r) => r.executor === spec.executor);
+      const appliedItems = applied.flatMap((r) => {
+        if (
+          r.entryKey.startsWith("tool-deny:") ||
+          r.entryKey.startsWith("disable:") ||
+          r.entryKey.startsWith("perm-allow:")
+        )
+          return [];
+        const shared =
+          r.kind === "skill" &&
+          (r.executor === "shared-agents" ? spec.readsSharedSkillsDir : spec.project?.readsSharedProjectSkills);
+        const key =
+          shared && (r.executor === "shared-agents" || r.executor.endsWith(":shared-agents"))
+            ? "shared-agents"
+            : spec.executor;
+        const suffix = `:${key}`;
+        const workspaceId =
+          r.executor.startsWith("ws:") && r.executor.endsWith(suffix) ? r.executor.slice(3, -suffix.length) : null;
+        if (r.executor !== key && !workspaceId) return [];
+        return [
+          {
+            kind: r.kind,
+            path: r.path,
+            entryId: r.entryId,
+            entryKey: r.entryKey,
+            workspaceId,
+            shared: key === "shared-agents",
+            syncedAt: r.syncedAt,
+          },
+        ];
+      });
       const installed = this.isExecutorInstalled(spec);
       const enabled = this.isExecutorSyncActive(spec, settings);
       const gone = !installed && execApplied.length > 0;
@@ -650,6 +735,25 @@ export class NativeSyncService {
             : ("direct_only" as const);
       return {
         executor: spec.executor,
+        ...(spec.project?.mcp && installed ? { projectMcpFile: spec.project.mcp.path } : {}),
+        enabledKinds: enabled ? spec.supportedKinds.filter((k) => !cfg || cfg.kinds.includes(k)) : [],
+        projectKinds: spec.supportedKinds.filter((k) => {
+          const p = spec.project;
+          return Boolean(
+            p &&
+              { instruction: p.instructionsFile, skill: p.skillsDir, mcp: p.mcp, profile: p.subagents, hook: p.hooks }[
+                k
+              ],
+          );
+        }),
+        mcpTransports: spec.mcp
+          ? [
+              "stdio",
+              ...(spec.mcp.supportsHttp ? ["http" as const] : []),
+              ...(spec.mcp.supportsSse ? ["sse" as const] : []),
+            ]
+          : [],
+        appliedItems,
         enabled,
         installed,
         gone,
@@ -665,6 +769,13 @@ export class NativeSyncService {
       };
     });
     return {
+      supportsAssignment: true,
+      supportsBatchEdit: true,
+      instructionFiles,
+      withdrawnInstructionFiles,
+      supportsInstructionSetPreview: true,
+      supportsProjectMcpCopy: true,
+      supportsInstructionProtection: true,
       enabled: settings.nativeSync.enabled,
       projectSync: settings.nativeSync.projectSync,
       lastSyncedAt: this.#lastSyncedAt,
@@ -674,8 +785,9 @@ export class NativeSyncService {
       backupsDir: this.backups.dir,
       backups: this.backups.list(),
       executors,
-      problems: [...this.#problems],
-      projects: this.projectSync.listStatuses(),
+      nativeAssets: nativeAssetStatus(settings, this.#env, applied, this.#problems),
+      problems: [...this.#problems, ...this.projectSync.problems],
+      projects: this.projectSync.listStatuses(applied),
     };
   }
 
@@ -717,8 +829,33 @@ export class NativeSyncService {
     problemId: string,
     action: "use_ramulus" | "keep_mine" | "import" | "take_edits",
   ): Promise<NativeSyncStatus> {
-    const problem = this.#problems.find((p) => p.id === problemId);
+    const problem = [...this.#problems, ...this.projectSync.problems].find((p) => p.id === problemId);
     if (!problem) return this.status();
+    if (problem.workspaceId && problem.instructionIssue) {
+      if (action === "keep_mine") {
+        preserveProjectFile(this.#repo, problem.workspaceId, projectInstructionPath(this.#repo, problem));
+        return this.syncNow("keep_mine");
+      }
+      if (action !== "use_ramulus" || problem.instructionIssue !== "modified")
+        throw new Error("Review the workspace assignments before applying this file.");
+      return this.syncNow(`resolve:${problemId}`, new Set([problemId]));
+    }
+
+    if (problem.workspaceId && (action === "take_edits" || action === "import"))
+      throw new Error("Use project import for workspace files.");
+    if (problem.nativeAsset && action !== "use_ramulus") {
+      if (action !== "keep_mine") throw new Error("Only existing files and Library copies can be selected");
+      const settings = this.#repo.librarySettings();
+      const nativeAssets = (settings.nativeAssets ?? []).map((asset) =>
+        asset.workspaceId === problem.nativeAsset?.workspaceId &&
+        asset.kind === problem.nativeAsset.kind &&
+        asset.name === problem.name
+          ? { ...asset, executors: asset.executors.filter((id) => id !== problem.executor) }
+          : asset,
+      );
+      this.#repo.write(() => this.#repo.saveLibrarySettings({ ...settings, nativeAssets }));
+      return this.syncNow("keep_mine");
+    }
 
     if (action === "take_edits") {
       return this.takeEdits(problemId);
@@ -732,10 +869,11 @@ export class NativeSyncService {
       if (problem.entryId) {
         const entry = this.#repo.libraryEntry(problem.entryId);
         if (entry) {
-          const nextTargets = entry.targets.filter(
-            (t) =>
-              !(t.workspaceId === null && t.executor === problem.executor) &&
-              !(t.workspaceId !== null && t.executor === problem.executor && t.mode === "disable"),
+          const nextTargets = entry.targets.filter((t) =>
+            problem.workspaceId
+              ? !(t.workspaceId === problem.workspaceId && t.executor === problem.executor)
+              : !(t.workspaceId === null && t.executor === problem.executor) &&
+                !(t.workspaceId !== null && t.executor === problem.executor && t.mode === "disable"),
           );
           if (JSON.stringify(nextTargets) !== JSON.stringify(entry.targets)) {
             this.#repo.write(() => {
@@ -779,7 +917,31 @@ export class NativeSyncService {
   }
 
   async restoreBackup(backupId: string): Promise<NativeSyncStatus> {
+    const backup = this.backups.list().find((b) => b.id === backupId);
+    if (!backup) throw new Error("Backup not found");
+    const targets = [];
+    if (
+      backup.reason === "project_write" ||
+      backup.reason === "workspace-write-block" ||
+      backup.reason === "before-restore"
+    ) {
+      for (const path of backup.paths) {
+        const target = this.projectSync.instructionTarget(path);
+        if (!target) {
+          if (backup.reason === "project_write") throw new Error("Project file is no longer in an available checkout");
+          continue;
+        }
+        readInstructionFile(target.root, target.file);
+        targets.push(target);
+      }
+    }
     this.backups.restore(backupId);
+    for (const { workspaceId, file } of targets) {
+      const ws = this.#repo.workspace(workspaceId);
+      if (!ws) continue;
+      preserveProjectFile(this.#repo, workspaceId, join(ws.path, file));
+      this.projectSync.dismissFile(workspaceId, file);
+    }
     return this.status();
   }
 
@@ -911,31 +1073,27 @@ export class NativeSyncService {
 
     // 5. Global & project instructions already written to this executor's native instruction files
     let nextInstructions = adoption.instructions;
-    const hasGlobalInstr = appliedSet.has(`instruction:${settings.activeInstructionSetId}`);
-    const hasProjectInstr = projectAppliedSet.has(`instruction:${settings.activeInstructionSetId}`);
-    if (hasGlobalInstr || hasProjectInstr) {
-      const syncedTexts: string[] = [];
+    const setId = settings.activeInstructionSetId;
+    const globalBody = appliedInstructionBody(applied, setId);
+    const projectBody = settings.nativeSync.projectSync ? appliedInstructionBody(projectAppliedRaw, setId) : "";
+    if (globalBody || projectBody) {
       for (const entry of entries) {
         if (entry.resource.kind !== "instruction") continue;
         const res = resolveLibraryTarget(entry, workspaceId, executor);
         if (!res.enabled) continue;
-        const synced = (res.source === "global" && hasGlobalInstr) || (res.source === "workspace" && hasProjectInstr);
-        if (!synced) continue;
+        const body = res.source === "global" ? globalBody : res.source === "workspace" ? projectBody : "";
+        if (!body) continue;
         const { resource } = resolveEntryResource<LibraryInstruction>(this.#repo, entry, res);
-        if ((resource.setId ?? "default") !== settings.activeInstructionSetId) continue;
-        const baseText = resolveInstructionText(resource);
-        const addendum = resource.executorAddenda?.[executor]?.trim();
-        syncedTexts.push(addendum ? `${baseText.trim()}\n\n${addendum}` : baseText);
+        if ((resource.setId ?? "default") !== setId) continue;
+        const base = resolveInstructionText(resource).trim();
+        const extra = resource.executorAddenda?.[executor]?.trim();
+        const value = (extra ? `${base}\n\n${extra}` : base).trim();
+        if (instructionOffset(body, value.replaceAll("\r\n", "\n")) === -1) continue;
+        const offset = instructionOffset(nextInstructions, value);
+        if (offset === -1) continue;
+        nextInstructions = nextInstructions.slice(0, offset) + nextInstructions.slice(offset + value.length + 2);
+        if (nextInstructions.endsWith("\n\n")) nextInstructions = nextInstructions.slice(0, -2);
         deduplicated.push({ kind: "instruction", name: resource.name });
-      }
-      for (const st of syncedTexts) {
-        const trimmed = st.trim();
-        if (trimmed && nextInstructions.includes(trimmed)) {
-          nextInstructions = nextInstructions
-            .replace(trimmed, "")
-            .replace(/\n{3,}/g, "\n\n")
-            .trim();
-        }
       }
     }
 
@@ -1403,6 +1561,7 @@ export class NativeSyncService {
       }
     }
 
+    markNativeSkillVariants(items, entries, this.skillStore.rootDir);
     return { scannedAt: now, items, plugins: this.scanNativePlugins() };
   }
 
@@ -1706,35 +1865,7 @@ export class NativeSyncService {
         if (!spec.subagents) throw new Error(`${executor} has no subagents directory`);
         sourcePath = join(spec.subagents.dir(this.#home, this.#env), `${name}${spec.subagents.ext}`);
         const raw = readFileSync(sourcePath, "utf8");
-        let description = name;
-        let body = raw.trim();
-        let model: string | null = null;
-        if (spec.subagents.ext.endsWith(".md")) {
-          const parsed = parseFrontmatter(raw);
-          if (typeof parsed.data.description === "string" && parsed.data.description.trim()) {
-            description = parsed.data.description.trim();
-          }
-          if (typeof parsed.data.model === "string" && parsed.data.model.trim()) {
-            model = parsed.data.model.trim();
-          }
-          body = parsed.body.trim() || raw.trim();
-        } else {
-          const descM = /^\s*description\s*=\s*"([^"]+)"/m.exec(raw);
-          if (descM?.[1]) description = descM[1];
-          const modelM = /^\s*model\s*=\s*"([^"]+)"/m.exec(raw);
-          if (modelM?.[1]) model = modelM[1];
-          const instrM = /developer_instructions\s*=\s*"""\n?([\s\S]*?)\n?"""/m.exec(raw);
-          if (instrM?.[1]) body = instrM[1].trim();
-        }
-        resource = {
-          kind: "profile",
-          name: slugifyName(name),
-          description: description.slice(0, 256),
-          text: body,
-          access: "workspace",
-          nativeSubagentEligible: true,
-          ...(model ? { model } : {}),
-        };
+        resource = importNativeSubagent(raw, slugifyName(name), spec.subagents.ext.endsWith(".toml"));
       } else {
         throw new Error(`Importing native ${kind} is not supported directly`);
       }
@@ -1742,6 +1873,13 @@ export class NativeSyncService {
 
     const entryId = newId("lib");
     if (resource.kind === "skill" && sourcePath && existsSync(sourcePath)) {
+      // Check before installDirectory swaps the existing folder, not just at DB commit.
+      if (
+        this.#repo
+          .library()
+          .some((e) => e.resource.kind === "skill" && e.resource.name.toLowerCase() === resource.name.toLowerCase())
+      )
+        throw new Error(`A Library entry with this name already exists: ${resource.name}`);
       const stored = this.skillStore.installDirectory(resource.name, sourcePath, { link: false });
       resource = {
         ...resource,
@@ -2084,13 +2222,31 @@ export class NativeSyncService {
   // ── Core Sync Engine ──
 
   async #runSync(reason: string, forceOverwriteIds: ReadonlySet<string>): Promise<NativeSyncStatus> {
+    this.#withdrawnInstructions.clear();
     const now = this.#now();
     const settings = this.#repo.librarySettings();
     const entries = this.#repo.library();
     const problems: NativeSyncProblem[] = [];
 
+    syncNativeAssets({
+      repo: this.#repo,
+      settings,
+      home: this.#home,
+      env: this.#env,
+      backups: this.backups,
+      problems,
+      now,
+      force: forceOverwriteIds,
+      active: (id) => {
+        const spec = getNativeSyncSpec(id);
+        return !!spec && this.isExecutorSyncActive(spec, settings);
+      },
+    });
+
     // Safety guard: never strip existing native entries silently during startup/auto sync when the Library is empty.
     if (entries.length === 0 && (reason.startsWith("startup") || reason.startsWith("auto"))) {
+      this.#problems = problems;
+      if (settings.nativeAssets?.length) this.projectSync.syncAllWorkspaces();
       this.#lastSyncedAt = now;
       return this.status();
     }
@@ -2109,7 +2265,7 @@ export class NativeSyncService {
       const active = this.isExecutorSyncActive(spec, settings);
       const existingApplied = this.#repo.nativeApplied(spec.executor);
       if (!active && existingApplied.length === 0) continue;
-      if (spec.instructionsFile) ensureBackup(spec.instructionsFile(this.#home, this.#env));
+      // Instructions take their own verified snapshot immediately before mutation.
       if (spec.mcp) ensureBackup(spec.mcp.path(this.#home, this.#env));
       if (spec.hooks) ensureBackup(spec.hooks.path(this.#home, this.#env));
     }
@@ -2138,7 +2294,9 @@ export class NativeSyncService {
       const seenSharedNames = new Set<string>();
       for (const entry of entries) {
         if (entry.disabled || entry.offHere || entry.resource.kind !== "skill") continue;
-        const globalTargets = entry.targets.filter((t) => t.workspaceId === null && (t.mode ?? "enable") !== "disable");
+        const globalTargets = entry.targets.filter(
+          (t) => !t.executor.startsWith("@profile/") && t.workspaceId === null && (t.mode ?? "enable") !== "disable",
+        );
         if (globalTargets.length === 0) continue;
         const distinctPins = new Set(globalTargets.map((t) => t.pinnedRevision ?? 0));
         const sharedPin = distinctPins.size === 1 ? ([...distinctPins][0] ?? 0) : 0;
@@ -2307,7 +2465,11 @@ export class NativeSyncService {
     // Step 3: Workspace / Project-level native materialization (+ .git/info/exclude)
     if (settings.nativeSync.projectSync || this.#repo.nativeApplied().some((r) => r.executor.startsWith("ws:"))) {
       try {
-        this.projectSync.syncAllWorkspaces();
+        this.projectSync.syncAllWorkspaces({
+          forceOverwriteIds,
+          withdrawn: this.#withdrawnInstructions,
+          backup: (file) => !!this.backups.snapshot([file], "project_write", now)?.paths.includes(file),
+        });
       } catch {
         // never abort global sync on an individual workspace error
       }
@@ -2355,45 +2517,58 @@ export class NativeSyncService {
       .filter(Boolean)
       .join("\n\n");
 
-    const exists = existsSync(filePath);
-    const existingText = exists ? readFileSync(filePath, "utf8") : null;
-
-    if (prev && existingText !== null) {
-      const extracted = extractMarkerBlock(existingText);
-      const currentBlockHash = extracted.blockBody !== null ? sha256Hex(extracted.blockBody) : null;
-      const probId = `instr:${spec.executor}`;
-      if (currentBlockHash && currentBlockHash !== prev.hash && !forceOverwriteIds.has(probId)) {
-        problems.push({
-          id: probId,
-          executor: spec.executor,
-          kind: "instruction",
-          entryId: null,
-          name: `${spec.executor} instructions`,
-          path: filePath,
-          code: "user_modified",
-          message: `Manual edits detected in Ramulus instruction block in ${filePath}; skipped overwrite to preserve local changes.`,
-          detectedAt: now,
-        });
+    if (!body && !prev) return;
+    const problem = (code: "io_error" | "user_modified", message: string, problemId: string) => {
+      problems.push({
+        id: problemId,
+        executor: spec.executor,
+        kind: "instruction",
+        entryId: null,
+        name: basename(filePath),
+        path: filePath,
+        code,
+        message,
+        detectedAt: now,
+      });
+    };
+    const read = () => readInstructionFile(dirname(filePath), basename(filePath));
+    let merged: ReturnType<typeof mergeInstructionBlock>;
+    try {
+      const existingText = read();
+      merged = mergeInstructionBlock(existingText, body, {
+        ...(spec.instructionsNewFileHeader ? { newFileHeader: spec.instructionsNewFileHeader } : {}),
+      });
+      const { blockBody } = extractMarkerBlock(existingText ?? "");
+      const hash = blockBody === null ? null : sha256Hex(blockBody);
+      const edited = prev ? prev.hash !== hash : hash !== null;
+      const problemId = `instr:${spec.executor}:${sha256Hex(JSON.stringify([filePath, existingText, body]))}`;
+      if (edited && hash !== merged.blockHash && !forceOverwriteIds.has(problemId)) {
+        problem("user_modified", "The instruction block changed on disk. Review the latest contents.", problemId);
         return;
       }
-    }
-
-    if (!body) {
-      if (!prev) return;
-      if (existingText !== null) {
-        const merged = mergeMarkerBlock(existingText, null);
-        if (merged.nextContent === null) rmSync(filePath, { force: true });
-        else if (merged.nextContent !== existingText) writeAtomic(filePath, merged.nextContent);
+      if (merged.nextContent !== existingText) {
+        if (merged.nextContent && Buffer.byteLength(merged.nextContent) > MAX_INSTRUCTION_BYTES)
+          throw new Error("Instructions too large");
+        if (
+          existingText !== null &&
+          !this.backups.snapshot([filePath], `global-write-block:${spec.executor}`, now)?.paths.includes(filePath)
+        ) {
+          problem("io_error", "Could not back up the original instruction file.", problemId);
+          return;
+        }
+        if (read() !== existingText) throw new Error("File changed");
+        if (merged.nextContent === null) rmSync(filePath);
+        else writeAtomic(filePath, merged.nextContent);
+        if (read() !== merged.nextContent) throw new Error("File changed");
+        if (prev && hash === prev.hash && !merged.blockHash) this.#withdrawnInstructions.add(filePath);
       }
-      this.#repo.deleteNativeApplied(prev.id);
+    } catch {
+      problem("io_error", "The instruction file could not be read or written safely.", `instr:${spec.executor}:io`);
       return;
     }
-
-    const merged = mergeMarkerBlock(existingText, body, {
-      ...(spec.instructionsNewFileHeader ? { newFileHeader: spec.instructionsNewFileHeader } : {}),
-    });
-    if (merged.nextContent !== null && merged.nextContent !== existingText) {
-      writeAtomic(filePath, merged.nextContent);
+    if (!merged.blockHash) {
+      if (prev) this.#repo.deleteNativeApplied(prev.id);
+      return;
     }
     if (prev && prev.id !== id) this.#repo.deleteNativeApplied(prev.id);
     if (merged.blockHash) {
@@ -3391,7 +3566,7 @@ export class NativeSyncService {
 
     for (const prev of prevRecords) {
       if (wantedNames.has(prev.entryKey)) continue;
-      if (existsSync(prev.path)) {
+      if (!prev.meta?.importProjection && existsSync(prev.path)) {
         try {
           const cur = readFileSync(prev.path, "utf8");
           if (sha256Hex(cur) === prev.hash) rmSync(prev.path, { force: true });
@@ -3426,7 +3601,8 @@ export class NativeSyncService {
             }
           : {}),
       });
-      const hash = sha256Hex(rendered);
+      let content = rendered;
+      let hash = sha256Hex(rendered);
       const prev = prevByKey.get(prof.name);
       const probId = `profile:${spec.executor}:${prof.name}`;
       if (existsSync(dest)) {
@@ -3460,8 +3636,49 @@ export class NativeSyncService {
           });
           continue;
         }
+        // Preserve extra native fields on import until the operator edits the
+        // Library profile. The original file remains user-owned on withdrawal.
+        if (
+          !prev &&
+          entry.origin?.kind === "native_import" &&
+          entry.origin.sourcePath === dest &&
+          forceOverwriteIds.has(probId)
+        ) {
+          this.#repo.saveNativeApplied({
+            id: recordId(spec.executor, "profile", prof.name),
+            executor: spec.executor,
+            kind: "profile",
+            entryKey: prof.name,
+            entryId: entry.id,
+            path: dest,
+            hash: curHash,
+            syncedAt: now,
+            meta: { importProjection: hash },
+          });
+          continue;
+        }
+        if (prev && curHash === prev.hash && (hash === curHash || prev.meta?.importProjection === hash)) continue;
+        if (entry.origin?.kind === "native_import" && entry.origin.sourcePath === dest) {
+          content = preserveNativeFields(cur, rendered, subSpec.format === "codex-toml");
+          hash = sha256Hex(content);
+          if (prev && curHash === hash && prev.hash === hash) continue;
+        }
+        if (curHash !== hash && !this.backups.snapshot([dest], "subagent_update", now)?.paths.includes(dest)) {
+          problems.push({
+            id: probId,
+            executor: spec.executor,
+            kind: "profile",
+            entryId: entry.id,
+            name: prof.name,
+            path: dest,
+            code: "io_error",
+            message: "Cannot back up native subagent file.",
+            detectedAt: now,
+          });
+          continue;
+        }
       }
-      writeAtomic(dest, rendered);
+      writeAtomic(dest, content);
       this.#repo.saveNativeApplied({
         id: recordId(spec.executor, "profile", prof.name),
         executor: spec.executor,

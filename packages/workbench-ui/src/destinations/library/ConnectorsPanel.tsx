@@ -9,6 +9,7 @@ import type {
   ComposioToolkitItem,
   ExecutorId,
   LibraryTarget,
+  NativeSyncStatus,
 } from "@ramulus/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { runCommand, useHostStore, useHostTree } from "../../host.tsx";
@@ -17,17 +18,23 @@ import { Icon } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { copyClientText, openExternalUrl } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
+import { useUi } from "../../state/ui-store.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { useOverlays } from "../../ui/overlays.tsx";
 import { ServiceBrandIcon } from "../../ui/ServiceBrandIcon.tsx";
 import { useDelayedPending } from "../../ui/use-delayed-pending.ts";
 import { WizardDone, WizardHead, WizardStep } from "../../ui/Wizard.tsx";
+import { useLibraryScope } from "./shared.tsx";
+
+import { TargetSelection, useTargetCatalog } from "./TargetSelection.tsx";
+import { targetEligibility } from "./target-catalog.ts";
 
 export type ConnectorsScope =
   | {
       kind: "library";
       targetExecutors: readonly ExecutorId[];
+      nativeStatus?: NativeSyncStatus | null | undefined;
     }
   | {
       kind: "companion";
@@ -92,6 +99,23 @@ export function ComposioLoginWizard({
   const [userId, setUserId] = useState("");
   const [doneStatus, setDoneStatus] = useState<ComposioStatus | null>(null);
 
+  const native = scope.kind === "library" ? scope.nativeStatus : null;
+  const libraryScope = useLibraryScope();
+  const filter = useUi((s) => s.filter["library:agentFilter"]);
+  const [workspaceId] = useState(scope.kind === "library" ? libraryScope.scopeWorkspaceId : null);
+  const [scopeName] = useState(libraryScope.isGlobal ? t("library.scope.global") : libraryScope.workspace?.name);
+  const catalog = useTargetCatalog(native, workspaceId);
+  const [selected, setSelected] = useState<string[]>(() =>
+    scope.kind === "library" && filter && catalog.has(filter) ? [filter] : [],
+  );
+  const targetsForConnection = useMemo(
+    () =>
+      selected.filter(
+        (id) =>
+          !targetEligibility(catalog.get(id), { kind: "mcp", server: { transport: "http" } }, workspaceId, native),
+      ),
+    [catalog, selected, workspaceId, native],
+  );
   const buildConnectPayload = useCallback(() => {
     if (scope.kind === "companion") {
       return {
@@ -99,14 +123,14 @@ export function ComposioLoginWizard({
         companionTarget: scope.companionTarget,
       };
     }
-    const targets: LibraryTarget[] = scope.targetExecutors.map((executor) => ({
-      workspaceId: null,
+    const targets: LibraryTarget[] = targetsForConnection.map((executor) => ({
+      workspaceId,
       executor,
       mode: "enable" as const,
     }));
-    // Library connect leaves companionTarget omitted so Host auto-binds host_shared for all Companions too
-    return targets.length > 0 ? { targets } : {};
-  }, [scope]);
+    // Reconnecting is additive. Existing bindings can be managed from the MCP row.
+    return { targets, companionTarget: "none" as const };
+  }, [scope, targetsForConnection, workspaceId]);
 
   const finishWithStatus = useCallback(
     (status: ComposioStatus) => {
@@ -259,6 +283,24 @@ export function ComposioLoginWizard({
               }
             />
 
+            {scope.kind === "library" ? (
+              <div className="lib-initial-targets">
+                <span className="lbl">
+                  {scopeName} ·{" "}
+                  {targetsForConnection.length ? t("library.market.enableFor") : t("library.market.unassigned")}
+                </span>
+                <TargetSelection
+                  workspaceId={workspaceId}
+                  executors={scope.targetExecutors.filter((id) => catalog.has(id))}
+                  selected={targetsForConnection}
+                  label={t("library.market.enableFor")}
+                  onChange={setSelected}
+                  resource={{ kind: "mcp", server: { transport: "http" } }}
+                  nativeStatus={native}
+                  disabled={busy}
+                />
+              </div>
+            ) : null}
             <div className="conn-wiz-card">
               <div className="conn-wiz-card-top">
                 <ServiceBrandIcon name="composio" size={44} />
@@ -280,7 +322,11 @@ export function ComposioLoginWizard({
                 </span>
               </div>
 
-              {error ? <div className="notice err">{error}</div> : null}
+              {error ? (
+                <div role="alert" className="notice err">
+                  {error}
+                </div>
+              ) : null}
 
               <div className="conn-wiz-primary-row">
                 <button type="button" className="btn primary" disabled={busy} onClick={() => void startOAuth()}>
@@ -366,7 +412,11 @@ export function ComposioLoginWizard({
                   ? t("library.connectors.waitingDescForApp", { app: pendingApp.name })
                   : t("library.connectors.waitingDesc")}
               </p>
-              {error ? <div className="notice err">{error}</div> : null}
+              {error ? (
+                <div role="alert" className="notice err">
+                  {error}
+                </div>
+              ) : null}
               <div className="conn-waiting-actions">
                 {authUrl ? (
                   <button
@@ -434,9 +484,11 @@ export function ComposioLoginWizard({
                   {doneStatus?.mode === "api_key" ? t("library.connectors.modeApiKey") : "OAuth 2.1"}
                 </span>
                 <span className="orch-pill is-muted">
-                  {scope.kind === "companion" && scope.companionTarget === "companion_scoped"
-                    ? t("library.connectors.syncedAgentsAndCompanion", { companion: scope.companionName })
-                    : t("library.connectors.syncedEverywhere")}
+                  {scope.kind === "library"
+                    ? t("library.connectors.gatewayBadge")
+                    : scope.companionTarget === "companion_scoped"
+                      ? scope.companionName
+                      : t("companion.scope.targetAllCompanions")}
                 </span>
                 {doneStatus && doneStatus.toolCount > 0 ? (
                   <span className="orch-pill is-muted num">
@@ -695,7 +747,7 @@ export function ConnectorsPanel({
 
   const openLoginWizard = useCallback(
     (opts?: { pendingApp?: { slug: string; name: string } | null; showApiKey?: boolean; autoStart?: boolean }) => {
-      const autoStart = opts?.autoStart ?? !opts?.showApiKey;
+      const autoStart = scope.kind === "companion" && (opts?.autoStart ?? !opts?.showApiKey);
       overlays.dialog(
         (close) => (
           <ComposioLoginWizard
@@ -832,11 +884,6 @@ export function ConnectorsPanel({
               ) : (
                 <span className="conn-status-pill">{t("library.connectors.zeroKeyBadge")}</span>
               )}
-              {scope.kind === "library" && scope.targetExecutors.length > 0 ? (
-                <span className="orch-chip num conn-targets-chip">
-                  {t("library.connectors.targetsSummary", { count: scope.targetExecutors.length })}
-                </span>
-              ) : null}
             </div>
             <p className="conn-hero-desc">
               {connected
@@ -854,9 +901,11 @@ export function ConnectorsPanel({
                   {status?.mode === "api_key" ? t("library.connectors.modeApiKey") : "OAuth 2.1"}
                 </span>
                 <span className="orch-chip">
-                  {scope.kind === "companion" && scope.companionTarget === "companion_scoped"
-                    ? t("library.connectors.syncedAgentsAndCompanion", { companion: scope.companionName })
-                    : t("library.connectors.syncedEverywhere")}
+                  {scope.kind === "library"
+                    ? t("library.connectors.gatewayBadge")
+                    : scope.companionTarget === "companion_scoped"
+                      ? scope.companionName
+                      : t("companion.scope.targetAllCompanions")}
                 </span>
                 {status && status.toolCount > 0 ? (
                   <span className="orch-chip num">

@@ -734,6 +734,8 @@ export const Routes = {
   libraryNativeHandOver: "/api/library/native-inventory/hand-over",
   libraryNativeRemoveFound: "/api/library/native-inventory/remove",
   libraryMcpHealth: "/api/library/mcp/health",
+  libraryProjectMcpPreview: "/api/library/mcp/project-preview",
+  libraryInstructionSetPreview: "/api/library/instruction-sets/preview",
   libraryMcpCheck: "/api/library/mcp/check",
   libraryMcpMarket: "/api/library/mcp/market",
   libraryMcpMarketPage: "/api/library/mcp/market/page",

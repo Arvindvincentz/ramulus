@@ -186,6 +186,7 @@ it("stripHostInternalEnv & resolveAgentLaunch strip Desktop bridge tokens and ra
       RAMULUS_HOST_SOCKET: "/tmp/ramulus/agent.sock",
       RAMULUS_AGENT_TOKEN: "agent-tok-123",
       RAMULUS_SKILLS_DIR: "/tmp/ramulus/skills",
+      RAMULUS_EXPORT_REGION: "not-for-other-targets",
       RAMULUS_HOST_TOKEN: "host-secret",
       RAMULUS_VAULT_KEY_FILE: "/tmp/vault.key",
       RAMULUS_PUSH_GATEWAY_TOKEN: "push-secret",
@@ -205,6 +206,7 @@ it("stripHostInternalEnv & resolveAgentLaunch strip Desktop bridge tokens and ra
     };
 
     const stripped = stripHostInternalEnv(rawEnv);
+    expect(stripped.RAMULUS_EXPORT_REGION).toBeUndefined();
     expect(stripped.RAMULUS_AGENT_TOKEN).toBe("agent-tok-123");
     expect(stripped.RAMULUS_HOST_URL).toBe("http://127.0.0.1:4317");
     expect(stripped.RAMULUS_HOST_SOCKET).toBe("/tmp/ramulus/agent.sock");

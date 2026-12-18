@@ -17,7 +17,6 @@ import { ExecLogo, Icon } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { copyClientText } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
-import { Disclosure } from "../../ui/Disclosure.tsx";
 import { useOverlays } from "../../ui/overlays.tsx";
 import { WizardToggleList, WizardToggleRow } from "../../ui/Wizard.tsx";
 import { type AggregatedNativeItem, aggregateNativeInventory } from "./aggregate.ts";
@@ -27,11 +26,12 @@ import {
   isNativePluginManaged,
   partitionBringInGroups,
 } from "./bring-in.ts";
+import { InstructionConflict } from "./InstructionProtection.tsx";
 import { LibraryItemIcon } from "./LibraryItemIcon.tsx";
 import { McpConnectModal } from "./McpConnectModal.tsx";
+import { SkillVariantReview } from "./SkillVariantReview.tsx";
 import {
   AgentSourceCluster,
-  ALL_EXTERNAL_EXECUTORS,
   EXECUTOR_NAMES,
   LibraryError,
   LibrarySegmentedTabs,
@@ -39,6 +39,7 @@ import {
   useLibraryMutation,
   useLibrarySettings,
 } from "./shared.tsx";
+import { useTargetCatalog } from "./TargetSelection.tsx";
 
 const ALL_SYNC_KINDS: readonly LibrarySyncKind[] = ["instruction", "mcp", "skill", "hook", "profile"];
 
@@ -77,6 +78,11 @@ function problemCodeLabel(code: NativeSyncProblem["code"], t: ReturnType<typeof 
 
 function backupReasonLabel(reason: string, t: ReturnType<typeof useT>): string {
   const trimmed = reason.trim();
+  if (trimmed === "before-restore") return t("library.nativeSync.restore");
+  if (trimmed === "workspace-write-block") return t("library.files.writeBlock");
+  if (trimmed === "project_write") return t("library.projects.title");
+  if (trimmed === "library_command" || trimmed.startsWith("startup") || trimmed.startsWith("auto"))
+    return t("library.files.globalSyncing");
   if (!trimmed) return t("library.files.globalSyncing");
   if (trimmed === "manual_sync" || trimmed === "manual-sync") return t("library.nativeSync.syncNow");
   if (trimmed === "sync" || trimmed === "auto_sync" || trimmed === "auto-sync" || trimmed === "settings_change") {
@@ -114,17 +120,17 @@ function inventoryItemPriority(group: AggregatedNativeItem): number {
 
 /**
  * Streamlined Library Settings & Native Sync modal:
- * - Tab 1 ("Sync & Agents"): Native Sync, installed agents (uninstalled folded), Skill delivery/router, MCP Router.
+ * - Tab 1 ("Sync & Agents"): Native Sync, all registered native targets, Skill delivery/router, MCP Router.
  * - Tab 2 ("Conflicts & Backups"): Conflict resolution with explicit impact descriptions & rolling backups.
  * - Tab 3 ("Native Inventory"): Aggregated scan of unmanaged & managed native items across all agents.
  */
 export function NativeSyncModal({
   initialTab = "sync",
-  initialIncludeBuiltins = false,
+  focusBuiltins = false,
   close,
 }: {
   initialTab?: "sync" | "conflicts" | "inventory" | undefined;
-  initialIncludeBuiltins?: boolean | undefined;
+  focusBuiltins?: boolean | undefined;
   close: () => void;
 }) {
   const t = useT();
@@ -140,7 +146,8 @@ export function NativeSyncModal({
   const [mcpRouterStatus, setMcpRouterStatus] = useState<McpRouterStatus | null>(null);
   const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
   const [installingCli, setInstallingCli] = useState(false);
-  const [loadingStatus, setLoadingStatus] = useState(false);
+  const [loadingStatus, setLoadingStatus] = useState(true);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [invFilter, setInvFilter] = useState<"all" | LibrarySyncKind | "plugin">("all");
@@ -214,13 +221,16 @@ export function NativeSyncModal({
     setLoadingStatus(true);
     try {
       const [ns, mr] = await Promise.all([
-        host.client.libraryNativeStatus ? host.client.libraryNativeStatus().catch(() => null) : Promise.resolve(null),
+        host.client.libraryNativeStatus ? host.client.libraryNativeStatus() : Promise.resolve(null),
         host.client.libraryMcpRouterStatus
           ? host.client.libraryMcpRouterStatus().catch(() => null)
           : Promise.resolve(null),
       ]);
+      setStatusError(null);
       if (ns) setStatus(ns);
       if (mr) setMcpRouterStatus(mr);
+    } catch (error) {
+      setStatusError(error instanceof Error ? error.message : String(error));
     } finally {
       setLoadingStatus(false);
     }
@@ -241,31 +251,23 @@ export function NativeSyncModal({
   mutationPerformRef.current = mutation.perform;
 
   const updateSettings = useCallback(
-    async (next: Partial<typeof settings>, options?: { runSyncAfter?: boolean; refreshMcpRouter?: boolean }) => {
+    async (next: Partial<typeof settings>) => {
       const currentSettings = settingsRef.current;
       const ok = await mutationPerformRef.current({
         type: "library.settings.update",
         commandId: newCommandId(),
         settings: { ...currentSettings, ...next },
       });
-      if (ok && options?.runSyncAfter && host.client.libraryNativeSyncRun) {
-        setSyncing(true);
-        try {
-          setStatus(await host.client.libraryNativeSyncRun());
-        } finally {
-          setSyncing(false);
-        }
-      }
-      if (ok && options?.refreshMcpRouter && host.client.libraryMcpRouterStatus) {
-        setMcpRouterStatus(await host.client.libraryMcpRouterStatus().catch(() => null));
-      }
+      // The Host schedules native writes after committing Library settings.
+      // Read the resulting status without issuing a second write command.
+      if (ok) await refreshStatus();
     },
-    [host.client],
+    [refreshStatus],
   );
 
   const updateNativeSync = useCallback(
-    (patch: Partial<typeof settings.nativeSync>, runSyncAfter = true) =>
-      updateSettings({ nativeSync: { ...settingsRef.current.nativeSync, ...patch } }, { runSyncAfter }),
+    (patch: Partial<typeof settings.nativeSync>) =>
+      updateSettings({ nativeSync: { ...settingsRef.current.nativeSync, ...patch } }),
     [updateSettings],
   );
 
@@ -273,10 +275,7 @@ export function NativeSyncModal({
     const clamped = Math.max(1, Math.min(200, Math.round(mcpThreshold || 12)));
     setMcpThreshold(clamped);
     if (clamped !== settingsRef.current.mcpRouter.onDemandOver) {
-      void updateSettings(
-        { mcpRouter: { ...settingsRef.current.mcpRouter, onDemandOver: clamped } },
-        { refreshMcpRouter: true },
-      );
+      void updateSettings({ mcpRouter: { ...settingsRef.current.mcpRouter, onDemandOver: clamped } });
     }
   }, [mcpThreshold, updateSettings]);
 
@@ -285,32 +284,15 @@ export function NativeSyncModal({
     void refreshCliStatus();
   }, [refreshCliStatus, refreshStatus]);
 
-  const appliedInitialBuiltinsRef = useRef(false);
-  useEffect(() => {
-    if (!initialIncludeBuiltins) {
-      appliedInitialBuiltinsRef.current = false;
-      return;
-    }
-    if (appliedInitialBuiltinsRef.current) return;
-    appliedInitialBuiltinsRef.current = true;
-    if (!settingsRef.current.nativeSync.includeBuiltinSkills) {
-      void updateNativeSync({ includeBuiltinSkills: true, enabled: true });
-    }
-  }, [initialIncludeBuiltins, updateNativeSync]);
-
+  const catalog = useTargetCatalog(status);
   const executorStatusById = useMemo(() => new Map((status?.executors ?? []).map((e) => [e.executor, e])), [status]);
 
-  const { installedExecutors, otherExecutors } = useMemo(() => {
-    const installed: ExecutorId[] = [];
-    const other: ExecutorId[] = [];
-    for (const ex of ALL_EXTERNAL_EXECUTORS) {
-      const info = executorStatusById.get(ex);
-      if (info?.installed || info?.enabled) installed.push(ex);
-      else other.push(ex);
-    }
-    return { installedExecutors: installed, otherExecutors: other };
-  }, [executorStatusById]);
-
+  const syncTargets = Array.from(catalog.keys()).filter((id) => executorStatusById.has(id));
+  // When no explicit preferences exist, use the same effective defaults as the Host.
+  const configuredKinds = (id: ExecutorId) => {
+    const info = executorStatusById.get(id);
+    return settings.nativeSync.executors[id]?.kinds ?? info?.enabledKinds ?? info?.supportedKinds ?? ALL_SYNC_KINDS;
+  };
   const toggleExecutorSync = async (executor: ExecutorId, enabled: boolean) => {
     const existing = settings.nativeSync.executors[executor];
     const supported = executorStatusById.get(executor)?.supportedKinds ?? ALL_SYNC_KINDS;
@@ -318,7 +300,7 @@ export function NativeSyncModal({
       ...settings.nativeSync.executors,
       [executor]: {
         enabled,
-        kinds: existing?.kinds?.length ? existing.kinds : supported.filter((k) => k !== "hook"),
+        kinds: existing?.kinds ?? (enabled ? supported.filter((k) => k !== "hook") : [...configuredKinds(executor)]),
         skillDelivery: existing?.skillDelivery ?? "inherit",
       },
     };
@@ -327,7 +309,7 @@ export function NativeSyncModal({
 
   const toggleExecutorKind = async (executor: ExecutorId, kind: LibrarySyncKind) => {
     const existing = settings.nativeSync.executors[executor];
-    const cur = new Set<LibrarySyncKind>(existing?.kinds ?? []);
+    const cur = new Set<LibrarySyncKind>(configuredKinds(executor));
     if (cur.has(kind)) cur.delete(kind);
     else cur.add(kind);
     await updateNativeSync({
@@ -346,8 +328,10 @@ export function NativeSyncModal({
     if (!host.client.libraryNativeSyncRun) return;
     setSyncing(true);
     try {
-      setStatus(await host.client.libraryNativeSyncRun());
-      api.overlays.toast(t("set.saved"), { kind: "ok" });
+      const result = await host.client.libraryNativeSyncRun();
+      setStatus(result);
+      if (result.problems.length) setTab("conflicts");
+      else api.overlays.toast(t("library.assignment.applied"), { kind: "ok" });
     } catch (err) {
       api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
     } finally {
@@ -367,8 +351,19 @@ export function NativeSyncModal({
         setStatus(await host.client.libraryNativeSyncTakeEdits(problemId));
         api.overlays.toast(t("library.nativeSync.takeEditsDone", { name: name ?? "" }), { kind: "ok" });
       } else {
-        setStatus(await host.client.libraryNativeSyncResolve(problemId, action));
-        api.overlays.toast(t("set.saved"), { kind: "ok" });
+        const outcome = await host.client.libraryNativeSyncResolve(problemId, action);
+        setStatus(outcome);
+        const original = status?.problems.find((problem) => problem.id === problemId);
+        const unresolved = outcome.problems.some(
+          (problem) =>
+            problem.id === problemId ||
+            (original?.instructionIssue &&
+              problem.workspaceId === original.workspaceId &&
+              problem.path === original.path),
+        );
+        api.overlays.toast(t(unresolved ? "library.protect.unresolved" : "set.saved"), {
+          kind: unresolved ? "err" : "ok",
+        });
       }
     } catch (err) {
       api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
@@ -377,11 +372,23 @@ export function NativeSyncModal({
     }
   };
 
-  const restoreBackup = async (backupId: string, createdAt: number) => {
+  const restoreBackup = async (backupId: string, createdAt: number, paths: string[]) => {
     if (!host.client.libraryNativeSyncRestore) return;
     const ok = await overlays.confirm({
       title: t("library.nativeSync.restore"),
-      body: t("library.nativeSync.restoreConfirm", { time: new Date(createdAt).toLocaleString(locale) }),
+      ok: t("library.nativeSync.restore"),
+      body: (
+        <>
+          {t("library.nativeSync.restoreConfirm", { time: new Date(createdAt).toLocaleString(locale) })}
+          <ul className="lib-protect-paths">
+            {paths.map((path) => (
+              <li key={path}>
+                <code>{path}</code>
+              </li>
+            ))}
+          </ul>
+        </>
+      ),
       danger: true,
     });
     if (!ok) return;
@@ -478,14 +485,19 @@ export function NativeSyncModal({
   );
 
   const unmanagedInventoryCount = useMemo(
-    () => aggregatedInventory.filter((item) => !item.anyManaged && !item.libraryEntryId).length,
+    () =>
+      aggregatedInventory.filter(
+        (item) => !item.anyManaged && (!item.libraryEntryId || item.primary.meta?.skillVariant),
+      ).length,
     [aggregatedInventory],
   );
 
   const visibleInventoryPool = useMemo(
     () =>
       unmanagedOnly
-        ? aggregatedInventory.filter((item) => !item.anyManaged && !item.libraryEntryId)
+        ? aggregatedInventory.filter(
+            (item) => !item.anyManaged && (!item.libraryEntryId || item.primary.meta?.skillVariant),
+          )
         : aggregatedInventory,
     [aggregatedInventory, unmanagedOnly],
   );
@@ -540,7 +552,7 @@ export function NativeSyncModal({
     if (!host.client.libraryPluginsInstall || !np.importSource) return;
     setBusyKey(`plug:${np.format}:${np.name}`);
     try {
-      const res = await host.client.libraryPluginsInstall({ source: np.importSource });
+      const res = await host.client.libraryPluginsInstall({ source: np.importSource, executors: [np.format] });
       api.overlays.toast(t("library.plugins.installed", { name: res.installed[0]?.name ?? np.name }), { kind: "ok" });
       await refreshInventory();
       await refreshStatus();
@@ -555,29 +567,39 @@ export function NativeSyncModal({
 
   const problems = status?.problems ?? [];
   const backups = status?.backups ?? [];
+  function backupPath(path: string) {
+    const normalized = path.replaceAll("\\", "/");
+    const project = status?.projects.find((p) =>
+      normalized.startsWith(`${p.path.replaceAll("\\", "/").replace(/\/$/, "")}/`),
+    );
+    return project ? `${project.name} / ${normalized.slice(project.path.replace(/[/\\]$/, "").length + 1)}` : path;
+  }
   const builtinCount = cliStatus?.builtins.skills || 16;
 
   const renderExecutorCard = (ex: ExecutorId) => {
     const info = executorStatusById.get(ex);
     const cfg = settings.nativeSync.executors[ex];
-    const enabled = Boolean(info?.enabled ?? cfg?.enabled);
+    const enabled = settings.nativeSync.enabled && Boolean(cfg?.enabled ?? info?.enabled);
     const supported = info?.supportedKinds ?? ALL_SYNC_KINDS;
-    const activeKinds = new Set<LibrarySyncKind>(cfg?.kinds ?? supported.filter((k) => k !== "hook"));
+    const activeKinds = new Set<LibrarySyncKind>(configuredKinds(ex));
     return (
       <div key={ex} className={`lib-sync-agent-card${enabled ? " is-on" : ""}`}>
         <div className="lib-sync-agent-head">
           <span className="lib-sync-agent-id">
             <ExecLogo executor={ex} />
-            <strong>{EXECUTOR_NAMES[ex] ?? ex}</strong>
+            <strong>{catalog.get(ex)?.name ?? EXECUTOR_NAMES[ex] ?? ex}</strong>
+            {!catalog.get(ex)?.installed ? <span className="dim">{t("set.agents.notInstalled")}</span> : null}
             {info?.appliedCount ? <span className="orch-pill is-muted num">{info.appliedCount}</span> : null}
           </span>
           <button
             type="button"
             role="switch"
             aria-checked={enabled}
-            aria-label={EXECUTOR_NAMES[ex] ?? ex}
+            aria-label={catalog.get(ex)?.name ?? EXECUTOR_NAMES[ex] ?? ex}
             className={`switch${enabled ? " on" : ""}`}
-            disabled={mutation.locked || syncing || !settings.nativeSync.enabled}
+            disabled={
+              mutation.locked || syncing || !settings.nativeSync.enabled || (!enabled && !catalog.get(ex)?.installed)
+            }
             onClick={() => void toggleExecutorSync(ex, !enabled)}
           />
         </div>
@@ -592,6 +614,7 @@ export function NativeSyncModal({
                   type="button"
                   className={`lib-mini-pill${on ? " is-on" : ""}`}
                   aria-pressed={on}
+                  aria-label={`${catalog.get(ex)?.name ?? ex} · ${kindLabel(k)}`}
                   disabled={mutation.locked || syncing}
                   onClick={() => void toggleExecutorKind(ex, k)}
                 >
@@ -695,6 +718,16 @@ export function NativeSyncModal({
     );
   };
 
+  const builtinToggle = (
+    <WizardToggleRow
+      icon="term"
+      title={t("library.nativeSync.includeBuiltins", { count: builtinCount })}
+      description={t("library.nativeSync.includeBuiltinsDesc")}
+      checked={settings.nativeSync.includeBuiltinSkills}
+      disabled={mutation.locked || syncing || !settings.nativeSync.enabled}
+      onChange={(checked) => void updateNativeSync({ includeBuiltinSkills: checked })}
+    />
+  );
   return (
     <div className="lib-modal-shell">
       <div
@@ -741,55 +774,60 @@ export function NativeSyncModal({
       </div>
 
       <div className="lib-modal-scroll">
-        <LibraryError mutation={mutation} />
+        <LibraryError mutation={mutation} done={() => void refreshStatus()} />
+        {statusError && tab !== "inventory" ? (
+          <div className="notice err" role="alert">
+            {statusError}{" "}
+            <button type="button" className="btn sm" disabled={loadingStatus} onClick={() => void refreshStatus()}>
+              {t("common.retry")}
+            </button>
+          </div>
+        ) : null}
 
         {tab === "sync" ? (
           <div key="sync" className="lib-sync-active lib-tab-panel">
             {/* Group 1: Sync & Agents */}
             <section className="lib-sync-card-group">
-              <h4 className="dsec lib-sync-group-title">{t("library.nativeSync.sectionSync")}</h4>
-              <div className="lib-sync-banner">
-                <div>
-                  <strong>{t("library.nativeSync.masterSwitch")}</strong>
-                  <p className="dim">
+              <WizardToggleList>
+                <WizardToggleRow
+                  icon="sliders"
+                  title={t("library.nativeSync.masterSwitch")}
+                  description={t("library.nativeSync.masterSwitchDesc")}
+                  checked={settings.nativeSync.enabled}
+                  disabled={syncing || mutation.locked || loadingStatus || !!statusError}
+                  onChange={(enabled) => void updateNativeSync({ enabled })}
+                />
+              </WizardToggleList>
+              {settings.nativeSync.enabled ? (
+                <div className="lib-native-last">
+                  <span>
                     {status?.lastSyncedAt
-                      ? `${t("library.nativeSync.lastSynced")} ${new Date(status.lastSyncedAt).toLocaleTimeString(locale)}`
-                      : t("library.nativeSync.masterSwitchDesc")}
-                  </p>
+                      ? [
+                          t("library.nativeSync.lastSynced"),
+                          new Date(status.lastSyncedAt).toLocaleString(locale, {
+                            dateStyle: "short",
+                            timeStyle: "short",
+                          }),
+                        ].join(" ")
+                      : null}
+                  </span>
+                  {host.client.libraryNativeSyncRun ? (
+                    <button
+                      type="button"
+                      className="btn xs ghost"
+                      disabled={syncing || mutation.locked || loadingStatus || !!statusError}
+                      onClick={() => void handleManualSync()}
+                    >
+                      {syncing ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
+                      {t("library.nativeSync.syncNow")}
+                    </button>
+                  ) : null}
                 </div>
-                <div className="acts">
-                  <button
-                    type="button"
-                    className="btn sm"
-                    disabled={syncing || loadingStatus || !settings.nativeSync.enabled}
-                    onClick={() => void handleManualSync()}
-                  >
-                    {syncing ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
-                    <span>{t("library.nativeSync.syncNow")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.nativeSync.enabled}
-                    aria-label={t("library.nativeSync.masterSwitch")}
-                    className={`switch${settings.nativeSync.enabled ? " on" : ""}`}
-                    disabled={syncing || mutation.locked}
-                    onClick={() => void updateNativeSync({ enabled: !settings.nativeSync.enabled })}
-                  />
-                </div>
-              </div>
-
-              {installedExecutors.length > 0 ? (
-                <div className="lib-sync-agent-grid">{installedExecutors.map(renderExecutorCard)}</div>
               ) : null}
-
-              {otherExecutors.length > 0 ? (
-                <Disclosure
-                  variant="section"
-                  summary={t("library.nativeSync.otherAgents", { count: otherExecutors.length })}
-                >
-                  <div className="lib-sync-agent-grid">{otherExecutors.map(renderExecutorCard)}</div>
-                </Disclosure>
+              {focusBuiltins ? <WizardToggleList>{builtinToggle}</WizardToggleList> : null}
+              {focusBuiltins ? renderCliPrereqBanner(settings.nativeSync.includeBuiltinSkills) : null}
+              {settings.nativeSync.enabled && syncTargets.length > 0 ? (
+                <div className="lib-sync-agent-grid">{syncTargets.map(renderExecutorCard)}</div>
               ) : null}
             </section>
 
@@ -834,7 +872,7 @@ export function NativeSyncModal({
                   description={t("library.nativeSync.skillAutoUpdateDesc")}
                   checked={settings.nativeSync.skillAutoUpdate}
                   disabled={mutation.locked || syncing}
-                  onChange={(checked) => void updateNativeSync({ skillAutoUpdate: checked }, false)}
+                  onChange={(checked) => void updateNativeSync({ skillAutoUpdate: checked })}
                 />
                 <WizardToggleRow
                   icon="sparkles"
@@ -843,10 +881,7 @@ export function NativeSyncModal({
                   checked={settings.skillRouter.enabled}
                   disabled={mutation.locked || syncing}
                   onChange={(checked) =>
-                    void updateSettings(
-                      { skillRouter: { ...settings.skillRouter, enabled: checked } },
-                      { runSyncAfter: true },
-                    )
+                    void updateSettings({ skillRouter: { ...settings.skillRouter, enabled: checked } })
                   }
                 />
                 {settings.skillRouter.enabled ? (
@@ -857,10 +892,7 @@ export function NativeSyncModal({
                     checked={settings.skillRouter.generateSlashStubs}
                     disabled={mutation.locked || syncing}
                     onChange={(checked) =>
-                      void updateSettings(
-                        { skillRouter: { ...settings.skillRouter, generateSlashStubs: checked } },
-                        { runSyncAfter: true },
-                      )
+                      void updateSettings({ skillRouter: { ...settings.skillRouter, generateSlashStubs: checked } })
                     }
                   />
                 ) : null}
@@ -872,17 +904,10 @@ export function NativeSyncModal({
                   disabled={mutation.locked || syncing}
                   onChange={(checked) => void updateNativeSync({ projectSync: checked })}
                 />
-                <WizardToggleRow
-                  icon="term"
-                  title={t("library.nativeSync.includeBuiltins", { count: builtinCount })}
-                  description={t("library.nativeSync.includeBuiltinsDesc")}
-                  checked={settings.nativeSync.includeBuiltinSkills}
-                  disabled={mutation.locked || syncing}
-                  onChange={(checked) => void updateNativeSync({ includeBuiltinSkills: checked })}
-                />
+                {!focusBuiltins ? builtinToggle : null}
               </WizardToggleList>
 
-              {renderCliPrereqBanner(settings.nativeSync.includeBuiltinSkills)}
+              {!focusBuiltins ? renderCliPrereqBanner(settings.nativeSync.includeBuiltinSkills) : null}
             </section>
 
             {/* Group 3: MCP Router & Library Storage */}
@@ -896,10 +921,7 @@ export function NativeSyncModal({
                   checked={settings.mcpRouter.enabled}
                   disabled={mutation.locked || syncing}
                   onChange={(checked) =>
-                    void updateSettings(
-                      { mcpRouter: { ...settings.mcpRouter, enabled: checked } },
-                      { runSyncAfter: true, refreshMcpRouter: true },
-                    )
+                    void updateSettings({ mcpRouter: { ...settings.mcpRouter, enabled: checked } })
                   }
                 />
                 {settings.mcpRouter.enabled ? (
@@ -911,10 +933,7 @@ export function NativeSyncModal({
                       checked={settings.mcpRouter.codeMode}
                       disabled={mutation.locked || syncing}
                       onChange={(checked) =>
-                        void updateSettings(
-                          { mcpRouter: { ...settings.mcpRouter, codeMode: checked } },
-                          { refreshMcpRouter: true },
-                        )
+                        void updateSettings({ mcpRouter: { ...settings.mcpRouter, codeMode: checked } })
                       }
                     />
                     <WizardToggleRow
@@ -924,10 +943,7 @@ export function NativeSyncModal({
                       checked={settings.mcpRouter.allTools}
                       disabled={mutation.locked || syncing}
                       onChange={(checked) =>
-                        void updateSettings(
-                          { mcpRouter: { ...settings.mcpRouter, allTools: checked } },
-                          { refreshMcpRouter: true },
-                        )
+                        void updateSettings({ mcpRouter: { ...settings.mcpRouter, allTools: checked } })
                       }
                     />
                   </>
@@ -1023,7 +1039,21 @@ export function NativeSyncModal({
             ) : (
               <div className="lib-sync-stack">
                 {problems.map((p) => {
-                  const isSkillUserEdit = p.kind === "skill" && p.code === "user_modified";
+                  if (p.workspaceId && p.instructionIssue)
+                    return (
+                      <InstructionConflict
+                        key={p.id}
+                        status={status}
+                        problem={p}
+                        disabled={syncing || mutation.locked || loadingStatus || !!statusError}
+                        onResolve={(action) => void resolveProblem(p.id, action, p.name)}
+                        onRetry={() => void handleManualSync()}
+                        onChanged={() => void refreshStatus()}
+                        onEdit={close}
+                      />
+                    );
+                  const isSkillUserEdit =
+                    !p.workspaceId && !p.nativeAsset && p.kind === "skill" && p.code === "user_modified";
                   return (
                     <div key={p.id} className="lib-conflict-card">
                       <div className="lib-conflict-head">
@@ -1084,7 +1114,7 @@ export function NativeSyncModal({
                         >
                           {t("library.nativeSync.keepMine")}
                         </button>
-                        {p.kind !== "hook" && !isSkillUserEdit ? (
+                        {!p.workspaceId && !p.nativeAsset && p.kind !== "hook" && !isSkillUserEdit ? (
                           <button
                             type="button"
                             className="btn xs ghost"
@@ -1110,6 +1140,11 @@ export function NativeSyncModal({
                   <li key={b.id} className="lib-flat-row">
                     <div className="library-entry-copy lib-entry-grow">
                       <strong>{new Date(b.createdAt).toLocaleString(locale)}</strong>
+                      {b.paths.length ? (
+                        <code className="lib-protect-path" title={b.paths[0]}>
+                          {backupPath(b.paths[0] ?? "")}
+                        </code>
+                      ) : null}
                       <small title={b.reason}>
                         {backupReasonLabel(b.reason, t)} · {t("library.nativeSync.filesCount", { n: b.fileCount })}
                       </small>
@@ -1118,7 +1153,7 @@ export function NativeSyncModal({
                       type="button"
                       className="btn xs"
                       disabled={syncing}
-                      onClick={() => void restoreBackup(b.id, b.createdAt)}
+                      onClick={() => void restoreBackup(b.id, b.createdAt, b.paths)}
                     >
                       <Icon name="undo" cls="xs" />
                       <span>{t("library.nativeSync.restore")}</span>
@@ -1229,7 +1264,9 @@ export function NativeSyncModal({
                     !group.libraryEntryId &&
                     Boolean(host.client.libraryNativeHandOver);
                   const canRemove =
-                    group.occurrences.some((o) => !o.managedByRamulus) && Boolean(host.client.libraryNativeRemoveFound);
+                    !group.primary.meta?.skillVariant &&
+                    group.occurrences.some((o) => !o.managedByRamulus) &&
+                    Boolean(host.client.libraryNativeRemoveFound);
 
                   return (
                     <li key={group.key} className="lib-flat-row">
@@ -1238,6 +1275,9 @@ export function NativeSyncModal({
                         <div className="library-entry-copy lib-entry-grow">
                           <strong>
                             <span className="mono">{group.name}</span>
+                            {group.primary.meta?.skillVariant ? (
+                              <span className="orch-pill is-warn">{t("library.variant.tag")}</span>
+                            ) : null}
                             <span className="orch-pill is-muted lib-inline-pill">{kindLabel(group.kind)}</span>
                             {group.isLegacy ? (
                               <span className="orch-pill is-warn lib-inline-pill">
@@ -1259,7 +1299,15 @@ export function NativeSyncModal({
                       </div>
                       <div className="acts lib-row-actions">
                         <AgentSourceCluster sources={group.sources} />
-                        {canHandOver ? (
+                        {group.primary.meta?.skillVariant ? (
+                          <SkillVariantReview
+                            group={group}
+                            disabled={busyKey !== null}
+                            changed={() => {
+                              void refreshInventory();
+                            }}
+                          />
+                        ) : canHandOver ? (
                           <button
                             type="button"
                             className="btn xs lib-soft-btn"

@@ -631,7 +631,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
         {
           group: "palette.groupCommands",
           label: t("palette.syncBuiltinSkills"),
-          icon: "reload",
+          icon: "sliders",
           searchText: t("palette.syncBuiltinSkillsSearch"),
           run: () => {
             api.ui.getState().set((s) => ({

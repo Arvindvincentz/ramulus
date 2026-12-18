@@ -4,6 +4,14 @@
 
 `companion.matter.update` 支持可选字段 `expectedVersion`，取自完整读取伙伴文件时返回的版本。支持该字段的 Host 会以 `conflict` 拒绝过期编辑。旧调用方可以省略此字段。`notes` 只包含 Markdown 正文。
 
+Library 按执行器和可选工作区分配资源。`library.assign` 命令对单条资源的多个目标一次提交一个修订。Hook 仍需按当前修订确认。`changeLibraryTarget` 投影保留其他分配。原生写入记录可通过可选字段 `shared` 标识共享目录中的文件，区分共享可见与直接分配。
+
+`NativeSyncStatus.supportsInstructionProtection` 表示 Host 可以通过 `instructionIssue` 和 `affectedExecutors` 报告项目指令问题。可选的 `nativeSync.followWorktrees` 列出 Host 工作区 ID，`nativeSync.localInstructionFiles` 则按工作区 ID 和相对文件名标记本机管理的文件。省略设置时保留原有选择。
+
+支持 `NativeSyncStatus.supportsBatchEdit` 的 Host 可通过 `library.editBatch` 一次更改暂停状态、本机可用性或分组。请求包含 1 至 200 个不重复的条目 ID 及核对时的修订号。`library.targetBatch` 可附带分配变更的修订号映射，写入前核对已提供的修订号。
+
+Library 预览可携带条目 ID 与修订号。原生交付状态可包含已核实的指令路径、已撤回的文件及支持的项目 MCP 文件名。`library.switchInstructionSet` 的版本绑定候选集合、分配与当前文件内容。旧版 Host 可省略预览能力。`portableMcpServer` 为不同服务生成独立的环境变量引用，拒绝不安全的值和含义不明确的键。
+
 `EXECUTOR_DISPLAY_ORDER` 包含 `kilo`、`factory-droid` 和 `minimax-code`。`AgentCapabilities.readOnlyEnforcement` 描述适配器如何约束只读任务，缺失时视为未知。`AuthSessionView.requiresLogin` 表示保存网关后仍需登录原生账号。自定义 ACP 可选择启用 `isolateHome`。可选字段 `HostCredential.gatewayAuth` 区分匿名目录、网关密钥和 Agent 密钥，不暴露密钥内容。旧记录可以缺少这些字段。
 
 `question.requested` 和会话问题通过可选的 `QuestionMode` 区分阻塞式原生请求（默认）、`non_blocking` 非阻塞请求和 `message` 消息回复。消息回复由 Host 通过 `replyTo` 绑定原生会话。三者共用仅限人工操作的 `agent.answer` 命令。

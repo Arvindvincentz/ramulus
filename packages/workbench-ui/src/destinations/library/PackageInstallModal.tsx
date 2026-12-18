@@ -1,5 +1,10 @@
 import { findGitCloneProgress, newCommandId } from "@ramulus/client";
-import type { PackageKind, PackageSourceCandidate, PackageSourceProbeResult } from "@ramulus/core";
+import type {
+  PackageInitialTargets,
+  PackageKind,
+  PackageSourceCandidate,
+  PackageSourceProbeResult,
+} from "@ramulus/core";
 import { useEffect, useRef, useState } from "react";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
@@ -7,8 +12,11 @@ import { Icon } from "../../icons.tsx";
 import { useShell } from "../../shell/context.ts";
 import { CloneProgressCard } from "../../ui/CloneProgressCard.tsx";
 import { WizardOptionCard, WizardOptionGroup, WizardToggleList, WizardToggleRow } from "../../ui/Wizard.tsx";
+import { useInitialCatalog } from "./InitialTargets.tsx";
 import { LibraryItemIcon } from "./LibraryItemIcon.tsx";
 import { ARCHETYPE_ICON } from "./SuiteMiniTopology.tsx";
+import { TargetSelection } from "./TargetSelection.tsx";
+import { targetEligibility } from "./target-catalog.ts";
 
 export function PackageInstallModal({
   defaultKinds,
@@ -22,6 +30,8 @@ export function PackageInstallModal({
   const t = useT();
   const api = useShell();
   const host = useHostStore();
+  const { catalog, status, workspaceId, workspaceName, initialAgent } = useInitialCatalog();
+  const [assignments, setAssignments] = useState<Record<string, string[]>>({});
   const gitCloneProgress = useHostTree((s) => s.gitCloneProgress);
   const [source, setSource] = useState("");
   const [probing, setProbing] = useState(false);
@@ -52,6 +62,22 @@ export function PackageInstallModal({
 
   const candidateKey = (c: PackageSourceCandidate) => `${c.kind}:${c.subpath}:${c.name}`;
 
+  // Only new, explicitly selected entries are eligible. A suite's transitive
+  // dependencies and already installed packages keep their own assignments.
+  const assignable = probe?.supportsInitialTargets
+    ? probe.candidates.filter(
+        (c) =>
+          selected.has(candidateKey(c)) &&
+          !c.alreadyInstalledEntryId &&
+          c.digest &&
+          (c.kind === "skill" || (c.kind === "profile" && c.nativeSubagentEligible)),
+      )
+    : [];
+  const invalidTargets = assignable.some((c) =>
+    (assignments[candidateKey(c)] ?? []).some((id) =>
+      targetEligibility(catalog.get(id), { kind: c.kind === "skill" ? "skill" : "profile" }, workspaceId, status),
+    ),
+  );
   const runProbe = async (overrideSource?: string) => {
     const trimmed = (overrideSource ?? source).trim();
     if (!trimmed) return;
@@ -63,6 +89,7 @@ export function PackageInstallModal({
     setCancellingOp(false);
     setError(null);
     setProbe(null);
+    setAssignments({});
     if (!isLocalSourcePath(trimmed)) setActiveOp({ id: opId, label: trimmed, startedAt: Date.now() });
     try {
       const res = await host.client.libraryPackagesProbe(trimmed, {
@@ -71,6 +98,19 @@ export function PackageInstallModal({
         signal: ac.signal,
       });
       setProbe(res);
+      if (initialAgent && catalog.has(initialAgent) && res.supportsInitialTargets) {
+        setAssignments(
+          Object.fromEntries(
+            res.candidates
+              .filter(
+                (c) =>
+                  !c.alreadyInstalledEntryId &&
+                  (c.kind === "skill" || (c.kind === "profile" && c.nativeSubagentEligible)),
+              )
+              .map((c) => [candidateKey(c), [initialAgent]]),
+          ),
+        );
+      }
       const validKeys = res.candidates.filter((c) => !c.issues.some((i) => i.severity === "error")).map(candidateKey);
       setSelected(new Set(validKeys));
     } catch (err) {
@@ -88,7 +128,7 @@ export function PackageInstallModal({
   };
 
   const runInstall = async () => {
-    if (!probe || !host.client.libraryPackagesInstall) return;
+    if (!probe || !host.client.libraryPackagesInstall || invalidTargets) return;
     const chosen = probe.candidates.filter((c) => selected.has(candidateKey(c)));
     if (chosen.length === 0) return;
     const trimmed = source.trim();
@@ -102,9 +142,17 @@ export function PackageInstallModal({
     try {
       const subpaths = chosen.map((c) => c.subpath);
       const kinds = [...new Set(chosen.map((c) => c.kind))];
+      const initialTargets: PackageInitialTargets[] = [];
+      for (const candidate of assignable) {
+        const ids = assignments[candidateKey(candidate)];
+        const { kind, subpath, digest } = candidate;
+        if (!ids?.length || kind === "suite") continue;
+        initialTargets.push({ kind, subpath, digest, targets: ids.map((executor) => ({ executor, workspaceId })) });
+      }
       const res = await host.client.libraryPackagesInstall(
         {
           source: trimmed,
+          ...(initialTargets.length ? { initialTargets } : {}),
           kinds,
           subpaths,
           replaceExisting,
@@ -170,7 +218,10 @@ export function PackageInstallModal({
             aria-label={t("library.pkg.sourcePlaceholder")}
             placeholder={t("library.pkg.sourcePlaceholder")}
             value={source}
-            onChange={(e) => setSource(e.target.value)}
+            onChange={(e) => {
+              setSource(e.target.value);
+              setProbe(null);
+            }}
             disabled={probing || installing}
           />
           {api.platform.pickFolder ? (
@@ -303,6 +354,33 @@ export function PackageInstallModal({
                     );
                   })}
                 </WizardOptionGroup>
+                {assignable.map((candidate) => {
+                  const key = candidateKey(candidate);
+                  const ids = assignments[key] ?? [];
+                  const label = t("library.targets", { name: candidate.name });
+                  return (
+                    <div className="lib-subhead" key={key}>
+                      <span className="lbl">
+                        {label} · {workspaceId ? workspaceName : t("library.scope.global")}
+                      </span>
+                      <TargetSelection
+                        label={label}
+                        nativeStatus={status}
+                        workspaceId={workspaceId}
+                        resource={{ kind: candidate.kind === "skill" ? "skill" : "profile" }}
+                        executors={Array.from(new Set([...catalog.keys(), ...ids]))}
+                        selected={ids}
+                        disabled={installing}
+                        onChange={(next) => setAssignments((prev) => ({ ...prev, [key]: next }))}
+                      />
+                    </div>
+                  );
+                })}
+                {invalidTargets ? (
+                  <div className="notice err" role="alert">
+                    {t("library.delivery.review")}
+                  </div>
+                ) : null}
                 <WizardToggleList cls="lib-editor-toggles">
                   <WizardToggleRow
                     title={t("library.pkg.replaceExisting")}
@@ -326,7 +404,7 @@ export function PackageInstallModal({
           <button
             type="button"
             className="btn sm primary"
-            disabled={selected.size === 0 || installing}
+            disabled={selected.size === 0 || installing || invalidTargets}
             onClick={() => void runInstall()}
           >
             {installing ? <span className="spin" /> : <Icon name="download" cls="xs" />}

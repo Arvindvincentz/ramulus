@@ -29,6 +29,7 @@ import {
   isAllBuiltinSkillsEnabled,
   isBlockingQuestion,
   type LibraryMcp,
+  libraryProfileExecutor,
   type NativeSessionSummary,
   normalizePersistedHostConnections,
   resolveLibraryTarget,
@@ -84,7 +85,8 @@ import { McpHealthService } from "./application/library/mcp-health.ts";
 import { McpMarketService } from "./application/library/mcp-market.ts";
 import { McpOAuthService } from "./application/library/mcp-oauth.ts";
 import { McpRouterService } from "./application/library/mcp-router.ts";
-import { ProjectSyncService } from "./application/library/native-sync/project-sync.ts";
+import { libraryEnvironment } from "./application/library/native-sync/assets.ts";
+import type { ProjectSyncService } from "./application/library/native-sync/project-sync.ts";
 import { NativeSyncService } from "./application/library/native-sync/service.ts";
 import { LibraryPluginService } from "./application/library/plugins.ts";
 import { SkillStoreService } from "./application/library/skill-store.ts";
@@ -1075,11 +1077,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const getLocalHostBaseUrl = () =>
     boundPort > 0 ? `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${boundPort}` : null;
   const skillStore = new SkillStoreService(config.dataDir);
-  const projectSync = new ProjectSyncService({
-    repo,
-    skillStore,
-    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
-  });
   const gitClones = new GitCloneTracker({
     emit: (ev) => repo.delta(ev),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
@@ -1109,11 +1106,11 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     env: nativeSyncEnv,
     profileCatalog,
     skillStore,
-    projectSync,
     checkPath: nativeSyncCheckPath,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
     getHostBaseUrl: getLocalHostBaseUrl,
   });
+  const projectSync = nativeSync.projectSync;
   const mcpOAuth = new McpOAuthService(repo, vault, options.runtime?.now, getRuntimeEnv, () => "system");
   const mcpHealth = new McpHealthService({
     repo,
@@ -1958,7 +1955,19 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const lastAgentAttention = new Map<string, AttentionKind | null>();
   runtime.attachAgentHooks({
     envForAgent: (agentId) => agentAccess.envForAgent(agentId),
-    launchAuthForAgent: (agent, adoption) => authResolver.resolveForAgent(agent, adoption),
+    launchAuthForAgent: (agent, adoption) => {
+      const auth = authResolver.resolveForAgent(agent, adoption);
+      const assets = repo.librarySettings().nativeAssets;
+      if (!assets?.length) return auth;
+      const variables = libraryEnvironment(
+        assets,
+        agent.workspaceId,
+        agent.executor,
+        auth.resolvedProfileId,
+        runtimeEnv,
+      );
+      return { ...auth, env: { ...variables, ...auth.env } };
+    },
     launchAuthForTarget: (target) => authResolver.resolveForTarget(target, null),
     accountPools,
     effectivePoolIdForAgent: (agent) => authResolver.effectivePoolIdForTarget(agent),
@@ -1989,7 +1998,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       });
       repo.saveLibraryAdoption(agent.id, resolved.adoption);
     },
-    prepareLibraryLaunch: (agent, adoption) => {
+    prepareLibraryLaunch: (agent, adoption, profileId) => {
       const settings = repo.librarySettings();
       const libraryEntries = repo.library();
       let resolvedAdoption = adoption;
@@ -1997,7 +2006,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       // honoring each target's pinnedRevision and only updating blocks present in this Agent's adoption.
       let nextInstructions = adoption.instructions;
       for (const entry of libraryEntries) {
-        const target = resolveLibraryTarget(entry, agent.workspaceId, agent.executor);
+        let target = resolveLibraryTarget(entry, agent.workspaceId, agent.executor);
+        if (!target.enabled && profileId)
+          target = resolveLibraryTarget(entry, agent.workspaceId, libraryProfileExecutor(agent.executor, profileId));
         if (!target.enabled) continue;
         const { resource } = resolveEntryResource(repo, entry, target);
         if (resource.kind !== "instruction" || !resource.linkedFile) continue;
@@ -2013,10 +2024,12 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         resolvedAdoption = { ...adoption, instructions: nextInstructions };
       }
 
-      const deduped = nativeSync.deduplicateLaunchAdoption(agent.executor, agent.workspaceId, resolvedAdoption, {
-        settings,
-        entries: libraryEntries,
-      }).adoption;
+      const deduped = profileId
+        ? resolvedAdoption
+        : nativeSync.deduplicateLaunchAdoption(agent.executor, agent.workspaceId, resolvedAdoption, {
+            settings,
+            entries: libraryEntries,
+          }).adoption;
       if (deduped.servers.length === 0) return deduped;
 
       const byName = new Map(
@@ -2072,6 +2085,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
           }
         }
         const nativeRouterSynced =
+          !profileId &&
           settings.nativeSync.enabled &&
           settings.nativeSync.executors[agent.executor]?.enabled !== false &&
           repo.nativeApplied(agent.executor).some((r) => r.kind === "mcp" && r.entryKey === "ramulus");

@@ -1,4 +1,5 @@
 // Russian (ru) catalog. Same keys as zh-CN (typechecked); ICU message syntax.
+import { libraryMessages } from "./ru-library.ts";
 import type { zhCN } from "./zh-CN.ts";
 
 export const ru: Record<keyof typeof zhCN, string> = {
@@ -304,6 +305,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "shell.groupRemoved":
     "{n, plural, one {Закрыта # вкладка} few {Закрыты # вкладки} many {Закрыто # вкладок} other {Закрыто # вкладки}}. Агенты продолжают работу.",
   "links.newTab": "Открыть в новой вкладке браузера",
+  ...libraryMessages,
   "goal.readOnly": "В режиме чтения недоступны инструменты для запуска или возобновления цели.",
   "goal.retryCommands": "Загрузить команды повторно",
   "goal.placeholder": "Опишите цель и критерии её достижения",
@@ -3375,13 +3377,12 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.tokens": "~{count} токенов",
   "library.nativeSync.pillOff": "Нативная синхронизация · Выкл.",
   "library.nativeSync.pillOn": "Нативная синхронизация · синхр.: {count}",
-  "library.nativeSync.pillConflicts": "Нативная синхронизация · конфл.: {count}",
-  "library.nativeSync.title": "Синхронизация нативных конфигураций Host",
-  "library.nativeSync.sub":
-    "Необязательная синхронизация с нативными файлами внешних Агентов на этом устройстве с резервным копированием перед записью и защитой от конфликтов.",
-  "library.nativeSync.tab.sync": "Синхронизация и Агенты",
+  "library.nativeSync.pillConflicts": "Конфликты настроек ({count})",
+  "library.nativeSync.title": "Нативные настройки",
+  "library.nativeSync.sub": "Управление локальными файлами, конфликтами и резервными копиями.",
+  "library.nativeSync.tab.sync": "Запись файлов",
   "library.nativeSync.tab.conflicts": "Конфликты и копии",
-  "library.nativeSync.tab.inventory": "Нативные ресурсы",
+  "library.nativeSync.tab.inventory": "Локальные ресурсы",
   "library.nativeSync.pathsCount": "Нативных путей: {count}",
   "library.nativeSync.wiz.step1": "Выбор Агентов",
   "library.nativeSync.wiz.step2": "Типы и доставка",
@@ -3396,7 +3397,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.nativeSync.wiz.sub3":
     "Нативную синхронизацию можно отключить в любой момент, чтобы аккуратно удалить управляемые Ramulus записи или восстановить резервную копию.",
   "library.nativeSync.enableNow": "Включить и синхронизировать",
-  "library.nativeSync.syncNow": "Синхронизировать",
+  "library.nativeSync.syncNow": "Применить снова",
   "library.nativeSync.turnOff": "Отключить и отозвать",
   "library.nativeSync.skillDelivery": "Способ доставки",
   "library.nativeSync.deliveryLink": "Символическая ссылка (рекомендуется)",
@@ -3413,7 +3414,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.nativeSync.noBackups": "Резервные копии пока не созданы.",
   "library.nativeSync.restore": "Восстановить",
   "library.nativeSync.restoreConfirm":
-    "Восстановить резервную копию от {time}? Нативные файлы на диске будут заменены сохранёнными из копии.",
+    "Восстановить резервную копию от {time}? Перед заменой будет создана копия текущего содержимого. Восстановленные файлы инструкций проекта будут управляться локально.",
   "library.nativeSync.inventoryTitle": "Обнаружено на этом устройстве",
   "library.nativeSync.inventoryEmpty":
     "Среди поддерживаемых Агентов не найдено существующих нативных инструкций, MCP-серверов, Skills или субагентов.",
@@ -3501,7 +3502,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.files.writeBlock": "Записать блок Библиотеки",
   "library.files.writeBlockTitle": "Записать активные инструкции Библиотеки в {file}?",
   "library.files.writeBlockBody":
-    "Вставляет или обновляет в {file} только управляемый блок <!-- ramulus:begin --> для {agent}, не затрагивая ваши собственные заметки.",
+    "Инструкции для {agent} заменят управляемый блок в {file}. Это может затронуть другие агенты, читающие файл.",
   "library.files.gitExclude": "Также добавить новый файл в .git/info/exclude",
   "library.files.readers": "Читают",
   "library.files.tabWorkspace": "Репозиторий области",
@@ -3513,10 +3514,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.files.globalEdit": "Просмотр / Изменить",
   "library.files.globalCreate": "Создать и изменить",
   "library.files.globalRamulusBlock": "Блок Библиотеки",
-  "library.files.globalSyncing": "Нативная синхронизация",
+  "library.files.globalSyncing": "Автозапись",
   "library.files.globalPaths": "Ещё нативные пути ({count})",
   "library.files.globalBackupHint":
-    "Перед записью сохранение автоматически создаёт резервную копию в нативной синхронизации.",
+    "Перед сохранением создаётся резервная копия. Восстановить её можно в нативных настройках.",
   "library.files.globalNotice":
     "Только явный просмотр и ручное сохранение: перед каждой записью создаётся резервная копия исходного файла, а Ramulus никогда не изменяет глобальные файлы Host, если не включена нативная синхронизация.",
   "library.files.globalEditorTitle": "{agent} · {path}",
@@ -8713,9 +8714,9 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.builtin.guideTitle": "Как работают встроенные Skill",
   "library.builtin.guideDesc":
     "Запущенные в Ramulus Агенты автоматически находят встроенные Skill через ramulus-env без установки. Включайте нативную синхронизацию только для отдельных внешних CLI в терминале.",
-  "library.builtin.syncCta": "Синхронизировать с внешними Агентами",
+  "library.builtin.syncCta": "Внешнее использование",
   "library.builtin.cliCta": "Настройка CLI",
-  "library.builtin.syncOnTag": "Синхронизировано вовне",
+  "library.builtin.syncOnTag": "Внешний доступ включён",
   "library.builtin.cliReadyTag": "CLI готов",
   "library.builtin.cliMissingTag": "CLI не в PATH",
   "library.builtin.cat.all": "Все",
@@ -8747,7 +8748,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "right.openInLibrary": "Открыть в Библиотеке",
   "palette.browseBuiltinSkills": "Обзор встроенных Skill Ramulus",
   "palette.browseBuiltinSkillsSearch": "skills builtin cli ramulus guides встроенные навыки справочники",
-  "palette.syncBuiltinSkills": "Синхронизировать Skill Ramulus с внешними Агентами",
+  "palette.syncBuiltinSkills": "Настроить внешний доступ к встроенным навыкам",
   "palette.syncBuiltinSkillsSearch":
     "native sync skills builtin claude codex grok cursor agy external синхронизация внешние встроенные",
   "palette.manageCli": "Установить или проверить Ramulus CLI (PATH)",
@@ -9662,9 +9663,9 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.wysiwyg.conflictOneClick": "Принять правки",
   "library.wysiwyg.conflictBanner":
     "{count, plural, one {Требуется внимание: # конфликт нативного файла} few {Требуется внимание: # конфликта нативных файлов} many {Требуется внимание: # конфликтов нативных файлов} other {Требуется внимание: # конфликта нативных файлов}}",
-  "library.nativeSync.masterSwitch": "Живая нативная синхронизация",
+  "library.nativeSync.masterSwitch": "Автоматическая запись настроек",
   "library.nativeSync.masterSwitchDesc":
-    "Синхронизируйте изменения Библиотеки напрямую с установленными локальными Агентами с автоматическим резервным копированием.",
+    "Назначения обновляют файлы выбранных агентов. При отключении управляемые настройки удаляются, а назначения в библиотеке сохраняются.",
   "library.nativeSync.projectSync": "Синхронизировать элементы рабочей области в локальные проекты",
   "library.nativeSync.projectSyncDesc":
     "Записывать переопределения рабочей области в папки проектов и сохранять чистоту Git через .git/info/exclude (никогда не изменяя .gitignore).",
@@ -9776,7 +9777,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.plugins.itemsCount":
     "{count, plural, one {# элемент} few {# элемента} many {# элементов} other {# элемента}}",
   "library.plugins.hookNote": "В целях безопасности хуки из плагинов импортируются без привязки к целям.",
-  "library.projects.title": "Рабочие области и синхронизация проектов",
+  "library.projects.title": "Настройки рабочих областей",
   "library.projects.sub":
     "Переопределения рабочей области записываются в локальные папки проектов и остаются неотслеживаемыми через .git/info/exclude.",
   "library.projects.gitExclude": ".git/info/exclude",
@@ -9799,8 +9800,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.projects.applied": "Пакет проекта применён (обновлений: {count})",
   "library.bulk.deleteConfirm":
     "Удалить {count, plural, one {# выбранный элемент} few {# выбранных элемента} many {# выбранных элементов} other {# выбранного элемента}} из Библиотеки?",
-  "library.bulk.pause": "Выключить",
-  "library.bulk.resume": "Включить",
+  "library.bulk.pause": "Приостановить ресурсы",
+  "library.bulk.resume": "Возобновить ресурсы",
   "library.bulk.enableAll": "Включить все",
   "library.bulk.disableAll": "Отключить все",
   "draft.orch.suite.catAll": "Все",
@@ -10470,7 +10471,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.mcp.routerShort": "Роутер",
   "library.skill.routerShort": "Роутер Skill",
   "library.skill.allUpToDate": "Все Skill обновлены до последней версии",
-  "library.nativeSync.lastSynced": "Последняя синхронизация",
+  "library.nativeSync.lastSynced": "Последняя проверка",
   "library.nativeSync.otherAgents": "Другие агенты ({count})",
   "library.market.official": "Официальный",
   "library.market.installsCount": "Установок: {count}",
@@ -10751,7 +10752,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.effective.hooksChip": "{n, plural, one {# хук} few {# хука} many {# хуков} other {# хука}}",
   "library.effective.subagentsChip":
     "{n, plural, one {# субагент} few {# субагента} many {# субагентов} other {# субагента}}",
-  "library.effective.nativeSyncChip": "Нативная синхронизация · {n}",
+  "library.effective.nativeSyncChip": "Из файлов конфигурации · {n}",
   "library.effective.skillsLabel": "Skill:",
   "library.effective.routedSuffix": " (маршрутизация)",
   "library.effective.mcpLabel": "MCP:",
@@ -11197,8 +11198,6 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.empty.builtinOnlyBody":
     "Встроенные Skill от Ramulus ({count}) готовы к работе ниже. Откройте каталог или создайте собственный.",
   "library.byAgent.disableForAgent": "Отключить для {agent}",
-  "library.byAgent.moreAgents": "Ещё Агенты ({count})",
-  "library.byAgent.fewerAgents": "Свернуть",
   "library.byAgent.allKinds": "Все",
   "library.byAgent.switchToItems": "Обзор по элементам",
   "library.byAgent.noActiveNote": "Для {agent} ещё не включены элементы из Библиотеки Ramulus.",

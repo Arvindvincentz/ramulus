@@ -68,6 +68,7 @@ import {
   resolveSuitePreview,
 } from "./execution-defaults.ts";
 import type { Executors } from "./executors.ts";
+import { libraryAccountSnapshot } from "./library-account.ts";
 import type { AgentRuntime } from "./runtime.ts";
 
 const execFileAsync = promisify(execFile);
@@ -4779,7 +4780,7 @@ export class OrchestrationService {
     const ws = this.repo.workspace(agent.workspaceId);
     if (!ws) throw new CommandError("not_found", "Agent workspace not found");
     const project = this.repo.project(ws.projectId);
-    const adoptionRaw = this.repo.libraryAdoption(agent.id);
+    const { adoption: adoptionRaw } = libraryAccountSnapshot(this.repo, agent);
     const adoption: AgentAdoptionSummary | null = adoptionRaw
       ? {
           adoptedAt: adoptionRaw.adoptedAt ?? agent.createdAt,

@@ -314,6 +314,7 @@ export class McpRouterService {
     for (const entry of entries) {
       if (entry.disabled || entry.offHere || entry.resource.kind !== "mcp") continue;
       if (!scope.executor) {
+        if (entry.targets.length && entry.targets.every((t) => t.executor.startsWith("@profile/"))) continue;
         if ((entry.resource.server.routerPolicy ?? "shared") === "direct") continue;
         out.push(entry as LibraryEntry & { resource: Extract<LibraryEntry["resource"], { kind: "mcp" }> });
       } else {
@@ -459,6 +460,8 @@ export class McpRouterService {
     const out: Record<string, string> = {};
     for (const entry of this.#repo.library()) {
       if (entry.disabled || entry.offHere || entry.resource.kind !== "skill") continue;
+      if (!scope.executor && entry.targets.length && entry.targets.every((t) => t.executor.startsWith("@profile/")))
+        continue;
       if (scope.executor) {
         const res = resolveLibraryTarget(entry, scope.workspaceId ?? null, scope.executor);
         if (!res.enabled) continue;

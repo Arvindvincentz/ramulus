@@ -1,6 +1,6 @@
 ---
 title: Library, Skills (ramulus-env), MCP & Hooks
-description: Organize reusable Instructions, multi-file Skills, Profiles, Suites, MCP servers, and native Hooks—staged cleanly per Agent without mutating home directories.
+description: Assign reusable resources across registered Agents, preview session settings and manage native configuration.
 section: guides
 order: 3
 ---
@@ -9,7 +9,29 @@ order: 3
 
 [简体中文](../../zh-CN/guides/library-and-skills.md)
 
-The **Library** destination centralizes every reusable prompt asset and tool integration you share across Agents—**Instructions**, **Skills**, **Profiles**, **Suites**, **MCP Servers**, **Hooks**, and opt-in **Native Sync**—and injects them cleanly per session into Host-private staging directories (`<RAMULUS_HOME>/host/library/agents/<agentId>/`).
+In **Library**, choose Global or a Workspace, then select the Agent icons beside an item. Open the count to search by name, inspect compatibility or choose a launch profile. **All** applies to the available targets for that resource.
+
+Open **All Agents** and select an Agent or launch profile. Searching narrows the choices without changing the active Agent. The row switches now control assignments to that target. Turn on **Include unassigned** to add resources. A resource available through a shared folder or parent Agent can remain available after you remove its direct assignment.
+
+Use **Effective preview** to switch Agents and workspaces without changing the list filters. **Copy instructions** copies only the assigned Library instructions. **Copy entire file** includes the complete text on disk. The comparison covers only the part managed by Ramulus. Native files may include other content, and the Agent decides what to load.
+
+If Agents sharing a project file need different instructions, open **Conflicts & backups** to adjust their assignments or keep the file local. Replacing local edits requires confirmation and a backup. A manual write or a restored project instruction file stays under local control until you resume automatic writes.
+
+Writes apply to the current checkout by default. You can include unregistered worktrees of the same repository. Turning this off withdraws unchanged managed instruction blocks and stops future updates to other resources. Copies of other resources remain in place. Registered workspaces keep their own settings.
+
+Choose **Assign in bulk** to change the current results or **Multi-select** to build a selection across searches. Shift-click selects a range. Select all and invert apply to matching resources. Select the count to see your picks, including those outside the filter. Changing workspace or Agent clears the selection.
+
+In the assignment panel, select Agents and review which resources will change. **Restore inheritance** removes workspace overrides. Hooks that become active require individual approval. Under **More actions**, you can pause resources globally, turn them off on this host, group Skills, export or remove selected items. Changes run in batches of up to 200 resources. If one fails, review the pending items before continuing.
+
+The group header distinguishes Agents with all eligible items from those with some. Select the summary to fill gaps or remove assignments. A group rename or dissolution includes hidden and paused members. **Check** keeps MCP results visible during selection. Retry failures separately from sign-in requests. **Copy as project configuration** previews saved servers in a supported Agent’s native format. It shows required variables and skips unsafe or incompatible entries. It never writes the project file.
+
+Open a Skill to read its rendered files. Choose **Edit** to change a file. Open an item from **Effective preview** to inspect its version and source, then return to the same list. Creating an instruction set leaves the current set active. Review the affected Agents and files before switching. A saved set may still have pending file changes.
+
+Expand **Discover** under Skills or MCP to search the market. Creation and market installation use the current workspace and selected target. With no Agent selected, Skills and MCP servers default to Library only. Companion sharing is optional for global installations. Plugins require explicit global targets.
+
+Choose **Compare local copy** to inspect the files that differ when a local Skill has the same name as a Library Skill. Keep the original or save a separate unassigned copy. Bulk import skips these variants.
+
+To restrict an item to one launch profile, assign it only to that profile. Parent Agent assignments still apply. The Host stages additional resources privately for new sessions of the selected profile. Use **Effective preview** to check the expected configuration before starting a new session.
 
 ## Zero-Install `ramulus-env` vs User `ramulus-skills`
 
@@ -51,8 +73,9 @@ pnpm ramulus library mcp add github \
 pnpm ramulus library mcp router --on --code-mode
 ```
 
-## Native Hooks & Opt-In Native Sync
+## Native Hooks and configuration files
 
-- **Native Hooks**: Attach command hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionStart`, `PermissionRequest`, `AfterAgent`) mapped to each Agent's native hook engine where supported (Codex, Claude Code, Gemini CLI, Grok Build, Antigravity). Hook execution governance remains human-only under Host authority.
-- **Opt-In Native Sync**: By default, Ramulus never writes to `~/.claude`, `~/.codex`, or `~/.agents`. If you want your Library MCP servers, Skills, or Instructions mirrored back to your standalone terminal CLIs, enable **Native Sync** explicitly in Library—it supports WYSIWYG preview and clean rollback (`--put-back`).
+- **Native Hooks**: Attach command hooks (`PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SessionStart`, `PermissionRequest`, `AfterAgent`) mapped to each Agent's native hook engine where supported (Codex, Claude Code, Gemini CLI, Grok Build, Antigravity and Factory Droid). Hook execution governance remains human-only under Host authority.
+- Open **More actions → Native configuration** to manage automatic writes, conflicts and backups. Automatic writes are on by default for installed built-in Agents. Assignments can write to native Agent homes and project files. Turn off **Write native files automatically** before assigning resources if you only want session injection. A write record confirms a past file operation. Check for conflicts and restart the Agent if necessary.
+- **Slash commands** and **Native rules** write files for compatible Agents. Review the selected scope, path filters and arguments before saving. **Environment variables** bind a non-secret Host variable named `RAMULUS_EXPORT_…` to a name in the selected launch environment. Use the vault for secrets.
 - **Profiles & Suites**: Bundle Instructions, Skills, MCP servers, and starter prompts into shareable **Profiles** and **Suites** (exportable as portable bundles via `ramulus library project export`).

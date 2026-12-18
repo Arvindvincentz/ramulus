@@ -34,6 +34,7 @@ import {
   type LibrarySkill,
   type LibrarySyncKind,
   libraryNativeHookEvent,
+  type NativeSyncProblem,
   type ProjectExportBundle,
   type ProjectImportItemSpec,
   type ProjectImportResult,
@@ -47,8 +48,11 @@ import { newId } from "../../../util/ids.ts";
 import type { CommandStore, NativeAppliedRecord } from "../../ports.ts";
 import { resolveEntryResource, resolveInstructionText } from "../catalog.ts";
 import { copySkillDirFiltered, type SkillStoreService } from "../skill-store.ts";
-import { extractMarkerBlock, mergeMarkerBlock, sha256Hex } from "./markers.ts";
+import { workspaceAssetPaths } from "./assets.ts";
+import { extractMarkerBlock, sha256Hex } from "./markers.ts";
 import { parseMcpFromNativeFile } from "./mcp-import.ts";
+import { currentInstructionRecord, type InstructionOwner, reconcileInstructionFile } from "./project-instructions.ts";
+import { importNativeSubagent, preserveNativeFields } from "./subagent-import.ts";
 import {
   listCodexMcpServers,
   removeCodexMcpSection,
@@ -63,6 +67,14 @@ const EXCLUDE_END = "# <<< ramulus-library";
 function projectExecKey(workspaceId: string, executor: string): string {
   return `ws:${workspaceId}:${executor}`;
 }
+
+type ProjectSyncOptions = {
+  withdrawn?: Set<string>;
+  problems?: NativeSyncProblem[];
+  installations?: Map<string, boolean>;
+  forceOverwriteIds?: ReadonlySet<string>;
+  backup?: (path: string) => boolean;
+};
 
 function projectRecordId(workspaceId: string, executor: string, kind: LibrarySyncKind, entryKey: string): string {
   return `ws:${workspaceId}:${executor}:${kind}:${entryKey}`;
@@ -96,7 +108,10 @@ function readJsonObject(filePath: string): Record<string, unknown> | null {
   }
 }
 
-function resolveGitInfo(workspacePath: string): {
+export function resolveGitInfo(
+  workspacePath: string,
+  withWorktrees = true,
+): {
   isGitRepo: boolean;
   gitCommonDir: string | null;
   excludePath: string | null;
@@ -126,6 +141,7 @@ function resolveGitInfo(workspacePath: string): {
 
     const excludePath = join(gitCommonDir, "info", "exclude");
     const worktrees: Array<{ path: string; branch: string | null }> = [];
+    if (!withWorktrees) return { isGitRepo: true, gitCommonDir, excludePath, worktrees };
     // Pure-FS linked worktree discovery (zero subprocess overhead):
     // Main worktree is dirname(gitCommonDir) when gitCommonDir ends with `.git`.
     if (gitCommonDir.endsWith(`${sep}.git`)) {
@@ -222,7 +238,7 @@ function resolveEffectiveProjectMcp(server: LibraryMcp): LibraryMcp {
   };
 }
 
-function formatProjectMcpJson(
+export function formatProjectMcpJson(
   format: NonNullable<NativeSyncTargetSpec["mcp"]>["format"],
   rawServer: LibraryMcp,
   options: { executor?: string; supportsDisabledTools?: boolean; supportsStartupTimeout?: boolean } = {},
@@ -308,27 +324,88 @@ export class ProjectSyncService {
   readonly #now: () => number;
   readonly #lastSyncedByWs = new Map<string, number>();
 
-  constructor(options: { repo: CommandStore; skillStore: SkillStoreService; now?: () => number }) {
+  readonly #backup: (path: string) => boolean;
+  readonly #installed: (spec: NativeSyncTargetSpec) => boolean;
+  readonly #workspaceProblems = new Map<string, NativeSyncProblem[]>();
+  get problems() {
+    return [...this.#workspaceProblems.values()].flat();
+  }
+  instructionTarget(path: string) {
+    const file = NATIVE_SYNC_SPECS.map((spec) => spec.project?.instructionsFile).find(
+      (f) => f && resolve(path).endsWith(sep + f.split("/").join(sep)),
+    );
+    if (!file) return null;
+    const workspaces = this.#repo.workspaces().filter((ws) => !ws.archived && existsSync(ws.path));
+    for (const ws of workspaces)
+      if (resolve(ws.path, file) === resolve(path)) return { workspaceId: ws.id, root: ws.path, file };
+    for (const ws of workspaces) {
+      const git = resolveGitInfo(ws.path);
+      const sibling = git.worktrees.find((wt) => resolve(wt.path, file) === resolve(path));
+      if (sibling && git.gitCommonDir && resolveGitInfo(sibling.path, false).gitCommonDir === git.gitCommonDir)
+        return { workspaceId: ws.id, root: sibling.path, file };
+    }
+    return null;
+  }
+  dismissFile(workspaceId: string, file: string) {
+    const problems = this.#workspaceProblems.get(workspaceId);
+    if (problems)
+      this.#workspaceProblems.set(
+        workspaceId,
+        problems.filter((p) => p.name !== file),
+      );
+  }
+  constructor(options: {
+    repo: CommandStore;
+    skillStore: SkillStoreService;
+    now?: () => number;
+    backup: (path: string) => boolean;
+    installed: (spec: NativeSyncTargetSpec) => boolean;
+  }) {
+    this.#backup = options.backup;
+    this.#installed = options.installed;
     this.#repo = options.repo;
     this.#skillStore = options.skillStore;
     this.#now = options.now ?? (() => Date.now());
   }
 
-  /** Syncs all non-archived Workspaces (and follows sibling Git Worktrees). */
-  syncAllWorkspaces(): ProjectNativeStatus[] {
+  /** Follow unregistered sibling worktrees only for opted-in workspaces. */
+  syncAllWorkspaces(options: ProjectSyncOptions = {}): ProjectNativeStatus[] {
     const workspaces = this.#repo.workspaces().filter((ws) => !ws.archived && existsSync(ws.path));
     const statuses: ProjectNativeStatus[] = [];
+    this.#workspaceProblems.clear();
+    const installations = new Map<string, boolean>();
     for (const ws of workspaces) {
-      statuses.push(this.syncWorkspace(ws.id));
+      try {
+        statuses.push(this.syncWorkspace(ws.id, { ...options, installations }));
+      } catch (error) {
+        const problem: NativeSyncProblem = {
+          id: `workspace:${ws.id}`,
+          workspaceId: ws.id,
+          executor: "shared-agents",
+          kind: "instruction",
+          entryId: null,
+          path: ws.path,
+          name: ws.name,
+          code: "io_error",
+          message: error instanceof Error ? error.message : String(error),
+          detectedAt: this.#now(),
+        };
+        this.#workspaceProblems.set(ws.id, [...(this.#workspaceProblems.get(ws.id) ?? []), problem]);
+        options.problems?.push(problem);
+      }
     }
     return statuses;
   }
 
   /** Lists current project sync status + read-only "Project's own" native assets without mutating files. */
-  listStatuses(): ProjectNativeStatus[] {
+  listStatuses(verified?: readonly NativeAppliedRecord[]): ProjectNativeStatus[] {
     const workspaces = this.#repo.workspaces().filter((ws) => !ws.archived && existsSync(ws.path));
     const allWorkspaces = this.#repo.workspaces();
-    const allApplied = this.#repo.nativeApplied();
+    const allApplied =
+      verified ??
+      this.#repo
+        .nativeApplied()
+        .filter((r) => r.kind !== "instruction" || (!r.meta?.mirrorFile && currentInstructionRecord(r)));
     return workspaces.map((ws) => {
       const git = resolveGitInfo(ws.path);
       const wsPrefix = `ws:${ws.id}:`;
@@ -371,33 +448,45 @@ export class ProjectSyncService {
     }
   }
 
-  syncWorkspace(workspaceId: string): ProjectNativeStatus {
+  syncWorkspace(workspaceId: string, options: ProjectSyncOptions = {}): ProjectNativeStatus {
     const ws = this.#repo.workspace(workspaceId);
     if (!ws) throw new Error(`Workspace not found: ${workspaceId}`);
     const now = this.#now();
+    const problems: NativeSyncProblem[] = [];
+    this.#workspaceProblems.set(ws.id, problems);
     const settings = this.#repo.librarySettings();
     const active =
       settings.nativeSync.enabled && settings.nativeSync.projectSync && !ws.archived && existsSync(ws.path);
     const entries = this.#repo.library();
     const git = resolveGitInfo(ws.path);
-    const excludePatterns = new Set<string>();
+    const excludePatterns = new Set(workspaceAssetPaths(this.#repo, ws.id, ws.path));
 
-    // Determine target roots: this workspace + any sibling Git worktrees that are NOT independently registered with their own targets
+    // Only follow unregistered siblings on explicit opt-in. Retire previously
+    // managed instruction blocks only while a sibling still belongs to this repo.
     const allWorkspaces = this.#repo.workspaces();
     const wsByPath = new Map(allWorkspaces.map((w) => [resolve(w.path), w]));
-    const mirrorRoots = [resolve(ws.path)];
-    if (active && git.worktrees.length > 1) {
-      for (const wt of git.worktrees) {
-        const wtAbs = resolve(wt.path);
-        if (wtAbs === resolve(ws.path) || !existsSync(wtAbs)) continue;
-        const siblingWs = wsByPath.get(wtAbs);
-        // Only auto-follow unregistered worktrees or ones without conflicting explicit targets
-        if (!siblingWs) {
-          mirrorRoots.push(wtAbs);
-        }
-      }
-    }
-
+    const primary = resolve(ws.path);
+    const previous = this.#repo
+      .nativeApplied()
+      .filter((r) => r.kind === "instruction" && r.executor.startsWith(`ws:${ws.id}:`));
+    const follow = active && settings.nativeSync.followWorktrees?.includes(ws.id);
+    const siblingsToConsider =
+      follow || previous.some((r) => r.meta?.mirrorFile)
+        ? git.worktrees
+            .filter(
+              (wt) =>
+                resolve(wt.path) !== primary &&
+                !wsByPath.has(resolve(wt.path)) &&
+                existsSync(wt.path) &&
+                resolveGitInfo(wt.path, false).gitCommonDir === git.gitCommonDir,
+            )
+            .map((wt) => resolve(wt.path))
+        : [];
+    const mirrorRoots = [primary, ...(follow ? siblingsToConsider : [])];
+    const plans = new Map<string, InstructionOwner[]>();
+    const local = new Set(
+      settings.nativeSync.localInstructionFiles?.filter((item) => item.workspaceId === ws.id).map((item) => item.file),
+    );
     const sharedSkillTargets: Array<{ entryId: string; skill: LibrarySkill }> = [];
     const seenSharedSkills = new Set<string>();
 
@@ -406,14 +495,25 @@ export class ProjectSyncService {
       if (!proj) continue;
       const execKey = projectExecKey(ws.id, spec.executor);
       const prevRecords = this.#repo.nativeApplied(execKey);
-      const prevById = new Map(prevRecords.map((r) => [r.id, r]));
 
       // Collect workspace-explicit enables and workspace-explicit disables (global-off overrides)
       const wsEnabledEntries: Array<{ entry: LibraryEntry; resource: LibraryResource }> = [];
       const wsDisabledMcps: string[] = [];
 
-      if (active) {
+      const cfg = settings.nativeSync.executors[spec.executor];
+      let enabled = cfg?.enabled ?? options.installations?.get(spec.executor);
+      if (active && enabled === undefined) {
+        enabled = this.#installed(spec);
+        options.installations?.set(spec.executor, enabled);
+      }
+      if (active && enabled) {
         for (const entry of entries) {
+          if (
+            entry.resource.kind === "suite" ||
+            !spec.supportedKinds.includes(entry.resource.kind) ||
+            (cfg && !cfg.kinds.includes(entry.resource.kind))
+          )
+            continue;
           if (entry.disabled || entry.offHere) continue;
           const explicit = entry.targets.find((t) => t.workspaceId === ws.id && t.executor === spec.executor);
           if (!explicit) continue;
@@ -428,60 +528,27 @@ export class ProjectSyncService {
         }
       }
 
-      if (wsEnabledEntries.length === 0 && wsDisabledMcps.length === 0 && prevRecords.length === 0) {
-        continue;
-      }
-
-      // 1. Project Instructions
       if (proj.instructionsFile) {
-        const activeInstrs = wsEnabledEntries
-          .filter((x): x is { entry: LibraryEntry; resource: LibraryInstruction } => x.resource.kind === "instruction")
-          .filter((x) => (x.resource.setId ?? "default") === settings.activeInstructionSetId)
-          .sort((a, b) => a.resource.order - b.resource.order);
-        const body = activeInstrs
-          .map(({ resource }) => {
-            const baseText = resolveInstructionText(resource);
-            const addendum = resource.executorAddenda?.[spec.executor]?.trim();
-            return addendum ? `${baseText.trim()}\n\n${addendum}` : baseText.trim();
+        const file = proj.instructionsFile;
+        const pending = plans.get(file) ?? [];
+        const body = wsEnabledEntries
+          .map((i) => i.resource)
+          .filter(
+            (i): i is LibraryInstruction =>
+              i.kind === "instruction" && (i.setId ?? "default") === settings.activeInstructionSetId,
+          )
+          .sort((a, b) => a.order - b.order)
+          .map((i) => {
+            const base = resolveInstructionText(i).trim();
+            const extra = i.executorAddenda?.[spec.executor]?.trim();
+            return (extra ? `${base}\n\n${extra}` : base).replaceAll("\r\n", "\n").trim();
           })
           .filter(Boolean)
           .join("\n\n");
-        const recId = projectRecordId(ws.id, spec.executor, "instruction", settings.activeInstructionSetId);
-        const prev = prevById.get(recId);
-
-        for (const rootDir of mirrorRoots) {
-          const filePath = join(rootDir, proj.instructionsFile);
-          const existing = existsSync(filePath) ? readFileSync(filePath, "utf8") : null;
-          if (!body) {
-            if (prev && existing !== null) {
-              const merged = mergeMarkerBlock(existing, null);
-              if (merged.nextContent === null) rmSync(filePath, { force: true });
-              else if (merged.nextContent !== existing) writeAtomic(filePath, merged.nextContent);
-            }
-          } else {
-            const merged = mergeMarkerBlock(existing, body, {
-              ...(proj.instructionsNewFileHeader ? { newFileHeader: proj.instructionsNewFileHeader } : {}),
-            });
-            if (merged.nextContent !== null && merged.nextContent !== existing) {
-              writeAtomic(filePath, merged.nextContent);
-            }
-            if (rootDir === resolve(ws.path) && merged.blockHash) {
-              if (!isGitTracked(ws.path, proj.instructionsFile)) excludePatterns.add(proj.instructionsFile);
-              this.#repo.saveNativeApplied({
-                id: recId,
-                executor: execKey,
-                kind: "instruction",
-                entryKey: settings.activeInstructionSetId,
-                entryId: null,
-                path: filePath,
-                hash: merged.blockHash,
-                syncedAt: now,
-              });
-            }
-          }
-        }
-        if (!body && prev) this.#repo.deleteNativeApplied(prev.id);
+        if (body) pending.push({ executor: spec.executor, body, header: proj.instructionsNewFileHeader });
+        plans.set(file, pending);
       }
+      if (wsEnabledEntries.length === 0 && wsDisabledMcps.length === 0 && prevRecords.length === 0) continue;
 
       // 2. Project Skills (deduplicate `.agents/skills` across shared-project-skills executors)
       const skillItems = wsEnabledEntries.filter(
@@ -531,9 +598,43 @@ export class ProjectSyncService {
           (x): x is { entry: LibraryEntry; resource: Extract<LibraryResource, { kind: "profile" }> } =>
             x.resource.kind === "profile" && x.resource.nativeSubagentEligible !== false,
         );
-        this.#syncProjectSubagents(ws.id, ws.path, mirrorRoots, spec, profileItems, excludePatterns, now);
+        this.#syncProjectSubagents(ws.id, ws.path, mirrorRoots, spec, profileItems, excludePatterns, now, {
+          ...options,
+          problems,
+          backup: options.backup ?? this.#backup,
+        });
       }
     }
+
+    const managed = new Set<string>();
+    for (const [file, owners] of plans) {
+      if (local.has(file)) continue;
+      for (const root of [primary, ...siblingsToConsider]) {
+        const path = join(root, file);
+        const records = previous.filter((r) => resolve(r.path) === path);
+        const desired = root === primary || follow ? owners : [];
+        if (!records.length && !desired.length) continue;
+        managed.add(path);
+        const applied = reconcileInstructionFile({
+          repo: this.#repo,
+          workspaceId: ws.id,
+          root,
+          mirror: root !== primary,
+          file,
+          owners: desired,
+          previous: records,
+          setId: settings.activeInstructionSetId,
+          now,
+          backup: options.backup ?? this.#backup,
+          force: options.forceOverwriteIds,
+          withdrawn: options.withdrawn,
+          problems,
+        });
+        if (applied && !isGitTracked(root, file)) excludePatterns.add(file);
+      }
+    }
+    for (const old of previous) if (!managed.has(resolve(old.path))) this.#repo.deleteNativeApplied(old.id);
+    options.problems?.push(...problems);
 
     // Shared `<workspace>/.agents/skills` for all executors that read `.agents/skills`
     this.#syncProjectSkillDir(
@@ -556,7 +657,13 @@ export class ProjectSyncService {
 
     this.#lastSyncedByWs.set(ws.id, now);
     const wsPrefix = `ws:${ws.id}:`;
-    const wsApplied = this.#repo.nativeApplied().filter((r) => r.executor.startsWith(wsPrefix));
+    const wsApplied = this.#repo
+      .nativeApplied()
+      .filter(
+        (r) =>
+          r.executor.startsWith(wsPrefix) &&
+          (r.kind !== "instruction" || (!r.meta?.mirrorFile && currentInstructionRecord(r))),
+      );
     const siblings = git.worktrees
       .filter((wt) => resolve(wt.path) !== resolve(ws.path))
       .map((wt) => ({
@@ -1048,6 +1155,7 @@ export class ProjectSyncService {
     items: ReadonlyArray<{ entry: LibraryEntry; resource: Extract<LibraryResource, { kind: "profile" }> }>,
     excludePatterns: Set<string>,
     now: number,
+    options: ProjectSyncOptions,
   ): void {
     const subSpec = spec.project?.subagents;
     if (!subSpec) return;
@@ -1088,19 +1196,44 @@ export class ProjectSyncService {
             }
           : {}),
       });
-      const hash = sha256Hex(rendered);
       const relPath = `${subSpec.dir}/${prof.name}${subSpec.ext}`;
-      if (!isGitTracked(primaryRoot, relPath)) excludePatterns.add(relPath);
       const prev = prevRecords.find((r) => r.entryKey === prof.name);
-
+      const id = projectRecordId(workspaceId, spec.executor, "profile", prof.name);
+      let hash: string | undefined;
       for (const rootDir of mirrorRoots) {
         const dest = join(rootDir, relPath);
-        if (existsSync(dest) && !prev) continue;
-        writeAtomic(dest, rendered);
+        const stat = lstatSync(dest, { throwIfNoEntry: false });
+        const primary = rootDir === primaryRoot;
+        if (stat && (!stat.isFile() || stat.size > 1024 * 1024)) continue;
+        const current = stat ? readFileSync(dest, "utf8") : undefined;
+        const modified = current !== undefined && (!prev || sha256Hex(current) !== prev.hash);
+        if (modified && (!primary || !options.forceOverwriteIds?.has(id))) {
+          if (primary)
+            options.problems?.push({
+              id,
+              workspaceId,
+              executor: spec.executor,
+              kind: "profile",
+              entryId: entry.id,
+              name: prof.name,
+              path: dest,
+              code: prev ? "user_modified" : "user_owned_clash",
+              message: "Existing project role preserved.",
+              detectedAt: now,
+            });
+          continue;
+        }
+        const next = current ? preserveNativeFields(current, rendered, subSpec.ext === ".toml") : rendered;
+        if (current !== next) {
+          if (current !== undefined && options.backup && !options.backup(dest)) continue;
+          writeAtomic(dest, next);
+        }
+        if (primary) hash = sha256Hex(next);
       }
-
+      if (!hash) continue;
+      if (!isGitTracked(primaryRoot, relPath)) excludePatterns.add(relPath);
       this.#repo.saveNativeApplied({
-        id: projectRecordId(workspaceId, spec.executor, "profile", prof.name),
+        id,
         executor: execKey,
         kind: "profile",
         entryKey: prof.name,
@@ -1241,7 +1374,9 @@ export class ProjectSyncService {
 
     for (const entry of entries) {
       if (entry.localOnly) continue;
-      const wsTargets = entry.targets.filter((t) => t.workspaceId === workspaceId);
+      const wsTargets = entry.targets.filter(
+        (t) => t.workspaceId === workspaceId && !t.executor.startsWith("@profile/"),
+      );
       if (wsTargets.length === 0) continue;
       const enabledExecs = wsTargets.filter((t) => (t.mode ?? "enable") !== "disable").map((t) => t.executor);
       const disabledExecs = wsTargets.filter((t) => t.mode === "disable").map((t) => t.executor);
@@ -1303,11 +1438,15 @@ export class ProjectSyncService {
           this.#repo.saveLibraryEntry(entry);
           created++;
         }
-        const nextTargets = entry.targets.filter((t) => t.workspaceId !== workspaceId);
+        const nextTargets = entry.targets.filter(
+          (t) => t.workspaceId !== workspaceId || t.executor.startsWith("@profile/"),
+        );
         for (const exec of item.executors) {
+          if (exec.startsWith("@profile/")) continue;
           nextTargets.push({ workspaceId, executor: exec as ExecutorId });
         }
         for (const exec of item.disabledExecutors ?? []) {
+          if (exec.startsWith("@profile/")) continue;
           nextTargets.push({ workspaceId, executor: exec as ExecutorId, mode: "disable" });
         }
         this.#repo.saveLibraryEntry({ ...entry, targets: nextTargets, updatedAt: now });
@@ -1317,8 +1456,11 @@ export class ProjectSyncService {
       for (const ov of bundle.globalDisableOverrides ?? []) {
         const entry = this.#repo.library().find((e) => e.resource.kind === ov.kind && e.resource.name === ov.name);
         if (!entry) continue;
-        const nextTargets = entry.targets.filter((t) => !(t.workspaceId === workspaceId && t.mode === "disable"));
+        const nextTargets = entry.targets.filter(
+          (t) => t.executor.startsWith("@profile/") || !(t.workspaceId === workspaceId && t.mode === "disable"),
+        );
         for (const exec of ov.executors) {
+          if (exec.startsWith("@profile/")) continue;
           nextTargets.push({ workspaceId, executor: exec as ExecutorId, mode: "disable" });
         }
         this.#repo.saveLibraryEntry({ ...entry, targets: nextTargets, updatedAt: now });
@@ -1474,35 +1616,7 @@ export class ProjectSyncService {
           };
         } else if (item.kind === "profile") {
           const raw = readFileSync(full, "utf8");
-          let description = item.name;
-          let body = raw.trim();
-          let model: string | null = null;
-          if (item.path.endsWith(".toml")) {
-            const descM = /^\s*description\s*=\s*"([^"]+)"/m.exec(raw);
-            if (descM?.[1]) description = descM[1];
-            const modelM = /^\s*model\s*=\s*"([^"]+)"/m.exec(raw);
-            if (modelM?.[1]) model = modelM[1];
-            const instrM = /developer_instructions\s*=\s*"""\n?([\s\S]*?)\n?"""/m.exec(raw);
-            if (instrM?.[1]) body = instrM[1].trim();
-          } else {
-            const parsed = parseFrontmatter(raw);
-            if (typeof parsed.data.description === "string" && parsed.data.description.trim()) {
-              description = parsed.data.description.trim();
-            }
-            if (typeof parsed.data.model === "string" && parsed.data.model.trim()) {
-              model = parsed.data.model.trim();
-            }
-            body = parsed.body.trim() || raw.trim();
-          }
-          resource = {
-            kind: "profile",
-            name: slugify(item.name),
-            description: description.slice(0, 256),
-            text: body,
-            access: "workspace",
-            nativeSubagentEligible: true,
-            ...(model ? { model } : {}),
-          };
+          resource = importNativeSubagent(raw, slugify(item.name), item.path.endsWith(".toml"));
         } else {
           throw new Error(`Importing project ${item.kind} is not supported directly`);
         }

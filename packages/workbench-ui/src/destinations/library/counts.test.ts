@@ -348,3 +348,24 @@ describe("computeLibrarySectionCounts", () => {
     expect(counts.suites).toEqual({ total: 2, managed: 0, discovered: 0, builtin: 2 });
   });
 });
+
+it("counts native resources within the selected scope, including paused entries", () => {
+  const value = {
+    kind: "environment",
+    name: "REGION",
+    variable: "RAMULUS_EXPORT_REGION",
+    executors: ["codex"],
+    disabled: true,
+  } as const;
+  const counts = computeLibrarySectionCounts({
+    entries: [],
+    activeInstructionSetId: "default",
+    workspaceId: "desk",
+    assets: [
+      { ...value, executors: ["codex"], workspaceId: null },
+      { ...value, executors: ["codex"], workspaceId: "desk" },
+    ],
+  });
+  expect(counts.environment?.total).toBe(1);
+  expect(counts.command?.total).toBe(0);
+});

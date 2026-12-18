@@ -2,6 +2,14 @@
 
 [English](README.md)
 
+`NativeSyncStatus.supportsAssignment` 表明 Host 支持原子命令 `library.assign`，旧版 Host 则逐个调用 `library.target`。两种方式都更新本地投影，并通过命令回执核对结果。安装包探测声明支持时，可用 `initialTargets` 为已检查的新技能和角色指定目标。更新保留原有目标。
+
+手动写入项目文件时，先用工作区、文件和执行器调用 `libraryAgentFilesPreviewBlock`，再把返回的版本交给 `libraryAgentFilesWriteBlock`。遇到 HTTP 409 时重新加载预览并请用户再次确认。缺少预览接口的 Host 需要升级后才能使用此流程。
+
+Host 目录根据条目所属的 Host 路由 Library 命令，包括 `library.editBatch` 和 `library.removeBatch` 中的嵌套列表。目录转换修订号映射键，拒绝跨 Host 混选。乐观更新通过 Host 事件和回执核对。
+
+调用 `libraryProjectMcpPreview` 时传入支持的执行器及最多 200 个已保存条目的修订号。所属 Host 返回安全片段、目标文件、变量名和跳过项。执行 `library.switchInstructionSet` 前先调用 `libraryInstructionSetPreview`。版本失效时须重新核对。两种预览都不会应用改动。
+
 使用 `defaultRouteFetch` 的已配对前台会话在自动模式下可将应用请求与 SSE 从 Relay 切换到已验证的 WebRTC 数据通道。双方默认允许打洞。`directory.setNatTraversal(key, false)` 可为单个 Host 关闭打洞，并保留 LAN 和 Tailscale 自动选路。手动选择 Relay 也会跳过打洞。授权路径仍是 `relay`，`HostSourceSummary.directState` 标记验证中、重试中、不可用或已直连。SDK 在切换前验证双方 Noise 身份、Host 签名、数据代次、运行实例和授权。普通读取在收到响应头前失败可重试一次，命令仍以原 ID 恢复回执。参见[Relay 路由](../../docs/zh-CN/architecture/relay-modernization.md)。
 
 通过 `directory.clientForHost(key)?.maintenance` 维护[指定的 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)。保留原 Host 身份、数据纪元和授权。确认响应丢失后，使用预览 ID 调用 `maintenance({ type: "status", id })`。禁止向其他路径或默认 Host 重放写请求。旧 Host 可能拒绝此接口或未实现它。
@@ -123,7 +131,7 @@ Changes 以 `HostState.changesByWorkspace` 投影。Host 存储按 Workspace 去
 
 `watchWorkspaceChanges(workspaceId)` 会为每条 Host 事件流上的最新活跃观察者固定文件系统监听。每个被监听的 Workspace 会在收到相关 SSE 失效事件以及重连时重新校验。请求进行中到达的强制刷新会合并为一次尾部刷新；释放最后一个观察者时会丢弃所有仅由观察者触发的排队刷新。`primeWorkspaceChanges` 会发布该 Workspace 的变更结果、取消被其取代的在途请求，并使已打开的 diff 失效。文件补丁按选中的暂存或未暂存变更按需拉取。携带已知路径的文件失效事件让面板仅刷新受影响目录，未知路径则触发已展开树的重新校验。
 
-Library 目录条目、定时自动化与运行记录在相同的 Host 与授权上下文中使用同一快照与持久化事件流。重连期间旧快照仍可读，授权被拒时清空。`scheduleForecast()` 向 Workspace 所属 Host 查询未来触发时间而不修改任何计划。
+技能与包安装会将工作区标识转换为所属 Host 的本地标识，并拒绝跨 Host 的目标列表。Library 目录条目、定时自动化与运行记录在相同的 Host 与授权上下文中使用同一快照与持久化事件流。重连期间旧快照仍可读，授权被拒时清空。`scheduleForecast()` 向 Workspace 所属 Host 查询未来触发时间而不修改任何计划。
 
 事件流中断后，存储从最后应用的持久化事件恢复。错过的实时增量可能使某个条目暂时落后，直到收到完整条目更新；Host 会在回合期间定期刷盘增长中的条目，并在回合完成时持久化最终状态。若 Host 拒绝游标（`410`）或上报了新的 `x-ramulus-instance-id`，存储会拉取全新快照并重新加载活跃会话。Companion 消息恢复会保留已加载的历史窗口，并限制每个 Host 最多立即恢复三个被观察会话；其他 Companion 会话在再次被观察时重新校验。已提交的发送回执会完结其发件箱条目；未知结果则保留原始命令 ID 以便回执恢复。
 

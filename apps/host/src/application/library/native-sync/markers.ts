@@ -65,3 +65,41 @@ export function mergeMarkerBlock(
     blockHash: sha256Hex(trimmedBody),
   };
 }
+
+/** Replace a single complete block in place. Do not normalize or relocate the user's surrounding text. */
+export function mergeInstructionBlock(
+  existing: string | null,
+  body: string | null,
+  options: { newFileHeader?: string } = {},
+): { nextContent: string | null; blockHash: string | null } {
+  const text = existing ?? "";
+  const start = text.indexOf(RAMULUS_MARKER_BEGIN);
+  const end = text.indexOf(RAMULUS_MARKER_END);
+  if (start !== -1 || end !== -1) {
+    if (
+      start < 0 ||
+      end < start ||
+      start !== text.lastIndexOf(RAMULUS_MARKER_BEGIN) ||
+      end !== text.lastIndexOf(RAMULUS_MARKER_END)
+    ) {
+      throw new Error("The file contains ambiguous Ramulus instruction markers.");
+    }
+  }
+  const value = body?.replaceAll("\r\n", "\n").trim() ?? "";
+  if (value.includes(RAMULUS_MARKER_BEGIN) || value.includes(RAMULUS_MARKER_END)) {
+    throw new Error("Instructions cannot contain nested Ramulus markers.");
+  }
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  if (!value) {
+    if (start < 0) return { nextContent: existing, blockHash: null };
+    const remainder = text.slice(0, start) + text.slice(end + RAMULUS_MARKER_END.length).replace(/^\r?\n/, "");
+    return { nextContent: remainder || null, blockHash: null };
+  }
+  const block = [RAMULUS_MARKER_BEGIN, value.replaceAll("\n", eol), RAMULUS_MARKER_END].join(eol);
+  const prefix = existing ?? options.newFileHeader ?? "";
+  const nextContent =
+    start >= 0
+      ? text.slice(0, start) + block + text.slice(end + RAMULUS_MARKER_END.length)
+      : prefix + (prefix && !prefix.endsWith("\n") ? eol : "") + block + eol;
+  return { nextContent, blockHash: sha256Hex(value) };
+}

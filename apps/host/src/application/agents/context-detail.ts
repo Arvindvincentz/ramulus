@@ -18,6 +18,7 @@ import {
   estimateTokens,
   type Item,
   type LibraryAdoption,
+  libraryProfileExecutor,
   type McpHealthReport,
   resolveLibraryTarget,
   sameLibraryHook,
@@ -25,6 +26,7 @@ import {
 import { type LibraryCatalogService, resolveEntryResource } from "../library/catalog.ts";
 import type { CommandStore } from "../ports.ts";
 import type { Executors } from "./executors.ts";
+import { libraryAccountSnapshot } from "./library-account.ts";
 
 const MAX_MENTION_STAT_BYTES = 2 * 1024 * 1024;
 const IMAGE_ATTACHMENT_TOKEN_ESTIMATE = 1000;
@@ -179,9 +181,10 @@ export function buildAgentContextDetail(
   const now = deps.now ?? Date.now;
   const ws = repo.workspace(agent.workspaceId);
   const wsPath = ws && !ws.unavailable ? ws.path : null;
-  const adoptionRaw: LibraryAdoption | null = repo.libraryAdoption(agent.id);
+  const { adoption: adoptionRaw, profileId } = libraryAccountSnapshot(repo, agent);
+  const address = profileId ? libraryProfileExecutor(agent.executor, profileId) : agent.executor;
   const settings = repo.librarySettings();
-  const effective = libraryCatalog.previewEffective(agent.workspaceId, agent.executor);
+  const effective = libraryCatalog.previewEffective(agent.workspaceId, address);
 
   const normalizedSnapshotInst = extractFrozenLibraryInstructions(adoptionRaw);
   const normalizedEffectiveInst = effective.instructions.trim();
@@ -360,7 +363,8 @@ export function buildAgentContextDetail(
     const entry = repo.libraryEntry(id);
     let approved = false;
     if (entry) {
-      const target = resolveLibraryTarget(entry, agent.workspaceId, agent.executor);
+      let target = resolveLibraryTarget(entry, agent.workspaceId, agent.executor);
+      if (!target.enabled && profileId) target = resolveLibraryTarget(entry, agent.workspaceId, address);
       if (target.enabled) {
         const { resource } = resolveEntryResource(repo, entry, target);
         approved = resource.kind === "hook" && sameLibraryHook(hook, resource);

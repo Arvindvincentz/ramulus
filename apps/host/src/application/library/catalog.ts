@@ -1,4 +1,5 @@
 // Unified Library + Builtin Catalog Service (Library entries take precedence over built-in packages).
+
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +16,7 @@ import {
   type LibraryMcp,
   type LibraryResource,
   libraryNativeHookEvent,
+  libraryProfileAddress,
   type ProfilePackage,
   resolveLibraryTarget,
   type SkillPackage,
@@ -27,6 +29,7 @@ import {
   type ProfileCatalog,
 } from "@ramulus/profile";
 import type { CommandStore } from "../ports.ts";
+import { appliedInstructionBody, instructionOffset } from "./native-sync/project-instructions.ts";
 
 const NATIVE_WORKSPACE_FILES_BY_EXECUTOR: Readonly<Record<string, readonly string[]>> = {
   claude: ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"],
@@ -144,6 +147,7 @@ export function resolveCompanionLibraryAdoption(input: {
     const globalEnabled = entry.targets.some(
       (t) =>
         t.workspaceId === null &&
+        !libraryProfileAddress(t.executor) &&
         (t.mode ?? "enable") === "enable" &&
         (t.executor === executor || entry.resource.kind !== "instruction"),
     );
@@ -316,7 +320,14 @@ export class LibraryCatalogService {
     const activeSetId = settings.activeInstructionSetId;
     const entries = this.#repo.library();
     const ws = this.#repo.workspace(workspaceId);
-    const applied = settings.nativeSync.enabled ? this.#repo.nativeApplied(executor) : [];
+    const account = libraryProfileAddress(executor);
+    const parent = account?.executor ?? executor;
+    const applied = settings.nativeSync.enabled && !account ? this.#repo.nativeApplied(executor) : [];
+    const globalBody = appliedInstructionBody(applied, activeSetId);
+    const projectBody =
+      settings.nativeSync.enabled && settings.nativeSync.projectSync && !account
+        ? appliedInstructionBody(this.#repo.nativeApplied(`ws:${workspaceId}:${executor}`), activeSetId)
+        : "";
     const appliedKeys = new Set(applied.map((r) => `${r.kind}:${r.entryKey}`));
     const deduplicatedByNativeSync: EffectiveLibraryPreview["deduplicatedByNativeSync"] = [];
     const instructionBlocks: EffectiveLibraryPreview["instructionBlocks"] = [];
@@ -410,39 +421,45 @@ export class LibraryCatalogService {
       }
     }
 
-    const activeInstrs: Array<{ entry: LibraryEntry; resource: LibraryInstruction; source: "global" | "workspace" }> =
-      [];
+    const activeInstrs: Array<{
+      entry: LibraryEntry;
+      revision: number;
+      resource: LibraryInstruction;
+      source: "global" | "workspace";
+    }> = [];
     const skills: EffectiveLibraryPreview["skills"] = [];
     const servers: EffectiveLibraryPreview["servers"] = [];
     const hooks: EffectiveLibraryPreview["hooks"] = [];
     const subagents: EffectiveLibraryPreview["subagents"] = [];
 
     for (const entry of entries) {
-      const target = resolveLibraryTarget(entry, workspaceId, executor);
+      const assigned = resolveLibraryTarget(entry, workspaceId, parent);
+      const target = account && !assigned.enabled ? resolveLibraryTarget(entry, workspaceId, executor) : assigned;
       if (!target.enabled) continue;
-      const { resource } = resolveEntryResource(this.#repo, entry, target);
+      const { resource, revision } = resolveEntryResource(this.#repo, entry, target);
+      const identity = { entryId: entry.id, revision };
       if (resource.kind === "instruction") {
         if ((resource.setId ?? "default") !== activeSetId) continue;
         activeInstrs.push({
           entry,
+          revision,
           resource,
           source: target.source === "global" ? "global" : "workspace",
         });
-        if (target.source === "global" && appliedKeys.has(`instruction:${activeSetId}`)) {
-          deduplicatedByNativeSync.push({ kind: "instruction", name: resource.name });
-        }
       } else if (resource.kind === "skill") {
         const routed =
           settings.skillRouter.enabled &&
           (resource.routerPolicy ?? "routed") !== "direct" &&
           !resource.disableModelInvocation;
-        skills.push({ name: resource.name, source: resource.source ?? "library", routed });
+        skills.push({ ...identity, name: resource.name, source: resource.source ?? "library", routed });
         if (target.source === "global" && appliedKeys.has(`skill:${resource.name}`)) {
           deduplicatedByNativeSync.push({ kind: "skill", name: resource.name });
         }
       } else if (resource.kind === "mcp") {
-        const routed = settings.mcpRouter.enabled && (resource.server.routerPolicy ?? "shared") !== "direct";
+        const routed =
+          assigned.enabled && settings.mcpRouter.enabled && (resource.server.routerPolicy ?? "shared") !== "direct";
         servers.push({
+          ...identity,
           name: resource.name,
           transport: resource.server.transport,
           routed,
@@ -452,15 +469,15 @@ export class LibraryCatalogService {
           deduplicatedByNativeSync.push({ kind: "mcp", name: resource.name });
         }
       } else if (resource.kind === "hook") {
-        const nativeEvent = libraryNativeHookEvent(executor, resource.event);
+        const nativeEvent = libraryNativeHookEvent(parent, resource.event);
         if (nativeEvent) {
-          hooks.push({ id: entry.id, name: resource.name, event: resource.event, nativeEvent });
+          hooks.push({ ...identity, id: entry.id, name: resource.name, event: resource.event, nativeEvent });
           if (target.source === "global" && appliedKeys.has(`hook:${entry.id}`)) {
             deduplicatedByNativeSync.push({ kind: "hook", name: resource.name });
           }
         }
       } else if (resource.kind === "profile" && resource.nativeSubagentEligible !== false) {
-        subagents.push({ name: resource.name, model: resource.model ?? null });
+        subagents.push({ ...identity, name: resource.name, model: resource.model ?? null });
         if (target.source === "global" && appliedKeys.has(`profile:${resource.name}`)) {
           deduplicatedByNativeSync.push({ kind: "profile", name: resource.name });
         }
@@ -471,10 +488,15 @@ export class LibraryCatalogService {
     const mergedParts: string[] = [];
     for (const item of activeInstrs) {
       const baseText = resolveInstructionText(item.resource);
-      const addendum = item.resource.executorAddenda?.[executor]?.trim();
+      const addendum = item.resource.executorAddenda?.[parent]?.trim();
       const text = addendum ? `${baseText.trim()}\n\n${addendum}` : baseText;
+      const body = item.source === "global" ? globalBody : projectBody;
+      if (instructionOffset(body, text.trim().replaceAll("\r\n", "\n")) !== -1)
+        deduplicatedByNativeSync.push({ kind: "instruction", name: item.resource.name });
       mergedParts.push(text);
       instructionBlocks.push({
+        entryId: item.entry.id,
+        revision: item.revision,
         source: item.source,
         label: item.resource.name,
         bytes: Buffer.byteLength(text, "utf8"),

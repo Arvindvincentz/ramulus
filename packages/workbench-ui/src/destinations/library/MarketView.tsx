@@ -17,20 +17,30 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
-import { ExecLogo, Icon } from "../../icons.tsx";
+import { Icon } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { copyClientText, openExternalUrl } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
 import { useUi } from "../../state/ui-store.ts";
 import { CloneProgressCard } from "../../ui/CloneProgressCard.tsx";
+import { Disclosure } from "../../ui/Disclosure.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
+import { usePanelVisible } from "../../ui/KeepAlivePanels.tsx";
 import { useOverlays } from "../../ui/overlays.tsx";
 import { ServiceBrandIcon } from "../../ui/ServiceBrandIcon.tsx";
 import { WizardDone, WizardOptionCard, WizardOptionGroup } from "../../ui/Wizard.tsx";
 import { formatCompactCount } from "./aggregate.ts";
 import { extractGitHubOwner, LibraryItemIcon } from "./LibraryItemIcon.tsx";
 import { SkillMarkdownDocument } from "./SkillFilesModal.tsx";
-import { EXECUTOR_NAMES, type NativeStatusSummary, useLibraryMutation, useTargetExecutors } from "./shared.tsx";
+import {
+  LibraryError,
+  LibraryScopeButton,
+  type NativeStatusSummary,
+  useLibraryMutation,
+  useLibraryScope,
+} from "./shared.tsx";
+import { TargetSelection, useLibraryEntries, useTargetCatalog } from "./TargetSelection.tsx";
+import { targetEligibility } from "./target-catalog.ts";
 
 type MarketKind = "skills" | "mcp" | "plugins";
 type SkillTab = "popular" | "trending" | "hot" | "official";
@@ -715,6 +725,9 @@ function SkillPreviewDialog({
   item,
   executors,
   initialTargets,
+  workspaceId,
+  scopeLabel,
+  nativeStatus,
   onInstall,
   onOpenInstalled,
   close,
@@ -722,6 +735,9 @@ function SkillPreviewDialog({
   item: MarketSkillItem;
   executors: readonly ExecutorId[];
   initialTargets: ReadonlySet<ExecutorId>;
+  workspaceId: string | null;
+  scopeLabel: string;
+  nativeStatus?: NativeStatusSummary["full"];
   onInstall: (item: MarketSkillItem, targets: ExecutorId[], resolvedSubpath?: string | null) => Promise<boolean>;
   onOpenInstalled: () => void;
   close: () => void;
@@ -765,15 +781,6 @@ function SkillPreviewDialog({
       });
     return () => ac.abort();
   }, [host.client, item.name, item.ref, item.repo, item.skillId, item.subpath]);
-
-  const toggleTarget = (ex: ExecutorId) => {
-    setTargets((prev) => {
-      const next = new Set(prev);
-      if (next.has(ex)) next.delete(ex);
-      else next.add(ex);
-      return next;
-    });
-  };
 
   const countLabel = formatCompactCount(item.installs);
   const linkUrl = preview?.homepage ?? item.homepage ?? `https://github.com/${item.repo}`;
@@ -826,24 +833,18 @@ function SkillPreviewDialog({
 
         {!item.installedEntryId ? (
           <div className="lib-skill-target-picker">
-            <span className="dim">{t("library.market.enableFor")}:</span>
-            <div className="lib-pill-checks">
-              {executors.map((ex) => {
-                const on = targets.has(ex);
-                return (
-                  <button
-                    key={ex}
-                    type="button"
-                    className={`lib-mini-pill${on ? " is-on" : ""}`}
-                    aria-pressed={on}
-                    onClick={() => toggleTarget(ex)}
-                  >
-                    <ExecLogo executor={ex} />
-                    <span>{EXECUTOR_NAMES[ex] ?? ex}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <span className="dim">
+              {scopeLabel} · {targets.size ? t("library.market.enableFor") : t("library.market.unassigned")}
+            </span>
+            <TargetSelection
+              workspaceId={workspaceId}
+              executors={executors}
+              nativeStatus={nativeStatus}
+              label={t("library.market.enableFor")}
+              selected={[...targets]}
+              onChange={(ids) => setTargets(new Set(ids))}
+              resource={{ kind: "skill" }}
+            />
           </div>
         ) : null}
 
@@ -915,6 +916,9 @@ function PluginPreviewDialog({
   item,
   executors,
   initialTargets,
+  workspaceId,
+  scopeLabel,
+  nativeStatus,
   onInstall,
   onOpenInstalled,
   close,
@@ -922,6 +926,9 @@ function PluginPreviewDialog({
   item: MarketPluginItem;
   executors: readonly ExecutorId[];
   initialTargets: ReadonlySet<ExecutorId>;
+  workspaceId: string | null;
+  scopeLabel: string;
+  nativeStatus?: NativeStatusSummary["full"];
   onInstall: (item: MarketPluginItem, targets: ExecutorId[]) => Promise<boolean>;
   onOpenInstalled: () => void;
   close: () => void;
@@ -931,15 +938,6 @@ function PluginPreviewDialog({
   const api = useShell();
   const [targets, setTargets] = useState<Set<ExecutorId>>(() => new Set(initialTargets));
   const [installing, setInstalling] = useState(false);
-
-  const toggleTarget = (ex: ExecutorId) => {
-    setTargets((prev) => {
-      const next = new Set(prev);
-      if (next.has(ex)) next.delete(ex);
-      else next.add(ex);
-      return next;
-    });
-  };
 
   const ghOwner = extractGitHubOwner(item.source);
   const linkUrl =
@@ -997,24 +995,15 @@ function PluginPreviewDialog({
 
         {!item.installed && executors.length > 0 ? (
           <div className="lib-skill-target-picker">
-            <span className="dim">{t("library.market.enableFor")}:</span>
-            <div className="lib-pill-checks">
-              {executors.map((ex) => {
-                const on = targets.has(ex);
-                return (
-                  <button
-                    key={ex}
-                    type="button"
-                    className={`lib-mini-pill${on ? " is-on" : ""}`}
-                    aria-pressed={on}
-                    onClick={() => toggleTarget(ex)}
-                  >
-                    <ExecLogo executor={ex} />
-                    <span>{EXECUTOR_NAMES[ex] ?? ex}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <span className="dim">{targets.size ? scopeLabel : t("library.market.pluginScope")}</span>
+            <TargetSelection
+              workspaceId={workspaceId}
+              executors={executors}
+              nativeStatus={nativeStatus}
+              label={t("library.market.enableFor")}
+              selected={[...targets]}
+              onChange={(ids) => setTargets(new Set(ids))}
+            />
           </div>
         ) : null}
       </div>
@@ -1040,7 +1029,7 @@ function PluginPreviewDialog({
           <button
             type="button"
             className="btn primary"
-            disabled={installing}
+            disabled={installing || targets.size === 0 || workspaceId !== null}
             onClick={async () => {
               setInstalling(true);
               try {
@@ -1066,6 +1055,9 @@ function McpSetupDialog({
   item,
   executors,
   initialTargets,
+  workspaceId,
+  scopeLabel,
+  nativeStatus,
   composioConnected = false,
   composioAppConnected = false,
   onInstall,
@@ -1076,6 +1068,9 @@ function McpSetupDialog({
   item: MarketMcpItem;
   executors: readonly ExecutorId[];
   initialTargets: ReadonlySet<ExecutorId>;
+  workspaceId: string | null;
+  scopeLabel: string;
+  nativeStatus?: NativeStatusSummary["full"];
   composioConnected?: boolean | undefined;
   composioAppConnected?: boolean | undefined;
   onInstall: (item: MarketMcpItem, server: LibraryMcp, targets: ExecutorId[]) => Promise<string | null>;
@@ -1211,15 +1206,6 @@ function McpSetupDialog({
       return { ...srv, bearerTokenEnv: r?.envVar || srv.bearerTokenEnv };
     }
     return srv;
-  };
-
-  const toggleTarget = (ex: ExecutorId) => {
-    setTargets((prev) => {
-      const next = new Set(prev);
-      if (next.has(ex)) next.delete(ex);
-      else next.add(ex);
-      return next;
-    });
   };
 
   const startOAuthForInstalled = useCallback(
@@ -1476,24 +1462,18 @@ function McpSetupDialog({
 
             {!installedEntryId ? (
               <div className="lib-skill-target-picker">
-                <span className="dim">{t("library.market.enableFor")}:</span>
-                <div className="lib-pill-checks">
-                  {executors.map((ex) => {
-                    const on = targets.has(ex);
-                    return (
-                      <button
-                        key={ex}
-                        type="button"
-                        className={`lib-mini-pill${on ? " is-on" : ""}`}
-                        aria-pressed={on}
-                        onClick={() => toggleTarget(ex)}
-                      >
-                        <ExecLogo executor={ex} />
-                        <span>{EXECUTOR_NAMES[ex] ?? ex}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <span className="dim">
+                  {scopeLabel} · {targets.size ? t("library.market.enableFor") : t("library.market.unassigned")}
+                </span>
+                <TargetSelection
+                  workspaceId={workspaceId}
+                  executors={executors}
+                  nativeStatus={nativeStatus}
+                  label={t("library.market.enableFor")}
+                  selected={[...targets]}
+                  onChange={(ids) => setTargets(new Set(ids))}
+                  resource={{ kind: "mcp", server: item.server }}
+                />
               </div>
             ) : null}
 
@@ -1717,58 +1697,114 @@ function McpSetupDialog({
  * - MCP: Official MCP Registry (cursor pagination) + curated first-party servers + Vault secret & OAuth wizard
  * - Plugins: Claude Code / Codex / Pi plugin marketplace + source probe
  */
-export function MarketView({
+type MarketProps = { nativeStatus: NativeStatusSummary | null; onAfterInstall: () => void };
+type DiscoveryKind = "skills" | "mcp";
+export function CategoryDiscovery({ kind, ...props }: MarketProps & { kind: DiscoveryKind }) {
+  const t = useT();
+  const visible = usePanelVisible();
+  const [open, setOpen] = useState(false);
+  const { client } = useHostStore();
+  if (kind === "skills" ? !client.librarySkillsMarket : !client.libraryMcpMarketPage && !client.libraryMcpMarket)
+    return null;
+  return (
+    <Disclosure
+      variant="section"
+      className="lib-found-section"
+      summary={t("library.market.discover")}
+      open={open}
+      onToggle={setOpen}
+    >
+      {open && visible ? <MarketView {...props} embedded={kind} /> : null}
+    </Disclosure>
+  );
+}
+
+export function MarketView(props: MarketProps & { embedded?: DiscoveryKind }) {
+  const filter = useUi((s) => s.filter["library:agentFilter"] || "");
+  const scope = useLibraryScope();
+  const requestedKind = useUi((s) => s.filter["library:marketKind"]);
+  const kind = props.embedded ?? (requestedKind === "plugins" || requestedKind === "mcp" ? requestedKind : "skills");
+  return (
+    <MarketContent
+      key={JSON.stringify([scope.scopeWorkspaceId, filter, kind])}
+      {...props}
+      kind={kind}
+      scope={scope}
+      filter={filter}
+    />
+  );
+}
+
+function MarketContent({
   nativeStatus,
   onAfterInstall,
-}: {
-  nativeStatus: NativeStatusSummary | null;
-  onAfterInstall: () => void;
+  embedded,
+  kind,
+  scope,
+  filter,
+}: MarketProps & {
+  embedded?: DiscoveryKind;
+  kind: MarketKind;
+  scope: ReturnType<typeof useLibraryScope>;
+  filter: string;
 }) {
   const t = useT();
   const locale = useLocale();
   const api = useShell();
   const host = useHostStore();
   const overlays = useOverlays();
-  const mutation = useLibraryMutation(null);
-  const installedLibrary = useHostTree((s) => s.library);
-
-  const requestedKind = useUi((s) => s.filter["library:marketKind"]);
-  const normalizeKind = (raw: string | undefined): MarketKind =>
-    raw === "skills" || raw === "mcp" || raw === "plugins" ? raw : "skills";
-  const [kind, setKind] = useState<MarketKind>(() => normalizeKind(requestedKind));
-
-  useEffect(() => {
-    if (requestedKind === "skills" || requestedKind === "mcp" || requestedKind === "plugins") {
-      setKind(requestedKind);
-    } else if (requestedKind === "connectors") {
-      setKind("skills");
-      api.ui.getState().set((s) => ({ filter: { ...s.filter, "library:marketKind": "skills" } }));
-    }
-  }, [api.ui, requestedKind]);
-
+  const visible = usePanelVisible();
+  const workspaceId = scope.scopeWorkspaceId;
+  const scopeLabel = scope.isGlobal ? t("library.scope.global") : (scope.workspace?.name ?? t("lib.selectWorkspace"));
+  const mutation = useLibraryMutation(workspaceId);
+  const installedLibrary = useLibraryEntries(workspaceId);
   const setMarketKind = (next: MarketKind) => {
-    setKind(next);
-    setQuery("");
-    setShowSourceBar(false);
-    setProbeResult(null);
-    setPluginProbe(null);
     api.ui.getState().set((s) => ({ filter: { ...s.filter, "library:marketKind": next } }));
   };
-
-  // Installed agent targets (pre-select installed agents for true 1-click install!)
-  const targetExecutors = useTargetExecutors(false, nativeStatus?.full);
-  const [selectedTargets, setSelectedTargets] = useState<Set<ExecutorId>>(() => new Set());
-  const [syncToCompanions, setSyncToCompanions] = useState(true);
-  const seededTargetsRef = useRef(false);
-  useEffect(() => {
-    if (seededTargetsRef.current || targetExecutors.length === 0) return;
-    seededTargetsRef.current = true;
-    setSelectedTargets(new Set(targetExecutors));
-  }, [targetExecutors]);
+  const targetCatalog = useTargetCatalog(nativeStatus?.full, workspaceId);
+  const targetExecutors = useMemo(() => Array.from(targetCatalog.keys()), [targetCatalog]);
+  const pluginScopeBlocked = kind === "plugins" && !scope.isGlobal;
+  const [chosen, setChosen] = useState<Set<ExecutorId> | null>(null);
+  const selectedTargets = useMemo(() => {
+    if (chosen) return chosen;
+    if (
+      !filter ||
+      pluginScopeBlocked ||
+      targetEligibility(
+        targetCatalog.get(filter),
+        kind === "skills" ? { kind: "skill" } : undefined,
+        workspaceId,
+        nativeStatus?.full,
+      )
+    )
+      return new Set<string>();
+    return new Set([filter]);
+  }, [chosen, filter, pluginScopeBlocked, targetCatalog, kind, workspaceId, nativeStatus?.full]);
+  const [syncToCompanions, setSyncToCompanions] = useState(false);
+  const reviewTargets = (ids: readonly ExecutorId[]) => {
+    if (
+      ids.some((id) =>
+        targetEligibility(
+          targetCatalog.get(id),
+          kind === "skills" ? { kind: "skill" } : undefined,
+          workspaceId,
+          nativeStatus?.full,
+        ),
+      )
+    ) {
+      api.overlays.toast(t("library.delivery.review"), { kind: "err" });
+      return false;
+    }
+    if (kind === "plugins" && (pluginScopeBlocked || !ids.length)) {
+      api.overlays.toast(t("library.market.pluginScope"), { kind: "info" });
+      return false;
+    }
+    return true;
+  };
 
   const bindInstalledToCompanions = useCallback(
     async (entryIds: readonly string[]) => {
-      if (!syncToCompanions || entryIds.length === 0) return;
+      if (!scope.isGlobal || !syncToCompanions || entryIds.length === 0) return;
       const existing = host.getState().companionDefaults?.libraryBindings ?? [];
       const next = [...existing];
       let changed = false;
@@ -1786,9 +1822,11 @@ export function MarketView({
         }
       }
       if (!changed) return;
-      await api.host.command("companion.defaults.update", { patch: { libraryBindings: next } }).catch(() => undefined);
+      await api.host
+        .command("companion.defaults.update", { patch: { libraryBindings: next } })
+        .catch((err: unknown) => api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" }));
     },
-    [api.host, host, syncToCompanions],
+    [api.host, api.overlays, host, scope.isGlobal, syncToCompanions],
   );
 
   const [query, setQuery] = useState("");
@@ -1796,7 +1834,7 @@ export function MarketView({
   const [skillCategory, setSkillCategory] = useState<(typeof SKILL_CATEGORIES)[number]>("all");
   const [skillPage, setSkillPage] = useState(0);
   const [skillItems, setSkillItems] = useState<MarketSkillItem[]>([]);
-  const [loadingSkills, setLoadingSkills] = useState(false);
+  const [loadingSkills, setLoadingSkills] = useState(kind === "skills");
   const [skillsError, setSkillsError] = useState<string | null>(null);
   const [hasMoreSkills, setHasMoreSkills] = useState(true);
 
@@ -1804,12 +1842,12 @@ export function MarketView({
   const [mcpCategory, setMcpCategory] = useState<(typeof MCP_CATEGORIES)[number]>("all");
   const [mcpItems, setMcpItems] = useState<MarketMcpItem[]>([]);
   const [mcpNextCursor, setMcpNextCursor] = useState<string | null>(null);
-  const [loadingMcp, setLoadingMcp] = useState(false);
+  const [loadingMcp, setLoadingMcp] = useState(kind === "mcp");
   const [mcpError, setMcpError] = useState<string | null>(null);
 
   const composioStatusRes = useHostResource<ComposioStatus>(
     host,
-    kind === "mcp" && host.client.libraryComposioStatus ? "library:composioStatus" : null,
+    visible && kind === "mcp" && host.client.libraryComposioStatus ? "library:composioStatus" : null,
     (signal) =>
       host.client.libraryComposioStatus
         ? host.client.libraryComposioStatus({ refresh: false, signal })
@@ -1900,7 +1938,10 @@ export function MarketView({
   // Fetch Skills Market
   const loadSkills = useCallback(
     async (q: string, tab: SkillTab, page: number, append: boolean, signal?: AbortSignal) => {
-      if (!host.client.librarySkillsMarket) return;
+      if (!host.client.librarySkillsMarket) {
+        setLoadingSkills(false);
+        return;
+      }
       setLoadingSkills(true);
       setSkillsError(null);
       try {
@@ -1924,7 +1965,7 @@ export function MarketView({
   );
 
   useEffect(() => {
-    if (kind !== "skills" || looksLikeRepoOrPathSource(query)) {
+    if (!visible || kind !== "skills" || (!embedded && looksLikeRepoOrPathSource(query))) {
       setLoadingSkills(false);
       return;
     }
@@ -1938,7 +1979,7 @@ export function MarketView({
       clearTimeout(timer);
       ac.abort();
     };
-  }, [kind, loadSkills, query, skillTab]);
+  }, [visible, embedded, kind, loadSkills, query, skillTab]);
 
   // Fetch MCP Market (paginated via libraryMcpMarketPage with fallback)
   const loadMcp = useCallback(
@@ -1973,7 +2014,7 @@ export function MarketView({
   );
 
   useEffect(() => {
-    if (kind !== "mcp" || isStrictMcpPaste(query)) {
+    if (!visible || kind !== "mcp" || isStrictMcpPaste(query)) {
       setLoadingMcp(false);
       return;
     }
@@ -1986,7 +2027,7 @@ export function MarketView({
       clearTimeout(timer);
       ac.abort();
     };
-  }, [kind, loadMcp, mcpView, query]);
+  }, [visible, kind, loadMcp, mcpView, query]);
 
   // Fetch Plugins Market
   const loadPluginsMarket = useCallback(
@@ -2009,26 +2050,24 @@ export function MarketView({
   );
 
   useEffect(() => {
-    if (kind !== "plugins") {
+    if (!visible || kind !== "plugins") {
       setLoadingPlugins(false);
       return;
     }
     const ac = new AbortController();
     void loadPluginsMarket(ac.signal);
     return () => ac.abort();
-  }, [kind, loadPluginsMarket]);
+  }, [visible, kind, loadPluginsMarket]);
 
   const toTargetPayload = (execs: readonly ExecutorId[]) =>
-    execs.length > 0
-      ? execs.map((executor) => ({ workspaceId: null as string | null, executor, mode: "enable" as const }))
-      : undefined;
+    execs.length > 0 ? execs.map((executor) => ({ workspaceId, executor, mode: "enable" as const })) : undefined;
 
   const installSkill = async (
     item: MarketSkillItem,
     execs: ExecutorId[],
     resolvedSubpath?: string | null,
   ): Promise<boolean> => {
-    if (!host.client.librarySkillsInstall) return false;
+    if (!host.client.librarySkillsInstall || !reviewTargets(execs)) return false;
     const opId = `gitcl-${newCommandId()}`;
     const ac = new AbortController();
     activeCloneAbortRef.current = ac;
@@ -2089,7 +2128,17 @@ export function MarketView({
     }
     if (!opts?.silent) setInstallingId(item.id);
     try {
-      const targets = toTargetPayload(execs);
+      const valid = execs.filter(
+        (id) => !targetEligibility(targetCatalog.get(id), parsed.data, workspaceId, nativeStatus?.full),
+      );
+      if (valid.length !== execs.length) {
+        if (!opts?.silent) {
+          api.overlays.toast(t("library.delivery.review"), { kind: "info" });
+          openMcpDetail(item);
+        }
+        return null;
+      }
+      const targets = toTargetPayload(valid);
       const ok = await mutation.perform({
         type: "library.add",
         commandId: newCommandId(),
@@ -2118,12 +2167,45 @@ export function MarketView({
     const targets = [...selectedTargets];
     const pending = quickMcpList.filter((item) => !installedMcpMap.has(item.name.toLowerCase()));
     if (pending.length === 0) return;
+    if (!reviewTargets(targets)) return;
+    if (
+      pending.some((item) =>
+        targets.some((id) =>
+          targetEligibility(
+            targetCatalog.get(id),
+            { kind: "mcp", server: item.server },
+            workspaceId,
+            nativeStatus?.full,
+          ),
+        ),
+      )
+    ) {
+      api.overlays.toast(t("library.delivery.review"), { kind: "err" });
+      return;
+    }
+    const names = targets.map((id) => targetCatalog.get(id)?.name ?? id);
+    if (
+      !(await overlays.confirm({
+        title: t("library.market.batchReview"),
+        body: [
+          scopeLabel,
+          names.length ? names.join(", ") : t("library.market.unassigned"),
+          syncToCompanions ? t("companion.scope.targetAllCompanions") : "",
+          ...pending.map((i) => i.name),
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        ok: t("library.market.mcpInstallAll", { count: pending.length }),
+      }))
+    )
+      return;
     setInstallingId("quick-all");
     let installedCount = 0;
     try {
       for (const item of pending) {
         const entryId = await installMcp(item, item.server, targets, { silent: true });
-        if (entryId) installedCount += 1;
+        if (!entryId) break;
+        installedCount += 1;
       }
       if (installedCount > 0) {
         api.overlays.toast(t("library.market.mcpInstalledAll", { count: installedCount }), { kind: "ok" });
@@ -2165,7 +2247,13 @@ export function MarketView({
   };
 
   const installProbedSkills = async () => {
-    if (!host.client.librarySkillsInstall || !probeResult || selectedSubpaths.size === 0) return;
+    if (
+      !host.client.librarySkillsInstall ||
+      !probeResult ||
+      selectedSubpaths.size === 0 ||
+      !reviewTargets([...selectedTargets])
+    )
+      return;
     const src = (sourceInput || query).trim();
     const opId = `gitcl-${newCommandId()}`;
     const ac = new AbortController();
@@ -2240,7 +2328,7 @@ export function MarketView({
   };
 
   const installPluginItem = async (item: MarketPluginItem, execs?: ExecutorId[]): Promise<boolean> => {
-    if (!host.client.libraryPluginsInstall) return false;
+    if (!host.client.libraryPluginsInstall || !reviewTargets(execs ?? [...selectedTargets])) return false;
     const opId = `gitcl-${newCommandId()}`;
     const ac = new AbortController();
     activeCloneAbortRef.current = ac;
@@ -2252,7 +2340,7 @@ export function MarketView({
       const res = await host.client.libraryPluginsInstall(
         {
           source: item.source,
-          ...(executors.length > 0 ? { executors } : {}),
+          executors,
           operationId: opId,
         },
         ac.signal,
@@ -2277,7 +2365,13 @@ export function MarketView({
   };
 
   const installProbedPlugins = async () => {
-    if (!host.client.libraryPluginsInstall || !pluginProbe || selectedPluginNames.size === 0) return;
+    if (
+      !host.client.libraryPluginsInstall ||
+      !pluginProbe ||
+      selectedPluginNames.size === 0 ||
+      !reviewTargets([...selectedTargets])
+    )
+      return;
     const src = (pluginSourceInput || query).trim();
     const opId = `gitcl-${newCommandId()}`;
     const ac = new AbortController();
@@ -2293,7 +2387,7 @@ export function MarketView({
         {
           source: src,
           names: [...selectedPluginNames],
-          ...(executors.length > 0 ? { executors } : {}),
+          executors,
           replaceExisting: true,
           operationId: opId,
         },
@@ -2334,7 +2428,10 @@ export function MarketView({
       (close) => (
         <SkillPreviewDialog
           item={{ ...item, installedEntryId: liveInstalledId }}
+          workspaceId={workspaceId}
+          scopeLabel={scopeLabel}
           executors={targetExecutors}
+          nativeStatus={nativeStatus?.full}
           initialTargets={selectedTargets}
           onInstall={installSkill}
           onOpenInstalled={() => jumpToSection("skills")}
@@ -2358,8 +2455,23 @@ export function MarketView({
       (close) => (
         <McpSetupDialog
           item={{ ...item, installedEntryId: liveInstalledId }}
+          workspaceId={workspaceId}
+          scopeLabel={scopeLabel}
           executors={targetExecutors}
-          initialTargets={selectedTargets}
+          nativeStatus={nativeStatus?.full}
+          initialTargets={
+            new Set(
+              [...selectedTargets].filter(
+                (id) =>
+                  !targetEligibility(
+                    targetCatalog.get(id),
+                    { kind: "mcp", server: item.server },
+                    workspaceId,
+                    nativeStatus?.full,
+                  ),
+              ),
+            )
+          }
           composioConnected={Boolean(composioStatus?.connected)}
           composioAppConnected={composioAppConnected}
           onInstall={installMcp}
@@ -2373,12 +2485,19 @@ export function MarketView({
   };
 
   const openPluginDetail = (item: MarketPluginItem) => {
+    if (pluginScopeBlocked && !item.installed) {
+      api.overlays.toast(t("library.market.pluginScope"), { kind: "info" });
+      return;
+    }
     const displayTitle = locale === "zh-CN" && item.titleZh ? item.titleZh : item.title;
     overlays.dialog(
       (close) => (
         <PluginPreviewDialog
           item={item}
+          workspaceId={workspaceId}
+          scopeLabel={scopeLabel}
           executors={targetExecutors}
+          nativeStatus={nativeStatus?.full}
           initialTargets={selectedTargets}
           onInstall={installPluginItem}
           onOpenInstalled={() => jumpToSection("plugins")}
@@ -2405,7 +2524,7 @@ export function MarketView({
       return;
     }
     if (kind === "mcp") {
-      if (quickMcpList.length > 1) {
+      if (quickMcpList.length > 1 && !installingId) {
         void installAllQuickMcp();
       } else if (quickMcpList.length === 1 && quickMcpList[0]) {
         openMcpDetail(quickMcpList[0]);
@@ -2445,49 +2564,125 @@ export function MarketView({
   }, [pluginFormatFilter, pluginItems, query, queryLooksLikeSource]);
 
   const renderTargetStrip = () =>
-    targetExecutors.length > 0 ? (
-      <div className="lib-mkt-targets">
-        <span className="dim">{t("library.market.enableFor")}</span>
-        <div className="lib-mkt-target-chips">
-          {targetExecutors.map((ex) => {
-            const on = selectedTargets.has(ex);
-            const agentLabel = EXECUTOR_NAMES[ex] ?? ex;
-            return (
-              <button
-                key={ex}
-                type="button"
-                className={`library-chip lib-mkt-chip${on ? " is-on" : ""}`}
-                aria-pressed={on}
-                aria-label={agentLabel}
-                title={agentLabel}
-                onClick={() =>
-                  setSelectedTargets((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(ex)) next.delete(ex);
-                    else next.add(ex);
-                    return next;
-                  })
-                }
-              >
-                <ExecLogo executor={ex} />
-              </button>
-            );
-          })}
-          {kind !== "plugins" ? (
-            <button
-              type="button"
-              className={`library-chip lib-mkt-chip${syncToCompanions ? " is-on" : ""}`}
-              aria-pressed={syncToCompanions}
-              aria-label={t("companion.scope.targetAllCompanions")}
-              title={t("companion.scope.targetAllCompanions")}
-              onClick={() => setSyncToCompanions((v) => !v)}
-            >
-              <Icon name="companion" cls="xs" />
-            </button>
-          ) : null}
-        </div>
+    pluginScopeBlocked ? (
+      <div className="notice" role="status">
+        {t("library.market.pluginScope")}{" "}
+        <button type="button" className="btn xs" onClick={() => scope.setScope("global")}>
+          {t("library.scope.global")}
+        </button>
       </div>
-    ) : null;
+    ) : (
+      <div className="lib-mkt-targets">
+        <LibraryScopeButton scope={scope} />
+        <span className="dim">
+          {selectedTargets.size
+            ? t("library.market.enableFor")
+            : kind === "plugins"
+              ? t("library.market.pluginScope")
+              : t("library.market.unassigned")}
+        </span>
+        {selectedTargets.size === 1 ? (
+          <strong className="lib-market-selected">{targetCatalog.get([...selectedTargets][0] ?? "")?.name}</strong>
+        ) : null}
+        <div className="lib-mkt-target-chips">
+          <TargetSelection
+            workspaceId={workspaceId}
+            executors={Array.from(new Set([...targetExecutors, ...selectedTargets]))}
+            nativeStatus={nativeStatus?.full}
+            label={t("library.market.enableFor")}
+            selected={[...selectedTargets]}
+            onChange={(ids) => setChosen(new Set(ids))}
+            resource={kind === "skills" ? { kind: "skill" } : undefined}
+          />
+        </div>
+        {scope.isGlobal && kind !== "plugins" ? (
+          <button
+            type="button"
+            className={`lib-mini-pill${syncToCompanions ? " is-on" : ""}`}
+            aria-pressed={syncToCompanions}
+            aria-label={t("companion.scope.targetAllCompanions")}
+            title={t("companion.scope.targetAllCompanions")}
+            onClick={() => setSyncToCompanions((v) => !v)}
+          >
+            <Icon name="companion" cls="xs" />
+            {t("companion.scope.targetAllCompanions")}
+          </button>
+        ) : null}
+      </div>
+    );
+
+  if (embedded) {
+    const skills = embedded === "skills";
+    const busy = skills ? loadingSkills : loadingMcp;
+    const error = skills ? skillsError : mcpError;
+    const label = [t("library.market.discover"), t(skills ? "library.section.skills" : "library.section.mcp")].join(
+      " · ",
+    );
+    const choices = skills ? visibleSkillItems : quickMcpList.length ? quickMcpList : visibleMcpItems;
+    const retry = () => (skills ? loadSkills(query.trim(), skillTab, 0, false) : loadMcp(query.trim(), mcpView));
+    return (
+      <div className="lib-market-page">
+        <LibraryError mutation={mutation} />
+        <div className="lib-mkt-search-wrap">
+          <div className="lib-mkt-search-bar">
+            <Icon name="search" cls="sm" />
+            <input
+              type="search"
+              className="lib-mkt-search-input"
+              aria-label={label}
+              placeholder={label}
+              value={query}
+              onChange={(e) => setQuery(e.currentTarget.value)}
+            />
+          </div>
+        </div>
+        {error ? (
+          <div className="notice err" role="alert">
+            {error}
+            <button className="btn xs" type="button" onClick={() => void retry()}>
+              {t("common.retry")}
+            </button>
+          </div>
+        ) : busy ? (
+          <p role="status" className="empty-note">
+            {t("library.loading")}
+          </p>
+        ) : choices.length ? (
+          <ul className="library-rows">
+            {choices.slice(0, 6).map((item) => {
+              const isMcp = "server" in item;
+              const installed =
+                item.installedEntryId || (isMcp ? installedMcpMap : installedSkillsMap).get(item.name.toLowerCase());
+              const name = isMcp ? (locale === "zh-CN" && item.titleZh) || item.title || item.name : item.name;
+              return (
+                <li key={item.id} className="lib-flat-row">
+                  <button
+                    type="button"
+                    className="lib-row-lead"
+                    onClick={() => (isMcp ? openMcpDetail(item) : openSkillDetail(item))}
+                  >
+                    <LibraryItemIcon kind={isMcp ? "mcp" : "skill"} name={item.name} size={32} />
+                    <span className="library-entry-copy lib-entry-grow">
+                      <strong>{name}</strong>
+                      <small>
+                        {(locale === "zh-CN" && item.descriptionZh) ||
+                          item.description ||
+                          (isMcp ? item.name : item.repo)}
+                      </small>
+                    </span>
+                    {installed ? <span className="orch-pill is-muted">{t("library.installedTag")}</span> : null}
+                    <Icon name="chev" cls="sm" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="empty-note">{t("library.noMatches")}</p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <section className="doc library-page lib-market-page">
@@ -2559,6 +2754,8 @@ export function MarketView({
         </div>
       </div>
 
+      <LibraryError mutation={mutation} />
+      <div className="lib-mkt-controls">{renderTargetStrip()}</div>
       {/* Unified Market Search Bar with Smart Paste across Skills, MCP, and Plugins */}
       <div className="lib-mkt-search-wrap">
         <div className="lib-mkt-search-bar">
@@ -2977,7 +3174,12 @@ export function MarketView({
                 <button
                   type="button"
                   className="btn sm primary"
-                  disabled={selectedPluginNames.size === 0 || installingId !== null}
+                  disabled={
+                    selectedPluginNames.size === 0 ||
+                    installingId !== null ||
+                    pluginScopeBlocked ||
+                    !selectedTargets.size
+                  }
                   onClick={() => void installProbedPlugins()}
                 >
                   {installingId === "plugin-probe" ? <span className="spin" /> : <Icon name="download" cls="xs" />}
@@ -3045,8 +3247,6 @@ export function MarketView({
               : null}
           </div>
         )}
-
-        {renderTargetStrip()}
       </div>
 
       {/* Category sub-pills for Skills */}
@@ -3378,7 +3578,10 @@ export function MarketView({
                           type="button"
                           className="btn xs lib-soft-btn"
                           disabled={installingId !== null}
-                          onClick={() => void installPluginItem(item)}
+                          onClick={() => {
+                            if (!selectedTargets.size) openPluginDetail(item);
+                            else void installPluginItem(item);
+                          }}
                         >
                           {busy ? <span className="spin" /> : <Icon name="download" cls="xs" />}
                           <span>{t("library.plugins.import")}</span>

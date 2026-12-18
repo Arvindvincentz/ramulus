@@ -1,0 +1,199 @@
+.lib-skill-group-head {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lib-skill-group-head .lib-group-toggle {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.lib-group-coverage {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lib-mixed-mark {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-round);
+  vertical-align: middle;
+}
+.lib-mixed-mark[data-state="mixed"] {
+  border-color: var(--brand-accent);
+  background: linear-gradient(90deg, var(--brand-accent) 50%, var(--raised) 50%);
+}
+.lib-mixed-mark[data-state="on"] {
+  background: var(--brand-accent);
+}
+.lib-fold-count,
+.lib-selection-targets {
+  color: var(--secondary);
+  font-size: var(--text-meta);
+}
+.lib-existing-groups,
+.lib-focused-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.lib-existing-groups {
+  overflow: auto;
+  max-height: 130px;
+  flex: none;
+  overscroll-behavior: contain;
+}
+.lib-existing-groups .btn[aria-pressed="true"] {
+  background: var(--selection);
+}
+.lib-scope-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  cursor: pointer;
+}
+.lib-scope-check span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: var(--text-meta);
+}
+.lib-scope-check small {
+  max-width: 38%;
+}
+.lib-select-cb:indeterminate::before {
+  background: var(--text);
+  border-color: var(--text);
+}
+.lib-select-cb:indeterminate::after {
+  opacity: 1;
+  transform: none;
+  inset: calc(50% - 1px) 25% auto;
+  width: 50%;
+  height: 2px;
+  border: 0;
+  background: var(--surface);
+}
+.lib-ac-panel .lib-ac-row[data-picked] .lib-ac-mark {
+  color: var(--surface);
+}
+.lib-bulk-set .lib-focused-actions .btn,
+.lib-bulk-bar .lib-bulk-count,
+.lib-existing-groups .btn {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse), (hover: none) {
+  .lib-scope-check,
+  .lib-existing-groups .btn,
+  .lib-skill-group-head .btn,
+  .lib-skill-group-head .ibtn {
+    min-height: 44px;
+  }
+}
+.lib-gallery-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  min-width: 44px;
+  cursor: pointer;
+}
+.library-page :is(.suite-card, .prof-card)[data-picked] {
+  background: var(--selection);
+  border-color: var(--brand-accent);
+}
+.library-page :is(.suite-card, .prof-card)[data-library-entry] {
+  scroll-margin-block-start: 120px;
+}
+@media (pointer: coarse), (hover: none) {
+  .lib-gallery-check {
+    min-height: 44px;
+  }
+}
+
+@container pane (max-width: 560px) {
+  .library-page .lib-skill-group-head {
+    flex-wrap: nowrap;
+    padding: 6px 10px;
+    gap: 4px;
+  }
+  .library-page .lib-skill-group-head .lib-group-toggle {
+    gap: 4px;
+    padding-inline: 4px;
+    margin-inline-start: 0;
+    overflow-wrap: anywhere;
+    flex: 1 1 108px;
+  }
+  .library-page .lib-skill-group-head .lib-group-toggle > strong {
+    min-width: 0;
+    white-space: normal;
+  }
+  .library-page .lib-skill-group-head .lib-group-coverage {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 56%;
+    text-wrap: balance;
+    min-height: 44px;
+    height: auto;
+    font-size: var(--text-meta);
+    white-space: normal;
+    line-height: 1.35;
+    text-align: start;
+    padding-inline: 8px;
+  }
+  .library-page .lib-skill-group-head > .ibtn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@container pane (max-width: 560px) {
+  .library-page .lib-skill-group-head .lib-group-toggle {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    align-content: center;
+    height: auto;
+  }
+  .library-page .lib-skill-group-head .lib-group-toggle > strong {
+    max-width: calc(100% - 20px);
+    text-wrap: balance;
+  }
+  .lib-mixed-mark {
+    flex: none;
+  }
+  .library-page .lib-chrome-right:has(.lib-select-start) .lib-ac-batch {
+    min-width: 0;
+    max-width: 36%;
+    height: auto;
+    min-height: 44px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  .library-page .lib-chrome-right .lib-select-start {
+    max-width: 22%;
+    min-width: 0;
+    height: auto;
+    overflow-wrap: anywhere;
+  }
+  .library-page .lib-chrome-right:has(.lib-select-start) .lib-ac-anchor {
+    flex: 1 1 72px;
+  }
+}
+@container pane (max-width: 560px) {
+  .library-page .lib-chrome-right .lib-ac-anchor .lib-ac-trigger:not([data-active]) {
+    height: auto;
+    min-height: 44px;
+  }
+  .library-page .lib-ac-anchor .lib-ac-trigger:not([data-active]) .ell {
+    white-space: normal;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+}

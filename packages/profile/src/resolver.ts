@@ -972,6 +972,7 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
     skills,
     servers,
     hooks: base.hooks,
+    ...(base.accountAdditions && !activeCompanionRole ? { accountAdditions: base.accountAdditions } : {}),
     ...(subagents.length ? { subagents } : {}),
     ...(input.skillRouter?.enabled
       ? {

@@ -1,4 +1,4 @@
-import { newCommandId } from "@ramulus/client";
+import { HostRequestError, newCommandId } from "@ramulus/client";
 import {
   type EffectiveLibraryPreview,
   type ExecutorId,
@@ -7,23 +7,26 @@ import {
   type LibraryEntry,
   LibraryResource,
 } from "@ramulus/core";
-import { type KeyboardEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { ExecLogo, Icon } from "../../icons.tsx";
 import { useWorkspaceFiles } from "../../model/workspace-files.ts";
-import { copyClientText } from "../../platform-io.ts";
 import { useFormTier, useShell } from "../../shell/context.ts";
+import { useUi } from "../../state/ui-store.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { useOverlays } from "../../ui/overlays.tsx";
 import { WizardSection, WizardToggleList, WizardToggleRow } from "../../ui/Wizard.tsx";
 import { fileKey } from "../../workbench/keys.ts";
 import { canonicalAssetSlug } from "./aggregate.ts";
+import { SetReview } from "./ConfigurationReview.tsx";
+import { EffectivePreviewButton, NativeFileReader, PreviewPending } from "./EffectivePreview.tsx";
+import { previewWrite } from "./effective-preview.ts";
+import { useInitialTargets } from "./InitialTargets.tsx";
 import { ProjectSyncSection } from "./ProjectSyncSection.tsx";
 import { SkillMarkdownDocument } from "./SkillFilesModal.tsx";
 import {
-  ALL_LIBRARY_EXECUTORS,
   EXECUTOR_NAMES,
   estimateTokens,
   LibraryError,
@@ -32,6 +35,7 @@ import {
   useLibraryScope,
   useLibrarySettings,
 } from "./shared.tsx";
+import { useLibraryEntries, useLibraryOwner, useTargetCatalog } from "./TargetSelection.tsx";
 
 export const EXPANDED_AGENT_FILES: ReadonlyArray<{
   path: string;
@@ -41,345 +45,87 @@ export const EXPANDED_AGENT_FILES: ReadonlyArray<{
   {
     path: "AGENTS.md",
     readers: [
-      "Codex",
-      "OpenCode",
-      "Pi",
-      "Grok Build",
-      "Goose",
-      "GitHub Copilot",
-      "Cline",
-      "Qoder",
-      "Oh My Pi",
-      "DeepSeek Harness",
-      "Kilo",
-      "Factory Droid",
-      "MiniMax Code",
-      "Devin",
-      "Gemini CLI",
-      "Antigravity",
-      "Ramulus",
+      "codex",
+      "opencode",
+      "pi",
+      "grok",
+      "goose",
+      "copilot",
+      "cline",
+      "qoder",
+      "omp",
+      "deepseek-harness",
+      "kilo",
+      "factory-droid",
+      "minimax-code",
+      "devin",
+      "gemini",
+      "agy",
+      "kimi",
+      "hermes",
+      "codebuddy",
+      "kiro",
     ],
     starter:
       "# AGENTS.md\n\n## Build & Test\n- Run tests before finishing.\n\n## Conventions\n- Keep changes minimal and well-typed.\n",
   },
   {
     path: "AGENTS.override.md",
-    readers: ["Codex", "Pi"],
+    readers: ["codex", "opencode", "pi", "kimi", "hermes"],
     starter: "# AGENTS.override.md\n\nLocal overrides that take precedence over AGENTS.md.\n",
   },
   {
     path: "CLAUDE.md",
-    readers: ["Claude Code", "Pi", "Grok Build", "Ramulus"],
+    readers: ["claude", "pi"],
     starter: "# CLAUDE.md\n\nProject context and working conventions for Claude Code.\n",
   },
   {
     path: "CLAUDE.local.md",
-    readers: ["Claude Code"],
+    readers: ["claude"],
     starter: "# CLAUDE.local.md\n\nPersonal, untracked Claude Code notes for this repository.\n",
   },
   {
     path: ".claude/CLAUDE.md",
-    readers: ["Claude Code"],
+    readers: ["claude"],
     starter: "# Claude Local Notes\n\nAdditional Claude Code instructions scoped to this repository.\n",
   },
   {
     path: "GEMINI.md",
-    readers: ["Gemini CLI", "Antigravity"],
+    readers: ["gemini", "agy"],
     starter: "# GEMINI.md\n\nProject guidelines for Gemini CLI and Antigravity.\n",
   },
   {
     path: ".goosehints",
-    readers: ["Goose"],
+    readers: ["goose"],
     starter: "# Goose Hints\n\nRepository guidance for Goose.\n",
   },
   {
     path: ".cursorrules",
-    readers: ["Grok Build"],
+    readers: ["grok"],
     starter: "# Grok Build / Cursor Rules\n\nLegacy compatibility coding conventions for Grok Build.\n",
   },
   {
     path: ".clinerules",
-    readers: ["Cline"],
+    readers: ["cline"],
     starter: "# Cline Rules\n\nProject rules and conventions for Cline.\n",
   },
   {
     path: ".github/copilot-instructions.md",
-    readers: ["GitHub Copilot"],
+    readers: ["copilot"],
     starter: "# GitHub Copilot Instructions\n\nRepository rules for GitHub Copilot.\n",
   },
 ];
 
-function rawExecId(id: string): string {
-  const sep = id.indexOf("~");
-  if (sep < 0) return id;
-  try {
-    return decodeURIComponent(id.slice(sep + 1));
-  } catch {
-    return id.slice(sep + 1);
-  }
-}
-
-function useInstalledSortedExecutors(): {
-  installed: readonly ExecutorId[];
-  rest: readonly ExecutorId[];
-  all: readonly ExecutorId[];
-} {
-  const hostExecutors = useHostTree((s) => s.executors);
-  return useMemo(() => {
-    const readySet = new Set<string>();
-    for (const ex of hostExecutors) {
-      if (ex.kind === "external" && ex.readiness.status === "ready") {
-        readySet.add(rawExecId(ex.id));
-      }
-    }
-    const installed: ExecutorId[] = [];
-    const rest: ExecutorId[] = [];
-    for (const ex of ALL_LIBRARY_EXECUTORS) {
-      if (readySet.has(ex)) installed.push(ex);
-      else rest.push(ex);
-    }
-    return { installed, rest, all: [...installed, ...rest] };
-  }, [hostExecutors]);
-}
-
-export function EffectivePreviewModal({
-  workspaceId,
-  initialExecutor = "claude",
-  close,
-}: {
-  workspaceId: string;
-  initialExecutor?: ExecutorId;
-  close: () => void;
-}) {
-  const t = useT();
-  const api = useShell();
+export function InstructionSetsBar({ guarded = false }: { guarded?: boolean }) {
+  const { owner, primary } = useLibraryOwner(useLibraryScope().scopeWorkspaceId);
   const host = useHostStore();
-  const { all: sortedExecutors } = useInstalledSortedExecutors();
-  const [executor, setExecutor] = useState<ExecutorId>(initialExecutor);
-  const [preview, setPreview] = useState<EffectiveLibraryPreview | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!host.client.libraryEffective) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    host.client
-      .libraryEffective(workspaceId, executor)
-      .then((res) => {
-        if (!cancelled) setPreview(res);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [host, workspaceId, executor]);
-
-  const totalTokens = useMemo(
-    () => (preview?.instructionBlocks ?? []).reduce((sum, b) => sum + b.tokens, 0),
-    [preview],
-  );
-
-  const fullPromptText = useMemo(() => (preview?.instructionBlocks ?? []).map((b) => b.text).join("\n\n"), [preview]);
-
-  const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
-    const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    if (tabs.length < 2) return;
-    const idx = tabs.indexOf(document.activeElement as HTMLButtonElement);
-    if (idx < 0) return;
-    e.preventDefault();
-    let nextIdx = idx;
-    if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
-    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
-    else if (e.key === "Home") nextIdx = 0;
-    else if (e.key === "End") nextIdx = tabs.length - 1;
-    const nextBtn = tabs[nextIdx];
-    nextBtn?.focus();
-    nextBtn?.click();
-  };
-
-  return (
-    <div className="lib-modal-shell">
-      <div className="lib-modal-scroll">
-        <div
-          className="lib-agent-strip"
-          role="tablist"
-          aria-label={t("library.effective.agentLabel")}
-          onKeyDown={onTabKeyDown}
-        >
-          {sortedExecutors.map((ex) => {
-            const active = executor === ex;
-            return (
-              <button
-                key={ex}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                tabIndex={active ? 0 : -1}
-                className={`lib-agent-pill${active ? " is-active" : ""}`}
-                onClick={() => setExecutor(ex)}
-              >
-                <ExecLogo executor={ex} />
-                <span>{EXECUTOR_NAMES[ex] ?? ex}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {loading ? <p className="empty-note">{t("library.loading")}</p> : null}
-        {error ? <div className="notice err">{error}</div> : null}
-
-        {preview && !loading ? (
-          <div className="lib-sync-stack">
-            <div className="lib-effective-summary">
-              <span className="orch-pill is-run num">{t("library.tokens", { count: totalTokens })}</span>
-              <span className="orch-chip">
-                {t("library.effective.setLabel", { id: preview.activeInstructionSetId })}
-              </span>
-              <span className="orch-chip num">{t("library.effective.skillsChip", { n: preview.skills.length })}</span>
-              <span className="orch-chip num">{t("library.effective.mcpChip", { n: preview.servers.length })}</span>
-              <span className="orch-chip num">{t("library.effective.hooksChip", { n: preview.hooks.length })}</span>
-              {preview.subagents.length > 0 ? (
-                <span className="orch-chip num">
-                  {t("library.effective.subagentsChip", { n: preview.subagents.length })}
-                </span>
-              ) : null}
-              {preview.deduplicatedByNativeSync.length > 0 ? (
-                <span className="orch-pill is-muted num">
-                  {t("library.effective.nativeSyncChip", { n: preview.deduplicatedByNativeSync.length })}
-                </span>
-              ) : null}
-            </div>
-
-            {preview.instructionBlocks.length === 0 ? (
-              <p className="empty-note">{t("library.noMatches")}</p>
-            ) : (
-              ((blocks) => {
-                const seen = new Map<string, number>();
-                return blocks.map((b) => {
-                  const base = `${b.source}:${b.label}`;
-                  const occ = (seen.get(base) ?? 0) + 1;
-                  seen.set(base, occ);
-                  const sourceLabel =
-                    b.source === "global_native_file"
-                      ? t("library.instr.source.global_native_file")
-                      : b.source === "native_file"
-                        ? t("library.instr.source.native_file")
-                        : b.source === "global"
-                          ? t("library.instr.source.global")
-                          : b.source === "workspace"
-                            ? t("library.instr.source.workspace")
-                            : b.source;
-                  return (
-                    <div key={`${base}#${occ}`} className="lib-template-card">
-                      <div className="lib-template-head">
-                        <span>
-                          <strong className="mono">{b.label}</strong>
-                          <span
-                            className={`orch-pill lib-inline-pill ${b.source === "global_native_file" ? "is-run" : "is-muted"}`}
-                          >
-                            {sourceLabel}
-                          </span>
-                        </span>
-                        <span className="dim num">{t("library.tokens", { count: b.tokens })}</span>
-                      </div>
-                      <pre className="lib-code-preview">{b.text}</pre>
-                    </div>
-                  );
-                });
-              })(preview.instructionBlocks)
-            )}
-
-            {preview.skills.length > 0 ? (
-              <div className="lib-effective-chips">
-                <span className="dim">{t("library.effective.skillsLabel")}</span>
-                {preview.skills.map((s) => (
-                  <span key={s.name} className="orch-chip mono">
-                    {s.name}
-                    {s.routed ? t("library.effective.routedSuffix") : ""}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-
-            {preview.servers.length > 0 ? (
-              <div className="lib-effective-chips">
-                <span className="dim">{t("library.effective.mcpLabel")}</span>
-                {preview.servers.map((m) => (
-                  <span key={m.name} className="orch-chip mono">
-                    {m.name} · {m.routed ? t("library.effective.routerLabel") : m.transport}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-
-            {preview.subagents.length > 0 ? (
-              <div className="lib-effective-chips">
-                <span className="dim">{t("library.effective.subagentsLabel")}</span>
-                {preview.subagents.map((sub) => (
-                  <span key={sub.name} className="orch-chip mono">
-                    {sub.name}
-                    {sub.model ? ` · ${sub.model}` : ""}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-      <div className="dlg-f">
-        <button
-          type="button"
-          className="btn ghost"
-          disabled={!fullPromptText}
-          onClick={() =>
-            void copyClientText(fullPromptText, api.platform).then((ok) => {
-              if (ok) api.overlays.toast(t("set.copied"), { kind: "ok" });
-            })
-          }
-        >
-          <Icon name="copy" cls="xs" />
-          <span>{t("common.copy")}</span>
-        </button>
-        <span className="sp" />
-        <button type="button" className="btn primary" onClick={close}>
-          {t("wizard.done")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-export function InstructionSetsBar({
-  onPreviewEffective,
-  forceOpen,
-  onForceOpenHandled,
-}: {
-  onPreviewEffective: () => void;
-  forceOpen?: boolean | undefined;
-  onForceOpenHandled?: (() => void) | undefined;
-}) {
+  const entries = useLibraryEntries(null);
   const t = useT();
   const overlays = useOverlays();
   const settings = useLibrarySettings();
-  const scope = useLibraryScope();
   const mutation = useLibraryMutation(null);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
-
-  useEffect(() => {
-    if (forceOpen) {
-      setAdding(true);
-      onForceOpenHandled?.();
-    }
-  }, [forceOpen, onForceOpenHandled]);
 
   const sets = settings.instructionSets;
   const activeId = settings.activeInstructionSetId;
@@ -387,12 +133,16 @@ export function InstructionSetsBar({
 
   const switchSet = (setId: string) => {
     if (setId === activeId) return;
-    void mutation.perform({
-      type: "library.settings.update",
-      commandId: newCommandId(),
-      settings: { ...settings, activeInstructionSetId: setId },
+    if (!guarded) {
+      overlays.toast(t("library.config.upgrade"), { kind: "info" });
+      return;
+    }
+    overlays.dialog((close) => <SetReview setId={setId} close={close} />, {
+      title: t("library.config.switch"),
+      cls: "wide lib-config-dialog",
     });
   };
+  if (owner !== primary) return null;
 
   const createSet = async () => {
     const label = newName.trim();
@@ -411,10 +161,11 @@ export function InstructionSetsBar({
     const ok = await mutation.perform({
       type: "library.settings.update",
       commandId: newCommandId(),
+      ...(guarded ? { expectedActiveSetId: activeId } : {}),
       settings: {
         ...settings,
         instructionSets: [...sets, { id, name: label }],
-        activeInstructionSetId: id,
+        activeInstructionSetId: activeId,
       },
     });
     if (ok) {
@@ -423,44 +174,69 @@ export function InstructionSetsBar({
     }
   };
 
-  const deleteActiveSet = async () => {
-    if (activeId === "default") return;
-    const cur = sets.find((s) => s.id === activeId);
-    const ok = await overlays.confirm({
-      title: t("common.delete"),
-      body: cur?.name ?? activeId,
-      danger: true,
-    });
-    if (!ok) return;
-    const nextSets = sets.filter((s) => s.id !== activeId);
-    await mutation.perform({
-      type: "library.settings.update",
-      commandId: newCommandId(),
-      settings: {
-        ...settings,
-        instructionSets: nextSets,
-        activeInstructionSetId: nextSets[0]?.id ?? "default",
-      },
-    });
+  const deleteEmptySet = async (id: string, label: string) => {
+    if (
+      activeId === id ||
+      id === "default" ||
+      entries.some((e) => e.resource.kind === "instruction" && e.resource.setId === id)
+    )
+      return;
+    if (!guarded) return;
+    const before = host.getState().host;
+    if (await overlays.confirm({ title: t("common.delete"), body: label, danger: true })) {
+      const current = host.getState();
+      if (
+        current.host?.id !== before?.id ||
+        current.host?.dataEpoch !== before?.dataEpoch ||
+        current.librarySettings?.activeInstructionSetId !== activeId ||
+        current.library.some((e) => e.resource.kind === "instruction" && e.resource.setId === id)
+      ) {
+        overlays.toast(t("library.bulk.reviewAgain"), { kind: "err" });
+        return;
+      }
+      await mutation.perform({
+        type: "library.settings.update",
+        commandId: newCommandId(),
+        removeEmptySetId: id,
+        expectedActiveSetId: activeId,
+        settings: { ...settings, instructionSets: sets.filter((s) => s.id !== id) },
+      });
+    }
   };
 
   return (
     <div className={`lib-sets-bar${compact ? " is-compact" : ""}`}>
       <div className="lib-sets-pills">
-        {sets.length > 1 ? (
+        {sets.length ? (
           <>
             <span className="dim">{t("library.instr.sets")}:</span>
             {sets.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                aria-pressed={s.id === activeId}
-                className={`lib-set-pill${s.id === activeId ? " is-active" : ""}`}
-                disabled={mutation.locked}
-                onClick={() => switchSet(s.id)}
-              >
-                {s.name}
-              </button>
+              <span className="lib-set-pair" key={s.id}>
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-pressed={s.id === activeId}
+                  className={`lib-set-pill${s.id === activeId ? " is-active" : ""}`}
+                  disabled={mutation.locked}
+                  onClick={() => switchSet(s.id)}
+                >
+                  {s.name}
+                </button>
+                {guarded &&
+                s.id !== "default" &&
+                s.id !== activeId &&
+                !entries.some((e) => e.resource.kind === "instruction" && e.resource.setId === s.id) ? (
+                  <button
+                    type="button"
+                    className="ibtn sm"
+                    disabled={mutation.locked}
+                    aria-label={[t("common.delete"), s.name].join(" · ")}
+                    onClick={() => void deleteEmptySet(s.id, s.name)}
+                  >
+                    <Icon name="trash" cls="xs" />
+                  </button>
+                ) : null}
+              </span>
             ))}
           </>
         ) : null}
@@ -500,25 +276,7 @@ export function InstructionSetsBar({
             <span>{t("library.instr.newSet")}</span>
           </button>
         )}
-        {sets.length > 1 && activeId !== "default" ? (
-          <button
-            type="button"
-            className="ibtn sm"
-            title={t("common.delete")}
-            aria-label={t("common.delete")}
-            onClick={() => void deleteActiveSet()}
-          >
-            <Icon name="trash" cls="xs" />
-          </button>
-        ) : null}
       </div>
-
-      {scope.workspace ? (
-        <button type="button" className="btn xs" onClick={onPreviewEffective}>
-          <Icon name="read" cls="xs" />
-          <span>{t("library.instr.previewEffective")}</span>
-        </button>
-      ) : null}
     </div>
   );
 }
@@ -534,7 +292,8 @@ export function InstructionEditorModal({ entry, close }: { entry?: LibraryEntry 
   const api = useShell();
   const overlays = useOverlays();
   const settings = useLibrarySettings();
-  const mutation = useLibraryMutation(null);
+  const initial = useInitialTargets({ kind: "instruction" });
+  const mutation = useLibraryMutation(initial.workspaceId);
   const existing = entry?.resource.kind === "instruction" ? entry.resource : null;
   const bodyFieldId = useId();
 
@@ -558,10 +317,19 @@ export function InstructionEditorModal({ entry, close }: { entry?: LibraryEntry 
 
   const tokens = useMemo(() => estimateTokens(text), [text]);
   const usedAddendumExecutors = useMemo(() => new Set(addenda.map((row) => row.executor)), [addenda]);
-  const nextAvailableExecutor = useMemo(
-    () => ALL_LIBRARY_EXECUTORS.find((ex) => !usedAddendumExecutors.has(ex)) ?? null,
-    [usedAddendumExecutors],
+  const addendumExecutors = useMemo(
+    () =>
+      Array.from(initial.catalog.values())
+        .filter(
+          (agent) =>
+            !agent.profile &&
+            agent.id.length <= 64 &&
+            (agent.launch || agent.native?.supportedKinds.includes("instruction")),
+        )
+        .map((agent) => agent.id),
+    [initial.catalog],
   );
+  const nextAvailableExecutor = addendumExecutors.find((ex) => !usedAddendumExecutors.has(ex)) ?? null;
   const hasMultipleSets = settings.instructionSets.length > 1;
 
   const submit = async () => {
@@ -583,6 +351,7 @@ export function InstructionEditorModal({ entry, close }: { entry?: LibraryEntry 
       setValidation(t("library.invalid.instruction"));
       return;
     }
+    if (!entry && initial.invalid) return;
     setValidation(null);
     const commandId = newCommandId();
     const saved = await mutation.perform(
@@ -600,6 +369,7 @@ export function InstructionEditorModal({ entry, close }: { entry?: LibraryEntry 
         : {
             type: "library.add",
             commandId,
+            targets: initial.targets,
             resource: parsed.data,
             ...(note.trim() ? { note: note.trim() } : {}),
             ...(localOnly ? { localOnly: true } : {}),
@@ -663,8 +433,9 @@ export function InstructionEditorModal({ entry, close }: { entry?: LibraryEntry 
             </div>
           </div>
 
+          {!entry && initial.field(mutation.locked)}
           <div className="field">
-            <div className="lib-subhead">
+            <div className="lib-content-label">
               <label htmlFor={bodyFieldId} className="lbl">
                 {t("library.instructionBody")}
               </label>
@@ -771,9 +542,10 @@ export function InstructionEditorModal({ entry, close }: { entry?: LibraryEntry 
             <div className="lib-sync-stack">
               <span className="help">{t("library.instr.addendaHelp")}</span>
               {addenda.map((row) => {
-                const availableOptions = ALL_LIBRARY_EXECUTORS.filter(
-                  (ex) => ex === row.executor || !usedAddendumExecutors.has(ex),
-                );
+                const availableOptions = [
+                  row.executor,
+                  ...addendumExecutors.filter((ex) => !usedAddendumExecutors.has(ex)),
+                ];
                 return (
                   <div key={row.id} className="lib-ref-row">
                     <div className="lib-ref-head">
@@ -789,7 +561,7 @@ export function InstructionEditorModal({ entry, close }: { entry?: LibraryEntry 
                       >
                         {availableOptions.map((ex) => (
                           <option key={ex} value={ex}>
-                            {EXECUTOR_NAMES[ex] ?? ex}
+                            {initial.catalog.get(ex)?.name ?? EXECUTOR_NAMES[ex] ?? ex}
                           </option>
                         ))}
                       </select>
@@ -894,6 +666,7 @@ export function AgentFilesSection({
   const isMobile = useFormTier() === "mobile";
   const workspace = scope.workspace;
   const workspaceId = workspace?.id ?? null;
+  const previewAgent = useUi((s) => s.filter["library:agentFilter"] || undefined);
   const mode: "workspace" | "global" = scope.isGlobal ? "global" : "workspace";
   const wsFiles = useWorkspaceFiles(workspaceId, mode === "workspace" && Boolean(workspaceId));
 
@@ -923,6 +696,7 @@ export function AgentFilesSection({
     }
   }, [mode, refreshGlobalFiles]);
 
+  const fileAgents = useTargetCatalog(nativeStatus?.full, workspaceId);
   const allEntries = wsFiles.files ?? [];
   const loading =
     mode === "workspace" && Boolean(workspaceId) && wsFiles.files === null && !wsFiles.error && wsFiles.live;
@@ -937,9 +711,16 @@ export function AgentFilesSection({
             ? allEntries.find((e) => e.kind === "file" && !e.path.includes("/") && e.name.toLowerCase() === lower)
             : null) ??
           null;
-        return { ...spec, entry: match };
+        return {
+          ...spec,
+          entry: match,
+          readers: spec.readers.flatMap((id) => {
+            const agent = fileAgents.get(id);
+            return agent ? [agent.name] : [];
+          }),
+        };
       }),
-    [allEntries],
+    [allEntries, fileAgents],
   );
 
   const existing = found.filter((f) => f.entry !== null);
@@ -1115,13 +896,18 @@ export function AgentFilesSection({
 
   const openWriteBlockDialog = (filePath: string) => {
     if (!workspace || !host.client.libraryAgentFilesWriteBlock) return;
-    const defaultExec = inferExecutorForFile(filePath);
+    const matching = EXPANDED_AGENT_FILES.find((item) => item.path === filePath)?.readers ?? [];
+    const defaultExec =
+      previewAgent && matching.includes(previewAgent) && fileAgents.get(previewAgent)?.installed
+        ? previewAgent
+        : matching.find((id) => fileAgents.get(id)?.installed);
     overlays.dialog(
       (close) => (
         <WriteBlockModal
           workspaceId={workspace.id}
           filePath={filePath}
           initialExecutor={defaultExec}
+          exists={existing.some((f) => f.path === filePath)}
           onDone={() => {
             if (host.invalidateWorkspaceFiles) host.invalidateWorkspaceFiles(workspace.id);
             else void wsFiles.retry();
@@ -1185,20 +971,39 @@ export function AgentFilesSection({
           <h1>{title}</h1>
           {headerSwitch}
         </div>
-        <button
-          type="button"
-          className={`lib-sync-pill${nativeStatus?.conflicts ? " is-warn" : nativeStatus?.enabled ? " is-on" : ""}`}
-          onClick={() => onOpenNativeSync("sync")}
-        >
-          <span className="lib-sync-dot" aria-hidden="true" />
-          <span>
-            {nativeStatus?.conflicts
-              ? t("library.nativeSync.pillConflicts", { count: nativeStatus.conflicts })
-              : nativeStatus?.enabled
-                ? t("library.syncShort")
-                : t("library.wysiwyg.paused")}
-          </span>
-        </button>
+        <div className="acts">
+          {workspaceId ? (
+            <EffectivePreviewButton
+              workspaceId={workspaceId}
+              initialSection="files"
+              focusedExecutor={previewAgent}
+              nativeStatus={nativeStatus?.full}
+            />
+          ) : null}
+          <button
+            className="ibtn lib-more-btn"
+            type="button"
+            aria-label={t("common.more")}
+            aria-haspopup="menu"
+            onClick={(e) =>
+              overlays.menu(
+                e.currentTarget,
+                [
+                  { icon: "sliders", label: t("library.nativeSync.title"), run: () => onOpenNativeSync("sync") },
+                  {
+                    icon: "history",
+                    label: t("library.nativeSync.tab.conflicts"),
+                    run: () => onOpenNativeSync("conflicts"),
+                    ...(nativeStatus?.conflicts ? { r: String(nativeStatus.conflicts) } : {}),
+                  },
+                ],
+                { align: "end" },
+              )
+            }
+          >
+            <Icon name="more" cls="sm" />
+          </button>
+        </div>
       </div>
 
       <div className="lib-files-toolbar">
@@ -1489,17 +1294,8 @@ export function AgentFilesSection({
                       <span className="library-entry-copy">
                         <strong className="mono lib-entry-title-wrap">
                           <span>{spec.path}</span>
-                          {spec.readers.slice(0, 3).map((r) => (
-                            <span key={r} className="orch-pill is-muted lib-inline-pill">
-                              {r}
-                            </span>
-                          ))}
-                          {spec.readers.length > 3 ? (
-                            <span className="orch-pill is-muted lib-inline-pill num" title={spec.readers.join(", ")}>
-                              +{spec.readers.length - 3}
-                            </span>
-                          ) : null}
                         </strong>
+                        <span className="lib-file-readers">{spec.readers.join(", ")}</span>
                         <small>
                           {workspace?.path}/{entryPath}
                           {spec.entry?.size != null ? ` · ${spec.entry.size} B` : ""}
@@ -1566,12 +1362,8 @@ export function AgentFilesSection({
                     <div key={spec.path} className="lib-mini-card">
                       <div className="orch-title-row">
                         <strong className="mono">{spec.path}</strong>
-                        <span className="dim" title={spec.readers.join(", ")}>
-                          {spec.readers.length > 4
-                            ? `${spec.readers.slice(0, 3).join(", ")} +${spec.readers.length - 3}`
-                            : spec.readers.join(", ")}
-                        </span>
                       </div>
+                      <span className="lib-file-readers">{spec.readers.join(", ")}</span>
                       <div className="acts lib-card-acts">
                         <button
                           type="button"
@@ -1803,7 +1595,57 @@ function GlobalFileEditorModal({
   );
 }
 
+function useWritePreview(workspaceId: string, file: string, executor: ExecutorId | undefined) {
+  const host = useHostStore(),
+    t = useT();
+  const [epoch, setEpoch] = useState(0);
+  const key = useMemo(() => ({ workspaceId, file, executor, epoch }), [workspaceId, file, executor, epoch]);
+  const [response, setResponse] = useState<{
+    key: typeof key;
+    data?: EffectiveLibraryPreview;
+    version?: string;
+    local?: boolean;
+    error?: string;
+  }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    // Do not start a disk read for a selection discarded in the same render cycle.
+    queueMicrotask(() => {
+      if (controller.signal.aborted || !key.executor || !host.client.libraryAgentFilesPreviewBlock) return;
+      host.client
+        .libraryAgentFilesPreviewBlock(key.workspaceId, { file: key.file, executor: key.executor }, controller.signal)
+        .then(({ preview, version, local }) => {
+          if (!controller.signal.aborted) setResponse({ key, data: preview, version, local });
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted)
+            setResponse({
+              key,
+              error:
+                error instanceof HostRequestError && error.status === 404
+                  ? t("library.assets.upgrade")
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
+            });
+        });
+    });
+    return () => controller.abort();
+  }, [host, key, t]);
+  const current = response?.key === key ? response : undefined;
+  const error = !host.client.libraryAgentFilesPreviewBlock ? t("library.assets.upgrade") : current?.error;
+  return {
+    data: current?.data,
+    version: current?.version,
+    local: current?.local,
+    loading: !current && !error,
+    error,
+    refresh: () => setEpoch((n) => n + 1),
+  };
+}
+
 function WriteBlockModal({
+  exists,
   workspaceId,
   filePath,
   initialExecutor,
@@ -1812,42 +1654,54 @@ function WriteBlockModal({
 }: {
   workspaceId: string;
   filePath: string;
-  initialExecutor: ExecutorId;
+  initialExecutor: ExecutorId | undefined;
+  exists: boolean;
   onDone: () => void;
   close: () => void;
 }) {
   const t = useT();
   const api = useShell();
   const host = useHostStore();
-  const { installed, rest } = useInstalledSortedExecutors();
-  const [executor, setExecutor] = useState<ExecutorId>(initialExecutor);
-  const [gitExclude, setGitExclude] = useState(true);
+  const catalog = useTargetCatalog(null, workspaceId);
+  const [executor, setExecutor] = useState(initialExecutor);
+  const selected = executor ? catalog.get(executor) : undefined;
+  const request = useWritePreview(workspaceId, filePath, selected?.installed ? selected.id : undefined);
+  const content = request.data?.instructions;
+  const comparison = useMemo(
+    () => (request.data ? previewWrite(request.data, filePath) : null),
+    [filePath, request.data],
+  );
+  const ready = !!request.version && !!selected?.installed && !!content?.trim();
+  const [gitExclude, setGitExclude] = useState(!exists);
   const [busy, setBusy] = useState(false);
 
-  const primaryAgents = useMemo(() => {
-    const base = installed.length > 0 ? [...installed] : ALL_LIBRARY_EXECUTORS.slice(0, 6);
-    if (!base.includes(executor)) base.unshift(executor);
-    return base;
-  }, [executor, installed]);
-
-  const otherAgents = useMemo(
-    () => (installed.length > 0 ? rest : ALL_LIBRARY_EXECUTORS.slice(6)).filter((ex) => !primaryAgents.includes(ex)),
-    [installed.length, primaryAgents, rest],
-  );
-
   const run = async () => {
-    if (!host.client.libraryAgentFilesWriteBlock) return;
+    if (
+      !host.client.libraryAgentFilesWriteBlock ||
+      !ready ||
+      !selected ||
+      comparison?.state === "unknown" ||
+      !request.version ||
+      busy
+    )
+      return;
     setBusy(true);
     try {
-      const res = await host.client.libraryAgentFilesWriteBlock(workspaceId, {
+      await host.client.libraryAgentFilesWriteBlock(workspaceId, {
         file: filePath,
-        executor,
+        executor: selected.id,
+        version: request.version,
         addToGitExclude: gitExclude,
       });
-      api.overlays.toast(`${res.path} (${res.bytes} B)`, { kind: "ok" });
+      api.overlays.toast(t("library.files.globalSaved", { path: filePath }), { kind: "ok" });
       onDone();
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (err instanceof HostRequestError && err.code === "preview_changed") {
+        request.refresh();
+        api.overlays.toast(t("library.files.stalePreview"), { kind: "err" });
+      } else if (err instanceof HostRequestError && err.code === "backup_failed") {
+        api.overlays.toast(t("library.files.backupFailed"), { kind: "err" });
+      } else api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
     } finally {
       setBusy(false);
     }
@@ -1856,72 +1710,72 @@ function WriteBlockModal({
   return (
     <div className="library-editor">
       <div className="library-editor-body">
-        <p className="dlg-confirm-copy">
-          {t("library.files.writeBlockBody", {
-            file: filePath,
-            agent: EXECUTOR_NAMES[executor] ?? executor,
-          })}
-        </p>
         <div className="field lib-writeblock-agents">
           <span className="lbl">{t("library.effective.agentLabel")}</span>
           <fieldset className="lib-agent-picker-grid" aria-label={t("library.effective.agentLabel")}>
-            {primaryAgents.map((ex) => {
-              const active = executor === ex;
-              return (
-                <button
-                  key={ex}
-                  type="button"
-                  aria-pressed={active}
-                  className={`lib-agent-pill${active ? " is-active" : ""}`}
-                  onClick={() => setExecutor(ex)}
-                >
-                  <ExecLogo executor={ex} />
-                  <span>{EXECUTOR_NAMES[ex] ?? ex}</span>
-                </button>
-              );
-            })}
+            {[...catalog.values()].map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                disabled={busy || !a.installed}
+                aria-pressed={a.id === executor}
+                className={a.id === executor ? "lib-agent-pill is-active" : "lib-agent-pill"}
+                onClick={() => setExecutor(a.id)}
+              >
+                <ExecLogo executor={a.logo} />
+                <span>{a.name}</span>
+                {!a.installed ? <span>{t("set.agents.notInstalled")}</span> : null}
+              </button>
+            ))}
           </fieldset>
-          {otherAgents.length > 0 ? (
-            <Disclosure
-              variant="pill"
-              className="lib-writeblock-more"
-              summary={t("library.moreAgents", { count: otherAgents.length })}
-            >
-              <fieldset className="lib-agent-picker-grid" aria-label={t("library.effective.agentLabel")}>
-                {otherAgents.map((ex) => {
-                  const active = executor === ex;
-                  return (
-                    <button
-                      key={ex}
-                      type="button"
-                      aria-pressed={active}
-                      className={`lib-agent-pill${active ? " is-active" : ""}`}
-                      onClick={() => setExecutor(ex)}
-                    >
-                      <ExecLogo executor={ex} />
-                      <span>{EXECUTOR_NAMES[ex] ?? ex}</span>
-                    </button>
-                  );
-                })}
-              </fieldset>
-            </Disclosure>
-          ) : null}
         </div>
-        <WizardToggleList cls="lib-editor-toggles">
-          <WizardToggleRow
-            title={t("library.files.gitExclude")}
-            checked={gitExclude}
-            disabled={busy}
-            onChange={setGitExclude}
-          />
-        </WizardToggleList>
+        {!selected?.installed ? (
+          <p className="empty-note">{t(catalog.size ? "composer.exec.selectTitle" : "library.byAgent.noAgents")}</p>
+        ) : !request.data ? (
+          <PreviewPending request={request} />
+        ) : !ready ? (
+          <p className="empty-note">{t("library.preview.noInstructions", { agent: selected.name })}</p>
+        ) : (
+          <>
+            <p className="dlg-confirm-copy">
+              {t("library.files.writeBlockBody", { file: filePath, agent: selected.name })}
+            </p>
+            {request.local ? (
+              <p className="notice" role="status">
+                {t("library.files.writeLocal")}
+              </p>
+            ) : null}
+            {comparison ? (
+              <NativeFileReader item={comparison} proposed />
+            ) : (
+              <pre className="lib-code-preview lib-write-preview" dir="auto">
+                {content}
+              </pre>
+            )}
+          </>
+        )}
+        {request.data && !comparison ? (
+          <WizardToggleList cls="lib-editor-toggles">
+            <WizardToggleRow
+              title={t("library.files.gitExclude")}
+              checked={gitExclude}
+              disabled={busy}
+              onChange={setGitExclude}
+            />
+          </WizardToggleList>
+        ) : null}
       </div>
       <div className="dlg-f">
         <span className="sp" />
         <button type="button" className="btn" onClick={close} disabled={busy}>
           {t("common.cancel")}
         </button>
-        <button type="button" className="btn primary" disabled={busy} onClick={() => void run()}>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={busy || !ready || comparison?.state === "unknown"}
+          onClick={() => void run()}
+        >
           {busy ? <span className="spin" /> : null}
           <span>{t("library.files.writeBlock")}</span>
         </button>

@@ -137,7 +137,9 @@ describe("workbench UI performance invariants", () => {
     expect(keyframeBlock(base, "shimmer")).toContain("translate3d(");
     expect(keyframeBlock(base, "shimmer")).not.toContain("background-position");
     expect(keyframeBlock(read("computer/computer.css"), "comp-breath")).not.toContain("box-shadow");
-    expect(keyframeBlock(read("destinations/library.css"), "lib-sync-breathe")).not.toContain("box-shadow");
+    const preview = keyframeBlock(read("destinations/library/effective-preview.css"), "lp-enter");
+    expect(preview).toContain("transform:");
+    expect(preview).not.toMatch(/box-shadow|filter:|background/);
     expect(keyframeBlock(read("destinations/library.css"), "lib-mkt-shimmer")).toContain("translate3d(");
     expect(keyframeBlock(read("destinations/library.css"), "lib-mkt-shimmer")).not.toContain("background-position");
     expect(keyframeBlock(read("styles/connectors.css"), "conn-pulse")).not.toContain("box-shadow");

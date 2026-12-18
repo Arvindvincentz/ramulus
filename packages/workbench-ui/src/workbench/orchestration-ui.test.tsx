@@ -235,7 +235,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
           expect(within(sidebar).getByText("MCP 工具")).toBeTruthy();
           expect(within(sidebar).getByText("连接器")).toBeTruthy();
           expect(within(sidebar).getByText("市场")).toBeTruthy();
-          expect(within(sidebar).getByText("全局指令")).toBeTruthy();
+          expect(within(sidebar).getByText("指令")).toBeTruthy();
           expect(within(sidebar).getByText("生命周期 Hooks")).toBeTruthy();
           expect(within(sidebar).getByText("插件包")).toBeTruthy();
           expect(within(sidebar).getByText("协作套件 Suites")).toBeTruthy();
@@ -295,7 +295,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
       );
 
       // Agent files lives inside the Instructions section via the segmented tab.
-      fireEvent.click(within(sidebar).getByText("全局指令"));
+      fireEvent.click(within(sidebar).getByText("指令"));
       fireEvent.click(await screen.findByRole("tab", { name: "文件" }));
       const wsFilesTab = await screen.findByRole("tab", { name: "工作区仓库" });
       fireEvent.click(wsFilesTab);

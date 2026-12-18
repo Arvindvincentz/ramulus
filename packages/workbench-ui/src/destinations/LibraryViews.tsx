@@ -1,4 +1,7 @@
 import "./library.css";
+import { ProjectCopy } from "./library/ConfigurationReview.tsx";
+import { CheckSummary, useMcpChecks } from "./library/McpChecks.tsx";
+import "./library/scope.css";
 import "./library-orchestration.css";
 import "../workbench/orchestration-cards.css";
 import "../workbench/new-agent-orchestration.css";
@@ -12,17 +15,16 @@ import {
   type LibraryKind,
   LibraryResource,
   type McpHealthReport,
-  type McpRouterStatus,
   type NativeSyncStatus,
   resolveLibraryTarget,
   type SkillUpdateReport,
 } from "@ramulus/core";
-import { type ChangeEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ChangeEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useEnsureDeferredSnapshot, useHostStore, useHostTree } from "../host.tsx";
-import { useT } from "../i18n.tsx";
+import { useLocale, useT } from "../i18n.tsx";
 import { ExecLogo, Icon, type IconName } from "../icons.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
-import { saveClientFile } from "../platform-io.ts";
+import { saveClientFileDetailed } from "../platform-io.ts";
 import { draftKey } from "../shell/api.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
@@ -34,8 +36,11 @@ import { useLongPress } from "../ui/use-long-press.ts";
 import { WizardToggleList, WizardToggleRow } from "../ui/Wizard.tsx";
 import { currentWs } from "../workbench/actions.tsx";
 import { Section, StaticRow } from "./common.tsx";
-import { ByAgentView } from "./library/ByAgentView.tsx";
+import { AgentAssignments, AgentFilterButton, FilteredTarget, matchesAgent } from "./library/AgentAssignments.tsx";
+import { aggregateNativeInventory } from "./library/aggregate.ts";
+import { BulkReview, BulkSelection, SelectGroup } from "./library/BulkSelection.tsx";
 import { useUnmanagedNativeSummary } from "./library/bring-in.ts";
+import { type AssignmentAction, groupedRows, portableLibraryItem, selectRange } from "./library/bulk.ts";
 import { CapabilityRoutingPage } from "./library/CapabilityRoutingPage.tsx";
 import { ConnectorsPanel } from "./library/ConnectorsPanel.tsx";
 import {
@@ -43,24 +48,23 @@ import {
   type LibrarySectionCounts,
   useLibrarySectionCounts,
 } from "./library/counts.ts";
+import { EffectivePreviewButton } from "./library/EffectivePreview.tsx";
 import { HookEditorModal } from "./library/HooksSection.tsx";
-import {
-  AgentFilesSection,
-  EffectivePreviewModal,
-  InstructionEditorModal,
-  InstructionSetsBar,
-} from "./library/InstructionsAndFiles.tsx";
+import { InstructionConflict, ProjectWriteScope } from "./library/InstructionProtection.tsx";
+import { AgentFilesSection, InstructionEditorModal, InstructionSetsBar } from "./library/InstructionsAndFiles.tsx";
 import { InYourAgentsSection } from "./library/InYourAgentsSection.tsx";
 import { LibraryItemIcon, libraryEntryIconProps } from "./library/LibraryItemIcon.tsx";
-import { MarketView } from "./library/MarketView.tsx";
+import { CategoryDiscovery, MarketView } from "./library/MarketView.tsx";
 import { McpConnectModal } from "./library/McpConnectModal.tsx";
 import { McpEditorModal, McpHealthBadge, McpInlineToolsDrawer } from "./library/McpSection.tsx";
+import { NativeAssets } from "./library/NativeAssets.tsx";
 import { NativeSyncModal } from "./library/NativeSyncModal.tsx";
 import { PackageInstallModal } from "./library/PackageInstallModal.tsx";
 import { PluginsSection } from "./library/PluginsSection.tsx";
 import { ProfileGallery } from "./library/ProfileGallery.tsx";
 import { ProfileEditorModal, SuiteEditorModal, SuiteTopologyPreview } from "./library/ProfilesAndSuites.tsx";
 import { ProjectSyncSection } from "./library/ProjectSyncSection.tsx";
+import { ResourceReader } from "./library/ResourceReader.tsx";
 import { RevisionHistoryModal } from "./library/RevisionHistoryModal.tsx";
 import { SkillFilesModal } from "./library/SkillFilesModal.tsx";
 import {
@@ -76,6 +80,7 @@ import {
   EXECUTOR_NAMES,
   LIBRARY_GROUPS,
   LibraryError,
+  LibraryScopeButton,
   LibrarySegmentedTabs,
   LibraryTopChrome,
   type NativeStatusSummary,
@@ -86,10 +91,11 @@ import {
   useLibraryScope,
   useLibrarySection,
   useLibrarySettings,
-  useLibraryViewMode,
   useRawLibrarySectionId,
   useTargetExecutors,
 } from "./library/shared.tsx";
+import { GroupTargets, useLibraryEntries, useLibraryOwner, useTargetCatalog } from "./library/TargetSelection.tsx";
+import { rawLibraryId, targetEligibility } from "./library/target-catalog.ts";
 import { hookEventLabel } from "./library-hooks.tsx";
 import { useActiveStrip } from "./use-active-strip.ts";
 
@@ -291,6 +297,7 @@ function LibraryEntryRow({
   scopeWorkspaceId,
   workspaceName,
   targetExecutors,
+  focused,
   nativeStatus,
   sharedSkillsDir,
   mcpRouterEnabled,
@@ -300,6 +307,7 @@ function LibraryEntryRow({
   mutation,
   mcpHealth,
   mcpChecking,
+  mcpMissing,
   skillHasUpdate,
   composioStatus,
   onOpenConnectors,
@@ -310,11 +318,13 @@ function LibraryEntryRow({
   onOpenSkillFiles,
   onToggleSuite,
   onEdit,
+  onRead,
   onHistory,
   onTestHook,
   onTogglePause,
   onToggleOffHere,
   onBatchRow,
+  onReview,
   onRemove,
   onSetTarget,
 }: {
@@ -325,15 +335,17 @@ function LibraryEntryRow({
   scopeWorkspaceId: string | null;
   workspaceName: string | null;
   targetExecutors: readonly ExecutorId[];
+  focused?: import("./library/target-catalog.ts").LibraryAgent | undefined;
   nativeStatus?: NativeSyncStatus | null | undefined;
   sharedSkillsDir?: boolean | undefined;
   mcpRouterEnabled?: boolean | undefined;
   selectMode?: boolean | undefined;
   selected?: boolean | undefined;
-  onToggleSelect?: (() => void) | undefined;
+  onToggleSelect?: ((range: boolean) => void) | undefined;
   mutation: ReturnType<typeof useLibraryMutation>;
   mcpHealth?: McpHealthReport | undefined;
   mcpChecking?: boolean | undefined;
+  mcpMissing?: boolean | undefined;
   skillHasUpdate?: boolean | undefined;
   composioStatus?: ComposioStatus | null | undefined;
   onOpenConnectors?: (() => void) | undefined;
@@ -344,10 +356,12 @@ function LibraryEntryRow({
   onOpenSkillFiles?: (() => void) | undefined;
   onToggleSuite: () => void;
   onEdit: () => void;
+  onRead?: (() => void) | undefined;
   onHistory: () => void;
   onTestHook?: (() => void) | undefined;
   onTogglePause: () => void;
   onToggleOffHere: () => void;
+  onReview: () => void;
   onBatchRow: (enabled: boolean) => void;
   onRemove: () => void;
   onSetTarget: (entry: LibraryEntry, executor: LibraryExecutor, enabled: boolean, inherit?: boolean) => void;
@@ -411,13 +425,13 @@ function LibraryEntryRow({
     if (entry.resource.kind !== "hook" && !isSuite) {
       items.push(
         {
-          label: t("library.allAgents"),
+          label: t("library.assignment.assignAll"),
           icon: "checks",
           disabled: mutation.locked || isTurnedOff,
           run: () => onBatchRow(true),
         },
         {
-          label: t("library.noneAgents"),
+          label: t("library.assignment.unassignAll"),
           icon: "x",
           disabled: mutation.locked || isTurnedOff,
           run: () => onBatchRow(false),
@@ -425,7 +439,7 @@ function LibraryEntryRow({
       );
     }
     items.push({
-      label: entry.disabled ? t("library.resume") : t("library.pause"),
+      label: [entry.disabled ? t("library.resume") : t("library.pause"), t("library.preview.scopeAll")].join(" · "),
       icon: entry.disabled ? "play" : "pause",
       disabled: mutation.locked,
       run: onTogglePause,
@@ -455,7 +469,7 @@ function LibraryEntryRow({
 
   const lp = useLongPress({
     onLongPress: (ev) => {
-      if (rowRef.current) openActionsMenu(rowRef.current, { x: ev.x, y: ev.y });
+      if (!selectMode && rowRef.current) openActionsMenu(rowRef.current, { x: ev.x, y: ev.y });
     },
     haptic: () => triggerHaptic(api.platform, api.ui, "medium"),
   });
@@ -463,6 +477,7 @@ function LibraryEntryRow({
   const isExpandable = isSuite || entry.resource.kind === "mcp";
   return (
     <li
+      data-library-entry={entry.id}
       className={
         `${isExpandable ? "lib-expandable-item" : ""}${isTurnedOff ? " is-paused" : ""}${selected ? " is-selected" : ""}`.trim() ||
         undefined
@@ -480,14 +495,18 @@ function LibraryEntryRow({
               className="lib-select-cb"
               aria-label={entry.resource.name}
               checked={Boolean(selected)}
-              onChange={() => onToggleSelect?.()}
+              onChange={(e) => onToggleSelect?.("shiftKey" in e.nativeEvent && e.nativeEvent.shiftKey === true)}
             />
-          ) : !isSuite ? (
+          ) : !isSuite && !focused && scopeWorkspaceId === null ? (
             <button
               type="button"
               role="switch"
               aria-checked={!isTurnedOff}
               aria-label={entry.resource.name}
+              title={[
+                entry.offHere ? t("library.wysiwyg.offHereToggle") : t("library.preview.scopeAll"),
+                t(isTurnedOff ? "library.resume" : "library.pause"),
+              ].join(" · ")}
               className={`switch lib-row-switch${!isTurnedOff ? " on" : ""}`}
               disabled={mutation.locked}
               onClick={(e) => {
@@ -501,14 +520,22 @@ function LibraryEntryRow({
           <button
             type="button"
             className="library-entry"
-            onClick={() => (selectMode ? onToggleSelect?.() : isSuite ? onToggleSuite() : onEdit())}
+            onClick={(e) =>
+              selectMode
+                ? onToggleSelect?.(e.shiftKey)
+                : isSuite
+                  ? onToggleSuite()
+                  : entry.resource.kind === "skill" && onRead
+                    ? onRead()
+                    : onEdit()
+            }
             onPointerDown={lp.onPointerDown}
             onPointerMove={lp.onPointerMove}
             onPointerUp={lp.onPointerUp}
             onPointerCancel={lp.onPointerCancel}
             onContextMenu={(e) => {
               e.preventDefault();
-              openActionsMenu(rowRef.current ?? e.currentTarget, { x: e.clientX, y: e.clientY });
+              if (!selectMode) openActionsMenu(rowRef.current ?? e.currentTarget, { x: e.clientX, y: e.clientY });
             }}
             disabled={!!mutation.problem?.unresolved}
           >
@@ -546,57 +573,97 @@ function LibraryEntryRow({
           </button>
         </div>
 
-        <div className="lib-row-actions">
-          {entry.resource.kind === "mcp" ? (
-            <McpHealthBadge report={mcpHealth} checking={mcpChecking} expanded={mcpOpen} onClick={onToggleMcp} />
-          ) : null}
+        {selectMode ? (
+          <div className="lib-row-actions lib-selection-state">
+            {entry.resource.kind === "mcp" ? (
+              <McpHealthBadge
+                missing={mcpMissing}
+                report={mcpHealth}
+                checking={mcpChecking}
+                expanded={mcpOpen}
+                onClick={onToggleMcp}
+              />
+            ) : null}
+            {!isSuite && !isTurnedOff ? (
+              <span className="lib-selection-targets">
+                {t("library.scope.assigned", {
+                  count: targetExecutors.filter((id) => resolveLibraryTarget(entry, scopeWorkspaceId, id).enabled)
+                    .length,
+                })}
+              </span>
+            ) : null}
+          </div>
+        ) : (
+          <div className="lib-row-actions">
+            {entry.resource.kind === "mcp" ? (
+              <McpHealthBadge
+                missing={mcpMissing}
+                report={mcpHealth}
+                checking={mcpChecking}
+                expanded={mcpOpen}
+                onClick={onToggleMcp}
+              />
+            ) : null}
 
-          {isComposioGateway && onOpenConnectors ? (
+            {isComposioGateway && onOpenConnectors ? (
+              <button
+                type="button"
+                className="btn xs lib-soft-btn lib-mcp-gateway-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenConnectors();
+                }}
+              >
+                <Icon name="link" cls="xs" />
+                <span>{t("library.mcp.gatewayManageApps")}</span>
+              </button>
+            ) : null}
+
+            {isSuite ? (
+              <button type="button" className="btn xs ghost" onClick={onEdit} disabled={!!mutation.problem?.unresolved}>
+                <Icon name="edit" cls="xs" />
+                <span>{t("common.edit")}</span>
+              </button>
+            ) : focused ? (
+              <FilteredTarget
+                entry={entry}
+                agent={focused}
+                workspaceId={scopeWorkspaceId}
+                status={nativeStatus}
+                mutation={mutation}
+                change={onSetTarget}
+                review={onReview}
+              />
+            ) : (
+              <TargetChipMatrix
+                entry={entry}
+                scopeWorkspaceId={scopeWorkspaceId}
+                workspaceName={workspaceName}
+                targetExecutors={targetExecutors}
+                nativeStatus={nativeStatus}
+                sharedSkillsDir={sharedSkillsDir}
+                mutation={mutation}
+                onToggleTarget={onSetTarget}
+                onBatchRow={onBatchRow}
+                onReview={onReview}
+              />
+            )}
+
             <button
               type="button"
-              className="btn xs lib-soft-btn lib-mcp-gateway-btn"
+              className="ibtn sm lib-row-more"
+              aria-label={t("common.more")}
+              aria-haspopup="menu"
+              disabled={!!mutation.problem?.unresolved}
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenConnectors();
+                openActionsMenu(e.currentTarget);
               }}
             >
-              <Icon name="link" cls="xs" />
-              <span>{t("library.mcp.gatewayManageApps")}</span>
+              <Icon name="more" cls="xs" />
             </button>
-          ) : null}
-
-          {isSuite ? (
-            <button type="button" className="btn xs ghost" onClick={onEdit} disabled={!!mutation.problem?.unresolved}>
-              <Icon name="edit" cls="xs" />
-              <span>{t("common.edit")}</span>
-            </button>
-          ) : (
-            <TargetChipMatrix
-              entry={entry}
-              scopeWorkspaceId={scopeWorkspaceId}
-              workspaceName={workspaceName}
-              targetExecutors={targetExecutors}
-              nativeStatus={nativeStatus}
-              sharedSkillsDir={sharedSkillsDir}
-              mutation={mutation}
-              onToggleTarget={onSetTarget}
-            />
-          )}
-
-          <button
-            type="button"
-            className="ibtn sm lib-row-more"
-            aria-label={t("common.more")}
-            aria-haspopup="menu"
-            disabled={!!mutation.problem?.unresolved}
-            onClick={(e) => {
-              e.stopPropagation();
-              openActionsMenu(e.currentTarget);
-            }}
-          >
-            <Icon name="more" cls="xs" />
-          </button>
-        </div>
+          </div>
+        )}
       </div>
       {suiteOpen && entry.resource.kind === "suite" ? (
         <SuiteTopologyPreview
@@ -689,43 +756,105 @@ const ResourcePage = memo(function ResourcePage({
   const api = useShell();
   const host = useHostStore();
   const overlays = useOverlays();
-  const all = useHostTree((state) => state.library);
   const workspaces = useHostTree((state) => state.workspaces);
   const settings = useLibrarySettings();
   const scope = useLibraryScope();
-  const [viewMode, setViewMode] = useLibraryViewMode();
+  const all = useLibraryEntries(scope.scopeWorkspaceId);
+  const { owner, primary } = useLibraryOwner(scope.scopeWorkspaceId);
+  const requestedAgent = useUi((state) => state.filter["library:agentFilter"] ?? "");
+  const locale = useLocale();
+  const [sort, setSort] = useState<"name" | "created" | "updated" | "source" | "manual">(
+    kind === "instruction" ? "manual" : "name",
+  );
+  const [includeOthers, setIncludeOthers] = useState(false);
+  const chooseAgent = (id: string) => {
+    api.ui.getState().set((state) => ({ filter: { ...state.filter, "library:agentFilter": id } }));
+    setIncludeOthers(false);
+  };
   const [query, setQuery] = useState("");
   const [searchAll, setSearchAll] = useState(false);
   const clearSearch = useCallback(() => {
     setQuery("");
     setSearchAll(false);
   }, []);
-  const [showAllAgents, setShowAllAgents] = useState(false);
+
   const [expandedSuite, setExpandedSuite] = useState<string | null>(null);
   const [expandedMcp, setExpandedMcp] = useState<string | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
-  const [selectMode, setSelectMode] = useState(false);
+  const [selectMode, setMode] = useState(false);
+  const pageRef = useRef<HTMLElement>(null);
+  const restoreAnchor = useRef<{ id: string; offset: number } | null>(null);
+  const setSelectMode = (next: boolean) => {
+    const page = pageRef.current;
+    const viewport = page?.closest(".pane-body");
+    if (page && viewport && viewport.scrollTop > 0) {
+      const top = viewport.getBoundingClientRect().top;
+      const visible = Array.from(page.querySelectorAll<HTMLElement>("[data-library-entry]")).find(
+        (el) => !el.closest("[inert]") && el.getBoundingClientRect().bottom > top + 90,
+      );
+      if (visible?.dataset.libraryEntry)
+        restoreAnchor.current = { id: visible.dataset.libraryEntry, offset: visible.getBoundingClientRect().top };
+    }
+    setMode(next);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: restore the same visible row once after the selection toolbar changes height.
+  useLayoutEffect(() => {
+    const anchor = restoreAnchor.current;
+    restoreAnchor.current = null;
+    if (!anchor) return;
+    const page = pageRef.current;
+    const row = Array.from(page?.querySelectorAll<HTMLElement>("[data-library-entry]") ?? []).find(
+      (el) => el.dataset.libraryEntry === anchor.id,
+    );
+    const viewport = page?.closest(".pane-body");
+    if (viewport && row) viewport.scrollTop += row.getBoundingClientRect().top - anchor.offset;
+  }, [selectMode]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [turnedOffExpanded, setTurnedOffExpanded] = useState(false);
   const [turnedOffMatchesOpen, setTurnedOffMatchesOpen] = useState(true);
   const [resolvingConflictId, setResolvingConflictId] = useState<string | null>(null);
-  const [openNewInstrSet, setOpenNewInstrSet] = useState(false);
-  const autoCheckedMcpRef = useRef(new Set<string>());
+
   const bundleInputRef = useRef<HTMLInputElement>(null);
 
-  const prevKindRef = useRef(kind);
+  const [onlySelected, setOnlySelected] = useState(false);
+  const anchorId = useRef<string | null>(null);
+  const resetSelection = (ids: Set<string>) => {
+    anchorId.current = null;
+    setSelectedIds(ids);
+    if (!ids.size) setOnlySelected(false);
+  };
+  const currentSection = useRawLibrarySectionId();
+  const hostName = useHostTree((s) => s.hostSources?.find((x) => x.reference === owner)?.name ?? s.host?.name);
+  const generation = useHostTree(
+    (s) => s.hostSources?.find((x) => x.reference === owner)?.host?.dataEpoch ?? s.host?.dataEpoch,
+  );
+  const selectionScope = JSON.stringify([
+    generation,
+    currentSection,
+    owner,
+    scope.scopeValue,
+    requestedAgent,
+    kind,
+    searchAll,
+    includeOthers,
+    settings.activeInstructionSetId,
+  ]);
+  const previousScope = useRef(selectionScope);
   useEffect(() => {
-    if (prevKindRef.current === kind) return;
-    prevKindRef.current = kind;
-    setSelectMode(false);
-    setSelectedIds(new Set());
-  }, [kind]);
+    if (previousScope.current !== selectionScope) {
+      if (selectedIds.size && selectMode) api.overlays.toast(t("library.scope.cleared"), { kind: "info" });
+      previousScope.current = selectionScope;
+      anchorId.current = null;
+      setOnlySelected(false);
+      setSelectedIds(new Set());
+    }
+  }, [selectionScope, api.overlays, selectedIds.size, selectMode, t]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: range selection starts over when the visible ordering changes.
+  useEffect(() => {
+    anchorId.current = null;
+  }, [sort, query, onlySelected, collapsedGroups, turnedOffExpanded, turnedOffMatchesOpen]);
 
   // MCP live health, router & Composio gateway state
-  const [mcpHealthMap, setMcpHealthMap] = useState<Map<string, McpHealthReport>>(() => new Map());
-  const [checkingMcpIds, setCheckingMcpIds] = useState<Set<string>>(() => new Set());
-  const [mcpRouterStatus, setMcpRouterStatus] = useState<McpRouterStatus | null>(null);
-
   const composioStatusRes = useHostResource<ComposioStatus>(
     host,
     kind === "mcp" && host.client.libraryComposioStatus ? "library:composioStatus" : null,
@@ -749,73 +878,19 @@ const ResourcePage = memo(function ResourcePage({
     scope.workspace ? (host.connectionForWorkspace?.(scope.workspace.id) ?? state.connection) : state.connection,
   );
   const mutation = useLibraryMutation(scope.scopeWorkspaceId);
-  const targetExecutors = useTargetExecutors(showAllAgents, nativeStatus?.full);
+  const targetCatalog = useTargetCatalog(nativeStatus?.full, scope.scopeWorkspaceId);
+  const targetExecutors = useMemo(() => [...targetCatalog.keys()], [targetCatalog]);
+  const focused = kind === "suite" ? undefined : targetCatalog.get(requestedAgent);
 
-  const allRef = useRef(all);
-  allRef.current = all;
-
-  const checkMcpServers = useCallback(
-    async (entryIds?: string[]) => {
-      if (!host.client.libraryMcpCheck) return;
-      const ids = entryIds ?? allRef.current.filter((e) => e.resource.kind === "mcp").map((e) => e.id);
-      if (ids.length === 0) return;
-      setCheckingMcpIds((prev) => new Set([...prev, ...ids]));
-      try {
-        const reports = await host.client.libraryMcpCheck(ids);
-        setMcpHealthMap((prev) => {
-          const next = new Map(prev);
-          for (const r of reports) next.set(r.entryId, r);
-          return next;
-        });
-        if (host.client.libraryMcpRouterStatus) {
-          setMcpRouterStatus(await host.client.libraryMcpRouterStatus().catch(() => null));
-        }
-      } catch (err) {
-        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
-      } finally {
-        setCheckingMcpIds((prev) => {
-          const next = new Set(prev);
-          for (const id of ids) next.delete(id);
-          return next;
-        });
-      }
-    },
-    [api.overlays, host.client],
-  );
-
-  const refreshMcpStatus = useCallback(
-    async (autoProbeUnchecked = false) => {
-      let list: McpHealthReport[] = [];
-      if (host.client.libraryMcpHealth) {
-        try {
-          list = await host.client.libraryMcpHealth();
-          setMcpHealthMap(new Map(list.map((r) => [r.entryId, r])));
-        } catch {
-          // non-fatal
-        }
-      }
-      if (host.client.libraryMcpRouterStatus) {
-        try {
-          setMcpRouterStatus(await host.client.libraryMcpRouterStatus());
-        } catch {
-          // non-fatal
-        }
-      }
-      if (autoProbeUnchecked && host.client.libraryMcpCheck) {
-        const toProbe = list
-          .filter((r) => r.status === "unchecked" && !autoCheckedMcpRef.current.has(r.entryId))
-          .map((r) => r.entryId);
-        if (toProbe.length > 0) {
-          for (const id of toProbe) autoCheckedMcpRef.current.add(id);
-          void checkMcpServers(toProbe);
-        }
-      }
-    },
-    [checkMcpServers, host.client],
-  );
-
+  const checks = useMcpChecks(all, JSON.stringify([generation, owner, scope.scopeValue]), connection === "live");
+  const { reports: mcpHealthMap, checking: checkingMcpIds, refresh: refreshMcpStatus, check: checkMcpServers } = checks;
   const mcpOAuthSeq = useHostTree((state) => state.mcpOAuthSeq ?? 0);
-  const mcpRefreshSig = `${all.length}:${settings.mcpRouter.enabled}:${mcpOAuthSeq}`;
+  const mcpRefreshSig = JSON.stringify([
+    connection,
+    all.filter((e) => e.resource.kind === "mcp").map((e) => [e.id, e.revision]),
+    settings.mcpRouter.enabled,
+    mcpOAuthSeq,
+  ]);
   const lastMcpRefreshRef = useRef<{ sig: string; refresh: typeof refreshMcpStatus } | null>(null);
   useEffect(() => {
     if (kind !== "mcp") {
@@ -859,6 +934,19 @@ const ResourcePage = memo(function ResourcePage({
   };
 
   const importLocalPackage = async () => {
+    if (host.client.libraryPackagesProbe && host.client.libraryPackagesInstall) {
+      overlays.dialog(
+        (close) => (
+          <PackageInstallModal
+            defaultKinds={[kind === "skill" ? "skill" : kind === "suite" ? "suite" : "profile"]}
+            onInstalled={onRefreshNative}
+            close={close}
+          />
+        ),
+        { title: t("library.pkg.installTitle"), cls: "wide library-editor-dialog" },
+      );
+      return;
+    }
     if (!host.client.libraryPackageImport) return;
     const pickFolder = api.platform.pickFolder;
     const dirPath = await promptPathDialog(overlays, {
@@ -889,50 +977,34 @@ const ResourcePage = memo(function ResourcePage({
     );
   };
 
-  const exportLibraryBundle = () => {
-    const sanitized = all.map((e) => {
-      let resource = e.resource;
-      if (resource.kind === "mcp") {
-        const srv = resource.server;
-        if (srv.transport === "stdio" && srv.env && srv.env.length > 0) {
-          resource = {
-            ...resource,
-            server: {
-              ...srv,
-              env: srv.env.map((item) => ({ name: item.name, variable: item.variable })),
-            },
-          };
-        } else if (srv.transport !== "stdio" && srv.headers && srv.headers.length > 0) {
-          resource = {
-            ...resource,
-            server: {
-              ...srv,
-              headers: srv.headers.map((item) => ({ name: item.name, value: `\${${item.name}}` })),
-            },
-          };
-        }
-      }
-      return {
-        resource,
-        ...(e.note ? { note: e.note } : {}),
-        ...(e.group ? { group: e.group } : {}),
-      };
-    });
+  const exportLibraryBundle = async (entries: LibraryEntry[] = all) => {
+    const sanitized = entries.map(portableLibraryItem).filter((item) => item !== null);
+    const skipped = entries.length - sanitized.length;
+    if (skipped)
+      api.overlays.toast(`${t("library.bulk.skip", { count: skipped })} · ${t("library.config.unsafe")}`, {
+        kind: "info",
+      });
+    if (!sanitized.length) return;
     const bundle = {
       format: "ramulus-library-bundle",
       version: 1,
       exportedAt: new Date().toISOString(),
       entries: sanitized,
     };
-    void saveClientFile(
-      {
-        filename: `ramulus-library-${new Date().toISOString().slice(0, 10)}.json`,
-        text: JSON.stringify(bundle, null, 2),
-        mimeType: "application/json;charset=utf-8",
-      },
-      api.platform,
-    );
-    api.overlays.toast(t("library.bundle.exportDone", { count: sanitized.length }), { kind: "ok" });
+    try {
+      const result = await saveClientFileDetailed(
+        {
+          filename: `ramulus-library-${new Date().toISOString().slice(0, 10)}.json`,
+          text: JSON.stringify(bundle, null, 2),
+          mimeType: "application/json;charset=utf-8",
+        },
+        api.platform,
+      );
+      if (result.saved) api.overlays.toast(t("library.bundle.exportDone", { count: sanitized.length }), { kind: "ok" });
+      else if (!result.canceled) api.overlays.toast(t("host.operation.failed"), { kind: "err" });
+    } catch (e) {
+      api.overlays.toast(e instanceof Error ? e.message : String(e), { kind: "err" });
+    }
   };
 
   const handleImportBundleFile = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -967,9 +1039,26 @@ const ResourcePage = memo(function ResourcePage({
       api.overlays.toast(t("library.bundle.importDone", { count: 0 }), { kind: "info" });
       return;
     }
+    const initialFor = (resource: LibraryEntry["resource"]) =>
+      focused &&
+      resource.kind !== "suite" &&
+      resource.kind !== "hook" &&
+      !targetEligibility(focused, resource, scope.scopeWorkspaceId, nativeStatus?.full)
+        ? [{ executor: focused.id, workspaceId: scope.scopeWorkspaceId }]
+        : [];
+    const assigned = entriesToImport.filter((item) => initialFor(item.resource).length).length;
     const ok = await overlays.confirm({
       title: `${t("library.bundle.importTitle")} (${entriesToImport.length})`,
-      body: t("library.bundle.importHint"),
+      body: [
+        t("library.bundle.importHint"),
+        assigned && focused
+          ? [
+              scope.isGlobal ? t("library.scope.global") : scope.workspace?.name,
+              focused.name,
+              t("library.delivery.coverage", { count: assigned, total: entriesToImport.length }),
+            ].join(" · ")
+          : t("library.market.unassigned"),
+      ].join("\n"),
       ok: t("library.bundle.importConfirm"),
     });
     if (!ok) return;
@@ -979,7 +1068,7 @@ const ResourcePage = memo(function ResourcePage({
         "library.add",
         {
           resource: item.resource,
-          targets: [],
+          targets: initialFor(item.resource),
           ...(item.note ? { note: item.note } : {}),
           ...(item.group ? { group: item.group } : {}),
         },
@@ -988,15 +1077,6 @@ const ResourcePage = memo(function ResourcePage({
       if (receipt.status === "accepted") imported += 1;
     }
     api.overlays.toast(t("library.bundle.importDone", { count: imported }), { kind: "ok" });
-  };
-
-  const openEffectivePreview = (initialExecutor: ExecutorId = "claude") => {
-    const workspace = scope.workspace;
-    if (!workspace) return;
-    overlays.dialog(
-      (close) => <EffectivePreviewModal workspaceId={workspace.id} initialExecutor={initialExecutor} close={close} />,
-      { title: t("library.instr.effectiveTitle"), cls: "wide library-editor-dialog" },
-    );
   };
 
   const openEditor = (entry?: LibraryEntry, hookInitialTab?: "config" | "test") => {
@@ -1014,13 +1094,7 @@ const ResourcePage = memo(function ResourcePage({
             <McpEditorModal
               entry={entry}
               healthReport={entry ? mcpHealthMap.get(entry.id) : undefined}
-              onHealthUpdated={(reports) =>
-                setMcpHealthMap((prev) => {
-                  const next = new Map(prev);
-                  for (const r of reports) next.set(r.entryId, r);
-                  return next;
-                })
-              }
+              onHealthUpdated={checks.accept}
               close={close}
             />
           );
@@ -1073,7 +1147,15 @@ const ResourcePage = memo(function ResourcePage({
   };
 
   const setTarget = async (entry: LibraryEntry, executor: LibraryExecutor, enabled: boolean, inherit?: boolean) => {
+    if (inherit && scope.scopeWorkspaceId) return showBatch([entry], { targets: [executor], action: "inherit" });
     const itemKey = `${entry.id}:${executor}`;
+    if (
+      enabled &&
+      targetEligibility(targetCatalog.get(executor), entry.resource, scope.scopeWorkspaceId, nativeStatus?.full)
+    )
+      return;
+    if (entry.resource.kind !== "hook")
+      return mutation.assign(entry.id, [{ executor, enabled, inherit }], !!nativeStatus?.full?.supportsAssignment);
     if (mutation.pendingKeys.has(itemKey)) return;
     if (enabled && entry.resource.kind === "hook") {
       const ok = await confirmHookEnable(
@@ -1082,6 +1164,7 @@ const ResourcePage = memo(function ResourcePage({
         entry,
         executor,
         scope.isGlobal ? null : (scope.workspace?.name ?? null),
+        targetCatalog.get(executor)?.name,
       );
       if (!ok) return;
     }
@@ -1089,30 +1172,6 @@ const ResourcePage = memo(function ResourcePage({
       itemKey,
       buildToggleTargetCommand(entry, scope.scopeWorkspaceId, executor, enabled, inherit),
     );
-  };
-
-  const batchRowTargets = async (entry: LibraryEntry, enabled: boolean) => {
-    for (const ex of targetExecutors) {
-      const resolved = resolveLibraryTarget(entry, scope.scopeWorkspaceId, ex);
-      if (resolved.enabled === enabled) continue;
-      await mutation.performItem(
-        `${entry.id}:${ex}`,
-        buildToggleTargetCommand(entry, scope.scopeWorkspaceId, ex, enabled),
-      );
-    }
-  };
-
-  const batchGroupExecutor = async (groupEntries: LibraryEntry[], executor: ExecutorId, enabled: boolean) => {
-    const ids = groupEntries.filter((e) => !e.disabled).map((e) => e.id);
-    if (ids.length === 0) return;
-    await mutation.performItem(`group:${executor}`, {
-      type: "library.targetBatch",
-      commandId: newCommandId(),
-      entryIds: ids,
-      workspaceId: scope.scopeWorkspaceId,
-      executor,
-      enabled,
-    });
   };
 
   const items = useMemo(() => {
@@ -1127,26 +1186,106 @@ const ResourcePage = memo(function ResourcePage({
   }, [all, kind, settings.activeInstructionSetId]);
 
   const search = query.trim().toLowerCase();
-  const turnedOffOpen = search ? turnedOffMatchesOpen : turnedOffExpanded;
-  const sourceItems = searchAll && search ? all : items;
-  const shown = useMemo(
+  const turnedOffOpen = (selectMode && onlySelected) || (search ? turnedOffMatchesOpen : turnedOffExpanded);
+  const sourceItems = searchAll ? all : items;
+  const sorted = useMemo(
     () =>
-      sourceItems
-        .filter(
-          ({ resource, note, group }) =>
-            !search ||
-            `${resource.name} ${resource.kind} ${note ?? ""} ${group ?? ""} ${summary(resource, t)}`
-              .toLowerCase()
-              .includes(search),
-        )
-        .sort((a, b) =>
-          a.resource.kind === "instruction" && b.resource.kind === "instruction"
-            ? a.resource.order - b.resource.order
-            : a.resource.name.localeCompare(b.resource.name),
-        ),
-    [sourceItems, search, t],
+      sourceItems.slice().sort((a, b) => {
+        if (sort === "updated") return (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt);
+        if (sort === "created") return b.createdAt - a.createdAt;
+        if (sort === "source") {
+          const source = (e: LibraryEntry) =>
+            e.origin?.kind === "market"
+              ? e.origin.registry
+              : e.origin?.kind === "github"
+                ? e.origin.repo
+                : (e.origin?.kind ?? "manual");
+          const order = source(a).localeCompare(source(b), locale);
+          if (order) return order;
+        }
+        if (sort === "manual" && a.resource.kind === "instruction" && b.resource.kind === "instruction")
+          return a.resource.order - b.resource.order;
+        return a.resource.name.localeCompare(b.resource.name, locale);
+      }),
+    [sourceItems, sort, locale],
+  );
+  const matching = useMemo(
+    () =>
+      sorted.filter(
+        ({ resource, note, group }) =>
+          !search ||
+          [resource.name, resource.kind, note, group, summary(resource, t)].join(" ").toLowerCase().includes(search),
+      ),
+    [sorted, search, t],
+  );
+  const gallery = (kind === "suite" || (kind === "profile" && !focused)) && !(searchAll && search);
+  const [galleryIds, setGalleryIds] = useState<string[]>([]);
+  const reportMatches = useCallback((ids: string[]) => {
+    setGalleryIds((previous) =>
+      previous.length === ids.length && previous.every((id, i) => id === ids[i]) ? previous : ids,
+    );
+  }, []);
+  const filtered = useMemo(
+    () =>
+      gallery
+        ? items.filter((e) => galleryIds.includes(e.id))
+        : !focused
+          ? matching
+          : matching.filter(
+              (e) =>
+                e.resource.kind !== "suite" &&
+                (includeOthers ||
+                  matchesAgent(e, focused, scope.scopeWorkspaceId, settings.nativeSync.sharedAgentsSkillsDir)),
+            ),
+    [
+      gallery,
+      items,
+      galleryIds,
+      focused,
+      matching,
+      includeOthers,
+      scope.scopeWorkspaceId,
+      settings.nativeSync.sharedAgentsSkillsDir,
+    ],
   );
 
+  // Search narrows the visible rows without discarding a deliberate selection.
+  // A different target, workspace, set or collection starts a new selection.
+  const validScope = selectionScope === previousScope.current;
+  const selected = useMemo(
+    () =>
+      validScope
+        ? gallery
+          ? items.filter((e) => selectedIds.has(e.id))
+          : groupedRows(
+              sorted.filter((e) => selectedIds.has(e.id)),
+              kind === "skill",
+            ).ordered
+        : [],
+    [validScope, gallery, items, sorted, selectedIds, kind],
+  );
+  useEffect(() => {
+    if (!validScope || selectedIds.size === selected.length) return;
+    setSelectedIds(new Set(selected.map((e) => e.id)));
+    if (!selected.length) setOnlySelected(false);
+    api.overlays.toast(t("library.bulk.reviewAgain"), { kind: "info" });
+  }, [selectedIds.size, selected, validScope, api.overlays, t]);
+  const showSelection = selectMode && onlySelected && selected.length > 0;
+  const shown = showSelection ? selected : filtered;
+  const gallerySelection = selectMode
+    ? {
+        ids: selectedIds,
+        only: showSelection,
+        toggle: (id: string, range: boolean) => {
+          const order = shown.map((e) => e.id);
+          const anchor = range ? anchorId.current : null;
+          if (!anchor || !order.includes(anchor)) anchorId.current = id;
+          const next = selectRange(selectedIds, order, id, anchor);
+          if (!next.size) setOnlySelected(false);
+          setSelectedIds(next);
+        },
+      }
+    : undefined;
   const skillUpdateIds = useMemo(
     () => new Set((skillUpdates?.items ?? []).filter((i) => i.hasUpdate).map((i) => i.entryId)),
     [skillUpdates],
@@ -1157,25 +1296,30 @@ const ResourcePage = memo(function ResourcePage({
     [items, kind],
   );
 
-  const activeShown = useMemo(() => shown.filter((e) => !e.disabled && !e.offHere), [shown]);
-  const turnedOffShown = useMemo(() => shown.filter((e) => Boolean(e.disabled || e.offHere)), [shown]);
-
-  const skillGroups = useMemo(() => {
-    if (kind !== "skill" || search) return null;
-    const grouped = new Map<string, LibraryEntry[]>();
-    const ungrouped: LibraryEntry[] = [];
-    for (const e of activeShown) {
-      if (e.group) {
-        const list = grouped.get(e.group) ?? [];
-        list.push(e);
-        grouped.set(e.group, list);
-      } else {
-        ungrouped.push(e);
-      }
-    }
-    if (grouped.size === 0) return null;
-    return { grouped: [...grouped.entries()], ungrouped };
-  }, [kind, activeShown, search]);
+  const model = useMemo(() => groupedRows(shown, kind === "skill"), [shown, kind]);
+  const activeShown = model.active;
+  const turnedOffShown = model.inactive;
+  const skillGroups = model.grouped.length ? model : null;
+  const collapsed = (name: string) => !showSelection && collapsedGroups.has(name);
+  const assignable = (e: LibraryEntry) =>
+    !e.disabled &&
+    !e.offHere &&
+    e.resource.kind !== "suite" &&
+    (e.resource.kind !== "instruction" || (e.resource.setId ?? "default") === settings.activeInstructionSetId);
+  const assignableCount = activeShown.filter(assignable).length;
+  const collapsedIds = new Set(model.grouped.flatMap(([name, rows]) => (collapsed(name) ? rows.map((e) => e.id) : [])));
+  const hiddenCount = activeShown.filter((e) => assignable(e) && collapsedIds.has(e.id)).length;
+  const currentHost = owner === primary;
+  const canGroup = !!nativeStatus?.full?.supportsBatchEdit && currentHost;
+  const selectionMatches = gallery ? filtered : filtered.filter((e) => !e.disabled && !e.offHere);
+  const rangeIds = (entry: LibraryEntry) => {
+    if (entry.disabled || entry.offHere) return turnedOffShown.map((e) => e.id);
+    const list =
+      kind === "skill" && entry.resource.kind === "skill" && entry.group
+        ? (model.grouped.find(([name]) => name === entry.group)?.[1] ?? [])
+        : model.ungrouped;
+    return list.map((e) => e.id);
+  };
 
   const hooksDisabledAgents = useMemo(() => {
     if (kind !== "hook" || !nativeStatus?.full) return [];
@@ -1184,11 +1328,25 @@ const ResourcePage = memo(function ResourcePage({
       .map((e) => EXECUTOR_NAMES[e.executor] ?? e.executor);
   }, [kind, nativeStatus]);
 
-  const inlineConflicts = nativeStatus?.full?.problems ?? [];
+  const primaryHostId = useHostTree((state) => state.host?.id);
+  const currentProject =
+    scope.scopeWorkspaceId && scope.workspace?.hostId === primaryHostId
+      ? nativeStatus?.full?.projects.find(
+          (p) => p.workspaceId === rawLibraryId(scope.scopeWorkspaceId ?? "") && p.path === scope.workspace?.path,
+        )
+      : undefined;
+  const inlineConflicts =
+    nativeStatus?.full?.problems.filter(
+      (p) =>
+        !p.nativeAsset &&
+        (!scope.scopeWorkspaceId || scope.workspace?.hostId === primaryHostId) &&
+        (p.workspaceId ?? null) === (scope.scopeWorkspaceId ? rawLibraryId(scope.scopeWorkspaceId) : null) &&
+        p.kind === kind,
+    ) ?? [];
 
   const resolveInlineConflict = async (
     problemId: string,
-    action: "take_edits" | "use_ramulus" | "keep_mine",
+    action: "take_edits" | "use_ramulus" | "keep_mine" | "retry",
     name: string,
   ) => {
     setResolvingConflictId(problemId);
@@ -1196,9 +1354,23 @@ const ResourcePage = memo(function ResourcePage({
       if (action === "take_edits" && host.client.libraryNativeSyncTakeEdits) {
         await host.client.libraryNativeSyncTakeEdits(problemId);
         api.overlays.toast(t("library.nativeSync.takeEditsDone", { name }), { kind: "ok" });
-      } else if (host.client.libraryNativeSyncResolve) {
-        await host.client.libraryNativeSyncResolve(problemId, action);
-        api.overlays.toast(t("set.saved"), { kind: "ok" });
+      } else {
+        const outcome =
+          action === "retry"
+            ? await host.client.libraryNativeSyncRun?.()
+            : await host.client.libraryNativeSyncResolve?.(problemId, action);
+        if (!outcome) return;
+        const original = inlineConflicts.find((p) => p.id === problemId);
+        const unresolved = outcome.problems.some(
+          (problem) =>
+            problem.id === problemId ||
+            (original?.instructionIssue &&
+              problem.workspaceId === original.workspaceId &&
+              problem.path === original.path),
+        );
+        api.overlays.toast(t(unresolved ? "library.protect.unresolved" : "set.saved"), {
+          kind: unresolved ? "err" : "ok",
+        });
       }
       onRefreshNative();
     } catch (err) {
@@ -1227,6 +1399,53 @@ const ResourcePage = memo(function ResourcePage({
     }
   };
 
+  function impact(entries: LibraryEntry[], showNames = true) {
+    const targets = new Map<string, Set<string>>();
+    for (const entry of entries)
+      for (const target of entry.targets) {
+        if (target.mode === "disable") continue;
+        const key = target.workspaceId ?? "";
+        const names = targets.get(key) ?? new Set<string>();
+        names.add(targetCatalog.get(target.executor)?.name ?? EXECUTOR_NAMES[target.executor] ?? target.executor);
+        targets.set(key, names);
+      }
+    return (
+      <div className="lib-impact">
+        {showNames ? <strong>{entries.map((entry) => entry.resource.name).join(", ")}</strong> : null}
+        {[...targets].map(([ws, names]) => (
+          <div key={ws}>
+            <b>{ws ? (workspaces.find((w) => w.id === ws)?.name ?? ws) : t("library.scope.global")}</b>
+            <span>{[...names].join(", ")}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const pauseResource = async (entry: LibraryEntry) => {
+    if (
+      (!scope.isGlobal || focused) &&
+      !(await overlays.confirm({
+        title: t(entry.disabled ? "library.resume" : "library.pause"),
+        body: (
+          <>
+            {t("library.preview.scopeNotice")}
+            {impact([entry])}
+          </>
+        ),
+        ok: t(entry.disabled ? "library.resume" : "library.pause"),
+      }))
+    )
+      return;
+    if (
+      await mutation.performItem(`${entry.id}:pause`, {
+        type: "library.setDisabled",
+        commandId: newCommandId(),
+        entryId: entry.id,
+        disabled: !entry.disabled,
+      })
+    )
+      onRefreshNative();
+  };
   const handleRemoveEntry = (entry: LibraryEntry) => {
     if (entry.resource.kind === "skill" && entry.homeOrigin) {
       overlays.dialog(
@@ -1255,117 +1474,146 @@ const ResourcePage = memo(function ResourcePage({
       );
       return;
     }
-    void overlays.confirm({ title: t("library.remove"), body: entry.resource.name, danger: true }).then((ok) => {
-      if (!ok) return;
-      void mutation
-        .perform({
-          type: "library.remove",
-          commandId: newCommandId(),
-          entryId: entry.id,
-          revision: entry.revision,
-        })
-        .then((done) => {
-          if (done) {
-            onRefreshNative();
-          }
-        });
-    });
+    void overlays
+      .confirm({
+        title: t("library.remove"),
+        body: (
+          <>
+            {t("library.preview.scopeNotice")}
+            {impact([entry])}
+          </>
+        ),
+        ok: t("library.remove"),
+        danger: true,
+      })
+      .then((ok) => {
+        if (!ok) return;
+        void mutation
+          .perform({
+            type: "library.remove",
+            commandId: newCommandId(),
+            entryId: entry.id,
+            revision: entry.revision,
+          })
+          .then((done) => {
+            if (done) {
+              onRefreshNative();
+            }
+          });
+      });
   };
 
-  const runBulkAction = async (action: "enable_all" | "disable_all" | "pause" | "resume" | "delete") => {
-    const ids = [...selectedIds];
-    if (ids.length === 0) return;
-    if (action === "delete") {
-      const ok = await overlays.confirm({
-        title: t("library.remove"),
-        body: t("library.bulk.deleteConfirm", { count: ids.length }),
-        danger: true,
-      });
-      if (!ok) return;
-      const entries = ids
-        .map((id) => all.find((e) => e.id === id))
-        .filter((e): e is LibraryEntry => Boolean(e))
-        .map((e) => ({ entryId: e.id, revision: e.revision }));
-      if (entries.length === 0) return;
-      const done = await mutation.perform({
-        type: "library.removeBatch",
-        commandId: newCommandId(),
-        entries,
-      });
-      if (done) {
-        setSelectedIds(new Set());
-        setSelectMode(false);
-        onRefreshNative();
-      }
-      return;
-    }
-    if (action === "pause" || action === "resume") {
-      for (const id of ids) {
-        await mutation.performItem(`${id}:bulk`, {
-          type: "library.setDisabled",
-          commandId: newCommandId(),
-          entryId: id,
-          disabled: action === "pause",
-        });
-      }
-      setSelectedIds(new Set());
-      onRefreshNative();
-      return;
-    }
-    const enable = action === "enable_all";
-    if (enable) {
-      const selectedEntries = ids
-        .map((id) => all.find((e) => e.id === id))
-        .filter((e): e is LibraryEntry => Boolean(e));
-      const nonHookIds = selectedEntries.filter((e) => e.resource.kind !== "hook").map((e) => e.id);
-      const hookEntries = selectedEntries.filter((e) => e.resource.kind === "hook");
-      if (nonHookIds.length > 0) {
-        for (const ex of targetExecutors) {
-          await mutation.performItem(`bulk:${ex}`, {
-            type: "library.targetBatch",
-            commandId: newCommandId(),
-            entryIds: nonHookIds,
-            workspaceId: scope.scopeWorkspaceId,
-            executor: ex,
-            enabled: true,
-          });
-        }
-      }
-      for (const hookEntry of hookEntries) {
-        for (const ex of targetExecutors) {
-          if (resolveLibraryTarget(hookEntry, scope.scopeWorkspaceId, ex).enabled) continue;
-          const ok = await confirmHookEnable(
-            overlays,
-            t,
-            hookEntry,
-            ex,
-            scope.isGlobal ? null : (scope.workspace?.name ?? null),
-          );
-          if (!ok) continue;
-          await mutation.performItem(
-            `${hookEntry.id}:${ex}`,
-            buildToggleTargetCommand(hookEntry, scope.scopeWorkspaceId, ex, true),
-          );
-        }
-      }
-    } else {
-      for (const ex of targetExecutors) {
-        await mutation.performItem(`bulk:${ex}`, {
-          type: "library.targetBatch",
-          commandId: newCommandId(),
-          entryIds: ids,
-          workspaceId: scope.scopeWorkspaceId,
-          executor: ex,
-          enabled: false,
-        });
-      }
-    }
-    setSelectedIds(new Set());
-    onRefreshNative();
+  const showBatch = (entries: LibraryEntry[], intent?: { action: AssignmentAction; targets: string[] }) => {
+    const ids = entries.filter(assignable).map((e) => e.id);
+    if (!ids.length) return;
+    const workspaceName = scope.isGlobal ? null : (scope.workspace?.name ?? null);
+    overlays.dialog(
+      (close) => (
+        <AgentAssignments
+          ids={ids}
+          initial={nativeStatus?.full}
+          focusedId={focused?.id}
+          intent={intent}
+          hiddenIds={entries
+            .filter((e) => collapsedIds.has(e.id) || !filtered.some((row) => row.id === e.id))
+            .map((e) => e.id)}
+          workspaceId={scope.scopeWorkspaceId}
+          workspaceName={workspaceName}
+          close={close}
+          changed={onRefreshNative}
+        />
+      ),
+      {
+        title: t("library.agents.batch"),
+        sub: [
+          hostName,
+          workspaceName ?? t("library.scope.global"),
+          searchAll && search ? t("library.assignment.allKinds") : title,
+          t("library.wysiwyg.selectedCount", { count: ids.length }),
+          ...(entries.length > ids.length ? [t("library.bulk.skip", { count: entries.length - ids.length })] : []),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        cls: "lib-ac-dialog",
+      },
+    );
+  };
+
+  const batchRowTargets = (entry: LibraryEntry, enabled: boolean) => {
+    const targets = Array.from(targetCatalog.values())
+      .filter((agent) =>
+        enabled
+          ? !targetEligibility(agent, entry.resource, scope.scopeWorkspaceId, nativeStatus?.full) &&
+            !resolveLibraryTarget(entry, scope.scopeWorkspaceId, agent.id).enabled
+          : resolveLibraryTarget(entry, scope.scopeWorkspaceId, agent.id).enabled,
+      )
+      .map((a) => a.id);
+    if (targets.length) showBatch([entry], { targets, action: enabled ? "enable" : "disable" });
+  };
+  const manageGroup = (name: string, anchor: HTMLElement) => {
+    const members = all.filter((e) => e.resource.kind === "skill" && e.group === name);
+    const open = (action: "group" | "ungroup") =>
+      overlays.dialog(
+        (close) => (
+          <BulkReview
+            action={action}
+            wholeGroup={name}
+            close={close}
+            selected={members}
+            workspaceId={scope.scopeWorkspaceId}
+            batchEdit={canGroup}
+            impact={(entries) => impact(entries, false)}
+            onComplete={() => {}}
+          />
+        ),
+        {
+          title: t(action === "group" ? "library.scope.rename" : "library.scope.dissolve"),
+          sub: [hostName, name, t("library.wysiwyg.selectedCount", { count: members.length })]
+            .filter(Boolean)
+            .join(" · "),
+          cls: "lib-bulk-dialog",
+        },
+      );
+    overlays.menu(
+      anchor,
+      [
+        {
+          label: t("library.scope.selectGroup", { count: members.length }),
+          icon: "checks",
+          run: () => {
+            setSelectMode(true);
+            resetSelection(new Set(members.map((e) => e.id)));
+            setOnlySelected(true);
+          },
+        },
+        ...(canGroup
+          ? [
+              { label: t("library.scope.rename"), run: () => open("group") },
+              { label: t("library.scope.dissolve"), run: () => open("ungroup") },
+            ]
+          : []),
+      ],
+      { align: "end" },
+    );
   };
 
   // Build clean overflow menu items tailored to this resource kind (replaces 5-6 noisy header buttons!)
   const extraMenuItems: MenuItem[] = [];
+  if (!gallery && items.length > 1) {
+    extraMenuItems.push({
+      label: t("wb.sort"),
+      icon: "sort",
+      submenu: (
+        [
+          { id: "name", label: t("wb.sort.name") },
+          { id: "updated", label: t("history.sort.updated") },
+          { id: "created", label: t("history.sort.created") },
+          { id: "source", label: t("history.sources") },
+          ...(kind === "instruction" ? [{ id: "manual" as const, label: t("wb.sort.manual") }] : []),
+        ] as const
+      ).map((x) => ({ label: x.label, checked: sort === x.id, run: () => setSort(x.id) })),
+    });
+  }
   if (kind === "skill") {
     if (host.client.librarySkillsUpdates) {
       extraMenuItems.push({
@@ -1400,25 +1648,6 @@ const ResourcePage = memo(function ResourcePage({
         run: () => void checkMcpServers(),
       });
     }
-    if (settings.mcpRouter.enabled && host.client.libraryMcpRouterConnect) {
-      extraMenuItems.push({
-        label: t("library.mcp.connect"),
-        icon: "link",
-        run: () =>
-          overlays.dialog((close) => <McpConnectModal close={close} />, {
-            title: t("library.mcp.connectTitle"),
-            sub: t("library.mcp.connectSub"),
-            cls: "wide library-editor-dialog",
-          }),
-      });
-    }
-  }
-  if (kind === "instruction") {
-    extraMenuItems.push({
-      label: t("library.instr.newSet"),
-      icon: "plus",
-      run: () => setOpenNewInstrSet(true),
-    });
   }
   if (kind === "profile" || kind === "suite") {
     if (host.client.libraryPackagesProbe && host.client.libraryPackagesInstall) {
@@ -1447,55 +1676,10 @@ const ResourcePage = memo(function ResourcePage({
     }
   }
 
-  // Whisper-quiet status chip in toolbar ONLY when MCP Router or Skill Router is active
-  const activeRouterChip = useMemo(() => {
-    if (kind === "mcp" && settings.mcpRouter.enabled) {
-      return (
-        <button
-          type="button"
-          className="lib-router-chip"
-          onClick={() =>
-            host.client.libraryMcpRouterConnect
-              ? overlays.dialog((close) => <McpConnectModal close={close} />, {
-                  title: t("library.mcp.connectTitle"),
-                  sub: t("library.mcp.connectSub"),
-                  cls: "wide library-editor-dialog",
-                })
-              : onOpenNativeSync("sync")
-          }
-        >
-          <Icon name="link" cls="xs" />
-          <span>
-            {t("library.mcp.routerShort")}
-            {mcpRouterStatus ? ` · ${mcpRouterStatus.serverCount}` : ""}
-          </span>
-        </button>
-      );
-    }
-    if (kind === "skill" && settings.skillRouter.enabled) {
-      return (
-        <button type="button" className="lib-router-chip" onClick={() => onOpenNativeSync("sync")}>
-          <Icon name="sparkles" cls="xs" />
-          <span>{t("library.skill.routerShort")}</span>
-        </button>
-      );
-    }
-    return null;
-  }, [
-    host.client.libraryMcpRouterConnect,
-    kind,
-    mcpRouterStatus,
-    onOpenNativeSync,
-    overlays,
-    settings.mcpRouter.enabled,
-    settings.skillRouter.enabled,
-    t,
-  ]);
-
   const renderRow = (entry: LibraryEntry) => {
     const entryKind = entry.resource.kind;
     const isSuite = entryKind === "suite";
-    const suiteOpen = isSuite && (expandedSuite === entry.id || shown.length === 1);
+    const suiteOpen = !selectMode && isSuite && (expandedSuite === entry.id || shown.length === 1);
     const mcpOpen = entryKind === "mcp" && expandedMcp === entry.id;
     return (
       <LibraryEntryRow
@@ -1507,21 +1691,23 @@ const ResourcePage = memo(function ResourcePage({
         scopeWorkspaceId={scope.scopeWorkspaceId}
         workspaceName={scope.isGlobal ? null : (scope.workspace?.name ?? null)}
         targetExecutors={targetExecutors}
+        focused={focused}
         nativeStatus={nativeStatus?.full}
         sharedSkillsDir={settings.nativeSync.sharedAgentsSkillsDir}
         mcpRouterEnabled={settings.mcpRouter.enabled}
         selectMode={selectMode}
         selected={selectedIds.has(entry.id)}
-        onToggleSelect={() =>
-          setSelectedIds((prev) => {
-            const next = new Set(prev);
-            if (next.has(entry.id)) next.delete(entry.id);
-            else next.add(entry.id);
-            return next;
-          })
-        }
+        onToggleSelect={(range) => {
+          const anchor = range ? anchorId.current : null;
+          const ordered = rangeIds(entry);
+          const next = selectRange(new Set(selected.map((e) => e.id)), ordered, entry.id, anchor);
+          if (!range || !anchor || !ordered.includes(anchor)) anchorId.current = entry.id;
+          if (!next.size) setOnlySelected(false);
+          setSelectedIds(next);
+        }}
         mutation={mutation}
         mcpHealth={entryKind === "mcp" ? mcpHealthMap.get(entry.id) : undefined}
+        mcpMissing={checks.round?.get(entry.id)?.status === "missing"}
         mcpChecking={entryKind === "mcp" ? checkingMcpIds.has(entry.id) : false}
         skillHasUpdate={entryKind === "skill" ? skillUpdateIds.has(entry.id) : false}
         composioStatus={kind === "mcp" ? composioStatus : null}
@@ -1541,20 +1727,23 @@ const ResourcePage = memo(function ResourcePage({
         }
         onToggleSuite={() => setExpandedSuite(suiteOpen ? null : entry.id)}
         onEdit={() => openEditor(entry)}
+        onRead={() =>
+          overlays.dialog(
+            (close) => (
+              <ResourceReader
+                entryId={entry.id}
+                workspace={scope.scopeWorkspaceId}
+                agent={focused}
+                status={nativeStatus?.full}
+                close={close}
+              />
+            ),
+            { title: entry.resource.name, cls: "wide library-editor-dialog lr-dialog" },
+          )
+        }
         onHistory={() => openRevisions(entry)}
         onTestHook={entryKind === "hook" ? () => openEditor(entry, "test") : undefined}
-        onTogglePause={() =>
-          void mutation
-            .performItem(`${entry.id}:pause`, {
-              type: "library.setDisabled",
-              commandId: newCommandId(),
-              entryId: entry.id,
-              disabled: !entry.disabled,
-            })
-            .then((ok) => {
-              if (ok) onRefreshNative();
-            })
-        }
+        onTogglePause={() => void pauseResource(entry)}
         onToggleOffHere={() =>
           void mutation
             .performItem(`${entry.id}:offHere`, {
@@ -1567,6 +1756,7 @@ const ResourcePage = memo(function ResourcePage({
               if (ok) onRefreshNative();
             })
         }
+        onReview={() => onOpenNativeSync("conflicts")}
         onBatchRow={(enabled) => void batchRowTargets(entry, enabled)}
         onRemove={() => handleRemoveEntry(entry)}
         onSetTarget={(e, ex, en, inh) => void setTarget(e, ex, en, inh)}
@@ -1575,43 +1765,60 @@ const ResourcePage = memo(function ResourcePage({
   };
 
   const isGalleryKind = kind === "suite" || kind === "profile";
-  const headerPrimaryCount = isGalleryKind
-    ? (sectionDetail?.total ?? items.length)
-    : (sectionDetail?.managed ?? items.length);
-  const headerDiscoveredCount = sectionDetail?.discovered ?? 0;
-  const headerBuiltinCount = sectionDetail?.builtin ?? 0;
+  const headerPrimaryCount = focused
+    ? shown.length
+    : isGalleryKind
+      ? (sectionDetail?.total ?? items.length)
+      : (sectionDetail?.managed ?? items.length);
+  const headerDiscoveredCount = focused ? 0 : (sectionDetail?.discovered ?? 0);
+  const headerBuiltinCount = focused ? 0 : (sectionDetail?.builtin ?? 0);
   const headerCountTip =
     formatSectionCountTip(sectionDetail, t) ??
     (!isGalleryKind && headerPrimaryCount > 0
       ? t("library.count.summary", { managed: headerPrimaryCount })
       : undefined);
-  const showProfileSyncChrome = kind === "profile" && items.length > 0;
-  const builtinCatalog = useBuiltinSkillSearch(kind === "skill", search);
-  const discovered = useMemo(
-    () =>
-      unmanagedSummary.allGroups.filter(
-        (item) =>
-          item.kind === kind &&
-          (!search ||
-            [item.name, item.summary, ...item.aliases, ...item.sources].some((value) =>
-              value.toLowerCase().includes(search),
-            )),
-      ),
-    [kind, search, unmanagedSummary.allGroups],
-  );
+  const supportsAssignment = kind !== "suite" || !!(searchAll && search);
 
-  const discovery = (
-    <InYourAgentsSection
-      groups={discovered}
-      filtered={!!search}
-      loading={unmanagedSummary.loading}
-      onRefresh={unmanagedSummary.refreshInventory}
-      onChanged={onRefreshNative}
-    />
-  );
+  const builtinCatalog = useBuiltinSkillSearch(kind === "skill", search);
+  const discovered = useMemo(() => {
+    const groups = focused
+      ? aggregateNativeInventory(
+          unmanagedSummary.allGroups.flatMap((group) =>
+            group.occurrences.filter((item) => item.executor === focused.id),
+          ),
+        )
+      : unmanagedSummary.allGroups;
+    return groups.filter(
+      (item) =>
+        item.kind === kind &&
+        (!search ||
+          [item.name, item.summary, ...item.aliases, ...item.sources].some((value) =>
+            value.toLowerCase().includes(search),
+          )),
+    );
+  }, [kind, search, unmanagedSummary.allGroups, focused]);
+
+  const discovery =
+    !scope.isGlobal && discovered.length ? (
+      <div className="lib-ac-empty">
+        <Icon name="globe" cls="sm" />
+        <span>{t("library.count.discoveredHint", { count: discovered.length })}</span>
+        <button type="button" className="btn sm" onClick={() => scope.setScope("global")}>
+          {t("library.scope.global")}
+        </button>
+      </div>
+    ) : (
+      <InYourAgentsSection
+        groups={discovered}
+        filtered={!!search}
+        loading={unmanagedSummary.loading}
+        onRefresh={unmanagedSummary.refreshInventory}
+        onChanged={onRefreshNative}
+      />
+    );
 
   return (
-    <section className="doc library-page">
+    <section ref={pageRef} className="doc library-page">
       <div className="head-row">
         <div className="lib-head-title-group">
           <h1>{title}</h1>
@@ -1631,18 +1838,39 @@ const ResourcePage = memo(function ResourcePage({
             </span>
           ) : null}
         </div>
-        <div className="acts">
-          {kind === "skill" || kind === "mcp" ? (
-            <button type="button" className="btn sm" onClick={() => onOpenMarket(kind === "skill" ? "skills" : "mcp")}>
-              <Icon name="globe" cls="xs" />
-              <span>{t("library.section.market")}</span>
+        {!selectMode ? (
+          <div className="acts">
+            {supportsAssignment && scope.workspace ? (
+              <EffectivePreviewButton
+                workspaceId={scope.workspace.id}
+                initialSection={kind}
+                focusedExecutor={focused?.id}
+                nativeStatus={nativeStatus?.full}
+              />
+            ) : null}
+            {kind === "skill" || kind === "mcp" ? (
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => onOpenMarket(kind === "skill" ? "skills" : "mcp")}
+              >
+                <Icon name="globe" cls="xs" />
+                <span>{t("library.section.market")}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn primary lib-add-item"
+              aria-label={t(`library.add.${kind}`)}
+              title={t(`library.add.${kind}`)}
+              onClick={() => openEditor()}
+              disabled={mutation.locked}
+            >
+              <Icon name="plus" cls="sm" />
+              <span>{t(`library.add.${kind}`)}</span>
             </button>
-          ) : null}
-          <button type="button" className="btn primary" onClick={() => openEditor()} disabled={mutation.locked}>
-            <Icon name="plus" cls="sm" />
-            <span>{t(`library.add.${kind}`)}</span>
-          </button>
-        </div>
+          </div>
+        ) : null}
       </div>
 
       {connection === "connecting" && !workspaces.length ? <p role="status">{t("library.loading")}</p> : null}
@@ -1662,54 +1890,162 @@ const ResourcePage = memo(function ResourcePage({
       />
       <LibraryTopChrome
         query={query}
-        onQueryChange={setQuery}
+        onQueryChange={(q) => {
+          setOnlySelected(false);
+          setQuery(q);
+        }}
         onClearSearch={clearSearch}
         searchAll={searchAll}
         onToggleSearchAll={() => setSearchAll((v) => !v)}
-        showAllAgents={showAllAgents}
-        showScope={kind === "suite" ? false : kind === "profile" ? showProfileSyncChrome : true}
-        showViewSwitch={!isGalleryKind}
-        {...(isGalleryKind && !showProfileSyncChrome ? {} : { onToggleAllAgents: () => setShowAllAgents((v) => !v) })}
-        nativeStatus={nativeStatus}
-        unmanagedCount={kind === "suite" ? 0 : unmanagedSummary.totalActionable}
-        onOpenBringIn={kind === "suite" ? undefined : () => onOpenNativeSync("inventory")}
-        onOpenNativeSync={
-          kind === "suite" || (kind === "profile" && !showProfileSyncChrome)
-            ? undefined
-            : () => onOpenNativeSync("sync")
+        showScope={supportsAssignment}
+        agentControls={
+          supportsAssignment ? (
+            <>
+              <AgentFilterButton
+                catalog={targetCatalog}
+                value={focused?.id ?? ""}
+                choose={chooseAgent}
+                entries={matching}
+                workspaceId={scope.scopeWorkspaceId}
+              />
+              {!selectMode && assignableCount > 0 ? (
+                <button
+                  className="btn sm lib-ac-batch"
+                  aria-label={hiddenCount ? undefined : t("library.agents.batch")}
+                  type="button"
+                  disabled={mutation.locked || mutation.pendingKeys.size > 0}
+                  onClick={() => showBatch(activeShown)}
+                >
+                  <Icon name="checks" cls="sm" />
+                  {t("library.scope.assignCount", { count: assignableCount })}
+                  {hiddenCount ? (
+                    <span className="lib-fold-count">{t("library.scope.collapsed", { count: hiddenCount })}</span>
+                  ) : null}
+                </button>
+              ) : null}
+              {!selectMode && shown.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn sm lib-select-start"
+                  onClick={() => {
+                    resetSelection(new Set());
+                    setSelectMode(true);
+                  }}
+                >
+                  {t("library.wysiwyg.select")}
+                </button>
+              ) : null}
+            </>
+          ) : null
         }
+        nativeStatus={nativeStatus}
+        unmanagedCount={kind === "suite" || focused || !scope.isGlobal ? 0 : unmanagedSummary.totalActionable}
+        onOpenBringIn={kind === "suite" ? undefined : () => onOpenNativeSync("inventory")}
+        onOpenNativeSync={supportsAssignment ? () => onOpenNativeSync("sync") : undefined}
         onOpenBackups={kind === "suite" ? undefined : () => onOpenNativeSync("conflicts")}
-        onOpenEffectivePreview={!isGalleryKind && scope.workspace ? () => openEffectivePreview("claude") : undefined}
-        onExportBundle={exportLibraryBundle}
+        onExportBundle={() => void exportLibraryBundle()}
         onImportBundle={() => bundleInputRef.current?.click()}
         selectMode={selectMode}
         onToggleSelectMode={
-          !isGalleryKind && viewMode === "item" && items.length > 0
+          shown.length > 0 || selectMode
             ? () => {
-                setSelectMode((v) => !v);
-                setSelectedIds(new Set());
+                setSelectMode(!selectMode);
+                resetSelection(new Set());
               }
             : undefined
         }
         extraMenuItems={extraMenuItems}
-        extraRight={activeRouterChip}
       />
 
+      {focused ? (
+        <div className="lib-ac-context">
+          <button
+            type="button"
+            className="lib-ac-mode"
+            aria-pressed={includeOthers}
+            onClick={() => setIncludeOthers(!includeOthers)}
+          >
+            <Icon name={includeOthers ? "check" : "plus"} cls="xs" />
+            {t("library.agents.include")}
+          </button>
+        </div>
+      ) : null}
+      {kind === "mcp" && scope.isGlobal && host.client.libraryMcpRouterStatus ? (
+        <div className="lib-ac-router">
+          <Icon name="link" cls="sm" />
+          <span>
+            <strong>{t("library.mcp.routerTitle")}</strong>
+            <small>{t("library.mcp.routerDesc")}</small>
+          </span>
+          {settings.mcpRouter.enabled && host.client.libraryMcpRouterConnect ? (
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() =>
+                overlays.dialog((close) => <McpConnectModal close={close} />, {
+                  title: t("library.mcp.connectTitle"),
+                  cls: "wide library-editor-dialog",
+                })
+              }
+            >
+              {t("library.mcp.connectTitle")}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={settings.mcpRouter.enabled ? "switch on" : "switch"}
+            role="switch"
+            aria-checked={settings.mcpRouter.enabled}
+            aria-label={t("library.mcp.routerTitle")}
+            disabled={mutation.locked}
+            onClick={() =>
+              void mutation.perform({
+                type: "library.settings.update",
+                commandId: newCommandId(),
+                settings: { ...settings, mcpRouter: { ...settings.mcpRouter, enabled: !settings.mcpRouter.enabled } },
+              })
+            }
+          />
+        </div>
+      ) : null}
+      {kind === "instruction" && currentProject && nativeStatus?.full?.supportsInstructionProtection ? (
+        <ProjectWriteScope project={currentProject} changed={onRefreshNative} />
+      ) : null}
       {inlineConflicts.length > 0 ? (
         <div className="lib-conflict-banner lib-conflict-inline" role="alert">
-          <div className="lib-conflict-banner-head">
-            <div className="lib-inline-title">
-              <span className="lib-sync-dot is-warn-dot" aria-hidden="true" />
-              <strong>{t("library.wysiwyg.conflictBanner", { count: inlineConflicts.length })}</strong>
+          {inlineConflicts.length === 1 && inlineConflicts[0]?.instructionIssue ? null : (
+            <div className="lib-conflict-banner-head">
+              <div className="lib-inline-title">
+                <span className="lib-sync-dot is-warn-dot" aria-hidden="true" />
+                <strong>{t("library.wysiwyg.conflictBanner", { count: inlineConflicts.length })}</strong>
+              </div>
+              <button type="button" className="btn xs" onClick={() => onOpenNativeSync("conflicts")}>
+                {t("library.nativeSync.tab.conflicts")}
+              </button>
             </div>
-            <button type="button" className="btn xs" onClick={() => onOpenNativeSync("conflicts")}>
-              {t("library.nativeSync.tab.conflicts")}
-            </button>
-          </div>
+          )}
           <div className="lib-conflict-quick-list">
-            {inlineConflicts.slice(0, 3).map((p) => {
-              const busy = resolvingConflictId === p.id;
-              const isCopyEdit = p.kind === "skill" && p.code === "user_modified";
+            {inlineConflicts.map((p) => {
+              const busy = resolvingConflictId !== null;
+              if (p.workspaceId && p.instructionIssue)
+                return (
+                  <InstructionConflict
+                    key={p.id}
+                    problem={p}
+                    status={nativeStatus?.full}
+                    disabled={busy || mutation.locked}
+                    onResolve={(action) => void resolveInlineConflict(p.id, action, p.name)}
+                    onRetry={() => void resolveInlineConflict(p.id, "retry", p.name)}
+                    onEdit={() => {
+                      clearSearch();
+                      setSelectMode(false);
+                      setSelectedIds(new Set());
+                      setIncludeOthers(true);
+                      setCollapsedGroups(new Set());
+                    }}
+                  />
+                );
+              const isCopyEdit = !p.workspaceId && !p.nativeAsset && p.kind === "skill" && p.code === "user_modified";
               return (
                 <div key={p.id} className="lib-conflict-quick-row">
                   <span className="lib-sync-agent-id">
@@ -1749,18 +2085,6 @@ const ResourcePage = memo(function ResourcePage({
                 </div>
               );
             })}
-            {inlineConflicts.length > 3 ? (
-              <div className="lib-conflict-more-row">
-                <button
-                  type="button"
-                  className="lib-mini-pill lib-conflict-more-btn"
-                  onClick={() => onOpenNativeSync("conflicts")}
-                >
-                  <span className="num">+{inlineConflicts.length - 3}</span>
-                  <span>{t("library.nativeSync.tab.conflicts")}</span>
-                </button>
-              </div>
-            ) : null}
           </div>
         </div>
       ) : null}
@@ -1777,21 +2101,58 @@ const ResourcePage = memo(function ResourcePage({
         </div>
       ) : null}
 
-      {viewMode === "agent" && !isGalleryKind ? (
-        <ByAgentView
-          nativeStatus={nativeStatus}
-          query={query}
-          showAllAgents={showAllAgents}
-          activeKind={kind}
-          onEditEntry={(entry) => openEditor(entry)}
-          onSwitchToItems={() => setViewMode("item")}
-          onPreviewEffective={(ex) => openEffectivePreview(ex)}
-          onChanged={onRefreshNative}
+      {selectMode ? (
+        <BulkSelection
+          selected={selected}
+          matches={selectionMatches}
+          focused={focused}
+          status={nativeStatus?.full}
+          hostName={hostName}
+          filterIds={new Set(filtered.map((e) => e.id))}
+          collapsedCount={hiddenCount}
+          only={showSelection}
+          setOnly={setOnlySelected}
+          setIds={resetSelection}
+          workspaceId={scope.scopeWorkspaceId}
+          batchEdit={canGroup}
+          locked={mutation.locked || !!mutation.pendingKeys.size}
+          showBatch={showBatch}
+          impact={(entries) => impact(entries, false)}
+          onCheck={
+            host.client.libraryMcpCheck && connection === "live" && !checkingMcpIds.size
+              ? (ids) => void checkMcpServers(ids)
+              : undefined
+          }
+          onCopyMcp={
+            owner === primary
+              ? (entries) =>
+                  overlays.dialog(
+                    (close) => (
+                      <ProjectCopy
+                        entries={entries}
+                        status={nativeStatus?.full}
+                        workspaceId={scope.scopeWorkspaceId}
+                        close={close}
+                      />
+                    ),
+                    { title: t("library.scope.copyMcp"), cls: "wide lib-config-dialog" },
+                  )
+              : undefined
+          }
+          onExport={(entries) => void exportLibraryBundle(entries)}
+          onComplete={(pending) => {
+            resetSelection(pending);
+            if (!pending.size) setSelectMode(false);
+            onRefreshNative();
+          }}
         />
-      ) : kind === "suite" && !(searchAll && search) ? (
+      ) : null}
+      {gallery && kind === "suite" ? (
         <>
           <LibraryError mutation={mutation} />
           <SuiteGallery
+            selection={gallerySelection}
+            onMatches={reportMatches}
             query={query}
             customEntries={items}
             onOpenWizard={(entry) => openEditor(entry)}
@@ -1801,10 +2162,12 @@ const ResourcePage = memo(function ResourcePage({
             onRemoveEntry={handleRemoveEntry}
           />
         </>
-      ) : kind === "profile" && !(searchAll && search) ? (
+      ) : gallery && kind === "profile" ? (
         <>
           <LibraryError mutation={mutation} />
           <ProfileGallery
+            selection={gallerySelection}
+            onMatches={reportMatches}
             query={query}
             hasDiscoveredMatches={!!search && discovered.length > 0}
             customEntries={items}
@@ -1815,52 +2178,66 @@ const ResourcePage = memo(function ResourcePage({
             mutation={mutation}
             onOpenWizard={(entry) => openEditor(entry)}
             onOpenHistory={openRevisions}
-            onTogglePause={(entry) =>
-              void mutation
-                .performItem(`${entry.id}:pause`, {
-                  type: "library.setDisabled",
-                  commandId: newCommandId(),
-                  entryId: entry.id,
-                  disabled: !entry.disabled,
-                })
-                .then((ok) => {
-                  if (ok) onRefreshNative();
-                })
-            }
+            onTogglePause={(entry) => void pauseResource(entry)}
             onRemoveEntry={handleRemoveEntry}
             onSetTarget={(e, ex, en, inh) => void setTarget(e, ex, en, inh)}
             onClearQuery={clearSearch}
           />
-          {discovery}
+          {!selectMode ? discovery : null}
+          {!selectMode && !search ? (
+            <ProjectSyncSection
+              filterKind="profile"
+              focusWorkspaceId={scope.scopeWorkspaceId}
+              onChanged={onRefreshNative}
+            />
+          ) : null}
         </>
       ) : (
         <>
-          {kind === "instruction" ? (
-            <InstructionSetsBar
-              forceOpen={openNewInstrSet}
-              onForceOpenHandled={() => setOpenNewInstrSet(false)}
-              onPreviewEffective={() => openEffectivePreview("claude")}
-            />
+          {kind === "instruction" && !focused && !selectMode ? (
+            <InstructionSetsBar guarded={!!nativeStatus?.full?.supportsInstructionSetPreview} />
           ) : null}
 
-          {kind === "skill" ? (
+          {kind === "skill" && !selectMode ? (
             <SkillUpdatesStrip report={skillUpdates} onRefresh={() => void checkSkillUpdates()} />
           ) : null}
 
           <LibraryError mutation={mutation} />
 
-          {kind === "skill" ? (
+          {kind === "skill" && !focused && !selectMode ? (
             <BuiltinSkillsSection catalog={builtinCatalog} onOpenNativeSync={onOpenNativeSync} />
           ) : null}
 
+          {checks.round ? (
+            <CheckSummary
+              items={checks.round}
+              entries={all}
+              online={connection === "live"}
+              close={checks.dismiss}
+              check={(ids) => void checkMcpServers(ids)}
+              select={(ids) => {
+                resetSelection(new Set(ids));
+                setSelectMode(true);
+                setOnlySelected(true);
+              }}
+            />
+          ) : null}
           {activeShown.length > 0 ? (
             skillGroups ? (
               <div className="lib-sync-stack">
                 {skillGroups.grouped.map(([groupName, groupItems]) => {
-                  const collapsed = collapsedGroups.has(groupName);
+                  const collapsed = !showSelection && collapsedGroups.has(groupName);
                   return (
                     <div key={groupName} className="lib-skill-group">
                       <div className="lib-skill-group-head">
+                        {selectMode ? (
+                          <SelectGroup
+                            rows={groupItems}
+                            selected={selectedIds}
+                            setIds={resetSelection}
+                            name={groupName}
+                          />
+                        ) : null}
                         <button
                           type="button"
                           className="lib-group-toggle"
@@ -1880,32 +2257,27 @@ const ResourcePage = memo(function ResourcePage({
                           <strong className="mono">{groupName}</strong>
                           <span className="orch-pill is-muted num">{groupItems.length}</span>
                         </button>
-                        <fieldset className="library-targets" aria-label={t("library.groupAria", { name: groupName })}>
-                          {targetExecutors.map((ex) => {
-                            const activeCount = groupItems.filter(
-                              (e) =>
-                                !e.disabled &&
-                                !e.offHere &&
-                                resolveLibraryTarget(e, scope.scopeWorkspaceId, ex).enabled,
-                            ).length;
-                            const allOn = activeCount === groupItems.length && groupItems.length > 0;
-                            const partial = activeCount > 0 && !allOn;
-                            return (
-                              <button
-                                key={ex}
-                                type="button"
-                                className={`library-chip${partial ? " is-partial" : ""}`}
-                                aria-label={EXECUTOR_NAMES[ex] ?? ex}
-                                aria-pressed={allOn ? "true" : partial ? "mixed" : "false"}
-                                title={`${EXECUTOR_NAMES[ex] ?? ex}: ${activeCount}/${groupItems.length}`}
-                                disabled={mutation.locked}
-                                onClick={() => void batchGroupExecutor(groupItems, ex, !allOn)}
-                              >
-                                <ExecLogo executor={ex} />
-                              </button>
-                            );
-                          })}
-                        </fieldset>
+                        <GroupTargets
+                          entries={groupItems}
+                          label={t("library.groupAria", { name: groupName })}
+                          workspaceId={scope.scopeWorkspaceId}
+                          status={nativeStatus?.full}
+                          disabled={mutation.locked}
+                          onOpen={selectMode ? undefined : () => showBatch(groupItems)}
+                          sharedDir={settings.nativeSync.sharedAgentsSkillsDir}
+                        />
+                        {!selectMode ? (
+                          <button
+                            type="button"
+                            className="ibtn sm"
+                            aria-label={[t("common.more"), groupName].join(" · ")}
+                            aria-haspopup="menu"
+                            disabled={mutation.locked}
+                            onClick={(e) => manageGroup(groupName, e.currentTarget)}
+                          >
+                            <Icon name="more" cls="xs" />
+                          </button>
+                        ) : null}
                       </div>
                       <div
                         className={`lib-collapse-grid${!collapsed ? " is-open" : ""}`}
@@ -1926,11 +2298,25 @@ const ResourcePage = memo(function ResourcePage({
             ) : (
               <ul className="library-rows">{activeShown.map(renderRow)}</ul>
             )
+          ) : selectMode ? (
+            !turnedOffShown.length ? (
+              <p className="empty-note">{t("library.noMatches")}</p>
+            ) : null
+          ) : focused && !includeOthers && !turnedOffShown.length ? (
+            <div className="lib-ac-empty">
+              <Icon name="agent" />
+              <span>{search ? t("library.noMatches") : t("library.byAgent.empty", { agent: focused.name })}</span>
+              {search ? (
+                <button type="button" className="btn sm" onClick={clearSearch}>
+                  {t("right.clearFilter")}
+                </button>
+              ) : null}
+            </div>
           ) : turnedOffShown.length === 0 &&
             discovered.length === 0 &&
             (!search || builtinCatalog.matches.length === 0) &&
             (connection === "live" || items.length) &&
-            !(isGalleryKind && !search) ? (
+            !(isGalleryKind && !focused && !search) ? (
             unmanagedSummary.error && kind !== "suite" ? (
               <div role="alert" className="notice err">
                 <span>{unmanagedSummary.error}</span>
@@ -2003,6 +2389,14 @@ const ResourcePage = memo(function ResourcePage({
 
           {turnedOffShown.length > 0 ? (
             <section className="lib-turned-off-section">
+              {selectMode ? (
+                <SelectGroup
+                  name={t("library.paused")}
+                  rows={turnedOffShown}
+                  selected={selectedIds}
+                  setIds={resetSelection}
+                />
+              ) : null}
               <button
                 type="button"
                 className="lib-group-toggle"
@@ -2027,69 +2421,24 @@ const ResourcePage = memo(function ResourcePage({
           ) : null}
 
           {!search &&
-          !scope.isGlobal &&
-          scope.scopeWorkspaceId &&
-          (kind === "skill" || kind === "mcp" || kind === "hook") ? (
+          !selectMode &&
+          (kind === "skill" || kind === "mcp" || kind === "hook" || kind === "instruction" || kind === "profile") ? (
             <ProjectSyncSection
               focusWorkspaceId={scope.scopeWorkspaceId}
               filterKind={kind}
+              agentId={focused?.id}
               onChanged={onRefreshNative}
             />
           ) : null}
 
-          {kind !== "suite" ? discovery : null}
+          {kind !== "suite" && !selectMode ? discovery : null}
 
-          {selectMode && selectedIds.size > 0 ? (
-            <section className="lib-bulk-bar" aria-label={t("library.wysiwyg.select")}>
-              <strong>{t("library.wysiwyg.selectedCount", { count: selectedIds.size })}</strong>
-              <div className="acts">
-                {kind !== "hook" ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn xs"
-                      disabled={mutation.locked}
-                      onClick={() => void runBulkAction("enable_all")}
-                    >
-                      {t("library.bulk.enableAll")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn xs"
-                      disabled={mutation.locked}
-                      onClick={() => void runBulkAction("disable_all")}
-                    >
-                      {t("library.bulk.disableAll")}
-                    </button>
-                  </>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn xs"
-                  disabled={mutation.locked}
-                  onClick={() => void runBulkAction("pause")}
-                >
-                  {t("library.bulk.pause")}
-                </button>
-                <button
-                  type="button"
-                  className="btn xs"
-                  disabled={mutation.locked}
-                  onClick={() => void runBulkAction("resume")}
-                >
-                  {t("library.bulk.resume")}
-                </button>
-                <button
-                  type="button"
-                  className="btn xs danger"
-                  disabled={mutation.locked}
-                  onClick={() => void runBulkAction("delete")}
-                >
-                  <Icon name="trash" cls="xs" />
-                  <span>{t("library.remove")}</span>
-                </button>
-              </div>
-            </section>
+          {!search && !selectMode && (kind === "mcp" || kind === "skill") ? (
+            <CategoryDiscovery
+              kind={kind === "mcp" ? "mcp" : "skills"}
+              nativeStatus={nativeStatus}
+              onAfterInstall={onRefreshNative}
+            />
           ) : null}
         </>
       )}
@@ -2106,6 +2455,7 @@ export function LibraryPage() {
   const tier = useFormTier();
   const rawSectionId = useRawLibrarySectionId();
   const section = useLibrarySection();
+  const scope = useLibraryScope();
   const settings = useLibrarySettings();
   const openSyncTrigger = useUi((s) => s.filter["library:openNativeSync"]);
   const title = t(section.titleKey);
@@ -2114,7 +2464,7 @@ export function LibraryPage() {
   const sectionCounts = useLibrarySectionCounts();
   const unmanagedSummary = useUnmanagedNativeSummary();
 
-  const libraryLen = useHostTree((state) => state.library.length);
+  const libraryRevision = useHostTree((state) => state.library.map((e) => `${e.id}@${e.revision}`).join(","));
   const nativeStatusRes = useHostResource<NativeSyncStatus>(
     host,
     host.client.libraryNativeStatus ? "library:nativeStatus" : null,
@@ -2126,24 +2476,28 @@ export function LibraryPage() {
   );
   const nativeSyncStatus = nativeStatusRes.data;
   const refreshNativeStatus = useCallback(() => {
-    void nativeStatusRes.refresh(true);
     host.resources?.invalidate("library:native");
     host.resources?.invalidate("library:plugins", { exact: true });
-    host.resources?.invalidate("library:composioStatus", { exact: true });
-  }, [host.resources, nativeStatusRes.refresh]);
+  }, [host.resources]);
 
   const nativeDepsRef = useRef<string | null>(null);
-  const nativeDepsSig = `${settings.nativeSync.enabled}:${settings.nativeSync.sharedAgentsSkillsDir}:${settings.nativeSync.skillDelivery}:${libraryLen}`;
+  const nativeDepsSig = JSON.stringify([settings.nativeSync, settings.activeInstructionSetId, libraryRevision]);
   useEffect(() => {
     if (nativeDepsRef.current === null) {
       nativeDepsRef.current = nativeDepsSig;
       return;
     }
     if (nativeDepsRef.current !== nativeDepsSig) {
-      nativeDepsRef.current = nativeDepsSig;
-      refreshNativeStatus();
+      const timeout = setTimeout(() => {
+        nativeDepsRef.current = nativeDepsSig;
+        // Library edits update the file ledger and inventory. Keep plugin and connector
+        // discovery warm while the operator adjusts several assignments.
+        host.resources?.invalidate("library:nativeStatus", { exact: true });
+        host.resources?.invalidate("library:nativeInventory", { exact: true });
+      }, 600);
+      return () => clearTimeout(timeout);
     }
-  }, [nativeDepsSig, refreshNativeStatus]);
+  }, [nativeDepsSig, host.resources]);
 
   const nativeSummary = useMemo<NativeStatusSummary>(() => {
     if (!nativeSyncStatus) {
@@ -2167,7 +2521,7 @@ export function LibraryPage() {
         (close) => (
           <NativeSyncModal
             initialTab={initialTab}
-            initialIncludeBuiltins={options?.includeBuiltins}
+            focusBuiltins={options?.includeBuiltins}
             close={() => {
               refreshNativeStatus();
               close();
@@ -2245,7 +2599,7 @@ export function LibraryPage() {
     scrollContainerRef.current = node?.closest<HTMLElement>(".pane-body") ?? null;
   }, []);
 
-  const targetExecutors = useTargetExecutors(false, nativeSummary.full);
+  const targetExecutors = useTargetExecutors(nativeSummary.full);
 
   const libraryOrder = useMemo(() => {
     const ids: string[] = [];
@@ -2287,7 +2641,10 @@ export function LibraryPage() {
                       </button>
                     </div>
                   </div>
-                  <ConnectorsPanel scope={{ kind: "library", targetExecutors }} onChanged={refreshNativeStatus} />
+                  <ConnectorsPanel
+                    scope={{ kind: "library", targetExecutors, nativeStatus: nativeSummary.full }}
+                    onChanged={refreshNativeStatus}
+                  />
                 </section>
               );
             }
@@ -2312,6 +2669,16 @@ export function LibraryPage() {
                   nativeStatus={nativeSummary}
                   onOpenNativeSync={openNativeSync}
                   onRefreshNative={refreshNativeStatus}
+                />
+              );
+            }
+            if (key === "command" || key === "rule" || key === "environment") {
+              return (
+                <NativeAssets
+                  kind={key}
+                  nativeStatus={nativeSummary}
+                  onOpenSync={(conflict) => openNativeSync(conflict ? "conflicts" : "sync")}
+                  refresh={refreshNativeStatus}
                 />
               );
             }
@@ -2364,6 +2731,13 @@ export function LibraryPage() {
     ],
   );
 
+  if (!scope.isGlobal && !scope.workspace)
+    return (
+      <section className="doc library-page">
+        <p role="alert">{t("library.agents.scopeMissing")}</p>
+        <LibraryScopeButton scope={scope} />
+      </section>
+    );
   return (
     <>
       <span ref={bindScrollAnchor} aria-hidden="true" className="lib-scroll-anchor" />

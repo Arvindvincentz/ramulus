@@ -5,16 +5,21 @@ import {
   type ProjectImportItemSpec,
   type ProjectNativeStatus,
 } from "@ramulus/core";
-import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ChangeEvent, useMemo, useRef, useState } from "react";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
+import { useHostResource } from "../../model/use-host-resource.ts";
 import { saveClientFile } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
+import type { MenuItem } from "../../ui/overlays.tsx";
 import { type AggregatedProjectOwnItem, aggregateProjectOwnItems, canonicalAssetSlug } from "./aggregate.ts";
+import { entryChunks } from "./bulk.ts";
+import { ProjectWriteScope } from "./InstructionProtection.tsx";
 import { LibraryItemIcon } from "./LibraryItemIcon.tsx";
-import { AgentSourceCluster, LibrarySegmentedTabs, nativeItemIconProps } from "./shared.tsx";
+import { AgentSourceCluster, LibrarySegmentedTabs, nativeItemIconProps, useLibrarySettings } from "./shared.tsx";
+import { rawLibraryId } from "./target-catalog.ts";
 
 /**
  * Workspaces & Project Native Sync panel rendered in the Files section
@@ -24,42 +29,43 @@ import { AgentSourceCluster, LibrarySegmentedTabs, nativeItemIconProps } from ".
  */
 export function ProjectSyncSection({
   focusWorkspaceId,
+  agentId,
   filterKind,
   onChanged,
 }: {
   focusWorkspaceId?: string | null | undefined;
   filterKind?: LibrarySyncKind | undefined;
+  agentId?: string | undefined;
   onChanged?: (() => void) | undefined;
 }) {
   const t = useT();
   const api = useShell();
   const host = useHostStore();
   const entries = useHostTree((state) => state.library);
-  const [projects, setProjects] = useState<ProjectNativeStatus[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { nativeSync } = useLibrarySettings();
+  // The primary status projection already includes per-workspace inventory.
+  const primary = !!host.client.libraryNativeStatus;
+  const status = useHostResource(
+    host,
+    primary ? "library:nativeStatus" : null,
+    (signal) => host.client.libraryNativeStatus?.(signal) ?? Promise.resolve(null),
+    { enabled: primary, staleTimeMs: 15_000, tags: ["library:native"] },
+  );
+  const fallback = useHostResource(
+    host,
+    !primary && host.client.libraryProjects ? "library:projects" : null,
+    (signal) => host.client.libraryProjects?.(signal) ?? Promise.resolve([]),
+    { enabled: !primary && !!host.client.libraryProjects, staleTimeMs: 15_000, tags: ["library:native"] },
+  );
+  const query = primary ? status : fallback;
+  const projects = primary ? status.data?.projects : fallback.data;
+  const loading = query.loading || query.refreshing;
+  const loadError = query.error;
+  const load = () => query.refresh(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bringScopeByWs, setBringScopeByWs] = useState<Record<string, "workspace" | "global">>({});
   const [applyTargetWs, setApplyTargetWs] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const load = useCallback(async () => {
-    if (!host.client.libraryProjects) return;
-    setLoading(true);
-    try {
-      setProjects(await host.client.libraryProjects());
-    } catch {
-      // Non-fatal
-    } finally {
-      setLoading(false);
-    }
-  }, [host.client]);
-
-  const loadedScopeRef = useRef<{ load: typeof load; focusWorkspaceId: string | null | undefined } | null>(null);
-  useEffect(() => {
-    if (loadedScopeRef.current?.load === load && loadedScopeRef.current.focusWorkspaceId === focusWorkspaceId) return;
-    loadedScopeRef.current = { load, focusWorkspaceId };
-    void load();
-  }, [focusWorkspaceId, load]);
 
   const managedKeys = useMemo(() => {
     const set = new Set<string>();
@@ -70,13 +76,23 @@ export function ProjectSyncSection({
     return set;
   }, [entries]);
 
+  const primaryId = useHostTree((state) => state.host?.id);
+  const workspaces = useHostTree((state) => state.workspaces);
   const visible = useMemo(() => {
-    const base = focusWorkspaceId ? projects.filter((p) => p.workspaceId === focusWorkspaceId) : projects;
+    if (!projects) return [];
+    const workspace = focusWorkspaceId
+      ? workspaces.find((w) => w.id === focusWorkspaceId && w.hostId === primaryId)
+      : null;
+    const base = focusWorkspaceId
+      ? projects.filter((p) => workspace && p.workspaceId === rawLibraryId(workspace.id) && p.path === workspace.path)
+      : projects;
     if (!filterKind) return base;
-    return base.filter((p) => p.ownItems.some((item) => item.kind === filterKind));
-  }, [filterKind, focusWorkspaceId, projects]);
+    return base.filter((p) =>
+      p.ownItems.some((item) => item.kind === filterKind && (!agentId || item.executor === agentId)),
+    );
+  }, [filterKind, focusWorkspaceId, projects, agentId, primaryId, workspaces]);
 
-  if (!host.client.libraryProjects) return null;
+  if (!primary && !host.client.libraryProjects) return null;
 
   const isOwnInLibrary = (p: ProjectNativeStatus, own: AggregatedProjectOwnItem): boolean => {
     if (own.kind === "instruction") {
@@ -105,28 +121,38 @@ export function ProjectSyncSection({
     if (!host.client.libraryProjectImportOwn || items.length === 0) return;
     const scope = bringScopeByWs[p.workspaceId] ?? "workspace";
     setBusyId(busyKey);
+    let imported = 0;
+    let skipped = 0;
+    let reason: string | undefined;
     try {
-      const res = await host.client.libraryProjectImportOwn(p.workspaceId, {
-        items: items.map(toImportSpec),
-        scope,
-      });
-      setProjects((prev) => prev.map((x) => (x.workspaceId === res.status.workspaceId ? res.status : x)));
-      if (res.imported.length > 0) {
+      for (const part of entryChunks(items)) {
+        const res = await host.client.libraryProjectImportOwn(p.workspaceId, { items: part.map(toImportSpec), scope });
+        imported += res.imported.length;
+        skipped += res.skipped.length;
+        reason ??= res.skipped[0]?.reason;
+      }
+      if (imported)
         api.overlays.toast(
-          res.skipped.length > 0
-            ? t("library.found.bringAllPartial", { imported: res.imported.length, skipped: res.skipped.length })
-            : t("library.projects.bringInDone", { count: res.imported.length }),
+          skipped
+            ? t("library.found.bringAllPartial", { imported, skipped })
+            : t("library.projects.bringInDone", { count: imported }),
           { kind: "ok" },
         );
-      } else if (res.skipped.length > 0) {
-        api.overlays.toast(`${res.skipped[0]?.name ?? ""}: ${res.skipped[0]?.reason ?? t("library.files.skipped")}`, {
-          kind: "info",
-        });
-      }
-      onChanged?.();
+      else if (skipped) api.overlays.toast(reason ?? t("library.files.skipped"), { kind: "info" });
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      const done = imported + skipped;
+      api.overlays.toast(
+        [
+          done ? t("library.bulk.partial", { done, left: items.length - done }) : "",
+          err instanceof Error ? err.message : String(err),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        { kind: "err" },
+      );
     } finally {
+      if (!primary || !onChanged) void load();
+      onChanged?.();
       setBusyId(null);
     }
   };
@@ -136,7 +162,7 @@ export function ProjectSyncSection({
     setBusyId(p.workspaceId);
     try {
       const updated = await host.client.libraryProjectSync(p.workspaceId);
-      setProjects((prev) => prev.map((x) => (x.workspaceId === updated.workspaceId ? updated : x)));
+      if (!primary || !onChanged) void load();
       api.overlays.toast(t("library.projects.synced", { name: updated.name, count: updated.appliedCount }), {
         kind: "ok",
       });
@@ -180,7 +206,7 @@ export function ProjectSyncSection({
       }
       setBusyId(wsId);
       const res = await host.client.libraryProjectApply(wsId, parsed.data);
-      setProjects((prev) => prev.map((x) => (x.workspaceId === res.status.workspaceId ? res.status : x)));
+      if (!primary || !onChanged) void load();
       api.overlays.toast(t("library.projects.applied", { count: res.applied + res.created }), { kind: "ok" });
       onChanged?.();
     } catch (err) {
@@ -190,6 +216,15 @@ export function ProjectSyncSection({
     }
   };
 
+  if (loadError && !filterKind)
+    return (
+      <div role="alert" className="notice err">
+        {loadError}
+        <button type="button" className="btn sm" disabled={loading} onClick={() => void load()}>
+          {t("common.retry")}
+        </button>
+      </div>
+    );
   if ((!loading && visible.length === 0) || (filterKind && visible.length === 0)) return null;
 
   const localizedKind = (kind: LibrarySyncKind) =>
@@ -272,7 +307,9 @@ export function ProjectSyncSection({
       <section className="lib-projects-section is-filtered" aria-label={t("library.projects.title")}>
         <div className="lib-sync-stack">
           {visible.map((p) => {
-            const groupedOwn = aggregateProjectOwnItems(p.ownItems.filter((item) => item.kind === filterKind));
+            const groupedOwn = aggregateProjectOwnItems(
+              p.ownItems.filter((item) => item.kind === filterKind && (!agentId || item.executor === agentId)),
+            );
             if (groupedOwn.length === 0) return null;
             const importableOwn = groupedOwn.filter((own) => own.kind !== "hook" && !isOwnInLibrary(p, own));
             const bringScope = bringScopeByWs[p.workspaceId] ?? "workspace";
@@ -328,7 +365,9 @@ export function ProjectSyncSection({
           {loading ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
         </button>
       </div>
-      <p className="dim lib-found-sub">{t("library.projects.sub")}</p>
+      {nativeSync.enabled && nativeSync.projectSync ? (
+        <p className="dim lib-found-sub">{t("library.projects.sub")}</p>
+      ) : null}
 
       <div className="lib-sync-stack">
         {visible.map((p) => {
@@ -337,6 +376,20 @@ export function ProjectSyncSection({
           const bringScope = bringScopeByWs[p.workspaceId] ?? "workspace";
           const canBringIn = Boolean(host.client.libraryProjectImportOwn);
 
+          const actions: MenuItem[] = [];
+          if (host.client.libraryProjectExport)
+            actions.push({ label: t("library.projects.export"), icon: "download", run: () => void exportProject(p) });
+          if (host.client.libraryProjectApply)
+            actions.push({
+              label: t("library.projects.apply"),
+              icon: "importData",
+              run: () => {
+                setApplyTargetWs(p.workspaceId);
+                fileInputRef.current?.click();
+              },
+            });
+          if (host.client.libraryProjectSync && nativeSync.enabled && nativeSync.projectSync)
+            actions.push({ label: t("library.nativeSync.syncNow"), icon: "reload", run: () => void syncWorkspace(p) });
           return (
             <div key={p.workspaceId} className="lib-project-card">
               <div className="lib-feature-head">
@@ -360,40 +413,29 @@ export function ProjectSyncSection({
                   </strong>
                   <small className="mono">{p.path}</small>
                 </div>
-                <div className="acts">
+                {actions.length > 0 ? (
                   <button
                     type="button"
-                    className="btn xs primary"
+                    className="ibtn lib-more-btn"
                     disabled={busyId !== null}
-                    onClick={() => void syncWorkspace(p)}
+                    aria-haspopup="menu"
+                    aria-label={`${t("common.more")} · ${p.name}`}
+                    onClick={(e) => api.overlays.menu(e.currentTarget, actions, { align: "end" })}
                   >
-                    {busyId === p.workspaceId ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
-                    <span>{t("library.projects.syncNow")}</span>
+                    {busyId === p.workspaceId ? <span className="spin" /> : <Icon name="more" cls="xs" />}
                   </button>
-                  <button
-                    type="button"
-                    className="btn xs"
-                    disabled={busyId !== null}
-                    onClick={() => void exportProject(p)}
-                  >
-                    <Icon name="download" cls="xs" />
-                    <span>{t("library.projects.export")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn xs ghost"
-                    disabled={busyId !== null}
-                    onClick={() => {
-                      setApplyTargetWs(p.workspaceId);
-                      fileInputRef.current?.click();
-                    }}
-                  >
-                    <Icon name="importData" cls="xs" />
-                    <span>{t("library.projects.apply")}</span>
-                  </button>
-                </div>
+                ) : null}
               </div>
 
+              {status.data?.supportsInstructionProtection ? (
+                <ProjectWriteScope
+                  project={p}
+                  changed={() => {
+                    if (onChanged) onChanged();
+                    else void load();
+                  }}
+                />
+              ) : null}
               {groupedOwn.length > 0 ? (
                 <Disclosure
                   className="lib-global-paths-details"
@@ -401,9 +443,10 @@ export function ProjectSyncSection({
                 >
                   {renderOwnItemsBody(p, groupedOwn, importableOwn, bringScope, canBringIn)}
                 </Disclosure>
-              ) : (
+              ) : !p.appliedCount &&
+                !nativeSync.localInstructionFiles?.some((item) => item.workspaceId === p.workspaceId) ? (
                 <small className="dim">{t("library.projects.ownEmpty")}</small>
-              )}
+              ) : null}
             </div>
           );
         })}

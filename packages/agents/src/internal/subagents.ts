@@ -32,11 +32,12 @@ export function renderSubagentFile(format: NativeSubagentFormat, sub: SubagentSp
       lines.push(`developer_instructions = ${tomlMultiline(body)}`);
       return `${lines.join("\n")}\n`;
     }
+    case "droid-md":
     case "claude-md": {
       const front: string[] = [`name: ${sub.name}`, `description: ${yamlScalar(sub.description)}`];
       if (sub.model) front.push(`model: ${yamlScalar(sub.model)}`);
-      if (sub.effort) front.push(`effort: ${yamlScalar(sub.effort)}`);
-      if (sub.skills?.length) {
+      if (format === "claude-md" && sub.effort) front.push(`effort: ${yamlScalar(sub.effort)}`);
+      if (format === "claude-md" && sub.skills?.length) {
         front.push(`skills:`);
         for (const sk of sub.skills) front.push(`  - ${sk}`);
       }

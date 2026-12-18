@@ -1387,6 +1387,9 @@ it("preserves Vault-backed MCPs during deduplication, deduplicates project-synce
               skillDelivery: "link",
             },
             codex: { enabled: true, kinds: ["skill"], skillDelivery: "link" },
+            // This fixture exercises native project writers without relying on executables on PATH.
+            opencode: { enabled: true, kinds: ["mcp"], skillDelivery: "link" },
+            gemini: { enabled: true, kinds: ["mcp"], skillDelivery: "link" },
             cline: { enabled: true, kinds: ["mcp"], skillDelivery: "link" },
             pi: { enabled: true, kinds: ["mcp"], skillDelivery: "link" },
             kiro: { enabled: true, kinds: ["mcp"], skillDelivery: "link" },
