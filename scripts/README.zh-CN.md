@@ -12,7 +12,7 @@
 
 [运行器选择脚本](ci/macos-runner.mjs)只读查询 GitHub Actions 的历史记录，为 CI 和 Nightly 的 macOS 检查选择 Apple 芯片或 Intel 托管运行器。
 
-`verify.ts`（`pnpm verify:fast`、`pnpm verify:changed`、`pnpm verify`）驱动本地分层验证：`--fast`（L1 编码快检）仅对改动文件跑 `biome.fast.json`（约 0.3s）、直接改动包 `typecheck`、文件级 `vitest --related` 及命中的专项检查；`--changed`（L1.5 提交前聚焦）运行增量 Biome + `lint:arch`（清单/删除改动或 `--with-deadcode` 时加跑 Knip）、受影响 Turbo `typecheck` + `test`（可加 `--direct` 把宽扩散回归留给 PR CI）并自动补跑 `docs-i18n`、CI 契约、许可证与 Rust 增量测试；不带参数的 `pnpm verify` 保留给罕用的本地全量兜底。
+日常运行 `pnpm verify:local`。用 `pnpm verify:budget` 查看共享名额。`pnpm verify:remote plan` 预览范围，`run` 请求授权的开发检查，`status` 和 `collect` 按编号查询并收集证据。优先复用 PR CI。`verify.ts` 的 `verify:fast`、`verify:changed` 和 `verify` 供本地复现。详见[验证指南](../docs/zh-CN/engineering/verification.md)。
 
 `computer-test.mjs`（`pnpm computer:test`）基于 `cargo metadata` 在本地执行定向 Rust 测试（`--changed` / `-p <crate>`，并附带 `cargo check -p ramulus-computer`），在 CI（`--ci`）中自动发现全部 15 个工作区 crate 内与当前 OS 兼容的 crate 并优先通过 `cargo-nextest`（配合 `native/computer/.config/nextest.toml`）执行。
 

@@ -57,6 +57,10 @@ interface TabletBrowserDriver {
   click(selector: string): Promise<void>;
   eval<T>(expression: string): Promise<T>;
   screenshot(destPath: string): Promise<string | undefined>;
+  beginReplay?(): Promise<void>;
+  endReplay?(): Promise<Array<{ at: number; bytes: Buffer }>>;
+  clearHover?(): Promise<void>;
+  requestCount?(): number;
   consoleErrors(): Promise<string[]>;
   close(): Promise<void>;
 }
@@ -208,7 +212,7 @@ function findChromeBinary(): string | null {
   return null;
 }
 
-function createRamulusBrowserDriver(
+export function createRamulusBrowserDriver(
   cliBin: string,
   session: string,
   backend: "desktop_bridge" | "headless_cdp" | "auto",
@@ -295,11 +299,13 @@ function createRamulusBrowserDriver(
   };
 }
 
-function createCdpBrowserDriver(skipScreenshots: boolean): TabletBrowserDriver {
+export function createCdpBrowserDriver(skipScreenshots: boolean): TabletBrowserDriver {
   let chrome: ChildProcess | null = null;
   let ws: WebSocket | null = null;
   let profileDir: string | null = null;
   let nextId = 1;
+  let requests = 0;
+  let frames: Array<{ at: number; bytes: Buffer }> | null = null;
   const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
   const errors: string[] = [];
 
@@ -374,7 +380,7 @@ function createCdpBrowserDriver(skipScreenshots: boolean): TabletBrowserDriver {
         let stderrBuf = "";
         const timer = setTimeout(() => {
           rejectPort(new Error(`Timed out waiting for Chrome DevTools port (${stderrBuf.slice(-400)})`));
-        }, 30_000);
+        }, 60_000);
         const onData = (chunk: Buffer) => {
           stderrBuf += chunk.toString("utf8");
           const match = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrBuf);
@@ -428,6 +434,19 @@ function createCdpBrowserDriver(skipScreenshots: boolean): TabletBrowserDriver {
           }
           return;
         }
+        if (msg.method === "Network.requestWillBeSent") {
+          const url = (msg.params?.request as { url?: string })?.url;
+          if (url && /^https?:\/\/[^/]+\/api\//.test(url)) requests++;
+        }
+        if (msg.method === "Page.screencastFrame" && msg.params) {
+          const { sessionId, data, metadata } = msg.params;
+          void cdp("Page.screencastFrameAck", { sessionId }).catch(() => {});
+          if (frames && frames.length < 120 && typeof data === "string") {
+            const at = (metadata as { timestamp?: number })?.timestamp ?? Date.now() / 1000;
+            frames.push({ at, bytes: Buffer.from(data, "base64") });
+          }
+          return;
+        }
         if (msg.method === "Runtime.exceptionThrown" && msg.params) {
           const det = msg.params.exceptionDetails as
             | { text?: string; exception?: { description?: string } }
@@ -453,6 +472,7 @@ function createCdpBrowserDriver(skipScreenshots: boolean): TabletBrowserDriver {
       await cdp("Page.enable");
       await cdp("Runtime.enable");
       await cdp("Log.enable");
+      await cdp("Network.enable");
       await this.setViewport(width, height, appearance);
       await this.navigate(url);
     },
@@ -512,12 +532,21 @@ function createCdpBrowserDriver(skipScreenshots: boolean): TabletBrowserDriver {
       await delay(Math.min(timeoutMs, 350));
     },
     async click(selector) {
-      const box = await evalJs<{ ok: boolean; x: number; y: number }>(`(() => {
+      const box = await evalJs<{ ok: boolean; x: number; y: number }>(`(async () => {
         const el = document.querySelector(${JSON.stringify(selector)});
         if (!el) return { ok: false, x: 0, y: 0 };
         el.scrollIntoView({ block: "nearest", inline: "nearest" });
-        const r = el.getBoundingClientRect();
-        return { ok: r.width > 0 && r.height > 0, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        // A newly mounted rail or menu may still be sliding over a different command.
+        const deadline=performance.now()+3000;
+        let last;
+        do {
+          const r=el.getBoundingClientRect();
+          const x=r.left+r.width/2, y=r.top+r.height/2;
+          if(r.width>0 && r.height>0 && last?.x===x && last?.y===y && el.contains(document.elementFromPoint(x,y)))return {ok:true,x,y};
+          last={x,y};
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+        }while(performance.now()<deadline);
+        return {ok:false};
       })()`);
       if (!box?.ok) {
         throw new Error(`Click target not found or invisible: ${selector}`);
@@ -538,6 +567,20 @@ function createCdpBrowserDriver(skipScreenshots: boolean): TabletBrowserDriver {
         clickCount: 1,
       });
       await delay(120);
+    },
+    requestCount: () => requests,
+    async clearHover() {
+      await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1, button: "none" });
+    },
+    async beginReplay() {
+      frames = [];
+      await cdp("Page.startScreencast", { format: "jpeg", quality: 82, maxWidth: 1280, maxHeight: 800 });
+    },
+    async endReplay() {
+      await cdp("Page.stopScreencast");
+      const captured = frames ?? [];
+      frames = null;
+      return captured;
     },
     async eval<T>(expression: string): Promise<T> {
       return evalJs<T>(expression);
@@ -570,9 +613,11 @@ function createCdpBrowserDriver(skipScreenshots: boolean): TabletBrowserDriver {
           }),
         ]);
       }
+      if (chrome && chrome.exitCode === null && chrome.signalCode === null)
+        await Promise.race([new Promise<void>((done) => chrome?.once("exit", () => done())), delay(3000)]);
       chrome = null;
       if (profileDir) {
-        rmSync(profileDir, { recursive: true, force: true });
+        rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
         profileDir = null;
       }
     },
@@ -1009,4 +1054,4 @@ async function main(): Promise<void> {
   if (!summary.ok) process.exit(1);
 }
 
-await main();
+if (import.meta.main) await main();

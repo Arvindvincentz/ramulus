@@ -2,6 +2,8 @@
 
 Use this checklist when inspecting rendered screenshots or live views for **T1** (and any UI-touching **T2–T5**) changes. Every visual claim must be backed by actually opening and inspecting the captured images — never by DOM assertions alone.
 
+Start with `pnpm verify:remote collect <id> --media`. Inspect the visual manifest and PNGs against the actual PR revision. The shell and Library sweeps pair English Light with Chinese Dark on live H5. Record review findings separately. Cover other states, languages, touch, real PWA, transitions, target devices and feature paths as relevant. Use `--baseline <reviewed-visual-directory>` with `collect --media` to compare captures from the same scenario. Never auto-accept a new image hash.
+
 ## 1. Responsive viewport matrix
 
 Ramulus uses four strictly monotonic shell tiers measured in effective CSS pixels (`packages/workbench-ui/src/shell/context.ts`):

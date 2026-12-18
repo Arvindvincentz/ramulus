@@ -1,0 +1,155 @@
+name: Development verification
+run-name: Verify ${{ inputs.scope }} ${{ inputs.scenario }} ${{ inputs.head }} ${{ inputs.base }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      head:
+        description: Pushed task branch SHA
+        required: true
+        type: string
+      base:
+        description: Current main SHA
+        required: true
+        type: string
+      scope:
+        description: Development scope
+        required: true
+        type: choice
+        options: [auto, host, ui, rust, acceptance, visual, desktop, mobile, platform]
+        default: auto
+      scenario:
+        description: Visual scenario
+        required: true
+        type: choice
+        options: [all, shell, library]
+        default: all
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: dev-verify-${{ github.ref }}-${{ inputs.scope }}-${{ inputs.scenario }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    if: github.repository == 'ramulus-ai/ramulus'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      plan: ${{ steps.select.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - id: select
+        env:
+          EXPECT_HEAD: ${{ inputs.head }}
+          EXPECT_BASE: ${{ inputs.base }}
+          SCOPE: ${{ inputs.scope }}
+          SCENARIO: ${{ inputs.scenario }}
+        run: node scripts/ci/dev-plan.mjs
+
+  tasks:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).tasks[0] != null
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        task: ${{ fromJSON(needs.plan.outputs.plan).tasks }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - if: startsWith(matrix.task, 'host-')
+        run: bash scripts/ci/install-ffmpeg.sh
+      - if: matrix.task == 'visual'
+        run: bash scripts/ci/prepare-browser.sh --video
+      - if: matrix.task == 'acceptance'
+        run: bash scripts/ci/prepare-browser.sh
+      - name: Run selected check
+        env:
+          TASK: ${{ matrix.task }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+          NODE_OPTIONS: --max-old-space-size=5120
+        run: node scripts/ci/dev-task.mjs
+      - if: matrix.task == 'build-mobile'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-mobile-bundle
+          path: apps/mobile/dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      - if: failure() && (startsWith(matrix.task, 'host-') || startsWith(matrix.task, 'workbench-ui-'))
+        uses: actions/upload-artifact@v7
+        with:
+          name: vitest-junit-${{ matrix.task }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/junit.xml
+          retention-days: 7
+      - if: always() && matrix.task == 'visual'
+        uses: ./.github/actions/visual-evidence
+      - if: always() && matrix.task == 'acceptance'
+        uses: actions/upload-artifact@v7
+        with:
+          name: acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/acceptance.json
+          if-no-files-found: error
+          retention-days: 3
+
+  rust:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).rust
+    uses: ./.github/workflows/ci-rust.yml
+    with:
+      windows: ${{ fromJSON(needs.plan.outputs.plan).rustWindows }}
+      macos: ${{ fromJSON(needs.plan.outputs.plan).rustMacos }}
+
+  platform:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.plan).platform
+    uses: ./.github/workflows/ci-platform.yml
+    with:
+      windows: ${{ fromJSON(needs.plan.outputs.plan).windows }}
+      macos: ${{ fromJSON(needs.plan.outputs.plan).macos }}
+      desktop_staging: ${{ inputs.scope == 'platform' }}
+
+  ios:
+    needs: [plan, tasks]
+    if: fromJSON(needs.plan.outputs.plan).ios
+    uses: ./.github/workflows/ci-ios.yml
+
+  android:
+    needs: [plan, tasks]
+    if: fromJSON(needs.plan.outputs.plan).android
+    uses: ./.github/workflows/ci-android.yml
+
+  report:
+    name: Development report
+    needs: [plan, tasks, rust, platform, ios, android]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: ./.github/actions/verification-report
+        with:
+          results: ${{ toJSON(needs) }}

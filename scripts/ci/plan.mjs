@@ -23,6 +23,8 @@ const crossPlatformLabels = new Set(["test-cross-platform", "run-full-ci"]);
 const multiHostRuntimeInputs =
   /^(apps\/relay\/|packages\/relay-transport\/|apps\/host\/src\/(connections\/|relay)|packages\/client\/src\/relay)/;
 // These inputs have dedicated checks. Shared workflow and planner changes still exercise the workspace.
+export const developerDocs =
+  /^(?:\.agents\/skills\/ramulus-[\w-]+\/(?:SKILL|references\/[\w-]+)\.md|\.claude\/skills\/ramulus-[\w-]+|(?:scripts|native\/computer)\/README(?:\.zh-CN)?\.md)$/;
 const supporting =
   /^(\.github\/(dependabot\.yml$|codeql\/|rulesets\/|workflows\/(ci-(ios|android|rust|platform|nightly-alert)|nightly(-build|-maintenance|-android)?|codeql|release|package|post-release|release-mobile)\.yml$)|scripts\/(accept-mobile\.ts$|verify\.ts$|doctor-dev\.mjs$)|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo|audit-npm|bundle-sizes|nightly-(plan|gate|qualify|status|alert)|smoke-platform|smoke-electron|verify-plan)\.mjs$|infra\/releases-worker\/)/;
 const sharedMobile =
@@ -114,14 +116,21 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
   const files = diff?.files ?? [];
   const unknown = !files.length;
   const macosRunner = files.some((file) => macosRunnerInputs.has(file));
-  const code = files.filter((file) => !docs.test(file) && !supporting.test(file) && !macosRunnerInputs.has(file));
-  const rust = manual || unknown || macosRunner || files.some((file) => rustInputs.test(file));
+  const code = files.filter(
+    (file) => !docs.test(file) && !developerDocs.test(file) && !supporting.test(file) && !macosRunnerInputs.has(file),
+  );
+  const rust =
+    manual || unknown || macosRunner || files.some((file) => !developerDocs.test(file) && rustInputs.test(file));
   const rustShared =
     manual ||
     unknown ||
     files.some(
       (file) =>
-        rustInputs.test(file) && !rustLinuxOnly.test(file) && !rustMacosOnly.test(file) && !rustWindowsOnly.test(file),
+        !developerDocs.test(file) &&
+        rustInputs.test(file) &&
+        !rustLinuxOnly.test(file) &&
+        !rustMacosOnly.test(file) &&
+        !rustWindowsOnly.test(file),
     );
   const rustMacos = rust && (macosRunner || rustShared || files.some((file) => rustMacosOnly.test(file)));
   const rustWindows = rust && (rustShared || files.some((file) => rustWindowsOnly.test(file)));

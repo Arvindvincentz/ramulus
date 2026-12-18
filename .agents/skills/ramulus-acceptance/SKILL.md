@@ -21,26 +21,26 @@ Classify every change across all layers it touches. **Tiers are additive** — a
 
 | Tier | Touched surface | Minimum acceptance bar | Pair with (when relevant) |
 | --- | --- | --- | --- |
-| **T0 · Pure logic & contracts** | `packages/core`, `i18n`, `relay-transport`, pure rules/parsers/models, pure-logic/media/relay Rust crates in `native/computer/` (`contract`, `motion`, `overlay`, `media-*`, `relay-core`, pure logic in `core`, `uia` policy) | Local focused checks: `pnpm verify:fast` while iterating → `pnpm verify:changed` before push (`--direct` on broad `core` edits, letting PR CI run the full transitive matrix); for Rust, `pnpm computer:test --changed --direct` (or `-p <crate> -- <filter>`), plus targeted regression/edge tests. Avoid local `pnpm verify`, bare `cargo test --workspace`, and `--release`. | `property-based-testing` |
+| **T0 · Pure logic & contracts** | `packages/core`, `i18n`, `relay-transport`, pure rules/parsers/models, pure-logic/media/relay Rust crates in `native/computer/` (`contract`, `motion`, `overlay`, `media-*`, `relay-core`, pure logic in `core`, `uia` policy) | Use `pnpm verify:local`, matching PR CI and targeted regression tests. Avoid local `pnpm verify`, bare `cargo test --workspace`, and `--release`. | `property-based-testing` |
 | **T1 · Frontend styling, layout & interaction** | `packages/workbench-ui` CSS, tokens, themes, components, dialogs/wizards, shell layout, motion | T0 + **real rendered screenshots across affected states, viewports, and themes**, visually inspected pixel-by-pixel with an inspect-fix-recapture loop (plus a **short video/recording** when animations, complex interactions, multi-step flows, or dynamic visual effects are involved). | [visual-checklist.md](references/visual-checklist.md) |
 | **T2 · Full-chain product flow** | UI / CLI ↔ `@ramulus/client` ↔ `@ramulus/host` ↔ SQLite / FS / Git / SSE | T0 (+ T1 if UI changed) + **real isolated end-to-end execution** through the production entry point, verifying UI/CLI feedback, Host persistence/receipts/SSE, reload/restart survival, and at least one negative/recovery case. | [e2e-recipes.md](references/e2e-recipes.md), `insecure-defaults` |
 | **T3 · Native shell & privileged boundary** | `apps/desktop` (Electron main/preload, vibrancy, `<webview>`, local Host supervisor), `native/computer` daemon/IPC/OS backends, `apps/mobile` (Capacitor plugins) | Escalate to native shells **only when these boundaries are actually touched**. Verify on the real target runtime (isolated `--mode desktop` via outer `ramulus computer` targeting the exact test window or Cua fallback; debug-rebuilt `ramulus-computer` when `native/computer/` changed or an existing binary for TS-only edits; Mobile via project-native `pnpm accept:mobile` on Android Emulator / iOS Simulator). Browser/H5 checks never substitute for native boundaries. | `electron-boundary-review`, `ramulus-computer`, `cua-driver` |
 | **T4 · External Agents, live turns & capability injection** | `packages/agents`, `packages/engine`, streaming turns, permissions/questions relay, fork, Skills+CLI injection, Worktrees, orchestration, Host Native Sync | Layer 1 deterministic fixtures + Layer 2 `RAMULUS_LIVE_AGENTS=1` handshake (when adapter probing/catalog changed) + **Layer 3 at least one controlled real isolated Agent/model turn** when an authorized runtime/model is available. | `agent-protocol-review` |
 | **T5 · Durable recovery, multi-Host & Relay** | SQLite transactions, command receipts, crash recovery, Worktree destination fence, device pairing/revocation, multi-Host routing, Relay/weak-net | Real storage/process cut-point failure and reopen verification; escalate to `--mode multi-host [--peers N] [--relay]` **only** when touching multi-Host pairing/revocation, Peer Host routing, CompositeProject, cross-Host dispatch, or Relay recovery. | `durable-recovery-review` |
 
-## 2. Code baseline (tiered & focused locally; full matrix in online CI)
+## 2. Collect remote evidence first
 
-- Keep local checks focused — do **not** run full-workspace `pnpm verify` or full Rust `--workspace` tests on routine work (online CI runs full type-aware Biome, Knip, sharded full suites, cross-OS runtimes, bundle budgets, and all 15 Rust crates):
-  - **L0/L1 while iterating**: single test file / `test:unit` / `test:related` and `pnpm verify:fast` (fast changed-file Biome + direct typecheck + file-level `vitest --related` + auto side-checks).
-  - **L1.5 before committing/pushing**: `pnpm verify:changed` (add `--direct` on broad shared-contract edits like `packages/core` and let PR CI handle transitive fan-out; pass `--full-check` only when explicitly wanting local full-repo Biome + Knip).
-  - **Full fallback (`pnpm verify`)**: reserve for workspace-wide tooling refactors, explicit requests, or offline checks without CI.
+Run `pnpm verify:local` for immediate feedback. Use [ramulus-ci](../ramulus-ci/SKILL.md) to identify the current PR or an authorized development run. Collect with `pnpm verify:remote collect <id> --media`. Review the receipt, selected jobs, tested SHA, scenario and each relevant screenshot. Record observed results separately for each tier. Keep unavailable, failed or skipped items visible. Do not repeat matching checks locally.
+
+Use the following local procedures only for gaps, offline work or reproduction. Collect missing native, live, visual and feature-specific evidence before claiming completion.
+
 - Confirm built outputs match the edited source before testing them:
   - `apps/host` and `apps/cli` run TypeScript source directly.
   - Built Web/H5 (`pnpm start:web` / `smoke --prod-h5`) requires rebuilding `@ramulus/web`; synthetic fixtures require `pnpm --filter @ramulus/web build:fixtures` (or Vite dev server).
   - Packaged/preview Desktop and `scripts/ci/smoke-electron.mjs` require `pnpm --filter @ramulus/desktop build`.
   - **Rust computer/media/relay driver (`native/computer/`) — 15-crate workspace (~5,000 tests), scope strictly locally:**
     - If `native/computer/` was **not** edited (TS-only Computer edits in `apps/host`, `apps/desktop`, `packages/client`, or `packages/workbench-ui`), do **not** run `pnpm computer:test`, `cargo test`, `pnpm computer:build`, or `pnpm computer:check-licenses`; reuse an existing binary (`RAMULUS_COMPUTER_BIN` / `--skip-cargo`) when live T2/T3 testing is needed.
-    - If `native/computer/` **was** edited, run `pnpm computer:test --changed --direct` (or `pnpm computer:test -p <crate> -- <filter>`, which also runs `cargo check -p ramulus-computer` and uses `cargo-nextest` if installed). Do **not** run bare `cargo test --workspace` locally during routine work; online `ci-rust.yml` runs `node scripts/computer-test.mjs --ci --locked --runner nextest --profile ci` across all 15 crates per OS.
+    - For local reproduction after a Rust change, run `pnpm computer:test --changed --direct` (or `pnpm computer:test -p <crate> -- <filter>`, which also runs `cargo check -p ramulus-computer` and uses `cargo-nextest` if installed). Do **not** run bare `cargo test --workspace` locally during routine work; online `ci-rust.yml` runs `node scripts/computer-test.mjs --ci --locked --runner nextest --profile ci` across all 15 crates per OS.
     - Rebuild the **debug** binary with `pnpm computer:build` only when daemon/IPC/runtime/OS-backend behavior changed (reserve `cargo build --release` — which enables `lto = "fat"` + `codegen-units = 1` — and `pnpm computer:test --ci` for cross-crate refactors, toolchain/dependency upgrades, or release packaging).
     - Run `pnpm computer:check-licenses` only when Cargo manifests (`Cargo.toml`), `Cargo.lock`, or `deny.toml` changed.
 
@@ -50,7 +50,7 @@ Unit tests, mocks, and `fixtures.html` do **not** satisfy full-chain acceptance.
 
 ### Default acceptance surface (`pnpm accept:env`) and escalation rule
 
-- **Default for ~85–90% of T1/T2/T4/T5 work**: spin up an isolated test-port Host + Dev-mode H5 (Vite HMR + loopback-authenticated HTTP/SSE/WebSocket proxy + `/fixtures.html`) with one command:
+- **Local fallback for affected product paths**: spin up an isolated test-port Host + Dev-mode H5 (Vite HMR + loopback-authenticated HTTP/SSE/WebSocket proxy + `/fixtures.html`) with one command:
   ```sh
   pnpm accept:env up --name <task> --root <temp-root> --json
   ```
@@ -145,7 +145,7 @@ Summarize acceptance concisely using these six sections:
 
 1. **Scope & acceptance tiers**: touched packages/surfaces and required tiers (e.g., `T0 + T1 + T2`).
 2. **Source & environment**: branch/working-tree state, isolated Host/client runtime, and port/build freshness confirmed.
-3. **Automated checks**: exact commands executed and pass/fail results.
+3. **Automated checks**: remote run links and attempts, submitted and tested revisions, commands, results and missing coverage.
 4. **Full-chain E2E observed** *(when T2–T5 apply)*: real entry point → actions → observed UI/CLI, Host/storage/SSE, reload/restart, and negative/recovery results.
 5. **Visual coverage, media & findings** *(when T1 or visual/interactive changes apply)*: matrix of `surface × viewport × theme × state` inspected, concrete visual checks performed, any defects fixed and re-verified, and key visual evidence delivered directly in the reply (short video via `data-rm-video` for animations, complex interactions, multi-step flows, or dynamic visual effects; key final screenshots / before-after comparisons via `data-rm-showcase` / `data-rm-compare` for frontend and styling changes; plus supporting visuals whenever they aid understanding — rendered via `genui` in Ramulus, direct media display when supported, or readable out-of-repo file paths in plain-text environments).
 6. **Unrun / blocked & residual risks**: every skipped or environment-blocked layer stated explicitly without softening.

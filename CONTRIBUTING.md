@@ -32,15 +32,15 @@ pnpm dev:web      # Launch Web/H5 dev server (run `pnpm host` in another termina
 
 ## Verification Before Opening a PR
 
-Follow the [tiered local vs. online CI workflow](docs/en/engineering/verification.md#local-focused-vs-online-formal-verification). Locally, keep checks focused on what changed and let GitHub Actions run full cross-package and cross-platform verification:
+Use the [verification guide](docs/en/engineering/verification.md#daily-workflow) to plan the affected checks.
 
 ```sh
-pnpm doctor:dev       # Optional first-time local toolchain check
-pnpm verify:fast      # L1 edit loop: changed-file fast Biome, direct typecheck, vitest --related
-pnpm verify:changed   # L1.5 pre-push: incremental checks, affected Turbo, and auto side-checks (add --direct on wide core edits)
+pnpm doctor:dev
+pnpm verify:local
+pnpm verify:remote plan
 ```
 
-For `native/computer/`, run `pnpm computer:test --changed` (see the [Rust crate matrix](docs/en/engineering/verification.md#rust-computer-driver-nativecomputer)). Include the [relevant local acceptance results](docs/en/engineering/verification.md#acceptance-tiers) and any untested paths in the PR.
+Review the diff and keep private material out of commits. Open a draft PR early to use GitHub Actions for package suites, type checks, builds, Rust and repeatable product checks. Fork contributors need no upstream dispatch permissions. On an already pushed upstream task branch, maintainers can request a targeted run when the development workflow is available. Supply the tested revision and [acceptance evidence](docs/en/engineering/verification.md#acceptance-tiers) for each affected layer before merge. Inspect screenshots and exercise missing paths, including real native and live Agent behavior where applicable. Document any unavailable checks and remaining risk.
 
 Attach scrubbed visual evidence in the PR whenever it helps verify or explain the change: preferably a short video or screen recording for animations, complex interactions, multi-step interaction flows, or dynamic visual effects; relevant screenshots (and before/after comparisons when fixing visual defects) for frontend, layout, theme, or styling changes; and supporting images whenever they help reviewers understand the context, reproduction, or design faster.
 

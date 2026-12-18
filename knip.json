@@ -8,6 +8,7 @@
   "workspaces": {
     ".": {
       "entry": ["scripts/*.ts"],
+      "ignoreBinaries": ["ffmpeg"],
       "project": ["scripts/*.ts"]
     },
     "apps/cli": {

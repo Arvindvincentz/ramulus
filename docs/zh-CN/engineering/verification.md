@@ -6,46 +6,44 @@
 
 ## 本地聚焦分层 vs 线上正式验证
 
-Ramulus 严格区分**本地快速聚焦验证**与**线上正式全量 CI**。日常本地开发只测实际改动涉及的文件、包、crate 和验收层级——**一般不需要**在本地跑全仓 `pnpm verify`、全仓 `knip` + 全图类型 Biome、全端打包或全工作区 `cargo test --workspace`。跨包传递回归、多平台矩阵、正式打包体积门禁、冷缓存全量测试与依赖安全审计统一交给 GitHub Actions 兜底。
+日常在本机运行 `pnpm verify:local`，用 `pnpm verify:remote plan` 查看影响范围。尽早创建草稿 PR，让 Actions 执行依赖检查、包测试和构建，采集可重复的验收证据。合并前核对 PR 门禁，审查证据，并在对应平台补齐缺失的场景。
 
-| 层级 | 触发时机 | 执行位置 | 聚焦范围（跑什么） | 明确不在本层执行（交给上层） | 目标耗时 |
-| --- | --- | --- | --- | --- | --- |
-| **L0 · 编码循环** | 改代码/调试过程中 | 本地 | 单文件测试（`pnpm --filter @ramulus/<pkg> test <file>`）、大包快单测子集（`test:unit` / `test:related`）或单个 Rust crate（`pnpm computer:test -p <crate> -- <filter>`）。 | 大包全套测试、Knip、全仓类型图 Biome、客户端打包、跨 OS 检查。 | `< 10s` |
-| **L1 · 本地快速检查** | 检查当前未提交改动 | 本地 | `pnpm verify:fast` —— 仅对改动文件跑快速 Biome（`biome.fast.json`，约 0.3s）+ 直接改动包 `typecheck` + 文件级 `vitest --related` + 自动命中专项检查（`docs-i18n`、CI 契约、许可证、直接改动 Rust crate）。 | 全仓类型感知 Biome（`noFloatingPromises`）、Knip 全仓死代码、传递依赖方包、完整 `host`/`workbench-ui` 套件。 | `5 – 20s` |
-| **L1.5 · 提交/推送前聚焦检查** | `git commit` / 推送分支前 | 本地 | `pnpm verify:changed`（改 `packages/core` 等宽影响共享包时可加 `--direct`，把 16 包传递回归留给 PR CI）—— 增量 Biome + `lint:arch`（改动清单或删文件时自动加跑 Knip）+ 受影响 Turbo `typecheck`/`test` + 自动补跑命中的专项契约（文档/CI/许可证/Rust 增量 crate）。 | 无关端打包（`pnpm build`）、本地全仓 `pnpm verify`、Rust 全工作区测试与 `--release`、其他 OS 运行时。 | `30s – 2m` |
-| **L2 · 本地产品验收（`T1–T5`）** | 改 UI、全链路、原生壳、Agent 或恢复逻辑时 | 本地 | 默认仅用 `pnpm accept:env up`（隔离 Host + 开发态 H5）验证改动链路与多视口/双主题截图；**仅当真正触及对应边界时**升级 `--mode prod-h5`、`desktop`、`multi-host`、`accept:mobile` 或受控单回合真实 Agent。 | 无改动时拉起桌面/模拟器/多 Host；拿单测或 DOM 冒充视觉与端到端证据。 | `2 – 10m` |
-| **L3 · PR 线上门禁** | 向 `main` 或 `release/*` 提/更新 PR | 线上 CI（`ci.yml`） | 轻量 `plan` → 策略/密钥/全仓类型感知 Biome/Knip/许可证/契约（`check`）+ 读缓存受影响包 `typecheck`/`test` + `host`（×3）与 `workbench-ui`（×4）分片（带 GitHub 注解与失败 JUnit 报告）+ 受影响端构建与体积预算门禁 + Linux Xvfb Electron 启动与 preload 冒烟 + 隔离 Host/H5/无头浏览器/平板 CDP/多 Host 冒烟（失败保留日志产物）+ 自动发现全部 15 crate 的 `cargo-nextest` + Windows 运行时/迁移防线（贴 `test-cross-platform` 标签按需加跑 macOS）+ 命中的 iOS/Android 检查 → `CI gate`。 | 未触及的平台/移动端任务；每日冷缓存全矩阵与依赖漏洞审计。 | `5 – 12m` |
-| **L4 · 主干/热修集成验证** | 合并推送至 `main` / `release/*` | 线上 CI（`ci.yml`） | 全历史密钥扫描、全工作区回归（并回写共享 Turbo 缓存）、三端构建与体积预算 + Linux Xvfb Electron 冒烟、完整 Host/H5/平板/多 Host 冒烟，产出可供发版的 `CI gate` 证据。 | 每日冷缓存跨端全量与依赖安全审计。 | `10 – 15m` |
-| **L5 · 夜间正式全量 & 发版预演** | 每日 `Nightly`（新加坡时间 03:23、11:23、19:23）或手动触发 | 线上 CI（`nightly.yml`） | 变更感知：主干无新提交时仅跑依赖漏洞审计；主干前进时（或 `force=true`）执行冷缓存全工作区测试、三端构建与体积门禁 + Electron Xvfb 冒烟、完整 Dev-H5 + **Prod-H5 `/pair#<code>` 配对 Cookie 与刷新持久化** + 平板 CDP + 多 Host/Relay 冒烟 + 媒体管线性能基准摘要、Linux/macOS/Windows 全 crate `cargo-nextest`、Win+Mac 运行时/迁移/Desktop 打包预检、Android APK 与 iOS 模拟器启动，以及 npm + RustSec/OSV 安全审计（失败自动告警，恢复自动关闭）。 | 不阻塞日常 PR 合并。 | `25 – 40m` |
+### 远程检查与本机复现
 
-### 速查表（“我改了 X → 本地跑什么、线上 CI 兜什么？”）
+| 需求 | 入口 |
+| --- | --- |
+| 检查未提交文件 | `pnpm verify:local` 检查 Git 空白错误，对最多 80 个符合条件的文件运行快速 Biome 并列出超限文件。加 `--test apps/host/src/config.test.ts` 指定单个测试。另行审查暂存内容。 |
+| 离线预览 | `pnpm verify:remote plan --json` 汇总相对本地 `origin/main` 的分支差异和已跟踪、未跟踪的改动。请先更新基线。预览不能证明未提交代码已通过检查。 |
+| 检查已推送版本 | 优先使用现有 PR CI。获授权的上游写入者可用已登录的 GitHub CLI 执行 `pnpm verify:remote run --scope auto`。命令核对版本，不提交或推送，任务启动后即返回。 |
+| 补充检查 | 可把 `auto` 换成 `host`、`ui`、`rust`、`desktop`、`mobile`、`platform`、`acceptance` 或 `visual`。用 `--scope visual --scenario library` 单独查看资源库，`shell` 查看工作台，`all` 同时查看两者。指定范围仅证明相应部分。 |
+| 查询已有运行 | `pnpm verify:remote status <id> --wait 120` 查看各任务耗时和失败步骤，最多等待 3600 秒。退出码 2 表示仍在等待，1 表示失败或证据不可用。可按编号继续查询。 |
+| 收集证据 | `pnpm verify:remote collect <id> --media` 将回执和选定产物放到新的私有临时目录。加 `--baseline <reviewed-visual-directory>` 可在本机生成同场景变化图片的 HTML 并排对比。成功时省略 `--media` 可减少下载。用 `pnpm --silent` 获取机器可读输出。将下载内容当作不受信任的数据。 |
 
-| 改动面 | 本地运行（L0 / L1 / L1.5） | 本地是否升级 L2？ | 线上 CI 自动兜底（L3–L5） |
-| --- | --- | --- | --- |
-| 单个 UI 组件 / 样式（`packages/workbench-ui`） | `pnpm verify:fast`（或 `pnpm --filter @ramulus/workbench-ui test:unit`）→ `pnpm verify:changed` | `T1`：`pnpm accept:env` + `pnpm accept:tablet` / 看图 | 4 分片全量 UI 测试、三端构建与体积门禁、平板 CDP 几何巡检、Electron Xvfb 冒烟 |
-| Host 逻辑 / 路由 / SQLite（`apps/host`） | `pnpm --filter @ramulus/host test <file>` 或 `test:unit` → `pnpm verify:fast` → `pnpm verify:changed` | `T2`/`T5`：`pnpm accept:env`（涉及持久/多 Host 时测 `restart-host` / `--mode multi-host`） | 3 分片全量 Host 测试、Win/Mac SQLite WAL 与迁移防线、Host/H5/多 Host 冒烟 |
-| 宽影响共享契约（`packages/core`、`client`、`i18n`） | `pnpm verify:fast` → `pnpm verify:changed --direct`（本地跳过 16 包扩散，交给 PR CI） | 仅验收受影响的具体产品表面 | 全 19 包传递回归、全分片与全端构建 |
-| Relay / 传输协议（`apps/relay`、`packages/relay-transport`） | `pnpm --filter @ramulus/relay-transport test` + `pnpm --filter @ramulus/relay test` → `pnpm verify:changed` | `T5`：改路由/协议时跑 `--mode multi-host --relay` | `relay-transport` 跨语言黄金向量对齐 + 多 Host/Relay CI 冒烟 |
-| 文档 / README / 双语文案（`docs/`、`README*.md`） | `pnpm verify:fast`（自动跑 `docs-i18n.test.ts`） | 不需要（`T0`） | 仅跑策略 `check` + `docs-i18n.test.ts`（不触发构建和分片） |
-| CI / 发版 / 验证脚本（`scripts/`、`.github/`） | `pnpm verify:fast`（自动跑 `node --test scripts/ci/*.test.mjs ...`） | 对改动脚本做 dry-run / 实测 | 全套策略与契约单测 + 命中的工作流验证 |
-| Rust 驱动 / 媒体 / 中继（`native/computer/`） | `pnpm computer:test --changed --direct`（或 `-p <crate>`）→ `pnpm computer:test --changed` | 仅改 daemon/IPC/OS 后端时升级 `T3` debug `pnpm computer:build` + 实机测试 | Linux/macOS/Windows 三端自动发现全部 15 个 crate 并以 `cargo-nextest` 执行 + fmt/clippy/许可证 |
-| Electron / Mobile 原生壳（`apps/desktop`、`apps/mobile`） | `pnpm verify:fast` → `pnpm verify:changed` | `T3`：`--mode desktop` 或 `pnpm accept:mobile` | Linux Xvfb Electron 启动冒烟、Win/Mac Desktop 打包预检、Android APK + iOS 模拟器启动 |
+[开发验证工作流](../../../.github/workflows/dev-verify.yml) 进入默认分支后才可调度。使用干净的上游任务分支，确保远端提交和主干基线一致。自动模式优先使用匹配的 PR CI。没有 PR 时使用[影响范围计算脚本](../../../scripts/ci/plan.mjs)。指定范围时单独调度。外部贡献者使用普通 PR CI。离线或无权限时记录待验项，按需局部复现。不要为使用 CI 上传私人工作。
+
+同一分支、提交、主干版本、范围和场景可复用开发运行。新版本只替换同一分支同一范围和场景的开发任务。本机请求标记防止关联工作树重复提交。响应不明时先查询 Actions 历史，再重做同一查询。确认没有对应运行后，才清理该请求的标记。失败时查看具体步骤，在安全的情况下重跑同一提交的受影响任务。部分重跑仍需最新的门禁回执。仅当 GitHub 在同一运行中保留了同一成功任务，且提交、执行机器及起止时间均一致时，才可复用之前的 H5 产物。回执列出来源产物名称。无法核实证据时完整重跑。过期、取消或缺失的证据不可复用。
+
+回执记录仓库、事件、提交、受测版本、计划、结果、运行及尝试编号。区分 PR 提交、实际测试的合并版本和主干推送版本。开发运行不能作为合并或发布资格。回执保留七天，视觉与脱敏验收报告保留三天。请在 PR 中保留审查结论和必要的脱敏媒体。H5 截图覆盖桌面、平板和手机，分别使用英文浅色与中文深色。检查实际画面，包括失败截图。若生成 `navigation.mp4`，它按原始节奏回放菜单交互采样帧。可在 `visual.json` 中查看采集状态和累计 API 请求数。补齐其他状态、动效、语言、原生交互和真实集成。截图成功后仍需视觉审查。
+
+用 `pnpm verify:budget` 查看本机占用情况。默认每个用户在同一 Git 仓库的关联工作树中共享一个名额。验证脚本、根目录构建、测试和类型检查命令、Rust 构建及测试、指定的本机测试、隔离验收环境、移动端构建和启动命令参与协调。开始独立重任务前先关闭自己启动的环境。先完成移动端构建和启动，再打开隔离 Host。绕过这些入口的命令和已在运行的模拟器独立运行。下文的 Vite 构建控制仍然生效。
+
+各工作进程应统一设置 `RAMULUS_VERIFY_SLOTS` 和 `RAMULUS_VERIFY_WAIT_MS`（默认 30000）。多个克隆可将 `RAMULUS_VERIFY_DIR` 指向相同的私有绝对路径。本机重型验证初始限制为一个 Turbo 任务（`RAMULUS_VERIFY_TURBO`）、两个 Vitest 工作进程（`VITEST_MAX_WORKERS`）、两个 Cargo 编译任务（`CARGO_BUILD_JOBS`）。超时会报告占用者。不要删除协调文件来释放活跃名额。下一次申请会检查进程及隔离环境状态。GitHub 任务独立运行。
 
 ## 日常流程
 
 1. **首次或换环境先体检。** 运行 `pnpm doctor:dev` 检查钉死的 Node/pnpm 与可选工具链（Rust、Chrome、Android SDK、Xcode simctl），再按[本地开发指南](../../../README.zh-CN.md#本地开发)启动项目。
-2. **在 L0/L1 聚焦迭代。** 改代码期间优先跑单文件测试（`pnpm --filter @ramulus/host test src/host.test.ts`）或 `pnpm verify:fast`，不要每次修改都跑全仓验证。
-3. **推送前执行 L1.5 + 对应 L2 验收。** 运行 `pnpm verify:changed`（改宽影响共享契约时加 `--direct` 让 PR CI 跑全量传递消费方；确需本地跑全仓 Knip + 类型感知 Biome 时再加 `--full-check`），并按改动边界完成[对应验收](#验收分级)。本地全量 `pnpm verify` 仅保留给跨层大重构或离线无 CI 兜底场景。
+2. 本地运行 `pnpm verify:local`，通过 `pnpm verify:remote plan` 核对涉及的场景。
+3. 标记需由 PR CI、专项开发任务和本机补验的项目。合并前审查证据。
 4. **检查提交内容。** 先看 `git status --short`，只暂存本次改动，再运行 `git diff --cached` 和 `git diff --cached --check`。不要提交本地会话、日志和凭据。
 5. **推送短期任务分支，向 `main`（热修向 `release/*`）提交 PR。** 创建或更新 PR 时会启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。记录运行链接、待验收项，并在适用时附带脱敏的视觉证据（见 [UI 验证](#ui-验证)：涉及动画、复杂交互、多步交互流程或动态视觉效果时最好附短视频；涉及前端或样式改动时最好附截图或前后对比；图片有助于理解时也建议配图）。同时按尽力而为原则填写 `AI disclosure` 小节，列出本次 PR 涉及的已知 Agent/运行时、模型与思考强度（`thinking effort`）——包括可能用到的编排图（graph）、工作流（workflow）、子 Agent 或中途切换（涉及多 Agent 编排时优先附 Mermaid 流程图，其次用表格；简写或省略也可，但若 AI 有实质参与则不建议，且无需穷尽每一次细小或临时调用；见 [CONTRIBUTING.md](../../../CONTRIBUTING.md#ai-disclosure)）。合并后，确认目标提交已通过 `CI gate`，再按[发版指南](releases.md)操作。
 
 ### CI 覆盖范围
 
-每个任务使用独立分支，多人或多个 Agent 同时写代码时各用独立工作区。分支尚未提交 PR 时依靠本地聚焦检查。作者负责提供 CI 无法替代的本地验收证据（视觉质感、真实 Agent 回合、原生交互手感），线上 CI 负责正式、可审计的全量回归。
+每个任务使用独立分支，每位并发写入者使用独立工作树。仅推送功能分支不会自动启动 CI。
 
 | 触发时机 | 执行内容与证据 |
 | --- | --- |
-| [向 `main` 或 `release/*` 提交 PR](../../../.github/workflows/ci.yml) | 先运行无需 `pnpm install` 的轻量 `plan` 任务，随后并行展开策略校验（`check`：PR 增量 gitleaks 密钥扫描、全仓零警告类型感知 Biome、架构边界、Knip 死代码与依赖审计、许可证、CI/发布/本地验证/运行时钉死契约和双语链接）、受影响包验证（只读恢复 Turbo 缓存）、Host（×3）与 Workbench（×4）分片测试（输出 GitHub Actions 注解并在失败时上传 JUnit 报告）、受影响的 Linux 产物构建与体积预算门禁、Linux Xvfb Electron 启动与 preload 冒烟（触及桌面端时）、隔离 Host/H5 恢复 + 无头浏览器挂载 + 独立 CDP 平板几何巡检 + 多 Host/Relay 冒烟（失败时自动上传日志产物）、自动发现 15 crate 的 Rust `cargo-nextest` 检查、命中的移动原生专项检查；当改动触及 Host 存储/启动、CLI、Desktop 主进程/打包、`host-service`、npm launcher 或锁文件时自动触发 [Windows 运行时与迁移防线](../../../.github/workflows/ci-platform.yml)（为 PR 贴 `test-cross-platform` 标签可按需同时启用 Windows 与 macOS）。新版本取代上次 PR 检查。 |
+| [向 `main` 或 `release/*` 提交 PR](../../../.github/workflows/ci.yml) | 先运行无需 `pnpm install` 的轻量 `plan` 任务，随后并行展开策略校验（`check`：PR 增量 gitleaks 密钥扫描、全仓零警告类型感知 Biome、架构边界、Knip 死代码与依赖审计、许可证、CI/发布/本地验证/运行时钉死契约和双语链接）、受影响包验证（只读恢复 Turbo 缓存）、Host（×3）与 Workbench（×4）分片测试（输出 GitHub Actions 注解并在失败时上传 JUnit 报告）、受影响的 Linux 产物构建与体积预算门禁、Linux Xvfb Electron 启动与 preload 冒烟（触及桌面端时）、隔离 Host/H5 恢复 + 无头浏览器挂载 + 独立 CDP 平板几何巡检 + 多 Host/Relay 冒烟（保留脱敏结果和所选 H5 截图）、自动发现 15 crate 的 Rust `cargo-nextest` 检查、命中的移动原生专项检查；当改动触及 Host 存储/启动、CLI、Desktop 主进程/打包、`host-service`、npm launcher 或锁文件时自动触发 [Windows 运行时与迁移防线](../../../.github/workflows/ci-platform.yml)（为 PR 贴 `test-cross-platform` 标签可按需同时启用 Windows 与 macOS）。新版本取代上次 PR 检查。 |
 | 推送 `main` 或 `release/*` | 执行全历史密钥扫描、全工作区回归（并回写共享 Turbo 缓存）、三端构建与体积门禁 + Linux Xvfb Electron 冒烟、完整 Host/H5/平板/多 Host 冒烟以及适用的 Rust/移动原生检查。凡在 `main` 或 `release/*` 上通过 `CI gate` 的提交均可供 `release.yml` 发版，不受后续新提交打断。 |
 | [独立 Nightly](../../../.github/workflows/nightly.yml) 每日新加坡时间 03:23、11:23、19:23或手动触发 | 独立定时工作流并自带变更感知（`scripts/ci/nightly-plan.mjs`）：若 `main` 相比上次绿灯 Nightly 无新提交，仅执行随时间变化的 npm 与 RustSec/OSV 依赖漏洞审计（输出 Markdown 摘要）；若有新提交（或手动 `force=true`），则执行冷缓存全工作区测试、三端构建与体积预算门禁 + Linux Xvfb Electron 启动冒烟、完整隔离 Dev-H5 + **Prod-H5 `/pair#<code>` 配对 Cookie 与刷新持久化** + 平板 CDP + 多 Host/Relay 冒烟 + 媒体管线性能基准摘要、Linux/macOS/Windows 三端全 crate `cargo-nextest` 检查、[Windows 与 macOS 运行时、SQLite 迁移与 Desktop 打包预检](../../../.github/workflows/ci-platform.yml)以及双端移动原生任务，并将 macOS 任务错峰串联（`rust` → `platform_macos` → `ios`）避免托管 runner 排队超时。[夜间失败告警](../../../.github/workflows/ci-nightly-alert.yml)仅监听 `main` 上的 `Nightly`，自动区分 runner 缺货与代码失败并在恢复后关闭 Issue；每周 [CodeQL](../../../.github/workflows/codeql.yml) 与 [Dependabot](../../../.github/dependabot.yml)（7 天冷静期）补齐静态安全扫描与分组依赖更新。 |
 
@@ -86,14 +84,14 @@ gh pr checks "$PR" --required --watch &&
 | 传输、重启、无头挂载、平板 CDP 与多 Host | `pnpm accept:env smoke --skip-screenshots --browser-smoke --tablet-cdp --multi-host --json` |
 | Electron 桌面端无头启动与 preload 冒烟 | `node scripts/ci/smoke-electron.mjs --json`（无头 Linux 前置 `xvfb-run -a`） |
 
-任务失败时，先查看失败上传的 JUnit 报告或 `accept-smoke-logs` / `electron-smoke-logs` 产物，并在同一提交上复现失败命令。遇到超时，先单跑相关文件，再降低并发重跑完整套件，例如 `VITEST_MAX_WORKERS=2 pnpm verify --concurrency=1`。记录两次结果。修改代码后，核对新提交的 CI。
+失败时先看相应任务的 JUnit、`acceptance-<run>-<attempt>` 或 Electron 日志，再定向复现，并记录修复后的新提交及结果。
 
 ## 代码检查
 
 | 检查 | 层级 | 命令 |
 | --- | --- | --- |
-| 编码循环快检（改动文件快 Biome、直接包 typecheck、`vitest --related`、自动专项） | L1（改代码首选） | `pnpm verify:fast` |
-| 提交/推送前聚焦检查（分支 diff 增量检查、受影响 Turbo `typecheck`+`test`、自动专项） | L1.5（提交/推送前首选） | `pnpm verify:changed`（改 `core` 等可加 `--direct`；仅查暂存区加 `--staged`；跑全仓 Biome+Knip 加 `--full-check`） |
+| 日常编辑 | 默认 | `pnpm verify:local` |
+| 相关测试或整包测试 | 离线或复现 | `pnpm verify:fast`、`pnpm verify:changed`（`--direct` 仍会执行入选包的全套测试） |
 | 全工作区检查，不含构建（本地罕用，线上 CI 负责全量） | 全量兜底 | `pnpm verify` |
 | 改动文件快 Biome + 架构边界 | L0/L1 | `pnpm check:fast` |
 | 全仓零警告类型感知 Biome、架构边界与 Knip 死代码 | CI / `--full-check` | `pnpm check` |
@@ -117,11 +115,11 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 
 ### Rust 原生驱动（`native/computer/`）
 
-`native/computer/Cargo.toml` 是包含 **15 个 crate** 的工作区（约 5,000 条单元测试，涵盖 `ramulus-computer-*`、`ramulus-media-*` 与 `ramulus-relay-core`），且 `[profile.release]` 开启了 `lto = "fat"` 与 `codegen-units = 1`。纯 TS 改动运行 `pnpm verify:fast` / `pnpm verify:changed` 绝不触发 Cargo；改动 `native/computer/` 时统一使用基于 `cargo metadata`（并自动优先 `cargo-nextest`）的 `pnpm computer:test`，本地严格聚焦，线上 CI 全覆盖：
+Rust 优先使用 PR CI 或 `pnpm verify:remote run --scope rust`。下表的本地命令仅用于复现或补充验收。
 
-| 改动范围 | 本地最小检查 / 构建 | 日常本地避免执行 | 线上 CI（`ci-rust.yml`） |
+| 改动范围 | 可选本地检查 / 构建 | 日常本地避免执行 | 线上 CI（`ci-rust.yml`） |
 | --- | --- | --- | --- |
-| 仅改 TS 层 Computer 代码（`apps/host/src/computer/`、`apps/desktop/src/main/computer.ts`、`packages/client/`、`packages/workbench-ui/`，未改动 `native/computer/`） | `pnpm verify:fast` / `pnpm verify:changed` 与对应 TS `computer*.test.ts(x)`；如需 T2/T3 联调直接复用已有二进制（`RAMULUS_COMPUTER_BIN` / `--skip-cargo`） | `pnpm computer:build`、`pnpm computer:test`、`pnpm computer:check-licenses`、`cargo test` | 完全跳过 `ci-rust.yml` |
+| 仅改 TS 层 Computer 代码（`apps/host/src/computer/`、`apps/desktop/src/main/computer.ts`、`packages/client/`、`packages/workbench-ui/`，未改动 `native/computer/`） | `pnpm verify:local` 与对应 TS `computer*.test.ts(x)`；如需 T2/T3 联调直接复用已有二进制（`RAMULUS_COMPUTER_BIN` / `--skip-cargo`） | `pnpm computer:build`、`pnpm computer:test`、`pnpm computer:check-licenses`、`cargo test` | 完全跳过 `ci-rust.yml` |
 | 仅改 Rust 纯逻辑 / 契约 / 媒体 / 中继 / 渲染（`ramulus-computer-contract`、`core`、`motion`、`overlay`、`ramulus-media-*`、`ramulus-relay-core` 或 `uia` 策略库） | `pnpm computer:test --changed --direct`（或 `pnpm computer:test -p <crate> -- <filter>`，会自动附带 `cargo check -p ramulus-computer`） | 不带 `-p` 的 `cargo test` / `--workspace`、`cargo build --release`、重型 T3 串流实测 | 三端运行 `computer-test.mjs --ci --locked --runner nextest` 全覆盖本平台兼容 crate |
 | 改动 Rust 依赖或清单（`native/computer/Cargo.toml`、`crates/*/Cargo.toml`、`Cargo.lock`、`deny.toml`） | `pnpm computer:check-licenses` + `pnpm computer:test --changed` | 在纯 TS 改动时跑许可扫描，或无故触发 `--release` | 强制 `check-licenses.mjs`、`cargo fmt`、`clippy -D warnings` 与全平台 `nextest` |
 | 改动 daemon 入口、IPC/媒体通道、运行时或平台后端（`ramulus-computer`、`ramulus-computer-runtime`、`ramulus-computer-macos`/`windows`/`linux`、`helpers/`） | 本机 OS 下跑 `pnpm computer:test --changed` → debug 版 `pnpm computer:build` → T3 实机验证（仅按需加跑命中的 `-- --ignored <name>` 硬件用例） | 跑其他 OS crate 测试、全量 `cargo test --workspace`、`cargo build --release` | 平台专属 crate 仅触发对应 OS runner，共享改动触发三端 |
@@ -133,7 +131,7 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 
 | 级别 | 改动范围 | 最低验收要求 |
 | --- | --- | --- |
-| **T0 · 纯逻辑与契约** | 纯规则、Schema、模型、`i18n`、`native/computer/` 纯逻辑 crate | TS 迭代跑 `pnpm verify:fast`、推送前跑 `pnpm verify:changed`；Rust 跑 `pnpm computer:test --changed`，补齐受影响消费方的边界/回归单测。 |
+| **T0 · 纯逻辑与契约** | 纯规则、Schema、模型、`i18n`、`native/computer/` 纯逻辑 crate | `pnpm verify:local`、受影响的 CI 检查和定向回归测试。 |
 | **T1 · 前端样式与 UI** | Workbench CSS、Token、主题、组件、布局、动效 | T0 + 真实渲染的多状态/多视口/多主题截图，逐张视觉核验，发现问题修复后复截（涉及动画、复杂交互、多步交互流程或动态视觉效果时建议补录短视频）。 |
 | **T2 · 全链路功能** | UI / CLI ↔ Client SDK ↔ Host ↔ SQLite / FS / Git / SSE | T0（涉及 UI 时叠加 T1）+ 隔离真机实例端到端实测：真实入口操作、核验 UI/CLI 反馈与 Host 落盘/回执/SSE、刷新/重启持久化，以及至少一条负向或恢复路径。 |
 | **T3 · 原生壳边界** | Electron main/preload/毛玻璃/`<webview>`/本地服务管控、`native/computer` daemon/IPC/平台后端、Capacitor 插件 | 仅在改动确实触及原生壳边界时升级；必须在目标原生运行时实测（隔离 `--mode desktop` 优先由外层 `ramulus computer` 在已确认的测试窗口中操作，必要时回退 Cua；改动 `native/computer/` 时重编 debug 版 `ramulus-computer` 实测，仅改 TS 层则复用已有二进制；Mobile 使用项目内置 `pnpm accept:mobile` 驱动 Android 模拟器 / iOS 模拟器）；浏览器不能替代。 |
@@ -144,7 +142,7 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 
 当改动跨越进程、存储、网络或外部运行时边界时，必须在真实隔离实例上跑通闭环，不能仅依赖 Mock 或合成夹具：
 
-- **默认隔离验收环境（`pnpm accept:env`）**：绝大多数 T1/T2/T4/T5 验收通过 `pnpm accept:env up --name <task> --root <temp-root> --json` 一键拉起独立测试端口 Host + 开发态 H5（Vite HMR、回环鉴权 HTTP/SSE/WebSocket 代理、`/fixtures.html`、仅开发态生效的 `?skipOnboarding=1&appearance=...&locale=...` 验收直达参数、实时弱网/断流故障注入 `pnpm accept:env fault`、一键端到端巡检 `pnpm accept:env smoke` [可选 `--browser-smoke`、`--tablet-cdp`、`--prod-h5`、`--multi-host`]、预置临时 Git 工作区、`<envDir>/bin/inner-ramulus` CLI 封装与自动超时清理看门狗）。**只有非常有必要时**（改动确实触及 Web 生产构建/配对 Cookie、Electron 主进程/毛玻璃/`<webview>`/服务管控、多 Host 路由/Relay 转发或 Capacitor 原生桥）才升级到 `--mode prod-h5 --build`、`--mode desktop`、`--mode multi-host [--peers N] [--relay]` 或项目内置 `pnpm accept:mobile` 模拟器验收（含 Android 调试 WebView CDP `webview-eval`/`webview-console` 与 iOS 模拟器 `ramulus computer` 交互桥接）。
+- **本地补验环境（`pnpm accept:env`）**：未覆盖的 T1/T2/T4/T5 场景通过 `pnpm accept:env up --name <task> --root <temp-root> --json` 一键拉起独立测试端口 Host + 开发态 H5（Vite HMR、回环鉴权 HTTP/SSE/WebSocket 代理、`/fixtures.html`、仅开发态生效的 `?skipOnboarding=1&appearance=...&locale=...` 验收直达参数、实时弱网/断流故障注入 `pnpm accept:env fault`、一键端到端巡检 `pnpm accept:env smoke` [可选 `--browser-smoke`、`--tablet-cdp`、`--prod-h5`、`--multi-host`]、预置临时 Git 工作区、`<envDir>/bin/inner-ramulus` CLI 封装与自动超时清理看门狗）。**只有非常有必要时**（改动确实触及 Web 生产构建/配对 Cookie、Electron 主进程/毛玻璃/`<webview>`/服务管控、多 Host 路由/Relay 转发或 Capacitor 原生桥）才升级到 `--mode prod-h5 --build`、`--mode desktop`、`--mode multi-host [--peers N] [--relay]` 或项目内置 `pnpm accept:mobile` 模拟器验收（含 Android 调试 WebView CDP `webview-eval`/`webview-console` 与 iOS 模拟器 `ramulus computer` 交互桥接）。
 - **外层驱动与内层被测严格分离**：在 Ramulus 会话（`RAMULUS_AGENT_TOKEN`）中验收时，外层 `"$RAMULUS_CLI_BIN"` 仅用于驱动自动化工具（`browser`、`computer`、`genui`）；所有针对被测 Host 的查询与变更都通过 `<envDir>/bin/inner-ramulus`（或 `pnpm accept:env cli --name <task> -- ...`）执行，避免外层绑定凭据误连主 Host。
 - **确认源码一致性**：确保启动的 Host、CLI、Web/Desktop 构建产物或 `ramulus-computer` 二进制与当前改动源码及独享端口一致。测试刚用 `pnpm computer:build` 编出的 debug 版 `ramulus-computer` 时，需显式传入 `--computer isolated --computer-bin "$PWD/native/computer/target/debug/ramulus-computer"`（或设置 `RAMULUS_COMPUTER_BIN`），因为默认查找顺序优先命中 `target/release`。
 - **彻底隔离状态**：使用任务独享的 `RAMULUS_HOME`（会自动将个人空间、Companion 与托管 Worktree 隔离在 `<RAMULUS_HOME>/spaces` 下；按需可用 `RAMULUS_SPACES_DIR` / `RAMULUS_PERSONAL_DIR` 覆盖）、非默认 `--port`（严禁 `4317`），以及放在仓库之外的临时工作区或隔离原生 Agent 配置目录（如 `CODEX_HOME`、`CLAUDE_CONFIG_DIR`）。不得触碰用户真实的 `~/.ramulus`、`~/Ramulus`、常驻托管 Host 或真实工作区。
@@ -176,7 +174,7 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 
 ### 移动端原生 T3 验收矩阵（`apps/mobile`）
 
-当改动涉及移动端壳布局、主题配色、浮层毛玻璃、系统栏、软键盘、边缘手势或 Capacitor 插件时，除运行 `pnpm verify:changed`（含 `mobile-parity-audit.test.ts` 与 `native-contract.test.ts`）外，还需基于当前工作树重新打包并在 Android 模拟器/真机或 iOS 模拟器上完成以下 8 项核验：
+当改动涉及移动端壳布局、主题配色、浮层毛玻璃、系统栏、软键盘、边缘手势或 Capacitor 插件时，除检查 PR CI 的移动端测试（含 `mobile-parity-audit.test.ts` 与 `native-contract.test.ts`）外，还需基于当前工作树重新打包并在 Android 模拟器/真机或 iOS 模拟器上完成以下 8 项核验：
 
 1. **冷启动与启动屏**：浅色与深色系统模式下启动无白屏闪屏、无首屏安全区跳变。
 2. **系统栏与边到边沉浸**：切换全部 6 套色板与浅/深外观时，顶部状态栏和底部导航/手势条的图标极性与底层画布颜色同步一致。
@@ -201,4 +199,4 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 
 ## 报告
 
-报告需包含改动面与命中的验收级别、被测源码与隔离环境、本地 L0–L2 和线上 L3–L5 分别执行的命令与结果、全链路实测观测、视觉覆盖矩阵（表面 × 视口 × 主题 × 状态）、看图结论与关键视觉证据——涉及动画、复杂交互、多步交互流程或动态视觉效果时附交互短视频，涉及前端与样式改动时附关键最终截图或前后对比，图片有助于理解时也建议配图（在 Ramulus 内优先通过 `ramulus-genui` 展示，其他环境明确支持内联 HTML 渲染时按其规范内联发出，支持直接发图/视频时直接贴出，否则给出可读的仓库外文件路径）——以及所有未运行或受阻项。合成夹具、仅浏览器、桌面原生、移动原生与真实 Agent 的证据必须严格分开说明。
+报告需包含改动面与命中的验收级别、被测源码与隔离环境、本地和远程 分别执行的命令与结果、全链路实测观测、视觉覆盖矩阵（表面 × 视口 × 主题 × 状态）、看图结论与关键视觉证据——涉及动画、复杂交互、多步交互流程或动态视觉效果时附交互短视频，涉及前端与样式改动时附关键最终截图或前后对比，图片有助于理解时也建议配图（在 Ramulus 内优先通过 `ramulus-genui` 展示，其他环境明确支持内联 HTML 渲染时按其规范内联发出，支持直接发图/视频时直接贴出，否则给出可读的仓库外文件路径）——以及所有未运行或受阻项。合成夹具、仅浏览器、桌面原生、移动原生与真实 Agent 的证据必须严格分开说明。

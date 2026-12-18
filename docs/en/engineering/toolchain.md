@@ -45,7 +45,7 @@ Every external dependency across root and workspace manifests must reference `"c
 | `pnpm check` / `check:ci` / `check:changed` / `check:staged` | Full zero-warning type-aware Biome (`--error-on-warnings`), workspace architecture audit (`lint:arch`), and Knip dead-code/dependency audit (`lint:deadcode`) |
 | `pnpm lint:arch` / `lint:deadcode` | Architecture & catalog boundary check and Knip cross-file dead-code / unused-dependency audit |
 | `pnpm computer:build` / `computer:test` / `computer:check-licenses` | Build the `ramulus-computer` Rust binary, run scoped (`--changed` / `-p`) or full-OS (`--ci`) Rust tests via `cargo metadata` + `cargo-nextest`, and audit crate licenses |
-| `pnpm verify:fast` / `verify:changed` / `verify` | Tiered local [verification](verification.md) (L1 edit loop, L1.5 pre-push focused, or rare full fallback) |
+| `pnpm verify:local` / `pnpm verify:remote plan` | Lightweight feedback and impact preview. Dispatch and collection require authenticated GitHub CLI. See [verification](verification.md). |
 
 ## Type checking and builds
 

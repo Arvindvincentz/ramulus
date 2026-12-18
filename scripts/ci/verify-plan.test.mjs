@@ -199,7 +199,7 @@ test("computer-test --changed scopes strictly to touched crates (and optional tr
   );
 });
 
-test("verify-plan separates L1 fast loop from L1.5 changed checks and auto-selects matching side-checks", () => {
+test("verify-plan separates fast reproduction from affected package checks and auto-selects matching side-checks", () => {
   const uiFast = planLocalVerification({
     mode: "fast",
     changedFiles: ["packages/workbench-ui/src/ui/Dialog.tsx", "packages/workbench-ui/src/ui/Dialog.test.tsx"],
@@ -268,4 +268,18 @@ test("verify-plan separates L1 fast loop from L1.5 changed checks and auto-selec
   });
   assert.equal(rustEdit.checks.rust, true);
   assert.equal(rustEdit.checks.fastBiome, false);
+});
+
+test("documentation changes avoid package and native test fan-out", () => {
+  const docs = planLocalVerification({
+    mode: "fast",
+    changedFiles: ["native/computer/README.md", "apps/web/README.zh-CN.md", "scripts/README.md"],
+    packagesByDir: MOCK_TS_PACKAGES,
+  });
+  assert.equal(docs.checks.rust, false);
+  assert.equal(docs.checks.docsI18n, true);
+  assert.equal(docs.packages.length, 0);
+  for (const input of ["scripts/verify-remote.mjs", ".github/actions/verification-report/action.yml"]) {
+    assert.equal(planLocalVerification({ mode: "fast", changedFiles: [input] }).checks.ciContracts, true);
+  }
 });

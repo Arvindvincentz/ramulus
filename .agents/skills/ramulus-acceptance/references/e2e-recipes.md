@@ -1,6 +1,6 @@
 # Ramulus E2E & isolated runtime recipes
 
-Use these recipes when executing **T2–T5** acceptance (or real-page **T1** verification). Keep all temporary homes, workspaces, logs, and screenshots inside a task-owned directory placed according to the local environment's artifact-storage policy (`--root` or `RAMULUS_ACCEPT_ROOT`) — never inside the repository and never inside `~/.ramulus` or `~/Ramulus`.
+Inspect `pnpm verify:remote collect <id> --media` first. Use these local fallback recipes when executing **T2–T5** acceptance (or real-page **T1** verification). Keep all temporary homes, workspaces, logs, and screenshots inside a task-owned directory placed according to the local environment's artifact-storage policy (`--root` or `RAMULUS_ACCEPT_ROOT`) — never inside the repository and never inside `~/.ramulus` or `~/Ramulus`.
 
 ## 1. One-command isolated harness (`pnpm accept:env` — default)
 
@@ -142,11 +142,11 @@ Escalate to Desktop **only** when changes touch `apps/desktop`, preload IPC, win
 
 ## 6. Native `ramulus-computer` driver (T0 / T3)
 
-Match Cargo work strictly to what changed — `native/computer/` is a **15-crate workspace** (~5,000 unit tests across `ramulus-computer-*`, `ramulus-media-*`, and `ramulus-relay-core`) whose `[profile.release]` enables `lto = "fat"` + `codegen-units = 1`:
+For local reproduction only, match Cargo work strictly to what changed — `native/computer/` is a **15-crate workspace** (~5,000 unit tests across `ramulus-computer-*`, `ramulus-media-*`, and `ramulus-relay-core`) whose `[profile.release]` enables `lto = "fat"` + `codegen-units = 1`:
 
 - **TS-only Computer edits** (`apps/host/src/computer/`, `apps/desktop/src/main/computer.ts`, `packages/client/src/computer-client.ts`, or `packages/workbench-ui/src/computer/`, with **`native/computer/` untouched**):
   - Skip `pnpm computer:test`, `cargo test`, `pnpm computer:build`, and `pnpm computer:check-licenses`.
-  - Run `pnpm verify:fast` / `pnpm verify:changed` (plus targeted TS `computer*.test.ts(x)`), and if T2/T3 live verification is needed, reuse an already built `ramulus-computer` binary via `--computer isolated --computer-bin <path>` / `RAMULUS_COMPUTER_BIN` (and pass `--skip-cargo` when running `apps/desktop/scripts/prepare-bundle.ts` or `bundle-computer.ts`).
+  - Run `pnpm verify:local` (plus targeted TS `computer*.test.ts(x)`), and if T2/T3 live verification is needed, reuse an already built `ramulus-computer` binary via `--computer isolated --computer-bin <path>` / `RAMULUS_COMPUTER_BIN` (and pass `--skip-cargo` when running `apps/desktop/scripts/prepare-bundle.ts` or `bundle-computer.ts`).
 - **Rust pure-logic / contract / media / relay / rendering crates only** (`ramulus-computer-contract`, `ramulus-computer-motion`, `ramulus-computer-overlay`, `ramulus-media-*`, `ramulus-relay-core`, pure logic in `ramulus-computer-core`, or `ramulus-computer-uia` policy):
   - Run scoped T0 checks only — do **not** run bare `cargo test` / `--workspace`, `cargo build --release`, or live T3 streaming sessions:
     ```sh
@@ -189,7 +189,8 @@ pnpm -s accept:mobile build --platform android --json     # optional if APK is a
 pnpm -s accept:mobile install --platform android --device "$DEVICE_ID" --json
 pnpm -s accept:mobile launch --platform android --device "$DEVICE_ID" --clear-data --json
 
-# 4. Bridge straight to an isolated `pnpm accept:env` Host (`adb reverse` + loopback `ramulus://invite#...`)
+# 4. With one local slot, start the Host after boot and build.
+pnpm -s accept:env up --mode host-only --name <task> --root "$ACCEPT_ROOT" --json
 pnpm -s accept:mobile connect --platform android --device "$DEVICE_ID" --accept-name <task> --root "$ACCEPT_ROOT" --open --json
 
 # 5. Exercise T3 mobile matrix: light/dark OS bars, 130% font scale, UI tree, Android Debug WebView CDP, logs, screenshots

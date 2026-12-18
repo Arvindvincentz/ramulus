@@ -69,7 +69,7 @@ The macOS targeted recorder advertises `protectedRecording`. It applies the capt
 
 ## Build & Verification Tiers
 
-`pnpm verify` / `pnpm verify:changed` cover the JS/TS workspace only and intentionally exclude `native/computer/`. Because this Cargo workspace contains 15 crates (~4,500+ unit tests) with no `default-members` and `[profile.release]` enables `lto = "fat"` with `codegen-units = 1`, always scope Cargo commands to the change:
+Run `pnpm verify:local` and check PR CI first. Use `pnpm verify:remote run --scope rust` for separate Rust coverage. The local steps below are for reproduction or native checks.
 
 ```sh
 # 1. Scoped unit tests (always pass -p <crate>; add a filter when iterating)

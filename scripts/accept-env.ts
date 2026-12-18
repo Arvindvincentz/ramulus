@@ -3,6 +3,7 @@
 // Desktop Dev / Multi-Host (+ optional local Relay) only when strictly needed — with complete
 // env/home/port isolation, outer Ramulus token stripping, `inner-ramulus` CLI shim(s),
 // optional Git workspace seeding, targeted Host/Peer/Relay restart, and auto-TTL watchdog teardown.
+
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -23,6 +24,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { releaseBudget, reserve } from "./ci/local-budget.mjs";
 
 type AcceptMode = "dev-h5" | "prod-h5" | "host-only" | "desktop" | "multi-host";
 type SeedMode = "empty" | "workspace" | "git-worktree";
@@ -63,6 +65,7 @@ interface DevAcceptFaultConfig {
 }
 
 interface AcceptEnvState {
+  budgetId?: string;
   version: 1;
   name: string;
   mode: AcceptMode;
@@ -910,6 +913,7 @@ async function teardownState(state: AcceptEnvState, keepArtifacts: boolean): Pro
     stopProcessGroup(state.relay?.pid ?? state.pids.relay),
     stopProcessGroup(state.pids.watchdog, 1_000),
   ]);
+  releaseBudget(state.budgetId);
   if (!keepArtifacts) {
     rmSync(state.rootDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     return;
@@ -1013,6 +1017,7 @@ async function cmdUp(parsed: ParsedFlags): Promise<void> {
     await teardownState(existing, false);
   }
 
+  const budgetId = await reserve(`accept:env ${name}`, { state: join(envDir, STATE_FILENAME) });
   if (mode === "prod-h5") {
     if (autoBuild || !existsSync(join(webDistDir, "index.html"))) {
       if (!autoBuild) {
@@ -1086,6 +1091,7 @@ async function cmdUp(parsed: ParsedFlags): Promise<void> {
     computer,
     hotReload,
     rootDir: envDir,
+    budgetId,
     homeDir,
     spacesDir,
     tmpDir,
@@ -2310,6 +2316,7 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
       status: "passed" | "skipped";
       ok: boolean;
       passedCount: number;
+      failures?: string[];
       failedCount: number;
       error?: string;
     } = { status: "skipped", ok: true, passedCount: 0, failedCount: 0 };
@@ -2335,12 +2342,14 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
         const parsedTablet = JSON.parse(tabletRes.stdout || "{}") as {
           ok?: boolean;
           passedCount?: number;
+          checks?: Array<{ ok: boolean; name: string }>;
           failedCount?: number;
         };
         tabletCdp = {
           status: "passed",
           ok: tabletRes.status === 0 && Boolean(parsedTablet.ok),
           passedCount: parsedTablet.passedCount ?? 0,
+          failures: parsedTablet.checks?.filter((c) => !c.ok).map((c) => c.name),
           failedCount: parsedTablet.failedCount ?? 0,
           ...(tabletRes.status !== 0 ? { error: (tabletRes.stderr || tabletRes.stdout).trim().slice(-600) } : {}),
         };

@@ -48,3 +48,5 @@ Service Worker 校验 HTML 中精确的构建标记。安装入口、远程外�
 - 工作区依赖：`@ramulus/core`、`@ramulus/client`、`@ramulus/workbench-ui`、`@ramulus/i18n`
 
 [源码组织](../../docs/zh-CN/architecture/source-organization.md) · [分层架构](../../docs/zh-CN/architecture/layering.md)
+
+Web 和工作台改动优先查看 PR CI 的 H5 证据。用 `pnpm verify:remote collect <id> --media` 取得画面并逐项审查。按需补验未覆盖的实际场景。

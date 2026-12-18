@@ -69,7 +69,7 @@ macOS 定向录制驱动声明 `protectedRecording` 能力。每一帧在保留�
 
 ## 构建与验证分层
 
-`pnpm verify` / `pnpm verify:changed` 仅覆盖 JS/TS 工作区，刻意排除了 `native/computer/`。由于该 Cargo 工作区包含 15 个 crate（约 4,500+ 项单元测试）、未设 `default-members`，且 `[profile.release]` 开启了 `lto = "fat"` 与 `codegen-units = 1`，执行 Cargo 命令时请务必按改动范围收敛：
+先运行 `pnpm verify:local` 并查看 PR CI。需要专项验证时使用 `pnpm verify:remote run --scope rust`。下列本机步骤仅用于复现或验证原生行为。
 
 ```sh
 # 1. 定向单元测试（始终传入 -p <crate>；迭代时附加测试过滤器）

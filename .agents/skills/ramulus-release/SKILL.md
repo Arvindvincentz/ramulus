@@ -9,6 +9,8 @@ Identify the requested track, scope, channel, version, commit and destination. D
 
 ## Establish the candidate
 
+Development verification, PR receipts and visual artifacts cannot qualify a release. Use only the protected revision and existing release checks.
+
 Use the upstream repository (`ramulus-ai/ramulus`) and a clean checkout on `main` or a `release/*` hotfix branch. Confirm the commit passed `.github/workflows/ci.yml`'s `CI gate` using [ramulus-ci](../ramulus-ci/SKILL.md) (advancing `main` later does not invalidate an already-verified commit, and `release/*` hotfix branches are first-class). Check [acceptance](../ramulus-acceptance/SKILL.md), compatibility, SQLite migration/recovery notes, `scripts/runtime-pins.json`, licenses and signing readiness. Keep credentials and private logs out of the repository.
 
 Run a read-only version & changelog preview:

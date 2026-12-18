@@ -1,0 +1,20 @@
+name: Verification report
+description: Record the tested revision, selected checks and their outcomes
+inputs:
+  results:
+    description: Direct job dependencies
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CI_NEEDS: ${{ inputs.results }}
+      run: node scripts/ci/receipt.mjs
+    - if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: verification-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/summary.json
+        if-no-files-found: error
+        retention-days: 7

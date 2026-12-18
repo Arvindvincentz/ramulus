@@ -82,7 +82,7 @@ pnpm dev
 
 ### 从开发到发版
 
-1. 本地运行 `pnpm verify:changed`，实际走一遍受影响的流程。需要补测或在本地跑全量时，按[验证指南](docs/zh-CN/engineering/verification.md#日常流程)选择命令。
+1. 用 `pnpm verify:local` 快速检查，查看 `pnpm verify:remote plan`，按[验证指南](docs/zh-CN/engineering/verification.md#日常流程)审查 CI 证据并补验。
 2. 推送任务分支，向 `main`（热修向 `release/*`）提交 PR 以启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。合并前同步最新目标分支、解决审查对话并等待 `CI gate` 通过。详见 [CI 覆盖范围与合并规则](docs/zh-CN/engineering/verification.md#ci-覆盖范围)。
 3. 准备发版时，按[公开发布检查](docs/zh-CN/engineering/publication.md)和[发版指南](docs/zh-CN/engineering/releases.md)操作。维护者用 `pnpm release plan beta` 或 `pnpm release plan stable` 预览版本。Actions 将统一版本列车（`vX.Y.Z`：桌面端、5 平台 Host、便携 Linux 与 5 个 npm 包）构建并附带 SLSA 来源证明上传至 GitHub Draft Release；人工审核后点击 **Publish release** 自动锁定不可变发布、经 OIDC 发布 npm 并同步 `releases.ramulus.dev/channels.json` 与官网。
 

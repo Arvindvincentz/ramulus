@@ -2,6 +2,15 @@ name: CI (Rust Computer)
 
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Run macOS checks
+        type: boolean
+        default: true
+      windows:
+        description: Run Windows checks
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       macos:
@@ -101,7 +110,7 @@ jobs:
           retention-days: 7
 
   macos-runner:
-    if: ${{ github.event_name == 'workflow_dispatch' || inputs.macos }}
+    if: ${{ inputs.macos }}
     permissions:
       contents: read
       actions: read
@@ -169,7 +178,7 @@ jobs:
 
   rust-windows:
     name: Windows compile, clippy, and crate tests
-    if: ${{ github.event_name == 'workflow_dispatch' || inputs.windows }}
+    if: ${{ inputs.windows }}
     runs-on: windows-latest
     timeout-minutes: 25
     steps:

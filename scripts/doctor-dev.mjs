@@ -155,13 +155,11 @@ if (import.meta.main) {
       );
     }
     console.log("");
-    console.log("Tiered local verification commands:");
-    console.log(
-      "  L0/L1 Edit loop:  pnpm verify:fast              (changed-file Biome + direct typecheck + vitest --related)",
-    );
-    console.log(
-      "  L1.5 Pre-push:    pnpm verify:changed           (branch diff incremental check + affected Turbo + auto side-checks)",
-    );
+    console.log("Verification commands:");
+    console.log("  Edit loop:        pnpm verify:local");
+    console.log("  Remote coverage:  pnpm verify:remote plan --json (use existing PR CI first)");
+    console.log("  Local capacity:   pnpm verify:budget");
+    console.log("  Local fallback:   pnpm verify:changed --direct (optional offline reproduction)");
     console.log("  L2 Acceptance:    pnpm accept:env up --name <t> (isolated Host + Dev H5)");
     console.log("  Rust scoped:      pnpm computer:test --changed  (touched crates only)");
     console.log("  Full fallback:    pnpm verify                   (rare locally; online CI runs full matrix)");

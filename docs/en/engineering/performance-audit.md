@@ -447,3 +447,7 @@ Use an ephemeral random correlation ID per interaction and record route class, r
 Client rechecks reproduced snapshot rollback, notification loss, empty slow cache and prefetch blocking. The click waited 1503 ms for dispatch. Immediate EOF yielded 13 opens and 0 notices. After 100 pages the post-GC delta was 17465080 bytes. Digests for 6 key Client and Host files matched before and after the recheck. Artifact measurements during concurrent edits apply only to the identified build.
 
 The initial audit covered source inspection, controlled fault and sizing probes, development H5 offline recovery, production build and desktop-sized H5 network and DOM samples. Implementation checks added cross-viewport H5 screenshot reviews and a local Relay test. Real two-device drafts, mobile photos, a full native desktop pass, public Relay, external model first-token timing, GPU peaks and soak runs remain open. The budgets still need validation.
+
+## Verification overhead
+
+Inspect task durations with `pnpm verify:remote status <id>`. Separate queue, execution and retry times by change type, concurrency and cache warmth. Measure local verification CPU time, peak memory, paging and interaction latency independently. Remote duration alone cannot establish local savings.

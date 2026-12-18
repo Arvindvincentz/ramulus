@@ -45,7 +45,7 @@
 | `pnpm check` / `check:ci` / `check:changed` / `check:staged` | 全仓零警告类型感知 Biome（`--error-on-warnings`）、工作区架构与依赖边界检查（`lint:arch`）及 Knip 死代码/依赖审计（`lint:deadcode`） |
 | `pnpm lint:arch` / `lint:deadcode` | 架构与 catalog 边界检查，以及基于 Knip 的跨文件死代码/未使用依赖审计 |
 | `pnpm computer:build` / `computer:test` / `computer:check-licenses` | 构建 `ramulus-computer` Rust 二进制、基于 `cargo metadata` 与 `cargo-nextest` 运行定向（`--changed` / `-p`）或全本平台（`--ci`）Rust 测试并审计 crate 许可证 |
-| `pnpm verify:fast` / `verify:changed` / `verify` | 分层本地[验证](verification.md)（L1 编码快检、L1.5 提交前聚焦或罕用全量兜底） |
+| `pnpm verify:local` / `pnpm verify:remote plan` | 轻量反馈与影响预览，远程调度及收集产物需已登录的 GitHub CLI。参见[验证](verification.md)。 |
 
 ## 类型检查与构建
 

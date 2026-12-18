@@ -12,7 +12,7 @@ The [CI scripts](ci/) select PR/main checks (`plan.mjs`, including `tabletAudit`
 
 The [runner selector](ci/macos-runner.mjs) reads GitHub Actions history to choose an Apple silicon or Intel hosted runner for macOS checks in CI and Nightly.
 
-`verify.ts` (`pnpm verify:fast`, `pnpm verify:changed`, `pnpm verify`) powers tiered local verification: `--fast` (L1 edit loop) runs `biome.fast.json` on changed files only (~0.3s), direct package `typecheck`, file-level `vitest --related`, and matching side-checks; `--changed` (L1.5 pre-push) runs incremental Biome + `lint:arch` (+ Knip on manifest/delete changes or `--with-deadcode`), affected Turbo `typecheck` + `test` (or `--direct` to defer wide transitive fan-out to PR CI), and auto-runs matching `docs-i18n`, CI contract, license, and scoped Rust checks; bare `pnpm verify` remains the rare full-workspace fallback.
+Use `pnpm verify:local` for daily work and `pnpm verify:budget` for shared slots. Preview `pnpm verify:remote plan`, prefer PR CI, use `run` for authorized development checks, then `status` and `collect` by ID. The `verify.ts` commands `verify:fast`, `verify:changed` and `verify` remain available for reproduction. See [verification](../docs/en/engineering/verification.md).
 
 `computer-test.mjs` (`pnpm computer:test`) uses `cargo metadata` to run scoped Rust tests locally (`--changed` / `-p <crate>`) with `cargo check -p ramulus-computer` and automatically discovers all host-OS-compatible crates across the 15-crate `native/computer/` workspace in CI (`--ci`, preferring `cargo-nextest` with `native/computer/.config/nextest.toml`).
 

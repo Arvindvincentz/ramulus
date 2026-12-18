@@ -82,7 +82,7 @@ See the [Host README](apps/host/README.md) for the default directories and liste
 
 ### From development to release
 
-1. Run `pnpm verify:changed` locally and exercise the affected workflow. Use the [verification guide](docs/en/engineering/verification.md#daily-workflow) to choose additional tests or run the full workspace locally.
+1. Run `pnpm verify:local`, preview `pnpm verify:remote plan`, then review CI evidence and cover remaining gaps with the [verification guide](docs/en/engineering/verification.md#daily-workflow).
 2. Push a task branch and open a PR to `main` (or `release/*` for hotfixes) to start [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml). Keep the branch current, resolve review threads and wait for `CI gate`. [CI scope and merge policy](docs/en/engineering/verification.md#what-ci-covers)
 3. For a release, follow the [publication review](docs/en/engineering/publication.md) and [release guide](docs/en/engineering/releases.md). Maintainers preview versions with `pnpm release plan beta` or `pnpm release plan stable`. Actions builds the unified release train (`vX.Y.Z`: Desktop, 5-platform Host, Portable Linux, and all 5 npm packages) into a GitHub Draft Release with SLSA provenance; clicking **Publish release** seals the immutable release, publishes npm via OIDC (`--provenance`), and syncs `releases.ramulus.dev/channels.json` and `ramulus.dev`.
 

@@ -1,21 +1,23 @@
 ---
 name: ramulus-ci
-description: "Review and commit Ramulus changes, push an authorized branch, check GitHub Actions formal CI / Nightly verification for a specific revision, inspect JUnit/smoke artifacts, investigate failures or retry a failed CI job."
+description: "Review and commit Ramulus changes, push an authorized branch, plan, dispatch and collect remote checks, check GitHub Actions formal CI / Nightly verification for a specific revision, inspect JUnit/smoke artifacts, investigate failures or retry a failed CI job."
 ---
 
 # Commit and check Ramulus CI
 
 Start at the step requested. A status question is read-only. For release drafts, packaging rehearsals, or publication, use [ramulus-release](../ramulus-release/SKILL.md).
 
-## Role split: local focused vs. online formal CI
+## Remote checks
 
-- **Local (`ramulus-dev` + `ramulus-acceptance`)**: run fast, focused verification (`pnpm verify:fast` while iterating, `pnpm verify:changed [--direct]` before pushing, `pnpm computer:test --changed` for Rust) plus local product/visual acceptance (`T1–T5`). Do not waste local cycles on full-workspace `pnpm verify` or cross-OS matrices when PR CI will run them formally.
-- **Online CI (`ci.yml` + `nightly.yml`)**: provides formal, auditable, full-scope verification — full type-aware Biome + Knip + secrets + licenses + contract tests, transitive package checks, sharded `host` (×3) & `workbench-ui` (×4) suites with GitHub annotations & JUnit failure artifacts, client builds with enforced size budgets, Linux Xvfb Electron boot & preload smoke, isolated Host/H5 + headless browser + standalone CDP tablet + multi-Host/Relay smoke (retaining logs on failure), auto-discovered 15-crate `cargo-nextest` Rust checks across Linux/macOS/Windows, Windows/macOS runtime & SQLite migration guards, mobile native checks, and daily Nightly cold full + Prod-H5 `/pair#<code>` cookie auth + media benchmark + security audits.
+- Use `pnpm verify:local` and `pnpm verify:remote plan`. For PRs, use the existing CI on the current merge result. Prefer an early draft when opening a PR is authorized. A status request never dispatches.
+- For an authorized remote check on an already pushed, clean upstream task branch, run `pnpm verify:remote run --scope auto`. For gaps choose a specific scope such as `--scope visual --scenario library`. Check existing coverage first. Fork contributors use PR CI. If development dispatch is unavailable, retain the PR path.
+- Track `pnpm verify:remote status <id> --wait 120` and resume by ID after timeout. Collect with `pnpm verify:remote collect <id> --media` into private temporary storage. Verify the receipt, head, actual tested SHA, baseline, attempt, job results and scenario coverage. View all relevant media. A development report has no merge or publication authority.
+- On unknown dispatch, check the same request and Actions history before retry. Never silently switch to a full local run. Report failed, unavailable or expired evidence separately. Use the [verification guide](../../../docs/en/engineering/verification.md#daily-workflow) for recovery.
 
 ## Prepare and push a branch
 
 1. Identify the requested repository, branch and upstream. Review staged, unstaged and untracked files. Inspect the commits ahead of the target so the push includes only intended work. Keep other tasks' edits, local sessions such as `.pi/`, credentials and verification output out of the commit.
-2. Run focused local checks using [ramulus-dev](../ramulus-dev/SKILL.md) (`pnpm verify:changed`, or `--direct` on wide shared-contract changes; `pnpm computer:test --changed` for Rust) and the applicable [acceptance tiers](../ramulus-acceptance/SKILL.md). Investigate failed checks before pushing. Stage only the intended paths or hunks. Inspect `git diff --cached` and `git diff --cached --check`. If unrelated work is staged, preserve it and isolate the intended commit.
+2. Run lightweight checks and identify the applicable [acceptance tiers](../ramulus-acceptance/SKILL.md). Resolve local failures. Complete the remaining acceptance against the submitted revision before merge. Stage only the intended paths or hunks. Inspect `git diff --cached` and `git diff --cached --check`. If unrelated work is staged, preserve it and isolate the intended commit.
 3. Commit or push only as requested. Compare the commit with the tested changes. For a push, set `sha` to the reviewed full SHA and `branch` to the verified branch name. For an `origin` push use `git -c push.followTags=false push origin "${sha}:refs/heads/${branch}"` to keep tags out of routine pushes. On divergence, fetch and inspect both histories. Never force a routine push.
 4. Confirm the remote SHA with `git ls-remote --heads origin "refs/heads/$branch"`. If the branch advances again, verify ancestry and keep tracking the original SHA. Check remote state before retrying an interrupted push.
 
@@ -39,7 +41,7 @@ For an authorized merge, follow the [integration policy](../../../docs/en/engine
 
 ## Diagnose or retry
 
-- For a status request, report the current state. When asked to verify through completion, follow the matching runs to a terminal result or a concrete blocker. Use the job list and failed step logs, for example `gh run view "$run_id" --repo "$repo" --json headSha,attempt,jobs,url`, and inspect uploaded failure artifacts (`vitest-junit-*`, `rust-junit-*`, `accept-smoke-logs`, `electron-smoke-logs`) when present. Redact sensitive log data.
+- For a status request, report the current state. When asked to verify through completion, follow the matching runs to a terminal result or a concrete blocker. Use the job list and failed step logs, for example `gh run view "$run_id" --repo "$repo" --json headSha,attempt,jobs,url`, and inspect uploaded failure artifacts (`vitest-junit-*`, `rust-junit-*`, `acceptance-<run>-<attempt>`, `electron-smoke-logs`) when present. Redact sensitive log data.
 - Separate setup, runner-capacity (`infra-capacity`), and cache failures from test assertions. Reproduce a code failure locally using the exact focused command on the same revision. After a fix, check the new SHA. Preserve the original failure when reporting a retry.
 - When retrying is in scope, check that the failing job and its dependents are safe to repeat. For a transient CI failure retry just the affected job with `gh run rerun "$run_id" --repo "$repo" --job "$job_id"`. Confirm the new attempt before another action. Stop on a repeated identical failure, a deliberate cancellation or missing access. Route any job with publication effects to the release procedure.
 

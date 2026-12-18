@@ -1,0 +1,14 @@
+name: Visual evidence
+description: Upload only rendered screenshots and the visual manifest
+runs:
+  using: composite
+  steps:
+    - uses: actions/upload-artifact@v7
+      with:
+        name: visual-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ${{ runner.temp }}/evidence/visual/*.png
+          ${{ runner.temp }}/evidence/visual/visual.json
+          ${{ runner.temp }}/evidence/visual/navigation.mp4
+        if-no-files-found: error
+        retention-days: 3

@@ -1,15 +1,16 @@
 // Pure planner for local tiered verification (`scripts/verify.ts`).
-// Separates fast edit-loop (`--fast`), focused pre-push (`--changed`), and full workspace (`verify`)
+// Separates fast edit-loop (`--fast`), optional offline (`--changed`), and full workspace (`verify`)
 // checks, and automatically selects matching side-checks (docs i18n, CI/release contract tests,
 // license audits, and scoped Rust crates) from the changed file set.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { developerDocs } from "./plan.mjs";
 
 const BIOME_EXT_RE = /\.(?:[cm]?[jt]sx?|css|json|jsonc|grit)$/i;
 const DOCS_I18N_RE =
   /^(docs\/|(?:README|ARCHITECTURE|DESIGN)(?:\.zh-CN)?\.md$|(?:apps|packages|scripts)\/[^/]+\/README(?:\.zh-CN)?\.md$|packages\/i18n\/src\/docs-i18n\.test\.ts$)/;
 const CI_SCRIPT_RE =
-  /^(\.github\/(workflows\/|rulesets\/|dependabot\.yml$)|scripts\/(ci\/|release|distribution-notices|license-policy|npm\/|verify\.ts$|computer-test\.mjs$|doctor-dev\.mjs$))/;
+  /^(\.github\/(workflows\/|actions\/|rulesets\/|dependabot\.yml$)|scripts\/(ci\/|release|distribution-notices|license-policy|npm\/|verify\.ts$|verify-[\w-]+\.mjs$|accept-visual\.mjs$|computer-test\.mjs$|doctor-dev\.mjs$))/;
 const LICENSE_RE =
   /^(package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|THIRD_PARTY_NOTICES\.md$|(?:apps|packages)\/[^/]+\/package\.json$|scripts\/(check-licenses\.ts$|license-policy\.|integration-icons\.|distribution-notices\.))/;
 const ARCH_RE =
@@ -81,18 +82,18 @@ export function planLocalVerification({
       !f.startsWith("builtins/") &&
       !f.startsWith("native/computer/crates/"),
   );
-  const touchedDocs = normalized.some((f) => DOCS_I18N_RE.test(f));
+  const touchedDocs = normalized.some((f) => developerDocs.test(f) || DOCS_I18N_RE.test(f));
   const touchedCiScripts = normalized.some((f) => CI_SCRIPT_RE.test(f));
   const touchedLicenses = normalized.some((f) => LICENSE_RE.test(f));
   const touchedArch = normalized.some((f) => ARCH_RE.test(f));
   const touchedGlobalConfig = normalized.some((f) => GLOBAL_CHECK_CONFIG_RE.test(f));
-  const touchedRust = normalized.some((f) => f.startsWith("native/computer/"));
+  const touchedRust = normalized.some((f) => f.startsWith("native/computer/") && !developerDocs.test(f));
   const touchedManifests = normalized.some((f) => /(?:^|\/)package\.json$|^pnpm-workspace\.yaml$|^knip\.json$/.test(f));
 
   const directPackages = new Map();
   for (const file of normalized) {
     const match = WORKSPACE_RE.exec(file);
-    if (!match) continue;
+    if (!match || /^README(?:\.zh-CN)?\.md$/.test(match[3])) continue;
     const dir = `${match[1]}/${match[2]}`;
     const rel = match[3];
     const pkg = packagesByDir.get(dir);

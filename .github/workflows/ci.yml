@@ -236,26 +236,33 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - name: Prepare fonts and navigation replay for H5
+        if: fromJSON(needs.plan.outputs.plan).tabletAudit
+        run: bash scripts/ci/prepare-browser.sh --video
       - name: Run isolated Host/H5 recovery, headless browser, tablet CDP, and multi-Host smoke
         env:
           TABLET_AUDIT: ${{ fromJSON(needs.plan.outputs.plan).tabletAudit }}
           MULTI_HOST_SMOKE: ${{ fromJSON(needs.plan.outputs.plan).multiHostSmoke }}
           PROD_H5_SMOKE: ${{ fromJSON(needs.plan.outputs.plan).prodH5 }}
         run: |
-          args=(smoke --root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --json)
+          args=(--root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --json)
           if [[ "$TABLET_AUDIT" == "true" ]]; then args+=(--tablet-cdp); fi
           if [[ "$MULTI_HOST_SMOKE" == "true" ]]; then args+=(--multi-host); fi
           if [[ "$PROD_H5_SMOKE" == "true" ]]; then args+=(--prod-h5 --build); fi
-          pnpm accept:env "${args[@]}"
-
-      - name: Upload smoke logs on failure
-        if: failure()
+          node scripts/ci/acceptance-report.mjs "${args[@]}"
+      - name: Retain sanitized acceptance results
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: accept-smoke-logs
-          path: ${{ runner.temp }}/accept/
-          if-no-files-found: ignore
-          retention-days: 7
+          name: acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/acceptance.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Capture shell and Library on isolated H5
+        if: fromJSON(needs.plan.outputs.plan).tabletAudit
+        run: node scripts/accept-visual.mjs "$RUNNER_TEMP/evidence"
+      - if: always() && fromJSON(needs.plan.outputs.plan).tabletAudit
+        uses: ./.github/actions/visual-evidence
 
   rust:
     needs: plan
@@ -312,6 +319,10 @@ jobs:
         env:
           CI_NEEDS: ${{ toJSON(needs) }}
         run: node scripts/ci/gate.mjs
+      - if: always()
+        uses: ./.github/actions/verification-report
+        with:
+          results: ${{ toJSON(needs) }}
       - name: Compare job timings with recent runs
         if: always()
         continue-on-error: true

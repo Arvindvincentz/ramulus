@@ -8,8 +8,8 @@
 
 ## Verification
 
-- [ ] Focused local checks pass (`pnpm verify:fast` / `pnpm verify:changed`; `pnpm computer:test --changed` if `native/computer/` changed)
-- [ ] Affected [acceptance tiers](https://github.com/ramulus-ai/ramulus/blob/main/docs/en/engineering/verification.md#acceptance-tiers), local evidence, and any paths deferred to online CI are recorded below
+- [ ] Lightweight feedback (`pnpm verify:local`) and review of the submitted diff recorded
+- [ ] Current PR CI gate and [acceptance tiers](https://github.com/ramulus-ai/ramulus/blob/main/docs/en/engineering/verification.md#acceptance-tiers) checked before merge
 - [ ] Visual evidence attached where helpful (short video for animations, complex interactions, multi-step UI flows, or dynamic visual effects; screenshots/before-after for frontend or styling changes; supporting images whenever they aid understanding)
 - [ ] Bilingual docs / `packages/i18n` parity updated (if user-facing)
 - [ ] `host.db` forward migration included (if `SCHEMA_VERSION` changed)
@@ -17,7 +17,12 @@
 
 ### Acceptance evidence and remaining risk
 
-<!-- Include the tested revision, relevant commands, observations, and any follow-up before release.
+- Head / base / tested merge SHA and CI link (include attempt)
+- Covered scenarios, commands and observations (separate development runs from PR CI)
+- Visual review findings and relevant native or live checks
+- Missing, failed or blocked checks and remaining risk
+
+<!-- Keep pending checks unchecked. A draft can start CI before acceptance is complete.
 Recommended visual media (scrubbed of private data):
 - Animations, complex interactions, multi-step interaction flows, or dynamic visual effects: prefer a short video/recording (note if frames are sampled or include a slow-motion pass; if unavailable, explain why and share key frames).
 - Frontend, layout, theme, or styling changes (static visuals): attach relevant screenshots across affected states/viewports/themes (and before/after views when fixing visual issues).

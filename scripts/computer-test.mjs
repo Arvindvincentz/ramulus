@@ -1,14 +1,15 @@
 #!/usr/bin/env node
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 // Scoped Rust test & clippy runner for `native/computer/` backed by `cargo metadata`.
 // - Local dev (`--changed` / `-p <crate>`): runs only touched crates (+ host-compatible
 //   transitive workspace dependents unless `--direct` is set) plus `cargo check -p ramulus-computer`.
 // - CI (`--ci`): discovers ALL workspace crates dynamically via `cargo metadata` and excludes
 //   only non-host OS backend crates, preventing newly added crates from silently escaping CI.
 //   Uses `cargo-nextest` automatically when installed, falling back to `cargo test`.
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { reserve } from "./ci/local-budget.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST_REL = "native/computer/Cargo.toml";
@@ -491,6 +492,7 @@ if (import.meta.main) {
     process.exit(0);
   }
 
+  await reserve("computer:test");
   for (const step of commands) {
     console.error(`[computer-test] (${step.label}) $ ${step.cmd} ${step.args.join(" ")}`);
     const result = spawnSync(step.cmd, step.args, { cwd: REPO_ROOT, stdio: "inherit" });

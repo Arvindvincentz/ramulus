@@ -48,3 +48,5 @@ The page registers `/sw.js` with `updateViaCache: "none"` independently of the r
 - Workspace dependencies: `@ramulus/core`, `@ramulus/client`, `@ramulus/workbench-ui`, `@ramulus/i18n`
 
 [Source organization](../../docs/en/architecture/source-organization.md) · [Layering](../../docs/en/architecture/layering.md)
+
+For Web and Workbench changes inspect PR H5 evidence first. Retrieve screenshots with `pnpm verify:remote collect <id> --media` and review them. Exercise uncovered workflows separately.

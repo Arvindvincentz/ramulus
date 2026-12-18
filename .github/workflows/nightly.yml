@@ -233,8 +233,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - name: Prepare fonts for tablet checks
+        run: bash scripts/ci/prepare-browser.sh
       - name: Run full isolated Dev-H5, Prod-H5 pairing, tablet CDP, and multi-Host smoke
-        run: pnpm accept:env smoke --root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --tablet-cdp --prod-h5 --build --multi-host --json
+        run: node scripts/ci/acceptance-report.mjs --root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --tablet-cdp --prod-h5 --build --multi-host --json
 
       - name: Record media pipeline benchmark summary
         run: |
@@ -256,14 +258,14 @@ jobs:
             if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
           ' "$RUNNER_TEMP/media-bench.json"
 
-      - name: Upload smoke logs on failure
-        if: failure()
+      - name: Retain sanitized acceptance results
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: nightly-accept-smoke-logs
-          path: ${{ runner.temp }}/accept/
-          if-no-files-found: ignore
-          retention-days: 7
+          name: acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/acceptance.json
+          if-no-files-found: error
+          retention-days: 3
 
   rust:
     needs: plan

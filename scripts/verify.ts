@@ -1,14 +1,16 @@
 // Tiered local verification runner (`pnpm verify:fast`, `pnpm verify:changed`, `pnpm verify`).
-// - `--fast`    (L1 edit loop): fast Biome on changed files (~0.3s) + direct package typecheck +
+// - `--fast`    (Optional local): fast Biome on changed files (~0.3s) + direct package typecheck +
 //               file-level `vitest --related` + targeted side-checks (docs/CI/licenses/Rust).
-// - `--changed` (L1.5 pre-push): incremental Biome + architecture check (+ Knip on manifest/delete
+// - `--changed` (Optional offline): incremental Biome + architecture check (+ Knip on manifest/delete
 //               changes or `--with-deadcode`) + Turbo affected `typecheck` & `test` + auto side-checks.
 // - default     (full fallback): full workspace `pnpm check` + all workspace `typecheck` & `test`.
+
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { reserve } from "./ci/local-budget.mjs";
 import { loadWorkspacePackages, planLocalVerification } from "./ci/verify-plan.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -47,8 +49,9 @@ function usage(): string {
     "Ramulus tiered local verification runner",
     "",
     "Usage:",
-    "  pnpm verify:fast [options]      L1 edit loop: changed-file fast Biome, direct typecheck, vitest --related",
-    "  pnpm verify:changed [options]   L1.5 pre-push: branch-diff incremental checks, affected Turbo, auto side-checks",
+    "  pnpm verify:local               Default edit check. Use verify:remote plan for CI coverage.",
+    "  pnpm verify:fast [options]      Optional local: changed-file fast Biome, direct typecheck, vitest --related",
+    "  pnpm verify:changed [options]   Optional offline: branch-diff incremental checks, affected Turbo, auto side-checks",
     "  pnpm verify [turbo-options]     Full local workspace check + typecheck + test (rare; online CI covers full matrix)",
     "",
     "Options:",
@@ -235,9 +238,14 @@ function runStep(step: PlannedStep): number {
   return result.status ?? 1;
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const opts = parseCli(process.argv.slice(2));
 
+  if (!opts.dryRun && !opts.dryJson && (!opts.json || opts.mode === "full")) {
+    await reserve(`verify:${opts.mode}`);
+    if (process.env.GITHUB_ACTIONS !== "true" && !opts.turboArgs.some((a) => a.startsWith("--concurrency")))
+      opts.turboArgs.push(`--concurrency=${process.env.RAMULUS_VERIFY_TURBO ?? "1"}`);
+  }
   // Full local workspace verification: unchanged full-repo semantics.
   if (opts.mode === "full") {
     const args = [
@@ -465,4 +473,4 @@ function main(): void {
   }
 }
 
-main();
+await main();
