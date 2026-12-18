@@ -468,6 +468,71 @@ describe("WorkbenchSidebarBody default sort & calm recent-activity refresh", () 
     expect(liveSessionTabKeys()).toEqual(["browser:br-user-1", "browser:br-old", "browser:br-mid", "browser:br-new"]);
   });
 
+  it("pages native siblings in fives without hiding selected, actionable or delegated rows", () => {
+    const parent = makeAgent({ id: "parent", title: "Parent" });
+    const child = (id: string, createdAt: number, overrides: Partial<Agent> = {}) =>
+      makeAgent({
+        id,
+        title: id,
+        parentId: parent.id,
+        nativeSubagent: { nativeId: id, ownerAgentId: parent.id },
+        createdAt,
+        state: "done",
+        ...overrides,
+      });
+    const done = Array.from({ length: 11 }, (_, index) => child(`done-${index}`, index));
+    const { container, setAgents } = renderSidebar([parent, ...done.slice(0, 5)]);
+    const pager = () => container.querySelector<HTMLElement>(".sb-subagent-pager");
+    const shown = () =>
+      [...container.querySelectorAll<HTMLElement>(".row.agent.is-native-subagent")]
+        .filter((row) => !row.closest("[inert]"))
+        .map((row) => row.dataset.node);
+    expect(shown()).toHaveLength(5);
+    expect(pager()).toBeNull();
+    act(() => setAgents([parent, ...done]));
+    expect(shown()).toHaveLength(5);
+    expect(pager()?.textContent).toBe("显示更多6");
+    fireEvent.keyDown(pager()!, { key: "Enter" });
+    expect(shown()).toHaveLength(10);
+    expect(pager()?.textContent).toBe("显示更多1收起");
+    fireEvent.click(pager()!.querySelector("button")!);
+    expect(shown()).toHaveLength(5);
+    fireEvent.click(pager()!);
+    fireEvent.click(pager()!);
+    expect(shown()).toEqual(done.map((agent) => `a:${agent.id}`));
+    expect(pager()?.textContent).toBe("收起");
+    fireEvent.click(container.querySelector('[data-node="a:done-9"]')!);
+    fireEvent.click(pager()!);
+    expect(shown()).toEqual(["a:done-0", "a:done-1", "a:done-2", "a:done-3", "a:done-4", "a:done-9"]);
+    expect(container.querySelector('.row.agent[aria-current="true"]')?.getAttribute("data-node")).toBe("a:done-9");
+    const priority = [
+      child("running", 11, { state: "running" }),
+      child("pending", 12, { state: "pending" }),
+      child("question", 13, { attention: "question" }),
+      child("failed", 14, { state: "failed" }),
+      child("pinned", 15, { pinned: true }),
+    ];
+    act(() => setAgents([parent, ...done, ...priority, child("delegated", 16, { nativeSubagent: null })]));
+    for (const agent of priority) expect(shown()).toContain(`a:${agent.id}`);
+    expect(container.querySelector('[data-node="a:delegated"]')).toBeTruthy();
+  });
+
+  it("keeps a manually closed branch closed when native work starts", () => {
+    const parent = makeAgent({ id: "parent", title: "Parent" });
+    const sub = makeAgent({
+      id: "sub",
+      title: "Sub",
+      parentId: parent.id,
+      nativeSubagent: { nativeId: "sub", ownerAgentId: parent.id },
+      state: "done",
+    });
+    const { container, setAgents } = renderSidebar([parent, sub]);
+    const row = container.querySelector('[data-node="a:parent"]')!;
+    fireEvent.click(row.querySelector(".row-chev")!);
+    act(() => setAgents([parent, sub, { ...sub, id: "new", state: "running" }]));
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("orders subagents chronologically (dispatch order), keeps pinned Agents separated during drag, and appends new subagents in manual mode", () => {
     const parent = makeAgent({ id: "a-parent", title: "Parent", createdAt: 1_000 });
     const pinned = makeAgent({ id: "a-pin", title: "Pinned", pinned: true, createdAt: 500 });

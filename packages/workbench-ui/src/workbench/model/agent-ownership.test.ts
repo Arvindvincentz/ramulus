@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { T } from "../../i18n.tsx";
 import {
   buildAgentOwnershipIndex,
-  clustersIntersect,
   formatWorktreeOwnershipTooltip,
   resolveAgentById,
   sidebarAgentWorktrees,
@@ -83,7 +82,7 @@ describe("agent-ownership index", () => {
     expect(index.worktreeInfo.get(ws.id)?.creatorAgent).toBeNull();
   });
 
-  it("groups owned runtime sessions by Agent with multi-Host scoped ID fallback and computes constellation clusters across Worktrees", () => {
+  it("groups owned runtime sessions by Agent with multi-Host scoped ID fallback across Worktrees", () => {
     const mainWs = makeWs({ id: "w-main", name: "ramulus", primary: true, branch: "main" });
     const emptyWt = makeWs({
       id: "w-empty",
@@ -279,18 +278,12 @@ describe("agent-ownership index", () => {
       'wt.owner.createdByArchived:{"name":"Legacy Cleanup"}',
     );
 
-    // Cross-tree delegated worker shares constellation cluster with its supervisor & worktree
-    expect(index.clusterOfAgent("a-2")).toBe("a-2");
-    expect(index.clusterOfAgent("a-2-w")).toBe("a-2");
     const busyInfo = index.worktreeInfo.get("w-busy");
     expect(busyInfo?.residentAgents.map((a) => a.id)).toEqual(["a-2-w"]);
     expect(busyInfo?.creatorAgent).toBe(a2);
     expect(formatWorktreeOwnershipTooltip(busyInfo, mockT)).toBe(
       'wt.owner.createdBy:{"name":"Refactor Sync"} · wt.owner.residents:{"names":"Migrate Storage"}',
     );
-    expect(clustersIntersect(busyInfo?.clusterKeys, "a-2")).toBe(true);
-    expect(clustersIntersect(emptyInfo?.clusterKeys, "a-1")).toBe(true);
-    expect(clustersIntersect(busyInfo?.clusterKeys, "a-1")).toBe(false);
 
     // Related worktrees per agent (excluding self workspace)
     expect(index.relatedWorktreesByAgent.get("a-1")?.map((w) => w.id)).toEqual(["w-empty"]);

@@ -535,6 +535,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "mobile.noMatchingAgents": "일치하는 Agent가 없습니다",
   "tree.expand": "펼치기 ",
   "tree.collapse": "접기 ",
+  "tree.showMore": "더 보기",
   "tree.childAttention": "하위 항목 {n}건에 확인이 필요합니다",
   "avatar.label": "계정 및 설정",
   "avatar.you": "나",

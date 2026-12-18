@@ -31,6 +31,9 @@ export interface TreeRowProps {
   open?: boolean;
   onToggle?: () => void;
   onOpen?: () => void;
+  onPointerEnter?: (event: RPointerEvent<HTMLDivElement>) => void;
+  onPointerLeave?: (event: RPointerEvent<HTMLDivElement>) => void;
+  onPointerDown?: (event: RPointerEvent<HTMLDivElement>) => void;
   id?: ReactNode;
   /** Custom label cell (Workspace two-line/compact grammar). */
   two?: ReactNode;
@@ -272,13 +275,19 @@ export const TreeRow = memo(function TreeRow(p: TreeRowProps) {
     onClick: click,
     onKeyDown: key,
     onContextMenu: p.onContextMenu,
+    onPointerEnter: p.onPointerEnter,
+    onPointerLeave: p.onPointerLeave,
+    onPointerDown: (event: RPointerEvent<HTMLDivElement>) => {
+      p.onPointerDown?.(event);
+      if (
+        !(hasLongPress || canTouchDrag) ||
+        (event.target as Element).closest(".idtw[role=button],.hov,.tw,.row-chev,button")
+      )
+        return;
+      longPress.onPointerDown(event);
+    },
     ...(hasLongPress || canTouchDrag
       ? {
-          onPointerDown: (e: RPointerEvent<HTMLDivElement>) => {
-            if ((e.target as Element | null)?.closest(".idtw button,.idtw[role=button],.hov,.tw,.row-chev,button"))
-              return;
-            longPress.onPointerDown(e);
-          },
           onPointerMove: longPress.onPointerMove,
           onPointerUp: longPress.onPointerUp,
           onPointerCancel: longPress.onPointerCancel,

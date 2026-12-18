@@ -337,7 +337,7 @@ describe("Workbench integrated HoverCard cases", () => {
       fireEvent.pointerOut(link, mouse);
 
       // 4. Hovering a Sidebar Agent row previews its full title, workspace, and branch.
-      const agentNode = container.querySelector<HTMLElement>('.sb-agent-node[data-flip-key="a-scroll"]');
+      const agentNode = container.querySelector<HTMLElement>('.sb-agent-node[data-flip-key="a-scroll"] > .row');
       expect(agentNode).toBeTruthy();
       if (agentNode) fireEvent.pointerEnter(agentNode, { pointerType: "mouse" });
       advance(200);

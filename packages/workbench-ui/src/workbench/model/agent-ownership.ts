@@ -1,5 +1,5 @@
 // Pure projection index mapping Runtime Sessions (Terminals, Browsers, Computer sessions)
-// and Git Worktrees to their owning / creating / supervising Agents, plus M:N Constellation clusters.
+// and Git Worktrees to their owning / creating / supervising Agents.
 import {
   type Agent,
   type Assignment,
@@ -10,7 +10,7 @@ import {
   type Workspace,
 } from "@ramulus/core";
 import type { T } from "../../i18n.tsx";
-import { agentStatusFilter, resolveParentAgentId } from "../../model/tree.ts";
+import { agentStatusFilter } from "../../model/tree.ts";
 import {
   type RuntimeSessionView,
   sortRuntimeSessions,
@@ -24,18 +24,14 @@ export interface WorktreeOwnershipInfo {
   creatorAgent: Agent | null;
   residentAgents: Agent[];
   supervisors: Agent[];
-  /** Constellation cluster keys associated with this worktree (supports M:N relationships). */
-  clusterKeys: Set<string>;
 }
 
 export interface AgentOwnershipIndex {
   resolveAgent(agentId: string | null | undefined): Agent | null;
-  clusterOfAgent(agentId: string | null | undefined): string | null;
   /** All active runtime sessions owned by an Agent (keyed by canonical `agent.id`). */
   sessionsByAgent: Map<string, RuntimeSessionView[]>;
   /** Worktrees created by or cross-tree-delegated from an Agent (excluding `agent.workspaceId`). */
   relatedWorktreesByAgent: Map<string, Workspace[]>;
-  /** Per-Worktree ownership & constellation metadata (keyed by `workspace.id`). */
   worktreeInfo: Map<string, WorktreeOwnershipInfo>;
 }
 
@@ -146,28 +142,6 @@ export function buildAgentOwnershipIndex({
 
   const resolveAgent = (agentId: string | null | undefined): Agent | null => resolveAgentById(agentId, byId, byRawId);
 
-  // Compute stable root constellation cluster per Agent (walks parentId & cross-tree Assignment).
-  const clusterCache = new Map<string, string>();
-  const clusterOfAgent = (agentId: string | null | undefined): string | null => {
-    const start = resolveAgent(agentId);
-    if (!start) return null;
-    const cached = clusterCache.get(start.id);
-    if (cached) return cached;
-    const visited = new Set<string>([start.id]);
-    let cur = start;
-    while (true) {
-      const parentId = resolveParentAgentId(cur, assignments);
-      if (!parentId || parentId === "operator") break;
-      const parent = resolveAgent(parentId);
-      if (!parent || visited.has(parent.id)) break;
-      visited.add(parent.id);
-      cur = parent;
-    }
-    const rootId = cur.id;
-    for (const id of visited) clusterCache.set(id, rootId);
-    return rootId;
-  };
-
   // Index runtime sessions owned by each Agent (terminals, browsers, active computers).
   const sessionsByAgent = new Map<string, RuntimeSessionView[]>();
   const addOwnedSession = (view: RuntimeSessionView) => {
@@ -254,28 +228,16 @@ export function buildAgentOwnershipIndex({
 
     const residentAgents = residentsByWs.get(ws.id) ?? [];
     const supervisors = supervisorsByWs.get(ws.id) ?? [];
-    const clusterKeys = new Set<string>();
-    const addCluster = (a: Agent | null) => {
-      if (!a) return;
-      const ck = clusterOfAgent(a.id);
-      if (ck) clusterKeys.add(ck);
-    };
-    addCluster(creatorAgent);
-    for (const a of residentAgents) addCluster(a);
-    for (const a of supervisors) addCluster(a);
-
     worktreeInfo.set(ws.id, {
       workspaceId: ws.id,
       creatorAgent,
       residentAgents,
       supervisors,
-      clusterKeys,
     });
   }
 
   return {
     resolveAgent,
-    clusterOfAgent,
     sessionsByAgent,
     relatedWorktreesByAgent,
     worktreeInfo,
@@ -337,18 +299,4 @@ export function formatWorktreeOwnershipTooltip(info: WorktreeOwnershipInfo | und
     if (sup) parts.push(t("wt.owner.supervisedBy", { names: sup }));
   }
   return parts.length > 0 ? parts.join(" · ") : null;
-}
-
-/** Returns true when two optional constellation cluster sets intersect. */
-export function clustersIntersect(
-  a: ReadonlySet<string> | string | null | undefined,
-  b: ReadonlySet<string> | string | null | undefined,
-): boolean {
-  if (!a || !b) return false;
-  if (typeof a === "string") return typeof b === "string" ? a === b : b.has(a);
-  if (typeof b === "string") return a.has(b);
-  for (const k of a) {
-    if (b.has(k)) return true;
-  }
-  return false;
 }

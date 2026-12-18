@@ -542,6 +542,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "mobile.noMatchingAgents": "Подходящих Агентов не найдено",
   "tree.expand": "Развернуть ",
   "tree.collapse": "Свернуть ",
+  "tree.showMore": "Показать ещё",
   "tree.childAttention":
     "{n, plural, one {# вложенный элемент ждёт вас} few {# вложенных элемента ждут вас} many {# вложенных элементов ждут вас} other {# вложенного элемента ждут вас}}",
   "avatar.label": "Аккаунт и настройки",

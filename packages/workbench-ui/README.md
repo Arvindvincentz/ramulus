@@ -114,6 +114,8 @@ Conversation find scrolls to matching text when it is present in the rendered me
 
 The Agent sidebar builds archive and hierarchy indexes once for sibling rows and mounts child rows when their branches expand. Status and text filters match only top-level Agents (excluding level-2+ child Agents) using the same state as the row badges, and the phone hub filters and counts top-level Agents consistently across every status tab.
 
+The sidebar and phone hub show the first five native subagents in each expanded list. **Show more** reveals up to five more at a time. Pinned, active, in-progress and attention rows stay visible in their original order. The sidebar also keeps branches with children or mounted sessions visible. New work respects a manually collapsed parent. Hover previews and selection apply to individual rows.
+
 Presentation, interaction, drafts, focus/IME and reader lifecycle. Reaches the Host only through `@ramulus/client`. Follows [DESIGN.md](../../DESIGN.md).
 
 The macOS Workbench, Settings, Onboarding and image viewer reserve room for the window controls in windowed mode and reclaim it in native full screen.

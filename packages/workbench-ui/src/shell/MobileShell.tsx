@@ -66,7 +66,7 @@ import {
   startCloudOAuthProvider,
 } from "../settings/host/CloudSignInDialog.tsx";
 import { AMBIENT_BACKDROP_META, type AmbientBackdropPreset } from "../state/ambient-backdrop.ts";
-import { panes, selectTab } from "../state/layout.ts";
+import { activeKey as activeGroupKey, panes, selectTab } from "../state/layout.ts";
 import { outboxStore, useOutboxAnswersForAgent } from "../state/outbox-store.ts";
 import {
   AGENT_SORTS,
@@ -127,6 +127,7 @@ import type { ShellApi } from "./api.ts";
 import { useCssZoom, useShell, useStageSplitCapability } from "./context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "./environment.ts";
 import { keyboardVisible, useKeyboardValue } from "./keyboard.ts";
+import { SubagentList } from "./SubagentList.tsx";
 import { parseTabKeyMention, useTouchDragLongPress } from "./touch-drag.ts";
 import type { DestDef, TabsDef } from "./types.ts";
 import { useWebUpdateAttention } from "./UpdateNotice.tsx";
@@ -2258,6 +2259,7 @@ const MobileAgentCard = memo(function MobileAgentCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const hasRunningSub = subAgents.some((sub) => sub.state === "running" || sub.attention !== null);
   const [subsOpen, setSubsOpen] = useState(hasRunningSub);
+  const currentSub = useUi((state) => (subAgents.length ? activeGroupKey(api.group(state, "workbench")) : null));
   const subAgentCount = subAgents.length;
   const showCardHostChip = Boolean(wsSource && !wsSource.local && hostSourceCount >= 2);
   const displayAgent = agentForList(agent);
@@ -2445,9 +2447,11 @@ const MobileAgentCard = memo(function MobileAgentCard({
             </button>
             <Collapsible open={subsOpen}>
               <div className="mob-subagents-list">
-                {subAgents.map((sub) => (
-                  <MobileSubAgentRow key={sub.id} sub={sub} label={label} />
-                ))}
+                <SubagentList
+                  agents={subAgents}
+                  keepVisible={(sub) => agentKey(sub.id) === currentSub}
+                  renderAgent={(sub) => <MobileSubAgentRow key={sub.id} sub={sub} label={label} />}
+                />
               </div>
             </Collapsible>
           </div>

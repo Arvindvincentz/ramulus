@@ -531,6 +531,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "mobile.noMatchingAgents": "沒有符合的 Agent",
   "tree.expand": "展開 ",
   "tree.collapse": "收起 ",
+  "tree.showMore": "顯示更多",
   "tree.childAttention": "{n, plural, one {下層有 # 項需要你處理} other {下層有 # 項需要你處理}}",
   "avatar.label": "帳號與設定",
   "avatar.you": "你",

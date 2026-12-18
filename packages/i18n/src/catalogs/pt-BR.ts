@@ -538,6 +538,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "mobile.noMatchingAgents": "Nenhum Agente correspondente",
   "tree.expand": "Expandir ",
   "tree.collapse": "Recolher ",
+  "tree.showMore": "Mostrar mais",
   "tree.childAttention": "{n, plural, one {# item abaixo precisa de você} other {# itens abaixo precisam de você}}",
   "avatar.label": "Conta e configurações",
   "avatar.you": "Você",

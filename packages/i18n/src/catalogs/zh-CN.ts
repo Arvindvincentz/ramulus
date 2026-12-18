@@ -536,6 +536,7 @@ export const zhCN = {
   "mobile.noMatchingAgents": "没有匹配的 Agent",
   "tree.expand": "展开",
   "tree.collapse": "收起",
+  "tree.showMore": "显示更多",
   "tree.childAttention": "下级有 {n} 项待处理",
 
   // avatar & appearance

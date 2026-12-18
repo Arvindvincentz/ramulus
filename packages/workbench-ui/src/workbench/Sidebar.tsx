@@ -58,6 +58,7 @@ import {
   SidebarPresenceList,
   SidebarSegment,
 } from "../shell/SidebarPrimitives.tsx";
+import { SubagentList } from "../shell/SubagentList.tsx";
 import { SidebarFilter, TreeRow } from "../shell/TreeRow.tsx";
 import { activeKey, paneOfKey } from "../state/layout.ts";
 import { primaryChord } from "../state/shortcuts.ts";
@@ -95,7 +96,6 @@ import { agentKey, graphKey, keyArg, keyType, termKey } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
 import {
   buildAgentOwnershipIndex,
-  clustersIntersect,
   formatWorktreeCreator,
   formatWorktreeOwnershipTooltip,
   sidebarAgentWorktrees,
@@ -547,30 +547,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     [agents, assignments, browserSessions, computerSessions, t, terminals, workspaces],
   );
 
-  const worktreeLinkedClusters = useMemo(() => {
-    const set = new Set<string>();
-    const wsById = new Map(workspaces.map((w) => [w.id, w]));
-    for (const [wsId, info] of ownership.worktreeInfo) {
-      const w = wsById.get(wsId);
-      if (w?.worktree && !w.primary) {
-        for (const ck of info.clusterKeys) set.add(ck);
-      }
-    }
-    return set;
-  }, [ownership, workspaces]);
-
-  const [hoverClusters, setHoverClusters] = useState<ReadonlySet<string> | null>(null);
-  const activateClusters = useCallback((clusters: ReadonlySet<string> | null) => {
-    setHoverClusters((prev) => {
-      if (!clusters || clusters.size === 0) return prev ? null : prev;
-      if (prev && prev.size === clusters.size && [...clusters].every((k) => prev.has(k))) return prev;
-      return clusters;
-    });
-  }, []);
-  const clearConstellation = useCallback(() => {
-    setHoverClusters((prev) => (prev ? null : prev));
-  }, []);
-
   const runtimeSessionsByWs = useMemo(() => {
     const map = new Map<string, RuntimeSessionView[]>();
     const push = (wsId: string, view: RuntimeSessionView) => {
@@ -908,43 +884,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
   const isOpen = (id: string, dflt = true) => (filtering ? true : (open[`workbench:${id}`] ?? dflt));
   const toggle = (id: string, dflt = true) =>
     api.ui.getState().set((s) => ({ open: { ...s.open, [`workbench:${id}`]: !(s.open[`workbench:${id}`] ?? dflt) } }));
-
-  // Auto-expand a collapsed parent Agent once when a new live native subagent spawns beneath it.
-  const prevRunningSubCountRef = useRef<Map<string, number> | null>(null);
-  useEffect(() => {
-    const counts = new Map<string, number>();
-    for (const a of agents) {
-      if (
-        !a.archived &&
-        a.parentId &&
-        a.nativeSubagent &&
-        (a.state === "running" || a.state === "waiting" || a.state === "pending")
-      ) {
-        counts.set(a.parentId, (counts.get(a.parentId) ?? 0) + 1);
-      }
-    }
-    const prev = prevRunningSubCountRef.current;
-    prevRunningSubCountRef.current = counts;
-    if (!prev) return;
-    const toExpand: string[] = [];
-    for (const [parentId, count] of counts) {
-      if (count > 0 && (prev.get(parentId) ?? 0) === 0) {
-        toExpand.push(parentId);
-      }
-    }
-    if (!toExpand.length) return;
-    api.ui.getState().set((s) => {
-      let nextOpen: Record<string, boolean> | null = null;
-      for (const parentId of toExpand) {
-        const k = `workbench:a:${parentId}`;
-        if (s.open[k] === false) {
-          nextOpen ??= { ...s.open };
-          nextOpen[k] = true;
-        }
-      }
-      return nextOpen ? { open: nextOpen } : {};
-    });
-  }, [agents, api.ui]);
 
   const sortLabel = t(`wb.sort.${sort}`);
 
@@ -1428,8 +1367,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     const activeInHiddenMounted =
       expanded && hiddenMountedCount > 0 && ownedSessions.slice(visibleMounted.length).some(isRuntimeSessionActive);
     const childrenContainActive = activeChildIdx >= 0 || activeMountedIdx >= 0 || activeInHiddenMounted;
-    const agentCluster = ownership.clusterOfAgent(agent.id);
-    const isConstellationHit = Boolean(hoverClusters && agentCluster && hoverClusters.has(agentCluster));
     const n = flat ? 0 : descendantAttention(idx, agent.id);
     const fork = agent.forkOf ? idx.byId.get(agent.forkOf) : undefined;
     const blocker = archiveBlockers.get(agent.id);
@@ -1636,41 +1573,10 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         data-flip-key={agent.id}
         data-has-kids={hasAttachedChildren ? "true" : undefined}
         data-kids-open={hasAttachedChildren && expanded ? "true" : undefined}
-        data-constellation={isConstellationHit ? "hit" : undefined}
         data-native-subagent={nativeSub ? "true" : undefined}
         data-depth={Math.min(d, 4)}
         data-dragging={isAgentDragging ? "true" : undefined}
         data-drop-side={agentDropSide ?? undefined}
-        onPointerEnter={(e) => {
-          if (!isSelfActive) scheduleAgentPrefetch(agent.id);
-          if (e.pointerType === "mouse" && agentCluster && worktreeLinkedClusters.has(agentCluster)) {
-            activateClusters(new Set([agentCluster]));
-          }
-          if (e.pointerType !== "touch") {
-            const anchor = e.currentTarget;
-            hoverCard.schedule({
-              pointer: e,
-              key: `sb-agent-peek:${agent.id}`,
-              anchor,
-              side: "right",
-              size: "compact",
-              ariaLabel: agent.title,
-              group: "navigation",
-              render: (ctx) => (
-                <AgentSidebarHoverPeek agent={agent} onOpen={() => api.openTab(key, { dest: "workbench" })} ctx={ctx} />
-              ),
-            });
-          }
-        }}
-        onPointerLeave={(e) => {
-          if (!isSelfActive) cancelAgentPrefetch();
-          if (e.pointerType === "mouse") clearConstellation();
-          if (e.pointerType !== "touch") hoverCard.scheduleClose(`sb-agent-peek:${agent.id}`);
-        }}
-        onPointerDown={(e) => {
-          if (!isSelfActive) scheduleAgentPrefetch(agent.id, true);
-          if (e.pointerType !== "touch") hoverCard.close(`sb-agent-peek:${agent.id}`);
-        }}
         onDragOver={(e) => {
           const active = dragRef.current;
           if (
@@ -1752,6 +1658,30 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
           branchActive={childrenContainActive}
           onToggle={() => toggle(`a:${agent.id}`)}
           onOpen={() => api.openTab(key, { dest: "workbench" })}
+          onPointerEnter={(event) => {
+            if (!isSelfActive) scheduleAgentPrefetch(agent.id);
+            if (event.pointerType === "touch") return;
+            hoverCard.schedule({
+              pointer: event,
+              key: `sb-agent-peek:${agent.id}`,
+              anchor: event.currentTarget,
+              side: "right",
+              size: "compact",
+              ariaLabel: agent.title,
+              group: "navigation",
+              render: (ctx) => (
+                <AgentSidebarHoverPeek agent={agent} onOpen={() => api.openTab(key, { dest: "workbench" })} ctx={ctx} />
+              ),
+            });
+          }}
+          onPointerLeave={(event) => {
+            if (!isSelfActive) cancelAgentPrefetch();
+            if (event.pointerType !== "touch") hoverCard.scheduleClose(`sb-agent-peek:${agent.id}`);
+          }}
+          onPointerDown={(event) => {
+            if (!isSelfActive) scheduleAgentPrefetch(agent.id, true);
+            if (event.pointerType !== "touch") hoverCard.close(`sb-agent-peek:${agent.id}`);
+          }}
           id={
             <AgentMark agent={displayAgent} label={label.mark(displayAgent)} stateLabel={label.state(displayAgent)} />
           }
@@ -1849,23 +1779,42 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                 />
               ) : null}
               {!flat && kids.length > 0 ? (
-                <FlipList orderKey={kids.map((k) => k.id).join("|")}>
-                  {kids.map((kid, ki) =>
+                <SubagentList
+                  agents={kids}
+                  keepVisible={(kid, index) =>
+                    index === activeChildIdx ||
+                    visibleKids(idx, kid.id, showArchived).length > 0 ||
+                    getMountedSessions(kid.id).length > 0
+                  }
+                  tree={{
+                    node: `subagents:${agent.id}`,
+                    d: d + 1,
+                    rails: buildRowRails({
+                      d: d + 1,
+                      hasNextSibling: ownedSessions.length > 0,
+                      isSelfOnPath: false,
+                      isAboveActiveSibling: activeMountedIdx >= 0 || activeInHiddenMounted,
+                      hasExpandedChildren: false,
+                      childrenContainActive: false,
+                      ancestors: childAncestors,
+                    }),
+                  }}
+                  renderAgent={(kid, ki, hasNext) =>
                     renderAgentBranch({
                       agent: kid,
                       siblings: kids,
                       containerKey: agentContainerKey(kid.workspaceId, agent.id, true),
                       d: d + 1,
                       index: ki,
-                      hasNextSibling: ki < kids.length - 1 || ownedSessions.length > 0,
+                      hasNextSibling: hasNext || ownedSessions.length > 0,
                       isSelfOnPath: ki === activeChildIdx,
                       isAboveActiveSibling:
                         (activeChildIdx >= 0 && ki < activeChildIdx) || activeMountedIdx >= 0 || activeInHiddenMounted,
                       ancestors: childAncestors,
                       flat: false,
-                    }),
-                  )}
-                </FlipList>
+                    })
+                  }
+                />
               ) : null}
               <SidebarPresenceList
                 items={visibleMounted}
@@ -2302,9 +2251,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                       const hasMountedInWs = (mountedCountByWs.get(ws.id) ?? 0) > 0;
                       const wtOwner = ws.worktree && !ws.primary ? ownership.worktreeInfo.get(ws.id) : undefined;
                       const wtOwnerTip = formatWorktreeOwnershipTooltip(wtOwner, t);
-                      const wtConstellationHit = Boolean(
-                        hoverClusters && wtOwner && clustersIntersect(wtOwner.clusterKeys, hoverClusters),
-                      );
                       const creator = wtOwner?.creatorAgent;
                       const creatorTip = creator
                         ? `${formatWorktreeCreator(creator, t)} · ${t("orch.openAgent")}`
@@ -2376,27 +2322,9 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                           key={ws.id}
                           className={`sb-ws-group${isFamilyChild ? " is-wt-child" : ""}`}
                           data-wt-depth={depth > 0 ? depth : undefined}
-                          data-constellation={wtConstellationHit ? "hit" : undefined}
                           data-flip-key={ws.id}
                           data-dragging={isWsDragging ? "true" : undefined}
                           data-drop-side={wsDrop?.visualSide ?? undefined}
-                          onPointerOver={
-                            wtOwner && wtOwner.clusterKeys.size > 0
-                              ? (e) => {
-                                  if (e.pointerType !== "mouse") return;
-                                  if ((e.target as Element | null)?.closest(".sb-agent-node, .sb-sess-subgroup"))
-                                    return;
-                                  activateClusters(wtOwner.clusterKeys);
-                                }
-                              : undefined
-                          }
-                          onPointerLeave={
-                            wtOwner && wtOwner.clusterKeys.size > 0
-                              ? (e) => {
-                                  if (e.pointerType === "mouse") clearConstellation();
-                                }
-                              : undefined
-                          }
                           onDragOver={(e) => {
                             const active = dragRef.current;
                             if (
@@ -3087,12 +3015,8 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
           <div
             className="sb-wb-tree"
             data-reordering={dragging ? "true" : undefined}
-            data-constellation-active={hoverClusters ? "true" : undefined}
             onPointerEnter={() => setSidebarHoverPaused(true)}
-            onPointerLeave={() => {
-              setSidebarHoverPaused(false);
-              clearConstellation();
-            }}
+            onPointerLeave={() => setSidebarHoverPaused(false)}
             onDragOver={() => {
               if (dragRef.current) setDropTarget(null);
             }}
@@ -3277,12 +3201,8 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         <div
           className="sb-wb-tree"
           data-reordering={dragging ? "true" : undefined}
-          data-constellation-active={hoverClusters ? "true" : undefined}
           onPointerEnter={() => setSidebarHoverPaused(true)}
-          onPointerLeave={() => {
-            setSidebarHoverPaused(false);
-            clearConstellation();
-          }}
+          onPointerLeave={() => setSidebarHoverPaused(false)}
           onDragOver={() => {
             if (dragRef.current) setDropTarget(null);
           }}
@@ -3337,12 +3257,8 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
       <div
         className="sb-wb-tree"
         data-reordering={dragging ? "true" : undefined}
-        data-constellation-active={hoverClusters ? "true" : undefined}
         onPointerEnter={() => setSidebarHoverPaused(true)}
-        onPointerLeave={() => {
-          setSidebarHoverPaused(false);
-          clearConstellation();
-        }}
+        onPointerLeave={() => setSidebarHoverPaused(false)}
         onDragOver={() => {
           if (dragRef.current) setDropTarget(null);
         }}

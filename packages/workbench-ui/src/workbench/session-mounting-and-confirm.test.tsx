@@ -237,14 +237,13 @@ describe("Agent session mounting, Worktree ownership marks, and terminal close d
     expect(wtNode).toBeTruthy();
     expect(wtNode.querySelectorAll("button.ws-wt-owner-dot")).toHaveLength(1);
 
-    // Hovering the worktree with mouse activates Constellation Highlight on both worktree and owning Agent
     const wtRow = wtNode.querySelector(".row.ws") as HTMLElement;
+    const selected = sidebar.querySelector('[aria-current="true"]');
     fireEvent.pointerOver(wtRow, { pointerType: "mouse" });
-    await waitFor(() => {
-      expect(sidebar.getAttribute("data-constellation-active")).toBe("true");
-      expect(wtNode.getAttribute("data-constellation")).toBe("hit");
-      expect(agentNode.getAttribute("data-constellation")).toBe("hit");
-    });
+    expect(agentNode.hasAttribute("data-constellation")).toBe(false);
+    fireEvent.pointerOver(agentNode.querySelector(".row.agent")!, { pointerType: "mouse" });
+    expect(wtNode.hasAttribute("data-constellation")).toBe(false);
+    expect(sidebar.querySelector('[aria-current="true"]')).toBe(selected);
   });
 
   it("opens the creator from its worktree icon or row without duplicating the tab or toggling the worktree", async () => {

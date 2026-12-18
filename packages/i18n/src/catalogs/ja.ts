@@ -535,6 +535,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "mobile.noMatchingAgents": "一致する Agent がありません",
   "tree.expand": "展開 ",
   "tree.collapse": "折りたたむ ",
+  "tree.showMore": "さらに表示",
   "tree.childAttention": "{n, plural, one {配下に確認待ちが # 件あります} other {配下に確認待ちが # 件あります}}",
   "avatar.label": "アカウントと設定",
   "avatar.you": "あなた",

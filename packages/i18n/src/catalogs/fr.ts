@@ -541,6 +541,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "mobile.noMatchingAgents": "Aucun Agent correspondant",
   "tree.expand": "Développer ",
   "tree.collapse": "Réduire ",
+  "tree.showMore": "Afficher plus",
   "tree.childAttention":
     "{n, plural, one {# élément ci-dessous requiert votre attention} other {# éléments ci-dessous requièrent votre attention}}",
   "avatar.label": "Compte et paramètres",
