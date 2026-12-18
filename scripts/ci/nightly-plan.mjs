@@ -28,7 +28,7 @@ export function selectNightlyPlan({ event, headSha, lastSuccessSha = null, input
   const changed = !lastSuccessSha || lastSuccessSha !== headSha;
   const full = force || changed;
   const includeCrossPlatform = full && parseBool(inputs.includeCrossPlatform, true);
-  const includeIos = full && parseBool(inputs.includeIos, true);
+  const includeIos = full && event === "workflow_dispatch" && parseBool(inputs.includeIos, true);
   const testShards = full
     ? Object.entries(SHARD_COUNTS).flatMap(([pkg, total]) =>
         Array.from({ length: total }, (_, index) => ({ package: pkg, shard: index + 1, total })),
@@ -54,6 +54,7 @@ export function selectNightlyPlan({ event, headSha, lastSuccessSha = null, input
     platformMacos: includeCrossPlatform,
     android: full,
     ios: includeIos,
+    independentIos: full && event === "schedule",
   };
 }
 
@@ -72,7 +73,7 @@ export function formatNightlyPlanSummary(plan) {
     `- **Revision**: \`${(plan.headSha || "unknown").slice(0, 12)}\``,
     `- **Reason**: ${reason}`,
     `- **Cross-platform runtime**: ${plan.platformWindows || plan.platformMacos ? "windows + macos" : "skipped"}`,
-    `- **iOS Simulator**: ${plan.ios ? "enabled (staggered after macOS jobs)" : "skipped"}`,
+    `- **iOS Simulator**: ${plan.independentIos ? "independent Nightly iOS workflow" : plan.ios ? "enabled (staggered after macOS jobs)" : "skipped"}`,
     "",
   ].join("\n");
 }

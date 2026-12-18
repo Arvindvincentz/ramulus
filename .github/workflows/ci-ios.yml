@@ -2,9 +2,17 @@ name: iOS Simulator
 
 on:
   workflow_call:
+    inputs:
+      nightly_run:
+        type: string
+        default: ""
+      nightly_sha:
+        type: string
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   macos-runner:
@@ -21,12 +29,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.nightly_sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: actions/download-artifact@v8
+        if: inputs.nightly_run == ''
         with:
           name: ci-mobile-bundle
           path: apps/mobile/dist
+      - uses: actions/download-artifact@v8
+        if: inputs.nightly_run != ''
+        with:
+          name: ci-mobile-bundle
+          path: apps/mobile/dist
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.nightly_run }}
       - name: Check unsigned Simulator app and privacy manifests
         run: |
           pnpm accept:mobile build --platform ios --skip-web-build --out-dir "$RUNNER_TEMP/ios"

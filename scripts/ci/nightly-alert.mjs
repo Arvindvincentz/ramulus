@@ -311,6 +311,46 @@ export function verifyBuildWorkflowRun(api, run, jobs) {
   return { verify: null, regressionId: titleMatch[1], attempt: Number(titleMatch[2]), sha: "" };
 }
 
+const regressionSetupSteps = new Set([
+  "Set up job",
+  "Run actions/checkout@v7",
+  "Run actions/setup-node@v7",
+  "Run actions/cache@v6",
+  "Run actions/cache/restore@v6",
+  "Cache Rust build artifacts",
+  "Post Cache Rust build artifacts",
+  "Run actions/download-artifact@v8",
+  "Run actions/upload-artifact@v7",
+  "Share the mobile bundle with native jobs",
+]);
+
+export function retryableRegression(run, jobs) {
+  if (
+    run.event !== "schedule" ||
+    run.head_branch !== "main" ||
+    run.status !== "completed" ||
+    run.conclusion !== "failure" ||
+    run.run_attempt !== 1 ||
+    !/^[a-f0-9]{40}$/.test(run.head_sha) ||
+    !Array.isArray(jobs) ||
+    !jobs.every((job) => job?.status === "completed")
+  )
+    return false;
+  const failures = jobs.filter((job) => !["success", "skipped"].includes(job.conclusion));
+  if (!failures.length) return false;
+  return failures.every((job) => {
+    if (!Array.isArray(job.steps)) return false;
+    if (job.conclusion === "cancelled") return job.runner_id === 0 && !job.runner_name && job.steps.length === 0;
+    if (job.conclusion !== "failure") return false;
+    const failed = job.steps.filter((step) => !["success", "skipped"].includes(step.conclusion));
+    if (failed.length !== 1 || failed[0].conclusion !== "failure") return false;
+    if (job.name === "Nightly gate" && failed[0].name === "Require every selected Nightly check") {
+      return failures.some((cause) => cause.name !== "Nightly gate");
+    }
+    return regressionSetupSteps.has(failed[0].name);
+  });
+}
+
 /** A delayed workflow_run notification can miss a failed build. At the deadline,
  * inspect the last full regression even when today's run only audited dependencies.
  * Never issue a fresh dispatch, or pass an older build over a newer intervention. */
@@ -322,7 +362,7 @@ export function scheduledRecoveryTarget({ nightlyRuns, nightlyJobsByRun, buildRu
     if (source.status !== "completed" || source.conclusion !== "success") return null;
     const jobs = nightlyJobsByRun.get(`${source.id}.${source.run_attempt}`);
     if (isExpectedAuditOnlyNightlyJobs(jobs)) continue;
-    if (validateFullNightlyJobs(jobs)) return null;
+    if (validateFullNightlyJobs(jobs, source.event)) return null;
     const title = `Nightly Build regression ${source.id}.${source.run_attempt}`;
     const candidates = buildRunEvidence.runs
       .map(({ run }) => run)
@@ -523,6 +563,19 @@ export function runNightlyAlert({
   summary.push(`### Recovery alert decision\n\n- Action: \`${decision.action}\`\n- Reason: \`${decision.reason}\`\n`);
   if (decision.action === "failure") {
     recordFailure(renderFailureBody(current, jobs, qualification, decision), issueTitle);
+  }
+
+  if (
+    !packaging &&
+    decision.action === "failure" &&
+    retryableRegression(current, jobs) &&
+    latest.status === "completed" &&
+    latest.conclusion === "failure" &&
+    api("commits/main")?.sha === current.head_sha
+  ) {
+    if (!rerunFailedJobs) throw new Error("Automatic Nightly recovery is unavailable");
+    rerunFailedJobs(currentRunId);
+    summary.push("Retried failed regression infrastructure jobs once at the unchanged main revision.");
   }
 
   if (workflowPath === NIGHTLY_BUILD_WORKFLOW_PATH && decision.action === "failure" && qualification?.eligible) {

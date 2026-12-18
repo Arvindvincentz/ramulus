@@ -324,6 +324,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_NEEDS: ${{ toJSON(needs) }}
         run: node scripts/ci/nightly-gate.mjs
+      - name: Record independent Nightly iOS verification
+        if: github.event_name == 'schedule' && fromJSON(needs.plan.outputs.plan).independentIos
+        run: echo 'The independent Nightly iOS workflow checks this mobile bundle alongside packaging.' >> "$GITHUB_STEP_SUMMARY"
       - name: Compare Nightly job timings with recent runs
         if: always()
         continue-on-error: true

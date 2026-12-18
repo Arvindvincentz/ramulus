@@ -12,11 +12,15 @@ Nightly keeps three evidence stages separate:
 
 ## Scheduled checks
 
-`Nightly` starts at 03:23, 11:23 and 19:23 Singapore time. It runs the full matrix when `main` advances and runs dependency audits alone when the source is unchanged. The audit-only marker makes that intentional scope visible to qualification and alerts. A missing marker, unexpected job, absent shard or unknown result is incomplete evidence and raises an alert.
+`Nightly` starts at 03:23, 11:23 and 19:23 Singapore time. It runs the full matrix when `main` advances or when build history confirms a missing packaging trigger. Otherwise unchanged source needs only dependency audits. The audit-only marker makes that intentional scope visible to qualification and alerts. A missing marker, unexpected job, absent shard or unknown result is incomplete evidence and raises an alert.
 
 `Nightly CI Alert` listens for completed Nightly and Nightly Build runs. It also has an independent 08:00, 16:00 and 00:00 SGT schedule. The watchdog checks the corresponding slot (the previous evening at midnight) and opens or updates **Nightly deadline missed** if no known result was recorded by that time. It closes that issue only after a later deadline check finds a clear result. Status API errors and unknown evidence fail the watchdog job.
 
 ## Automatic recovery
+
+The alert workflow retries failed jobs once on the first failed scheduled regression at the current `main` revision when every cause is a known setup or artifact transfer step, or a job cancelled before a runner was assigned. A failed gate check must have a matching upstream failure. A cancelled run, failed test, failed audit or unknown failure needs review. The next attempt still needs complete qualification evidence.
+
+The 14-day report separates successful, failed and incomplete automatic Desktop, Host and Android packaging jobs by target. It excludes skipped jobs and manual builds. A platform build alone does not prove public availability.
 
 A failed Nightly Build may be retried automatically up to three total run attempts. Recovery requires all of the following:
 

@@ -88,7 +88,7 @@ An explicit unused tag such as `v0.2.0` or `v0.2.0-beta.1` selects a specific ve
 | Windows | `latest.yml` | `beta.yml` | x64 EXE |
 | Linux | `latest-linux.yml` | `beta-linux.yml` | x64 AppImage; DEB and RPM for package managers |
 
-The [Desktop updater](../../../apps/desktop/src/main/updater.ts) waits 60s after launch, normally polls every four hours on Stable or two hours on Beta, shows offers immediately in Notify me mode, separates manual checks from downloads, and respects unsaved file edits in [UpdateNotice.tsx](../../../packages/workbench-ui/src/shell/UpdateNotice.tsx). For independent local Host updates without reinstalling Desktop, see [Independent Host updates](../architecture/host-continuity.md#independent-host-updates).
+The [Desktop updater](../../../apps/desktop/src/main/updater.ts) checks after 60 seconds on Stable and Beta, then every four hours on Stable or two hours on Beta. [Nightly](nightly-builds.md) checks after 10 seconds and every 15 minutes thereafter. Notify me mode shows offers immediately. Manual checks leave downloads to the user. [UpdateNotice.tsx](../../../packages/workbench-ui/src/shell/UpdateNotice.tsx) protects unsaved file edits. For independent local Host updates without reinstalling Desktop, see [Independent Host updates](../architecture/host-continuity.md#independent-host-updates).
 
 ## Hosted Web
 

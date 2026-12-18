@@ -1,0 +1,47 @@
+name: Nightly iOS
+run-name: Nightly iOS regression ${{ github.event.workflow_run.id }}.${{ github.event.workflow_run.run_attempt }}
+
+on:
+  workflow_run:
+    workflows: [Nightly]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'ramulus-ai/ramulus' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      eligible: ${{ steps.check.outputs.eligible }}
+      sha: ${{ steps.check.outputs.sha }}
+      run: ${{ steps.check.outputs.regression_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: node scripts/ci/nightly-qualify.mjs
+
+  ios:
+    needs: qualify
+    if: needs.qualify.outputs.eligible == 'true'
+    uses: ./.github/workflows/ci-ios.yml
+    with:
+      nightly_run: ${{ needs.qualify.outputs.run }}
+      nightly_sha: ${{ needs.qualify.outputs.sha }}

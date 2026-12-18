@@ -5,6 +5,7 @@ const workflows = new Set([
   ".github/workflows/ci.yml",
   ".github/workflows/ci-rust.yml",
   ".github/workflows/nightly.yml",
+  ".github/workflows/nightly-ios.yml",
 ]);
 const hour = 60 * 60_000;
 

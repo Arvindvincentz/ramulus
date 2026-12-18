@@ -409,7 +409,8 @@ export function createWebUpdates(
       window.addEventListener("online", onOnline);
       window.addEventListener("storage", onStorage);
       workers.addEventListener("controllerchange", reconcileController);
-      pollTimer = setInterval(() => checkIfDue(RESUME_CHECK_INTERVAL), POLL_INTERVAL);
+      const interval = expectedDistribution === "nightly" ? 15 * 60_000 : POLL_INTERVAL;
+      pollTimer = setInterval(() => checkIfDue(RESUME_CHECK_INTERVAL), interval);
     }
     registrationTask ??= workers
       .register("/sw.js", { scope: "/", updateViaCache: "none" })

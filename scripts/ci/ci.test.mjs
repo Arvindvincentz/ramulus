@@ -230,6 +230,7 @@ test("platform inputs select independent native jobs and always produce their bu
   for (const [input, ios, android] of [
     ["apps/mobile/ios/App/Info.plist", true, false],
     [".github/workflows/ci-ios.yml", true, false],
+    [".github/workflows/nightly-ios.yml", true, false],
     ["apps/mobile/android/gradle.properties", false, true],
     ["apps/mobile/scripts/build-android.ts", false, true],
     [".github/workflows/ci-android.yml", false, true],
@@ -316,7 +317,8 @@ test("nightly-plan chooses audit-only only from a verified baseline and manual r
   const advanced = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: prevSha });
   assert.equal(advanced.mode, "full");
   assert.equal(advanced.security && advanced.check && advanced.verify && advanced.rust && advanced.android, true);
-  assert.equal(advanced.platformWindows && advanced.platformMacos && advanced.ios, true);
+  assert.equal(advanced.platformWindows && advanced.platformMacos && advanced.independentIos, true);
+  assert.equal(advanced.ios, false);
   assert.equal(advanced.testShards.length, 7);
 
   const firstRun = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: null });
@@ -354,7 +356,7 @@ test("nightly-gate enforces every selected check and classifies runner-capacity 
     platform_windows: "success",
     platform_macos: "success",
     android: "success",
-    ios: "success",
+    ios: "skipped",
   };
   verifyNightlyGate(fullPlan, fullPass);
   assert.throws(() => verifyNightlyGate(fullPlan, { ...fullPass, ios: "cancelled" }));
@@ -704,6 +706,15 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(nightly, /scripts\/ci\/smoke-electron\.mjs/);
   assert.match(nightly, /platform_macos:\s+needs: \[plan, rust\]/);
   assert.match(nightly, /ios:\s+needs: \[plan, build, rust, platform_macos\]/);
+  assert.match(nightly, /Record independent Nightly iOS verification/);
+  const independentIos = read("nightly-ios");
+  assert.match(independentIos, /workflows: \[Nightly\]/);
+  assert.match(independentIos, /github\.event\.workflow_run\.event == 'schedule'/);
+  assert.match(independentIos, /node scripts\/ci\/nightly-qualify\.mjs/);
+  assert.match(independentIos, /nightly_run: \$\{\{ needs\.qualify\.outputs\.run \}\}/);
+  assert.match(independentIos, /nightly_sha: \$\{\{ needs\.qualify\.outputs\.sha \}\}/);
+  assert.doesNotMatch(independentIos, /secrets:|: write|environment:/);
+  assert.match(read("ci-ios"), /run-id: \$\{\{ inputs\.nightly_run \}\}/);
   assert.match(nightly, /CI_WORKFLOW_FILE: nightly\.yml/);
   assert.match(nightly, /node scripts\/ci\/nightly-gate\.mjs/);
   assert.match(nightly, /Nightly audit-only marker/);

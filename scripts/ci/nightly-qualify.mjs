@@ -45,6 +45,8 @@ const EXPECTED_SKIPPED_FULL_JOB_NAMES = [
   NIGHTLY_AUDIT_ONLY_JOB_NAME,
 ];
 const FULL_JOB_NAMES = new Set([...SUCCESSFUL_FULL_JOB_NAMES, ...EXPECTED_SKIPPED_FULL_JOB_NAMES]);
+const INDEPENDENT_IOS_JOBS = new Set([...FULL_JOB_NAMES].filter((name) => !name.startsWith("ios / ")));
+INDEPENDENT_IOS_JOBS.add("ios");
 
 function workflowPathMatches(actual, expected) {
   return actual === expected || (typeof actual === "string" && actual.startsWith(`${expected}@`));
@@ -108,21 +110,32 @@ export function isExpectedAuditOnlyNightlyJobs(jobs) {
   });
 }
 
-export function validateFullNightlyJobs(jobs) {
-  if (!Array.isArray(jobs) || jobs.length !== FULL_JOB_NAMES.size) return "full_job_list_incomplete";
+export function validateFullNightlyJobs(jobs, event) {
+  if (!Array.isArray(jobs)) return "full_job_list_incomplete";
+  const independentIos =
+    event === "schedule" &&
+    jobs.some(
+      (job) =>
+        job?.name === "Nightly gate" &&
+        job.steps?.some(
+          (step) => step.name === "Record independent Nightly iOS verification" && step.conclusion === "success",
+        ),
+    );
+  const required = independentIos ? INDEPENDENT_IOS_JOBS : FULL_JOB_NAMES;
+  if (jobs.length !== required.size) return "full_job_list_incomplete";
   const counts = new Map();
   for (const job of jobs) {
     const name = job?.name;
-    if (typeof name !== "string" || !FULL_JOB_NAMES.has(name)) return `unexpected_full_job:${name ?? "missing name"}`;
+    if (typeof name !== "string" || !required.has(name)) return `unexpected_full_job:${name ?? "missing name"}`;
     counts.set(name, (counts.get(name) ?? 0) + 1);
     if ((counts.get(name) ?? 0) > 1) return `duplicate_full_job:${name}`;
-    const expectedSkipped = EXPECTED_SKIPPED_FULL_JOB_NAMES.includes(name);
+    const expectedSkipped = EXPECTED_SKIPPED_FULL_JOB_NAMES.includes(name) || (independentIos && name === "ios");
     const expectedConclusion = expectedSkipped ? "skipped" : "success";
     if (job.status !== "completed" || job.conclusion !== expectedConclusion) {
       return `unexpected_full_job_result:${name}:${job.conclusion ?? job.status ?? "missing"}`;
     }
   }
-  for (const name of FULL_JOB_NAMES) {
+  for (const name of required) {
     if (!counts.has(name)) return `missing_full_job:${name}`;
   }
   return null;
@@ -250,7 +263,7 @@ export function verifyNightlyAttempt(api, { runId, attempt, branch = "main", now
   } catch {
     return { eligible: false, sha, reason: "missing_jobs_evidence", run };
   }
-  const jobError = validateFullNightlyJobs(jobs);
+  const jobError = validateFullNightlyJobs(jobs, run.event);
   if (jobError) {
     if (run.event === "schedule" && run.conclusion === "success" && isExpectedAuditOnlyNightlyJobs(jobs)) {
       return { eligible: false, sha, reason: "expected_audit_only", run, jobs };
@@ -319,13 +332,15 @@ export function findLastSuccessfulNightlySha(api, branch = "main", now = Date.no
       // Scheduled baselines remain usable before the packaging workflow is installed.
     }
     let buildRuns = [];
+    let buildHistoryKnown = false;
     if (buildWorkflow) {
       try {
         buildRuns = fetchAllPages(
           api,
-          `actions/workflows/${buildWorkflow.id}/runs?branch=${encodeURIComponent(branch)}&status=completed&created=${since}`,
+          `actions/workflows/${buildWorkflow.id}/runs?branch=${encodeURIComponent(branch)}&created=${since}`,
           "workflow_runs",
-        ).filter((run) => run?.head_branch === branch && run?.event === "workflow_dispatch");
+        ).filter((run) => run?.head_branch === branch);
+        buildHistoryKnown = true;
       } catch {
         buildRuns = [];
       }
@@ -337,6 +352,8 @@ export function findLastSuccessfulNightlySha(api, branch = "main", now = Date.no
       const expectedName = manualVerificationJobName(run.id, attempt, sha);
       for (const buildRun of buildRuns) {
         if (
+          buildRun.event !== "workflow_dispatch" ||
+          buildRun.status !== "completed" ||
           buildRun.workflow_id !== buildWorkflow.id ||
           !workflowPathMatches(buildRun.path, buildWorkflow.path) ||
           buildRun.repository?.full_name !== NIGHTLY_REPOSITORY ||
@@ -371,7 +388,11 @@ export function findLastSuccessfulNightlySha(api, branch = "main", now = Date.no
         continue;
       }
       if (!verified.eligible) continue;
-      if (verified.run.event === "schedule") return verified.sha;
+      if (verified.run.event === "schedule") {
+        const title = `Nightly Build regression ${candidate.id}.${attempt}`;
+        if (!buildHistoryKnown || buildRuns.some((build) => build.display_title === title)) return verified.sha;
+        return null;
+      }
       if (verified.run.event === "workflow_dispatch" && manualIsVerified(verified.run, attempt, verified.sha))
         return verified.sha;
     }

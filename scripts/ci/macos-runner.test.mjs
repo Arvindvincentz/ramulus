@@ -38,6 +38,7 @@ function select(jobs, runs = [run], branch) {
 test("an unassigned macOS job selects the other standard pool for the next run", () => {
   assert.equal(select([cancelled]), "macos-15-intel");
   assert.equal(select([cancelled], [{ ...run, path: ".github/workflows/nightly.yml" }]), "macos-15-intel");
+  assert.equal(select([cancelled], [{ ...run, path: ".github/workflows/nightly-ios.yml" }]), "macos-15-intel");
   const intel = { ...cancelled, labels: ["macos-15-intel"], completed_at: new Date(now).toISOString() };
   assert.equal(select([cancelled, intel]), "macos-15");
 });

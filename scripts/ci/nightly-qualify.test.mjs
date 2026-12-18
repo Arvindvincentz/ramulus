@@ -5,6 +5,7 @@ import {
   canAutomaticallyRetryNightlyBuild,
   decideNightlyAlert,
   MAX_AUTOMATIC_RECOVERY_ATTEMPTS,
+  retryableRegression,
   runNightlyAlert,
 } from "./nightly-alert.mjs";
 import { selectNightlyPlan } from "./nightly-plan.mjs";
@@ -323,6 +324,98 @@ test("the 08:00 SGT deadline check distinguishes missed, clear, pending, and una
   assert.throws(() => nightlyDeadlineStatus(report("unknown"), deadline), /Unknown/);
 });
 
+test("only scheduled runs with an explicit independent iOS receipt qualify without inline iOS", () => {
+  const jobs = passingJobs().filter((job) => !job.name.startsWith("ios / "));
+  jobs.push({ name: "ios", status: "completed", conclusion: "skipped" });
+  const check = (run = makeRun()) =>
+    qualifyNightlyRegression({
+      api: qualifyingApi({ run, jobs }),
+      repository: repo,
+      event: "workflow_dispatch",
+      ref: "refs/heads/main",
+      runId: regressionId,
+      attempt,
+      now,
+    });
+  assert.equal(check().eligible, false);
+  const gate = jobs.find((job) => job.name === "Nightly gate");
+  gate.steps = [{ name: "Record independent Nightly iOS verification", conclusion: "success" }];
+  assert.equal(check().eligible, true);
+  assert.equal(check(makeRun({ event: "workflow_dispatch" })).eligible, false);
+  jobs.find((job) => job.name === "android / Android debug APK").conclusion = "skipped";
+  assert.equal(check().eligible, false);
+});
+
+test("one infrastructure retry is scoped to the latest failed scheduled main regression", () => {
+  const run = makeRun({ run_attempt: 1, conclusion: "failure" });
+  const failure = {
+    name: "Build desktop",
+    status: "completed",
+    conclusion: "failure",
+    steps: [{ name: "Run actions/checkout@v7", conclusion: "failure" }],
+  };
+  const gate = {
+    name: "Nightly gate",
+    status: "completed",
+    conclusion: "failure",
+    steps: [{ name: "Require every selected Nightly check", conclusion: "failure" }],
+  };
+  const jobs = [failure, gate];
+  const unassigned = { ...failure, conclusion: "cancelled", runner_id: 0, steps: [] };
+  assert.equal(retryableRegression(run, jobs), true);
+  assert.equal(retryableRegression(run, [unassigned, gate]), true);
+  assert.equal(retryableRegression(run, [gate]), false);
+  assert.equal(retryableRegression(run, [{ ...gate, steps: failure.steps }]), true);
+  assert.equal(retryableRegression(run, [failure, { ...gate, steps: [] }]), false);
+  for (const name of ["Cache Rust build artifacts", "Post Cache Rust build artifacts"]) {
+    const rust = {
+      ...failure,
+      name: "rust / macOS compile, clippy, and tests",
+      steps: [{ name, conclusion: "failure" }],
+    };
+    assert.equal(retryableRegression(run, [rust, gate]), true);
+  }
+  assert.equal(
+    retryableRegression(run, [
+      {
+        ...failure,
+        name: "Build mobile",
+        steps: [{ name: "Share the mobile bundle with native jobs", conclusion: "failure" }],
+      },
+      gate,
+    ]),
+    true,
+  );
+  for (const change of [{ run_attempt: 2 }, { event: "workflow_dispatch" }, { conclusion: "cancelled" }]) {
+    assert.equal(retryableRegression({ ...run, ...change }, jobs), false);
+  }
+  for (const bad of [
+    { ...failure, steps: [{ name: "Audit npm dependencies", conclusion: "failure" }] },
+    { ...failure, steps: [{ name: "Run pnpm test", conclusion: "failure" }] },
+    { ...unassigned, runner_id: 1 },
+    { ...unassigned, runner_name: "assigned" },
+    { ...failure, steps: [] },
+  ])
+    assert.equal(retryableRegression(run, [...jobs, bad]), false);
+  const retries = [];
+  const base = qualifyingApi({ run, buildJobs: new Map([[`${regressionId}.1`, jobs]]) });
+  const check = (head) =>
+    runNightlyAlert({
+      repo,
+      now,
+      currentRunId: regressionId,
+      currentAttempt: 1,
+      api: (path) => (path === "commits/main" ? { sha: head } : base(path)),
+      status: () => "status",
+      recordFailure: () => {},
+      rerunFailedJobs: (id) => retries.push(id),
+    });
+  check("b".repeat(40));
+  assert.deepEqual(retries, []);
+  check(sha);
+  assert.deepEqual(retries, [regressionId]);
+});
+
 test("qualification matrix matches the Nightly YAML matrices and job names", () => {
   const nightlyWorkflow = readFileSync(new URL("../../.github/workflows/nightly.yml", import.meta.url), "utf8");
   assert.match(nightlyWorkflow, /name: Build \$\{\{ matrix\.client \}\}/);
@@ -618,6 +711,19 @@ test("qualification distinguishes an explicit audit-only run from missing full r
   assert.equal(invalid.reason, "full_job_list_incomplete");
 });
 
+test("a missing packaging trigger gets a fresh scheduled regression while a running or failed build stays owned", () => {
+  const build = {
+    head_branch: "main",
+    event: "workflow_run",
+    display_title: `Nightly Build regression ${regressionId}.${attempt}`,
+  };
+  const baseline = (buildRuns) => findLastSuccessfulNightlySha(qualifyingApi({ buildRuns }), "main", now);
+  assert.equal(baseline([]), null);
+  assert.equal(baseline([{ ...build, display_title: `Nightly Build regression ${regressionId}.1` }]), null);
+  assert.equal(baseline([{ ...build, status: "in_progress" }]), sha);
+  assert.equal(baseline([{ ...build, status: "completed", conclusion: "failure" }]), sha);
+});
+
 test("the skip baseline ignores audit-only and unverified manual runs", () => {
   const auditRun = makeRun({ event: "schedule" });
   const manualRun = makeRun({ id: 5678, event: "workflow_dispatch", run_attempt: 1 });
@@ -725,6 +831,25 @@ test("14-day report uses SGT dates and reports public download evidence separate
   assert.match(report, /download available/);
   assert.match(report, /Last working SHA/);
   assert.match(report, /7m/);
+});
+
+test("platform results distinguish an automatic failure from skipped, cancelled and manual builds", () => {
+  const desktop = { name: "package / Desktop (mac-arm64)", status: "completed", conclusion: "failure" };
+  const android = { name: "android / Build Nightly Android APK", status: "completed", conclusion: "cancelled" };
+  const report = buildNightlyStatusReport({
+    dates: [],
+    nightlyRuns: [],
+    buildRunEvidence: {
+      available: true,
+      runs: [
+        { run: { event: "workflow_run" }, jobs: [desktop, android] },
+        { run: { event: "workflow_dispatch" }, jobs: [desktop, android] },
+        { run: { event: "workflow_run" }, jobs: [{ ...desktop, conclusion: "skipped" }] },
+      ],
+    },
+  });
+  assert.ok(report.includes("| Desktop (mac-arm64) | 0 | 1 | 0 |"));
+  assert.ok(report.includes("| Android APK | 0 | 0 | 1 |"));
 });
 
 test("distribution success alone is not public availability", () => {

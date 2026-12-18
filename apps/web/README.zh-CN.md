@@ -42,7 +42,7 @@ Service Worker 校验 HTML 中精确的构建标记。安装入口、远程外�
 
 更新卡片从 Worker 读取版本、摘要和重要级别。有版本标签时可打开对应的 GitHub 发布说明，未标版本时可查看发布列表。选择「稍后」会在同源标签页中隐藏该构建的提示。「设置 › 关于与更新」仍可刷新和手动检查。激活等待超过 10 秒后可重试。
 
-页面以 `updateViaCache: "none"` 注册 `/sw.js`，无需等待远程外壳模块加载。启动和恢复时会比对文档的 `ramulus-shell` 标记与当前 Worker 的构建标识，即使错过控制器切换事件也能提示刷新。可见且联网的标签页每小时检查一次。回到前台或从前进后退缓存恢复时，距上次检查满 5 分钟就会检查。恢复联网后会补检。注册、检查或安装失败后，页面在可见且联网时依次等待 30 秒、2 分钟和 5 分钟重试。
+页面以 `updateViaCache: "none"` 注册 `/sw.js`，无需等待远程外壳模块加载。启动和恢复时会比对文档的 `ramulus-shell` 标记与当前 Worker 的构建标识，即使错过控制器切换事件也能提示刷新。标签页可见且联网时，Nightly 每 15 分钟检查一次，其他渠道每小时检查一次。回到前台或从前进后退缓存恢复时，距上次检查满 5 分钟就会检查。恢复联网后会补检。注册、检查或安装失败后，页面在可见且联网时依次等待 30 秒、2 分钟和 5 分钟重试。
 
 - 入口：`src/main.tsx`。挂载前会消费 PWA `manifest.webmanifest` 主屏快捷入口（`/?shortcut=new|companion|attention`）与系统分享目标（`/?share_title|text|url=...`）、启用多标签页共享 SSE（`sharedSseKey` / `sharedSse: true`）、启动 `store.start()`，并在非配对流程中通过 `preloadSavedConversation` 并行预取上次聚焦的 Agent 或 Companion 会话，同时按启动模式懒加载语言词典（远程 Relay 模式读取 `ramulus.workbench.remote.v1`，同源 Host 模式读取 `ramulus.workbench.v1`，通过 `@ramulus/i18n/runtime` 的 `resolveSavedLocale` + `loadCatalog`），使首屏词典加载与消息拉取并行重叠且零闪烁。在远程 Relay 模式（`src/remote-shell.ts`）下，浏览器 `navigator.connection` 网络提示会同步至 `store.directory.setNetworkType()`。在非回环源与远程 Relay 会话中，切入后台满 25 秒会自动软挂起（`store.suspend()`），切回前台即刻调用 `store.resume()` 以避免手机端半开 SSE 卡顿。模块加载期间页面绘制与当前主题配色匹配的枝杈标志，Workbench 首次提交后平滑淡出，启动失败时提供一键重载。
 - 工作区依赖：`@ramulus/core`、`@ramulus/client`、`@ramulus/workbench-ui`、`@ramulus/i18n`

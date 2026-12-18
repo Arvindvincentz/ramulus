@@ -260,6 +260,127 @@ function setupNightly(
   };
 }
 
+it("checks Nightly ten seconds after relaunch and polls every fifteen minutes", async () => {
+  const { backend, controller } = setupNightly("notify", undefined, {
+    history: { channel: "nightly", checkedAt: Date.now() },
+  });
+  controller.resume();
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(backend.checkForUpdates).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  expect(backend.checkForUpdates).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(backend.checkForUpdates).toHaveBeenCalledTimes(2);
+  expect(backend.downloadUpdate).not.toHaveBeenCalled();
+});
+
+it("coalesces wake and online events and respects pause, manual mode and stop", async () => {
+  const { backend, controller } = setupNightly("notify");
+  await vi.advanceTimersByTimeAsync(70_000);
+  controller.resume();
+  controller.resume();
+  await vi.advanceTimersByTimeAsync(0);
+  controller.resume();
+  expect(backend.checkForUpdates).toHaveBeenCalledTimes(2);
+  controller.setPolicy({ updateChannel: "stable", updateMode: "auto", updatePausedUntil: Date.now() + hour });
+  await vi.advanceTimersByTimeAsync(hour - 1);
+  controller.resume();
+  controller.setPolicy({ updateChannel: "stable", updateMode: "manual" });
+  controller.resume();
+  await vi.advanceTimersByTimeAsync(hour);
+  controller.stop();
+  controller.setPolicy({ updateChannel: "stable", updateMode: "auto" });
+  controller.resume();
+  await vi.advanceTimersByTimeAsync(hour);
+  expect(backend.checkForUpdates).toHaveBeenCalledTimes(2);
+  expect(backend.downloadUpdate).not.toHaveBeenCalled();
+});
+
+it("retries an offline check after two minutes and keeps verified packages across outages", async () => {
+  const { manifest } = nightlyFixture();
+  const feed = vi.fn(async () => manifest).mockRejectedValueOnce(new Error("offline"));
+  const { controller, backend, verifyNightlyFile } = setupNightly("auto", feed);
+  await vi.advanceTimersByTimeAsync(129_999);
+  expect(controller.status().state).toBe("error");
+  expect(feed).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(controller.status().state).toBe("downloaded");
+  feed.mockRejectedValueOnce(new Error("offline"));
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  expect(controller.status()).toMatchObject({ state: "downloaded", message: "offline" });
+  expect(controller.install()).toBe(false);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(controller.status()).toMatchObject({ state: "downloaded", message: null });
+  expect(feed).toHaveBeenCalledTimes(4);
+  expect(verifyNightlyFile).toHaveBeenCalledOnce();
+  expect(backend.downloadUpdate).toHaveBeenCalledOnce();
+  expect(controller.install()).toBe(false);
+  expect(await controller.revalidateForInstall()).toBe(true);
+});
+
+it("replaces a pending Nightly only after checking the next offer and its downloaded file", async () => {
+  let current = nightlyFixture().manifest;
+  const { controller, backend, updateInfo, asset, verifyNightlyFile, filePath } = setupNightly(
+    "auto",
+    async () => current,
+  );
+  await vi.advanceTimersByTimeAsync(10_000);
+  const next = {
+    ...asset,
+    name: asset.name.replace("nightly.4", "nightly.5"),
+    url: asset.url.replaceAll("nightly.4", "nightly.5"),
+  };
+  current = { ...current, version: "1.2.3-nightly.5", assets: [next] };
+  updateInfo.version = current.version;
+  updateInfo.files = [{ url: next.url, size: next.size, sha512: next.sha512 }];
+  const newPath = filePath.replace(asset.name, next.name);
+  backend.downloadUpdate.mockResolvedValueOnce([newPath]);
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  await vi.waitFor(() => expect(verifyNightlyFile).toHaveBeenLastCalledWith(newPath, next));
+  expect(controller.status()).toMatchObject({ state: "downloaded", availableVersion: current.version });
+  expect(controller.install()).toBe(false);
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  expect(backend.downloadUpdate).toHaveBeenCalledTimes(2);
+  expect(await controller.revalidateForInstall()).toBe(true);
+  expect(controller.installOnQuit()).toBe(true);
+});
+
+it.each([true, false])("keeps only important automatic downloads prominent (important=%s)", async (important) => {
+  const { controller, backend } = setupNightly("auto", undefined, { important });
+  const notifications: boolean[] = [];
+  backend.downloadUpdate.mockImplementationOnce(async () => {
+    notifications.push(Boolean(controller.status().shouldNotify));
+    return ["/nightly-cache/update.zip"];
+  });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(notifications).toEqual([important]);
+  expect(controller.status()).toMatchObject({ state: "downloaded", shouldNotify: true });
+});
+
+it("keeps an offline package for retry but invalidates the previous install authorization", async () => {
+  const feed = vi.fn(async () => nightlyFixture().manifest);
+  const { controller, backend } = setupNightly("auto", feed);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await controller.revalidateForInstall()).toBe(true);
+  feed.mockRejectedValueOnce(new Error("offline"));
+  expect(await controller.revalidateForInstall()).toBe(false);
+  expect(controller.installOnQuit()).toBe(false);
+  expect(controller.status().state).toBe("downloaded");
+  expect(await controller.revalidateForInstall()).toBe(true);
+  expect(backend.downloadUpdate).toHaveBeenCalledOnce();
+});
+
+it("invalidates a revoked package on a scheduled check without authorizing a downgrade", async () => {
+  let current = nightlyFixture().manifest;
+  const { controller, backend } = setupNightly("auto", async () => current);
+  await vi.advanceTimersByTimeAsync(10_000);
+  current = { ...current, version: "1.2.3-nightly.3" };
+  await vi.advanceTimersByTimeAsync(15 * 60_000);
+  await vi.waitFor(() => expect(controller.status()).toMatchObject({ state: "not_available", availableVersion: null }));
+  expect(controller.installOnQuit()).toBe(false);
+  expect(backend.downloadUpdate).toHaveBeenCalledOnce();
+});
+
 it("confirms installed Nightly upgrades by exact version, SHA, channel, and architecture", () => {
   const attempt: DesktopUpgradeAttempt = {
     result: "pending",

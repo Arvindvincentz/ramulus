@@ -127,6 +127,15 @@ describe("Desktop shell preferences and shortcut validation", () => {
     expect(loadDesktopShellPreferences(dir, "linux")).toEqual(defaultDesktopShellPreferences("linux"));
   });
 
+  it("seeds automatic updates only for new Nightly profiles without overwriting saved choices", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ramulus-nightly-prefs-"));
+    tempDirs.push(dir);
+    expect(loadDesktopShellPreferences(dir, "darwin", true).updateMode).toBe("auto");
+    expect(loadDesktopShellPreferences(dir, "darwin").updateMode).toBe("auto");
+    await writeFile(join(dir, SHELL_PREFS_FILENAME), JSON.stringify({ updateMode: "manual" }));
+    expect(loadDesktopShellPreferences(dir, "darwin", true).updateMode).toBe("manual");
+  });
+
   it("persists preferences atomically with 0o600 permissions and reloads them", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ramulus-prefs-save-"));
     tempDirs.push(dir);

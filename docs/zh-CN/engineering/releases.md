@@ -88,7 +88,7 @@ pnpm release prepare stable "Fix Host reconnect" --scope host-npm
 | Windows | `latest.yml` | `beta.yml` | x64 EXE |
 | Linux | `latest-linux.yml` | `beta-linux.yml` | x64 AppImage；DEB 与 RPM 供包管理器安装 |
 
-[桌面端更新器](../../../apps/desktop/src/main/updater.ts)在启动 60 秒后检查更新（通常正式版每四小时、测试版每两小时），提醒模式发现新版本后立即提醒，手动检查与下载分开执行，并在 [UpdateNotice.tsx](../../../packages/workbench-ui/src/shell/UpdateNotice.tsx) 中保护未保存文件。无需重装桌面端即可单独更新本机 Host 的机制见[单独更新 Host](../architecture/host-continuity.md#单独更新-host)。
+[桌面端更新器](../../../apps/desktop/src/main/updater.ts)在正式版与测试版启动 60 秒后首次检查更新，随后正式版每四小时、测试版每两小时检查一次。[Nightly](nightly-builds.md) 在启动 10 秒后首次检查，随后每 15 分钟检查一次。提醒模式发现新版本后立即提醒。手动检查与下载分开执行。[UpdateNotice.tsx](../../../packages/workbench-ui/src/shell/UpdateNotice.tsx) 保护未保存文件。无需重装桌面端即可单独更新本机 Host 的机制见[单独更新 Host](../architecture/host-continuity.md#单独更新-host)。
 
 ## 托管 Web
 

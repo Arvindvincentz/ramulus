@@ -31,7 +31,9 @@ Check every eight hours at **03:23, 11:23 and 19:23 SGT**. GitHub Actions uses t
 
 Each scheduled run can trigger packaging after a full pass. [PR checks](../../../scripts/ci/plan.mjs) follow the affected packages. Every [push to `main`](../../../.github/workflows/ci.yml) already runs workspace tests, three client builds and integration smoke tests. The full Nightly matrix adds cold-cache type checks and tests, production H5 pairing, Windows and macOS runtime and migration checks, and native mobile checks. Continue dependency audits even on days without a new commit.
 
-An unchanged verified revision needs only the audits. Skip duplicate distribution of the same commit.
+An unchanged verified revision normally needs only the audits. If the build history confirms that the scheduled regression never triggered packaging, the next slot runs a full regression again. Existing builds keep their own recovery path. An unavailable history is insufficient evidence to repeat a delivery.
+
+For scheduled full runs the gate records `Record independent Nightly iOS verification`. The [Nightly iOS workflow](../../../.github/workflows/nightly-ios.yml) checks the same source SHA and mobile bundle in parallel with packaging. It has read-only access and no signing credentials. No iOS package ships through Nightly. A Simulator failure remains visible in its own workflow. A manual regression still needs the inline iOS checks to qualify for packaging.
 
 The [December 16](https://github.com/ramulus-ai/ramulus/actions/runs/49758488594) and [December 17](https://github.com/ramulus-ai/ramulus/actions/runs/49946343014) scheduled runs both failed dependency audits after the same revisions passed push CI. The former also failed during production H5 testing. [PR #127](https://github.com/ramulus-ai/ramulus/pull/127) addressed the audit threshold and browser navigation timing in that run. Count reproducible product regressions separately from audit findings, test failures that disappear on retry, and unavailable runners.
 
@@ -40,7 +42,7 @@ The [December 16](https://github.com/ramulus-ai/ramulus/actions/runs/49758488594
 
 ### Which commits qualify
 
-The [current planner](../../../scripts/ci/nightly-plan.mjs) selects dependency audits alone when the main branch is unchanged. A manual run in `full` mode can omit cross-platform or iOS checks. The [Nightly gate](../../../scripts/ci/nightly-gate.mjs) requires success only for selected jobs. Packaging therefore needs to verify the checks that actually ran.
+The [planner](../../../scripts/ci/nightly-plan.mjs) can select dependency audits alone for unchanged source. A manual run in `full` mode can omit cross-platform or iOS checks. The [Nightly gate](../../../scripts/ci/nightly-gate.mjs) requires success only for selected jobs. Packaging therefore needs to verify the checks that actually ran.
 
 | Regression result | Packaging decision |
 | --- | --- |
@@ -141,7 +143,7 @@ In [Host preference sync](../../../packages/workbench-ui/src/model/use-prefs-syn
 ### What users see
 
 - **Ramulus** retains the Stable / Beta selector and offers a separate Nightly install from About & Updates. Existing installations, update preferences and pending downloads stay intact.
-- **Ramulus Nightly** shows its fixed Nightly channel, version, build date, short SHA, changes and a link to download Ramulus. It defaults to notifying users and reuses manual checks, automatic downloads, reminders, pause and unsaved-edit protection before restart. A user-initiated check only shows the result.
+- **Ramulus Nightly** shows its fixed Nightly channel, version, build date, short SHA, changes and a link to download Ramulus. New installed Desktop profiles download updates automatically and install on quit. Existing profiles keep their settings. Desktop checks after 10 seconds and every 15 minutes thereafter. A user-initiated check only shows the result. Reminders, pause and unsaved-edit protection still apply.
 - **Bundled Host** initially ships with Nightly Desktop. Switch when idle using the existing service flow and respect a deliberate stop. Check protocol and database compatibility before switching and retain the migration backup. On startup failure, restore the previous executable only if it passes a read-only check of the current database. If a migration prevents recovery, preserve the data and direct the user to a fixed build. See [Host recovery](../architecture/host-continuity.md#database-migration-and-recovery).
 
 ### Update sources and files
@@ -163,6 +165,8 @@ The Worker exposes the following paths under `releases.ramulus.dev/nightly/`.
 Reuse the [platform manifest generator](../../../apps/desktop/scripts/release-metadata.mjs) and keep the SHA-512 required by the updater. All download URLs point to immutable versioned paths. Before installation, check the origin, app identity, platform, architecture, version, size, digest and applicable code signatures. Recheck the channel and withdrawal status of pending downloads before restarting.
 
 ### Distribution failures and withdrawals
+
+On older macOS builds, a download can reach 100% and then fail with `ENOTEMPTY` while Electron cleans up the extracted `app.asar` after signature verification. If this prevents an update, quit Nightly and replace only `Ramulus Nightly.app` with a newer signed build from the official Nightly DMG for your Mac. Keep the Nightly profile. Verify the running version in About & Updates.
 
 1. Stage the complete build, verify each file and read it back. After all targets pass, conditionally advance a single current-build pointer based on commit and version order. Resolve the fixed download URL and platform manifests through that pointer. A cached older manifest can reference only files from its own build.
 2. Leave the pointer untouched if any platform fails, signing is incomplete or an upload is interrupted. If the result of switching the pointer is unknown, reconcile the current version and digests before retrying. Alert separately with the failed platform, version, SHA and run link.

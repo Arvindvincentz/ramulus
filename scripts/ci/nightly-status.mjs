@@ -135,9 +135,46 @@ function packageStatus(regressionRun, attempt, buildRunEvidence) {
   return { label: "missing verification evidence", durationMs, finishedAt: run.updated_at };
 }
 
+function platformBuildReport(buildRunEvidence) {
+  if (!buildRunEvidence?.available) return [];
+  const totals = new Map();
+  const targets =
+    /^(?:package \/ (Desktop \([a-z0-9-]+\)|Host \([a-z0-9-]+\))|android \/ (Build Nightly Android APK))$/;
+  for (const { run, jobs } of buildRunEvidence.runs) {
+    if (run.event !== "workflow_run") continue;
+    for (const job of jobs) {
+      const match = targets.exec(job.name);
+      if (!match || job.status !== "completed" || job.conclusion === "skipped") continue;
+      const target = match[1] ?? "Android APK";
+      const counts = totals.get(target) ?? { passed: 0, failed: 0, incomplete: 0, durations: [] };
+      if (job.conclusion === "success") {
+        counts.passed++;
+        const duration = elapsedMs(job.started_at, job.completed_at);
+        if (duration !== null) counts.durations.push(duration);
+      } else if (job.conclusion === "failure") counts.failed++;
+      else counts.incomplete++;
+      totals.set(target, counts);
+    }
+  }
+  if (!totals.size) return [];
+  return [
+    "",
+    "### Automatic platform builds · recorded jobs only",
+    "",
+    "| Target | Passed | Failed | Incomplete | Median successful build |",
+    "| --- | ---: | ---: | ---: | ---: |",
+    ...[...totals]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(
+        ([target, counts]) =>
+          `| ${target} | ${counts.passed} | ${counts.failed} | ${counts.incomplete} | ${formatDuration(median(counts.durations))} |`,
+      ),
+  ];
+}
+
 function regressionState(run, jobs) {
   if (!run) return null;
-  const fullMatrixError = validateFullNightlyJobs(jobs);
+  const fullMatrixError = validateFullNightlyJobs(jobs, run.event);
   if (run.status !== "completed") return { label: "regression pending", full: false, auditOnly: false };
   if (run.conclusion === "success" && !fullMatrixError)
     return { label: "regression passed", full: true, auditOnly: false };
@@ -240,6 +277,7 @@ export function buildNightlyStatusReport({
     ),
     "",
     `14-day medians: scheduling delay ${medianLabel(delays)} · full regression ${medianLabel(regressionTimes)} · packaging ${medianLabel(packagingTimes)}.`,
+    ...platformBuildReport(buildRunEvidence),
     "",
   ].join("\n");
 }

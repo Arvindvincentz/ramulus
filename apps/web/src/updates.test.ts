@@ -217,6 +217,16 @@ describe("Web updates", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  it("polls the Nightly worker every fifteen minutes without accelerating the official channel", async () => {
+    const nightly = await setup(null, "nightly");
+    const official = await setup(null);
+    await vi.advanceTimersByTimeAsync(15 * 60_000 - 1);
+    expect(nightly.registration.update).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(nightly.registration.update).toHaveBeenCalledOnce();
+    expect(official.registration.update).not.toHaveBeenCalled();
+  });
+
   it("coalesces manual checks and recovers from a failed check", async () => {
     const { updates, registration } = await setup(null);
     registration.update.mockRejectedValueOnce(new Error("offline"));

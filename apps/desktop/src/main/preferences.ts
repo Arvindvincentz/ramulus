@@ -332,9 +332,18 @@ export function mergeDesktopShellPreferences(
 export function loadDesktopShellPreferences(
   desktopData: string,
   platform: NodeJS.Platform = process.platform,
+  newNightlyProfile = false,
 ): DesktopShellPreferences {
+  const file = join(desktopData, SHELL_PREFS_FILENAME);
+  if (newNightlyProfile) {
+    try {
+      writeFileSync(file, JSON.stringify({ updateMode: "auto" }), { mode: 0o600, flag: "wx" });
+    } catch {
+      return loadDesktopShellPreferences(desktopData, platform);
+    }
+  }
   try {
-    const raw = readFileSync(join(desktopData, SHELL_PREFS_FILENAME), "utf8");
+    const raw = readFileSync(file, "utf8");
     return sanitizeDesktopShellPreferences(JSON.parse(raw), platform);
   } catch {
     return defaultDesktopShellPreferences(platform);

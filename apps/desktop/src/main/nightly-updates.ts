@@ -1,9 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { isNightlyReleaseVersion, resolveNightlyUpdateTarget as resolveTarget } from "./distribution.ts";
 
 export const NIGHTLY_DESKTOP_APP_ID = "dev.ramulus.desktop.nightly";
@@ -400,8 +401,8 @@ export async function verifyNightlyUpdateFile(
     );
   } else if (platform === "win32") {
     const inspect = options.inspectWindowsSignature ?? readWindowsCodeSignature;
-    const installed = inspect(options.currentExecutable ?? process.execPath);
-    const update = inspect(filePath);
+    const installed = await inspect(options.currentExecutable ?? process.execPath);
+    const update = await inspect(filePath);
     validateWindowsUpdateSignatureTransition(installed, update);
     if (asset.signing !== update.status) {
       throw new Error("Nightly Windows package signing status does not match its verified manifest");
@@ -409,21 +410,19 @@ export async function verifyNightlyUpdateFile(
   }
 }
 
-function runSignatureCommand(command: string, args: string[], env?: NodeJS.ProcessEnv): string {
-  const result = spawnSync(command, args, {
+const executeSignatureCommand = promisify(execFile);
+
+async function runSignatureCommand(command: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+  const result = await executeSignatureCommand(command, args, {
     encoding: "utf8",
-    timeout: 30_000,
-    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+    windowsHide: true,
     ...(env ? { env: { ...process.env, ...env } } : {}),
   });
-  if (result.error || result.status !== 0) {
-    const details = result.stderr.trim() || result.error?.message;
-    throw new Error(details || `Could not verify Nightly code signature with ${command}`);
-  }
   return `${result.stdout}\n${result.stderr}`;
 }
 
-function readWindowsCodeSignature(path: string): WindowsCodeSignature {
+async function readWindowsCodeSignature(path: string): Promise<WindowsCodeSignature> {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     "$signature = Get-AuthenticodeSignature -LiteralPath $env:RAMULUS_NIGHTLY_SIGNATURE_PATH",
@@ -431,10 +430,10 @@ function readWindowsCodeSignature(path: string): WindowsCodeSignature {
     "if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) { throw ('Invalid Authenticode signature: ' + $signature.Status) }",
     "Write-Output ('signed:' + $signature.SignerCertificate.Thumbprint)",
   ].join("; ");
-  const output = runSignatureCommand(
-    "powershell.exe",
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-    { RAMULUS_NIGHTLY_SIGNATURE_PATH: path },
+  const output = (
+    await runSignatureCommand("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script], {
+      RAMULUS_NIGHTLY_SIGNATURE_PATH: path,
+    })
   ).trim();
   if (output === "unsigned") return { status: "unsigned" };
   const match = /^signed:([a-fA-F0-9]+)$/.exec(output);
@@ -442,8 +441,8 @@ function readWindowsCodeSignature(path: string): WindowsCodeSignature {
   return { status: "signed", thumbprint: match[1].toUpperCase() };
 }
 
-function readMacCodeIdentity(path: string): { identifier: string; teamIdentifier: string } {
-  const output = runSignatureCommand("/usr/bin/codesign", ["-dv", "--verbose=4", path]);
+async function readMacCodeIdentity(path: string): Promise<{ identifier: string; teamIdentifier: string }> {
+  const output = await runSignatureCommand("/usr/bin/codesign", ["-dv", "--verbose=4", path]);
   const identifier = /^Identifier=(.+)$/m.exec(output)?.[1]?.trim();
   const teamIdentifier = /^TeamIdentifier=(.+)$/m.exec(output)?.[1]?.trim();
   if (!identifier || !teamIdentifier || teamIdentifier === "not set") {
@@ -457,23 +456,24 @@ async function verifyMacUpdateSignature(
   expectedAppId: string,
   currentExecutable: string,
 ): Promise<void> {
-  const installed = readMacCodeIdentity(currentExecutable);
+  const installed = await readMacCodeIdentity(currentExecutable);
   if (installed.identifier !== expectedAppId)
     throw new Error("Installed Nightly app identity does not match the update channel");
   const scratch = await mkdtemp(join(tmpdir(), "ramulus-nightly-signature-"));
   try {
-    runSignatureCommand("/usr/bin/ditto", ["-x", "-k", filePath, scratch]);
+    await runSignatureCommand("/usr/bin/ditto", ["-x", "-k", filePath, scratch]);
     const entries = await readdir(scratch, { withFileTypes: true });
     const apps = entries.filter((entry) => entry.isDirectory() && entry.name.endsWith(".app"));
     if (apps.length !== 1 || !apps[0]) throw new Error("Nightly update archive does not contain one app bundle");
     const bundlePath = join(scratch, apps[0].name);
-    runSignatureCommand("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", bundlePath]);
-    const update = readMacCodeIdentity(bundlePath);
+    await runSignatureCommand("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", bundlePath]);
+    const update = await readMacCodeIdentity(bundlePath);
     if (update.identifier !== expectedAppId || update.teamIdentifier !== installed.teamIdentifier) {
       throw new Error("Nightly update signer or application identity does not match the installed app");
     }
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    const originalFs = process.getBuiltinModule("original-fs") as typeof import("node:fs") | undefined;
+    await (originalFs?.promises.rm ?? rm)(scratch, { recursive: true, force: true });
   }
 }
 

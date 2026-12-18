@@ -638,7 +638,12 @@ if (isMainFrame) {
   } else if (isLiveCapsuleWindow) {
     contextBridge.exposeInMainWorld("ramulusLiveCapsule", liveCapsuleBridge);
   } else {
-    if (typeof window !== "undefined") attachStudioWorkbench();
+    if (typeof window !== "undefined") {
+      attachStudioWorkbench();
+      window.addEventListener("online", () => {
+        void ipcRenderer.invoke("ramulus:desktop-updater-online").catch(() => {});
+      });
+    }
     contextBridge.exposeInMainWorld("ramulusDesktop", bridge);
   }
 }
