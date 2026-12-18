@@ -697,6 +697,7 @@ const updaterController = createDesktopUpdaterController({
   buildSha: import.meta.env.VITE_RAMULUS_BUILD_SHA || "",
   appId: DESKTOP_APP_ID,
   currentExecutable: process.execPath,
+  nightlyPartialDirectory: join(desktopData, "cache", "nightly-partial"),
   hasUpdateFeed: Boolean(
     process.resourcesPath &&
       existsSync(join(process.resourcesPath, "app-update.yml")) &&

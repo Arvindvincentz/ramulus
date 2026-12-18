@@ -145,9 +145,24 @@ export function UpdateNotice({
   const desktop = settings ? desktopStatus : notice;
   const offered = desktop?.state === "available";
   const downloading = desktop?.state === "downloading";
+  const verifying = downloading && desktop.downloadPhase === "verifying";
+  const retrying = downloading && desktop.downloadPhase === "retrying";
+  const needsRecheck =
+    offered && (desktop.downloadFailure === "verification" || desktop.downloadFailure === "unavailable");
+  const saved = offered && !needsRecheck && desktop.channel === "nightly" ? desktop.transfer : null;
+  const savedLabel =
+    saved && saved.transferred > 0 && saved.transferred < saved.total
+      ? t("updater.savedDownload", {
+          saved: formatSize(saved.transferred, language),
+          remaining: formatSize(saved.total - saved.transferred, language),
+        })
+      : null;
   const upgradeAttempt = desktop?.upgradeAttempt;
   const failedInstall = Boolean(
-    upgradeAttempt && ["unchanged", "unexpected", "unknown"].includes(upgradeAttempt.result),
+    !downloading &&
+      !desktop?.downloadFailed &&
+      upgradeAttempt &&
+      ["unchanged", "unexpected", "unknown"].includes(upgradeAttempt.result),
   );
   const progress = Math.max(0, Math.min(100, Math.round(desktop?.progressPercent || 0)));
   const ready =
@@ -165,23 +180,32 @@ export function UpdateNotice({
   const failed = installFailed || web?.state === "applyFailed" || desktop?.downloadFailed || failedInstall;
   const canDefer =
     !failedInstall && (web ? !web.deferred && hosted?.level !== "quiet" : desktop?.shouldNotify !== false);
-  const title = failedInstall
-    ? t("updater.applyFailed")
-    : downloading
-      ? t("updater.transferring")
-      : important
-        ? t("updater.important")
-        : offered
-          ? t("updater.newVersion")
-          : t("updater.ready");
-  const label = downloading ? t("updater.downloading", { percent: progress }) : title;
+  const downloadTitle = verifying
+    ? t("maintenance.verifying")
+    : retrying
+      ? t("conn.reconnecting")
+      : t("updater.transferring");
+  const title = needsRecheck
+    ? t("set.desktop.updates")
+    : desktop?.downloadFailure === "network"
+      ? t("error.network_error")
+      : failedInstall
+        ? t("updater.applyFailed")
+        : downloading
+          ? downloadTitle
+          : important
+            ? t("updater.important")
+            : offered
+              ? t("updater.newVersion")
+              : t("updater.ready");
+  const label = downloading && !desktop.downloadPhase ? t("updater.downloading", { percent: progress }) : title;
   const releaseKey = desktop ? `${desktop.channel}:${version}:${desktop.urgency}` : null;
   const release = web?.release ?? (ready ? releaseKey : null);
   const collapsed = release && release === minimized;
   const deferredHere = settings && !web && deferredRelease === releaseKey && !canDefer;
   const warnDirty = dirty && !offered && !downloading;
   const phase = failed ? "failed" : downloading ? "downloading" : offered ? "available" : "ready";
-  const size = offered && desktop.downloadBytes ? formatSize(desktop.downloadBytes, language) : null;
+  const size = desktop?.downloadBytes ? formatSize(desktop.downloadBytes, language) : null;
   const transfer = downloading ? desktop.transfer : null;
   const effect = web
     ? t("updater.webEffect")
@@ -260,7 +284,7 @@ export function UpdateNotice({
 
   const apply = async () => {
     if (busy) return;
-    if (failedInstall && desktop?.state !== "downloaded" && !offered && updater) {
+    if (updater && ((failedInstall && desktop?.state !== "downloaded" && !offered) || needsRecheck)) {
       setInstalling(true);
       const next = await updater.check().catch(() => null);
       setDesktop(next);
@@ -302,15 +326,19 @@ export function UpdateNotice({
       <div className="update-copy">
         <div className="update-heading">
           <span className="update-mark" aria-hidden="true" key={phase}>
-            <Icon
-              name={failed ? "info" : downloading ? "download" : offered ? "arrowUp" : web ? "sparkles" : "check"}
-            />
+            {verifying || retrying ? (
+              <span className="spin" />
+            ) : (
+              <Icon
+                name={failed ? "info" : downloading ? "download" : offered ? "arrowUp" : web ? "sparkles" : "check"}
+              />
+            )}
           </span>
           <span className="update-title">
             <strong role="status">{title}</strong>
             {version && !version.startsWith("0.0.0") ? <span className="num">v{version}</span> : null}
           </span>
-          {checkAgain}
+          {!needsRecheck && checkAgain}
           {!settings ? (
             <>
               <button
@@ -347,11 +375,19 @@ export function UpdateNotice({
             ))}
           </Disclosure>
         )}
-        {warnDirty || failed ? (
+        {savedLabel && !failedInstall ? (
+          <p className={failed ? "update-warning" : "update-stats"} role={failed ? "alert" : "status"}>
+            {savedLabel}
+          </p>
+        ) : warnDirty || failed ? (
           <p className="update-warning" role="alert">
             {failedInstall
               ? upgradeAttempt?.message || t("updater.applyFailed")
-              : t(offered ? "updater.downloadFailed" : warnDirty ? "updater.unsaved" : "updater.applyFailed")}
+              : desktop?.downloadFailure === "unavailable"
+                ? desktop.message || t("updater.downloadFailed")
+                : needsRecheck
+                  ? t("maintenance.integrity")
+                  : t(offered ? "updater.downloadFailed" : warnDirty ? "updater.unsaved" : "updater.applyFailed")}
           </p>
         ) : deferredHere ? (
           <p role="status" className="update-muted">
@@ -363,7 +399,7 @@ export function UpdateNotice({
             {formatSize(transfer.transferred, language)} / {formatSize(transfer.total, language)}
             {transfer.bytesPerSecond ? <span>{formatSize(transfer.bytesPerSecond, language, true)}</span> : null}
           </p>
-        ) : !summary || settings || (!offered && !downloading) || web ? (
+        ) : verifying ? null : !summary || settings || (!offered && !downloading) || web ? (
           <p>{effect}</p>
         ) : null}
       </div>
@@ -375,7 +411,9 @@ export function UpdateNotice({
           currentSha={upgradeAttempt?.source.sha || api.platform.buildSha}
           targetSha={web?.release?.revision || desktop?.availableBuildSha || upgradeAttempt?.target.sha}
         />
-        {downloading ? (
+        {verifying ? (
+          <span className="update-percent num">{size}</span>
+        ) : downloading ? (
           <div className="update-transfer">
             <div
               className="desk-upd-progress"
@@ -399,27 +437,31 @@ export function UpdateNotice({
             <button
               type="button"
               className="btn primary"
-              disabled={busy || (offered ? !updater?.download : dirty)}
+              disabled={busy || (needsRecheck ? !updater : offered ? !updater?.download : dirty)}
               aria-busy={busy || undefined}
               onClick={apply}
             >
               {busy ? (
                 <span className="spin" aria-hidden="true" />
               ) : (
-                <Icon name={offered ? "download" : "reload"} cls="xs" />
+                <Icon name={offered && !needsRecheck ? "download" : "reload"} cls="xs" />
               )}
               {t(
                 busy
                   ? "updater.applying"
-                  : failed
-                    ? "common.retry"
-                    : offered
-                      ? "common.download"
-                      : web
-                        ? "updater.refresh"
-                        : "updater.restartToUpdate",
+                  : needsRecheck
+                    ? "updater.check"
+                    : savedLabel
+                      ? "updater.resumeDownload"
+                      : failed
+                        ? "common.retry"
+                        : offered
+                          ? "common.download"
+                          : web
+                            ? "updater.refresh"
+                            : "updater.restartToUpdate",
               )}
-              {offered && size ? <span className="update-size num">{size}</span> : null}
+              {offered && !needsRecheck && !savedLabel && size ? <span className="update-size num">{size}</span> : null}
             </button>
           </div>
         )}

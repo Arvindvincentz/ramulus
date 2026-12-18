@@ -9,6 +9,8 @@ import type {
 } from "@ramulus/workbench-ui";
 import { compareNightlyVersions, type DesktopDistribution } from "./distribution.ts";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
+import { downloadNightlyPackage, NightlyDownloadError } from "./nightly-download.ts";
+import { NightlyPartial } from "./nightly-partial.ts";
 import {
   fetchNightlyManifest as fetchManifest,
   NIGHTLY_DESKTOP_APP_ID,
@@ -48,6 +50,7 @@ export interface DesktopUpdateHistory {
 }
 
 export interface ElectronAutoUpdaterLike {
+  readonly netSession?: Electron.Session;
   channel?: string | null;
   allowPrerelease?: boolean;
   allowDowngrade?: boolean;
@@ -74,6 +77,7 @@ export interface DesktopUpdaterOptions {
   glibc?: boolean;
   distribution?: DesktopDistribution;
   nightlyTarget?: NightlyUpdateTarget | null;
+  nightlyPartialDirectory?: string;
   fetchNightlyManifest?: (target: NightlyUpdateTarget) => Promise<NightlyManifest>;
   verifyNightlyFile?: (path: string, asset: NightlyManifestAsset) => Promise<void>;
   appId?: string;
@@ -186,6 +190,8 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
   let offer: DesktopUpdateOffer | undefined;
   let nightlyManifest: NightlyManifest | undefined;
   let nightlyAsset: NightlyManifestAsset | undefined;
+  let partial: NightlyPartial | undefined;
+  let replayed = 0;
   let nightlyOfferError: unknown;
   let downloadedUpdateFiles: string[] = [];
   let downloadedUpdateAsset: NightlyManifestAsset | undefined;
@@ -260,6 +266,10 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
     for (const path of paths) await rm(path, { force: true }).catch(() => {});
   }
 
+  function savedTransfer() {
+    return partial?.bytes && nightlyAsset ? { transferred: partial.bytes, total: nightlyAsset.size } : null;
+  }
+
   function reportError(error: unknown): void {
     if (installing) {
       installing = false;
@@ -275,12 +285,22 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
       // Retain the exact offer for an explicit retry. No automatic transfer after an error.
       history.reviewed = candidateKey();
       options.saveHistory?.(history);
+      const downloadFailure =
+        error instanceof NightlyDownloadError
+          ? error.kind
+          : state.downloadPhase === "verifying" ||
+              (distribution === "nightly" && asRecord(error)?.code === "ERR_CHECKSUM_MISMATCH")
+            ? "verification"
+            : null;
       setStatus("available", {
         ...state,
         state: "available",
-        transfer: null,
+        transfer: downloadFailure === "network" ? savedTransfer() : null,
         progressPercent: null,
         downloadFailed: true,
+        downloadPhase: null,
+        downloadFailure,
+        ...(downloadFailure === "unavailable" ? { message: copy().updaterWithdrawn } : {}),
       });
       return;
     }
@@ -386,7 +406,13 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
         Record<"percent" | "total" | "transferred" | "bytesPerSecond", number>
       >;
       if (typeof percent !== "number" || !Number.isFinite(percent)) return;
+      if (state.downloadPhase) return;
+      if (replayed && typeof transferred === "number" && transferred <= replayed) return;
       const progressPercent = Math.max(0, Math.min(100, Math.round(percent)));
+      const speed =
+        replayed && transferred && bytesPerSecond
+          ? Math.round((bytesPerSecond * (transferred - replayed)) / transferred)
+          : bytesPerSecond;
       const transfer =
         typeof total === "number" &&
         Number.isSafeInteger(total) &&
@@ -398,7 +424,7 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
           ? {
               total,
               transferred,
-              ...(bytesPerSecond && Number.isFinite(bytesPerSecond) && bytesPerSecond > 0 ? { bytesPerSecond } : {}),
+              ...(speed && Number.isFinite(speed) && speed > 0 ? { bytesPerSecond: speed } : {}),
             }
           : null;
       if (progressPercent !== state.progressPercent || transfer?.transferred !== state.transfer?.transferred) {
@@ -452,7 +478,7 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
     loaded.disableDifferentialDownload = true;
   }
 
-  async function verifyDownloadedNightlyFiles(files: string[]): Promise<string[]> {
+  async function verifyDownloadedNightlyFiles(files: string[]): Promise<void> {
     if (!nightlyAsset || !nightlyTarget)
       throw new Error("Nightly update package was not selected from the verified manifest");
     const selected = nightlyAsset;
@@ -465,15 +491,21 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
       );
     });
     if (candidates.length !== 1) throw new Error("Nightly updater did not return exactly one verified installer file");
-    await (
-      options.verifyNightlyFile ??
-      ((path, asset) =>
-        verifyNightlyUpdateFile(path, asset, platform, {
-          appId: options.appId ?? NIGHTLY_DESKTOP_APP_ID,
-          ...(options.currentExecutable ? { currentExecutable: options.currentExecutable } : {}),
-        }))
-    )(candidates[0] as string, selected);
-    return candidates;
+    downloadedUpdateFiles = candidates;
+    try {
+      await verifyPackage(candidates[0] as string, selected);
+    } catch (error) {
+      await discardDownloadedFiles();
+      throw error;
+    }
+  }
+
+  function verifyPackage(path: string, asset: NightlyManifestAsset) {
+    if (options.verifyNightlyFile) return options.verifyNightlyFile(path, asset);
+    return verifyNightlyUpdateFile(path, asset, platform, {
+      appId: options.appId ?? NIGHTLY_DESKTOP_APP_ID,
+      ...(options.currentExecutable ? { currentExecutable: options.currentExecutable } : {}),
+    });
   }
 
   async function transfer(loaded: ElectronAutoUpdaterLike) {
@@ -481,16 +513,52 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
     validatedInstallVersion = undefined;
     downloadedUpdateFiles = [];
     downloadedUpdateAsset = undefined;
-    setStatus("downloading", { ...state, state: "downloading", downloadFailed: false, progressPercent: 0 });
-    const downloaded = await loaded.downloadUpdate();
+    const saved = savedTransfer();
+    replayed = saved?.transferred ?? 0;
+    setStatus("downloading", {
+      ...state,
+      state: "downloading",
+      downloadFailed: false,
+      downloadFailure: null,
+      downloadPhase: null,
+      transfer: saved,
+      progressPercent: saved ? Math.floor((saved.transferred / saved.total) * 100) : 0,
+    });
+    const asset = distribution === "nightly" ? nightlyAsset : undefined;
+    const session = asset && loaded.netSession;
+    const downloaded =
+      asset && session
+        ? await downloadNightlyPackage(
+            session,
+            asset,
+            () => loaded.downloadUpdate(),
+            (retrying, received) => {
+              if (activeGeneration !== generation || state.state !== "downloading") return;
+              replayed = Math.min(replayed, received);
+              setStatus("downloading", {
+                ...state,
+                downloadPhase: retrying ? "retrying" : null,
+                transfer: { transferred: received, total: asset.size },
+                progressPercent: Math.floor((received / asset.size) * 100),
+              });
+            },
+            partial,
+          )
+        : await loaded.downloadUpdate();
     if (activeGeneration !== generation) return;
     const paths = [...new Set([...downloadedPaths(downloaded), ...downloadedUpdateFiles])];
     if (distribution === "nightly") {
-      const verified = await verifyDownloadedNightlyFiles(paths);
-      downloadedUpdateFiles = verified;
+      setStatus("downloading", { ...state, downloadPhase: "verifying", progressPercent: 100, transfer: null });
+      await verifyDownloadedNightlyFiles(paths);
       downloadedUpdateAsset = nightlyAsset;
     }
-    setStatus("downloaded", { ...state, state: "downloaded", progressPercent: 100, transfer: null });
+    setStatus("downloaded", {
+      ...state,
+      state: "downloaded",
+      downloadPhase: null,
+      progressPercent: 100,
+      transfer: null,
+    });
   }
 
   function download(requestedChannel: string, version: string) {
@@ -596,6 +664,16 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
       history.checkedAt = Date.now();
       history.channel = channel();
       const found = offer as DesktopUpdateOffer | undefined;
+      partial = undefined;
+      if (
+        distribution === "nightly" &&
+        options.nightlyPartialDirectory &&
+        loaded.netSession &&
+        !loaded.netSession.protocol.isProtocolHandled("https")
+      ) {
+        partial = await NightlyPartial.open(options.nightlyPartialDirectory, found ? nightlyAsset : undefined);
+        if (activeGeneration !== generation) return;
+      }
       if (!found) {
         delete history.pending;
         options.saveHistory?.(history);
@@ -606,7 +684,13 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
       history.pending = key;
       if (manualRequest) history.reviewed = key;
       options.saveHistory?.(history);
-      state = { state: "available", currentVersion, channel: channel(), ...found };
+      state = {
+        state: "available",
+        currentVersion,
+        channel: channel(),
+        ...found,
+        ...(partial?.bytes ? { transfer: savedTransfer() } : {}),
+      };
       if (!manualRequest && autoInstall() && !dismissed() && history.reviewed !== key) {
         quietTransfer = distribution === "nightly" && state.urgency !== "important";
         await transfer(loaded);
@@ -631,14 +715,7 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
         return false;
       }
       verifyingFile = true;
-      await (
-        options.verifyNightlyFile ??
-        ((path, asset) =>
-          verifyNightlyUpdateFile(path, asset, platform, {
-            appId: options.appId ?? NIGHTLY_DESKTOP_APP_ID,
-            ...(options.currentExecutable ? { currentExecutable: options.currentExecutable } : {}),
-          }))
-      )(downloadedUpdateFiles[0] as string, pending.asset);
+      await verifyPackage(downloadedUpdateFiles[0] as string, pending.asset);
       validatedInstallVersion = pending.version;
       validatedInstallUntil = Date.now() + INSTALL_REVALIDATION_TTL;
       return true;

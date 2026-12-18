@@ -7329,6 +7329,8 @@ export const zhCN = {
   "set.desktop.updateMode": "更新方式",
   "updater.downloadHint": "下载期间可以继续工作。",
   "updater.downloadFailed": "下载失败，请重试。",
+  "updater.resumeDownload": "继续下载",
+  "updater.savedDownload": "已保留 {saved}，还需下载 {remaining}。",
   "updater.lastChecked": "上次检查于 {date}",
   "updater.newVersion": "发现新版本",
   "updater.transferring": "正在下载",

@@ -7591,6 +7591,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "set.desktop.updateMode": "更新方法",
   "updater.downloadHint": "ダウンロード中も作業を続けられます。",
   "updater.downloadFailed": "ダウンロードできませんでした。もう一度お試しください。",
+  "updater.resumeDownload": "ダウンロードを再開",
+  "updater.savedDownload": "{saved} を保存しました。残りは {remaining} です。",
   "updater.lastChecked": "最終確認 {date}",
   "updater.newVersion": "新しいバージョン",
   "updater.transferring": "ダウンロード中",

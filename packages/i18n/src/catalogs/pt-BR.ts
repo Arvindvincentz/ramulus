@@ -7668,6 +7668,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.desktop.updateMode": "Modo de atualização",
   "updater.downloadHint": "Continue trabalhando durante o download.",
   "updater.downloadFailed": "Falha no download. Tente novamente.",
+  "updater.resumeDownload": "Retomar download",
+  "updater.savedDownload": "{saved} salvos. Faltam {remaining} para baixar.",
   "updater.lastChecked": "Última verificação em {date}",
   "updater.newVersion": "Nova versão",
   "updater.transferring": "Baixando",

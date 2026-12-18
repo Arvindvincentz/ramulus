@@ -7231,6 +7231,8 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "set.desktop.updateMode": "更新方式",
   "updater.downloadHint": "下載期間可以繼續工作。",
   "updater.downloadFailed": "下載失敗，請重試。",
+  "updater.resumeDownload": "繼續下載",
+  "updater.savedDownload": "已保留 {saved}，還需下載 {remaining}。",
   "updater.lastChecked": "上次檢查於 {date}",
   "updater.newVersion": "有新版本",
   "updater.transferring": "正在下載",

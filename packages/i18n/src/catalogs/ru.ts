@@ -7497,6 +7497,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.desktop.updateMode": "Режим обновления",
   "updater.downloadHint": "Во время загрузки можно продолжать работу.",
   "updater.downloadFailed": "Не удалось скачать. Повторите попытку.",
+  "updater.resumeDownload": "Продолжить загрузку",
+  "updater.savedDownload": "Сохранено {saved}. Осталось скачать {remaining}.",
   "updater.lastChecked": "Последняя проверка {date}",
   "updater.newVersion": "Новая версия",
   "updater.transferring": "Загрузка",

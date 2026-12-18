@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
-import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
+import { type DesktopUpdateStatus, type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
@@ -122,6 +122,66 @@ function nightlyPlatform(
 }
 
 describe("Desktop Nightly update notice", () => {
+  it("keeps progress on reconnect and offers a fresh check after verification fails", async () => {
+    const fixture = nightlyPlatform();
+    const updater = fixture.platform.desktop.updater;
+    let publish: (status: DesktopUpdateStatus) => void = () => {};
+    updater.onStatus = (listener) => {
+      publish = listener;
+      return () => {};
+    };
+    const status = {
+      channel: "nightly",
+      currentVersion: "1.2.3-nightly.3",
+      availableVersion: "1.2.3-nightly.4",
+      state: "downloading",
+      progressPercent: 34,
+      downloadBytes: 194000000,
+    } as const;
+    render(<UpdateHarness locale="zh-CN" platform={fixture.platform} />);
+    act(() => publish({ ...status, downloadPhase: "retrying" }));
+    expect(screen.getByText("正在重新连接…")).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("34");
+    act(() => publish({ ...status, downloadPhase: "verifying", progressPercent: 100 }));
+    expect(screen.getByText("正在校验安装包")).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText("下载期间可以继续工作。")).toBeNull();
+    act(() => publish({ ...status, state: "available", downloadFailed: true, downloadFailure: "verification" }));
+    expect(screen.getByRole("alert").textContent).toContain("安装包校验失败");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
+    });
+    expect(fixture.check).toHaveBeenCalledOnce();
+    expect(fixture.download).not.toHaveBeenCalled();
+    act(() =>
+      publish({
+        ...status,
+        state: "available",
+        downloadFailed: true,
+        downloadFailure: "unavailable",
+        message: "此更新已不可用。",
+      }),
+    );
+    expect(screen.getByRole("alert").textContent).toContain("此更新已不可用");
+    expect(screen.getByRole("button", { name: "检查更新" })).toBeTruthy();
+    act(() => publish({ ...status, state: "available", downloadFailed: true, downloadFailure: "network" }));
+    expect(screen.getByText("网络连接异常")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+    });
+    expect(fixture.download).toHaveBeenCalledWith("nightly", status.availableVersion);
+    const restored = { ...status, state: "available", transfer: { transferred: 67108864, total: 194040386 } } as const;
+    act(() => publish({ ...restored, downloadFailed: true, downloadFailure: "network" }));
+    expect(screen.getByRole("alert").textContent).toBe("已保留 67.1 MB，还需下载 126.9 MB。");
+    act(() => publish(restored));
+    expect(screen.getByText("已保留 67.1 MB，还需下载 126.9 MB。")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "继续下载" }));
+    });
+    expect(fixture.download).toHaveBeenCalledTimes(2);
+    expect(fixture.download).toHaveBeenLastCalledWith("nightly", status.availableVersion);
+  });
+
   it("shows failed startup confirmation, links to the immutable SHA comparison, and permits manual recovery", async () => {
     const openExternal = vi.fn();
     const fixture = nightlyPlatform({ openExternal });

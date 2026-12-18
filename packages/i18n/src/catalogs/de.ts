@@ -7751,6 +7751,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.desktop.updateMode": "Aktualisierungsmodus",
   "updater.downloadHint": "Du kannst während des Downloads weiterarbeiten.",
   "updater.downloadFailed": "Download fehlgeschlagen. Versuche es erneut.",
+  "updater.resumeDownload": "Download fortsetzen",
+  "updater.savedDownload": "{saved} gespeichert, noch {remaining} herunterzuladen.",
   "updater.lastChecked": "Zuletzt geprüft am {date}",
   "updater.newVersion": "Neue Version",
   "updater.transferring": "Download läuft",

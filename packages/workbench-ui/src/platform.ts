@@ -173,6 +173,8 @@ export interface DesktopUpdateStatus {
   downloadBytes?: number;
   transfer?: { transferred: number; total: number; bytesPerSecond?: number } | null;
   downloadFailed?: boolean;
+  downloadPhase?: "retrying" | "verifying" | null;
+  downloadFailure?: "verification" | "network" | "unavailable" | null;
   /** The current release will install automatically only when Desktop actually quits. */
   installOnQuit?: boolean;
   message?: string | null;

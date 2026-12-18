@@ -7723,6 +7723,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.desktop.updateMode": "Modo de actualización",
   "updater.downloadHint": "Puedes seguir trabajando durante la descarga.",
   "updater.downloadFailed": "No se pudo descargar. Inténtalo de nuevo.",
+  "updater.resumeDownload": "Reanudar descarga",
+  "updater.savedDownload": "Se guardaron {saved}. Quedan {remaining} por descargar.",
   "updater.lastChecked": "Última comprobación el {date}",
   "updater.newVersion": "Nueva versión",
   "updater.transferring": "Descargando",

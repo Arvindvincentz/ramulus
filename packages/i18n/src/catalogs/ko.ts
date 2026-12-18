@@ -7479,6 +7479,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.desktop.updateMode": "업데이트 모드",
   "updater.downloadHint": "다운로드 중에도 작업을 계속할 수 있습니다.",
   "updater.downloadFailed": "다운로드하지 못했습니다. 다시 시도하세요.",
+  "updater.resumeDownload": "다운로드 재개",
+  "updater.savedDownload": "{saved} 저장됨. 다운로드할 용량이 {remaining} 남았습니다.",
   "updater.lastChecked": "마지막 확인 {date}",
   "updater.newVersion": "새 버전",
   "updater.transferring": "다운로드 중",

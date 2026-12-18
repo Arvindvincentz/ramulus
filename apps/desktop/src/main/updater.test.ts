@@ -1,6 +1,11 @@
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DesktopUpgradeAttempt } from "@ramulus/workbench-ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { NightlyDownloadError } from "./nightly-download.ts";
+import { NightlyPartial } from "./nightly-partial.ts";
 import { type NightlyManifest, type NightlyUpdateTarget, resolveNightlyUpdateTarget } from "./nightly-updates.ts";
 import { classifyDesktopUpgradeAttempt, desktopUpgradeAttemptFailed } from "./update-install.ts";
 import { createDesktopUpdaterController, type DesktopUpdateHistory } from "./updater.ts";
@@ -204,6 +209,7 @@ function setupNightly(
     arch?: string;
     isArm64Mac?: boolean;
     important?: boolean;
+    nightlyPartialDirectory?: string;
     history?: DesktopUpdateHistory;
   } = {},
 ) {
@@ -234,6 +240,7 @@ function setupNightly(
     isPackaged: true,
     hasUpdateFeed: true,
     distribution: "nightly",
+    ...(config.nightlyPartialDirectory ? { nightlyPartialDirectory: config.nightlyPartialDirectory } : {}),
     buildSha: "c".repeat(40),
     platform: "darwin",
     arch: config.arch ?? "arm64",
@@ -259,6 +266,28 @@ function setupNightly(
     saveHistory,
   };
 }
+
+it("offers saved progress in manual mode only while the updater can resume", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "nightly-offer-"));
+  const { backend, controller, asset } = setupNightly("manual", undefined, { nightlyPartialDirectory: directory });
+  const isProtocolHandled = vi.fn(() => false);
+  Object.assign(backend, { netSession: { protocol: { isProtocolHandled } } });
+  try {
+    const partial = await NightlyPartial.open(directory, asset);
+    await partial?.append(Buffer.alloc(512));
+    await partial?.flush();
+    expect(await controller.check()).toMatchObject({
+      state: "available",
+      transfer: { transferred: 512, total: asset.size },
+    });
+    isProtocolHandled.mockReturnValue(true);
+    expect((await controller.check()).transfer).toBeUndefined();
+    expect(backend.downloadUpdate).not.toHaveBeenCalled();
+  } finally {
+    controller.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 it("checks Nightly ten seconds after relaunch and polls every fifteen minutes", async () => {
   const { backend, controller } = setupNightly("notify", undefined, {
@@ -355,6 +384,47 @@ it.each([true, false])("keeps only important automatic downloads prominent (impo
   await vi.advanceTimersByTimeAsync(10_000);
   expect(notifications).toEqual([important]);
   expect(controller.status()).toMatchObject({ state: "downloaded", shouldNotify: true });
+});
+
+it.each(["network", "unavailable"] as const)("retains the Nightly download failure reason (%s)", async (kind) => {
+  const { controller, backend, manifest } = setupNightly("notify");
+  backend.downloadUpdate.mockRejectedValueOnce(new NightlyDownloadError(kind, "failed"));
+  await controller.check();
+  const failed = await controller.download("nightly", manifest.version);
+  expect(failed).toMatchObject({ state: "available", downloadFailure: kind, downloadFailed: true });
+  if (kind === "unavailable") expect(failed.message).toContain("no longer available");
+  controller.stop();
+});
+
+it("shows verification separately, evicts a rejected package and allows a fresh check", async () => {
+  const { controller, backend, verifyNightlyFile, manifest, asset } = setupNightly("notify");
+  const directory = await mkdtemp(join(tmpdir(), "nightly-rejected-"));
+  const file = join(directory, asset.name);
+  try {
+    await writeFile(file, "corrupt");
+    backend.downloadUpdate.mockResolvedValueOnce([file]);
+    const observed: unknown[] = [];
+    verifyNightlyFile.mockImplementationOnce(async () => {
+      observed.push(controller.status());
+      throw new Error("invalid signature");
+    });
+    await controller.check();
+    const failed = await controller.download("nightly", manifest.version);
+    expect(observed[0]).toMatchObject({ state: "downloading", downloadPhase: "verifying", transfer: null });
+    expect(failed).toMatchObject({ state: "available", downloadFailure: "verification", downloadFailed: true });
+    await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(controller.install()).toBe(false);
+    await controller.check();
+    expect(backend.downloadUpdate).toHaveBeenCalledOnce();
+    expect(await controller.download("nightly", manifest.version)).toMatchObject({
+      state: "downloaded",
+      downloadPhase: null,
+      downloadFailure: null,
+    });
+  } finally {
+    controller.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 it("keeps an offline package for retry but invalidates the previous install authorization", async () => {
