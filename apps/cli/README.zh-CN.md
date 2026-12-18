@@ -148,4 +148,8 @@ Agent 软件及账号/保险库命令适用于 `--host local`（通过回环 `Ra
 
 运行 `ramulus computer studio --workspace <id> --input request.json --json`。用 `ramulus schema computer studio --json` 离线查看请求结构。已知工程时使用 `{"action":"get","id":"<project-id>"}`。仅在需要查找工程时用 `list`。用 `import` 导入工作区相对路径的录屏，或用 `scan` 处理 `Video Studio/Inbox` 下的完成清单。[视频工作室技能](../../builtins/skills/ramulus-video-studio/SKILL.md) 包含剪辑和批处理示例。渲染需要 Host 能在 PATH 中找到 FFmpeg 和 FFprobe。返回 processing 表示已排队，请查看最终状态与警告后再使用导出文件。
 
+`get` 和 `list` 的 `--workspace` 也接受 `current` 或唯一匹配的 `branch:<名称>`。写入使用已绑定的工作区或明确的工作区 ID。文本默认显示摘要。当请求结构声明 `summaryVersion: 2` 时，用 `--json --output-version 2` 查询状态。`list` 返回 `data.items` 及同级的 `scope`、`total`、`truncated` 和 `omittedAttention`，默认最多展示十个工程，优先展示失败和待审核的工程。仅 `list` 支持 `--limit`。其他操作在 `data.projects` 中返回状态、时长、数量和可用的导出文件。`scan` 保留全部新导入工程的 ID 及 `data.scan` 统计。单独使用 `--json` 默认仍返回完整数据。剪辑前请用 `get` 加 `--full --json`，即使设置了 `RAMULUS_CLI_OUTPUT_VERSION=2` 也能获取素材、语音和完整时间线。
+
+操作只在 `--input` 中指定。多余的位置参数或重复的 `--input`、`--workspace`、`--host`、`--limit` 会在联系 Host 前被拒绝。摘要仅在工程状态为 `complete` 或 `review` 时显示导出路径。重新分析时，完整结果可能仍包含上次导出的文件，交付前请核对当前状态和版本。
+
 仅在用户要求剪辑或明确交办工作室任务时使用。只读 Agent 可查看工程。工作区内有写权限的 Agent 可导入、分析、保存和渲染获授权的素材。录制控制由本地操作员使用。Agent 不可设置 `agentId`。Companion 和受 Spec 范围限制的会话无法调用工作室。

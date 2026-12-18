@@ -118,6 +118,7 @@ it("pins handoff to the analyzed version, with no delegation from another agent"
   await request(input);
   await vi.waitFor(async () => expect((await store.get(project.id)).status).toBe("review"));
   expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0]?.[1].text).toContain(`'{"action":"get","id":"${project.id}"}' --full --json`);
   expect(send.mock.calls[0]?.[1]).toMatchObject({
     type: "agent.send",
     agentId: "editor",

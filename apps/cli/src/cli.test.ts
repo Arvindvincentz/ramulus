@@ -191,6 +191,9 @@ describe("Ramulus CLI framework, 4-level help, Pinned Agent Mode & anti-corrupti
     expect(schema.exitCode).toBe(EXIT_OK);
     const data = JSON.parse(schema.stdout).data;
     expect(data.command).toEqual("computer studio");
+    expect(data.summaryVersion).toBe(2);
+    expect(data.flags).toContainEqual(expect.objectContaining({ name: "limit" }));
+    expect(data.examples).toContainEqual(expect.stringContaining("--full --json"));
     expect(data.inputSchema.oneOf).toContainEqual(
       expect.objectContaining({
         properties: expect.objectContaining({ action: expect.objectContaining({ enum: ["save", "render"] }) }),
@@ -441,6 +444,152 @@ function makeSampleSession(overrides: Record<string, unknown> = {}) {
 }
 
 describe("ramulus computer CLI, Pinned Agent Mode & exit codes", () => {
+  it("keeps Studio timelines available for editing while summarizing status and scoped lists", async () => {
+    const project = {
+      id: "vs-demo",
+      workspaceId: "w-a",
+      version: 2,
+      title: "Demo",
+      status: "ready",
+      updatedAt: 1,
+      takes: [],
+      markers: [],
+      speech: [],
+      warnings: [],
+      timeline: {
+        fps: 30,
+        aspect: "16:9",
+        clips: [{ id: "clip", take: "take-1", startMs: 1000, endMs: 4000, rate: 2, caption: "PRIVATE" }],
+      },
+    };
+    const capabilities = { recording: false, microphone: false, camera: false, systemAudio: false, region: false };
+    const projects = [
+      project,
+      ...Array.from({ length: 9 }, (_, i) => ({ ...project, id: `vs-${i}` })),
+      { ...project, id: "vs-review", status: "review" },
+      { ...project, id: "vs-failed", status: "failed" },
+    ];
+    const requests: unknown[] = [];
+    const mock = await startMockComputerHost((req, path, _search, body) => {
+      requests.push([req.method, path, body]);
+      const { action } = body as { action: string };
+      return {
+        body: {
+          capabilities,
+          projects: action === "get" ? [project] : projects,
+          ...(action === "scan" ? { scan: { skipped: 2, failed: 1 } } : {}),
+        },
+      };
+    });
+    const env = {
+      RAMULUS_HOME: mock.home,
+      RAMULUS_HOST_URL: mock.baseUrl,
+      RAMULUS_WORKSPACE_ID: "w-a",
+      RAMULUS_LOCALE: "en",
+    };
+    const args = (action: string, ...flags: string[]) => [
+      "computer",
+      "studio",
+      "--input",
+      JSON.stringify(action === "get" ? { action, id: project.id } : { action }),
+      ...flags,
+    ];
+    const v2 = { ...env, RAMULUS_CLI_OUTPUT_VERSION: "2" };
+    const status = await runCli(args("get", "--workspace", "current", "--json"), v2);
+    expect(status.exitCode, status.stdout).toBe(EXIT_OK);
+    expect(requests).toEqual([["POST", "/api/workspaces/w-a/studio", { action: "get", id: project.id }]]);
+    expect(JSON.parse(status.stdout)).toMatchObject({
+      viewVersion: 2,
+      data: {
+        capabilities,
+        projects: [
+          {
+            workspaceId: "w-a",
+            id: project.id,
+            version: 2,
+            durationMs: 1500,
+            clipCount: 1,
+            takeCount: 0,
+          },
+        ],
+      },
+    });
+    expect(status.stdout).not.toMatch(/PRIVATE|timeline|speech|takes/);
+    expect((await runCli(args("get"), env)).stdout).toContain("vs-demo  v2  ready  1500 ms");
+    const original = await runCli(args("get", "--json"), env);
+    expect(JSON.parse(original.stdout).data).toEqual({ capabilities, projects: [project] });
+    for (const flags of [["--full"], ["--output-version", "1"]]) {
+      expect((await runCli(args("get", "--json", ...flags), v2)).stdout).toBe(original.stdout);
+    }
+    const list = await runCli(args("list", "--json", "--limit", "1", "--output-version", "2"), env);
+    expect(JSON.parse(list.stdout).data).toMatchObject({
+      scope: "w-a",
+      total: projects.length,
+      truncated: true,
+      omittedAttention: 1,
+      items: [{ id: "vs-review" }],
+    });
+    expect(JSON.parse((await runCli(args("list", "--json"), v2)).stdout).data.items).toHaveLength(10);
+    expect((await runCli(args("list", "--limit", "1", "-q"), env)).stdout).toBe("vs-review\n");
+    expect(JSON.parse((await runCli(args("list", "--json"), env)).stdout).data).toEqual({ capabilities, projects });
+    requests.length = 0;
+    for (const argv of [
+      args("list", "--limit", "0"),
+      args("get", "--limit", "1"),
+      args("scan", "--limit", "1"),
+      args("scan", "--workspace", "current"),
+      args("scan", "--workspace", "branch:main"),
+      args("scan", "--workspace", "w-b", "--workspace", "w-a"),
+      args("scan", "--host", "other", "--host", "local"),
+      args("get", "--input", '{"action":"scan"}'),
+      args("scan", "get"),
+      args("list", "--limit", "0", "--limit", "1"),
+    ]) {
+      expect((await runCli(argv, env)).exitCode).toBe(EXIT_USAGE);
+    }
+    expect(requests).toEqual([]);
+    const scan = await runCli(args("scan", "--json"), v2);
+    expect(JSON.parse(scan.stdout).data).toMatchObject({
+      scan: { skipped: 2, failed: 1 },
+      projects: projects.map(({ id }) => ({ id })),
+    });
+    expect(requests).toEqual([["POST", "/api/workspaces/w-a/studio", { action: "scan" }]]);
+  });
+
+  it("only presents settled exports in Studio summaries while full reads retain prior output metadata", async () => {
+    const outputs = { master: "demo/master.mp4", report: "demo/review.json" };
+    const projects = ["processing", "failed", "cancelled", "review", "complete"].map((status) => ({
+      id: `vs-${status}`,
+      workspaceId: "w-a",
+      version: 3,
+      title: "Demo",
+      status,
+      updatedAt: 1,
+      takes: [],
+      markers: [],
+      speech: [],
+      warnings: [],
+      timeline: { fps: 30, aspect: "16:9", clips: [] },
+      outputs,
+    }));
+    const mock = await startMockComputerHost((_req, _path, _search, body) => ({
+      body: {
+        projects: projects.filter((project) => project.id === (body as { id: string }).id),
+        capabilities: { recording: false, microphone: false, camera: false, systemAudio: false, region: false },
+      },
+    }));
+    const env = { RAMULUS_HOME: mock.home, RAMULUS_HOST_URL: mock.baseUrl, RAMULUS_WORKSPACE_ID: "w-a" };
+    for (const { id, status } of projects) {
+      const argv = ["computer", "studio", "--input", JSON.stringify({ action: "get", id })];
+      const settled = status === "complete" || status === "review";
+      const summary = await runCli([...argv, "--json", "--output-version", "2"], env);
+      expect(JSON.parse(summary.stdout).data.projects[0].outputs).toEqual(settled ? outputs : undefined);
+      expect((await runCli(argv, env)).stdout.includes(outputs.master)).toBe(settled);
+      const full = await runCli([...argv, "--full", "--json"], env);
+      expect(JSON.parse(full.stdout).data.projects[0].outputs).toEqual(outputs);
+    }
+  });
+
   it("executes computer subcommands via @ramulus/client with unified --json envelope and temp-file screenshots", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "ramulus-cli-files-"));
     tempDirs.push(tmp);

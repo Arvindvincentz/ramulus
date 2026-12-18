@@ -23,7 +23,10 @@ import {
   ComputerRecordingOptions,
   type ComputerSession,
   ComputerSessionMode,
+  type StudioProject,
   StudioRequest,
+  type StudioResult,
+  studioDuration,
 } from "@ramulus/core";
 import { z } from "zod";
 import {
@@ -46,8 +49,9 @@ import {
   EXIT_UNKNOWN,
   EXIT_USAGE,
 } from "../framework/envelope.ts";
-import { listing, preview } from "../framework/output.ts";
-import type { CommandRegistry, FlagDoc } from "../framework/registry.ts";
+import { listing, listLimit, preview } from "../framework/output.ts";
+import type { CommandOutcome, CommandRegistry, FlagDoc } from "../framework/registry.ts";
+import { selectWorkspace } from "../framework/workspace-selector.ts";
 import { cliLocale, cliText } from "../i18n.ts";
 import { terminalText } from "../terminal-text.ts";
 
@@ -638,19 +642,95 @@ function writePrivateScreenshot(
   return { ...rest, screenshotPath: filePath };
 }
 
+function studioRow(project: StudioProject) {
+  const { id, workspaceId, version, status, progress, updatedAt, error, warnings } = project;
+  return {
+    id,
+    workspaceId,
+    version,
+    status,
+    progress,
+    updatedAt,
+    error,
+    warnings,
+    title: preview(project.title),
+    takeCount: project.takes.length,
+    clipCount: project.timeline.clips.length,
+    durationMs: Math.round(studioDuration(project.timeline)),
+    attention: status === "failed" || status === "review" ? status : null,
+  };
+}
+
+function studioOutcome(
+  result: StudioResult,
+  action: StudioRequest["action"],
+  workspace: string,
+  parsed: ParsedArgs,
+  env: NodeJS.ProcessEnv,
+): CommandOutcome {
+  const { projects, capabilities, scan } = result;
+  if (action === "list") {
+    const list = listing(projects, parsed, env, workspace, studioRow, {
+      priority: (p) => (p.status === "failed" || p.status === "review" ? 0 : 1),
+      updated: (p) => p.updatedAt,
+      line: (p) => `${p.id}  v${p.version}  ${p.status}  ${p.title}`,
+    });
+    return { ...list, data: { ...result, projects: list.data } };
+  }
+  // A scan can create many projects. Never truncate the IDs returned by a write.
+  return {
+    data: result,
+    quietValue: () => projects.map((p) => p.id).join("\n"),
+    summary: () => {
+      const rows = projects.map((project) => ({
+        ...studioRow(project),
+        outputs: project.status === "complete" || project.status === "review" ? project.outputs : undefined,
+      }));
+      const lines = rows.map((p) =>
+        terminalText(
+          [
+            p.id,
+            `v${p.version}`,
+            p.status,
+            `${p.durationMs} ms`,
+            p.progress,
+            p.error,
+            ...p.warnings,
+            p.outputs?.master,
+            p.title,
+          ]
+            .filter(Boolean)
+            .join("  "),
+        ),
+      );
+      if (scan)
+        lines.unshift(
+          cliText(
+            `Imported ${rows.length} · Skipped ${scan.skipped} · Failed ${scan.failed}`,
+            `已导入 ${rows.length} · 跳过 ${scan.skipped} · 失败 ${scan.failed}`,
+            env,
+          ),
+        );
+      return { data: { projects: rows, capabilities, scan }, text: lines.join("\n") };
+    },
+  };
+}
+
 export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "studio",
+    view: "summary",
     inputSchema: StudioRequest,
     summary: cliText(
       "Video Studio edits and exports. Recording controls require a local operator.",
       "视频工作室剪辑和导出。录制控制仅供本地操作员使用。",
     ),
-    usage: "ramulus computer studio --input <json|file|-> [--workspace <id>] --json",
+    usage: "ramulus computer studio --input <json|file|-> [--workspace <id>] [--json] [--full]",
     examples: [
       "ramulus schema computer studio --json",
-      'ramulus computer studio --input \'{"action":"get","id":"<project-id>"}\' --json',
+      'ramulus computer studio --input \'{"action":"get","id":"vs-demo"}\' --json --output-version 2',
+      'ramulus computer studio --input \'{"action":"get","id":"vs-demo"}\' --full --json',
       "ramulus computer studio --input request.json --json",
     ],
     flags: [
@@ -659,21 +739,72 @@ export function registerComputerCommands(registry: CommandRegistry): void {
         type: "string",
         description: cliText("Studio request JSON, file or - for stdin", "Studio 请求 JSON、文件或 - 标准输入"),
       },
-      { name: "workspace", type: "string", description: cliText("Workspace ID", "工作区 ID") },
+      {
+        name: "workspace",
+        type: "string",
+        description: cliText(
+          "Workspace ID. Reads also accept current or branch:<name>.",
+          "工作区 ID。查询也支持 current 或 branch:<名称>。",
+        ),
+      },
+      {
+        name: "limit",
+        type: "integer",
+        description: cliText(
+          "List only. Summaries show up to 10 projects by default.",
+          "仅用于 list。摘要默认显示最多 10 个工程。",
+        ),
+      },
     ],
     mutating: true,
-    handler: async ({ parsed, env }) => {
+    handler: async ({ parsed, args, env }) => {
+      if (
+        args.length ||
+        ["input", "workspace", "host", "limit"].some((name) => (parsed.flags.get(name)?.length ?? 0) > 1)
+      )
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "studio_invalid_request",
+          message: cliText(
+            "Pass one Studio action in --input. Omit positional arguments and repeated options.",
+            "请用 --input 指定一个工作室操作，移除位置参数和重复选项。",
+            env,
+          ),
+        });
       const input = StudioRequest.safeParse(readJsonInput(parsed));
-      const ws = flagStr(parsed, "workspace") ?? env.RAMULUS_WORKSPACE_ID;
-      if (!input.success || !ws)
+      const explicit = flagStr(parsed, "workspace");
+      const selector = explicit ?? env.RAMULUS_WORKSPACE_ID;
+      if (!input.success || !selector)
         throw new CliError({
           exitCode: EXIT_USAGE,
           code: "studio_invalid_request",
           message: cliText("Provide a workspace and a valid Studio request", "请提供工作区和有效的 Studio 请求", env),
         });
+      const action = input.data.action;
+      if (listLimit(parsed) !== undefined && action !== "list")
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_limit",
+          message: cliText("Use --limit only with list.", "只有 list 支持 --limit。", env),
+        });
+      const read = action === "list" || action === "get";
+      if (!read && (selector === "current" || selector.startsWith("branch:")))
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_workspace",
+          message: cliText("Use a workspace ID for writes.", "写入时请指定工作区 ID。", env),
+        });
       const target = await resolveComputerTarget(parsed, env);
       try {
-        return { data: await runComputer(() => target.client.studio(ws, input.data)) };
+        if (!explicit && !target.local)
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "missing_workspace",
+            message: cliText("Select a workspace on the target Host.", "请指定目标 Host 上的工作区。", env),
+          });
+        const ws = read ? await runComputer(() => selectWorkspace(selector, target, env)) : selector;
+        const result = await runComputer(() => target.client.studio(ws, input.data));
+        return studioOutcome(result, action, ws, parsed, env);
       } finally {
         target.close();
       }
