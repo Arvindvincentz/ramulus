@@ -17,7 +17,12 @@ import { useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
 import { useReloadFeedback } from "../ui/ReloadButton.tsx";
-import { deleteWorktreeImmediately, deviceCapabilityReason, writeClipboardText } from "./actions.tsx";
+import {
+  deleteWorktreeImmediately,
+  deviceCapabilityReason,
+  toggleWorkspaceArchive,
+  writeClipboardText,
+} from "./actions.tsx";
 import { diffKey, wtDiffKey } from "./keys.ts";
 import { findWorktreeFamily, openWorkspaceFile } from "./model/file-navigation.ts";
 import {
@@ -537,16 +542,29 @@ export function WorktreeDiffView({
     });
     if (targetWorkspace && targetWorkspace.worktree && !targetWorkspace.primary) {
       const targetSource = api.host.directory?.sourceForWorkspace(targetWorkspace.id);
-      items.push(
-        { sep: true },
-        {
-          label: t("wt.remove.action"),
-          icon: "trash",
-          danger: true,
-          disabled: !live || deviceCapabilityReason(t, targetSource, "operate"),
-          run: () => void deleteWorktreeImmediately(api, targetWorkspace),
-        },
-      );
+      const disabled = !live || deviceCapabilityReason(t, targetSource, "operate");
+      items.push({ sep: true });
+      if (
+        prStatus.data?.pr?.state === "MERGED" &&
+        !targetWorkspace.archived &&
+        !targetWorkspace.unavailable &&
+        !targetWorkspace.role
+      ) {
+        items.push({
+          label: t("ws.archive"),
+          sub: t("ws.archiveSub"),
+          icon: "archive",
+          disabled,
+          run: () => void toggleWorkspaceArchive(api, targetWorkspace),
+        });
+      }
+      items.push({
+        label: t("wt.remove.action"),
+        icon: "trash",
+        danger: true,
+        disabled,
+        run: () => void deleteWorktreeImmediately(api, targetWorkspace),
+      });
     }
     if (items.length > 0) api.overlays.menu(anchor, items, { align: "end" });
   };

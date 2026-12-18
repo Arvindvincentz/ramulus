@@ -129,6 +129,19 @@ async function startMockDiscoveryServer() {
 }
 
 describe("CLI worktree auto-discovery commands", () => {
+  it("links and clears a worktree without sending a prompt or transferring the session", async () => {
+    const mock = await startMockDiscoveryServer();
+    const env = { RAMULUS_HOST_URL: mock.baseUrl, RAMULUS_HOME: mock.home };
+    const args = ["worktree", "link", "w-topic"];
+    expect((await runCli([...args, "--agent", "a-source", "--json"], env)).exitCode).toBe(EXIT_OK);
+    expect((await runCli([...args, "--clear", "--json"], env)).exitCode).toBe(EXIT_OK);
+    expect((await runCli([...args, "--agent", "a-source", "--clear"], env)).exitCode).not.toBe(EXIT_OK);
+    expect(mock.commands).toMatchObject([
+      { type: "worktree.linkAgent", workspaceId: "w-topic", agentId: "a-source" },
+      { type: "worktree.linkAgent", workspaceId: "w-topic", agentId: null },
+    ]);
+  });
+
   it("runs worktree discover, unified Host discovery-config, and adopt-batch --all-discovered", async () => {
     const mock = await startMockDiscoveryServer();
     const env = { RAMULUS_HOST_URL: mock.baseUrl, RAMULUS_HOME: mock.home };

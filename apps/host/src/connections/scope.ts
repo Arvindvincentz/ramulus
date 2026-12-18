@@ -194,6 +194,13 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
   if (cmd.type === "workspace.move") {
     return visibleWorkspace(host, grant, cmd.workspaceId) && visibleProject(host, grant, cmd.projectId);
   }
+  if (cmd.type === "worktree.linkAgent") {
+    return (
+      has("operate") &&
+      usableWorkspace(host, grant, cmd.workspaceId) &&
+      (cmd.agentId === null || visibleAgent(host, grant, cmd.agentId))
+    );
+  }
   if (cmd.type === "worktree.create") {
     const allowedViaOperate = has("operate");
     const allowedViaPeerDispatch = cmd.path === null && allowsPeerDispatchWorkspace(host, grant, cmd.sourceWorkspaceId);

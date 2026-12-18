@@ -10,6 +10,7 @@ import {
 } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "./application/commands.ts";
+import { worktreeAddInput } from "./application/worktree-links.ts";
 import type { HostConfig } from "./config.ts";
 import { allowsCommand, scopeSnapshot, visibleEvent } from "./connections/scope.ts";
 import { createHost } from "./host.ts";
@@ -129,6 +130,167 @@ describe("readGitWorktreesFast (zero-subprocess metadata reader)", () => {
 });
 
 describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persistence & access boundaries", () => {
+  it("recognizes explicit Git creation inputs and skips unresolved destinations", () => {
+    expect(
+      worktreeAddInput({
+        command: `/bin/zsh -lc 'export V=/tmp P="$V/demo";git worktree add --no-track --quiet -b feat/demo "$P/source" origin/main'`,
+      }),
+    ).toEqual({ branch: "feat/demo", path: "/tmp/demo/source" });
+    expect(worktreeAddInput({ command: "echo git worktree add -b feat/demo /tmp/demo" })).toBeNull();
+    expect(worktreeAddInput({ command: 'git worktree add -b feat/demo "$UNKNOWN/path"' })).toBeNull();
+    expect(worktreeAddInput({ command: "cat <<EOF\ngit worktree add -b feat/demo /tmp/demo\nEOF" })).toBeNull();
+    expect(worktreeAddInput({ command: 'echo "sample;\ngit worktree add -b feat/demo /tmp/demo\n"' })).toBeNull();
+    expect(worktreeAddInput({ command: `P=/dir;${'P="$P$P";'.repeat(40)}git worktree add -b demo "$P"` })).toBeNull();
+    expect(
+      worktreeAddInput({
+        command: `/bin/zsh -lc 'set -o pipefail;umask 077\nexport PATH="/bin:$PATH" V=/tmp\nexport P="$V/example"; git worktree add -b feat/demo "$P/source" origin/main; git status'`,
+      }),
+    ).toEqual({ branch: "feat/demo", path: "/tmp/example/source" });
+  });
+
+  it("links verified Git creations across adoption and restart and respects manual unlink", async () => {
+    const { root, repoDir } = createTempGitRepo();
+    const config = makeHostConfig();
+    const { host, close } = await openTestHost(config);
+    host.worktreeDiscovery.updateSettings({ ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS, mode: "suggest" });
+    const added = await executeCommand(host, {
+      type: "workspace.add",
+      commandId: "add-base",
+      projectId: null,
+      path: repoDir,
+      name: "base",
+    });
+    const workspaceId = added.result!.workspaceId!;
+    const created = await executeCommand(host, {
+      type: "agent.create",
+      commandId: "start-agent",
+      workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "full",
+      parentId: null,
+      text: "Start",
+      mentions: [],
+    });
+    const agentId = created.result!.agentId!;
+    const turnId = host.repo.turns(agentId)[0]!.id;
+    const path = join(root, "linked checkout");
+    const createdAt = Date.now();
+    git(repoDir, ["worktree", "add", "-b", "feat/link", path]);
+    const item = {
+      kind: "tool_call" as const,
+      id: "tool-link",
+      callId: "call-link",
+      agentId,
+      turnId,
+      order: 20,
+      createdAt,
+      toolKind: "execute" as const,
+      status: "completed" as const,
+      exitCode: 0,
+      completedAt: Date.now(),
+      input: { command: `git worktree add -b feat/link "${path}"` },
+      output: "",
+      title: "Git",
+      locations: [],
+      diffs: [],
+    };
+    host.repo.write(() => host.repo.saveItem(item));
+    const adopted = await executeCommand(host, {
+      type: "worktree.adopt",
+      commandId: "adopt",
+      sourceWorkspaceId: workspaceId,
+      projectId: null,
+      path,
+      name: null,
+    });
+    const target = adopted.result!.workspaceId!;
+    expect(host.repo.workspace(target)).toMatchObject({ linkedAgentId: agentId, createdByAgentId: null });
+    expect(host.repo.agent(agentId)?.workspaceId).toBe(workspaceId);
+    await close();
+    const { host: reopened } = await openTestHost(config);
+    expect(reopened.repo.workspace(target)?.linkedAgentId).toBe(agentId);
+    const link = (commandId: string, id: string | null, tree = target) =>
+      executeCommand(reopened, { type: "worktree.linkAgent", commandId, workspaceId: tree, agentId: id });
+    expect((await link("unlink", null)).status).toBe("accepted");
+    reopened.repo.write(() => reopened.repo.saveItem(item));
+    expect(reopened.repo.workspace(target)?.linkedAgentId).toBeNull();
+    expect((await link("bad", agentId, workspaceId)).status).toBe("rejected");
+    expect((await link("relink", agentId)).status).toBe("accepted");
+    expect(reopened.repo.workspace(target)?.linkedAgentId).toBe(agentId);
+    const second = join(root, "late");
+    const started = Date.now();
+    git(repoDir, ["worktree", "add", "-b", "feat/late", second]);
+    const late = await executeCommand(reopened, {
+      type: "worktree.adopt",
+      commandId: "adopt-late",
+      sourceWorkspaceId: workspaceId,
+      projectId: null,
+      path: second,
+      name: null,
+    });
+    const lateId = late.result!.workspaceId!;
+    const report = (id: string, destination: string, exitCode: number) =>
+      reopened.repo.write(() =>
+        reopened.repo.saveItem({
+          ...item,
+          id,
+          callId: id,
+          createdAt: started,
+          completedAt: Date.now(),
+          input: { command: `git worktree add -b feat/late "${destination}"` },
+          exitCode,
+        }),
+      );
+    report("failed", second, 1);
+    report("different-path", `${second}-other`, 0);
+    expect(reopened.repo.workspace(lateId)?.linkedAgentId).toBeNull();
+    report("late-command", second, 0);
+    expect(reopened.repo.workspace(lateId)?.linkedAgentId).toBe(agentId);
+    const ambiguous = join(root, "ambiguous");
+    const another = await executeCommand(reopened, {
+      type: "agent.create",
+      commandId: "another-agent",
+      workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "full",
+      parentId: null,
+      text: "Review",
+      mentions: [],
+    });
+    const before = Date.now();
+    git(repoDir, ["worktree", "add", "-b", "feat/ambiguous", ambiguous]);
+    for (const claimant of [agentId, another.result!.agentId!]) {
+      reopened.repo.write(() =>
+        reopened.repo.saveItem({
+          ...item,
+          id: `claim-${claimant}`,
+          callId: `claim-${claimant}`,
+          agentId: claimant,
+          turnId: reopened.repo.turns(claimant)[0]!.id,
+          createdAt: before,
+          completedAt: Date.now(),
+          input: { command: `git worktree add -b feat/ambiguous "${ambiguous}"` },
+        }),
+      );
+    }
+    const conflict = await executeCommand(reopened, {
+      type: "worktree.adopt",
+      commandId: "adopt-ambiguous",
+      sourceWorkspaceId: workspaceId,
+      projectId: null,
+      path: ambiguous,
+      name: null,
+    });
+    expect(reopened.repo.workspace(conflict.result!.workspaceId!)?.linkedAgentId).toBeNull();
+    reopened.repo.write(() => reopened.repo.deleteWorkspace(workspaceId));
+    expect(reopened.repo.workspace(lateId)?.linkedAgentId).toBeNull();
+    expect(reopened.repo.workspace(target)?.linkedAgentId).toBeNull();
+  });
+
   it("automatically adds external branch and detached worktrees with no saved settings", async () => {
     const { root, repoDir } = createTempGitRepo();
     const { host } = await openTestHost(makeHostConfig());
@@ -437,6 +599,10 @@ describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persist
 
     expect(allowsCommand(host, readOnlyGrant, batchCmd)).toBe(false);
     expect(allowsCommand(host, operateGrant, batchCmd)).toBe(true);
+    const unlink = { type: "worktree.linkAgent" as const, commandId: "unlink", workspaceId: ws1, agentId: null };
+    expect(allowsCommand(host, readOnlyGrant, unlink)).toBe(false);
+    expect(allowsCommand(host, operateGrant, unlink)).toBe(true);
+    expect(allowsCommand(host, operateGrant, { ...unlink, agentId: "unknown-agent" })).toBe(false);
     // Out-of-scope project2 is blocked even with operate capability
     expect(allowsCommand(host, operateGrant, { ...batchCmd, projectId: project2 })).toBe(false);
 

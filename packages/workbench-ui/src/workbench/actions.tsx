@@ -8,6 +8,7 @@ import {
   type BrowserSession,
   type ComputerSession,
   type ContextCarryPreset,
+  canLinkWorktreeAgent,
   type DeviceCapability,
   type ExecutorInfo,
   extractGenuiDirectives,
@@ -1484,6 +1485,28 @@ export function workspaceMenuItems(api: ShellApi, w: Workspace): MenuItem[] {
       : [];
 
   const isDerivedWorktree = Boolean(w.worktree && !w.primary);
+  const linkItems: MenuItem[] = [];
+  if (isDerivedWorktree && !w.archived && !w.unavailable) {
+    const homes = new Map(hostState.workspaces.map((home) => [home.id, home]));
+    const link = async (agentId: string | null) => {
+      const result = await runCommand(api.host, "worktree.linkAgent", { workspaceId: w.id, agentId });
+      if (result.error) api.overlays.toast(result.error, { kind: "err" });
+    };
+    const candidates = hostState.agents
+      .filter((agent) => canLinkWorktreeAgent(w, agent, homes.get(agent.workspaceId)))
+      .sort((left, right) => right.updatedAt - left.updatedAt);
+    if (w.linkedAgentId) {
+      linkItems.push({ label: t("wt.owner.unlink"), icon: "reset", run: () => void link(null) });
+    }
+    for (const agent of candidates) {
+      linkItems.push({
+        label: agent.title,
+        sub: homes.get(agent.workspaceId)?.name ?? "",
+        checked: agent.id === w.linkedAgentId,
+        run: () => void link(agent.id),
+      });
+    }
+  }
   const archiveRow: MenuItem | null = !w.role
     ? {
         label: w.archived ? t("ws.restore") : t("ws.archive"),
@@ -1576,6 +1599,17 @@ export function workspaceMenuItems(api: ShellApi, w: Workspace): MenuItem[] {
         void import("../computer/ComputerWizard.tsx").then((m) => m.openComputerWizard(api, { workspaceId: w.id })),
     },
     { sep: true },
+    ...(linkItems.length
+      ? [
+          {
+            label: t("wt.owner.link"),
+            icon: "link" as const,
+            disabled: noWorktreesCap,
+            submenu: linkItems,
+            sub: t("wt.owner.linkHint"),
+          },
+        ]
+      : []),
     ...entityCopyItems(api, { kind: "workspace", workspaceId: w.id }),
     {
       label: t("ws.copyPath"),

@@ -54,6 +54,39 @@ function makeAgent(overrides: Partial<Agent> & Pick<Agent, "id" | "title">): Age
 }
 
 describe("agent-ownership index", () => {
+  it("shows explicit sibling links without duplicating a conversation or changing its checkout", () => {
+    const git = {
+      repoKey: "1".repeat(16),
+      gitCommonDir: "/repo/.git",
+      primaryPath: "/repo",
+      headCommit: null,
+      detached: false,
+    };
+    const home = makeWs({ id: "w-main", name: "Home", git, primary: true });
+    const agent = makeAgent({ id: "owner", title: "Review" });
+    const child = makeAgent({ id: "sub", title: "Child", parentId: agent.id });
+    const older = makeWs({ id: "older", name: "One", git, worktree: true, linkedAgentId: agent.id });
+    const newer = { ...older, id: "newer", createdAt: 200 };
+    const created = { ...older, id: "created", createdAt: 300, linkedAgentId: null, createdByAgentId: agent.id };
+    const agents = [child, agent];
+    const workspaces = [home, older, newer, created];
+    const index = buildAgentOwnershipIndex({ agents, workspaces, t: mockT });
+    expect(index.relatedWorktreesByAgent.get(agent.id)).toEqual([older, newer, created]);
+    expect(index.worktreeInfo.get(older.id)?.linkedAgent).toBe(agent);
+    expect(index.worktreeInfo.get(older.id)?.creatorAgent).toBeNull();
+    expect(sidebarAgentWorktrees(agents, workspaces)).toEqual(
+      new Map([
+        [agent.id, newer.id],
+        [child.id, newer.id],
+      ]),
+    );
+    expect(sidebarAgentWorktrees(agents, [home, older, { ...newer, archived: true }]).get(agent.id)).toBe(older.id);
+    expect(sidebarAgentWorktrees(agents, [home, { ...older, linkedAgentId: null }]).size).toBe(0);
+    const unrelated = { ...older, git: { ...git, repoKey: "2".repeat(16) } };
+    expect(sidebarAgentWorktrees(agents, [home, unrelated]).size).toBe(0);
+    expect(agent.workspaceId).toBe(home.id);
+  });
+
   it("places the intact conversation tree under its latest worktree and falls back when it disappears", () => {
     const home = makeWs({ id: "home", name: "Main", primary: true });
     const creator = makeAgent({ id: "a", workspaceId: home.id, title: "Creator" });

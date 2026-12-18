@@ -254,6 +254,7 @@ export const Command = z
       copyIgnoredFiles: z.array(z.string().trim().min(1).max(512)).max(64).optional(),
       runNow: z.boolean().default(true).optional(),
     }),
+    cmd("worktree.linkAgent", { workspaceId: Id, agentId: Id.nullable() }),
     cmd("worktree.adopt", {
       sourceWorkspaceId: Id,
       path: z.string().trim().min(1).max(4096),

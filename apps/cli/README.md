@@ -17,6 +17,8 @@ Use text for quick checks and `--full` for details. Scripts keep the original `-
 
 Keep the original command ID after a write. Never repeat a write to change its output format. See [following a task](../../docs/site/en/guides/orchestration.md) for the different IDs.
 
+Use `ramulus worktree link <workspaceId> --agent <agentId>` to associate a session with another checkout of the same project and repository. Use `ramulus worktree link <workspaceId> --clear` to remove the link. The session keeps its working directory.
+
 ### Compatibility notes
 
 Use `ramulus commands agent --json` to check available views. In a bound session, `ramulus agent delegate "Review the changes" --permission-mode read-only --wait` inherits the workspace and parent. Pass `--executor` when there is no parent. If a Suite requires a role, include `--profile`. Inline waiting requires a version that advertises it. For scripts, `--output-version 1` overrides a process-wide summary preference. Use `-q` for IDs on supported lists. Check the scope before using those IDs in a pipeline.

@@ -112,7 +112,7 @@ import { openWorkspaceIdentityDialog } from "../workbench/IdentityPickerDialog.t
 import { agentKey, keyArg, keyType, termKey } from "../workbench/keys.ts";
 import { useAgentLabel } from "../workbench/labels.ts";
 import { NewAgentDraft } from "../workbench/lazy-surfaces.ts";
-import { summarizeOwnedSessions } from "../workbench/model/agent-ownership.ts";
+import { sidebarAgentWorktrees, summarizeOwnedSessions } from "../workbench/model/agent-ownership.ts";
 import { localizePermissionOption } from "../workbench/model/approval-guidance.ts";
 import { sameCrumbName } from "../workbench/model/crumb.ts";
 import {
@@ -304,15 +304,17 @@ function MobileScopeSheet({ close, mode = "scope" }: { close: () => void; mode?:
 
   const agentCountByWs = useMemo(() => {
     const map = new Map<string, { total: number; att: number }>();
+    const displayWorktrees = sidebarAgentWorktrees(agents, workspaces);
     for (const a of agents) {
       if (a.archived) continue;
-      const cur = map.get(a.workspaceId) ?? { total: 0, att: 0 };
+      const displayId = displayWorktrees.get(a.id) ?? a.workspaceId;
+      const cur = map.get(displayId) ?? { total: 0, att: 0 };
       cur.total += 1;
       if (a.attention !== null) cur.att += 1;
-      map.set(a.workspaceId, cur);
+      map.set(displayId, cur);
     }
     return map;
-  }, [agents]);
+  }, [agents, workspaces]);
 
   const totalAgents = useMemo(() => {
     const allowed = new Set(activeWorkspaces.map((w) => w.id));
@@ -2728,13 +2730,14 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
     );
   }, [projects, workspaces, sidebarOrder.projects, sidebarOrder.workspaces]);
 
+  const displayWorktrees = useMemo(() => sidebarAgentWorktrees(agents, workspaces), [agents, workspaces]);
   const attentionWsIds = useMemo(() => {
     const set = new Set<string>();
     for (const a of agents) {
-      if (!a.archived && agentStatusFilter(a) === "needs") set.add(a.workspaceId);
+      if (!a.archived && agentStatusFilter(a) === "needs") set.add(displayWorktrees.get(a.id) ?? a.workspaceId);
     }
     return set;
-  }, [agents]);
+  }, [agents, displayWorktrees]);
 
   const scopedAgents = useMemo(() => {
     const allowedWs = new Set(
@@ -2742,8 +2745,8 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
         .filter((w) => !w.archived && w.role !== "companion" && (mobileScopeAll || w.id === activeWsId))
         .map((w) => w.id),
     );
-    return agents.filter((a) => allowedWs.has(a.workspaceId));
-  }, [agents, workspaces, mobileScopeAll, activeWsId]);
+    return agents.filter((a) => allowedWs.has(displayWorktrees.get(a.id) ?? a.workspaceId));
+  }, [agents, workspaces, mobileScopeAll, activeWsId, displayWorktrees]);
 
   const { timestamps: recentTimestamps, flush: flushRecentSort } = useSettledRecentTimestamps(
     scopedAgents,
@@ -2753,8 +2756,8 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
   const allAgentsById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
   const idx = useMemo(
-    () => indexAgents(scopedAgents, sort, sidebarOrder.agents, recentTimestamps, assignments),
-    [scopedAgents, sort, sidebarOrder.agents, recentTimestamps, assignments],
+    () => indexAgents(scopedAgents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees),
+    [scopedAgents, sort, sidebarOrder.agents, recentTimestamps, assignments, displayWorktrees],
   );
   const rootAgents = useMemo(() => {
     const entries = [...idx.roots.entries()];
@@ -3127,7 +3130,7 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
                   </div>
                   <div className="mob-card-list">
                     {visible.map((agent) => {
-                      const ws = wsById.get(agent.workspaceId);
+                      const ws = wsById.get(displayWorktrees.get(agent.id) ?? agent.workspaceId);
                       const proj = ws ? projById.get(ws.projectId) : undefined;
                       const wsSource = ws ? api.host.directory?.sourceForWorkspace(ws.id) : undefined;
                       const wsConn = ws

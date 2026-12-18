@@ -2951,10 +2951,12 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         emit({ type: "workspace.upserted", workspace: clone(w) });
         return { workspaceId: id, projectId: project.id };
       }
+      case "worktree.linkAgent":
       case "workspace.rename":
       case "workspace.move":
       case "workspace.archive": {
         const w = { ...workspaceOf(cmd.workspaceId) };
+        if (cmd.type === "worktree.linkAgent") w.linkedAgentId = cmd.agentId;
         if (cmd.type === "workspace.rename") w.name = cmd.name.trim();
         if (cmd.type === "workspace.move") w.projectId = projectOf(cmd.projectId).id;
         if (cmd.type === "workspace.archive") {

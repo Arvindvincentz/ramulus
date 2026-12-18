@@ -234,6 +234,7 @@ interface WorkspaceRow {
   role: string | null;
   origin_workspace_id: string | null;
   created_by_agent_id?: string | null;
+  linked_agent_id?: string | null;
   base_ref: string | null;
   avatar: string | null;
   worktree_bootstrap?: string | null;
@@ -1119,6 +1120,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       role: (r.role as Workspace["role"]) ?? null,
       originWorkspaceId: r.origin_workspace_id ?? null,
       createdByAgentId: r.created_by_agent_id ?? null,
+      linkedAgentId: r.linked_agent_id ?? null,
       baseRef: r.base_ref ?? null,
       avatar: parseStoredAvatar(r.avatar),
       ...(worktreeBootstrap ? { worktreeBootstrap } : {}),
@@ -1159,13 +1161,14 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
           string | null,
           string | null,
           string | null,
+          string | null,
           number,
           number,
         ]
       >(
-        `INSERT INTO workspaces (id, project_id, host_id, name, path, role, origin_workspace_id, created_by_agent_id, base_ref, avatar, worktree_bootstrap, archived, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, name = excluded.name, origin_workspace_id = excluded.origin_workspace_id, created_by_agent_id = excluded.created_by_agent_id, base_ref = excluded.base_ref, avatar = excluded.avatar, worktree_bootstrap = excluded.worktree_bootstrap, archived = excluded.archived`,
+        `INSERT INTO workspaces (id, project_id, host_id, name, path, role, origin_workspace_id, created_by_agent_id, linked_agent_id, base_ref, avatar, worktree_bootstrap, archived, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, name = excluded.name, origin_workspace_id = excluded.origin_workspace_id, created_by_agent_id = excluded.created_by_agent_id, linked_agent_id = excluded.linked_agent_id, base_ref = excluded.base_ref, avatar = excluded.avatar, worktree_bootstrap = excluded.worktree_bootstrap, archived = excluded.archived`,
       )
       .run(
         w.id,
@@ -1176,6 +1179,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         w.role,
         w.originWorkspaceId ?? null,
         w.createdByAgentId ?? null,
+        w.linkedAgentId ?? null,
         w.baseRef ?? null,
         avatarJson,
         bootstrapJson,
@@ -1193,6 +1197,15 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
   } {
     const agentRows = this.db.stmt<[string], { id: string }>("SELECT id FROM agents WHERE workspace_id = ?").all(id);
     const deletedAgentIds = agentRows.map((r) => r.id);
+    const linked = this.db
+      .stmt<[string], { id: string }>(
+        "SELECT id FROM workspaces WHERE linked_agent_id IN (SELECT id FROM agents WHERE workspace_id = ?)",
+      )
+      .all(id);
+    for (const row of linked) {
+      const workspace = this.workspace(row.id);
+      if (workspace) this.saveWorkspace({ ...workspace, linkedAgentId: null });
+    }
     const scheduleRows = this.db
       .stmt<[string], { id: string }>("SELECT id FROM schedules WHERE workspace_id = ?")
       .all(id);

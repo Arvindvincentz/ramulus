@@ -17,6 +17,8 @@ ramulus agent delegate --help --full
 
 执行写操作后保存原命令 ID。不要为了改变输出格式重复写入。查阅[任务跟踪](../../docs/site/zh-CN/guides/orchestration.md)了解不同 ID 的用途。
 
+用 `ramulus worktree link <workspaceId> --agent <agentId>` 将已有会话关联到同一项目、同一仓库的另一棵工作树。用 `ramulus worktree link <workspaceId> --clear` 解除关联。会话仍在原目录运行。
+
 ### 兼容说明
 
 用 `ramulus commands agent --json` 查询当前版本支持哪些视图。在已绑定的会话中，`ramulus agent delegate "检查本次改动" --permission-mode read-only --wait` 可继承工作区和父 Agent。没有父 Agent 时需指定 `--executor`。套件要求角色时加上 `--profile`，并确认当前版本支持内联等待。脚本可用 `--output-version 1` 覆盖进程级摘要偏好。支持的列表可用 `-q` 取得 ID，接入管道前请核对范围。

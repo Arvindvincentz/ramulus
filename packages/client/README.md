@@ -6,6 +6,8 @@
 
 For a manual project write, call `libraryAgentFilesPreviewBlock` with the workspace, file and executor. Submit the returned version to `libraryAgentFilesWriteBlock`. On HTTP 409, reload the preview for another review. A Host without the preview endpoint requires an upgrade for this workflow.
 
+The Host directory scopes `linkedAgentId` in workspace and worktree lists. For `worktree.linkAgent`, it converts the workspace and Agent identifiers to the destination Host’s local IDs. Older Hosts can omit the field.
+
 The Host directory routes Library commands by the owning entries, including the nested lists in `library.editBatch` and `library.removeBatch`. It translates revision keys and rejects mixed ownership before dispatch. Optimistic projections are reconciled from Host events and receipts.
 
 Call `libraryProjectMcpPreview` with a supported executor and up to 200 saved entry revisions. The owning Host returns a safe snippet, destination, variable names and skipped entries. Call `libraryInstructionSetPreview` before `library.switchInstructionSet`. Treat a rejected version as a request for fresh review. These preview reads never apply changes.

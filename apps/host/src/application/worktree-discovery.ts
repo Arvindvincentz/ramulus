@@ -21,6 +21,7 @@ import {
 import { newId } from "../util/ids.ts";
 import { CommandError } from "./command-error.ts";
 import type { CommandStore, FastWorktreeScanResult, WorkspaceDirectory, WorktreeFastScanner } from "./ports.ts";
+import { WorktreeLinks } from "./worktree-links.ts";
 
 export interface WorktreeDiscoveryServiceOptions {
   repo: CommandStore;
@@ -111,6 +112,7 @@ export class WorktreeDiscoveryService {
   private readonly lastSignatureByProject = new Map<string, string>();
   private readonly lastMetaByProject = new Map<string, { sig: string; scannedAt: number; scanDurationMs: number }>();
   private started = false;
+  private unsubscribeLinks?: () => void;
   private closed = false;
 
   constructor(options: WorktreeDiscoveryServiceOptions) {
@@ -131,6 +133,11 @@ export class WorktreeDiscoveryService {
   start(): void {
     if (this.closed || this.started) return;
     this.started = true;
+    const links = new WorktreeLinks(this.repo, this.now);
+    this.unsubscribeLinks = this.repo.subscribe((event) => {
+      if (event.type === "item.upserted") links.observe(event.item);
+      if (event.type === "workspace.upserted") links.tryLink(event.workspace);
+    });
     this.reconcileWatchers();
     const settings = this.repo.worktreeDiscoverySettings();
     if (settings.mode === "auto") {
@@ -140,6 +147,7 @@ export class WorktreeDiscoveryService {
 
   close(): void {
     this.closed = true;
+    this.unsubscribeLinks?.();
     for (const entry of [...this.watchers.values()]) {
       this.disposeWatchEntry(entry);
     }

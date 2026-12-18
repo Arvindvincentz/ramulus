@@ -2431,6 +2431,28 @@ describe("SQLite automatic forward migrations", () => {
     }
   }, 30_000);
 
+  it("upgrades v33 workspace creators without fabricating links", () => {
+    const dbPath = join(makeTempDir("ramulus-links-"), "host.db");
+    const old = openDb(dbPath, { targetVersion: 33 });
+    old.exec(`
+      ALTER TABLE workspaces DROP COLUMN linked_agent_id;
+      INSERT INTO projects (id, name, personal, created_at) VALUES ('p1', 'Project', 0, 1);
+      INSERT INTO workspaces (id, project_id, host_id, name, path, created_by_agent_id, archived, created_at)
+      VALUES ('w1', 'p1', 'h1', 'Feature', '/repo', 'creator', 0, 2);
+    `);
+    old.close();
+    const db = openDb(dbPath);
+    try {
+      expect(db.prepare("SELECT created_by_agent_id, linked_agent_id FROM workspaces WHERE id = 'w1'").get()).toEqual({
+        created_by_agent_id: "creator",
+        linked_agent_id: null,
+      });
+      expect(listAppliedMigrations(db).some((step) => step.version === 34 && step.backupPath)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
   it("migrates a v26 database to v27 adding workspaces.created_by_agent_id while preserving existing rows", () => {
     const dir = makeTempDir("ramulus-mig-v26-v27-");
     const dbPath = join(dir, "host.db");

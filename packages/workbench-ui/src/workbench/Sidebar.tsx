@@ -2251,9 +2251,9 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                       const hasMountedInWs = (mountedCountByWs.get(ws.id) ?? 0) > 0;
                       const wtOwner = ws.worktree && !ws.primary ? ownership.worktreeInfo.get(ws.id) : undefined;
                       const wtOwnerTip = formatWorktreeOwnershipTooltip(wtOwner, t);
-                      const creator = wtOwner?.creatorAgent;
+                      const creator = wtOwner?.linkedAgent ?? wtOwner?.creatorAgent;
                       const creatorTip = creator
-                        ? `${formatWorktreeCreator(creator, t)} · ${t("orch.openAgent")}`
+                        ? `${wtOwner?.linkedAgent ? t("wt.owner.linked", { name: creator.title }) : formatWorktreeCreator(creator, t)} · ${t("orch.openAgent")}`
                         : undefined;
                       const creatorShortcut = creator ? (
                         <button

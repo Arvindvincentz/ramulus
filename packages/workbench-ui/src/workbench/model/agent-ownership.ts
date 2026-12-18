@@ -5,6 +5,7 @@ import {
   type Assignment,
   type BrowserSession,
   type ComputerSession,
+  canLinkWorktreeAgent,
   type TerminalInfo,
   unscopeIdentifier,
   type Workspace,
@@ -22,6 +23,7 @@ import {
 export interface WorktreeOwnershipInfo {
   workspaceId: string;
   creatorAgent: Agent | null;
+  linkedAgent: Agent | null;
   residentAgents: Agent[];
   supervisors: Agent[];
 }
@@ -83,23 +85,33 @@ export function resolveAgentById(
   return candidates.length === 1 ? (candidates[0] ?? null) : null;
 }
 
+function linkedWorktreeAgent(ws: Workspace, agents: Map<string, Agent>, homes: Map<string, Workspace>) {
+  const agent = ws.linkedAgentId && agents.get(ws.linkedAgentId);
+  return agent && canLinkWorktreeAgent(ws, agent, homes.get(agent.workspaceId)) ? agent : null;
+}
+
 /** Place each conversation tree once, without changing the workspace used to open its tabs. */
 export function sidebarAgentWorktrees(agents: readonly Agent[], workspaces: readonly Workspace[]): Map<string, string> {
   const latest = new Map<string, Workspace>();
+  const byId = new Map(workspaces.map((ws) => [ws.id, ws]));
+  const agentById = new Map(agents.map((agent) => [agent.id, agent]));
   for (const ws of workspaces) {
-    if (!ws.worktree || ws.primary || ws.archived || ws.unavailable || !ws.createdByAgentId) continue;
-    const previous = latest.get(ws.createdByAgentId);
+    if (!ws.worktree || ws.primary || ws.archived || ws.unavailable) continue;
+    const ownerId = linkedWorktreeAgent(ws, agentById, byId)?.id ?? ws.createdByAgentId;
+    if (!ownerId) continue;
+    const previous = latest.get(ownerId);
+    const explicit = ws.linkedAgentId === ownerId;
     if (
       !previous ||
-      ws.createdAt > previous.createdAt ||
-      (ws.createdAt === previous.createdAt && ws.id > previous.id)
+      (explicit !== (previous.linkedAgentId === ownerId)
+        ? explicit
+        : ws.createdAt > previous.createdAt || (ws.createdAt === previous.createdAt && ws.id > previous.id))
     ) {
-      latest.set(ws.createdByAgentId, ws);
+      latest.set(ownerId, ws);
     }
   }
   const result = new Map<string, string>();
   if (!latest.size) return result;
-  const byId = new Map(workspaces.map((ws) => [ws.id, ws]));
   const children = new Map<string, string[]>();
   for (const agent of agents) {
     if (agent.parentId) {
@@ -225,12 +237,15 @@ export function buildAgentOwnershipIndex({
     // The SDK scopes both IDs. A raw-ID fallback could open a different Host's conversation.
     const creatorAgent = ws.createdByAgentId ? (byId.get(ws.createdByAgentId) ?? null) : null;
     if (creatorAgent) linkAgentWorktree(creatorAgent, ws);
+    const linkedAgent = linkedWorktreeAgent(ws, byId, wsById);
+    if (linkedAgent) linkAgentWorktree(linkedAgent, ws);
 
     const residentAgents = residentsByWs.get(ws.id) ?? [];
     const supervisors = supervisorsByWs.get(ws.id) ?? [];
     worktreeInfo.set(ws.id, {
       workspaceId: ws.id,
       creatorAgent,
+      linkedAgent,
       residentAgents,
       supervisors,
     });
@@ -279,6 +294,7 @@ export function formatWorktreeCreator(creator: Agent, t: T): string {
 export function formatWorktreeOwnershipTooltip(info: WorktreeOwnershipInfo | undefined, t: T): string | null {
   if (!info) return null;
   const parts: string[] = [];
+  if (info.linkedAgent) parts.push(t("wt.owner.linked", { name: info.linkedAgent.title }));
   if (info.creatorAgent) parts.push(formatWorktreeCreator(info.creatorAgent, t));
   const creatorIsSoleResident =
     info.residentAgents.length === 1 && info.residentAgents[0]?.id === info.creatorAgent?.id;

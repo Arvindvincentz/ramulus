@@ -2,9 +2,29 @@
 // destination fence recovery, cross-worktree diffs, and zero-side-effect conflict checks.
 import { z } from "zod";
 import { GitHubRepoRef } from "./avatar.ts";
-import { Id, WorkspaceGitTopology } from "./model.ts";
+import { type Agent, Id, type Workspace, WorkspaceGitTopology } from "./model.ts";
 
 export { WorkspaceGitTopology };
+
+export function canLinkWorktreeAgent(target: Workspace, agent: Agent, home: Workspace | undefined | null): boolean {
+  return Boolean(
+    target.worktree &&
+      !target.primary &&
+      !target.archived &&
+      !target.unavailable &&
+      !agent.archived &&
+      !agent.parentId &&
+      home &&
+      home.id === agent.workspaceId &&
+      !home.archived &&
+      !home.unavailable &&
+      home.id !== target.id &&
+      home.hostId === target.hostId &&
+      home.projectId === target.projectId &&
+      home.git?.repoKey &&
+      home.git.repoKey === target.git?.repoKey,
+  );
+}
 
 export const WorktreeOperationKind = z.enum([
   "create",
@@ -150,6 +170,7 @@ export const WorktreeEntry = z.object({
   pr: GitPullRequestSummary.nullable().optional(),
   originWorkspaceId: Id.nullable(),
   createdByAgentId: Id.nullable().optional(),
+  linkedAgentId: Id.nullable().optional(),
   baseRef: z.string().nullable(),
   activeAgents: z.array(
     z.object({

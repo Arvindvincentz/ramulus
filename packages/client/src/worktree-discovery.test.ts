@@ -188,6 +188,7 @@ describe("@ramulus/client worktree discovery", () => {
   it("scopes multi-Host worktreeDiscovery() snapshots and unscopes worktree.adoptBatch items in HostDirectory", async () => {
     const localSnap = makeSnapshot("h-local", "p-local", "w-local", "1111222233334444");
     const remoteSnap = makeSnapshot("h-remote", "p-remote", "w-remote", "5555666677778888");
+    remoteSnap.workspaces[0]!.linkedAgentId = "a-remote";
     const localDisc = makeDiscoveryPayload("h-local", "p-local", "w-local", "1111222233334444");
     const remoteDisc = makeDiscoveryPayload("h-remote", "p-remote", "w-remote", "5555666677778888");
 
@@ -311,5 +312,9 @@ describe("@ramulus/client worktree discovery", () => {
       (capturedRemoteBatch?.items as Array<{ sourceWorkspaceId: string }> | undefined)?.[0]?.sourceWorkspaceId,
     ).toBe("w-remote");
     expect(receipt.result?.adoptedWorkspaceIds).toContain("~w-new-1");
+    const linkedAgentId = stateWorkspaces.find((w) => w.id === remoteWsId)!.linkedAgentId!;
+    expect(linkedAgentId).toBe(remoteWsId.replace("~w-remote", "~a-remote"));
+    await store.command("worktree.linkAgent", { workspaceId: remoteWsId, agentId: linkedAgentId });
+    expect(capturedRemoteBatches[1]).toMatchObject({ workspaceId: "w-remote", agentId: "a-remote" });
   });
 });

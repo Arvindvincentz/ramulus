@@ -954,6 +954,7 @@ export class WorktreeService {
           pr: row.branch && validCachedPrs ? (validCachedPrs.get(row.branch) ?? null) : null,
           originWorkspaceId: reg?.originWorkspaceId ?? null,
           createdByAgentId: reg?.createdByAgentId ?? null,
+          linkedAgentId: reg?.linkedAgentId ?? null,
           baseRef: reg?.baseRef ?? null,
           activeAgents,
           attentionCount: wsAgents.filter((a) => !!a.attention).length,

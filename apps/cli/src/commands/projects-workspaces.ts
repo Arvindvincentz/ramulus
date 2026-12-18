@@ -1035,6 +1035,41 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
 
   registry.register({
     family: "worktree",
+    subcommand: "link",
+    summary: "Link an existing Agent to a worktree without moving the conversation",
+    usage: "ramulus worktree link <workspaceId> (--agent <agentId> | --clear)",
+    flags: [
+      { name: "agent", type: "string", description: "Existing Agent ID" },
+      { name: "clear", type: "boolean", description: "Remove the link" },
+    ],
+    requiredCapabilities: ["worktree.manage"],
+    mutating: true,
+    handler: async ({ parsed, args, env }) => {
+      const workspaceId = args[0];
+      const agentId = flagStr(parsed, "agent");
+      if (!workspaceId || args.length !== 1 || Boolean(agentId) === flagBool(parsed, "clear")) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_argument",
+          message: "Usage: ramulus worktree link <workspaceId> (--agent <agentId> | --clear)",
+        });
+      }
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const payload = { workspaceId, agentId: agentId ?? null };
+        const receipt = assertReceiptAccepted(
+          await target.client.command("worktree.linkAgent", payload, flagStr(parsed, "command-id")),
+          "worktree link",
+        );
+        return { data: payload, receipt };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "worktree",
     subcommand: "adopt",
     summary: "Adopt an existing unmanaged Git Worktree into Ramulus",
     usage: "ramulus worktree adopt <path> --workspace <sourceWs> [--name <name>] [--project <id>]",

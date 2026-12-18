@@ -97,6 +97,7 @@ export function verifyLedger(db: Database.Database, version: number, chain: Map<
   db.prepare("SELECT id, data_epoch, private_key FROM host_identity LIMIT 0");
   if (version >= 26) db.prepare("SELECT modified_files FROM agents LIMIT 0");
   if (version >= 27) db.prepare("SELECT created_by_agent_id FROM workspaces LIMIT 0");
+  if (version >= 34) db.prepare("SELECT linked_agent_id FROM workspaces LIMIT 0");
   if (version >= 28) db.prepare("SELECT account_id FROM cloud_binding LIMIT 0");
   if (version >= 32) {
     db.prepare("SELECT id, executor, data FROM account_pools LIMIT 0");

@@ -31,6 +31,7 @@ import {
 import { HostChip } from "./HostChip.tsx";
 import { openProjectIdentityDialog, openWorkspaceIdentityDialog } from "./IdentityPickerDialog.tsx";
 import { openLinkProjectDialog } from "./LinkProjectDialog.tsx";
+import { sidebarAgentWorktrees } from "./model/agent-ownership.ts";
 import { ProjectWorktreeDiscoveryCard } from "./WorktreeDiscoveryDialog.tsx";
 import { openWorktreeWizard } from "./WorktreeWizard.tsx";
 
@@ -42,6 +43,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
   const agents = useHostTree((s) => s.agents);
+  const displayWorktrees = useMemo(() => sidebarAgentWorktrees(agents, workspaces), [agents, workspaces]);
   const host = useHostTree((s) => s.host);
   const hostSources = useHostTree((s) => s.hostSources ?? EMPTY_SOURCES);
   const project = useMemo(() => projects.find((p) => p.id === projectId), [projects, projectId]);
@@ -150,7 +152,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     const wsSource = api.host.directory?.sourceForWorkspace(ws.id);
     const remote = wsSource ? !wsSource.local : isRemote(ws, host);
     const isGit = ws.branch !== null || ws.git != null;
-    const activeAgents = agents.filter((a) => a.workspaceId === ws.id && !a.archived);
+    const activeAgents = agents.filter((a) => (displayWorktrees.get(a.id) ?? a.workspaceId) === ws.id && !a.archived);
+    const linkedAgent = agents.find((agent) => agent.id === ws.linkedAgentId && !agent.archived);
     const creatorAgent = ws.createdByAgentId
       ? (agents.find((a) => a.id === ws.createdByAgentId) ??
         agents.find((a) => unscopeIdentifier(a.id) === unscopeIdentifier(ws.createdByAgentId ?? "")))
@@ -209,6 +212,11 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               ) : null
             ) : null}
             <span className="dim">{t("project.agentCount", { n: activeAgents.length })}</span>
+            {linkedAgent ? (
+              <span className="dim ell" title={linkedAgent.title}>
+                {t("wt.owner.linked", { name: linkedAgent.title })}
+              </span>
+            ) : null}
             {creatorAgent && !activeAgents.some((a) => a.id === creatorAgent.id) ? (
               <span className="dim ell" title={creatorAgent.title}>
                 {t("wt.owner.createdBy", { name: creatorAgent.title })}

@@ -1364,6 +1364,7 @@ export function createHostDirectoryStore(
         projectId: id(ws.projectId),
         ...(ws.originWorkspaceId ? { originWorkspaceId: id(ws.originWorkspaceId) } : {}),
         ...(ws.createdByAgentId ? { createdByAgentId: id(ws.createdByAgentId) } : {}),
+        ...(ws.linkedAgentId ? { linkedAgentId: id(ws.linkedAgentId) } : {}),
         unavailable: ws.unavailable ?? workspaceUnavailable,
       };
       workspaceCache.set(ws, next);
@@ -7410,6 +7411,9 @@ export function createHostDirectoryStore(
         originWorkspaceId: wt.originWorkspaceId ? scoped(source, wt.originWorkspaceId) : null,
         ...(wt.createdByAgentId !== undefined
           ? { createdByAgentId: wt.createdByAgentId ? scoped(source, wt.createdByAgentId) : null }
+          : {}),
+        ...(wt.linkedAgentId !== undefined
+          ? { linkedAgentId: wt.linkedAgentId ? scoped(source, wt.linkedAgentId) : null }
           : {}),
         activeAgents: wt.activeAgents.map((a) => ({ ...a, id: scoped(source, a.id) })),
       }));

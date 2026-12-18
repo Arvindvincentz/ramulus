@@ -163,6 +163,7 @@ export const Workspace = z.object({
   originWorkspaceId: Id.nullable().optional(),
   /** Agent that created this Worktree via `worktree.create` (null for user-created workspaces/worktrees). */
   createdByAgentId: Id.nullable().optional(),
+  linkedAgentId: Id.nullable().optional(),
   /** Base branch/ref from which this worktree was created. */
   baseRef: z.string().nullable().optional(),
   role: WorkspaceRole.nullable(),

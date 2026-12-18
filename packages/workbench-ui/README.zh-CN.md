@@ -219,6 +219,8 @@ Library 按可复用资源与原生命令、规则、环境变量引用，编排
 - **作用域快捷键引擎与速查表**：`state/shortcuts.ts` 将 `global`/`tabs` 与窗格级操作（`conversation`、`editor`、`browser`、`terminal`、`computer`）解耦，使各窗格组合键互不冲突，提供 `ramulus`/`web-safe`/`vscode` 预设、交换/替换冲突解决、按住修饰键实时预览、录制按键搜索、Web/系统保留键警告、自定义终端优先放行芯片、跨平台 `<Kbd>` 渲染（macOS 使用 `⌘`/`⇧`，Windows/Linux 使用 `Ctrl`/`Alt`/`Shift`），以及上下文感知的 `⌘/` 快捷键速查浮层。
 - **切换标签页与归档对话**。在当前窗格中，按 `Ctrl+Tab` 切到下一个标签页，按 `Ctrl+Shift+Tab` 切回上一个。macOS 上按 `Fn+Control+↑` 切到上一个标签页，按 `Fn+Control+↓` 切到下一个。全尺寸键盘可用 `Control+PageUp` 和 `Control+PageDown`，也可用 `⇧⌘[` 和 `⇧⌘]`。Windows 和 Linux 可用 `Ctrl+PageUp` 和 `Ctrl+PageDown`。若浏览器占用了这些按键，可在「设置 → 快捷键」选择「浏览器安全」方案，改用 `⌥⌘[` 和 `⌥⌘]`（Windows 和 Linux 为 `Ctrl+Alt+[` 和 `Ctrl+Alt+]`）。按 `⇧⌘X` 或 `Ctrl+Shift+X` 归档当前对话。归档会停止正在执行的任务，点击「撤销」可恢复对话。
 
+在派生工作树菜单中选择“关联已有 Agent”，可关联或解除其他工作区的会话。会话沿用原目录和历史。多棵工作树可指向同一会话，侧栏和手机列表只展示一次完整会话树，优先显示在最新创建的已关联工作树下。PR 合并后，工作树对比菜单提供手动归档入口，保留文件。
+
 编排、Git Worktree 与多 Host 界面位于 `workbench/`、`destinations/` 与 `settings/`：
 
 - **线程内编排卡片（`workbench/OrchestrationCards.tsx`、`styles/orchestration.css`）**：面向 `delegation`（自动将并行同级委派分组，提供门禁审批、打开 Agent 与打开图视图）、`agent_report`（严重度发现与可点击产物胶囊）、`cross_question`（行内回答与快捷选项回复）以及 `worktree_op`（含如实的 `outcome_unknown` 恢复与显式对账）的一等同心圆角卡片，绝不埋藏在工具折叠项内。

@@ -68,3 +68,7 @@ dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestrat
 dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:485
 dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:802
 dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:1134
+
+# Original worktree ownership test only. Two synthetic Git repository IDs.
+662be9a1b9bbdddc49ac7b13e171da1518009d4c:packages/workbench-ui/src/workbench/model/agent-ownership.test.ts:generic-api-key:59
+662be9a1b9bbdddc49ac7b13e171da1518009d4c:packages/workbench-ui/src/workbench/model/agent-ownership.test.ts:generic-api-key:85

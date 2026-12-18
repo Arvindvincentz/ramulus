@@ -396,6 +396,7 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(res.adoption.l0Bootstrap).toContain("Host Mac-Studio");
     expect(res.adoption.l0Bootstrap).toContain("Workspace ramulus");
     expect(res.adoption.l0Bootstrap).toContain("Git main (+2 sibling worktrees)");
+    expect(res.adoption.l0Bootstrap).toContain("worktree create");
     expect(res.adoption.l0Bootstrap).toContain("2 active specs");
     expect(res.adoption.l0Bootstrap).not.toContain("plan");
     expect(res.adoption.l0Bootstrap).not.toContain("peer host");

@@ -32,7 +32,7 @@ export type Db = Database.Database & {
 };
 
 export const MIN_MIGRATABLE_VERSION = 17;
-export const SCHEMA_VERSION = 33;
+export const SCHEMA_VERSION = 34;
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
   role TEXT,
   origin_workspace_id TEXT,
   created_by_agent_id TEXT,
+  linked_agent_id TEXT,
   base_ref TEXT,
   avatar TEXT,
   worktree_bootstrap TEXT,
@@ -2710,6 +2711,16 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
         DROP TABLE IF EXISTS spec_changes;
         DROP TABLE IF EXISTS knowledge_sources;
       `);
+    },
+  },
+  {
+    version: 34,
+    name: "worktree_agent_link",
+    up(db) {
+      const columns = db.prepare("PRAGMA table_info(workspaces)").all() as Array<{ name: string }>;
+      if (columns.length && !columns.some((column) => column.name === "linked_agent_id")) {
+        db.exec("ALTER TABLE workspaces ADD COLUMN linked_agent_id TEXT");
+      }
     },
   },
 ];

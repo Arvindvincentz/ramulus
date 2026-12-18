@@ -418,7 +418,10 @@ function scenarioGuidanceLine(
       if (!capabilities.hasAnyGeneralBuiltin) {
         return "- Use native tools first for routine edits, search, and single-tree git.";
       }
-      return '- Use native tools first for routine edits, search, and single-tree git; consult `ramulus-env` (`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`) for Ramulus capabilities.';
+      return (
+        '- Use native tools first for edits, search and single-tree git. See `"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`.' +
+        (capabilities.hasBuiltin("ramulus-worktree") ? " Prefer `ramulus worktree create` or `worktree transfer`." : "")
+      );
     case "spec":
       if (!capabilities.hasBuiltin("ramulus-spec")) {
         return "- Spec session: honor any active Planning Boundary (`allowCodeWrite=false`) before editing code.";

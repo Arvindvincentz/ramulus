@@ -6,6 +6,8 @@
 
 手动写入项目文件时，先用工作区、文件和执行器调用 `libraryAgentFilesPreviewBlock`，再把返回的版本交给 `libraryAgentFilesWriteBlock`。遇到 HTTP 409 时重新加载预览并请用户再次确认。缺少预览接口的 Host 需要升级后才能使用此流程。
 
+Host 目录在工作区和工作树列表中为 `linkedAgentId` 加上来源前缀。发送 `worktree.linkAgent` 时，目录将工作区与 Agent 标识转换为目标 Host 的本地标识。旧版 Host 可省略该字段。
+
 Host 目录根据条目所属的 Host 路由 Library 命令，包括 `library.editBatch` 和 `library.removeBatch` 中的嵌套列表。目录转换修订号映射键，拒绝跨 Host 混选。乐观更新通过 Host 事件和回执核对。
 
 调用 `libraryProjectMcpPreview` 时传入支持的执行器及最多 200 个已保存条目的修订号。所属 Host 返回安全片段、目标文件、变量名和跳过项。执行 `library.switchInstructionSet` 前先调用 `libraryInstructionSetPreview`。版本失效时须重新核对。两种预览都不会应用改动。

@@ -1288,6 +1288,11 @@ export class AgentAccessService {
         }
         return cmd.projectId ? checkTargetProject(cmd.projectId) : null;
 
+      case "worktree.linkAgent":
+        if (!fullWorkspace || !this.workspaceVisible(p, cmd.workspaceId)) return denyOutOfScope("Worktree");
+        if (cmd.agentId && !this.agentVisible(p, cmd.agentId)) return denyOutOfScope("Agent");
+        return null;
+
       case "worktree.transfer": {
         if (!fullWorkspace) {
           return deny("agent_scope_forbidden", "Transferring worktrees is blocked in read-only or fenced mode");

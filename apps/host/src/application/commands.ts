@@ -10,6 +10,7 @@ import {
   type Command,
   type CommandOf,
   type CompanionTokenPrincipal,
+  canLinkWorktreeAgent,
   collectArchivedAncestors,
   collectUnarchivedSubtree,
   type DeviceCapability,
@@ -789,6 +790,25 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number, turnMeta?: 
     }
     case "worktree.bootstrap.trust":
       return () => need(ctx.worktrees, "Worktree service").trustBootstrap(cmd);
+    case "worktree.linkAgent": {
+      const target = need(repo.workspace(cmd.workspaceId), "Worktree");
+      if (!target.worktree || target.primary || target.archived || target.unavailable) {
+        throw new CommandError("invalid", "Choose an available sibling worktree");
+      }
+      if (cmd.agentId !== null) {
+        const agent = need(repo.agent(cmd.agentId), "Agent");
+        if (!canLinkWorktreeAgent(target, agent, repo.workspace(agent.workspaceId))) {
+          throw new CommandError(
+            "invalid",
+            "Choose a top-level Agent from another checkout of the same project and repository",
+          );
+        }
+      }
+      if ((target.linkedAgentId ?? null) !== cmd.agentId) {
+        repo.write(() => repo.saveWorkspace({ ...target, linkedAgentId: cmd.agentId }));
+      }
+      return null;
+    }
     case "worktree.adopt": {
       const res = need(ctx.worktrees, "Worktree service").adoptWorktree(cmd);
       const adoptedPath = res.path;
@@ -859,7 +879,16 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number, turnMeta?: 
       }
       if (w.role)
         throw new CommandError("forbidden", "This workspace belongs to the Personal project and cannot be moved");
-      repo.write(() => repo.saveWorkspace({ ...w, projectId: cmd.projectId }));
+      repo.write(() => {
+        if (w.projectId !== cmd.projectId) {
+          for (const sibling of repo.workspaces()) {
+            if (sibling.linkedAgentId && repo.agent(sibling.linkedAgentId)?.workspaceId === w.id) {
+              repo.saveWorkspace({ ...sibling, linkedAgentId: null });
+            }
+          }
+          repo.saveWorkspace({ ...w, linkedAgentId: null, projectId: cmd.projectId });
+        }
+      });
       return null;
     }
     case "workspace.archive":
