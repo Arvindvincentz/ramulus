@@ -20,6 +20,10 @@ Call `libraryProjectMcpPreview` with a supported executor and up to 200 saved en
 
 For a paired foreground session using `defaultRouteFetch`, automatic mode can upgrade application requests and SSE from Relay to a verified WebRTC data channel. Both ends allow NAT traversal by default. `directory.setNatTraversal(key, false)` disables it per Host while preserving automatic LAN and Tailscale selection. Explicit Relay mode also skips traversal. The configured authorization path stays `relay` and `HostSourceSummary.directState` reports checking, retrying, unavailable or active. The SDK verifies both Noise peers, the signed Host identity, data epoch, running instance and grant before handoff. A failed ordinary read may retry once before headers. Commands retain their original receipt IDs. See [Relay routing](../../docs/en/architecture/relay-modernization.md).
 
+The loopback operator client exposes `localCloudAccess` for a matching Desktop login. The persisted `hostManaged` flag prevents reusing the original login proof to refresh directly with Cloud. Independent browser and mobile sessions continue to renew separately.
+
+On connection and authenticated rechecks the directory verifies the Host’s signed Tailscale HTTPS address against the current device grant. It saves the change before probing, preserves manual route preferences and keeps Relay available if the address is unreachable. `RemoteHostBinding.syncedTailscaleOrigin` distinguishes learned addresses from invitation overrides so a delayed cloud directory cannot replace the learned address.
+
 Use `directory.clientForHost(key)?.maintenance` for a specific [Host](../../docs/en/architecture/host-continuity.md#web-host-maintenance). Keep the original Host identity, data epoch and grant. If confirmation loses its response, call `maintenance({ type: "status", id })` with the review ID. Never replay a write against another route or the default Host. Older Hosts may deny or lack the endpoint.
 
 `dispatchPushNotification` sends a push test without email. Task emails require a verified address, an eligible plan and the account holder's opt-in.

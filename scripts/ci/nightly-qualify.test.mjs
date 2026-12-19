@@ -8,6 +8,7 @@ import {
   retryableRegression,
   runNightlyAlert,
 } from "./nightly-alert.mjs";
+import { yieldToRelease } from "./nightly-capacity.mjs";
 import { selectNightlyPlan } from "./nightly-plan.mjs";
 import {
   buildAttemptEvidence,
@@ -28,6 +29,36 @@ const attempt = 2;
 const now = Date.parse("2026-12-20T00:00:00Z");
 const workflow = { id: 11, path: ".github/workflows/nightly.yml" };
 const buildWorkflow = { id: 22, path: ".github/workflows/nightly-build.yml" };
+
+test("automatic packaging waits only for queued official macOS jobs and resumes as soon as assigned", async () => {
+  const full = { id: 4, head_branch: "main", display_title: "Release · full · stable · v1.2.3" };
+  const queued = { status: "queued", runner_id: 0, labels: ["macos-15-intel"] };
+  async function elapsed(runs, jobs) {
+    let time = 0;
+    const api = (path) => {
+      if (path.startsWith("actions/workflows/release.yml/runs?status=in_progress")) return { workflow_runs: runs };
+      if (path.startsWith("actions/runs/4/jobs?")) return { jobs: jobs(time) };
+      throw new Error("unexpected endpoint");
+    };
+    await yieldToRelease(
+      api,
+      (ms) => (time += ms),
+      () => time,
+    );
+    return time;
+  }
+  assert.equal(await elapsed([], () => [queued]), 0);
+  for (const scope of ["host-npm", "rehearsal"]) {
+    assert.equal(await elapsed([{ ...full, display_title: `Release · ${scope} · stable` }], () => [queued]), 0);
+  }
+  assert.equal(await elapsed([full], () => [{ ...queued, labels: ["ubuntu-24.04"] }]), 0);
+  assert.equal(await elapsed([full], () => [{ ...queued, status: "in_progress" }]), 0);
+  assert.equal(await elapsed([full], (time) => [{ ...queued, runner_id: time ? 12 : 0 }]), 20_000);
+  assert.equal(await elapsed([{ ...full, head_branch: "release/1.2" }], () => [queued]), 120_000);
+  await yieldToRelease(() => {
+    throw new Error("API unavailable");
+  });
+});
 
 function passingJobs() {
   const names = [

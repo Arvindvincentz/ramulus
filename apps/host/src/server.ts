@@ -43,6 +43,7 @@ import {
   CloudBindRequest,
   CloudClaimRequest,
   CloudDevicePollRequest,
+  CloudLocalSessionRequest,
   CloudUnbindRequest,
   Command,
   type CompanionStreamPhase,
@@ -150,6 +151,7 @@ import {
   TERMINAL_WS_PING_PACKET,
   TERMINAL_WS_PONG_PACKET,
   TerminalActivityState,
+  tailscaleRoutePayload,
   UpdateDeviceGrant,
   UsageRoutes,
   UserPreferencesDocument,
@@ -2003,15 +2005,28 @@ export function createApp(
       const identityHeaderOk =
         (headerHost === undefined || headerHost === host.hostId) &&
         (headerEpoch === undefined || headerEpoch === host.identity.identity.dataEpoch);
-      const sessionOk = Boolean(
-        authorization.startsWith("Ramulus-Device ") && identityHeaderOk && host.devices.check(authorization, relay),
-      );
+      const grant =
+        authorization.startsWith("Ramulus-Device ") && identityHeaderOk
+          ? host.devices.check(authorization, relay)
+          : null;
+      const sessionOk = Boolean(grant);
+      const origin =
+        grant?.paths.includes("tailscale") && c.req.query("routes") === "1"
+          ? host.devices.tailscaleHttpsOrigin()
+          : undefined;
       const natAllowed = Boolean(
         relay && sessionOk && c.env?.relayPeer && !host.remoteAccess.natTraversalSignal.aborted,
       );
       payload = {
         ...proof,
         sessionOk,
+        ...(grant &&
+          origin !== undefined && {
+            tailscale: {
+              origin,
+              signature: host.identity.signRaw(tailscaleRoutePayload(proof, nonce.data, grant.id, origin)),
+            },
+          }),
         ...(relay && sessionOk && c.env?.relayPeer
           ? {
               natTraversal: !host.remoteAccess.natTraversalSignal.aborted,
@@ -2043,6 +2058,7 @@ export function createApp(
         target.pathname = first;
         target.searchParams.delete("nonce");
         target.searchParams.delete("initialRead");
+        target.searchParams.delete("routes");
         const headers = new Headers(c.req.raw.headers);
         headers.delete(RELAY_INITIAL_READ);
         const read = new Request(target, { headers, signal: c.req.raw.signal });
@@ -2208,9 +2224,16 @@ export function createApp(
     return status.success ? c.json(status.data) : fail(c, 503, "maintenance_unavailable", "Supervisor unavailable");
   });
 
-  app.get(HostAccessRoutes.devices, (c) =>
-    c.json(host.devices.list().map((grant) => ({ ...grant, hostMaintenance: grant.hostMaintenance ?? false }))),
-  );
+  app.get(HostAccessRoutes.devices, (c) => {
+    const available = Boolean(host.devices.tailscaleHttpsOrigin());
+    return c.json(
+      host.devices.list().map((grant) => ({
+        ...grant,
+        hostMaintenance: grant.hostMaintenance ?? false,
+        ...(available && !grant.paths.includes("tailscale") && { canAddTailscale: true }),
+      })),
+    );
+  });
   app.get(HostAccessRoutes.sessionGrant, (c) => {
     const grant = grantOf(c);
     c.header("cache-control", "no-store");
@@ -2266,6 +2289,9 @@ export function createApp(
     const id = c.req.param("id");
     const grant = host.devices.liveGrant(id);
     if (!grant) return fail(c, 404, "not_found", "Device authorization is no longer active");
+    if (parsed.data.addTailscale && !host.devices.tailscaleHttpsOrigin()) {
+      return fail(c, 409, "tailscale_unavailable", "Tailscale HTTPS is no longer configured");
+    }
     const capabilities = parsed.data.capabilities;
     if (grant.scope !== "full" && capabilities.includes("admin")) {
       return fail(c, 400, "bad_request", "Host administration requires full access scope");
@@ -2369,6 +2395,22 @@ export function createApp(
     }
     c.header("cache-control", "no-store");
     return c.json(await host.cloudAccount.unbind(parsed.data));
+  });
+  app.post(CloudAccountRoutes.localAccess, limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const access = c.get("access");
+    if (
+      relay ||
+      !isLoopback(c) ||
+      access?.actorKind !== "local-operator" ||
+      access.externalPrincipal ||
+      !auth.checkOperator(c.req.header("authorization"))
+    ) {
+      return fail(c, 403, "operator_required", "Requires the local Host operator");
+    }
+    const input = CloudLocalSessionRequest.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return fail(c, 400, "bad_request", "Invalid local session request");
+    c.header("cache-control", "no-store");
+    return c.json(await host.cloudAccount.localAccess(input.data));
   });
   app.post(CloudAccountRoutes.refresh, limitBody(CONTROL_BODY_BYTES), async (c) => {
     c.header("cache-control", "no-store");

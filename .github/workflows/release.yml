@@ -297,6 +297,7 @@ jobs:
         with:
           name: ramulus-release-bundle-${{ needs.preflight.outputs.tag }}
           path: ${{ runner.temp }}/release-final/
+          compression-level: 0
           if-no-files-found: error
           overwrite: true
           retention-days: 14

@@ -31,6 +31,7 @@ import {
 import { useActiveExecutorCatalog } from "./use-executor-catalog.ts";
 import { useListScrollFade } from "./use-list-scroll-fade.ts";
 import { useModelEffortOptions } from "./use-model-effort-options.ts";
+import { usePickerSearch } from "./use-picker-search.ts";
 
 export interface ModelChipProps {
   exec: ExecutorInfo;
@@ -303,12 +304,12 @@ function ModelPopover(p: ModelPopoverProps) {
   );
   const view = hasEffortView ? requestedView : "browse";
   const [navDir, setNavDir] = useState<"forward" | "back" | null>(null);
-  const [q, setQ] = useState(p.initialQuery ?? "");
   const [dragging, setDragging] = useState(false);
   const [stepMeta, setStepMeta] = useState<{ seq: number; dir: "up" | "down" | "none" }>({ seq: 0, dir: "none" });
   const rangeRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const { query: q, changeQuery: setQ, clearSearch, listHeight } = usePickerSearch(listRef, searchRef, p.initialQuery);
   const browseRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const pendingEffortRef = useRef<string | null | undefined>(undefined);
@@ -533,7 +534,7 @@ function ModelPopover(p: ModelPopoverProps) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [view, q, hasEffortView, rows, focusIdx, windowed, virtualizer]);
+  }, [view, q, setQ, hasEffortView, rows, focusIdx, windowed, virtualizer]);
 
   const renderRow = (x: ModelOption, idx: number) => {
     const checked = x.id === model;
@@ -921,10 +922,8 @@ function ModelPopover(p: ModelPopoverProps) {
             type="button"
             className="mv-clear"
             aria-label={t("model.clearSearch")}
-            onClick={() => {
-              setQ("");
-              if (!isVirtualKb) searchRef.current?.focus();
-            }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={clearSearch}
           >
             <Icon name="x" cls="xs" />
           </button>
@@ -947,6 +946,7 @@ function ModelPopover(p: ModelPopoverProps) {
       ) : null}
       <div
         ref={listRef}
+        style={{ height: listHeight }}
         className="mv-list"
         data-fade-top={fade.top}
         data-fade-bottom={fade.bottom}
@@ -997,14 +997,7 @@ function ModelPopover(p: ModelPopoverProps) {
               </button>
             ) : null}
             {q ? (
-              <button
-                type="button"
-                className="link-btn"
-                onClick={() => {
-                  setQ("");
-                  if (!isVirtualKb) searchRef.current?.focus();
-                }}
-              >
+              <button type="button" className="link-btn" onMouseDown={(e) => e.preventDefault()} onClick={clearSearch}>
                 {t("model.clearSearch")}
               </button>
             ) : null}

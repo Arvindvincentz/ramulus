@@ -22,6 +22,7 @@ import type { Overlays, PopOptions } from "../ui/overlays.tsx";
 import { effectivePermission, executorChoices, type Gate } from "./model/composer.ts";
 import { useExecutorInventory } from "./use-executor-catalog.ts";
 import { useListScrollFade } from "./use-list-scroll-fade.ts";
+import { usePickerSearch } from "./use-picker-search.ts";
 
 export interface AgentPickerOptions {
   /** Subscribe to the exact workspace inventory for the lifetime of an open composer menu. */
@@ -324,10 +325,10 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
   const fixed = Boolean(p.fixed);
   const allowActions = p.allowActions !== false;
 
-  const [q, setQ] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const { query: q, changeQuery: setQ, clearSearch, listHeight } = usePickerSearch(listRef, searchRef);
 
   const host = useOptionalHostStore();
   const executors = useOptionalHostTree<readonly ExecutorInfo[]>(
@@ -508,7 +509,7 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [fixed, flatRows, focusIdx, q]);
+  }, [fixed, flatRows, focusIdx, q, setQ]);
 
   const describeSubline = (row: AgentChoiceRow): string => {
     const { exec, gate } = row;
@@ -637,10 +638,8 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
               type="button"
               className="ap-clear"
               aria-label={t("model.clearSearch")}
-              onClick={() => {
-                setQ("");
-                if (!isVirtualKb) searchRef.current?.focus();
-              }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={clearSearch}
             >
               <Icon name="x" cls="xs" />
             </button>
@@ -650,6 +649,7 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
 
       <div
         ref={listRef}
+        style={{ height: listHeight }}
         className="ap-list"
         data-fade-top={scrollFade.top ? "true" : "false"}
         data-fade-bottom={scrollFade.bottom ? "true" : "false"}

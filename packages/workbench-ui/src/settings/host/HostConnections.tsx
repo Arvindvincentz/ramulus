@@ -12,7 +12,6 @@ import {
   parseHostInviteInput,
   type RouteObservation,
   resolveCandidateHostOrigins,
-  saveStoredCloudSession,
 } from "@ramulus/client";
 import {
   type CloudHostDirectoryEntry,
@@ -47,7 +46,7 @@ import { connectionPath, rttQuality } from "../../host/use-connection-state.ts";
 import { useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { Icon, type IconName } from "../../icons.tsx";
-import { activeCloudUser, useCloudAccountState } from "../../model/use-cloud-account.ts";
+import { activeCloudUser, ensureFreshCloudSession, useCloudAccountState } from "../../model/use-cloud-account.ts";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { isRemoteOnlyPlatform, type WorkbenchPlatform } from "../../platform.ts";
 import { canReadClientClipboard, openExternalUrl, readClientText } from "../../platform-io.ts";
@@ -765,11 +764,8 @@ export function PairHostFlow({
     const cloud = createCloudClient();
     const run = async () => {
       try {
-        let active = stored;
-        if (active.expiresAt <= Date.now() + 60_000) {
-          active = await cloud.refreshSession(active.refreshToken);
-          saveStoredCloudSession(active);
-        }
+        const active = await ensureFreshCloudSession(cloud);
+        if (!active || active.user.id !== stored.user.id) return;
         const list = await cloud.listHosts(active.accessToken);
         if (cancelled || !mountedRef.current) return;
         void api.host.directory?.reconcileCloudHostRoutes?.(list).catch(() => {});
@@ -795,15 +791,15 @@ export function PairHostFlow({
   const connectFromCloud = async (entry: CloudHostDirectoryEntry) => {
     if (!remote?.pairCloudHost || busy || cloudConnectingId) return;
     const stored = loadStoredCloudSession();
-    if (!stored) return;
+    if (!stored) return setError(t("cloudAccount.signInCta"));
     setError("");
     setCloudConnectingId(entry.hostId);
     setOperation("pair");
     try {
-      let active = stored;
-      if (active.expiresAt <= Date.now() + 60_000) {
-        active = await createCloudClient().refreshSession(active.refreshToken);
-        saveStoredCloudSession(active);
+      const active = await ensureFreshCloudSession();
+      if (!active || active.user.id !== stored.user.id) {
+        if (mountedRef.current) setError(t("cloudAccount.signInCta"));
+        return;
       }
       const key = await remote.pairCloudHost(entry, active.accessToken, name.trim() || getDefaultDeviceName());
       if (!mountedRef.current) return;
@@ -2322,6 +2318,12 @@ function HostDetailSheet({
 
   const badge = hostStatusBadge(source, t);
   const displayName = hostDisplayName(source);
+  const repairRoutes = () =>
+    openPairRemoteHostDialog(api, {
+      repairHostKey: source.key,
+      repairHostName: displayName,
+      onPaired: onSelectHost,
+    });
   const canSetAlias = Boolean(dir?.setAlias || remote?.setAlias);
   const routes = useMemo(() => buildRouteDiagnostics(source), [source]);
 
@@ -2442,18 +2444,7 @@ function HostDetailSheet({
           </div>
           <div className="host-sheet-h-acts">
             {source.connection === "unauthorized" && remote ? (
-              <button
-                type="button"
-                className="btn xs primary"
-                disabled={working}
-                onClick={() =>
-                  openPairRemoteHostDialog(api, {
-                    repairHostKey: source.key,
-                    repairHostName: displayName,
-                    onPaired: onSelectHost,
-                  })
-                }
-              >
+              <button type="button" className="btn xs primary" disabled={working} onClick={repairRoutes}>
                 <Icon name="key" cls="xs" />
                 <span>{t("host.repairShort")}</span>
               </button>
@@ -2838,6 +2829,31 @@ function HostDetailSheet({
                   </div>
                 );
               })}
+              {remote &&
+              dir &&
+              source.connection === "live" &&
+              !source.local &&
+              !routes.some((row) => row.kind === "tailscale") ? (
+                <div className="host-route-card" data-route="tailscale" data-status="missing">
+                  <Disclosure
+                    variant="card"
+                    summary={
+                      <span className="host-route-card-top">
+                        <span className="host-chip-route" data-route="tailscale">
+                          {t("host.path.tailscale")}
+                        </span>
+                        <span className="set-status">{t("host.detail.routeMissing")}</span>
+                      </span>
+                    }
+                    bodyClassName="host-route-details"
+                  >
+                    <div className="host-route-guidance">
+                      <Icon name="info" cls="sm" />
+                      <span>{t("host.detail.addTailscale")}</span>
+                    </div>
+                  </Disclosure>
+                </div>
+              ) : null}
             </div>
           </div>
 
@@ -2923,18 +2939,7 @@ function HostDetailSheet({
                     <Icon name="key" cls="xs" />
                     <span>{t(pendingRot ? "host.resumeRotation" : "host.rotate")}</span>
                   </button>
-                  <button
-                    type="button"
-                    className="btn sm ghost"
-                    disabled={working}
-                    onClick={() =>
-                      openPairRemoteHostDialog(api, {
-                        repairHostKey: source.key,
-                        repairHostName: displayName,
-                        onPaired: onSelectHost,
-                      })
-                    }
-                  >
+                  <button type="button" className="btn sm ghost" disabled={working} onClick={repairRoutes}>
                     <Icon name="reset" cls="xs" />
                     <span>{t("host.detail.repairAction")}</span>
                   </button>
@@ -5398,6 +5403,7 @@ function EditDeviceGrant({ grant, close, saved }: { grant: DeviceGrant; close: (
   const workspaces = useHostTree((s) => s.workspaces);
   const [capabilities, setCapabilities] = useState<DeviceCapability[]>(grant.capabilities);
   const [maintenance, setMaintenance] = useState(grant.hostMaintenance === true);
+  const [addTailscale, setAddTailscale] = useState(false);
   const [narrowDispatch, setNarrowDispatch] = useState(() => Boolean(grant.agentDispatchWorkspaceIds?.length));
   const [dispatch, setDispatch] = useState(grant.agentDispatchWorkspaceIds ?? []);
   const [busy, setBusy] = useState(false);
@@ -5426,6 +5432,7 @@ function EditDeviceGrant({ grant, close, saved }: { grant: DeviceGrant; close: (
         void access
           .update(grant.id, {
             capabilities: effectiveCaps,
+            ...(addTailscale && { addTailscale: true as const }),
             ...(grant.hostMaintenance !== undefined
               ? { hostMaintenance: maintenance && effectiveCaps.includes("admin") }
               : {}),
@@ -5491,6 +5498,16 @@ function EditDeviceGrant({ grant, close, saved }: { grant: DeviceGrant; close: (
               }}
             />
           ))}
+          {grant.canAddTailscale && !grant.paths.includes("tailscale") && (
+            <WizardToggleRow
+              icon="link"
+              title={t("remoteAccess.tailscaleUseHttps")}
+              description={t("host.detail.allowTailscale")}
+              checked={addTailscale}
+              disabled={busy}
+              onChange={setAddTailscale}
+            />
+          )}
           {grant.hostMaintenance !== undefined && grant.scope === "full" && capabilities.includes("admin") && (
             <WizardToggleRow
               icon="reload"

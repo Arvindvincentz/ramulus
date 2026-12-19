@@ -36,6 +36,8 @@ Copy `data.path` from the **stop** response verbatim when reporting or embedding
 
 Report the actual `data.video.width`, `height`, `codec` and `averageFps`. Compare `targetFps` against `averageFps`. The system can deliver fewer frames on slower screens or static scenes. `sourceFrames` counts complete images before pacing, `frames` counts submitted movie frames, and `droppedFrames` counts encoder backpressure. `targetBitrate` is the requested bits per second.
 
-For a large HiDPI screen, try a short motion sample first. If the encoder drops frames at 120 FPS, try 60 FPS or HEVC when the player supports it. If the source itself delivers few frames, check the display refresh rate and whether the content is moving. Keep the chosen source unless the user requests a change.
+For animation demos, keep the selected window visible and try a short motion sample at 60 FPS. Check playback during the movement itself. A long still can lower the average, and a smooth ending can hide an earlier stall. For a browser window, check page visibility and the animation's play state during the sample. A hidden tab or minimized window may pause rendering. Leave power-saving settings intact.
+
+If the encoder drops frames at 120 FPS, try 60 FPS or HEVC when the player supports it. If the source delivers few frames, check the display refresh rate and whether the content is moving. Keep the chosen source unless the user requests a change.
 
 If the target disappears, refresh the list and verify its identity before retrying. Stop only recordings you own. For replay use the absolute MP4 path with `ramulus-genui` as described in [Workflows](workflows.md).

@@ -62,6 +62,7 @@ import {
   type HostBindingsDocument,
   type HostCapacitySnapshot,
   type HostPermissionSettings,
+  type HostRoute,
   type HostWorktreeDiscoverySettings,
   type HostWorktreeDiscoverySettingsUpdate,
   type Item,
@@ -173,6 +174,8 @@ type Entry = {
   store: HostStore;
   binding?: RemoteHostBinding;
   transport?: RemoteTransport;
+  /** The live Host's signed answer takes priority over a delayed directory heartbeat. */
+  liveTailscaleOrigin?: string | null;
   cached?: CachedHostTree;
   enabled: boolean;
   dispose: () => void;
@@ -2959,7 +2962,47 @@ export function createHostDirectoryStore(
     const key = binding.hostId;
     const old = entries.get(key);
     old?.dispose();
-    const transport = createRemoteHostConnection(binding, fetchRoute);
+    const transport = createRemoteHostConnection(binding, fetchRoute, (origin) => {
+      void changeBindings(async () => {
+        if (disposed || entries.get(key) !== entry || !entry.enabled || !entry.binding) return;
+        const current = entry.binding;
+        const { syncedTailscaleOrigin: prior, ...rest } = current;
+        if ((prior ?? null) === origin) {
+          entry.liveTailscaleOrigin = origin;
+          return;
+        }
+        const routes = current.routes.filter((r) => r.kind !== "tailscale" || r.origin !== prior);
+        const known = routes.some((r) => r.kind === "tailscale" && r.origin === origin);
+        if (origin && !known) routes.unshift({ kind: "tailscale", origin });
+        // Never displace a manual route, strand a pinned mode, or discard the only recovery path.
+        if (
+          !routes.length ||
+          routes.length > 8 ||
+          (current.mode === "tailscale" && !routes.some((r) => r.kind === "tailscale"))
+        )
+          return;
+        if (known && !prior) {
+          entry.liveTailscaleOrigin = origin;
+          return;
+        }
+        const next: RemoteHostBinding = {
+          ...rest,
+          routes,
+          ...(origin && !known && { syncedTailscaleOrigin: origin }),
+          // Only a signed response scoped to this grant can confirm an operator's new approval.
+          ...(origin &&
+            !current.grant.paths.includes("tailscale") && {
+              grant: { ...current.grant, paths: [...current.grant.paths, "tailscale"] },
+            }),
+        };
+        await persist(key, { binding: next, enabled: entry.enabled, ...(entry.cached && { cached: entry.cached }) });
+        if (disposed || entries.get(key) !== entry) return;
+        entry.liveTailscaleOrigin = origin;
+        entry.binding = next;
+        transport.updateRoutes(routes, next.syncedTailscaleOrigin);
+        publish();
+      }).catch(() => {}); // Keep the live binding on a storage failure and retry on the next proof.
+    });
     const review = options.beforeRemoteCommand;
     const client: HostClient = review
       ? {
@@ -3630,7 +3673,7 @@ export function createHostDirectoryStore(
               entry.transport.setNatTraversal(row.binding.allowNatTraversal !== false);
             }
             if (JSON.stringify(prev.routes) !== JSON.stringify(row.binding.routes)) {
-              entry.transport.updateRoutes(row.binding.routes);
+              entry.transport.updateRoutes(row.binding.routes, row.binding.syncedTailscaleOrigin);
             }
             if (prev.mode !== row.binding.mode) {
               void entry.transport.setMode(row.binding.mode).catch(() => {});
@@ -3804,8 +3847,34 @@ export function createHostDirectoryStore(
             continue;
           }
           const allowedPaths = new Set(entry.binding.grant.paths);
-          const freshRoutes = parseCloudHostRoutes(cloud.routes).filter((r) => allowedPaths.has(r.kind));
-          if (freshRoutes.length === 0) continue;
+          const synced =
+            entry.store.getState().connection === "live" && entry.liveTailscaleOrigin !== undefined
+              ? entry.liveTailscaleOrigin
+              : entry.binding.syncedTailscaleOrigin;
+          const published = parseCloudHostRoutes(cloud.routes).filter(
+            (r) =>
+              allowedPaths.has(r.kind) &&
+              !(r.kind === "tailscale" && synced !== undefined && r.origin.startsWith("https://")),
+          );
+          if (!published.length) continue;
+          // An offline account heartbeat can predate the current pairing. Never let it
+          // roll back the live Host's signed address or erase the last working fallback.
+          const freshRoutes: HostRoute[] = [];
+          const append = (route: HostRoute) => {
+            if (freshRoutes.length >= 8 || freshRoutes.some((r) => r.kind === route.kind && r.origin === route.origin))
+              return;
+            freshRoutes.push(route);
+          };
+          for (const route of entry.binding.routes) {
+            if (!cloud.online || (route.kind === "tailscale" && route.origin === synced)) append(route);
+          }
+          for (const route of published) {
+            // Keep the current route object (and its warm transport) unless credentials changed.
+            const existing = entry.binding.routes.find((r) => JSON.stringify(r) === JSON.stringify(route));
+            append(existing ?? route);
+          }
+          const mode = entry.binding.mode;
+          if (mode !== "auto" && !freshRoutes.some((r) => r.kind === mode)) continue;
           if (JSON.stringify(entry.binding.routes) === JSON.stringify(freshRoutes)) continue;
           const nextBinding: RemoteHostBinding = { ...entry.binding, routes: freshRoutes };
           await persist(key, {
@@ -3814,7 +3883,7 @@ export function createHostDirectoryStore(
             ...(entry.cached && { cached: entry.cached }),
           });
           entry.binding = nextBinding;
-          entry.transport?.updateRoutes?.(freshRoutes);
+          entry.transport?.updateRoutes?.(freshRoutes, nextBinding.syncedTailscaleOrigin);
           updatedCount += 1;
           if (entry.enabled) toRecheck.push(key);
         }

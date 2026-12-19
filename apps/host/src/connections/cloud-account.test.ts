@@ -14,10 +14,12 @@ import {
   Routes,
 } from "@ramulus/core";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHost } from "../host.ts";
 import { createApp } from "../server.ts";
+import { openDb } from "../storage/db.ts";
 import {
+  CloudAccountService,
   computeHeartbeatIntervalMs,
   HEARTBEAT_ACTIVE_INTERVAL_MS,
   HEARTBEAT_IDLE_INTERVAL_MS,
@@ -374,6 +376,202 @@ describe("CloudAccountService & POST /api/host/cloud-claim", () => {
       await expect(host.cloudAccount.getProviders()).rejects.toThrow(/disabled/i);
       expect(fetchCalls).toBe(0);
     } finally {
+      await host.close();
+    }
+  });
+
+  it("keeps Desktop and Host on one refresh chain across two hourly rotations, retries and rebinds", async () => {
+    const dataDir = makeTempDir("ramulus-cloud-renew-");
+    const keys = createCloudKeyPair();
+    const hour = 3_600_000;
+    let clock = Date.now();
+    const origin = "https://api.ramulus.app";
+    const user = {
+      id: "owner",
+      displayName: "Owner",
+      email: null,
+      emailVerified: false,
+      avatarUrl: null,
+      plan: "free" as const,
+      createdAt: clock,
+    };
+    const entitlements = {
+      accountId: user.id,
+      plan: user.plan,
+      relayTier: "free" as const,
+      relayDailyFrameLimit: 20,
+      maxOnlineHosts: 2,
+      computerLiveRelay: false,
+      largeMediaRelay: false,
+      cloudSync: false,
+      issuedAt: clock,
+      expiresAt: clock + 24 * hour,
+      offlineGraceMs: hour,
+    };
+    const session = (serial: number) => ({
+      sessionId: "login-1",
+      user,
+      entitlements,
+      entitlementsJwt: keys.signJwt({ ...entitlements, typ: "entitlements", sub: user.id }),
+      accessToken: keys.signJwt({
+        sub: user.id,
+        sid: "login-1",
+        typ: "access",
+        aud: "ramulus-cloud",
+        exp: Math.floor((clock + hour) / 1000),
+        serial,
+      }),
+      refreshToken: `test-refresh-credential-${serial}`,
+      expiresAt: clock + hour,
+    });
+    const first = session(0);
+    let current = first;
+    let failures = false;
+    let conflict = false;
+    const rotations: string[] = [];
+    let lastAuth: string | null = null;
+    const host = await createHost(
+      {
+        host: "127.0.0.1",
+        port: 0,
+        dataDir,
+        home: dataDir,
+        personalDir: join(dataDir, "personal"),
+        webDist: null,
+        hostName: "Studio",
+      },
+      {
+        adapters: [],
+        probeOnStart: false,
+        runtime: { now: () => clock },
+        cloudAccountFetch: async (input, init) => {
+          const url = String(input);
+          if (url.endsWith("/jwks.json")) return Response.json(keys.jwks);
+          if (url.endsWith("/challenge")) return Response.json({ nonce: "nonce_test_1234567890" });
+          if (url.endsWith("/bind")) return Response.json({ ok: true });
+          if (url.endsWith("/token")) {
+            const used = JSON.parse(String(init?.body)).refresh_token;
+            rotations.push(used);
+            if (conflict) return Response.json({ error: { code: "refresh_in_progress" } }, { status: 409 });
+            if (used !== current.refreshToken)
+              return Response.json({ error: { code: "token_reuse_detected" } }, { status: 401 });
+            current = session(rotations.length);
+            return Response.json(current);
+          }
+          if (url.endsWith("/heartbeat")) {
+            lastAuth = new Headers(init?.headers).get("authorization");
+            if (failures) throw new TypeError("offline");
+            return Response.json({ ok: lastAuth === `Bearer ${current.accessToken}` });
+          }
+          return Response.json({ hosts: [] });
+        },
+      },
+    );
+    const server = createServer(getRequestListener(createApp(host).fetch, { overrideGlobalObjects: false }));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}${CloudAccountRoutes.localAccess}`;
+    const proof = {
+      sessionId: first.sessionId,
+      accountId: user.id,
+      refreshToken: first.refreshToken,
+      controlPlaneUrl: origin,
+    };
+    const local = (body = proof, auth = `Ramulus-Host ${host.token}`) =>
+      fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: auth },
+        body: JSON.stringify(body),
+      });
+    try {
+      await host.cloudAccount.bind({ ...first, controlPlaneUrl: origin });
+      expect((await local(proof, "Ramulus-Device invalid")).ok).toBe(false);
+      expect((await local({ ...proof, refreshToken: "unrelated-session-token" })).status).toBe(401);
+      expect(await (await local({ ...proof, sessionId: "different" })).json()).toBeNull();
+      for (let i = 1; i <= 2; i++) {
+        const old = current;
+        clock += hour;
+        const [heartbeat, desktop, background] = await Promise.all([
+          host.cloudAccount.sendHeartbeat(),
+          host.cloudAccount.localAccess(proof),
+          host.cloudAccount.getFreshAccessToken(),
+        ]);
+        expect(heartbeat).toBe(true);
+        expect(rotations).toHaveLength(i);
+        expect(rotations.at(-1)).toBe(old.refreshToken);
+        expect(desktop?.accessToken).toBe(current.accessToken);
+        expect(background).toBe(current.accessToken);
+        const response = await local();
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        const access = await response.json();
+        expect(access).not.toHaveProperty("refreshToken");
+        expect(access).toMatchObject({ sessionId: first.sessionId, accessToken: current.accessToken });
+        expect(lastAuth).toBe(`Bearer ${current.accessToken}`);
+        expect(host.cloudAccount.getStatus().lastHeartbeatAt).toBe(clock);
+      }
+      // Simulate a restart with a durable binding and a temporarily unavailable network.
+      const db = openDb(join(dataDir, "host.db"));
+      const attempts: number[] = [];
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      vi.setSystemTime(clock);
+      const restarted = new CloudAccountService({
+        db,
+        vault: host.vault,
+        identity: host.identity,
+        hostName: "Studio",
+        hostVersion: "1",
+        getRoutes: () => [],
+        disableTimers: false,
+        fetch: async () => {
+          attempts.push(Date.now() - clock);
+          if (attempts.length < 4) throw new TypeError("unavailable");
+          return Response.json({ ok: true });
+        },
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(restarted.getStatus().heartbeatFailure).toBe("network");
+        await vi.advanceTimersByTimeAsync(210000);
+        expect(attempts).toEqual([2000, 32000, 92000, 212000]);
+        expect(restarted.getStatus().heartbeatFailure).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(120000);
+        expect(attempts).toHaveLength(4);
+      } finally {
+        restarted.close();
+        vi.useRealTimers();
+        db.close();
+      }
+      const last = clock + 212000;
+      clock += 300_000;
+      failures = true;
+      expect(await host.cloudAccount.sendHeartbeat()).toBe(false);
+      expect(host.cloudAccount.getStatus()).toMatchObject({ lastHeartbeatAt: last, heartbeatFailure: "network" });
+      failures = false;
+      expect(await host.cloudAccount.sendHeartbeat()).toBe(true);
+      expect(host.cloudAccount.getStatus().heartbeatFailure).toBeUndefined();
+      clock += hour;
+      conflict = true;
+      const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        expect(await host.cloudAccount.sendHeartbeat()).toBe(false);
+        expect(log).toHaveBeenCalledWith("[cloud] Session renewal stopped (refresh_in_progress, HTTP 409)");
+        expect(JSON.stringify(log.mock.calls)).not.toContain(current.refreshToken);
+      } finally {
+        log.mockRestore();
+      }
+      expect(host.cloudAccount.getStatus().heartbeatFailure).toBe("sign_in");
+      clock += 300_000;
+      expect(await host.cloudAccount.sendHeartbeat()).toBe(false);
+      expect(rotations).toHaveLength(3);
+      current = session(4);
+      await host.cloudAccount.bind({ ...current, controlPlaneUrl: origin });
+      expect(await host.cloudAccount.sendHeartbeat()).toBe(true);
+      expect((await local()).status).toBe(401);
+      await host.cloudAccount.unbind({ revokeRemote: false });
+      expect(await host.cloudAccount.localAccess(proof)).toBeNull();
+    } finally {
+      server.close();
       await host.close();
     }
   });

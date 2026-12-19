@@ -1,5 +1,12 @@
 // @vitest-environment happy-dom
-import { createHostStore, saveLocalSyncState, saveStoredCloudSession, saveStoredSyncKey } from "@ramulus/client";
+import {
+  createCloudClient,
+  createHostStore,
+  loadStoredCloudSession,
+  saveLocalSyncState,
+  saveStoredCloudSession,
+  saveStoredSyncKey,
+} from "@ramulus/client";
 import type { CloudHostDirectoryEntry, CloudSessionTokens } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -10,9 +17,11 @@ import { HostProvider } from "../../host.tsx";
 import { I18nProvider } from "../../i18n.tsx";
 import {
   broadcastCloudAuthUpdated,
+  ensureFreshCloudSession,
   resetCloudAccountStateForTest,
   setCloudDirectoryHostsSnapshot,
   setCloudSyncSnapshot,
+  useCloudDirectoryRouteHealing,
 } from "../../model/use-cloud-account.ts";
 import { type WorkbenchPlatform, webPlatform } from "../../platform.ts";
 import { createShellApi, type ShellApi } from "../../shell/api.ts";
@@ -123,6 +132,50 @@ function Harness({ platform, children }: { platform?: WorkbenchPlatform; childre
 }
 
 describe("Cloud Account Shell, Avatar, Host Fleet Banner & Sync integration", () => {
+  it("renews the bound Desktop login via the Host and never retries an uncertain rotation in Cloud", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const cur = { ...makeSession(), sessionId: "desktop-1", expiresAt: Date.now() - 1000 };
+    saveStoredCloudSession(cur);
+    const localCloudAccess = vi.fn(async () => ({
+      ...cur,
+      accessToken: "new-access-credential",
+      expiresAt: Date.now() + 3600000,
+    }));
+    const store = createHostStore(Object.assign(client, { localCloudAccess }), {});
+    function Mounted() {
+      useCloudDirectoryRouteHealing(store, false);
+      return null;
+    }
+    const ui = render(<Mounted />);
+    const cloud = createCloudClient({ controlPlaneUrl: "https://example.invalid" });
+    const rotate = vi.spyOn(cloud, "refreshSession");
+    try {
+      expect((await ensureFreshCloudSession(cloud))?.accessToken).toBe("new-access-credential");
+      expect(loadStoredCloudSession()?.refreshToken).toBe(cur.refreshToken);
+      expect(localCloudAccess).toHaveBeenCalledTimes(1);
+      const managed = loadStoredCloudSession();
+      expect(managed?.hostManaged).toBe(true);
+      saveStoredCloudSession({ ...cur, hostManaged: true });
+      localCloudAccess.mockRejectedValueOnce(new TypeError("Host unavailable"));
+      expect(await ensureFreshCloudSession(cloud)).toBeNull();
+      expect(rotate).not.toHaveBeenCalled();
+      ui.unmount();
+      expect(await ensureFreshCloudSession(cloud)).toBeNull();
+      expect(rotate).not.toHaveBeenCalled();
+      saveStoredCloudSession({ ...cur, sessionId: "separate-browser-login" });
+      rotate.mockResolvedValueOnce({
+        ...cur,
+        accessToken: "browser-access-credential",
+        expiresAt: Date.now() + 3600000,
+      });
+      expect((await ensureFreshCloudSession(cloud))?.accessToken).toBe("browser-access-credential");
+      expect(rotate).toHaveBeenCalledTimes(1);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("shows optional 1-click GitHub/Google/Email sign-in in AvatarMenu when signed out, and profile initials when signed in", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 10 });

@@ -55,6 +55,8 @@ import {
   CloudDeviceFlowPollResult,
   CloudDeviceFlowStart,
   CloudHostDirectoryEntry,
+  CloudLocalAccess,
+  type CloudLocalSessionRequest,
   CloudMeshSyncResult,
   CloudProvidersDiscovery,
   type CloudUnbindRequest,
@@ -1452,6 +1454,7 @@ export interface HostClient {
   getCloudAccountProviders?(signal?: AbortSignal): Promise<CloudProvidersDiscovery>;
   bindCloudAccount?(input: CloudBindRequest, signal?: AbortSignal): Promise<CloudBindingStatus>;
   unbindCloudAccount?(input?: CloudUnbindRequest, signal?: AbortSignal): Promise<CloudBindingStatus>;
+  localCloudAccess?(input: CloudLocalSessionRequest, signal?: AbortSignal): Promise<CloudLocalAccess | null>;
   refreshCloudAccount?(signal?: AbortSignal): Promise<CloudBindingStatus>;
   listCloudAccountHosts?(signal?: AbortSignal): Promise<CloudHostDirectoryEntry[]>;
   setCloudMeshOptIn?(
@@ -4179,6 +4182,11 @@ export function createHostClient(options: HostClientOptions): HostClient {
       json(CloudBindingStatus, CloudAccountRoutes.bind, operator(signal, "POST", input)),
     unbindCloudAccount: (input, signal) =>
       json(CloudBindingStatus, CloudAccountRoutes.unbind, operator(signal, "POST", input ?? {})),
+    ...(operatorAvailable &&
+      !options.device && {
+        localCloudAccess: (input: CloudLocalSessionRequest, signal?: AbortSignal) =>
+          json(CloudLocalAccess.nullable(), CloudAccountRoutes.localAccess, operator(signal, "POST", input)),
+      }),
     refreshCloudAccount: (signal) => json(CloudBindingStatus, CloudAccountRoutes.refresh, operator(signal, "POST", {})),
     listCloudAccountHosts: async (signal) => {
       const payload = await json(

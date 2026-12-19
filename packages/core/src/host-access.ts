@@ -189,7 +189,11 @@ export const HostProofRelayCapabilities = z.object({
 });
 export type HostProofRelayCapabilities = z.infer<typeof HostProofRelayCapabilities>;
 
+const httpsTailscaleOrigin = tailscaleOrigin.refine((origin) => origin.startsWith("https://") && origin.length <= 512);
+
 export const HostProof = HostIdentity.extend({
+  /** Optional, separately signed for compatibility with the original identity proof. */
+  tailscale: z.object({ origin: httpsTailscaleOrigin.nullable(), signature: Key }).optional().catch(undefined),
   nonce: AccessSecret,
   signature: Key,
   sessionOk: z.boolean().optional(),
@@ -285,6 +289,22 @@ export function hostProofPayload(identity: HostIdentity, nonce: string): Uint8Ar
   );
 }
 
+/** Bind route discovery to the requesting device and this particular identity challenge. */
+export function tailscaleRoutePayload(identity: HostIdentity, nonce: string, grantId: string, origin: string | null) {
+  return new TextEncoder().encode(
+    JSON.stringify([
+      "ramulus-tailscale-route-v1",
+      identity.hostId,
+      identity.dataEpoch,
+      identity.instanceId,
+      identity.publicKey,
+      nonce,
+      grantId,
+      origin,
+    ]),
+  );
+}
+
 export const InviteRequest = z.object({
   scope: DeviceAccessScope.default("selected_workspaces"),
   workspaceIds: z.array(Id).max(100).default([]),
@@ -373,6 +393,8 @@ export const DeviceGrant = InvitePreview.omit({ hostId: true, paths: true, works
   paths: z.array(RouteKind),
   revokedAt: z.number().int().nullable(),
   origin: DeviceGrantOrigin.optional(),
+  /** Offered by the operator's device list when this Host can extend an existing invitation. */
+  canAddTailscale: z.boolean().optional(),
   /** Post-pairing opt-in. Never inferred from admin, cloud account ownership or invitation presets. */
   hostMaintenance: z.boolean().optional(),
 });
@@ -381,7 +403,7 @@ export type DeviceGrant = z.infer<typeof DeviceGrant>;
 export const UpdateDeviceGrant = InviteRequest.pick({
   capabilities: true,
   agentDispatchWorkspaceIds: true,
-}).extend({ hostMaintenance: z.boolean().optional() });
+}).extend({ hostMaintenance: z.boolean().optional(), addTailscale: z.literal(true).optional() });
 export type UpdateDeviceGrant = z.infer<typeof UpdateDeviceGrant>;
 
 export const InviteCode = z.object({ id: Id, code: AccessSecret });
@@ -408,6 +430,8 @@ export const RemoteHostBinding = HostInvitation.pick({
   name: z.string().max(120),
   alias: z.string().trim().max(120).optional(),
   grant: DeviceGrant,
+  /** Tracks only addresses learned from the authenticated Host, preserving manual invitation routes. */
+  syncedTailscaleOrigin: httpsTailscaleOrigin.optional(),
   token: AccessSecret,
   mode: z.union([z.literal("auto"), RouteKind]),
   allowNatTraversal: z.boolean().optional(),

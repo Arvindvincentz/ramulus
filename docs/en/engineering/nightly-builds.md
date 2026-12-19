@@ -56,7 +56,9 @@ The [planner](../../../scripts/ci/nightly-plan.mjs) can select dependency audits
 3. **Share packaging.** Extract platform builds, native smoke tests, signature checks and checksum generation into `package.yml`, callable only through `workflow_call`. Callers supply the verified commit, version, app identity, target matrix and signing policy. Rebuild from the pinned source so jobs with signing access never execute files uploaded by regression jobs. Scope permissions to each job. Callers own distribution and draft creation.
 4. **Retry independently.** Record separate run links, the commit and the failing stage for regression and packaging. A packaging retry can reference the original regression run even when the main branch has no new commits. Repeat full regression if the evidence has expired. A packaging failure leaves the regression result intact and does not block an official release.
 
-For macOS Nightly packaging, the Computer driver uses ThinLTO and eight code generation units. The workflow sets both options before the Rust cache lookup. Stable and Beta keep the standard release profile. When comparing builds, check the driver build time and binary size separately for arm64 and x64, and distinguish cold caches from warm ones.
+Before reserving a version, automatic Nightly packaging checks whether a full release is waiting for a macOS runner. If so, it checks again every 20 seconds for up to two minutes. It proceeds when the queue clears, the wait expires or the queue cannot be read. Manual builds go straight to reservation. This check never cancels a run.
+
+Nightly uses the same macOS Computer driver profile as [Stable and Beta](releases.md#release-scopes). Compare the build time and unsigned driver size in the job summaries separately for arm64 and x64, taking the Rust cache result into account.
 
 ## Versioning and official releases
 

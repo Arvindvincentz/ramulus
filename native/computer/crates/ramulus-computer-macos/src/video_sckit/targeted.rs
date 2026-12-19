@@ -133,11 +133,13 @@ impl Capture {
     }
 
     // A paced-out UI change can be the final change before a long pause.
-    // Preserve it if no newer frame arrived for the next time slot.
+    // Keep it when the next frame (or stop) is nearer the following slot.
+    // Waiting a whole interval loses it on even slight negative jitter
+    // (e.g. 0, 25, 58 ms at 30 FPS).
     fn flush_deferred(&mut self, until: f64) -> Result<()> {
         if let Some((buffer, deadline, generation)) = self.deferred.take() {
             if generation == blackout_generation()
-                && until >= deadline + self.pacer.interval()
+                && until >= deadline + self.pacer.interval() * 0.5
                 && self.pacer.accepts(deadline)
             {
                 self.writer.push(buffer, deadline)?;
@@ -342,9 +344,11 @@ impl TargetedRecording {
             } else {
                 full_pixels
             };
-        // At high rates a minimum interval equal to the refresh period can
-        // skip a refresh. Pace native timestamps just like the live viewer.
-        let frame_interval = if fps >= 60 {
+        // A second 30 Hz timer in SCK drifts against window updates. Take
+        // window changes at source cadence and pace once using their PTS.
+        // Keep the lower capture budget for 30 FPS full displays.
+        let native_cadence = fps >= 60 || matches!(target, VideoTarget::Window { .. });
+        let frame_interval = if native_cadence {
             CMTime::new(0, 1)
         } else {
             CMTime::new(1, fps as i32)
@@ -356,7 +360,9 @@ impl TargetedRecording {
             .with_color_space_name("kCGColorSpaceSRGB")
             .with_color_matrix("ITU_R_709_2")
             .with_capture_resolution_type(SCCaptureResolutionType::Best)
-            .with_queue_depth(if fps >= 60 { 6 } else { 4 })
+            // Leave room for the writer's pending image, the deferred
+            // change and frames still in flight in the hardware encoder.
+            .with_queue_depth(if native_cadence { 6 } else { 4 })
             .with_minimum_frame_interval(&frame_interval)
             .with_shows_cursor(!settings.hide_cursor);
         if let Some(crop) = source_rect {
@@ -571,11 +577,46 @@ mod tests {
 
     #[test]
     #[ignore = "requires macOS video encoding hardware"]
+    fn preserves_early_window_changes_across_jitter_and_stop() {
+        use ramulus_computer_core::video::{VideoCodec, VideoQuality};
+
+        let dir = tempfile::tempdir().unwrap();
+        let options = VideoOptions {
+            target: VideoTarget::Window { window_id: 1, pid: 1 },
+            fps: 30,
+            codec: VideoCodec::H264,
+            quality: VideoQuality::High,
+            studio: None,
+        };
+        let writer = Writer::new(&dir.path().join("jitter.mp4"), 512, 512, options).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut capture = Capture::new(writer, 30, tx, CapturePrivacy::window(1, Some(1)));
+        let pool = screencapturekit::CVPixelBufferPool::create(512, 512, u32::from_be_bytes(*b"420f"), 6).unwrap();
+        // Changes arrive one 120 Hz refresh early. Keep only the latest
+        // change for each slot, including the one just before stop.
+        for (index, ms) in [0, 8, 25, 58, 92].into_iter().enumerate() {
+            let buffer = super::super::tests::test_frame(&pool, index);
+            let sample =
+                CMSampleBuffer::create_for_image_buffer(&buffer, CMTime::new(ms, 1000), CMTime::new(8, 1000)).unwrap();
+            capture.receive(sample);
+        }
+        rx.try_recv().unwrap().unwrap();
+        assert!(capture.error.is_none(), "{:?}", capture.error);
+        let elapsed = Duration::from_millis(125);
+        capture.flush_deferred(elapsed.as_secs_f64()).unwrap();
+        let (stats, _) = capture.writer.finish(elapsed, capture.source_frames).unwrap();
+        assert_eq!(stats.source_frames, 5);
+        assert_eq!(stats.frames, 4);
+        assert_eq!(stats.dropped_frames, 0);
+    }
+
+    #[test]
+    #[ignore = "requires macOS video encoding hardware"]
     fn encodes_motion_at_high_cadence() {
         use ramulus_computer_core::video::{VideoCodec, VideoQuality};
 
         let dir = tempfile::tempdir().unwrap();
-        for (codec, fps) in [(VideoCodec::H264, 60), (VideoCodec::Hevc, 120)] {
+        for (codec, fps) in [(VideoCodec::H264, 30), (VideoCodec::H264, 60), (VideoCodec::Hevc, 120)] {
             let path = dir.path().join(format!("motion-{fps}.mp4"));
             let options = VideoOptions {
                 target: VideoTarget::Display { display_id: 1 },
@@ -591,7 +632,7 @@ mod tests {
             let pool =
                 screencapturekit::CVPixelBufferPool::create(1920, 1080, u32::from_be_bytes(*b"420f"), 6).unwrap();
             let start = Instant::now();
-            // Feed 120 Hz into both profiles, including a non-zero clock origin.
+            // Feed 120 Hz into each profile, including a non-zero clock origin.
             for n in 0..240 {
                 let seconds = f64::from(n) / 120.0;
                 std::thread::sleep(Duration::from_secs_f64(seconds).saturating_sub(start.elapsed()));

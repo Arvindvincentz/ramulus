@@ -154,6 +154,17 @@ export const CloudDeviceFlowPollResult = z.discriminatedUnion("status", [
 ]);
 export type CloudDeviceFlowPollResult = z.infer<typeof CloudDeviceFlowPollResult>;
 
+/** Local operator + proof of the original Desktop login. Never return a vault refresh token. */
+export const CloudLocalSessionRequest = z.object({
+  accountId: CloudUser.shape.id,
+  sessionId: z.string().min(1).max(256),
+  controlPlaneUrl: z.url(),
+  refreshToken: z.string().min(16).max(4096),
+});
+export type CloudLocalSessionRequest = z.infer<typeof CloudLocalSessionRequest>;
+export const CloudLocalAccess = CloudSessionTokens.omit({ refreshToken: true }).required({ sessionId: true });
+export type CloudLocalAccess = z.infer<typeof CloudLocalAccess>;
+
 export const CloudBindingStatus = z.object({
   enabled: z.boolean(),
   controlPlaneUrl: z.url().nullable(),
@@ -164,6 +175,7 @@ export const CloudBindingStatus = z.object({
   entitlementsSource: z.enum(["verified", "grace", "none"]),
   boundAt: z.number().int().nonnegative().nullable(),
   lastHeartbeatAt: z.number().int().nonnegative().nullable(),
+  heartbeatFailure: z.enum(["sign_in", "network", "directory"]).optional(),
   lastError: z.string().nullable(),
 });
 export type CloudBindingStatus = z.infer<typeof CloudBindingStatus>;
@@ -232,6 +244,7 @@ export const CloudAccountRoutes = {
   bind: "/api/cloud-account/bind",
   unbind: "/api/cloud-account/unbind",
   refresh: "/api/cloud-account/refresh",
+  localAccess: "/api/cloud-account/local-access",
   hosts: "/api/cloud-account/hosts",
   mesh: "/api/cloud-account/mesh",
   meshSync: "/api/cloud-account/mesh/sync",

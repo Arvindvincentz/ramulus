@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -19,7 +20,11 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
 import { artifactBuildCompleted, artifactBuildStarted } from "../apps/desktop/scripts/dmg.mjs";
-import { verifyReleaseSignatures } from "../apps/desktop/scripts/verify-release-signatures.mjs";
+import { inspectMacArchivesAsync } from "../apps/desktop/scripts/mac-archives.mjs";
+import {
+  verifyReleaseSignatures,
+  verifyReleaseSignaturesAsync,
+} from "../apps/desktop/scripts/verify-release-signatures.mjs";
 import { checkWeb, webDigest } from "./release.mjs";
 import { buildVersion, nativeBuildVersion, releaseVersion } from "./release-version.mjs";
 
@@ -417,6 +422,107 @@ test("macOS checks the DMG signature, ticket and Gatekeeper before mounting, the
   assert.deepEqual(checks.at(-1), ["/usr/bin/hdiutil", "detach", mount]);
   target.teamId = "";
   assert.throws(verify, /APPLE_TEAM_ID/);
+});
+
+test("macOS archive inspection overlaps ZIP and DMG work and detaches after an async failure", async (t) => {
+  const mountRoot = mkdtempSync(join(tmpdir(), "release-mac-mount-"));
+  t.after(() => rmSync(mountRoot, { recursive: true, force: true }));
+  const calls = [];
+  const inspected = [];
+  let active = 0;
+  let peak = 0;
+  const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+  const execute = async (command, args) => {
+    calls.push([command, args]);
+    await delay(5);
+    if (command === "/usr/bin/ditto") {
+      const extracted = args.at(-1);
+      mkdirSync(join(extracted, "Ramulus.app"), { recursive: true });
+    } else if (command === "/usr/bin/hdiutil" && args[0] === "attach") {
+      const image = args[args.indexOf("-mountpoint") + 1];
+      mkdirSync(join(image, "Ramulus.app"), { recursive: true });
+      symlinkSync("/Applications", join(image, "Applications"));
+      writeFileSync(join(image, ".background.tiff"), "TIFF");
+    } else if (command === "/usr/bin/hdiutil" && args[0] === "detach") {
+      rmSync(args[1], { recursive: true, force: true });
+    }
+  };
+  const inspect = async (app) => {
+    inspected.push(app);
+    active += 1;
+    peak = Math.max(peak, active);
+    await delay(20);
+    active -= 1;
+  };
+
+  await inspectMacArchivesAsync("release.zip", "release.dmg", inspect, execute, mountRoot);
+
+  assert.equal(inspected.length, 2);
+  assert.equal(peak, 2);
+  assert.equal(calls.filter(([command, args]) => command === "/usr/bin/hdiutil" && args[0] === "detach").length, 1);
+  assert.deepEqual(readdirSync(mountRoot), []);
+});
+
+test("macOS async DMG inspection always detaches its mount point when app verification fails", async (t) => {
+  const mountRoot = mkdtempSync(join(tmpdir(), "release-mac-mount-failure-"));
+  t.after(() => rmSync(mountRoot, { recursive: true, force: true }));
+  let mount;
+  let detached = false;
+  const execute = async (command, args) => {
+    if (command === "/usr/bin/ditto") {
+      mkdirSync(join(args.at(-1), "Ramulus.app"), { recursive: true });
+    } else if (command === "/usr/bin/hdiutil" && args[0] === "attach") {
+      mount = args[args.indexOf("-mountpoint") + 1];
+      mkdirSync(join(mount, "Ramulus.app"), { recursive: true });
+      symlinkSync("/Applications", join(mount, "Applications"));
+      writeFileSync(join(mount, ".background.tiff"), "TIFF");
+    } else if (command === "/usr/bin/hdiutil" && args[0] === "detach") {
+      detached = true;
+      rmSync(args[1], { recursive: true, force: true });
+    }
+  };
+  const inspect = async (app) => {
+    if (app.startsWith(`${mountRoot}/`)) throw new Error("App verification failed");
+  };
+
+  await assert.rejects(
+    inspectMacArchivesAsync("release.zip", "release.dmg", inspect, execute, mountRoot),
+    /App verification failed/,
+  );
+  assert.equal(detached, true);
+  assert.equal(existsSync(mount), false);
+  assert.deepEqual(readdirSync(mountRoot), []);
+});
+
+test("async macOS signature verification keeps the full validation chain", async (t) => {
+  const target = { ...desktopArtifacts(t, "mac", "arm64", ["zip", "dmg"]), teamId: "ABCDE12345" };
+  const mountRoot = target.dir;
+  const checks = [];
+  const execute = async (command, args) => {
+    if (command === "/usr/bin/ditto") {
+      mkdirSync(join(args.at(-1), "Ramulus.app"), { recursive: true });
+    } else if (command === "/usr/bin/hdiutil" && args[0] === "attach") {
+      const mount = args[args.indexOf("-mountpoint") + 1];
+      mkdirSync(join(mount, "Ramulus.app"), { recursive: true });
+      symlinkSync("/Applications", join(mount, "Applications"));
+      writeFileSync(join(mount, ".background.tiff"), "TIFF");
+    } else if (command === "/usr/bin/hdiutil" && args[0] === "detach") {
+      rmSync(args[1], { recursive: true, force: true });
+    } else {
+      checks.push([command, ...args]);
+    }
+  };
+
+  await verifyReleaseSignaturesAsync({ ...target, mountRoot }, execute);
+
+  assert.equal(checks.filter(([command]) => command === "/usr/bin/codesign").length, 5);
+  assert.equal(checks.filter(([command]) => command === "/usr/bin/xcrun").length, 3);
+  assert.equal(checks.filter(([command]) => command === "/usr/sbin/spctl").length, 1);
+  assert.equal(checks.filter(([command]) => command === "/usr/bin/syspolicy_check").length, 2);
+  assert.deepEqual(readdirSync(mountRoot), [
+    `Ramulus-1.2.3-beta.4-mac-arm64.dmg`,
+    `Ramulus-1.2.3-beta.4-mac-arm64.zip`,
+  ]);
 });
 
 test("signed Windows builds require the approved Authenticode certificate on both installer and app", (t) => {

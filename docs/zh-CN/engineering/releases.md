@@ -55,6 +55,8 @@ pnpm release prepare stable "Fix Host reconnect" --scope host-npm
 - **`scope=rehearsal`（快速无签名排演）：**
   可在任意分支无密钥运行。使用轻量 Rust 优化（`opt-level=1`、关闭 LTO）和快速压缩，跑完原生冒烟验证且不创建 Draft Release。仅在专门测试证书时在 `main`/`release/*` 上开启 `sign_macos=true` 或 `require_signing=true`。
 
+macOS 的 Stable、Beta、Nightly 和签名排演均在恢复 Rust 依赖缓存前设置 ThinLTO 和 8 个代码生成单元。两个架构分别从锁定的提交构建 Computer 驱动，确保内嵌的提交号准确。原生许可证审计会与驱动构建重叠执行，固定版本的 uv 与 ripgrep 也会并行进行各自的下载或源码构建。Desktop 任务摘要会列出编译耗时、签名前体积和缓存是否精确命中。Host 归档和最终发布包上传到 Actions 时跳过二次压缩。ZIP 与 DMG 归档检查现在使用独立的临时解压目录和挂载点并行执行，同时保留签名、公证、Gatekeeper 和 Finder 布局检查。安装包压缩方式和签名校验保持不变。
+
 ## 公开与校验（单一人工总开关）
 
 1. 打开 `assemble-draft` 摘要中给出的 Draft Release 链接。
@@ -64,7 +66,7 @@ pnpm release prepare stable "Fix Host reconnect" --scope host-npm
    - [Post-Release Distribution](../../../.github/workflows/post-release.yml) 自动在 `release` 环境下检出不可变标签 `refs/tags/vX.Y.Z` 并运行：
      1. 校验不可变 Release 与 `ramulus-ai-<ver>.tgz` 的 SHA-256，从不可变标签直接打包 4 个纯 JS 开发者 SDK，并通过 OIDC 批量发布全部 5 个公开 npm 包（`npm publish --provenance --tag latest|beta`，已发版本幂等跳过）。
      2. 跨标签串行分发。读取 Cloudflare KV 中的当前索引，只合并本次发布的通道。拒绝旧标签覆盖新标签，保留较新的组件和另一通道。Worker 从 `channels.json` 派生公开清单。各项 KV 写入和缓存传播需要时间。
-     3. 核验 npm 注册表 dist-tag 与 GitHub Release 校验和，输出验收摘要。
+     3. 并行核验 5 个 npm 包的版本、dist-tag 和来源证明，以及已配置的更新通道和下载链接。摘要分别列出两项结果，任一失败都会使分发任务失败。未配置 Cloudflare 时，摘要会标明跳过通道检查。
 
 ## Cloudflare 分发（`releases.ramulus.dev`）与官网（`ramulus.dev`）
 

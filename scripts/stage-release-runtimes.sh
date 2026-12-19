@@ -50,16 +50,34 @@ stage_archive() {
     chmod +x "ramulus-runtimes/$tool"
   done
 }
-stage_archive "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$UV_TARGET" "$UV_SHA256" uv-tools uv uvx
-if [[ "$RG_TARGET" == source ]]; then
-  fetch_checked "https://static.crates.io/crates/ripgrep/ripgrep-$RIPGREP_VERSION.crate" rg.crate "$RG_SHA256"
-  tar -xzf rg.crate
-  PCRE2_SYS_STATIC=1 CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo install \
-    --locked --features pcre2 --path "ripgrep-$RIPGREP_VERSION" --root "$PWD/rg-build"
-  cp rg-build/bin/rg ramulus-runtimes/
-else
-  stage_archive "https://github.com/BurntSushi/ripgrep/releases/download/$RIPGREP_VERSION/ripgrep-$RIPGREP_VERSION-$RG_TARGET" "$RG_SHA256" rg-tools rg
-fi
+stage_uv() {
+  stage_archive "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$UV_TARGET" "$UV_SHA256" uv-tools uv uvx
+}
+
+stage_ripgrep() {
+  if [[ "$RG_TARGET" == source ]]; then
+    fetch_checked "https://static.crates.io/crates/ripgrep/ripgrep-$RIPGREP_VERSION.crate" rg.crate "$RG_SHA256"
+    tar -xzf rg.crate
+    PCRE2_SYS_STATIC=1 CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo install \
+      --locked --features pcre2 --path "ripgrep-$RIPGREP_VERSION" --root "$PWD/rg-build"
+    cp rg-build/bin/rg ramulus-runtimes/
+  else
+    stage_archive "https://github.com/BurntSushi/ripgrep/releases/download/$RIPGREP_VERSION/ripgrep-$RIPGREP_VERSION-$RG_TARGET" "$RG_SHA256" rg-tools rg
+  fi
+}
+
+# uv and ripgrep are independent pinned inputs. Overlap the download and the
+# optional source build while collecting both statuses before failing.
+stage_uv &
+uv_pid=$!
+stage_ripgrep &
+rg_pid=$!
+uv_status=0
+rg_status=0
+wait "$uv_pid" || uv_status=$?
+wait "$rg_pid" || rg_status=$?
+if (( uv_status != 0 )); then exit "$uv_status"; fi
+if (( rg_status != 0 )); then exit "$rg_status"; fi
 if [[ "$RUNNER_OS" == macOS ]]; then
   otool -L ramulus-runtimes/rg | awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {print; exit 1}'
 fi

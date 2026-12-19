@@ -104,6 +104,14 @@ export class DeviceAccess {
     this.routes = routes;
   }
 
+  tailscaleHttpsOrigin(): string | null {
+    return (
+      this.routes().find(
+        (route) => route.kind === "tailscale" && route.origin.startsWith("https://") && route.origin.length <= 512,
+      )?.origin ?? null
+    );
+  }
+
   issueDetailed(
     input: InviteRequest,
     now = Date.now(),
@@ -467,6 +475,7 @@ export class DeviceAccess {
   }
 
   updateGrant(id: string, input: UpdateDeviceGrant, now = Date.now()): DeviceGrant | null {
+    let routeOnly = false;
     const updated = this.db
       .transaction(() => {
         const row = this.db
@@ -491,6 +500,15 @@ export class DeviceAccess {
           }),
           agentDispatchWorkspaceIds: [...new Set(input.agentDispatchWorkspaceIds ?? [])],
         });
+        if (input.addTailscale) {
+          // The existing stream can keep its original scope when only adding a direct address.
+          // Any simultaneous permission edit still tears down all sessions under this grant.
+          routeOnly =
+            JSON.stringify(stored.capabilities) === JSON.stringify(next.capabilities) &&
+            JSON.stringify(stored.agentDispatchWorkspaceIds ?? []) === JSON.stringify(next.agentDispatchWorkspaceIds) &&
+            (stored.hostMaintenance === true) === next.hostMaintenance;
+          if (!next.paths.includes("tailscale")) next.paths.push("tailscale");
+        }
         this.db
           .stmt<[string, string]>("UPDATE device_grants SET data = ? WHERE id = ?")
           .run(JSON.stringify({ ...stored, ...next }), id);
@@ -499,6 +517,7 @@ export class DeviceAccess {
       .immediate();
     if (updated) {
       this.evictGrantFromCache(id);
+      if (routeOnly) return updated;
       if (canMaintainHost(updated)) this.maintenanceRevisions.set(id, randomUUID());
       else this.maintenanceRevisions.delete(id);
       for (const stop of this.disconnect.get(id) ?? []) {

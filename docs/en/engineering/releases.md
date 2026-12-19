@@ -55,6 +55,8 @@ An explicit unused tag such as `v0.2.0` or `v0.2.0-beta.1` selects a specific ve
 - **`scope=rehearsal` (fast unsigned verification):**
   Runnable on any branch without signing credentials. Uses fast Rust optimization (`opt-level=1`, no LTO) and fast archive compression, exercises native smoke tests, and never creates a Draft Release. Pass `sign_macos=true` or `require_signing=true` on `main`/`release/*` only when explicitly rehearsing Apple/Windows certificates.
 
+For macOS Stable, Beta, Nightly and signed rehearsals, the packaging workflow selects ThinLTO and eight code generation units before restoring the Rust dependency cache. Cargo builds the Computer driver from the pinned commit on each architecture so the embedded revision stays accurate. The native license audit overlaps the driver build, and pinned uv and ripgrep staging overlap their independent download or source-build work. Check the Desktop job summary for the build time, size before signing and exact cache match. Host archives and the final release bundle skip recompression during Actions upload. ZIP and DMG archive inspection runs concurrently with independent temporary extraction and mount points, while preserving signature, notarization, Gatekeeper and Finder-layout checks. Installer compression and signing checks are unchanged.
+
 ## Publish and verify (single human gate)
 
 1. Open the Draft Release URL reported in the `assemble-draft` step summary.
@@ -64,7 +66,7 @@ An explicit unused tag such as `v0.2.0` or `v0.2.0-beta.1` selects a specific ve
    - [Post-Release Distribution](../../../.github/workflows/post-release.yml) runs automatically under the `release` environment (checking out the exact immutable tag `refs/tags/vX.Y.Z`):
      1. Verifies the immutable release and `ramulus-ai-<ver>.tgz` SHA-256, packs the 4 pure-JS developer SDKs directly from the immutable tag, and publishes all 5 public npm packages via OIDC (`npm publish --provenance --tag latest|beta`, idempotently skipping any already-published version).
      2. Serializes distribution across tags, reads the current Cloudflare KV index and merges only the published channel. An older tag cannot replace a newer one. The merge preserves newer components and the other channel. The Worker derives public feeds from `channels.json`. Separate KV writes and cache propagation can take time.
-     3. Verifies all 5 npm packages on the registry and records the summary.
+     3. Checks the five npm versions, dist-tags and provenance in parallel with the configured channel and download probes. Both results appear in the summary. Either failure fails distribution. When Cloudflare is unconfigured, the summary marks that check as skipped.
 
 ## Cloudflare distribution (`releases.ramulus.dev`) and website (`ramulus.dev`)
 
