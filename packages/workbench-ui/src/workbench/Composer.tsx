@@ -119,6 +119,7 @@ import {
   resolveModel,
 } from "./model/composer.ts";
 import { formatSnippetForPrompt, type LongPasteClassification } from "./model/composer-snippet.ts";
+import { copyDraftAttachments, needsAttachmentCopy } from "./model/draft-attachments.ts";
 import { openWorkspaceFile } from "./model/file-navigation.ts";
 import { fileMentions } from "./model/mentions.ts";
 import type { Task } from "./model/native-tasks.ts";
@@ -604,7 +605,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   useEffect(() => {
     if (submission.live || attemptedTarget !== p.target) setAttemptedTarget(null);
   }, [submission.live, p.target, attemptedTarget]);
-  const sending = submission.pending?.sending;
+  const preparingTarget = useRef<AbortController | null>(null);
+  const [preparingWorkspace, setPreparingWorkspace] = useState(false);
+  const sending = preparingWorkspace || submission.pending?.sending;
   const queued = useOutboxForAgent(p.agentId);
   const outboxScope = useHostTree(() => {
     const scope = queued.length ? api.host.scopeForResource?.(p.agentId) : null;
@@ -960,6 +963,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   const preparing = !submission.live && !hardBlocked && armedCommand?.execution !== "ui_control";
   const goalToolsUnavailable = perm === "read-only" && goalDraft?.command.goalRequiresTools;
   const canSend =
+    !preparingWorkspace &&
     !(goalMode && !editorText.trim()) &&
     !(goalToolsUnavailable && (goalMode || goalDraft.args === "resume")) &&
     !(armedCommand?.hostAction === "goal" && (goals.busy || submission.pending)) &&
@@ -979,6 +983,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     const controllers = uploadControllersRef.current;
     const retried = autoRetriedRef.current;
     return () => {
+      preparingTarget.current?.abort();
       retried.clear();
       if (controllers.size === 0) return;
       for (const ctrl of controllers.values()) ctrl.abort();
@@ -1066,7 +1071,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           if (!ref) throw new Error(t("media.loadFailed"));
           autoRetriedRef.current.delete(matId);
           updateMaterials((list) =>
-            list.map((m) => (m.id === matId && m.kind === "file" ? { ...m, status: "ready", ref } : m)),
+            list.map((m) =>
+              m.id === matId && m.kind === "file" ? { ...m, status: "ready", ref, refWorkspaceId: p.workspaceId } : m,
+            ),
           );
           return;
         }
@@ -1155,8 +1162,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         updateMaterials((list) =>
           list.map((m) => {
             if (m.id !== matId) return m;
-            if (m.kind === "image") return { ...m, status: "ready", ref: uploaded };
-            if (m.kind === "capture") return { ...m, ref: uploaded };
+            if (m.kind === "image") return { ...m, status: "ready", ref: uploaded, refWorkspaceId: p.workspaceId };
+            if (m.kind === "capture") return { ...m, ref: uploaded, refWorkspaceId: p.workspaceId };
             return m;
           }),
         );
@@ -1628,7 +1635,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       if (hasSendablePayload) setAttemptedTarget(p.target);
       return;
     }
-    if (!canSend || !execId) return;
+    if (!canSend || !execId || preparingTarget.current) return;
     if (voiceDictation.phase === "listening") {
       voiceDictation.finish();
       return;
@@ -1902,7 +1909,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           ? t("composer.slash.genui.promptWithTopic", { topic: genuiTopic })
           : t("composer.slash.genui.prompt")
         : draft.trim();
-    const attachments: AttachmentRef[] = [];
     const snippetBlocks: string[] = [];
     let carriedContext: SendRequest["carriedContext"] = null;
 
@@ -1916,10 +1922,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             markdownOverride: mat.markdown,
           };
         }
-      } else if ((mat.kind === "image" || mat.kind === "file") && mat.ref) {
-        attachments.push(mat.ref);
       } else if (mat.kind === "capture") {
-        if (mat.ref) attachments.push(mat.ref);
         if (mat.url || mat.selector || mat.note) {
           const parts = [
             mat.name,
@@ -1959,18 +1962,57 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 
     triggerHaptic(api.platform, api.ui, "light");
     let overrideWorkspaceId: string | undefined;
-    if (p.beforeSend) {
-      const pre = await p.beforeSend(composedText);
-      if (pre?.cancel) return;
-      // Workspace creation can finish after the user has edited the next draft.
-      const latest = api.ui.getState();
-      if (
-        (latest.drafts[p.target] ?? "") !== draft ||
-        (latest.draftMaterials[p.target] ?? EMPTY_MATERIALS) !== materials
-      )
+    let sendMaterials = materials;
+    if (p.beforeSend || (p.newDraft && materials.some((m) => needsAttachmentCopy(m, p.workspaceId)))) {
+      const controller = new AbortController();
+      preparingTarget.current = controller;
+      setPreparingWorkspace(true);
+      submission.setError(null);
+      const unchanged = () => {
+        const latest = ui.getState();
+        return (
+          !controller.signal.aborted &&
+          (latest.drafts[p.target] ?? "") === draft &&
+          (latest.draftMaterials[p.target] ?? EMPTY_MATERIALS) === sendMaterials &&
+          (latest.comp[p.target]?.workspaceId ?? p.workspaceId) === (overrideWorkspaceId ?? p.workspaceId)
+        );
+      };
+      try {
+        if (!unchanged()) return;
+        // Remember the origin of quoted or older uploads before creation switches the draft's workspace.
+        if (p.beforeSend && materials.some((m) => "ref" in m && m.ref && !m.refWorkspaceId)) {
+          sendMaterials = materials.map((m) =>
+            "ref" in m && m.ref && !m.refWorkspaceId ? { ...m, refWorkspaceId: p.workspaceId } : m,
+          );
+          updateMaterials(() => sendMaterials);
+        }
+        const pre = await p.beforeSend?.(composedText);
+        if (pre?.cancel) return;
+        overrideWorkspaceId = pre?.workspaceId;
+        if (!unchanged()) return;
+        const destination = overrideWorkspaceId ?? p.workspaceId;
+        if (sendMaterials.some((m) => needsAttachmentCopy(m, destination))) {
+          const copied = await copyDraftAttachments(
+            api.host.client,
+            sendMaterials,
+            destination,
+            controller.signal,
+            t("composer.attach.missing"),
+          );
+          if (!unchanged()) return;
+          sendMaterials = copied;
+          updateMaterials(() => copied);
+        }
+      } catch (error) {
+        if (unchanged()) submission.setError({ message: formatUserError(error, t), unknown: false });
+        controller.abort();
         return;
-      if (pre?.workspaceId) overrideWorkspaceId = pre.workspaceId;
+      } finally {
+        preparingTarget.current = null;
+        setPreparingWorkspace(false);
+      }
     }
+    const attachments = sendMaterials.flatMap((m) => ("ref" in m && m.ref ? [m.ref] : []));
     if (!execId) return;
     const resolvedExecId = execId;
     void submission.submit(

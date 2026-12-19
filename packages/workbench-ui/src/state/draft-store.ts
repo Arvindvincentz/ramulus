@@ -18,6 +18,7 @@ export type DraftMaterial =
       status: "uploading" | "ready" | "error";
       error?: string;
       ref?: AttachmentRef;
+      refWorkspaceId?: string;
     }
   | {
       id: string;
@@ -29,6 +30,7 @@ export type DraftMaterial =
       status: "uploading" | "ready" | "error";
       error?: string;
       ref?: AttachmentRef;
+      refWorkspaceId?: string;
     }
   | {
       id: string;
@@ -71,6 +73,7 @@ export type DraftMaterial =
       note?: string;
       localUrl?: string;
       ref?: AttachmentRef;
+      refWorkspaceId?: string;
     }
   | {
       id: string;

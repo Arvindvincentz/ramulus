@@ -130,11 +130,10 @@ function AgentPeerPermissions({
 
 type DraftFirstPrompt = OptimisticSend & { workspaceId: string };
 
-/** The receipt and the Agent row travel independently. Keep the interactive Create
- * preview across that gap, with a bounded fallback to Conversation's opening state
- * if the stream is delayed. The normal command and authority checks still run after it. */
-function waitForCreatedAgent(host: HostStore, agentId: string) {
-  const present = () => host.getState().agents.some((agent) => agent.id === agentId);
+/** A creation receipt can arrive before its tree row. Keep the draft mounted across
+ * that gap, with a bounded fallback when the stream is delayed. */
+function waitForCreatedRow(host: HostStore, collection: "agents" | "workspaces", id: string) {
+  const present = () => host.getState()[collection].some((row) => row.id === id);
   if (present()) return;
   return new Promise<void>((resolve) => {
     const finish = () => {
@@ -1298,12 +1297,14 @@ export function NewAgentDraft({
                 includeUntracked: true,
                 runBootstrap: true,
               });
-              setCreatingWt(false);
               if (res.error || !res.receipt?.result?.workspaceId) {
+                setCreatingWt(false);
                 api.overlays.toast(res.error ?? t("host.operation.failed"), { kind: "err" });
                 return { cancel: true };
               }
               const newWsId = res.receipt.result.workspaceId;
+              await waitForCreatedRow(api.host, "workspaces", newWsId);
+              setCreatingWt(false);
               setWtDraft(null);
               // Keep the draft tab mounted until the Agent receipt replaces it in its pane.
               selectTargetWorkspace(newWsId);
@@ -1354,7 +1355,7 @@ export function NewAgentDraft({
           ? async (receipt) => {
               const id = receipt.result?.agentId;
               if (!id) return;
-              await Promise.all([sendMotion.current?.finished, waitForCreatedAgent(api.host, id)]);
+              await Promise.all([sendMotion.current?.finished, waitForCreatedRow(api.host, "agents", id)]);
             }
           : undefined
       }

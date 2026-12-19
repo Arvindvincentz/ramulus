@@ -10,6 +10,7 @@ import { I18nProvider, useT } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
 import { createShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
+import { draftBlobStore } from "../state/draft-store.ts";
 import { activeKey, createGroup } from "../state/layout.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
@@ -519,7 +520,7 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
     expect(screen.queryByTestId("wt-panel")).toBeNull();
   });
 
-  it("opens the DraftTrayActions Worktree popover without prematurely mutating worktree.mode to new", () => {
+  it("opens directly on New Worktree, preserves branch edits and lets the user return to the current workspace", () => {
     const onChangeWorktree = vi.fn();
 
     function TrayInner() {
@@ -553,22 +554,29 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
     const wtBtn = screen.getByRole("button", { name: "New Worktree" });
     expect(wtBtn.getAttribute("aria-pressed")).toBe("false");
 
-    // Clicking the trigger opens the popover without flipping mode to "new"
     fireEvent.click(wtBtn);
-    expect(onChangeWorktree).not.toHaveBeenCalled();
-    const pop = document.querySelector<HTMLElement>(".pop.wt-draft-pop");
-    expect(pop).not.toBeNull();
-    expect(wtBtn.getAttribute("aria-pressed")).toBe("false");
-
-    // Explicitly selecting "New Worktree" inside the popover activates it
-    fireEvent.click(within(pop!).getByRole("button", { name: "New Worktree" }));
+    const pop = within(document.querySelector<HTMLElement>(".pop.wt-draft-pop")!);
+    expect(pop.getByRole("button", { name: "New Worktree" }).getAttribute("aria-pressed")).toBe("true");
     expect(onChangeWorktree).toHaveBeenCalledWith({ mode: "new", branch: "", baseRef: null, carry: "none" });
     expect(wtBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(pop.getByRole("textbox"), { target: { value: "feat/notes" } });
+    fireEvent.click(pop.getByRole("button", { name: "Done" }));
+    fireEvent.click(wtBtn);
+    const reopened = within(document.querySelector<HTMLElement>(".pop.wt-draft-pop")!);
+    expect((reopened.getByRole("textbox") as HTMLInputElement).value).toBe("feat/notes");
+    fireEvent.click(reopened.getByRole("button", { name: "Current workspace", pressed: false }));
+    expect(wtBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(reopened.queryByRole("textbox")).toBeNull();
   });
 
-  it.each(["main", "origin/main", null])(
-    "sends the selected worktree base %s independently of the new branch",
-    async (baseRef) => {
+  const worktreeCases = [
+    { baseRef: "main", scenario: "text only" },
+    { baseRef: "origin/main", scenario: "attachments" },
+    { baseRef: null, scenario: "retry" },
+  ];
+  it.each(worktreeCases)(
+    "sends the selected worktree base $baseRef independently of the new branch with $scenario",
+    async ({ baseRef, scenario }) => {
       const client = createFixtureClient({ script: false, latencyMs: 0 });
       const current = "rebuild-desktop-renderer";
       const branches = vi.fn(async () =>
@@ -588,10 +596,47 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
       const ui = createUiStore(null);
       const i18n = createI18n("en");
       const tabKey = "new:w-renderer:base";
+      const original = new Blob(["notes"]);
+      const blobKey = `${tabKey}:notes`;
+      const file = { name: "notes.txt", mime: "text/plain", kind: "file" as const, data: original };
+      const refs =
+        scenario === "text only"
+          ? []
+          : [
+              await client.uploadAttachment!("w-renderer", file),
+              await client.uploadAttachment!("w-renderer", {
+                ...file,
+                kind: "browser_capture",
+                name: "capture.png",
+                mime: "image/png",
+              }),
+            ];
+      const upload = vi.spyOn(client, "uploadAttachment");
+      const read = vi.spyOn(client, "readAttachment");
+      if (scenario === "retry") upload.mockRejectedValueOnce(new Error("Upload failed"));
+      if (refs.length) await draftBlobStore.put(tabKey, blobKey, original);
       ui.getState().set(() => ({
         ws: "w-renderer",
         groups: { "workbench@w-renderer": createGroup([tabKey]) },
         drafts: { [tabKey]: "Check branch" },
+        draftMaterials: refs.length
+          ? {
+              [tabKey]: [
+                {
+                  id: "file",
+                  kind: "file",
+                  name: file.name,
+                  mime: file.mime,
+                  size: original.size,
+                  blobKey,
+                  status: "ready",
+                  ref: refs[0]!,
+                  refWorkspaceId: "w-renderer",
+                },
+                { id: "capture", kind: "capture", name: "capture.png", ref: refs[1]! },
+              ],
+            }
+          : {},
       }));
       function Draft() {
         const api = createShellApi({
@@ -626,7 +671,6 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
         );
         fireEvent.click(screen.getByRole("button", { name: "New Worktree" }));
         const pop = within(document.querySelector<HTMLElement>(".wt-draft-pop")!);
-        fireEvent.click(pop.getByRole("button", { name: "New Worktree" }));
         fireEvent.change(pop.getByRole("textbox", { name: "New branch name" }), { target: { value: "feat/check" } });
         expect(branches).not.toHaveBeenCalled();
         if (baseRef) {
@@ -640,6 +684,7 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
           expect(pop.getByRole("button", { name: `From ${baseRef}` })).toBeTruthy();
         }
         fireEvent.click(pop.getByRole("button", { name: "Done" }));
+        expect(command.mock.calls.some(([type]) => type === "worktree.create")).toBe(false);
         fireEvent.click(screen.getByRole("button", { name: "Send" }));
         await waitFor(() =>
           expect(command.mock.calls.find(([type]) => type === "worktree.create")?.[1]).toMatchObject({
@@ -649,6 +694,13 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
             createBranch: true,
           }),
         );
+        if (scenario === "retry") {
+          await screen.findByText(/Not sent/);
+          expect(command.mock.calls.some(([type]) => type === "agent.create")).toBe(false);
+          expect(ui.getState().drafts[tabKey]).toBe("Check branch");
+          expect(ui.getState().draftMaterials[tabKey]).toHaveLength(2);
+          fireEvent.click(screen.getByRole("button", { name: "Send" }));
+        }
         await waitFor(() =>
           expect(command.mock.calls.find(([type]) => type === "agent.create")?.[1]).toMatchObject({
             workspaceId: expect.stringMatching(/^w-wt/),
@@ -659,7 +711,23 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
           const group = groups[`workbench@${ws}`];
           expect(group && activeKey(group)).toMatch(/^agent:/);
         });
+        expect(command.mock.calls.filter(([type]) => type === "worktree.create")).toHaveLength(1);
+        const sent = command.mock.calls.find(([type]) => type === "agent.create")?.[1];
+        if (refs.length) {
+          const destination = upload.mock.calls.at(-1)![0];
+          expect(upload.mock.calls.every(([id]) => id === destination)).toBe(true);
+          expect(read.mock.calls.every(([id, options]) => id === refs[1]!.id && options?.variant === "full")).toBe(
+            true,
+          );
+          const uploaded = await Promise.all(upload.mock.results.slice(-2).map((result) => result.value));
+          expect(sent).toMatchObject({ workspaceId: destination, attachments: uploaded });
+          expect(uploaded.map((ref) => ref.name)).toEqual(["notes.txt", "capture.png"]);
+          expect(uploaded.map((ref) => ref.id)).not.toEqual(refs.map((ref) => ref.id));
+        } else {
+          expect(upload).not.toHaveBeenCalled();
+        }
       } finally {
+        await draftBlobStore.remove(blobKey);
         ui.dispose();
         host.stop();
         client.dispose();

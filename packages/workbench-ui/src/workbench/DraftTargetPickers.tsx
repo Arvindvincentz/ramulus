@@ -1382,8 +1382,8 @@ export function DraftTrayActions({
   const api = useShell();
   const t = useT();
   const historyImports = useRef(new Map<string, NativeHistoryImport>());
-  const latestWtRef = useRef({ worktreeState, onChangeWorktree, dirtyCount, disabled });
-  latestWtRef.current = { worktreeState, onChangeWorktree, dirtyCount, disabled };
+  const latestWtRef = useRef({ onChangeWorktree, dirtyCount, disabled });
+  latestWtRef.current = { onChangeWorktree, dirtyCount, disabled };
 
   const wtActive = worktreeState?.mode === "new";
   const wtBranchTrim = worktreeState?.branch.trim() ?? "";
@@ -1391,13 +1391,20 @@ export function DraftTrayActions({
   const openWorktreePopover = (anchor: HTMLElement) => {
     if (disabled || !onChangeWorktree) return;
     triggerHaptic(api.platform, api.ui, "selection");
-    const cur = latestWtRef.current.worktreeState ?? { mode: "current", branch: "", baseRef: null, carry: "none" };
+    const initial: DraftWorktreeState = {
+      branch: "",
+      baseRef: null,
+      carry: "none",
+      ...worktreeState,
+      mode: "new",
+    };
+    if (!wtActive) onChangeWorktree(initial);
     api.overlays.popover(
       anchor,
       (close) => (
         <DraftWorktreePopover
           workspace={ws}
-          initial={cur}
+          initial={initial}
           dirtyCount={latestWtRef.current.dirtyCount}
           disabled={latestWtRef.current.disabled}
           onChange={(next) => latestWtRef.current.onChangeWorktree?.(next)}
