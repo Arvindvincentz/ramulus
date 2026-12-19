@@ -6,7 +6,7 @@
 import { fileCopyItems } from "../model/entity-copy.ts";
 import { absoluteFilePath } from "../model/file-reference.ts";
 import "./preview/preview.css";
-import { HostRequestError } from "@ramulus/client";
+import { type FilePlayback, HostRequestError } from "@ramulus/client";
 import {
   binaryFilePreview,
   type FileContent,
@@ -16,8 +16,19 @@ import {
   parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
   parseSpecFsWorkspaceId,
+  RELAY_FREE_AUTO_PREVIEW_MAX_BYTES,
 } from "@ramulus/core";
-import { type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -96,6 +107,7 @@ import {
 } from "./preview/lazy-previews.ts";
 import type { MediaSiblingImage } from "./preview/MediaPreview.tsx";
 import { parseMarkdownDocument, toggleMarkdownTask } from "./preview/markdown-doc.ts";
+import { playbackSource } from "./preview/media-playback.ts";
 import { buildSelectionTargetMenuItems } from "./preview/SelectionHandoffBar.tsx";
 import type { SourceSelection } from "./preview/SourcePreview.tsx";
 import { type LightboxImageItem, useImageLightbox } from "./rich/ImageLightbox.tsx";
@@ -134,7 +146,8 @@ type FileResource = FileContent | Blob;
 type Read =
   | { kind: "text"; content: FileContent }
   | { kind: "binary"; content: Blob }
-  | { kind: "stream"; url: string; size: number; mime: string }
+  | { kind: "stream"; url: string; size: number; mime: string; expiresAt?: number | undefined }
+  | { kind: "playback"; playback: FilePlayback }
   | { kind: "range"; size: number; mime: string }
   | { kind: "error"; message: string; tooLarge: boolean; relayLargeMedia?: boolean };
 
@@ -216,6 +229,7 @@ export function FileView({
   const [tooLarge, setTooLarge] = useState(false);
   const [relayLargeMedia, setRelayLargeMedia] = useState(false);
   const [allowLargeOverRelay, setAllowLargeOverRelay] = useState(false);
+  const [streamRead, setStreamRead] = useState<Read | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [savedToast, setSavedToast] = useState(false);
   const previewScrollSyncRef = useRef<((ratio: number) => void) | null>(null);
@@ -229,6 +243,7 @@ export function FileView({
   const [prevTargetKey, setPrevTargetKey] = useState(targetKey);
   if (prevTargetKey !== targetKey) {
     setPrevTargetKey(targetKey);
+    setStreamRead(null);
     setReloadError(null);
     setTooLarge(false);
     setRelayLargeMedia(false);
@@ -263,7 +278,6 @@ export function FileView({
   const resourceKey =
     format && !svg ? `filePreview:${ws}:${path}${allowLargeOverRelay ? ":large" : ""}` : `file:${ws}:${path}`;
   const resourceTags = useMemo(() => ["files", `files:${ws}`], [ws]);
-  const [streamRead, setStreamRead] = useState<Read | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
   const lightbox = useImageLightbox();
@@ -372,13 +386,89 @@ export function FileView({
     },
   );
 
-  // Direct Range stream ticket (with Blob fallback for Relay/fixtures) for video, audio, and PDF files.
+  const parentDir = useMemo(() => {
+    const idx = path.lastIndexOf("/");
+    return idx >= 0 ? path.slice(0, idx) : "";
+  }, [path]);
+  const openPlayback = useCallback(
+    async (signal: AbortSignal, largeOnly: boolean) => {
+      const kind = format?.kind;
+      if ((kind !== "audio" && kind !== "video") || !host.client.openFilePlayback || !playbackSource(kind)) return null;
+      if (largeOnly && !allowLargeOverRelay) {
+        const dir = host.resources?.peek<FileEntry[]>(`dir:${ws}:${parentDir}`);
+        const size = dir && !dir.stale ? dir.data.find((entry) => entry.path === path)?.size : null;
+        if (size != null && size <= RELAY_FREE_AUTO_PREVIEW_MAX_BYTES) return null;
+      }
+      const playback = await host.client.openFilePlayback(ws, path, {
+        signal,
+        largeOnly,
+        allowLarge: allowLargeOverRelay,
+      });
+      return playback && playbackSource(kind, playback.hasAudio) ? playback : null;
+    },
+    [allowLargeOverRelay, format?.kind, host.client, host.resources, parentDir, path, ws],
+  );
+  const recoverPlayback = useCallback(
+    async (signal: AbortSignal) => {
+      const playback = await openPlayback(signal, false);
+      if (!playback || signal.aborted) return false;
+      setStreamRead({ kind: "playback", playback });
+      return true;
+    },
+    [openPlayback],
+  );
+  const readStream = useCallback(
+    async (signal: AbortSignal, prefetch: boolean): Promise<Read> => {
+      const cached = prefetch ? takePrefetchedStreamTicket(ws, path) : null;
+      const ticket =
+        cached?.status === "ready"
+          ? cached.ticket
+          : cached?.status === "pending"
+            ? await cached.promise
+            : await host.client.createFileStreamTicket?.(ws, path, signal);
+      signal.throwIfAborted();
+      if (ticket?.url)
+        return { kind: "stream", url: ticket.url, size: ticket.size, mime: ticket.mime, expiresAt: ticket.expiresAt };
+      if (format?.kind === "pdf" && host.client.probeFilePreview && host.client.readFilePreviewRange) {
+        const probed = await host.client.probeFilePreview(ws, path, signal).catch(() => null);
+        signal.throwIfAborted();
+        if (probed && probed.size > 0 && probed.acceptRanges) {
+          return { kind: "range", size: probed.size, mime: probed.mime };
+        }
+      } else if (format?.kind === "video" || format?.kind === "audio") {
+        const playback = await openPlayback(signal, true);
+        signal.throwIfAborted();
+        if (playback) return { kind: "playback", playback };
+      }
+      const content = await host.client.readFilePreview(
+        ws,
+        path,
+        signal,
+        undefined,
+        allowLargeOverRelay ? { allowLarge: true } : undefined,
+      );
+      return { kind: "binary", content };
+    },
+    [allowLargeOverRelay, format?.kind, host.client, openPlayback, path, ws],
+  );
+
+  const canResumeMedia = useEffectEvent(() => {
+    if (format?.kind !== "audio" && format?.kind !== "video") return false;
+    if (streamRead?.kind === "stream") return (streamRead.expiresAt ?? 0) > Date.now();
+    return streamRead?.kind === "playback" || streamRead?.kind === "binary";
+  });
+  const refreshAfterReconnect = useRef(false);
   useEffect(() => {
     if (!isStreamableBinary || unauthorized) {
       setStreamRead(null);
       return;
     }
-    if (disconnected || hidden) return;
+    if (disconnected) {
+      refreshAfterReconnect.current = true;
+      return;
+    }
+    if (hidden || (!refreshAfterReconnect.current && canResumeMedia())) return;
+    refreshAfterReconnect.current = false;
     const ac = new AbortController();
     let active = true;
     setReloadError(null);
@@ -386,55 +476,9 @@ export function FileView({
 
     const loadStream = async () => {
       try {
-        if (typeof host.client.createFileStreamTicket === "function") {
-          const prefetched = takePrefetchedStreamTicket(ws, path);
-          if (prefetched?.status === "ready") {
-            setStreamRead({
-              kind: "stream",
-              url: prefetched.ticket.url,
-              size: prefetched.ticket.size,
-              mime: prefetched.ticket.mime,
-            });
-            return;
-          }
-          if (prefetched?.status === "pending") {
-            const ticket = await prefetched.promise;
-            if (!active || ac.signal.aborted) return;
-            if (ticket?.url) {
-              setStreamRead({ kind: "stream", url: ticket.url, size: ticket.size, mime: ticket.mime });
-              return;
-            }
-          }
-          const ticket = await host.client.createFileStreamTicket(ws, path, ac.signal);
-          if (!active || ac.signal.aborted) return;
-          if (ticket?.url) {
-            setStreamRead({ kind: "stream", url: ticket.url, size: ticket.size, mime: ticket.mime });
-            return;
-          }
-        }
-        // Over Relay (no direct stream ticket), stream PDFs on demand via 256 KiB HTTP Range 206 chunks
-        // instead of pulling the entire document upfront or hitting the 5 MiB Free Relay auto-load gate.
-        if (
-          format?.kind === "pdf" &&
-          typeof host.client.probeFilePreview === "function" &&
-          typeof host.client.readFilePreviewRange === "function"
-        ) {
-          const probed = await host.client.probeFilePreview(ws, path, ac.signal).catch(() => null);
-          if (!active || ac.signal.aborted) return;
-          if (probed && probed.size > 0 && probed.acceptRanges) {
-            setStreamRead({ kind: "range", size: probed.size, mime: probed.mime });
-            return;
-          }
-        }
-        const blob = await host.client.readFilePreview(
-          ws,
-          path,
-          ac.signal,
-          undefined,
-          allowLargeOverRelay ? { allowLarge: true } : undefined,
-        );
+        const result = await readStream(ac.signal, true);
         if (!active || ac.signal.aborted) return;
-        setStreamRead({ kind: "binary", content: blob });
+        setStreamRead(result);
       } catch (err: unknown) {
         if (!active || ac.signal.aborted) return;
         const isRelayGate = err instanceof HostRequestError && err.code === "relay_large_media";
@@ -452,23 +496,9 @@ export function FileView({
       active = false;
       ac.abort();
     };
-  }, [
-    allowLargeOverRelay,
-    disconnected,
-    format?.kind,
-    hidden,
-    host.client,
-    isStreamableBinary,
-    path,
-    unauthorized,
-    ws,
-  ]);
+  }, [disconnected, hidden, isStreamableBinary, readStream, unauthorized]);
 
   // Share the Files sidebar's `dir:<ws>:<parentDir>` ResourceCache entry for instant sibling image browsing.
-  const parentDir = useMemo(() => {
-    const idx = path.lastIndexOf("/");
-    return idx >= 0 ? path.slice(0, idx) : "";
-  }, [path]);
   const dirResource = useHostResource<FileEntry[]>(
     host,
     isImageFile && !unauthorized ? `dir:${ws}:${parentDir}` : null,
@@ -868,31 +898,9 @@ export function FileView({
               });
             }
           } else if (isStreamableBinary) {
-            if (typeof host.client.createFileStreamTicket === "function") {
-              const ticket = await host.client.createFileStreamTicket(ws, path, controller.signal);
-              if (controller.signal.aborted || !mountedRef.current) return false;
-              if (ticket?.url) {
-                setStreamRead({ kind: "stream", url: ticket.url, size: ticket.size, mime: ticket.mime });
-                setAttempt((n) => n + 1);
-                return true;
-              }
-            }
-            if (
-              format?.kind === "pdf" &&
-              typeof host.client.probeFilePreview === "function" &&
-              typeof host.client.readFilePreviewRange === "function"
-            ) {
-              const probed = await host.client.probeFilePreview(ws, path, controller.signal).catch(() => null);
-              if (controller.signal.aborted || !mountedRef.current) return false;
-              if (probed && probed.size > 0 && probed.acceptRanges) {
-                setStreamRead({ kind: "range", size: probed.size, mime: probed.mime });
-                setAttempt((n) => n + 1);
-                return true;
-              }
-            }
-            const blob = await host.client.readFilePreview(ws, path, controller.signal, undefined, previewOpts);
+            const result = await readStream(controller.signal, false);
             if (controller.signal.aborted || !mountedRef.current) return false;
-            setStreamRead({ kind: "binary", content: blob });
+            setStreamRead(result);
             setAttempt((n) => n + 1);
           } else {
             const blob = await host.client.readFilePreview(ws, path, controller.signal, undefined, previewOpts);
@@ -925,12 +933,12 @@ export function FileView({
       api.platform,
       api.ui,
       disconnected,
-      format?.kind,
       host.client,
       host.resources,
       isStreamableBinary,
       isTextBacked,
       path,
+      readStream,
       reloadFeedback.run,
       resourceKey,
       resourceTags,
@@ -1125,7 +1133,7 @@ export function FileView({
       blob: read?.kind === "binary" ? read.content : null,
       text: session ? session.draftText : undefined,
       loadBlob:
-        read?.kind === "range"
+        read?.kind === "range" || read?.kind === "playback"
           ? () => host.client.readFilePreview(ws, path, undefined, undefined, { allowLarge: true })
           : undefined,
       platform: api.platform,
@@ -1400,7 +1408,13 @@ export function FileView({
         run: () => reveal(fullPath),
       });
     }
-    if (session || read?.kind === "binary" || read?.kind === "stream" || read?.kind === "range") {
+    if (
+      session ||
+      read?.kind === "binary" ||
+      read?.kind === "stream" ||
+      read?.kind === "range" ||
+      read?.kind === "playback"
+    ) {
       if (canCopyFileNatively(api.platform)) {
         items.push({
           label: t("media.copyFile"),
@@ -1895,8 +1909,8 @@ export function FileView({
                 onJumpToLine={handleJumpToLine}
                 retry={availableRetry}
               />
-            ) : read.kind === "stream" ? (
-              format?.kind === "pdf" ? (
+            ) : read.kind === "stream" || read.kind === "playback" ? (
+              format?.kind === "pdf" && read.kind === "stream" ? (
                 <PdfPreview
                   key={attempt}
                   streamUrl={read.url}
@@ -1910,11 +1924,15 @@ export function FileView({
               ) : format?.kind === "video" || format?.kind === "audio" ? (
                 <MediaPreview
                   key={attempt}
-                  streamUrl={read.url}
-                  streamSize={read.size}
+                  streamUrl={read.kind === "stream" ? read.url : undefined}
+                  streamSize={read.kind === "stream" ? read.size : read.playback.size}
+                  playback={read.kind === "playback" ? read.playback : undefined}
+                  hasAudioHint={read.kind === "playback" ? read.playback.hasAudio : undefined}
+                  onDownload={downloadFile}
+                  recoverPlayback={read.kind === "stream" ? recoverPlayback : undefined}
                   localPath={localFilePath}
                   onReveal={reveal ? () => reveal(fullPath) : undefined}
-                  mime={read.mime}
+                  mime={format.mime}
                   kind={format.kind}
                   name={name}
                   retry={availableRetry}
@@ -1962,6 +1980,7 @@ export function FileView({
                 key={attempt}
                 blob={read.content}
                 rawBlob={read.content}
+                recoverPlayback={recoverPlayback}
                 localPath={localFilePath}
                 onReveal={reveal ? () => reveal(fullPath) : undefined}
                 mime={format.mime}

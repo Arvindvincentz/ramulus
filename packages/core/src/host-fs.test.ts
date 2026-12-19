@@ -43,8 +43,9 @@ describe("Host filesystem workspace IDs", () => {
     expect(isHostFsWorkspaceId("companionfs_p1")).toBe(false);
   });
 
-  it("recognizes .weba audio previews alongside standard image and media formats", () => {
+  it("recognizes WebM audio and Matroska video alongside image previews", () => {
     expect(binaryFilePreview("recordings/clip.weba")).toMatchObject({ kind: "audio", mime: "audio/webm" });
+    expect(binaryFilePreview("recordings/clip.MKV")).toMatchObject({ kind: "video", mime: "video/x-matroska" });
     expect(binaryFilePreview("shots/ui.png")).toMatchObject({ kind: "image", mime: "image/png" });
   });
 });

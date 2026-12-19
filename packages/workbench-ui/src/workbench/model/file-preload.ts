@@ -47,6 +47,7 @@ interface PrefetchedStreamTicket {
   url: string;
   size: number;
   mime: string;
+  expiresAt?: number;
 }
 
 export type StreamTicketPrefetchLookup =

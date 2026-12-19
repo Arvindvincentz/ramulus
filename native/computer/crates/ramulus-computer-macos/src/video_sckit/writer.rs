@@ -160,6 +160,8 @@ impl Writer {
             let can_add: bool = msg_send![&*writer, canAddInput: &*input];
             ensure!(can_add, "cannot add video input to MP4");
             let _: () = msg_send![&*writer, addInput: &*input];
+            let _: () = msg_send![&*writer, setMovieFragmentInterval: media_time(2.0)];
+            let _: () = msg_send![&*writer, setInitialMovieFragmentInterval: media_time(1.0)];
             let started: bool = msg_send![&*writer, startWriting];
             if !started {
                 return Err(writer_error(&writer));
@@ -212,15 +214,17 @@ impl Writer {
         Ok(())
     }
 
-    fn ready(&self) -> Result<bool> {
-        // SAFETY: Both handles are retained for the lifetime of this writer.
-        unsafe {
-            let status: isize = msg_send![&*self.writer, status];
-            if status != 1 {
-                return Err(writer_error(&self.writer));
-            }
-            Ok(msg_send![&*self.input, isReadyForMoreMediaData])
+    fn ensure_writing(&self) -> Result<()> {
+        let status: isize = unsafe { msg_send![&*self.writer, status] };
+        if status != 1 {
+            return Err(writer_error(&self.writer));
         }
+        Ok(())
+    }
+
+    fn ready(&self) -> Result<bool> {
+        self.ensure_writing()?;
+        Ok(unsafe { msg_send![&*self.input, isReadyForMoreMediaData] })
     }
 
     fn write_final_frame(&mut self, end: f64) -> Result<()> {
@@ -251,12 +255,29 @@ impl Writer {
             std::thread::sleep(Duration::from_millis(2));
         }
         self.write_final_frame(end)?;
+        unsafe {
+            let _: () = msg_send![&*self.writer, endSessionAtSourceTime: media_time(end)];
+        }
+        self.complete()?;
+        self.stats.source_frames = source_frames;
+        self.stats.average_fps = self.stats.frames as f64 / end;
+        Ok((self.stats, Duration::from_secs_f64(end)))
+    }
+
+    pub(super) fn finish_interrupted(self) -> Result<()> {
+        if self.stats.frames > 0 {
+            self.ensure_writing()?;
+            self.complete()?;
+        }
+        Ok(())
+    }
+
+    fn complete(&self) -> Result<()> {
         let (tx, rx) = mpsc::channel();
         let done = RcBlock::new(move || {
             let _ = tx.send(());
         });
         unsafe {
-            let _: () = msg_send![&*self.writer, endSessionAtSourceTime: media_time(end)];
             let _: () = msg_send![&*self.input, markAsFinished];
             let _: () = msg_send![&*self.writer, finishWritingWithCompletionHandler: &*done];
         }
@@ -266,9 +287,7 @@ impl Writer {
         if status != 2 {
             return Err(writer_error(&self.writer));
         }
-        self.stats.source_frames = source_frames;
-        self.stats.average_fps = self.stats.frames as f64 / end;
-        Ok((self.stats, Duration::from_secs_f64(end)))
+        Ok(())
     }
 }
 
@@ -317,6 +336,26 @@ mod tests {
 
     #[test]
     #[ignore = "requires macOS video encoding hardware"]
+    fn interrupted_recording_has_readable_fragments_before_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("capture.mp4");
+        let snapshot = dir.path().join("partial.mp4");
+        let mut writer = Writer::new(&path, 512, 512, options(30, VideoCodec::H264)).unwrap();
+        let pool = screencapturekit::CVPixelBufferPool::create(512, 512, u32::from_be_bytes(*b"420f"), 3).unwrap();
+        for index in 0..180 {
+            writer
+                .push(super::super::tests::test_frame(&pool, index % 64), index as f64 / 30.0)
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::copy(&path, &snapshot).unwrap();
+        writer.finish_interrupted().unwrap();
+        assert!(asset_duration(&snapshot) >= 1.0);
+        assert!(asset_duration(&path) > asset_duration(&snapshot));
+    }
+
+    #[test]
+    #[ignore = "requires macOS video encoding hardware"]
     fn static_recording_preserves_the_entire_pause() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("still.mp4");
@@ -326,6 +365,10 @@ mod tests {
         writer.push(buffer, 0.0).unwrap();
         let (stats, _) = writer.finish(Duration::from_secs(3), 1).unwrap();
         assert_eq!(stats.frames, 1);
+        assert!((asset_duration(&path) - 3.0).abs() < 0.005);
+    }
+
+    fn asset_duration(path: &Path) -> f64 {
         let path = NSString::from_str(path.to_str().unwrap());
         let duration: MediaTime = unsafe {
             let url = NSURL::fileURLWithPath(&path);
@@ -333,6 +376,6 @@ mod tests {
                 msg_send_id![class!(AVURLAsset), URLAssetWithURL: &*url, options: std::ptr::null::<AnyObject>()];
             msg_send![&*asset, duration]
         };
-        assert!((duration.0.as_seconds().unwrap() - 3.0).abs() < 0.005);
+        duration.0.as_seconds().unwrap()
     }
 }

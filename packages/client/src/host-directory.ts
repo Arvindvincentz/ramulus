@@ -8345,6 +8345,10 @@ export function createHostDirectoryStore(
       const { entry, value } = route(id);
       return entry.store.client.readFilePreview(value, path, signal, previous, opts);
     },
+    async openFilePlayback(id, path, options) {
+      const { entry, value } = route(id);
+      return entry.store.client.openFilePlayback?.(value, path, options) ?? null;
+    },
     async probeFilePreview(id, path, signal) {
       const { entry, value } = route(id);
       const probe = entry.store.client.probeFilePreview;

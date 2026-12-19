@@ -123,6 +123,7 @@ import {
   projectReadItem,
   projectReadItems,
   QWEN_PCM_TYPE,
+  RELAY_FREE_AUTO_PREVIEW_MAX_BYTES,
   RELAY_INITIAL_PROOF,
   RELAY_INITIAL_READ,
   RELAY_SPEECH_ACCEPT,
@@ -258,6 +259,7 @@ import {
   renameEntry,
   writeText,
 } from "./workspace/files.ts";
+import { readMediaPlayback } from "./workspace/media-playback.ts";
 import {
   attachmentDispositionHeader,
   isStreamableAttachmentMime,
@@ -402,7 +404,6 @@ const RELAY_DEFAULT_DELTA_WINDOW_MS = 50;
 // Free-tier Official Relay guardrails for media previews: clamp thumbnails <= 960px and pause
 // automatic full-file downloads above 5 MiB until explicitly confirmed with `?allowLarge=1`.
 const RELAY_FREE_THUMB_MAX_EDGE = 960;
-const RELAY_FREE_AUTO_PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
 const MAX_STREAMS = 64;
 const MAX_PENDING_FRAMES = 256;
 const MAX_PENDING_BYTES = 2 * 1024 * 1024;
@@ -7102,6 +7103,31 @@ export function createApp(
     return result.body ? c.body(result.body, 200, headers) : c.body(null, 200, headers);
   });
 
+  app.get("/api/workspaces/:id/file-preview/playback", async (c) => {
+    const root = fileSystemRoot(c);
+    const query = c.req.query();
+    const index = Number(query.part);
+    if (query.part !== undefined && (!query.etag || !Number.isInteger(index) || index < 0 || index >= 27000)) {
+      return fail(c, 400, "bad_request", "Invalid media part");
+    }
+    const freeRelay = relay && !isDirectPeerRequest(c.req.raw) && host.remoteAccess.isFreeRelayTier();
+    const result = await readMediaPlayback(root, query.path ?? "", {
+      env: host.runtimeManager.resolveEnv(),
+      signal: c.req.raw.signal,
+      requireConfirmation: freeRelay && query.allowLarge !== "1",
+      autoLimit: RELAY_FREE_AUTO_PREVIEW_MAX_BYTES,
+      largeOnly: query.largeOnly === "1",
+      part: query.part !== undefined && query.etag ? { index, etag: query.etag } : undefined,
+    });
+    c.header("cache-control", "no-store");
+    if (!result) return c.body(null, 204);
+    if (!(result instanceof Uint8Array)) return c.json(result);
+    return c.body(new Uint8Array(result), 200, {
+      "content-type": "application/octet-stream",
+      "content-length": String(result.byteLength),
+      "x-content-type-options": "nosniff",
+    });
+  });
   app.post("/api/workspaces/:id/file-preview/ticket", limitBody(CONTROL_BODY_BYTES), async (c) => {
     const parsed = z
       .object({ path: z.string().min(1), download: z.boolean().optional() })

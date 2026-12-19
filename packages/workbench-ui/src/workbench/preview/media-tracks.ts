@@ -27,12 +27,12 @@ function readBoxHeader(
   offset: number,
   end: number,
 ): { type: string; size: number; headerSize: number } | null {
-  if (offset + 8 > end) return null;
+  if (offset + 8 > end || offset + 8 > bytes.length) return null;
   let size = readUint32BE(bytes, offset);
   const type = readFourCC(bytes, offset + 4);
   let headerSize = 8;
   if (size === 1) {
-    if (offset + 16 > end) return null;
+    if (offset + 16 > end || offset + 16 > bytes.length) return null;
     const hi = readUint32BE(bytes, offset + 8);
     const lo = readUint32BE(bytes, offset + 12);
     size = hi * 0x100000000 + lo;
@@ -40,7 +40,7 @@ function readBoxHeader(
   } else if (size === 0) {
     size = end - offset;
   }
-  if (!Number.isFinite(size) || size < headerSize || offset + size > end) return null;
+  if (!Number.isSafeInteger(size) || size < headerSize || offset + size > end) return null;
   return { type, size, headerSize };
 }
 
@@ -141,19 +141,9 @@ export async function detectBlobMp4AudioTrack(blob: Blob, signal?: AbortSignal):
     if (signal?.aborted) return null;
     const head = new Uint8Array(headBuf);
     if (head.byteLength < 8) return null;
-    const type = readFourCC(head, 4);
-    if (pos === 0 && !ISO_TOP_TYPES.has(type)) return null;
-
-    let size = readUint32BE(head, 0);
-    let headerSize = 8;
-    if (size === 1) {
-      if (head.byteLength < 16) return null;
-      size = readUint32BE(head, 8) * 0x100000000 + readUint32BE(head, 12);
-      headerSize = 16;
-    } else if (size === 0) {
-      size = total - pos;
-    }
-    if (!Number.isFinite(size) || size < headerSize || pos + size > total) return null;
+    const box = readBoxHeader(head, 0, total - pos);
+    if (!box || (pos === 0 && !ISO_TOP_TYPES.has(box.type))) return null;
+    const { type, size, headerSize } = box;
 
     if (type === "moov") {
       if (size > MAX_MOOV_BYTES) return null;
@@ -174,32 +164,88 @@ function isLikelyIsoBmffMedia(mime?: string | null, name?: string | null): boole
   const lowerMime = (mime || "").toLowerCase();
   if (lowerMime.includes("mp4") || lowerMime.includes("quicktime") || lowerMime.includes("m4v")) return true;
   if (lowerMime && lowerMime !== "application/octet-stream") return false;
-  return /\.(?:mp4|mov|m4v)$/i.test(name || "");
+  return /\.(?:mp4|mov|m4v|m4a)$/i.test(name || "");
 }
 
-function findNextTopLevelBoxOffset(head: Uint8Array, totalSize: number): { offset: number; type: string } | null {
+async function readMediaRange(url: string, start: number, end: number, signal?: AbortSignal) {
+  const response = await fetch(url, {
+    headers: { Range: `bytes=${start}-${end}` },
+    signal: signal ?? null,
+  });
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get("content-range") ?? "");
+  if (
+    response.status !== 206 ||
+    !response.body ||
+    !match ||
+    Number(match[1]) !== start ||
+    Number(match[2]) < start ||
+    Number(match[2]) > end ||
+    Number(match[2]) >= Number(match[3]) ||
+    !Number.isSafeInteger(Number(match[3])) ||
+    Number(response.headers.get("content-length")) > end - start + 1
+  ) {
+    await response.body?.cancel();
+    if (!response.ok) throw new Error("media_range_unavailable");
+    return null;
+  }
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(Number(match[2]) - start + 1);
+  let offset = 0;
+  try {
+    while (offset < bytes.length) {
+      const { done, value } = await reader.read();
+      if (done || value.length > bytes.length - offset) return null;
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+  } finally {
+    await reader.cancel();
+  }
+  return { bytes, total: Number(match[3]) };
+}
+
+function locateMovieIndex(head: Uint8Array, total: number): { start: number; end: number } | "missing" | null {
+  if (!ISO_TOP_TYPES.has(readFourCC(head, 4))) return null;
   let pos = 0;
   let steps = 0;
-  while (pos + 8 <= head.byteLength && steps++ < MAX_BOX_STEPS) {
-    let size = readUint32BE(head, pos);
-    const type = readFourCC(head, pos + 4);
-    let headerSize = 8;
-    if (pos === 0 && !ISO_TOP_TYPES.has(type)) return null;
-    if (size === 1) {
-      if (pos + 16 > head.byteLength) return null;
-      size = readUint32BE(head, pos + 8) * 0x100000000 + readUint32BE(head, pos + 12);
-      headerSize = 16;
-    } else if (size === 0) {
-      size = totalSize - pos;
-    }
-    if (!Number.isFinite(size) || size < headerSize) return null;
-    const next = pos + size;
-    if (next >= head.byteLength && next < totalSize) {
-      return { offset: next, type };
-    }
-    pos = next;
+  while (pos + 8 <= head.length && steps++ < MAX_BOX_STEPS) {
+    const box = readBoxHeader(head, pos, total);
+    if (!box) return null;
+    if (box.type === "moov") return { start: pos, end: pos + box.size - 1 };
+    pos += box.size;
+    if (box.type === "mdat" && pos === total && readFourCC(head, 4) === "ftyp") return "missing";
+    if (pos + 8 > head.length && pos < total) return { start: pos, end: total - 1 };
   }
   return null;
+}
+
+export async function diagnoseMediaFailure(
+  source: Blob | string,
+  name: string,
+  mime: string | null | undefined,
+  signal: AbortSignal,
+): Promise<"preview.mediaIncomplete" | "preview.mediaReadFailed" | "preview.mediaErrorDetail"> {
+  const wave = /\.wav$/i.test(name) || /audio\/(?:x-)?wav/i.test(mime ?? "");
+  const iso = isLikelyIsoBmffMedia(mime, name);
+  if (!wave && !iso && typeof source !== "string") return "preview.mediaErrorDetail";
+  try {
+    const limit = wave ? 44 : iso ? 4096 : 1;
+    const head =
+      typeof source === "string"
+        ? await readMediaRange(source, 0, limit - 1, signal)
+        : { bytes: new Uint8Array(await source.slice(0, limit).arrayBuffer()), total: source.size };
+    if (
+      head &&
+      (wave
+        ? head.bytes.length === 44 && head.bytes.every((byte) => byte === 0)
+        : locateMovieIndex(head.bytes, head.total) === "missing")
+    ) {
+      return "preview.mediaIncomplete";
+    }
+    return "preview.mediaErrorDetail";
+  } catch {
+    return "preview.mediaReadFailed";
+  }
 }
 
 /**
@@ -212,40 +258,22 @@ export async function detectStreamMp4AudioTrack(
   opts?: {
     mime?: string | null | undefined;
     name?: string | null | undefined;
-    size?: number | null | undefined;
     signal?: AbortSignal | undefined;
   },
 ): Promise<boolean | null> {
   if (!url || typeof fetch !== "function" || !isLikelyIsoBmffMedia(opts?.mime, opts?.name)) return null;
   try {
-    const headRes = await fetch(url, {
-      headers: { Range: `bytes=0-${STREAM_HEAD_PROBE_BYTES - 1}` },
-      ...(opts?.signal ? { signal: opts.signal } : {}),
-    });
-    if (!headRes.ok || opts?.signal?.aborted) return null;
-    const headBuf = await headRes.arrayBuffer();
-    if (opts?.signal?.aborted) return null;
-    const direct = detectMp4AudioTrack(headBuf);
-    if (direct !== null) return direct;
-
-    const contentRange = headRes.headers.get("content-range") || "";
-    const rangeMatch = /\/(\d+)$/.exec(contentRange);
-    const totalSize = rangeMatch ? Number(rangeMatch[1]) : (opts?.size ?? 0);
-    if (!Number.isFinite(totalSize) || totalSize <= headBuf.byteLength) return null;
-
-    const nextBox = findNextTopLevelBoxOffset(new Uint8Array(headBuf), totalSize);
-    if (!nextBox) return null;
-    const tailLen = totalSize - nextBox.offset;
+    const head = await readMediaRange(url, 0, STREAM_HEAD_PROBE_BYTES - 1, opts?.signal);
+    if (!head || opts?.signal?.aborted) return null;
+    const index = locateMovieIndex(head.bytes, head.total);
+    if (!index || index === "missing") return null;
+    if (index.end < head.bytes.length) return detectMp4AudioTrack(head.bytes);
+    const tailLen = index.end - index.start + 1;
     if (tailLen < 16 || tailLen > STREAM_MAX_MOOV_TAIL_BYTES) return null;
 
-    const tailRes = await fetch(url, {
-      headers: { Range: `bytes=${nextBox.offset}-${totalSize - 1}` },
-      ...(opts?.signal ? { signal: opts.signal } : {}),
-    });
-    if (!tailRes.ok || opts?.signal?.aborted) return null;
-    const tailBuf = await tailRes.arrayBuffer();
-    if (opts?.signal?.aborted) return null;
-    return detectMp4AudioTrack(tailBuf);
+    const tail = await readMediaRange(url, index.start, index.end, opts?.signal);
+    if (!tail || tail.total !== head.total || opts?.signal?.aborted) return null;
+    return detectMp4AudioTrack(tail.bytes);
   } catch {
     return null;
   }

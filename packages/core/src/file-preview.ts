@@ -23,6 +23,7 @@ const formats: Record<string, readonly [BinaryPreviewKind, string]> = {
   mp4: ["video", "video/mp4"],
   m4v: ["video", "video/mp4"],
   mov: ["video", "video/quicktime"],
+  mkv: ["video", "video/x-matroska"],
   webm: ["video", "video/webm"],
   ogv: ["video", "video/ogg"],
   pdf: ["pdf", "application/pdf"],
@@ -73,3 +74,15 @@ export const MediaStreamTicket = z.object({
   expiresAt: z.number().int().positive(),
 });
 export type MediaStreamTicket = z.infer<typeof MediaStreamTicket>;
+
+export const RELAY_FREE_AUTO_PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
+export const MEDIA_PART_SECONDS = 3.2;
+export const MEDIA_PART_MAX_BYTES = 2 * 1024 * 1024;
+export const MediaPlaybackInfo = z.object({
+  etag: z.string().min(1),
+  size: z.number().int().positive(),
+  duration: z.number().positive().max(86400),
+  hasAudio: z.boolean(),
+  partSeconds: z.literal(MEDIA_PART_SECONDS),
+});
+export type MediaPlaybackInfo = z.infer<typeof MediaPlaybackInfo>;

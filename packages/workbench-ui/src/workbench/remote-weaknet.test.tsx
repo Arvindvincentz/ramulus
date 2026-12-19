@@ -1,4 +1,4 @@
-import { CommandOutcomeUnknownError, createHostStore, type HostSourceSummary } from "@ramulus/client";
+import { CommandOutcomeUnknownError, createHostStore, HostRequestError, type HostSourceSummary } from "@ramulus/client";
 import type { Agent, AttachmentRef, FileContent, GraphDag, Item, Turn } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -9,7 +9,7 @@ import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
-import { ShellContext } from "../shell/context.ts";
+import { ShellContext, TabVisibilityContext } from "../shell/context.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { createWorkbenchActions } from "./actions.tsx";
@@ -1449,6 +1449,96 @@ describe("Pillar 2 — GraphView, DiffView & FileView weak-network resilience", 
       expect(list.mock.calls.filter((call) => call[1] === "src")).toHaveLength(1);
       expect(screen.getByRole("treeitem", { name: "b.txt" })).toBeTruthy();
     } finally {
+      client.dispose();
+    }
+  });
+
+  it("retains a live audio ticket across tab switches and renews an expired one", async () => {
+    await import("./preview/MediaPreview.tsx");
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const expiresAt = Date.now() + 60000;
+    const ticket = vi.fn(async () => ({ url: "/media-stream/audio", size: 2048, mime: "audio/wav", expiresAt }));
+    Object.defineProperty(client, "createFileStreamTicket", { value: ticket });
+    function SwitchableAudio() {
+      const [hidden, setHidden] = useState(false);
+      return (
+        <TabVisibilityContext.Provider value={hidden}>
+          <button type="button" onClick={() => setHidden(!hidden)}>
+            Switch tab
+          </button>
+          <FileView ws="w-renderer" path="clip.wav" />
+        </TabVisibilityContext.Provider>
+      );
+    }
+    const { container } = render(
+      <Harness client={client}>
+        <SwitchableAudio />
+      </Harness>,
+    );
+    await waitFor(() => expect(container.querySelector("audio")?.src).toContain("/media-stream/audio"));
+    const audio = container.querySelector("audio")!;
+    audio.currentTime = 10;
+    const toggle = screen.getByText("Switch tab");
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(ticket).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("audio")?.currentTime).toBe(10);
+    fireEvent.click(toggle);
+    vi.spyOn(Date, "now").mockReturnValue(expiresAt);
+    fireEvent.click(toggle);
+    expect(ticket).toHaveBeenCalledTimes(2);
+    client.dispose();
+  });
+
+  it("confirms large Relay media before opening the segmented player and never reads a full Blob", async () => {
+    await import("./preview/MediaPreview.tsx");
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const readFilePreview = vi.fn();
+    const openFilePlayback = vi
+      .fn()
+      .mockRejectedValueOnce(new HostRequestError(413, "relay_large_media", "confirmation required"))
+      .mockResolvedValue({
+        size: 250_000_000,
+        duration: 120,
+        partSeconds: 3.2,
+        hasAudio: false,
+        etag: "v1",
+        readPart: vi.fn(),
+      });
+    Object.defineProperties(client, {
+      openFilePlayback: { value: openFilePlayback },
+      readFilePreview: { value: readFilePreview },
+      createFileStreamTicket: { value: async () => null },
+    });
+    vi.stubGlobal(
+      "MediaSource",
+      class extends EventTarget {
+        static isTypeSupported() {
+          return true;
+        }
+        readyState = "closed";
+      },
+    );
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:parts");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    try {
+      const { container, unmount } = render(
+        <Harness client={client}>
+          <FileView ws="w-renderer" path="large.mov" />
+        </Harness>,
+      );
+      const confirm = await screen.findByRole("button", { name: testI18n.t("preview.relayLargeMediaLoad") });
+      expect(openFilePlayback).toHaveBeenCalledTimes(1);
+      expect(openFilePlayback.mock.calls[0]?.[2]).toMatchObject({ allowLarge: false, largeOnly: true });
+      fireEvent.click(confirm);
+      await waitFor(() => expect(container.querySelector("video")?.src).toBe("blob:parts"));
+      expect(openFilePlayback.mock.calls[1]?.[2]).toMatchObject({ allowLarge: true, largeOnly: true });
+      expect(openFilePlayback).toHaveBeenCalledTimes(2);
+      expect(readFilePreview).not.toHaveBeenCalled();
+      unmount();
+      expect(revoke).toHaveBeenCalledWith("blob:parts");
+    } finally {
+      vi.unstubAllGlobals();
       client.dispose();
     }
   });

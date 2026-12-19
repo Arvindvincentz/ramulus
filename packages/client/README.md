@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+`openFilePlayback` requests metadata and the first compatible media part from the workspace's Host. Further `readPart` requests carry the original ETag and the same Free Relay confirmation. A missing route or unsupported conversion returns `null` so the caller can use the original preview. Authorization failures, version changes and transfer errors propagate to the caller.
+
 `createHostDirectoryStore` can share event streams across same-origin windows with `sharedSse`. Desktop enables it for local and paired Hosts. The channel and Web Lock are scoped to the stream key, Host identity, data epoch and grant. A window with no resolved scope uses its own stream. The elected window combines focus lists and forwards events. Other windows can take over after it closes. Snapshots, command receipts and drafts remain local to each client.
 
 `NativeSyncStatus.supportsAssignment` advertises atomic `library.assign` support. Older Hosts accept individual `library.target` commands. Both update the local projection and reconcile through command receipts. Package installs can submit `initialTargets` for inspected new Skills and Profiles when the probe advertises support. Updates retain their targets.

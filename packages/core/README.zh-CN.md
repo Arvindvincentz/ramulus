@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+`Routes.filePlayback` 提供可选的工作区分段预览。`MediaPlaybackInfo` 包含源文件版本、大小、时长和音轨信息。每段时长为 3.2 秒，大小上限为 2 MiB。旧版 Host 缺少此接口时，客户端可回退到原文件预览。
+
 `companion.matter.update` 支持可选字段 `expectedVersion`，取自完整读取伙伴文件时返回的版本。支持该字段的 Host 会以 `conflict` 拒绝过期编辑。旧调用方可以省略此字段。`notes` 只包含 Markdown 正文。
 
 Library 按执行器和可选工作区分配资源。`library.assign` 命令对单条资源的多个目标一次提交一个修订。Hook 仍需按当前修订确认。`changeLibraryTarget` 投影保留其他分配。原生写入记录可通过可选字段 `shared` 标识共享目录中的文件，区分共享可见与直接分配。

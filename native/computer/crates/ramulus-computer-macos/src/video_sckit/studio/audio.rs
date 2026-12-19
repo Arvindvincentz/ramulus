@@ -5,7 +5,8 @@
 //! The microphone runs at the device rate, not necessarily the system audio rate.
 
 use std::fs::File;
-use std::io::{BufWriter, Seek, Write};
+use std::io::{BufWriter, Write};
+use std::os::unix::fs::FileExt;
 
 use anyhow::{anyhow, ensure, Result};
 use screencapturekit::prelude::{CMSampleBuffer, CMSampleBufferExt};
@@ -121,27 +122,36 @@ impl Track {
             self.padded += gap;
         }
         self.out.write_all(&packet[skip..])?;
+        let checkpoint = self.frames == 0 || next / u64::from(rate) != self.frames / u64::from(rate);
         self.frames = next;
+        if checkpoint {
+            self.write_header()?;
+        }
+        Ok(())
+    }
+
+    fn write_header(&mut self) -> Result<()> {
+        let bytes_per_frame = self.channels * 2;
+        let len = u32::try_from(self.frames * u64::from(bytes_per_frame))?;
+        let mut header = [0u8; 44];
+        header[..4].copy_from_slice(b"RIFF");
+        header[4..8].copy_from_slice(&(36 + len).to_le_bytes());
+        header[8..22].copy_from_slice(b"WAVEfmt \x10\x00\x00\x00\x01\x00");
+        header[22..24].copy_from_slice(&self.channels.to_le_bytes());
+        header[24..28].copy_from_slice(&self.rate.to_le_bytes());
+        header[28..32].copy_from_slice(&(self.rate * u32::from(bytes_per_frame)).to_le_bytes());
+        header[32..34].copy_from_slice(&bytes_per_frame.to_le_bytes());
+        header[34..36].copy_from_slice(&16u16.to_le_bytes());
+        header[36..40].copy_from_slice(b"data");
+        header[40..44].copy_from_slice(&len.to_le_bytes());
+        self.out.flush()?;
+        self.out.get_ref().write_all_at(&header, 0)?;
         Ok(())
     }
 
     pub fn finish(mut self, duration: f64) -> Result<serde_json::Value> {
         let offset = self.first_offset.ok_or_else(|| anyhow!("missing requested audio"))?;
-        let bytes_per_frame = self.channels * 2;
-        let len = u32::try_from(self.frames * u64::from(bytes_per_frame))?;
-        self.out.rewind()?;
-        self.out.write_all(b"RIFF")?;
-        self.out.write_all(&(36 + len).to_le_bytes())?;
-        self.out.write_all(b"WAVEfmt \x10\x00\x00\x00\x01\x00")?;
-        self.out.write_all(&self.channels.to_le_bytes())?;
-        self.out.write_all(&self.rate.to_le_bytes())?;
-        self.out
-            .write_all(&(self.rate * u32::from(bytes_per_frame)).to_le_bytes())?;
-        self.out.write_all(&bytes_per_frame.to_le_bytes())?;
-        self.out.write_all(&16u16.to_le_bytes())?;
-        self.out.write_all(b"data")?;
-        self.out.write_all(&len.to_le_bytes())?;
-        self.out.flush()?;
+        self.write_header()?;
         self.out.get_ref().sync_all()?;
         ensure!(
             !self.microphone || self.frames as f64 / f64::from(self.rate) + 0.5 >= duration,
@@ -157,6 +167,23 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoints_playable_pcm_without_moving_the_append_position() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("system.wav");
+        let mut track = Track::new(File::create(&path).unwrap(), false).unwrap();
+        for (index, expected) in [96_000, 192_000, 192_000, 384_000, 384_000].into_iter().enumerate() {
+            track.append(index as f64 / 2.0, 48_000, 2, &[3; 96_000]).unwrap();
+            let wav = std::fs::read(&path).unwrap();
+            let bytes = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
+            assert_eq!(bytes, expected);
+            assert_eq!(&wav[..4], b"RIFF");
+            assert!(wav[44..44 + bytes].iter().all(|byte| *byte == 3));
+        }
+        track.finish(2.5).unwrap();
+        assert_eq!(std::fs::metadata(path).unwrap().len(), 480_044);
+    }
 
     #[test]
     fn clips_negative_offsets_and_overlaps_and_preserves_gaps() {

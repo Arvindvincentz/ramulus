@@ -503,10 +503,16 @@ impl VideoBackend for TargetedRecording {
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .ok_or_else(|| anyhow!("recording is already stopped"))?;
-        if let Some(error) = capture.error {
+        if let Some(error) = capture
+            .error
+            .take()
+            .or_else(|| stopped.err().map(|err| format!("cannot stop recording: {err}")))
+        {
+            if let Err(err) = capture.writer.finish_interrupted() {
+                tracing::warn!(target: "recording", %err, "could not finalize interrupted recording");
+            }
             anyhow::bail!(error);
         }
-        stopped.map_err(|e| anyhow!("cannot stop recording: {e}"))?;
         let (_, start) = capture.origin.ok_or_else(|| anyhow!("no frames to finalize"))?;
         let elapsed = stopped_at.saturating_duration_since(start);
         capture.flush_deferred(elapsed.as_secs_f64())?;

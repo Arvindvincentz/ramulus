@@ -190,6 +190,8 @@ import {
   McpOAuthStreamEvent,
   McpRouterConnectInfo,
   McpRouterStatus,
+  MEDIA_PART_MAX_BYTES,
+  MediaPlaybackInfo,
   MediaStreamTicket,
   ModelEffortOptions,
   NativeImportBatchResult,
@@ -972,6 +974,10 @@ export type GitHubAvatarFetchResult =
   | { status: "not_found" }
   | { status: "error"; retryAfterMs?: number | undefined };
 
+export interface FilePlayback extends MediaPlaybackInfo {
+  readPart(index: number, signal: AbortSignal): Promise<ArrayBuffer>;
+}
+
 export interface HostClient {
   readonly baseUrl: string;
   /** Updates the target origin (e.g. when the local Host switches ports) and invalidates origin-scoped token/ETag caches. */
@@ -1676,6 +1682,11 @@ export interface HostClient {
     previous?: Blob,
     opts?: { allowLarge?: boolean },
   ): Promise<Blob>;
+  openFilePlayback?(
+    workspaceId: string,
+    path: string,
+    options: { largeOnly: boolean; allowLarge: boolean; signal: AbortSignal },
+  ): Promise<FilePlayback | null>;
   probeFilePreview?(
     workspaceId: string,
     path: string,
@@ -5277,6 +5288,56 @@ export function createHostClient(options: HostClientOptions): HostClient {
       const etag = res.headers.get("etag");
       if (etag) responseCache.set(preview, { url, etag });
       return preview;
+    },
+    async openFilePlayback(ws, path, { largeOnly, allowLarge, signal }) {
+      const url = Routes.filePlayback(ws) + q(path) + (allowLarge ? "&allowLarge=1" : "");
+      try {
+        const response = await request(url + (largeOnly ? "&largeOnly=1" : ""), { signal, cache: "no-store" });
+        if (response.status === 204) return null;
+        const info = MediaPlaybackInfo.parse(await response.json());
+        const readPart = async (index: number, partSignal: AbortSignal) => {
+          if (!Number.isInteger(index) || index < 0 || index >= Math.ceil(info.duration / info.partSeconds)) {
+            throw new RangeError("Invalid media part");
+          }
+          const part = await request(`${url}&part=${index}&etag=${encodeURIComponent(info.etag)}`, {
+            signal: partSignal,
+            cache: "no-store",
+            timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
+          });
+          const length = Number(part.headers.get("content-length"));
+          if (
+            part.headers.get("content-type") !== "application/octet-stream" ||
+            !Number.isSafeInteger(length) ||
+            length <= 0 ||
+            length > MEDIA_PART_MAX_BYTES
+          ) {
+            void part.body?.cancel().catch(() => {});
+            throw new HostRequestError(400, "invalid_preview", "Invalid media part");
+          }
+          const bytes = await measureBody(part, part.arrayBuffer());
+          if (bytes.byteLength !== length) throw new HostRequestError(400, "invalid_preview", "Incomplete media part");
+          return bytes;
+        };
+        let first: ArrayBuffer | undefined = await readPart(0, signal);
+        return {
+          ...info,
+          async readPart(index, partSignal) {
+            partSignal.throwIfAborted();
+            if (index !== 0 || !first) return readPart(index, partSignal);
+            const bytes = first;
+            first = undefined;
+            return bytes;
+          },
+        };
+      } catch (err) {
+        if (
+          err instanceof HostRequestError &&
+          (err.status === 404 || err.status === 405 || err.code === "media_conversion_failed")
+        ) {
+          return null;
+        }
+        throw err;
+      }
     },
     async probeFilePreview(ws, path, signal) {
       const format = binaryFilePreview(path);

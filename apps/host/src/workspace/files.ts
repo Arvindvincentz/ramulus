@@ -298,7 +298,7 @@ export async function readWorkspaceTree(
   };
 }
 
-async function openWorkspaceFile(root: string, rel: string) {
+export async function openWorkspaceFile(root: string, rel: string) {
   const { abs, rel: path } = await resolveInside(root, rel);
   const candidate = await lstat(abs).catch(() => null);
   if (!candidate) throw new FileAccessError(404, "File not found");
@@ -609,6 +609,15 @@ export type PreviewRangeResult =
       body: ReadableStream<Uint8Array> | null;
     };
 
+export async function previewIdentity(fh: Awaited<ReturnType<typeof open>>, maxBytes: number) {
+  const st = await fh.stat({ bigint: true });
+  if (!st.isFile()) throw new FileAccessError(400, "Not a file");
+  if (st.size > BigInt(maxBytes)) throw new FileAccessError(413, "File exceeds preview size limit");
+  const version = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  const etag = `W/"preview-${createHash("sha256").update(version).digest("base64url")}"`;
+  return { size: Number(st.size), etag };
+}
+
 export async function openPreviewRange(
   root: string,
   rel: string,
@@ -624,14 +633,8 @@ export async function openPreviewRange(
   let handoff = false;
   try {
     signal.throwIfAborted();
-    const st = await fh.stat({ bigint: true });
-    if (!st.isFile()) throw new FileAccessError(400, "Not a file");
     const maxBytes = options.maxBytesOverride ?? format?.maxBytes ?? MAX_WORKSPACE_DOWNLOAD_BYTES;
-    if (st.size > BigInt(maxBytes)) throw new FileAccessError(413, "File exceeds preview size limit");
-    const size = Number(st.size);
-    // Use the opened file's identity and timestamps, including for same-size replacements.
-    const version = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
-    const etag = `W/"preview-${createHash("sha256").update(version).digest("base64url")}"`;
+    const { size, etag } = await previewIdentity(fh, maxBytes);
 
     if (options.ifNoneMatch && previewEtagMatches(options.ifNoneMatch, etag)) {
       return { status: 304, size, etag, mime: effectiveMime, body: null };

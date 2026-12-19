@@ -256,6 +256,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "studio.draft": "Draft preview",
   "studio.seek": "Seek in clip",
   "studio.previewFailed": "Preview unavailable. Check the original track.",
+  "studio.invalidMedia":
+    "Impossible de lire le média. Vérifiez que chaque fichier est complet et contient la piste attendue.",
   "studio.master": "Master",
   "studio.preview": "Preview",
   "studio.subtitles": "Subtitles",
@@ -2074,8 +2076,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "preview.unmute": "Rétablir le son",
   "preview.volume": "Volume",
   "preview.seek": "Parcourir la lecture",
-  "preview.seekBack": "Reculer de 5 s",
-  "preview.seekForward": "Avancer de 5 s",
+  "preview.seekBack": "Reculer de 10 s",
+  "preview.seekForward": "Avancer de 10 s",
   "preview.prevFrame": "Image précédente",
   "preview.nextFrame": "Image suivante",
   "preview.loop": "Lire en boucle",
@@ -2093,7 +2095,10 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "preview.nextImage": "Image suivante",
   "preview.parsing": "Analyse en cours…",
   "preview.mediaErrorDetail":
-    "Ce navigateur ne peut pas décoder ce codec média (par exemple HEVC, ProRes ou MKV). Téléchargez le fichier pour l’ouvrir dans un lecteur natif.",
+    "Lecture impossible. Le fichier est peut-être endommagé ou son format non pris en charge. Essayez un autre lecteur.",
+  "preview.mediaIncomplete":
+    "Le fichier est incomplet. Si l’enregistrement est en cours, arrêtez-le et réessayez. En cas d’interruption, conservez l’original pour la récupération.",
+  "preview.mediaReadFailed": "Impossible de lire les données. Vérifiez la connexion à l’hôte et réessayez.",
   "preview.outline": "Plan",
   "preview.widthFocused": "Largeur centrée",
   "preview.widthWide": "Lecture large",

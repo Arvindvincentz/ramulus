@@ -271,6 +271,8 @@ export function classifyUserError(err: unknown, translator?: T): FormattedUserEr
 
   if (err instanceof HostRequestError) {
     switch (err.code) {
+      case "studio_invalid_media":
+        return { kind: "invalid_input", message: t("studio.invalidMedia"), retryable: false };
       case "ai_sharing_disabled":
         return { kind: "domain", message: t("mobile.aiConsent.disabled"), retryable: false };
       case "stt_model_not_installed":

@@ -311,7 +311,7 @@ export function MediaPreviewOverlayModal({
             ) : !loaded ? (
               <PreviewStatus skeletonKind={kind} />
             ) : (
-              <Suspense fallback={<PreviewStatus skeletonKind={kind} />}>
+              <Suspense key={immediateSource ? attempt : undefined} fallback={<PreviewStatus skeletonKind={kind} />}>
                 {kind === "pdf" ? (
                   loaded.kind === "stream" ? (
                     <PdfPreview

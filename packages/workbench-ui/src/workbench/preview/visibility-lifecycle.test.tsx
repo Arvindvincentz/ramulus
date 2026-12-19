@@ -19,6 +19,149 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each([2, 3, 4])("only asks the Host for compatible playback after a decode failure (%i)", async (code) => {
+  const recover = vi.fn().mockResolvedValue(false);
+  vi.spyOn(HTMLMediaElement.prototype, "error", "get").mockReturnValue({ code } as MediaError);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(new Uint8Array(44).fill(code === 3 ? 0 : 1), {
+        status: 206,
+        headers: { "content-range": "bytes 0-43/180" },
+      }),
+    ),
+  );
+  const { findByText } = render(
+    <I18nProvider i18n={i18n}>
+      <ShellContext.Provider value={shell}>
+        <MediaPreview kind="audio" name="sound.wav" streamUrl="/media-stream/sound" recoverPlayback={recover} />
+      </ShellContext.Provider>
+    </I18nProvider>,
+  );
+  expect(
+    await findByText(
+      i18n.t(
+        code === 2 ? "preview.mediaReadFailed" : code === 3 ? "preview.mediaIncomplete" : "preview.mediaErrorDetail",
+      ),
+    ),
+  ).toBeTruthy();
+  expect(recover).toHaveBeenCalledTimes(code === 4 ? 1 : 0);
+});
+
+it("recovers a video when the browser silently decodes only its audio track", () => {
+  const recover = vi.fn().mockResolvedValue(false);
+  const { container, unmount } = render(
+    <I18nProvider i18n={i18n}>
+      <ShellContext.Provider value={shell}>
+        <MediaPreview
+          kind="video"
+          name="raw.mov"
+          streamUrl="/media-stream/raw"
+          hasAudioHint
+          recoverPlayback={recover}
+        />
+      </ShellContext.Provider>
+    </I18nProvider>,
+  );
+  const media = container.querySelector("video")!;
+  expect(recover).not.toHaveBeenCalled();
+  Object.defineProperties(media, { readyState: { value: 4 }, videoWidth: { value: 0 }, videoHeight: { value: 0 } });
+  fireEvent.loadedData(media);
+  fireEvent.loadedData(media);
+  expect(recover).toHaveBeenCalledTimes(1);
+  unmount();
+  expect(recover.mock.calls[0]?.[0].aborted).toBe(true);
+});
+
+it("recreates a released MediaSource and resumes the same playback after a long tab switch", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "MediaSource",
+    class extends EventTarget {
+      static isTypeSupported() {
+        return true;
+      }
+      readyState = "closed";
+    },
+  );
+  vi.spyOn(URL, "createObjectURL").mockReturnValueOnce("blob:first").mockReturnValueOnce("blob:second");
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const playback = {
+    size: 400000,
+    duration: 60,
+    hasAudio: true,
+    partSeconds: 3.2 as const,
+    etag: "v1",
+    readPart: vi.fn(),
+  };
+  const view = (hidden: boolean) => (
+    <I18nProvider i18n={i18n}>
+      <ShellContext.Provider value={shell}>
+        <TabVisibilityContext.Provider value={hidden}>
+          <MediaPreview kind="audio" name="sound.m4a" playback={playback} />
+        </TabVisibilityContext.Provider>
+      </ShellContext.Provider>
+    </I18nProvider>
+  );
+  const { container, rerender } = render(view(false));
+  const first = container.querySelector("audio")!;
+  vi.spyOn(first, "load").mockImplementation(() => {});
+  first.currentTime = 11.7;
+  rerender(view(true));
+  act(() => {
+    vi.advanceTimersByTime(30_000);
+  });
+  expect(revoke).toHaveBeenCalledWith("blob:first");
+  rerender(view(false));
+  const second = container.querySelector("audio")!;
+  expect(second.getAttribute("src")).toBe("blob:second");
+  fireEvent.loadedMetadata(second);
+  expect(second.currentTime).toBe(11.7);
+});
+
+it("detects a fast local media error that already settled before mount", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "error", "get").mockReturnValue({ code: 4 } as MediaError);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+  const { findByText } = render(
+    <I18nProvider i18n={i18n}>
+      <ShellContext.Provider value={shell}>
+        <MediaPreview kind="video" name="recording.mp4" streamUrl="/media-stream/gone" hasAudioHint={false} />
+      </ShellContext.Provider>
+    </I18nProvider>,
+  );
+  expect(await findByText(/Could not read the media/)).toBeTruthy();
+});
+
+it("cancels a stale audio diagnosis and keeps the new ticket playable", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(() => {}));
+  vi.stubGlobal("fetch", fetcher);
+  const view = (url: string) => (
+    <I18nProvider i18n={i18n}>
+      <ShellContext.Provider value={shell}>
+        <MediaPreview kind="audio" name="mic.wav" streamUrl={url} />
+      </ShellContext.Provider>
+    </I18nProvider>
+  );
+  const { container, rerender, findByText } = render(view("/media-stream/old"));
+  fireEvent.error(container.querySelector("audio")!);
+  const signal = fetcher.mock.calls[0]?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  rerender(view("/media-stream/new"));
+  expect(signal?.aborted).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(container.querySelector("audio")?.getAttribute("src")).toBe("/media-stream/new");
+  fetcher.mockResolvedValueOnce(
+    new Response(new Uint8Array(44), {
+      status: 206,
+      headers: { "content-range": "bytes 0-43/80000" },
+    }),
+  );
+  fireEvent.error(container.querySelector("audio")!);
+  expect(await findByText(/The file is incomplete/)).toBeTruthy();
+  rerender(view("/media-stream/retry"));
+  expect(container.querySelector("audio")?.getAttribute("src")).toBe("/media-stream/retry");
+});
+
 it.each(["video", "audio"] as const)(
   "pauses %s immediately, releases the source after a grace period and restores the seek point only for the same file",
   (kind) => {

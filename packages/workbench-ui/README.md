@@ -321,6 +321,10 @@ Phone and tablet open the same full-canvas direct-touch viewer. The touch dock k
 
 ## Video Studio
 
+If an audio or video preview fails, the shared player checks for an unfinished MP4 or WAV header using a small byte range or a local Blob slice. Stop an active recording before retrying. Keep the originals if recording was interrupted. A read failure can also indicate a lost Host connection or an expired stream ticket.
+
+Workspace audio and video use direct streaming when available. Without a direct URL, files over 5 MiB can play in short Host-converted parts on clients supporting Media Source Extensions and H.264/AAC. Free Relay still asks before loading. The player also tries this format after a decode failure. Seeking cancels obsolete requests, and the player fetches at most two parts ahead. Downloads use the original file.
+
 Select several local wallpapers at once to preview a collection. The editor generates thumbnails locally and uploads only the images you choose to apply. A collection belongs to one project while the Studio dialog stays open. Clearing the list or closing Studio releases those previews. Applied images stay in the workspace so older revisions can still render.
 
 Open Video Studio from the Add menu or command palette. Import a workspace-relative screen file with optional media and plain SRT or WebVTT captions. Choose local processing or a writable Codex conversation. Fine-tune trims, transcript cuts, camera placement, zoom and masks. Use undo, timeline JSON or an older version to revise the draft. Check the rendered output before sharing because the draft preview approximates the composition.

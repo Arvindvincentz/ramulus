@@ -2302,6 +2302,17 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     expect(gatedBody.error.code).toBe("relay_large_media");
     expect(gatedBody.error.size).toBe(6 * 1024 * 1024);
 
+    const playbackUrl = `https://ramulus-host.invalid${Routes.filePlayback(mediaWsId)}?path=demo-relay-large.mp4`;
+    for (const suffix of ["&largeOnly=1", "&part=0&etag=stale"]) {
+      const response = await relayApp.fetch(new Request(playbackUrl + suffix, { headers: deviceHeaders }));
+      expect(response.status).toBe(413);
+      expect(await response.json()).toMatchObject({ error: { code: "relay_large_media" } });
+    }
+    const stale = await relayApp.fetch(
+      new Request(`${playbackUrl}&allowLarge=1&part=1&etag=stale`, { headers: deviceHeaders }),
+    );
+    expect(stale.status).toBe(409);
+
     // Explicitly confirming with ?allowLarge=1 streams the file cleanly.
     const confirmedRes = await relayApp.fetch(
       new Request(

@@ -846,9 +846,9 @@ describe("performance & virtualization regressions", () => {
     );
     expect(pauseSpy).toHaveBeenCalledTimes(1);
 
-    // Media error surfaces helpful codec recovery guidance + download CTA.
+    Object.defineProperty(video!, "error", { value: { code: 2 }, configurable: true });
     fireEvent.error(video!);
-    expect(document.body.textContent).toContain("HEVC");
+    expect(document.body.textContent).toContain("Could not read the media");
     expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
 
     // Audio player renders custom Ramulus acoustic card.
@@ -868,6 +868,10 @@ describe("performance & virtualization regressions", () => {
     );
     expect(document.querySelector(".preview-audio-card")).toBeTruthy();
     expect(document.querySelector(".preview-scrub.is-audio")).toBeTruthy();
+    const audio = document.querySelector("audio")!;
+    Object.defineProperty(audio, "error", { value: { code: 1 }, configurable: true });
+    fireEvent.error(audio);
+    expect(document.querySelector("audio")).toBe(audio);
 
     // Chat attachment classification routes video/audio/PDF to modal preview.
     const baseAtt = { id: "a1", kind: "file" as const, size: 123, sha256: "a".repeat(64) };
@@ -1066,6 +1070,14 @@ describe("performance & virtualization regressions", () => {
     await waitFor(() => expect(document.querySelector("video.preview-video-el")).toBeTruthy());
     expect(document.querySelector('button[aria-label="Mute"]')).toBeNull();
     expect(document.querySelector(".preview-hud-pill")?.textContent).toBe("2×");
+
+    const failedVideo = document.querySelector("video.preview-video-el")!;
+    Object.defineProperty(failedVideo, "error", { value: { code: 2 }, configurable: true });
+    fireEvent.error(failedVideo);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    const retriedVideo = document.querySelector("video.preview-video-el");
+    expect(retriedVideo).not.toBe(failedVideo);
+    expect(retriedVideo?.getAttribute("src")).toBe("http://127.0.0.1:4312/media-stream/global-demo");
 
     // Clicking Open closes modal and triggers callback.
     fireEvent.click(screen.getByRole("button", { name: "Open" }));

@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+`Routes.filePlayback` supports optional segmented workspace previews. `MediaPlaybackInfo` describes the source version, size, duration and audio presence. A part covers 3.2 seconds and is limited to 2 MiB. Clients may fall back to the original preview when the Host lacks this route.
+
 `companion.matter.update` accepts an optional `expectedVersion` from a complete Companion file read. A supporting Host rejects a stale edit with `conflict`. Existing callers may omit the field. The `notes` field contains the Markdown body only.
 
 Library assignments are keyed by executor and optional workspace. The `library.assign` command commits multiple changes to a single entry in one revision. Hook approval still requires the current revision. The `changeLibraryTarget` projection preserves unrelated assignments. The optional `shared` flag in native write records distinguishes files in shared directories from direct assignments.

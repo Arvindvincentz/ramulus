@@ -254,6 +254,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "studio.draft": "Draft preview",
   "studio.seek": "Seek in clip",
   "studio.previewFailed": "Preview unavailable. Check the original track.",
+  "studio.invalidMedia":
+    "素材を読み込めません。各ファイルが完全で、必要な音声または映像が含まれているか確認してください。",
   "studio.master": "Master",
   "studio.preview": "Preview",
   "studio.subtitles": "Subtitles",
@@ -2040,8 +2042,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "preview.unmute": "ミュート解除",
   "preview.volume": "音量",
   "preview.seek": "タイムラインをシーク",
-  "preview.seekBack": "5秒戻る",
-  "preview.seekForward": "5秒進む",
+  "preview.seekBack": "10秒戻る",
+  "preview.seekForward": "10秒進む",
   "preview.prevFrame": "前のフレーム",
   "preview.nextFrame": "次のフレーム",
   "preview.loop": "ループ再生",
@@ -2059,7 +2061,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "preview.nextImage": "次の画像",
   "preview.parsing": "解析中…",
   "preview.mediaErrorDetail":
-    "このブラウザーではこのメディアコーデック（HEVC、ProRes、MKV など）をデコードできません。ダウンロードしてシステムのプレーヤーで開いてください。",
+    "再生できません。ファイルが破損しているか、未対応の形式です。別のプレーヤーでお試しください。",
+  "preview.mediaIncomplete":
+    "ファイルの書き込みが完了していません。収録中の場合は停止してから再試行してください。中断された場合は復旧のため元のファイルを保管してください。",
+  "preview.mediaReadFailed": "メディアを読み込めません。ホストとの接続を確認してから再試行してください。",
   "preview.outline": "アウトライン",
   "preview.widthFocused": "標準幅",
   "preview.widthWide": "ワイド表示",

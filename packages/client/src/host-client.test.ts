@@ -9,6 +9,48 @@ const clientFor = (fetch: typeof globalThis.fetch) => createHostClient({ baseUrl
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("requests only the first playback part before a seek and pins the file version and consent", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ size: 300_000_000, duration: 123, partSeconds: 3.2, etag: "v/1", hasAudio: true }),
+    )
+    .mockResolvedValueOnce(
+      new Response(new Uint8Array([7]), {
+        headers: { "content-type": "application/octet-stream", "content-length": "1" },
+      }),
+    )
+    .mockResolvedValueOnce(
+      new Response(new Uint8Array([8]), {
+        headers: { "content-type": "application/octet-stream", "content-length": "2" },
+      }),
+    );
+  const signal = new AbortController().signal;
+  const playback = await clientFor(fetch).openFilePlayback!("ws", "video & 1.mov", {
+    signal,
+    largeOnly: true,
+    allowLarge: true,
+  });
+  expect(new Uint8Array(await playback!.readPart(0, signal))).toEqual(new Uint8Array([7]));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await expect(playback!.readPart(25, signal)).rejects.toMatchObject({ code: "invalid_preview" });
+  await expect(playback!.readPart(55, signal)).rejects.toThrow(RangeError);
+  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(String(fetch.mock.calls[2]?.[0])).toContain("path=video%20%26%201.mov&allowLarge=1&part=25&etag=v%2F1");
+});
+
+it.each([204, 404, 405, 403, 413])("only falls back for unavailable playback (%i)", async (status) => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(new Response(null, { status }));
+  const result = clientFor(fetch).openFilePlayback!("ws", "video.mov", {
+    signal: new AbortController().signal,
+    largeOnly: true,
+    allowLarge: false,
+  });
+  if (status === 403 || status === 413) await expect(result).rejects.toMatchObject({ status });
+  else expect(await result).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it.each([401, 403])("honors an early same-origin %i without repeating the anonymous request", async (status) => {
   const fetch = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal("__ramulusEarlySnapshot", {

@@ -256,6 +256,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "studio.draft": "Draft preview",
   "studio.seek": "Seek in clip",
   "studio.previewFailed": "Preview unavailable. Check the original track.",
+  "studio.invalidMedia": "Medium nicht lesbar. Prüfe, ob jede Datei vollständig ist und die erwartete Spur enthält.",
   "studio.master": "Master",
   "studio.preview": "Preview",
   "studio.subtitles": "Subtitles",
@@ -2066,8 +2067,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "preview.unmute": "Stummschaltung aufheben",
   "preview.volume": "Lautstärke",
   "preview.seek": "Zeitleiste spulen",
-  "preview.seekBack": "5 s zurück",
-  "preview.seekForward": "5 s vor",
+  "preview.seekBack": "10 s zurück",
+  "preview.seekForward": "10 s vor",
   "preview.prevFrame": "Vorheriges Einzelbild",
   "preview.nextFrame": "Nächstes Einzelbild",
   "preview.loop": "Endlosschleife",
@@ -2085,7 +2086,11 @@ export const de: Record<keyof typeof zhCN, string> = {
   "preview.nextImage": "Nächstes Bild",
   "preview.parsing": "Wird analysiert…",
   "preview.mediaErrorDetail":
-    "Dieser Browser kann diesen Medien-Codec nicht dekodieren (z. B. HEVC, ProRes oder MKV). Lade die Datei herunter, um sie in einem lokalen Player zu öffnen.",
+    "Wiedergabe fehlgeschlagen. Die Datei könnte beschädigt oder das Format nicht unterstützt sein. Versuche einen anderen Player.",
+  "preview.mediaIncomplete":
+    "Die Datei ist unvollständig. Beende die laufende Aufnahme und versuche es erneut. Bei einem Abbruch bewahre das Original zur Wiederherstellung auf.",
+  "preview.mediaReadFailed":
+    "Die Datei konnte nicht gelesen werden. Prüfe die Verbindung zum Host und versuche es erneut.",
   "preview.outline": "Gliederung",
   "preview.widthFocused": "Fokussierte Breite",
   "preview.widthWide": "Breite Ansicht",

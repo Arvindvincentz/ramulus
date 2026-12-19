@@ -256,6 +256,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "studio.draft": "Draft preview",
   "studio.seek": "Seek in clip",
   "studio.previewFailed": "Preview unavailable. Check the original track.",
+  "studio.invalidMedia":
+    "Não foi possível ler a mídia. Verifique se cada arquivo está completo e contém a faixa esperada.",
   "studio.master": "Master",
   "studio.preview": "Preview",
   "studio.subtitles": "Subtitles",
@@ -2053,8 +2055,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "preview.unmute": "Ativar som",
   "preview.volume": "Volume",
   "preview.seek": "Percorrer linha do tempo",
-  "preview.seekBack": "Voltar 5s",
-  "preview.seekForward": "Avançar 5s",
+  "preview.seekBack": "Voltar 10s",
+  "preview.seekForward": "Avançar 10s",
   "preview.prevFrame": "Quadro anterior",
   "preview.nextFrame": "Próximo quadro",
   "preview.loop": "Reproduzir em loop",
@@ -2072,7 +2074,10 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "preview.nextImage": "Próxima imagem",
   "preview.parsing": "Analisando…",
   "preview.mediaErrorDetail":
-    "Este navegador não consegue decodificar este codec de mídia (por exemplo, HEVC, ProRes ou MKV). Baixe o arquivo para abrir em um player nativo.",
+    "Não foi possível reproduzir o arquivo. Ele pode estar danificado ou em um formato incompatível. Tente outro player.",
+  "preview.mediaIncomplete":
+    "O arquivo está incompleto. Se ainda estiver gravando, pare e tente novamente. Se a gravação foi interrompida, guarde o original para recuperação.",
+  "preview.mediaReadFailed": "Não foi possível ler o arquivo. Verifique a conexão com o Host e tente novamente.",
   "preview.outline": "Sumário",
   "preview.widthFocused": "Largura focada",
   "preview.widthWide": "Leitura ampla",

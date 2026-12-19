@@ -16,6 +16,8 @@ Host 在处理跳过操作前检查 `skipPolicy`。跳过消息问题只关闭�
 
 短词历史检索在选取最新 1500 条文档之前应用可见性和会话筛选，多读一条判断截断，返回命中前仍逐项校验。
 
+`GET /api/workspaces/:id/file-preview/playback` 对每次请求检查文件访问权限和免费中继确认。首次请求探测时长和轨道。带 `part` 和 `etag` 的请求使用支持可定位 `fd` 输入的 FFmpeg 和 FFprobe 按需生成 MP4 分片。视频需要 `libx264`。Host 最多并发运行两个任务，不保留转码文件，文件版本变化后会拒绝旧请求。直连播放和原件下载独立可用。
+
 工作区文件预览（`GET/HEAD /api/workspaces/:id/file-preview`）、已上传附件（`GET/HEAD /api/attachments/:id`）、Companion 产物（`GET/HEAD /api/companions/:companionId/artifacts/:artifactId`）以及短期签名媒体流票据（`POST /api/workspaces/:id/file-preview/ticket`、`POST /api/attachments/:id/stream-ticket`、`GET/HEAD /media-stream/:ticket`，支持 `?download=1` 附带 RFC 5987 `Content-Disposition` 文件名）均支持符合 RFC 9110 的单区间 HTTP `206 Partial Content` 流式传输，并实时校验授权撤销与路径包含边界。工作区图片预览同时提供有界 LRU 缓存缩略图（`?variant=thumb&maxEdge=1280`，上限 `2560px`），底层通过 `sips`/`ffmpeg` 配合文件头尺寸探测、长图/宽图纵横比保护、PNG/透明通道无损保留、不透明照片高质量 JPEG（`q=88`）压缩，以及对 `<= 512 KiB` 或尺寸已在上限内的图片自动原图直出。
 
 离线语音模型通过 Host 托管的 Sherpa-ONNX / whisper.cpp 运行时，为输入框本地听写（`POST /api/voice/transcribe`）与已上传音频附件提供离线转写。
@@ -35,6 +37,8 @@ Host 使用 Hono 与 `@hono/node-server` 提供 HTTP/SSE 服务，使用 `better
 Kilo、Factory Droid 和 MiniMax Code 显式绑定 Magpie 后，Host 通过回环地址读取模型目录，并在私有 `agent-gateways` 目录下准备配置。Factory 账号密钥与网关认证分开处理。Droid 未登录时可显示已配置的 Magpie 模型，状态仍为 `needs-login`。重新连接相同默认网关时保留档案。升级前已存在的同名自定义条目继续使用原 ID 并优先生效，移除后恢复内置条目。
 
 ## 视频工作室
+
+操作者重新打开中断的录制时，工作室会检查屏幕文件，并在画面可用时逐条检查现有音轨。工作室保留可读取的轨道，对无法读取的音轨给出提示，原文件保持不变。恢复后仍显示录制中断，须复核后再处理。
 
 Agent 读取已存快照，不触发恢复写入。Agent 只能取消自己在同一工作区发起且仍在运行的任务。转交 Codex 时必须匹配可写会话资格和当前工程版本。录制、摄像头上传和再次转交均由操作者控制。
 

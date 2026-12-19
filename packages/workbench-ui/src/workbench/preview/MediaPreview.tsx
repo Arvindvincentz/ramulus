@@ -6,6 +6,7 @@
 //   PiP, fullscreen, full keyboard shortcuts, tab-hidden auto-pause & codec error fallback.
 // - Audio: Ramulus acoustic card with subtle waveform bars, buffered pill scrubber,
 //   seek ±10s, volume, speed, loop, tab-hidden auto-pause & download.
+import type { FilePlayback } from "@ramulus/client";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
@@ -44,7 +45,13 @@ import { mediaUrlPool } from "../rich/media-pool.ts";
 import { getPreparedImageBlobSync, isSvgBlob, prepareImageBlobForImg } from "../rich/svg-utils.ts";
 import { PreviewStatus, type PreviewZoom, stepZoom } from "./Controls.tsx";
 import { PreviewHeaderControls, usePreviewHeaderMenu, usePreviewHeaderState } from "./header-slot.tsx";
-import { detectBlobMp4AudioTrack, detectStreamMp4AudioTrack, detectVideoElementAudio } from "./media-tracks.ts";
+import { attachMediaParts, playbackSource } from "./media-playback.ts";
+import {
+  detectBlobMp4AudioTrack,
+  detectStreamMp4AudioTrack,
+  detectVideoElementAudio,
+  diagnoseMediaFailure,
+} from "./media-tracks.ts";
 import { usePreviewKeyboard } from "./use-preview-keyboard.ts";
 
 // Retain a paused decoder through brief tab switches. A long-hidden tab keeps
@@ -326,6 +333,9 @@ export default function MediaPreview({
   onReveal,
   streamUrl,
   streamSize,
+  playback,
+  recoverPlayback,
+  onDownload,
   mime,
   kind,
   name,
@@ -354,6 +364,9 @@ export default function MediaPreview({
   onReveal?: (() => void) | undefined;
   streamUrl?: string | null | undefined;
   streamSize?: number | null | undefined;
+  playback?: FilePlayback | undefined;
+  recoverPlayback?: ((signal: AbortSignal) => Promise<boolean>) | undefined;
+  onDownload?: ((mode: SaveClientFileMode) => void) | undefined;
   mime?: string | null | undefined;
   kind: "image" | "audio" | "video";
   name: string;
@@ -394,12 +407,21 @@ export default function MediaPreview({
   const imagePoolKey = kind === "image" ? (cacheKey ?? currentPath ?? name) : null;
   const previewUrlEntry = usePreviewUrlEntry(blob ?? null, imagePoolKey);
   const blobUrl = previewUrlEntry.url;
-  const url = streamUrl || blobUrl;
+  const [parts, setParts] = useState<{
+    playback: FilePlayback;
+    source: MediaSource;
+    mime: string;
+    managed: boolean;
+    url: string;
+  } | null>(null);
+  const url = playback ? (parts?.playback === playback ? parts.url : null) : streamUrl || blobUrl;
   const urlMatchesCurrentSource = Boolean(streamUrl) || (blob != null && previewUrlEntry.blob === blob);
   const byteSize = blob ? blob.size : (streamSize ?? null);
   const { hasHost } = usePreviewHeaderState();
 
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<
+    { checking: string } | "preview.imageError" | Awaited<ReturnType<typeof diagnoseMediaFailure>> | null
+  >(null);
 
   // Image controls state
   const [zoom, setZoom] = useState<PreviewZoom>("fit");
@@ -442,14 +464,16 @@ export default function MediaPreview({
   } | null>(null);
 
   const mediaRef = useRef<HTMLAudioElement | HTMLVideoElement | null>(null);
-  const [retainedSource, setRetainedSource] = useState(tabHidden ? null : url);
-  const resume = useRef<{ url: string; time: number } | null>(null);
+  const sourceKey = playback ?? url;
+  const [retainedSource, setRetainedSource] = useState(tabHidden ? null : sourceKey);
+  const resume = useRef<{ key: string | FilePlayback; time: number } | null>(null);
   const initialHandoffRef = useRef<{ applied: boolean; time: number; autoPlay: boolean }>({
     applied: false,
     time: typeof initialTime === "number" && Number.isFinite(initialTime) && initialTime > 0 ? initialTime : 0,
     autoPlay: Boolean(autoPlay),
   });
-  const mediaSource = tabHidden && retainedSource !== url ? undefined : (url ?? undefined);
+  const released = tabHidden && retainedSource !== sourceKey;
+  const mediaSource = released ? undefined : (url ?? undefined);
   const videoShellRef = useRef<HTMLElement>(null);
   const imageRootRef = useRef<HTMLDivElement>(null);
   const hudHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -489,7 +513,7 @@ export default function MediaPreview({
             : -1
           : 0;
     setSlideDir(inferredDir);
-    setError(false);
+    setError(null);
     setZoom("fit");
     setRotation(0);
     setFlipH(false);
@@ -517,11 +541,34 @@ export default function MediaPreview({
 
   useEffect(() => () => clearTimers(), [clearTimers]);
 
+  useEffect(() => {
+    if (!playback || released || kind === "image") {
+      setParts(null);
+      return;
+    }
+    const config = playbackSource(kind, playback.hasAudio);
+    if (!config) {
+      setError("preview.mediaErrorDetail");
+      return;
+    }
+    const source = new config.Source();
+    const url = URL.createObjectURL(source);
+    setParts({ playback, source, url, mime: config.mime, managed: config.managed });
+    return () => URL.revokeObjectURL(url);
+  }, [playback, kind, released]);
+
+  useEffect(() => {
+    const media = mediaRef.current;
+    if (!parts || !media || parts.url !== mediaSource || error) return;
+    if (resume.current?.key === parts.playback) media.currentTime = resume.current.time;
+    return attachMediaParts(media, parts.source, parts.mime, parts.playback, setError);
+  }, [parts, mediaSource, error]);
+
   const prevUrlRef = useRef(url);
   useEffect(() => {
     if (prevUrlRef.current === url) return;
     prevUrlRef.current = url;
-    setError(false);
+    setError(null);
     setReady(false);
     setPlaying(false);
     setBuffering(false);
@@ -533,9 +580,73 @@ export default function MediaPreview({
     clearTimers();
   }, [url, clearTimers, hasAudioHint]);
 
+  useEffect(() => {
+    const media = mediaRef.current;
+    if (!media || kind === "image" || !mediaSource || error) return;
+    const handleError = () => {
+      if (mediaRef.current !== media || media.getAttribute("src") !== mediaSource || media.error?.code === 1) return;
+      setError(
+        media.error?.code === 2
+          ? "preview.mediaReadFailed"
+          : playback
+            ? "preview.mediaErrorDetail"
+            : { checking: mediaSource },
+      );
+    };
+    media.addEventListener("error", handleError);
+    if (media.error) handleError();
+    return () => media.removeEventListener("error", handleError);
+  }, [mediaSource, error, kind, playback]);
+
+  useEffect(() => {
+    const video = mediaRef.current;
+    if (!recoverPlayback || !(video instanceof HTMLVideoElement) || !mediaSource || error || playback || tabHidden)
+      return;
+    const controller = new AbortController();
+    let attempted = false;
+    const checkVideo = () => {
+      if (attempted || video.error || video.readyState < 2 || video.videoWidth || video.videoHeight) return;
+      attempted = true;
+      void recoverPlayback(controller.signal).catch(() => {});
+    };
+    video.addEventListener("loadeddata", checkVideo);
+    checkVideo();
+    return () => {
+      video.removeEventListener("loadeddata", checkVideo);
+      controller.abort();
+    };
+  }, [mediaSource, error, playback, recoverPlayback, tabHidden]);
+
+  useEffect(() => {
+    const source = streamUrl || blob;
+    if (!source || !error || typeof error === "string" || error.checking !== url) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setError("preview.mediaReadFailed");
+    }, 4000);
+    void diagnoseMediaFailure(source, name, mime, controller.signal).then(async (detail) => {
+      clearTimeout(timeout);
+      if (controller.signal.aborted) return;
+      if (detail === "preview.mediaErrorDetail" && recoverPlayback) {
+        try {
+          if (await recoverPlayback(controller.signal)) return;
+        } catch {
+          if (!controller.signal.aborted) setError("preview.mediaReadFailed");
+          return;
+        }
+      }
+      if (!controller.signal.aborted) setError(detail);
+    });
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [error, streamUrl, blob, name, mime, url, recoverPlayback]);
+
   // Fast container-level audio track detection for local MP4/MOV blobs & Range-capable streams (skips mdat payloads).
   useEffect(() => {
-    if (kind !== "video" || typeof hasAudioHint === "boolean") return;
+    if (kind !== "video" || error || typeof hasAudioHint === "boolean") return;
     if (!blob && !streamUrl) return;
     const ac = new AbortController();
     const probe = blob
@@ -543,7 +654,6 @@ export default function MediaPreview({
       : detectStreamMp4AudioTrack(streamUrl as string, {
           mime,
           name,
-          size: streamSize,
           signal: ac.signal,
         });
     void probe
@@ -554,14 +664,14 @@ export default function MediaPreview({
       })
       .catch(() => {});
     return () => ac.abort();
-  }, [blob, hasAudioHint, kind, mime, name, streamSize, streamUrl]);
+  }, [blob, error, hasAudioHint, kind, mime, name, streamUrl]);
 
   useEffect(() => {
     const media = mediaRef.current;
-    if (!media || !url || kind === "image") return;
-    if (resume.current?.url !== url) resume.current = null;
+    if (!media || !sourceKey || !url || kind === "image") return;
+    if (resume.current?.key !== sourceKey) resume.current = null;
     if (!tabHidden) {
-      setRetainedSource(url);
+      setRetainedSource(sourceKey);
       return;
     }
     if (!media.paused) media.pause();
@@ -569,7 +679,7 @@ export default function MediaPreview({
     const timer = setTimeout(() => {
       if (media !== mediaRef.current) return;
       if (!resume.current && Number.isFinite(media.currentTime) && media.currentTime > 0) {
-        resume.current = { url, time: media.currentTime };
+        resume.current = { key: sourceKey, time: media.currentTime };
       }
       setRetainedSource(null);
       setReady(false);
@@ -581,11 +691,11 @@ export default function MediaPreview({
       media.load();
     }, MEDIA_RELEASE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [clearTimers, kind, tabHidden, url]);
+  }, [clearTimers, kind, sourceKey, tabHidden, url]);
 
   const restoreMediaTime = (media: HTMLMediaElement) => {
     const pending = resume.current;
-    if (pending && pending.url === mediaSource) {
+    if (pending && pending.key === sourceKey) {
       resume.current = null;
       const time =
         Number.isFinite(media.duration) && media.duration > 0 ? Math.min(media.duration, pending.time) : pending.time;
@@ -732,6 +842,7 @@ export default function MediaPreview({
 
   const downloadMedia = useCallback(
     (mode: SaveClientFileMode = "downloads") => {
+      if (onDownload) return onDownload(mode);
       void saveMediaFile({
         filename: effectiveDownloadName,
         mimeType: mime ?? rawBlob?.type ?? blob?.type,
@@ -744,7 +855,7 @@ export default function MediaPreview({
         t,
       });
     },
-    [overlays, platform, blob, effectiveDownloadName, localPath, mime, rawBlob, streamUrl, t],
+    [overlays, platform, blob, effectiveDownloadName, localPath, mime, rawBlob, streamUrl, t, onDownload],
   );
 
   const togglePlay = useCallback(
@@ -1175,13 +1286,14 @@ export default function MediaPreview({
 
   usePreviewHeaderMenu("image", kind === "image" && !error && (url || blob) ? buildImageMenu : null);
 
+  if (error && typeof error !== "string") return <PreviewStatus skeletonKind={kind} />;
   if (error) {
     return (
       <PreviewStatus
-        error={t(kind === "image" ? "preview.imageError" : "preview.mediaErrorDetail")}
+        error={t(error)}
         retry={retry}
         extraActions={
-          blob || streamUrl || localPath ? (
+          blob || streamUrl || localPath || onDownload ? (
             <button type="button" className="btn sm primary" onClick={() => downloadMedia("downloads")}>
               <Icon name="download" cls="sm" />
               {t("preview.download")}
@@ -1288,7 +1400,7 @@ export default function MediaPreview({
             onLongPressHaptic={() => {
               if (platform && ui) triggerHaptic(platform, ui, "medium");
             }}
-            onError={() => setError(true)}
+            onError={() => setError("preview.imageError")}
           />
           {natural || effectivePercent !== undefined ? (
             <output className="preview-stage-hud num">
@@ -1417,6 +1529,7 @@ export default function MediaPreview({
               }}
               className="preview-video-el"
               aria-label={name}
+              disableRemotePlayback={parts?.managed}
               src={mediaSource}
               poster={posterUrl}
               playsInline
@@ -1460,9 +1573,6 @@ export default function MediaPreview({
               }}
               onWaiting={handleMediaWaiting}
               onPlaying={(e) => handleMediaReady(e.currentTarget)}
-              onError={(e) => {
-                if (e.currentTarget.hasAttribute("src")) setError(true);
-              }}
             />
 
             {buffering ? (
@@ -1778,6 +1888,7 @@ export default function MediaPreview({
             ref={(el) => {
               mediaRef.current = el;
               if (el) {
+                el.disableRemotePlayback = Boolean(parts?.managed);
                 el.playbackRate = rate;
                 el.loop = loop;
                 el.volume = volume;
@@ -1805,9 +1916,6 @@ export default function MediaPreview({
             onEnded={() => setPlaying(false)}
             onWaiting={handleMediaWaiting}
             onPlaying={(e) => handleMediaReady(e.currentTarget)}
-            onError={(e) => {
-              if (e.currentTarget.hasAttribute("src")) setError(true);
-            }}
           />
         </div>
       </div>

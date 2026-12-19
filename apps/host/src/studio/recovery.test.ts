@@ -96,12 +96,27 @@ it.runIf(process.env.RAMULUS_STUDIO_MEDIA === "1")(
       "libx264",
       path,
     ]);
+    await writeFile(join(dir, "mic.wav"), Buffer.alloc(1024));
+    execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=2", join(dir, "system.wav")]);
     await store.save({ ...p, status: "recording", pendingRecording: await store.path(path) });
     const {
       projects: [recovered],
     } = await service.request("w", root, { action: "get", id: p.id }, human);
     expect(recovered?.takes[0]?.width).toBe(120);
+    expect(recovered?.takes[0]?.mic).toBeUndefined();
+    expect(recovered?.takes[0]?.system).toBe(await store.path(join(dir, "system.wav")));
+    expect(recovered?.warnings).toContain("studio_audio_missing");
+    expect(await readFile(join(dir, "mic.wav"))).toEqual(Buffer.alloc(1024));
     expect(recovered?.status).toBe("failed");
+    const reopened = await service.request("w", root, { action: "get", id: p.id }, human);
+    expect(reopened.projects[0]).toEqual(recovered);
+    const invalid = await store.path(join(dir, "mic.wav"));
+    for (const source of [{ screen: invalid }, { screen: await store.path(path), mic: invalid }]) {
+      await expect(service.request("w", root, { action: "import", ...source }, human)).rejects.toMatchObject({
+        status: 400,
+        code: "studio_invalid_media",
+      });
+    }
     const webm = join(dir, "test.webm");
     execFileSync("ffmpeg", [
       "-loglevel",

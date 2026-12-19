@@ -4,6 +4,7 @@ import {
   detectMp4AudioTrack,
   detectStreamMp4AudioTrack,
   detectVideoElementAudio,
+  diagnoseMediaFailure,
 } from "./media-tracks.ts";
 
 afterEach(() => {
@@ -64,6 +65,46 @@ function makeSyntheticMp4(
 }
 
 describe("ISO-BMFF & HTMLVideoElement audio track detection", () => {
+  it("recognizes an unfinished movie or empty WAV header without assuming a codec failure", async () => {
+    const signal = new AbortController().signal;
+    const movie = concatBytes(
+      makeBox("ftyp", ascii("mp42")),
+      makeBox("wide", ascii("")),
+      makeBox("mdat", new Uint8Array(5000)),
+    );
+    const diagnose = (bytes: Uint8Array, name = "recording.mp4") =>
+      diagnoseMediaFailure(new Blob([bytes.slice()]), name, undefined, signal);
+    expect(await diagnose(movie)).toBe("preview.mediaIncomplete");
+    new DataView(movie.buffer).setUint32(20, 0);
+    expect(await diagnose(movie)).toBe("preview.mediaIncomplete");
+    expect(await diagnose(new Uint8Array(128), "mic.wav")).toBe("preview.mediaIncomplete");
+    expect(await diagnose(ascii("RIFF"), "system.wav")).toBe("preview.mediaErrorDetail");
+    expect(await diagnose(makeSyntheticMp4(["vide"]))).toBe("preview.mediaErrorDetail");
+    expect(await diagnose(makeSyntheticMp4(["vide"], { moovAfterMdat: true }))).toBe("preview.mediaErrorDetail");
+    expect(await diagnose(new Uint8Array(128))).toBe("preview.mediaErrorDetail");
+  });
+
+  it("distinguishes an expired ticket from an unindexed Range stream and cancels ignored ranges", async () => {
+    const diagnose = () =>
+      diagnoseMediaFailure("/media-stream/take", "take.mp4", "video/mp4", new AbortController().signal);
+    const head = concatBytes(makeBox("ftyp", ascii("mp42")), new Uint8Array(4), ascii("mdat"));
+    const ignored = new Response(head.slice());
+    const cancel = vi.spyOn(ignored.body!, "cancel");
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(head.slice(), { status: 206, headers: { "content-range": "bytes 0-19/90000" } }),
+      )
+      .mockResolvedValueOnce(ignored);
+    vi.stubGlobal("fetch", fetcher);
+    expect(await diagnose()).toBe("preview.mediaReadFailed");
+    expect(await diagnose()).toBe("preview.mediaIncomplete");
+    expect(await diagnose()).toBe("preview.mediaErrorDetail");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[1]?.[1].headers.Range).toBe("bytes=0-4095");
+  });
+
   it("distinguishes silent screen-recording MP4s from MP4s with audio tracks (both faststart and moov-at-end)", () => {
     const silentMp4 = makeSyntheticMp4(["vide"]);
     const audioMp4 = makeSyntheticMp4(["vide", "soun"]);
@@ -157,6 +198,15 @@ describe("ISO-BMFF & HTMLVideoElement audio track detection", () => {
       detectStreamMp4AudioTrack("/media-stream/tail", { mime: "video/mp4", name: "tail.mp4" }),
     ).resolves.toBe(true);
     expect(tailFetch).toHaveBeenCalledTimes(2);
+
+    const bigIndex = makeBox("moov", concatBytes(makeBox("free", new Uint8Array(70_000)), makeTrack("vide")));
+    const fastFetch = serveBytes(concatBytes(ftyp, bigIndex, bigMdat));
+    vi.stubGlobal("fetch", fastFetch);
+    expect(await detectStreamMp4AudioTrack("/media-stream/fast", { mime: "video/mp4" })).toBe(false);
+    expect(fastFetch).toHaveBeenCalledTimes(2);
+    expect(new Headers(fastFetch.mock.calls[1]?.[1]?.headers).get("range")).toBe(
+      `bytes=${ftyp.length}-${ftyp.length + bigIndex.length - 1}`,
+    );
 
     vi.stubGlobal("fetch", serveBytes(tailAudio));
     await expect(

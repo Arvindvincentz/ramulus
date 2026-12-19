@@ -837,6 +837,7 @@ export const Routes = {
   fileRename: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/files/rename`, // POST
   filePreview: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/file-preview`, // ?path=
   filePreviewTicket: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/file-preview/ticket`,
+  filePlayback: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/file-preview/playback`,
   mediaStream: (ticket: string) => `/media-stream/${encodeURIComponent(ticket)}`,
   changes: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/changes`,
   changesStage: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/changes/stage`,

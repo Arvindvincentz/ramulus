@@ -16,6 +16,8 @@ Snapshot, deferred and model responses share a 16 MiB / 16-entry cache including
 
 Short history queries apply visibility and session filters before selecting the newest 1,500 documents, with one additional row to detect truncation. The caller still checks each match before returning it.
 
+`GET /api/workspaces/:id/file-preview/playback` checks file access and Free Relay consent on every request. The first request probes duration and tracks. Requests with `part` and `etag` produce individual fragmented MP4 parts using FFmpeg and FFprobe with seekable `fd` input. Video requires `libx264`. Up to two jobs run concurrently. The Host keeps no converted file and rejects a changed version. Direct streaming and original downloads remain available independently.
+
 Workspace file previews (`GET/HEAD /api/workspaces/:id/file-preview`), uploaded attachments (`GET/HEAD /api/attachments/:id`), Companion artifacts (`GET/HEAD /api/companions/:companionId/artifacts/:artifactId`), and signed short-lived media stream tickets (`POST /api/workspaces/:id/file-preview/ticket`, `POST /api/attachments/:id/stream-ticket`, `GET/HEAD /media-stream/:ticket`, with optional `?download=1` RFC 5987 `Content-Disposition` filenames) support RFC 9110 single-range HTTP `206 Partial Content` streaming with live grant revocation and containment re-checks. Workspace image previews also serve bounded LRU-cached thumbnails (`?variant=thumb&maxEdge=1280`, up to `2560px`) via `sips`/`ffmpeg` with header dimension probing, aspect-ratio protection for tall/wide screenshots, lossless PNG preservation for PNG/alpha sources, high-quality JPEG (`q=88`) for opaque photos, and automatic original pass-through for files `<= 512 KiB` or already within bounds.
 
 Offline speech models transcribe local composer dictation (`POST /api/voice/transcribe`) and uploaded audio attachments through the Host's managed Sherpa-ONNX / whisper.cpp runtime.
@@ -35,6 +37,8 @@ The Host uses Hono and @hono/node-server for HTTP/SSE and better-sqlite3 for SQL
 Explicit Magpie bindings for Kilo, Factory Droid and MiniMax Code use loopback model discovery and Host-private settings under `agent-gateways`. The Host separates the Factory account key from gateway authentication. A signed-out Droid can expose configured Magpie models while remaining `needs-login`. Reconnecting to an identical default gateway preserves its profile. An existing custom definition keeps its ID during upgrades and takes precedence until removed.
 
 ## Video Studio
+
+When an operator reopens an interrupted recording, Studio checks the screen file first. If the video is readable, Studio checks each available audio track independently, keeps readable tracks and warns about unreadable audio. It leaves the originals in place and keeps the interrupted status for review before processing.
 
 Agent reads return the stored snapshot without recovery writes. An Agent can cancel only its own in-flight job in the same workspace. Delegation to Codex requires an eligible writable session and a current project version. Capture, camera upload and further delegation remain operator actions.
 

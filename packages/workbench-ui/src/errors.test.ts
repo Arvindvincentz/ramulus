@@ -13,6 +13,13 @@ const zh = (key: MessageKey) => catalogs["zh-CN"][key];
 const en = (key: MessageKey) => catalogs.en[key];
 
 describe("formatUserError & classifyUserError", () => {
+  it("identifies unreadable Studio imports without leaking probe details", () => {
+    const err = new HostRequestError(400, "studio_invalid_media", "studio_invalid_media");
+    expect(classifyUserError(err, en).kind).toBe("invalid_input");
+    expect(formatUserError(err, zh)).toBe(zh("studio.invalidMedia"));
+    expect(formatUserError(err, en)).toBe(en("studio.invalidMedia"));
+  });
+
   it("maps local Host unavailable errors cleanly in zh-CN and en", () => {
     const err = new HostRequestError(503, "local_host_unavailable", "本机 Host 未运行");
     expect(classifyUserError(err, zh).kind).toBe("local_host_unavailable");

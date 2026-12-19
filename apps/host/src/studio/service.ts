@@ -32,6 +32,12 @@ const jobKey = (store: StudioStore, id: string) => join(store.directory, id);
 function reason(e: unknown) {
   return e instanceof Error && /^studio_[a-z_]+$/.test(e.message) ? e.message : "studio_processing_failed";
 }
+function importProbeError(error: unknown): never {
+  if (["studio_ffprobe_failed", "studio_invalid_media", "studio_missing_screen"].includes(reason(error))) {
+    issue("studio_invalid_media", 400);
+  }
+  throw error;
+}
 function fresh(workspaceId: string, title?: string): StudioProject {
   const id = `vs-${randomUUID()}`;
   return {
@@ -113,7 +119,16 @@ export class StudioService {
                 ["events", "cursor.jsonl"],
               ] as const) {
                 const relative = disk.pendingRecording.replace(/recording\.mp4$/, name);
-                if (await store.asset(relative).catch(() => null)) take[key] = relative;
+                const asset = await store.asset(relative).catch(() => null);
+                if (!asset) continue;
+                if (key !== "events") {
+                  const track = await probe({ cwd: store.root, signal: undefined }, asset).catch(() => null);
+                  if (!track?.audio) {
+                    if (!disk.warnings.includes("studio_audio_missing")) disk.warnings.push("studio_audio_missing");
+                    continue;
+                  }
+                }
+                take[key] = relative;
               }
               disk.takes.push(take);
               disk.timeline.clips = roughCut(disk.takes, []);
@@ -303,13 +318,14 @@ export class StudioService {
     const agent = actor.agentPrincipal;
     const paths = { screen: input.screen, mic: input.mic, camera: input.camera, system: input.system };
     const screen = await store.asset(paths.screen);
-    const take: StudioTake = { id: "take-1", ...paths, markers: [], ...(await inspectStudio(screen)) };
+    const media = await inspectStudio(screen).catch(importProbeError);
+    const take: StudioTake = { id: "take-1", ...paths, markers: [], ...media };
     const src = await store.absolute(take);
     for (const k of ["mic", "system", "camera"] as const) {
       const path = src[k];
       if (!path) continue;
-      const media = await probe({ cwd: root, signal: undefined }, path);
-      if (k === "camera" ? !media.video : !media.audio) issue("studio_invalid_media", 400);
+      const track = await probe({ cwd: root, signal: undefined }, path).catch(importProbeError);
+      if (k === "camera" ? !track.video : !track.audio) issue("studio_invalid_media", 400);
     }
     if (src.mic) take.waveform = await waveform({ cwd: root, signal: undefined }, src.mic, take.durationMs);
     p.takes = [take];
