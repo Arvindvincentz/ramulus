@@ -1,7 +1,7 @@
 // Lightweight global MediaPreview provider & context hook for video, audio, and PDF overlays.
 // Defers `MediaPreviewOverlayModal.tsx`, `MediaPreview.tsx`, `PdfPreview.tsx`, and `preview.css`
 // until a user actually opens a media preview modal (0 KB cold-boot overhead).
-import type { HostClient } from "@ramulus/client";
+import type { FilePlayback, HostClient } from "@ramulus/client";
 import type { AttachmentRef } from "@ramulus/core";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -104,8 +104,11 @@ export function buildAttachmentMediaPreviewRequest(
 
 export type LoadedMediaPreviewSource =
   | { kind: "stream"; url: string; size?: number | null | undefined; mime?: string | null | undefined }
+  | { kind: "playback"; playback: FilePlayback; size: number; mime: string }
   | { kind: "range"; size: number; mime?: string | null | undefined }
   | { kind: "blob"; blob: Blob; mime?: string | null | undefined };
+
+export type VideoPlaybackState = Pick<HTMLVideoElement, "currentTime" | "playbackRate" | "loop" | "muted" | "volume">;
 
 export interface MediaPreviewRequest {
   id: string;
@@ -132,6 +135,9 @@ export interface MediaPreviewRequest {
   /** Optional playback handoff options for video/audio. */
   initialTime?: number | undefined;
   initialRate?: number | undefined;
+  initialMuted?: boolean | undefined;
+  initialVolume?: number | undefined;
+  onPlaybackReturn?: ((state: VideoPlaybackState) => void) | undefined;
   autoPlay?: boolean | undefined;
   loop?: boolean | undefined;
   posterUrl?: string | undefined;

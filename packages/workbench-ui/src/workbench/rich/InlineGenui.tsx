@@ -5,7 +5,7 @@
 // - On-demand 100% offline library injection (`chart`, `d3`, `katex`, `marked`, `react`, `three`) + Host Mermaid RPC bridge
 // - Auto-fit height (80–1500px inline, clipping only above 1720px, expandable to 3600px or Liquid Glass Fullscreen Studio Modal)
 // - Nonce-authenticated `window.ramulus` interactive bridge (openFile, openDiff, fillComposer, copy, toast, haptic, lightbox, Design, icon, mermaid)
-import { type CacheScope, cacheScopeKey, HostRequestError } from "@ramulus/client";
+import { type CacheScope, cacheScopeKey, type FilePlayback, HostRequestError } from "@ramulus/client";
 import {
   checkGenuiCompleteness,
   type GenuiCompletenessResult,
@@ -16,6 +16,7 @@ import {
   GenuiSurfaceDocument as GenuiSurfaceDocumentSchema,
   hostFsLocation,
   isSafeRamulusHref,
+  RELAY_FREE_AUTO_PREVIEW_MAX_BYTES,
   stabilizeStreamingHtml,
 } from "@ramulus/core";
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -28,6 +29,7 @@ import { ShellContext, useTabHidden } from "../../shell/context.ts";
 import { popSystemChromeOverride, pushSystemChromeOverride } from "../../theme-transition.ts";
 import { observeMotionVisibility } from "../../ui/motion-visibility.ts";
 import { openWebLink } from "../model/web-links.ts";
+import { playbackSource } from "../preview/media-playback.ts";
 import { usePageHidden, useWindowInactive } from "../use-now.ts";
 import { CodeBlock } from "./CodeBlock.tsx";
 import {
@@ -49,7 +51,7 @@ import { type GenuiStatePatch, patchGenuiSurfaceState, readGenuiSurfaceState } f
 import { type LightboxImageItem, useImageLightbox } from "./ImageLightbox.tsx";
 import { sanitizeUntrustedSvg } from "./InlineHtmlCard.tsx";
 import { prewarmMermaid, renderMermaidSvgForGenui } from "./InlineMermaid.tsx";
-import { type LoadedMediaPreviewSource, useMediaPreview } from "./MediaPreviewOverlay.tsx";
+import { type LoadedMediaPreviewSource, useMediaPreview, type VideoPlaybackState } from "./MediaPreviewOverlay.tsx";
 import {
   copyMediaImage,
   resolveDownloadFilename,
@@ -92,7 +94,8 @@ const MAX_LIGHTBOX_GALLERY_ITEMS = 24;
 const MAX_LIGHTBOX_GALLERY_CHARS = 24_000_000;
 const MAX_GENUI_RPC_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_GENUI_RPC_IMAGES_PER_FRAME = 32;
-const MAX_GENUI_RPC_MEDIA_BYTES = 25 * 1024 * 1024;
+// Prefer the bounded, seekable Host player for large recordings. Smaller originals retain their native resolution.
+const GENUI_STREAM_THRESHOLD = 25 * 1024 * 1024;
 const MAX_GENUI_RPC_MEDIA_PER_FRAME = 8;
 const MAX_GENUI_RPC_TEXT_BYTES = 64 * 1024;
 const MAX_GENUI_RPC_TEXT_LINES = 400;
@@ -411,6 +414,7 @@ export const InlineGenui = memo(function InlineGenui({
   const frameId = useId();
   const nonce = useMemo(() => `rmg-${Math.random().toString(36).slice(2)}`, []);
   const streamNonce = useMemo(() => `rmgs-${Math.random().toString(36).slice(2)}`, []);
+  const [videoFrame, setVideoFrame] = useState<string | null>(null);
   const modalNonce = useMemo(() => `rmgm-${Math.random().toString(36).slice(2)}`, []);
 
   const hostScope = pickHostScopeId(hostScopeId, workspaceId, agentId, companionId);
@@ -678,18 +682,8 @@ export const InlineGenui = memo(function InlineGenui({
     [api, fetchGenuiArchivedAsset, isResourceRelayRoute, readFullGenuiImageBlob, resolveGenuiImageRef],
   );
 
-  const loadGenuiMediaBuffer = useCallback(
-    async (
-      rawPath: string,
-      opts?: { allowLarge?: boolean },
-    ): Promise<{
-      buffer: ArrayBuffer;
-      mime: string;
-      name: string;
-      path: string;
-      kind: "video" | "audio";
-      size: number;
-    }> => {
+  const loadGenuiMedia = useCallback(
+    async (rawPath: string, opts: { allowLarge: boolean; segmented: boolean; signal: AbortSignal }) => {
       const trimmed = rawPath.trim();
       if (!trimmed || trimmed.length > 1024 || /[\r\n\0]/.test(trimmed)) {
         throw new Error("Invalid media path");
@@ -700,7 +694,7 @@ export const InlineGenui = memo(function InlineGenui({
       ) {
         throw new Error("Media preview limit reached");
       }
-      const allowLarge = opts?.allowLarge === true;
+      const allowLarge = opts.allowLarge;
       const assetKey = parseGenuiAssetKey(trimmed);
       let blob: Blob;
       let displayPath = trimmed;
@@ -710,7 +704,7 @@ export const InlineGenui = memo(function InlineGenui({
 
       if (assetKey) {
         if (!inferred) throw new Error("Unsupported media format");
-        blob = await fetchGenuiArchivedAsset(assetKey);
+        blob = await fetchGenuiArchivedAsset(assetKey, opts.signal);
       } else {
         if (/^(?:https?|data|blob|javascript|vbscript):/i.test(trimmed)) {
           throw new Error("External media URLs are blocked");
@@ -750,15 +744,37 @@ export const InlineGenui = memo(function InlineGenui({
         const client = api?.host.client;
         if (!client?.readFilePreview) throw new Error("Host media preview unavailable");
         const isRelayRoute = isResourceRelayRoute(targetWsId);
-        // Probe HEAD over Relay before pulling a multi-megabyte blob so >5 MiB media prompts confirmation without wasting bandwidth.
-        if (isRelayRoute && !allowLarge && typeof client.probeFilePreview === "function") {
-          const probed = await client.probeFilePreview(targetWsId, targetPath).catch(() => null);
-          if (probed && probed.size > 5 * 1024 * 1024) {
-            throw new HostRequestError(
-              413,
-              "relay_large_media",
-              `Large media (${Math.max(1, Math.round(probed.size / (1024 * 1024)))} MB) requires confirmation over Relay`,
-            );
+        const segmented =
+          opts.segmented && inferred?.kind === "video" && client.openFilePlayback && playbackSource("video");
+        if ((isRelayRoute && !allowLarge) || segmented) {
+          // A HEAD above the original Blob preview limit can return 413 even when streaming is available.
+          const size = await client.probeFilePreview?.(targetWsId, targetPath, opts.signal).then(
+            (info) => info?.size,
+            (err: unknown) => (err instanceof HostRequestError && err.status === 413 ? Infinity : undefined),
+          );
+          opts.signal.throwIfAborted();
+          if (isRelayRoute && !allowLarge && size !== undefined && size > RELAY_FREE_AUTO_PREVIEW_MAX_BYTES) {
+            throw new HostRequestError(413, "relay_large_media", "Large media requires confirmation over Relay");
+          }
+          if (
+            segmented &&
+            client.openFilePlayback &&
+            (size === undefined || size > (isRelayRoute ? RELAY_FREE_AUTO_PREVIEW_MAX_BYTES : GENUI_STREAM_THRESHOLD))
+          ) {
+            const playback = await client
+              .openFilePlayback(targetWsId, targetPath, {
+                signal: opts.signal,
+                largeOnly: true,
+                allowLarge,
+              })
+              .catch((err: unknown) => {
+                if (err instanceof HostRequestError && err.status === 503) return null;
+                throw err;
+              });
+            if (playback && playbackSource("video", playback.hasAudio)) {
+              loadedMediaKeysRef.current.add(trimmed);
+              return { playback, name, path: displayPath, mime: "video/mp4", kind: "video", size: playback.size };
+            }
           }
         }
         const mediaResKey = `filePreview:${targetWsId}:${targetPath}`;
@@ -776,30 +792,28 @@ export const InlineGenui = memo(function InlineGenui({
                 staleTimeMs: 30_000,
                 gcTimeMs: 300_000,
                 tags: [`files:${targetWsId}`],
+                signal: opts.signal,
                 ...(allowLarge ? { force: true } : {}),
               },
             )
-          : await client.readFilePreview(targetWsId, targetPath, undefined, undefined, previewOpts);
+          : await client.readFilePreview(targetWsId, targetPath, opts.signal, undefined, previewOpts);
       }
 
       if (!inferred) throw new Error("Unsupported media format");
       const isRelayRoute = isResourceRelayRoute(resourceScopeId);
-      if (isRelayRoute && !allowLarge && blob.size > 5 * 1024 * 1024) {
+      if (isRelayRoute && !allowLarge && blob.size > RELAY_FREE_AUTO_PREVIEW_MAX_BYTES) {
         throw new HostRequestError(
           413,
           "relay_large_media",
           `Large media (${Math.max(1, Math.round(blob.size / (1024 * 1024)))} MB) requires confirmation over Relay`,
         );
       }
-      if (blob.size > MAX_GENUI_RPC_MEDIA_BYTES) {
-        throw new Error(`Media exceeds ${Math.round(MAX_GENUI_RPC_MEDIA_BYTES / (1024 * 1024))} MiB inline limit`);
-      }
       loadedMediaKeysRef.current.add(trimmed);
-      const buffer = await blob.arrayBuffer();
+      // Structured cloning a Blob avoids materializing a second file-sized JavaScript buffer.
       const rawMime = (blob.type || inferred.mime).split(";", 1)[0]?.trim().toLowerCase() || inferred.mime;
       const safeMime = rawMime.startsWith("video/") || rawMime.startsWith("audio/") ? rawMime : inferred.mime;
       return {
-        buffer,
+        blob: blob.type === safeMime ? blob : blob.slice(0, blob.size, safeMime),
         mime: safeMime,
         name,
         path: displayPath,
@@ -1241,6 +1255,8 @@ export const InlineGenui = memo(function InlineGenui({
       openMediaWorkbench: t("genui.kit.openMediaWorkbench"),
       play: t("preview.play"),
       pause: t("preview.pause"),
+      playbackSpeed: t("preview.playbackSpeed"),
+      more: t("common.more"),
       mute: t("preview.mute"),
       unmute: t("preview.unmute"),
       seek: t("preview.seek"),
@@ -1514,7 +1530,7 @@ export const InlineGenui = memo(function InlineGenui({
   }, [api, frameId, fullscreen]);
 
   const handleBridgeAction = useCallback(
-    (action: string, payload: Record<string, unknown>) => {
+    (action: string, payload: Record<string, unknown>, onPlaybackReturn?: (state: VideoPlaybackState) => void) => {
       const haptics = api?.platform.haptics;
       const toast = api?.overlays.toast;
       switch (action) {
@@ -1852,6 +1868,20 @@ export const InlineGenui = memo(function InlineGenui({
               ? payload.caption.trim().slice(0, 160)
               : undefined;
           const stamp = Date.now();
+          const handoff = {
+            initialTime,
+            initialRate,
+            autoPlay,
+            loop,
+            posterUrl,
+            hasAudioHint,
+            onPlaybackReturn,
+            initialMuted: payload.muted === true,
+            initialVolume:
+              typeof payload.volume === "number" && payload.volume >= 0 && payload.volume <= 1
+                ? payload.volume
+                : undefined,
+          };
 
           const dataUriInput =
             primaryInput.toLowerCase().startsWith("data:video/") || primaryInput.toLowerCase().startsWith("data:audio/")
@@ -1889,12 +1919,7 @@ export const InlineGenui = memo(function InlineGenui({
               mime,
               size: blob.size,
               blob,
-              initialTime,
-              initialRate,
-              autoPlay,
-              loop,
-              posterUrl,
-              hasAudioHint,
+              ...handoff,
             });
             return;
           }
@@ -1916,12 +1941,7 @@ export const InlineGenui = memo(function InlineGenui({
                 const blob = await fetchGenuiArchivedAsset(assetKey);
                 return { kind: "blob", blob, mime: blob.type || inferred.mime };
               },
-              initialTime,
-              initialRate,
-              autoPlay,
-              loop,
-              posterUrl,
-              hasAudioHint,
+              ...handoff,
             });
             return;
           }
@@ -2005,17 +2025,22 @@ export const InlineGenui = memo(function InlineGenui({
               if (cached instanceof Blob) {
                 return { kind: "blob", blob: cached, mime: cached.type || inferred.mime };
               }
+              if (client.openFilePlayback && playbackSource(inferred.kind)) {
+                const playback = await client.openFilePlayback(targetWsId, targetPath, {
+                  signal,
+                  largeOnly: true,
+                  allowLarge: true,
+                });
+                if (playback && playbackSource(inferred.kind, playback.hasAudio)) {
+                  return { kind: "playback", playback, size: playback.size, mime: inferred.mime };
+                }
+              }
               const blob = await client.readFilePreview(targetWsId, targetPath, signal, undefined, {
                 allowLarge: true,
               });
               return { kind: "blob", blob, mime: blob.type || inferred.mime };
             },
-            initialTime,
-            initialRate,
-            autoPlay,
-            loop,
-            posterUrl,
-            hasAudioHint,
+            ...handoff,
           });
           return;
         }
@@ -2123,7 +2148,7 @@ export const InlineGenui = memo(function InlineGenui({
     flushStreamPatchNow,
     handleBridgeAction,
     loadGenuiImageDataUrl,
-    loadGenuiMediaBuffer,
+    loadGenuiMedia,
     readWorkspaceDiffForGenui,
     readWorkspaceFileForGenui,
     scheduleHoverClear,
@@ -2136,7 +2161,7 @@ export const InlineGenui = memo(function InlineGenui({
     flushStreamPatchNow,
     handleBridgeAction,
     loadGenuiImageDataUrl,
-    loadGenuiMediaBuffer,
+    loadGenuiMedia,
     readWorkspaceDiffForGenui,
     readWorkspaceFileForGenui,
     scheduleHoverClear,
@@ -2148,6 +2173,12 @@ export const InlineGenui = memo(function InlineGenui({
   // Attached via useLayoutEffect (before paint) and kept mounted across render/state updates so fast initial
   // iframe messages and in-flight async RPC replies (loadImage, loadMedia, mermaid, readFile/Diff/Json) are never dropped.
   useLayoutEffect(() => {
+    const lifetime = new AbortController();
+    // Keep the authenticated reader and its credentials in the Workbench, scoped to the requesting frame.
+    const readers = new Map<
+      string,
+      { source: Window; playback: FilePlayback; pending: Map<number, AbortController> }
+    >();
     const onMessage = (ev: MessageEvent) => {
       const fromInline = Boolean(iframeRef.current && ev.source === iframeRef.current.contentWindow);
       const fromStream = Boolean(streamIframeRef.current && ev.source === streamIframeRef.current.contentWindow);
@@ -2160,6 +2191,7 @@ export const InlineGenui = memo(function InlineGenui({
       const data = ev.data as {
         __ramulusGenuiHeight?: boolean;
         __ramulusGenuiHover?: boolean;
+        __ramulusGenuiVideoOnly?: boolean;
         __ramulusGenuiAction?: boolean;
         __ramulusGenuiRpc?: boolean;
         __ramulusGenuiState?: boolean;
@@ -2180,6 +2212,11 @@ export const InlineGenui = memo(function InlineGenui({
         issue?: "empty_mount" | "empty_render";
       } | null;
       if (!data || data.nonce !== expectedNonce) return;
+      if (!fromModal && typeof data.__ramulusGenuiVideoOnly === "boolean") {
+        if (data.__ramulusGenuiVideoOnly) setVideoFrame(expectedNonce);
+        else setVideoFrame((prev) => (prev === expectedNonce ? null : prev));
+        return;
+      }
       if (data.__ramulusGenuiShellReady && fromStream) {
         setStreamShellReady(true);
         postRamulusThemeToFrame(streamIframeRef.current, streamNonce, latestSnapshotRef.current);
@@ -2309,6 +2346,40 @@ export const InlineGenui = memo(function InlineGenui({
             );
           return;
         }
+        if (data.method === "mediaPart") {
+          const path = data.payload?.path;
+          const index = data.payload?.index;
+          const player = data.payload?.player;
+          const reader = typeof path === "string" ? readers.get(`${expectedNonce}:${path}`) : undefined;
+          if (
+            !reader ||
+            sourceWin !== reader.source ||
+            typeof player !== "number" ||
+            !Number.isSafeInteger(player) ||
+            (!reader.pending.has(player) && reader.pending.size >= MAX_GENUI_RPC_MEDIA_PER_FRAME) ||
+            typeof index !== "number" ||
+            !Number.isInteger(index) ||
+            index < 0 ||
+            index >= Math.ceil(reader.playback.duration / reader.playback.partSeconds)
+          ) {
+            reply({ ok: false, error: "Invalid media part" });
+            return;
+          }
+          // Only supersede a seek from this element. Other players can share the same file.
+          reader.pending.get(player)?.abort();
+          const ac = new AbortController();
+          reader.pending.set(player, ac);
+          void reader.playback
+            .readPart(index, ac.signal)
+            .then(
+              (buffer) => reply({ ok: true, buffer }, [buffer]),
+              () => reply({ ok: false, error: "Media part unavailable" }),
+            )
+            .finally(() => {
+              if (reader.pending.get(player) === ac) reader.pending.delete(player);
+            });
+          return;
+        }
         if (data.method === "loadMedia") {
           const rawPath = typeof data.payload?.path === "string" ? data.payload.path.trim() : "";
           if (!rawPath || rawPath.length > 1024) {
@@ -2316,8 +2387,24 @@ export const InlineGenui = memo(function InlineGenui({
             return;
           }
           void b
-            .loadGenuiMediaBuffer(rawPath, { allowLarge: data.payload?.allowLarge === true })
-            .then((res) => reply({ ok: true, ...res }, [res.buffer]))
+            .loadGenuiMedia(rawPath, {
+              allowLarge: data.payload?.allowLarge === true,
+              segmented: data.payload?.segmented === true,
+              signal: lifetime.signal,
+            })
+            .then(({ playback, ...res }) => {
+              if (!playback || !sourceWin) return reply({ ok: true, ...res });
+              if (lifetime.signal.aborted || sourceFrameRef.current?.contentWindow !== sourceWin) return;
+              const key = `${expectedNonce}:${rawPath}`;
+              for (const pending of readers.get(key)?.pending.values() ?? []) pending.abort();
+              readers.set(key, { source: sourceWin, playback, pending: new Map() });
+              const { duration, partSeconds, hasAudio } = playback;
+              reply({
+                ok: true,
+                ...res,
+                parts: { duration, partSeconds, hasAudio, mime: playbackSource("video", hasAudio)?.mime },
+              });
+            })
             .catch((err) =>
               reply({
                 ok: false,
@@ -2386,11 +2473,26 @@ export const InlineGenui = memo(function InlineGenui({
         ) {
           return;
         }
-        b.handleBridgeAction(data.action, data.payload && typeof data.payload === "object" ? data.payload : {});
+        const payload = data.payload && typeof data.payload === "object" ? data.payload : {};
+        const playbackId = payload.playbackId;
+        b.handleBridgeAction(
+          data.action,
+          payload,
+          data.action === "openMedia" && Number.isSafeInteger(playbackId)
+            ? (state) => {
+                if (!mountedRef.current || !sourceWin || sourceFrameRef.current?.contentWindow !== sourceWin) return;
+                sourceWin.postMessage({ __ramulusGenuiPlayback: true, nonce: expectedNonce, playbackId, state }, "*");
+              }
+            : undefined,
+        );
       }
     };
     window.addEventListener("message", onMessage);
     return () => {
+      lifetime.abort();
+      for (const reader of readers.values()) {
+        for (const pending of reader.pending.values()) pending.abort();
+      }
       window.removeEventListener("message", onMessage);
     };
   }, [modalNonce, nonce, streamNonce]);
@@ -2584,18 +2686,20 @@ export const InlineGenui = memo(function InlineGenui({
       {!isLiveStreamingChrome && doc ? (
         <div className="genui-chrome">
           <div className="genui-chrome-pill">
-            <button
-              type="button"
-              className="ibtn xs genui-act-btn"
-              aria-label={t("genui.fullscreen")}
-              data-tip={t("genui.fullscreen")}
-              onClick={() => {
-                api?.platform.haptics?.impact("light");
-                setFullscreen(true);
-              }}
-            >
-              <Icon name="fullscreen" cls="xs" />
-            </button>
+            {view === "source" || videoFrame !== (useStreamShellAsFinal ? streamNonce : nonce) ? (
+              <button
+                type="button"
+                className="ibtn xs genui-act-btn"
+                aria-label={t("genui.fullscreen")}
+                data-tip={t("genui.fullscreen")}
+                onClick={() => {
+                  api?.platform.haptics?.impact("light");
+                  setFullscreen(true);
+                }}
+              >
+                <Icon name="fullscreen" cls="xs" />
+              </button>
+            ) : null}
             <button
               type="button"
               className={`ibtn xs genui-act-btn${view === "source" ? " is-on" : ""}`}
@@ -2657,6 +2761,8 @@ export const InlineGenui = memo(function InlineGenui({
                 title={title}
                 /* SECURITY INVARIANT: NEVER grant allow-same-origin, allow-top-navigation, or allow-popups */
                 sandbox="allow-scripts allow-forms"
+                allow="fullscreen"
+                allowFullScreen
                 referrerPolicy="no-referrer"
                 src={streamFrameSource.src}
                 srcDoc={streamFrameSource.srcDoc}
@@ -2676,6 +2782,8 @@ export const InlineGenui = memo(function InlineGenui({
                 title={title}
                 /* SECURITY INVARIANT: NEVER grant allow-same-origin, allow-top-navigation, or allow-popups */
                 sandbox="allow-scripts allow-forms"
+                allow="fullscreen"
+                allowFullScreen
                 referrerPolicy="no-referrer"
                 src={frameSource.src}
                 srcDoc={frameSource.srcDoc}
@@ -2815,6 +2923,8 @@ export const InlineGenui = memo(function InlineGenui({
                       className="genui-modal-frame"
                       title={title}
                       sandbox="allow-scripts allow-forms"
+                      allow="fullscreen"
+                      allowFullScreen
                       referrerPolicy="no-referrer"
                       src={modalFrameSource.src}
                       srcDoc={modalFrameSource.srcDoc}

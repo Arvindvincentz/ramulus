@@ -79,6 +79,12 @@ export function MediaPreviewOverlayModal({
 
   const requestClose = useCallback(() => {
     if (closing) return;
+    const video = modalRef.current?.querySelector("video");
+    if (request.onPlaybackReturn && video && video.readyState >= 1 && !video.error) {
+      const { currentTime, playbackRate, loop, muted, volume } = video;
+      if (!video.paused) video.pause();
+      request.onPlaybackReturn({ currentTime, playbackRate, loop, muted, volume });
+    }
     if (prefersReducedMotion()) {
       onClose();
       return;
@@ -88,7 +94,7 @@ export function MediaPreviewOverlayModal({
       closeTimerRef.current = null;
       onClose();
     }, CLOSE_ANIMATION_MS);
-  }, [closing, onClose]);
+  }, [closing, onClose, request]);
 
   useEffect(
     () => () => {
@@ -207,7 +213,7 @@ export function MediaPreviewOverlayModal({
       ? loaded.blob.size
       : loaded?.kind === "stream"
         ? (loaded.size ?? request.size ?? null)
-        : loaded?.kind === "range"
+        : loaded?.kind === "range" || loaded?.kind === "playback"
           ? loaded.size
           : (request.size ?? null);
   const subtitleParts: string[] = [];
@@ -274,7 +280,7 @@ export function MediaPreviewOverlayModal({
                 type="button"
                 className="btn xs ghost"
                 onClick={() => {
-                  onClose();
+                  requestClose();
                   request.onOpenFile?.();
                 }}
               >
@@ -332,7 +338,7 @@ export function MediaPreviewOverlayModal({
                       onDownload={handleDownload}
                       keyboardActive
                     />
-                  ) : (
+                  ) : loaded.kind === "blob" ? (
                     <PdfPreview
                       file={loaded.blob}
                       name={request.title}
@@ -340,27 +346,15 @@ export function MediaPreviewOverlayModal({
                       onDownload={handleDownload}
                       keyboardActive
                     />
-                  )
-                ) : loaded.kind === "stream" ? (
+                  ) : null
+                ) : loaded.kind !== "range" ? (
                   <MediaPreview
-                    streamUrl={loaded.url}
-                    streamSize={loaded.size ?? request.size ?? undefined}
-                    mime={loaded.mime ?? request.mime ?? undefined}
-                    kind={kind}
-                    name={request.title}
-                    retry={retry}
-                    compact
-                    keyboardActive
-                    initialTime={request.initialTime}
-                    initialRate={request.initialRate}
-                    autoPlay={request.autoPlay}
-                    defaultLoop={request.loop}
-                    posterUrl={request.posterUrl}
-                    hasAudioHint={request.hasAudioHint}
-                  />
-                ) : loaded.kind === "blob" ? (
-                  <MediaPreview
-                    blob={loaded.blob}
+                    blob={loaded.kind === "blob" ? loaded.blob : undefined}
+                    streamUrl={loaded.kind === "stream" ? loaded.url : undefined}
+                    streamSize={loaded.kind === "blob" ? loaded.blob.size : (loaded.size ?? request.size ?? undefined)}
+                    playback={loaded.kind === "playback" ? loaded.playback : undefined}
+                    initialMuted={request.initialMuted}
+                    initialVolume={request.initialVolume}
                     mime={loaded.mime ?? request.mime ?? undefined}
                     kind={kind}
                     name={request.title}
