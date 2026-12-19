@@ -102,6 +102,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     const snapshot = readRamulusVisualSnapshot({ appearance });
     expect(snapshot.glassSurface).toBe(0.75);
     expect(snapshot.tokens["--stage-tl"]).toBe("0.4");
+    expect(snapshot.tokens["--stage-card"]).toContain("var(--raised)");
   });
 
   it("resizes inline video when the shell height changes without changing the layout tier", async () => {
@@ -182,7 +183,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(doc).toContain("--glass-highlight:");
     expect(doc).toContain("--glass-lens-bg:");
     expect(doc).toContain("--stage-rim:");
+    expect(doc).toContain("--stage-card:");
     expect(doc).toContain(".rm-card{");
+    expect(doc).toContain("background:var(--stage-card,var(--raised));");
     expect(doc).toContain(".rm-glass{");
     expect(doc).toContain(".rm-glass-pill{");
     expect(doc).toContain(".rm-glass-sheet{");
@@ -224,6 +227,19 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(solidSnap.tokens["--glass-highlight"]).toBe("none");
     expect(solidSnap.tokens["--glass-pop"]).toBe("var(--raised)");
     delete document.documentElement.dataset.glass;
+  });
+
+  it("keeps GenUI reading cards stage-adaptive and restores a solid card when stage transparency is disabled", () => {
+    const root = document.documentElement;
+    const initial = readRamulusVisualSnapshot();
+    expect(initial.tokens["--stage-card"]).toContain("var(--raised)");
+    expect(initial.tokens["--stage-card"]).toContain("var(--stage-tl-curve)");
+
+    root.dataset.stageGlass = "off";
+    const solid = readRamulusVisualSnapshot();
+    expect(solid.tokens["--stage-card"]).toBe("var(--raised)");
+    expect(solid.tokens["--stage-panel"]).toBe("var(--surface)");
+    delete root.dataset.stageGlass;
   });
 
   it("lazily loads all 6 offline GenUI libraries with syntactically valid JS and without network fetches", async () => {

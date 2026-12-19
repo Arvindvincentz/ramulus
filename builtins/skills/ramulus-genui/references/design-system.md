@@ -3,7 +3,7 @@
 GenUI surfaces receive Ramulus tokens, Liquid Glass styles, icons, and `genui-kit.css` primitives. Palette, appearance, translucency, density, and typography update live.
 
 ## 4-Tier Liquid Glass hierarchy (synced with Settings › Appearance)
-- **Tier 2 — Opaque reading sheet (`.rm-card`)**: Keep primary content cards, prose, tables, and charts opaque (`--raised`, `--stage-border`, `--stage-shadow`, `--stage-rim`, zero `backdrop-filter`).
+- **Tier 2 — Stage-adaptive reading sheet (`.rm-card`)**: Use `--stage-card` with `--stage-border`, `--stage-shadow`, `--stage-rim`, and zero `backdrop-filter`. Stage glass off or reduced transparency makes `--stage-card` solid `--raised`; `data-glass` controls chrome and overlays.
 - **Tier 3 — Translucent sheet (`.rm-glass-sheet`)**: Slide-in drawers or detail panels (`--glass-sheen-sheet`, `--glass-sheet`, `--glass-blur-sheet`, `--glass-highlight`).
 - **Tier 4 — Floating frosted overlays (`.rm-glass`, `.rm-glass-pill`)**: Floating HUD cards, legends, controls, and capsules over `.rm-stage`, D3 graphs, or Three.js canvases. Collapse to opaque when `data-glass="off"`, during radial theme transitions, or under `prefers-reduced-transparency: reduce`.
 - **Liquid Lens active pills (`.rm-seg`, `.rm-tab`)**: Active segmented controls and tab pills use `--glass-lens-bg` and `--glass-lens-shadow`.
