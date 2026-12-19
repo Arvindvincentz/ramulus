@@ -236,7 +236,7 @@ describe("streamlined full-window onboarding", () => {
     }
   });
 
-  it("renders a 10-agent borderless Welcome showcase and a floating glass footer capsule outside the sheet", async () => {
+  it("keeps tour actions inside the sheet below the scrollable Welcome showcase", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -258,19 +258,21 @@ describe("streamlined full-window onboarding", () => {
       expect(heroNames).not.toContain("CodeBuddy");
       expect(heroItems[0]?.getAttribute("data-tip")).toBe("Claude Code");
 
-      const sheet = dialog.querySelector<HTMLElement>(".ob-sheet");
-      const footDock = dialog.querySelector<HTMLElement>(".ob-foot-dock");
-      expect(sheet?.querySelector(".ob-foot")).toBeNull();
-      expect(footDock).toBeTruthy();
-      expect(footDock?.dataset.hasBack).toBe("false");
+      const footer = dialog.querySelector<HTMLElement>(".ob-sheet > .ob-scroll + footer");
+      if (!footer) throw new Error("Missing tour actions below the scrollable content");
+      const actions = within(footer);
+      expect(actions.getByRole("button", { name: /跳过引导/ })).toBeTruthy();
+      expect(actions.queryByRole("button", { name: /上一步/ })).toBeNull();
 
-      fireEvent.click(screen.getByRole("button", { name: /开启引导之旅/ }));
+      fireEvent.click(actions.getByRole("button", { name: /开启引导之旅/ }));
       expect(dialog.dataset.step).toBe("look");
-      expect(footDock?.dataset.hasBack).toBe("true");
+      expect(actions.getByRole("button", { name: /继续/ })).toBeTruthy();
 
-      fireEvent.click(within(dialog).getByRole("button", { name: /上一步/ }));
+      fireEvent.click(actions.getByRole("button", { name: /上一步/ }));
       expect(dialog.dataset.step).toBe("welcome");
-      expect(footDock?.dataset.hasBack).toBe("false");
+      expect(actions.queryByRole("button", { name: /上一步/ })).toBeNull();
+      fireEvent.click(actions.getByRole("button", { name: /跳过引导/ }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ramulus 新手引导" })).toBeNull());
     } finally {
       setViewport(prevW, prevH);
       store.stop();

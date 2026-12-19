@@ -263,7 +263,9 @@ Companion 在查看头像的设备上计算视线。可见头像共用一次动�
 
 详情面板保留概览、事项与文件三个主标签，工作区和私有记忆收进概览，原有直达链接继续可用。设置、事项、触发器、记忆、形象工坊和轮次详情遵循打开偏好。空间不足时，设置和形象工坊会占满当前栏。也可主动分栏。`CompanionTurnDetailView` 保留完整执行时间线，`CompanionDelegationCard` 处理委派提问，创建、委派和触发器向导沿用共享流程组件。
 
-全窗口沉浸式工作室引导流（`onboarding/Onboarding.tsx`、`onboarding/OnboardingArt.tsx`、`onboarding/onboarding.css`）采用统一的顶部工作室标头配居中磨砂玻璃胶囊步骤条（`role="tablist"`）、连贯抬升的建筑感舞台画布以及对应的居中悬浮磨砂玻璃底部胶囊，引导新老用户完成 Ramulus 核心路径（欢迎与 AI 就绪度，配建筑感 Workbench 透视图与 10 个 Agent 的无边框悬浮展示；手机与平板上的内联远程 Host 连接，支持扫码与邀请码粘贴；外观与伙伴步骤，配径向主题切换过渡、默认 75% 的实时环境半透明预览及通过 `companion.configure` 同步的 Companion 定制；独立的 **Typography & Reading** 步骤，配 Token 驱动的正文/代码/密度实时预览、5 套精选排版预设、全设备 5 档 `--text-scale`、正文字号步进器、桌面缩放与密度控制；桌面与平板上的交互式导航与侧栏展示，配自包含线框预设卡片、实时动画侧栏收放、`full`/`focused`/`none` 预设、按项 Companion/目标/引导芯片以及无侧栏模式下顶栏目标菜单与侧栏模式切换的交互预览；以及均衡的两栏 Bento 就绪仪表盘，提供按 4 类用户画像适配的快捷入口或交互式触控手势卡片）。引导流在启用 `autoOnboard` 的壳层首次运行时自动打开一次，将完成状态持久化在本地 UI 状态（`onboarded`）中，并可随时通过桌面/平板侧栏左下角引导按钮（`.rail-guide`）、移动端一次性可关闭欢迎横幅 + `MobileMoreHub`、头像菜单或命令面板（`⌘K`）重新唤起；其外框、控件、预览与提示会随 `desktop`（Electron）、`web-desktop`、`tablet`（触控 + 外接键盘混合）与 `phone` 自适应调整。
+全窗口新手引导（`onboarding/Onboarding.tsx`、`onboarding/OnboardingArt.tsx`、`onboarding/onboarding.css`）将步骤条（`role="tablist"`）居中放在页头。操作区固定在卡片内的滚动内容下方，左侧可跳过或退出引导，右侧可切换步骤。
+
+引导流程带新老用户了解 Ramulus 的核心功能（欢迎与 AI 就绪度，配建筑感 Workbench 透视图与 10 个 Agent 的无边框悬浮展示；手机与平板上的内联远程 Host 连接，支持扫码与邀请码粘贴；外观与伙伴步骤，配径向主题切换过渡、默认 75% 的实时环境半透明预览及通过 `companion.configure` 同步的 Companion 定制；独立的 **Typography & Reading** 步骤，配 Token 驱动的正文/代码/密度实时预览、5 套精选排版预设、全设备 5 档 `--text-scale`、正文字号步进器、桌面缩放与密度控制；桌面与平板上的交互式导航与侧栏展示，配自包含线框预设卡片、实时动画侧栏收放、`full`/`focused`/`none` 预设、按项 Companion/目标/引导芯片以及无侧栏模式下顶栏目标菜单与侧栏模式切换的交互预览；以及均衡的两栏 Bento 就绪仪表盘，提供按 4 类用户画像适配的快捷入口或交互式触控手势卡片）。引导流在启用 `autoOnboard` 的壳层首次运行时自动打开一次，将完成状态持久化在本地 UI 状态（`onboarded`）中，并可随时通过桌面/平板侧栏左下角引导按钮（`.rail-guide`）、移动端一次性可关闭欢迎横幅 + `MobileMoreHub`、头像菜单或命令面板（`⌘K`）重新唤起；其外框、控件、预览与提示会随 `desktop`（Electron）、`web-desktop`、`tablet`（触控 + 外接键盘混合）与 `phone` 自适应调整。
 
 历史列表与搜索页与其当前查询共享请求生命周期；修改查询会自动中止先前的分页读取。只读预览窗口复用共享 Host 资源缓存 30 秒，按来源、授权范围、会话与回合锚点分键。传输中断期间热缓存预览仍可读，权限失效时立即移除已渲染内容。
 

@@ -30,7 +30,7 @@
 .ob-top {
   flex: none;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
   align-items: center;
   gap: 14px;
   min-height: calc(56px + var(--sat));
@@ -46,8 +46,8 @@
   background: var(--tablet-status-fade, none);
 }
 
-.ob[data-lights="on"] .ob-top {
-  padding-left: calc(92px + var(--sal));
+.ob[data-lights="on"] .ob-top-brand {
+  margin-inline-start: 70px;
 }
 
 .ob[data-drag="on"] .ob-top {
@@ -196,23 +196,12 @@
 
 .ob-top-actions {
   justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
 }
 
-.ob-lang-pill,
-.ob-later {
+.ob-lang-pill {
   border-radius: var(--radius-pill);
 }
 
-.ob-later {
-  gap: 6px;
-  color: var(--secondary);
-}
-
-/* ── Main Stage, Elevated Architectural Sheet & Floating Glass Footer ─────── */
 .ob-stage {
   flex: 1 1 auto;
   min-height: 0;
@@ -220,16 +209,16 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
   padding: 6px calc(22px + var(--sar)) calc(18px + var(--sab-eff)) calc(22px + var(--sal));
   overflow: hidden;
 }
 
 .ob-sheet {
+  --ob-inset: 34px;
   width: 100%;
   max-width: 1120px;
   flex: 1 1 0;
-  max-height: 704px;
+  max-height: 768px;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -249,7 +238,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 28px 34px calc(30px + var(--kb-inset, 0px));
+  padding: 28px var(--ob-inset) calc(30px + var(--kb-inset, 0px));
 }
 @media (hover: hover) and (pointer: fine) {
   .ob-scroll {
@@ -265,49 +254,44 @@
   animation: ob-step-in 220ms var(--ease-expo) both;
 }
 
-/* Floating Frosted Glass Navigation Capsule (mirrors the top glass pill stepper) */
 .ob-foot {
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 100%;
-  max-width: 1120px;
-  pointer-events: none;
-  transition:
-    transform 160ms var(--ease-expo),
-    opacity 130ms var(--ease-standard);
+  gap: 8px;
+  padding: 14px var(--ob-inset);
+  border-top: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--inset) 22%, transparent);
 }
 
-.ob-foot-dock {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--glass-divider, var(--hairline));
-  background: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve, 0.51) * 34%), transparent);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--elevation-raised), var(--glass-highlight);
-  max-width: 100%;
+.ob-foot .btn {
+  min-height: 36px;
+  height: auto;
+  font-size: var(--text-meta);
+}
+
+.ob-foot :is(.ob-later, .ob-foot-pri) {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.ob-later {
+  margin-inline: -12px auto;
+  padding-inline: 11px;
+  color: var(--secondary);
 }
 
 .ob-foot-back {
-  height: 36px;
+  flex: none;
   padding: 0 14px 0 11px;
-  gap: 6px;
   color: var(--secondary);
-  font-size: var(--text-meta);
-  font-weight: var(--weight-medium);
 }
 
 .ob-foot-pri {
-  height: 36px;
   padding: 0 18px 0 20px;
   gap: 7px;
-  font-size: var(--text-meta);
+  text-align: center;
   font-weight: var(--weight-semibold);
 }
 
@@ -3375,15 +3359,16 @@
 }
 
 /* ── Responsive Breakpoints (Tablet, Narrow Sheet, Phone, Short Landscape) ── */
-@media (max-width: 1020px) {
-  .ob-top {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 10px;
-    padding-inline: calc(16px + var(--sal)) calc(16px + var(--sar));
-  }
-
+@media (max-width: 1280px) {
   .ob-top-plat {
     display: none;
+  }
+}
+
+@media (max-width: 1020px) {
+  .ob-top {
+    gap: 10px;
+    padding-inline: calc(16px + var(--sal)) calc(16px + var(--sar));
   }
 
   .ob-step-pill {
@@ -3400,16 +3385,16 @@
   }
 
   .ob-stage {
-    gap: 12px;
     padding: 4px calc(16px + var(--sar)) calc(14px + var(--sab-eff)) calc(16px + var(--sal));
   }
 
   .ob-sheet {
+    --ob-inset: 24px;
     max-height: none;
   }
 
   .ob-scroll {
-    padding: 24px 24px calc(26px + var(--kb-inset, 0px));
+    padding: 24px var(--ob-inset) calc(26px + var(--kb-inset, 0px));
   }
 
   .ob-step {
@@ -3431,7 +3416,7 @@
   }
 
   .ob-hero-canvas {
-    max-width: 540px;
+    max-width: 480px;
     width: 100%;
     margin-inline: auto;
   }
@@ -3513,20 +3498,14 @@
     letter-spacing: 0.02em;
   }
 
-  .ob-top-actions {
-    gap: 4px;
-  }
-
-  .ob-lang-pill,
-  .ob-later {
+  .ob-lang-pill {
     position: relative;
     height: 32px;
     padding-inline: 10px;
     font-size: var(--text-caption);
   }
 
-  .ob-lang-pill::after,
-  .ob-later::after {
+  .ob-lang-pill::after {
     content: "";
     position: absolute;
     inset: -6px -2px;
@@ -3539,14 +3518,13 @@
 
   /* Full-bleed native mobile canvas without outer boxed sheet borders */
   .ob-stage {
-    position: relative;
-    gap: 0;
     padding: 0;
     align-items: stretch;
     justify-content: flex-start;
   }
 
   .ob-sheet {
+    --ob-inset: 18px;
     border: 0;
     border-radius: 0;
     background: transparent;
@@ -3556,50 +3534,26 @@
   }
 
   .ob-scroll {
-    padding: 12px calc(18px + var(--sar)) calc(96px + var(--sab-eff) + var(--kb-inset, 0px)) calc(18px + var(--sal));
+    padding: 12px calc(var(--ob-inset) + var(--sar)) calc(18px + var(--kb-inset, 0px))
+      calc(var(--ob-inset) + var(--sal));
   }
 
-  /* Floating bottom frosted capsule over soft surface fade */
   .ob-foot {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    max-width: none;
-    padding: 24px calc(18px + var(--sar)) calc(14px + var(--sab-eff)) calc(18px + var(--sal));
-    background: linear-gradient(
-      to top,
-      var(--mob-canvas-bg, var(--surface)) 44%,
-      color-mix(in oklab, var(--mob-canvas-bg, var(--surface)) 84%, transparent) 72%,
-      transparent 100%
-    );
-    z-index: 4;
+    gap: 4px;
+    padding: 10px calc(var(--ob-inset) + var(--sar)) calc(10px + var(--sab-eff)) calc(var(--ob-inset) + var(--sal));
+    background: var(--mob-canvas-bg, var(--surface));
   }
 
-  .ob-foot-dock {
-    width: 100%;
-    max-width: 344px;
-    padding: 4px;
-    gap: 6px;
-  }
-
-  .ob-foot-dock[data-has-back="false"] {
-    max-width: 320px;
+  .ob-foot .btn {
+    min-height: 44px;
   }
 
   .ob-foot-back {
-    flex: 0 0 auto;
-    height: 44px;
-    padding: 0 15px 0 12px;
-    font-size: var(--text-meta);
+    padding-inline: 9px;
   }
 
   .ob-foot-pri {
-    flex: 1 1 auto;
-    justify-content: center;
-    height: 44px;
-    padding: 0 20px;
-    font-size: var(--text-control);
+    padding-inline: 16px;
   }
 
   /* Crisp mobile typography & vertical cadence */
@@ -3882,6 +3836,17 @@
 }
 
 /* Short landscape windows (landscape tablet H5 640px & compact heights) */
+@media (max-width: 380px) {
+  .ob-foot-back {
+    width: 44px;
+    padding: 0;
+  }
+
+  .ob-foot-back > span:last-child {
+    display: none;
+  }
+}
+
 @media (max-height: 660px) {
   .ob-top {
     min-height: calc(46px + var(--sat-eff));
@@ -3889,22 +3854,35 @@
     padding-bottom: 4px;
   }
 
-  .ob:not([data-profile="phone"]) .ob-stage {
-    gap: 8px;
-    padding-bottom: calc(8px + var(--sab-eff));
-  }
-
   .ob:not([data-profile="phone"]) .ob-scroll {
-    padding: 16px 20px calc(18px + var(--kb-inset, 0px));
+    padding-block: 16px calc(18px + var(--kb-inset, 0px));
   }
 
   .ob[data-profile="phone"] .ob-scroll {
     padding-top: 8px;
-    padding-bottom: calc(84px + var(--sab-eff) + var(--kb-inset, 0px));
   }
 
   .ob-step {
     justify-content: flex-start;
+  }
+}
+@media (max-height: 660px) and (width > 720px) {
+  .ob-stage {
+    padding-bottom: calc(8px + var(--sab-eff));
+  }
+
+  .ob-sheet {
+    --ob-inset: 20px;
+  }
+
+  .ob-ai-card {
+    margin-top: 14px;
+    padding-block: 12px;
+    gap: 8px;
+  }
+
+  .ob-foot {
+    padding-block: 8px;
   }
 }
 :root[data-vh-band="tight"] .ob-top {
@@ -3912,52 +3890,26 @@
   padding-top: calc(6px + var(--sat-eff));
   padding-bottom: 4px;
 }
-:root[data-vh-band="tight"] .ob:not([data-profile="phone"]) .ob-stage {
-  gap: 8px;
-  padding-bottom: calc(8px + var(--sab-eff));
-}
 :root[data-vh-band="tight"] .ob:not([data-profile="phone"]) .ob-scroll {
-  padding: 16px 20px calc(18px + var(--kb-inset, 0px));
+  padding-block: 16px calc(18px + var(--kb-inset, 0px));
 }
 :root[data-vh-band="tight"] .ob[data-profile="phone"] .ob-scroll {
   padding-top: 8px;
-  padding-bottom: calc(84px + var(--sab-eff) + var(--kb-inset, 0px));
 }
 :root[data-vh-band="tight"] .ob-step {
   justify-content: flex-start;
 }
 
-@media (max-height: 540px) {
-  .ob-foot-back,
-  .ob-foot-pri {
-    height: 34px;
-  }
-}
-
-/* Slide footer away on GPU without reflowing .ob-stage when mobile soft keyboard is open */
 .ob[data-kb-open="true"] .ob-foot {
-  transform: translate3d(0, 28px, 0);
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.ob[data-kb-open="true"] .ob-foot-dock {
-  pointer-events: none;
+  display: none;
 }
 
 /* Coarse-pointer touch targets (mirrored under :root[data-pointer="coarse"] for hybrid tablets) */
 @media (pointer: coarse) {
   .ob-seg > button,
   .ob-rail-chip,
-  .ob-foot-pri,
-  .ob-foot-back {
+  .ob-foot .btn {
     min-height: 44px;
-  }
-
-  .ob-foot-pri,
-  .ob-foot-back {
-    height: 44px;
   }
 
   .ob:not([data-profile="phone"]) .ob-step-pill {
@@ -3993,14 +3945,8 @@
 :root[data-pointer="coarse"] {
   .ob-seg > button,
   .ob-rail-chip,
-  .ob-foot-pri,
-  .ob-foot-back {
+  .ob-foot .btn {
     min-height: 44px;
-  }
-
-  .ob-foot-pri,
-  .ob-foot-back {
-    height: 44px;
   }
 
   .ob:not([data-profile="phone"]) .ob-step-pill {
@@ -4220,7 +4166,6 @@
   }
 
   .ob-stepper,
-  .ob-foot-dock,
   .ob-sheet,
   .ob-pv-frame,
   .ob-pv-tablet,
@@ -4231,7 +4176,6 @@
   }
 
   .ob-stepper,
-  .ob-foot-dock,
   .ob-sheet {
     background: var(--surface);
   }

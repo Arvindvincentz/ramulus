@@ -920,7 +920,6 @@ export function Onboarding() {
       aria-modal="true"
       aria-label={t("ob.dialogLabel")}
     >
-      {/* Unified Top Studio Bar: brand + centered glass pill stepper + locale & exit */}
       <header className="ob-top">
         <div className="ob-top-brand">
           <span className="ob-top-mark" aria-hidden="true">
@@ -988,10 +987,6 @@ export function Onboarding() {
             <Icon name="globe" cls="xs" />
             <span lang={resolvedLocale}>{getLocaleMeta(resolvedLocale).shortLabel}</span>
             <Icon name="down" cls="xs" />
-          </button>
-          <button type="button" className="btn ghost sm ob-later" data-act="ob-skip" onClick={() => finish()}>
-            <span>{stepIndex === lastIndex ? t("ob.close") : t("ob.skip")}</span>
-            {!isPhone && hasHardwareKeyboard ? <Kbd k="Esc" size="sm" /> : null}
           </button>
         </div>
       </header>
@@ -1217,13 +1212,18 @@ export function Onboarding() {
               ) : null}
             </div>
           </div>
-        </div>
-
-        {/* Floating Frosted Glass Navigation Capsule */}
-        <footer className="ob-foot" inert={closing}>
-          <div className="ob-foot-dock" data-has-back={stepIndex > 0 ? "true" : "false"}>
+          <footer className="ob-foot" inert={closing}>
+            <button type="button" className="btn ghost ob-later" data-act="ob-skip" onClick={() => finish()}>
+              <span>{stepIndex === lastIndex ? t("ob.close") : t("ob.skip")}</span>
+              {!isPhone && hasHardwareKeyboard ? <Kbd k="Esc" size="sm" /> : null}
+            </button>
             {stepIndex > 0 ? (
-              <button type="button" className="btn ghost ob-foot-back" onClick={() => go(stepIndex - 1)}>
+              <button
+                type="button"
+                className="btn ghost ob-foot-back"
+                aria-label={t("ob.back")}
+                onClick={() => go(stepIndex - 1)}
+              >
                 <Icon name="back" cls="sm" />
                 <span>{t("ob.back")}</span>
               </button>
@@ -1248,8 +1248,8 @@ export function Onboarding() {
               </span>
               <Icon name={step.id === "ready" ? "check" : "arrowR"} cls="sm" />
             </button>
-          </div>
-        </footer>
+          </footer>
+        </div>
       </main>
     </div>
   );
