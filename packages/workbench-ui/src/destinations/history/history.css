@@ -358,7 +358,7 @@
   padding: 0 11px;
   font-size: var(--text-caption);
   font-weight: 500;
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: var(--elevation-raised);
   color: var(--text);
 }
@@ -522,7 +522,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   cursor: pointer;
   transition:
@@ -1171,7 +1171,7 @@
   min-width: 0;
   padding: 10px 15px;
   border-radius: var(--radius-message);
-  background: var(--surface-user-message);
+  background: var(--message-fill);
   color: var(--text);
   font-family: var(--font-prose);
   font-size: var(--text-control);
@@ -1260,7 +1260,7 @@
 
 .hist-process-body > .hist-detail-card {
   border-radius: var(--radius-nav);
-  background: var(--surface);
+  background: var(--stage-panel);
 }
 
 .hist-detail-card[data-hist-focused="true"] {
@@ -1478,7 +1478,7 @@
   height: 44px;
   border-radius: var(--radius-round);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
 }
 
 :root .hist-mob-search-bar .hist-mob-search .hist-syntax-btn::after {
@@ -1492,7 +1492,7 @@
   gap: 8px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
 }
 
 :root[data-tier="mobile"] .hist-container {

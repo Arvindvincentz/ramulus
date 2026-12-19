@@ -136,7 +136,7 @@
   padding: 0 11px 0 7px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   font: inherit;
   font-size: var(--text-caption);
@@ -303,7 +303,7 @@
   padding: 0 11px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   font: inherit;
   font-size: var(--text-meta);
@@ -510,7 +510,7 @@
   font-size: var(--text-micro);
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
-  background: var(--raised);
+  background: var(--control-fill);
   border: 1px solid var(--border);
   color: var(--secondary);
 }
@@ -540,7 +540,7 @@
   padding: 11px 12px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
 }
 
 .cts-seed-card.is-wide {

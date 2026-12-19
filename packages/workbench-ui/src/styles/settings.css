@@ -555,7 +555,7 @@
 .set-group {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   overflow: hidden;
 }
@@ -805,7 +805,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-nav);
   padding: 9px 9px 10px;
-  background: var(--raised);
+  background: var(--stage-card);
   cursor: pointer;
   text-align: left;
   transition:
@@ -1069,7 +1069,7 @@
   padding: 18px 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 .set-later-ic {
@@ -1425,7 +1425,7 @@ button.set-row.hit:focus-visible {
   padding: 0 10px 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     box-shadow var(--motion-feedback) var(--ease-standard);
@@ -2221,7 +2221,7 @@ button.set-row.hit:focus-visible {
   .set-veil[data-seat="push"][data-root="true"]:not([data-titled="true"])
   .set-hd
   [data-act="set-close"] {
-  background: var(--mob-glass-bg);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   border-color: var(--mob-glass-border);
@@ -2331,7 +2331,7 @@ button.set-row.hit:focus-visible {
   .set-veil[data-seat="push"]
   .kb-toolbar
   .input-wrap {
-  background: var(--mob-glass-bg-strong);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg-strong);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   border-color: var(--mob-glass-border);
@@ -3494,7 +3494,7 @@ button.set-row.hit:focus-visible {
   padding: 12px 14px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 

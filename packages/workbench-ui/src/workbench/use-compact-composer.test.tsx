@@ -1134,8 +1134,8 @@ describe("Responsive dialog and composer CSS guardrails", () => {
     expect(threadCss).toMatch(/\.scroll-stage\s*\{[^}]*overflow:\s*clip;/);
     expect(shellTsx).toContain('const fitKeyboardViewport = api.platform.kind === "web" && env.keyboardAware;');
     expect(mobileCss).toContain('.app[data-tier="mobile"][data-keyboard-viewport]');
-    expect(mobileCss).toContain(
-      '.app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage:not([data-sending]) > .dock)',
+    expect(mobileCss).toMatch(
+      /\.app\[data-tier="mobile"\]:where\(\[data-keyboard-viewport\]\)\s+\.dock:not\(\s*\.mob-create-stage:not\(\[data-sending\]\) > \.dock,\s*\.newwrap > \.dock\s*\)/,
     );
     const mobTopRule = /^\.mob-top\s*\{[\s\S]*?\}/m.exec(mobileCss)?.[0] ?? "";
     expect(mobTopRule).not.toContain("transform var(--motion-overlay)");

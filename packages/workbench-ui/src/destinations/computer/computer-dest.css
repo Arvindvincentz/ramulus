@@ -148,7 +148,7 @@
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-round);
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: var(--elevation-raised);
   color: var(--secondary);
   transition:
@@ -301,7 +301,7 @@
   border-radius: var(--radius-card);
   padding: 10px;
   gap: 12px;
-  background: var(--raised);
+  background: var(--stage-card);
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   box-shadow:
     var(--elevation-raised),
@@ -936,7 +936,7 @@
   padding: 12px 14px;
   border-radius: var(--radius-card);
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow:
     var(--elevation-raised),
     inset 0 1px 0 var(--glass-pill-rim);

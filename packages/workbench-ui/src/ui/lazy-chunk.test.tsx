@@ -2,6 +2,7 @@ import { createI18n } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BRAND_MARK_BRANCH_PATH } from "../brand-mark.ts";
 import { I18nProvider } from "../i18n.tsx";
 import { ErrorBoundary } from "./errors.tsx";
 import {
@@ -32,11 +33,13 @@ describe("lazy-chunk recovery & ErrorBoundary", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows the delayed loading bar only while a first visit is pending", async () => {
+  it("shows the Ramulus emblem only while a first visit is pending", async () => {
     const Page = deferredSurface(async () => ({ default: () => <div>Ready</div> }));
     const { container, findByText, getByRole } = render(<Page />);
     expect(getByRole("progressbar")).toBeTruthy();
-    expect(container.querySelector('.surface-pending > .swr-bar[aria-hidden="true"]')).toBeTruthy();
+    const mark = container.querySelector('.surface-pending > svg[aria-hidden="true"] .brand-emblem-shape');
+    expect(mark?.getAttribute("d")).toBe(BRAND_MARK_BRANCH_PATH);
+    expect(container.querySelector(".swr-bar")).toBeNull();
     await findByText("Ready");
     expect(container.querySelector(".surface-pending")).toBeNull();
   });

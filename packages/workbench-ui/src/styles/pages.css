@@ -1025,7 +1025,7 @@
 .dcard {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   overflow: clip;
 }

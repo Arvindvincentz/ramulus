@@ -22,7 +22,7 @@
   color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
-  background: var(--raised);
+  background: var(--control-fill);
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
   transition:

@@ -576,10 +576,10 @@
   padding: 4px 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-border, var(--border));
-  background: var(--glass-pop, var(--raised));
+  background: var(--glass-sheen-pop), var(--glass-pop);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--elevation-popover, var(--elevation-overlay));
+  box-shadow: var(--elevation-popover, var(--elevation-overlay)), var(--glass-highlight);
   color: var(--secondary);
   font-size: var(--text-caption);
 }

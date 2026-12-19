@@ -552,7 +552,7 @@
 .bubble {
   max-width: 86%;
   min-width: 0;
-  background: var(--surface-user-message);
+  background: var(--message-fill);
   border-radius: var(--radius-message);
   padding: 12px 17px;
   font-family: var(--font-prose);
@@ -1233,7 +1233,7 @@ button.inline-material:active {
   padding: 0 10px 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   transition: background var(--motion-feedback);
 }
@@ -1323,7 +1323,7 @@ button.inline-material:active {
   padding-right: 4px;
   border: 1px solid color-mix(in oklab, var(--border) 74%, transparent);
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--inset) 52%, var(--raised));
+  background: color-mix(in oklab, var(--inset) 52%, var(--stage-card));
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     box-shadow var(--motion-feedback) var(--ease-standard),
@@ -1631,7 +1631,7 @@ button.inline-material:active {
   margin: 0;
   font-size: var(--text-caption);
   line-height: 1.25;
-  color: var(--secondary);
+  color: var(--draft-label, var(--secondary));
   font-variant-numeric: tabular-nums;
 }
 .turn-foot .msg-acts {
@@ -3171,7 +3171,7 @@ button.compact-pill:active {
 /* purpose-built cards */
 .card {
   border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
-  background: var(--raised);
+  background: var(--stage-card);
   border-radius: var(--radius-card);
   padding: 14px 16px;
   margin: 6px 0 18px;
@@ -4744,7 +4744,7 @@ button.compact-pill:active {
   gap: 10px;
   padding: 10px 14px 12px 40px;
   border-top: 1px solid var(--hairline);
-  background: var(--raised);
+  background: var(--stage-card);
 }
 .q-answered[data-compact] {
   border: 0;
@@ -4942,9 +4942,8 @@ button.compact-pill:active {
   }
 }
 .dock-in > :is(.goal-dock, .plan-dock, .task-dock):has(+ .composer) {
-  --shelf-overlap: 14px;
-  margin: 0 var(--shelf-inset) calc(-1 * var(--shelf-overlap));
-  padding-bottom: var(--shelf-overlap);
+  /* A negative margin would show a second band through the editor. */
+  margin: 0 var(--shelf-inset);
   border-bottom: 0;
   border-radius: var(--radius-menu) var(--radius-menu) 0 0;
 }
@@ -5046,7 +5045,7 @@ section[data-activity] {
   }
 }
 
-/* Concentric QueueDock cap tucked seamlessly behind the Composer top edge */
+/* Align the queue with the top edge of the composer without painting underneath it. */
 .queue-strip {
   --queue-bg: color-mix(in oklab, var(--sidebar) 46%, var(--raised));
   container-type: inline-size;
@@ -5064,14 +5063,12 @@ section[data-activity] {
   animation: dock-rise-in 180ms var(--ease-expo) both;
 }
 .queue-strip:has(+ .composer) {
-  margin: 0 18px -14px;
-  padding-bottom: 14px;
+  margin: 0 18px;
   border-bottom: 0;
   border-radius: var(--radius-menu) var(--radius-menu) 0 0;
 }
 .queue-strip:has(+ .composer[data-compact="auto"]) {
-  margin: 0 22px -18px;
-  padding-bottom: 18px;
+  margin: 0 22px;
 }
 :root[data-appearance="dark"] .queue-strip {
   --queue-bg: color-mix(in oklab, var(--text) 3.5%, var(--raised));
@@ -5297,7 +5294,7 @@ section[data-activity] {
   padding: 1px 10px;
   font-size: var(--text-meta);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--glass-composer);
 }
 .q-inline-save {
   color: var(--brand-accent);
@@ -5522,7 +5519,7 @@ section[data-activity] {
   padding: 0 12px;
   color: var(--secondary);
   border-color: var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
 }
 @media (hover: hover) and (pointer: fine) {
   .continue-bar .btn.continue-secondary-pill:hover:not(:disabled) {
@@ -5755,8 +5752,7 @@ section[data-activity] {
     margin-inline: 14px;
   }
   .queue-strip:has(+ .composer) {
-    margin: 0 22px -18px;
-    padding-bottom: 18px;
+    margin: 0 22px;
   }
 }
 @container queue (max-width: 520px) {
@@ -5838,17 +5834,18 @@ section[data-activity] {
   font-size: var(--text-caption);
   color: var(--secondary);
 }
-/* The composer sits in the page, not over it: an unshifted, even halo softens its own edges instead of
-   the overlay elevation's downward drop, which pooled under the dock like a band across the whole bottom. */
+/* Paint the same reading surface once, on either the editor or its moving shell. */
 .composer {
-  --composer-halo: 0 0 0 0.5px #00000008, 0 0 3px #0000000d, 0 0 22px #00000014;
+  --composer-halo:
+    inset 0 1px 0 var(--stage-rim), var(--elevation-raised),
+    0 4px 16px -5px color-mix(in oklab, var(--text) 10%, transparent);
   position: relative;
   z-index: 1;
   min-width: 0;
   max-width: 100%;
   container-type: inline-size;
   container-name: composer;
-  border: 1px solid var(--composer-border, var(--border));
+  border: 1px solid var(--composer-border, var(--stage-border));
   background: var(--glass-composer, var(--raised));
   border-radius: var(--radius-composer);
   box-shadow: var(--composer-halo);
@@ -5856,7 +5853,7 @@ section[data-activity] {
   transition: border-color var(--motion-feedback);
 }
 :root[data-appearance="dark"] .composer {
-  --composer-halo: 0 0 0 0.5px #0000004d, 0 0 3px #00000059, 0 0 24px #0000006b;
+  --composer-halo: inset 0 1px 0 var(--stage-rim), var(--elevation-raised), 0 6px 18px -6px rgb(0 0 0 / 0.28);
 }
 .composer[data-compact="auto"] {
   --composer-rest-control: 30px;
@@ -5871,7 +5868,7 @@ section[data-activity] {
   z-index: -1;
   pointer-events: none;
   transform-origin: bottom;
-  border: 1px solid var(--composer-border, var(--border));
+  border: 1px solid var(--composer-border, var(--stage-border));
   border-radius: inherit;
   background: var(--glass-composer, var(--raised));
   box-shadow: var(--composer-halo);
@@ -5927,7 +5924,7 @@ section[data-activity] {
 .composer textarea::placeholder,
 .composer .composer-editor[data-empty="true"]::before {
   content: attr(data-placeholder);
-  color: color-mix(in oklab, var(--secondary) 85%, transparent);
+  color: var(--draft-label, var(--secondary));
   pointer-events: none;
 }
 .attach-row {
@@ -5945,7 +5942,7 @@ section[data-activity] {
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   font-size: var(--text-caption);
-  background: var(--surface);
+  background: var(--stage-panel);
 }
 .attach .i {
   width: 13px;
@@ -7045,7 +7042,7 @@ section[data-activity] {
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
-  color: var(--secondary);
+  color: var(--draft-label, var(--secondary));
   margin-bottom: 11px;
   text-align: center;
   text-wrap: balance;
@@ -7081,8 +7078,8 @@ section[data-activity] {
   height: 30px;
   padding: 2px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--raised) 78%, var(--surface));
-  border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
+  background: var(--draft-control, color-mix(in oklab, var(--raised) 78%, var(--surface)));
+  border: 1px solid var(--stage-border);
   box-shadow:
     inset 0 1px 0 var(--glass-rim),
     0 1px 2px color-mix(in oklab, var(--text) 4%, transparent);
@@ -7092,7 +7089,7 @@ section[data-activity] {
     background var(--motion-feedback) var(--ease-standard);
 }
 :root[data-appearance="dark"] .new-target-location {
-  background: color-mix(in oklab, var(--raised) 74%, var(--surface));
+  background: var(--draft-control, color-mix(in oklab, var(--raised) 74%, var(--surface)));
   border-color: color-mix(in oklab, var(--border) 88%, transparent);
   box-shadow:
     inset 0 1px 0 color-mix(in oklab, #ffffff 6%, transparent),
@@ -7129,7 +7126,7 @@ section[data-activity] {
   border-radius: var(--radius-pill);
   font-size: var(--text-caption);
   line-height: 1;
-  color: var(--secondary);
+  color: var(--draft-label, var(--secondary));
   transition:
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard);
@@ -7796,18 +7793,6 @@ section[data-activity] {
   width: 100%;
   max-width: var(--new-measure);
   padding: 0;
-}
-.newwrap .composer {
-  box-shadow:
-    inset 0 1px 0 var(--glass-rim),
-    0 1px 2px color-mix(in oklab, var(--text) 4.5%, transparent),
-    0 8px 24px -6px color-mix(in oklab, var(--text) 10%, transparent);
-}
-:root[data-appearance="dark"] .newwrap .composer {
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, #ffffff 7%, transparent),
-    0 2px 6px rgba(0, 0, 0, 0.32),
-    0 12px 28px -6px rgba(0, 0, 0, 0.48);
 }
 .newwrap .dock-in {
   width: 100%;
@@ -9444,7 +9429,7 @@ button.fv-wt-pill:active {
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: var(--raised);
+  background: var(--stage-card);
   border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
   box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 6%, transparent);
   flex: none;
@@ -9846,7 +9831,7 @@ button.fv-wt-pill:active {
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: var(--raised);
+  background: var(--stage-card);
   border: 1px solid color-mix(in oklab, var(--border) 74%, transparent);
   box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 6%, transparent);
   color: var(--secondary);

@@ -254,10 +254,12 @@
      Tier 4 (float):   popovers, menus, toasts, pills (.pop, .toast, .jump) and porcelain-crisp dialogs (.dlg) */
   --tl: 0;
   --tl-curve: calc(var(--tl) * (2 - var(--tl)));
-  --glass-surface: 0.5;
+  --glass-surface: 0.75;
   --glass-surface-curve: calc(var(--glass-surface) * (2 - var(--glass-surface)));
-  --stage-tl: 0.3;
+  --stage-tl: 0.4;
   --stage-tl-curve: calc(var(--stage-tl) * (2 - var(--stage-tl)));
+  --message-density: 100%;
+  --message-fill: color-mix(in srgb, var(--surface-user-message) var(--message-density), transparent);
   --stage-opacity: calc(100% - var(--stage-tl-curve) * 38%);
   --overlay-stage-lift: calc(var(--stage-tl-curve) * 4%);
   --glass-opacity: calc(100% - var(--tl-curve) * 100%);
@@ -267,7 +269,7 @@
   --glass-divider: color-mix(in oklab, var(--border) calc(55% + var(--glass-surface-curve) * 20%), transparent);
   /* Unified Tier-1 chrome-adaptive surface tokens: controls on rail/sidebars/titlebar breathe
      together with window translucency (--chrome-glass) instead of sitting as opaque cutouts. */
-  --chrome-glass: var(--tl-curve);
+  --chrome-glass: var(--glass-surface-curve);
   --chrome-ambient-a: color-mix(in oklab, var(--brand-accent) calc(var(--glass-surface-curve) * 5.5%), transparent);
   --chrome-ambient-b: color-mix(in oklab, var(--brand-accent) calc(var(--glass-surface-curve) * 3.5%), transparent);
   --chrome-rim: color-mix(in srgb, #ffffff calc(48% + var(--chrome-glass) * 36%), transparent);
@@ -312,9 +314,16 @@
     var(--raised) clamp(0%, calc(100% + var(--overlay-stage-lift) - var(--glass-surface-curve) * 8%), 100%),
     transparent
   );
-  --glass-composer: color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 16%), transparent);
-  --glass-sheen-pop: linear-gradient(transparent, transparent);
-  --glass-sheen-sheet: linear-gradient(transparent, transparent);
+  --glass-composer: color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 30%), transparent);
+  /* The same palette wash also works with a solid base on native glass. */
+  --glass-light: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 34%), transparent);
+  --glass-tint: color-mix(in oklab, var(--brand-accent) calc(var(--glass-surface-curve) * 6%), transparent);
+  --glass-sheen-pop: linear-gradient(145deg, var(--glass-light), transparent 46%, var(--glass-tint));
+  --glass-sheen-sheet: linear-gradient(165deg, var(--glass-light), transparent 36%, var(--glass-tint));
+  /* These surfaces sit in the page flow. They never sample what scrolls behind them. */
+  --stage-card: color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 46%), transparent);
+  --stage-panel: color-mix(in srgb, var(--surface) calc(100% - var(--stage-tl-curve) * 40%), transparent);
+  --control-fill: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 32%), transparent);
   /* Steady hardware-friendly blur kernels: avoid rebuilding GPU Gaussian shaders on slider drag.
      --glass-surface modulates opacity and subtle top rim smoothly; 0% collapses blurs to none. */
   --glass-blur: blur(24px) saturate(1.34);
@@ -351,12 +360,12 @@
   --ctx-seg-external-dot: color-mix(in oklab, var(--secondary) 42%, var(--surface));
   --ctx-track-bg: color-mix(in oklab, var(--text) 6%, transparent);
   /* Fallback backdrop behind translucent window chrome when no OS vibrancy surface is active. */
-  --wallpaper: linear-gradient(#dcdde0, #dcdde0);
+  --wallpaper: linear-gradient(var(--sidebar), var(--sidebar));
 }
 :root[data-appearance="dark"] {
   --tl: 0;
-  --glass-surface: 0.5;
-  --stage-tl: 0.3;
+  --glass-surface: 0.75;
+  --stage-tl: 0.4;
   --stage-opacity: calc(100% - var(--stage-tl-curve) * 26%);
   --overlay-stage-lift: calc(var(--stage-tl-curve) * 3%);
   --brand-mark-fg: var(--button-text);
@@ -423,9 +432,12 @@
     var(--raised) clamp(0%, calc(100% + var(--overlay-stage-lift) - var(--glass-surface-curve) * 7%), 100%),
     transparent
   );
-  --glass-composer: color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 12%), transparent);
-  --glass-sheen-pop: linear-gradient(transparent, transparent);
-  --glass-sheen-sheet: linear-gradient(transparent, transparent);
+  --glass-composer: color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 24%), transparent);
+  --glass-light: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 6%), transparent);
+  --glass-tint: color-mix(in oklab, var(--brand-accent) calc(var(--glass-surface-curve) * 8%), transparent);
+  --stage-card: color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 36%), transparent);
+  --stage-panel: color-mix(in srgb, var(--surface) calc(100% - var(--stage-tl-curve) * 32%), transparent);
+  --control-fill: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 24%), transparent);
   --glass-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 11%), transparent);
   --glass-rim-bottom: transparent;
   --glass-edge-glow: transparent;
@@ -454,7 +466,6 @@
   );
   --ctx-seg-external-dot: color-mix(in oklab, var(--secondary) 54%, var(--surface));
   --ctx-track-bg: color-mix(in oklab, var(--text) 8%, transparent);
-  --wallpaper: linear-gradient(#131418, #131418);
 }
 :root[data-theme="ramulus"][data-appearance="light"] {
   --ctx-seg-tools: color-mix(in oklab, oklch(0.65 0.072 198) 86%, var(--surface));
@@ -512,6 +523,15 @@
   --glass-blur: blur(20px) saturate(1.62) brightness(1.06);
   --glass-blur-sheet: blur(20px) saturate(1.46) brightness(1.04);
 }
+/* Keep the material and its edge, but block underlying text in older WebViews. */
+@supports not ((backdrop-filter: saturate(1)) or (-webkit-backdrop-filter: saturate(1))) {
+  :root {
+    --glass-sheet: var(--sidebar) !important;
+    --glass-pop: var(--raised) !important;
+    --glass-dialog: var(--raised) !important;
+    --glass-bnav: var(--raised) !important;
+  }
+}
 /* Outrank non-native `:root:not(...)[data-tier][data-appearance]` (0,6,0) so expensive GPU blurs
    genuinely pause during tab, splitter, and OS window drags across Web/H5, Desktop, and Capacitor. */
 :root:is(.tab-dragging, .stage-drag-active, .is-shell-resizing) {
@@ -521,6 +541,7 @@
   --glass-pop: var(--raised) !important;
   --glass-sheet: var(--sidebar) !important;
   --glass-dialog: var(--raised) !important;
+  --glass-bnav: var(--raised) !important;
 }
 :root[data-density="compact"] {
   --chrome-header-h: 40px;
@@ -781,7 +802,7 @@
   --glass-border: var(--border);
   --glass-rim: transparent;
   --glass-edge-glow: transparent;
-  --glass-highlight: none;
+  --glass-highlight: inset 0 0 0 transparent;
 }
 :root[data-stage-glass="off"] {
   --stage-tl: 0;
@@ -829,7 +850,7 @@
   --glass-border: var(--border) !important;
   --glass-rim: transparent !important;
   --glass-edge-glow: transparent !important;
-  --glass-highlight: none !important;
+  --glass-highlight: inset 0 0 0 transparent !important;
 }
 @media (prefers-reduced-transparency: reduce) {
   :root {
@@ -866,7 +887,7 @@
     --glass-border: var(--border) !important;
     --glass-rim: transparent !important;
     --glass-edge-glow: transparent !important;
-    --glass-highlight: none !important;
+    --glass-highlight: inset 0 0 0 transparent !important;
   }
 }
 * {
@@ -951,19 +972,45 @@ html[data-native-translucency] {
   background-image: var(--ambient-tint, none);
   /* macOS supplies the blur. Let the slider expose it, keeping a little palette tint
      at full travel and a denser, independently controlled reading surface. */
-  --glass-opacity: calc(100% - var(--tl-curve) * 86%);
+  --glass-opacity: calc(100% - var(--tl-curve) * 90%);
   --glass-chrome: color-mix(in srgb, var(--sidebar) var(--glass-opacity), transparent);
   /* The backdrop sits below the frame and stage, never above their solid areas. */
   --chrome-ambient-a: transparent;
   --chrome-ambient-b: transparent;
-  --stage-opacity: calc(100% - var(--stage-tl-curve) * 64%);
+  --stage-opacity: calc(100% - var(--stage-tl-curve) * 80%);
   --stage-border: color-mix(in oklab, var(--text) calc(9% + var(--stage-tl-curve) * 3%), transparent);
   --window-fill: var(--glass-sheet);
+  /* Raise label contrast as the frame reveals more of the desktop. */
+  --chrome-secondary: color-mix(in oklab, var(--text) calc(var(--tl) * 48%), var(--secondary));
 }
 html[data-native-translucency][data-appearance="dark"] {
-  --glass-opacity: calc(100% - var(--tl-curve) * 76%);
-  --stage-opacity: calc(100% - var(--stage-tl-curve) * 54%);
+  --glass-opacity: calc(100% - var(--tl-curve) * 84%);
+  --stage-opacity: calc(100% - var(--stage-tl-curve) * 70%);
   --stage-border: color-mix(in oklab, #ffffff calc(8.5% + var(--stage-tl-curve) * 3.5%), transparent);
+}
+/* Inline messages and editors share the reading tint. Only their backgrounds
+   fade. Keep enough pigment for colored bubbles and a stronger base over photos. */
+:root:is([data-native-translucency], [data-backdrop-active="true"]):not([data-stage-glass="off"]) {
+  --draft-density: calc(100% - var(--stage-tl-curve) * 68%);
+  --draft-control-density: calc(100% - var(--stage-tl-curve) * 78%);
+  --message-density: calc(100% - var(--stage-tl-curve) * 56%);
+  &[data-appearance="dark"] {
+    --draft-density: calc(100% - var(--stage-tl-curve) * 56%);
+    --draft-control-density: calc(100% - var(--stage-tl-curve) * 68%);
+    --message-density: calc(100% - var(--stage-tl-curve) * 46%);
+  }
+  &[data-backdrop="custom"] {
+    --reading-floor: 78%;
+    --message-density: max(var(--reading-floor), calc(100% - var(--stage-tl-curve) * 32%));
+  }
+  --glass-composer: color-mix(in srgb, var(--raised) max(var(--reading-floor, 0%), var(--draft-density)), transparent);
+  --draft-control: color-mix(
+    in srgb,
+    var(--raised) max(var(--reading-floor, 0%), var(--draft-control-density)),
+    transparent
+  );
+  --stage-selection: color-mix(in srgb, var(--selection) calc(100% - var(--stage-tl-curve) * 42%), transparent);
+  --draft-label: color-mix(in oklab, var(--text) calc(var(--stage-tl-curve) * 36%), var(--secondary));
 }
 /* ── Ambient Backdrop Canvas (Web/H5, Capacitor Mobile, Windows/Linux) ───────
    Supplies a calm, zero-GPU-readback luminous backdrop behind translucent chrome & stages
@@ -1131,7 +1178,6 @@ html:is([data-backdrop-active="true"], [data-native-translucency])[data-backdrop
   --wallpaper: var(--ambient-tint), linear-gradient(145deg, #15110e, #1a1511);
 }
 html[data-backdrop-active="true"]:not([data-tier="mobile"]) {
-  --chrome-glass: var(--glass-surface-curve);
   --glass-opacity: calc(100% - var(--glass-surface-curve) * 62%);
   --glass-chrome: color-mix(in srgb, var(--sidebar) var(--glass-opacity), transparent);
   --glass-sheen: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 10%), transparent);
@@ -1142,12 +1188,21 @@ html[data-backdrop-active="true"]:not([data-tier="mobile"]) {
   --window-fill: var(--glass-sheet);
 }
 html[data-backdrop-active="true"][data-appearance="dark"]:not([data-tier="mobile"]) {
-  --chrome-glass: var(--glass-surface-curve);
   --glass-opacity: calc(100% - var(--glass-surface-curve) * 52%);
   --glass-chrome: color-mix(in srgb, var(--sidebar) var(--glass-opacity), transparent);
   --glass-sheen: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 4%), transparent);
   --stage-opacity: calc(100% - var(--stage-tl-curve) * 32%);
   --stage-border: color-mix(in oklab, #ffffff calc(8.5% + var(--stage-tl-curve) * 5%), transparent);
+}
+/* The built-in canvases have bounded contrast. Keep the denser treatment for
+   arbitrary photos, including custom images temporarily missing from storage. */
+html[data-backdrop-active="true"]:not([data-backdrop="custom"], [data-tier="mobile"]) {
+  --glass-opacity: calc(100% - var(--glass-surface-curve) * 82%);
+  --stage-opacity: calc(100% - var(--stage-tl-curve) * 66%);
+  &[data-appearance="dark"] {
+    --glass-opacity: calc(100% - var(--glass-surface-curve) * 74%);
+    --stage-opacity: calc(100% - var(--stage-tl-curve) * 56%);
+  }
 }
 html:is([data-backdrop-active="true"], [data-native-translucency])[data-tier="mobile"] {
   --mob-canvas-bg: color-mix(in srgb, var(--surface) calc(100% - var(--glass-surface-curve) * 34%), transparent);
@@ -1156,6 +1211,14 @@ html:is([data-backdrop-active="true"], [data-native-translucency])[data-tier="mo
 html:is([data-backdrop-active="true"], [data-native-translucency])[data-tier="mobile"][data-appearance="dark"] {
   --mob-canvas-bg: color-mix(in srgb, var(--surface) calc(100% - var(--glass-surface-curve) * 30%), transparent);
   --mob-card-bg: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 18%), transparent);
+}
+html[data-backdrop-active="true"][data-tier="mobile"]:not([data-backdrop="custom"]) {
+  --mob-canvas-bg: color-mix(in srgb, var(--surface) calc(100% - var(--glass-surface-curve) * 52%), transparent);
+  --mob-card-bg: var(--stage-card);
+  --draft-control: var(--stage-panel);
+  &[data-appearance="dark"] {
+    --mob-canvas-bg: color-mix(in srgb, var(--surface) calc(100% - var(--glass-surface-curve) * 44%), transparent);
+  }
 }
 :root[data-backdrop="custom"] {
   --photo-secondary: color-mix(in srgb, var(--text) 42%, var(--secondary));
@@ -1364,7 +1427,7 @@ code {
   padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: var(--elevation-raised);
   font-size: var(--text-nav);
   font-weight: 500;
@@ -1965,7 +2028,8 @@ button.pill:active:not(:disabled) {
   padding: 0 14px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
+  box-shadow: inset 0 1px 0 var(--glass-pill-rim);
   width: 100%;
   transition:
     border-color var(--motion-feedback),
@@ -2055,7 +2119,8 @@ select.input.sm {
   padding: 0 4px 0 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
+  box-shadow: inset 0 1px 0 var(--glass-pill-rim);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     box-shadow var(--motion-feedback) var(--ease-standard);
@@ -2082,6 +2147,10 @@ select.input.sm {
   background: none;
   height: 100%;
   min-width: 0;
+}
+.input::placeholder,
+.input-wrap input::placeholder {
+  color: var(--draft-label, var(--secondary));
 }
 .input-wrap input:focus {
   outline: none;
@@ -2294,7 +2363,7 @@ select.input.sm {
   height: 32px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   overflow: hidden;
   transition:
     border-color var(--motion-feedback),
@@ -2504,7 +2573,7 @@ select.input.sm {
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   text-align: left;
   width: 100%;
@@ -3759,7 +3828,7 @@ fieldset {
   padding: 11px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   text-align: left;
   color: var(--text);
@@ -3884,7 +3953,7 @@ fieldset {
   flex-direction: column;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   overflow: hidden;
 }
@@ -3961,7 +4030,7 @@ fieldset {
   padding: 4px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 .wiz-facts > div {
@@ -5048,7 +5117,7 @@ fieldset {
   padding: 0 8px;
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: var(--elevation-raised);
   color: var(--text);
   font: inherit;
@@ -5121,7 +5190,7 @@ fieldset {
   height: var(--th, 0px);
   transform: translate3d(var(--tx, 0px), var(--ty, 0px), 0);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   border: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
   box-shadow: var(--elevation-raised);
   pointer-events: none;
@@ -5258,7 +5327,7 @@ fieldset {
   height: 32px;
   padding: 2px;
   gap: 2px;
-  background: var(--raised);
+  background: var(--control-fill);
   border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
   box-shadow: var(--elevation-raised);
 }
@@ -5881,8 +5950,7 @@ fieldset {
     box-shadow var(--motion-surface) var(--ease-standard);
 }
 .toast[data-tucked="true"] {
-  background:
-    var(--glass-sheen-pop), color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 14%), transparent);
+  background: var(--glass-sheen-pop), var(--glass-pop);
   box-shadow: var(--elevation-raised), var(--glass-highlight);
   cursor: pointer;
 }
@@ -6328,7 +6396,7 @@ fieldset {
   padding: 2px 8px 2px 6.5px;
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--border) 86%, transparent);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow:
     inset 0 1px 0 color-mix(in oklab, #ffffff 74%, transparent),
     0 1px 2px color-mix(in oklab, var(--text) 3.5%, transparent);

@@ -478,8 +478,11 @@
   position: fixed;
   z-index: 90;
   inset: auto var(--space-4) var(--space-4) auto;
-  background: var(--raised);
-  box-shadow: var(--elevation-overlay);
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--elevation-overlay), var(--glass-highlight);
   border-radius: var(--radius-card);
   padding: var(--space-4);
 }
@@ -533,7 +536,7 @@
   right: var(--space-2);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
-  background: var(--glass-pop);
+  background: var(--glass-sheen-pop), var(--glass-pop);
   color: var(--text);
   padding: 2px 8px;
   border-radius: var(--radius-pill);

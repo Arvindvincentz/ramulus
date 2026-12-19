@@ -717,7 +717,7 @@ describe("Setting Registry, Sync & Cross-Tab Storage", () => {
       b.getState().set((s) => ({ prefs: { ...s.prefs, backdropBlur: 32 } }));
       a.dispose();
       window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) }));
-      expect(b.getState().prefs).toMatchObject({ darkGlass: 50, darkStageGlass: null, zoom: 1, backdropBlur: 32 });
+      expect(b.getState().prefs).toMatchObject({ darkGlass: 75, darkStageGlass: null, zoom: 1, backdropBlur: 32 });
       b.dispose();
       const restored = createUiStore(key);
       try {
@@ -1196,7 +1196,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     }
   });
 
-  it("defaults both appearances to 50% and resets each separately without overwriting an explicit zero", async () => {
+  it("defaults both appearances to 75% and resets each separately without overwriting an explicit zero", async () => {
     const app = mountWorkbench();
     try {
       const dlg = await openAppearanceSettings();
@@ -1205,22 +1205,22 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       const expectGlass = (value: number) => {
         expect(slider.value).toBe(String(value));
         expect(document.documentElement.style.getPropertyValue("--glass-surface")).toBe(String(value / 100));
-        expect(resetBtn.disabled).toBe(value === 50);
+        expect(resetBtn.disabled).toBe(value === 75);
       };
 
-      expectGlass(50);
+      expectGlass(75);
       fireEvent.change(slider, { target: { value: "0" } });
       await waitFor(() => expectGlass(0));
       fireEvent.click(within(dlg).getByRole("button", { name: "深色" }));
-      await waitFor(() => expectGlass(50));
+      await waitFor(() => expectGlass(75));
       fireEvent.change(slider, { target: { value: "20" } });
       await waitFor(() => expectGlass(20));
       fireEvent.click(resetBtn);
-      await waitFor(() => expectGlass(50));
+      await waitFor(() => expectGlass(75));
       fireEvent.click(within(dlg).getByRole("button", { name: "浅色" }));
       await waitFor(() => expectGlass(0));
       fireEvent.click(resetBtn);
-      await waitFor(() => expectGlass(50));
+      await waitFor(() => expectGlass(75));
     } finally {
       app.dispose();
     }
@@ -1509,7 +1509,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       await within(dlg).findByRole("heading", { name: "外观" });
       expect(dlg.querySelector(".disp-prev-desk")).toBeTruthy();
       expect(within(dlg).getByText("自动跟随")).toBeTruthy();
-      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
+      expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.4");
 
       // Dragging the Stage translucency slider overrides follow mode and shows Restore Follow button.
       const stageSlider = within(dlg).getByLabelText("主区透明度") as HTMLInputElement;
@@ -1522,9 +1522,9 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       const initialLabels = reservedLabels();
       expect(initialLabels).toHaveLength(2);
       expect(dlg.querySelector(".disp-prev-badges .glass-label")?.getAttribute("data-reserve")).toContain("100%");
-      fireEvent.change(stageSlider, { target: { value: "45" } });
+      fireEvent.change(stageSlider, { target: { value: "60" } });
       await waitFor(() => {
-        expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.45");
+        expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.6");
         expect(within(dlg).getByRole("button", { name: /恢复跟随/ })).toBe(follow);
         expect(follow.disabled).toBe(false);
         expect(within(dlg).getByLabelText("主区透明度")).toBe(stageSlider);
@@ -1540,10 +1540,10 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
         expect(document.documentElement.dataset.glass).toBeUndefined();
       });
 
-      // Restoring follow returns to gentle follow (50% master -> 30% stage).
+      // Restoring follow returns to gentle follow (75% master -> 40% stage).
       fireEvent.click(within(dlg).getByRole("button", { name: /恢复跟随/ }));
       await waitFor(() => {
-        expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
+        expect(document.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.4");
         expect(document.documentElement.dataset.stageGlass).toBeUndefined();
         expect(within(dlg).getByText("自动跟随")).toBeTruthy();
         expect(within(dlg).queryByText("调节窗口外围的透明度。主区单独设置。")).toBeNull();

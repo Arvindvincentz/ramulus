@@ -132,6 +132,9 @@
   --glass-blur: none;
   --glass-blur-sheet: none;
   --glass-tip-blur: none;
+  --mob-glass-blur: none;
+  --mob-glass-bg: var(--raised);
+  --mob-glass-bg-strong: var(--raised);
 }
 
 .app[data-tier="mobile"] .pane {
@@ -410,7 +413,7 @@
 :root:is([data-backdrop-active="true"], [data-native-translucency])
   .mob-top:not([data-floating="true"])
   :is(.mob-scope-pill, .mob-ibtn.glass, .mob-gcluster) {
-  background: var(--mob-glass-bg);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg);
 }
 
 /* Center the switcher until either side needs its space, then truncate the text. */
@@ -434,7 +437,7 @@
 /* Floating detail header (Conversation / New Agent / Companion): match the glass controls on both sides. */
 .mob-top[data-mode="detail"][data-floating="true"] .mob-title-btn {
   padding: 2px 11px;
-  background: var(--mob-glass-bg);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   border: 1px solid var(--mob-glass-border);
@@ -445,7 +448,7 @@
     inset 0 -1px 0 var(--mob-glass-rim-bottom);
 }
 .mob-top[data-mode="detail"][data-floating="true"] button.mob-title-btn:active {
-  background: var(--mob-glass-bg-strong);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg-strong);
   transform: scale(0.975);
 }
 .mob-top[data-mode="detail"][data-floating="true"] .mob-title-static {
@@ -454,7 +457,7 @@
   align-items: center;
   padding: 0 14px;
   border-radius: var(--radius-pill);
-  background: var(--mob-glass-bg);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   border: 1px solid var(--mob-glass-border);
@@ -610,7 +613,7 @@
   font-size: calc(15.5px * var(--text-scale, 1));
   font-weight: 600;
   letter-spacing: -0.015em;
-  background: var(--mob-glass-bg);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   border: 1px solid var(--mob-glass-border);
@@ -632,7 +635,7 @@
   height: var(--mob-top-pill-h);
   padding: 0 12px 0 11px;
   border-radius: var(--radius-pill);
-  background: var(--mob-glass-bg);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   border: 1px solid var(--mob-glass-border);
@@ -714,7 +717,7 @@
 .mob-ibtn.glass {
   width: var(--mob-top-pill-h);
   height: var(--mob-top-pill-h);
-  background: var(--mob-glass-bg);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   border: 1px solid var(--mob-glass-border);
@@ -755,7 +758,7 @@
 }
 
 .mob-ibtn.glass:active {
-  background: var(--mob-glass-bg-strong);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg-strong);
 }
 
 .mob-ibtn[aria-pressed="true"] {
@@ -770,7 +773,7 @@
   height: var(--mob-top-pill-h);
   padding: 2px;
   border-radius: var(--radius-pill);
-  background: var(--mob-glass-bg);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   border: 1px solid var(--mob-glass-border);
@@ -1085,7 +1088,7 @@ button.mob-title-btn:active {
   margin: 2px calc(14px + var(--sar)) 8px calc(14px + var(--sal));
   padding: 3px;
   border-radius: var(--radius-pill);
-  background: var(--mob-glass-bg-strong);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg-strong);
   border: 1px solid var(--mob-glass-border);
   box-shadow: var(--elevation-raised), var(--glass-highlight);
   position: relative;
@@ -1402,7 +1405,7 @@ button.mob-title-btn:active {
   padding: 0 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: 500;
@@ -1636,7 +1639,7 @@ button.mob-title-btn:active {
   align-items: center;
   border-radius: var(--radius-control);
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  background: var(--raised);
+  background: var(--stage-card);
   overflow: hidden;
 }
 
@@ -2000,7 +2003,7 @@ button.mob-title-btn:active {
   padding: 0 14px;
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   font-size: var(--text-caption);
   font-weight: 600;
@@ -2093,7 +2096,7 @@ button.mob-title-btn:active {
   min-height: 40px;
   padding: 7px 10px;
   border-radius: var(--radius-nav);
-  background: var(--raised);
+  background: var(--stage-card);
   border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
   display: flex;
   align-items: center;
@@ -2369,7 +2372,7 @@ button.mob-title-btn:active {
   min-height: 48px;
   padding: 7px 11px 7px 8px;
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--control-fill);
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   box-shadow: var(--elevation-raised);
   display: flex;
@@ -2437,7 +2440,7 @@ button.mob-title-btn:active {
 .mob-create-tray .new-tray-drawer {
   border-radius: var(--radius-control);
   padding: 8px 10px;
-  background: var(--raised);
+  background: var(--stage-card);
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   box-shadow: var(--elevation-raised);
 }
@@ -2478,7 +2481,7 @@ button.mob-title-btn:active {
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   border: 1px solid var(--border);
   box-shadow: var(--elevation-raised);
 }
@@ -3442,7 +3445,7 @@ button.mob-title-btn:active {
   height: var(--mob-bnav-h);
   padding: 4px;
   border-radius: var(--radius-pill);
-  background: var(--mob-glass-bg);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   border: 1px solid var(--mob-glass-border);
@@ -3630,7 +3633,7 @@ button.mob-title-btn:active {
   flex-wrap: wrap;
   padding: 12px 16px calc(12px + var(--sab-eff) + var(--rsheet-hidden-y, 0px));
   border-top: 1px solid var(--hairline);
-  background: var(--glass-dialog);
+  background: var(--glass-sheen-sheet), var(--glass-dialog);
 }
 
 .rsheet[data-dragging="true"] .rsheet-foot {
@@ -4068,7 +4071,7 @@ button.mob-title-btn:active {
   border: 1px solid var(--mob-glass-border);
   overflow: auto;
   overscroll-behavior: contain;
-  background: var(--mob-glass-bg-strong);
+  background: var(--glass-sheen-pop), var(--mob-glass-bg-strong);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
   box-shadow:
@@ -4638,7 +4641,8 @@ button.mob-title-btn:active {
     max(calc(10px + var(--sab)), calc(4px + var(--sab-corner)), calc(10px + var(--kb-inset, 0px)))
     calc(var(--sal) + max(12px, var(--corner-bl-x)));
 }
-.app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage:not([data-sending]) > .dock) {
+.app[data-tier="mobile"]:where([data-keyboard-viewport])
+  .dock:not(.mob-create-stage:not([data-sending]) > .dock, .newwrap > .dock) {
   padding-bottom: max(
     calc(10px + var(--sab) - var(--kb-viewport-loss, 0px)),
     calc(4px + var(--sab-corner) - var(--kb-viewport-loss, 0px)),
@@ -4878,7 +4882,7 @@ button.mob-title-btn:active {
   max-height: var(--expanded-limit);
 }
 
-/* Tier 2 interactive stage surface (DESIGN.md): crisp opaque composer with specular rim & elevation,
+/* Tier 2 interactive stage surface (DESIGN.md): tinted composer with specular rim & elevation,
    zero backdrop-filter blur pass so mobile IME & expand motion stay locked at 60/120fps. */
 .app[data-tier="mobile"] .composer:not([data-compact="auto"]),
 .app[data-tier="mobile"] .composer[data-compact="auto"] > .composer-surface {
@@ -5281,7 +5285,8 @@ button.mob-title-btn:active {
       max(calc(6px + var(--sab)), calc(2px + var(--sab-corner)), calc(6px + var(--kb-inset, 0px)))
       calc(var(--sal) + max(10px, var(--corner-bl-x)));
   }
-  .app[data-tier="mobile"]:where([data-keyboard-viewport]) .dock:not(.mob-create-stage:not([data-sending]) > .dock) {
+  .app[data-tier="mobile"]:where([data-keyboard-viewport])
+    .dock:not(.mob-create-stage:not([data-sending]) > .dock, .newwrap > .dock) {
     padding-bottom: max(
       calc(6px + var(--sab) - var(--kb-viewport-loss, 0px)),
       calc(2px + var(--sab-corner) - var(--kb-viewport-loss, 0px)),
@@ -5540,15 +5545,16 @@ button.mob-title-btn:active {
   padding-bottom: calc(44px + var(--sab-eff));
 }
 
-.app[data-tier="mobile"] .newwrap .dock {
+/* The surrounding draft owns the bottom inset. Keep the tray attached even
+   when a short Web viewport has already accounted for the keyboard. */
+.app[data-tier="mobile"] .newwrap > .dock {
   padding: 0;
 }
 
 :root[data-tier="mobile"] .new-composer-tray {
   width: calc(100% - 28px);
-  max-width: none;
-  margin-top: -16px;
-  padding: 20px 6px 4px;
+  max-width: calc(var(--new-measure) - 28px);
+  padding-inline: 6px;
 }
 @media (max-width: 440px) {
   :root[data-tier="mobile"] .new-composer-tray {
@@ -5621,10 +5627,6 @@ button.mob-title-btn:active {
   .newwrap {
     --tray-extra: 2px;
   }
-  .new-composer-tray {
-    padding-top: 20px;
-    padding-bottom: 4px;
-  }
   .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history) {
     position: relative;
     min-height: 24px;
@@ -5673,10 +5675,6 @@ button.mob-title-btn:active {
   }
   .newwrap {
     --tray-extra: 2px;
-  }
-  .new-composer-tray {
-    padding-top: 20px;
-    padding-bottom: 4px;
   }
   .new-composer-tray :is(.new-orch-chip, .new-orch-aux, .new-target-wt, .new-target-history) {
     position: relative;
@@ -5736,7 +5734,7 @@ button.mob-title-btn:active {
   padding: 0 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   font-size: var(--text-caption);
   font-weight: 500;

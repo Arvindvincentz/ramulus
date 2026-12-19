@@ -398,7 +398,7 @@
   padding: 10px 10px 10px;
   border-radius: var(--radius-control);
   border: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 3.5%, transparent);
 }
 

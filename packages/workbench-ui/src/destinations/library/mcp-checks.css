@@ -13,7 +13,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-card);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: var(--stage-panel);
   font-size: var(--text-meta);
 }
 .lib-health-status strong {

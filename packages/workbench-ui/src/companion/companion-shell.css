@@ -908,7 +908,7 @@
 .companion-card {
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   padding: 18px;
   display: flex;
@@ -1023,7 +1023,7 @@
   padding: 10px 6px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   text-align: center;
   font-size: var(--text-caption);
   transition:
@@ -1281,7 +1281,7 @@
   padding: 0 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   font-size: var(--text-micro);
   font-weight: 500;
   color: var(--secondary);
@@ -1539,7 +1539,7 @@
   padding: 13px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   text-align: left;
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
@@ -1613,7 +1613,7 @@
   padding: 8px 10px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   text-align: left;
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
@@ -1782,7 +1782,7 @@
   padding: 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 
@@ -2188,7 +2188,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--stage-panel);
   text-align: left;
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
@@ -2523,7 +2523,7 @@
   padding: 14px 16px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--stage-panel);
 }
 
 .companion-agent-craft-card {
@@ -3081,7 +3081,7 @@
   padding: 7px;
   border-radius: var(--radius-control);
   border: 1.5px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   text-align: left;
   cursor: pointer;
   transition:

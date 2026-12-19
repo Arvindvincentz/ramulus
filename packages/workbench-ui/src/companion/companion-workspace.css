@@ -126,7 +126,7 @@
   padding: 12px 13px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     transform var(--motion-feedback) var(--ease-standard);
@@ -292,7 +292,7 @@
   padding: 15px 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
@@ -508,7 +508,7 @@
   height: auto;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--stage-panel);
   box-shadow: var(--elevation-raised);
   overflow: hidden;
 }
@@ -576,7 +576,7 @@
   padding: 13px 15px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 
@@ -623,7 +623,7 @@
   padding: 28px 16px;
   border-radius: var(--radius-card);
   border: 1px dashed var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   text-align: center;
   font-size: var(--text-meta);
   color: var(--secondary);

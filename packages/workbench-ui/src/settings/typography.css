@@ -318,7 +318,7 @@
   padding: 0 10px 0 13px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   font-size: var(--text-nav);
   box-shadow: var(--elevation-raised);

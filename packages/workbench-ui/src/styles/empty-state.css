@@ -221,27 +221,51 @@
   padding: 28px 24px 6dvh;
 }
 
-/* The shared bar delays its reveal so quick imports never flash a loader. */
+/* Match the launch emblem while a whole surface is pending. Cached views use
+   the thin refresh indicator instead. A fast import finishes before reveal. */
 .stage-empty.surface-pending {
   pointer-events: none;
+  padding: 0;
+  min-width: 0;
 }
 
-.stage-empty.surface-pending > .swr-bar {
-  position: relative;
-  width: min(140px, 42%);
-  height: 4px;
-  animation-delay: 140ms;
+.surface-pending-mark {
+  animation: surface-breathe var(--motion-activity) ease-in-out var(--motion-feedback) infinite alternate backwards;
+}
+
+@keyframes surface-breathe {
+  from {
+    opacity: 0.72;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 :is(.crumb, .sb-top) > .stage-empty.surface-pending {
   min-height: 0;
-  padding: 0;
+}
+
+:is(.crumb, .sb-top) .surface-pending-mark {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage-empty.surface-pending {
+    animation: fade var(--motion-surface) var(--ease-standard) var(--motion-feedback) backwards;
+  }
+}
+
+:root:is([data-page-hidden="true"], [data-window-inactive="true"]) .stage-empty.surface-pending {
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stage-empty.surface-pending > .swr-bar {
+  .surface-pending-mark {
     animation: none;
-    opacity: 0.72;
   }
 }
 
@@ -582,6 +606,8 @@
 
 .newwrap::before {
   content: "";
+  /* Fade the fixed wash as the backdrop comes through. The emblem has its own halo. */
+  opacity: calc(1 - var(--stage-tl-curve));
   position: absolute;
   inset: 0;
   pointer-events: none;

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createHostStore } from "@ramulus/client";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import {
   type LocalNetworkTestResult,
@@ -14,7 +14,9 @@ import {
   type WorkbenchSystemPermissionsAdapter,
   webPlatform,
 } from "../platform.ts";
-import { Workbench } from "../Workbench.tsx";
+import { preloadSettings, Workbench } from "../Workbench.tsx";
+
+beforeAll(() => preloadSettings(), 30_000);
 
 afterEach(cleanup);
 

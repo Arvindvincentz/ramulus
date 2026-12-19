@@ -61,7 +61,7 @@
   padding: 0 12px 0 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: var(--elevation-raised);
   color: var(--text);
   text-align: left;
@@ -348,7 +348,7 @@
 .svc {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   overflow: hidden;
 }
@@ -700,7 +700,7 @@
   padding: 0 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--secondary);
   font-size: var(--text-micro);
   font-weight: var(--weight-medium);
@@ -909,7 +909,7 @@
   white-space: nowrap;
 }
 .disp-prev-tab.is-on {
-  background: var(--selection);
+  background: var(--stage-selection, var(--selection));
   color: var(--selection-text);
   font-weight: var(--weight-semibold);
 }
@@ -927,7 +927,7 @@
   max-width: 82%;
   padding: 4px 8px;
   border-radius: 10px;
-  background: var(--surface-user-message);
+  background: var(--message-fill);
   color: var(--text);
   font-size: calc(9.5px * var(--dp-stage-scale, 1));
   line-height: 1.4;
@@ -1204,7 +1204,7 @@
   padding: 5px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   color: var(--text);
   text-align: center;
   transition:
@@ -1363,7 +1363,7 @@
   padding: 10px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   text-align: left;
   cursor: pointer;
   transition:
@@ -1576,7 +1576,7 @@
   padding: 5px 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--secondary);
   font-size: var(--text-caption);
   cursor: pointer;
@@ -2194,7 +2194,7 @@
   padding: 0 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--stage-panel);
   font-size: var(--text-caption);
 }
 .desk-shortcut-warn {
@@ -2204,7 +2204,7 @@
   margin-top: 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   overflow: hidden;
   container: release / inline-size;
@@ -3293,7 +3293,7 @@
   gap: 6px;
   padding: 12px 14px;
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--stage-card);
   border: 1px solid var(--hairline, var(--border));
   box-shadow: var(--elevation-raised);
 }
@@ -3618,7 +3618,7 @@
   padding: 5px 11px;
   max-width: 100%;
   overflow-wrap: anywhere;
-  background: var(--raised);
+  background: var(--control-fill);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   font-size: var(--text-meta);
@@ -3972,7 +3972,7 @@
   padding: 14px 15px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   min-width: 0;
 }
@@ -6071,7 +6071,7 @@
   padding: 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),

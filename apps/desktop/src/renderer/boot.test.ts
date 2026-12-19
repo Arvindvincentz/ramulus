@@ -191,7 +191,7 @@ describe("Desktop renderer boot shell", () => {
     }
   });
 
-  it.each(["light", "dark"])("boots %s with 50% window and 30% stage translucency", async (appearance) => {
+  it.each(["light", "dark"])("boots %s with 75% window and 40% stage translucency", async (appearance) => {
     const setWindowTranslucency = vi.fn(async () => true);
     const h = createHarness({
       bridge: {
@@ -217,9 +217,9 @@ describe("Desktop renderer boot shell", () => {
     expect(h.documentElement.dataset.backdropActive).toBeUndefined();
     expect(h.documentElement.dataset.glass).toBeUndefined();
     expect(h.documentElement.dataset.stageGlass).toBeUndefined();
-    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.5");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.5");
-    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.75");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.75");
+    expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.4");
     expect(h.documentElement.style.getPropertyValue("--stage-scale")).toBe("1");
     expect(setWindowTranslucency).toHaveBeenCalledExactlyOnceWith(true, appearance === "dark" ? "#131418" : "#f4f5f7");
   });
@@ -252,8 +252,8 @@ describe("Desktop renderer boot shell", () => {
       expect(h.documentElement.dataset.backdropActive).toBe(active);
       expect(h.documentElement.getAttribute("data-native-translucency")).toBeNull();
       expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0");
-      expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.5");
-      expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.3");
+      expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.75");
+      expect(h.documentElement.style.getPropertyValue("--stage-tl")).toBe("0.4");
     },
   );
 
@@ -397,7 +397,7 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(false);
     expect(h.documentElement.dataset.theme).toBe("neutral");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.5");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.75");
     expect(loadApp).not.toHaveBeenCalled();
     expect(h.shell.dataset.bootState).toBe("error");
     expect(h.status.textContent).toBe("Desktop bridge is unavailable.");
@@ -456,8 +456,8 @@ describe("Desktop renderer boot shell", () => {
 
     expect(ok).toBe(true);
     expect(loadHostBindings).not.toHaveBeenCalled();
-    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.5");
-    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.5");
+    expect(h.documentElement.style.getPropertyValue("--tl")).toBe("0.75");
+    expect(h.documentElement.style.getPropertyValue("--glass-surface")).toBe("0.75");
     expect(startDesktopWorkbench).toHaveBeenCalledWith(
       expect.objectContaining({
         savedBindings: null,

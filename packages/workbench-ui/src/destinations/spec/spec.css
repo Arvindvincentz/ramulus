@@ -55,7 +55,7 @@
 .sp-mobile-list .sp-sb-search-row .ibtn {
   width: 44px;
   height: 44px;
-  background: var(--raised);
+  background: var(--control-fill);
   border: 1px solid var(--border);
 }
 
@@ -178,7 +178,7 @@
   padding: 0 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--stage-panel);
   color: var(--secondary);
   font-size: var(--text-meta);
   font-weight: 500;
@@ -333,7 +333,7 @@ button.sp-pill {
   padding: 12px 13px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--stage-panel);
 }
 
 .sp-card-head {
@@ -372,7 +372,7 @@ button.sp-pill {
   padding: 7px 9px;
   border: 1px solid var(--border);
   border-radius: var(--radius-nav);
-  background: var(--raised);
+  background: var(--stage-card);
   color: var(--text);
   font-size: var(--text-meta);
   text-align: left;

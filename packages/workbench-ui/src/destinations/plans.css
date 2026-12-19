@@ -91,7 +91,7 @@
   padding: 10px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 
@@ -314,7 +314,7 @@
   padding: 0 11px 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: var(--elevation-raised);
   color: var(--text);
   font-size: var(--text-meta);
@@ -743,7 +743,7 @@
   padding: 0 4px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: var(--elevation-raised);
   color: var(--secondary);
   font-size: var(--text-caption);
@@ -842,7 +842,7 @@
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 
@@ -1032,7 +1032,7 @@
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: var(--raised);
+  background: var(--stage-card);
   border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
   flex: none;
 }
@@ -1329,7 +1329,7 @@
   font-size: var(--text-caption);
   font-weight: 500;
   color: var(--text);
-  background: var(--raised);
+  background: var(--control-fill);
   border: 1px solid var(--border);
   box-shadow: var(--elevation-raised);
   transition:

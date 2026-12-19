@@ -9,6 +9,7 @@ import {
   Suspense,
   useRef,
 } from "react";
+import { BrandEmblem } from "../icons.tsx";
 import { hasAnyDirtyFileSession } from "../workbench/model/file-sessions.ts";
 
 export const CHUNK_RELOAD_GUARD_KEY = "ramulus.chunk-reload.v1";
@@ -194,7 +195,7 @@ export function SurfacePending() {
   return (
     <div role="status" aria-busy="true" className="stage-empty surface-pending">
       <progress className="sr-only" />
-      <span className="swr-bar" aria-hidden="true" />
+      <BrandEmblem size={48} className="surface-pending-mark" />
     </div>
   );
 }

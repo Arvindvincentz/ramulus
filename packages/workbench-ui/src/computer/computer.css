@@ -1099,7 +1099,7 @@ button.comp-hud-stop {
 .comp-drag-pill {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  background: var(--glass-pop);
+  background: var(--glass-sheen-pop), var(--glass-pop);
   border: 1px solid var(--glass-border);
   font-size: var(--text-micro);
   font-weight: 500;
@@ -2014,7 +2014,7 @@ button.comp-hud-stop {
   padding: 12px 14px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
 }
 
 .comp-perm-light {
@@ -2413,7 +2413,7 @@ button.comp-hud-stop {
   padding: 13px 14px;
   border-radius: var(--radius-card);
   border: 1px solid color-mix(in oklab, var(--status-attention) 30%, var(--border));
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 .companion-comp-perm-card.is-compact {
@@ -2835,7 +2835,7 @@ button.comp-hud-stop {
 .comp-copilot-picker {
   max-width: 100%;
   height: 28px;
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
 }
 
@@ -3300,7 +3300,7 @@ button.comp-hud-stop {
   padding: 12px 14px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     background var(--motion-feedback) var(--ease-standard);
@@ -3447,7 +3447,7 @@ button.comp-hud-stop {
   padding: 13px 14px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     background var(--motion-feedback) var(--ease-standard);

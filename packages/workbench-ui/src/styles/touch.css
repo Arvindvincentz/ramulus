@@ -2926,7 +2926,7 @@
   height: 42px;
   border-radius: var(--radius-round);
   border: 1px solid var(--glass-border);
-  background: var(--glass-sheet);
+  background: var(--glass-sheen-sheet), var(--glass-sheet);
   color: var(--text);
   box-shadow: var(--elevation-overlay);
   pointer-events: none;

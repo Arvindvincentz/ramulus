@@ -1504,7 +1504,9 @@ handle("ramulus:set-translucency", (win, enabled: unknown, bgColor?: unknown) =>
   const nextBg =
     validHexColor(bgColor) ?? savedWindowChrome?.bgColor ?? defaultWindowBgColor(nativeTheme.shouldUseDarkColors);
   const appearance = savedWindowChrome?.appearance ?? nativeTheme.themeSource ?? "system";
-  applyMacWindowTranslucency(win, enabled, nextBg);
+  // The renderer can send an older media-query result while the system is
+  // changing accessibility settings. Never enable a native effect in that gap.
+  applyMacWindowTranslucency(win, enabled && !nativeTheme.prefersReducedTransparency, nextBg);
   if (
     !savedWindowChrome ||
     savedWindowChrome.appearance !== appearance ||
@@ -2013,6 +2015,20 @@ function createWindow(): BrowserWindow {
   if (isMac) {
     mainWindowVibrancy = initialTranslucency;
     mainWindowOpaqueBg = initialTranslucency ? null : initialBg;
+    // The native preference and Chromium's media query can arrive in either
+    // order. Reconcile the last request even if the renderer already sent it.
+    let reduced = nativeTheme.prefersReducedTransparency;
+    const syncReducedTransparency = () => {
+      if (win !== mainWin || win.isDestroyed() || reduced === nativeTheme.prefersReducedTransparency) return;
+      reduced = nativeTheme.prefersReducedTransparency;
+      applyMacWindowTranslucency(
+        win,
+        !reduced && (savedWindowChrome?.translucency ?? true),
+        savedWindowChrome?.bgColor ?? defaultWindowBgColor(),
+      );
+    };
+    nativeTheme.on("updated", syncReducedTransparency);
+    win.once("closed", () => nativeTheme.removeListener("updated", syncReducedTransparency));
   }
   if (savedBounds.maximized) {
     win.maximize?.();
@@ -2073,10 +2089,28 @@ function createWindow(): BrowserWindow {
       ...(maximized ? { maximized: true } : {}),
     });
   };
+  // A new display or a zoom transition can change the backing surface without
+  // changing the renderer's glass preference. Reassert the existing material
+  // once after geometry settles, without ever detaching it or clearing the canvas.
+  let materialDisplay = isMac ? screen.getDisplayMatching(win.getBounds()).id : null;
+  let materialMaximized = isMac && win.isMaximized();
+  let materialFullscreen = isMac && win.isFullScreen();
+  const refreshMacMaterial = () => {
+    if (!isMac || win !== mainWin || win.isDestroyed()) return;
+    const display = screen.getDisplayMatching(win.getBounds()).id;
+    const maximized = win.isMaximized();
+    const fullscreen = win.isFullScreen();
+    if (display === materialDisplay && maximized === materialMaximized && fullscreen === materialFullscreen) return;
+    materialFullscreen = fullscreen;
+    materialDisplay = display;
+    materialMaximized = maximized;
+    if (mainWindowVibrancy && !nativeTheme.prefersReducedTransparency) win.setVibrancy(MAC_WINDOW_VIBRANCY);
+  };
   const scheduleBoundsSave = () => {
     if (boundsTimer) clearTimeout(boundsTimer);
     boundsTimer = setTimeout(() => {
       boundsTimer = null;
+      refreshMacMaterial();
       persistBounds();
     }, 300);
   };
@@ -2148,6 +2182,7 @@ function createWindow(): BrowserWindow {
   renderers.add(win.webContents);
   const publishFullscreen = () => {
     clearResizePhaseImmediately();
+    refreshMacMaterial();
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
       win.webContents.send("ramulus:window-fullscreen-changed", win.isFullScreen());
     }

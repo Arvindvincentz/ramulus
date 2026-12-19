@@ -10,7 +10,7 @@
   padding: var(--space-2);
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 .vs-quick-summary {

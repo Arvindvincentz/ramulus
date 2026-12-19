@@ -121,7 +121,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: var(--stage-panel);
   text-align: start;
   color: var(--text);
   transition:
@@ -432,7 +432,7 @@ button.lib-mini-card:focus-visible {
   padding: 12px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow:
     inset 0 1px 0 var(--stage-rim),
     var(--elevation-raised);
@@ -633,7 +633,7 @@ button.lib-mini-card:focus-visible {
   padding: 14px 15px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow:
     inset 0 1px 0 var(--stage-rim),
     var(--elevation-raised);
@@ -872,7 +872,7 @@ button.lib-mini-card:focus-visible {
   padding: 15px 15px 12px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow:
     inset 0 1px 0 var(--stage-rim),
     var(--elevation-raised);
@@ -1344,7 +1344,7 @@ button.lib-mini-card:focus-visible {
   flex-direction: column;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--stage-panel);
   box-shadow: var(--elevation-raised);
   overflow: hidden;
   min-width: 0;
@@ -1940,7 +1940,7 @@ button.lib-mini-card:focus-visible {
   display: grid;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   overflow: hidden;
   transition: border-color var(--motion-feedback) var(--ease-standard);
 }
@@ -2041,7 +2041,7 @@ button.lib-mini-card:focus-visible {
   padding: 11px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: var(--raised);
+  background: var(--stage-card);
 }
 .suite-wiz-rule-top {
   display: flex;
@@ -2196,7 +2196,7 @@ button.lib-mini-card:focus-visible {
   padding: 15px 15px 12px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow:
     inset 0 1px 0 var(--stage-rim),
     var(--elevation-raised);

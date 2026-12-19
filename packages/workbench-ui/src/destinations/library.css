@@ -335,7 +335,7 @@
   padding: 0 10px 0 11px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: inset 0 1px 0 var(--stage-rim);
   color: var(--text);
   font-size: var(--text-caption);
@@ -454,7 +454,7 @@
   padding-inline-end: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: inset 0 1px 0 var(--stage-rim);
   color: var(--secondary);
   max-width: 100%;
@@ -563,7 +563,7 @@
   padding: 0 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: inset 0 1px 0 var(--stage-rim);
   color: var(--secondary);
   font-size: var(--text-caption);
@@ -645,7 +645,7 @@
   padding: 0 5px 0 11px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: inset 0 1px 0 var(--stage-rim);
   color: var(--secondary);
   min-width: 0;
@@ -734,7 +734,7 @@
 }
 .ibtn.sm.lib-more-btn {
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow: inset 0 1px 0 var(--stage-rim);
   border-radius: var(--radius-round);
   width: var(--lib-chrome-h, calc(var(--ctl-h-sm, 28px) + 4px));
@@ -951,7 +951,7 @@
   padding: 5px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
@@ -988,7 +988,7 @@
   padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow:
     inset 0 1px 0 var(--stage-rim),
     var(--elevation-raised);
@@ -1369,7 +1369,7 @@
 .lib-skill-group {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   overflow: hidden;
 }
@@ -1445,7 +1445,7 @@
   padding: 3px 10px 3px 6px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
@@ -1483,7 +1483,7 @@
   padding: 5px 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
@@ -1641,7 +1641,7 @@
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--stage-card);
 }
 .lib-sync-agent-card.is-on {
   border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--border));
@@ -1925,7 +1925,7 @@
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: inset 0 1px 0 var(--stage-rim);
 }
 .lib-market-head {
@@ -2015,7 +2015,7 @@
   margin-top: 4px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-nav);
-  background: var(--raised);
+  background: var(--stage-card);
 }
 .lib-quick-path-chips {
   gap: 4px;
@@ -2958,9 +2958,9 @@
   padding: 10px 16px;
   border: 1px solid var(--glass-border, color-mix(in oklab, var(--brand-accent) 36%, var(--border)));
   border-radius: var(--radius-pill);
-  background: var(--glass-pop, color-mix(in oklab, var(--raised) 92%, transparent));
-  backdrop-filter: var(--glass-blur, blur(18px) saturate(1.6));
-  -webkit-backdrop-filter: var(--glass-blur, blur(18px) saturate(1.6));
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   box-shadow: var(--elevation-pop, var(--elevation-raised)), var(--glass-highlight);
   animation: lib-bulk-rise var(--motion-overlay) var(--ease-spring);
 }
@@ -2978,7 +2978,7 @@
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow:
     inset 0 1px 0 var(--stage-rim),
     var(--elevation-raised);
@@ -3135,7 +3135,7 @@
   padding: 0 8px 0 15px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   box-shadow:
     inset 0 1px 0 var(--stage-rim),
     var(--elevation-raised);
@@ -3170,7 +3170,7 @@
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 .lib-mkt-probe-stack {
@@ -3272,7 +3272,7 @@
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow:
     inset 0 1px 0 var(--stage-rim),
     var(--elevation-raised);

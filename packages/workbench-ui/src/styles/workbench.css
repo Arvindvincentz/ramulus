@@ -647,7 +647,7 @@
   margin-inline: auto;
   padding: 14px 16px;
   border-radius: var(--radius-card);
-  background: var(--glass-pop);
+  background: var(--glass-sheen-pop), var(--glass-pop);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
@@ -1305,7 +1305,7 @@
   width: min(240px, 56%);
   height: 42px;
   border-radius: var(--radius-message);
-  background: var(--surface-user-message);
+  background: var(--message-fill);
   contain: layout style paint;
 }
 .thread-loading.is-compact .thread-skel-bubble {
@@ -1773,7 +1773,7 @@
   padding: 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius-dialog);
-  background: var(--raised);
+  background: var(--stage-card);
   box-shadow: var(--elevation-overlay);
 }
 .pair-card > * {
@@ -1899,7 +1899,7 @@
   padding: 12px 14px;
   border-radius: var(--radius-message);
   border: 1px solid color-mix(in oklab, var(--brand-accent) 42%, var(--border));
-  background: var(--raised);
+  background: var(--glass-composer);
   box-shadow: var(--focus-glow);
 }
 .user-edit-input {
@@ -2662,7 +2662,7 @@
   max-width: 100%;
   padding: 2px 9px;
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   border: 1px solid var(--hairline);
   font-size: var(--text-caption);
   color: var(--text);

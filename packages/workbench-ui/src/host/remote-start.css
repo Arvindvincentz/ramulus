@@ -400,7 +400,7 @@
   gap: 12px;
   padding: 16px 18px;
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   border: 1px solid var(--border);
   text-align: left;
 }

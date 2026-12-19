@@ -45,7 +45,7 @@ macOS 桌面端将锁定版本的 Sherpa 和 ONNX Runtime 动态库与语音桥�
 
 在仓库根目录运行 `pnpm dev` 启动桌面端（同时为开发态托管 Host 开启进程内 L1 HTTP/命令热替换）。如需连同 L1 + L2 Host 自动重载一并运行，请执行 `pnpm dev:all`（或传入 `pnpm dev:all --takeover` 接管空闲的托管 Host）。
 
-左键托盘浮窗跟随当前外观的透明度（默认 `50%`），在 macOS 上使用原生 `under-window` 毛玻璃。设为 `0%` 或系统开启「降低透明度」时使用实色。浮窗与全部六套 Workbench 主题配色及浅色/深色外观保持同步，且无需联网即可渲染内置执行器图标、实时运行状态指示、相对时间戳与项目上下文。在 macOS 上，菜单栏图标在空闲或正常运行时保持纯粹的 Ramulus 剪影，仅在存在待用户处理事项时叠加克制的提醒圆点（离线时则调暗）。
+左键托盘浮窗跟随当前外观的透明度（默认 `75%`），在 macOS 上使用原生 `under-window` 毛玻璃。设为 `0%` 或系统开启「降低透明度」时使用实色。浮窗与全部六套 Workbench 主题配色及浅色/深色外观保持同步，且无需联网即可渲染内置执行器图标、实时运行状态指示、相对时间戳与项目上下文。在 macOS 上，菜单栏图标在空闲或正常运行时保持纯粹的 Ramulus 剪影，仅在存在待用户处理事项时叠加克制的提醒圆点（离线时则调暗）。
 
 桌面端可独立于本机 Host 挂载。发行包使用 Electron 内置的 Node 运行监督进程和受管 Host，外部工具和 Agent 仍使用用户的 PATH。退出桌面端不会停止受管 Host。「设置」提供服务变更审查、确认与原始操作查询。显式停止后将抑制后续自动启动，直至再次显式启动成功。外部独立启动的 Host 会作为外部实例呈现在 Workbench 中。
 
@@ -79,7 +79,7 @@ macOS 根据应用的[签名身份](https://developer.apple.com/documentation/te
 
 Electron 将其配置档与会话数据保存在 `RAMULUS_HOME`（默认为 `~/.ramulus`）下的 `desktop` 目录中。执行隔离试用时，将 `RAMULUS_HOME` 指向该试用专属目录即可（用户空间也会自动隔离到 `<RAMULUS_HOME>/spaces`；仅在需要单独重定向位置时才传入 `RAMULUS_SPACES_DIR` 或 `RAMULUS_PERSONAL_DIR`）。
 
-macOS 主窗口的浅色和深色透明度默认均为 `50%`，主区自动跟随至 `30%`。默认透出真实桌面，四种可选的氛围配色叠加淡色渐变。通过「设置 › 外观 › 氛围底布 › 自定义」可在桌面上叠加一张本机图片。图片的不透明度和模糊度可独立于窗框和主区调节，移除图片后恢复系统桌面。窗框或主区透明度大于零时，`ramulus:set-translucency` 启用原生 `popover` 毛玻璃（`visualEffectState: "active"`），失焦时保持透色稳定。窗框和主区分别绘制底色，浮层不再叠加 CSS 背景模糊。两者都调回 `0%` 或系统开启「降低透明度」时，主窗口调用 `setVibrancy(null)` 恢复主题实色，并在下次启动时沿用。窗口失焦后只要仍然可见，动画就会继续播放。窗口隐藏或最小化时，主进程通过 `ramulus:window-activity` 通知渲染进程暂停动画并降低时钟更新频率，窗口显示或还原时通知其恢复。桌面浏览器实时桥接（`src/main/browser-bridge.ts`）默认以 `backgroundThrottling: true` 创建离屏 `BrowserWindow`，仅在执行命令期间按引用计数临时解除节流（附 1.5 秒尾随冷却），并将离屏窗口池收敛至最多 3 个、空闲 3 分钟自动回收。
+macOS 主窗口的浅色和深色透明度默认均为 `75%`，主区自动跟随至 `40%`。默认透出真实桌面，四种可选的氛围配色叠加淡色渐变。通过「设置 › 外观 › 氛围底布 › 自定义」可在桌面上叠加一张本机图片。图片的不透明度和模糊度可独立于窗框和主区调节，移除图片后恢复系统桌面。窗框或主区透明度大于零时，`ramulus:set-translucency` 启用原生 `popover` 毛玻璃（`visualEffectState: "active"`），失焦时保持透色稳定。跨屏移动、切换最大化或进出全屏后，窗口在位置和尺寸稳定时重新应用已启用的毛玻璃，过程中保留原有材质。窗框和主区分别绘制底色，浮层不再叠加 CSS 背景模糊。两者都调回 `0%` 或系统开启「降低透明度」时，主窗口调用 `setVibrancy(null)` 恢复主题实色。主进程也会跟踪系统偏好，避免迟到的渲染进程消息重新开启透明效果。关闭「降低透明度」后仍按已保存的滑块设置显示。窗口失焦后只要仍然可见，动画就会继续播放。窗口隐藏或最小化时，主进程通过 `ramulus:window-activity` 通知渲染进程暂停动画并降低时钟更新频率，窗口显示或还原时通知其恢复。桌面浏览器实时桥接（`src/main/browser-bridge.ts`）默认以 `backgroundThrottling: true` 创建离屏 `BrowserWindow`，仅在执行命令期间按引用计数临时解除节流（附 1.5 秒尾随冷却），并将离屏窗口池收敛至最多 3 个、空闲 3 分钟自动回收。
 
 - 主进程入口：`src/main/index.ts`
 - 工作区依赖：`@ramulus/core`、`@ramulus/client`、`@ramulus/host-service`、`@ramulus/workbench-ui`、`@ramulus/i18n`

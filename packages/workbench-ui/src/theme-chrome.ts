@@ -52,8 +52,8 @@ export const PALETTE_CHROME_COLORS: Record<BootPalette, Record<BootAppearance, P
   },
 };
 
-export const GLASS_DEFAULT = 50;
-export const GLASS_DARK_DEFAULT = 50;
+export const GLASS_DEFAULT = 75;
+export const GLASS_DARK_DEFAULT = 75;
 export const DEFAULT_SURFACE_GLASS = GLASS_DEFAULT / 100;
 export const DEFAULT_DARK_SURFACE_GLASS = GLASS_DARK_DEFAULT / 100;
 /** Subtle follow ratio applied when stage translucency follows the master translucency slider (`stageGlass === null`). */

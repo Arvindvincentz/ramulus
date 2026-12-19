@@ -80,7 +80,7 @@
   gap: 6px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: var(--stage-panel);
   padding: 12px 14px;
   color: var(--text);
 }

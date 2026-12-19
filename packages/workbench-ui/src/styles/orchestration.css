@@ -957,7 +957,7 @@
   padding: 9px 11px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   font-size: var(--text-caption);
   line-height: 1.45;
