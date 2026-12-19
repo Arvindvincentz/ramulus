@@ -155,7 +155,7 @@ it.runIf(process.env.RAMULUS_STUDIO_MEDIA === "1")(
   20000,
 );
 
-it("stores user-selected raster backgrounds within the authorized project and rejects unsupported files", async () => {
+it("stores user-selected raster backgrounds in private Studio storage and rejects unsupported files", async () => {
   await store.save(p);
   await expect(service.wallpaper("w", root, p.id, new ArrayBuffer(0))).rejects.toMatchObject({
     code: "studio_invalid_wallpaper",
@@ -165,8 +165,9 @@ it("stores user-selected raster backgrounds within the authorized project and re
   });
   const image = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 1, 0, 0, 0, 1, 0]);
   const { path } = await service.wallpaper("w", root, p.id, image.buffer);
-  expect(path.startsWith(`Video Studio/${p.id}/background-`)).toBe(true);
-  expect(path.endsWith("/wallpaper.png")).toBe(true);
+  expect(path.startsWith(".ramulus-studio/library/sa-")).toBe(true);
+  expect(path.startsWith("Video Studio/")).toBe(false);
+  expect(path.endsWith(`/wallpaper-${p.id}.png`)).toBe(true);
   expect(new Uint8Array(await readFile(await store.asset(path)))).toEqual(image);
   await expect(service.wallpaper("w", root, "no-such-project", image.buffer)).rejects.toMatchObject({ status: 404 });
 });

@@ -7147,6 +7147,15 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
     async studioWallpaper() {
       throw new Error("studio_unavailable");
     },
+    async studioAssets() {
+      return [];
+    },
+    async studioImportAsset() {
+      throw new HostRequestError(501, "unavailable", "Studio asset import requires a real Host.");
+    },
+    async studioDeleteAsset() {
+      throw new HostRequestError(501, "unavailable", "Studio asset deletion requires a real Host.");
+    },
     async studioCamera() {
       throw new HostRequestError(501, "unavailable", "Studio capture requires a real Host.");
     },
