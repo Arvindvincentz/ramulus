@@ -105,6 +105,11 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - name: Give queued official macOS builds a head start
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/nightly-capacity.mjs
       - name: Reserve one version for all targets
         id: reserve
         env:

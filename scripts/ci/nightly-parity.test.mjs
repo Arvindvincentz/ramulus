@@ -53,16 +53,42 @@ test("Nightly forwards signing context to both trusted packaging workflows", () 
   for (const key of ["android", "package"]) assert.deepEqual(jobs[key].needs, ["qualify", "plan"]);
 });
 
-test("only macOS Nightly sets the parallel release profile before Rust cache lookup", () => {
+test("macOS releases and Nightly use the same profile before Rust cache lookup and preserve fast rehearsal", () => {
   const { steps } = packages.desktop;
   const profile = steps.findIndex((step) => step.run?.includes("CARGO_PROFILE_RELEASE_LTO=thin"));
   const cache = steps.findIndex((step) => step.uses?.startsWith("Swatinem/rust-cache@"));
   const build = steps.findIndex((step) => step.run?.includes("cargo build --locked --release"));
   assert.ok(profile >= 0 && profile < cache && cache < build);
-  assert.equal(steps[profile].if, "inputs.scope == 'nightly' && matrix.platform == 'mac'");
+  assert.equal(steps[profile].if, "matrix.platform == 'mac' && env.FAST_REHEARSAL != 'true'");
+  assert.match(packages.desktop.env.FAST_REHEARSAL, /inputs.scope == 'rehearsal' && !fromJSON\(inputs.signing\).mac/);
   assert.match(steps[profile].run, /CARGO_PROFILE_RELEASE_LTO=thin" >> "\$GITHUB_ENV"/);
   assert.match(steps[profile].run, /CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8" >> "\$GITHUB_ENV"/);
   assert.doesNotMatch(steps[profile].run, /CARGO_PROFILE_RELEASE_OPT_LEVEL/);
+  assert.match(steps[cache].with.key, /FAST_REHEARSAL == 'true' && 'unsigned-v1' \|\| ''/);
+  assert.equal(steps[build].env.CACHE_HIT, `\${{ steps.${steps[cache].id}.outputs.cache-hit }}`);
+  assert.match(steps[build].run, /CARGO_PROFILE_RELEASE_LTO=off/);
+  assert.match(steps[build].run, /CARGO_PROFILE_RELEASE_OPT_LEVEL=1/);
+  assert.match(steps[build].run, /pnpm computer:check-licenses >"\$license_log" 2>&1 &/);
+  assert.match(steps[build].run, /wait "\$license_pid"/);
+  assert.match(steps[build + 1].run, /unset CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_CODEGEN_UNITS/);
+});
+
+test("already compressed installers, Host archives and the release bundle skip recompression", () => {
+  const { jobs } = parse(read(".github/workflows/release.yml"));
+  for (const job of [packages.desktop, packages.host, jobs["assemble-draft"]]) {
+    const upload = job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+    assert.equal(upload.with["compression-level"], 0);
+    assert.equal(upload.with["if-no-files-found"], "error");
+    assert.equal(upload.with["retention-days"], 14);
+  }
+});
+
+test("only automatic Nightly packaging yields capacity before reserving a version", () => {
+  const { jobs } = parse(read(".github/workflows/nightly-build.yml"));
+  const steps = jobs.plan.steps;
+  const capacity = steps.findIndex((step) => step.run === "node scripts/ci/nightly-capacity.mjs");
+  assert.ok(capacity >= 0 && capacity < steps.findIndex((step) => step.id === "reserve"));
+  assert.equal(steps[capacity].if, "github.event_name == 'workflow_run'");
 });
 
 test("shared packaging jobs, platform feeds, native targets and Nightly manifest stay in lockstep", () => {

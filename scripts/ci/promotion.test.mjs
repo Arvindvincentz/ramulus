@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { candidate, formatReleaseNotes, verifySource } from "../release-candidate.mjs";
 import { signingPlan } from "../release-signing.mjs";
@@ -198,6 +201,68 @@ test("unified release workflows enforce Draft -> Publish OIDC flow, SLSA attesta
   assert.match(mobile, /attach_to_draft:/);
   assert.match(mobile, /scripts\/release-channels\.mjs update-mobile/);
   assert.doesNotMatch(mobile, /<<'JS'\n[ \t]+[\s\S]*?\n[ \t]+JS\b/);
+});
+
+test("post-release waits for both independent checks and reports skipped or failed channels", {
+  skip: process.platform === "win32",
+}, (t) => {
+  const { parse } = createRequire(new URL("../../apps/desktop/package.json", import.meta.url))("yaml");
+  const workflow = parse(readFileSync(new URL("../../.github/workflows/post-release.yml", import.meta.url), "utf8"));
+  const verify = workflow.jobs.distribute.steps.find((step) => step.run?.includes("release-publish-npm.mjs --verify"));
+  // Each simulated check needs the other one to start. Serial execution would time out.
+  const stubs = `
+    curl() { printf '{"version":"%s"}' "\${RELEASE_TAG#v}"; }
+    await_start() {
+      until [[ -f "$1" ]]; do
+        if (( SECONDS >= 4 )); then return 12; fi
+        sleep 0.02
+      done
+    }
+    node() {
+      case "$1" in
+        -e) command node "$@" ;;
+        scripts/release-publish-npm.mjs)
+          [[ "$2" == --verify && "$3" == "$RELEASE_TAG" && "$#" == 8 ]] || return 10
+          touch npm
+          if [[ "$CLOUDFLARE_CONFIGURED" == true ]]; then
+            await_start channel || return 12
+          fi
+          return "$NPM_STATUS" ;;
+        distribution-tools/scripts/release-probe.mjs)
+          touch channel
+          await_start npm || return 12
+          return "$CHANNEL_STATUS" ;;
+        *) return 11 ;;
+      esac
+    }
+  `;
+  function check(npm, channel) {
+    const cwd = mkdtempSync(join(tmpdir(), "post-release-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const summary = join(cwd, "summary");
+    const result = spawnSync("bash", ["-c", stubs + verify.run], {
+      cwd,
+      timeout: 5000,
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_STEP_SUMMARY: summary,
+        RELEASE_TAG: channel === null ? "v1.0.0" : "v1.0.0-beta.1",
+        CLOUDFLARE_CONFIGURED: String(channel !== null),
+        NPM_STATUS: String(npm),
+        CHANNEL_STATUS: String(channel),
+      },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, npm || channel ? 1 : 0, result.stderr);
+    assert.equal(existsSync(join(cwd, "channel")), channel !== null);
+    return readFileSync(summary, "utf8");
+  }
+  assert.match(check(0, 0), /@beta[\s\S]*beta\.json/);
+  assert.match(check(0, null), /@latest[\s\S]*Skipped channel/);
+  assert.match(check(0, 1), /Channel verification failed/);
+  assert.match(check(1, 0), /npm verification failed[\s\S]*beta\.json/);
+  assert.match(check(1, 1), /npm verification failed[\s\S]*Channel verification failed/);
 });
 
 test("every bash run step in release workflows passes bash -n syntax check", {

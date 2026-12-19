@@ -263,21 +263,28 @@ jobs:
           RAMULUS_BUILD_DATE: ${{ inputs.built_at }}
         run: node apps/desktop/scripts/release-metadata.mjs stamp
       - uses: dtolnay/rust-toolchain@stable
-      - name: Enable parallel driver optimization for macOS Nightly
-        if: inputs.scope == 'nightly' && matrix.platform == 'mac'
+      # Match Nightly's dependency cache. Cargo still links the pinned revision into the driver.
+      - name: Enable parallel driver optimization for macOS
+        if: matrix.platform == 'mac' && env.FAST_REHEARSAL != 'true'
         shell: bash
         run: |
           echo "CARGO_PROFILE_RELEASE_LTO=thin" >> "$GITHUB_ENV"
           echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
+        id: rust-cache
         with:
           workspaces: native/computer
           key: ${{ env.FAST_REHEARSAL == 'true' && 'unsigned-v1' || '' }}
-      - run: pnpm computer:check-licenses
       - name: Build Computer driver and Windows UIA helper
         shell: bash
+        env:
+          CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+          RUNTIME_TARGET: ${{ matrix.runtime_target }}
         run: |
           set -euo pipefail
+          license_log="$RUNNER_TEMP/computer-license-audit.log"
+          pnpm computer:check-licenses >"$license_log" 2>&1 &
+          license_pid=$!
           if [[ "$FAST_REHEARSAL" == true ]]; then
             export CARGO_PROFILE_RELEASE_LTO=off
             export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
@@ -290,12 +297,32 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             bins+=(--bin ramulus-computer-uia)
           fi
-          cargo build --locked --release --manifest-path native/computer/Cargo.toml "${bins[@]}"
+          build_start=$SECONDS
+          build_status=0
+          cargo build --locked --release --manifest-path native/computer/Cargo.toml "${bins[@]}" || build_status=$?
+          build_elapsed=$((SECONDS - build_start))
+          license_status=0
+          wait "$license_pid" || license_status=$?
+          cat "$license_log"
+          if (( build_status != 0 )); then exit "$build_status"; fi
+          if (( license_status != 0 )); then exit "$license_status"; fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            bytes=$(wc -c < "${CARGO_TARGET_DIR:-native/computer/target}/release/ramulus-computer")
+            {
+              echo "### Computer driver ($RUNTIME_TARGET)"
+              echo "- Build time ${build_elapsed}s, size $((bytes)) bytes before signing"
+              echo "- LTO $CARGO_PROFILE_RELEASE_LTO, $CARGO_PROFILE_RELEASE_CODEGEN_UNITS codegen units"
+              echo "- Exact Rust cache match ${CACHE_HIT:-false}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Stage pinned uv, uvx, and ripgrep from runtime-pins.json
         shell: bash
         env:
           RUNTIME_TARGET: ${{ matrix.runtime_target }}
-        run: bash scripts/stage-release-runtimes.sh
+        # Keep the driver's profile out of the standalone arm64 ripgrep build.
+        run: |
+          unset CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_CODEGEN_UNITS
+          bash scripts/stage-release-runtimes.sh
       - name: Reuse shared Desktop/Web clients if already built
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -548,6 +575,7 @@ jobs:
         with:
           name: ramulus-host-${{ matrix.target }}
           path: ${{ runner.temp }}/packed/ramulus-ai-host-${{ matrix.target }}-${{ inputs.version }}.*
+          compression-level: 0
           if-no-files-found: error
           overwrite: true
           retention-days: 14

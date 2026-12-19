@@ -86,19 +86,38 @@ jobs:
           version="${RELEASE_TAG#v}"
           dist_tag=$([[ "$version" == *-beta.* ]] && echo "beta" || echo "latest")
           channel=$([[ "$version" == *-beta.* ]] && echo "beta" || echo "stable")
-          if [[ "$CLOUDFLARE_CONFIGURED" == true ]]; then
+          verify_channel() {
             live_ver=""
             for _ in $(seq 1 18); do
-              live_ver=$(curl -fsSL --retry 2 "https://releases.ramulus.dev/${channel}.json?nocache=$(date +%s)" | node -e 'const d = JSON.parse(require("node:fs").readFileSync(0,"utf8")); console.log(d.version ?? "");' || true)
+              live_ver=$(curl -fsSL --max-time 15 --retry 2 "https://releases.ramulus.dev/${channel}.json?nocache=$(date +%s)" | node -e 'const d = JSON.parse(require("node:fs").readFileSync(0,"utf8")); console.log(d.version ?? "");' || true)
               if [[ "$live_ver" == "$version" ]]; then break; fi
               sleep 5
             done
             if [[ "$live_ver" != "$version" ]]; then
               echo "Expected releases.ramulus.dev/${channel}.json version ${version}, got '${live_ver}'" >&2
-              exit 1
+              return 1
             fi
             node distribution-tools/scripts/release-probe.mjs "$RELEASE_TAG"
+          }
+          # Only the read-only checks overlap. Collect both results even if one fails.
+          if [[ "$CLOUDFLARE_CONFIGURED" == true ]]; then
+            verify_channel &
+            channel_pid=$!
           fi
-          node scripts/release-publish-npm.mjs --verify "$RELEASE_TAG" \
-            ramulus-ai @ramulus-ai/sdk @ramulus-ai/relay @ramulus-ai/plugin-sdk @ramulus-ai/create-plugin
-          echo "Verified ${RELEASE_TAG}: all 5 npm packages published on @${dist_tag} with OIDC provenance, GitHub Release immutable, and releases.ramulus.dev/${channel}.json live." >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          if node scripts/release-publish-npm.mjs --verify "$RELEASE_TAG" \
+            ramulus-ai @ramulus-ai/sdk @ramulus-ai/relay @ramulus-ai/plugin-sdk @ramulus-ai/create-plugin; then
+            echo "- Verified all 5 npm packages for ${RELEASE_TAG} on @${dist_tag} with OIDC provenance." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- npm verification failed for ${RELEASE_TAG}." >> "$GITHUB_STEP_SUMMARY"
+            failed=1
+          fi
+          if [[ "$CLOUDFLARE_CONFIGURED" != true ]]; then
+            echo "- Skipped channel verification because Cloudflare is not configured." >> "$GITHUB_STEP_SUMMARY"
+          elif wait "$channel_pid"; then
+            echo "- Verified releases.ramulus.dev/${channel}.json and downloads for ${RELEASE_TAG}." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Channel verification failed for ${RELEASE_TAG}." >> "$GITHUB_STEP_SUMMARY"
+            failed=1
+          fi
+          exit "$failed"
