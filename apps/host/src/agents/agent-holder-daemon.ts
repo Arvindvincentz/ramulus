@@ -26,6 +26,7 @@ import {
   verifyAgentHolderProof,
 } from "@ramulus/host-service/agent-relay";
 import { IpcEndpointOccupiedError, listenAtomicIpcServer } from "@ramulus/host-service/ipc-endpoint";
+import { createHolderIdleTimer } from "../runtime/holder-idle.ts";
 
 const MAX_HELD_AGENTS = 32;
 const MAX_PARTIAL_LINE_CHARS = 512 * 1024;
@@ -112,7 +113,7 @@ export async function startAgentHolderDaemon(options: AgentHolderDaemonOptions):
   let activeClient: Socket | null = null;
   let clientSubscribed = false;
   let closed = false;
-  let idleTimer: NodeJS.Timeout | null = null;
+  const closing = new Set<HeldAgentProcess>();
 
   function activeCount(): number {
     let count = 0;
@@ -122,26 +123,20 @@ export async function startAgentHolderDaemon(options: AgentHolderDaemonOptions):
     return count;
   }
 
-  function clearIdleTimer(): void {
-    if (idleTimer !== null) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
-    }
-  }
-
-  function refreshIdleTimer(): void {
-    clearIdleTimer();
-    if (closed || idleExitMs <= 0) return;
-    if (procs.size > 0 || (activeClient !== null && !activeClient.destroyed)) return;
-    idleTimer = setTimeout(() => {
-      idleTimer = null;
-      if (closed || procs.size > 0 || (activeClient !== null && !activeClient.destroyed)) return;
+  const { clearIdleTimer, refreshIdleTimer, onClientDetached } = createHolderIdleTimer({
+    idleExitMs,
+    empty: () => !closed && procs.size === 0 && closing.size === 0,
+    requestDetach: () => {
+      if (!activeClient || activeClient.destroyed) return false;
+      writeFrame(activeClient, { type: "idle" });
+      return true;
+    },
+    exit: () => {
       void shutdownDaemon({ killAll: false }).finally(() => {
         options.onIdleExit?.();
       });
-    }, idleExitMs);
-    idleTimer.unref?.();
-  }
+    },
+  });
 
   function snapshotOf(proc: HeldAgentProcess): HeldAgentProcessSnapshot {
     const firstSeq = proc.journal[0]?.entry.seq ?? proc.lastSeq + 1;
@@ -274,6 +269,7 @@ export async function startAgentHolderDaemon(options: AgentHolderDaemonOptions):
       }
     }
     if (removeRecord) {
+      if (proc.running) closing.add(proc);
       procs.delete(id);
       if (activeClient && clientSubscribed) {
         writeFrame(activeClient, { type: "event", event: "removed", id });
@@ -299,10 +295,11 @@ export async function startAgentHolderDaemon(options: AgentHolderDaemonOptions):
   }
 
   function spawnAgentProcess(params: AgentHolderSpawnParams): HeldAgentProcessSnapshot {
+    if (closed) throw new Error("Agent holder is shutting down");
     if (procs.has(params.id)) {
       throw new Error(`Relayed agent process already exists: ${params.id}`);
     }
-    if (procs.size >= MAX_HELD_AGENTS) {
+    if (procs.size + closing.size >= MAX_HELD_AGENTS) {
       const recyclable = [...procs.values()].find((p) => !p.running);
       if (recyclable) {
         procs.delete(recyclable.id);
@@ -377,6 +374,7 @@ export async function startAgentHolderDaemon(options: AgentHolderDaemonOptions):
       proc.signal = signal;
       proc.exitedAt = now();
       proc.child = null;
+      closing.delete(proc);
       resolveExited();
       if (activeClient && clientSubscribed) {
         writeFrame(activeClient, {
@@ -549,6 +547,10 @@ export async function startAgentHolderDaemon(options: AgentHolderDaemonOptions):
     });
 
     const processLine = async (line: string) => {
+      if (closed) {
+        socket.destroy();
+        return;
+      }
       if (!line.trim()) return;
       if (Buffer.byteLength(line, "utf8") > AGENT_HOLDER_MAX_FRAME_BYTES) {
         socket.destroy();
@@ -613,7 +615,7 @@ export async function startAgentHolderDaemon(options: AgentHolderDaemonOptions):
         }
         activeClient = socket;
         clientSubscribed = false;
-        clearIdleTimer();
+        refreshIdleTimer();
 
         const serverProof = computeAgentHolderServerProof(options.keyHex, {
           protocolVersion: AGENT_HOLDER_PROTOCOL_VERSION,
@@ -666,7 +668,7 @@ export async function startAgentHolderDaemon(options: AgentHolderDaemonOptions):
       if (activeClient === socket) {
         activeClient = null;
         clientSubscribed = false;
-        refreshIdleTimer();
+        onClientDetached();
       }
     };
     socket.on("close", onDisconnect);
@@ -704,11 +706,11 @@ export async function startAgentHolderDaemon(options: AgentHolderDaemonOptions):
     clearIdleTimer();
     clearInterval(pruneTimer);
     if (opts.killAll !== false) {
-      const liveProcs = [...procs.values()];
+      const liveProcs = [...procs.values(), ...closing];
       const waits: Promise<void>[] = [];
       for (const proc of liveProcs) {
         waits.push(proc.exited);
-        killProcess(proc.id, true);
+        if (!closing.has(proc)) killProcess(proc.id, true);
       }
       if (waits.length > 0) {
         let escalationTimer: ReturnType<typeof setTimeout> | null = null;

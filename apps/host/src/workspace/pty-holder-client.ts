@@ -302,6 +302,10 @@ export class PtyHolderClient {
           return;
         }
 
+        if (msg.type === "idle") {
+          if (this.socket === socket && this.pending.size === 0) void this.detach();
+          return;
+        }
         if (msg.type === "res") {
           const entry = this.pending.get(msg.id);
           if (!entry) return;

@@ -10,19 +10,26 @@ export interface ImageDimensions {
 }
 
 const MAX_DECODED_ENTRIES = 192;
+const MAX_DECODED_URL_CHARS = 4 * 1024 * 1024;
 const decodedEntries = new Map<string, ImageDimensions | null>();
 const inFlightDecodes = new Map<string, Promise<ImageDimensions | null>>();
+let decodedUrlChars = 0;
+
+function removeDecoded(src: string): void {
+  if (decodedEntries.delete(src)) decodedUrlChars -= src.length;
+}
 
 function touchDecoded(src: string, dim: ImageDimensions | null): void {
-  if (!src) return;
+  if (!src || src.length > MAX_DECODED_URL_CHARS) return;
   const existing = decodedEntries.get(src);
   const nextDim = dim && dim.width > 0 && dim.height > 0 ? dim : (existing ?? null);
-  if (decodedEntries.has(src)) decodedEntries.delete(src);
+  removeDecoded(src);
   decodedEntries.set(src, nextDim);
-  while (decodedEntries.size > MAX_DECODED_ENTRIES) {
+  decodedUrlChars += src.length;
+  while (decodedEntries.size > MAX_DECODED_ENTRIES || decodedUrlChars > MAX_DECODED_URL_CHARS) {
     const oldest = decodedEntries.keys().next().value;
     if (oldest === undefined) break;
-    decodedEntries.delete(oldest);
+    removeDecoded(oldest);
   }
 }
 
@@ -43,7 +50,7 @@ export function markUrlDecoded(src: string | null | undefined, dim?: ImageDimens
 
 export function forgetDecodedImageUrl(src: string | null | undefined): void {
   if (!src) return;
-  decodedEntries.delete(src);
+  removeDecoded(src);
   inFlightDecodes.delete(src);
 }
 
@@ -53,7 +60,36 @@ mediaUrlPool.onDrop((url) => {
 
 export function clearDecodedImageCacheForTest(): void {
   decodedEntries.clear();
+  decodedUrlChars = 0;
   inFlightDecodes.clear();
+}
+
+function decodeOffscreen(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const finish = (ok: boolean) => {
+      img.onload = null;
+      img.onerror = null;
+      resolve(ok ? img : null);
+    };
+    const decode = () => {
+      if (!img.onload) return;
+      img.onload = null;
+      if (typeof img.decode !== "function") {
+        finish(true);
+        return;
+      }
+      void img.decode().then(
+        () => finish(true),
+        () => finish(img.naturalWidth > 0),
+      );
+    };
+    img.decoding = "async";
+    img.onload = decode;
+    img.onerror = () => finish(false);
+    img.src = src;
+    if (img.complete && img.naturalWidth > 0) decode();
+  });
 }
 
 /**
@@ -70,48 +106,17 @@ export function predecodeImageUrl(src: string, signal?: AbortSignal): Promise<Im
 
   let task = inFlightDecodes.get(src);
   if (!task) {
-    task = new Promise<ImageDimensions | null>((resolve) => {
-      const img = new Image();
-      let settled = false;
-      const finish = (ok: boolean) => {
-        if (settled) return;
-        settled = true;
+    task = decodeOffscreen(src)
+      .catch(() => null)
+      .then((img) => {
+        if (inFlightDecodes.get(src) !== task) return null;
         inFlightDecodes.delete(src);
-        if (!ok) {
-          resolve(null);
-          return;
-        }
+        if (!img) return null;
         const dim =
           img.naturalWidth > 0 && img.naturalHeight > 0 ? { width: img.naturalWidth, height: img.naturalHeight } : null;
         touchDecoded(src, dim);
-        resolve(dim);
-      };
-
-      img.decoding = "async";
-      img.onload = () => {
-        if (typeof img.decode === "function") {
-          void img
-            .decode()
-            .then(() => finish(true))
-            .catch(() => finish(img.naturalWidth > 0));
-        } else {
-          finish(true);
-        }
-      };
-      img.onerror = () => finish(false);
-      img.src = src;
-
-      if (img.complete && img.naturalWidth > 0) {
-        if (typeof img.decode === "function") {
-          void img
-            .decode()
-            .then(() => finish(true))
-            .catch(() => finish(true));
-        } else {
-          finish(true);
-        }
-      }
-    });
+        return dim;
+      });
     inFlightDecodes.set(src, task);
   }
 

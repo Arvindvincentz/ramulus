@@ -68,7 +68,9 @@
     pointer-events: none;
     border-radius: var(--radius-menu);
     background: var(--stage-fill);
-    box-shadow: 0 0 0 max(var(--vp-w), var(--vp-h)) var(--glass-chrome);
+    --frame-side: calc(var(--vp-w) / 2 + var(--rail-w) + max(var(--sal), var(--sar)));
+    --frame-edge: max(calc(var(--chrome-header-h, 44px) + var(--sat-eff)), calc(10px + var(--sab-eff)));
+    box-shadow: 0 0 0 calc(var(--frame-side) + var(--frame-edge) + var(--radius-dialog)) var(--glass-chrome);
   }
   /* A fitted split owns the whole rectangular opening. A shared rounded
      fill here would bridge adjacent corners and tint the divider twice. */
@@ -771,6 +773,8 @@
   gap: 3px;
   padding: 6px 0 12px;
   overscroll-behavior: contain;
+}
+.rail-flow:not([data-fade-clear="true"]) {
   -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 14px), transparent 100%);
   mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 14px), transparent 100%);
 }
@@ -1340,6 +1344,8 @@
 .sb:has(> .sb-dock) > .sbb[data-sb-active="true"],
 .sb:has(> .sb-dock) > .sbb:not([data-sb-active]) {
   padding-bottom: 14px;
+}
+.sb:has(> .sb-dock) > .sbb[data-sb-active="true"]:not([data-fade-clear="true"]) {
   -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 14px), transparent 100%);
   mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 14px), transparent 100%);
 }

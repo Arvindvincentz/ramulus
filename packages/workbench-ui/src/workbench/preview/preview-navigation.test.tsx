@@ -612,6 +612,70 @@ describe("PreviewPager & ImageLightbox hold-repeat and gesture integration", () 
     }
   });
 
+  it("releases distant full images while preserving neighboring slides and the only available thumbnail", async () => {
+    mediaUrlPool.purgeScope("lightbox");
+    let sequence = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:gallery-${++sequence}`);
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined);
+    const slides = Array.from({ length: 7 }, (_, position) => {
+      const blob = new Blob([String(position)], { type: "image/png" });
+      return {
+        id: `gallery-${position}`,
+        name: `${position}.png`,
+        previewUrl: position === 6 ? null : `data:image/png;base64,thumb${position}`,
+        loadFull: vi.fn(async () => blob),
+        prefetch: vi.fn(async () => blob),
+      };
+    });
+    function Launcher() {
+      const lightbox = useImageLightbox();
+      return (
+        <button type="button" onClick={() => lightbox?.open(slides)}>
+          Open gallery
+        </button>
+      );
+    }
+    const pooled = (position: number) => mediaUrlPool.peek("lightbox", `gallery-${position}`);
+    const select = (position: number) => {
+      fireEvent.click(document.querySelectorAll<HTMLButtonElement>(".img-lb-thumb")[position]!);
+    };
+    try {
+      render(
+        <I18nProvider i18n={createI18n("en")}>
+          <OverlayProvider>
+            <ImageLightboxProvider>
+              <Launcher />
+            </ImageLightboxProvider>
+          </OverlayProvider>
+        </I18nProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Open gallery" }));
+      await waitFor(() => expect(pooled(1)).toBeTruthy());
+      const firstNeighbor = pooled(1);
+      const onlyThumbnail = pooled(6);
+      expect(onlyThumbnail).toBeTruthy();
+      select(3);
+      await waitFor(() => expect(pooled(4)).toBeTruthy());
+      expect(pooled(1)).toBe(firstNeighbor);
+      select(1);
+      expect(slides[1]!.loadFull).not.toHaveBeenCalled();
+      expect(pooled(1)).toBe(firstNeighbor);
+      select(3);
+      act(() => mediaUrlPool.trimUnused());
+      expect(pooled(1)).toBeNull();
+      expect(pooled(6)).toBe(onlyThumbnail);
+      for (const position of [2, 3, 4]) expect(pooled(position)).toBeTruthy();
+      expect(document.querySelectorAll(".img-lb-thumb img")).toHaveLength(7);
+      select(1);
+      await waitFor(() => expect(slides[1]!.loadFull).toHaveBeenCalledTimes(1));
+      expect(pooled(1)).not.toBe(firstNeighbor);
+      expect(pooled(1)).toBeTruthy();
+    } finally {
+      mediaUrlPool.purgeScope("lightbox");
+    }
+  });
+
   it("Stage preserves TabPanelSlot and mounted hold-repeat button DOM identity across in-place replaceKey within a shared slotFamily", () => {
     vi.useFakeTimers();
     const ui = createUiStore(null);

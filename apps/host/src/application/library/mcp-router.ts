@@ -240,7 +240,7 @@ export class McpRouterService {
   readonly #cards = new Map<string, CachedToolCard>();
   readonly #pool = new Map<string, BackendSlot>();
   readonly #serverEventListeners = new Set<(event: McpServerEvent) => void>();
-  readonly #pruneTimer: ReturnType<typeof setInterval>;
+  #pruneTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: {
     repo: CommandStore;
@@ -268,6 +268,10 @@ export class McpRouterService {
     this.#getEnv = typeof envOpt === "function" ? envOpt : () => envOpt ?? process.env;
     this.#now = options.now ?? (() => Date.now());
     this.#loadCardsFromDisk();
+  }
+
+  #startPruning(): void {
+    if (this.#pruneTimer) return;
     this.#pruneTimer = setInterval(
       () =>
         void this.prune().catch((error) => {
@@ -276,6 +280,18 @@ export class McpRouterService {
       PRUNE_EVERY_MS,
     );
     this.#pruneTimer.unref();
+  }
+
+  #stopPruning(): void {
+    if (this.#pruneTimer) clearInterval(this.#pruneTimer);
+    this.#pruneTimer = null;
+  }
+
+  async #removeBackend(key: string, slot: BackendSlot): Promise<void> {
+    if (this.#pool.get(key) !== slot) return;
+    this.#pool.delete(key);
+    if (!this.#pool.size) this.#stopPruning();
+    await slot.conn?.close().catch(() => undefined);
   }
 
   #loadCardsFromDisk(): void {
@@ -338,12 +354,12 @@ export class McpRouterService {
     const key = poolKey(entry.id, entry.revision);
     const existing = this.#pool.get(key);
     if (existing && existing.revision === entry.revision && existing.conn) {
+      if (existing.connecting) await existing.connecting;
       existing.lastUsedAt = this.#now();
       return existing;
     }
     if (existing && existing.revision !== entry.revision) {
-      await existing.conn?.close().catch(() => undefined);
-      this.#pool.delete(key);
+      await this.#removeBackend(key, existing);
     }
     const existingSlot = this.#pool.get(key);
     const slot =
@@ -360,6 +376,7 @@ export class McpRouterService {
           lastUsedAt: this.#now(),
         };
         this.#pool.set(key, created);
+        this.#startPruning();
         return created;
       })();
     if (!slot.conn) {
@@ -377,10 +394,15 @@ export class McpRouterService {
             baseEnv: resolved.baseEnv,
             timeoutMs,
           });
+          if (this.#pool.get(key) !== slot) {
+            await conn.close().catch(() => undefined);
+            throw new Error("MCP server connection retired during startup");
+          }
           slot.conn = conn;
           slot.description =
             conn.serverInfo?.description ?? conn.serverInfo?.instructions?.split("\n")[0]?.slice(0, 140) ?? "";
           slot.tools = await conn.listTools();
+          if (this.#pool.get(key) !== slot) throw new Error("MCP server connection retired during discovery");
           slot.lastUsedAt = this.#now();
           this.#cards.set(key, {
             serverName: entry.resource.name,
@@ -390,9 +412,14 @@ export class McpRouterService {
           });
           this.#saveCardsToDisk();
           return conn;
-        })().finally(() => {
-          slot.connecting = null;
-        });
+        })()
+          .catch(async (error) => {
+            await this.#removeBackend(key, slot);
+            throw error;
+          })
+          .finally(() => {
+            slot.connecting = null;
+          });
       }
       await slot.connecting;
     }
@@ -416,7 +443,7 @@ export class McpRouterService {
           const liveSlot = this.#pool.get(key);
           let desc = "";
           let toolDefs: McpToolDefinition[];
-          if (liveSlot?.conn) {
+          if (liveSlot?.conn && !liveSlot.connecting) {
             desc = liveSlot.description;
             toolDefs = liveSlot.tools;
           } else {
@@ -598,8 +625,9 @@ export class McpRouterService {
         text: `Tool "${target.toolName}" on "${target.serverName}" is disabled in Library.`,
       };
     }
+    let slot: BackendSlot | undefined;
     try {
-      const slot = await this.ensureBackend(entry);
+      slot = await this.ensureBackend(entry);
       const conn = slot.conn;
       if (!conn) throw new Error(`MCP server "${target.serverName}" connection unavailable`);
       const res = await conn.callTool(target.toolName, args, AbortSignal.timeout(CALL_TIMEOUT_MS));
@@ -617,11 +645,7 @@ export class McpRouterService {
       return res;
     } catch (err) {
       // Drop broken backend so the next call restarts cleanly
-      const old = this.#pool.get(poolKey(entry.id, entry.revision));
-      if (old?.conn) {
-        await old.conn.close().catch(() => undefined);
-        old.conn = null;
-      }
+      if (slot) await this.#removeBackend(poolKey(entry.id, entry.revision), slot);
       const msg = `The MCP server "${target.serverName}" couldn't run "${target.toolName}": ${err instanceof Error ? err.message : String(err)}`;
       this.emitServerEvent({
         entryId: entry.id,
@@ -1152,11 +1176,11 @@ export class McpRouterService {
   }
 
   async prune(): Promise<void> {
+    if (!this.#pool.size) return;
     const cfg = this.#repo.librarySettings().mcpRouter;
     const now = this.#now();
-    const entries = new Map(this.#repo.library().map((e) => [e.id, e]));
     for (const [key, slot] of this.#pool) {
-      const entry = entries.get(slot.entryId);
+      const entry = this.#repo.libraryEntry(slot.entryId);
       let activeRevision = false;
       if (cfg.enabled && entry && !entry.disabled && entry.resource.kind === "mcp") {
         if (entry.revision === slot.revision && (entry.resource.server.routerPolicy ?? "shared") !== "direct") {
@@ -1171,10 +1195,7 @@ export class McpRouterService {
         }
       }
       const stale = !activeRevision || now - slot.lastUsedAt > IDLE_MS;
-      if (stale) {
-        this.#pool.delete(key);
-        await slot.conn?.close().catch(() => undefined);
-      }
+      if (stale) await this.#removeBackend(key, slot);
     }
   }
 
@@ -1196,7 +1217,7 @@ export class McpRouterService {
   }
 
   async closeAll(): Promise<void> {
-    clearInterval(this.#pruneTimer);
+    this.#stopPruning();
     this.#serverEventListeners.clear();
     const slots = [...this.#pool.values()];
     this.#pool.clear();

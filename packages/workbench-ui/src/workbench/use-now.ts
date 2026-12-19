@@ -76,6 +76,30 @@ export function useWindowInactive(): boolean {
   return useSyncExternalStore(subscribeWindowInactive, readWindowInactive, () => false);
 }
 
+function subscribeStreamVisibility(listener: () => void): () => void {
+  const unsubscribePage = subscribePageHidden(listener);
+  const unsubscribeWindow = subscribeWindowInactive(listener);
+  return () => {
+    unsubscribePage();
+    unsubscribeWindow();
+  };
+}
+
+const skipVisibility = () => () => {};
+const visible = () => false;
+const readStreamHidden = () => readPageHidden() || readWindowInactive();
+
+export function useStreamHidden(active = true): boolean {
+  const tabHidden = useTabHidden();
+  const observe = active && !tabHidden;
+  const hidden = useSyncExternalStore(
+    observe ? subscribeStreamVisibility : skipVisibility,
+    observe ? readStreamHidden : visible,
+    visible,
+  );
+  return active && (tabHidden || hidden);
+}
+
 /**
  * Share elapsed-time ticks across visible views at the same cadence.
  * Automatically stops background timers whenever the enclosing tab OR the OS window is hidden,

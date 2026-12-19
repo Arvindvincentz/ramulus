@@ -34,6 +34,7 @@ import {
   type ThreadMeta,
   ThreadView,
 } from "./Thread.tsx";
+import { setWindowInactive } from "./use-now.ts";
 import { clearScrollMemoryForTests, useLiveArrivals, useThreadArrivals, useThreadScroll } from "./use-thread-scroll.ts";
 
 it("suspends layout and row subscriptions in a kept-alive tab and reads the current delta on reveal", () => {
@@ -90,11 +91,27 @@ it("suspends layout and row subscriptions in a kept-alive tab and reads the curr
     ui.rerender(view(false));
     expect(listeners.size).toBe(2);
     expect(ui.getByText("99")).toBeTruthy();
+    act(() => setWindowInactive(true));
+    expect(listeners.size).toBe(1);
+    live = { ...item, text: "latest" };
+    current = { ...current, items: [live] };
+    act(() => {
+      for (const listener of listeners) listener();
+    });
+    expect(ui.getByText("99")).toBeTruthy();
+    act(() => setWindowInactive(false));
+    expect(listeners.size).toBe(2);
+    expect(ui.getByText("latest")).toBeTruthy();
     ui.rerender(view(false, false));
     expect(listeners.size).toBe(1);
     expect(ui.getByText("first")).toBeTruthy();
+    const settledRenders = renders;
+    act(() => setWindowInactive(true));
+    act(() => setWindowInactive(false));
+    expect(renders).toBe(settledRenders);
   } finally {
     ui.unmount();
+    setWindowInactive(false);
     store.dispose?.();
     client.dispose();
   }

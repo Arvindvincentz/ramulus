@@ -2,10 +2,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHostClient } from "@ramulus/client";
-import { Snapshot } from "@ramulus/core";
+import { type LibraryEntry, Snapshot } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configuredDirectRoutes } from "./connections/relay-runtime.ts";
 import { createHost, type HostInstance } from "./host.ts";
+import { watchLinkedInstructions } from "./runtime/linked-instructions.ts";
 import { HostHealthRegistry, installProcessGuards } from "./runtime/resilience.ts";
 import { SecretVault } from "./security/vault.ts";
 import { createApp } from "./server.ts";
@@ -55,6 +56,81 @@ function makeIsolatedHost(options?: { root?: string; dataDir?: string; home?: st
 }
 
 describe("Host fault tolerance and self-healing", () => {
+  it("only polls linked instructions while native sync has active files", async () => {
+    const { host, root } = makeIsolatedHost();
+    cleanups.push(async () => {
+      await host.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const linkedFile = join(root, "instructions.md");
+    writeFileSync(linkedFile, "initial");
+    const entry: LibraryEntry = {
+      id: "linked",
+      createdAt: Date.now(),
+      revision: 1,
+      targets: [],
+      resource: { kind: "instruction", name: "Linked", text: "initial", order: 1, linkedFile },
+    };
+    const settings = host.repo.librarySettings();
+    const setEnabled = (enabled: boolean) =>
+      host.repo.write(() =>
+        host.repo.saveLibrarySettings({ ...settings, nativeSync: { ...settings.nativeSync, enabled } }),
+      );
+    const sync = vi.fn();
+    const library = vi.spyOn(host.repo, "library");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const stop = watchLinkedInstructions(host.repo, host.health, sync);
+    try {
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(library).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+      host.repo.write(() => host.repo.saveLibraryEntry(entry));
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+      expect(sync).not.toHaveBeenCalled();
+      writeFileSync(linkedFile, "modified externally");
+      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.waitFor(() => expect(sync).toHaveBeenCalledOnce());
+      expect(library).toHaveBeenCalledTimes(2);
+      setEnabled(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vi.getTimerCount()).toBe(0);
+      setEnabled(true);
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+      host.repo.write(() => host.repo.deleteLibraryEntry(entry.id));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(sync).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      library.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores health probes and unauthenticated traffic but wakes sampling for authenticated work", async () => {
+    const { host, root, app, client } = makeIsolatedHost();
+    cleanups.push(async () => {
+      await host.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const headers = { authorization: `Ramulus-Host ${host.token}` };
+    const loopback = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+    const activity = vi.spyOn(host.eventLoopMonitor, "noteActivity");
+    expect((await app.request("/api/health", { headers }, loopback)).status).toBe(200);
+    expect((await app.request("/api/runtime/telemetry", {}, loopback)).status).toBe(401);
+    expect(activity).not.toHaveBeenCalled();
+    await client.snapshot();
+    expect(activity).toHaveBeenCalled();
+    host.eventLoopMonitor.reset();
+    const response = await app.request("/api/runtime/telemetry", { headers }, loopback);
+    expect(response.status).toBe(200);
+    const { sample } = await response.json();
+    expect(sample.eventLoop.enabled).toBe(true);
+    expect(sample.eventLoop.sampleCount).toBeGreaterThan(0);
+  });
+
   it("releases a stalled SSE writer without interrupting a healthy reader", async () => {
     const { host, root, app, client } = makeIsolatedHost();
     cleanups.push(async () => {

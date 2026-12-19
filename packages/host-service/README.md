@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+For a disposable `createLocalHostControl(...).bootstrap()` trial, pass `RAMULUS_LOCAL_PREVIEW=1` in the control environment and use a dedicated home and port. A newly started supervisor follows the launching process and drains its Host when that process exits. For a multi-step trial, set `RAMULUS_SUPERVISOR_WATCH_PARENT_PID` to the long-lived runner's PID. Set it to `0` only when the trial manages its own teardown. Existing services retain their original lifetime.
+
+The PTY and Agent Holder protocols support an optional `idle` notice after the last retained resource has been released for five minutes by default. A connected client with no pending requests detaches and the Holder checks again before exiting. Older clients can ignore the notice. Older Holders keep their existing lifetime.
+
 Shell discovery also checks `.kilo/bin`, `.factory/bin` and `.minimax-code/bin` under the user home. The service imports Kilo configuration paths and MiniMax data directory and profile selectors. Gateway and Factory credentials stay in the Host's launch environment for the selected Agent.
 
 For [Web maintenance](../../docs/en/architecture/host-continuity.md#web-host-maintenance), the managed child forwards typed requests over its existing private IPC channel. The supervisor holds reviews in memory for 90 seconds. It checks the live child’s authorization before dispatch, rechecks it during idle waits and records up to 50 maintenance receipts in its journal. A new supervisor will not resume an interrupted wait. A confirmed handoff keeps the same operation ID.

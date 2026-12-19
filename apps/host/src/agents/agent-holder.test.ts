@@ -14,6 +14,44 @@ describe("Phase 2 Agent Process Relay (agent-holder-daemon)", () => {
     }
   });
 
+  it("protects retained replay, then retires an empty connected holder and reconnects", async () => {
+    const serviceDir = mkdtempSync(join(tmpdir(), "ramulus-agent-idle-"));
+    const onDisconnect = vi.fn();
+    const client = new AgentHolderClient({
+      serviceDir,
+      hostId: "idle",
+      dataEpoch: "epoch",
+      instanceId: "first",
+      idleExitMs: 300,
+      onDisconnect,
+    });
+    cleanups.push(async () => {
+      await client.shutdownDaemon();
+      rmSync(serviceDir, { recursive: true, force: true });
+    });
+    const child = {
+      id: "child",
+      agentId: "agent",
+      executor: "claude",
+      command: process.execPath,
+      args: ["-e", "console.log('retained')"],
+      cwd: serviceDir,
+      env: {},
+    };
+    const [alreadyRunning] = await Promise.all([client.connectIfRunning(), client.spawn(child)]);
+    expect(alreadyRunning).toBe(false);
+    const pid = (await client.ping()).holderPid;
+    await vi.waitFor(async () => expect((await client.list())[0]?.running).toBe(false), { timeout: 5_000 });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect((await client.ping()).totalCount).toBe(1);
+    await client.kill("child");
+    await vi.waitFor(() => expect(client.isConnected()).toBe(false), { timeout: 5_000 });
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
+    expect(onDisconnect).not.toHaveBeenCalled();
+    await client.spawn({ ...child, id: "next" });
+    expect((await client.ping()).holderPid).not.toBe(pid);
+  }, 15_000);
+
   it("keeps a live NDJSON agent child process alive across Host detach/reattach and replays open items whole from keepFrom", async () => {
     const serviceDir = mkdtempSync(join(tmpdir(), "ramulus-agent-holder-"));
     cleanups.push(() => rmSync(serviceDir, { recursive: true, force: true }));

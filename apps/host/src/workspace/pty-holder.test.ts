@@ -303,6 +303,35 @@ describe("PTY Execution Holder", () => {
     expect(check.code).toBe("runtime.pty_holder.fallback");
   }, 15_000);
 
+  it("releases an empty attached Holder and starts a new one on the next terminal", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ramulus-pty-attached-"));
+    const terminals = new Terminals({
+      holder: {
+        serviceDir: join(root, "host-service"),
+        hostId: "host-idle",
+        dataEpoch: "epoch-idle",
+        instanceId: "inst-idle",
+        idleExitMs: 300,
+      },
+    });
+    cleanups.push(async () => {
+      await terminals.closeAll({ killHolder: true });
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    const first = await terminals.create("workspace", root, { cols: 80, rows: 24 });
+    const originalPid = terminals.holderStatus().holderPid!;
+    expect(originalPid).toBeGreaterThan(1);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(terminals.holderStatus().connected).toBe(true);
+    terminals.close(first.id);
+    await waitFor(() => !isPidAlive(originalPid));
+    expect(terminals.holderStatus()).toMatchObject({ connected: false, mode: "holder", fallbackReason: null });
+    await terminals.create("workspace", root, { cols: 80, rows: 24 });
+    expect(terminals.holderStatus()).toMatchObject({ connected: true, mode: "holder" });
+    expect(terminals.holderStatus().holderPid).not.toBe(originalPid);
+  }, 15_000);
+
   it("exits the detached Holder daemon automatically after idle timeout with zero retained terminals", async () => {
     const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "ramulus-holder-idle-"));
     const serviceDir = join(root, "host-service");

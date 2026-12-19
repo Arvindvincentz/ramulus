@@ -1471,6 +1471,67 @@ describe("Companion v2.0 Concurrency, Recovery, Anti-Storm & Cascade Cleanup Reg
     );
   });
 
+  async function setupQuietDigest(label: string) {
+    const { host, cmd } = await setupHost(label, { now: () => Date.now() });
+    const companionId = host.snapshot().primaryCompanionId!;
+    const saved = await cmd("companion.trigger.upsert", {
+      companionId,
+      trigger: {
+        slug: "overnight",
+        title: "Overnight",
+        source: { type: "mcp", serverName: "mail", eventKind: "msg", libraryEntryId: null },
+        fields: ["subject"],
+        enabled: true,
+        debounceMs: 0,
+        quietHoursPolicy: "defer_digest",
+      },
+    });
+    const trigger = host.repo.companionTrigger(saved.result!.triggerId!)!;
+    const dispatch = () => host.companion.triggers.dispatchPipeline(trigger, { subject: "Digest" }, { skipAuth: true });
+    const digests = () => host.repo.companionTurns(companionId).filter((turn) => turn.inputPreview.includes("Digest"));
+    return { host, cmd, companionId, dispatch, digests };
+  }
+
+  it("checks a deferred digest only at minute boundaries overnight and delivers it once", async () => {
+    const { host, dispatch, digests } = await setupQuietDigest("quiet-overnight");
+    const reads = vi.spyOn(host.companion.defaults, "get");
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 5, 0, 0, 15) });
+    try {
+      expect((await dispatch()).outcome).toBe("quiet_deferred");
+      reads.mockClear();
+      vi.advanceTimersByTime(8 * 60 * 60_000 - 15_001);
+      expect(reads.mock.calls.length).toBeLessThanOrEqual(479);
+      expect(digests()).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(digests()).toHaveLength(1);
+    } finally {
+      reads.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for manual quiet mode changes without polling and reacts to updated defaults", async () => {
+    const { host, cmd, companionId, dispatch, digests } = await setupQuietDigest("quiet-toggle");
+    await cmd("companion.configure", { companionId, patch: { quiet: true } });
+    const reads = vi.spyOn(host.companion.defaults, "get");
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 5, 0) });
+    try {
+      expect((await dispatch()).outcome).toBe("quiet_deferred");
+      reads.mockClear();
+      vi.advanceTimersByTime(24 * 60 * 60_000);
+      expect(reads).not.toHaveBeenCalled();
+      await cmd("companion.configure", { companionId, patch: { quiet: false } });
+      vi.advanceTimersByTime(1);
+      expect(digests()).toHaveLength(0);
+      await cmd("companion.defaults.update", { patch: { quietHours: { enabled: false } } });
+      vi.advanceTimersByTime(1);
+      expect(digests()).toHaveLength(1);
+    } finally {
+      reads.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("4d-bug. [REGRESSION] debounceMs must coalesce rapid non-filesystem trigger bursts before dispatching", async () => {
     const adapter = createControlledAdapter("claude");
     const { host, cmd } = await setupHost("triggers-debounce", { adapters: [adapter] });

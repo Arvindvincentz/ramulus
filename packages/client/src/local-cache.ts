@@ -266,6 +266,7 @@ const COMPANION_ALL_STORES = [
 ] as const;
 const MAX_CACHED_CONVERSATIONS = 12;
 const MAX_RAM_CACHED_CONVERSATIONS = 8;
+const MAX_RAM_CACHED_CONVERSATION_BYTES = 8 * 1024 * 1024;
 const MAX_CONV_RECORD_BYTES = 2 * 1024 * 1024;
 const MAX_CACHED_TREES = 32;
 const MAX_CACHED_KNOWLEDGE = 64;
@@ -892,12 +893,18 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
     }
   }
 
-  function trimConvMem() {
-    if (convMem.size <= MAX_RAM_CACHED_CONVERSATIONS) return;
-    const sorted = [...convMem.entries()].sort((a, b) => a[1].lastAccess - b[1].lastAccess);
-    for (const [k] of sorted.slice(0, convMem.size - MAX_RAM_CACHED_CONVERSATIONS)) {
-      convMem.delete(k);
-      convIdbTouchedAt.delete(k);
+  function trimConvMem(keepKey: string) {
+    if (convMem.size <= 1) return;
+    let bytes = 0;
+    for (const entry of convMem.values()) bytes += estimateRecordBytes(entry);
+    if (convMem.size <= MAX_RAM_CACHED_CONVERSATIONS && bytes <= MAX_RAM_CACHED_CONVERSATION_BYTES) return;
+    const sorted = [...convMem.values()].sort((left, right) => left.lastAccess - right.lastAccess);
+    for (const entry of sorted) {
+      if (convMem.size <= MAX_RAM_CACHED_CONVERSATIONS && bytes <= MAX_RAM_CACHED_CONVERSATION_BYTES) break;
+      if (entry.key === keepKey) continue;
+      convMem.delete(entry.key);
+      convIdbTouchedAt.delete(entry.key);
+      bytes -= estimateRecordBytes(entry);
     }
   }
 
@@ -1036,7 +1043,7 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
             : 0;
         const entry = { ...record, key, lastAccess: now };
         convMem.set(key, entry);
-        trimConvMem();
+        trimConvMem(key);
         convIdbTouchedAt.set(key, prevLastAccess || now);
         if (prevLastAccess > 0 && now - prevLastAccess >= CONV_TOUCH_MIN_INTERVAL_MS) {
           touchConversationInIdb(db, entry);
@@ -1054,7 +1061,7 @@ export function createClientCacheStorage(options?: { disableIdb?: boolean }): Cl
       const bounded = boundConversationRecord(record);
       const full = { ...bounded, scope: scopeKey, cachedAt: now, key, lastAccess: now, _v: 2 as const };
       convMem.set(key, full);
-      trimConvMem();
+      trimConvMem(key);
       const db = await getConvDb();
       if (!db) return;
       try {

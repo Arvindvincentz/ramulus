@@ -10,7 +10,7 @@ import {
   resolveSupervisorRuntime,
 } from "./client.ts";
 import { parseSupervisorHomeFromArgs } from "./diagnostics.ts";
-import { stripEphemeralDesktopEnv } from "./private-state.ts";
+import { localConfig, stripEphemeralDesktopEnv } from "./private-state.ts";
 
 const tempDirs: string[] = [];
 
@@ -181,6 +181,19 @@ describe("resolveSupervisorEntryPath", () => {
 });
 
 describe("ephemeral Desktop env helpers", () => {
+  it("ties direct previews to their launcher without inferring ownership from a custom home or port", () => {
+    const home = makeTempDir("ramulus-custom-home-");
+    const env = { RAMULUS_HOME: home, RAMULUS_HOST_URL: "http://127.0.0.1:12345" };
+    const preview = { ...env, RAMULUS_LOCAL_PREVIEW: "1" };
+    const owner = (setup: NodeJS.ProcessEnv) => localConfig("main.mjs", setup).watchParentPid;
+    expect(owner(env)).toBeUndefined();
+    expect(owner(preview)).toBe(process.pid);
+    expect(owner({ ...preview, RAMULUS_SUPERVISOR_WATCH_PARENT_PID: " 123 " })).toBe(123);
+    expect(owner({ ...preview, RAMULUS_SUPERVISOR_WATCH_PARENT_PID: "0" })).toBeUndefined();
+    expect(owner({ ...env, VITEST: "true" })).toBe(process.pid);
+    expect(owner({ ...env, VITEST: "true", RAMULUS_SUPERVISOR_DETACH_IN_TEST: "1" })).toBeUndefined();
+  });
+
   it("strips ephemeral Desktop process env vars while preserving durable service env", () => {
     const cleaned = stripEphemeralDesktopEnv({
       RAMULUS_HOME: "/tmp/home",
@@ -188,6 +201,7 @@ describe("ephemeral Desktop env helpers", () => {
       RAMULUS_DESKTOP_BROWSER_BRIDGE_URL: "http://127.0.0.1:49155",
       RAMULUS_DESKTOP_BROWSER_BRIDGE_TOKEN: "stale-secret",
       RAMULUS_COMPUTER_OWNER_PID: "12345",
+      RAMULUS_SUPERVISOR_WATCH_PARENT_PID: "12345",
       RAMULUS_COMPUTER_SOCKET: "/tmp/home/desktop/computer.sock",
     });
     expect(cleaned).toEqual({

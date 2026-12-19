@@ -6,6 +6,8 @@ Inspect `pnpm verify:remote collect <id> --media` first. Use these local fallbac
 
 Use `pnpm accept:env` as the default harness for **~85–90% of acceptance runs** (isolated test-port Host + Dev-mode H5 with Vite HMR, loopback-authenticated HTTP/SSE/WebSocket proxy, `/fixtures.html`, seeded Git workspace, `inner-ramulus` CLI shim, and auto-TTL cleanup watchdog).
 
+For a direct `createLocalHostControl(...).bootstrap()` trial, pass `RAMULUS_LOCAL_PREVIEW=1` in the control environment with a task-owned home and port. When a short-lived setup script starts a multi-step trial, pass the long-lived task runner's PID as `RAMULUS_SUPERVISOR_WATCH_PARENT_PID`. Verify that the owned supervisor and Host exit after teardown. A quiet socket or an old start time alone cannot establish ownership.
+
 ### Outer driver vs. inner SUT boundary
 
 When running inside a Ramulus Agent session (`RAMULUS_AGENT_TOKEN` is set), keep the two CLIs strictly separate:

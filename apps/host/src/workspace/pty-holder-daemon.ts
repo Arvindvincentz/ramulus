@@ -30,6 +30,7 @@ import {
 } from "@ramulus/host-service/pty-holder";
 import { EXITED_TERMINAL_TTL_MS, TerminalScrollback } from "@ramulus/host-service/pty-vt";
 import type { IPty } from "node-pty";
+import { createHolderIdleTimer } from "../runtime/holder-idle.ts";
 
 const require = createRequire(import.meta.url);
 const MAX_HELD_TERMINALS = 32;
@@ -129,7 +130,6 @@ export async function startPtyHolderDaemon(options: PtyHolderDaemonOptions): Pro
   let activeClient: Socket | null = null;
   let clientSubscribed = false;
   let closed = false;
-  let idleTimer: NodeJS.Timeout | null = null;
 
   function activeCount(): number {
     let count = 0;
@@ -139,26 +139,20 @@ export async function startPtyHolderDaemon(options: PtyHolderDaemonOptions): Pro
     return count;
   }
 
-  function clearIdleTimer(): void {
-    if (idleTimer !== null) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
-    }
-  }
-
-  function refreshIdleTimer(): void {
-    clearIdleTimer();
-    if (closed || idleExitMs <= 0) return;
-    if (terms.size > 0 || (activeClient !== null && !activeClient.destroyed)) return;
-    idleTimer = setTimeout(() => {
-      idleTimer = null;
-      if (closed || terms.size > 0 || (activeClient !== null && !activeClient.destroyed)) return;
+  const { clearIdleTimer, refreshIdleTimer, onClientDetached } = createHolderIdleTimer({
+    idleExitMs,
+    empty: () => !closed && terms.size === 0 && closing.size === 0,
+    requestDetach: () => {
+      if (!activeClient || activeClient.destroyed) return false;
+      writeFrame(activeClient, { type: "idle" });
+      return true;
+    },
+    exit: () => {
       void shutdownDaemon({ killAll: false }).finally(() => {
         options.onIdleExit?.();
       });
-    }, idleExitMs);
-    idleTimer.unref?.();
-  }
+    },
+  });
 
   function snapshotOf(term: HeldTerminal): HolderTerminalSnapshot {
     flushPendingOutput(term);
@@ -644,6 +638,10 @@ export async function startPtyHolderDaemon(options: PtyHolderDaemonOptions): Pro
     });
 
     const processLine = async (line: string) => {
+      if (closed) {
+        socket.destroy();
+        return;
+      }
       if (!line) return;
       let msg: PtyHolderClientMessage;
       try {
@@ -700,7 +698,7 @@ export async function startPtyHolderDaemon(options: PtyHolderDaemonOptions): Pro
         }
         activeClient = socket;
         clientSubscribed = false;
-        clearIdleTimer();
+        refreshIdleTimer();
 
         const serverProof = computePtyHolderServerProof(options.keyHex, {
           protocolVersion: PTY_HOLDER_PROTOCOL_VERSION,
@@ -763,7 +761,7 @@ export async function startPtyHolderDaemon(options: PtyHolderDaemonOptions): Pro
             }
           }
         }
-        refreshIdleTimer();
+        onClientDetached();
       }
     };
     socket.once("close", onDisconnect);

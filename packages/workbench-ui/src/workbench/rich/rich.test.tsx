@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostProvider } from "../../host.tsx";
 import { I18nProvider } from "../../i18n.tsx";
 import { Markdown, sanitizeMarkdownHtml, stabilizeStreamingMarkdown } from "../../markdown.tsx";
-import { ShellContext } from "../../shell/context.ts";
+import { ShellContext, TabVisibilityContext } from "../../shell/context.ts";
 import { DebouncedMaterialsWriter, loadPersistedMaterials } from "../../state/draft-store.ts";
 import { OverlayProvider } from "../../ui/overlays.tsx";
 import { useViewportZoomPan, type ViewportTransform } from "../../ui/use-viewport-zoom-pan.ts";
@@ -861,6 +861,46 @@ describe("Step 6 rich rendering primitives", () => {
       expect(workbenchKeydown).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("keydown", workbenchKeydown);
+    }
+  });
+
+  it("keeps blank lines, the final newline and the fold boundary in large historical code", () => {
+    const code = `one\n\nthree\n${"long line\n".repeat(8000)}`;
+    const { container } = render(wrap(<CodeBlock code={code} foldVisible={3} />));
+    const body = container.querySelector("code")!;
+    const toggle = container.querySelector(".rich-fold-btn")!;
+    expect(body.textContent).toBe("one\n\nthree");
+    fireEvent.click(toggle);
+    expect(body.textContent).toBe(code);
+    fireEvent.click(toggle);
+    expect(body.textContent).toBe("one\n\nthree");
+  });
+
+  it("releases hidden incremental parsers and resumes with the latest text", async () => {
+    const update = vi.spyOn(StreamingCodeHighlighter.prototype, "update");
+    const view = (hidden: boolean, code: string) =>
+      wrap(
+        <TabVisibilityContext.Provider value={hidden}>
+          <CodeBlock code={code} lang="ts" streaming />
+        </TabVisibilityContext.Provider>,
+      );
+    try {
+      const { container, rerender } = render(view(false, "const first = 1"));
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      const firstParser = update.mock.contexts[0];
+      rerender(view(true, "const hidden = 2"));
+      rerender(view(true, "const latest = 3"));
+      expect(update).toHaveBeenCalledTimes(1);
+      rerender(view(false, "const latest = 3"));
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(update.mock.contexts[1]).not.toBe(firstParser);
+      expect(container.querySelector("code")?.textContent).toBe("const latest = 3");
+      const huge = "x".repeat(64_001);
+      rerender(view(false, huge));
+      expect(container.querySelector("code")?.textContent).toBe(huge);
+      expect(container.querySelector(".rich-code-chunk")).toBeNull();
+    } finally {
+      update.mockRestore();
     }
   });
 

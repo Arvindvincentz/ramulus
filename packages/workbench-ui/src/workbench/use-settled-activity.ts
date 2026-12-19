@@ -3,9 +3,8 @@
 // so every flip would remount the label and swap the icon. This hook holds each settled phase for a short
 // dwell and lets brief idle gaps keep the previous phase, while attention states switch immediately.
 import { useEffect, useRef, useState } from "react";
-import { useTabHidden } from "../shell/context.ts";
 import type { Activity } from "./model/entries.ts";
-import { usePageHidden } from "./use-now.ts";
+import { useStreamHidden } from "./use-now.ts";
 
 /** Minimum time a settled phase stays on screen before a newer phase replaces it. */
 export const LIVE_MIN_DWELL_MS = 700;
@@ -59,9 +58,7 @@ interface Settled {
 
 /** Returns the activity to display for a live turn: the latest phase, debounced for calm transitions. */
 export function useSettledActivity(target: Activity): Activity {
-  const tabHidden = useTabHidden();
-  const pageHidden = usePageHidden();
-  const hidden = tabHidden || pageHidden;
+  const hidden = useStreamHidden();
   const wasHidden = useRef(hidden);
   const [settled, setSettled] = useState<Settled>(() => ({ activity: target, since: Date.now() }));
   const latest = useRef(target);

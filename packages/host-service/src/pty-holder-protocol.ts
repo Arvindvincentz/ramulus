@@ -183,6 +183,7 @@ export interface HolderPingResult {
 }
 
 export type PtyHolderServerMessage =
+  | { readonly type: "idle" }
   | {
       readonly type: "challenge";
       readonly protocolVersion: number;

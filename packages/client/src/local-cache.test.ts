@@ -694,6 +694,51 @@ it("avoids scanning existing media rows on every under-budget insert", async () 
   }
 });
 
+it("bounds large single-turn tails by bytes on write and hydration without deleting history", async () => {
+  const fake = createFakeIndexedDb();
+  vi.stubGlobal("indexedDB", fake.indexedDB);
+  const scope = { hostId: "host", grantId: "grant", dataEpoch: "epoch" };
+  const cache = createClientCacheStorage();
+  const clock = vi.spyOn(Date, "now");
+  const start = Date.now();
+  try {
+    for (const [index, agentId] of ["one", "two", "three"].entries()) {
+      clock.mockReturnValue(start + index);
+      if (agentId === "three") {
+        expect(cache.peekConversation(scope, "one")?.seq).toBe(1);
+      }
+      await cache.putConversation(scope, {
+        agentId,
+        turns: [{ id: "turn", agentId, index: 1, status: "completed", startedAt: 1, endedAt: 2, message: null }],
+        items: [
+          {
+            id: "msg",
+            agentId,
+            turnId: "turn",
+            order: 1,
+            createdAt: 1,
+            kind: "agent_message",
+            text: agentId[0]!.repeat(1_500_000),
+            streaming: false,
+          },
+        ],
+        hasMore: false,
+        oldestTurnIndex: 1,
+        seq: index + 1,
+      });
+    }
+    expect(cache.peekConversation(scope, "two")).toBeNull();
+    expect(cache.peekConversation(scope, "three")?.seq).toBe(3);
+    clock.mockReturnValue(start + 3);
+    expect((await cache.getConversation(scope, "two"))?.seq).toBe(2);
+    expect(cache.peekConversation(scope, "one")).toBeNull();
+    expect(cache.peekConversation(scope, "two")?.items).toHaveLength(1);
+    expect(cache.peekConversation({ ...scope, grantId: "other" }, "two")).toBeNull();
+  } finally {
+    cache.close();
+  }
+});
+
 it("hydrates _v:2 cached conversations via fast path and self-heals corrupt rows via Zod fallback", async () => {
   const fake = createFakeIndexedDb();
   vi.stubGlobal("indexedDB", fake.indexedDB);

@@ -5,6 +5,7 @@ import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { copyClientText } from "../../platform-io.ts";
 import type { StreamingCodeHighlighter } from "../preview/source-highlight.ts";
+import { useStreamHidden } from "../use-now.ts";
 import { LruCache } from "./lru.ts";
 
 const highlightCache = new LruCache<string, readonly string[]>(
@@ -72,6 +73,7 @@ export const CodeBlock = memo(function CodeBlock({
   const t = useT();
   const { lang, label, filename } = useMemo(() => parseCodeFenceMeta(langRaw), [langRaw]);
   const [wrap, setWrap] = useState(false);
+  const streamHidden = useStreamHidden(streaming);
   const wasStreamingRef = useRef(streaming);
   if (streaming) wasStreamingRef.current = true;
   // null = follow default: blocks mounted already-settled (>foldThreshold lines) start collapsed;
@@ -79,15 +81,23 @@ export const CodeBlock = memo(function CodeBlock({
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lines = useMemo(() => (streaming ? null : code.split("\n")), [code, streaming]);
-  const lineCount = lines ? lines.length : 0;
+  const { lineCount, foldEnd } = useMemo(() => {
+    if (streaming) return { lineCount: 0, foldEnd: code.length };
+    let count = 1;
+    let end = foldVisible === 0 ? 0 : code.length;
+    for (let newline = code.indexOf("\n"); newline >= 0; newline = code.indexOf("\n", newline + 1)) {
+      if (count === foldVisible) end = newline;
+      count++;
+    }
+    return { lineCount: count, foldEnd: end };
+  }, [code, foldVisible, streaming]);
   const foldable = !streaming && lineCount > foldThreshold;
   const expanded = expandedOverride ?? wasStreamingRef.current;
-  const shownCode = foldable && !expanded && lines ? lines.slice(0, foldVisible).join("\n") : code;
-  const shownKey = `${lang}\0${shownCode}`;
+  const shownCode = foldable && !expanded ? code.slice(0, foldEnd) : code;
+  const shownKey = lang && shownCode.length <= 64_000 ? `${lang}\0${shownCode}` : "";
   const [highlighted, setHighlighted] = useState<{ key: string; code: string; chunks: readonly string[] } | null>(
     () => {
-      if (streaming || !lang) return null;
+      if (streaming || !shownKey) return null;
       const cached = highlightCache.get(shownKey);
       return cached !== undefined ? { key: shownKey, code: shownCode, chunks: cached } : null;
     },
@@ -98,8 +108,8 @@ export const CodeBlock = memo(function CodeBlock({
   const reqSeqRef = useRef(0);
   const appliedSeqRef = useRef(0);
   const streamHighlighterRef = useRef<StreamingCodeHighlighter | null>(null);
-  const latestRef = useRef({ code, lang, shownCode, shownKey, streaming });
-  latestRef.current = { code, lang, shownCode, shownKey, streaming };
+  const latestRef = useRef({ lang, shownCode, shownKey, streaming });
+  latestRef.current = { lang, shownCode, shownKey, streaming };
 
   const clearThrottleTimer = useCallback(() => {
     if (throttleTimerRef.current !== null) {
@@ -110,13 +120,6 @@ export const CodeBlock = memo(function CodeBlock({
 
   const runHighlight = useCallback(() => {
     const target = latestRef.current;
-    if (!target.lang) {
-      streamHighlighterRef.current = null;
-      reqSeqRef.current++;
-      appliedSeqRef.current = reqSeqRef.current;
-      if (mountedRef.current) setHighlighted(null);
-      return;
-    }
     if (!target.streaming) {
       const cached = highlightCache.get(target.shownKey);
       if (cached !== undefined) {
@@ -160,10 +163,6 @@ export const CodeBlock = memo(function CodeBlock({
 
     const existing = streamHighlighterRef.current;
     if (existing && existing.lang === snapLang) {
-      if (snapCode.length > 64_000) {
-        applyChunks(null, false);
-        return;
-      }
       const chunks = existing.update(snapCode, {
         full: !snapStreaming,
         timeoutMs: snapStreaming ? STREAM_PARSE_BUDGET_MS : 250,
@@ -180,7 +179,7 @@ export const CodeBlock = memo(function CodeBlock({
           if (!mountedRef.current || seq < appliedSeqRef.current) return;
           const cur = latestRef.current;
           if (snapLang !== cur.lang) return;
-          if (!support || cur.shownCode.length > 64_000) {
+          if (!support || !cur.shownKey) {
             applyChunks(null, false);
             return;
           }
@@ -219,22 +218,17 @@ export const CodeBlock = memo(function CodeBlock({
   }, []);
 
   useEffect(() => {
-    if (!lang) {
+    if (!shownKey || streamHidden) {
       clearThrottleTimer();
+      streamHighlighterRef.current = null;
+      lastHighlightAtRef.current = 0;
       reqSeqRef.current++;
       appliedSeqRef.current = reqSeqRef.current;
-      setHighlighted(null);
+      if (!shownKey) setHighlighted(null);
       return;
     }
     if (!streaming) {
       clearThrottleTimer();
-      const cached = highlightCache.get(shownKey);
-      if (cached !== undefined) {
-        reqSeqRef.current++;
-        appliedSeqRef.current = reqSeqRef.current;
-        setHighlighted({ key: shownKey, code: shownCode, chunks: cached });
-        return;
-      }
       runHighlight();
       return;
     }
@@ -252,7 +246,7 @@ export const CodeBlock = memo(function CodeBlock({
         Math.max(0, 250 - elapsed),
       );
     }
-  }, [clearThrottleTimer, lang, runHighlight, shownCode, shownKey, streaming]);
+  }, [clearThrottleTimer, runHighlight, shownKey, streamHidden, streaming]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -287,15 +281,17 @@ export const CodeBlock = memo(function CodeBlock({
     shownCode.startsWith(highlighted.code);
   const activeChunks = exactHighlight || prefixHighlight ? highlighted.chunks : null;
   const unhighlightedTail = prefixHighlight ? shownCode.slice(highlighted.code.length) : "";
-  const activeChunkItems = useMemo(() => {
-    if (!activeChunks) return null;
-    const last = activeChunks.length - 1;
-    return activeChunks.map((html, pos) => ({
-      startLine: pos * HIGHLIGHT_CHUNK_LINES + 1,
-      html,
-      isLast: pos === last,
-    }));
+  const settledChunks = useMemo(() => {
+    if (!activeChunks) return [];
+    const elements = [];
+    let startLine = 1;
+    for (const html of activeChunks.slice(0, -1)) {
+      elements.push(<CodeChunk key={`L${startLine}`} html={html} tail="" />);
+      startLine += HIGHLIGHT_CHUNK_LINES;
+    }
+    return elements;
   }, [activeChunks]);
+  const lastChunk = activeChunks?.at(-1);
 
   return (
     <div
@@ -336,15 +332,16 @@ export const CodeBlock = memo(function CodeBlock({
       <div className="rich-code-body">
         <pre className="rich-code-pre">
           <code>
-            {activeChunkItems
-              ? activeChunkItems.map((chunk) => (
+            {lastChunk === undefined
+              ? shownCode
+              : [
+                  ...settledChunks,
                   <CodeChunk
-                    key={`L${chunk.startLine}`}
-                    html={chunk.html}
-                    tail={chunk.isLast ? unhighlightedTail : ""}
-                  />
-                ))
-              : shownCode}
+                    key={`L${settledChunks.length * HIGHLIGHT_CHUNK_LINES + 1}`}
+                    html={lastChunk}
+                    tail={unhighlightedTail}
+                  />,
+                ]}
           </code>
         </pre>
       </div>

@@ -770,10 +770,21 @@ export function hasClosingFence(rawBlock: string): boolean {
   return false;
 }
 
+interface StreamingBlockState {
+  source: string;
+  openFenceChar: "`" | "~" | null;
+  openFenceLen: number;
+  mathOpen: boolean;
+  bracketMathOpen: boolean;
+}
+
 /**
  * Stabilizes streaming Markdown and reports whether an open trailing code fence was synthetically closed.
  */
-export function stabilizeStreamingMarkdownWithMeta(src: string): {
+export function stabilizeStreamingMarkdownWithMeta(
+  src: string,
+  cursor?: { current: StreamingBlockState | null },
+): {
   text: string;
   syntheticFenceClosed: boolean;
 } {
@@ -781,12 +792,23 @@ export function stabilizeStreamingMarkdownWithMeta(src: string): {
   const out = src;
 
   // 1. Scan lines tracking exact CommonMark fence char & length AND display math (`$$` / `\[`) outside fences.
-  let openFenceChar: "`" | "~" | null = null;
-  let openFenceLen = 0;
-  let mathOpen = false;
-  let bracketMathOpen = false;
-  const lines = /`{3}|~{3}|\$\$|\\[[\]]/.test(out) ? out.split("\n") : [];
-  for (const line of lines) {
+  const prior = cursor?.current && out.startsWith(cursor.current.source) ? cursor.current : null;
+  let openFenceChar = prior?.openFenceChar ?? null;
+  let openFenceLen = prior?.openFenceLen ?? 0;
+  let mathOpen = prior?.mathOpen ?? false;
+  let bracketMathOpen = prior?.bracketMathOpen ?? false;
+  const rest = out.slice(prior?.source.length ?? 0);
+  const lines = openFenceChar || /`{3}|~{3}|\$\$|\\[[\]]/.test(rest) ? rest.split("\n") : [];
+  for (const [index, line] of lines.entries()) {
+    if (cursor && index === lines.length - 1) {
+      cursor.current = {
+        source: out.slice(0, out.length - line.length),
+        openFenceChar,
+        openFenceLen,
+        mathOpen,
+        bracketMathOpen,
+      };
+    }
     const trimmed = line.replace(/^[ \t]{0,3}/, "");
     if (openFenceChar) {
       const closeRe = openFenceChar === "`" ? /^(`{3,})[ \t]*$/ : /^(~{3,})[ \t]*$/;
@@ -2806,7 +2828,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const everStreamedRef = useRef(Boolean(props.streaming));
   if (props.streaming) everStreamedRef.current = true;
   if (everStreamedRef.current) return <StreamingMarkdownShell {...props} />;
-  return <MarkdownBody {...props} smoothed={props.text} effectiveStreaming={false} />;
+  return <MarkdownBody {...props} />;
 });
 
 function StreamingMarkdownShell(props: MarkdownProps) {
@@ -2815,13 +2837,12 @@ function StreamingMarkdownShell(props: MarkdownProps) {
   // Treat the short post-stream smooth-reveal drain as still streaming so fences/Mermaid/HTML/Math/Images
   // never flash broken half-typed markup or churn iframes/fetches while draining.
   const effectiveStreaming = streaming || smoothed !== props.text;
-  return <MarkdownBody {...props} smoothed={smoothed} effectiveStreaming={effectiveStreaming} />;
+  return <MarkdownBody {...props} text={smoothed} streaming={effectiveStreaming} />;
 }
 
 const MarkdownBody = memo(function MarkdownBody({
-  text,
-  smoothed,
-  effectiveStreaming,
+  text: smoothed,
+  streaming: effectiveStreaming = false,
   cls = "",
   animateInitial = false,
   renderVisualizations = false,
@@ -2840,7 +2861,7 @@ const MarkdownBody = memo(function MarkdownBody({
   onFillComposer,
   onSendComposer,
   onCopy,
-}: MarkdownProps & { smoothed: string; effectiveStreaming: boolean }) {
+}: MarkdownProps) {
   const lightbox = useImageLightbox();
   const shellApi = useContext(ShellContext);
   const t = useOptionalT();
@@ -2848,8 +2869,8 @@ const MarkdownBody = memo(function MarkdownBody({
     explicitEntityIndex !== undefined ? null : smoothed,
     explicitEntityIndex,
   );
-  void text;
   const prefix = useRef<MarkdownPrefix>({ source: "", blocks: [] });
+  const blockScan = useRef<StreamingBlockState | null>(null);
   const envelopeScanRef = useRef<{ source: string; hadEnvelope: boolean } | null>(null);
 
   const envelopeSplit = useMemo(() => {
@@ -2881,6 +2902,7 @@ const MarkdownBody = memo(function MarkdownBody({
   }, [smoothed]);
 
   const { blocks, links, linksKey, settled, tailFenceSyntheticallyClosed } = useMemo(() => {
+    if (!effectiveStreaming || envelopeSplit) blockScan.current = null;
     if (envelopeSplit) {
       prefix.current = { source: "", blocks: [] };
       return {
@@ -2899,11 +2921,11 @@ const MarkdownBody = memo(function MarkdownBody({
     } else {
       const settledPrefix = prefix.current.source;
       if (settledPrefix && smoothed.startsWith(settledPrefix)) {
-        const res = stabilizeStreamingMarkdownWithMeta(smoothed.slice(settledPrefix.length));
+        const res = stabilizeStreamingMarkdownWithMeta(smoothed.slice(settledPrefix.length), blockScan);
         visibleText = settledPrefix + res.text;
         syntheticFenceClosed = res.syntheticFenceClosed;
       } else {
-        const res = stabilizeStreamingMarkdownWithMeta(smoothed);
+        const res = stabilizeStreamingMarkdownWithMeta(smoothed, blockScan);
         visibleText = res.text;
         syntheticFenceClosed = res.syntheticFenceClosed;
       }

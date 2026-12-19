@@ -73,7 +73,8 @@
 :root:not([data-stage-glass="off"]):not([data-tier="mobile"]) .scroll-stage[data-scroll-top="true"] > .scroll {
   --scroll-mask-top: 22px;
 }
-.scroll-stage:is([data-scroll-top="true"], [data-scroll-bottom="true"]) > .scroll {
+.scroll-stage[data-scroll-bottom="true"] > .scroll,
+:root:not([data-stage-glass="off"]):not([data-tier="mobile"]) .scroll-stage[data-scroll-top="true"] > .scroll {
   --thread-mask: linear-gradient(
     to bottom,
     transparent 0,

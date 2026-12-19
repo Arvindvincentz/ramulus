@@ -196,6 +196,7 @@ export interface AgentHolderPingResult {
 }
 
 export type AgentHolderServerMessage =
+  | { readonly type: "idle" }
   | {
       readonly type: "challenge";
       readonly protocolVersion: number;

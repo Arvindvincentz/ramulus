@@ -1,6 +1,6 @@
 // Host composition: storage, vault, profiles, auth sessions, executors, built-in engine, runtime, terminals and access.
 
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -122,6 +122,7 @@ import {
   uninstallCliFromPath,
 } from "./runtime/cli-install.ts";
 import { EventLoopMonitor } from "./runtime/event-loop.ts";
+import { watchLinkedInstructions } from "./runtime/linked-instructions.ts";
 import { RuntimeManager, type RuntimeManagerOptions } from "./runtime/manager.ts";
 import { type MemoryPressureLevel, probeMemoryPressure } from "./runtime/memory-pressure.ts";
 import { formatHostError, HostHealthRegistry } from "./runtime/resilience.ts";
@@ -651,8 +652,13 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       });
     },
   });
+  const eventLoopMonitor = new EventLoopMonitor();
   const unsubscribeCacheSync = repo.subscribe((ev) => {
     switch (ev.type) {
+      case "companion.turn.upserted":
+      case "run.upserted":
+        eventLoopMonitor.noteActivity();
+        break;
       case "workspace.upserted":
         scopeCache.noteWorkspace(ev.workspace);
         if (ev.workspace.archived || ev.workspace.unavailable) {
@@ -684,6 +690,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         worktreeDiscoveryRef?.onTopologyMutated();
         break;
       case "agent.upserted":
+        if (ev.agent.state === "running") eventLoopMonitor.noteActivity();
         scopeCache.noteAgent(ev.agent);
         if (ev.agent.archived) slashCommandsRef?.forgetAgent(ev.agent.id);
         break;
@@ -1168,38 +1175,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     skillsSource.startUpdateScheduler(onLibraryChanged);
   }
 
-  // Lightweight 30s watcher for instructions with `linkedFile` so external edits auto-sync to native configs.
-  const linkedFileSignatures = new Map<string, string>();
-  const linkedFileWatcher = process.env.VITEST
+  const stopLinkedFileWatcher = process.env.VITEST
     ? null
-    : setInterval(() => {
-        health.runIsolated("timer", "linked_file_watcher", () => {
-          const settings = repo.librarySettings();
-          if (!settings.nativeSync.enabled) return;
-          let changed = false;
-          const activePaths = new Set<string>();
-          for (const entry of repo.library()) {
-            if (entry.disabled || entry.offHere || entry.resource.kind !== "instruction") continue;
-            const lf = entry.resource.linkedFile?.trim();
-            if (!lf) continue;
-            activePaths.add(lf);
-            try {
-              const st = statSync(lf);
-              const sig = `${st.size}:${Math.round(st.mtimeMs)}`;
-              const prev = linkedFileSignatures.get(lf);
-              if (prev !== undefined && prev !== sig) changed = true;
-              linkedFileSignatures.set(lf, sig);
-            } catch {
-              // file temporarily absent
-            }
-          }
-          for (const key of [...linkedFileSignatures.keys()]) {
-            if (!activePaths.has(key)) linkedFileSignatures.delete(key);
-          }
-          if (changed) nativeSync.scheduleSync("linked_file_changed");
-        });
-      }, 30_000);
-  linkedFileWatcher?.unref?.();
+    : watchLinkedInstructions(repo, health, () => nativeSync.scheduleSync("linked_file_changed"));
 
   const companionsDir = config.companionsDir;
   const usage = new UsageAnalyticsService({
@@ -2682,9 +2660,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
 
-  const eventLoopMonitor = new EventLoopMonitor();
-  eventLoopMonitor.start();
-
   const resourceTelemetry = new ResourceTelemetryCollector({
     collectGroups: (): readonly ProcessIdentityRef[] => {
       const refs: ProcessIdentityRef[] = [];
@@ -2704,11 +2679,20 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       }
       return refs;
     },
-    getEventLoop: () => eventLoopMonitor.snapshot(),
+    getEventLoop: () => {
+      eventLoopMonitor.noteActivity();
+      return eventLoopMonitor.snapshot();
+    },
     getGitLimiter: () => hostGitLimiter.getMetrics(),
     getWatcher: () => workspaceWatcher.getDiagnostics(),
     getMemoryPressure: () => probeMemoryPressure().catch(() => null),
   });
+  eventLoopMonitor.start(
+    () =>
+      resourceTelemetry.isSampling ||
+      runtime.hasInteractiveWork() ||
+      companion.dispatcher.getCapacityCounts().active > 0,
+  );
 
   return {
     config,
@@ -3200,7 +3184,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       }
       clearInterval(prune);
       clearInterval(memoryPressureTimer);
-      if (linkedFileWatcher) clearInterval(linkedFileWatcher);
+      stopLinkedFileWatcher?.();
       skillsSource.stop();
       libraryPlugins.stop();
       gitClones.cancelAll();

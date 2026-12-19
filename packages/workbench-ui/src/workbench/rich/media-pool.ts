@@ -5,7 +5,6 @@ interface PoolEntry {
   url: string;
   blob: Blob;
   refs: number;
-  timer?: ReturnType<typeof setTimeout>;
 }
 
 const GRACE_MS = 30_000;
@@ -13,9 +12,10 @@ const GRACE_MS = 30_000;
 class ObjectUrlPool {
   private readonly latest = new Map<string, PoolEntry>();
   private readonly leased = new Map<string, PoolEntry>();
-  private readonly idle = new Set<PoolEntry>();
+  private readonly idle = new Map<PoolEntry, number>();
   private readonly dropListeners = new Set<(url: string) => void>();
   private idleBytes = 0;
+  private expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
   onDrop(listener: (url: string) => void): () => void {
     this.dropListeners.add(listener);
@@ -36,11 +36,33 @@ class ObjectUrlPool {
     return entry?.blob === blob ? entry.url : null;
   }
 
+  isLeased(url: string): boolean {
+    return (this.leased.get(url)?.refs ?? 0) > 0;
+  }
+
   private removeIdle(entry: PoolEntry): void {
     if (!this.idle.delete(entry)) return;
     this.idleBytes -= entry.blob.size;
-    clearTimeout(entry.timer);
-    delete entry.timer;
+    if (!this.idle.size && this.expiryTimer !== undefined) {
+      clearTimeout(this.expiryTimer);
+      this.expiryTimer = undefined;
+    }
+  }
+
+  private scheduleExpiry(): void {
+    if (this.expiryTimer !== undefined) return;
+    const deadline = this.idle.values().next().value;
+    if (deadline === undefined) return;
+    const delay = Math.ceil(deadline - performance.now());
+    this.expiryTimer = setTimeout(() => {
+      this.expiryTimer = undefined;
+      const now = performance.now();
+      for (const [entry, expiresAt] of this.idle) {
+        if (expiresAt > now) break;
+        this.drop(entry);
+      }
+      this.scheduleExpiry();
+    }, delay);
   }
 
   private drop(entry: PoolEntry): void {
@@ -82,19 +104,19 @@ class ObjectUrlPool {
     if (!entry || entry.refs === 0) return;
     entry.refs--;
     if (entry.refs > 0) return;
-    if (this.latest.get(entry.key) !== entry) {
+    const compact = typeof window !== "undefined" && window.innerWidth < 720;
+    const maxBytes = (compact ? 16 : 48) * 1024 * 1024;
+    if (this.latest.get(entry.key) !== entry || entry.blob.size > maxBytes) {
       this.drop(entry);
       return;
     }
-    this.idle.add(entry);
+    this.idle.set(entry, performance.now() + GRACE_MS);
     this.idleBytes += entry.blob.size;
-    entry.timer = setTimeout(() => this.drop(entry), GRACE_MS);
-    const compact = typeof window !== "undefined" && window.innerWidth < 720;
-    const maxBytes = (compact ? 16 : 48) * 1024 * 1024;
-    for (const oldest of this.idle) {
+    for (const oldest of this.idle.keys()) {
       if (this.idleBytes <= maxBytes && this.latest.size <= (compact ? 48 : 128)) break;
       this.drop(oldest);
     }
+    this.scheduleExpiry();
   }
 
   purgeScope(scopeKey: string): void {
@@ -104,7 +126,7 @@ class ObjectUrlPool {
   }
 
   trimUnused(): void {
-    for (const entry of this.idle) this.drop(entry);
+    for (const entry of this.idle.keys()) this.drop(entry);
   }
 }
 

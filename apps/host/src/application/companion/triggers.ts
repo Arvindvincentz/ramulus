@@ -33,7 +33,7 @@ import type { McpOAuthService } from "../library/mcp-oauth.ts";
 import type { McpRouterService, McpServerEvent } from "../library/mcp-router.ts";
 import type { CommandStore, RelayWebhookPayload, RelayWebhookResult } from "../ports.ts";
 import type { Scheduler } from "../scheduling/scheduler.ts";
-import { type CompanionDefaultsService, isCompanionInQuietHours } from "./defaults.ts";
+import { type CompanionDefaultsService, companionQuietMode } from "./defaults.ts";
 import type { CompanionDispatcher } from "./dispatcher.ts";
 import type { CompanionRegistryService } from "./registry.ts";
 import { assertCompanionPathContained, atomicWriteText } from "./workspace-sync.ts";
@@ -148,12 +148,9 @@ export class CompanionTriggerService {
   readonly #coalesceFlushTimers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #pendingCoalescedPayloads = new Map<string, PendingCoalescedEntry[]>();
   readonly #debounceWaiters = new Map<string, PendingDebounceWaiter>();
-  readonly #deferredQuietBatches = new Map<
-    string,
-    Array<{ trigger: CompanionTriggerRule; payload: Record<string, unknown>; delayedDelivery: boolean }>
-  >();
+  readonly #deferredQuietBatches = new Map<string, PendingCoalescedEntry[]>();
   readonly #inflightEventIds = new Set<string>();
-  #quietFlushTimer: ReturnType<typeof setInterval> | null = null;
+  #quietFlushTimer: ReturnType<typeof setTimeout> | null = null;
   #unsubscribeRepo: (() => void) | null = null;
   #unsubscribeMcp: (() => void) | null = null;
   #started = false;
@@ -644,7 +641,7 @@ export class CompanionTriggerService {
     const filterMatched = evaluateTriggerFilter(trigger.filter, payload);
     const extractedPayload = extractWhitelistedFields(payload, trigger.fields);
     const defaults = this.#deps.defaults.get();
-    const inQuietHours = isCompanionInQuietHours(defaults, companion, this.#now());
+    const inQuietHours = companionQuietMode(defaults, companion, this.#now()) !== null;
 
     let wouldOutcome: CompanionTriggerRunOutcome = "accepted";
     let reason: string | null = null;
@@ -766,7 +763,10 @@ export class CompanionTriggerService {
       }
       return;
     }
-    if (event.type === "companion.upserted") {
+    if (event.type === "companion.defaults.updated") {
+      this.scheduleQuietFlush("now");
+    } else if (event.type === "companion.upserted") {
+      if (this.#deferredQuietBatches.has(event.companion.companionId)) this.scheduleQuietFlush("now");
       if (event.companion.status === "archived") {
         this.#archivedCompanionIds.add(event.companion.companionId);
         for (const [triggerId, types] of [...this.#ramulusTriggerEvents.entries()]) {
@@ -781,6 +781,7 @@ export class CompanionTriggerService {
         }
       }
     } else if (event.type === "companion.removed") {
+      this.discardQuietBatch(event.companionId);
       this.#archivedCompanionIds.delete(event.companionId);
       for (const [triggerId, types] of [...this.#ramulusTriggerEvents.entries()]) {
         const first = types[0] ? this.#ramulusEventTriggers.get(types[0])?.get(triggerId) : undefined;
@@ -1073,7 +1074,8 @@ export class CompanionTriggerService {
 
     const ts = this.#now();
     const defaults = this.#deps.defaults.get();
-    if (isCompanionInQuietHours(defaults, companion, ts) && trigger.quietHoursPolicy !== "urgent_breakthrough") {
+    const quietMode = companionQuietMode(defaults, companion, ts);
+    if (quietMode && trigger.quietHoursPolicy !== "urgent_breakthrough") {
       if (trigger.quietHoursPolicy === "defer_digest") {
         const deferred = this.#deferredQuietBatches.get(trigger.companionId) ?? [];
         for (const item of pending) {
@@ -1081,7 +1083,7 @@ export class CompanionTriggerService {
           deferred.push(item);
         }
         this.#deferredQuietBatches.set(trigger.companionId, deferred);
-        this.ensureQuietFlushTimer();
+        if (quietMode === "scheduled") this.scheduleQuietFlush("minute");
       }
       return;
     }
@@ -1094,26 +1096,35 @@ export class CompanionTriggerService {
     });
   }
 
-  private ensureQuietFlushTimer(): void {
-    if (this.#closed || this.#quietFlushTimer) return;
-    this.#quietFlushTimer = setInterval(() => {
+  private discardQuietBatch(companionId: string): void {
+    this.#deferredQuietBatches.delete(companionId);
+    if (this.#deferredQuietBatches.size === 0 && this.#quietFlushTimer) {
+      clearTimeout(this.#quietFlushTimer);
+      this.#quietFlushTimer = null;
+    }
+  }
+
+  private scheduleQuietFlush(when: "now" | "minute"): void {
+    if (this.#closed || this.#deferredQuietBatches.size === 0) return;
+    if (this.#quietFlushTimer) {
+      if (when === "minute") return;
+      clearTimeout(this.#quietFlushTimer);
+    }
+    const delay = when === "now" ? 0 : 60_000 - (this.#now() % 60_000);
+    this.#quietFlushTimer = setTimeout(() => {
+      this.#quietFlushTimer = null;
       try {
         this.flushDeferredQuietBatches();
       } catch (err) {
         console.error("[companion:triggers] quiet-hours flush failed:", err);
+        this.scheduleQuietFlush("minute");
       }
-    }, 200);
+    }, delay);
     this.#quietFlushTimer.unref?.();
   }
 
   private flushDeferredQuietBatches(): void {
-    if (this.#closed || this.#deferredQuietBatches.size === 0) {
-      if (this.#quietFlushTimer) {
-        clearInterval(this.#quietFlushTimer);
-        this.#quietFlushTimer = null;
-      }
-      return;
-    }
+    if (this.#closed || this.#deferredQuietBatches.size === 0) return;
     const defaults = this.#deps.defaults.get();
     const now = this.#now();
     for (const [companionId, batch] of [...this.#deferredQuietBatches.entries()]) {
@@ -1122,7 +1133,9 @@ export class CompanionTriggerService {
         this.#deferredQuietBatches.delete(companionId);
         continue;
       }
-      if (isCompanionInQuietHours(defaults, companion, now)) {
+      const quietMode = companionQuietMode(defaults, companion, now);
+      if (quietMode) {
+        if (quietMode === "scheduled") this.scheduleQuietFlush("minute");
         continue;
       }
       this.#deferredQuietBatches.delete(companionId);
@@ -1159,10 +1172,6 @@ export class CompanionTriggerService {
         reason: "Quiet-hours digest delivered",
         delayedDelivery: true,
       });
-    }
-    if (this.#deferredQuietBatches.size === 0 && this.#quietFlushTimer) {
-      clearInterval(this.#quietFlushTimer);
-      this.#quietFlushTimer = null;
     }
   }
 
@@ -1311,12 +1320,13 @@ export class CompanionTriggerService {
       });
     }
     const defaults = this.#deps.defaults.get();
-    if (isCompanionInQuietHours(defaults, companion, ts) && trigger.quietHoursPolicy !== "urgent_breakthrough") {
+    const quietMode = companionQuietMode(defaults, companion, ts);
+    if (quietMode && trigger.quietHoursPolicy !== "urgent_breakthrough") {
       if (trigger.quietHoursPolicy === "defer_digest") {
         const deferred = this.#deferredQuietBatches.get(trigger.companionId) ?? [];
         deferred.push({ trigger, payload: extractedPayload, delayedDelivery: true });
         this.#deferredQuietBatches.set(trigger.companionId, deferred);
-        this.ensureQuietFlushTimer();
+        if (quietMode === "scheduled") this.scheduleQuietFlush("minute");
       }
       return this.recordTriggerRun({
         triggerId: trigger.triggerId,
@@ -1670,7 +1680,7 @@ export class CompanionTriggerService {
       this.#pendingCoalescedPayloads.delete(trig.triggerId);
       this.#deps.repo.write(() => this.#deps.repo.deleteCompanionTrigger(trig.triggerId));
     }
-    this.#deferredQuietBatches.delete(companionId);
+    this.discardQuietBatch(companionId);
     this.#deps.scheduler?.removeCompanionSchedulesForCompanion(companionId);
   }
 
@@ -1680,8 +1690,9 @@ export class CompanionTriggerService {
     this.#unsubscribeRepo = null;
     this.#unsubscribeMcp?.();
     this.#unsubscribeMcp = null;
+    this.#deferredQuietBatches.clear();
     if (this.#quietFlushTimer) {
-      clearInterval(this.#quietFlushTimer);
+      clearTimeout(this.#quietFlushTimer);
       this.#quietFlushTimer = null;
     }
     for (const w of this.#fsWatchers.values()) w.close();

@@ -1,4 +1,3 @@
-// Continuous Host event-loop lag monitor built on `node:perf_hooks` `monitorEventLoopDelay`.
 // Maintains rolling window snapshots (reset every 5s so a single startup spike or OS sleep never
 // permanently poisons `exceeds100msCount` or `maxMs`) and exposes a System Doctor health check.
 import { monitorEventLoopDelay } from "node:perf_hooks";
@@ -20,6 +19,7 @@ export interface EventLoopDelaySnapshot {
 
 const NS_PER_MS = 1_000_000;
 const ROLLING_WINDOW_MS = 5_000;
+const IDLE_AFTER_MS = 30_000;
 
 function nsToMs(ns: number): number {
   if (!Number.isFinite(ns) || ns <= 0) return 0;
@@ -34,6 +34,9 @@ export class EventLoopMonitor {
   private pollTimer: NodeJS.Timeout | null = null;
   private lastWindowWallMs = 0;
   private lastCompletedSnapshot: EventLoopDelaySnapshot | null = null;
+  private lastActivityMs = 0;
+  private running = false;
+  private hasWork: (() => boolean) | undefined;
 
   constructor(options: { resolutionMs?: number } = {}) {
     this.resolutionMs = Math.max(10, Math.min(250, Math.round(options.resolutionMs ?? 20)));
@@ -58,7 +61,15 @@ export class EventLoopMonitor {
     };
   }
 
-  start(): void {
+  start(hasWork?: () => boolean): void {
+    this.running = true;
+    this.hasWork = hasWork;
+    this.noteActivity();
+  }
+
+  noteActivity(): void {
+    if (!this.running) return;
+    this.lastActivityMs = performance.now();
     if (this.enabled) return;
     this.enabled = true;
     this.lastWindowWallMs = Date.now();
@@ -76,11 +87,21 @@ export class EventLoopMonitor {
         this.lastCompletedSnapshot = this.captureHistogram();
       }
       this.histogram.reset();
+      if (this.hasWork && performance.now() - this.lastActivityMs >= IDLE_AFTER_MS) {
+        if (this.hasWork()) this.lastActivityMs = performance.now();
+        else this.pause();
+      }
     }, ROLLING_WINDOW_MS);
     this.pollTimer.unref?.();
   }
 
   stop(): void {
+    this.running = false;
+    this.hasWork = undefined;
+    this.pause();
+  }
+
+  private pause(): void {
     if (!this.enabled) return;
     this.enabled = false;
     if (this.pollTimer !== null) {
@@ -88,6 +109,15 @@ export class EventLoopMonitor {
       this.pollTimer = null;
     }
     this.histogram.disable();
+    this.histogram.reset();
+    this.lastCompletedSnapshot = null;
+  }
+
+  async prepareDiagnostics(): Promise<void> {
+    this.noteActivity();
+    if (this.enabled && !this.histogram.count && !this.lastCompletedSnapshot) {
+      await new Promise<void>((resolve) => setTimeout(resolve, this.resolutionMs * 2));
+    }
   }
 
   reset(): void {

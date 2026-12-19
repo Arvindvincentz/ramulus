@@ -2,8 +2,7 @@
 // 60/120fps motion with word/CJK boundary snapping, adaptive catch-up speed, and instant history/reduced-motion.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePrefersReducedMotion } from "../model/use-resolved-theme.ts";
-import { useTabHidden } from "../shell/context.ts";
-import { usePageHidden, useWindowInactive } from "./use-now.ts";
+import { useStreamHidden } from "./use-now.ts";
 
 export function prefersReducedMotion(): boolean {
   return !!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -20,19 +19,32 @@ export function snapCodePointEnd(text: string, index: number): number {
 
 const VISUAL_FENCE_INFO_RE = /^(?:ramulus-genui|genui|html|htm|svg|jsx|tsx|react)(?:[\s:]|$)/i;
 
+interface FenceCursor {
+  source: string;
+  offset: number;
+  marker?: "`" | "~" | null;
+  length?: number;
+}
+
 /**
  * When `cur` is already inside an open visual preview fence (`genui`, `html`, `svg`, `jsx`/`tsx`),
  * bypasses prose character-by-character pacing by advancing directly to the end of the closing
  * fence (if already buffered) or `text.length` (if still streaming) so incremental visual surfaces
  * draw without typewriter lag and settle the instant their closing fence arrives.
  */
-export function advancePastActiveVisualFence(text: string, cur: number): number {
+export function advancePastActiveVisualFence(text: string, cur: number, cursor?: FenceCursor): number {
   if (cur <= 0 || cur >= text.length) return cur;
-  if (!text.includes("```") && !text.includes("~~~")) return cur;
-
-  let pos = 0;
-  let openChar: "`" | "~" | null = null;
-  let openLen = 0;
+  const resume = cursor && cursor.offset <= cur && (text === cursor.source || text.startsWith(cursor.source));
+  let pos = resume ? cursor.offset : 0;
+  let openChar = resume ? (cursor.marker ?? null) : null;
+  let openLen = resume ? (cursor.length ?? 0) : 0;
+  if (!openChar && !text.includes("```", pos) && !text.includes("~~~", pos)) return cur;
+  if (cursor) {
+    cursor.source = text;
+    cursor.offset = pos;
+    cursor.marker = openChar;
+    cursor.length = openLen;
+  }
   let isVisualFence = false;
   let openBodyStart = -1;
 
@@ -69,8 +81,11 @@ export function advancePastActiveVisualFence(text: string, cur: number): number 
       }
     }
 
-    if (!openChar && nextPos > cur) {
-      return cur;
+    if (nextPos > cur && (!isVisualFence || cur < openBodyStart)) return cur;
+    if (cursor && !isVisualFence && nl !== -1) {
+      cursor.offset = nextPos;
+      cursor.marker = openChar;
+      cursor.length = openLen;
     }
     pos = nextPos;
   }
@@ -165,7 +180,6 @@ const BURST_CATCHUP_MS = 90;
 const NORMAL_BACKLOG_CHARS = 80;
 // Let a foreground 120 Hz display advance on every frame, including on touch devices.
 const MIN_STEP_INTERVAL_MS = 8;
-const INACTIVE_WINDOW_STEP_INTERVAL_MS = 80;
 const MAX_OVERSHOOT_DEBT = 2.5;
 
 /** Updates the EWMA character arrival rate (chars/sec) from an incoming streaming delta. */
@@ -206,7 +220,7 @@ export function computeSmoothStreamCps(opts: {
  * - Initial text already present on mount renders immediately (no replay when switching tabs).
  * - Adapts reveal cadence with an EWMA arrival-rate + velocity-damped pacer
  *   so CJK and English streams flow evenly without stop-start stalls or cellular burst-dumping.
- * - Uses the display cadence down to 8ms per step and slows down in inactive windows.
+ * - Uses the display cadence down to 8ms per step while visible.
  * - When `streaming` transitions from `true` to `false`, drains any remaining backlog smoothly
  *   over the settle window (reduced motion or initial history snaps immediately).
  * - Runs one stable RAF loop started on demand and cancelled only on catch-up, reset, or unmount
@@ -226,12 +240,8 @@ export function useSmoothStream(text: string, streaming: boolean): string {
   const wasStreamingRef = useRef(streaming);
   const drainEndAtRef = useRef<number | null>(null);
 
-  const tabHidden = useTabHidden();
-  const pageHidden = usePageHidden();
-  const windowInactive = useWindowInactive();
-  const hidden = tabHidden || pageHidden;
-  const stepIntervalRef = useRef(MIN_STEP_INTERVAL_MS);
-  stepIntervalRef.current = windowInactive ? INACTIVE_WINDOW_STEP_INTERVAL_MS : MIN_STEP_INTERVAL_MS;
+  const hidden = useStreamHidden();
+  const fenceCursor = useRef<FenceCursor>({ source: "", offset: 0 });
   const wasHidden = useRef(hidden);
   const prefersReduced = usePrefersReducedMotion();
   // Resume at the latest available text, without replaying time spent in another tab.
@@ -250,6 +260,7 @@ export function useSmoothStream(text: string, streaming: boolean): string {
   isAppendRef.current = isAppend;
 
   const cancelRaf = useCallback(() => {
+    fenceCursor.current = { source: "", offset: 0 };
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -277,7 +288,7 @@ export function useSmoothStream(text: string, streaming: boolean): string {
       return;
     }
 
-    const visualFastForward = advancePastActiveVisualFence(target, cur);
+    const visualFastForward = advancePastActiveVisualFence(target, cur, fenceCursor.current);
     if (visualFastForward > cur) {
       lastTsRef.current = now;
       carryRef.current = 0;
@@ -310,7 +321,7 @@ export function useSmoothStream(text: string, streaming: boolean): string {
     } else {
       drainEndAtRef.current = null;
     }
-    if (lastTsRef.current !== null && now - lastTsRef.current < stepIntervalRef.current) {
+    if (lastTsRef.current !== null && now - lastTsRef.current < MIN_STEP_INTERVAL_MS) {
       rafRef.current = requestAnimationFrame(tick);
       return;
     }

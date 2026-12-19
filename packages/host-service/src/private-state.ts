@@ -93,12 +93,17 @@ export function localConfig(
     envUrl ?? options?.defaultBaseUrl ?? `http://127.0.0.1:${envPort || ramulusHostPort(paths.distribution)}`,
   );
   const override = pinnedByEnv ? null : readListenOverride(home);
+  const owner = env.RAMULUS_SUPERVISOR_WATCH_PARENT_PID?.trim();
+  const followLauncher =
+    env.RAMULUS_LOCAL_PREVIEW === "1" || (env.VITEST === "true" && env.RAMULUS_SUPERVISOR_DETACH_IN_TEST !== "1");
+  const watchParentPid = owner ? (/^\d+$/.test(owner) ? Number(owner) : 0) : followLauncher ? process.pid : 0;
   return {
     home,
     distribution: paths.distribution,
     baseUrl: override?.baseUrl ?? defaultBaseUrl,
     defaultBaseUrl,
     pinnedByEnv,
+    ...(Number.isSafeInteger(watchParentPid) && watchParentPid > 1 ? { watchParentPid } : {}),
     entry: resolve(env.RAMULUS_HOST_ENTRY ?? entry),
     node: env.npm_node_execpath?.trim() ? canonicalizeNodeExecutable(env.npm_node_execpath) : "node",
   };
@@ -121,6 +126,7 @@ export const EPHEMERAL_DESKTOP_ENV_KEYS = [
   "RAMULUS_DESKTOP_BROWSER_BRIDGE_URL",
   "RAMULUS_DESKTOP_BROWSER_BRIDGE_TOKEN",
   "RAMULUS_COMPUTER_OWNER_PID",
+  "RAMULUS_SUPERVISOR_WATCH_PARENT_PID",
 ] as const;
 
 export function stripEphemeralDesktopEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

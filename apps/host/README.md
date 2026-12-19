@@ -191,6 +191,14 @@ The Host stores each command receipt under its `commandId` and binds it to the o
 
 ## Runtime fault tolerance and self-healing
 
+The Host stays available when idle. After 30 seconds without activity, the next five-second window pauses event loop sampling if no Agent, Companion or live diagnostics session needs it. Authenticated API work, scheduled runs and new turns resume sampling. Health probes leave it paused. The independent watchdog stays active.
+
+An empty PTY or Agent Holder can retire while the Host stays online. Retained terminals, replay records and children still exiting keep it alive. The next launch reconnects on demand.
+
+The MCP Router checks only pooled backends and stops its cleanup timer when the pool empties. Native Sync checks each distinct linked instruction file asynchronously every 30 seconds while enabled. With no active links it waits for Library changes. Deferred Companion digests recheck scheduled quiet hours at minute boundaries in the configured time zone. Manual quiet mode waits for a settings change.
+
+For a 24-hour idle check, use a dedicated verification machine and `pnpm accept:env up --name idle24 --mode host-only --seed workspace --ttl 25h --json`. After warm-up, record the Host PID, CPU time, resident memory, file descriptor count and idle wakeups with OS tools. Repeat hourly, recording sleep and wake times. Use authenticated `GET /api/health` for availability checks. Polling telemetry would restart sampling. At the end, check that the same Host responds, request `GET /api/runtime/telemetry` once for a fresh sample, open and close a terminal, verify its empty Holder exits after five minutes, then run `pnpm accept:env down --name idle24`.
+
 `agent.goal` and `agent.create.startAsGoal` require a human operator. The Host binds updates to the current native session and persists the last confirmed goal with the Agent through `agent.upserted`. On a session reset or switch, the old goal is discarded. A native continuation opens a tracked turn without a new user message. Only the runtime decides when to continue.
 
 The Host waits up to 30 seconds after native acceptance for the initial goal turn to start. An unknown result preserves confirmed state without replay. Only workspace probes warm the shared catalog. Live command lists stay bound to the native session, effective authentication and adopted skills.

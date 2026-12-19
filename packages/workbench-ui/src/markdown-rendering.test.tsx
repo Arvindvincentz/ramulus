@@ -230,6 +230,22 @@ describe("CJK-friendly Markdown emphasis, strikethrough & inline math", () => {
 });
 
 describe("Hardened stabilizeStreamingMarkdown across soft wraps, multi-backticks, bullets, and tables", () => {
+  it("matches a fresh block scan across rewrites, split delimiters and incomplete math", () => {
+    const cursor = { current: null };
+    for (const text of [
+      "````ts\n```html\n$$\n~~~\n````\n\n$$\n中文\n$$\n",
+      "````ts\n````\n\\[\nmath\n\\]\n~~~svg\n<svg>\n~~~\ntext",
+      "~~~\n$$\n~~~\n\n**bold**",
+    ]) {
+      for (let length = 1; length <= text.length; length++) {
+        const partial = text.slice(0, length);
+        expect(stabilizeStreamingMarkdownWithMeta(partial, cursor)).toEqual(
+          stabilizeStreamingMarkdownWithMeta(partial),
+        );
+      }
+    }
+  });
+
   it.each(["```", "~~~~", "````"])("keeps a partial closing %s off the last code line", (fence) => {
     const body = `${fence}ts\nconst n = 1;\n`;
     for (let length = 0; length < fence.length; length++) {

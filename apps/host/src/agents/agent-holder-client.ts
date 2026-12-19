@@ -144,7 +144,11 @@ export class AgentHolderClient {
   async ensureConnected(): Promise<void> {
     if (this.closed) throw new Error("Agent holder client is closed");
     if (this.isConnected()) return;
-    if (this.connecting) return this.connecting;
+    if (this.connecting) {
+      await this.connecting;
+      if (!this.isConnected()) return this.ensureConnected();
+      return;
+    }
 
     this.connecting = (async () => {
       const keyHex = ensureAgentHolderKey(this.paths.keyPath);
@@ -333,6 +337,14 @@ export class AgentHolderClient {
           return;
         }
 
+        if (msg.type === "idle") {
+          if (this.socket === sock && this.pending.size === 0) {
+            this.socket = null;
+            this.holderPid = null;
+            sock.end();
+          }
+          return;
+        }
         if (msg.type === "res") {
           const req = this.pending.get(msg.id);
           if (!req) return;
@@ -436,7 +448,8 @@ export class AgentHolderClient {
     return this.request<HeldAgentProcessSnapshot[]>("list");
   }
 
-  spawn(params: AgentHolderSpawnParams): Promise<HeldAgentProcessSnapshot> {
+  async spawn(params: AgentHolderSpawnParams): Promise<HeldAgentProcessSnapshot> {
+    if (!this.isConnected()) await this.ensureConnected();
     return this.request<HeldAgentProcessSnapshot>("spawn", params);
   }
 

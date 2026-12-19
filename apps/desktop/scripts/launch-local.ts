@@ -259,7 +259,7 @@ export function resolveLaunchLocalConfig(
   };
 }
 
-export function buildLaunchOpenArgs(config: ResolvedLaunchLocalConfig): string[] {
+export function buildLaunchOpenArgs(config: ResolvedLaunchLocalConfig, env: NodeJS.ProcessEnv = {}): string[] {
   return [
     "-n",
     "--env",
@@ -272,6 +272,9 @@ export function buildLaunchOpenArgs(config: ResolvedLaunchLocalConfig): string[]
     `RAMULUS_HOST_NAME=${config.hostName}`,
     "--env",
     "RAMULUS_LOCAL_PREVIEW=1",
+    ...(env.RAMULUS_SUPERVISOR_WATCH_PARENT_PID?.trim() === "0"
+      ? ["--env", "RAMULUS_SUPERVISOR_WATCH_PARENT_PID=0"]
+      : []),
     "--env",
     "RAMULUS_HOST_LISTEN=127.0.0.1",
     "--env",
@@ -373,7 +376,7 @@ export function launchLocalMacApp(options: LaunchLocalRunnerOptions = {}): Launc
     desktopDir: options.desktopDir,
   });
 
-  const openArgs = buildLaunchOpenArgs(config);
+  const openArgs = buildLaunchOpenArgs(config, options.env ?? process.env);
   const sanitizedOpenArgs = sanitizeOpenArgvForDisplay(openArgs);
   const appExists = existsSync(config.appPath);
 

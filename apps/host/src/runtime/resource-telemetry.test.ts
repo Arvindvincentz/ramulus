@@ -1,8 +1,40 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EventLoopMonitor } from "./event-loop.ts";
 import { ResourceTelemetryCollector } from "./resource-telemetry.ts";
 
 describe("EventLoopMonitor & ResourceTelemetryCollector", () => {
+  it("pauses idle sampling, resumes on demand and stays stopped after shutdown", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    const monitor = new EventLoopMonitor();
+    let busy = true;
+    try {
+      monitor.start(() => busy);
+      vi.advanceTimersByTime(60_000);
+      expect(monitor.snapshot().enabled).toBe(true);
+      busy = false;
+      vi.advanceTimersByTime(25_000);
+      monitor.noteActivity();
+      vi.advanceTimersByTime(25_000);
+      expect(monitor.snapshot().enabled).toBe(true);
+      vi.advanceTimersByTime(5_000);
+      expect(monitor.snapshot()).toMatchObject({ enabled: false, sampleCount: 0 });
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(72 * 60 * 60 * 1_000);
+      expect(monitor.snapshot()).toMatchObject({ enabled: false, sampleCount: 0 });
+      expect(vi.getTimerCount()).toBe(0);
+      monitor.noteActivity();
+      expect(monitor.snapshot().enabled).toBe(true);
+      expect(vi.getTimerCount()).toBe(1);
+      monitor.stop();
+      monitor.noteActivity();
+      expect(monitor.snapshot().enabled).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      monitor.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("measures event loop delay and exposes a healthy Doctor check", async () => {
     const monitor = new EventLoopMonitor({ resolutionMs: 10 });
     monitor.start();

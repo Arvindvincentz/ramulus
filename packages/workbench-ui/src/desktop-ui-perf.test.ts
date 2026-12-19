@@ -372,7 +372,8 @@ describe("workbench UI performance invariants", () => {
     expect(read("companion/CompanionStream.tsx")).not.toContain("setInterval(");
     expect(read("companion/CompanionTurnDetailView.tsx")).toContain("useNow(");
     expect(read("companion/CompanionTurnDetailView.tsx")).not.toContain("setInterval(");
-    expect(read("workbench/use-smooth-stream.ts")).toContain("usePageHidden()");
+    expect(read("workbench/use-smooth-stream.ts")).toContain("useStreamHidden()");
+    expect(read("workbench/use-now.ts")).toContain("readPageHidden() || readWindowInactive()");
     const onboarding = read("onboarding/onboarding.css");
     for (const kf of ["ob-card-float", "ob-bob", "ob-drift", "ob-twinkle", "ob-sway", "ob-rpv-pop"]) {
       expect(onboarding).toContain(`@keyframes ${kf}`);

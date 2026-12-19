@@ -131,6 +131,8 @@ Nightly uses `MAJOR.MINOR.PATCH-nightly.N` and a separate `Ramulus Nightly` appl
 
 ### Local macOS previews
 
+Quit the preview Desktop to retire its newly launched supervisor and managed Host. Closing the window to the tray keeps the preview running. A pre-existing service retains its original lifetime. Set `RAMULUS_SUPERVISOR_WATCH_PARENT_PID=0` in the preview environment to keep a new Host running independently for a restart test.
+
 Build with `pnpm --filter @ramulus/desktop package:local`, then run `pnpm --filter @ramulus/desktop launch:local --home <isolated-directory> --port 14317`. Reuse that directory and bundle output across builds. The launcher uses LaunchServices, verifies the Desktop executable and authenticates the loopback Host using the isolated home's credentials. It checks the running Computer driver for Accessibility and Screen Recording. The preview uses the Host name as its window title so you can distinguish it from the installed app when sharing a window. It skips automatic update checks, URL handler registration and login item changes. It leaves Live model credentials separate unless you explicitly request `--inherit-live-creds`. Use `--dry-run` to inspect the launch arguments.
 
 If you need a local signing certificate, run `pnpm --filter @ramulus/desktop setup:mac-cert` once. Packaging honors `APPLE_SIGNING_IDENTITY` or `CSC_NAME` first and supports an explicit `APPLE_TEAM_ID`. Otherwise a rebuild keeps the previous output's exact trusted `Ramulus Local` certificate when available. For a new output it prefers the installed app's matching Developer ID Application certificate with Hardened Runtime, then `Ramulus Local`, then ad hoc. Ad hoc signatures can change with every build.

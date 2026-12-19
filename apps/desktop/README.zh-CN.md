@@ -73,6 +73,8 @@ macOS 桌面端将锁定版本的 Sherpa 和 ONNX Runtime 动态库与语音桥�
 
 ### 本地 macOS 预览
 
+退出预览版桌面应用后，由它新启动的监督进程和受管 Host 会一起退出。只关闭窗口并保留托盘时，预览版继续运行。已有服务保留原有生命周期。若重启测试需要新 Host 独立运行，可在预览环境中设置 `RAMULUS_SUPERVISOR_WATCH_PARENT_PID=0`。
+
 先用 `pnpm --filter @ramulus/desktop package:local` 打包，再运行 `pnpm --filter @ramulus/desktop launch:local --home <隔离目录> --port 14317`。重新构建时沿用同一个隔离目录和打包输出目录。启动器通过 LaunchServices 启动应用，核对桌面端可执行文件，使用隔离目录的凭据验证本地回环 Host，并向运行中的电脑控制服务查询辅助功能和屏幕录制权限。预览窗口使用 Host 名称作为标题，便于共享时与正式版区分。预览版跳过自动更新检查、网址协议注册和登录项变更。实时模型凭据默认隔离，只有显式指定 `--inherit-live-creds` 才会尝试复制。用 `--dry-run` 可预览启动参数。
 
 需要本地签名证书时，先运行一次 `pnpm --filter @ramulus/desktop setup:mac-cert`。打包优先采用 `APPLE_SIGNING_IDENTITY` 或 `CSC_NAME`，也支持显式指定 `APPLE_TEAM_ID`。没有指定时，如果上次输出使用的 `Ramulus Local` 证书仍受信任且可用，重新构建会沿用该证书。新输出优先使用与已安装应用匹配的 Developer ID Application 证书并开启强化运行时，其次选择 `Ramulus Local`，最后才使用临时签名。临时签名可能随每次构建而改变。

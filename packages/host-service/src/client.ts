@@ -587,16 +587,11 @@ export function createLocalHostControl(
     const runtime = resolveSupervisorRuntime(config.node, spawnEnv, Boolean(options?.preferBundledNode));
     const executable = resolveSupervisorEntry(runtime.electronAsNode);
     let failed: Error | undefined;
-    const rawWatchPid =
-      env.RAMULUS_SUPERVISOR_WATCH_PARENT_PID?.trim() ||
-      (env.VITEST === "true" && env.RAMULUS_SUPERVISOR_DETACH_IN_TEST !== "1" ? String(process.pid) : "");
-    const parsedWatchPid = /^\d+$/.test(rawWatchPid) ? Number.parseInt(rawWatchPid, 10) : 0;
     const supervisorConfig = {
       ...config,
       node: runtime.node,
       ...(autoUpgradeWatchEnabled ? { autoUpgradeWatch: true } : {}),
       ...(runtime.electronAsNode ? { electronAsNode: true } : {}),
-      ...(parsedWatchPid > 1 ? { watchParentPid: parsedWatchPid } : {}),
     };
     try {
       const child = spawn(runtime.node, [executable, JSON.stringify(supervisorConfig)], {

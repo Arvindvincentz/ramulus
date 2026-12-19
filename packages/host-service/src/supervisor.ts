@@ -2126,7 +2126,10 @@ class Supervisor {
     const owned = this.owned;
     if (owned && !owned.ended) {
       requestShutdown(owned);
-      if (opts?.forceKillChild) {
+      if (!opts?.forceKillChild || process.env.RAMULUS_LOCAL_PREVIEW === "1") {
+        await waitUntil(() => owned.ended, opts?.forceKillChild ? watchdogShutdownGraceMs : stopTimeout);
+      }
+      if (opts?.forceKillChild && !owned.ended) {
         try {
           owned.child.kill("SIGTERM");
         } catch {
@@ -2141,8 +2144,6 @@ class Supervisor {
           }
           await waitUntil(() => owned.ended, 500);
         }
-      } else {
-        await waitUntil(() => owned.ended, stopTimeout);
       }
     }
     this.releaseLease();

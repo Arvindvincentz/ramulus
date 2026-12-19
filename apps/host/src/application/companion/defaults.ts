@@ -184,21 +184,17 @@ function minutesOfDayInZone(nowMs: number, timeZone: string): number {
   }
 }
 
-export function isCompanionInQuietHours(
+export function companionQuietMode(
   defaults: HostCompanionDefaults,
   companion: CompanionInstanceConfig,
   nowMs = Date.now(),
-): boolean {
-  if (companion.quiet) return true;
-  if (companion.quietHoursOverride === "off") return false;
-  if (companion.quietHoursOverride === "on") return true;
-  if (!defaults.quietHours.enabled) return false;
-  const current = minutesOfDayInZone(nowMs, defaults.quietHours.timeZone);
+): "manual" | "scheduled" | null {
+  if (companion.quiet || companion.quietHoursOverride === "on") return "manual";
+  if (companion.quietHoursOverride === "off" || !defaults.quietHours.enabled) return null;
   const start = parseHhMm(defaults.quietHours.start);
   const end = parseHhMm(defaults.quietHours.end);
-  if (start === end) return false;
-  if (start < end) {
-    return current >= start && current < end;
-  }
-  return current >= start || current < end;
+  if (start === end) return null;
+  const current = minutesOfDayInZone(nowMs, defaults.quietHours.timeZone);
+  const scheduled = start < end ? current >= start && current < end : current >= start || current < end;
+  return scheduled ? "scheduled" : null;
 }

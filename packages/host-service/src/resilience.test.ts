@@ -649,6 +649,35 @@ describe("Local Host service resilience and self-healing", () => {
     await expect.poll(async () => (await control.status()).state, { timeout: 6_000 }).toBe("running");
   });
 
+  it("lets a local preview drain its Host after the Desktop process exits", async () => {
+    const home = makeTempHome("ramulus-preview-");
+    const parent = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    cleanups.push(() => {
+      if (parent.exitCode === null && parent.signalCode === null) parent.kill();
+    });
+    const control = createLocalHostControl(entry, {
+      RAMULUS_HOME: home,
+      RAMULUS_SKIP_SHELL_ENV: "1",
+      RAMULUS_LOCAL_PREVIEW: "1",
+      RAMULUS_HOST_URL: `http://127.0.0.1:${await allocFreePort()}`,
+      RAMULUS_SUPERVISOR_WATCH_PARENT_PID: String(parent.pid),
+      npm_node_execpath: process.execPath,
+    });
+    const start = await control.bootstrap();
+    await expect.poll(async () => (await control.operation(start!.id))?.outcome, { timeout: 8_000 }).toBe("complete");
+    const instance = (await control.status()).instance!;
+    const supervisorPid = readJson<Discovery>(discoveryPath(home))!.pid;
+    parent.kill();
+    const closing = join(home, "closing");
+    await expect.poll(() => existsSync(closing) && readFileSync(closing, "utf8"), { timeout: 5_000 }).toBe(instance.id);
+    expect(processExists(instance.pid!)).toBe(true);
+    writeFileSync(closing, "release");
+    await expect
+      .poll(() => processExists(supervisorPid) || processExists(instance.pid!), { timeout: 5_000 })
+      .toBe(false);
+    expect(readClosure(home, instance)?.clean).toBe(true);
+  }, 20_000);
+
   it("auto-terminates detached supervisor and managed Host when watched parent PID exits", {
     timeout: 20_000,
   }, async () => {

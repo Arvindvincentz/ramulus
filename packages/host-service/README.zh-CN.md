@@ -2,6 +2,10 @@
 
 [English](README.md)
 
+使用 `createLocalHostControl(...).bootstrap()` 做临时验证时，请在传入的环境中设置 `RAMULUS_LOCAL_PREVIEW=1`，并使用独立的数据目录和端口。新启动的监督进程会跟随启动方，在启动方退出后通知受管 Host 正常关闭。多步骤验证可将 `RAMULUS_SUPERVISOR_WATCH_PARENT_PID` 设为贯穿整个任务的进程 PID。仅在验证程序自行负责回收时将其设为 `0`。已有服务保留原有生命周期。
+
+PTY 和 Agent Holder 协议支持可选的 `idle` 通知，默认在最后一个保留资源释放 5 分钟后发送。已连接的客户端在没有待处理请求时断开，Holder 再次确认空闲后退出。旧客户端可以忽略该通知，旧 Holder 保留原有生命周期。
+
 服务还会检查用户主目录下的 `.kilo/bin`、`.factory/bin` 和 `.minimax-code/bin`，并读取 Kilo 配置路径及 MiniMax 数据目录和档案选择项。网关和 Factory 凭据由 Host 在启动所选 Agent 时注入。
 
 在 [Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host) 时，受管子进程通过已有的私有进程间通信通道转发类型化请求。监督进程将预览保存在内存中，有效期 90 秒。它在执行前核对当前子进程的授权，等待空闲时持续复核，并在日志中保留最多 50 条维护回执。新监督进程不会续跑中断的等待。确认后的交接沿用原操作 ID。

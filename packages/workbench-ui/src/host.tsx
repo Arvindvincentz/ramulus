@@ -21,6 +21,7 @@ import {
 } from "react";
 import { formatUserError } from "./errors.ts";
 import { useTabHidden } from "./shell/context.ts";
+import { useStreamHidden } from "./workbench/use-now.ts";
 
 const HOST_CTX_KEY = Symbol.for("@ramulus/workbench-ui/HostContext");
 const g = globalThis as Record<symbol, Context<HostStore | null> | undefined>;
@@ -124,8 +125,8 @@ function useConversationSnapshot<T>(
   store: HostStore | null,
   agentId: string | null | undefined,
   select: (conversation: ConversationState | undefined) => T,
+  hidden: boolean,
 ): T {
-  const hidden = useTabHidden();
   const frozenRef = useRef<{ store: HostStore | null; agentId: typeof agentId; value: T } | null>(null);
   const subscribe = useCallback(
     (listener: () => void) => {
@@ -155,7 +156,7 @@ export function useConversation(agentId: string | null | undefined, layoutOnly =
       conversation && layoutOnly ? conversationLayout(conversation) : conversation,
     [layoutOnly],
   );
-  return useConversationSnapshot(store, agentId, select);
+  return useConversationSnapshot(store, agentId, select, useTabHidden());
 }
 
 /** Subscribe a live row to its own text or output without invalidating the thread layout. */
@@ -169,7 +170,7 @@ export function useStreamingItem<T extends Item | undefined>(item: T, active: bo
     },
     [active, item],
   );
-  return useConversationSnapshot(store, active ? item?.agentId : undefined, select);
+  return useConversationSnapshot(store, active ? item?.agentId : undefined, select, useStreamHidden(active && !!item));
 }
 
 /**

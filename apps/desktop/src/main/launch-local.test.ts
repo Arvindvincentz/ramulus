@@ -235,6 +235,10 @@ describe("launch-local macOS LaunchServices dev launcher", () => {
       `TMPDIR=${join(config.home, "tmp")}`,
       resolve("/tmp/dist/Ramulus.app"),
     ]);
+    expect(buildLaunchOpenArgs(config, { RAMULUS_SUPERVISOR_WATCH_PARENT_PID: "0" })).toContain(
+      "RAMULUS_SUPERVISOR_WATCH_PARENT_PID=0",
+    );
+    expect(buildLaunchOpenArgs(config, { RAMULUS_SUPERVISOR_WATCH_PARENT_PID: "12345" })).toEqual(openArgs);
 
     expect(
       sanitizeOpenArgvForDisplay(["-n", "--env", "RAMULUS_HOME=/tmp/iso", "--env", "OPENAI_API_KEY=sk-secret-123"]),

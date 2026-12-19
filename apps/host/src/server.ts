@@ -1985,6 +1985,11 @@ export function createApp(
     return next();
   });
 
+  app.use("/api/*", async (c, next) => {
+    if (c.get("access") && c.req.path !== "/api/health") host.eventLoopMonitor.noteActivity();
+    return next();
+  });
+
   app.get(HostAccessRoutes.proof, async (c) => {
     const nonce = AccessSecret.safeParse(c.req.query("nonce"));
     if (!nonce.success) return fail(c, 400, "bad_request", "Invalid identity challenge");
@@ -5385,6 +5390,7 @@ export function createApp(
   });
   // ── operator-only System Environment Doctor, CLI PATH & Managed Runtime installation ──
   app.get(SystemDoctorRoutes.doctor, async (c) => {
+    await host.eventLoopMonitor.prepareDiagnostics();
     const fresh = c.req.query("fresh") === "1" || c.req.query("fresh") === "true";
     const cliOpts = host.cliInstallOptions();
     const report = await buildDoctorReport({
@@ -5419,6 +5425,7 @@ export function createApp(
   });
   app.get("/api/runtime/telemetry", async (c) => {
     c.header("cache-control", "no-store");
+    await host.eventLoopMonitor.prepareDiagnostics();
     const sample = await host.resourceTelemetry.sampleNow();
     const includeHistory = c.req.query("history") === "1" || c.req.query("history") === "true";
     return c.json({

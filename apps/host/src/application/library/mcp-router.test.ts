@@ -8,6 +8,7 @@ import { createHost } from "../../host.ts";
 import { createControlledAdapter } from "../../testing/controlled-adapter.ts";
 import { executeCommand } from "../commands.ts";
 import { McpHealthService } from "./mcp-health.ts";
+import { McpRouterService } from "./mcp-router.ts";
 
 async function startMockHttpMcp(options: {
   tools: Array<{ name: string; description: string }>;
@@ -65,6 +66,80 @@ async function startMockHttpMcp(options: {
   };
 }
 
+function createRouterHost(root: string) {
+  const adapter = createControlledAdapter("opencode");
+  return createHost(
+    {
+      home: root,
+      dataDir: join(root, "host"),
+      personalDir: join(root, "workspace"),
+      host: "127.0.0.1",
+      port: 0,
+      webDist: null,
+      hostName: "MCP Router Test",
+    },
+    { adapters: [adapter], probeOnStart: false, nativeSyncHome: root },
+  );
+}
+
+it("prunes only pooled backends and stops the timer after the last one expires", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ramulus-mcp-idle-"));
+  const server = await startMockHttpMcp({ tools: [{ name: "echo", description: "Echo" }] });
+  const host = createRouterHost(root);
+  try {
+    await executeCommand(host, {
+      type: "library.add",
+      commandId: "idle-add",
+      resource: { kind: "mcp", name: "local", server: { transport: "http", url: server.url, bearerTokenEnv: null } },
+      targets: [{ workspaceId: null, executor: "opencode" }],
+    });
+    await executeCommand(host, {
+      type: "library.settings.update",
+      commandId: "idle-enable",
+      settings: {
+        ...DEFAULT_LIBRARY_SETTINGS,
+        mcpRouter: { ...DEFAULT_LIBRARY_SETTINGS.mcpRouter, enabled: true, allTools: true },
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const router = new McpRouterService({ repo: host.repo, vault: host.vault, oauth: host.mcpOAuth });
+    const scan = vi.spyOn(host.repo, "library");
+    const prune = vi.spyOn(router, "prune");
+    const call = async (method: string) => {
+      const params = { name: "local__echo", arguments: { q: "reconnected" } };
+      const request = new Request("http://127.0.0.1/mcp/router/opencode", {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      const response = await router.handleHttpRequest(request, { executor: "opencode" });
+      return response.text();
+    };
+    try {
+      vi.advanceTimersByTime(24 * 60 * 60_000);
+      expect(prune).not.toHaveBeenCalled();
+      expect(await call("tools/list")).toContain("local__echo");
+      scan.mockClear();
+      await vi.advanceTimersByTimeAsync(11 * 60_000);
+      expect(prune).toHaveBeenCalled();
+      expect(scan).not.toHaveBeenCalled();
+      prune.mockClear();
+      vi.advanceTimersByTime(24 * 60 * 60_000);
+      expect(prune).not.toHaveBeenCalled();
+      expect(await call("tools/call")).toContain("reconnected");
+      vi.advanceTimersByTime(15_000);
+      expect(prune).toHaveBeenCalledOnce();
+    } finally {
+      scan.mockRestore();
+      await router.closeAll();
+      vi.useRealTimers();
+    }
+  } finally {
+    await host.close();
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("probes MCP health, detects 401 needs_auth, aggregates tools via MCP Router with disabledTools, on-demand search, and sandboxed run_code", async () => {
   const root = mkdtempSync(join(tmpdir(), "ramulus-mcp-router-"));
   const mockOk = await startMockHttpMcp({
@@ -78,20 +153,7 @@ it("probes MCP health, detects 401 needs_auth, aggregates tools via MCP Router w
     tools: [{ name: "private_read", description: "Read private docs" }],
     requireAuth: true,
   });
-
-  const adapter = createControlledAdapter("opencode");
-  const host = createHost(
-    {
-      home: root,
-      dataDir: join(root, "host"),
-      personalDir: join(root, "workspace"),
-      host: "127.0.0.1",
-      port: 0,
-      webDist: null,
-      hostName: "MCP Router Test",
-    },
-    { adapters: [adapter], probeOnStart: false, nativeSyncHome: root },
-  );
+  const host = createRouterHost(root);
   const send = (command: Command) => executeCommand(host, command);
 
   try {
