@@ -38,13 +38,20 @@ export type PickAction = {
   value?: number;
   region?: { x: number; y: number; width: number; height: number };
 };
+export type DesktopWallpaper = { id: string; name: string; source: string };
 export interface StudioBridge {
+  wallpapers?: () => Promise<DesktopWallpaper[]>;
+  wallpaperPreviews?: (ids: string[]) => Promise<Record<string, string>>;
+  wallpaper?: (id: string) => Promise<ArrayBuffer | null>;
   local: boolean;
   claimCapture?: () => Promise<boolean>;
   meter?: (n: number) => void;
   prepare: (state: unknown) => Promise<boolean>;
   conceal: () => Promise<void>;
   notesId?: (canExclude: boolean) => Promise<number | null>;
+  portrait?: (enabled: boolean, editable: boolean) => void;
+  cancelControls?: () => Promise<void>;
+  controlsId?: () => Promise<number | null>;
   previewId?: () => Promise<number | null>;
   leave: (reveal: boolean) => Promise<void>;
   highlight: () => Promise<void>;

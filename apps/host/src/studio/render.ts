@@ -174,7 +174,7 @@ async function joinSegments(plan: Plan) {
   ]);
 }
 
-async function review(plan: Plan, master: string) {
+async function review(plan: Plan, master: string, outputs: Outputs) {
   const { durationMs, width, height, audio, video } = await probe(plan, master);
   const expectedMs = Math.round((plan.segments.reduce((sum, s) => sum + s.frames, 0) * 1000) / plan.timeline.fps);
   if (
@@ -187,26 +187,7 @@ async function review(plan: Plan, master: string) {
     throw new Error("studio_invalid_master");
   const skew = Math.round((Number(audio.duration) - Number(video.duration)) * 1000);
   if (!Number.isFinite(skew) || Math.abs(skew) > 80) plan.warnings.add("audio_duration_mismatch");
-  // Decode the entire output, measuring the encoded audio rather than
-  // reporting the requested normalization target as the result.
-  const { stderr } = await encode(
-    plan,
-    [
-      ...fileInput,
-      "-threads",
-      "2",
-      "-i",
-      master,
-      "-vf",
-      "blackdetect=d=0.5:pic_th=0.98",
-      "-af",
-      `${NORMALIZE}:print_format=json`,
-      "-f",
-      "null",
-      "-",
-    ],
-    true,
-  );
+  const { stderr } = await checkAndPreview(plan, master, durationMs, outputs);
   const loudness = Number(stderr.match(/"input_i"\s*:\s*"([^"]+)"/)?.[1]);
   const peak = Number(stderr.match(/"input_tp"\s*:\s*"([^"]+)"/)?.[1]);
   const blackFrames = Array.from(stderr.matchAll(/black_start:([\d.]+) black_end:([\d.]+)/g), (m) => [
@@ -229,43 +210,82 @@ async function review(plan: Plan, master: string) {
   };
 }
 
-async function preview(plan: Plan, master: string, durationMs: number) {
-  const limit = 22 * 1024 * 1024;
+const previewLimit = 22 * 1024 * 1024;
+function previewOutput(plan: Plan, durationMs: number, retry = false) {
+  const { fps } = plan.timeline;
+  const side = Math.min(960, Math.max(plan.canvas.w, plan.canvas.h));
+  const budget = Math.floor(((previewLimit * 8) / durationMs) * 0.9) - 80;
+  const kbps = Math.floor(Math.min(fps === 60 ? 2600 : 1700, budget) * (retry ? 0.65 : 1));
+  if (kbps < 90) return [];
+  return [
+    "-vf",
+    `scale=${side}:${side}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps=${fps}`,
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-threads",
+    "2",
+    "-b:v",
+    `${kbps}k`,
+    "-maxrate",
+    `${kbps}k`,
+    "-bufsize",
+    `${kbps * 2}k`,
+    "-c:a",
+    "aac",
+    "-b:a",
+    "80k",
+    "-movflags",
+    "+faststart",
+    join(plan.cwd, "preview.mp4"),
+  ];
+}
+
+// Check encoded loudness and black intervals while generating the optional
+// proxy from the same full decode. A failed proxy never skips master review.
+async function checkAndPreview(plan: Plan, master: string, durationMs: number, outputs: Outputs) {
+  const input = [...fileInput, "-threads", "2", "-i", master];
+  const checks = [
+    ...input,
+    "-vf",
+    "blackdetect=d=0.5:pic_th=0.98",
+    "-af",
+    `${NORMALIZE}:print_format=json`,
+    "-f",
+    "null",
+    "-",
+  ];
+  const proxy = previewOutput(plan, durationMs);
   const path = join(plan.cwd, "preview.mp4");
-  const rate = Math.floor(((limit * 8) / durationMs) * 0.9) - 80;
-  for (const multiplier of [1, 0.65]) {
-    const kbps = Math.min(1700, Math.floor(rate * multiplier));
-    if (kbps < 90) break;
-    await encode(plan, [
-      ...fileInput,
-      "-i",
-      master,
-      "-vf",
-      "scale=960:960:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps=24",
-      "-c:v",
-      "libx264",
-      "-preset",
-      "veryfast",
-      "-threads",
-      "2",
-      "-b:v",
-      `${kbps}k`,
-      "-maxrate",
-      `${kbps}k`,
-      "-bufsize",
-      `${kbps * 2}k`,
-      "-c:a",
-      "aac",
-      "-b:a",
-      "80k",
-      "-movflags",
-      "+faststart",
-      path,
-    ]);
-    if ((await stat(path)).size < limit) return path;
+  if (!proxy.length) {
+    plan.warnings.add("preview_oversized");
+    return encode(plan, checks, true);
   }
-  plan.warnings.add("preview_oversized");
-  return undefined;
+  let result: Awaited<ReturnType<typeof encode>>;
+  try {
+    result = await encode(plan, [...checks, ...proxy], true);
+  } catch {
+    plan.signal?.throwIfAborted();
+    plan.warnings.add("preview_failed");
+    return encode(plan, checks, true);
+  }
+  try {
+    let { size } = await stat(path);
+    if (size >= previewLimit) {
+      const retry = previewOutput(plan, durationMs, true);
+      if (retry.length) {
+        await encode(plan, [...input, ...retry]);
+        size = (await stat(path)).size;
+      }
+    }
+    if (size < previewLimit) outputs.preview = path;
+    else plan.warnings.add("preview_oversized");
+  } catch {
+    plan.signal?.throwIfAborted();
+    plan.warnings.add("preview_failed");
+  }
+  return result;
 }
 
 async function deliver(plan: Plan, outputDir: string, started: number) {
@@ -287,15 +307,8 @@ async function deliver(plan: Plan, outputDir: string, started: number) {
     await compose(plan, i, segment);
   }
   await joinSegments(plan);
-  const stats = await review(plan, master);
+  const stats = await review(plan, master, outputs);
   await encode(plan, [...fileInput, "-i", master, "-frames:v", "1", cover]);
-  try {
-    const proxy = await preview(plan, master, stats.durationMs);
-    if (proxy) outputs.preview = proxy;
-  } catch {
-    plan.signal?.throwIfAborted();
-    plan.warnings.add("preview_failed");
-  }
   if (plan.timeline.format === "gif") {
     const gif = join(plan.cwd, "master.gif");
     await encode(plan, [

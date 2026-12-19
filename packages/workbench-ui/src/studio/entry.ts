@@ -9,11 +9,12 @@ export async function openVideoStudio(
   agentId?: string | null,
   current?: () => boolean,
   id?: string,
+  quick = false,
 ) {
   try {
     const { openStudioDialog } = await import("./StudioDialog.tsx");
     if (current && !current()) return;
-    openStudioDialog(api, workspaceId, agentId ?? null, id);
+    openStudioDialog(api, workspaceId, agentId ?? null, id, quick);
   } catch (err) {
     api.overlays.toast(formatUserError(err, api.t), { kind: "err" });
   }

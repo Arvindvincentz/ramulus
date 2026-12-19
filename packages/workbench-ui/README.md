@@ -340,6 +340,12 @@ Phone and tablet open the same full-canvas direct-touch viewer. The touch dock k
 
 ## Video Studio
 
+The macOS Desktop background inspector shows local Raycast and macOS wallpapers, other named albums under `Ramulus/Wallpapers` in Pictures, and built-in presets. Only the open album loads previews. Switch albums without changing the canvas. Applying an image stores a project copy for preview and export even if the original is later removed. Favorites store local identifiers only.
+
+Open the project shelf from the film icon beside Search in a local workspace. Cards show the rendered cover or a thumbnail of the saved wallpaper when available. Minimizing keeps an open editor mounted. Analysis and rendering continue in the background. When a render finishes in the background, opening its status card loads the preview. Closing the card leaves the Host job running. Use Cancel in the project to stop processing.
+
+Minimizing setup cancels the countdown. If the camera track cannot be attached, keep Studio open or minimized to retain the in-memory copy. Retry checks the project first. Download saves a separate MP4 or WebM file before you choose to finish with the screen recording alone. In the editor, retrying a failed track keeps the draft and playhead in place.
+
 If an audio or video preview fails, the shared player checks for an unfinished MP4 or WAV header using a small byte range or a local Blob slice. Stop an active recording before retrying. Keep the originals if recording was interrupted. A read failure can also indicate a lost Host connection or an expired stream ticket.
 
 Workspace audio and video use direct streaming when available. Without a direct URL, files over 5 MiB can play in short Host-converted parts on clients supporting Media Source Extensions and H.264/AAC. Free Relay still asks before loading. The player also tries this format after a decode failure. Seeking cancels obsolete requests, and the player fetches at most two parts ahead. Downloads use the original file.
@@ -348,6 +354,8 @@ Select several local wallpapers at once to preview a collection. The editor gene
 
 Open Video Studio from the Add menu or command palette. Import materials from the device into the Host-level Studio library, reuse them across projects, or enter a workspace-relative path for an existing file. Choose local processing or a writable Codex conversation. Fine-tune trims, transcript cuts, camera placement, zoom and masks. Use undo, timeline JSON or an older version to revise the draft. Check the rendered output before sharing because the draft preview approximates the composition.
 
-The project shelf shows covers and durations. The editor keeps a single preview above independent video, zoom, camera and caption lanes. Select a lane to change tools, drag the edges of clip and zoom intervals, or drag the camera in the canvas. The background inspector includes 36 built-in backgrounds across six collections, favorites, random selection, a solid fill, workspace images and a local file chooser.
+Camera settings show the negotiated frame rate when available. A device limited to 30 fps can still record alongside a 60 fps screen. Hiding the floating preview keeps the camera track recording.
 
-The editor shows a continuous waveform when audio samples are available. Trimming and zoom gestures update the preview during the drag and commit one history entry on release. The desktop area picker shares geometry with the Workbench through `@ramulus/workbench-ui/studio-region`.
+The project shelf shows covers and durations. The editor keeps a single preview above independent video, zoom, camera and caption lanes. Select a lane to change tools, drag the edges of clip and zoom intervals, or drag the camera in the canvas. The background inspector separates installed wallpapers, 36 built-in backgrounds, solid colors and image imports. Browse sources without changing the canvas. The album menu reaches collections beyond the visible tabs. Favorites and random selection work across wallpaper and built-in collections.
+
+The editor shows a continuous waveform when audio samples are available. A continuous drag on a trim handle, zoom interval or inspector slider updates the preview live and takes one undo step. The desktop area picker shares geometry with the Workbench through `@ramulus/workbench-ui/studio-region`.

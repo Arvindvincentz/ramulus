@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   type ComputerTarget,
   type StudioProject,
@@ -9,12 +11,16 @@ import {
 import { createI18n } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import type { ShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
 import { CameraSettings, useCameras } from "./CameraSettings.tsx";
 import { CaptureSetup } from "./CaptureSetup.tsx";
 import { CameraTrack, cameraAllowed } from "./camera.ts";
+import { useStudioOutlet } from "./float.ts";
+import { ProjectShelf } from "./ProjectShelf.tsx";
+import { openStudioDialog } from "./StudioDialog.tsx";
 import { StudioEditor } from "./StudioEditor.tsx";
 import { cutSpeech, edit, historyOf, segments, splitClip, trim } from "./timeline.ts";
 
@@ -61,6 +67,13 @@ const target = {
   geometryEpoch: 1,
 } as ComputerTarget;
 const i18n = createI18n("en");
+const studioCss = readFileSync(resolve(import.meta.dirname, "studio.css"), "utf8");
+
+describe("Studio dialog layout", () => {
+  it("allows the content area to shrink and scroll inside a short dialog", () => {
+    expect(studioCss).toMatch(/\.studio-dialog\s*>\s*\.dlg-b\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?min-height:\s*0;/);
+  });
+});
 
 describe("Studio edit mapping", () => {
   it("carries the zoom interval into the right-hand clip and drops fully cut effects", () => {
@@ -111,6 +124,8 @@ describe("Studio controls", () => {
           <CaptureSetup
             caps={{ recording: true, microphone: true, camera: false, systemAudio: true, region: true }}
             previous={undefined}
+            fps={30}
+            setFps={vi.fn()}
             busy={false}
             hasCamera={false}
             onCamera={vi.fn()}
@@ -175,7 +190,9 @@ function cameraSource(id: string) {
     readyState: "live",
     stop: vi.fn(),
     label: id,
-    getSettings: () => ({ deviceId: id }),
+    getSettings: () => ({ deviceId: id, frameRate: 29.97 }),
+    getConstraints: () => ({ height: { ideal: 720 } }),
+    applyConstraints: vi.fn(async () => {}),
   });
   return { track, stream: { getTracks: () => [track], getVideoTracks: () => [track] } };
 }
@@ -213,6 +230,108 @@ function mockCameras() {
 }
 
 describe("Studio camera", () => {
+  it("requests the project cadence, reports negotiated fps and changes constraints on the same track", async () => {
+    const { camera, first, mediaDevices } = mockCameras();
+    await camera.open("Laptop", 720, false, 60);
+    expect(mediaDevices.getUserMedia).toHaveBeenCalledWith({
+      audio: false,
+      video: expect.objectContaining({ frameRate: { ideal: 60 } }),
+    });
+    expect(camera.device?.frameRate).toBe(29.97);
+    await camera.setFrameRate(30);
+    await camera.setFrameRate(30);
+    expect(first.track.applyConstraints).toHaveBeenCalledExactlyOnceWith({
+      height: { ideal: 720 },
+      frameRate: { ideal: 30, max: 30 },
+    });
+    first.track.applyConstraints.mockRejectedValueOnce(new Error("unsupported"));
+    await camera.setFrameRate(60);
+    expect(camera.ready).toBe(true);
+    expect(first.track.stop).not.toHaveBeenCalled();
+    expect(mediaDevices.getUserMedia).toHaveBeenCalledOnce();
+    camera.release();
+  });
+
+  it("paces the popup on decoded frames, bounds backpressure and cancels the old source on switch", async () => {
+    const { camera, play } = mockCameras();
+    const cancel = vi.fn();
+    let tick!: (now: number) => void;
+    play.mockImplementation(async function (this: HTMLVideoElement) {
+      Object.assign(this, {
+        requestVideoFrameCallback: (callback: typeof tick) => {
+          tick = callback;
+          return 17;
+        },
+        cancelVideoFrameCallback: cancel,
+      });
+      deliverFrame(this);
+    });
+    const jpeg = vi.fn();
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage,
+      canvas: { width: 256, height: 256 },
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => done(new Blob(["sample"])));
+    vi.stubGlobal("ramulusStudio", { previewFrame: jpeg, directPreview: true });
+    const bitmap = { close: vi.fn() };
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        width = 360;
+        height = 360;
+        getContext() {
+          return { drawImage, canvas: this };
+        }
+        transferToImageBitmap() {
+          return bitmap;
+        }
+      },
+    );
+    const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: vi.fn() };
+    const connect = (e: Event) => {
+      const session = (e as CustomEvent).detail.session;
+      if (!session) return;
+      const incoming = new MessageEvent("message", { data: { studioPreview: session } });
+      Object.defineProperties(incoming, { source: { value: window }, ports: { value: [port] } });
+      window.dispatchEvent(incoming);
+    };
+    window.addEventListener("ramulus:studio-camera", connect, { once: true });
+    await camera.open("Laptop", 720, true, 60);
+    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith(bitmap, [bitmap]);
+    const start = performance.now();
+    tick(start + 8);
+    tick(start + 16);
+    expect(port.postMessage).toHaveBeenCalledTimes(2);
+    port.onmessage({ data: "painted" });
+    for (let i = 2; i <= 60; i++) {
+      port.onmessage({ data: "painted" });
+      tick(start + (i * 1000) / 60);
+    }
+    expect(port.postMessage).toHaveBeenCalledTimes(61);
+    expect(jpeg).not.toHaveBeenCalled();
+    camera.portrait = true;
+    for (const ms of [1017, 1034, 1051, 1066]) {
+      port.onmessage({ data: "painted" });
+      tick(start + ms);
+      await Promise.resolve();
+    }
+    expect(jpeg).toHaveBeenCalledExactlyOnceWith(expect.any(ArrayBuffer), true);
+    port.onmessage({ data: "painted" });
+    tick(start + 1067);
+    await Promise.resolve();
+    expect(jpeg).toHaveBeenCalledTimes(2);
+    expect(port.postMessage).toHaveBeenCalledTimes(66);
+    const stale = tick;
+    await camera.open("USB", 720, true, 60);
+    expect(cancel).toHaveBeenCalledWith(17);
+    expect(port.close).toHaveBeenCalledOnce();
+    stale(start + 1200);
+    expect(port.postMessage).toHaveBeenCalledTimes(66);
+    camera.preview(false);
+    expect(cancel).toHaveBeenCalledTimes(2);
+    camera.release();
+  });
   it("forwards the first preview frame immediately and stops sending pixels when hidden", async () => {
     vi.useFakeTimers();
     const { camera, first, issue } = mockCameras();
@@ -221,16 +340,23 @@ describe("Studio camera", () => {
     const drawImage = vi.fn();
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
       drawImage,
+      canvas: { width: 360, height: 360 },
     } as unknown as CanvasRenderingContext2D);
-    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/jpeg;base64,frame");
+    const frame = new ArrayBuffer(8);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) =>
+      done({ arrayBuffer: async () => frame } as Blob),
+    );
+    let time = 0;
+    vi.spyOn(HTMLMediaElement.prototype, "currentTime", "get").mockImplementation(() => ++time);
     await camera.open();
-    expect(previewFrame).toHaveBeenCalledExactlyOnceWith("data:image/jpeg;base64,frame");
-    expect(drawImage).toHaveBeenCalledWith(expect.anything(), -80, 0, 640, 360);
+    expect(previewFrame).toHaveBeenCalledExactlyOnceWith(frame);
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), -140, 0, 640, 360);
     camera.preview(false);
     await vi.advanceTimersByTimeAsync(500);
     expect(previewFrame).toHaveBeenCalledOnce();
     expect(first.track.stop).not.toHaveBeenCalled();
     camera.preview(true);
+    await Promise.resolve();
     expect(previewFrame).toHaveBeenCalledTimes(2);
     previewFrame.mockImplementationOnce(() => {
       throw new Error("Preview closed");
@@ -336,6 +462,43 @@ describe("Studio camera", () => {
     expect(first.track.stop).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    { host: false, encoder: "available", attempts: ["video/webm"] },
+    { host: true, encoder: "unsupported", attempts: ["video/webm"] },
+    { host: true, encoder: "busy", attempts: ["video/mp4;codecs=avc1", "video/webm"] },
+    { host: true, encoder: "available", attempts: ["video/mp4;codecs=avc1"] },
+  ])(
+    "negotiates the camera format with Host MP4 support $host and a $encoder encoder",
+    async ({ host, encoder, attempts }) => {
+      const { camera, issue, first } = mockCameras();
+      const started: string[] = [];
+      vi.stubGlobal(
+        "MediaRecorder",
+        class {
+          static isTypeSupported = (type: string) => type === "video/webm" || encoder !== "unsupported";
+          onstop = () => {};
+          constructor(stream: MediaStream, { mimeType }: MediaRecorderOptions) {
+            expect(stream).toBe(first.stream);
+            started.push(mimeType!);
+          }
+          start() {
+            if (encoder === "busy" && started.at(-1)?.startsWith("video/mp4")) throw Error("busy");
+          }
+          stop() {
+            this.onstop();
+          }
+        },
+      );
+      await camera.open("Laptop", 1080, false);
+      camera.start(90, host);
+      const file = await camera.finish();
+      expect(started).toEqual(attempts);
+      expect(file?.blob.type).toBe(host && encoder === "available" ? "video/mp4" : "video/webm");
+      expect(file?.offsetMs).toBe(90);
+      expect(issue).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps existing footage and ignores stale recorder failures after stopping the camera", async () => {
     const { camera, first, second, issue, mediaDevices } = mockCameras();
     let staleError = () => {};
@@ -423,3 +586,272 @@ describe("Studio camera", () => {
     camera.release();
   });
 });
+
+it("uses a thumbnail for unrendered projects and prefers a finished cover without fetching the original wallpaper", async () => {
+  vi.stubGlobal("IntersectionObserver", undefined);
+  const readFileThumbnail = vi.fn(async () => new Blob(["thumb"]));
+  const createFileStreamTicket = vi.fn(async () => ({ url: "blob:cover" }));
+  const readFilePreview = vi.fn();
+  const api = {
+    host: { client: { readFileThumbnail, createFileStreamTicket, readFilePreview } },
+  } as unknown as ShellApi;
+  const draft = { ...project, timeline: { ...timeline, wallpaper: "Studio/wallpaper.jpeg" } };
+  const cards = (item: StudioProject) => (
+    <I18nProvider i18n={i18n}>
+      <ShellContext.Provider value={api}>
+        <ProjectShelf projects={[item]} workspace="w" busy={false} open={vi.fn()} />
+      </ShellContext.Provider>
+    </I18nProvider>
+  );
+  const view = render(cards(draft));
+  await waitFor(() => expect(view.container.querySelector(".vs-poster img")).toBeTruthy());
+  expect(readFileThumbnail).toHaveBeenCalledWith(
+    "w",
+    "Studio/wallpaper.jpeg",
+    expect.objectContaining({ maxEdge: 512 }),
+  );
+  expect(createFileStreamTicket).not.toHaveBeenCalled();
+  view.rerender(cards({ ...draft, outputs: { master: "finished.mp4", cover: "cover.png" } }));
+  await waitFor(() => expect(view.container.querySelector(".vs-poster img")?.getAttribute("src")).toBe("blob:cover"));
+  expect(readFileThumbnail).toHaveBeenCalledTimes(1);
+  expect(readFilePreview).not.toHaveBeenCalled();
+});
+
+it("keeps a rendering project accessible without blocking other work or cancelling on close", async () => {
+  const outside = vi.fn();
+  const state = { agents: [], workspaces: [{ id: "w", name: "Demo" }] };
+  const studio = vi.fn(async () => ({
+    projects: [{ ...project, status: "processing", progress: "render" }],
+    capabilities: {},
+  }));
+  const api = {
+    host: {
+      client: { studio, studioAssets: vi.fn(async () => []) },
+      subscribe: () => () => {},
+      getState: () => state,
+    },
+    overlays: { toast: vi.fn() },
+    go: vi.fn(),
+  } as unknown as ShellApi;
+  function Outlet() {
+    return useStudioOutlet(api);
+  }
+  render(
+    <I18nProvider i18n={i18n}>
+      <HostProvider store={api.host}>
+        <ShellContext.Provider value={api}>
+          <button type="button" onClick={outside}>
+            Other work
+          </button>
+          <Outlet />
+        </ShellContext.Provider>
+      </HostProvider>
+    </I18nProvider>,
+  );
+  act(() => openStudioDialog(api, "w", null));
+  fireEvent.click(await screen.findByRole("button", { name: /Recording/ }));
+  await screen.findByRole("button", { name: "Cancel" });
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.getAttribute("aria-modal")).toBeNull();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  fireEvent.click(screen.getByText("Other work"));
+  expect(outside).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Rendering video/ }));
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(studio).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])("ends a live take exactly once and only edits on Stop (edit=%s)", async (edit) => {
+  const state = { agents: [], workspaces: [{ id: "w", name: "Demo" }] };
+  const studio = vi.fn(async (_workspace: string, input: StudioRequest) => ({
+    projects: [{ ...project, status: input.action === "list" ? "recording" : edit ? "processing" : "ready" }],
+    capabilities: {},
+  }));
+  const api = {
+    host: {
+      client: { studio, studioAssets: vi.fn(async () => []) },
+      subscribe: () => () => {},
+      getState: () => state,
+    },
+    overlays: { toast: vi.fn() },
+    go: vi.fn(),
+  } as unknown as ShellApi;
+  function Outlet() {
+    return useStudioOutlet(api);
+  }
+  render(
+    <I18nProvider i18n={i18n}>
+      <HostProvider store={api.host}>
+        <ShellContext.Provider value={api}>
+          <Outlet />
+        </ShellContext.Provider>
+      </HostProvider>
+    </I18nProvider>,
+  );
+  act(() => openStudioDialog(api, "w", null));
+  const stop = await screen.findByRole("button", { name: "Stop and edit" });
+  fireEvent.click(edit ? stop : screen.getByTitle("Closing ends recording and saves the original."));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(studio).toHaveBeenCalledTimes(2);
+  expect(studio).toHaveBeenLastCalledWith("w", { action: "stop", id: "p", autoEdit: edit });
+  if (edit) {
+    expect(screen.getByRole("button", { name: /Analyzing the recording/ })).toBeTruthy();
+    act(() => openStudioDialog(api, "w", null));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(studio).toHaveBeenCalledTimes(2);
+  } else {
+    expect(screen.queryByText("Recording")).toBeNull();
+    expect(api.overlays.toast).toHaveBeenCalledWith("Saved Recording", { kind: "ok" });
+  }
+});
+
+function mountRecorder(studio: ReturnType<typeof vi.fn>, studioCamera = vi.fn()) {
+  const state = { agents: [], workspaces: [{ id: "w", name: "Demo" }] };
+  const confirm = vi.fn(async () => false);
+  const listTargets = vi.fn(async () => [target]);
+  const api = {
+    host: {
+      client: { studio, studioCamera, studioAssets: vi.fn(async () => []), computer: { listTargets } },
+      subscribe: () => () => {},
+      getState: () => state,
+    },
+    overlays: { toast: vi.fn(), confirm },
+    go: vi.fn(),
+  } as unknown as ShellApi;
+  function Outlet() {
+    return useStudioOutlet(api);
+  }
+  render(
+    <I18nProvider i18n={i18n}>
+      <HostProvider store={api.host}>
+        <ShellContext.Provider value={api}>
+          <Outlet />
+        </ShellContext.Provider>
+      </HostProvider>
+    </I18nProvider>,
+  );
+  act(() => openStudioDialog(api, "w", null));
+  return { api, confirm, listTargets };
+}
+
+it("honors a stop pressed during a slow marker exactly once", async () => {
+  let resolveMarker = () => {};
+  const marker = new Promise<void>((resolve) => {
+    resolveMarker = resolve;
+  });
+  const studio = vi.fn(async (_workspace: string, input: StudioRequest) => {
+    if (input.action === "mark") await marker;
+    return {
+      projects: [{ ...project, status: input.action === "stop" ? "processing" : "recording" }],
+      capabilities: {},
+    };
+  });
+  mountRecorder(studio);
+  await screen.findByRole("button", { name: "Stop and edit" });
+  act(() => {
+    for (const action of ["mark", "stop", "stop", "save"])
+      window.dispatchEvent(new CustomEvent("ramulus:studio-control", { detail: { id: "p", action } }));
+  });
+  expect(studio).toHaveBeenCalledTimes(2);
+  resolveMarker();
+  await screen.findByRole("button", { name: /Analyzing the recording/ });
+  expect(studio).toHaveBeenCalledTimes(3);
+  expect(studio).toHaveBeenLastCalledWith("w", { action: "stop", id: "p", autoEdit: true });
+});
+
+it("cancels the countdown when setup is minimized and preserves the source", async () => {
+  const studio = vi.fn(async () => ({ projects: [], capabilities: { recording: true } }));
+  const { listTargets } = mountRecorder(studio);
+  fireEvent.click(await screen.findByRole("radio", { name: "Record" }));
+  fireEvent.click(await screen.findByRole("radio", { name: /Notes/ }));
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to Workbench" }));
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(listTargets).toHaveBeenCalledOnce();
+  expect(studio).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: /Demo/ }));
+  expect((screen.getByRole("button", { name: "Start recording" }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it.each(["attached", "discard", "empty"])(
+  "preserves the paused screen take through camera recovery (%s)",
+  async (mode) => {
+    mockCameras();
+    vi.stubGlobal("ramulusStudio", { local: true, leave: async () => {} });
+    vi.stubGlobal(
+      "MediaRecorder",
+      class {
+        static isTypeSupported = () => true;
+        state = "recording";
+        onstop = () => {};
+        ondataavailable = (_event: { data: Blob }) => {};
+        start() {}
+        stop() {
+          this.state = "inactive";
+          if (mode !== "empty") this.ondataavailable({ data: new Blob(["frame"]) });
+          this.onstop();
+        }
+      },
+    );
+    const studioCamera = vi.fn().mockRejectedValue(new Error("Unavailable"));
+    const studio = vi.fn(async (_workspace: string, input: StudioRequest) => ({
+      projects:
+        input.action === "list"
+          ? []
+          : [
+              {
+                ...project,
+                status: input.action === "start" ? "recording" : input.action === "stop" ? "ready" : "paused",
+                takes:
+                  input.action === "start"
+                    ? []
+                    : input.action === "get"
+                      ? [{ ...project.takes[0], camera: "recorded.webm" }]
+                      : project.takes,
+              },
+            ],
+      capabilities: { camera: true, recording: true, cameraMp4: mode === "discard" },
+    }));
+    const { confirm } = mountRecorder(studio, studioCamera);
+    fireEvent.click(await screen.findByRole("radio", { name: "Record" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Notes/ }));
+    fireEvent.click(screen.getByRole("switch", { name: "Camera" }));
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: "Camera" }).getAttribute("aria-checked")).toBe("true"),
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: /Countdown/ }), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    await screen.findByRole("button", { name: "Keep screen recording" });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: /Camera footage has not been attached/ }));
+    if (mode === "empty") {
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(studioCamera).not.toHaveBeenCalled();
+    } else {
+      const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      fireEvent.click(screen.getByRole("button", { name: "Download" }));
+      expect((download.mock.instances[0] as HTMLAnchorElement).download).toBe(
+        mode === "discard" ? "take1-camera.mp4" : "take1-camera.webm",
+      );
+      const retry = screen.getByRole("button", { name: "Retry" });
+      if (mode === "attached") {
+        fireEvent.click(retry);
+        await screen.findByRole("button", { name: "Stop and edit" });
+        expect(studioCamera).toHaveBeenCalledOnce();
+        expect(studio).toHaveBeenLastCalledWith("w", { action: "get", id: "p" });
+        return;
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Keep screen recording" }));
+      await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+      expect(studio).toHaveBeenLastCalledWith("w", { action: "pause", id: "p" });
+      confirm.mockResolvedValue(true);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Keep screen recording" }));
+    await waitFor(() => expect(studio).toHaveBeenLastCalledWith("w", { action: "stop", id: "p", autoEdit: false }));
+  },
+);

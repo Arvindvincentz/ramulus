@@ -90,6 +90,7 @@ import { createDesktopRuntimePowerController } from "./runtime-power.ts";
 import { createSandboxFrameStore, SANDBOX_FRAME_SCHEME } from "./sandbox-frame.ts";
 import { captureDesktopScreen } from "./screen-snap.ts";
 import { createStudioWindows } from "./studio.ts";
+import { studioWallpapers } from "./studio-wallpapers.ts";
 import {
   createComputerBinaryTccProbe,
   createSubprocessFullDiskAccessProbe,
@@ -1094,9 +1095,26 @@ const studioWindows = createStudioWindows({
     await createDesktopHostClient(conn).computer.closeSession(sessionId, AbortSignal.timeout(8000));
   },
 });
+if (process.platform === "darwin") {
+  let albums: ReturnType<typeof studioWallpapers> | undefined;
+  const library = () => (albums ??= studioWallpapers(app.getPath("pictures")));
+  handle("studio:wallpapers", () =>
+    library()
+      .list()
+      .catch(() => []),
+  );
+  handle("studio:wallpaper-previews", (_, ids: unknown) => library().previews(ids));
+  handle("studio:wallpaper", (_, id: unknown) =>
+    library()
+      .image(id)
+      .catch(() => null),
+  );
+}
 handle("studio:prepare", (win, state) => studioWindows.prepare(win, state));
 handle("studio:claim-capture", (win) => studioWindows.claimCapture(win));
 handle("studio:notes-id", (win, canExclude) => studioWindows.notesId(win, canExclude === true));
+handle("studio:cancel-controls", (win) => studioWindows.cancelControls(win));
+handle("studio:controls-id", (win) => studioWindows.controlsId(win));
 handle("studio:preview-id", (win) => studioWindows.previewId(win));
 handle("studio:conceal", (win) => studioWindows.conceal(win));
 handle("studio:leave", (win, reveal) => studioWindows.leave(win, reveal === true));
@@ -1108,11 +1126,15 @@ ipcMain.on("studio:meter", (e, value: unknown) => {
   if (win) studioWindows.meter(win, value);
 });
 handle("studio:notes", (win, value) => studioWindows.notes(win, value));
-handle("studio:camera", (win, value) => studioWindows.camera(win, value === true));
+handle("studio:camera", (win, value, session) => studioWindows.camera(win, value === true, session));
 handle("studio:state", (win, value) => studioWindows.update(win, value));
-ipcMain.on("studio:preview", (e, url: unknown) => {
+ipcMain.on("studio:portrait", (e, enabled: unknown, editable: unknown) => {
   const win = trustedRendererWindow(e);
-  if (win) studioWindows.frame(win, url);
+  if (win) studioWindows.portrait(win, enabled === true, editable === true);
+});
+ipcMain.on("studio:preview", (e, frame: unknown, maskOnly: unknown) => {
+  const win = trustedRendererWindow(e);
+  if (win) studioWindows.frame(win, frame, maskOnly === true);
 });
 handle("ramulus:host", async (_win, authenticate: unknown) => {
   const conn = await localHost.connection(authenticate === true);

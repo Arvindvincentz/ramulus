@@ -8,7 +8,9 @@ import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import type { ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
+import { useWindowTrafficLights } from "../shell/window-actions.ts";
 import { WizardOptionCard, WizardOptionGroup, WizardStep } from "../ui/Wizard.tsx";
+import { saveMediaFile } from "../workbench/rich/media-actions.ts";
 import { CameraSettings, useCameras } from "./CameraSettings.tsx";
 import { CaptureSetup } from "./CaptureSetup.tsx";
 import { type CameraFile, CameraTrack, cameraHeights } from "./camera.ts";
@@ -51,67 +53,71 @@ const message = (code: string, t: T) => {
   const key = messages.get(code);
   return key ? t(key) : code;
 };
-const opened = new WeakSet<ShellApi>();
-export function openStudioDialog(api: ShellApi, workspace: string, agentId: string | null, id?: string) {
-  if (opened.has(api)) {
-    void recorder()?.highlight?.();
-    return;
-  }
+// A single mounted owner keeps camera, upload retries and editor state alive
+// while the user works elsewhere. Reopening reveals that owner in place.
+const opened = new WeakMap<ShellApi, () => void>();
+export function openStudioDialog(api: ShellApi, workspace: string, agentId: string | null, id?: string, quick = false) {
+  const reveal = opened.get(api);
+  if (reveal) return reveal();
   if (api.host.directory && !api.host.directory.sourceForWorkspace(workspace)?.local) {
     api.overlays.toast(api.t("studio.localOnly"), { kind: "err" });
     return;
   }
-  opened.add(api);
-  const pop = (step?: StudioStep, projectId?: string, previous?: StudioCapture) =>
-    api.overlays.dialog(
-      () => (
-        <StudioDialog
-          workspace={workspace}
-          initialAgent={agentId}
-          initialId={projectId}
-          first={step}
-          previous={previous}
-        />
-      ),
-      {
-        title: api.t("studio.title"),
-        cls: "wiz studio-dialog",
-        closable: false,
-        onClose: () => opened.delete(api),
-      },
-    );
-  const bridge = recorder();
-  if (!bridge?.prepare || id) {
-    pop(undefined, id);
-    return;
-  }
   const outlet = studioOutlet(api);
+  const close = () => {
+    opened.delete(api);
+    outlet.set(null);
+  };
+  const show = (step?: StudioStep, projectId?: string, previous?: StudioCapture) => {
+    outlet.set(
+      <StudioDialog
+        key="studio"
+        workspace={workspace}
+        initialAgent={agentId}
+        initialId={projectId}
+        first={step}
+        previous={previous}
+        close={close}
+      />,
+    );
+  };
+  const bridge = recorder();
+  opened.set(api, () => void bridge?.highlight?.());
+  if (!quick || !bridge?.prepare || id) return show(undefined, id);
   let closing = false;
   const finish = async (step?: StudioStep, projectId?: string, previous?: StudioCapture) => {
     if (closing) return;
     closing = true;
     outlet.set(null);
-    try {
-      await bridge.leave(!!step);
-    } catch {
-      /* The Workbench remains usable if native chrome is unavailable. */
-    }
-    if (step) pop(step, projectId, previous);
-    else opened.delete(api);
+    await bridge.leave(!!step).catch(() => {});
+    if (!step) return close();
+    if (!projectId) api.go("workbench");
+    show(step, projectId, previous);
   };
   outlet.set(
     <StudioDialog
+      key="quick"
       workspace={workspace}
       initialAgent={agentId}
       initialId={undefined}
       first="record"
       finishQuick={finish}
+      close={close}
     />,
   );
 }
 
-type Control = "restart" | "pause" | "resume" | "stop" | "mark" | "save" | "togglePreview" | "disableCamera";
-type Upload = { project: StudioProject; take: string; file: CameraFile };
+type Control =
+  | "workbench"
+  | "restart"
+  | "pause"
+  | "resume"
+  | "stop"
+  | "mark"
+  | "save"
+  | "togglePreview"
+  | "disableCamera";
+type Upload = { project: StudioProject; take: string; file: CameraFile; analyze?: StudioRequest | undefined };
 function changed(project: StudioProject, capture?: StudioCapture) {
   window.dispatchEvent(new CustomEvent("ramulus:studio-changed", { detail: { project, capture } }));
 }
@@ -122,8 +128,10 @@ function StudioDialog({
   initialId,
   first,
   previous,
+  close,
   finishQuick,
 }: {
+  close: () => void;
   first?: StudioStep | undefined;
   previous?: StudioCapture | undefined;
   finishQuick?: (step?: StudioStep, projectId?: string, previous?: StudioCapture) => Promise<void>;
@@ -132,6 +140,7 @@ function StudioDialog({
   initialId: string | undefined;
 }) {
   const api = useShell();
+  const lights = useWindowTrafficLights(api.platform?.window);
   const client = api.host.client;
   const t = useT();
   const locale = useLocale();
@@ -146,6 +155,11 @@ function StudioDialog({
       isBuiltinSkillEnabled("ramulus-video-studio", a.builtinSkills),
   );
   // Explicit opt-in before any material is shared with Codex.
+  const [expanded, setExpanded] = useState(!finishQuick);
+  const [minimized, setMinimized] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  const [cutout, setCutout] = useState(false);
+  const saveAndClose = useRef(false);
   const [agent, setAgent] = useState("");
   const selected = agents.find((a) => a.id === agent);
   const localWallpapers = useRef(new Map<string, File[]>());
@@ -166,6 +180,7 @@ function StudioDialog({
   const [windowSelected, setWindowSelected] = useState(false);
   const [capture, setCapture] = useState<StudioCapture | undefined>(previous);
   const [hidden, setHidden] = useState(false);
+  const [fps, setFps] = useState<StudioCapture["fps"]>(previous?.fps ?? 30);
   const [hasCamera, setHasCamera] = useState(false);
   const [cameraId, setCameraId] = useState("");
   const [resolution, setResolution] = useState(1080);
@@ -190,7 +205,7 @@ function StudioDialog({
   }, [t]);
 
   const apply = useCallback(
-    (data: StudioResult, recording?: StudioCapture) => {
+    (data: StudioResult, recording?: StudioCapture, background = false) => {
       const p = data.projects[0];
       if (!p) throw new Error(t("err.notFound"));
       const capturing = p.status === "recording" || p.status === "paused";
@@ -203,17 +218,20 @@ function StudioDialog({
       }
       setCaps(data.capabilities);
       setProjects((list) => [p, ...list.filter((item) => item.id !== p.id)]);
+      if (p.status === "processing" && (background || wasLive)) setMinimized(true);
       setCurrent(p);
       return p;
     },
     [camera, t],
   );
   const upload = useCallback(
-    async (u: Upload) => {
+    async (u: Upload, confirmed?: StudioResult) => {
       if (!u.file.blob.size) throw new Error(t("studio.cameraLost"));
-      const result = await client.studioCamera(workspace, u.project.id, u.take, u.file.blob, u.file.offsetMs);
+      const result =
+        confirmed ?? (await client.studioCamera(workspace, u.project.id, u.take, u.file.blob, u.file.offsetMs));
       setPending(undefined);
-      return apply(result);
+      apply(result);
+      if (u.analyze) apply(await client.studio(workspace, u.analyze), undefined, true);
     },
     [client, workspace, t, apply],
   );
@@ -242,14 +260,46 @@ function StudioDialog({
       if (!recording) return;
       const take = saved.takes.at(-1);
       if (!take || p.takes.some((item) => item.id === take.id)) throw new Error(t("studio.cameraLost"));
-      const u = { file: await recording, project: saved, take: take.id };
+      const u: Upload = {
+        file: await recording,
+        project: saved,
+        take: take.id,
+        analyze: autoEdit && !pause ? { action: "analyze", id: p.id, ...options } : undefined,
+      };
       setPending(u);
       detachedCamera.current = undefined;
       await upload(u);
-      if (autoEdit && !pause) apply(await client.studio(workspace, { action: "analyze", id: p.id, ...options }));
     },
     [camera, client, workspace, apply, upload, t],
   );
+  const retryUpload = (u: Upload) =>
+    void run(async () => {
+      const result = await client.studio(workspace, { action: "get", id: u.project.id });
+      const already = result.projects[0]?.takes.some((take) => take.id === u.take && take.camera);
+      await upload(u, already ? result : undefined);
+    });
+  const keepScreen = async (u: Upload) => {
+    if (
+      u.file.blob.size &&
+      !(await api.overlays.confirm({
+        title: t("studio.keepScreen"),
+        body: t("studio.cameraDiscard"),
+        ok: t("studio.keepScreen"),
+        danger: true,
+      }))
+    )
+      return;
+    if (!mounted.current) return;
+    void run(async () => {
+      // The Host cannot resume a take with a missing camera. Finalize the
+      // paused project first and retain the local file if that request fails.
+      if (u.project.status === "paused") {
+        const result = await client.studio(workspace, { action: "stop", id: u.project.id, autoEdit: false });
+        apply(result);
+      }
+      setPending(undefined);
+    });
+  };
   const onExit = useRef(() => {});
   onExit.current = () => {
     const p = live.current;
@@ -294,7 +344,7 @@ function StudioDialog({
       const data = await client.studio(workspace, input);
       const project = data.projects[0];
       if (project && (project.status === "recording" || project.status === "paused") && !(await claimCapture())) return;
-      return apply(data);
+      return apply(data, undefined, input.action !== "get");
     });
   const [reload, setReload] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry explicitly invalidates the project list.
@@ -323,14 +373,38 @@ function StudioDialog({
           void finishQuick(found || data.projects.length ? "recent" : "import", found?.id);
           return;
         }
-        if (found) apply({ ...data, projects: [found] });
-        else if (!first && !data.projects.length) setStep(data.capabilities.recording ? "record" : "import");
+        if (found) apply({ ...data, projects: [found] }, undefined, first === "recent");
+        else if (!first) setStep("recent");
       })
       .catch((err) => {
         if (!ac.signal.aborted) setError(formatUserError(err, t));
       });
     return () => ac.abort();
   }, [client, workspace, initialId, apply, t, reload, first, finishQuick, claimCapture]);
+  // When the user returns to Projects, only refresh cards with unfinished jobs.
+  useEffect(() => {
+    if (step !== "recent" || current || busy || minimized || error) return;
+    const jobs = projects.filter((p) => p.status === "processing" || p.progress === "codex");
+    if (!jobs.length) return;
+    const ac = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const updates = new Map<string, StudioProject>();
+        for (const job of jobs) {
+          const result = await client.studio(workspace, { action: "get", id: job.id }, ac.signal);
+          if (ac.signal.aborted) return;
+          if (result.projects[0]) updates.set(job.id, result.projects[0]);
+        }
+        setProjects((list) => list.map((p) => updates.get(p.id) ?? p));
+      } catch (err) {
+        if (!ac.signal.aborted) setError(formatUserError(err, t));
+      }
+    }, 3200);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [busy, client, current, error, minimized, projects, step, t, workspace]);
   // Desktop controls can act even while another application is frontmost.
   const [refresh, setRefresh] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry restarts polling after network failure.
@@ -367,15 +441,24 @@ function StudioDialog({
     window.addEventListener("ramulus:studio-preview-hide", hide);
     return () => window.removeEventListener("ramulus:studio-preview-hide", hide);
   }, [camera]);
+  useEffect(() => {
+    const toggle = () => {
+      if (camera.ready && caps?.cameraCutout && !busyRef.current && !active) setCutout((on) => !on);
+    };
+    window.addEventListener("ramulus:studio-cutout", toggle);
+    camera.portrait = cutout && !!caps?.cameraCutout;
+    if (hasCamera && !hidden) recorder()?.portrait?.(cutout, !!caps?.cameraCutout && !active && !busy);
+    return () => window.removeEventListener("ramulus:studio-cutout", toggle);
+  }, [camera, hasCamera, hidden, cutout, caps?.cameraCutout, active, busy]);
   const togglePreview = () => {
     if (!camera.ready) return;
     camera.preview(!camera.previewVisible);
     setHidden(!camera.previewVisible);
   };
-  async function openCamera(id: string, height: number) {
+  async function openCamera(id: string, height: number, rate = fps) {
     if (!(await claimCapture())) return false;
     try {
-      if (!(await camera.open(id, height, !hidden))) return false;
+      if (!(await camera.open(id, height, !hidden, rate))) return false;
       if (!mounted.current || !camera.ready) return false;
       setCameraId(camera.device?.id ?? id);
       setResolution(height);
@@ -392,12 +475,19 @@ function StudioDialog({
       if (next.camera && !camera.ready) {
         // Only a paused take can legitimately start without an open camera.
         if (current?.status !== "paused") throw new Error(t("studio.cameraLost"));
-        if (!(await openCamera(cameraId, resolution))) return;
+        if (!(await openCamera(cameraId, resolution, next.fps))) return;
       }
+      if (next.camera) await camera.setFrameRate(next.fps);
       // ScreenCaptureKit needs the current preview's native window ID on every take.
       // Never reuse a previous take's ID after a pause or device switch.
-      const { cameraWindowId: _previousWindow, notesWindowId: _oldNotes, ...fresh } = next;
-      next = fresh;
+      const {
+        cameraWindowId: _previousWindow,
+        notesWindowId: _oldNotes,
+        controlsWindowId: _oldControls,
+        cameraCutout: _oldCutout,
+        ...fresh
+      } = next;
+      next = next.camera && caps?.cameraCutout && cutout ? { ...fresh, cameraCutout: true } : fresh;
       if (!next.targetId.startsWith("window:")) {
         const notesWindowId = await recorder()?.notesId?.(!!caps?.region);
         if (notesWindowId) next = { ...next, notesWindowId };
@@ -432,13 +522,26 @@ function StudioDialog({
       if (!mounted.current) return;
       if (next.camera && !camera.ready) throw new Error(t("studio.cameraLost"));
       if (!(await claimCapture())) return;
-      const result = await client.studio(workspace, input);
+      const bridge = recorder();
+      if (caps?.controlsExclusion && !next.targetId.startsWith("window:")) {
+        const id = await bridge?.controlsId?.().catch(() => null);
+        if (id) next = { ...next, controlsWindowId: id };
+      }
+      if (!mounted.current) return;
+      const result = await client.studio(workspace, { ...input, capture: next }).catch(async (err) => {
+        if (next.controlsWindowId) await bridge?.cancelControls?.().catch(() => {});
+        throw err;
+      });
       setCapture(next);
       const p = apply(result, next);
       owned.current = p.id;
+      if (bridge?.prepare && (!finishQuick || (!next.targetId.startsWith("window:") && !next.controlsWindowId))) {
+        setExpanded(true);
+        setMinimized(true);
+      }
       if (next.camera && mounted.current) {
         try {
-          camera.start(Math.max(0, Date.now() - (p.captureStartedAt ?? p.updatedAt)));
+          camera.start(Math.max(0, Date.now() - (p.captureStartedAt ?? p.updatedAt)), result.capabilities.cameraMp4);
         } catch {
           await finish(p, false, false);
           throw new Error(t("studio.cameraLost"));
@@ -464,10 +567,26 @@ function StudioDialog({
     disableCamera();
     setError(t("studio.cameraLost"));
   };
+  // Native controls remain clickable while a marker or a pause is saving.
+  // Remember one terminal action for this project only, never replay a stop.
+  const finishingAfter = useRef<{ id: string; action?: "stop" | "save" } | null>(null);
   const control = (action: Control) => {
-    if (!active || !current || busyRef.current || pending) return;
-    if (action === "mark" && current.status === "recording")
-      void run(async () => apply(await client.studio(workspace, { action: "mark", id: current.id }), capture));
+    if (action === "workbench") {
+      api.go("workbench");
+      setExpanded(true);
+      setMinimized(false);
+      return;
+    }
+    if (!active || !current) return;
+    if (busyRef.current || pending) {
+      const queued = finishingAfter.current;
+      if (queued?.id === current.id && (action === "stop" || action === "save")) queued.action ??= action;
+      return;
+    }
+    if (action === "mark" && current.status === "recording") {
+      finishingAfter.current = { id: current.id };
+      void run(async () => apply(await client.studio(workspace, { action: "mark", id: current.id })));
+    }
     if (action === "resume" && current.status === "paused" && capture) void launch(capture);
     if (action === "restart" && capture)
       void run(async () => {
@@ -477,15 +596,27 @@ function StudioDialog({
         setAgent("");
         owned.current = null;
         setStep("record");
+        setExpanded(!finishQuick);
+        setMinimized(false);
         setHidden(false);
       });
     if (action === "togglePreview" && hasCamera) togglePreview();
     if (action === "disableCamera" && capture?.camera) disableCamera();
     if (action === "stop" || action === "save" || (action === "pause" && current.status === "recording"))
-      void run(() => finish(current, action === "pause", action === "stop", selected?.id));
+      void run(async () => {
+        if (action === "pause") finishingAfter.current = { id: current.id };
+        saveAndClose.current = action === "save";
+        await finish(current, action === "pause", action === "stop", selected?.id);
+      });
   };
   const controlRef = useRef(control);
   controlRef.current = control;
+  useEffect(() => {
+    if (busy || pending) return;
+    const queued = finishingAfter.current;
+    finishingAfter.current = null;
+    if (queued?.action && queued.id === current?.id && active) controlRef.current(queued.action);
+  }, [busy, pending, current?.id, active]);
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent<{ id: string; action: Control }>).detail;
@@ -519,7 +650,11 @@ function StudioDialog({
     cameras,
     cameraId,
     resolution,
-    cameraActual: device?.actual ?? "",
+    cameraActual: device?.frameRate
+      ? `${device.actual} · ${device.frameRate.toLocaleString(locale, { maximumFractionDigits: 2 })} fps`
+      : (device?.actual ?? ""),
+    cutout,
+    toggleCutout: caps?.cameraCutout ? () => setCutout((on) => !on) : undefined,
     configureCamera,
     previewHidden: hidden,
     togglePreview,
@@ -556,18 +691,39 @@ function StudioDialog({
   const setup =
     !!caps && (!current || current.status === "paused") && (step === "record" || current?.status === "paused");
   useEffect(() => {
-    if (!finishQuick || busy || !mounted.current) return;
-    if (pending) {
-      void recorder()?.leave(true);
+    if (busy || !mounted.current) return;
+    if (saveAndClose.current && !active && !pending && !error && current?.status === "ready") {
+      saveAndClose.current = false;
+      api.overlays.toast(t("file.savedToast", { name: current.title }), { kind: "ok" });
+      if (finishQuick) void finishQuick();
+      else close();
       return;
     }
-    if (current && !active) {
+    if (!finishQuick) return;
+    if (pending) {
+      setExpanded(true);
+      if (!minimized) void recorder()?.leave(true);
+      return;
+    }
+    if (current && !active && !error) {
       void finishQuick("recent", current.id);
       return;
     }
     if (error && !caps) void finishQuick("record", current?.id);
-    if (error && active) api.overlays.toast(error, { kind: "err" });
-  }, [active, api, busy, caps, current, error, finishQuick, pending]);
+    if (error && current) setExpanded(true);
+  }, [active, api, busy, caps, close, current, error, finishQuick, minimized, pending, t]);
+  useEffect(() => {
+    opened.set(api, () => {
+      if (finishQuick && !active && !pending) void recorder()?.highlight();
+      else {
+        setExpanded(true);
+        setMinimized(false);
+      }
+    });
+    return () => {
+      opened.delete(api);
+    };
+  }, [api, active, finishQuick, pending]);
   const picker = (
     <label className="vs-inline">
       {t("studio.editor")}
@@ -583,278 +739,448 @@ function StudioDialog({
       {selected ? <small>{t("studio.permissions")}</small> : null}
     </label>
   );
+  const processing = current?.status === "processing";
+  const phase = processing
+    ? t(current.progress === "render" ? "studio.shelf.rendering" : "studio.shelf.processing")
+    : current
+      ? t(`studio.${current.status}`)
+      : t("studio.title");
+  const projectHead = current ? (
+    <div className="vs-row vs-project-head">
+      <button
+        type="button"
+        className="btn ghost"
+        disabled={busy || !!pending}
+        onClick={() => {
+          setCurrent(undefined);
+          setAgent("");
+          setStep("recent");
+          setCapture(undefined);
+          setError("");
+        }}
+      >
+        <Icon name="left" />
+        {t("studio.recent")}
+      </button>
+      <strong className="ell" title={current.title}>
+        {current.title}
+      </strong>
+      {!processing ? <span role="status">{phase}</span> : null}
+    </div>
+  ) : null;
+  const notices = current ? (
+    <>
+      {current.error ? (
+        <div className="vs-alert" role="alert">
+          {message(current.error, t)}
+        </div>
+      ) : null}
+      {current.warnings.length ? (
+        <div className="vs-warnings" role="status">
+          {current.warnings.map((w) => (
+            <small key={w}>{message(w, t)}</small>
+          ))}
+        </div>
+      ) : null}
+      {current.status === "review" && current.progress === "codex" ? <small>{t("studio.codex")}</small> : null}
+    </>
+  ) : null;
+  const compact = minimized;
+  const resumeStatus = error || current?.status === "failed" ? "error" : current?.status;
+  const resumeText = pending
+    ? t(busy ? "studio.savingCamera" : "studio.studio_camera_pending")
+    : error
+      ? t("common.retry")
+      : phase;
+  const visible = expanded || (!!pending && !busy);
+  useEffect(() => {
+    if (visible && !compact) panel.current?.focus({ preventScroll: true });
+  }, [visible, compact]);
+  const dismiss = () => {
+    if (active) control("save");
+    else if (!pending && !busy) close();
+  };
+  const minimize = () => {
+    setMinimized(true);
+    api.go("workbench");
+  };
   return (
-    <div
-      hidden={!!finishQuick && !pending}
-      className={`vs-studio${pending && finishQuick ? " vs-retry-popover" : ""}${current && !active && current.status !== "processing" ? " vs-is-editing" : ""}`}
-      aria-busy={busy}
-    >
-      {error ? (
-        <div className="vs-row vs-alert" role="alert">
-          {error}
-          <button
-            className="btn sm"
-            type="button"
-            onClick={() => {
-              setError("");
-              const retry = retryCamera.current;
-              if (retry && setup && windowSelected) void run(() => openCamera(retry.id, retry.height));
-              else if (current?.status === "processing" || current?.progress === "codex") setRefresh((v) => v + 1);
-              else if (current) void request({ action: "get", id: current.id });
-              else setReload((v) => v + 1);
-            }}
-          >
-            {t("common.retry")}
-          </button>
-        </div>
-      ) : null}
-      {!caps && !error ? <p role="status">{t("common.loading")}</p> : null}
-      {pending ? (
-        <div className="vs-row">
-          <span>{t("studio.savingCamera")}</span>
+    <>
+      {compact && visible ? (
+        <div className="vs-task" data-status={resumeStatus} data-processing={processing || (!!pending && busy)}>
           <button
             type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const result = await client.studio(workspace, { action: "get", id: pending.project.id });
-                const already = result.projects[0]?.takes.some((take) => take.id === pending.take && take.camera);
-                if (already) {
-                  apply(result);
-                  setPending(undefined);
-                } else await upload(pending);
-              })
-            }
+            className="vs-resume"
+            aria-label={`${current?.title || workspaceName} · ${resumeText}`}
+            onClick={() => setMinimized(false)}
           >
-            {t("common.retry")}
+            <Icon name={resumeStatus === "error" ? "info" : resumeStatus === "complete" ? "check" : "film"} />
+            <span>
+              <b className="ell">{current?.title || workspaceName}</b>
+              <span role="status">
+                {resumeText} {active && current && !pending ? <Elapsed project={current} /> : null}
+              </span>
+            </span>
           </button>
+          {active && !pending ? (
+            <button className="btn primary" type="button" disabled={busy} onClick={() => control("stop")}>
+              {t("studio.stop")}
+            </button>
+          ) : null}
+          {!pending ? (
+            <button
+              type="button"
+              className="ibtn"
+              disabled={busy}
+              aria-label={active ? t("studio.onlySave") : t("common.close")}
+              title={active ? t("studio.closeBehavior") : t("common.close")}
+              onClick={dismiss}
+            >
+              <Icon name="x" cls="sm" />
+            </button>
+          ) : null}
         </div>
       ) : null}
-      {caps && !current && !finishQuick ? (
-        <WizardStep stepKey={step}>
-          <WizardOptionGroup label={t("studio.title")} cls="vs-modes">
-            {(["record", "import", "recent"] as const).map((key, index) => (
-              <WizardOptionCard
-                key={key}
-                icon={index === 0 ? "monitor" : index === 1 ? "importData" : "history"}
-                title={t(`studio.${key}`)}
+      <div className="vs-layer" data-lights={lights ? "on" : "off"} hidden={!visible || compact}>
+        <section
+          ref={panel}
+          tabIndex={-1}
+          role="dialog"
+          className="dlg wiz studio-dialog"
+          aria-label={t("studio.title")}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            minimize();
+          }}
+        >
+          <div className="dlg-h">
+            <h3>
+              <Icon name="film" />
+              {t("studio.title")}
+              <span className="ell">{workspaceName}</span>
+            </h3>
+            <button
+              className="ibtn"
+              type="button"
+              title={t("studio.shelf.back")}
+              aria-label={t("studio.shelf.back")}
+              onClick={minimize}
+            >
+              <Icon name="minus" cls="sm" />
+            </button>
+            {!pending ? (
+              <button
+                className="ibtn"
+                type="button"
                 disabled={busy}
-                selected={step === key}
-                compact
-                onSelect={() => {
-                  if (step !== key) {
-                    release();
-                    setAgent("");
-                    setStep(key);
-                  }
-                }}
-              />
-            ))}
-          </WizardOptionGroup>
-          {step === "recent" ? (
-            <ProjectShelf
-              workspace={workspace}
-              projects={projects}
-              busy={busy}
-              open={(id) => void request({ action: "get", id })}
-            />
-          ) : (
-            <>
-              <div className="vs-row">
-                <label className="vs-inline">
-                  {t("common.name")}
-                  <input className="input" value={name} maxLength={160} onChange={(e) => setName(e.target.value)} />
-                </label>
-                {picker}
-              </div>
-              {step === "import" ? (
-                <div className="vs-stack">
-                  <StudioAssetShelf
-                    workspace={workspace}
-                    assets={assets}
-                    busy={busy}
-                    target={assetTarget}
-                    onTargetChange={setAssetTarget}
-                    onImport={importAssets}
-                    onSelect={selectAsset}
-                    onDelete={deleteAsset}
-                  />
-                  <small>{t("studio.assets.workspaceHint")}</small>
-                  {(["screen", "mic", "camera", "system", "subtitles"] as const).map((k) => (
-                    <SourceInput
-                      key={k}
-                      workspace={workspace}
-                      kind={k}
-                      value={paths[k]}
-                      change={(value) => setPaths({ ...paths, [k]: value })}
-                    />
-                  ))}
+                title={active ? t("studio.closeBehavior") : t("common.close")}
+                aria-label={active ? t("studio.onlySave") : t("common.close")}
+                onClick={dismiss}
+              >
+                <Icon name="x" cls="sm" />
+              </button>
+            ) : null}
+          </div>
+          <div className="dlg-b">
+            <div
+              className={`vs-studio${current && !pending && !active && current.status !== "processing" ? " vs-is-editing" : ""}`}
+              aria-busy={busy}
+            >
+              {error && !pending ? (
+                <div className="vs-row vs-alert" role="alert">
+                  {error}
                   <button
+                    className="btn sm"
                     type="button"
-                    className="btn primary"
-                    disabled={busy || !paths.screen.trim()}
-                    onClick={importTake}
+                    onClick={() => {
+                      setError("");
+                      const retry = retryCamera.current;
+                      if (retry && setup) void run(() => openCamera(retry.id, retry.height));
+                      else if (current?.status === "processing" || current?.progress === "codex")
+                        setRefresh((v) => v + 1);
+                      else if (current) void request({ action: "get", id: current.id });
+                      else setReload((v) => v + 1);
+                    }}
                   >
-                    {t("studio.import")}
+                    {t("common.retry")}
                   </button>
                 </div>
               ) : null}
-            </>
-          )}
-        </WizardStep>
-      ) : null}
-      {current && active && !finishQuick ? (
-        <div className="vs-stack">
-          <div className="vs-row">
-            <strong>{t(`studio.${current.status}`)}</strong>
-            <Elapsed project={current} />
-            <span className="ell">{current.title}</span>
-            {hasCamera && !setup && capture ? (
-              <button type="button" disabled={busy} className="btn" onClick={disableCamera}>
-                <Icon name="camera" />
-                {t("studio.device.off")}
-              </button>
-            ) : null}
-            {hasCamera && !setup ? (
-              <button type="button" className="btn" onClick={togglePreview}>
-                {t(hidden ? "studio.showPreview" : "studio.hidePreview")}
-              </button>
-            ) : null}
-          </div>
-          <div className="vs-row">
-            {current.status === "recording" ? (
-              <>
-                <button className="btn" type="button" disabled={busy} onClick={() => control("pause")}>
-                  <Icon name="pause" />
-                  {t("studio.pause")}
-                </button>
-                <button className="btn" type="button" disabled={busy} onClick={() => control("mark")}>
-                  <Icon name="mark" />
-                  {t("studio.mark")} {current.markers.length}
-                </button>
-              </>
-            ) : null}
-            <button className="btn" type="button" disabled={busy || !!pending} onClick={() => control("save")}>
-              {t("studio.onlySave")}
-            </button>
-            <button className="btn primary" type="button" disabled={busy || !!pending} onClick={() => control("stop")}>
-              <Icon name="stop" />
-              {t("studio.stop")}
-            </button>
-          </div>
-          {owned.current === current.id ? <small>{t("studio.closeBehavior")}</small> : null}
-        </div>
-      ) : null}
-      {setup || active ? (
-        <StudioNotes
-          active={current?.status === "recording"}
-          disabled={setup ? !windowSelected : !capture?.targetId.startsWith("window:")}
-        />
-      ) : null}
-      {caps && setup && (!finishQuick || !active) ? (
-        <CaptureSetup
-          caps={caps}
-          previous={capture}
-          cameraSettings={!finishQuick && hasCamera ? <CameraSettings {...cameraSettings} /> : null}
-          quick={
-            finishQuick
-              ? {
-                  workspace: workspaceName,
-                  agentId: agent,
-                  agents: agents.map((a) => ({ id: a.id, title: a.title })),
-                  setAgent,
-                  error,
-                  finish: finishQuick,
-                  ...cameraSettings,
-                }
-              : undefined
-          }
-          busy={busy || !!pending}
-          hasCamera={hasCamera}
-          onCamera={chooseCamera}
-          onWindow={setWindowSelected}
-          onStart={launch}
-        />
-      ) : null}
-      {current && !active && !finishQuick ? (
-        <>
-          <div className="vs-row vs-project-head">
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={busy}
-              onClick={() => {
-                setCurrent(undefined);
-                setAgent("");
-                setStep("recent");
-                setCapture(undefined);
-                setError("");
-              }}
-            >
-              <Icon name="left" />
-              {t("studio.recent")}
-            </button>
-            <strong className="ell">{current.title}</strong>
-            <span role="status">{t(`studio.${current.status}`)}</span>
-          </div>
-          {current.error ? (
-            <div className="vs-alert" role="alert">
-              {message(current.error, t)}
+              {!caps && !error ? <p role="status">{t("common.loading")}</p> : null}
+              {pending ? (
+                <div className="vs-stack vs-recovery">
+                  <div className="vs-row">
+                    <Icon name="camera" />
+                    <strong role="status">{t(busy ? "studio.savingCamera" : "studio.studio_camera_pending")}</strong>
+                    <span className="ell">{pending.project.title}</span>
+                  </div>
+                  {!busy ? (
+                    <>
+                      {error ? <small role="alert">{error}</small> : null}
+                      <div className="vs-row">
+                        {pending.file.blob.size ? (
+                          <>
+                            <button type="button" className="btn primary" onClick={() => retryUpload(pending)}>
+                              <Icon name="reload" cls="sm" />
+                              {t("common.retry")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() =>
+                                void saveMediaFile({
+                                  filename: `${pending.take}-camera.${pending.file.blob.type === "video/mp4" ? "mp4" : "webm"}`,
+                                  blob: pending.file.blob,
+                                  // Use the shared Blob download path. Desktop byte IPC
+                                  // caps at 100 MiB and would copy the entire recording.
+                                  platform: {},
+                                  silentSuccess: true,
+                                  overlays: api.overlays,
+                                  t,
+                                })
+                              }
+                            >
+                              <Icon name="download" cls="sm" />
+                              {t("common.download")}
+                            </button>
+                          </>
+                        ) : null}
+                        <button type="button" className="btn ghost" onClick={() => void keepScreen(pending)}>
+                          {t("studio.keepScreen")}
+                        </button>
+                      </div>
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+              {caps && !current && !finishQuick ? (
+                <WizardStep stepKey={step}>
+                  <WizardOptionGroup label={t("studio.title")} cls="vs-modes">
+                    {(["recent", "record", "import"] as const).map((key) => (
+                      <WizardOptionCard
+                        key={key}
+                        icon={key === "record" ? "monitor" : key === "import" ? "importData" : "film"}
+                        title={t(`studio.${key}`)}
+                        disabled={busy}
+                        selected={step === key}
+                        compact
+                        onSelect={() => {
+                          if (step !== key) {
+                            release();
+                            setAgent("");
+                            setStep(key);
+                          }
+                        }}
+                      />
+                    ))}
+                  </WizardOptionGroup>
+                  {step === "recent" ? (
+                    <ProjectShelf
+                      workspace={workspace}
+                      projects={projects}
+                      busy={busy}
+                      open={(id) => void request({ action: "get", id })}
+                    />
+                  ) : (
+                    <>
+                      <div className="vs-row vs-setup-fields">
+                        <label className="vs-inline">
+                          {t("common.name")}
+                          <input
+                            className="input"
+                            value={name}
+                            maxLength={160}
+                            onChange={(e) => setName(e.target.value)}
+                          />
+                        </label>
+                        {picker}
+                      </div>
+                      {step === "import" ? (
+                        <div className="vs-stack vs-import">
+                          <StudioAssetShelf
+                            workspace={workspace}
+                            assets={assets}
+                            busy={busy}
+                            target={assetTarget}
+                            onTargetChange={setAssetTarget}
+                            onImport={importAssets}
+                            onSelect={selectAsset}
+                            onDelete={deleteAsset}
+                          />
+                          <small>{t("studio.assets.workspaceHint")}</small>
+                          {(["screen", "mic", "camera", "system", "subtitles"] as const).map((k) => (
+                            <SourceInput
+                              key={k}
+                              workspace={workspace}
+                              kind={k}
+                              value={paths[k]}
+                              change={(value) => setPaths({ ...paths, [k]: value })}
+                            />
+                          ))}
+                          <div className="vs-row vs-import-foot">
+                            <small>{t("studio.relative")}</small>
+                            <button
+                              type="button"
+                              className="btn primary"
+                              disabled={busy || !paths.screen.trim()}
+                              onClick={importTake}
+                            >
+                              <Icon name="importData" cls="sm" />
+                              {t("studio.import")}
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </WizardStep>
+              ) : null}
+              {current && active && expanded && !pending ? (
+                <div className="vs-stack">
+                  <div className="vs-row">
+                    <strong>{t(`studio.${current.status}`)}</strong>
+                    <Elapsed project={current} />
+                    <span className="ell">{current.title}</span>
+                    {hasCamera && !setup && capture ? (
+                      <button type="button" disabled={busy} className="btn" onClick={disableCamera}>
+                        <Icon name="camera" />
+                        {t("studio.device.off")}
+                      </button>
+                    ) : null}
+                    {hasCamera && !setup ? (
+                      <button type="button" className="btn" onClick={togglePreview}>
+                        {t(hidden ? "studio.showPreview" : "studio.hidePreview")}
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="vs-row">
+                    {current.status === "recording" ? (
+                      <>
+                        <button className="btn" type="button" disabled={busy} onClick={() => control("pause")}>
+                          <Icon name="pause" />
+                          {t("studio.pause")}
+                        </button>
+                        <button className="btn" type="button" disabled={busy} onClick={() => control("mark")}>
+                          <Icon name="mark" />
+                          {t("studio.mark")} {current.markers.length}
+                        </button>
+                      </>
+                    ) : null}
+                    <button className="btn" type="button" disabled={busy || !!pending} onClick={() => control("save")}>
+                      {t("studio.onlySave")}
+                    </button>
+                    <button
+                      className="btn primary"
+                      type="button"
+                      disabled={busy || !!pending}
+                      onClick={() => control("stop")}
+                    >
+                      <Icon name="stop" />
+                      {t("studio.stop")}
+                    </button>
+                  </div>
+                  {owned.current === current.id ? <small>{t("studio.closeBehavior")}</small> : null}
+                </div>
+              ) : null}
+              {!pending && (setup || active) ? (
+                <StudioNotes
+                  active={current?.status === "recording"}
+                  disabled={setup ? !windowSelected : !capture?.targetId.startsWith("window:")}
+                />
+              ) : null}
+              {caps && setup && !pending && (!finishQuick || !active || expanded) ? (
+                <CaptureSetup
+                  caps={caps}
+                  previous={capture}
+                  suspended={compact}
+                  fps={fps}
+                  setFps={(rate) => {
+                    if (busyRef.current || fps === rate) return;
+                    setFps(rate);
+                    if (camera.ready) void run(() => camera.setFrameRate(rate));
+                  }}
+                  cameraSettings={expanded && hasCamera ? <CameraSettings {...cameraSettings} /> : null}
+                  quick={
+                    finishQuick && !expanded
+                      ? {
+                          workspace: workspaceName,
+                          agentId: agent,
+                          agents: agents.map((a) => ({ id: a.id, title: a.title })),
+                          setAgent,
+                          error,
+                          finish: finishQuick,
+                          ...cameraSettings,
+                        }
+                      : undefined
+                  }
+                  busy={busy || !!pending}
+                  hasCamera={hasCamera}
+                  onCamera={chooseCamera}
+                  onWindow={setWindowSelected}
+                  onStart={launch}
+                />
+              ) : null}
+              {current && !active && !finishQuick && !pending ? (
+                <>
+                  {processing ? (
+                    <>
+                      {projectHead}
+                      {notices}
+                    </>
+                  ) : null}
+                  {current.status === "processing" ? (
+                    <div className="vs-processing" role="status">
+                      <Icon name="film" />
+                      <strong>{phase}</strong>
+                      <button type="button" className="btn primary" onClick={minimize}>
+                        {t("studio.shelf.back")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={() => void request({ action: "cancel", id: current.id })}
+                      >
+                        {t("common.cancel")}
+                      </button>
+                    </div>
+                  ) : (
+                    <StudioEditor
+                      key={`${current.id}:${current.version}`}
+                      project={current}
+                      heading={projectHead}
+                      notices={notices}
+                      suspended={compact}
+                      localWallpapers={localWallpapers.current}
+                      workspace={workspace}
+                      busy={busy || !!pending}
+                      picker={picker}
+                      onRequest={request}
+                      agentId={selected?.id}
+                    />
+                  )}
+                </>
+              ) : null}
+              {busy && !pending ? <small role="status">{t("common.loading")}</small> : null}
             </div>
-          ) : null}
-          {current.warnings.length ? (
-            <div className="vs-warnings" role="status">
-              {current.warnings.map((w) => (
-                <small key={w}>{message(w, t)}</small>
-              ))}
-            </div>
-          ) : null}
-          {current.status === "review" && current.progress === "codex" ? <small>{t("studio.codex")}</small> : null}
-          {current.status === "processing" ? (
-            <div className="vs-processing" role="status">
-              <Icon name="film" />
-              <strong>
-                {current.progress === "render" ? t("studio.shelf.rendering") : t("studio.shelf.processing")}
-              </strong>
-              <progress />
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() => void request({ action: "cancel", id: current.id })}
-              >
-                {t("common.cancel")}
-              </button>
-            </div>
-          ) : (
-            <StudioEditor
-              key={`${current.id}:${current.version}`}
-              project={current}
-              localWallpapers={localWallpapers.current}
-              workspace={workspace}
-              busy={busy || !!pending}
-              picker={picker}
-              onRequest={request}
-              agentId={selected?.id}
-            />
-          )}
-        </>
-      ) : null}
-      {busy ? <small role="status">{t("common.loading")}</small> : null}
-    </div>
+          </div>
+        </section>
+      </div>
+    </>
   );
 }
 
 function Elapsed({ project }: { project: StudioProject }) {
   const [now, setNow] = useState(Date.now);
-  const start = useRef(project.updatedAt);
+  const start = useRef(project.captureStartedAt ?? project.updatedAt);
   useEffect(() => {
     if (project.status !== "recording") return;
-    start.current = Date.now();
+    start.current = project.captureStartedAt ?? project.updatedAt;
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(timer);
-  }, [project.status]);
+  }, [project.status, project.captureStartedAt, project.updatedAt]);
   const seconds = Math.floor(
     (project.takes.reduce((v, a) => v + a.durationMs, 0) +
       (project.status === "recording" ? Math.max(0, now - start.current) : 0)) /

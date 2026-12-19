@@ -5,7 +5,7 @@ import {
   StudioTimeline,
   studioTimelineValid,
 } from "@ramulus/core";
-import { type ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
@@ -18,12 +18,15 @@ import { SplitIcon, StepIcon, Tool } from "./EditorTools.tsx";
 import "./editor.css";
 
 import { StudioPreview } from "./StudioPreview.tsx";
-import { Download, useStudioMedia } from "./studio-media.tsx";
+import { Download, MediaRetry, useStudioMedia } from "./studio-media.tsx";
 import { defaultCamera, duration, edit, historyOf, locate, segments, splitClip, timecode } from "./timeline.ts";
 
 type EditorProps = {
+  heading?: ReactNode;
+  notices?: ReactNode;
   localWallpapers?: Map<string, File[]>;
   project: StudioProject;
+  suspended?: boolean;
   workspace: string;
   busy: boolean;
   picker: ReactNode;
@@ -31,7 +34,11 @@ type EditorProps = {
   onRequest: (input: StudioRequest) => Promise<void>;
 };
 
-function Output({ workspace, project }: { workspace: string; project: StudioProject }) {
+function Output({ workspace, project, suspended }: { workspace: string; project: StudioProject; suspended: boolean }) {
+  const player = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (suspended) player.current?.pause();
+  }, [suspended]);
   const t = useT();
   const { outputs } = project;
   const result = useStudioMedia(workspace, outputs?.preview ?? outputs?.master);
@@ -40,14 +47,18 @@ function Output({ workspace, project }: { workspace: string; project: StudioProj
     <div className="vse-finished">
       {result?.url ? (
         outputs.preview || !outputs.master.endsWith(".gif") ? (
-          <video controls playsInline className="vs-master" src={result.url}>
+          <video ref={player} controls playsInline className="vs-master" src={result.url} onError={result.fail}>
             <track kind="captions" />
           </video>
         ) : (
-          <img alt={project.title} className="vs-master" src={result.url} />
+          <img alt={project.title} className="vs-master" src={result.url} onError={result.fail} />
         )
       ) : null}
-      {result?.error ? <small role="alert">{result.error}</small> : null}
+      {result?.error ? (
+        <MediaRetry media={result} />
+      ) : !result ? (
+        <small role="status">{t("common.loading")}</small>
+      ) : null}
       <div className="vs-row">
         {(["master", "preview", "subtitles", "cover", "report"] as const).map((key) => {
           const path = outputs[key];
@@ -58,16 +69,34 @@ function Output({ workspace, project }: { workspace: string; project: StudioProj
   );
 }
 
+// New revisions can arrive behind the Workbench. Wait for the first reveal
+// before opening streams, but keep an existing editor mounted across minimizes.
+export function StudioEditor(props: EditorProps) {
+  const [deferred, setDeferred] = useState(!!props.suspended);
+  useEffect(() => {
+    if (!props.suspended) setDeferred(false);
+  }, [props.suspended]);
+  if (deferred && props.suspended) return null;
+  return <EditorBody {...props} previewFirst={deferred} />;
+}
+
+// The media clock changes every frame. Keep the inspector (including
+// thumbnails, transcript and mask controls) independent of it.
+const Inspector = memo(EditorInspector);
 const drafts = new WeakMap<object, Map<string, StudioTimeline>>();
-export function StudioEditor({
+function EditorBody({
   project: p,
+  heading,
+  notices,
+  suspended = false,
   workspace,
   busy,
   picker,
   agentId,
   onRequest,
   localWallpapers,
-}: EditorProps) {
+  previewFirst,
+}: EditorProps & { previewFirst: boolean }) {
   const t = useT();
   const locale = useLocale();
   const { host } = useShell();
@@ -78,8 +107,11 @@ export function StudioEditor({
   const [sourceTime, seek] = useState(0);
   const [preview, setPreview] = useState<TrimPreview>();
   const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    if (suspended) setPlaying(false);
+  }, [suspended]);
   const [instructions, setInstructions] = useState("");
-  const [showEditor, setShowEditor] = useState(true);
+  const [showEditor, setShowEditor] = useState(!previewFirst || !p.outputs || timeline !== p.timeline);
   const [json, setJson] = useState<string>();
   const [invalidJson, setInvalidJson] = useState(false);
   const [revision, setRevision] = useState(p.version);
@@ -92,12 +124,17 @@ export function StudioEditor({
   const i = Math.min(selected, clips.length - 1);
   const clip = clips[i];
   const trimming = clip && preview?.original === clip ? preview : undefined;
-  const take = p.takes.find((a) => a.id === clip?.take);
+  const take = useMemo(() => p.takes.find((a) => a.id === clip?.take), [p.takes, clip?.take]);
   const cam: NonNullable<StudioClip["camera"]> = clip?.camera ?? defaultCamera;
   const time = clip ? Math.max(clip.startMs, Math.min(sourceTime, clip.endMs)) : 0;
 
   const draft = timeline !== p.timeline;
-  const rawTimeline = useMemo(() => JSON.stringify(timeline, null, 2), [timeline]);
+  const slider = useRef<{ input: EventTarget; start: StudioTimeline } | null>(null);
+  const adjusting = useRef(false);
+  const endAdjustment = () => {
+    slider.current = null;
+    adjusting.current = false;
+  };
   useEffect(() => {
     const cache = drafts.get(host) ?? new Map<string, StudioTimeline>();
     cache.delete(key);
@@ -111,23 +148,41 @@ export function StudioEditor({
       alive.current = false;
     };
   }, []);
-  const change = (patch: Partial<StudioTimeline>) => {
-    setPlaying(false);
-    dispatch({ ...timeline, ...patch });
-  };
-  const replace = (patch: Partial<StudioClip>) => {
-    if (clip) change({ clips: clips.with(i, { ...clip, ...patch }) });
-  };
+  const change = useCallback(
+    (patch: Partial<StudioTimeline>) => {
+      setPlaying(false);
+      const next = { ...timeline, ...patch };
+      dispatch(adjusting.current && slider.current ? { start: slider.current.start, adjusted: next } : next);
+      adjusting.current = false;
+    },
+    [timeline],
+  );
+  const replace = useCallback(
+    (patch: Partial<StudioClip>) => {
+      if (clip) change({ clips: clips.with(i, { ...clip, ...patch }) });
+    },
+    [clip, change, clips, i],
+  );
   const camera = (patch: Partial<typeof cam>) => replace({ camera: { ...cam, ...patch } });
-  const jump = (index: number, ms?: number) => {
-    select(index);
-    seek(ms ?? clips[index]?.startMs ?? 0);
-  };
+  const jump = useCallback(
+    (index: number, ms?: number) => {
+      select(index);
+      seek(ms ?? clips[index]?.startMs ?? 0);
+    },
+    [clips],
+  );
+  const inspectAt = useCallback(
+    (index: number, ms?: number) => {
+      setPlaying(false);
+      jump(index, ms);
+    },
+    [jump],
+  );
   const render = (action: "save" | "render") => {
     setPlaying(false);
     void onRequest({ action, id: p.id, version: p.version, timeline });
   };
-  const triggerAnalysis = () => {
+  const triggerAnalysis = useCallback(() => {
     setPlaying(false);
     void onRequest({
       action: "analyze",
@@ -135,17 +190,21 @@ export function StudioEditor({
       ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
       ...(agentId ? { agentId } : {}),
     });
-  };
+  }, [agentId, instructions, onRequest, p.id]);
   const [panel, setPanel] = useState<Panel>("frame");
+  const rawTimeline = useMemo(() => (panel === "options" ? JSON.stringify(timeline, null, 2) : ""), [panel, timeline]);
   const [collapsed, setCollapsed] = useState(false);
   const [wide, setWide] = useState(false);
   const [panEnd, setPanEnd] = useState(false);
   const [localWalls, setWalls] = useState<File[]>(() => localWallpapers?.get(p.id) ?? []);
-  function setLocalWalls(files: File[]) {
-    if (files.length) localWallpapers?.set(p.id, files);
-    else localWallpapers?.delete(p.id);
-    setWalls(files);
-  }
+  const setLocalWalls = useCallback(
+    (files: File[]) => {
+      if (files.length) localWallpapers?.set(p.id, files);
+      else localWallpapers?.delete(p.id);
+      setWalls(files);
+    },
+    [localWallpapers, p.id],
+  );
   const [wallInput, setWallInput] = useState(timeline.wallpaper ?? "");
   const inspector = useRef<HTMLElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -159,14 +218,17 @@ export function StudioEditor({
     time - clip.startMs >= Math.max(1, (1000 / timeline.fps) * clip.rate) &&
     clip.endMs - time >= Math.max(1, (1000 / timeline.fps) * clip.rate) &&
     clips.length < 2000;
-  const open = (target: Panel) => {
-    setShowEditor(true);
-    setCollapsed(false);
-    if (panel === target && !collapsed) return;
-    setPanel(target);
-    setPanEnd(false);
-    if (inspector.current) inspector.current.scrollTop = 0;
-  };
+  const open = useCallback(
+    (target: Panel) => {
+      setShowEditor(true);
+      setCollapsed(false);
+      if (panel === target && !collapsed) return;
+      setPanel(target);
+      setPanEnd(false);
+      if (inspector.current) inspector.current.scrollTop = 0;
+    },
+    [collapsed, panel],
+  );
   const show = (target: Panel) => {
     if (showEditor && !collapsed && panel === target) setCollapsed(true);
     else open(target);
@@ -213,25 +275,31 @@ export function StudioEditor({
     setPlaying(false);
     dispatch(dir);
   };
-  const addZoom = (index: number, sourceTime?: number) => {
-    const c = clips[index];
-    if (!c || c.locked) return;
-    const length = duration(c);
-    const now =
-      sourceTime !== undefined ? Math.min(length, Math.max(0, (sourceTime - c.startMs) / c.rate)) : length * 0.5;
-    const startMs = Math.max(0, Math.min(length - 1500, now - 450));
-    const endMs = Math.min(length, Math.max(startMs + 1500, now + 1800));
-    const z = c.zoom ?? {
-      scale: 1.5,
-      x: 0.5,
-      y: 0.5,
-      ...(sourceTime !== undefined && length > 2500 ? { startMs, endMs } : {}),
-    };
-    if (!c.zoom) change({ clips: clips.with(index, { ...c, zoom: z }) });
-    setPlaying(false);
-    jump(index, c.startMs + ((z.startMs ?? 0) + (z.endMs ?? length)) * 0.5 * c.rate);
-    open("zoom");
-  };
+  const addZoom = useCallback(
+    (index: number, sourceTime?: number) => {
+      const c = clips[index];
+      if (!c || c.locked) return;
+      const length = duration(c);
+      const now =
+        sourceTime !== undefined ? Math.min(length, Math.max(0, (sourceTime - c.startMs) / c.rate)) : length * 0.5;
+      const startMs = Math.max(0, Math.min(length - 1500, now - 450));
+      const endMs = Math.min(length, Math.max(startMs + 1500, now + 1800));
+      const z = c.zoom ?? {
+        scale: 1.5,
+        x: 0.5,
+        y: 0.5,
+        ...(sourceTime !== undefined && length > 2500 ? { startMs, endMs } : {}),
+      };
+      if (!c.zoom) change({ clips: clips.with(index, { ...c, zoom: z }) });
+      setPlaying(false);
+      jump(index, c.startMs + ((z.startMs ?? 0) + (z.endMs ?? length)) * 0.5 * c.rate);
+      open("zoom");
+    },
+    [clips, change, jump, open],
+  );
+  const playhead = useRef(time);
+  playhead.current = time;
+  const zoomAtPlayhead = useCallback(() => addZoom(i, playhead.current), [addZoom, i]);
   const command = useRef<(e: KeyboardEvent) => void>(() => {});
   command.current = (e) => {
     if (e.isComposing || e.defaultPrevented || e.altKey || blocked || trimming) return;
@@ -271,7 +339,12 @@ export function StudioEditor({
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
       const scope = root.current?.closest(".dlg") ?? root.current;
-      if (scope && (e.target === document.body || scope.contains(e.target as Node))) command.current(e);
+      if (
+        scope &&
+        !scope.closest("[hidden]") &&
+        (scope.contains(e.target as Node) || (e.target === document.body && !scope.closest(".vs-layer")))
+      )
+        command.current(e);
     };
     window.addEventListener("keydown", listener, true);
     return () => window.removeEventListener("keydown", listener, true);
@@ -307,103 +380,109 @@ export function StudioEditor({
   return (
     <div className="vse" ref={root}>
       <div className="vse-grid" data-clean={wide} data-collapsed={collapsed} data-mode={showEditor ? "edit" : "output"}>
-        <div className="vse-top">
-          {showEditor ? (
-            <div className="vse-toolset">
-              <Tool
-                label={t("common.undo")}
-                icon="undo"
-                disabled={blocked || !state.past.length}
-                onClick={() => history("undo")}
-              />
-              <Tool
-                label={t("studio.redo")}
-                icon="redo"
-                disabled={blocked || !state.future.length}
-                onClick={() => history("redo")}
-              />
-              <Tool
-                label={labels.options}
-                icon="history"
-                active={!collapsed && panel === "options"}
-                onClick={() => show("options")}
-              />
-            </div>
-          ) : null}
-          {p.outputs ? (
-            <button
-              className="btn sm"
-              type="button"
-              onClick={() => {
-                setPlaying(false);
-                setShowEditor(!showEditor);
-              }}
-            >
-              <Icon name={showEditor ? "read" : "sliders"} cls="sm" />
-              {t(showEditor ? "studio.preview" : "studio.fine")}
-            </button>
-          ) : null}
-          {showEditor ? (
-            <label className="vse-aspect">
-              <select
-                className="input"
-                value={timeline.aspect}
-                aria-label={t("studio.aspect")}
-                disabled={blocked}
-                onChange={(e) => change({ aspect: e.target.value as StudioTimeline["aspect"] })}
+        <div className="vse-header">
+          <div className="vse-command" data-draft={draft}>
+            {heading}
+            <div className="vse-top">
+              {showEditor ? (
+                <div className="vse-toolset">
+                  <Tool
+                    label={t("common.undo")}
+                    icon="undo"
+                    disabled={blocked || !state.past.length}
+                    onClick={() => history("undo")}
+                  />
+                  <Tool
+                    label={t("studio.redo")}
+                    icon="redo"
+                    disabled={blocked || !state.future.length}
+                    onClick={() => history("redo")}
+                  />
+                  <Tool
+                    label={labels.options}
+                    icon="history"
+                    active={!collapsed && panel === "options"}
+                    onClick={() => show("options")}
+                  />
+                </div>
+              ) : null}
+              {p.outputs ? (
+                <button
+                  className="btn sm"
+                  type="button"
+                  onClick={() => {
+                    setPlaying(false);
+                    setShowEditor(!showEditor);
+                  }}
+                >
+                  <Icon name={showEditor ? "read" : "sliders"} cls="sm" />
+                  {t(showEditor ? "studio.preview" : "studio.fine")}
+                </button>
+              ) : null}
+              {showEditor ? (
+                <label className="vse-aspect">
+                  <select
+                    className="input"
+                    value={timeline.aspect}
+                    aria-label={t("studio.aspect")}
+                    disabled={blocked}
+                    onChange={(e) => change({ aspect: e.target.value as StudioTimeline["aspect"] })}
+                  >
+                    {(["source", "16:9", "9:16", "1:1"] as const).map((a) => (
+                      <option key={a} value={a}>
+                        {a === "source" ? t("studio.source") : a}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <div className="vse-spacer" />
+              {draft ? <small className="vse-unsaved">{t("studio.unsaved")}</small> : null}
+              <button
+                type="button"
+                className="btn sm vse-agent"
+                aria-label={labels.agent}
+                title={labels.agent}
+                onClick={() => show("agent")}
+                aria-pressed={showEditor && !collapsed && panel === "agent"}
               >
-                {(["source", "16:9", "9:16", "1:1"] as const).map((a) => (
-                  <option key={a} value={a}>
-                    {a === "source" ? t("studio.source") : a}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <div className="vse-spacer" />
-          {draft ? <small className="vse-unsaved">{t("studio.unsaved")}</small> : null}
-          <button
-            type="button"
-            className="btn sm vse-agent"
-            aria-label={labels.agent}
-            title={labels.agent}
-            onClick={() => show("agent")}
-            aria-pressed={showEditor && !collapsed && panel === "agent"}
-          >
-            <Icon name="sparkles" cls="sm" />
-            <span>{labels.agent}</span>
-          </button>
-          <button
-            type="button"
-            className="btn sm"
-            disabled={blocked || !canRender || !draft}
-            onClick={() => render("save")}
-          >
-            {t("common.save")}
-          </button>
-          <div className="vse-export">
-            <button
-              type="button"
-              className="btn sm primary"
-              disabled={blocked || !canRender}
-              onClick={() => render("render")}
-            >
-              <Icon name="up" cls="sm" />
-              {t("studio.render")}
-            </button>
-            <button
-              type="button"
-              className="btn sm primary"
-              onClick={() => show("export")}
-              aria-label={labels.export}
-              title={labels.export}
-            >
-              <Icon name="down" cls="sm" />
-            </button>
+                <Icon name="sparkles" cls="sm" />
+                <span>{labels.agent}</span>
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                disabled={blocked || !canRender || !draft}
+                onClick={() => render("save")}
+              >
+                {t("common.save")}
+              </button>
+              <div className="vse-export">
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  disabled={blocked || !canRender}
+                  onClick={() => render("render")}
+                >
+                  <Icon name="up" cls="sm" />
+                  {t("studio.render")}
+                </button>
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={() => show("export")}
+                  aria-label={labels.export}
+                  title={labels.export}
+                >
+                  <Icon name="down" cls="sm" />
+                </button>
+              </div>
+            </div>
           </div>
+          {notices}
         </div>
         {!showEditor && p.outputs ? (
-          <Output workspace={workspace} project={p} />
+          <Output workspace={workspace} project={p} suspended={suspended} />
         ) : clip && take ? (
           <>
             <div className="vse-work">
@@ -511,8 +590,25 @@ export function StudioEditor({
                   <strong>{labels[panel]}</strong>
                   <Tool icon="x" label={t("common.close")} onClick={() => setCollapsed(true)} />
                 </div>
-                <fieldset disabled={blocked} className="vse-content">
-                  <EditorInspector
+                <fieldset
+                  disabled={blocked}
+                  className="vse-content"
+                  onPointerDownCapture={(event) => {
+                    const input = event.target;
+                    slider.current =
+                      input instanceof HTMLInputElement && input.type === "range" ? { input, start: timeline } : null;
+                  }}
+                  onChangeCapture={(event) => {
+                    adjusting.current = event.target === slider.current?.input;
+                  }}
+                  onPointerUpCapture={endAdjustment}
+                  onPointerCancelCapture={endAdjustment}
+                  onLostPointerCapture={endAdjustment}
+                  onBlurCapture={(event) => {
+                    if (event.target === slider.current?.input) endAdjustment();
+                  }}
+                >
+                  <Inspector
                     panel={panel}
                     project={p}
                     timeline={timeline}
@@ -521,10 +617,7 @@ export function StudioEditor({
                     clip={clip}
                     change={change}
                     replace={replace}
-                    jump={(index, ms) => {
-                      setPlaying(false);
-                      jump(index, ms);
-                    }}
+                    jump={inspectAt}
                     picker={picker}
                     trigger={triggerAnalysis}
                     agentId={agentId}
@@ -537,7 +630,7 @@ export function StudioEditor({
                     setWallInput={setWallInput}
                     panEnd={panEnd}
                     setPanEnd={setPanEnd}
-                    addZoom={() => addZoom(i, time)}
+                    addZoom={zoomAtPlayhead}
                   />
                   <div className="vse-section" hidden={panel !== "options"}>
                     <Disclosure summary={t("studio.json")} bodyClassName="vs-stack">

@@ -154,9 +154,12 @@ export class StudioService {
       recording: !!caps?.targetedRecording,
       microphone: support,
       camera: !!caps?.targetedRecording,
+      cameraMp4: !!caps?.targetedRecording,
       systemAudio: support && this.host.computer.canRecordStudioSystemAudio(),
       applicationAudio: support && !!caps?.studioApplicationAudio && this.host.computer.canRecordStudioAppAudio(),
       region: support,
+      controlsExclusion: support,
+      cameraCutout: !!caps?.targetedRecording && process.platform === "darwin",
     };
   }
   async request(workspace: string, root: string, input: StudioRequest, actor: ComputerActor): Promise<StudioResult> {
@@ -394,7 +397,11 @@ export class StudioService {
           !computer.canRecordStudioAppAudio())
       )
         issue("studio_invalid_target", 400);
-      const excluded = [capture.cameraWindowId, capture.notesWindowId].filter((id): id is number => id !== undefined);
+      if (capture.cameraCutout && (!capture.camera || process.platform !== "darwin"))
+        issue("studio_invalid_target", 400);
+      const excluded = [capture.cameraWindowId, capture.notesWindowId, capture.controlsWindowId].filter(
+        (id): id is number => id !== undefined,
+      );
       if (
         excluded.length &&
         (!caps.studioRecording || target.kind !== "display" || new Set(excluded).size !== excluded.length)
@@ -451,6 +458,7 @@ export class StudioService {
       const saved = await store.save({
         ...p,
         status: "recording",
+        timeline: { ...p.timeline, fps: p.takes.length && p.timeline.fps === 60 ? 60 : capture.fps },
         captureStartedAt: start,
         pendingRecording: await store.path(join(dir, "recording.mp4")),
         sessionId: session.id,
@@ -481,6 +489,7 @@ export class StudioService {
       cursorEmbedded: meta?.cursorEmbedded ?? true,
       ...media,
       id: r.take,
+      ...(r.capture.cameraCutout ? { cameraCutout: true } : {}),
       screen: await store.path(result.path),
       markers: p.markers.map((ms) => Math.max(0, Math.min(media.durationMs, ms + r.start - screenStart))),
     };
@@ -607,10 +616,13 @@ export class StudioService {
       )
         issue("studio_camera_invalid");
       const dir = await store.createDir(id, `camera-${randomUUID()}`);
-      const path = join(dir, "camera.webm");
+      // The binary route carries no filename. MediaRecorder starts an MP4
+      // with an ftyp box. Use that hint only to select the remux container.
+      const ext = blob.byteLength >= 12 && Buffer.from(blob, 4, 4).toString("latin1") === "ftyp" ? "mp4" : "webm";
+      const path = join(dir, `camera.${ext}`);
       await writeFile(path, new Uint8Array(blob), { flag: "wx", mode: 0o600 });
-      // MediaRecorder WebM often omits segment duration. Remux to write a seekable track.
-      const final = join(dir, "seekable.webm");
+      // Finalize fragmented MP4 or duration-less WebM without re-encoding.
+      const final = join(dir, `seekable.${ext}`);
       const job = { cwd: dir, signal: undefined };
       await encode(job, [...fileInput, "-i", path, "-map", "0:v:0", "-c", "copy", final]);
       await inspectStudio(final);

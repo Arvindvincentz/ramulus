@@ -54,7 +54,8 @@ export type StudioHistory = { past: StudioTimeline[]; present: StudioTimeline; f
 export function historyOf(present: StudioTimeline): StudioHistory {
   return { past: [], present, future: [] };
 }
-export function edit(state: StudioHistory, action: StudioTimeline | "undo" | "redo"): StudioHistory {
+type Adjustment = { start: StudioTimeline; adjusted: StudioTimeline };
+export function edit(state: StudioHistory, action: StudioTimeline | Adjustment | "undo" | "redo"): StudioHistory {
   const { past, present, future } = state;
   if (action === "undo") {
     const prev = past.at(-1);
@@ -63,6 +64,11 @@ export function edit(state: StudioHistory, action: StudioTimeline | "undo" | "re
   if (action === "redo") {
     const next = future[0];
     return next ? { past: [...past, present], present: next, future: future.slice(1) } : state;
+  }
+  // A drag previews every input but owns just one undo step. Never merge across an intervening edit.
+  if ("adjusted" in action) {
+    if (past.at(-1) === action.start && !future.length) return { ...state, present: action.adjusted };
+    return edit(state, action.adjusted);
   }
   return action === present ? state : { past: [...past.slice(-49), present], present: action, future: [] };
 }

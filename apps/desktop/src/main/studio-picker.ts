@@ -29,7 +29,7 @@ const names = {
     allWindows: "Includes audio from every window of the selected app.",
     noAudio: "Screen privacy protection prevents device-wide audio.",
     pickApp: "Choose a window for app audio",
-    projects: "Projects",
+    projects: "Workbench",
     choose: "Choose on screen",
     list: "Targets",
     settings: "Settings",
@@ -40,6 +40,7 @@ const names = {
     refresh: "Refresh targets",
     details: "All controls",
     preview: "Camera preview",
+    cutout: "Person cutout",
     delay: "Countdown",
     editor: "Edit with",
     local: "Local only",
@@ -70,7 +71,7 @@ const names = {
     allWindows: "包含所选应用所有窗口的声音。",
     noAudio: "屏幕保护开启时无法录制整机声音。",
     pickApp: "选择窗口以录制应用声音",
-    projects: "工程",
+    projects: "工作台",
     choose: "在桌面选择",
     list: "目标列表",
     settings: "设置",
@@ -81,6 +82,7 @@ const names = {
     refresh: "刷新目标",
     details: "全部设置",
     preview: "摄像头预览",
+    cutout: "人物抠像",
     delay: "倒计时",
     editor: "剪辑方式",
     local: "仅用本地工具",
@@ -136,6 +138,8 @@ const barCss = `
 #tray .sources{display:flex;gap:2px;align-items:center;flex:none}
 #tray .source{font-size:13px;font-weight:500;gap:5px;height:36px;border-radius:var(--radius-pill);padding:0 10px;color:var(--ink)}
 #tray .source svg{width:18px;height:18px}
+#tray [data-action=projects]{background:var(--p-selection);color:var(--p-accent)}
+@media(max-width:939px){#tray [data-action=projects]{font-size:0;gap:0;width:32px;flex:none;padding:0}#tray [data-action=projects] svg{display:block}}
 #tray .source[data-action=area] svg{stroke-dasharray:3 3}
 #tray .source[aria-pressed=true]{color:var(--p-button-text);background:var(--p-button);box-shadow:0 1px 3px var(--edge)}
 #tray .source[aria-pressed=true] svg{stroke-width:2}
@@ -169,7 +173,7 @@ const barCss = `
 #target.error b{color:var(--status-err);font-size:12px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 :lang(en) #tray .source{padding-inline:8px}
 :lang(en) .device button{font-size:12px}
-@media(max-width:842px){#tray .source{font-size:12px;padding:0 8px}#tray .sep{margin:0 2px}#tray .square{width:30px;height:30px;min-height:30px}#tray .square svg{width:18px;height:18px}.device button{font-size:12px;gap:3px}.device button:first-child:not(:only-child){width:27px;height:27px;min-height:27px}.device svg{width:18px;height:18px}.device button+button svg{display:none}.brand{display:none}}
+@media(max-width:939px){#tray .source{font-size:12px;padding:0 8px}#tray .sep{margin:0 2px}#tray .square{width:30px;height:30px;min-height:30px}#tray .square svg{width:18px;height:18px}.device button{font-size:12px;gap:3px}.device button:first-child:not(:only-child){width:27px;height:27px;min-height:27px}.device svg{width:18px;height:18px}.device button+button svg{display:none}.brand{display:none}}
 @media(max-width:730px){#tray{flex-wrap:wrap;align-content:center;gap:2px}#tray .device{order:2;flex:1 1 30%;max-width:34%;height:38px}#tray .sep{display:none}#tray .sources{justify-content:center;flex:1 1 calc(100% - 130px);max-width:390px;height:42px}#tray .source{flex:auto}}
 @media(max-width:450px){#tray .sources{gap:2px}#tray .source{padding:0 8px}#tray .source svg{display:none}}
 @media(max-width:390px){#tray .source{padding:0 5px}#tray .square{width:28px;height:28px}#tray .sources{flex-basis:calc(100% - 122px)}}
@@ -224,7 +228,7 @@ export function pickerHTML(locale: Locale, overlay?: SourceKind | "summary") {
   const bar = `<main id="tray" class="surface"><span class="brand" aria-hidden="true"><svg viewBox="${BRAND_EMBLEM_VIEWBOX}" fill="currentColor"><path d="${BRAND_MARK_BRANCH_PATH}"/></svg></span><div class="sources">
  ${key("display", "monitor", true)}${key("window", "frame", true)}${key("area", "square", true)}${key("list", "list", true)}</div>
  <span class="sep"></span>${device("camera", "camera")}${device("mic", "mic")}${device("system", "volume")}
- <span class="sep"></span>${key("notes", "article")}${key("projects", "folder")}${key("settings", "gear")}${key("close", "x")}</main>`;
+ <span class="sep"></span>${key("notes", "article")}${key("projects", "film", true)}${key("settings", "gear")}${key("close", "x")}</main>`;
   const summary = `<main id="summary" class="surface"><div id="target" role="status"><b></b><small></small></div><button data-action="record" class="record" disabled title="${l.start}"><i></i><span>${l.record}</span></button></main>`;
   const hint = overlay === "area" ? l.drag : overlay === "display" ? l.display : l.pick;
   const grips = handles
@@ -243,7 +247,7 @@ export function pickerHTML(locale: Locale, overlay?: SourceKind | "summary") {
   return `<!doctype html><html lang="${locale}" data-appearance="dark"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>Ramulus Studio</title><style>${studioCss}${overlay && overlay !== "summary" ? selectCss : barCss}</style><body>${overlay === "summary" ? summary : overlay ? mask : bar}</body></html>`;
 }
 export function pickerSize(available: number) {
-  const width = Math.min(888, Math.max(1, available - 24));
+  const width = Math.min(968, Math.max(1, available - 24));
   return { width, height: width <= 730 ? 96 : 54 };
 }
 const summaryHeight = 54;
@@ -579,6 +583,14 @@ export function makePicker(
         })),
       },
       {
+        label: l.cutout,
+        type: "checkbox",
+        visible: !!s.canCutout,
+        checked: !!s.cutout,
+        enabled: s.camera,
+        click: () => send({ action: "cutout" }),
+      },
+      {
         label: l.preview,
         type: "checkbox",
         checked: s.camera && !s.previewHidden,
@@ -631,6 +643,14 @@ export function makePicker(
             click: () => send({ action: "agent", id: a.id }),
           })),
         ],
+      },
+      {
+        label: l.cutout,
+        type: "checkbox",
+        visible: !!s.canCutout,
+        checked: !!s.cutout,
+        enabled: s.camera,
+        click: () => send({ action: "cutout" }),
       },
       {
         label: l.preview,

@@ -84,7 +84,8 @@ export function roughCut(takes: StudioTake[], speech: StudioSpeech[]): StudioCli
       if (endMs <= start) return;
       const clip: StudioClip = { id: `clip-${clips.length}`, take: take.id, startMs: start, endMs, rate: 1 };
       if (caption) clip.caption = caption;
-      if (take.camera) clip.camera = { layout: "overlay", size: 0.21, x: 1, y: 1, zoomFactor: 0.67 };
+      if (take.camera)
+        clip.camera = { layout: take.cameraCutout ? "cutout" : "overlay", size: 0.21, x: 1, y: 1, zoomFactor: 0.67 };
       clips.push(clip);
       start = endMs;
     }

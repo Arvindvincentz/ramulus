@@ -1,6 +1,10 @@
 .dlg.wiz.studio-dialog {
   --dlg-max-w: 870px;
 }
+.studio-dialog > .dlg-b {
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .studio-dialog .vs-studio {
   container: studio / inline-size;
   display: flex;
@@ -78,30 +82,62 @@
   padding: var(--space-3);
   border-radius: var(--radius-control);
 }
-.vs-studio .vs-projects {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-}
-.vs-studio .vs-projects > button {
-  display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  gap: var(--space-3);
-  align-items: center;
-  text-align: start;
-  min-height: 48px;
-  padding: var(--space-3);
-  background: var(--inset);
-  border-radius: var(--radius-control);
-}
-@media (hover: hover) and (pointer: fine) {
-  .vs-studio .vs-projects > button:hover {
-    background: var(--hover);
-  }
-}
 .vs-studio .vs-modes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--chrome-track);
+}
+.vs-modes .wiz-opt.compact {
+  min-width: 0;
+  min-height: var(--input-h);
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+  color: var(--secondary);
+  border-radius: var(--radius-pill);
+  border: 0;
+  box-shadow: none;
+}
+.vs-modes .wiz-opt.compact[aria-checked="true"] {
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: var(--elevation-raised), var(--glass-highlight);
+}
+.vs-modes .wiz-opt .wiz-opt-ic {
+  color: inherit;
+  width: auto;
+  height: auto;
+  background: none;
+}
+.vs-modes .wiz-opt[aria-checked="true"] .wiz-opt-ic {
+  color: var(--brand-accent);
+  background: none;
+}
+.vs-modes .wiz-opt-t {
+  flex: 0 1 auto;
+}
+.vs-modes .wiz-radio {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .vs-modes .wiz-opt[aria-checked="false"]:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+@media (pointer: coarse) {
+  .vs-modes .wiz-opt.compact {
+    min-height: 44px;
+  }
+}
+@container studio (width < 390px) {
+  .vs-modes .wiz-opt-ic {
+    display: none;
+  }
 }
 .vs-studio .vs-targets {
   max-height: min(32vh, 260px);
@@ -244,14 +280,6 @@
     max-height: none;
     overflow: visible;
   }
-  .vs-studio .vs-modes .wiz-opt {
-    flex-direction: column;
-    text-align: center;
-    padding: var(--space-2);
-  }
-  .vs-studio .vs-modes .wiz-opt .wiz-radio {
-    display: none;
-  }
   .vs-studio .vs-targets {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -382,7 +410,7 @@
 }
 
 /* Editing is a workspace: the time ruler stays visible with any inspector. */
-.veil.centered:has(.studio-dialog .vs-is-editing) {
+.vs-layer:has(.vs-is-editing) {
   --veil-pt: max(10px, var(--sat-eff));
   --veil-pb: max(10px, var(--sab-eff));
   padding: var(--veil-pt) 10px var(--veil-pb);
@@ -394,11 +422,12 @@
   max-height: 100%;
   height: 100%;
   position: relative;
-  background: var(--raised);
+  /* Keep the film independent of translucency. Only the outer shell samples the workspace. */
+  background: var(--glass-sheen-sheet), var(--glass-sheet);
 }
 .dlg.wiz.studio-dialog:has(.vs-is-editing) .dlg-h {
   position: absolute;
-  inset: var(--space-3) var(--space-4) auto auto;
+  inset: var(--space-3) var(--dlg-px) auto auto;
   z-index: 2;
   padding: 0;
 }
@@ -419,7 +448,7 @@
   padding-bottom: 0;
 }
 .vs-is-editing .vs-project-head {
-  padding-inline-end: 48px;
+  padding-inline-end: 88px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(15%, 2fr) minmax(0, 1fr);
   min-height: 38px;
@@ -434,8 +463,18 @@
 }
 .vs-project-head > span {
   justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   color: var(--secondary);
   font-size: var(--text-meta);
+}
+.vs-is-editing .vs-project-head > span::before {
+  content: "";
+  height: 6px;
+  width: 6px;
+  border-radius: var(--radius-round);
+  background: currentColor;
 }
 .vs-warnings {
   display: flex;
@@ -451,7 +490,7 @@
   flex: none;
 }
 @media (max-width: 719px) {
-  .veil.centered:has(.studio-dialog .vs-is-editing) {
+  .vs-layer:has(.vs-is-editing) {
     padding: var(--sat-eff) 0 0;
   }
   .dlg.wiz.studio-dialog:has(.vs-is-editing) {
@@ -471,20 +510,16 @@
     font-size: var(--text-control);
   }
 }
+@media (max-height: 500px) {
+  .vs-layer:has(.vs-is-editing) {
+    padding-block: var(--sat-eff) var(--sab-eff);
+  }
+  .dlg.wiz.studio-dialog:has(.vs-is-editing) .dlg-b {
+    padding-block: var(--space-2);
+  }
+}
 .vs-studio[hidden] {
   display: none;
-}
-.vs-retry-popover {
-  position: fixed;
-  z-index: 90;
-  inset: auto var(--space-4) var(--space-4) auto;
-  background: var(--glass-sheen-pop), var(--glass-pop);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--elevation-overlay), var(--glass-highlight);
-  border-radius: var(--radius-card);
-  padding: var(--space-4);
 }
 .vs-studio .vs-shelf {
   display: grid;
@@ -548,12 +583,142 @@
 .vs-card b {
   font-weight: var(--weight-semibold);
 }
-.vs-studio .vs-source > .vs-inline > label {
-  flex: 1 1 170px;
+.vs-card small {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
 }
-.vs-studio .vs-source > .vs-inline > label > .input {
-  flex: 1 1 58%;
-  min-width: 105px;
+.vs-card small span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.vs-card small span::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: currentColor;
+}
+.vs-card[data-status="complete"] small span {
+  color: var(--status-ok);
+}
+.vs-card[data-status="failed"] small span {
+  color: var(--status-error);
+}
+.vs-card[data-status="processing"] small span {
+  color: var(--brand-accent);
+}
+@container studio (width > 450px) {
+  .vs-studio .vs-shelf[data-single="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vs-shelf[data-single="true"] .vs-card {
+    grid-template-columns: minmax(128px, 25%) minmax(0, 1fr);
+    column-gap: var(--space-3);
+    padding: var(--space-2);
+    background: var(--stage-panel);
+    box-shadow: var(--glass-highlight);
+  }
+  .vs-shelf[data-single="true"] .vs-poster {
+    grid-row: span 2;
+    margin: 0;
+  }
+  .vs-shelf[data-single="true"] b {
+    align-self: end;
+    font-size: var(--text-body);
+  }
+  .vs-shelf[data-single="true"] small {
+    align-self: start;
+    justify-content: start;
+    gap: var(--space-3);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .vs-shelf[data-single="true"] .vs-card:hover {
+      background: var(--hover);
+    }
+  }
+}
+@container studio (max-width: 450px) {
+  .vs-studio .vs-shelf {
+    gap: var(--space-2);
+  }
+  .vs-shelf .vs-card {
+    grid-template-columns: minmax(80px, 32%) minmax(0, 1fr);
+    align-content: center;
+    align-items: center;
+  }
+  .vs-card .vs-poster {
+    grid-row: span 2;
+    margin: 0;
+  }
+  .vs-poster > .i {
+    place-self: start;
+    margin: var(--space-2);
+  }
+  .vs-poster time {
+    bottom: var(--space-1);
+    right: var(--space-1);
+  }
+  .vs-card b {
+    align-self: end;
+  }
+  .vs-card small {
+    align-self: start;
+  }
+}
+.vs-studio .vs-setup-fields {
+  column-gap: var(--space-4);
+}
+.vs-studio .vs-import {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--glass-divider);
+  gap: var(--space-2);
+}
+.vs-studio .vs-source > .vs-inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.vs-studio .vs-source label.vs-inline {
+  display: grid;
+  grid-template-columns: auto minmax(8em, 18%) minmax(0, 1fr);
+}
+.vs-studio .vs-source label .i {
+  color: var(--secondary);
+}
+.vs-studio .vs-source label > .input {
+  width: 100%;
+  min-width: 0;
+  border-color: transparent;
+  background: var(--chrome-track);
+}
+.vs-studio .vs-source button[aria-expanded="true"] {
+  color: var(--brand-accent);
+  background: var(--chrome-selection);
+}
+.vs-source > .vs-inline > button {
+  min-width: 7em;
+}
+.vs-import-foot {
+  padding-top: var(--space-2);
+}
+.vs-import-foot small {
+  flex: 1 1 130px;
+}
+@container studio (width < 520px) {
+  .vs-studio .vs-source label.vs-inline {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+  .vs-studio .vs-source label > .input {
+    grid-column: 1 / -1;
+  }
+  .vs-studio .vs-source > .vs-inline > button {
+    align-self: end;
+    min-height: max(44px, var(--input-h));
+  }
 }
 .vs-assets {
   display: flex;
@@ -656,24 +821,232 @@
     background: var(--hover);
   }
 }
-.vs-processing {
-  flex: 1;
+
+/* Keep underlying panes interactive, including during analysis and export. */
+.vs-layer {
+  position: fixed;
+  inset: calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) 0 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-4);
+  z-index: var(--z-sheet);
+  pointer-events: none;
+  padding: calc(var(--sat-eff) + var(--space-4)) var(--space-3)
+    calc(max(var(--sab-eff), var(--kb-inset, 0px)) + var(--space-4));
 }
-.vs-processing > .i {
-  width: 44px;
-  height: 44px;
+.vs-layer[hidden] {
+  display: none;
+}
+.vs-layer .studio-dialog {
+  pointer-events: auto;
+  outline: none;
+}
+.vs-studio .vs-recovery {
+  padding: var(--space-4);
+  background: var(--inset);
+  border-radius: var(--radius-card);
+}
+.vs-recovery > .vs-row > .i {
   color: var(--brand-accent);
 }
-.vs-processing progress {
-  accent-color: var(--brand-accent);
-  width: min(280px, 70%);
+.vs-recovery .vs-row > span.ell {
+  flex: 0 1 auto;
+  max-width: 100%;
+  color: var(--secondary);
 }
-.vs-studio .vs-processing {
-  min-height: 180px;
-  padding-block: var(--space-4);
+.vs-layer .studio-dialog:has(.vs-processing, .vs-recovery) {
+  --dlg-max-w: 620px;
+}
+.dlg.wiz.studio-dialog .dlg-h {
+  gap: var(--space-2);
+  padding-block-end: var(--space-3);
+}
+.dlg.wiz.studio-dialog .dlg-h h3 {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-title);
+  white-space: nowrap;
+  color: var(--text);
+}
+.dlg.wiz.studio-dialog:has(.vs-is-editing) .dlg-h h3 {
+  display: none;
+}
+.studio-dialog .dlg-h h3 .i,
+.vs-resume > .i,
+.vs-empty > .i,
+.vs-processing > .i {
+  color: var(--brand-accent);
+}
+.studio-dialog .dlg-h h3 span {
+  font-size: var(--text-control);
+  color: var(--secondary);
+  font-weight: var(--weight-medium);
+}
+.vs-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: var(--space-3);
+  color: var(--secondary);
+  background: radial-gradient(ellipse at center, var(--chrome-selection), transparent 72%);
+  border-radius: var(--radius-card);
+  padding: clamp(24px, 7vh, 64px) var(--space-4);
+}
+.vs-empty > .i {
+  width: 52px;
+  height: 52px;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  box-shadow: var(--elevation-raised), var(--glass-highlight);
+}
+.vs-task,
+.vs-processing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  overflow: hidden;
+  border-radius: var(--radius-card);
+}
+.vs-task {
+  position: fixed;
+  right: calc(var(--space-4) + var(--sar));
+  bottom: calc(var(--space-4) + max(var(--sab-eff), var(--kb-inset, 0px)));
+  z-index: var(--z-chrome);
+  width: min(350px, calc(100% - var(--space-4) * 2 - var(--sal) - var(--sar)));
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--elevation-overlay), var(--glass-highlight);
+  border: 1px solid var(--glass-border);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
+  animation: rise var(--motion-surface) var(--ease-standard);
+}
+.vs-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: start;
+  color: var(--text);
+  background: none;
+  cursor: pointer;
+  border: 0;
+  border-radius: var(--radius-menu);
+  padding: var(--space-2);
+  min-width: 0;
+  flex: 1;
+}
+.vs-resume > .i {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: var(--space-2);
+  border-radius: var(--radius-round);
+  background: color-mix(in oklab, currentColor 10%, transparent);
+}
+.vs-task[data-status="complete"] .vs-resume > .i {
+  color: var(--status-ok);
+}
+.vs-task[data-status="error"] .vs-resume > .i {
+  color: var(--status-error);
+}
+.vs-resume > span {
+  display: grid;
+  min-width: 0;
+  font-size: var(--text-control);
+  gap: var(--space-1);
+}
+.vs-resume [role="status"] {
+  color: var(--secondary);
+  font-size: var(--text-meta);
+}
+.vs-processing > .i {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.vs-task .ibtn {
+  flex: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .vs-resume:hover {
+    background: var(--hover);
+  }
+}
+.vs-processing {
+  position: relative;
+  background: var(--stage-panel);
+  padding: var(--space-4);
+  flex-wrap: wrap;
+}
+.vs-studio:not(.vs-is-editing) .vs-warnings {
+  white-space: normal;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+}
+.vs-studio:not(.vs-is-editing) .vs-project-head > strong {
+  text-align: start;
+}
+.vs-processing strong {
+  flex: 1 1 160px;
+}
+.vs-task[data-processing="true"]::after,
+.vs-processing::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--brand-accent);
+  transform-origin: left;
+  animation: vs-running var(--motion-activity) var(--ease-standard) infinite alternate;
+}
+@keyframes vs-running {
+  from {
+    transform: scaleX(0.28);
+  }
+  to {
+    transform: translateX(72%) scaleX(0.28);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vs-task,
+  .vs-task[data-processing="true"]::after,
+  .vs-processing::after {
+    animation: none;
+  }
+}
+@media (pointer: coarse) {
+  .vs-task .ibtn,
+  .dlg.wiz.studio-dialog .dlg-h .ibtn {
+    width: 44px;
+    height: 44px;
+  }
+  .vs-is-editing .vs-project-head {
+    padding-inline-end: 108px;
+  }
+}
+@media (max-width: 719px) {
+  .vs-task {
+    bottom: calc(80px + max(var(--sab-eff), var(--kb-inset, 0px)));
+  }
+  .dlg.wiz.studio-dialog {
+    --dlg-px: var(--space-3);
+  }
+  .vs-is-editing .vs-project-head > span {
+    display: none;
+  }
+  .vs-is-editing .vs-project-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+@container studio (max-width: 440px) {
+  .vs-processing {
+    display: grid;
+    grid-template-columns: auto 1fr;
+  }
+  .vs-processing .btn {
+    grid-column: span 2;
+  }
 }

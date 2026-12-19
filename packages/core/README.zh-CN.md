@@ -145,6 +145,8 @@ GenUI 契约（`genui.ts`、`genui-stream.ts`）定义归属 Host 的内联可�
 
 ## 视频工作室
 
+Host 声明 `controlsExclusion` 后，工作室客户端才会发送 `controlsWindowId`。可选能力 `cameraCutout` 允许录制时为人像轨指定同名标记，未指定时保留画中画布局。Host 声明 `cameraMp4` 时，客户端可发送 MP4 封装的 H.264 人像轨。旧版 Host 仍接收 WebM。
+
 视频工作室在 `src/studio.ts` 验证源片段、布局和请求。源时间使用毫秒和左闭右开区间。缩放按片段相对输出时间计算。使用 `studioSourceAt` 反查素材时间，用 `studioTimelineValid` 检查工程引用。
 
 预览与渲染共用视频工作室的构图、背景和连续运镜参数。可选的焦点终点坐标用于在运镜区间内平移。

@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { StudioTake, StudioTimeline } from "@ramulus/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captions, fitBox, srt } from "./layers.ts";
+import * as media from "./media.ts";
 import { inspectStudio, renderStudio } from "./render.ts";
 
 const encoders = spawnSync("ffmpeg", ["-hide_banner", "-encoders"], { encoding: "utf8", timeout: 5000 });
@@ -108,6 +109,77 @@ describe.skipIf(!mediaReady)("local Studio media tools", () => {
       { timeout: 15000 },
     );
   }
+
+  it.each([30, 60] as const)(
+    "keeps the %i fps project clock in the master and small preview",
+    async (fps) => {
+      const screen = join(dir, "input.mp4");
+      fixture(screen, 2, true);
+      const take: StudioTake = { id: "take", screen, markers: [], ...(await inspectStudio(screen)) };
+      const { outputs } = await renderStudio({
+        takes: [take],
+        outputDir: join(dir, "output"),
+        timeline: {
+          aspect: "source",
+          fps,
+          clips: [{ id: "one", take: take.id, startMs: 0, endMs: 1000, rate: 1 }],
+        },
+      });
+      expect(outputs.preview).toBeDefined();
+      for (const file of [outputs.master, outputs.preview!]) {
+        const info = execFileSync(
+          "ffprobe",
+          [
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height,nb_frames,avg_frame_rate",
+            "-of",
+            "json",
+            file,
+          ],
+          { encoding: "utf8", timeout: 5000 },
+        );
+        expect(JSON.parse(info).streams[0]).toMatchObject({
+          width: 320,
+          height: 180,
+          nb_frames: String(fps),
+          avg_frame_rate: `${fps}/1`,
+        });
+      }
+    },
+    30000,
+  );
+
+  it("still reviews the complete master after a proxy encoder failure", async () => {
+    const screen = join(dir, "demo.mp4");
+    fixture(screen, 2, true);
+    const take: StudioTake = { id: "take", screen, markers: [], ...(await inspectStudio(screen)) };
+    const encode = media.encode;
+    const spy = vi.spyOn(media, "encode").mockImplementation((job, args, verbose) => {
+      if (args.includes(join(job.cwd, "preview.mp4"))) return Promise.reject(new Error("proxy"));
+      return encode(job, args, verbose);
+    });
+    try {
+      const { outputs, warnings } = await renderStudio({
+        takes: [take],
+        outputDir: join(dir, "output"),
+        timeline: {
+          aspect: "source",
+          fps: 60,
+          clips: [{ id: "clip", take: take.id, startMs: 0, endMs: 1000, rate: 1 }],
+        },
+      });
+      expect(outputs.preview).toBeUndefined();
+      expect(warnings).toContain("preview_failed");
+      expect(spy.mock.calls.filter(([, args]) => args.some((arg) => arg.startsWith("blackdetect=")))).toHaveLength(2);
+      expect(JSON.parse(await readFile(outputs.report!, "utf8")).integratedLufs).toEqual(expect.any(Number));
+    } finally {
+      spy.mockRestore();
+    }
+  }, 30000);
 
   it("renders a 42s fractional-fps input as 26s with the 16s action at 10s and a delayed camera", async () => {
     const screen = join(dir, "screen '1; [v].mp4"),

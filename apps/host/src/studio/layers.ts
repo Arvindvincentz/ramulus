@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as yieldToHost } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
   isStudioArt,
@@ -26,50 +27,78 @@ export function fitBox(width: number, height: number, area: Box, padding = 0): B
   return { x: area.x + 2 * Math.floor((area.w - w) / 4), y: area.y + 2 * Math.floor((area.h - h) / 4), w, h };
 }
 
+// A 4K still can take many event-loop turns. Keep cancellation and other
+// Host requests responsive without scheduling a promise per pixel or row.
+async function paintRows(height: number, signal: AbortSignal | undefined, paintRow: (y: number) => void) {
+  let deadline = performance.now() + 6;
+  for (let y = 0; y < height; y++) {
+    if (performance.now() >= deadline) {
+      await yieldToHost();
+      deadline = performance.now() + 6;
+    }
+    signal?.throwIfAborted();
+    paintRow(y);
+  }
+}
+
 // Generate small, reusable PAM/PGM stills directly. No per-frame JavaScript,
 // external graphics libraries, arbitrary SVG or font inputs.
-export async function matte(file: string, w: number, h: number, round: boolean) {
+export async function matte(file: string, w: number, h: number, round: boolean, signal?: AbortSignal) {
   const m = Buffer.alloc(w * h, 255);
   const r = (round ? 0.5 : 0.18) * Math.min(w, h);
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const d = Math.hypot(Math.max(0, r - Math.min(x, w - 1 - x)), Math.max(0, r - Math.min(y, h - 1 - y)));
-      if (d > r - 1) m[y * w + x] = Math.round(255 * Math.max(0, r - d));
+  // The four corners are identical, including their antialiased edges.
+  await paintRows(h / 2, signal, (y) => {
+    const dy = Math.max(0, r - y);
+    const limit = dy > r - 1 ? w / 2 : Math.min(w / 2, r);
+    for (let x = 0; x < limit; x++) {
+      const d = Math.hypot(Math.max(0, r - x), dy);
+      if (d <= r - 1) continue;
+      const value = Math.round(255 * Math.max(0, r - d));
+      const top = y * w,
+        bottom = (h - y - 1) * w;
+      m[top + x] = m[top + w - 1 - x] = m[bottom + x] = m[bottom + w - 1 - x] = value;
     }
+  });
   await writeFile(file, Buffer.concat([Buffer.from(`P5\n${w} ${h}\n255\n`), m]));
 }
 
 // A transparent padded surround is combined with the speaker once, so its
 // soft contact shadow scales about the same anchor without outlining the image.
-export async function cameraSurround(path: string, size: number, gap: number, round: boolean, shadow: number) {
+export async function cameraSurround(
+  path: string,
+  size: number,
+  gap: number,
+  round: boolean,
+  shadow: number,
+  signal?: AbortSignal,
+) {
   const side = size + 2 * gap;
-  const pixels = Buffer.alloc(side * side * 4);
+  const header = `P7\nWIDTH ${side}\nHEIGHT ${side}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n`;
+  const image = Buffer.alloc(header.length + side * side * 4);
+  image.write(header);
+  const pixels = image.subarray(header.length);
   const r = (round ? 0.5 : 0.18) * size;
   const shift = gap * 0.19;
 
   const distance = (dx: number, dy: number) =>
     Math.hypot(Math.max(0, dx - size * 0.5 + r), Math.max(0, dy - size * 0.5 + r)) - r;
-  for (let y = 0; y < side; y++) {
+  await paintRows(side, signal, (y) => {
     const dy = y + 0.5 - side / 2;
-    for (let x = 0; x < side; x++) {
+    for (let x = 0; x < side / 2; x++) {
       const dx = Math.abs(x + 0.5 - side / 2);
       const d = distance(dx, Math.abs(dy));
-      if (d < 0) continue;
+      if (d < 0) break;
       const drop = clamp(1 - Math.max(0, distance(dx, Math.abs(dy - shift))) / (gap - shift)) ** 2 * shadow * 0.88;
       const alpha = drop * clamp(d + 0.5);
       if (!alpha) continue;
       const at = 4 * (y * side + x);
-      pixels.fill(16, at, at + 3);
-      pixels[at + 3] = Math.round(alpha * 255);
+      const reflected = 4 * (y * side + side - x - 1);
+      pixels[at] = pixels[at + 1] = pixels[at + 2] = 16;
+      pixels[reflected] = pixels[reflected + 1] = pixels[reflected + 2] = 16;
+      pixels[at + 3] = pixels[reflected + 3] = Math.round(alpha * 255);
     }
-  }
-  await writeFile(
-    path,
-    Buffer.concat([
-      Buffer.from(`P7\nWIDTH ${side}\nHEIGHT ${side}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n`),
-      pixels,
-    ]),
-  );
+  });
+  await writeFile(path, image, { signal });
 }
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
@@ -82,7 +111,14 @@ const blend = (a: number, b: number, t: number) => a + (b - a) * t;
 
 // Use the same color stops and ellipse dimensions as the preview. The blur
 // falloff is measured along a rounded rectangle, so there is no square halo.
-export async function frame(file: string, canvas: Box, screen: Box, timeline: StudioTimeline, wallpaper?: Buffer) {
+export async function frame(
+  file: string,
+  canvas: Box,
+  screen: Box,
+  timeline: StudioTimeline,
+  wallpaper?: Buffer,
+  signal?: AbortSignal,
+) {
   const { w, h } = canvas;
   const side = Math.min(w, h);
   const r = Math.min(timeline.radius ?? 22, screen.w / 2, screen.h / 2);
@@ -96,9 +132,19 @@ export async function frame(file: string, canvas: Box, screen: Box, timeline: St
   const a = color(palette[3]),
     b = color(palette[4]);
   const shadow = timeline.shadow ?? 0.48;
-  const p = Buffer.alloc(w * h * 4);
+  const header = `P7\nWIDTH ${w}\nHEIGHT ${h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n`;
+  const image = Buffer.alloc(header.length + w * h * 4);
+  image.write(header);
+  const p = image.subarray(header.length);
   const stroke = Math.max(0.55, side / 1080);
-  for (let y = 0; y < h; y++) {
+  const inset = Math.ceil(r + stroke);
+  const left = screen.x + inset,
+    right = screen.x + screen.w - inset;
+  // Along straight edges every pixel center is a half-integer distance
+  // from the edge. Evaluate the two shadow curves once per distance.
+  const falloff = (d: number) => 0.46 * Math.exp(-d / (side * 0.047)) + 0.36 * Math.exp(-d / (side * 0.009));
+  const shadows = Float64Array.from({ length: Math.max(w, h) }, (_, i) => falloff(i + 0.5));
+  await paintRows(h, signal, (y) => {
     const dy = Math.abs(y + 0.5 - screen.y - screen.h / 2) - screen.h / 2 + r;
     const v = (y + 0.5) / h;
     const nearY = v < 0.54 ? top : mid,
@@ -106,7 +152,12 @@ export async function frame(file: string, canvas: Box, screen: Box, timeline: St
     const base = nearY.map((c, i) => blend(c, farY[i] ?? 0, v < 0.54 ? v / 0.54 : (v - 0.54) / 0.46));
     const y1 = ((v + 0.05) / 0.95) ** 2;
     const y2 = ((v - 0.92) / 1.05) ** 2;
+    const direction = clamp((y + 0.5 - screen.y) / screen.h);
+    // Leave the transparent center zero-filled. Visit only the two exposed
+    // strips on interior rows, including the complete rim and corner radii.
+    const skip = dy < -stroke && right > left;
     for (let x = 0; x < w; x++) {
+      if (skip && x === left) x = right;
       const dx = Math.abs(x + 0.5 - screen.x - screen.w / 2) - screen.w / 2 + r;
       if (Math.max(dx, dy) < -stroke) continue;
       const dist = Math.sqrt(Math.max(0, dx) ** 2 + Math.max(0, dy) ** 2) + Math.min(0, Math.max(dx, dy)) - r;
@@ -127,11 +178,8 @@ export async function frame(file: string, canvas: Box, screen: Box, timeline: St
         ? 0.13 * clamp((t - 0.323) / 0.007) * clamp((0.38 - t) / 0.05) +
           0.27 * clamp((t - 0.672) / 0.006) * clamp((0.74 - t) / 0.062)
         : 0;
-      const direction = clamp((y + 0.5 - screen.y) / screen.h);
-      const opacity =
-        shadow *
-        (0.44 + 0.56 * direction) *
-        (0.46 * Math.exp(-Math.max(0, dist) / (side * 0.047)) + 0.36 * Math.exp(-Math.max(0, dist) / (side * 0.009)));
+      const shade = dx <= 0 || dy <= 0 ? shadows[dist - 0.5] : undefined;
+      const opacity = shadow * (0.44 + 0.56 * direction) * (shade ?? falloff(Math.max(0, dist)));
       const rim = clamp(1 - Math.abs(dist + 0.15 * stroke) / stroke) * (0.5 - 0.3 * direction);
       const alpha = clamp(0.5 + dist) + rim * (1 - clamp(0.5 + dist));
       const i = (y * w + x) * 4;
@@ -162,11 +210,8 @@ export async function frame(file: string, canvas: Box, screen: Box, timeline: St
       }
       p[i + 3] = Math.round(255 * alpha);
     }
-  }
-  await writeFile(
-    file,
-    Buffer.concat([Buffer.from(`P7\nWIDTH ${w}\nHEIGHT ${h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n`), p]),
-  );
+  });
+  await writeFile(file, image, { signal });
 }
 
 // Read JSON as data in a fixed AppKit program. Even when the host's FFmpeg

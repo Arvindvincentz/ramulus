@@ -45,20 +45,25 @@ const project: StudioProject = {
     },
   ],
 };
-function mount(wallpaper?: (ws: string, id: string, file: Blob, signal: AbortSignal) => Promise<{ path: string }>) {
+function mount(
+  wallpaper?: (ws: string, id: string, file: Blob, signal: AbortSignal) => Promise<{ path: string }>,
+  fixture = project,
+  suspended = false,
+) {
   const request = vi.fn(async (_req: StudioRequest) => {});
   const client = {
     studioWallpaper: wallpaper,
     createFileStreamTicket: vi.fn(async (_ws: string, path: string) => ({ url: `blob:${path}` })),
   };
   const api = { host: { client } } as unknown as ShellApi;
-  const view = render(
+  const editor = (paused: boolean) => (
     <I18nProvider i18n={createI18n("en")}>
       <ShellContext.Provider value={api}>
         <div className="vs-studio">
           <StudioEditor
+            suspended={paused}
             workspace="w"
-            project={project}
+            project={fixture}
             onRequest={request}
             busy={false}
             picker={null}
@@ -66,9 +71,10 @@ function mount(wallpaper?: (ws: string, id: string, file: Blob, signal: AbortSig
           />
         </div>
       </ShellContext.Provider>
-    </I18nProvider>,
+    </I18nProvider>
   );
-  return { request, client, view };
+  const view = render(editor(suspended));
+  return { request, client, view, suspend: (value: boolean) => view.rerender(editor(value)) };
 }
 afterEach(() => {
   cleanup();
@@ -348,4 +354,261 @@ it("previews a local collection and sends only the wallpaper selected for the pr
   expect(screen.queryByRole("button", { name: "sky.jpg" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(request.mock.calls[0]?.[0]).toMatchObject({ timeline: { wallpaper: "Studio/p/sky.jpg" } });
+});
+
+it("renews only the failed track without resetting the playhead or the draft", async () => {
+  const { client, view } = mount();
+  await waitFor(() => expect(view.container.querySelector("video[data-camera]")).toBeTruthy());
+  const screenTrack = view.container.querySelector(".vse-source video") as HTMLVideoElement;
+  fireEvent.keyDown(document.body, { key: "ArrowRight", shiftKey: true });
+  expect(screenTrack.currentTime).toBeCloseTo(3);
+  client.createFileStreamTicket.mockRejectedValueOnce(new Error("Offline"));
+  fireEvent.error(view.container.querySelector("video[data-camera]")!);
+  expect(screen.getByRole("alert").textContent).toContain("Camera");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(view.container.querySelector("video[data-camera]")).toBeTruthy());
+  expect(view.container.querySelector(".vse-source video")).toBe(screenTrack);
+  expect(screenTrack.currentTime).toBeCloseTo(3);
+  fireEvent.error(screenTrack);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screenTrack.src).toContain("demo.mp4"));
+  expect(screenTrack.currentTime).toBeCloseTo(3);
+  expect(client.createFileStreamTicket.mock.calls.slice(3).map(([, path]) => path)).toEqual([
+    "camera.webm",
+    "camera.webm",
+    "demo.mp4",
+  ]);
+});
+
+it("pauses auxiliary tracks while the screen buffers and resyncs them on playback", async () => {
+  const { view } = mount();
+  await waitFor(() => expect(view.container.querySelector("audio")).toBeTruthy());
+  const source = view.container.querySelector(".vse-source video") as HTMLVideoElement;
+  const mic = view.container.querySelector("audio") as HTMLAudioElement;
+  const camera = view.container.querySelector("[data-camera]") as HTMLVideoElement;
+  const pauseMic = vi.spyOn(mic, "pause");
+  const pauseCamera = vi.spyOn(camera, "pause");
+  Object.defineProperty(source, "paused", { value: false });
+  source.currentTime = 4;
+  fireEvent.waiting(source);
+  expect(pauseMic).toHaveBeenCalledOnce();
+  expect(pauseCamera).toHaveBeenCalledOnce();
+  const play = vi.spyOn(mic, "play").mockResolvedValue();
+  source.currentTime = 4.5;
+  fireEvent.playing(source);
+  expect(play).toHaveBeenCalledOnce();
+  expect(mic.currentTime).toBeCloseTo(4.5);
+  expect(camera.currentTime).toBeCloseTo(4.5);
+});
+
+it("opens only the finished preview on first reveal and preserves the editor on subsequent minimizes", async () => {
+  const { client, view, suspend } = mount(
+    undefined,
+    {
+      ...project,
+      status: "complete",
+      outputs: { master: "finished.mp4", preview: "light.mp4" },
+    },
+    true,
+  );
+  expect(client.createFileStreamTicket).not.toHaveBeenCalled();
+  suspend(false);
+  await waitFor(() => expect(view.container.querySelector(".vs-master")).toBeTruthy());
+  expect(client.createFileStreamTicket.mock.calls.map(([, path]) => path)).toEqual(["light.mp4"]);
+  fireEvent.click(screen.getByRole("button", { name: "Fine-tune" }));
+  const source = view.container.querySelector(".vse-source video");
+  expect(source).toBeTruthy();
+  suspend(true);
+  suspend(false);
+  expect(view.container.querySelector(".vse-source video")).toBe(source);
+});
+
+it("retries rendered preview decoding without re-rendering the project", async () => {
+  const { request, client, view } = mount(undefined, {
+    ...project,
+    status: "complete",
+    outputs: { master: "finished.mp4", preview: "light.mp4" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await waitFor(() => expect(view.container.querySelector(".vs-master")).toBeTruthy());
+  fireEvent.error(view.container.querySelector(".vs-master")!);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(view.container.querySelector(".vs-master")).toBeTruthy());
+  expect(client.createFileStreamTicket.mock.calls.filter(([, path]) => path === "light.mp4")).toHaveLength(2);
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("prefers installed wallpapers, preserves favorites and ignores a superseded full-size read", async () => {
+  const id = "a".repeat(64);
+  const album = [{ id, source: "Raycast", name: "Blue Distortion 1", preview: "data:image/jpeg;base64,AA==" }];
+  const image = vi.fn(async () => new ArrayBuffer(4096));
+  const upload = vi.fn(async () => ({ path: "Studio/p/blue.jpg" }));
+  const storageKey = "ramulus.studio.favoriteWallpapers.v1";
+  vi.stubGlobal("ramulusStudio", {
+    wallpapers: async () => album,
+    wallpaperPreviews: async () => ({ [id]: album[0]?.preview }),
+    wallpaper: image,
+  });
+  try {
+    const { request } = mount(upload);
+    const button = (name: string) => screen.getByRole("button", { name });
+    const blue = await screen.findByRole("button", { name: "Blue Distortion 1" });
+    expect(button("Raycast").getAttribute("aria-pressed")).toBe("true");
+    expect(image).not.toHaveBeenCalled();
+    fireEvent.click(blue);
+    fireEvent.click(button("Built-in"));
+    fireEvent.click(button("Tide"));
+    await Promise.resolve();
+    expect(upload).not.toHaveBeenCalled();
+    fireEvent.click(button("Wallpapers"));
+    expect(button("Raycast").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(button("Blue Distortion 1"));
+    await waitFor(() => expect(button("Blue Distortion 1").getAttribute("aria-pressed")).toBe("true"));
+    expect(upload).toHaveBeenCalledWith(
+      "w",
+      "p",
+      expect.objectContaining({ size: 4096, type: "image/jpeg" }),
+      expect.any(AbortSignal),
+    );
+    fireEvent.click(button("Add to favorites"));
+    fireEvent.click(button("Favorites"));
+    fireEvent.click(button("Blue Distortion 1"));
+    expect(upload).toHaveBeenCalledTimes(1);
+    fireEvent.click(button("Save"));
+    expect(request.mock.calls[0]?.[0]).toMatchObject({ timeline: { wallpaper: "Studio/p/blue.jpg" } });
+  } finally {
+    vi.unstubAllGlobals();
+    localStorage.removeItem(storageKey);
+  }
+});
+
+it("restores the applied album after reload using opaque IDs and the project's current path", async () => {
+  const id = "b".repeat(64);
+  const path = "Video Studio/p/background-12345678-1234-1234-1234-123456789abc/wallpaper.jpeg";
+  const upload = vi.fn(async () => ({ path }));
+  const key = "ramulus.studio.wallpaperSelections.v1";
+  vi.stubGlobal("ramulusStudio", {
+    wallpapers: async () => [{ id, source: "macOS", name: "Tahoe Light" }],
+    wallpaperPreviews: async () => ({ [id]: "data:image/jpeg;base64,AA==" }),
+    wallpaper: async () => new ArrayBuffer(10),
+  });
+  try {
+    const { view } = mount(upload);
+    fireEvent.click(await screen.findByRole("button", { name: "Tahoe Light" }));
+    await waitFor(() => expect(localStorage.getItem(key)).toContain(id));
+    expect(localStorage.getItem(key)).not.toContain("Video Studio");
+    view.unmount();
+    mount(upload, { ...project, timeline: { ...project.timeline, wallpaper: path } });
+    const selected = await screen.findByRole("button", { name: "Tahoe Light" });
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(selected);
+    expect(upload).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+    localStorage.removeItem(key);
+  }
+});
+
+it("keeps the decoded frame and stream ticket when playback needs a user gesture", async () => {
+  const { view, client } = mount();
+  const video = view.container.querySelector<HTMLVideoElement>(".vse-source video")!;
+  await waitFor(() => expect(video.src).toContain("demo.mp4"));
+  const play = vi.spyOn(video, "play").mockRejectedValue(new DOMException("Gesture required", "NotAllowedError"));
+  fireEvent.click(view.container.querySelector(".vse-hit")!);
+  await waitFor(() => expect(play).toHaveBeenCalled());
+  await waitFor(() => expect(view.container.querySelector(".vse-hit")?.getAttribute("aria-label")).toBe("Play"));
+  expect(video.src).toContain("demo.mp4");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(client.createFileStreamTicket).toHaveBeenCalledTimes(3);
+});
+
+it("loads just the open album, retries missing thumbnails and discards late batches on a switch", async () => {
+  const items = Array.from({ length: 13 }, (_, i) => ({ source: "Raycast", name: `Tile ${i}`, id: `r${i}` }));
+  const folders = ["Spring", "Sunset", "Radiant", "macOS"].map((source) => ({
+    source,
+    name: `${source} 1`,
+    id: source,
+  }));
+  let resolveBatch!: (v: Record<string, string>) => void;
+  const batch = new Promise<Record<string, string>>((resolve) => {
+    resolveBatch = resolve;
+  });
+  const preview = "data:image/jpeg;base64,AA==";
+  const load = vi
+    .fn(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, preview])))
+    .mockReturnValueOnce(batch)
+    .mockResolvedValueOnce({});
+  const image = vi.fn();
+  vi.stubGlobal("ramulusStudio", {
+    wallpapers: async () => [...items, ...folders],
+    wallpaperPreviews: load,
+    wallpaper: image,
+  });
+  try {
+    mount(vi.fn());
+    const menu = await screen.findByRole("combobox", { name: "Local wallpapers" });
+    await waitFor(() => expect(load).toHaveBeenCalledWith(items.slice(0, 12).map((i) => i.id)));
+    fireEvent.change(menu, { target: { value: "album:Spring" } });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    resolveBatch({ r0: preview });
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Spring 1" }).style.backgroundImage).toContain("data:image/jpeg"),
+    );
+    expect(load.mock.calls.map(([ids]) => ids.length)).toEqual([12, 1, 1]);
+    expect(screen.queryByRole("button", { name: "Tile 0" })).toBeNull();
+    expect(image).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("browses background sources without changing the project and applies just the chosen color", () => {
+  const { request, view } = mount();
+  const button = (name: string) => screen.getByRole("button", { name });
+  fireEvent.click(button("Spring"));
+  fireEvent.click(button("Image"));
+  expect(button("Import wallpaper").hasAttribute("disabled")).toBe(true);
+  fireEvent.click(button("Built-in"));
+  expect(button("Spring").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(button("Color"));
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
+  const swatches = view.container.querySelectorAll<HTMLButtonElement>(".vse-solids button");
+  expect(swatches).toHaveLength(18);
+  const pick = swatches[7]!;
+  fireEvent.click(pick);
+  expect(pick.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(button("Save"));
+  expect(request.mock.calls[0]?.[0]).toMatchObject({ timeline: { backdrop: "solid", background: pick.title } });
+});
+
+it("shows half-percent padding steps and retains the selected value across inspector changes", () => {
+  const { request } = mount();
+  const padding = () => screen.getByRole("slider", { name: "Padding" });
+  fireEvent.change(padding(), { target: { value: "0.055" } });
+  expect(padding().getAttribute("aria-valuetext")).toBe("5.5%");
+  fireEvent.click(screen.getByRole("button", { name: "Image" }));
+  expect(padding().getAttribute("aria-valuetext")).toBe("5.5%");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(request.mock.calls[0]?.[0]).toMatchObject({ timeline: { padding: 0.055 } });
+});
+
+it("undoes a continuous slider gesture in one step and keeps subsequent keyboard adjustments separate", () => {
+  mount();
+  const input = screen.getByRole("slider", { name: "Padding" });
+  const move = (value: string) => fireEvent.change(input, { target: { value } });
+  const undo = () => fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  fireEvent.pointerDown(input);
+  move("0.085");
+  move("0.1");
+  move("0.125");
+  fireEvent.pointerUp(input);
+  move("0.13");
+  undo();
+  expect(input.getAttribute("aria-valuetext")).toBe("12.5%");
+  undo();
+  expect(input.getAttribute("aria-valuetext")).toBe("5%");
+  fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+  expect(input.getAttribute("aria-valuetext")).toBe("12.5%");
 });

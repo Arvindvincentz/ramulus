@@ -999,18 +999,35 @@ function HeaderAction() {
   const api = useShell();
   const t = useT();
   const paletteKbd = useShortcutChord("command-palette");
+  const workspace = useUi((s) => s.ws);
+  const available = useHostTree((s) => s.workspaces.find((w) => w.id === workspace));
+  const studio = workspaceStudio(api, available?.id ?? null);
   return (
-    <button
-      type="button"
-      className="ibtn"
-      data-dest-act=""
-      data-tip={t("shell.search")}
-      data-kbd={paletteKbd}
-      aria-label={t("shell.search")}
-      onClick={() => api.openPalette("command")}
-    >
-      <Icon name="search" cls="sm" />
-    </button>
+    <>
+      {studio ? (
+        <button
+          type="button"
+          className="ibtn"
+          data-dest-act=""
+          data-tip={studio.label}
+          aria-label={studio.label}
+          onClick={studio.run}
+        >
+          <Icon name="film" cls="sm" />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="ibtn"
+        data-dest-act=""
+        data-tip={t("shell.search")}
+        data-kbd={paletteKbd}
+        aria-label={t("shell.search")}
+        onClick={() => api.openPalette("command")}
+      >
+        <Icon name="search" cls="sm" />
+      </button>
+    </>
   );
 }
 

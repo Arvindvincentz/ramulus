@@ -129,7 +129,7 @@ function audioGraph(g: Graph, segment: Segment, fps: number, sounds: ClipPointer
 async function rounded(g: Graph, plan: Plan, src: string, w: number, h: number, round: boolean) {
   const path = join(plan.cwd, `mask-${w}-${h}-${round}.pgm`);
   if (!plan.layers.has(path)) {
-    await matte(path, w, h, round);
+    await matte(path, w, h, round, plan.signal);
     plan.layers.add(path);
   }
   return g.combine(src, `${g.input(path)}:v`, "alphamerge");
@@ -410,7 +410,7 @@ async function cameraGraph(
       layer = await rounded(g, plan, layer, w, h, camera.round ?? false);
       const surround = join(plan.cwd, `camera-${size}-${camera.round ?? false}.pam`);
       if (!plan.layers.has(surround)) {
-        await cameraSurround(surround, size, gap, camera.round ?? false, timeline.shadow ?? 0.48);
+        await cameraSurround(surround, size, gap, camera.round ?? false, timeline.shadow ?? 0.48, plan.signal);
         plan.layers.add(surround);
       }
       layer = g.add(layer, `format=rgba,pad=${outer}:${outer}:${gap}:${gap}:color=black@0`);
@@ -474,7 +474,7 @@ export async function compose(plan: Plan, index: number, segment: Segment) {
     src = g.add(src, `pad=${w}:${h}:${box.x}:${box.y}`);
     const path = join(plan.cwd, `frame-${box.x}-${box.y}-${box.w}-${box.h}.pam`);
     if (!plan.layers.has(path)) {
-      await frame(path, canvas, box, timeline, plan.wallpaper);
+      await frame(path, canvas, box, timeline, plan.wallpaper, plan.signal);
       plan.layers.add(path);
     }
     src = g.combine(src, `${g.input(path)}:v`, "overlay");

@@ -20,7 +20,7 @@ import { validateQuickEntryShortcut } from "./preferences.ts";
 export const QUICK_ENTRY_SCHEME = "ramulus-quick-entry";
 const QUICK_ENTRY_DOC_URL = `${QUICK_ENTRY_SCHEME}://app/index.html`;
 const QUICK_ENTRY_WIDTH = 640;
-const QUICK_ENTRY_HEIGHT = 194;
+const QUICK_ENTRY_HEIGHT = 158;
 const MAX_TEXT_LENGTH = 32_000;
 const MAX_IMAGE_DATA_URL_BYTES = 24 * 1024 * 1024;
 const MAX_VOICE_AUDIO_BYTES = 30 * 1024 * 1024;
@@ -256,7 +256,7 @@ export function buildQuickEntryHtml(options: {
      while a calibrated translucent palette wash + soft directional sheen let macOS's native rounded bezel
      and glass refraction shine continuously around every corner with zero sharp text bleed-through. */
   :root[data-native-vibrancy="true"]:not([data-glass="off"]) {
-    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 54%), transparent);
+    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 30%), transparent);
     --surface-sheen:
       radial-gradient(120% 85% at 50% 0%, rgba(255, 255, 255, calc(0.24 + var(--glass-curve) * 0.24)) 0%, transparent 56%),
       linear-gradient(
@@ -270,7 +270,7 @@ export function buildQuickEntryHtml(options: {
     --pill-bg: color-mix(in srgb, var(--p-raised) 48%, transparent);
   }
   :root[data-native-vibrancy="true"][data-appearance="dark"]:not([data-glass="off"]) {
-    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 42%), transparent);
+    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 36%), transparent);
     --surface-sheen:
       radial-gradient(120% 85% at 50% 0%, rgba(255, 255, 255, calc(0.055 + var(--glass-curve) * 0.06)) 0%, transparent 54%),
       linear-gradient(
@@ -336,7 +336,7 @@ export function buildQuickEntryHtml(options: {
     flex-direction: column;
     position: relative;
     background: var(--surface-sheen), var(--surface-bg);
-    padding: 15px 17px 12px;
+    padding: 16px 16px 13px;
     -webkit-app-region: drag;
     box-shadow:
       inset 0 1px 0 var(--rim),
@@ -366,15 +366,13 @@ export function buildQuickEntryHtml(options: {
     min-height: 0;
   }
 
-  /* Seamless inverted Ramulus brand emblem: accent ink directly on the frosted glass surface. */
   .brand-mark {
-    width: 26px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     margin-top: 1px;
     border-radius: var(--radius-round);
-    background: transparent;
+    background: var(--accent-soft);
     color: var(--p-accent);
-    opacity: 0.9;
     display: grid;
     place-items: center;
     flex-shrink: 0;
@@ -385,8 +383,12 @@ export function buildQuickEntryHtml(options: {
     height: 21px;
     display: block;
   }
+  .card:focus-within .brand-mark {
+    transform: scale(1.06);
+  }
   .card[data-voice="listening"] .brand-mark {
-    opacity: 1;
+    color: var(--status-err);
+    background: var(--err-soft);
   }
 
   textarea {
@@ -399,17 +401,17 @@ export function buildQuickEntryHtml(options: {
     background: transparent;
     color: var(--p-text);
     font-family: inherit;
-    font-size: 15.5px;
+    font-size: 17px;
     font-weight: 400;
     line-height: 1.5;
     letter-spacing: -0.008em;
-    padding: 2px 0;
+    padding: 3px 0;
     -webkit-app-region: no-drag;
     user-select: text;
   }
   textarea::placeholder {
     color: var(--p-secondary);
-    opacity: 0.85;
+    opacity: 1;
   }
 
   /* ── Compact inline voice recording / transcribing / error dock ── */
@@ -548,7 +550,7 @@ export function buildQuickEntryHtml(options: {
     height: 1px;
     flex-shrink: 0;
     background: linear-gradient(90deg, transparent 0%, var(--divider) 8%, var(--divider) 92%, transparent 100%);
-    margin-bottom: 10px;
+    margin-bottom: 11px;
   }
 
   .toolbar {
@@ -574,8 +576,6 @@ export function buildQuickEntryHtml(options: {
     padding: 3px 6px 3px 3px;
     border-radius: var(--radius-pill);
     background: var(--seg-bg);
-    border: 1px solid var(--border-hairline);
-    box-shadow: inset 0 1px 0 var(--edge);
   }
   .seg button.seg-opt {
     border: none;
@@ -594,8 +594,8 @@ export function buildQuickEntryHtml(options: {
   }
   .seg button.seg-opt[aria-pressed="true"] {
     background: var(--seg-active-bg);
-    color: var(--p-text);
-    box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.08), inset 0 1px 0 var(--rim);
+    color: var(--p-accent);
+    box-shadow: 0 1px 3px var(--divider), inset 0 1px 0 var(--edge);
   }
   .seg-kbd-btn {
     display: inline-flex;
@@ -645,9 +645,9 @@ export function buildQuickEntryHtml(options: {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 30px;
-    border: 1px solid var(--border-hairline);
-    background: var(--pill-bg);
+    height: 34px;
+    border: 1px solid transparent;
+    background: transparent;
     color: var(--p-secondary);
     font-size: 12.5px;
     font-weight: 500;
@@ -655,7 +655,6 @@ export function buildQuickEntryHtml(options: {
     border-radius: var(--radius-pill);
     cursor: pointer;
     white-space: nowrap;
-    box-shadow: inset 0 1px 0 var(--edge);
     transition: background var(--motion-feedback) var(--ease-standard), color var(--motion-feedback) var(--ease-standard), border-color var(--motion-feedback) var(--ease-standard), transform var(--motion-feedback) var(--ease-standard);
   }
   .pill:hover:not(:disabled) {
@@ -726,15 +725,34 @@ export function buildQuickEntryHtml(options: {
     display: inline-block;
   }
 
-  .esc-hint {
-    opacity: 0.78;
+  .dismiss {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-pill);
+    color: var(--p-secondary);
+    font-size: 11px;
+    -webkit-app-region: no-drag;
+    cursor: pointer;
   }
+  .dismiss:hover { background: var(--hover); color: var(--p-text); }
+  .toolbar .kbd-chip { background: transparent; border-color: transparent; padding: 0 2px; }
+  .toolbar button { flex-shrink: 0; }
+  .toolbar .group:first-child { flex: 1; }
+  .toolbar #snap-btn { min-width: 36px; flex-shrink: 1; }
+  #snap-label { overflow: hidden; text-overflow: ellipsis; }
+  .voice-pill .kbd-chip { max-width: 88px; overflow: hidden; }
+  #snap-ic, #voice-btn-ic { display: flex; }
+  .toolbar svg { width: 17px; height: 17px; }
 
   .send {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 30px;
+    height: 34px;
     border: none;
     background: var(--p-button);
     color: var(--p-button-text);
@@ -748,7 +766,9 @@ export function buildQuickEntryHtml(options: {
     transition: opacity var(--motion-feedback) var(--ease-standard), transform var(--motion-feedback) var(--ease-standard);
   }
   .send:disabled {
-    opacity: 0.4;
+    background: var(--seg-bg);
+    box-shadow: none;
+    color: var(--p-secondary);
     cursor: default;
   }
   .send:not(:disabled):active {
@@ -767,6 +787,7 @@ export function buildQuickEntryHtml(options: {
       <div class="input-row">
         <div class="brand-mark" aria-hidden="true">${RAMULUS_EMBLEM_SVG}</div>
         <textarea id="prompt" rows="2" placeholder="${initCopy.placeholder}" autocomplete="off" autofocus></textarea>
+        <button type="button" class="dismiss" id="dismiss" aria-keyshortcuts="Escape">Esc ${qeIcon("x", 13)}</button>
       </div>
 
       <div id="voice-bar" class="voice-bar" data-state="idle" role="status" aria-live="polite">
@@ -825,7 +846,6 @@ export function buildQuickEntryHtml(options: {
             <span id="voice-btn-spin" class="spin" aria-hidden="true" hidden></span>
             <kbd id="voice-kbd" class="kbd-chip" aria-hidden="true"${initialVoiceKbd ? "" : " hidden"}>${initialVoiceKbd}</kbd>
           </button>
-          <kbd class="kbd-chip esc-hint" aria-hidden="true">Esc</kbd>
           <button type="button" id="send-btn" class="send" disabled>${initCopy.send}</button>
         </div>
       </div>
@@ -1550,15 +1570,16 @@ export function buildQuickEntryHtml(options: {
       sendBtn.addEventListener("click", () => void submit());
       promptEl.addEventListener("input", syncState);
 
+      function dismiss() {
+        if (voicePhase !== "idle") cancelVoice();
+        else void api?.close();
+      }
+      document.getElementById("dismiss").addEventListener("click", dismiss);
       function handleKeyDown(event) {
         if (event.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
           event.preventDefault();
-          if (voicePhase !== "idle") {
-            cancelVoice();
-            return;
-          }
-          void api?.close();
+          dismiss();
           return;
         }
         if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {

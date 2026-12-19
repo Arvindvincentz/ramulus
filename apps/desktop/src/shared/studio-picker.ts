@@ -30,6 +30,8 @@ export interface PickerState {
   applicationAudio?: boolean;
   supportsApplicationAudio?: boolean;
   canCamera: boolean;
+  canCutout?: boolean;
+  cutout?: boolean;
   canMic: boolean;
   canSystem: boolean;
   canRegion: boolean;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "../i18n.tsx";
+import { Icon } from "../icons.tsx";
 import { Seg } from "../settings/controls.tsx";
 import { type CameraTrack, cameraHeights } from "./camera.ts";
 
@@ -55,6 +56,8 @@ export function CameraSettings({
   cameraActual,
   configureCamera,
   previewHidden,
+  cutout,
+  toggleCutout,
   togglePreview,
 }: {
   cameras: CameraOption[];
@@ -62,6 +65,8 @@ export function CameraSettings({
   resolution: number;
   cameraActual: string;
   configureCamera: (id: string, resolution: number) => void;
+  cutout?: boolean;
+  toggleCutout?: (() => void) | undefined;
   previewHidden: boolean;
   togglePreview: () => void;
 }) {
@@ -89,6 +94,12 @@ export function CameraSettings({
         value={resolution}
         onChange={(h) => configureCamera(cameraId, h)}
       />
+      {toggleCutout ? (
+        <button type="button" className="btn sm" aria-pressed={!!cutout} onClick={toggleCutout}>
+          <Icon name="user" cls="sm" />
+          {t("studio.cutout")}
+        </button>
+      ) : null}
       <output aria-label={t("studio.device.actual")}>{cameraActual}</output>
       <button type="button" className="btn sm" onClick={togglePreview}>
         {t(previewHidden ? "studio.showPreview" : "studio.hidePreview")}

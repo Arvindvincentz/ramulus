@@ -74,11 +74,13 @@ describe("on-screen recording selector", () => {
     const html = pickerHTML("zh-CN");
     expect(html).toContain("目标列表");
     expect(html).not.toContain('data-action="record"');
-    expect(pickerSize(1440)).toEqual({ width: 888, height: 54 });
+    expect(pickerSize(1440)).toEqual({ width: 968, height: 54 });
     expect(pickerSize(600)).toEqual({ width: 576, height: 96 });
     expect(html).not.toContain("undefined");
     expect(html).not.toMatch(/<script|getUserMedia|https?:/);
-    expect(studioDocument("controls", "en")).toContain('data-action="restart"');
+    for (const action of ["stop", "workbench", "save", "more"]) {
+      expect(studioDocument("controls", "en")).toContain(`data-action="${action}"`);
+    }
   });
 });
 it("gives explicit source choices, a disabled record button, and a cancel route on all desktop masks", () => {

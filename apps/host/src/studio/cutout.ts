@@ -13,7 +13,8 @@ ObjC.import("Vision");
 ObjC.import("CoreImage");
 function run() {
   const req = $.VNGeneratePersonSegmentationRequest.alloc.init;
-  req.qualityLevel = $.VNGeneratePersonSegmentationRequestQualityLevelFast;
+  // Match the preview even when JXA omits the Vision enum symbols.
+  req.qualityLevel = $.VNGeneratePersonSegmentationRequestQualityLevelBalanced ?? 1;
   const tasks = $.NSArray.arrayWithObject(req);
   const input = $.NSFileHandle.fileHandleWithStandardInput;
   const out = $.NSFileHandle.fileHandleWithStandardOutput;

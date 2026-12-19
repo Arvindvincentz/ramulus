@@ -6,6 +6,7 @@ import type { StudioProject, StudioRequest } from "@ramulus/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComputerActor } from "../computer/coordinator.ts";
 import type { HostInstance } from "../host.ts";
+import { roughCut } from "./analysis.ts";
 import { StudioService } from "./service.ts";
 import { StudioStore } from "./store.ts";
 
@@ -197,7 +198,7 @@ it("offers scoped application audio while protected display audio fails before o
   ).rejects.toMatchObject({ code: "studio_system_audio_protected" });
   expect(openSession).not.toHaveBeenCalled();
 });
-it("forwards both live overlay exclusions on display capture and only application audio on window capture", async () => {
+it("forwards camera, notes and control exclusions on display capture and only application audio on window capture", async () => {
   const record = vi.fn(async () => {
     throw Error("test driver stopped");
   });
@@ -215,6 +216,7 @@ it("forwards both live overlay exclusions on display capture and only applicatio
       closeSession: vi.fn(),
       openSession: vi
         .fn()
+        .mockResolvedValueOnce({ id: "cs-duplicate", target: { kind: "display" } })
         .mockResolvedValueOnce({ id: "cs-fake", target: { kind: "display" } })
         .mockResolvedValueOnce({ id: "cs-fake2", target: { kind: "window" } }),
     },
@@ -226,7 +228,26 @@ it("forwards both live overlay exclusions on display capture and only applicatio
       root,
       {
         action: "start",
-        capture: { ...common, targetId: "display:12", camera: true, cameraWindowId: 42, notesWindowId: 43 },
+        capture: { ...common, targetId: "display:12", camera: true, cameraWindowId: 42, controlsWindowId: 42 },
+      },
+      human,
+    ),
+  ).rejects.toMatchObject({ code: "studio_invalid_target" });
+  expect(record).not.toHaveBeenCalled();
+  await expect(
+    humanStudio.request(
+      "w",
+      root,
+      {
+        action: "start",
+        capture: {
+          ...common,
+          targetId: "display:12",
+          camera: true,
+          cameraWindowId: 42,
+          notesWindowId: 43,
+          controlsWindowId: 44,
+        },
       },
       human,
     ),
@@ -234,7 +255,7 @@ it("forwards both live overlay exclusions on display capture and only applicatio
   expect(record).toHaveBeenCalledWith(
     "cs-fake",
     expect.objectContaining({
-      studio: expect.objectContaining({ excluded_window_ids: [42, 43], system_audio: false, microphone: true }),
+      studio: expect.objectContaining({ excluded_window_ids: [42, 43, 44], system_audio: false, microphone: true }),
     }),
     human,
   );
@@ -251,4 +272,34 @@ it("forwards both live overlay exclusions on display capture and only applicatio
     expect.objectContaining({ studio: expect.objectContaining({ system_audio: false, application_audio: true }) }),
     human,
   );
+});
+
+it.each([30, 60] as const)("persists the selected %i fps through recording and resume", async (fps) => {
+  const record = vi.fn();
+  const studio = new StudioService({
+    config: { dataDir: join(root, "host") },
+    computerIpc: { helloInfo: () => ({ capabilities: { targetedRecording: true } }) },
+    computer: {
+      openSession: async () => ({ id: "cs-demo", target: { kind: "window" } }),
+      record,
+      closeSession: vi.fn(),
+    },
+  } as unknown as HostInstance);
+  const capture = { fps, targetId: "window:12", camera: false, systemAudio: false, microphone: false };
+  const result = await studio.request("w", root, { action: "start", capture }, human);
+  expect(record).toHaveBeenCalledWith("cs-demo", expect.objectContaining({ fps }), human);
+  expect(result.projects[0]?.timeline.fps).toBe(fps);
+  await store.save({ ...project, status: "paused", timeline: { ...project.timeline, fps: 60 } });
+  const resumed = await studio.request("w", root, { action: "resume", id: project.id, capture }, human);
+  expect(resumed.projects[0]?.timeline.fps).toBe(60);
+  await studio.shutdown();
+});
+
+it("applies person cutout to opted-in camera takes only", () => {
+  const take = { ...project.takes[0]!, camera: "camera.webm" };
+  const clips = roughCut(
+    [take, { ...take, id: "second", cameraCutout: true }, { ...project.takes[0]!, id: "third", cameraCutout: true }],
+    [],
+  );
+  expect(clips.map((clip) => clip.camera?.layout)).toEqual(["overlay", "cutout", undefined]);
 });

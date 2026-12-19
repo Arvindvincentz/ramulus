@@ -9,7 +9,7 @@ import {
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import { useStudioMedia } from "./studio-media.tsx";
+import { MediaRetry, useStudioMedia } from "./studio-media.tsx";
 import { defaultCamera, position } from "./timeline.ts";
 
 type Point = { x: number; y: number };
@@ -46,14 +46,17 @@ export function StudioPreview({
 }) {
   const t = useT();
   const screen = useStudioMedia(workspace, take.screen);
-  const camera = useStudioMedia(workspace, take.camera);
+  const camera = useStudioMedia(workspace, clip.camera?.layout === "hidden" ? undefined : take.camera);
   const mic = useStudioMedia(workspace, take.mic);
   const system = useStudioMedia(workspace, take.system);
   const wallpaper = useStudioMedia(workspace, timeline.wallpaper);
   const video = useRef<HTMLVideoElement>(null);
   const lens = useRef<HTMLCanvasElement>(null);
   const tracks = useRef<HTMLDivElement>(null);
-  const [failed, setFailed] = useState(false);
+  // A failed ticket must not leave the transport in a phantom playing state.
+  useEffect(() => {
+    if (screen?.error && playing) setPlaying(false);
+  }, [screen?.error, playing, setPlaying]);
   const cam: NonNullable<StudioClip["camera"]> = clip.camera ?? defaultCamera;
   // Edits use an exclusive out point. Show the last kept frame when the playhead sits on that edge.
   const frame = Math.max(clip.startMs, Math.min(time, clip.endMs - 1));
@@ -147,24 +150,35 @@ export function StudioPreview({
     },
     [clip, index, timeline],
   );
+  const face = useRef<HTMLVideoElement>(null);
+  const microphone = useRef<HTMLAudioElement>(null);
+  const systemAudio = useRef<HTMLAudioElement>(null);
+  const buffering = useRef(false);
+  const auxiliary = useRef({ camera, mic, system });
+  auxiliary.current = { camera, mic, system };
   const sync = useCallback(
     (source: HTMLVideoElement) => {
-      for (const el of tracks.current?.querySelectorAll<HTMLMediaElement>("audio,video[data-camera]") ?? []) {
-        const at = source.currentTime - ("camera" in el.dataset ? offset / 1000 : 0);
+      const clock = source.currentTime;
+      for (const el of [face.current, microphone.current, systemAudio.current]) {
+        if (!el) continue;
+        const at = clock - (el === face.current ? offset / 1000 : 0);
         if (at < 0 || at >= el.duration) {
           el.pause();
           continue;
         }
         if (Math.abs(el.currentTime - at) > (source.paused ? 0.0005 : 0.08)) el.currentTime = at;
-        el.playbackRate = source.playbackRate;
-        if (source.paused) {
+        if (el.playbackRate !== source.playbackRate) el.playbackRate = source.playbackRate;
+        if (source.paused || source.seeking || buffering.current) {
           el.pause();
           continue;
         }
-        if (el.paused)
+        if (el.paused) {
+          const { camera, mic, system } = auxiliary.current;
+          const track = el === face.current ? camera : el === microphone.current ? mic : system;
           void el.play().catch((e) => {
-            if (e?.name !== "AbortError") setFailed(true);
+            if (e?.name !== "AbortError") track?.fail?.();
           });
+        }
       }
     },
     [offset],
@@ -191,14 +205,16 @@ export function StudioPreview({
     const el = video.current;
     if (!el || !screen?.url || !playing) return;
     let live = true;
-    setFailed(false);
+    buffering.current = false;
     el.playbackRate = clip.rate;
     const uninterrupted = continuation.current === clip;
     continuation.current = undefined;
     if (!uninterrupted && Math.abs(el.currentTime - timeRef.current / 1000) > 0.001)
       el.currentTime = timeRef.current / 1000;
     let raf = 0,
-      lastSync = 0;
+      lastSync = 0,
+      lastFrame = -1,
+      beforeCamera = el.currentTime * 1000 < offset;
     const advance = () => {
       if (!live) return;
       live = false;
@@ -219,11 +235,17 @@ export function StudioPreview({
         advance();
         return;
       }
-      if (!el.seeking && ms >= clip.startMs) {
+      // Check seams even when a static screen supplies no new decoded frame.
+      // Quantize effects on the output clock so a 120 Hz panel doesn't build
+      // the same 30/60 fps edit multiple times, even with retimed footage.
+      const outputFrame = Math.floor(((ms - clip.startMs) * timeline.fps) / (1000 * clip.rate));
+      if (!el.seeking && outputFrame >= 0 && outputFrame !== lastFrame) {
+        lastFrame = outputFrame;
         seek(ms);
-        paint(el);
+        if (lensOn) paint(el);
       }
-      if (now - lastSync >= 80) {
+      if (now - lastSync >= 80 || (beforeCamera && ms >= offset)) {
+        beforeCamera = ms < offset;
         sync(el);
         lastSync = now;
       }
@@ -241,7 +263,8 @@ export function StudioPreview({
         })
         .catch((err) => {
           if (live && err?.name !== "AbortError") {
-            setFailed(true);
+            // A denied playback gesture leaves the existing ticket and decoded frame usable.
+            if (err?.name !== "NotAllowedError") screen.fail?.();
             setPlaying(false);
           }
         });
@@ -255,11 +278,11 @@ export function StudioPreview({
         sync(el);
       }
     };
-  }, [clip, screen?.url, playing, setPlaying, sync, seek, paint, timeline, index]);
-  const errors = [screen?.error, camera?.error, mic?.error, system?.error, wallpaper?.error].filter(Boolean);
+  }, [clip, screen?.url, screen?.fail, playing, setPlaying, sync, seek, paint, timeline, index, lensOn, offset]);
+  const failed = [screen, camera, mic, system, wallpaper].find((media) => media?.error);
   const f = focus && clip.zoom && !playing && !clip.locked;
   return (
-    <div className="vse-viewport">
+    <div className="vse-viewport" data-unavailable={!screen?.url}>
       <div
         ref={tracks}
         className="vse-output"
@@ -269,7 +292,9 @@ export function StudioPreview({
           <img
             alt=""
             src={wallpaper.url}
+            onError={wallpaper.fail}
             className="vse-wallpaper"
+            data-blurred={!!timeline.wallpaperBlur}
             style={{ filter: `blur(${((timeline.wallpaperBlur ?? 0) * 100) / outputWidth}cqw)` }}
           />
         ) : null}
@@ -295,13 +320,21 @@ export function StudioPreview({
               ref={video}
               src={screen?.url}
               playsInline
-              muted={!!clip.muted || !!take.mic}
-              onPlaying={(e) => sync(e.currentTarget)}
+              muted={!take.hasAudio || !!clip.muted || !!take.mic}
+              onPlaying={(e) => {
+                buffering.current = false;
+                sync(e.currentTarget);
+              }}
+              onWaiting={(e) => {
+                buffering.current = true;
+                sync(e.currentTarget);
+              }}
+              onSeeking={(e) => sync(e.currentTarget)}
               onPause={(e) => sync(e.currentTarget)}
               onLoadedData={(e) => paint(e.currentTarget)}
               onSeeked={(e) => paint(e.currentTarget)}
               onError={() => {
-                setFailed(true);
+                screen?.fail?.();
                 setPlaying(false);
               }}
             >
@@ -356,10 +389,12 @@ export function StudioPreview({
         </div>
         {camera?.url && cam.layout !== "hidden" ? (
           <video
+            ref={face}
             data-camera=""
             muted
             playsInline
             src={camera.url}
+            onError={camera.fail}
             className="vse-camera"
             data-movable={movable}
             data-dragging={!!drag}
@@ -416,12 +451,18 @@ export function StudioPreview({
         {drag?.x === 0.5 ? <i className="vse-center-x" aria-hidden="true" /> : null}
         {drag?.y === 0.5 ? <i className="vse-center-y" aria-hidden="true" /> : null}
         {mic?.url ? (
-          <audio muted={clip.muted} src={mic.url} onLoadedMetadata={syncAuxiliary}>
+          <audio ref={microphone} muted={clip.muted} src={mic.url} onError={mic.fail} onLoadedMetadata={syncAuxiliary}>
             <track kind="captions" />
           </audio>
         ) : null}
         {system?.url ? (
-          <audio muted={clip.muted} src={system.url} onLoadedMetadata={syncAuxiliary}>
+          <audio
+            ref={systemAudio}
+            muted={clip.muted}
+            src={system.url}
+            onError={system.fail}
+            onLoadedMetadata={syncAuxiliary}
+          >
             <track kind="captions" />
           </audio>
         ) : null}
@@ -436,10 +477,25 @@ export function StudioPreview({
           </span>
         ) : null}
       </div>
-      {failed || errors.length ? (
-        <p role="alert" className="vse-media-error">
-          {errors[0] ?? t("studio.previewFailed")}
-        </p>
+      {failed ? (
+        <MediaRetry
+          media={failed}
+          label={t(
+            failed === screen
+              ? "studio.screen"
+              : failed === camera
+                ? "studio.camera"
+                : failed === mic
+                  ? "studio.mic"
+                  : failed === system
+                    ? "studio.system"
+                    : "studio.background",
+          )}
+        />
+      ) : !screen ? (
+        <small className="vse-loading" role="status">
+          {t("common.loading")}
+        </small>
       ) : null}
     </div>
   );

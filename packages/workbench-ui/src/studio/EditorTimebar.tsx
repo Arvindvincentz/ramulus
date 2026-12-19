@@ -107,6 +107,7 @@ export function EditorTimebar({
   const pendingZoom = useRef<{ index: number; x: number; source: number } | null>(null);
   const pointer = useRef<number | null>(null);
   const [scrub, setScrub] = useState(false);
+  const byId = useMemo(() => new Map(takes.map((take) => [take.id, take])), [takes]);
   const lanes = useMemo(() => {
     const lanes: Lane[] = ["clip", "zoom"];
     if (takes.some((t) => t.camera)) lanes.push("camera");
@@ -164,7 +165,7 @@ export function EditorTimebar({
     const local = Math.max(0, Math.min(duration(clip), ms - span.start));
     const source = clip.startMs + local * clip.rate;
     if (!clip.zoom && lane === "zoom" && !clip.locked) pendingZoom.current = { index, x: event.clientX, source };
-    const take = takes.find((t) => t.id === clip.take);
+    const take = byId.get(clip.take);
     if (take && part && (lane === "clip" || lane === "zoom") && !clip.locked) {
       const z = lane === "zoom" ? clip.zoom : undefined;
       const anchor = part === "left" ? (z?.startMs ?? 0) : part === "right" ? (z?.endMs ?? duration(clip)) : local;
@@ -257,7 +258,7 @@ export function EditorTimebar({
           </span>
         ))}
         {spans.flatMap(({ clip, start }, index) =>
-          (takes.find((t) => t.id === clip.take)?.markers ?? [])
+          (byId.get(clip.take)?.markers ?? [])
             .filter((ms) => ms >= clip.startMs && ms < clip.endMs)
             .map((ms) => (
               <button
@@ -276,14 +277,14 @@ export function EditorTimebar({
         )}
       </>
     );
-  }, [total, step, t, locale, spans, takes, scale, client]);
+  }, [total, step, t, locale, spans, byId, scale, client]);
   const strips = useMemo(
     () => (
       <>
         {lanes.map((lane) => (
           <div key={lane} className={`vse-lane vse-lane-${lane}`}>
             {spans.map(({ clip, start }, index) => {
-              const take = takes.find((t) => t.id === clip.take);
+              const take = byId.get(clip.take);
               if (!take) return null;
               const highlighted = ["zoom", "camera", "caption"].includes(panel) ? panel : "clip";
               const selected = index === active && highlighted === lane;
@@ -369,7 +370,7 @@ export function EditorTimebar({
         ))}
       </>
     ),
-    [active, panel, blocked, client, labels, lanes, locale, scale, spans, t, takes, total, seconds],
+    [active, panel, blocked, client, labels, lanes, locale, scale, spans, t, byId, total, seconds],
   );
   return (
     <div className="vse-timeline">

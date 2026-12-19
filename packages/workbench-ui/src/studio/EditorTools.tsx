@@ -54,7 +54,7 @@ export function Slider({
   const locale = useLocale();
   const fmt =
     unit === "percent"
-      ? value.toLocaleString(locale, { style: "percent", maximumFractionDigits: 0 })
+      ? value.toLocaleString(locale, { style: "percent", maximumFractionDigits: step < 0.01 ? 1 : 0 })
       : value.toLocaleString(locale, { maximumFractionDigits: 2 }) + (unit === "rate" ? "×" : "");
   return (
     <label className="vse-slider">

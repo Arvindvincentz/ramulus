@@ -636,7 +636,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
         api.overlays.toast(api.t("studio.noWorkspace"), { kind: "err" });
         return;
       }
-      void openVideoStudio(api, workspace, null, undefined, detail?.id);
+      void openVideoStudio(api, workspace, null, undefined, detail?.id, true);
     };
     window.addEventListener("ramulus:studio-open", show);
     return () => window.removeEventListener("ramulus:studio-open", show);

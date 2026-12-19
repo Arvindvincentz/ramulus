@@ -15,20 +15,26 @@ type Region = NonNullable<StudioCapture["region"]>;
 export function CaptureSetup({
   caps,
   previous,
+  suspended = false,
   busy,
   hasCamera,
   cameraSettings,
   onCamera,
+  fps,
+  setFps,
   onWindow,
   onStart,
   quick,
 }: {
   caps: StudioResult["capabilities"];
   previous: StudioCapture | undefined;
+  suspended?: boolean;
   busy: boolean;
   hasCamera: boolean;
   cameraSettings?: ReactNode;
   onWindow?: (enabled: boolean) => void;
+  fps: StudioCapture["fps"];
+  setFps: (fps: StudioCapture["fps"]) => void;
   onCamera: (enabled: boolean) => void;
   quick?:
     | {
@@ -43,6 +49,8 @@ export function CaptureSetup({
         cameraActual: string;
         resolution: number;
         configureCamera: (id: string, resolution: number) => void;
+        cutout: boolean;
+        toggleCutout?: (() => void) | undefined;
         previewHidden: boolean;
         togglePreview: () => void;
       }
@@ -59,7 +67,6 @@ export function CaptureSetup({
   useEffect(() => onWindow?.(selected?.kind === "window"), [onWindow, selected]);
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
-  const [fps, setFps] = useState<30 | 60>(previous?.fps ?? 30);
   const audio = useMicPreview(() => setError(t("studio.micLost")));
   const mic = audio.enabled;
   const [system, setSystem] = useState(previous?.systemAudio ?? false);
@@ -145,9 +152,15 @@ export function CaptureSetup({
   startRef.current = begin;
   useEffect(() => {
     if (remaining === null) return;
+    if (suspended) {
+      setRemaining(null);
+      setChecking(false);
+      return;
+    }
     const ac = new AbortController();
     const cancel = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !starting.current) {
+        ac.abort();
         e.preventDefault();
         e.stopPropagation();
         setChecking(false);
@@ -167,7 +180,7 @@ export function CaptureSetup({
       clearTimeout(timer);
       window.removeEventListener("keydown", cancel, true);
     };
-  }, [remaining]);
+  }, [remaining, suspended]);
   const pickRef = useRef<(m: PickAction) => void>(() => {});
   pickRef.current = (m) => {
     if (!quick || checking || starting.current || (busy && m.action !== "close")) return;
@@ -222,6 +235,9 @@ export function CaptureSetup({
         return;
       case "spoken":
         if (mic) setSpoken((v) => !v);
+        return;
+      case "cutout":
+        if (hasCamera) quick.toggleCutout?.();
         return;
       case "preview":
         if (hasCamera) quick.togglePreview();
@@ -301,6 +317,8 @@ export function CaptureSetup({
           fps,
           remaining,
           previewHidden: quick.previewHidden,
+          cutout: quick.cutout,
+          canCutout: !!quick.toggleCutout,
           agents: quick.agents,
           agentId: quick.agentId,
           error: error || quick.error || (targets && !targets.length ? t("studio.noTargets") : ""),
@@ -458,7 +476,12 @@ export function CaptureSetup({
         <div className="vs-row">
           <label className="vs-inline">
             {t("studio.fps")}
-            <select className="input" value={fps} onChange={(e) => setFps(e.target.value === "60" ? 60 : 30)}>
+            <select
+              className="input"
+              disabled={busy}
+              value={fps}
+              onChange={(e) => setFps(e.target.value === "60" ? 60 : 30)}
+            >
               {[30, 60].map((n) => (
                 <option key={n} value={n}>
                   {n.toLocaleString(locale)}
@@ -481,8 +504,20 @@ export function CaptureSetup({
       <div className="vs-row vs-foot">
         <span className="ell">{selected?.label}</span>
         {remaining !== null ? (
-          <button className="btn" type="button" disabled={checking} onClick={() => setRemaining(null)}>
-            {t("common.cancel")} · {remaining.toLocaleString(locale)}
+          <button
+            className="btn"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setChecking(false);
+              setRemaining(null);
+            }}
+          >
+            {busy
+              ? t("common.loading")
+              : checking
+                ? t("common.cancel")
+                : `${t("common.cancel")} · ${remaining.toLocaleString(locale)}`}
           </button>
         ) : (
           <button

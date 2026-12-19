@@ -40,6 +40,8 @@ Explicit Magpie bindings for Kilo, Factory Droid and MiniMax Code use loopback m
 
 ## Video Studio
 
+For display and region recording, the Host validates distinct preview, notes and control window IDs before passing them to the native exclusion filter. On macOS, an opted-in camera take starts with person cutout in the rough cut. The camera source remains available for layout changes. The Host advertises `cameraMp4` and remuxes fragmented MP4 and WebM camera recordings into seekable tracks without re-encoding. New recordings use the selected frame rate throughout the timeline, MP4 master and lightweight preview. Resuming retains the highest recording rate across takes. The preview shares the master review decode and stays under 22 MiB. If encoding the preview fails, the Host still checks the entire master.
+
 When an operator reopens an interrupted recording, Studio checks the screen file first. If the video is readable, Studio checks each available audio track independently, keeps readable tracks and warns about unreadable audio. It leaves the originals in place and keeps the interrupted status for review before processing.
 
 Agent reads return the stored snapshot without recovery writes. An Agent can cancel only its own in-flight job in the same workspace. Delegation to Codex requires an eligible writable session and a current project version. Capture, camera upload and further delegation remain operator actions.

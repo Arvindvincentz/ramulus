@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
@@ -7,32 +7,74 @@ import { saveMediaFile } from "../workbench/rich/media-actions.ts";
 
 // Prefer the Host's Range ticket so seeking does not download the whole recording.
 // Object URLs live only while this exact scoped media resource is mounted.
-export function useStudioMedia(workspace: string, path: string | undefined) {
+export function useStudioMedia(workspace: string, path: string | undefined, mode: "stream" | "thumbnail" = "stream") {
   const { host } = useShell();
   const t = useT();
-  const [media, setMedia] = useState<{ path: string; url?: string; error?: string }>();
+  const [attempt, setAttempt] = useState(0);
+  const source = useMemo(
+    () => ({ workspace, path, host, t, attempt, mode }),
+    [workspace, path, host, t, attempt, mode],
+  );
+  const [media, setMedia] = useState<{
+    source: typeof source;
+    url?: string;
+    error?: string;
+    fail?: () => void;
+    retry?: () => void;
+  }>();
   useEffect(() => {
+    const { workspace, path, host, t, mode } = source;
     if (!path) return;
     const ac = new AbortController();
     let objectUrl: string | undefined;
+    const fail = (error: string) => {
+      if (!ac.signal.aborted) setMedia({ source, error, retry: () => setAttempt((n) => n + 1) });
+    };
+    const ready = (url: string) => setMedia({ source, url, fail: () => fail(t("studio.previewFailed")) });
     async function load(path: string) {
-      const ticket = await host.client.createFileStreamTicket?.(workspace, path, ac.signal);
-      if (ac.signal.aborted) return;
-      if (ticket?.url) return setMedia({ path, url: ticket.url });
-      const blob = await host.client.readFilePreview(workspace, path, ac.signal);
-      if (ac.signal.aborted) return;
+      if (mode === "stream") {
+        const ticket = await host.client.createFileStreamTicket?.(workspace, path, ac.signal);
+        if (ac.signal.aborted) return;
+        if (ticket?.url) return ready(ticket.url);
+      }
+      // A missing thumbnail is preferable to downloading a full wallpaper for every card.
+      const blob =
+        mode === "thumbnail"
+          ? await host.client.readFileThumbnail?.(workspace, path, { maxEdge: 512, signal: ac.signal })
+          : await host.client.readFilePreview(workspace, path, ac.signal);
+      if (!blob || ac.signal.aborted) return;
       objectUrl = URL.createObjectURL(blob);
-      setMedia({ path, url: objectUrl });
+      ready(objectUrl);
     }
-    void load(path).catch((err) => {
-      if (!ac.signal.aborted) setMedia({ path, error: formatUserError(err, t) });
-    });
+    void load(path).catch((err) => fail(formatUserError(err, t)));
     return () => {
       ac.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [workspace, path, host, t]);
-  return media?.path === path ? media : undefined;
+  }, [source]);
+  return media?.source === source ? media : undefined;
+}
+
+export function MediaRetry({
+  media,
+  label,
+}: {
+  label?: string;
+  media: NonNullable<ReturnType<typeof useStudioMedia>>;
+}) {
+  const t = useT();
+  return (
+    <div className="vs-row vse-media-error" role="alert">
+      <span>
+        {label ? <strong>{label} · </strong> : null}
+        {media.error}
+      </span>
+      <button className="btn sm" type="button" onClick={media.retry}>
+        <Icon name="reload" cls="sm" />
+        {t("common.retry")}
+      </button>
+    </div>
+  );
 }
 
 export function Download({ workspace, path, label }: { workspace: string; path: string; label: string }) {

@@ -145,6 +145,8 @@ Resilient read-model decoding (`text-bounds.ts`, `resilience.ts`) provides UTF-1
 
 ## Video Studio
 
+Studio clients send `controlsWindowId` only when the Host advertises `controlsExclusion`. The optional `cameraCutout` capability allows camera capture to request the same flag on a take. Missing flags preserve the overlay layout. Clients may send H.264 camera tracks in MP4 when the Host advertises `cameraMp4`. Older Hosts receive WebM.
+
 Studio validates source intervals, layout and requests in `src/studio.ts`. Source times are milliseconds and half-open. Zoom times are relative to the clip in output time. Use `studioSourceAt` for reverse mapping and `studioTimelineValid` to check references against a project.
 
 The preview and renderer share Studio framing, backdrop and continuous zoom parameters. Optional focus end coordinates support a pan within a zoom interval.

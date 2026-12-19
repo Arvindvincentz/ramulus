@@ -141,7 +141,15 @@ it.runIf(process.env.RAMULUS_STUDIO_MEDIA === "1")(
     } = await upload();
     expect(attached?.takes[0]?.cameraOffsetMs).toBe(500);
     expect(attached?.timeline.clips[0]?.camera?.layout).toBe("overlay");
+    expect(attached?.takes[0]?.camera).toMatch(/seekable\.webm$/);
     await expect(upload()).rejects.toMatchObject({ code: "studio_camera_invalid" });
+    await store.save({ ...recovered!, status: "ready", warnings: ["studio_camera_pending"] });
+    const mp4 = new Uint8Array(await readFile(path)).buffer;
+    const result = await service.camera("w", root, p.id, "take-1", mp4, 125);
+    expect(result.projects[0]?.takes[0]).toMatchObject({
+      camera: expect.stringMatching(/seekable\.mp4$/),
+      cameraOffsetMs: 125,
+    });
     const sub = join(root, "test.srt");
     await writeFile(sub, "1\n00:00:00,000 --> 00:00:01,000\n测试\n");
     const data = await service.request(
