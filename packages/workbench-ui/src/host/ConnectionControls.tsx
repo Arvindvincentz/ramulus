@@ -8,6 +8,7 @@ import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { useStableAgents } from "../model/agent-projection.ts";
 import { activeCloudUser, ensureFreshCloudSession, useCloudAccountState } from "../model/use-cloud-account.ts";
 import { openExternalUrl } from "../platform-io.ts";
 import { openCloudSignInDialog } from "../settings/host/cloud-signin-lazy.tsx";
@@ -218,7 +219,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
   const connectionError = useHostTree((s) => s.connectionError);
   const capacityByHost = useHostTree((s) => s.capacityByHost);
   const localCapacity = useHostTree((s) => s.capacity);
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const showTips = useUi((s) => s.prefs.showConnectionTips);
   const lowBandwidthMode = useUi((s) => s.prefs.lowBandwidthMode);
   const outboxByAgent = useAllOutboxMessages();

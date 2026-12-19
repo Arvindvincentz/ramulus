@@ -17,6 +17,7 @@ import { formatUserError } from "../errors.ts";
 import { useEnsureExecutorModels, useHostStore, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { AgentMark, ExecMark, Icon } from "../icons.tsx";
+import { useStableAgents } from "../model/agent-projection.ts";
 import { useHostPermissionPrefs } from "../model/host-permission-settings.ts";
 import { formatWorkspacePath } from "../model/tree.ts";
 import { openAuthWizard } from "../settings/agents/AuthWizard.tsx";
@@ -592,7 +593,7 @@ export function PlanEditor({
   useEnsureExecutorModels(true);
   const workspaces = useHostTree((state) => state.workspaces);
   const projects = useHostTree((state) => state.projects);
-  const agents = useHostTree((state) => state.agents);
+  const agents = useStableAgents();
   const availableWorkspaces = workspaces.filter((w) => !w.archived && canManagePlansWorkspace(host, w.id));
   const initial = existing ?? template;
   const titleId = useId();

@@ -160,7 +160,14 @@ function ContextRingPopover({
   const [localBusy, setLocalBusy] = useState(false);
   const [cancellingQueue, setCancellingQueue] = useState(false);
 
-  const liveAgent = useHostTree((s) => (agentId ? s.agents.find((a) => a.id === agentId) : undefined));
+  const liveAgentContextUsage = useHostTree((s) =>
+    agentId ? s.agents.find((a) => a.id === agentId)?.lastContextUsage : undefined,
+  );
+  const liveAgentUsage = useHostTree((s) => (agentId ? s.agents.find((a) => a.id === agentId)?.usage : undefined));
+  const liveAgentState = useHostTree((s) => (agentId ? s.agents.find((a) => a.id === agentId)?.state : undefined));
+  const liveAgentCompacting = useHostTree((s) =>
+    agentId ? Boolean(s.agents.find((a) => a.id === agentId)?.compacting) : false,
+  );
   const liveTurnRunning = useHostTree((s) =>
     agentId ? !!s.conversations[agentId]?.turns.some((turn) => turn.status === "running") : false,
   );
@@ -196,12 +203,13 @@ function ContextRingPopover({
     },
   );
 
-  const running = agentId ? liveAgent?.state === "running" || liveTurnRunning : fallbackRunning;
-  const contextUsage = liveAgent ? liveAgent.lastContextUsage : fallbackContextUsage;
-  const stats = resolveUsage(contextUsage, liveAgent ? liveAgent.usage : fallbackUsage);
+  const running = agentId ? liveAgentState === "running" || liveTurnRunning : fallbackRunning;
+  const liveAgentExists = liveAgentState !== undefined;
+  const contextUsage = liveAgentExists ? liveAgentContextUsage : fallbackContextUsage;
+  const stats = resolveUsage(contextUsage, liveAgentExists ? liveAgentUsage : fallbackUsage);
   const compaction = contextUsage?.compaction;
   const pending = compaction && contextUsage.contextTokens == null;
-  const busy = compacting || Boolean(liveAgent?.compacting) || localBusy;
+  const busy = compacting || liveAgentCompacting || localBusy;
   const compactBlocked = busy || !liveHasTurns;
 
   const segs =

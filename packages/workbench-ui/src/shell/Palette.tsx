@@ -20,6 +20,7 @@ import { useHistoryUi } from "../destinations/history/store.ts";
 import { useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { AgentMark, ExecMark, Icon, Kbd } from "../icons.tsx";
+import { useStableAgents } from "../model/agent-projection.ts";
 import {
   resolveInlineRamulusIdentifier,
   resolveRamulusUriTarget,
@@ -99,7 +100,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
   const ret = useRef<HTMLElement | null>(null);
   const dest = api.dests[api.ui.getState().dest];
   const destCommands = dest.useCommands?.() ?? [];
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const workspaces = useHostTree((s) => s.workspaces);
   const assignments = useHostTree((s) => s.assignments);
   const entityIndex = useOptionalRamulusEntityIndex();

@@ -31,6 +31,7 @@ import { formatUserError } from "../errors.ts";
 import { runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { AgentMark, FileIcon, Icon, ProviderLogo } from "../icons.tsx";
+import { useStableAgents } from "../model/agent-projection.ts";
 import { agentNativeSessions, nativeSessionKey } from "../model/native-sessions.ts";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
 import {
@@ -2100,7 +2101,7 @@ const AgentStructure = memo(function AgentStructure({
   const api = useShell();
   const host = useHostStore();
   const t = useT();
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const workspaces = useHostTree((s) => s.workspaces);
   const assignments = useHostTree((s) => s.assignments);
   const terminals = useHostTree((s) => s.terminals);
@@ -2109,6 +2110,10 @@ const AgentStructure = memo(function AgentStructure({
   const label = useAgentLabel();
   const [menuAgentId, setMenuAgentId] = useState<string | null>(null);
   const id = activeAgentId;
+  const liveContextUsage = useHostTree((s) =>
+    id ? s.agents.find((agent) => agent.id === id)?.lastContextUsage : undefined,
+  );
+  const liveUsage = useHostTree((s) => (id ? s.agents.find((agent) => agent.id === id)?.usage : undefined));
   const [builtinsOpen, setBuiltinsOpen] = useState(false);
   const [prevBuiltinsId, setPrevBuiltinsId] = useState(id);
   if (prevBuiltinsId !== id) {
@@ -2484,8 +2489,8 @@ const AgentStructure = memo(function AgentStructure({
             <Icon name="context" cls="xs" />
             <span>{t("context.inspectAction")}</span>
             {(() => {
-              const cu = a.lastContextUsage;
-              const u = a.usage;
+              const cu = liveContextUsage;
+              const u = liveUsage;
               const used =
                 cu?.contextTokens ?? (cu ? cu.inputTokens + cu.outputTokens : u ? u.inputTokens + u.outputTokens : 0);
               const win = cu?.contextWindow ?? u?.contextWindow ?? null;

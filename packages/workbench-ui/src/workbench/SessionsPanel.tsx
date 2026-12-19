@@ -8,6 +8,7 @@ import { formatUserError } from "../errors.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { AgentMark, Icon, SafeFavicon } from "../icons.tsx";
+import { useStableAgents } from "../model/agent-projection.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useShell } from "../shell/context.ts";
 import { activeKey } from "../state/layout.ts";
@@ -172,7 +173,7 @@ export const SessionsPanel = memo(function SessionsPanel({ ws, visible = true }:
   const host = useHostStore();
   const t = useT();
   const label = useAgentLabel();
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const workspaces = useHostTree((s) => s.workspaces);
   const assignments = useHostTree((s) => s.assignments);
   const terminals = useHostTree((s) => s.terminals);

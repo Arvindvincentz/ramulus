@@ -39,6 +39,7 @@ import { plansDestination } from "./destinations/plans.tsx";
 import { specDestination } from "./destinations/spec.tsx";
 import { HostProvider, runCommand, useHostStore, useHostTree } from "./host.tsx";
 import { I18nProvider, useResolvedLocale, useT } from "./i18n.tsx";
+import { useStableAgents } from "./model/agent-projection.ts";
 import { purgeGitHubAvatars } from "./model/github-avatar.ts";
 import { findDeepLinkCompanion, findDeepLinkSchedule, openRamulusUri } from "./model/ramulus-navigation.ts";
 import {
@@ -624,7 +625,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
   const connection = useHostTree((s) => s.connection);
   const hostSources = useHostTree((s) => s.hostSources);
   const workspaces = useHostTree((s) => s.workspaces);
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const lastBadgeRef = useRef<number | null>(null);
   const lastTrayFingerprintRef = useRef<string | null>(null);
 
@@ -701,7 +702,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     }
     let agentAttentionCount = 0;
     let agentUnreadCount = 0;
-    const runningAgents: typeof agents = [];
+    const runningAgents: Array<(typeof agents)[number]> = [];
 
     for (const a of agents) {
       const workspace = workspacesById.get(a.workspaceId);

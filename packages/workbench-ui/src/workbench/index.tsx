@@ -18,6 +18,7 @@ import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { AgentMark, FileIcon, Icon, SafeFavicon, syncCustomExecutorIcons } from "../icons.tsx";
+import { useStableAgents } from "../model/agent-projection.ts";
 import { agentCopyItems, entityCopyItems, fileCopyItems } from "../model/entity-copy.ts";
 import { absoluteFilePath } from "../model/file-reference.ts";
 import { buildWorktreeForest, findWorktreeParent, formatWorkspacePath } from "../model/tree.ts";
@@ -176,7 +177,8 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
   const type = keyType(key);
   const arg = keyArg(key);
   const label = useAgentLabel();
-  const agent = useHostTree((s) => (type === "agent" ? s.agents.find((a) => a.id === arg) : undefined));
+  const stableAgents = useStableAgents();
+  const agent = type === "agent" ? stableAgents.find((a) => a.id === arg) : undefined;
   const awaitingAgentSnapshot = useHostTree(
     (s) => type === "agent" && s.connection === "connecting" && s.host === null && s.projects.length === 0,
   );
@@ -591,7 +593,8 @@ export function WorkbenchTabRender({ tabKey, paneId, hidden }: { tabKey: string;
   const t = useT();
   const type = keyType(tabKey);
   const arg = keyArg(tabKey);
-  const contextAgent = useHostTree((s) => (type === "context" ? s.agents.find((a) => a.id === arg) : undefined));
+  const stableAgents = useStableAgents();
+  const contextAgent = type === "context" ? stableAgents.find((a) => a.id === arg) : undefined;
   const contextDirectWs = useHostTree((s) => (type === "context" ? s.workspaces.find((w) => w.id === arg) : undefined));
   const activeUiWs = useUi((s) => (type === "context" ? s.ws : null));
   switch (type) {
@@ -949,9 +952,8 @@ function TopActions({ tabKey }: { tabKey: string | null }) {
   const tier = useFormTier();
   const hideInlineArchive = tier === "mobile" || tier === "medium-sheet";
   const archiveKbd = useShortcutChord("archive-agent");
-  const agent = useHostTree((s) =>
-    tabKey && keyType(tabKey) === "agent" ? s.agents.find((a) => a.id === keyArg(tabKey)) : undefined,
-  );
+  const stableAgents = useStableAgents();
+  const agent = tabKey && keyType(tabKey) === "agent" ? stableAgents.find((a) => a.id === keyArg(tabKey)) : undefined;
   const archiveWhy = useHostTree((s) => (agent ? archiveBlockReason(t, agent, s) : false));
   const archiveWillStop = useHostTree((s) => (agent && !agent.archived ? agentArchiveHasActiveWork(agent, s) : false));
   if (tabKey && keyType(tabKey) === "term") return <TerminalTopActions localId={keyArg(tabKey)} />;
@@ -1064,7 +1066,7 @@ function useTerminalCommands() {
   const curTab = useUi((s) => activeKey(api.group(s)));
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const hostTerminals = useHostTree((s) => s.terminals);
   const browserSessions = useHostTree((s) => s.browserSessions);
   const computerSessions = useHostTree((s) => s.computerSessions);

@@ -8,6 +8,7 @@ import type { Agent } from "@ramulus/core";
 import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createStableAgentSelector } from "./model/agent-projection.ts";
 import { FormTierContext, useFormTier } from "./shell/context.ts";
 import { setInputModalityForTest, useInputModality } from "./shell/environment.ts";
 import { fuzzyScore, fuzzyScoreLower } from "./workbench/model/mentions.ts";
@@ -425,6 +426,41 @@ describe("workbench UI performance invariants", () => {
       vi.advanceTimersByTime(RECENT_SORT_HOVER_RELEASE_MS + 10);
     });
     expect(result.current.timestamps?.get("a1")).toBe(5000);
+  });
+
+  it("keeps Sidebar Agent projections stable across usage-only updates", () => {
+    const select = createStableAgentSelector();
+    const base = {
+      id: "a1",
+      title: "Agent",
+      updatedAt: 1,
+      usage: undefined,
+      lastContextUsage: undefined,
+    } as Agent;
+    const first = select({ agents: [base] });
+
+    const usageOnly = {
+      ...base,
+      usage: { inputTokens: 100, outputTokens: 20, contextWindow: 1_000, updatedAt: 2 },
+      lastContextUsage: {
+        inputTokens: 100,
+        outputTokens: 20,
+        contextWindow: 1_000,
+        contextTokens: 120,
+        updatedAt: 2,
+        breakdownAvailable: true,
+      },
+    } as Agent;
+    expect(select({ agents: [usageOnly] })).toBe(first);
+
+    const metadataChanged = { ...usageOnly, title: "Renamed" } as Agent;
+    expect(select({ agents: [metadataChanged] })).not.toBe(first);
+
+    const stateChanged = { ...metadataChanged, state: "running" } as Agent;
+    expect(select({ agents: [stateChanged] })).not.toBe(first);
+
+    const reordered = { ...stateChanged, id: "a2" } as Agent;
+    expect(select({ agents: [reordered, base] })).not.toBe(first);
   });
 
   it("does not re-render useFormTier consumers on window resize when FormTierContext provides the tier", () => {

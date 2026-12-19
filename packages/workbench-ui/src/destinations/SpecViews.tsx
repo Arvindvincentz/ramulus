@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { runCommand, useEnsureDeferredSnapshot, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { ExecLogo, FileIcon, Icon } from "../icons.tsx";
+import { useStableAgents } from "../model/agent-projection.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { SidebarFilter, TreeRow } from "../shell/TreeRow.tsx";
@@ -693,7 +694,7 @@ export function SpecRight({ tab, visible }: { tab: string; visible: boolean }) {
   const hostStore = useHostStore();
   const overlays = useOverlays();
   const activeSpec = useActiveSpec();
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const executors = useHostTree((s) => s.executors);
   const { selectFile } = useSpecUi();
 

@@ -43,6 +43,7 @@ import {
 import { runCommand, useConversation, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { AgentMark, ExecMark, Icon } from "../icons.tsx";
+import { useStableAgents } from "../model/agent-projection.ts";
 import {
   agentForList,
   agentStatusFilter,
@@ -262,7 +263,7 @@ function MobileScopeSheet({ close, mode = "scope" }: { close: () => void; mode?:
   const t = useT();
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const hostSources = useHostTree((s) => s.hostSources);
   const connection = useHostTree((s) => s.connection);
   const mobileScopeAll = useUi((s) => s.mobileScopeAll);
@@ -2652,7 +2653,7 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
   const label = useAgentLabel();
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const terminals = useHostTree((s) => s.terminals);
   const browserSessions = useHostTree((s) => s.browserSessions);
   const computerSessions = useHostTree((s) => s.computerSessions);
@@ -3849,7 +3850,7 @@ function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
       Boolean(s.submissions[MOBILE_CREATE_TARGET]),
   );
   const companionSummary = useCompanionSummary(null);
-  const agents = useHostTree((s) => s.agents);
+  const agents = useStableAgents();
   const workspaces = useHostTree((s) => s.workspaces);
   const updateAttention = useWebUpdateAttention();
   const moreHasAttention = useHostTree((s) =>
