@@ -22,8 +22,8 @@
     radial-gradient(50% 46% at 88% 92%, color-mix(in oklab, var(--brand-accent) 5%, transparent), transparent 66%),
     linear-gradient(135deg, color-mix(in oklab, var(--brand-accent) 3%, transparent), transparent 42%),
     color-mix(in srgb, var(--glass-chrome, var(--sidebar)) var(--ob-soft-fill), transparent);
-  backdrop-filter: blur(18px) saturate(1.06);
-  -webkit-backdrop-filter: blur(18px) saturate(1.06);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   animation: ob-open 240ms var(--ease-expo) both;
   overflow: hidden;
 }
