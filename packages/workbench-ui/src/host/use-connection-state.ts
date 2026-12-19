@@ -1,12 +1,13 @@
 // Unified reactive connection state, bounded retry-spinner tracker, and platform-aware guidance
 // shared by ConnectionTag, ConnectionPopover, MobileShell, Settings › Host, Companion and NewAgent.
-import type {
-  ConnectionStatus,
-  HostSourceSummary,
-  HostStore,
-  HostSyncWarning,
-  LinkQualitySummary,
-  LowBandwidthMode,
+import {
+  type ConnectionStatus,
+  type HostSourceSummary,
+  type HostStore,
+  type HostSyncWarning,
+  type LinkQualitySummary,
+  type LowBandwidthMode,
+  SILENT_RECONNECT_GRACE_MS,
 } from "@ramulus/client";
 import type { RouteKind } from "@ramulus/core";
 import { formatRelativeShort } from "@ramulus/i18n/runtime";
@@ -25,9 +26,7 @@ import { useOutboxTotalCount } from "../state/outbox-store.ts";
 import { useUi } from "../state/ui-store.ts";
 import { type LocalHostControlView, useLocalHostControl } from "./use-local-host.ts";
 
-const CONNECT_TAG_GRACE_MS = 450;
-export const RECONNECT_TAG_GRACE_MS = 650;
-export const ACTIVE_RETRY_WINDOW_MS = 12_000;
+export const ACTIVE_RETRY_WINDOW_MS = 15_000;
 const MANUAL_RETRY_WINDOW_MS = 10_000;
 
 export type HostDotState = ConnectionStatus | "offline";
@@ -93,13 +92,13 @@ export function useOnlineStatus(): boolean {
 // ── Per-HostStore continuous degraded-episode & manual-retry tracker ─────────
 // Keeping degraded timing on the store (instead of component-local state) ensures
 // switching tabs/views or toggling between `connecting` <-> `reconnecting` never
-// unmounts the pill or restarts the 12s active-retry spinner.
+// unmounts the pill or restarts the active retry window.
 
 interface ConnectionTracker {
   degradedSince: number | null;
-  firstKind: "connecting" | "reconnecting" | null;
   graceElapsed: boolean;
   stalled: boolean;
+  recheckedLocalStatus: boolean;
   manualRetryUntil: number;
   graceTimer: ReturnType<typeof setTimeout> | null;
   stallTimer: ReturnType<typeof setTimeout> | null;
@@ -157,9 +156,9 @@ function getTracker(store: HostStore, sourceKey = DEFAULT_TRACKER_KEY): Connecti
   if (!tr) {
     tr = {
       degradedSince: null,
-      firstKind: null,
       graceElapsed: false,
       stalled: false,
+      recheckedLocalStatus: false,
       manualRetryUntil: 0,
       graceTimer: null,
       stallTimer: null,
@@ -182,7 +181,6 @@ function syncTrackerDegraded(
     if (tr.degradedSince !== null || tr.graceElapsed || tr.stalled || tr.manualRetryUntil > 0) {
       clearTrackerTimers(tr);
       tr.degradedSince = null;
-      tr.firstKind = null;
       tr.graceElapsed = false;
       tr.stalled = false;
       tr.manualRetryUntil = 0;
@@ -196,18 +194,17 @@ function syncTrackerDegraded(
   if (tr.degradedSince !== null) return;
 
   tr.degradedSince = Date.now();
-  tr.firstKind = tryingKind;
+  tr.recheckedLocalStatus = false;
   tr.graceElapsed = false;
   tr.stalled = false;
   clearTrackerTimers(tr);
 
-  const graceDelay = tryingKind === "connecting" ? CONNECT_TAG_GRACE_MS : RECONNECT_TAG_GRACE_MS;
   tr.graceTimer = setTimeout(() => {
     tr.graceTimer = null;
     if (tr.degradedSince === null) return;
     tr.graceElapsed = true;
     emitTracker(tr);
-  }, graceDelay);
+  }, SILENT_RECONNECT_GRACE_MS);
 
   tr.stallTimer = setTimeout(() => {
     tr.stallTimer = null;
@@ -701,7 +698,15 @@ export function useConnectionOverview(): ConnectionOverview {
 
   const localStoppedOrDown = !isRemoteDisplay && displayConn !== "live" && (!displaySource || displaySource.local);
   const localCtrl = useLocalHostControl({ enabled: localStoppedOrDown });
-  const localBlocked = Boolean(localStoppedOrDown && localCtrl.supported && localCtrl.isBlocked);
+  // A single missed local observation can be reported as a stale lock when a
+  // managed process exists. Keep checking while the SDK establishes the stream.
+  const issue = localCtrl.diagnostics?.issue;
+  const unconfirmed =
+    localStoppedOrDown &&
+    localCtrl.status?.state === "unconfirmed" &&
+    !localCtrl.hasFailure &&
+    (!issue || issue === "none" || issue === "unresponsive" || issue === "stale_lock");
+  const localBlocked = Boolean(localStoppedOrDown && localCtrl.supported && localCtrl.isBlocked && !unconfirmed);
   const localFailed = Boolean(
     localStoppedOrDown && localCtrl.supported && !localCtrl.starting && !localBlocked && localCtrl.hasFailure,
   );
@@ -739,6 +744,17 @@ export function useConnectionOverview(): ConnectionOverview {
   const trackerKey = displaySource?.key ?? DEFAULT_TRACKER_KEY;
   const tracker = useConnectionTracker(api.host, trackerKey, tryingKind, displaySource);
 
+  const { refreshStatus } = localCtrl;
+  const recheckLocalStatus = unconfirmed && tracker.graceElapsed && !tracker.stalled;
+  useEffect(() => {
+    if (!recheckLocalStatus) return;
+    // The same Host can be displayed by multiple views during a single outage.
+    const episode = getTracker(api.host, trackerKey);
+    if (episode.recheckedLocalStatus) return;
+    episode.recheckedLocalStatus = true;
+    refreshStatus(true);
+  }, [api.host, trackerKey, recheckLocalStatus, refreshStatus]);
+
   // Inform HostDirectory which Host is currently active so idle sibling Hosts can pause background DirectPath probing.
   const activeHostKey = activeSource?.key ?? null;
   useEffect(() => {
@@ -773,7 +789,7 @@ export function useConnectionOverview(): ConnectionOverview {
     isLoopbackHost,
     localSupported: localCtrl.supported,
     localStarting: localCtrl.starting || localCtrl.recovering,
-    localBlocked,
+    localBlocked: localBlocked || (unconfirmed && tracker.stalled && !tracker.manualRetrying),
     localFailed,
     localStoppedCleanly,
     stalled: tracker.stalled,
@@ -870,7 +886,12 @@ export function useConnectionOverview(): ConnectionOverview {
     ? (displaySource.syncWarnings ?? [])
     : (storeSyncWarnings ?? []);
 
-  const rawError = phase === "no_host" || phase === "all_paused" ? null : (displaySource?.error ?? connectionError);
+  const rawError =
+    phase === "no_host" || phase === "all_paused" || phase === "live"
+      ? null
+      : displaySource
+        ? displaySource.error
+        : connectionError;
   const activeRoute = connectionPath(displaySource);
   const jitterNote = linkQuality?.jitterMs != null && linkQuality.jitterMs >= 30 ? `±${linkQuality.jitterMs}ms` : null;
   const liveRemoteTip =
@@ -890,13 +911,15 @@ export function useConnectionOverview(): ConnectionOverview {
   const tipText =
     phase === "no_host"
       ? t("conn.guide.noHostTitle")
-      : localStoppedOrDown && localCtrl.supported
-        ? `${displayName} · ${localCtrl.describeStatus(rawError)}`
-        : phase === "device_offline"
-          ? t("conn.guide.offlineTitle")
-          : rawError
-            ? `${displayName} · ${formatUserError(rawError, t)}`
-            : (liveRemoteTip ?? `${displayName} · ${statusText}`);
+      : unconfirmed && isBusy
+        ? `${displayName} · ${statusText}`
+        : localStoppedOrDown && localCtrl.supported
+          ? `${displayName} · ${localCtrl.describeStatus(rawError)}`
+          : phase === "device_offline"
+            ? t("conn.guide.offlineTitle")
+            : rawError
+              ? `${displayName} · ${formatUserError(rawError, t)}`
+              : (liveRemoteTip ?? `${displayName} · ${statusText}`);
 
   const retry = useCallback(
     async (hostKey?: string) => {

@@ -425,12 +425,14 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     [stream.sendMessage],
   );
 
-  const hasNotices = !conn.online || isPaused || isWorkspaceUnavailable;
+  // The device can lose Internet access while its loopback Host is still live.
+  const deviceOffline = conn.phase === "device_offline";
+  const hasNotices = deviceOffline || isPaused || isWorkspaceUnavailable;
   const notices = useMemo(() => {
     if (!hasNotices || !resolvedCompanionId) return null;
     return (
       <>
-        {!conn.online ? (
+        {deviceOffline ? (
           <CompanionOfflineBanner message={conn.tipText || conn.statusText || t("companion.hostOfflineBanner")} />
         ) : null}
         {isWorkspaceUnavailable ? (
@@ -460,7 +462,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
       </>
     );
   }, [
-    conn.online,
+    deviceOffline,
     conn.statusText,
     conn.tipText,
     hasNotices,
@@ -476,8 +478,12 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     return null;
   }
 
-  const online = connectionForHost(companion.hostId) === "live";
-  const replying = online && effectivePhase && effectivePhase.phase !== "queued" && effectivePhase.phase !== "waiting";
+  const hostState = connectionForHost(companion.hostId);
+  const replying =
+    hostState.connection === "live" &&
+    effectivePhase &&
+    effectivePhase.phase !== "queued" &&
+    effectivePhase.phase !== "waiting";
 
   return (
     <section
@@ -521,7 +527,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           companion={companion}
           turns={turns}
           phase={effectivePhase}
-          online={online}
+          hostState={hostState}
           pendingPermissions={permissions.length}
           quiet={summaryState.quiet}
           voice={voice}

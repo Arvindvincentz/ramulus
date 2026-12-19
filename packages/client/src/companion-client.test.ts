@@ -806,9 +806,9 @@ describe("Companion Outbox offline queue and unconfirmed receipt reconciliation"
   });
 });
 
-// ── 3. HostClient Companion Routes, MediaScheduler, SSE Phase, 1.2s Grace & 410 Resync
+// ── 3. HostClient Companion Routes, MediaScheduler, SSE Phase, Grace & 410 Resync
 
-describe("HostClient CompanionRoutes, MediaFetchScheduler, CompanionStreamPhase, 1.2s silent grace, 410 resync, and 12 durable events", () => {
+describe("HostClient CompanionRoutes, MediaFetchScheduler, CompanionStreamPhase, silent grace, 410 resync, and 12 durable events", () => {
   it("calls all CompanionRoutes cleanly with query params, ETag 304, and MediaFetchScheduler priority throttling", async () => {
     const requests: Array<{ url: string; headers: Headers; method: string }> = [];
     const fetchMock: typeof globalThis.fetch = async (input, init) => {
@@ -1259,7 +1259,7 @@ describe("HostClient CompanionRoutes, MediaFetchScheduler, CompanionStreamPhase,
     },
   );
 
-  it("tracks 1.2s silent reconnect grace window, parses event: companion CompanionStreamPhase, handles 410 anchor resync, and applies all 12 companion.* events", async () => {
+  it("tracks silent reconnect grace window, parses event: companion CompanionStreamPhase, handles 410 anchor resync, and applies all 12 companion.* events", async () => {
     vi.useFakeTimers();
 
     // Unit check for helper createSilentReconnectGraceTracker + isCursorExpiredError
@@ -1267,10 +1267,10 @@ describe("HostClient CompanionRoutes, MediaFetchScheduler, CompanionStreamPhase,
     const grace = createSilentReconnectGraceTracker(SILENT_RECONNECT_GRACE_MS, () => {
       timerExpired = true;
     });
-    expect(SILENT_RECONNECT_GRACE_MS).toBe(1200);
+    expect(SILENT_RECONNECT_GRACE_MS).toBe(5_000);
     grace.markDisconnected();
     expect(grace.isWithinGrace()).toBe(true);
-    await vi.advanceTimersByTimeAsync(1199);
+    await vi.advanceTimersByTimeAsync(SILENT_RECONNECT_GRACE_MS - 1);
     expect(grace.isWithinGrace()).toBe(true);
     expect(timerExpired).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -1281,7 +1281,7 @@ describe("HostClient CompanionRoutes, MediaFetchScheduler, CompanionStreamPhase,
     expect(isCursorExpiredError(new HostRequestError(410, "cursor_expired", "Cursor expired"))).toBe(true);
     expect(isCursorExpiredError(new HostRequestError(404, "not_found", "Nope"))).toBe(false);
 
-    // Integration test with HostStore: SSE drops, 1.2s grace window, 410 cursor_expired, event: companion, and 12 companion.* events
+    // Integration test with HostStore: SSE drops, grace window, 410 cursor_expired, event: companion, and 12 companion.* events
     const initialMsgs = Array.from({ length: 10 }, (_, i) =>
       makeCompanionMessage("companion-1", "h-companion", i + 11),
     ); // seq 11..20
@@ -1536,22 +1536,19 @@ describe("HostClient CompanionRoutes, MediaFetchScheduler, CompanionStreamPhase,
     expect(st.companionMemoryRuns?.["companion-1"]?.[0]?.runId).toBe("mrun-1");
     expect(st.companionNotifications?.["companion-1"]?.[0]?.deliveryId).toBe("ndel-1");
 
-    // Drop SSE while blocking reconnect for 1.35s -> immediate connection === "reconnecting",
-    // silentReconnectGrace === true, disconnectNoticeVisible === false for <1200ms, then visible >=1200ms!
-    blockReconnectUntil = Date.now() + 1_350;
+    // A sustained outage is visible only after the silent reconnect window.
+    blockReconnectUntil = Date.now() + SILENT_RECONNECT_GRACE_MS + 150;
     sseCtrl.error(new Error("disconnect"));
     await vi.advanceTimersByTimeAsync(10);
     expect(store.getState().connection).toBe("reconnecting");
     expect(store.getState().silentReconnectGrace).toBe(true);
     expect(store.getState().disconnectNoticeVisible).toBe(false);
 
-    // At 600ms (< 1.2s) disconnect notice MUST remain hidden!
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(SILENT_RECONNECT_GRACE_MS - 20);
     expect(store.getState().silentReconnectGrace).toBe(true);
     expect(store.getState().disconnectNoticeVisible).toBe(false);
 
-    // Past 1200ms while still disconnected -> disconnectNoticeVisible turns true!
-    await vi.advanceTimersByTimeAsync(650);
+    await vi.advanceTimersByTimeAsync(60);
     expect(store.getState().silentReconnectGrace).toBe(false);
     expect(store.getState().disconnectNoticeVisible).toBe(true);
 

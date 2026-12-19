@@ -2,7 +2,7 @@
 // Comprehensive Companion v2.0 UI integration tests:
 // CompanionAvatar SVG engine, Unified Marketplace (fuzzy search, categories, icons, preflight/conflict, install, export, drag-drop),
 // Plans All/Workbench/Companion source filter, Companion list, right sidebar panel,
-// Outbox & 1.2s reconnect grace, CompanionStream virtualizer & progress retirement, and Settings registry boundaries.
+// Outbox & silent reconnect grace, CompanionStream virtualizer & progress retirement, and Settings registry boundaries.
 import type { CompanionLocalDraft, CompanionOutboxItem } from "@ramulus/client";
 import { createHostStore } from "@ramulus/client";
 import { COMPANION_ACCESSORIES, COMPANION_SPECIES } from "@ramulus/companion";
@@ -368,7 +368,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
                   }
                 : null
             }
-            online
+            hostState={{ connection: "live" }}
             pendingPermissions={0}
             quiet={false}
             voice={voice}
@@ -444,7 +444,19 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
       announce: false,
       pose: "sleeping",
     });
-    expect(resolveCompanionDisplayStatus(base, { online: false })).toMatchObject({
+    for (const connection of ["connecting", "reconnecting"] as const) {
+      expect(resolveCompanionDisplayStatus(base, { connection })).toMatchObject({
+        tone: "muted",
+        labelKey: "companion.host.reconnecting",
+        pose: "idle",
+      });
+    }
+    expect(
+      resolveCompanionDisplayStatus(base, { connection: "reconnecting", silentReconnectGrace: true }),
+    ).toMatchObject({
+      announce: false,
+    });
+    expect(resolveCompanionDisplayStatus(base, { connection: "offline" })).toMatchObject({
       tone: "offline",
       announce: true,
       pose: "sleeping",
@@ -710,8 +722,8 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
   });
 });
 
-describe("CompanionStream virtualizer, progress retirement & Outbox / 1.2s reconnect grace", () => {
-  it("renders virtualized public rows, retires superseded progress updates cleanly, and displays Outbox & 1.2s reconnect grace banner", async () => {
+describe("CompanionStream virtualizer, progress retirement & Outbox / silent reconnect grace", () => {
+  it("renders virtualized public rows, retires superseded progress updates cleanly, and displays Outbox & silent reconnect grace banner", async () => {
     const origRect = HTMLElement.prototype.getBoundingClientRect;
     const origClientH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
     const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
@@ -918,7 +930,7 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / 1.2s recon
       fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
       expect(onDismiss).toHaveBeenCalledWith("cmd-outbox-1");
 
-      // 1.2s reconnect grace: hidden during brief disconnect, shown when disconnectNoticeVisible becomes true
+      // silent reconnect grace: hidden during brief disconnect, shown when disconnectNoticeVisible becomes true
       expect(screen.queryByText("Reconnecting to Host… showing cached messages")).toBeNull();
       expect(typeof ctx.host.getState().silentReconnectGrace).toBe("boolean");
       expect(
@@ -1784,6 +1796,30 @@ describe("Companion mode UX overhaul regressions", () => {
     fireEvent.click(ctx.container.querySelector(".composer .send.morph")!);
     await waitFor(() => expect(scroll.dataset.pin).toBe("latest"));
     expect(scroll.scrollTop).toBeGreaterThanOrEqual(1300);
+  });
+
+  it("keeps a live loopback Companion usable when the device loses Internet access", async () => {
+    const { CompanionTalkView } = await import("./CompanionTalkView.tsx");
+    const { host, container } = mountWithShell(
+      () => <CompanionTalkView />,
+      "zh-CN",
+      (fixture) => {
+        Object.defineProperty(fixture, "baseUrl", { value: "http://127.0.0.1:4317" });
+      },
+    );
+    await waitFor(() => expect(container.querySelector(".companion-talk-stage")).toBeTruthy());
+    await waitFor(() => expect(host.getState().connection).toBe("live"));
+    const original = Object.getOwnPropertyDescriptor(navigator, "onLine");
+    try {
+      Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+      fireEvent(window, new Event("offline"));
+      expect(host.getState().connection).toBe("live");
+      expect(container.querySelector(".companion-offline-banner")).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(navigator, "onLine", original);
+      else Reflect.deleteProperty(navigator, "onLine");
+      fireEvent(window, new Event("online"));
+    }
   });
 
   it("keeps the Companion reading position through focus and draft edits, then follows a submitted message", async () => {

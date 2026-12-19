@@ -73,8 +73,8 @@ export function useCompanionStatus(companion: CompanionSummary | null | undefine
   const pendingPermissions = useCompanionSlice(companionId, (s) =>
     companionId ? (s.companionPermissions?.[companionId]?.length ?? 0) : 0,
   );
-  const online = companion ? connectionForHost(companion.hostId) === "live" : true;
-  return resolveCompanionDisplayStatus(companion, { online, phase, quiet, pendingPermissions });
+  const hostState = companion ? connectionForHost(companion.hostId) : undefined;
+  return resolveCompanionDisplayStatus(companion, { ...hostState, phase, quiet, pendingPermissions });
 }
 
 function formatCompactActivityTime(ts: number | null | undefined, locale: string, t: ReturnType<typeof useT>): string {
@@ -130,7 +130,8 @@ export function CompanionStatusLabel({
 function HostStatusLabel({ group }: { group: HostCompanionGroup }) {
   const t = useT();
   if (group.connection !== "live") {
-    const reconnecting = group.connection === "connecting" || group.connection === "reconnecting";
+    if (group.connection === "connecting" || group.silentReconnectGrace) return null;
+    const reconnecting = group.connection === "reconnecting";
     return (
       <span className="companion-status" data-tone={reconnecting ? "muted" : "offline"}>
         <span className={`companion-status-dot${reconnecting ? " is-live" : ""}`} aria-hidden="true" />

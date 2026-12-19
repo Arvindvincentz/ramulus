@@ -14,13 +14,13 @@ import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import { useLiveCompanionPose } from "./companion-motion.ts";
 import { resolveCompanionDisplayStatus } from "./display-status.ts";
 import { openCompanionViewTab } from "./keys.ts";
-import { type useCompanionVoice, usePatReaction } from "./use-companion.ts";
+import { type CompanionHostConnection, type useCompanionVoice, usePatReaction } from "./use-companion.ts";
 
 interface MobileCompanionHeaderProps {
   companion: CompanionSummary;
   turns: readonly CompanionTurn[];
   phase: CompanionStreamPhase | null;
-  online: boolean;
+  hostState: CompanionHostConnection;
   pendingPermissions: number;
   quiet: boolean;
   voice: ReturnType<typeof useCompanionVoice>;
@@ -34,7 +34,7 @@ export function MobileCompanionHeader({
   companion,
   turns,
   phase,
-  online,
+  hostState,
   pendingPermissions,
   quiet,
   voice,
@@ -47,7 +47,7 @@ export function MobileCompanionHeader({
   const locale = useLocale();
   const { companionId, appearance, name } = companion;
   const updateAttention = useWebUpdateAttention();
-  const status = resolveCompanionDisplayStatus(companion, { phase, online, quiet, pendingPermissions });
+  const status = resolveCompanionDisplayStatus(companion, { ...hostState, phase, quiet, pendingPermissions });
   const inspectorOpen = useUi((s) => s.rightSheet);
   const pose = useLiveCompanionPose(companionId, status.pose, turns);
   const { pat, patTier, patted, squished, pressHandlers } = usePatReaction(

@@ -1,4 +1,10 @@
-import { createHostStore, type HostSourceSummary, type HostState, type HostStore } from "@ramulus/client";
+import {
+  createHostStore,
+  type HostSourceSummary,
+  type HostState,
+  type HostStore,
+  SILENT_RECONNECT_GRACE_MS,
+} from "@ramulus/client";
 import { createI18n } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,7 +19,6 @@ import {
   buildConnectionGuidance,
   classifyConnectionPhase,
   computeHostFleetSummary,
-  RECONNECT_TAG_GRACE_MS,
   sourceDisplayName,
 } from "./use-connection-state.ts";
 
@@ -356,7 +361,11 @@ describe("Mobile & Tablet connection guidance UI", () => {
         rttMs: null,
       }),
     );
-    const store = wrapStoreState(base, () => ({ hostSources: sources, connection: "live" }));
+    const store = wrapStoreState(base, () => ({
+      hostSources: sources,
+      connection: "live",
+      connectionError: "fetch failed",
+    }));
     render(<Workbench store={store} platform={webPlatform()} storageKey={null} autoOnboard={false} />);
     const tag = await waitFor(() => {
       const element = document.querySelector(".conn-tag");
@@ -365,6 +374,7 @@ describe("Mobile & Tablet connection guidance UI", () => {
     });
     expect(tag?.getAttribute("data-phase")).toBe("live");
     expect(tag?.textContent).toContain("Machine A");
+    expect(tag?.getAttribute("data-tip")).toContain(createI18n("zh-CN").t("conn.live"));
     expect(tag?.textContent).not.toContain("2/3");
     fireEvent.click(tag!);
     expect((await screen.findAllByText("Machine B")).length).toBeGreaterThan(0);
@@ -603,7 +613,7 @@ describe("Mobile & Tablet connection guidance UI", () => {
     }
   });
 
-  it("stops endless reconnecting spinner after 12s on mobile and surfaces calm unreachable banner with LAN guidance", async () => {
+  it("stops endless reconnecting spinner after sustained failure on mobile and surfaces calm unreachable banner with LAN guidance", async () => {
     vi.useFakeTimers();
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
@@ -651,15 +661,18 @@ describe("Mobile & Tablet connection guidance UI", () => {
       // Immediately after drop, banner is hidden during grace period (no flash on cellular blip)
       expect(document.querySelector(".mob-conn-banner")).toBeNull();
 
-      // After grace period: shows brief active reconnecting spinner
       await act(async () => {
-        vi.advanceTimersByTime(RECONNECT_TAG_GRACE_MS + 50);
+        vi.advanceTimersByTime(SILENT_RECONNECT_GRACE_MS - 1);
+      });
+      expect(document.querySelector(".mob-conn-banner")).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(1);
       });
       const activeBanner = document.querySelector<HTMLElement>(".mob-conn-banner");
       expect(activeBanner?.dataset.phase).toBe("reconnecting");
       expect(activeBanner?.querySelector(".spin")).toBeTruthy();
 
-      // After ACTIVE_RETRY_WINDOW_MS (12s): stops spinning and settles calmly into unreachable with Retry CTA
+      // After ACTIVE_RETRY_WINDOW_MS: stops spinning and settles calmly into unreachable with Retry CTA
       await act(async () => {
         vi.advanceTimersByTime(ACTIVE_RETRY_WINDOW_MS + 100);
       });
@@ -954,7 +967,7 @@ describe("Mobile & Tablet connection guidance UI", () => {
       render(<Workbench store={wrappedStore} platform={webPlatform()} storageKey={null} autoOnboard={false} />);
 
       await act(async () => {
-        vi.advanceTimersByTime(RECONNECT_TAG_GRACE_MS + 50);
+        vi.advanceTimersByTime(SILENT_RECONNECT_GRACE_MS + 50);
       });
       const firstTag = document.querySelector<HTMLButtonElement>(".topbar .conn-tag");
       expect(firstTag).toBeTruthy();
@@ -973,6 +986,78 @@ describe("Mobile & Tablet connection guidance UI", () => {
       vi.useRealTimers();
       setViewport(prevW, prevH);
       baseStore.stop();
+      client.dispose();
+    }
+  });
+
+  it("rechecks an inconclusive local observation before offering recovery", async () => {
+    vi.useFakeTimers();
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const base = createHostStore(client);
+    const store = wrapStoreState(base, () => ({
+      connection: "reconnecting",
+      connectionError: "fetch failed",
+      host: null,
+      workspaces: [],
+      agents: [],
+    }));
+    const status = vi.fn(async () => ({
+      state: "unconfirmed" as const,
+      connection: "unreachable" as const,
+      startup: "allowed" as const,
+      home: "/test",
+      baseUrl: "http://127.0.0.1:4317",
+      observedAt: Date.now(),
+      instance: null,
+      candidate: { entry: "/app/host.mjs", revision: "rev-1" },
+      actions: [],
+      operation: null,
+      message: null,
+      diagnostics: {
+        issue: "stale_lock" as const,
+        checkedAt: Date.now(),
+        port: 4317,
+        defaultPort: 4317,
+        portPinnedByEnv: false,
+        autoFallbackFromPort: null,
+        occupant: null,
+        suggestedPort: null,
+        buildOutdated: false,
+        recentLogs: [],
+        recoveryOptions: [],
+        summary: null,
+      },
+    }));
+    const platform: WorkbenchPlatform = {
+      ...webPlatform(),
+      kind: "desktop",
+      localHost: {
+        status,
+        review: vi.fn(),
+        apply: vi.fn(),
+        operation: vi.fn(),
+      },
+    };
+    try {
+      render(<Workbench store={store} platform={platform} storageKey={null} autoOnboard={false} />);
+      const phase = () => document.querySelector<HTMLElement>(".stage-empty")?.dataset.localHostPhase;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_600);
+      });
+      expect(status).toHaveBeenCalledOnce();
+      expect(phase()).toBe("reconnecting");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SILENT_RECONNECT_GRACE_MS - 1_600);
+      });
+      expect(status).toHaveBeenCalledTimes(2);
+      expect(phase()).toBe("reconnecting");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ACTIVE_RETRY_WINDOW_MS - SILENT_RECONNECT_GRACE_MS);
+      });
+      expect(phase()).toBe("local_blocked");
+      expect(status).toHaveBeenCalledTimes(2);
+    } finally {
+      base.stop();
       client.dispose();
     }
   });
@@ -1532,7 +1617,7 @@ describe("Mobile & Tablet connection guidance UI", () => {
       );
 
       await act(async () => {
-        vi.advanceTimersByTime(RECONNECT_TAG_GRACE_MS + ACTIVE_RETRY_WINDOW_MS + 100);
+        vi.advanceTimersByTime(SILENT_RECONNECT_GRACE_MS + ACTIVE_RETRY_WINDOW_MS + 100);
       });
 
       const bannerBtn = document.querySelector<HTMLButtonElement>(".mob-conn-banner-main");

@@ -719,9 +719,8 @@ describe("Gate 2 Regression: Outbox reconciliation & no silent resend", () => {
   });
 });
 
-describe("Gate 2 Regression: 1.2s silent reconnect grace & 410 cursor_expired anchor preservation", () => {
-  it("hides disconnectNoticeVisible during <1.2s reconnects and preserves scroll anchor on 410 cursor_expired resync", async () => {
-    expect(SILENT_RECONNECT_GRACE_MS).toBe(1200);
+describe("Gate 2 Regression: silent reconnect grace & 410 cursor_expired anchor preservation", () => {
+  it("hides disconnectNoticeVisible during short reconnects and preserves scroll anchor on 410 cursor_expired resync", async () => {
     vi.useFakeTimers();
 
     const initialMsgs = Array.from({ length: 10 }, (_, i) => makeCompanionMessage("companion-1", "h-grace", i + 11)); // seq 11..20
@@ -790,25 +789,25 @@ describe("Gate 2 Regression: 1.2s silent reconnect grace & 410 cursor_expired an
     store.subscribeCompanion!("companion-1", () => {});
     store.setCompanionScrollAnchor!("companion-1", 14);
 
-    // Case A: brief 800ms drop (< 1.2s grace) -> disconnectNoticeVisible MUST stay false the entire time
-    blockUntil = Date.now() + 800;
+    // Several seconds of failed attempts can recover without showing a warning.
+    blockUntil = Date.now() + 3_000;
     sseCtrl.error(new Error("brief blip"));
     await vi.advanceTimersByTimeAsync(10);
     expect(store.getState().connection).toBe("reconnecting");
     expect(store.getState().silentReconnectGrace).toBe(true);
     expect(store.getState().disconnectNoticeVisible).toBe(false);
 
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(2_800);
     expect(store.getState().disconnectNoticeVisible).toBe(false);
     await vi.advanceTimersByTimeAsync(400);
     await vi.waitFor(() => expect(store.getState().connection).toBe("live"));
     expect(store.getState().disconnectNoticeVisible).toBe(false);
 
-    // Case B: drop >= 1200ms then recover via 410 cursor_expired -> notice appears at 1200ms, then 410 resync preserves anchor 14
-    blockUntil = Date.now() + 1_300;
+    // A longer drop still shows a notice and preserves the anchor across cursor expiry.
+    blockUntil = Date.now() + SILENT_RECONNECT_GRACE_MS + 100;
     return410Next = true;
     sseCtrl.error(new Error("longer drop"));
-    await vi.advanceTimersByTimeAsync(1190);
+    await vi.advanceTimersByTimeAsync(SILENT_RECONNECT_GRACE_MS - 10);
     expect(store.getState().disconnectNoticeVisible).toBe(false);
     await vi.advanceTimersByTimeAsync(20);
     expect(store.getState().disconnectNoticeVisible).toBe(true);

@@ -12,7 +12,7 @@ const VALID_HOST = {
   instanceId: "inst-1",
 };
 
-describe("Client store 3s foreground liveness probe & catch-up exponential backoff", () => {
+describe("Client store foreground liveness probe & catch-up exponential backoff", () => {
   const originalDoc = globalThis.document;
 
   afterEach(() => {

@@ -7,7 +7,7 @@ import {
   type SnapshotDeferredSlices,
 } from "@ramulus/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createHostClient, type HostClient, HostRequestError } from "./host-client.ts";
+import { createHostClient, type HostClient, HostRequestError, SILENT_RECONNECT_GRACE_MS } from "./host-client.ts";
 import { type CachedTreeRecord, createClientCacheStorage } from "./local-cache.ts";
 import { createHostStore, type HostStore, type HostStoreOptions } from "./store.ts";
 
@@ -578,6 +578,82 @@ it.each(["offline", "purge", "wrong agent", "wrong grant", "new pairing", "stopp
   },
 );
 
+it("keeps a live stream when a slow foreground probe fails after a heartbeat", async () => {
+  const probe = deferred<boolean>();
+  let heartbeat: (() => void) | undefined;
+  const signals: AbortSignal[] = [];
+  const probeLiveness = vi.fn((_signal?: AbortSignal) => probe.promise);
+  const { resume, store } = await start({
+    probeLiveness,
+    async *observe(_since, signal, open, options) {
+      signals.push(signal);
+      heartbeat = options?.onHeartbeat;
+      open?.();
+      await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+    },
+  });
+  await resume();
+  expect(probeLiveness).toHaveBeenCalledOnce();
+  await advance(3_500);
+  expect(probeLiveness.mock.calls[0]?.[0]?.aborted).toBe(false);
+  heartbeat?.();
+  probe.resolve(false);
+  await advance();
+  expect(signals[0]?.aborted).toBe(false);
+  expect(signals).toHaveLength(1);
+  expect(store.getState().connection).toBe("live");
+});
+
+it.each([false, true])("retries a cold Companion read after the initial handshake (preload %s)", async (silent) => {
+  const handshake = deferred<void>();
+  const client = createHostClient({ baseUrl: "http://127.0.0.1" });
+  const messages = vi
+    .spyOn(client.companion!, "messages")
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce({ messages: [], hasMore: false, hasNewer: false, oldestSeq: null, newestSeq: null });
+  const { store } = await start({
+    companion: client.companion!,
+    async *observe(_since, signal, open) {
+      await handshake.promise;
+      open?.();
+      await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+    },
+  });
+  const unsubscribe = store.subscribeCompanion!("c", () => {});
+  await store.loadCompanionMessages!("c", { silent });
+  expect(store.getCompanionConversation!("c")).toMatchObject({ status: "loading", error: null });
+  handshake.resolve();
+  await advance();
+  expect(store.getCompanionConversation!("c")).toMatchObject({ status: "ready", error: null });
+  expect(messages).toHaveBeenCalledTimes(2);
+  unsubscribe();
+});
+
+it("preserves the active Companion on transient refresh failure and revalidates when observed again", async () => {
+  const client = createHostClient({ baseUrl: "http://127.0.0.1" });
+  const messages = vi.spyOn(client.companion!, "messages");
+  const page = { messages: [], hasMore: false, hasNewer: false, oldestSeq: null, newestSeq: null };
+  messages
+    .mockResolvedValueOnce({ ...page, seq: 3 })
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce({ ...page, seq: 4 });
+  const { store } = await start({ companion: client.companion! });
+  await store.loadCompanionMessages!("c");
+  const original = store.getCompanionConversation!("c");
+  await store.loadCompanionMessages!("c");
+  expect(store.getCompanionConversation!("c")).toBe(original);
+  const unsubscribe = store.subscribeCompanion!("c", () => {});
+  await advance();
+  expect(store.getCompanionConversation!("c")).toMatchObject({ seq: 4, error: null });
+  expect(messages).toHaveBeenCalledTimes(3);
+  unsubscribe();
+  messages.mockRejectedValue(new TypeError("Failed to fetch"));
+  await store.loadCompanionMessages!("c", { forceTail: true });
+  expect(store.getCompanionConversation!("c")?.error).toContain("Failed to fetch");
+  await store.loadCompanionMessages!("new");
+  expect(store.getCompanionConversation!("new")?.status).toBe("error");
+});
+
 it("backs off and shows a single continuous outage when every stream ends immediately", async () => {
   let opens = 0;
   const { store } = await start({
@@ -589,6 +665,8 @@ it("backs off and shows a single continuous outage when every stream ends immedi
   });
   await advance(2050);
   expect(opens).toBeLessThanOrEqual(5);
+  expect(store.getState().disconnectNoticeVisible).toBe(false);
+  await advance(SILENT_RECONNECT_GRACE_MS - 2050);
   expect(store.getState()).toMatchObject({
     connection: "reconnecting",
     disconnectNoticeVisible: true,

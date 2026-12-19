@@ -20,6 +20,8 @@
 
 `preloadSavedConversation(store, storageKey)` 让 Web 和移动端在 Workbench 挂载前预取一个会话。它按选中工作区（`workbench@…`）或 Companion（`companion@…`）的焦点窗格查找当前标签页，兼容分屏布局和旧版未分组标签页。在其他页面或选中非会话标签页时跳过预取。
 
+连接指示器为自动重试预留 5 秒。本机 Host 状态未确认时，客户端会先复查一次。持续断开 15 秒后显示恢复操作，已确认的端口冲突和授权失效仍会立即提示。
+
 应用主动在后台挂起后，连接指示器从页面重新可见时开始计算重试时间。挂起前就已发生的连接故障保留原来的计时。
 
 Web 外壳在选中 Host 的详情和已配对的同源服务页面展示 `HostMaintenanceCard`。预览默认等待空闲。标签页只按来源引用保存待确认的操作 ID，重连后向同一服务查询回执。操作者可在“设备配对”中授予或撤销维护权限。[权限与恢复](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)

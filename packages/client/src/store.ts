@@ -4006,7 +4006,6 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
 
   const CATCHUP_BACKOFF_MIN_MS = 1_000;
   const CATCHUP_BACKOFF_MAX_MS = 30_000;
-  const FOREGROUND_PROBE_TIMEOUT_MS = 3_000;
   const FOREGROUND_PROBE_COOLDOWN_MS = 1_500;
   const catchUpRetryByAgent = new Map<string, { attempts: number; timer: ReturnType<typeof setTimeout> | null }>();
   let lastForegroundProbeAt = 0;
@@ -4072,16 +4071,20 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const probeAbort = new AbortController();
     const onParentAbort = () => probeAbort.abort();
     signal.addEventListener("abort", onParentAbort, { once: true });
-    const timeout = setTimeout(() => probeAbort.abort(), FOREGROUND_PROBE_TIMEOUT_MS);
+    const timeout = setTimeout(() => probeAbort.abort(), SILENT_RECONNECT_GRACE_MS);
+    const stream = activeStreamAttempt;
+    const activity = lastEventAt;
+    const wakeIfStillIdle = () => {
+      // A queued HTTP probe can finish after an event, a heartbeat or an entirely new stream.
+      if (state.connection === "live" && stream === activeStreamAttempt && activity === lastEventAt) {
+        wakeStalledStream();
+      }
+    };
     void client
       .probeLiveness(probeAbort.signal)
       .then((alive) => {
         if (disposed || signal.aborted) return;
-        // Even if a slower 30s conditional snapshot is concurrently hanging on the same dead OS-suspended
-        // socket, failing the 3s liveness probe must wake the stalled stream immediately.
-        if (!alive && state.connection === "live") {
-          wakeStalledStream();
-        }
+        if (!alive) wakeIfStillIdle();
       })
       .catch((error) => {
         if (disposed || signal.aborted) return;
@@ -4089,9 +4092,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           invalidate(error.message);
           return;
         }
-        if (state.connection === "live") {
-          wakeStalledStream();
-        }
+        wakeIfStillIdle();
       })
       .finally(() => {
         clearTimeout(timeout);
@@ -4249,7 +4250,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           !snapshotInFlight &&
           !isOpeningFreshStream()
         ) {
-          // Immediately probe a nominally connected session with a 3s deadline so silently
+          // Immediately probe a nominally connected session so silently
           // OS-suspended sockets reconnect without waiting for the background heartbeat window.
           runForegroundLivenessProbe(signal);
         }
@@ -7090,7 +7091,17 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           return;
         }
         const latest = state.companionConversations?.[companionId];
-        if (silent && latest?.status === "ready") {
+        // Startup can race the first stream. Keep a pending reader or a matching
+        // window eligible for catch-up on reconnect or the next observation.
+        const connecting = state.connection === "connecting" || state.connection === "reconnecting";
+        const deferRefresh =
+          !forceTail &&
+          isTransientHostReadError(err) &&
+          (latest?.status === "ready"
+            ? (latest.matterId ?? null) === (matterId ?? null)
+            : connecting && (!latest || latest.status === "loading"));
+        if (deferRefresh) dirtyCompanionConversations.add(companionId);
+        if ((deferRefresh && latest) || (silent && latest?.status === "ready")) {
           if (companionLoading.get(companionId)?.controller === controller) companionLoading.delete(companionId);
           return;
         }
@@ -7098,7 +7109,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           latest?.status === "ready"
             ? { ...latest, error: describe(err) }
             : {
-                status: "error",
+                status: deferRefresh ? "loading" : "error",
                 messages: [],
                 hasMore: false,
                 hasNewer: false,
@@ -7107,7 +7118,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 loadingOlder: false,
                 loadingNewer: false,
                 cached: false,
-                error: describe(err),
+                error: deferRefresh ? null : describe(err),
                 ...(matterId !== undefined ? { matterId } : {}),
               };
       }

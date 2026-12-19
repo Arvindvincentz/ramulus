@@ -168,7 +168,10 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
   const hostOnline = source ? source.enabled && source.connection === "live" : conn.online;
   const colorway = getCompanionColorway(companion.appearance.speciesId, companion.appearance.colorwayId);
   const tintColor = companion.appearance.customCoatColor ?? colorway.palette.coat;
-  const displayStatus = resolveCompanionDisplayStatus(companion, { phase: summaryState.phase, online: hostOnline });
+  const displayStatus = resolveCompanionDisplayStatus(companion, {
+    phase: summaryState.phase,
+    connection: source && !source.enabled ? "offline" : (source?.connection ?? conn.dotState),
+  });
 
   const saveOutcome = async (promise: Promise<{ error?: string | null }>, toastMessage?: string) => {
     setSaving(true);

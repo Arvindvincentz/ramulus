@@ -53,6 +53,7 @@ import {
 import { type MessageKey, resolveLocalePreference, translateLoaded } from "@ramulus/i18n/runtime";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatUserError } from "../errors.ts";
+import { type HostDotState, sourceDotState } from "../host/use-connection-state.ts";
 import { type CommandOutcome, runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 
@@ -355,12 +356,16 @@ export function useCompanionSummary(targetRef?: CompanionRef | null): CompanionS
   ]);
 }
 
-export interface HostCompanionGroup {
+export interface CompanionHostConnection {
+  connection: HostDotState;
+  silentReconnectGrace?: boolean;
+}
+
+export interface HostCompanionGroup extends CompanionHostConnection {
   hostId: string;
   hostKey: string;
   hostName: string;
   local: boolean;
-  connection: ConnectionStatus;
   route: RouteKind | null;
   rttMs: number | null;
   capacity: HostCapacitySnapshot | null;
@@ -379,7 +384,7 @@ export interface CompanionsDirectoryView {
   capacityByHost: Readonly<Record<string, HostCapacitySnapshot | null>>;
   hostDefaults: HostCompanionDefaults | null;
   routeForHost: (hostId: string) => RouteKind | null;
-  connectionForHost: (hostId: string) => ConnectionStatus;
+  connectionForHost: (hostId: string) => CompanionHostConnection;
   refreshCapacity: () => Promise<void>;
 }
 
@@ -395,6 +400,7 @@ export function useCompanionsDirectory(): CompanionsDirectoryView {
   const capacityByHostState = useHostTree((s) => s.capacityByHost);
   const host = useHostTree((s) => s.host);
   const connection = useHostTree((s) => s.connection);
+  const silentReconnectGrace = useHostTree((s) => Boolean(s.silentReconnectGrace));
   const hostDefaults = useHostTree((s) => s.companionDefaults);
   const selectedCompanionRef = useUi((s) => s.selectedCompanionRef);
 
@@ -435,7 +441,8 @@ export function useCompanionsDirectory(): CompanionsDirectoryView {
         hostKey: src.key,
         hostName: src.alias ?? src.name ?? src.host?.name ?? src.key,
         local: src.local,
-        connection: src.connection,
+        connection: sourceDotState(src, connection),
+        silentReconnectGrace: Boolean(src.silentReconnectGrace),
         route: src.path,
         rttMs: src.rttMs ?? null,
         capacity: capacityByHost[hid] ?? null,
@@ -449,6 +456,7 @@ export function useCompanionsDirectory(): CompanionsDirectoryView {
         hostName: host.name,
         local: host.kind === "local",
         connection,
+        silentReconnectGrace,
         route: null,
         rttMs: null,
         capacity: capacityByHost[host.id] ?? capacity,
@@ -462,9 +470,8 @@ export function useCompanionsDirectory(): CompanionsDirectoryView {
     const routeForHost = (hostId: string): RouteKind | null =>
       hostSources.find((s) => s.host?.id === hostId || s.key === hostId)?.path ?? null;
 
-    const connectionForHost = (hostId: string): ConnectionStatus =>
-      hostSources.find((s) => s.host?.id === hostId || s.key === hostId)?.connection ??
-      (host?.id === hostId ? connection : "reconnecting");
+    const connectionForHost = (hostId: string): CompanionHostConnection =>
+      hostGroups.find((group) => group.hostId === hostId || group.hostKey === hostId) ?? { connection: "reconnecting" };
 
     return {
       allCompanions,
@@ -486,6 +493,7 @@ export function useCompanionsDirectory(): CompanionsDirectoryView {
     capacity,
     capacityByHostState,
     connection,
+    silentReconnectGrace,
     host?.id,
     host?.kind,
     host?.name,
@@ -562,7 +570,7 @@ export function useSelectedCompanionConfig(companionId: string | null | undefine
   return { config, hostDefaults, loading, error, refresh: () => refresh(true) };
 }
 
-/** Granular Companion stream hook: virtualized public messages, phase bar, Outbox, local draft, and 1.2s reconnect state. */
+/** Granular Companion stream hook: virtualized public messages, phase bar, Outbox, local draft, and silent reconnect state. */
 export function useCompanionStream(
   companionId: string | null | undefined,
   matterId?: string | null,
