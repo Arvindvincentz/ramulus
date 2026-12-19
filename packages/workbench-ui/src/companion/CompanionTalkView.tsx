@@ -135,6 +135,24 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   }, [activeMatters, companionActiveMatterSlug]);
 
   const stream = useCompanionStream(companionId, activeMatter?.matterId ?? null, { includeDraft: false });
+  const target = `companion-main:${companionId}`;
+  const localText = useUi((state) => state.drafts[target]);
+  const isolated = !!api.platform.desktop?.windows;
+  const saveText = useCallback(
+    (text: string) => api.ui.setState((state) => ({ drafts: { ...state.drafts, [target]: text } })),
+    [api.ui, target],
+  );
+  const setDraft = isolated ? saveText : stream.setDraft;
+  const legacyText = useVisibleHostTree((state) =>
+    api.platform.desktop?.windows?.identity.id === "initial" && companionId
+      ? state.companionDrafts?.[companionId]?.text
+      : undefined,
+  );
+  useEffect(() => {
+    if (!legacyText || localText !== undefined || !companionId) return;
+    saveText(legacyText);
+    if (api.ui.flush?.()) void hostStore.clearCompanionDraft?.(companionId);
+  }, [legacyText, localText, companionId, saveText, api.ui, hostStore]);
   const { turns } = useCompanionTurns(companionId, 40);
   const { permissions, answerPermission } = useCompanionPermissions(companionId);
   const voice = useCompanionVoice(selectedConfig.config, selectedConfig.hostDefaults);
@@ -326,13 +344,13 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
         return res;
       }
       if (restoreText.trim()) {
-        stream.setDraft(restoreText, { matterId: activeMatterId, mode: "queue", immediate: true });
+        setDraft(restoreText, { matterId: activeMatterId, mode: "queue", immediate: true });
         requestAnimationFrame(() => api.focusComposer());
       }
       api.overlays.toast(t("companion.stream.withdrawnToast"), { kind: "info" });
       return res;
     },
-    [activeMatterId, api, stream.cancelTurn, stream.setDraft, t],
+    [activeMatterId, api, stream.cancelTurn, setDraft, t],
   );
   const handleOpenProviders = useCallback(() => {
     api.openSettings("providers");
@@ -343,14 +361,14 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const handleClearReplyQuote = useCallback(() => setReplyQuote(null), []);
   const handleUsePrompt = useCallback(
     (promptText: string) => {
-      stream.setDraft(promptText, {
+      setDraft(promptText, {
         matterId: activeMatterId,
         mode: "queue",
         immediate: true,
       });
       requestAnimationFrame(() => api.focusComposer());
     },
-    [activeMatterId, api, stream.setDraft],
+    [activeMatterId, api, setDraft],
   );
   const handleConfigureExec = useCallback(
     (mainExec: NonNullable<CompanionConfigurePatch["mainExec"]>) => {
@@ -712,8 +730,21 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
         onConfigureExec={handleConfigureExec}
         onConfigurePermission={handleConfigurePermission}
         historyPrompts={historyPrompts}
-        setDraft={stream.setDraft}
-        clearDraft={stream.clearDraft}
+        {...(isolated
+          ? {
+              draft: localText
+                ? {
+                    text: localText,
+                    companionId: companion.companionId,
+                    matterId: activeMatter?.matterId ?? null,
+                    mode: "queue" as const,
+                    updatedAt: 0,
+                  }
+                : null,
+            }
+          : {})}
+        setDraft={setDraft}
+        clearDraft={isolated ? async () => saveText("") : stream.clearDraft}
         voice={voice}
         disabled={isPaused}
         notices={notices}

@@ -93,6 +93,7 @@ import {
   useSyncShellFormTier,
   useViewport,
 } from "./context.ts";
+import { FloatHeader, useDesktopWindows } from "./desktop-windows.tsx";
 import {
   applyCornerClearance,
   buildDeviceEnvironment,
@@ -171,6 +172,7 @@ export interface ShellProps {
 
 function useSeats(keyboardAware = false): Seats {
   const api = useShell();
+  const floating = api.platform.desktop?.windows?.identity.kind === "float";
   const { w, h } = useViewport();
   const zoom = useUi((s) => s.prefs.zoom);
   const { cssZoom } = resolveDisplayScale(zoom, Boolean(api.platform.window?.setZoomFactor));
@@ -193,6 +195,19 @@ function useSeats(keyboardAware = false): Seats {
   const kbOpen = needsStableHeight && stableHeight > h;
   const kbStableH = kbOpen ? stableHeight / cssZoom : undefined;
   return useMemo(() => {
+    if (floating)
+      return {
+        w: effW,
+        h: effH,
+        tier: effW >= 1040 ? "wide" : "medium-sheet",
+        compact: false,
+        left: "sheet",
+        right: "sheet",
+        leftW: 0,
+        rightW: 0,
+        leftDocked: false,
+        rightDocked: false,
+      } satisfies Seats;
     const next = computeSeats(effW, effH, {
       split,
       sbw,
@@ -209,7 +224,22 @@ function useSeats(keyboardAware = false): Seats {
     });
     prevTier.current = next.tier;
     return next;
-  }, [effW, effH, sbw, rbw, left, right, split, hasSidebar, hasRight, railVisible, dockPriority, kbOpen, kbStableH]);
+  }, [
+    floating,
+    effW,
+    effH,
+    sbw,
+    rbw,
+    left,
+    right,
+    split,
+    hasSidebar,
+    hasRight,
+    railVisible,
+    dockPriority,
+    kbOpen,
+    kbStableH,
+  ]);
 }
 
 function useActiveKey(): string | null {
@@ -255,6 +285,8 @@ function syncDisplayCorners(p: DisplayCornerSyncParams): void {
 
 export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const api = useShell();
+  const desktopWindow = useDesktopWindows(api);
+  const floating = desktopWindow.identity?.kind === "float" ? desktopWindow.identity : undefined;
   const t = useT();
   const ui = useUiStore();
   const destId = useUi((s) => s.dest);
@@ -271,7 +303,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const sidebar = browsing ? api.dests[browsing] : dest;
   const settingsOpen = useUi((s) => s.settings !== null);
   const onboardingOpen = useUi((s) => s.onboarding);
-  const railVisible = useUi((s) => s.prefs.rail.visible);
+  const railVisible = useUi((s) => s.prefs.rail.visible) && !floating;
   const palette = useUi((s) => s.palette);
   const cheatsheet = useUi((s) => s.cheatsheet);
   const rtabByDest = useUi((s) => s.rtab);
@@ -1495,10 +1527,22 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   return (
     <DeviceEnvironmentContext.Provider value={env}>
       <FormTierContext.Provider value={seats.tier}>
+        {desktopWindow.busy ? (
+          <div className="window-progress" role="status">
+            {desktopWindow.uncertain ? (
+              <button type="button" className="btn" onClick={desktopWindow.retry}>
+                {t("window.check")}
+              </button>
+            ) : (
+              [t("window.progress"), desktopWindow.destination].filter(Boolean).join(" → ")
+            )}
+          </div>
+        ) : null}
         <div
           ref={root}
           className="app"
-          inert={onboardingOpen || palette || cheatsheet ? true : undefined}
+          inert={onboardingOpen || palette || cheatsheet || desktopWindow.busy ? true : undefined}
+          data-floating={floating ? (floating.compact ? "compact" : "regular") : undefined}
           data-tier={seats.tier}
           data-vh-band={vhBand}
           data-form-factor={env.formFactor}
@@ -1545,7 +1589,9 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
             <Icon name="panelR" cls="sm" />
             <Icon name="left" cls="sm" />
           </div>
-          {seats.compact ? (
+          {floating ? (
+            <FloatHeader api={api} identity={floating} title={desktopWindow.title} />
+          ) : seats.compact ? (
             <>
               <LazyMobileTopBar
                 updateSlot={setUpdateSlot}
@@ -1943,20 +1989,22 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               otherWidth={seats.leftW}
             />
           ) : null}
-          <UpdateNotice
-            placement="floating"
-            slot={updateSlot}
-            hidden={
-              onboardingOpen ||
-              settingsOpen ||
-              isComputerImmersive ||
-              !!palette ||
-              !!cheatsheet ||
-              sheet ||
-              rightSheet ||
-              (seats.compact && (mobileView !== "hub" || companionTalk || mobileTab === "create"))
-            }
-          />
+          {!floating && (
+            <UpdateNotice
+              placement="floating"
+              slot={updateSlot}
+              hidden={
+                onboardingOpen ||
+                settingsOpen ||
+                isComputerImmersive ||
+                !!palette ||
+                !!cheatsheet ||
+                sheet ||
+                rightSheet ||
+                (seats.compact && (mobileView !== "hub" || companionTalk || mobileTab === "create"))
+              }
+            />
+          )}
           <SettingsOverlaySlot open={settingsOpen}>{settings}</SettingsOverlaySlot>
           {palette ? (
             <Suspense fallback={null}>
@@ -3877,6 +3925,12 @@ function useShortcuts(seats: Seats, rightShown: boolean, rememberOpener: () => v
           if (!dest.Single && focused) {
             handled();
             api.splitPane(action === "split-down" ? "down" : "right", focused.id);
+          }
+          return;
+        case "new-window":
+          if (api.platform.desktop?.windows) {
+            handled();
+            void api.platform.desktop.windows.send({ type: "new" });
           }
           return;
         case "new-terminal":

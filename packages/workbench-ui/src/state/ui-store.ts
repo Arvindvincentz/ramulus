@@ -986,6 +986,12 @@ export interface UiState {
   terms: Record<string, TerminalTab>;
   /** Open browser tabs keyed by tabKey. */
   browsers: Record<string, BrowserTab>;
+  transferring?: boolean;
+  browserLanding?: {
+    group: Group;
+    tabs: Record<string, BrowserTab>;
+    bound: (key: string, success: boolean) => void;
+  } | null;
   /** Shared persistent browser data (profiles, history, bookmarks, settings). */
   browserData: BrowserData;
   /** Local per-device Computer V2 gesture & dock preferences. */
@@ -1793,7 +1799,9 @@ function defaultComposer(): ComposerPrefs {
   };
 }
 
+import { sharedPrefs, sharedWindowKey } from "../windows.ts";
 export interface UiStore extends StoreApi<UiState> {
+  flush?(): boolean;
   /** Synchronously flushes any pending debounced persistence writes and cleans up listeners/timers. */
   dispose(): void;
   /** Re-attaches persistence subscriptions & unload listeners if previously disposed (StrictMode-safe). */
@@ -1801,6 +1809,8 @@ export interface UiStore extends StoreApi<UiState> {
 }
 
 type ExcludedUiKeys =
+  | "browserLanding"
+  | "transferring"
   | "drafts"
   | "draftTokens"
   | "draftMaterials"
@@ -2162,7 +2172,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
 
 export function createUiStore(
   storageKey: string | null = "ramulus.workbench.v1",
-  options?: { seedPrefsFromKey?: string | null },
+  options?: { seedPrefsFromKey?: string | null; desktopWindow?: boolean },
 ): UiStore {
   const init = (set: StoreApi<UiState>["setState"]): UiState => ({
     prefs: defaultPrefs(),
@@ -2252,7 +2262,37 @@ export function createUiStore(
   }
 
   const persisted = readPersistedUiState(storageKey);
-  const store = createStore<UiState>()((set) => mergePersistedUiState(persisted, init(set)));
+  const desktop = options?.desktopWindow;
+  const store = createStore<UiState>()((set) => {
+    const local = mergePersistedUiState(persisted, init(set));
+    if (!desktop) return local;
+    const shared = readPersistedUiState(sharedWindowKey);
+    if (!shared) {
+      try {
+        safeLocalStorage()?.setItem(
+          sharedWindowKey,
+          JSON.stringify({
+            version: 1,
+            state: { prefs: sharedPrefs(local.prefs), browserData: local.browserData, onboarded: local.onboarded },
+          }),
+        );
+      } catch {}
+      return local;
+    }
+    const prefs = sanitizePrefs(
+      { ...local.prefs, ...shared.prefs, rail: { ...local.prefs.rail, ...shared.prefs?.rail } },
+      local.prefs,
+    );
+    return mergePersistedUiState(
+      {
+        ...persisted,
+        prefs,
+        browserData: shared.browserData ?? local.browserData,
+        onboarded: shared.onboarded === true || local.onboarded,
+      },
+      init(set),
+    );
+  });
 
   const draftWriter = new DebouncedDraftWriter(storageKey, PERSIST_DEBOUNCE_MS);
   const draftTokensWriter = new DebouncedDraftTokensWriter(storageKey, PERSIST_DEBOUNCE_MS);
@@ -2298,6 +2338,15 @@ export function createUiStore(
         }
       }
       storage.setItem(storageKey, JSON.stringify({ state: basePayload, version: PERSIST_VERSION }));
+      if (desktop && (dirtyKeys.has("prefs") || dirtyKeys.has("browserData") || dirtyKeys.has("onboarded"))) {
+        const current = readPersistedUiState(sharedWindowKey);
+        const prefs = { ...sharedPrefs(current?.prefs ?? state.prefs), ...sharedPrefs(pendingPrefs) };
+        const browserData = dirtyKeys.has("browserData")
+          ? state.browserData
+          : (current?.browserData ?? state.browserData);
+        const onboarded = current?.onboarded === true || state.onboarded;
+        storage.setItem(sharedWindowKey, JSON.stringify({ version: 1, state: { prefs, browserData, onboarded } }));
+      }
       dirtyKeys.clear();
       pendingPrefs = {};
     } catch {
@@ -2315,10 +2364,13 @@ export function createUiStore(
 
   const flushNow = () => {
     flushUi();
-    draftWriter.flush();
-    draftTokensWriter.flush();
-    materialsWriter.flush();
-    newDraftStashWriter.flush();
+    const results = [
+      draftWriter.flush(),
+      draftTokensWriter.flush(),
+      materialsWriter.flush(),
+      newDraftStashWriter.flush(),
+    ];
+    return dirtyKeys.size === 0 && results.every(Boolean);
   };
 
   const onStoreUpdate = (state: UiState) => {
@@ -2358,7 +2410,7 @@ export function createUiStore(
   };
 
   const onStorage = (e: StorageEvent) => {
-    if (e.key !== storageKey || !e.newValue) return;
+    if (e.key !== (desktop ? sharedWindowKey : storageKey) || !e.newValue) return;
     try {
       const parsed = JSON.parse(e.newValue) as unknown;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
@@ -2391,14 +2443,18 @@ export function createUiStore(
           showGuide: cur.prefs.rail.showGuide,
         },
       };
-      const nextBrowserData = merged.browserData;
+      const nextBrowserData = dirtyKeys.has("browserData") ? cur.browserData : merged.browserData;
+      const onboarded = cur.onboarded || (!!desktop && raw.onboarded === true);
       const changed =
+        onboarded !== cur.onboarded ||
         JSON.stringify(nextPrefs) !== JSON.stringify(cur.prefs) ||
         JSON.stringify(nextBrowserData) !== JSON.stringify(cur.browserData);
       if (!changed) return;
       lastSeen.prefs = nextPrefs;
       lastSeen.browserData = nextBrowserData;
+      lastSeen.onboarded = onboarded;
       store.setState({
+        onboarded,
         prefs: nextPrefs,
         browserData: nextBrowserData,
       });
@@ -2434,7 +2490,7 @@ export function createUiStore(
   };
 
   attach();
-  return Object.assign(store, { dispose, attach });
+  return Object.assign(store, { dispose, attach, flush: flushNow });
 }
 
 export type { DraftMaterial, StashedNewDraft };

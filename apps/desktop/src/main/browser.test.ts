@@ -483,6 +483,32 @@ describe("browser webview security boundary", () => {
     const bind = handlers.get("ramulus:browser-bind-session");
     expect(() => bind?.(win, 999, null)).not.toThrow();
     expect(() => bind?.(win, 999, "other")).toThrow("Unknown browser guest");
+    const targetEvents = new Map<string, (...args: unknown[]) => void>();
+    const target = {
+      ...win,
+      webContents: {
+        ...win.webContents,
+        on: (name: string, callback: (...args: unknown[]) => void) => targetEvents.set(name, callback),
+      },
+    };
+    const recipient = { ...guest, id: 91, on: vi.fn(), setWindowOpenHandler: vi.fn() };
+    controller.attachWindow(target as never);
+    targetEvents.get("did-attach-webview")?.({}, recipient);
+    bind?.(win, 77, "controlled");
+    expect(() => bind?.(target, 91, "controlled")).toThrow("Browser session in use");
+    const failed = controller.reserveSessions(win as never, target as never, ["controlled"]);
+    expect(failed.ready()).toBe(false);
+    bind?.(target, 91, "controlled");
+    expect(failed.ready()).toBe(true);
+    expect(controller.getBoundGuest("controlled")).toBe(guest);
+    failed.release(false);
+    bind?.(target, 91, null);
+    expect(controller.getBoundGuest("controlled")).toBe(guest);
+    const success = controller.reserveSessions(win as never, target as never, ["controlled"]);
+    bind?.(target, 91, "controlled");
+    success.release(true);
+    bind?.(win, 77, null);
+    expect(controller.getBoundGuest("controlled")).toBe(recipient);
     // Owned guest succeeds; foreign guest id is rejected.
     const captureHandler = handlers.get("ramulus:browser-capture");
     await expect(captureHandler?.(win, 77, undefined)).resolves.toEqual({

@@ -140,11 +140,15 @@ export function ShortcutCheatsheet() {
         ...group,
         title: t(group.label),
         items: SHORTCUTS.filter(
-          (def) => def.group === group.id && def.scope !== ctxScope && effectiveChords(def.id, shortcuts).length > 0,
+          (def) =>
+            (def.id !== "new-window" || api.platform.desktop?.windows) &&
+            def.group === group.id &&
+            def.scope !== ctxScope &&
+            effectiveChords(def.id, shortcuts).length > 0,
         ),
       }))
       .filter((g) => g.items.length > 0);
-  }, [ctxScope, shortcuts, t]);
+  }, [ctxScope, shortcuts, t, api.platform.desktop?.windows]);
 
   const renderRow = (def: ShortcutDef) => {
     const chords = effectiveChords(def.id, shortcuts).slice(0, 2);

@@ -121,6 +121,7 @@ export {
   type KeyboardState,
 } from "./shell/keyboard.ts";
 export { beginShellResize } from "./shell/resize-phase.ts";
+export { setOutboxStorageKey } from "./state/outbox-store.ts";
 export { CORNER_FITS, type CornerFit, isCornerFit } from "./state/ui-store.ts";
 export {
   BOOT_PALETTES,
@@ -148,6 +149,17 @@ export {
   isChunkLoadError,
   type WebChunkRecoveryOptions,
 } from "./ui/lazy-chunk.tsx";
+export type {
+  DesktopWindows,
+  WindowAction,
+  WindowEvent,
+  WindowIdentity,
+  WindowList,
+  WindowPoint,
+  WindowRestore,
+  WindowSummary,
+  WindowTab,
+} from "./windows.ts";
 export { preloadConversation } from "./workbench/lazy-surfaces.ts";
 export { preloadSavedConversation, readSavedPriorityHostKey } from "./workbench/saved-conversation.ts";
 export { setWindowInactive } from "./workbench/use-now.ts";

@@ -40,6 +40,7 @@ export type PickAction = {
 };
 export interface StudioBridge {
   local: boolean;
+  claimCapture?: () => Promise<boolean>;
   meter?: (n: number) => void;
   prepare: (state: unknown) => Promise<boolean>;
   conceal: () => Promise<void>;

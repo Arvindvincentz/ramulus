@@ -178,6 +178,14 @@ function StudioDialog({
   const workspaceName = useHostTree((s) => s.workspaces.find((w) => w.id === workspace)?.name ?? "");
   const agentOpts = selected ? { agentId: selected.id } : {};
   const active = current?.status === "recording" || current?.status === "paused";
+  const claimCapture = useCallback(async () => {
+    if ((await recorder()?.claimCapture?.()) === false) throw new Error(t("window.captureOwner"));
+    if (!mounted.current) {
+      await recorder()?.leave(false);
+      return false;
+    }
+    return true;
+  }, [t]);
 
   const apply = useCallback(
     (data: StudioResult, recording?: StudioCapture) => {
@@ -253,8 +261,12 @@ function StudioDialog({
     return () => {
       mounted.current = false;
       onExit.current();
+      if (!finishQuick && !live.current && !busyRef.current)
+        void recorder()
+          ?.leave(false)
+          .catch(() => {});
     };
-  }, []);
+  }, [finishQuick]);
   const run = useCallback(
     async (fn: () => Promise<unknown>) => {
       if (busyRef.current) return;
@@ -275,7 +287,13 @@ function StudioDialog({
     },
     [api, t],
   );
-  const request = (input: StudioRequest) => run(async () => apply(await client.studio(workspace, input)));
+  const request = (input: StudioRequest) =>
+    run(async () => {
+      const data = await client.studio(workspace, input);
+      const project = data.projects[0];
+      if (project && (project.status === "recording" || project.status === "paused") && !(await claimCapture())) return;
+      return apply(data);
+    });
   const [reload, setReload] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry explicitly invalidates the project list.
   useEffect(() => {
@@ -283,13 +301,16 @@ function StudioDialog({
     setError("");
     void client
       .studio(workspace, { action: "list" }, ac.signal)
-      .then((data) => {
+      .then(async (data) => {
         if (ac.signal.aborted) return;
-        setProjects(data.projects);
-        setCaps(data.capabilities);
         const found =
           data.projects.find((p) => p.status === "recording" || p.status === "paused") ??
           data.projects.find((p) => p.id === initialId);
+        if (found && (found.status === "recording" || found.status === "paused")) {
+          if (!(await claimCapture()) || ac.signal.aborted) return;
+        }
+        setProjects(data.projects);
+        setCaps(data.capabilities);
         if (finishQuick && (found || !data.capabilities.recording)) {
           void finishQuick(found || data.projects.length ? "recent" : "import", found?.id);
           return;
@@ -301,7 +322,7 @@ function StudioDialog({
         if (!ac.signal.aborted) setError(formatUserError(err, t));
       });
     return () => ac.abort();
-  }, [client, workspace, initialId, apply, t, reload, first, finishQuick]);
+  }, [client, workspace, initialId, apply, t, reload, first, finishQuick, claimCapture]);
   // Desktop controls can act even while another application is frontmost.
   const [refresh, setRefresh] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry restarts polling after network failure.
@@ -344,6 +365,7 @@ function StudioDialog({
     setHidden(!camera.previewVisible);
   };
   async function openCamera(id: string, height: number) {
+    if (!(await claimCapture())) return false;
     try {
       if (!(await camera.open(id, height, !hidden))) return false;
       if (!mounted.current || !camera.ready) return false;
@@ -401,6 +423,7 @@ function StudioDialog({
       if (finishQuick) await recorder()?.conceal();
       if (!mounted.current) return;
       if (next.camera && !camera.ready) throw new Error(t("studio.cameraLost"));
+      if (!(await claimCapture())) return;
       const result = await client.studio(workspace, input);
       setCapture(next);
       const p = apply(result, next);

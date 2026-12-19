@@ -2,6 +2,31 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const de: Record<keyof typeof zhCN, string> = {
+  "window.new": "Neues Fenster",
+  "window.close": "Fenster schließen",
+  "window.reopen": "Geschlossenes Fenster wieder öffnen",
+  "window.open": "In neuem Fenster öffnen",
+  "window.move": "In neues Fenster verschieben",
+  "window.copy": "In neues Fenster kopieren",
+  "window.moveGroup": "Gruppe in neues Fenster verschieben",
+  "window.copyGroup": "Gruppe in neues Fenster kopieren",
+  "window.return": "Zurück zur Arbeitsfläche",
+  "window.compact": "Kompaktmodus",
+  "window.pin": "Immer im Vordergrund",
+  "window.all": "Beim Start alle Fenster wiederherstellen",
+  "window.last": "Beim Start nur letzte Arbeitsfläche wiederherstellen",
+  "window.empty": "Beim Start leeres Fenster öffnen",
+  "window.progress": "Tabs werden übertragen…",
+  "window.failed": "Übertragung fehlgeschlagen. Ziel, Rechte und freien Speicher prüfen.",
+  "window.check": "Ergebnis prüfen",
+  "window.recovery":
+    "Dieses Fenster ist zum Schutz deiner Entwürfe gesperrt. Verbinde dich mit demselben Konto erneut mit dem ursprünglichen Host und prüfe noch einmal.",
+  "window.unsaved": "Speichern fehlgeschlagen. Speicher freigeben und erneut versuchen.",
+  "window.reload": "Beim Neuladen können Formulardaten verloren gehen. Seite verschieben?",
+  "window.capture": "Vor dem Schließen Live oder Aufnahme beenden.",
+  "window.captureOwner":
+    "Ein anderes Fenster steuert die Aufnahme. Fahre dort fort oder versuche es nach der Aufnahme erneut.",
+  "window.snapshot": "Schreibgeschützte Kopie ungespeicherter Änderungen",
   "studio.json": "Timeline JSON",
   "studio.invalid": "Invalid timeline. Check the format, sources and ranges.",
   "studio.micLost": "Microphone unavailable. Check permissions and the device.",

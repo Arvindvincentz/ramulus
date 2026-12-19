@@ -125,6 +125,29 @@ function replaceNode(n: LayoutNode, id: string, next: LayoutNode): LayoutNode {
   return { ...n, a: replaceNode(n.a, id, next), b: replaceNode(n.b, id, next) };
 }
 
+export function insertSubtree(group: Group, incoming: Group, target: DropTarget, allocate: NewId): Group {
+  const pane = findPane(group, target.pane);
+  if (!pane) throw Error("Invalid drop target");
+  let focus = group.focus;
+  const clone = (node: LayoutNode): LayoutNode => {
+    const id = allocate(node.kind);
+    if (node.kind === "split") return { ...node, id, a: clone(node.a), b: clone(node.b) };
+    if (node.id === incoming.focus) focus = id;
+    return { ...node, id };
+  };
+  const subtree = clone(incoming.root);
+  const first = target.dir === "left" || target.dir === "up";
+  const replacement: LayoutNode = {
+    kind: "split",
+    id: allocate("split"),
+    dir: target.dir === "up" || target.dir === "down" ? "col" : "row",
+    ratio: 0.5,
+    a: first ? subtree : pane,
+    b: first ? pane : subtree,
+  };
+  return { root: replaceNode(group.root, pane.id, replacement), focus };
+}
+
 function withPane(g: Group, id: string, fn: (p: PaneNode) => PaneNode): Group {
   return { ...g, root: mapPanes(g.root, (p) => (p.id === id ? fn(p) : p)) };
 }

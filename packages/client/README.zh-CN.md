@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+`createHostDirectoryStore` 可通过 `sharedSse` 在同源窗口之间共享事件流。桌面端为本机和已配对的 Host 启用该选项。通道和 Web Lock 按事件流键、Host 身份、数据代次及授权隔离。尚未确认归属的窗口使用独立事件流。选出的窗口合并关注列表并转发事件，关闭后由其他窗口接管。各客户端独立维护快照、命令回执和草稿。
+
 `NativeSyncStatus.supportsAssignment` 表明 Host 支持原子命令 `library.assign`，旧版 Host 则逐个调用 `library.target`。两种方式都更新本地投影，并通过命令回执核对结果。安装包探测声明支持时，可用 `initialTargets` 为已检查的新技能和角色指定目标。更新保留原有目标。
 
 手动写入项目文件时，先用工作区、文件和执行器调用 `libraryAgentFilesPreviewBlock`，再把返回的版本交给 `libraryAgentFilesWriteBlock`。遇到 HTTP 409 时重新加载预览并请用户再次确认。缺少预览接口的 Host 需要升级后才能使用此流程。

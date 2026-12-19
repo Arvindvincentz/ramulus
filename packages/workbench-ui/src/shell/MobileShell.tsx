@@ -67,7 +67,7 @@ import {
 } from "../settings/host/CloudSignInDialog.tsx";
 import { AMBIENT_BACKDROP_META, type AmbientBackdropPreset } from "../state/ambient-backdrop.ts";
 import { activeKey as activeGroupKey, panes, selectTab } from "../state/layout.ts";
-import { outboxStore, useOutboxAnswersForAgent } from "../state/outbox-store.ts";
+import { answerScope, outboxStore, useOutboxAnswersForAgent } from "../state/outbox-store.ts";
 import {
   AGENT_SORTS,
   type AgentSort,
@@ -108,6 +108,7 @@ import {
   toggleArchive,
   workspaceMenuItems,
 } from "../workbench/actions.tsx";
+import { answerRequest } from "../workbench/answer.ts";
 import { openWorkspaceIdentityDialog } from "../workbench/IdentityPickerDialog.tsx";
 import { agentKey, keyArg, keyType, termKey } from "../workbench/keys.ts";
 import { useAgentLabel } from "../workbench/labels.ts";
@@ -1972,8 +1973,10 @@ const MobileQuickApprovalBar = memo(function MobileQuickApprovalBar({
     if (busyOptId !== null) return;
     triggerHaptic(api.platform, api.ui, isReject ? "light" : "medium");
     const payload = { kind: "permission" as const, optionId };
+    const scopeKey = answerScope(api.host, agentId);
     if (wsConn !== "live" || (typeof navigator !== "undefined" && navigator.onLine === false)) {
       outboxStore.getState().enqueueAnswer({
+        scopeKey,
         agentId,
         requestId: pending.requestId,
         answer: payload,
@@ -1984,20 +1987,22 @@ const MobileQuickApprovalBar = memo(function MobileQuickApprovalBar({
     }
     const commandId = newCommandId();
     setBusyOptId(optionId);
-    void runCommand(
-      api.host,
-      "agent.answer",
+    void answerRequest(
+      api,
       {
         agentId,
         requestId: pending.requestId,
         answer: payload,
       },
+      optionLabel,
       commandId,
     )
       .then((res) => {
-        if (res.receipt === null && res.error) {
+        if (!api.platform.desktop?.windows && res.receipt === null && res.error) {
           // Transient Tailscale/mobile disconnect mid-tap: preserve tap in idempotent offline queue.
           outboxStore.getState().enqueueAnswer({
+            scopeKey,
+            receiptOnly: true,
             id: commandId,
             agentId,
             requestId: pending.requestId,
@@ -2124,8 +2129,10 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
     if (busyChoice || (label === null && (!pending.skipPolicy || !connected))) return;
     triggerHaptic(api.platform, api.ui, "medium");
     const payload = { kind: "question" as const, answers: label === null ? null : { [spec.id]: [label] } };
+    const scopeKey = answerScope(api.host, agentId);
     if (label !== null && !connected) {
       outboxStore.getState().enqueueAnswer({
+        scopeKey,
         agentId,
         requestId: pending.requestId,
         answer: payload,
@@ -2136,19 +2143,21 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
     }
     const commandId = newCommandId();
     setBusyChoice({ label });
-    void runCommand(
-      api.host,
-      "agent.answer",
+    void answerRequest(
+      api,
       {
         agentId,
         requestId: pending.requestId,
         answer: payload,
       },
+      label ?? t("question.title"),
       commandId,
     )
       .then((res) => {
-        if (label !== null && res.receipt === null && res.error) {
+        if (!api.platform.desktop?.windows && label !== null && res.receipt === null && res.error) {
           outboxStore.getState().enqueueAnswer({
+            scopeKey,
+            receiptOnly: true,
             id: commandId,
             agentId,
             requestId: pending.requestId,

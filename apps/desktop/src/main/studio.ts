@@ -139,19 +139,41 @@ export function createStudioWindows(opts: {
     count: number;
   } | null = null;
   let registered = false;
+  let lost: { sessionId: string; stopping: boolean; retry?: ReturnType<typeof setTimeout> } | null = null;
   const stopLost = () => {
     const sessionId = active?.sessionId;
-    if (sessionId) void opts.stopLost(sessionId).catch(() => {});
-    clear();
+    if (!sessionId) return clear();
+    if (lost?.stopping) return;
+    lost ??= { sessionId, stopping: false };
+    const pending = lost;
+    clearTimeout(pending.retry);
+    pending.stopping = true;
+    hidePreviews();
+    void opts.stopLost(pending.sessionId).then(
+      () => {
+        if (pending === lost) clear();
+      },
+      () => {
+        if (pending !== lost) return;
+        pending.stopping = false;
+        pending.retry = setTimeout(stopLost, 5000);
+        pending.retry.unref?.();
+      },
+    );
   };
-  function clear() {
+  function hidePreviews() {
     picker.close();
     notes?.destroy();
     notes = null;
     script = null;
     camera?.destroy();
-    controls?.destroy();
     camera = null;
+  }
+  function clear() {
+    clearTimeout(lost?.retry);
+    lost = null;
+    hidePreviews();
+    controls?.destroy();
     controls = null;
     active = null;
     if (owner && !owner.isDestroyed()) {
@@ -162,6 +184,7 @@ export function createStudioWindows(opts: {
     owner = null;
   }
   function claim(win: BrowserWindow) {
+    if (lost) return false;
     if (owner === win) return true;
     if (owner) return false;
     owner = win;
@@ -271,6 +294,10 @@ export function createStudioWindows(opts: {
     return Number.isSafeInteger(id) && id > 0 && id <= 4294967295 ? id : null;
   }
   function send(action: Action) {
+    if (lost) {
+      if (action === "stop") stopLost();
+      return;
+    }
     if (!owner || owner.isDestroyed() || !active) return;
     owner.webContents.send("studio:control", { action, id: active.id });
   }
@@ -326,7 +353,9 @@ export function createStudioWindows(opts: {
     }
   }
   const popupAction = (event: Electron.IpcMainEvent, action: string) => {
-    if (event.senderFrame !== event.sender.mainFrame || !owner || owner.isDestroyed()) return;
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    if (lost && event.sender === controls?.webContents && action === "stop") return stopLost();
+    if (!owner || owner.isDestroyed()) return;
     if (event.sender === notes?.webContents && action === "dismiss") {
       notes.hide();
       picker.notesVisible(false);
@@ -379,6 +408,19 @@ export function createStudioWindows(opts: {
   ipcMain.on("studio:popup-action", popupAction);
   return {
     start,
+    claimCapture(win: BrowserWindow) {
+      if (claim(win)) return true;
+      if (owner && !owner.isDestroyed()) {
+        if (owner.isMinimized?.()) owner.restore();
+        owner.show?.();
+        owner.focus?.();
+      }
+      return false;
+    },
+    recordingIn: (win: BrowserWindow) => owner === win && !!active,
+    stopIn(win: BrowserWindow) {
+      if (owner === win && active) send("stop");
+    },
     previewId,
     notesId,
     setTheme({ theme: light, darkTheme, glass, darkGlass, customPalette }: CapsuleTheme) {
@@ -485,15 +527,21 @@ export function createStudioWindows(opts: {
         camera.webContents.send("studio:frame", frame);
     },
     update(win: BrowserWindow, value: unknown) {
-      if (!value || typeof value !== "object") return;
+      if (lost || !value || typeof value !== "object") return;
       const v = value as Record<string, unknown>;
       if (typeof v.id !== "string" || !/^vs-[0-9a-f-]{36}$/.test(v.id)) return;
       const paused = v.status === "paused";
       if (!paused && v.status !== "recording") {
-        if (owner === win && active?.id === v.id) clear();
+        if (
+          owner === win &&
+          active?.id === v.id &&
+          typeof v.status === "string" &&
+          ["ready", "processing", "review", "complete", "failed", "cancelled", "stopped"].includes(v.status)
+        )
+          clear();
         return;
       }
-      if (!claim(win)) return;
+      if ((active && active.id !== v.id) || !claim(win)) return;
       picker.close();
       const same = active?.id === v.id;
       active = {

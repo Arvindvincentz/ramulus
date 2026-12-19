@@ -59,6 +59,7 @@ export interface ComposerDropSink {
   getElement: () => HTMLElement | null;
   getDropLabel?: (mention: InlineTokenSpec) => string;
   onDrop: (mention: InlineTokenSpec, payload?: TouchDragPayload) => boolean;
+  previewMention?: (active: boolean) => void;
 }
 
 /** Converts a Ramulus tab key (`file:*`, `diff:*`, `agent:*`, `term:*`, `browser:*`, `computer:*`) into an atomic Composer mention spec. */
@@ -196,6 +197,25 @@ export function registerComposerDropSink(sink: ComposerDropSink): () => void {
   return () => {
     composerSinks.delete(sink);
   };
+}
+
+function tabComposer(element: Element | null) {
+  if (!element) return;
+  for (const sink of composerSinks) {
+    const box = sink.getElement();
+    if (box?.contains(element) && isVisibleDropElement(box)) return sink;
+  }
+}
+
+export function previewTabMention(element: Element | null) {
+  const target = tabComposer(element);
+  for (const sink of composerSinks) sink.previewMention?.(sink === target);
+}
+
+export function dropTabMention(element: Element | null, key: string, host: HostState) {
+  const sink = tabComposer(element);
+  const mention = sink && parseTabKeyMention(key, host);
+  return !!(sink && mention && sink.onDrop(mention));
 }
 
 function isVisibleDropElement(el: HTMLElement | null): el is HTMLElement {

@@ -15,7 +15,13 @@ import type { ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
 import { getDefaultDeviceName, useDeviceEnvironment } from "../shell/environment.ts";
 import { panes } from "../state/layout.ts";
-import { useAllOutboxAnswers, useAllOutboxMessages } from "../state/outbox-store.ts";
+import {
+  answerScope,
+  checkAnswerReceipt,
+  type OutboxAnswer,
+  useAllOutboxAnswers,
+  useAllOutboxMessages,
+} from "../state/outbox-store.ts";
 import { useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { agentKey } from "../workbench/keys.ts";
@@ -227,12 +233,15 @@ function ConnectionPopover({ close }: { close: () => void }) {
       agentId: string;
       agentTitle: string;
       preview: string;
+      check?: OutboxAnswer;
       status: "queued" | "sending" | "failed" | "checking" | "unconfirmed";
       queuedAt: number;
     }[] = [];
     for (const [agentId, list] of Object.entries(outboxByAgent)) {
       const agentTitle = titleByAgent.get(agentId) ?? agentId;
+      const scope = answerScope(api.host, agentId);
       for (const msg of list) {
+        if (msg.scopeKey && msg.scopeKey !== scope) continue;
         items.push({
           id: `msg:${msg.id}`,
           agentId,
@@ -245,20 +254,24 @@ function ConnectionPopover({ close }: { close: () => void }) {
     }
     for (const [agentId, list] of Object.entries(outboxAnswersByAgent)) {
       const agentTitle = titleByAgent.get(agentId) ?? agentId;
+      const scope = answerScope(api.host, agentId);
       for (const ans of list) {
+        if (ans.scopeKey && ans.scopeKey !== scope) continue;
+        const manual = !!api.platform.desktop?.windows && (!ans.scopeKey || ans.receiptOnly);
         items.push({
           id: `ans:${ans.id}`,
           agentId,
           agentTitle,
-          preview: ans.summaryLabel || "—",
-          status: ans.status,
+          ...(manual ? { check: ans } : {}),
+          preview: manual ? t("queue.checkReceipt") : ans.summaryLabel || "—",
+          status: manual ? (ans.status === "sending" ? "checking" : "unconfirmed") : ans.status,
           queuedAt: ans.queuedAt,
         });
       }
     }
     items.sort((a, b) => a.queuedAt - b.queuedAt);
     return items;
-  }, [agents, outboxAnswersByAgent, outboxByAgent]);
+  }, [agents, api.host, api.platform.desktop?.windows, outboxAnswersByAgent, outboxByAgent, t]);
   const cloudAcct = useCloudAccountState();
   const cloudUser = activeCloudUser(cloudAcct);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -1253,13 +1266,24 @@ function ConnectionPopover({ close }: { close: () => void }) {
             <span>{t("conn.outboxTitle", { count: pendingOutboxItems.length })}</span>
           </div>
           <div className="conn-pop-outbox-list">
-            {pendingOutboxItems.slice(0, 3).map((item) => (
+            {pendingOutboxItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 className="conn-pop-outbox-row"
-                title={t("conn.outboxOpenAgent")}
+                title={t(item.check ? "queue.checkReceipt" : "conn.outboxOpenAgent")}
+                disabled={!!item.check && item.status === "checking"}
                 onClick={() => {
+                  if (item.check) {
+                    const missing = t("host.receiptNotFound");
+                    void checkAnswerReceipt(api.host, item.check, missing).then((result) => {
+                      if (result !== true)
+                        api.overlays.toast(result === "rejected" ? t("companion.outbox.rejected") : missing, {
+                          kind: "info",
+                        });
+                    });
+                    return;
+                  }
                   close();
                   api.openTab(agentKey(item.agentId), { dest: "workbench" });
                 }}

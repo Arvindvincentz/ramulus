@@ -234,6 +234,7 @@ export function KeysPage() {
     return SHORTCUT_GROUPS.map((group) => {
       const groupLabel = t(group.label);
       const rows = SHORTCUTS.filter((def) => {
+        if (def.id === "new-window" && !api.platform.desktop?.windows) return false;
         if (def.group !== group.id) return false;
         if (!matchesQuery(def, groupLabel)) return false;
         if (filter === "modified") return isShortcutModified(def.id, shortcuts);
@@ -243,7 +244,7 @@ export function KeysPage() {
       });
       return { ...group, title: groupLabel, rows };
     }).filter((g) => g.rows.length > 0);
-  }, [needle, chordNeedle, filter, shortcuts, conflicts, t]);
+  }, [needle, chordNeedle, filter, shortcuts, conflicts, t, api.platform.desktop?.windows]);
 
   const resolveConflictReplace = () => {
     if (!conflict) return;

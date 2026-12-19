@@ -205,6 +205,7 @@ function TerminalSession({
 
   const sendInput = useCallback(
     (data: string) => {
+      if (api.platform.desktop?.windows && (!document.hasFocus() || !claimedSizeRef.current)) return;
       const id = terminalIdRef.current;
       if (!id) return;
       const conn = connRef.current;
@@ -218,7 +219,7 @@ function TerminalSession({
         },
       );
     },
-    [api.host.client, t],
+    [api.host.client, api.platform.desktop, t],
   );
 
   const copySelection = useCallback(() => {
@@ -592,6 +593,11 @@ function TerminalSession({
       if (!id) return;
       const currentPane = el.closest<HTMLElement>(".pane");
       const paneFocused = !currentPane || currentPane.dataset.focus === "true";
+      if (
+        api.platform.desktop?.windows &&
+        (!document.hasFocus() || !paneFocused || (!opts?.claim && !claimedSizeRef.current))
+      )
+        return;
       // Only arbitrate PTY resize by pane focus when multiple panes share the same live PTY.
       // Single-pane terminals (e.g. split alongside an Agent) always keep their PTY sized accurately.
       if (isSharedTerminalViewer(id) && !paneFocused) return;
@@ -610,7 +616,7 @@ function TerminalSession({
     resizeRef.current = resize;
 
     const claimOnInteraction = () => {
-      if (disposed) return;
+      if (disposed || (api.platform.desktop?.windows && !document.hasFocus())) return;
       claimedSizeRef.current = true;
       resize({ claim: true });
       const id = terminalIdRef.current;
@@ -622,9 +628,19 @@ function TerminalSession({
       }
     };
     el.addEventListener("pointerdown", claimOnInteraction, { passive: true });
-    el.addEventListener("focusin", claimOnInteraction);
+    if (api.platform.desktop?.windows) el.addEventListener("keydown", claimOnInteraction, true);
+    else el.addEventListener("focusin", claimOnInteraction);
+    const releaseClaim = () => {
+      claimedSizeRef.current = false;
+    };
+    if (api.platform.desktop?.windows) window.addEventListener("blur", releaseClaim);
 
     const dataSub = term.onData((data) => {
+      if (
+        api.platform.desktop?.windows &&
+        (!document.hasFocus() || !claimedSizeRef.current || !el.contains(document.activeElement))
+      )
+        return;
       // Suppress automatic xterm device-query responses (DA1/CPR/OSC/DCS) emitted during initial scrollback replay.
       if (
         replayingRef.current &&
@@ -729,6 +745,8 @@ function TerminalSession({
       disposed = true;
       el.removeEventListener("pointerdown", claimOnInteraction);
       el.removeEventListener("focusin", claimOnInteraction);
+      el.removeEventListener("keydown", claimOnInteraction, true);
+      window.removeEventListener("blur", releaseClaim);
       if (replayGuardTimerRef.current) {
         clearTimeout(replayGuardTimerRef.current);
         replayGuardTimerRef.current = null;

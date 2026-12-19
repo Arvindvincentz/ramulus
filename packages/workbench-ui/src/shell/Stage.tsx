@@ -44,6 +44,7 @@ import { EmptyState } from "../ui/EmptyState.tsx";
 import { ErrorBoundary } from "../ui/errors.tsx";
 import { deferredSurface } from "../ui/lazy-chunk.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
+import type { WindowDropEvent } from "../windows.ts";
 import {
   getActiveCssZoom,
   type StageSplitCapability,
@@ -53,6 +54,7 @@ import {
   useShell,
   useStageSplitCapability,
 } from "./context.ts";
+import { groupTransferItems, moveView, transferItems } from "./desktop-windows.tsx";
 import { triggerHaptic, useDeviceEnvironment } from "./environment.ts";
 import { keyboardVisible, useKeyboardValue } from "./keyboard.ts";
 import { beginShellResize, isShellResizing, subscribeShellResizing } from "./resize-phase.ts";
@@ -71,7 +73,13 @@ import {
 } from "./stage-motion.ts";
 import { TAB_DRAG_TYPE } from "./TreeRow.tsx";
 import { revealTab, scrollTabStripAt, tabInsertionAt } from "./tab-strip.ts";
-import { parseTabKeyMention, registerStageDropSink, useTouchDragLongPress } from "./touch-drag.ts";
+import {
+  dropTabMention,
+  parseTabKeyMention,
+  previewTabMention,
+  registerStageDropSink,
+  useTouchDragLongPress,
+} from "./touch-drag.ts";
 import type { DestDef } from "./types.ts";
 
 const LazyRemoteStartSurface = deferredSurface(() =>
@@ -546,6 +554,7 @@ export const Stage = memo(function Stage({
   const t = useT();
   const activeScope = useUi((s) => api.scope(s));
   const scope = pinnedScope ?? activeScope;
+  const browserLanding = useUi((state) => (!hidden && dest.id === "workbench" ? state.browserLanding : null));
   const stored = useUi((s) => s.groups[scope]);
   const ws = useUi((s) => s.ws);
   const tier = useFormTier();
@@ -588,7 +597,8 @@ export const Stage = memo(function Stage({
         ? null
         : scope.slice("companion@".length)
       : ws;
-  const group: Group = stored ?? createGroup(dest.tabs?.seed(api.host.getState(), scopeWs) ?? []);
+  const group: Group =
+    browserLanding?.group ?? stored ?? createGroup(dest.tabs?.seed(api.host.getState(), scopeWs) ?? []);
   const mobile = tier === "mobile";
   const [bounds, setBounds] = useState({ w: 0, h: 0 });
   const splitVisible = !hidden && !mobile && group.root.kind === "split";
@@ -919,6 +929,30 @@ export const Stage = memo(function Stage({
     };
   }, [dest.Single, hidden]);
 
+  useEffect(() => {
+    if (hidden || !api.platform.desktop?.windows || dest.Single) return;
+    const receive = (event: Event) => {
+      const detail = (event as CustomEvent<WindowDropEvent>).detail;
+      const point = detail.point;
+      const element = point ? document.elementFromPoint(point.x, point.y) : null;
+      previewTabMention(element);
+      if (!point) return setHint(null);
+      if (element?.closest("textarea,input,[contenteditable=true],.composer")) return setHint(null);
+      const hint = resolveDrop(element, point.x, point.y, splitCapRef.current, grpRef.current);
+      setHint(hint);
+      if (hint)
+        detail.target =
+          hint.dir === "center"
+            ? { pane: hint.pane, dir: "center", before: hint.before }
+            : { pane: hint.pane, dir: hint.dir };
+    };
+    document.addEventListener("ramulus-window-drop", receive);
+    return () => {
+      document.removeEventListener("ramulus-window-drop", receive);
+      previewTabMention(null);
+    };
+  }, [api.platform.desktop?.windows, hidden, dest.Single, setHint]);
+
   // tabs: RAF-throttled pointer drag with imperative ghost transform & cached pane rects
   // (0 React re-renders per frame while moving, pointer capture + webview/iframe shielding)
   useEffect(() => {
@@ -944,11 +978,13 @@ export const Stage = memo(function Stage({
       }
     };
     const resolveDragPos = (x: number, y: number): { hint: Hint | null; strip: HTMLElement | null } => {
+      const el = document.elementFromPoint(x, y);
+      previewTabMention(el);
+      if (el?.closest("textarea,input,[contenteditable=true],.composer")) return { hint: null, strip: null };
       const snaps = dragSnapshotRef.current;
       if (snaps && snaps.length > 0) {
         return resolveDropFromSnapshot(snaps, x, y, splitCapRef.current);
       }
-      const el = document.elementFromPoint(x, y);
       const strip = el?.closest<HTMLElement>(".tabs .strip") ?? null;
       return { hint: resolveDrop(el, x, y, splitCapRef.current, grpRef.current), strip };
     };
@@ -959,7 +995,14 @@ export const Stage = memo(function Stage({
         ghostEl.style.transform = `translate3d(${x - 30}px, ${y - 14 + (below ? 26 : 0)}px, 0) scale(1.03)`;
       }
     };
-    const finishPointerDrag = (d: NonNullable<typeof drag.current>, cancel: boolean) => {
+    const windows = api.platform.desktop?.windows;
+    const outside = (event: PointerEvent) =>
+      event.clientX < 0 ||
+      event.clientY < 0 ||
+      event.clientX >= window.innerWidth ||
+      event.clientY >= window.innerHeight;
+    let onDesktop = false;
+    const finishPointerDrag = (d: NonNullable<typeof drag.current>, cancel: boolean, release?: PointerEvent) => {
       const pendingPos = dragMovePending.current;
       cancelMoveRaf();
       releaseDragCapture(d);
@@ -967,9 +1010,23 @@ export const Stage = memo(function Stage({
       document.documentElement.classList.remove("tab-dragging");
       setGhostMeta(null);
       const h = d.moving && !cancel && pendingPos ? resolveDragPos(pendingPos.x, pendingPos.y).hint : hintRef.current;
+      if (d.moving) previewTabMention(null);
       dragSnapshotRef.current = null;
       setHint(null);
-      if (d.moving && !cancel && h) land(d.key, d.from, h);
+      if (onDesktop) void windows?.send({ type: "hover" });
+      onDesktop = false;
+      if (d.moving && !cancel && d.from && windows && release && outside(release)) {
+        moveView(api, {
+          ...(release.shiftKey ? {} : { key: d.key }),
+          pane: d.from,
+          point: { x: release.screenX, y: release.screenY },
+        });
+      } else if (d.moving && !cancel) {
+        const element = release && document.elementFromPoint(release.clientX, release.clientY);
+        if (element?.closest("textarea,input,[contenteditable=true],.composer")) {
+          if (!release?.shiftKey) dropTabMention(element, d.key, api.host.getState());
+        } else if (h) land(d.key, d.from, h);
+      }
       suppressDragClick = d.moving && !cancel;
     };
     const flushMove = () => {
@@ -1014,6 +1071,10 @@ export const Stage = memo(function Stage({
         const z = getActiveCssZoom();
         applyGhostTransform(Math.round(e.clientX / z), Math.round(e.clientY / z), false);
       }
+      if (windows && (onDesktop || outside(e))) {
+        onDesktop = outside(e);
+        void windows.send({ type: "hover", ...(onDesktop ? { point: { x: e.screenX, y: e.screenY } } : {}) });
+      }
       dragMovePending.current = { x: e.clientX, y: e.clientY };
       if (dragMoveRaf.current === null) {
         dragMoveRaf.current = requestAnimationFrame(flushMove);
@@ -1022,7 +1083,7 @@ export const Stage = memo(function Stage({
     const onUp = (e: PointerEvent) => {
       const d = drag.current;
       if (!d || e.pointerId !== d.id) return;
-      finishPointerDrag(d, false);
+      finishPointerDrag(d, false, e);
     };
     const onCancel = (e: PointerEvent) => {
       const d = drag.current;
@@ -1078,7 +1139,7 @@ export const Stage = memo(function Stage({
       removeEventListener("keydown", onKey, true);
       removeEventListener("click", onClick, true);
     };
-  }, [hidden, land, setGhostMeta, setHint]);
+  }, [api, hidden, land, setGhostMeta, setHint]);
 
   const startTabDrag = useCallback((e: RPointerEvent, key: string, pane: string, title: string) => {
     if (e.button !== 0 || e.pointerType === "touch" || e.pointerType === "pen" || (e.target as Element).closest(".x")) {
@@ -1200,6 +1261,10 @@ export const Stage = memo(function Stage({
     mru.pool = nextMru;
 
     const nextBrowserMru = mru.browsers.filter((k) => openSet.has(k) && k.startsWith("browser:"));
+    if (browserLanding) {
+      for (const tab of pane.tabs)
+        if (browserLanding.tabs[tab] && !nextBrowserMru.includes(tab)) nextBrowserMru.unshift(tab);
+    }
     if (key && key.startsWith("browser:")) {
       const idx = nextBrowserMru.indexOf(key);
       if (idx !== -1) nextBrowserMru.splice(idx, 1);
@@ -2424,6 +2489,7 @@ const Pane = memo(function Pane(p: {
         run: () => api.closeOtherTabs(pane.id),
       },
       { sep: true },
+      ...groupTransferItems(api, pane.id, pane.tabs),
       ...(multi
         ? [{ label: t("shell.closeSplitPane"), icon: "panels" as const, run: () => api.collapsePane(pane.id) }]
         : []),
@@ -3181,6 +3247,7 @@ const TabView = memo(function TabView(p: {
     const items: MenuItem[] = [
       ...custom,
       ...(custom.length ? [{ sep: true }] : []),
+      ...transferItems(api, p.tabKey, p.paneId, p.paneTabs),
       ...layoutEntry,
       ...(layoutEntry.length ? [{ sep: true }] : []),
       {

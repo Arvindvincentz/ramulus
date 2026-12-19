@@ -7,6 +7,21 @@ import { sanitizeWindowBounds } from "./window-bounds.ts";
 vi.mock("electron", () => ({}));
 
 describe("Desktop menu, webview forwarding, and window bounds", () => {
+  it.each([
+    ["⇧⌘J", "Shift+CmdOrCtrl+J"],
+    [null, undefined],
+  ] as const)(
+    "uses the configured window shortcut %s without registering a second handler",
+    (newWindowChord, expected) => {
+      const windows = { newWindowChord, create: vi.fn(), close: vi.fn(), reopen: vi.fn(), items: [] };
+      const items = buildDesktopMenuTemplate({ windows, platform: "darwin", onAction: vi.fn() }).flatMap((top) =>
+        Array.isArray(top.submenu) ? top.submenu : [],
+      );
+      const item = items.find((option) => option.click === windows.create);
+      expect(item?.registerAccelerator).toBe(false);
+      expect(item?.accelerator).toBe(expected);
+    },
+  );
   it("builds a controlled macOS menu without window-killing Cmd+W, reload, or webFrame zoom roles", () => {
     const onAction = vi.fn();
     const template = buildDesktopMenuTemplate({ platform: "darwin", isDev: false, onAction });

@@ -6,6 +6,11 @@
 // Leader liveness ticks (decoupled from Relay's 110s Host ping), and hands off leadership
 // in milliseconds via Web Locks when closed.
 import type { HostClient, ObserveMeta, ObserveOptions } from "./host-client.ts";
+import type { CacheScope } from "./local-cache.ts";
+
+export function scopedStreamKey(key: string, scope: CacheScope): string {
+  return JSON.stringify([key, scope.hostId, scope.dataEpoch, scope.grantId ?? null]);
+}
 
 export type ObservedStreamEvent = HostClient["observe"] extends (...args: never[]) => AsyncGenerator<infer T>
   ? T

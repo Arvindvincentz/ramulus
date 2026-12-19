@@ -269,6 +269,14 @@ The tour walks new and returning users across Ramulus's core paths (Welcome + AI
 
 History list and search pages share a request lifetime with their current query. Changing the query aborts its earlier page reads. Read-only preview windows use the shared Host resource cache for 30 seconds, keyed by source, authorization scope, session, and turn anchor. A warm preview remains readable during a transport interruption and permission failures remove the rendered content.
 
+## Desktop window state
+
+The optional `platform.desktop.windows` adapter supplies an immutable launch identity and typed commands and events. The full workbench keeps its responsive tiers. A floating shell uses the same Stage and tab components with a smaller header and no mobile navigation. Web and mobile clients omit the adapter.
+
+`windowStorageKey` assigns the previous `ramulus.workbench.v1` key exclusively to the initial window. Its existing drafts and `ramulus.outbox.v1` queues stay in place. Other windows use independent keys from boot through disposal. The shared preferences record excludes per-window display choices. Attachment cleanup checks references in recoverable windows and pending transfers.
+
+`state/window-transfer.ts` stages a view snapshot, verifies authority and attachments, and records a single ownership decision before clearing the source. A pending record resolves on restart. Copies omit composer state and queued commands. A dirty file copy is a read-only snapshot. The Host remains authoritative for file versions, permission answers and command receipts.
+
 ## Window and wallpaper preferences
 
 Each window keeps its active translucency and zoom while other windows change settings. On save, only edited preference fields replace the stored values. Compact layouts always follow the main slider and preserve separate desktop overrides. Custom wallpaper bytes stay in IndexedDB. A local storage revision signals replacement or removal to other windows sharing the same origin and storage partition.

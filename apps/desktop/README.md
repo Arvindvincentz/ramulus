@@ -53,7 +53,7 @@ In Settings → Host & connections, a packaged Desktop can [update its managed H
 
 On macOS, Desktop checks the managed supervisor’s login session at startup and on system resume or screen unlock. When the session has expired, Desktop waits for active and queued Agents and background jobs to finish before replacing the supervisor and Host. Wake checks run even when automatic build upgrades are disabled and respect a deliberate Host stop.
 
-With **Keep running in menu bar / tray on close** enabled (the default), closing the main window or choosing **Close Workbench** (`⌘Q` on macOS, `Ctrl+Q` on Windows and Linux) releases the Workbench renderer. The native tray menu stays available to reopen the Workbench, Settings, or Quick Entry. Live activity counts and desktop notifications resume when the Workbench reopens. **Quit Ramulus Desktop** exits the tray and Desktop process. To stop the managed Host, use its service controls in Settings.
+With **Keep running in menu bar / tray on close** enabled (the default), **Close Workbench** (`⌘Q` on macOS, `Ctrl+Q` on Windows and Linux) closes the current content window. Other windows keep running. After the last window closes, the native tray menu stays available to reopen the Workbench, Settings, or Quick Entry if the platform supports it. Live activity counts and desktop notifications resume when the Workbench reopens. **Quit Ramulus Desktop** exits the tray and Desktop process. To stop the managed Host, use its service controls in Settings.
 
 For a different port, set `RAMULUS_HOST_URL` to the matching loopback HTTP origin. Set `RAMULUS_HOME` to the same home as the Host when reusing a running instance. Desktop authenticates the loopback listener before requesting Host data with the local operator credential.
 
@@ -61,11 +61,25 @@ The local Host service owns Desktop and CLI pairing records. Desktop reads the s
 
 Managed Host listens on loopback by default. Set `RAMULUS_HOST_LISTEN=0.0.0.0` with an IPv4 local origin, or `RAMULUS_HOST_LISTEN=::` with an IPv6 local origin, to listen on local network interfaces. Configure advertised HTTPS LAN or Tailscale origins separately on the Host.
 
-The account menu and Settings › General use the main window's native full-screen control. The shared Workbench follows native enter and leave events, including changes initiated from the system menu.
+The account menu and Settings › General control full screen for the current window. Each Workbench follows its own native enter and leave events, including changes initiated from the system menu.
 
 An installed build must provide the Node-compatible Host entry through `RAMULUS_HOST_ENTRY` when it is not available at the repository-relative location.
 
 The packaged CLI keeps its `cli/main.mjs` entry together with its `cli/chunks/` modules under Desktop resources. The Host-managed shim points to the entry.
+
+## Multiple windows
+
+Use **File → New Window** (`⌘N` on macOS, `Ctrl+N` on Windows and Linux) for another workbench. Right-click a project or workspace to open it directly. Each window has its own navigation, splits, zoom and drafts. Theme, language, shortcuts and browser profiles follow the desktop profile. Use the Window menu or command palette to switch windows, find an open tab, close the current window or reopen a closed one.
+
+In the tab menu, **Move to New Window** takes the current view and its unfinished work to a floating window. **Copy to New Window** opens another view of the same resource with independent input. Drag a tab into a pane in another window, or drop it outside Ramulus and confirm the move to a new window. Hold Shift on release to move the tab group. Use the floating header to return the content, toggle compact mode or keep the window on top. If the destination already has the same resource or a conflicting draft, choose a different window.
+
+Drop a supported tab on a composer to insert a reference and leave the tab in place. For keyboard access, open the command palette, search for the destination window and choose **Move**. Choose the tab or its group, move or copy, then select the target pane. You can append to the pane, insert before a tab or split on any of the four sides.
+
+Terminal views share the original process. Interact with a terminal to claim input and sizing. Moving a browser page requires a reload and may lose unsent form data. Close any login popup first. When closing a window with active Live or recording, cancel to keep capturing or stop capture and confirm it has ended before closing again. If the recording window reloads, Desktop retries stopping its recording session until the Host confirms. If saving fails, free up storage and check the transfer result before trying again.
+
+Explicitly quitting Desktop restores open windows on the next launch by default. In the command palette, choose to restore all windows, restore just the last workbench or start with an empty window. Closing a window individually keeps it in recent history. Closing the last content window respects the tray preference and tray availability. These operations leave the independent Host running.
+
+The first workbench keeps the previous single window’s storage keys. Other windows have separate storage. If the original Host, data epoch or access grant no longer matches a protected draft, Desktop locks that window. Restore the original connection and select **Check result**, or open a new window to work with the new connection. Keep the original local data until you have recovered pending work.
 
 ## Video Studio
 

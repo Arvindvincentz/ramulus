@@ -339,6 +339,7 @@ describe("actions helpers, DraftMaterial persistence, and honest fork labeling",
       nativeRef: { executor: "codex", nativeId: "cdx-sess-1" },
     });
     const fakeApi = {
+      platform: webPlatform(),
       t: (k: string, v?: Record<string, string | number>) => `${k}${v ? JSON.stringify(v) : ""}`,
       host: {
         getState: () => ({

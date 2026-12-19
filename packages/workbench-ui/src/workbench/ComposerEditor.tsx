@@ -20,6 +20,7 @@ import { useOptionalHostStore } from "../host.tsx";
 import { draftReferences, pastedReference } from "../model/reference-paste.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
+import { composerSelection, rememberSelection } from "../state/composer-selection.ts";
 import { createInlineTokenSvgElement, tokenIconKind } from "./inline-token-icons.tsx";
 import {
   analyzeComposerDoc,
@@ -90,6 +91,7 @@ export interface ComposerEditorHandle {
 }
 
 export interface ComposerEditorProps {
+  selectionTarget?: string | undefined;
   value: string;
   /** Enable single-reference paste for Workbench and Companion conversations. */
   workspaceId?: string | undefined;
@@ -858,6 +860,7 @@ function focusNoViewportScroll(ed: Editor, pos?: "end" | null): void {
 
 export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorProps>(function ComposerEditor(
   {
+    selectionTarget,
     value,
     workspaceId,
     tokens,
@@ -1259,10 +1262,23 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
   }, [buildContent, emitLeading, value]);
 
   useEffect(() => {
-    if (focusOnMount.current && editorRef.current) {
-      focusNoViewportScroll(editorRef.current, "end");
-    }
-  }, []);
+    const editor = editorRef.current;
+    if (!editor) return;
+    const selection = selectionTarget && composerSelection(selectionTarget);
+    const valid =
+      selection &&
+      selection.from >= 1 &&
+      selection.to >= selection.from &&
+      selection.to < editor.state.doc.content.size;
+    if (valid) editor.commands.setTextSelection(selection);
+    if (focusOnMount.current) focusNoViewportScroll(editor, valid ? null : "end");
+    if (!selectionTarget) return;
+    const remember = () => rememberSelection(selectionTarget, editor.state.selection);
+    editor.on("selectionUpdate", remember);
+    return () => {
+      editor.off("selectionUpdate", remember);
+    };
+  }, [selectionTarget]);
 
   useImperativeHandle(
     ref,

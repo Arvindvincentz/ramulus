@@ -659,6 +659,42 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
   const attachedDebuggers = new WeakSet<WebContents>();
   const dockedDevToolsByGuest = new WeakMap<WebContents, WebContents>();
   const boundGuestsBySession = new Map<string, WebContents>();
+  const canDetach = new WeakMap<WebContents, () => boolean>();
+  type Reservation = { id: string; owner: WebContents; target: BrowserWindow; guest?: WebContents };
+  const transfers = new Map<string, Reservation>();
+  function reserveSessions(source: BrowserWindow, target: BrowserWindow, ids: string[]) {
+    const candidates = [...new Set(ids)].map((id): Reservation => {
+      const owner = boundGuestsBySession.get(id);
+      if (!owner || guestOwners.get(owner) !== source || !canDetach.get(owner)?.() || transfers.has(id))
+        throw Error("Browser session unavailable");
+      return { id, owner, target };
+    });
+    for (const candidate of candidates) transfers.set(candidate.id, candidate);
+    return {
+      ready: () =>
+        candidates.every(({ id, owner, guest }) => {
+          return (
+            getBoundGuest(id) === owner &&
+            canDetach.get(owner)?.() &&
+            guest &&
+            !guest.isDestroyed() &&
+            guestOwners.get(guest) === target &&
+            sessionIdByGuest.get(guest) === id
+          );
+        }),
+      release(commit: boolean) {
+        for (const candidate of candidates) {
+          const { id, guest } = candidate;
+          if (transfers.get(id) !== candidate) continue;
+          transfers.delete(id);
+          if (commit && guest && !guest.isDestroyed() && sessionIdByGuest.get(guest) === id) {
+            boundGuestsBySession.set(id, guest);
+            onSessionAttach?.(id, guest);
+          }
+        }
+      },
+    };
+  }
   const sessionIdByGuest = new WeakMap<WebContents, string>();
   let onSessionAttach: ((sessionId: string, wc: WebContents) => void) | null = null;
   const extensionsFile = join(deps.desktopData, "browser-extensions.json");
@@ -934,7 +970,10 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
           win.webContents.send("ramulus:browser-media-changed", { guestId: guest.id, audible: false });
         }
       });
-      attachBrowserPage(guest, win, guestOwners, () => normalizeDesktopLocale(deps.getLocale?.()), deps.isQuitting);
+      canDetach.set(
+        guest,
+        attachBrowserPage(guest, win, guestOwners, () => normalizeDesktopLocale(deps.getLocale?.()), deps.isQuitting),
+      );
       guest.on("found-in-page", (_e, result) => {
         if (!deps.isQuitting() && !win.isDestroyed()) {
           win.webContents.send("ramulus:browser-found-in-page", {
@@ -1570,6 +1609,25 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
       const guest = sessionId === null ? findOwnedGuest(win, guestId) : getOwnedGuest(win, guestId);
       if (!guest) return;
       const prev = sessionIdByGuest.get(guest);
+      if (typeof sessionId === "string" && sessionId.trim()) {
+        const id = sessionId.trim();
+        const lease = transfers.get(id);
+        const previous = getBoundGuest(id);
+        if (lease && lease.target !== win && lease.owner !== guest) throw Error("Browser transfer pending");
+        if (
+          previous &&
+          previous !== guest &&
+          guestOwners.get(previous) !== win &&
+          !(lease?.owner === previous && lease.target === win)
+        )
+          throw Error("Browser session in use");
+        if (lease?.target === win) {
+          if (prev && prev !== id) throw Error("Browser guest already bound");
+          lease.guest = guest;
+          sessionIdByGuest.set(guest, id);
+          return;
+        }
+      }
       if (prev && boundGuestsBySession.get(prev) === guest) {
         boundGuestsBySession.delete(prev);
       }
@@ -1678,5 +1736,5 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
     onSessionAttach = listener;
   }
 
-  return { attachWindow, registerHandlers, getBoundGuest, setSessionAttachListener };
+  return { attachWindow, registerHandlers, getBoundGuest, setSessionAttachListener, reserveSessions };
 }

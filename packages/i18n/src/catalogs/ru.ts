@@ -3,6 +3,31 @@ import { libraryMessages } from "./ru-library.ts";
 import type { zhCN } from "./zh-CN.ts";
 
 export const ru: Record<keyof typeof zhCN, string> = {
+  "window.new": "Новое окно",
+  "window.close": "Закрыть окно",
+  "window.reopen": "Открыть закрытое окно",
+  "window.open": "Открыть в новом окне",
+  "window.move": "Переместить в новое окно",
+  "window.copy": "Копировать в новое окно",
+  "window.moveGroup": "Переместить группу в новое окно",
+  "window.copyGroup": "Копировать группу в новое окно",
+  "window.return": "Вернуть в рабочее окно",
+  "window.compact": "Компактный режим",
+  "window.pin": "Поверх всех окон",
+  "window.all": "Восстанавливать все окна при запуске",
+  "window.last": "Восстанавливать последнее рабочее окно при запуске",
+  "window.empty": "Открывать пустое окно при запуске",
+  "window.progress": "Перенос вкладок…",
+  "window.failed": "Не удалось перенести. Проверьте целевое окно, права и свободное место.",
+  "window.check": "Проверить результат",
+  "window.recovery":
+    "Окно заблокировано для защиты черновиков. Подключитесь к исходному Host с той же учётной записью и повторите проверку.",
+  "window.unsaved": "Не удалось сохранить. Освободите место и повторите попытку.",
+  "window.reload": "При перезагрузке данные форм могут быть потеряны. Переместить страницу?",
+  "window.capture": "Остановите трансляцию или запись перед закрытием.",
+  "window.captureOwner":
+    "Записью управляет другое окно. Продолжите в нём или повторите попытку после завершения записи.",
+  "window.snapshot": "Копия несохранённых изменений только для чтения",
   "studio.json": "Timeline JSON",
   "studio.invalid": "Invalid timeline. Check the format, sources and ranges.",
   "studio.micLost": "Microphone unavailable. Check permissions and the device.",

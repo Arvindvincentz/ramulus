@@ -1554,6 +1554,7 @@ export function FileView({
       <div ref={rootRef} className="file-preview" onKeyDown={handleKeyDown}>
         {resource.refreshing || reloading ? <div className="swr-bar" aria-hidden="true" /> : null}
         <div className={`fv-head${embedded ? " is-embedded" : ""}`}>
+          {session?.snapshot && <span className="fv-wt-pill">{t("window.snapshot")}</span>}
           {embedded?.headerLeading ? <div className="fv-embedded-lead">{embedded.headerLeading}</div> : null}
           {!embedded?.hidePath ? (
             <>

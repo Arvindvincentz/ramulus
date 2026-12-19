@@ -19,6 +19,12 @@
 - **`ComputerSessionClient`（`packages/client/src/computer-client.ts`）**：按连接路由自动协商最低时延传输通道——**Path A** 本机回环 Binary WebSocket（通过一次性 `stream-ticket`）+ WebCodecs、**Path B** 局域网/Tailscale WebRTC（`playoutDelayHint = 0` 视频轨 + 可靠 `"control"` 与不可靠 `"telemetry"` 双 DataChannel，ICE 超时 2 秒自动回退 Binary WS）、以及 **Path C** 经 `RelayHttpChannel` 的 Relay ABR HTTP 流式传输（`GET .../stream-http` + `POST .../control`），并在断线重连时自动请求 IDR 恢复。
 - **`<ComputerCanvas>` 与 `<GestureCursorEngine>`（`packages/workbench-ui/src/computer/`）**：统一渲染 WebCodecs/WebRTC/静止无损补帧画面，并驱动桌面直控以及移动端触控板加速度光标、原生光标变形、圆镜放大镜、悬浮手势键坞与粘滞修饰键。详见 [Ramulus Computer 电脑控制体系](computer-control.md)。
 
+## 桌面内容窗口
+
+一个 Electron 主进程管理完整工作台和内容浮窗。稳定标识用于跨重启识别窗口，当前可信主帧用于识别 IPC 调用者。窗口登记表独立跟踪就绪状态、最近焦点、导航目标和交接，排除托盘、采集和登录专用窗。版本化本地清单保存几何、启动策略和最近窗口，并保留上一份快照供恢复。清单不包含会话正文和凭据。
+
+各渲染进程使用 Client SDK 和各自的本地视图状态。交接消息携带短时标识，接收前检查 Host 身份、数据代次和授权。本地归属变更不会创建 Agent、启动另一终端或将 Host 命令视为已成功。参阅[桌面使用说明](../../../apps/desktop/README.zh-CN.md#多窗口)和[工作台状态](../../../packages/workbench-ui/README.zh-CN.md#桌面窗口状态)。
+
 ## Desktop 与 CLI 的 Host 连接
 
 Desktop 为本机服务和每台已配对的 Host 分别维护设备授权、连接和投影。工作区、Agent 和计划的操作始终发往所属 Host。单一来源断开时，其他连接继续工作，该来源保留仍在授权期限内的轻量缓存和本地草稿。Desktop 使用系统密钥库保护设备凭据、注册恢复信息和轻量目录。本机 Host API 停止时仍可操作本机服务管理入口。

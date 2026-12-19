@@ -158,7 +158,7 @@ export async function deliverAlertWithSingleSound(
 ): Promise<boolean> {
   const useNativeSound = platform.kind === "mobile" && sound;
   const ok = await dispatchSystemNotification(platform, { ...payload, silent: !useNativeSound }, onOpen);
-  if (sound && platform.kind !== "mobile") {
+  if (sound && platform.kind !== "mobile" && (ok || !platform.desktop?.windows)) {
     playGentleChime();
   }
   return ok;
@@ -559,6 +559,7 @@ export function useAgentNotifications(
         {
           payload: {
             id: n.id,
+            updatedAt: n.updatedAt,
             tag,
             title: n.title || "Ramulus",
             body: n.body || "",

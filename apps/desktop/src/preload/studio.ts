@@ -88,6 +88,7 @@ export function attachStudioPopup() {
 export function attachStudioWorkbench() {
   contextBridge.exposeInMainWorld("ramulusStudio", {
     local: true,
+    claimCapture: () => ipcRenderer.invoke("studio:claim-capture"),
     prepare: (state: unknown) => ipcRenderer.invoke("studio:prepare", state),
     notesId: (canExclude: boolean) => ipcRenderer.invoke("studio:notes-id", canExclude),
     previewId: () => ipcRenderer.invoke("studio:preview-id"),

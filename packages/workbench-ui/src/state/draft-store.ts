@@ -216,13 +216,13 @@ export class DebouncedMaterialsWriter {
     }, this.delayMs);
   }
 
-  flush(): void {
+  flush(): boolean {
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
     }
     const storage = safeLocalStorage();
-    if (!this.latest || !storage) return;
+    if (!this.latest || !storage) return !this.latest;
     const toWrite = this.latest;
     this.latest = null;
     try {
@@ -236,8 +236,10 @@ export class DebouncedMaterialsWriter {
       } else {
         storage.setItem(materialsStorageKey(this.baseKey), JSON.stringify(compact));
       }
+      return true;
     } catch {
-      // Ignore quota / private-mode storage errors
+      this.latest = toWrite;
+      return false;
     }
   }
 }
@@ -280,13 +282,13 @@ export class DebouncedDraftWriter {
     }, this.delayMs);
   }
 
-  flush(): void {
+  flush(): boolean {
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
     }
     const storage = safeLocalStorage();
-    if (!this.latest || !storage) return;
+    if (!this.latest || !storage) return !this.latest;
     const toWrite = this.latest;
     this.latest = null;
     try {
@@ -299,8 +301,10 @@ export class DebouncedDraftWriter {
       } else {
         storage.setItem(draftsStorageKey(this.baseKey), JSON.stringify(compact));
       }
+      return true;
     } catch {
-      // Ignore quota / private-mode storage errors
+      this.latest = toWrite;
+      return false;
     }
   }
 }
@@ -367,13 +371,13 @@ export class DebouncedDraftTokensWriter {
     }, this.delayMs);
   }
 
-  flush(): void {
+  flush(): boolean {
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
     }
     const storage = safeLocalStorage();
-    if (!this.latest || !storage) return;
+    if (!this.latest || !storage) return !this.latest;
     const toWrite = this.latest;
     this.latest = null;
     try {
@@ -386,8 +390,10 @@ export class DebouncedDraftTokensWriter {
       } else {
         storage.setItem(draftTokensStorageKey(this.baseKey), JSON.stringify(compact));
       }
+      return true;
     } catch {
-      // Ignore quota / private-mode storage errors
+      this.latest = toWrite;
+      return false;
     }
   }
 }
@@ -442,13 +448,13 @@ export class DebouncedNewDraftStashWriter {
     }, this.delayMs);
   }
 
-  flush(): void {
+  flush(): boolean {
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
     }
     const storage = safeLocalStorage();
-    if (!this.latest || !storage) return;
+    if (!this.latest || !storage) return !this.latest;
     const toWrite = this.latest;
     this.latest = null;
     try {
@@ -458,7 +464,7 @@ export class DebouncedNewDraftStashWriter {
         .slice(0, MAX_STASHED_NEW_DRAFTS);
       if (entries.length === 0) {
         storage.removeItem(newDraftStashStorageKey(this.baseKey));
-        return;
+        return true;
       }
       const compact: Record<string, StashedNewDraft> = {};
       for (const [wsId, item] of entries) {
@@ -468,8 +474,10 @@ export class DebouncedNewDraftStashWriter {
         };
       }
       storage.setItem(newDraftStashStorageKey(this.baseKey), JSON.stringify(compact));
+      return true;
     } catch {
-      // Ignore quota / private-mode storage errors
+      this.latest = toWrite;
+      return false;
     }
   }
 }

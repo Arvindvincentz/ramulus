@@ -180,6 +180,8 @@ function usePreview(companion: CompanionSummary, hostName: string, inbox: boolea
   };
 }
 
+import { moveView } from "../shell/desktop-windows.tsx";
+
 function rowMenu(
   api: ReturnType<typeof useShell>,
   companion: CompanionSummary,
@@ -201,6 +203,17 @@ function rowMenu(
 ): MenuItem[] {
   const { t } = api;
   const items: MenuItem[] = [];
+  if (api.platform.desktop?.windows && companion.status !== "archived") {
+    items.push({
+      label: t("window.open"),
+      run: () =>
+        moveView(api, {
+          key: `companion-talk:${companion.companionId}`,
+          copy: true,
+          companion: toCompanionRef(companion),
+        }),
+    });
+  }
   if (companion.unreadCount > 0) {
     items.push({
       label: t("companion.list.markRead"),

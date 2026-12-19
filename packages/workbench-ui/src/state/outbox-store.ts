@@ -1,11 +1,22 @@
 // Durable local offline outbox queue persisted under `ramulus.outbox.v1` in localStorage.
 // Previously queued Agent messages require an explicit action. In-flight sends
 // retain their command ID and authority for receipt lookup across reloads.
-import { newCommandId } from "@ramulus/client";
+import { cacheScopeKey, type HostStore, newCommandId } from "@ramulus/client";
 import type { AttachmentRef, CommandInput, Mention } from "@ramulus/core";
 import { createStore, useStore } from "zustand";
 
 export const OUTBOX_STORAGE_KEY = "ramulus.outbox.v1";
+export function flushOutbox() {
+  if (!activeOutboxStorageKey) return;
+  const { byAgent, answersByAgent } = outboxStore.getState();
+  for (const [key, rows] of [
+    [activeOutboxStorageKey, byAgent],
+    [`${activeOutboxStorageKey}.answers`, answersByAgent],
+  ] as const) {
+    if (Object.keys(rows).length) localStorage.setItem(key, JSON.stringify(rows));
+    else localStorage.removeItem(key);
+  }
+}
 
 let activeOutboxStorageKey: string | null = OUTBOX_STORAGE_KEY;
 
@@ -19,6 +30,8 @@ export function setOutboxStorageKey(key: string | null): void {
 type OutboxMessageStatus = "queued" | "sending" | "failed";
 
 export interface OutboxAnswer {
+  scopeKey?: string;
+  receiptOnly?: boolean;
   /** Idempotent commandId passed to `agent.answer`. */
   id: string;
   agentId: string;
@@ -32,12 +45,47 @@ export interface OutboxAnswer {
 }
 
 interface EnqueueOutboxAnswerInput {
+  sending?: boolean;
+  scopeKey?: string | undefined;
+  receiptOnly?: boolean;
   id?: string | undefined;
   agentId: string;
   requestId: string;
   answer: CommandInput<"agent.answer">["answer"];
   summaryLabel: string;
   queuedAt?: number | undefined;
+}
+
+export function answerScope(host: HostStore, agentId: string) {
+  const scope = host.scopeForResource?.(agentId);
+  return scope ? cacheScopeKey(scope) : undefined;
+}
+
+export async function checkAnswerReceipt(host: HostStore, item: OutboxAnswer, missing: string) {
+  const { agentId, id, requestId, answer } = item;
+  const queue = outboxStore.getState();
+  const scope = answerScope(host, agentId);
+  if (
+    !queue.listAnswersForAgent(agentId).includes(item) ||
+    item.status === "sending" ||
+    (item.scopeKey && item.scopeKey !== scope) ||
+    (host.connectionForWorkspace?.(agentId) ?? host.getState().connection) !== "live"
+  )
+    return false;
+  queue.markAnswerSending(agentId, id);
+  try {
+    const receipt = await host.recoverReceipt?.({ type: "agent.answer", commandId: id, agentId, requestId, answer });
+    if (
+      receipt &&
+      (receipt.status === "accepted" || (receipt.status === "rejected" && receipt.error?.code !== "outcome_unknown")) &&
+      scope === answerScope(host, agentId)
+    ) {
+      queue.removeAnswer(agentId, id);
+      return receipt.status === "accepted" ? true : "rejected";
+    }
+  } catch {}
+  queue.markAnswerFailed(agentId, id, missing);
+  return false;
 }
 
 export interface OutboxPendingBlob {
@@ -241,7 +289,7 @@ function isValidAnswerPayload(raw: unknown): raw is CommandInput<"agent.answer">
   if (!raw || typeof raw !== "object") return false;
   const o = raw as Record<string, unknown>;
   if (o.kind === "permission") return typeof o.optionId === "string" && o.optionId.length > 0;
-  if (o.kind === "question") return typeof o.answers === "object" && o.answers !== null && !Array.isArray(o.answers);
+  if (o.kind === "question") return typeof o.answers === "object" && !Array.isArray(o.answers);
   return false;
 }
 
@@ -258,12 +306,24 @@ function sanitizeStoredAnswers(raw: unknown): Record<string, OutboxAnswer[]> {
       const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : null;
       const requestId = typeof obj.requestId === "string" && obj.requestId.trim() ? obj.requestId.trim() : null;
       if (!id || !requestId || seenRequests.has(requestId) || !isValidAnswerPayload(obj.answer)) continue;
+      if (obj.answer.kind === "question" && obj.answer.answers === null && obj.receiptOnly !== true) continue;
       seenRequests.add(requestId);
       const summaryLabel = typeof obj.summaryLabel === "string" ? obj.summaryLabel : "";
       const queuedAt = typeof obj.queuedAt === "number" && Number.isFinite(obj.queuedAt) ? obj.queuedAt : Date.now();
       const status: OutboxMessageStatus = obj.status === "failed" ? "failed" : "queued";
       const error = status === "failed" && typeof obj.error === "string" ? obj.error : null;
-      clean.push({ id, agentId, requestId, answer: obj.answer, summaryLabel, queuedAt, status, error });
+      clean.push({
+        id,
+        agentId,
+        requestId,
+        answer: obj.answer,
+        summaryLabel,
+        queuedAt,
+        status,
+        error,
+        ...(typeof obj.scopeKey === "string" ? { scopeKey: obj.scopeKey } : {}),
+        ...(obj.receiptOnly === true || obj.status === "sending" ? { receiptOnly: true } : {}),
+      });
     }
     if (clean.length > 0) out[agentId] = clean.slice(-MAX_ANSWERS_PER_AGENT);
   }
@@ -362,13 +422,15 @@ export const outboxStore = createStore<OutboxStoreState>((set, get) => ({
 
   enqueueAnswer(input) {
     const item: OutboxAnswer = {
+      ...(input.scopeKey ? { scopeKey: input.scopeKey } : {}),
+      ...(input.receiptOnly ? { receiptOnly: true } : {}),
       id: input.id?.trim() || newCommandId(),
       agentId: input.agentId,
       requestId: input.requestId,
       answer: input.answer,
       summaryLabel: input.summaryLabel,
       queuedAt: input.queuedAt ?? Date.now(),
-      status: "queued",
+      status: input.sending ? "sending" : "queued",
       error: null,
     };
     set((s) => ({
@@ -403,7 +465,12 @@ export const outboxStore = createStore<OutboxStoreState>((set, get) => ({
           if (item.id !== id) return item;
           if (item.status === "queued" && !item.error) return item;
           changed = true;
-          return { ...item, status: "queued" as const, error: null };
+          return {
+            ...item,
+            status: "queued" as const,
+            error: null,
+            ...(item.status === "sending" ? { receiptOnly: true } : {}),
+          };
         });
         return changed ? next : list;
       }),

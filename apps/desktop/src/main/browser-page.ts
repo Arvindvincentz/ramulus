@@ -203,4 +203,5 @@ export function attachBrowserPage(
   guest.once("destroyed", () => {
     if (child && !child.isDestroyed()) child.destroy();
   });
+  return () => live() && (!child || child.isDestroyed());
 }

@@ -2,6 +2,31 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const fr: Record<keyof typeof zhCN, string> = {
+  "window.new": "Nouvelle fenêtre",
+  "window.close": "Fermer la fenêtre",
+  "window.reopen": "Rouvrir la fenêtre fermée",
+  "window.open": "Ouvrir dans une nouvelle fenêtre",
+  "window.move": "Déplacer vers une nouvelle fenêtre",
+  "window.copy": "Copier dans une nouvelle fenêtre",
+  "window.moveGroup": "Déplacer le groupe vers une nouvelle fenêtre",
+  "window.copyGroup": "Copier le groupe dans une nouvelle fenêtre",
+  "window.return": "Revenir à l’espace de travail",
+  "window.compact": "Mode compact",
+  "window.pin": "Toujours au premier plan",
+  "window.all": "Restaurer toutes les fenêtres au démarrage",
+  "window.last": "Restaurer le dernier espace au démarrage",
+  "window.empty": "Ouvrir une fenêtre vide au démarrage",
+  "window.progress": "Transfert des onglets…",
+  "window.failed": "Échec du transfert. Vérifiez la destination, les droits et l’espace libre.",
+  "window.check": "Vérifier le résultat",
+  "window.recovery":
+    "Cette fenêtre est verrouillée pour protéger vos brouillons. Reconnectez-vous au Host d’origine avec le même compte et réessayez.",
+  "window.unsaved": "Enregistrement impossible. Libérez de l’espace et réessayez.",
+  "window.reload": "Le rechargement peut effacer les formulaires non envoyés. Déplacer la page ?",
+  "window.capture": "Arrêtez le direct ou l’enregistrement avant de fermer.",
+  "window.captureOwner":
+    "Une autre fenêtre contrôle l’enregistrement. Continuez dans cette fenêtre ou réessayez à la fin de l’enregistrement.",
+  "window.snapshot": "Copie en lecture seule des modifications non enregistrées",
   "studio.json": "Timeline JSON",
   "studio.invalid": "Invalid timeline. Check the format, sources and ranges.",
   "studio.micLost": "Microphone unavailable. Check permissions and the device.",

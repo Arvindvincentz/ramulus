@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createDesktopHostClient } from "@ramulus/client/desktop-main";
-import { RAMULUS_URLS } from "@ramulus/core";
+import { parseRamulusUri, RAMULUS_URLS } from "@ramulus/core";
 import type { LocalHostOperation, LocalHostStatus } from "@ramulus/host-service";
 import { createLocalHostControl } from "@ramulus/host-service/client";
 import { installHangWatchdog } from "@ramulus/host-service/hang-watchdog";
@@ -24,6 +24,7 @@ import type {
   SystemPermissionGuideOpenOptions,
   SystemPermissionGuideState,
   SystemPermissionsSnapshot,
+  WindowAction,
 } from "@ramulus/workbench-ui";
 import {
   app,
@@ -53,6 +54,7 @@ import {
   type ComputerEmergencyStopPayload,
   createComputerLiveSafetyController,
 } from "./computer-live-safety.ts";
+import { contentWindows, matchesTab } from "./content-windows.ts";
 import { createDesktopDeepLinkManager, extractDeepLinksAndFilesFromArgv } from "./deep-links.ts";
 import {
   desktopRuntimeIdentity,
@@ -97,7 +99,8 @@ import {
 import { createDesktopTrayController, type DesktopTrayController, type DesktopTrayLocalHostNotice } from "./tray.ts";
 import type { TrayPanelController, TrayPanelHostCommand } from "./tray-panel.ts";
 import { createDesktopUpdaterController } from "./updater.ts";
-import { loadSavedWindowBounds, saveWindowBounds } from "./window-bounds.ts";
+import { createWindowMaterial, MAC_WINDOW_VIBRANCY } from "./window-material.ts";
+import { newRecord, visibleBounds, windowSession } from "./window-session.ts";
 
 // A locally packaged preview shares the app identity, but must leave the
 // installed app's URL handler, login item and updater alone.
@@ -263,7 +266,7 @@ const APP_ICON_PATH =
 const APP_DARK_ICON_PATH =
   (DESKTOP_DISTRIBUTION === "nightly" ? APP_ICON_PATH : resolveBrandAppIconPath("ramulus-app-obsidian.png")) ??
   APP_ICON_PATH;
-const renderers = new WeakSet<WebContents>();
+const renderers = new WeakMap<WebContents, number>();
 const shutdown = new AbortController();
 const embeddedComputer = createEmbeddedComputerController({
   desktopData,
@@ -311,7 +314,37 @@ const localHost = createLocalHostControl(localHostEntry, localHostEnv, {
 
 let quitting = false;
 let computerStopped = false;
-let mainWin: BrowserWindow | null = null;
+let savedSession: ReturnType<typeof windowSession> | undefined;
+function sessionStore() {
+  savedSession ??= windowSession(
+    desktopData,
+    (screen?.getAllDisplays?.() ?? []).map((display) => display.workArea),
+  );
+  return savedSession;
+}
+const content = contentWindows({
+  session: sessionStore,
+  create: (record) => createWindow(record),
+  changed: () => {
+    rebuildAppMenu();
+    refreshSystemTray();
+  },
+  capturing: (win) =>
+    (win === liveCapsuleOwner && liveCapsuleController.getState().status !== "stopped") ||
+    !!studioWindows.recordingIn?.(win),
+  stopCapture: (win) => {
+    studioWindows.stopIn(win);
+    if (win !== liveCapsuleOwner) return;
+    stopOwnedLive(win);
+  },
+  reserveBrowsers: (source, target, ids) => browserController.reserveSessions(source, target, ids),
+  quit: () => {
+    quitting = true;
+    app.quit();
+  },
+});
+const rendererReady = new WeakSet<WebContents>();
+const frameTokens = new WeakMap<WebContents, Set<string>>();
 let desktopBrowserBridge: DesktopBrowserBridgeHandle | null = null;
 let trayController: DesktopTrayController | null = null;
 let lastLocalHostTrayNotice: DesktopTrayLocalHostNotice | null = null;
@@ -359,6 +392,9 @@ function emptyTrayState(): DesktopTrayState {
   };
 }
 let lastTrayState = emptyTrayState();
+const trayStates = new WeakMap<WebContents, DesktopTrayState>();
+const badgeStates = new WeakMap<WebContents, { count: number; urgent: boolean }>();
+let lastBadge: { count: number; urgent: boolean } | undefined;
 const activeNotificationsByTag = new Map<string, Notification>();
 
 async function ensureTrayPanel(): Promise<TrayPanelController | null> {
@@ -615,23 +651,55 @@ function broadcastComputerStop(payload: ComputerEmergencyStopPayload) {
   }
 }
 
-function getMainWindow(): BrowserWindow | null {
-  if (mainWin && !mainWin.isDestroyed?.() && renderers.has(mainWin.webContents)) {
-    return mainWin;
-  }
-  for (const candidate of BrowserWindow.getAllWindows?.() ?? []) {
-    if (candidate && !candidate.isDestroyed?.() && renderers.has(candidate.webContents)) {
-      mainWin = candidate;
-      return candidate;
-    }
-  }
-  return null;
+function stopOwnedLive(win: BrowserWindow) {
+  if (liveCapsuleOwner !== win) return;
+  const { sessionId, status } = liveCapsuleController.getState();
+  if (!sessionId || status === "stopping" || status === "stopped") return;
+  void computerLiveSafety.trigger("live_capsule", "live_capsule_emergency_stop", sessionId);
 }
 
-function focusMainWindow(): BrowserWindow | null {
+function liveStopPending() {
+  const { status } = liveCapsuleController.getState();
+  return status === "stopping" || status === "unconfirmed";
+}
+
+function getMainWindow(): BrowserWindow | null {
+  return content.ordered()[0]?.win ?? null;
+}
+
+function focusMainWindow(target?: {
+  agentId?: string | undefined;
+  companionId?: string | undefined;
+  hostId?: string | undefined;
+  url?: string;
+  path?: string;
+}): BrowserWindow | null {
   if (quitting) return null;
-  const win = getMainWindow();
-  if (!win) return createWindow();
+  const key = target?.agentId
+    ? `agent:${target.agentId}`
+    : target?.companionId
+      ? `companion-talk:${target.companionId}`
+      : undefined;
+  const uri = target?.url ? parseRamulusUri(target.url) : null;
+  const workspace = uri && "workspaceId" in uri ? uri.workspaceId : undefined;
+  const resource =
+    uri?.kind === "agent"
+      ? `agent:${uri.agentId}`
+      : uri?.kind === "companion"
+        ? `companion-talk:${uri.companionId}`
+        : uri?.kind === "project"
+          ? `project:${uri.projectId}`
+          : uri?.kind === "file" && workspace
+            ? `file:${workspace}:${uri.path}`
+            : uri?.kind === "browser"
+              ? `browser:${uri.sessionId}`
+              : uri?.kind === "terminal"
+                ? `term:${uri.terminalId}`
+                : key;
+  const win = target?.path
+    ? content.routeFile(target.path)
+    : content.route(resource, target?.hostId ?? (uri && "hostId" in uri ? uri.hostId : undefined), workspace);
+  if (!win) return createWindow(sessionStore().session.recent.find((row) => row.kind === "workbench"));
   if (win.isMinimized?.()) win.restore?.();
   win.show?.();
   win.focus?.();
@@ -650,20 +718,24 @@ function broadcastToMainRenderers(channel: string, ...args: unknown[]): void {
 const deepLinks = createDesktopDeepLinkManager({
   protocolScheme: DESKTOP_IDENTITY.protocolScheme,
   onDeepLink: (payload: DesktopDeepLinkPayload) => {
-    const win = focusMainWindow();
-    if (!win || !renderers.has(win.webContents) || !deepLinks.isReady()) return false;
-    win.webContents.send("ramulus:deep-link", payload);
+    if (!deepLinks.isReady()) return false;
+    const win = focusMainWindow(payload);
+    if (!win) return false;
+    sendWorkbenchEvent(win, "ramulus:deep-link", payload);
     return true;
   },
   onOpenFile: (payload: DesktopOpenFilePayload) => {
-    const win = focusMainWindow();
-    if (!win || !renderers.has(win.webContents) || !deepLinks.isReady()) return false;
-    win.webContents.send("ramulus:open-file", payload);
+    if (!deepLinks.isReady()) return false;
+    const win = focusMainWindow(payload);
+    if (!win) return false;
+    sendWorkbenchEvent(win, "ramulus:open-file", payload);
     return true;
   },
 });
 
 type WorkbenchEvent =
+  | ["ramulus:deep-link", DesktopDeepLinkPayload]
+  | ["ramulus:open-file", DesktopOpenFilePayload]
   | ["studio:open", null]
   | ["ramulus:menu-action", DesktopMenuAction]
   | ["ramulus:tray-action", DesktopTrayAction]
@@ -673,15 +745,16 @@ type WorkbenchEvent =
   | ["ramulus:system-permissions-updated", SystemPermissionsSnapshot];
 
 // Tray and notification actions can open a new renderer. Drain them with the deep-link bootstrap handshake.
-const pendingWorkbenchEvents: WorkbenchEvent[] = [];
+const pendingWorkbenchEvents = new WeakMap<WebContents, WorkbenchEvent[]>();
 function sendWorkbenchEvent(win: BrowserWindow | null, ...event: WorkbenchEvent): void {
   if (quitting || !win || win.isDestroyed() || !renderers.has(win.webContents)) return;
-  if (deepLinks.isReady()) {
+  if (rendererReady.has(win.webContents)) {
     const [channel, payload] = event;
     win.webContents.send(channel, payload);
   } else {
-    if (pendingWorkbenchEvents.length >= 8) pendingWorkbenchEvents.shift();
-    pendingWorkbenchEvents.push(event);
+    const queue = pendingWorkbenchEvents.get(win.webContents) ?? [];
+    if (queue.length < 64) queue.push(event);
+    pendingWorkbenchEvents.set(win.webContents, queue);
   }
 }
 
@@ -739,6 +812,27 @@ function rebuildAppMenu(): void {
   if (typeof Menu?.buildFromTemplate !== "function" || typeof Menu?.setApplicationMenu !== "function") return;
   const template = buildDesktopMenuTemplate({
     onStudio: openStudio,
+    windows: {
+      newWindowChord: content.ordered()[0]?.summary.newWindowChord,
+      create: () => createWindow(),
+      close: () => getMainWindow()?.close(),
+      reopen: () => {
+        const recent = sessionStore().session.recent[0];
+        if (recent) createWindow(recent);
+      },
+      items: content.ordered().map(({ win, record, summary }) => ({
+        title: summary.title || APP_NAME,
+        tabs: summary.tabs.map((tab) => ({
+          title: [tab.title, tab.context].filter(Boolean).join(" · "),
+          focus: () => {
+            if (!win.isDestroyed()) content.handle(win, { type: "focus", id: record.id, tab });
+          },
+        })),
+        focus: () => {
+          if (!win.isDestroyed()) content.handle(win, { type: "focus", id: record.id });
+        },
+      })),
+    },
     distribution: DESKTOP_DISTRIBUTION,
     isDev: Boolean(DEV_URL),
     locale: currentLocale,
@@ -762,7 +856,9 @@ function rebuildAppMenu(): void {
 
 function dispatchTrayActionToRenderer(action: DesktopTrayAction): void {
   const focusNeeded = action.kind !== "set-dnd" && action.kind !== "mark-all-read";
-  const win = focusNeeded ? focusMainWindow() : getMainWindow();
+  const target =
+    action.kind === "open-agent" || action.kind === "open-companion" || action.kind === "open-uri" ? action : undefined;
+  const win = focusNeeded ? focusMainWindow(target) : getMainWindow();
   sendWorkbenchEvent(win, "ramulus:tray-action", action);
 }
 
@@ -788,7 +884,6 @@ function handleTrayPanelCommand(cmd: TrayPanelHostCommand): void {
       showUpdates();
       return;
     case "quit":
-      quitting = true;
       app.quit?.();
       return;
     default:
@@ -995,10 +1090,12 @@ const studioWindows = createStudioWindows({
   open: openStudio,
   stopLost: async (sessionId) => {
     const conn = await localHost.connection(true);
-    if (conn?.token) await createDesktopHostClient(conn).computer.closeSession(sessionId, AbortSignal.timeout(8000));
+    if (!conn?.token) throw Error("local_host_unavailable");
+    await createDesktopHostClient(conn).computer.closeSession(sessionId, AbortSignal.timeout(8000));
   },
 });
 handle("studio:prepare", (win, state) => studioWindows.prepare(win, state));
+handle("studio:claim-capture", (win) => studioWindows.claimCapture(win));
 handle("studio:notes-id", (win, canExclude) => studioWindows.notesId(win, canExclude === true));
 handle("studio:preview-id", (win) => studioWindows.previewId(win));
 handle("studio:conceal", (win) => studioWindows.conceal(win));
@@ -1141,12 +1238,23 @@ handle("ramulus:open-external", (_win, url: unknown) => {
   if (link) return shell.openExternal(link);
 });
 
-handle("ramulus:sandbox-frame-register", (_win, html: unknown) => {
-  if (typeof html !== "string") throw new Error("Invalid sandbox frame HTML");
-  return sandboxFrames.register(html);
+handle("ramulus:windows", (win, action: WindowAction) => {
+  if (action?.type === "suspend") {
+    trayStates.delete(win.webContents);
+    badgeStates.delete(win.webContents);
+  }
+  const result = content.handle(win, action);
+  if (action?.type === "ready") refreshSystemTray();
+  return result;
 });
-handle("ramulus:sandbox-frame-release", (_win, id: unknown) => {
-  if (typeof id === "string") sandboxFrames.release(id);
+handle("ramulus:sandbox-frame-register", (win, html: unknown) => {
+  if (typeof html !== "string") throw new Error("Invalid sandbox frame HTML");
+  const frame = sandboxFrames.register(html);
+  frameTokens.get(win.webContents)?.add(frame.id);
+  return frame;
+});
+handle("ramulus:sandbox-frame-release", (win, id: unknown) => {
+  if (typeof id === "string" && frameTokens.get(win.webContents)?.delete(id)) sandboxFrames.release(id);
 });
 
 handle("ramulus:open-system-privacy", async (_win, pane: unknown) => {
@@ -1239,10 +1347,19 @@ handle(LIVE_CAPSULE_RENDERER_CHANNELS.show, (win, rawState?: unknown) => {
   const patch = rawState as LiveCapsuleStatePatch | undefined;
   const target = liveTarget(patch?.sessionId);
   if (!target || target.sessionId !== patch?.sessionId) throw new Error("live_capsule_inactive");
+  if (
+    liveCapsuleOwner &&
+    (liveStopPending() ||
+      (liveCapsuleOwner !== win &&
+        !liveCapsuleOwner.isDestroyed() &&
+        liveCapsuleController.getState().status !== "stopped"))
+  )
+    throw Error("live_capsule_busy");
   liveCapsuleOwner = win;
   return liveCapsuleController.show(patch);
 });
 handle(LIVE_CAPSULE_RENDERER_CHANNELS.hide, (win, sessionId?: unknown) => {
+  if (liveStopPending()) return;
   if (win !== liveCapsuleOwner || (sessionId !== undefined && sessionId !== liveCapsuleController.getState().sessionId))
     return;
   liveCapsuleOwner = null;
@@ -1355,9 +1472,6 @@ handle("ramulus:copy-file", async (_win, payload: unknown) => fileIo.copyFileToC
 handle("ramulus:copy-image", async (_win, payload: unknown) => fileIo.copyImageToClipboard(payload));
 
 const WINDOW_CHROME_FILE = join(desktopData, "window-chrome.json");
-// The renderer already tints the frame and stage. Keep the native blur light
-// enough to show desktop colors through both tints without losing text contrast.
-const MAC_WINDOW_VIBRANCY = "popover" as const;
 interface WindowChromePrefs {
   appearance: "system" | "light" | "dark";
   bgColor: string;
@@ -1366,8 +1480,7 @@ interface WindowChromePrefs {
 }
 let windowChromeLoaded = false;
 let savedWindowChrome: WindowChromePrefs | null = null;
-let mainWindowVibrancy: boolean | null = null;
-let mainWindowOpaqueBg: string | null = null;
+const windowMaterials = new WeakMap<BrowserWindow, ReturnType<typeof createWindowMaterial>>();
 const lastWindowButtonY = new WeakMap<BrowserWindow, number>();
 const lastWindowBgColor = new WeakMap<BrowserWindow, string>();
 
@@ -1436,46 +1549,22 @@ function persistWindowChrome(next: WindowChromePrefs): void {
   flush();
 }
 
-function applyMacWindowTranslucency(win: BrowserWindow, enabled: boolean, opaqueBg: string): void {
-  if (process.platform !== "darwin" || win.isDestroyed?.()) return;
-  if (enabled) {
-    if (mainWindowVibrancy !== true) {
-      // Attach the vibrancy view before clearing the opaque canvas so the window never
-      // paints an unbacked transparent frame during the transition.
-      win.setVibrancy?.(MAC_WINDOW_VIBRANCY);
-      win.setBackgroundColor?.("#00000000");
-      mainWindowVibrancy = true;
-      mainWindowOpaqueBg = null;
-    }
-    return;
-  }
-  if (mainWindowVibrancy !== false) {
-    // Restore the opaque palette canvas before removing vibrancy to prevent a 1-frame flash.
-    win.setBackgroundColor?.(opaqueBg);
-    win.setVibrancy?.(null);
-    mainWindowVibrancy = false;
-    mainWindowOpaqueBg = opaqueBg;
-  } else if (mainWindowOpaqueBg !== opaqueBg) {
-    win.setBackgroundColor?.(opaqueBg);
-    mainWindowOpaqueBg = opaqueBg;
-  }
-}
-
 handle("ramulus:set-appearance", (win, mode: unknown, bgColor?: unknown) => {
   if (mode !== "system" && mode !== "light" && mode !== "dark") throw new Error("Invalid window appearance");
   if (nativeTheme.themeSource !== mode) {
     nativeTheme.themeSource = mode;
   }
   const resolved = nativeTheme.shouldUseDarkColors ? "dark" : "light";
-  const nextBg = validHexColor(bgColor) ?? savedWindowChrome?.bgColor ?? defaultWindowBgColor(resolved === "dark");
+  const material = windowMaterials.get(win);
+  const nextBg = validHexColor(bgColor) ?? material?.background ?? savedWindowChrome?.bgColor ?? defaultWindowBgColor();
   const translucency = savedWindowChrome?.translucency ?? true;
   if (process.platform !== "darwin") {
     if (lastWindowBgColor.get(win) !== nextBg) {
       lastWindowBgColor.set(win, nextBg);
       win.setBackgroundColor?.(nextBg);
     }
-  } else if (mainWindowVibrancy === false) {
-    applyMacWindowTranslucency(win, false, nextBg);
+  } else {
+    material?.update(nativeTheme.prefersReducedTransparency, { bgColor: nextBg });
   }
   if (
     !savedWindowChrome ||
@@ -1501,12 +1590,10 @@ handle("ramulus:toggle-window-fullscreen", (win) => {
 handle("ramulus:set-translucency", (win, enabled: unknown, bgColor?: unknown) => {
   if (typeof enabled !== "boolean") throw new Error("Invalid window translucency");
   if (bgColor !== undefined && !validHexColor(bgColor)) throw new Error("Invalid window background color");
-  const nextBg =
-    validHexColor(bgColor) ?? savedWindowChrome?.bgColor ?? defaultWindowBgColor(nativeTheme.shouldUseDarkColors);
+  const material = windowMaterials.get(win);
+  const nextBg = validHexColor(bgColor) ?? material?.background ?? savedWindowChrome?.bgColor ?? defaultWindowBgColor();
   const appearance = savedWindowChrome?.appearance ?? nativeTheme.themeSource ?? "system";
-  // The renderer can send an older media-query result while the system is
-  // changing accessibility settings. Never enable a native effect in that gap.
-  applyMacWindowTranslucency(win, enabled && !nativeTheme.prefersReducedTransparency, nextBg);
+  material?.update(nativeTheme.prefersReducedTransparency, { enabled, bgColor: nextBg });
   if (
     !savedWindowChrome ||
     savedWindowChrome.appearance !== appearance ||
@@ -1540,6 +1627,7 @@ handle("ramulus:set-window-zoom", (win, factor: unknown, headerHeight?: unknown)
   return clamped;
 });
 
+const alertVersions = new Map<string, number>();
 handle("ramulus:notify", (_win, payload: unknown) => {
   if (!payload || typeof payload !== "object") return false;
   const rec = payload as Record<string, unknown>;
@@ -1559,6 +1647,25 @@ handle("ramulus:notify", (_win, payload: unknown) => {
       ? rec.deepLink
       : undefined;
   if (!title || typeof Notification?.isSupported !== "function" || !Notification.isSupported()) return false;
+  const key = agentId ? `agent:${agentId}` : companionId ? `companion-talk:${companionId}` : undefined;
+  if (
+    key &&
+    content
+      .ordered()
+      .some(
+        (entry) =>
+          entry.win.isFocused?.() && entry.summary.tabs.some((tab) => tab.visible && matchesTab(tab, key, hostId)),
+      )
+  )
+    return false;
+  const alertId = notificationId || tag;
+  if (alertId) {
+    const version = typeof rec.updatedAt === "number" ? rec.updatedAt : Math.floor(Date.now() / 3000);
+    const id = JSON.stringify([hostId, alertId]);
+    if ((alertVersions.get(id) ?? -Infinity) >= version) return false;
+    alertVersions.set(id, version);
+    if (alertVersions.size > 1024) alertVersions.delete(alertVersions.keys().next().value ?? "");
+  }
   try {
     if (tag) {
       const prev = activeNotificationsByTag.get(tag);
@@ -1594,14 +1701,18 @@ handle("ramulus:notify", (_win, payload: unknown) => {
       if (tag && activeNotificationsByTag.get(tag) === n) {
         activeNotificationsByTag.delete(tag);
       }
-      sendWorkbenchEvent(focusMainWindow(), "ramulus:notification-click", {
-        ...(agentId ? { agentId } : {}),
-        ...(hostId ? { hostId } : {}),
-        ...(companionId ? { companionId } : {}),
-        ...(scheduleId ? { scheduleId } : {}),
-        ...(notificationId ? { notificationId } : {}),
-        ...(deepLink ? { url: deepLink } : {}),
-      });
+      sendWorkbenchEvent(
+        focusMainWindow({ agentId, companionId, hostId, ...(deepLink ? { url: deepLink } : {}) }),
+        "ramulus:notification-click",
+        {
+          ...(agentId ? { agentId } : {}),
+          ...(hostId ? { hostId } : {}),
+          ...(companionId ? { companionId } : {}),
+          ...(scheduleId ? { scheduleId } : {}),
+          ...(notificationId ? { notificationId } : {}),
+          ...(deepLink ? { url: deepLink } : {}),
+        },
+      );
     });
     n.show();
     if (priority === "urgent") {
@@ -1694,10 +1805,11 @@ handle("ramulus:desktop-set-prefs", async (_win, patch: unknown) => {
   };
 });
 
-handle("ramulus:desktop-set-badge", (_win, count: unknown, opts?: unknown) => {
+handle("ramulus:desktop-set-badge", (win, count: unknown, opts?: unknown) => {
   const numeric = typeof count === "number" && Number.isFinite(count) ? count : 0;
   const urgent = Boolean(opts && typeof opts === "object" && (opts as { urgent?: unknown }).urgent === true);
-  trayController?.updateBadge(numeric, { urgent });
+  badgeStates.set(win.webContents, { count: numeric, urgent });
+  refreshSystemTray();
 });
 
 const VALID_TRAY_PALETTES = new Set<NonNullable<DesktopTrayState["theme"]>>([
@@ -1727,17 +1839,10 @@ function persistWindowLocale(locale: Locale): void {
   });
 }
 
-handle("ramulus:desktop-tray-state", (_win, raw: unknown) => {
+handle("ramulus:desktop-tray-state", (win, raw: unknown) => {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
   const rec = raw as Partial<DesktopTrayState>;
   const locale: Locale = isLocale(rec.locale) ? rec.locale : currentLocale;
-  if (locale !== currentLocale) {
-    currentLocale = locale;
-    quickEntryController.setLocale(locale);
-    liveCapsuleController.setLocale(locale);
-    rebuildAppMenu();
-    persistWindowLocale(locale);
-  }
   const conn =
     rec.connection === "live" ||
     rec.connection === "connecting" ||
@@ -1810,7 +1915,7 @@ handle("ramulus:desktop-tray-state", (_win, raw: unknown) => {
     typeof rec.darkGlass === "number" && Number.isFinite(rec.darkGlass)
       ? Math.max(0, Math.min(100, Math.round(rec.darkGlass)))
       : lastTrayState.darkGlass;
-  lastTrayState = {
+  trayStates.set(win.webContents, {
     locale,
     connection: conn,
     ...(typeof rec.hostName === "string" && rec.hostName.trim() ? { hostName: rec.hostName.trim().slice(0, 80) } : {}),
@@ -1846,13 +1951,38 @@ handle("ramulus:desktop-tray-state", (_win, raw: unknown) => {
     ...(glass !== undefined ? { glass } : {}),
     ...(darkGlass !== undefined ? { darkGlass } : {}),
     items,
-  };
+  });
+  refreshSystemTray();
+});
+
+function refreshSystemTray() {
+  const entries = content.ordered();
+  const owner =
+    entries.find((entry) => entry.ready && trayStates.has(entry.win.webContents)) ??
+    entries.find((entry) => trayStates.has(entry.win.webContents));
+  const badgeOwner = owner ?? entries[0];
+  const badge = badgeOwner && badgeStates.get(badgeOwner.win.webContents);
+  if (badge && (lastBadge?.count !== badge.count || lastBadge.urgent !== badge.urgent)) {
+    lastBadge = badge;
+    trayController?.updateBadge(badge.count, { urgent: badge.urgent });
+  }
+  const state = owner && trayStates.get(owner.win.webContents);
+  if (!state || state === lastTrayState || JSON.stringify(state) === JSON.stringify(lastTrayState)) return;
+  lastTrayState = state;
+  const locale = state.locale;
+  if (locale && locale !== currentLocale) {
+    currentLocale = locale;
+    quickEntryController.setLocale(locale);
+    liveCapsuleController.setLocale(locale);
+    rebuildAppMenu();
+    persistWindowLocale(locale);
+  }
   trayController?.updateState(lastTrayState);
   trayPanelController?.updateState(lastTrayState, updaterController.status());
   quickEntryController.updateState(quickEntryThemePatchFromTray(lastTrayState));
   liveCapsuleController.setTheme(lastTrayState);
   studioWindows.setTheme(lastTrayState);
-});
+}
 
 handle("ramulus:desktop-set-locale", (_win, locale: unknown) => {
   const next: Locale = normalizeDesktopLocale(locale, currentLocale);
@@ -1896,6 +2026,12 @@ handle("ramulus:desktop-updater-download", (_win, channel: string, version: stri
   updaterController.download(channel, version),
 );
 handle("ramulus:desktop-updater-install", async () => {
+  if (
+    !(await new Promise<boolean>((resolve) => {
+      if (!content.requestQuit(resolve)) resolve(true);
+    }))
+  )
+    return false;
   // Stop embedded Computer daemon cleanly before Squirrel.Mac `quitAndInstall()` so
   // `before-quit` never calls `event.preventDefault()` mid-install and breaks bundle swap.
   let stoppedForInstall = false;
@@ -1934,20 +2070,25 @@ handle("ramulus:desktop-updater-install", async () => {
 handle("ramulus:desktop-updater-dismiss", () => updaterController.dismiss());
 
 handle("ramulus:consume-pending-deep-links", (win) => {
+  rendererReady.add(win.webContents);
   const pendingLinks = deepLinks.consumePendingDeepLinks();
   const pendingFiles = deepLinks.consumePendingOpenFiles();
   for (const item of pendingFiles) {
-    if (!win.isDestroyed?.() && renderers.has(win.webContents)) {
-      win.webContents.send("ramulus:open-file", item);
-    }
+    sendWorkbenchEvent(focusMainWindow(item), "ramulus:open-file", item);
   }
-  for (const event of pendingWorkbenchEvents.splice(0)) sendWorkbenchEvent(win, ...event);
-  return pendingLinks;
+  for (const event of pendingWorkbenchEvents.get(win.webContents) ?? []) sendWorkbenchEvent(win, ...event);
+  pendingWorkbenchEvents.delete(win.webContents);
+  return pendingLinks.filter((item) => {
+    const target = focusMainWindow(item);
+    if (target?.webContents === win.webContents) return true;
+    sendWorkbenchEvent(target, "ramulus:deep-link", item);
+    return false;
+  });
 });
 
 browserController.registerHandlers();
 
-function createWindow(): BrowserWindow {
+function createWindow(record = newRecord("workbench"), background = false): BrowserWindow {
   if (!windowChromeLoaded) {
     windowChromeLoaded = true;
     savedWindowChrome = readWindowChrome();
@@ -1960,9 +2101,12 @@ function createWindow(): BrowserWindow {
     nativeTheme.themeSource = savedWindowChrome.appearance;
   }
   const displays = (screen?.getAllDisplays?.() ?? []).map((d) => d.workArea);
-  const savedBounds = loadSavedWindowBounds(desktopData, displays);
+  const savedBounds = visibleBounds(record.bounds, displays);
+  const { id, kind, parent, compact, pinned } = record;
   const initialBg = savedWindowChrome?.bgColor ?? defaultWindowBgColor(nativeTheme.shouldUseDarkColors);
-  const initialTranslucency = !nativeTheme.prefersReducedTransparency && (savedWindowChrome?.translucency ?? true);
+  const requested = savedWindowChrome?.translucency ?? true;
+  const reduced = nativeTheme.prefersReducedTransparency;
+  const initialTranslucency = requested && !reduced;
   const isMac = process.platform === "darwin";
   const isWin = process.platform === "win32";
   const baseWindowOptions: Electron.BrowserWindowConstructorOptions = {
@@ -1986,6 +2130,8 @@ function createWindow(): BrowserWindow {
       : { backgroundColor: initialBg, ...(APP_ICON_PATH ? { icon: APP_ICON_PATH } : {}) }),
     webPreferences: {
       preload: PRELOAD_PATH,
+      zoomMode: "isolated",
+      additionalArguments: [`--ramulus-window=${JSON.stringify({ id, kind, parent, compact, pinned })}`],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -2004,7 +2150,14 @@ function createWindow(): BrowserWindow {
   } else {
     win = new BrowserWindow(baseWindowOptions);
   }
-  mainWin = win;
+  const contents = win.webContents;
+  const registration = content.attach(win, record);
+  const tokens = new Set<string>();
+  frameTokens.set(contents, tokens);
+  const clearFrames = () => {
+    for (const token of tokens) sandboxFrames.release(token);
+    tokens.clear();
+  };
   // A signed preview and the installed app can otherwise look identical in
   // the window picker, even down to their saved size and position.
   const previewName = localPreview && process.env.RAMULUS_HOST_NAME?.trim();
@@ -2013,22 +2166,7 @@ function createWindow(): BrowserWindow {
     win.setTitle(previewName);
   }
   if (isMac) {
-    mainWindowVibrancy = initialTranslucency;
-    mainWindowOpaqueBg = initialTranslucency ? null : initialBg;
-    // The native preference and Chromium's media query can arrive in either
-    // order. Reconcile the last request even if the renderer already sent it.
-    let reduced = nativeTheme.prefersReducedTransparency;
-    const syncReducedTransparency = () => {
-      if (win !== mainWin || win.isDestroyed() || reduced === nativeTheme.prefersReducedTransparency) return;
-      reduced = nativeTheme.prefersReducedTransparency;
-      applyMacWindowTranslucency(
-        win,
-        !reduced && (savedWindowChrome?.translucency ?? true),
-        savedWindowChrome?.bgColor ?? defaultWindowBgColor(),
-      );
-    };
-    nativeTheme.on("updated", syncReducedTransparency);
-    win.once("closed", () => nativeTheme.removeListener("updated", syncReducedTransparency));
+    windowMaterials.set(win, createWindowMaterial(win, requested, initialBg, reduced));
   }
   if (savedBounds.maximized) {
     win.maximize?.();
@@ -2081,13 +2219,14 @@ function createWindow(): BrowserWindow {
     if (win.isDestroyed?.() || typeof win.getBounds !== "function") return;
     const maximized = Boolean(win.isMaximized?.());
     const b = maximized && typeof win.getNormalBounds === "function" ? win.getNormalBounds() : win.getBounds();
-    void saveWindowBounds(desktopData, {
+    record.bounds = {
       x: b.x,
       y: b.y,
       width: b.width,
       height: b.height,
       ...(maximized ? { maximized: true } : {}),
-    });
+    };
+    sessionStore().save();
   };
   // A new display or a zoom transition can change the backing surface without
   // changing the renderer's glass preference. Reassert the existing material
@@ -2096,7 +2235,7 @@ function createWindow(): BrowserWindow {
   let materialMaximized = isMac && win.isMaximized();
   let materialFullscreen = isMac && win.isFullScreen();
   const refreshMacMaterial = () => {
-    if (!isMac || win !== mainWin || win.isDestroyed()) return;
+    if (!isMac || win.isDestroyed()) return;
     const display = screen.getDisplayMatching(win.getBounds()).id;
     const maximized = win.isMaximized();
     const fullscreen = win.isFullScreen();
@@ -2104,7 +2243,7 @@ function createWindow(): BrowserWindow {
     materialFullscreen = fullscreen;
     materialDisplay = display;
     materialMaximized = maximized;
-    if (mainWindowVibrancy && !nativeTheme.prefersReducedTransparency) win.setVibrancy(MAC_WINDOW_VIBRANCY);
+    windowMaterials.get(win)?.refresh(nativeTheme.prefersReducedTransparency);
   };
   const scheduleBoundsSave = () => {
     if (boundsTimer) clearTimeout(boundsTimer);
@@ -2136,7 +2275,11 @@ function createWindow(): BrowserWindow {
   win.on?.("minimize", () => sendWindowActivity(true));
   win.on?.("show", () => sendWindowActivity(false));
   win.on?.("restore", () => sendWindowActivity(false));
-  win.on?.("close", () => {
+  win.on?.("close", (event) => {
+    if (!quitting && registration.intercept()) {
+      event.preventDefault();
+      return;
+    }
     if (boundsTimer) {
       clearTimeout(boundsTimer);
       boundsTimer = null;
@@ -2147,6 +2290,7 @@ function createWindow(): BrowserWindow {
     }
     sendResizePhase(false);
     persistBounds();
+    if (quitting) sessionStore().flush();
   });
   win.on?.("closed", () => {
     if (boundsTimer) {
@@ -2159,19 +2303,37 @@ function createWindow(): BrowserWindow {
     }
     resizePhaseActive = false;
     windowInactive = false;
-    if (mainWin === win) {
-      mainWin = null;
-      mainWindowVibrancy = null;
-      mainWindowOpaqueBg = null;
-      sandboxFrames.clear();
+    renderers.delete(contents);
+    if (liveCapsuleOwner === win) {
+      stopOwnedLive(win);
+      if (!liveStopPending()) {
+        liveCapsuleOwner = null;
+        liveCapsuleController.hide();
+      }
+    }
+    rendererReady.delete(contents);
+    trayStates.delete(contents);
+    badgeStates.delete(contents);
+    clearFrames();
+    registration.remove(quitting);
+    const queued = pendingWorkbenchEvents.get(contents) ?? [];
+    pendingWorkbenchEvents.delete(contents);
+    if (!quitting) {
+      for (const [channel, payload] of queued) {
+        if (channel === "ramulus:deep-link") deepLinks.enqueueParsedDeepLink(payload);
+        if (channel === "ramulus:open-file") sendWorkbenchEvent(focusMainWindow(payload), channel, payload);
+        if (channel === "ramulus:notification-click") sendWorkbenchEvent(focusMainWindow(payload), channel, payload);
+      }
+    }
+    if (!content.ordered().length) {
       deepLinks.markNotReady();
-      pendingWorkbenchEvents.length = 0;
       if (!quitting) {
         const tray = shellPrefs.closeToTray ? initializeTray() : null;
         if (tray?.active) {
           trayPanelController?.dispose();
           trayPanelController = null;
           lastTrayState = emptyTrayState();
+          lastBadge = undefined;
           tray.updateState(lastTrayState, true);
         } else {
           app.quit();
@@ -2179,7 +2341,7 @@ function createWindow(): BrowserWindow {
       }
     }
   });
-  renderers.add(win.webContents);
+  renderers.set(win.webContents, 0);
   const publishFullscreen = () => {
     clearResizePhaseImmediately();
     refreshMacMaterial();
@@ -2191,6 +2353,7 @@ function createWindow(): BrowserWindow {
   win.on("leave-full-screen", publishFullscreen);
   browserController.attachWindow(win);
   const lifecycle = attachRendererLifecycle(win, {
+    ...(background ? { reveal: () => win.showInactive() } : {}),
     devUrl: DEV_URL,
     rendererFile: RENDERER_FILE,
     isQuitting: () => quitting,
@@ -2199,15 +2362,30 @@ function createWindow(): BrowserWindow {
   // Sandboxed Design/GenUI/HTML preview iframes render via `about:srcdoc` or active `ramulus-sandbox://frame/<token>` URLs
   // without preload/IPC access; all other subframe navigations remain blocked.
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const resetRenderer = () => {
+    const generation = renderers.get(contents);
+    if (generation !== undefined) renderers.set(contents, generation + 1);
+    stopOwnedLive(win);
+    rendererReady.delete(contents);
+    trayStates.delete(contents);
+    badgeStates.delete(contents);
+    registration.reset();
+    refreshSystemTray();
+    clearFrames();
+  };
+  let navigating = false;
   win.webContents.on("did-start-navigation", (details) => {
-    if (details.isMainFrame && !details.isSameDocument) deepLinks.markNotReady();
+    if (!details.isMainFrame || details.isSameDocument) return;
+    if (navigating) resetRenderer();
+    navigating = true;
   });
-  win.webContents.on("render-process-gone", () => deepLinks.markNotReady());
+  win.webContents.on("render-process-gone", resetRenderer);
   win.webContents.on("will-frame-navigate", (e) => {
     if (
       e.isMainFrame
         ? !matchesRenderer(e.url, RENDERER_URL)
-        : e.url !== "about:srcdoc" && !sandboxFrames.isAllowedNavigationUrl(e.url)
+        : e.url !== "about:srcdoc" &&
+          !(sandboxFrames.isAllowedNavigationUrl(e.url) && tokens.has(new URL(e.url).pathname.slice(1)))
     ) {
       e.preventDefault();
     }
@@ -2232,8 +2410,7 @@ function createWindow(): BrowserWindow {
     wc: WebContents | null | undefined,
     details?: { isMainFrame?: boolean; requestingUrl?: string },
   ): boolean => {
-    if (!wc || !mainWin || mainWin.isDestroyed?.()) return false;
-    if (wc !== mainWin.webContents || !renderers.has(wc)) return false;
+    if (!wc || wc.isDestroyed?.() || !renderers.has(wc)) return false;
     if (details?.isMainFrame === false) return false;
     if (!matchesRenderer(wc.mainFrame.url, RENDERER_URL)) return false;
     if (details?.requestingUrl && !matchesRendererRequestingUrl(details.requestingUrl)) return false;
@@ -2297,10 +2474,18 @@ function createWindow(): BrowserWindow {
           }
         }
         if (toAsk.length > 0) {
+          const generation = renderers.get(wc);
+          const frame = wc.mainFrame;
           void (async () => {
             for (const kind of toAsk) {
               const granted = await systemPreferences.askForMediaAccess(kind);
-              if (!granted) {
+              if (
+                !granted ||
+                quitting ||
+                generation !== renderers.get(wc) ||
+                !isTrustedMainRendererFrame(wc, details) ||
+                wc.mainFrame !== frame
+              ) {
                 cb(false);
                 return;
               }
@@ -2616,6 +2801,12 @@ if (gotSingleInstanceLock) {
   app.whenReady().then(async () => {
     await webAuthnReady;
     if (quitting) return;
+    if (process.platform === "darwin") {
+      nativeTheme.on("updated", () => {
+        const reduced = nativeTheme.prefersReducedTransparency;
+        for (const { win } of content.ordered()) windowMaterials.get(win)?.update(reduced);
+      });
+    }
     if (typeof protocol?.handle === "function") {
       try {
         protocol.handle(SANDBOX_FRAME_SCHEME, (request) => sandboxFrames.handleRequest(request));
@@ -2625,7 +2816,15 @@ if (gotSingleInstanceLock) {
     }
     // Create the main window first so Chromium starts loading the renderer immediately; defer heavy
     // OS/disk/subprocess startup onto the next tick so boot IPCs (`ramulus:host`, chrome) stay uncontended.
-    const initialWin = getMainWindow() ?? createWindow();
+    const restored = getMainWindow() ? [] : sessionStore().launch();
+    for (const record of restored.slice(1).reverse()) {
+      try {
+        createWindow(record, true);
+      } catch {
+        sessionStore().close(record);
+      }
+    }
+    const initialWin = restored.length ? createWindow(restored[0]) : (getMainWindow() ?? createWindow());
     if (!localPreview) updaterController.start();
     powerMonitor?.on("suspend", () => {
       desktopHangWatchdog?.suspend();
@@ -2729,6 +2928,11 @@ if (gotSingleInstanceLock) {
 
   app.on("before-quit", (event) => {
     if (updateQuitResolved) return;
+    if (!quitting && content.requestQuit()) {
+      event.preventDefault();
+      return;
+    }
+    savedSession?.flush();
     quitting = true;
     void desktopHangWatchdog?.stop();
     shutdown.abort();

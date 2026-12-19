@@ -145,7 +145,7 @@ it("keeps transfer effects and secrets in the owning profile", () => {
 it("routes ordinary links separately and preserves the opener only inside sandboxed profile windows", () => {
   const { guest, win, session } = setup();
   const owners = new WeakMap();
-  attachBrowserPage(
+  const canDetach = attachBrowserPage(
     guest as never,
     win as never,
     owners,
@@ -158,6 +158,7 @@ it("routes ordinary links separately and preserves the opener only inside sandbo
   expect(open({ url: "file:///example", disposition: "new-window" }).action).toBe("deny");
   expect(open({ url: "about:blank" }).action).toBe("allow");
   const details = { url: `${site}/auth`, disposition: "new-window" };
+  expect(canDetach()).toBe(true);
   const options = open(details);
   expect(options.action).toBe("allow");
   expect(options.overrideBrowserWindowOptions.webPreferences).toMatchObject({
@@ -176,12 +177,17 @@ it("routes ordinary links separately and preserves the opener only inside sandbo
     destroy: vi.fn(),
   });
   guest.emit("did-create-window", child, details);
+  expect(canDetach()).toBe(false);
   expect(child.setTitle).toHaveBeenCalledWith(site);
   expect(owners.get(page)).toBe(child);
   expect(open(details).action).toBe("deny");
   const e = { preventDefault: vi.fn() };
   page.emit("will-redirect", e, "file:///example");
   expect(e.preventDefault).toHaveBeenCalled();
+  child.emit("closed");
+  expect(canDetach()).toBe(true);
+  expect(owners.has(page)).toBe(false);
+  guest.emit("did-create-window", child, details);
   guest.emit("destroyed");
   expect(child.destroy).toHaveBeenCalled();
 });

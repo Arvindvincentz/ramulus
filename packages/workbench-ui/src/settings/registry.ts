@@ -2203,6 +2203,7 @@ export function searchSettings(query: string, ctx: SettingSearchContext): Settin
 
   if (!isVirtualKb) {
     for (const def of SHORTCUTS) {
+      if (def.id === "new-window" && ctx.platform !== "desktop") continue;
       const label = shortcutLabel(def, t);
       const chords = effectiveChords(def.id, shortcuts);
       const matches =

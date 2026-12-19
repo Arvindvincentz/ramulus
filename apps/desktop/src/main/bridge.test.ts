@@ -249,7 +249,8 @@ vi.mock("electron", () => ({
     dock: { setBadge: native.effects.setDockBadge, setIcon: vi.fn(), bounce: vi.fn() },
     quit: vi.fn(),
   },
-  BrowserWindow: class {
+  BrowserWindow: class BrowserWindow {
+    static workbench: typeof native.win;
     constructor(opts?: { title?: string }) {
       if (opts?.title === "Ramulus Quick Entry" || opts?.title === "Ramulus 快捷入口") {
         Object.assign(this, native.quickEntryWin);
@@ -258,16 +259,16 @@ vi.mock("electron", () => ({
       } else {
         native.createWindow(opts);
         native.win.isDestroyed.mockReturnValue(false);
-        Object.assign(this, native.win);
+        BrowserWindow.workbench = Object.assign(this, native.win);
       }
     }
     static fromWebContents(wc?: unknown) {
       if (wc === native.quickEntryWin.webContents) return native.quickEntryWin;
       if (wc === native.liveCapsuleWin.webContents) return native.liveCapsuleWin;
-      return native.win;
+      return BrowserWindow.workbench ?? native.win;
     }
     static getAllWindows() {
-      return [native.win];
+      return [BrowserWindow.workbench ?? native.win];
     }
   },
   ipcMain: {
@@ -907,6 +908,8 @@ describe("Desktop renderer bridge", () => {
       if (source === "detached frame") native.event.senderFrame = null;
       if (source === "destroyed window") native.win.isDestroyed.mockReturnValue(true);
       await expect(bridge.host()).rejects.toThrow("untrusted sender");
+      await expect(native.invoke("ramulus:windows", { type: "new" })).rejects.toThrow("untrusted sender");
+      await expect(native.invoke("ramulus:windows", { type: "permit-close" })).rejects.toThrow("untrusted sender");
       await expect(bridge.localHostStatus()).rejects.toThrow("untrusted sender");
       await expect(bridge.diagnoseLocalHost()).rejects.toThrow("untrusted sender");
       await expect(bridge.recoverLocalHost({ strategy: "reset_and_start" })).rejects.toThrow("untrusted sender");
@@ -1046,6 +1049,37 @@ describe("Desktop renderer bridge", () => {
     expect(native.effects.bootstrap).not.toHaveBeenCalled();
   });
 
+  it.runIf(process.platform === "darwin")("discards an OS media grant when the requesting page reloads", async () => {
+    const { systemPreferences } = await import("electron");
+    const prompt = vi.fn(async () => true);
+    Object.assign(systemPreferences, { askForMediaAccess: prompt });
+    try {
+      const request = native.win.webContents.session.setPermissionRequestHandler.mock.calls[0]?.[0] as (
+        contents: unknown,
+        permission: string,
+        callback: (allowed: boolean) => void,
+        details: unknown,
+      ) => void;
+      const ask = () =>
+        new Promise<boolean>((resolve) =>
+          request(native.win.webContents, "media", resolve, {
+            isMainFrame: true,
+            requestingUrl: entry,
+            mediaTypes: ["audio", "video"],
+          }),
+        );
+      const pending = ask();
+      const navigation = { isMainFrame: true, isSameDocument: false, url: entry, preventDefault: vi.fn() };
+      native.events.get("did-start-navigation")?.(navigation);
+      native.events.get("did-start-navigation")?.(navigation);
+      expect(await pending).toBe(false);
+      expect(prompt).toHaveBeenCalledExactlyOnceWith("microphone");
+      expect(await ask()).toBe(true);
+    } finally {
+      Reflect.deleteProperty(systemPreferences, "askForMediaAccess");
+    }
+  });
+
   it("scopes media/microphone and sanitized clipboard-write permissions strictly to the trusted main renderer frame", () => {
     const reqHandler = native.win.webContents.session.setPermissionRequestHandler.mock.calls[0]?.[0] as
       | ((wc: unknown, permission: string, cb: (allowed: boolean) => void, details?: unknown) => void)
@@ -1167,6 +1201,15 @@ describe("Desktop renderer bridge", () => {
     expect(ask(native.win.webContents, "clipboard-sanitized-write", { isMainFrame: true })).toBe(false);
     expect(checkHandler?.(native.win.webContents, "microphone", "", { isMainFrame: true })).toBe(false);
     expect(checkHandler?.(native.win.webContents, "clipboard-sanitized-write", "", { isMainFrame: true })).toBe(false);
+  });
+
+  it("arbitrates duplicate and late system alerts without suppressing another Host", async () => {
+    const alert = { title: "Agent", notificationId: "same", hostId: "first", updatedAt: 10 };
+    await expect(native.invoke("ramulus:notify", alert)).resolves.toBe(true);
+    await expect(native.invoke("ramulus:notify", alert)).resolves.toBe(false);
+    await expect(native.invoke("ramulus:notify", { ...alert, updatedAt: 11 })).resolves.toBe(true);
+    await expect(native.invoke("ramulus:notify", alert)).resolves.toBe(false);
+    await expect(native.invoke("ramulus:notify", { ...alert, hostId: "other" })).resolves.toBe(true);
   });
 
   it("supports desktop preferences, tray badge, screen capture, updater status, and diagnostics export", async () => {
@@ -1464,6 +1507,49 @@ describe("Desktop renderer bridge", () => {
     await expect(bridge.consumePendingDeepLinks()).resolves.toEqual([
       { url: "ramulus://companion/primary", companionId: "primary" },
     ]);
+  });
+
+  it("keeps an unconfirmed Live stop reachable across renderer loss until the scoped retry succeeds", async () => {
+    const capsule = native.liveCapsuleWin;
+    const stop = native.effects.computerEmergencyStop;
+    const sessionId = "live-lost";
+    stop.mockClear().mockRejectedValueOnce(new Error("offline"));
+    capsule.isVisible.mockReturnValue(true);
+    capsule.hide.mockClear();
+    await bridge.computerLive.showCapsule({ sessionId, status: "guide", liveRunId: "run-lost" });
+    const gone = native.events.get("render-process-gone");
+    expect(gone).toBeTypeOf("function");
+    gone?.({ url: "", isMainFrame: true, preventDefault: vi.fn() });
+    await vi.waitFor(() =>
+      expect(capsule.webContents.send).toHaveBeenCalledWith(
+        "ramulus:live-capsule-state",
+        expect.objectContaining({ state: expect.objectContaining({ sessionId, status: "unconfirmed" }) }),
+      ),
+    );
+    expect(stop).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledWith(
+      sessionId,
+      "live_capsule_emergency_stop",
+      expect.any(AbortSignal),
+      expect.any(String),
+    );
+    await bridge.computerLive.hideCapsule(sessionId);
+    expect(capsule.hide).not.toHaveBeenCalled();
+    await expect(bridge.computerLive.showCapsule({ sessionId: "different", status: "guide" })).rejects.toThrow(
+      "live_capsule_busy",
+    );
+    const event = { sender: capsule.webContents, senderFrame: capsule.webContents.mainFrame };
+    const retry = native.handlers.get("ramulus:live-capsule-action");
+    expect(retry?.(event, { kind: "emergency-stop", sessionId, liveRunId: "run-lost" })).toBe(true);
+    await vi.waitFor(() =>
+      expect(capsule.webContents.send).toHaveBeenCalledWith(
+        "ramulus:live-capsule-state",
+        expect.objectContaining({ state: expect.objectContaining({ sessionId, status: "stopped" }) }),
+      ),
+    );
+    expect(stop).toHaveBeenCalledTimes(2);
+    await bridge.computerLive.hideCapsule(sessionId);
+    capsule.isVisible.mockReturnValue(false);
   });
 
   it("stops only the visible capsule session if its owner is gone, and ignores a stale hide from another pane", async () => {

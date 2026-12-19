@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { OUTBOX_STORAGE_KEY, outboxStore } from "./outbox-store.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerRequest } from "../workbench/answer.ts";
+import { checkAnswerReceipt, OUTBOX_STORAGE_KEY, outboxStore } from "./outbox-store.ts";
 
 beforeEach(() => {
   localStorage.clear();
@@ -13,6 +14,77 @@ afterEach(() => {
 });
 
 describe("outboxStore (offline send queue)", () => {
+  it("allows a fresh answer only after a definitive rejection of the interrupted command", async () => {
+    const input = {
+      agentId: "agent-1",
+      requestId: "permission",
+      answer: { kind: "permission" as const, optionId: "deny" },
+    };
+    const command = vi.fn().mockRejectedValueOnce(Error("offline")).mockResolvedValue({ status: "accepted" });
+    const recoverReceipt = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "rejected", error: { code: "outcome_unknown" } })
+      .mockResolvedValueOnce({ status: "rejected", error: { code: "invalid_input" } });
+    const api = {
+      host: {
+        command,
+        recoverReceipt,
+        scopeForResource: () => ({ hostId: "host", dataEpoch: "epoch", grantId: "grant" }),
+        connectionForWorkspace: () => "live",
+      },
+      platform: { desktop: { windows: {} } },
+      t: (key: string) => key,
+      ui: { getState: () => ({ transferring: false }) },
+    } as unknown as Parameters<typeof answerRequest>[0];
+    const answer = () => outboxStore.getState().listAnswersForAgent(input.agentId)[0]!;
+    await answerRequest(api, input, "Permission", "first");
+    expect(await checkAnswerReceipt(api.host, answer(), "missing")).toBe(false);
+    await answerRequest(api, input, "Permission", "duplicate");
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(await checkAnswerReceipt(api.host, answer(), "missing")).toBe("rejected");
+    expect(answer()).toBeUndefined();
+    await answerRequest(api, input, "Permission", "fresh");
+    expect(command).toHaveBeenCalledTimes(2);
+    expect(command).toHaveBeenLastCalledWith("agent.answer", input, "fresh");
+  });
+  it("persists a desktop answer before sending and only checks that receipt after a disconnect", async () => {
+    const input = { agentId: "agent-1", requestId: "question-1", answer: { kind: "question" as const, answers: null } };
+    let persistedAtSend: unknown;
+    const command = vi.fn(async () => {
+      persistedAtSend = JSON.parse(localStorage.getItem(`${OUTBOX_STORAGE_KEY}.answers`)!)["agent-1"][0];
+      throw new Error("offline");
+    });
+    let grantId = "original";
+    const recoverReceipt = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ status: "accepted" });
+    const api = {
+      host: {
+        command,
+        recoverReceipt,
+        scopeForResource: () => ({ hostId: "host", dataEpoch: "epoch", grantId }),
+        connectionForWorkspace: () => "live",
+      },
+      platform: { desktop: { windows: {} } },
+      t: (key: string) => key,
+      ui: { getState: () => ({ transferring: false }) },
+    } as unknown as Parameters<typeof answerRequest>[0];
+    await answerRequest(api, input, "Question", "c-original");
+    expect(command).toHaveBeenCalledWith("agent.answer", input, "c-original");
+    expect(persistedAtSend).toMatchObject({ id: "c-original", status: "sending", receiptOnly: true });
+    outboxStore.getState().reloadFromStorage();
+    const answer = () => outboxStore.getState().listAnswersForAgent(input.agentId)[0]!;
+    expect(answer()).toMatchObject({ status: "queued", receiptOnly: true, ...input });
+    grantId = "replacement";
+    expect(await checkAnswerReceipt(api.host, answer(), "missing")).toBe(false);
+    expect(recoverReceipt).not.toHaveBeenCalled();
+    grantId = "original";
+    expect(await checkAnswerReceipt(api.host, answer(), "missing")).toBe(false);
+    expect(answer()).toMatchObject({ status: "failed", error: "missing" });
+    await answerRequest(api, input, "Question", "c-duplicate");
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(await checkAnswerReceipt(api.host, answer(), "missing")).toBe(true);
+    expect(recoverReceipt).toHaveBeenLastCalledWith({ type: "agent.answer", commandId: "c-original", ...input });
+    expect(answer()).toBeUndefined();
+  });
   it("enqueues idempotent messages per agent and persists them under ramulus.outbox.v1", () => {
     const first = outboxStore.getState().enqueue({
       agentId: "agent-1",
@@ -151,6 +223,7 @@ describe("outboxStore (offline send queue)", () => {
       requestId: "req-1",
       status: "queued",
       summaryLabel: "Reject",
+      receiptOnly: true,
     });
 
     outboxStore.getState().removeAnswer("agent-1", "c-ans-2");

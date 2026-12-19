@@ -53,6 +53,8 @@ import type {
   SystemPermissionsSnapshot,
   SystemPrivacyPane,
   WindowAppearance,
+  WindowEvent,
+  WindowIdentity,
   WorkbenchDesktopShellAdapter,
   WorkbenchNotificationPayload,
   WorkbenchSystemPermissionsAdapter,
@@ -312,6 +314,22 @@ const liveCapsuleBridge: RamulusLiveCapsuleBridge = {
   },
 };
 
+function windowIdentity(): WindowIdentity | undefined {
+  const prefix = "--ramulus-window=";
+  const raw = process.argv?.find((value) => value.startsWith(prefix))?.slice(prefix.length);
+  if (!raw) return;
+  try {
+    const identity = JSON.parse(raw);
+    if (
+      /^(initial|[a-f0-9-]{36})$/.test(identity.id) &&
+      ["workbench", "float"].includes(identity.kind) &&
+      typeof identity.compact === "boolean" &&
+      typeof identity.pinned === "boolean"
+    )
+      return identity;
+  } catch {}
+}
+const identity = windowIdentity();
 const bridge: RamulusDesktopBridge = {
   host: (authenticate = true) => ipcRenderer.invoke("ramulus:host", authenticate),
   localHostStatus: () => ipcRenderer.invoke("ramulus:local-host-status"),
@@ -467,6 +485,19 @@ const bridge: RamulusDesktopBridge = {
     return () => ipcRenderer.removeListener("ramulus:quick-entry-submit", handler);
   },
   desktop: {
+    ...(identity
+      ? {
+          windows: {
+            identity,
+            send: (action) => ipcRenderer.invoke("ramulus:windows", action),
+            listen: (listener) => {
+              const handler = (_event: Electron.IpcRendererEvent, event: WindowEvent) => listener(event);
+              ipcRenderer.on("ramulus:windows", handler);
+              return () => ipcRenderer.removeListener("ramulus:windows", handler);
+            },
+          },
+        }
+      : {}),
     getPreferences: () => ipcRenderer.invoke("ramulus:desktop-get-prefs"),
     setPreferences: (patch) => ipcRenderer.invoke("ramulus:desktop-set-prefs", patch),
     setBadgeCount: (count, opts) => ipcRenderer.invoke("ramulus:desktop-set-badge", count, opts),

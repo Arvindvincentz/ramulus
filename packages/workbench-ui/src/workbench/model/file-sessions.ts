@@ -21,6 +21,7 @@ export interface FileJumpRequest {
 }
 
 export interface FileSession {
+  snapshot?: boolean;
   ws: string;
   path: string;
   diskText: string;
@@ -57,6 +58,25 @@ const MAX_PENDING_PRELOAD_LINES = 64;
 const EMPTY_DIRTY_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
 
 const sessions = new Map<string, FileSession>();
+export function fileWindowState(key: string, copy = false) {
+  const session = sessions.get(key);
+  if (session?.saving) throw Error("Save in progress");
+  return {
+    session:
+      session && (session.dirty || session.snapshot)
+        ? { ...session, ...(copy ? { locked: true, snapshot: true, dirty: false } : {}) }
+        : undefined,
+    view: viewStates.get(key),
+    mode: viewModes.get(key),
+  };
+}
+
+export function restoreFileWindowState(key: string, state: ReturnType<typeof fileWindowState>) {
+  if (state.view) viewStates.set(key, state.view);
+  if (state.mode) viewModes.set(key, state.mode);
+  if (state.session) setSession(key, state.session);
+  emitKey(key, true);
+}
 const viewModes = new Map<string, FileViewMode>();
 const viewStates = new Map<string, FileViewState>();
 const keyListeners = new Map<string, Set<() => void>>();
@@ -119,7 +139,7 @@ function subscribeKey(map: Map<string, Set<() => void>>, key: string, listener: 
   };
 }
 
-function subscribeDirty(listener: () => void) {
+export function subscribeDirty(listener: () => void) {
   dirtyListeners.add(listener);
   return () => {
     dirtyListeners.delete(listener);
@@ -136,12 +156,12 @@ function setSession(key: string, session: FileSession) {
 function evictCleanOverflow() {
   let cleanCount = 0;
   for (const s of sessions.values()) {
-    if (!s.dirty && !s.saving) cleanCount++;
+    if (!s.dirty && !s.saving && !s.snapshot) cleanCount++;
   }
   if (cleanCount <= MAX_CLEAN_SESSIONS) return;
   for (const [k, s] of sessions) {
     if (cleanCount <= MAX_CLEAN_SESSIONS) break;
-    if (s.dirty || s.saving) continue;
+    if (s.dirty || s.saving || s.snapshot) continue;
     sessions.delete(k);
     cleanCount--;
   }
@@ -263,6 +283,18 @@ export function dirtyFileKeysOf(keys: readonly string[]): string[] {
   return keys.filter((key) => !!sessions.get(key)?.dirty);
 }
 
+export function windowFileWorkspaces() {
+  const workspaces = new Set<string>();
+  for (const file of sessions.values()) {
+    if (file.dirty || file.snapshot) workspaces.add(file.ws);
+  }
+  return workspaces;
+}
+
+export function releaseClosedSnapshots(keys: ReadonlySet<string>) {
+  for (const [key, file] of sessions) if (file.snapshot && !keys.has(key)) clearFileSession(key);
+}
+
 /** Returns true when any open workspace file editor currently holds unsaved in-memory edits. */
 export function hasAnyDirtyFileSession(): boolean {
   for (const session of sessions.values()) {
@@ -281,6 +313,7 @@ export function hydrateFileSession(ws: string, content: FileContent): FileSessio
   const key = fileKey(ws, normPath);
   const existing = sessions.get(key);
   if (existing) {
+    if (existing.snapshot) return existing;
     if (existing.dirty) {
       const changedOnDisk = existing.diskVersion !== content.version;
       const next: FileSession = {
@@ -341,6 +374,7 @@ export function reloadFileSession(ws: string, content: FileContent): FileSession
   const normPath = normalizeSessionPath(content.path);
   const key = fileKey(ws, normPath);
   const existing = sessions.get(key);
+  if (existing?.snapshot) return existing;
   const wasDirty = !!existing?.dirty;
   const next: FileSession = {
     ws,
@@ -367,7 +401,7 @@ export function reloadFileSession(ws: string, content: FileContent): FileSession
 export function setFileDraft(ws: string, path: string, text: string, options?: { syncEditor?: boolean }) {
   const key = fileKey(ws, path);
   const existing = sessions.get(key);
-  if (!existing) return;
+  if (!existing || existing.snapshot) return;
   if (existing.draftText === text && !options?.syncEditor) return;
   const nextDirty = text !== existing.diskText;
   const dirtyChanged = nextDirty !== existing.dirty;
@@ -385,7 +419,7 @@ export function setFileDraft(ws: string, path: string, text: string, options?: {
 export function discardFileDraft(ws: string, path: string) {
   const key = fileKey(ws, path);
   const existing = sessions.get(key);
-  if (!existing) return;
+  if (!existing || existing.snapshot) return;
   const wasDirty = existing.dirty;
   const next: FileSession = {
     ...existing,
@@ -402,7 +436,7 @@ export function discardFileDraft(ws: string, path: string) {
 export function toggleFileLock(ws: string, path: string) {
   const key = fileKey(ws, path);
   const existing = sessions.get(key);
-  if (!existing) return;
+  if (!existing || existing.snapshot) return;
   setSession(key, { ...existing, locked: !existing.locked });
   emitKey(key, false);
 }
@@ -484,7 +518,7 @@ export async function saveFileSession(
 ): Promise<{ ok: true; content: FileContent } | { ok: false; conflict: boolean; error: string }> {
   const key = fileKey(ws, path);
   const current = sessions.get(key);
-  if (!current) return { ok: false, conflict: false, error: "File session unavailable" };
+  if (!current || current.snapshot) return { ok: false, conflict: false, error: "File session unavailable" };
   if (current.saving) return { ok: false, conflict: false, error: "Save already in progress" };
 
   const textToSave = current.draftText;
@@ -597,7 +631,7 @@ export function describeDirtyFileKey(key: string): string {
 }
 
 /** Clears all cached file sessions, view modes and preload line requests (e.g. on Host scope purge/switch). */
-export function clearFileSessions() {
+export function clearFileSessions(options?: { preserveWindowEdits: boolean }) {
   if (
     sessions.size === 0 &&
     viewModes.size === 0 &&
@@ -614,9 +648,12 @@ export function clearFileSessions() {
       break;
     }
   }
-  sessions.clear();
-  viewModes.clear();
-  viewStates.clear();
+  for (const [key, session] of sessions) {
+    if (options?.preserveWindowEdits && (session.dirty || session.snapshot)) continue;
+    sessions.delete(key);
+  }
+  for (const key of viewModes.keys()) if (!sessions.has(key)) viewModes.delete(key);
+  for (const key of viewStates.keys()) if (!sessions.has(key)) viewStates.delete(key);
   pendingLinesBeforeLoad.clear();
   dirtyCache.clear();
   emitAll(hadDirty);

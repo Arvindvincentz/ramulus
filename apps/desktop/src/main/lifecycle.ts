@@ -7,6 +7,7 @@ interface LifecycleLogger {
 }
 
 export interface RendererLifecycleOptions {
+  reveal?: () => void;
   devUrl: URL | null;
   rendererFile: string;
   isQuitting: () => boolean;
@@ -96,7 +97,8 @@ export function attachRendererLifecycle(
       clearTimeout(revealTimer);
       revealTimer = undefined;
     }
-    if (typeof win.show === "function") win.show();
+    if (options.reveal) options.reveal();
+    else if (typeof win.show === "function") win.show();
   }
 
   function load(): void {

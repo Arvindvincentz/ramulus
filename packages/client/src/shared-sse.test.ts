@@ -1,10 +1,11 @@
 import type { HostEvent } from "@ramulus/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   createSharedSseSession,
   type SharedSseChannel,
   type SharedSseEnvironment,
   type SharedSseLockManager,
+  scopedStreamKey,
 } from "./shared-sse.ts";
 
 /** Deterministic in-memory BroadcastChannel + Web Locks bus simulating multi-tab browser behavior. */
@@ -101,6 +102,78 @@ function createMockSharedSseBus(): SharedSseEnvironment {
 }
 
 describe("createSharedSseSession (multi-tab shared SSE)", () => {
+  it("shares one stream across repeated 1/2/4-window cycles and isolates another grant", async () => {
+    const env = createMockSharedSseBus();
+    const opens: string[] = [];
+    const active = new Set<string>();
+    function openWindow(focus: string, grantId = "owner") {
+      const controller = new AbortController();
+      const session = createSharedSseSession<HostEvent>({
+        key: scopedStreamKey("directory:local", { hostId: "host", dataEpoch: "epoch", grantId }),
+        signal: controller.signal,
+        since: 0,
+        initialFocus: [focus],
+        env,
+        async *openDirect(_since, signal, onOpen) {
+          opens.push(grantId);
+          active.add(grantId);
+          onOpen?.({ instanceId: "host" });
+          try {
+            yield { seq: 1, type: "host.cursor" } as const;
+            if (grantId === "other") yield { seq: 2, type: "host.cursor" } as const;
+            if (!signal.aborted)
+              await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+          } finally {
+            active.delete(grantId);
+          }
+        },
+      })!;
+      const events: HostEvent[] = [];
+      const done = (async () => {
+        for await (const event of session.stream) events.push(event);
+      })();
+      return {
+        session,
+        events,
+        close: () => {
+          controller.abort();
+          return done;
+        },
+      };
+    }
+    const primary = openWindow("a");
+    const other = openWindow("private", "other");
+    await vi.waitFor(() => expect(active.size).toBe(2));
+    for (const count of [2, 4, 2, 4]) {
+      const peers = Array.from({ length: count - 1 }, (_, index) => openWindow(`b${index}`));
+      await vi.waitFor(() => expect(primary.session.getEffectiveFocus()).toHaveLength(count));
+      for (const peer of peers) expect(peer.events.map((event) => event.seq)).toEqual([1]);
+      expect(other.events.map((event) => event.seq)).toEqual([1, 2]);
+      expect(other.session.getEffectiveFocus()).toEqual(["private"]);
+      expect(opens).toEqual(["owner", "other"]);
+      await Promise.all(peers.map((peer) => peer.close()));
+      await vi.waitFor(() => expect(primary.session.getEffectiveFocus()).toEqual(["a"]));
+    }
+    await Promise.all([primary.close(), other.close()]);
+    expect(active.size).toBe(0);
+  });
+
+  it("separates streams by directory, Host, data epoch and grant, including local access", () => {
+    const local = { hostId: "host-a", dataEpoch: "epoch-1" };
+    const key = scopedStreamKey("directory:local", local);
+    expect(scopedStreamKey("directory:local", { ...local, grantId: null })).toBe(key);
+    const keys = [
+      key,
+      scopedStreamKey("other", local),
+      scopedStreamKey("directory:local", { ...local, hostId: "host-b" }),
+      scopedStreamKey("directory:local", { ...local, dataEpoch: "epoch-2" }),
+      scopedStreamKey("directory:local", { ...local, grantId: "local" }),
+      scopedStreamKey("directory:local", { ...local, grantId: "grant-a" }),
+      scopedStreamKey("directory:local", { ...local, grantId: "grant-b" }),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
   it("elects 1 Leader, fans out events/heartbeats, unions focus lists, and seamlessly fails over on Leader close", async () => {
     const env = createMockSharedSseBus();
     const directOpens: Array<{ since: number; focus: readonly string[] | null | undefined }> = [];

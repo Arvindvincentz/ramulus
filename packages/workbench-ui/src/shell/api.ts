@@ -914,6 +914,16 @@ export function createShellApi(o: {
       const sc = scope(s, closedDest);
       const id = paneId ?? paneOfKey(group(s, closedDest), key)?.id;
       if (!id) return;
+      const windows = api.platform.desktop?.windows;
+      if (
+        !closeOpts?.silent &&
+        windows?.identity.kind === "float" &&
+        allKeys(group(s)).length === 1 &&
+        findPane(group(s), id)?.tabs.includes(key)
+      ) {
+        void windows.send({ type: "close" });
+        return;
+      }
       const run = () => {
         let stashedWs: string | null = null;
         let replacedByFill = false;
@@ -1100,6 +1110,11 @@ export function createShellApi(o: {
     },
     closeGroup(paneId) {
       const s = get();
+      const windows = api.platform.desktop?.windows;
+      if (windows?.identity.kind === "float" && group(s).root.id === paneId) {
+        void windows.send({ type: "close" });
+        return;
+      }
       const closedDest = s.dest;
       const sc = scope(s, closedDest);
       const isMobileNow = currentFormTier(undefined, api) === "mobile";

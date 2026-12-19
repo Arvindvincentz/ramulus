@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+`createHostDirectoryStore` can share event streams across same-origin windows with `sharedSse`. Desktop enables it for local and paired Hosts. The channel and Web Lock are scoped to the stream key, Host identity, data epoch and grant. A window with no resolved scope uses its own stream. The elected window combines focus lists and forwards events. Other windows can take over after it closes. Snapshots, command receipts and drafts remain local to each client.
+
 `NativeSyncStatus.supportsAssignment` advertises atomic `library.assign` support. Older Hosts accept individual `library.target` commands. Both update the local projection and reconcile through command receipts. Package installs can submit `initialTargets` for inspected new Skills and Profiles when the probe advertises support. Updates retain their targets.
 
 For a manual project write, call `libraryAgentFilesPreviewBlock` with the workspace, file and executor. Submit the returned version to `libraryAgentFilesWriteBlock`. On HTTP 409, reload the preview for another review. A Host without the preview endpoint requires an upgrade for this workflow.

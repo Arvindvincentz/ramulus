@@ -79,6 +79,7 @@ describe("Agent archive UX across Mobile H5, tabs, and conversation window", () 
     const running = sampleRunningAgent();
     const idle: Agent = { ...running, id: "a-idle", state: "idle" };
     const fakeApi = {
+      platform: webPlatform(),
       t: i18n.t,
       host: {
         getState: () => ({
@@ -95,6 +96,7 @@ describe("Agent archive UX across Mobile H5, tabs, and conversation window", () 
     } as unknown as Parameters<typeof agentMenuItems>[0];
 
     const runningItems = agentMenuItems(fakeApi, running);
+    expect(runningItems.some((item) => item.label === i18n.t("window.open"))).toBe(false);
     const archiveIdx = runningItems.findIndex((it) => it.label === i18n.t("agent.archive"));
     const exportChat = runningItems.find((it) => it.label === i18n.t("agent.menu.exportCopy"));
     expect(runningItems.some((it) => it.label === i18n.t("agent.stop"))).toBe(false);

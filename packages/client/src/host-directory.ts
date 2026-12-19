@@ -684,7 +684,6 @@ export function createHostDirectoryStore(
     saveTree?: (binding: RemoteHostBinding, cached: CachedHostTree | undefined) => void;
     remoteOnly?: boolean;
     beforeRemoteCommand?: (review: RemoteCommandReview) => void | Promise<void>;
-    /** Share one SSE connection per remote Host across same-origin Web/H5 browser tabs via Web Locks + BroadcastChannel. */
     sharedSse?: boolean;
   } = {},
 ): HostStore & { directory: HostDirectory } {
@@ -801,6 +800,7 @@ export function createHostDirectoryStore(
         observedCompanionWindows.has(scoped(sourceId(local.store.getState()) ?? "local", id)),
       cache,
       ...(remoteOnly ? { treeCacheKey: null } : {}),
+      ...(options.sharedSse && !remoteOnly ? { sharedSseKey: "directory:local" } : {}),
       getProfile: () => {
         localProfile = detectStreamProfile(localDirectRouteKind, localClient.observedRttMs?.() ?? null, localProfile, {
           loopback: localLoopback,

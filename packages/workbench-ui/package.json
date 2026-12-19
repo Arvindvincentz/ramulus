@@ -10,6 +10,7 @@
     "./styles.css": "./src/styles/index.css",
     "./studio-region": "./src/studio/region-geometry.ts",
     "./tray-icons": "./src/tray-icons.ts",
+    "./windows": "./src/windows.ts",
     "./vite-boot": "./src/vite-boot-plugin.ts",
     "./vite-build-limit": "./src/vite-build-limit.ts",
     "./vite-perf": "./src/vite-perf-plugin.ts"

@@ -128,6 +128,7 @@ import {
   SharedSseCatchupError,
   type SharedSseEnvironment,
   type SharedSseSession,
+  scopedStreamKey,
 } from "./shared-sse.ts";
 import {
   createWorkspaceFileIndex,
@@ -5634,20 +5635,22 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               if (!streamAttempt.signal.aborted) recordDecodeIssues(issues);
             },
           };
-          const sharedSession = options.sharedSseKey
-            ? createSharedSseSession({
-                key: options.sharedSseKey,
-                since: state.seq,
-                signal: streamAttempt.signal,
-                initialFocus,
-                openDirect: (since, sig, openCb, opts) => client.observe(since, sig, openCb, opts),
-                onOpen: onStreamOpen,
-                observeOpts,
-                silenceTimeoutMs: client.getRouteKind?.() === "relay" ? 160_000 : 50_000,
-                onLeaderFocusChange: () => syncFocus(),
-                ...(options.sharedSseEnv ? { env: options.sharedSseEnv } : {}),
-              })
-            : null;
+          const streamScope = currentScope();
+          const sharedSession =
+            options.sharedSseKey && streamScope
+              ? createSharedSseSession({
+                  key: scopedStreamKey(options.sharedSseKey, streamScope),
+                  since: state.seq,
+                  signal: streamAttempt.signal,
+                  initialFocus,
+                  openDirect: (since, sig, openCb, opts) => client.observe(since, sig, openCb, opts),
+                  onOpen: onStreamOpen,
+                  observeOpts,
+                  silenceTimeoutMs: client.getRouteKind?.() === "relay" ? 160_000 : 50_000,
+                  onLeaderFocusChange: () => syncFocus(),
+                  ...(options.sharedSseEnv ? { env: options.sharedSseEnv } : {}),
+                })
+              : null;
           activeSharedSse = sharedSession;
           const stream = sharedSession
             ? sharedSession.stream

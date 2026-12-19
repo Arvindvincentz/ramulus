@@ -1,6 +1,5 @@
 // Persisted Desktop window geometry with multi-display visibility validation.
 import { readFileSync } from "node:fs";
-import { rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export interface SavedWindowBounds {
@@ -60,32 +59,8 @@ export function sanitizeWindowBounds(raw: unknown, displays: readonly RectLike[]
 export function loadSavedWindowBounds(desktopData: string, displays: readonly RectLike[]): SavedWindowBounds {
   try {
     const raw = readFileSync(join(desktopData, "window-bounds.json"), "utf8");
-    const sanitized = sanitizeWindowBounds(JSON.parse(raw), displays);
-    lastWrittenBoundsJson = JSON.stringify(sanitized);
-    return sanitized;
+    return sanitizeWindowBounds(JSON.parse(raw), displays);
   } catch {
     return { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT };
   }
-}
-
-let pendingBoundsWrite: Promise<void> = Promise.resolve();
-let lastWrittenBoundsJson: string | null = null;
-
-export function saveWindowBounds(desktopData: string, bounds: SavedWindowBounds): Promise<void> {
-  const json = JSON.stringify(bounds);
-  if (json === lastWrittenBoundsJson) return pendingBoundsWrite;
-  lastWrittenBoundsJson = json;
-  const target = join(desktopData, "window-bounds.json");
-  const tmp = join(desktopData, `window-bounds.${process.pid}.${Date.now()}.tmp`);
-  pendingBoundsWrite = pendingBoundsWrite
-    .then(async () => {
-      try {
-        await writeFile(tmp, json, { mode: 0o600 });
-        await rename(tmp, target);
-      } catch {
-        await unlink(tmp).catch(() => {});
-      }
-    })
-    .catch(() => {});
-  return pendingBoundsWrite;
 }

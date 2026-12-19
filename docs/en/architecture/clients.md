@@ -19,6 +19,12 @@ For Ramulus Computer sessions, all four graphical surfaces share one SDK and ren
 - **`ComputerSessionClient` (`packages/client/src/computer-client.ts`)**: auto-negotiates the lowest-latency stream transport per connection route — **Path A** Loopback Binary WebSocket (via single-use `stream-ticket`) + WebCodecs, **Path B** LAN/Tailscale WebRTC (`playoutDelayHint = 0` video track + reliable `"control"` / unreliable `"telemetry"` DataChannels with 2s fallback to Binary WS), and **Path C** Relay ABR HTTP streaming (`GET .../stream-http` + `POST .../control` over `RelayHttpChannel`) — and reconnects transparently with IDR recovery.
 - **`<ComputerCanvas>` & `<GestureCursorEngine>` (`packages/workbench-ui/src/computer/`)**: render WebCodecs/WebRTC/lossless frames and drive Desktop direct input alongside Mobile Touchpad/Direct/Pan-Zoom gesture ballistics, cursor morphing, loupe, floating gesture dock, and sticky modifiers. See [Ramulus Computer Control](computer-control.md).
 
+## Desktop content windows
+
+One Electron main process manages full workbenches and floating content windows. A stable ID identifies a window across restarts. The current trusted main frame identifies an IPC caller. The registry tracks readiness, recent focus, navigation targets and transfers independently of tray, capture and login windows. A versioned local manifest stores geometry, restoration policy and recent windows with a previous snapshot for recovery. It excludes conversation text and credentials.
+
+Each renderer uses the Client SDK and its own local view state. Transfer messages carry short-lived identifiers. The renderer checks Host identity, data epoch and grant before accepting a move. Local ownership changes never create an Agent, start another terminal or imply that a Host command succeeded. See [Desktop usage](../../../apps/desktop/README.md#multiple-windows) and [Workbench state](../../../packages/workbench-ui/README.md#desktop-window-state).
+
 ## Desktop and CLI Host connections
 
 Desktop keeps separate authorized connections and projections for the local service and paired Hosts. Workspaces, Agents and Plans keep their originating Host as the action target. A disconnected source keeps its authorized cached tree and local drafts while the other connections continue. Desktop protects device credentials, registration recovery and the light tree with the system credential store. The local service controller remains available when the local Host API is stopped.

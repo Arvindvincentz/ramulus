@@ -1374,6 +1374,9 @@ export function agentMenuItems(
 
   return [
     ...(openBesideItem ? [openBesideItem] : []),
+    ...(api.platform.desktop?.windows && isSidebar
+      ? [{ label: t("window.open"), run: () => moveView(api, { key: agentKey(a.id), ws: a.workspaceId, copy: true }) }]
+      : []),
     ...(parentItem ? [parentItem] : []),
     pinItem,
     renameItem,
@@ -1573,6 +1576,14 @@ export function workspaceMenuItems(api: ShellApi, w: Workspace): MenuItem[] {
   ]);
 
   return [
+    ...(api.platform.desktop?.windows
+      ? [
+          {
+            label: t("window.open"),
+            run: () => void api.platform.desktop?.windows?.send({ type: "new", workspace: w.id }),
+          },
+        ]
+      : []),
     {
       label: t("wb.newAgent"),
       icon: "newChat",
@@ -1788,6 +1799,14 @@ export function projectMenuItems(api: ShellApi, p: Project, memberProjects?: rea
       )
       .find(Boolean) || false;
   return [
+    ...(api.platform.desktop?.windows
+      ? [
+          {
+            label: t("window.open"),
+            run: () => void api.platform.desktop?.windows?.send({ type: "new", project: p.id }),
+          },
+        ]
+      : []),
     {
       label: t("project.addWorkspace"),
       icon: "plus",
@@ -1856,6 +1875,8 @@ export function projectMenuItems(api: ShellApi, p: Project, memberProjects?: rea
       : []),
   ];
 }
+
+import { moveView } from "../shell/desktop-windows.tsx";
 
 function resolveTerminalRecord(
   api: ShellApi,

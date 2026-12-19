@@ -47,7 +47,7 @@ import { useFormTier, useShell, useStageSplitCapability, useTabHidden } from "..
 import { isTouchContextMenu, triggerHaptic } from "../shell/environment.ts";
 import { draftBlobStore } from "../state/draft-store.ts";
 import { panes } from "../state/layout.ts";
-import { outboxStore } from "../state/outbox-store.ts";
+import { answerScope, outboxStore } from "../state/outbox-store.ts";
 import { primaryChord, resolveShortcutEvent } from "../state/shortcuts.ts";
 import { composerOf, newId, useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
@@ -69,6 +69,7 @@ import {
   willUseNativeFork,
   writeClipboardText,
 } from "./actions.tsx";
+import { answerRequest } from "./answer.ts";
 import { Composer, configureOutcomeFromCommand, type SendRequest } from "./Composer.tsx";
 import { formatCompactToast } from "./ContextRing.tsx";
 import {
@@ -3081,11 +3082,15 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               item.options.find((o) => o.kind === "allow_once") ??
               item.options[0];
             if (allowOpt) {
-              const ans = await runCommand(api.host, "agent.answer", {
-                agentId,
-                requestId: item.requestId,
-                answer: { kind: "permission", optionId: allowOpt.id },
-              });
+              const ans = await answerRequest(
+                api,
+                {
+                  agentId,
+                  requestId: item.requestId,
+                  answer: { kind: "permission", optionId: allowOpt.id },
+                },
+                allowOpt.label,
+              );
               const ansErr = ans.error;
               if (ansErr) {
                 setReqErr((e) => ({ ...e, [item.requestId]: ansErr }));
@@ -3225,8 +3230,10 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               if (!canQueueAnswer) return;
               const summaryLabel = item.options.find((o) => o.id === optionId)?.label ?? optionId;
               const answerPayload = { kind: "permission" as const, optionId };
+              const scopeKey = answerScope(api.host, agentId);
               if (!liveRef.current || (typeof navigator !== "undefined" && navigator.onLine === false)) {
                 outboxStore.getState().enqueueAnswer({
+                  scopeKey,
                   agentId,
                   requestId: item.requestId,
                   answer: answerPayload,
@@ -3237,14 +3244,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               }
               const commandId = newCommandId();
               setBusyReq((s) => new Set(s).add(item.requestId));
-              void runCommand(
-                api.host,
-                "agent.answer",
+              void answerRequest(
+                api,
                 {
                   agentId,
                   requestId: item.requestId,
                   answer: answerPayload,
                 },
+                summaryLabel,
                 commandId,
               ).then((r) => {
                 setBusyReq((s) => {
@@ -3252,9 +3259,11 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                   n.delete(item.requestId);
                   return n;
                 });
-                if (r.receipt === null && r.error) {
+                if (!api.platform.desktop?.windows && r.receipt === null && r.error) {
                   // Preserve approval across transient Relay/network drops with the same idempotent commandId.
                   outboxStore.getState().enqueueAnswer({
+                    scopeKey,
+                    receiptOnly: true,
                     id: commandId,
                     agentId,
                     requestId: item.requestId,
@@ -3447,19 +3456,27 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               }
             },
             answerChildPermission: async (childAgentId, requestId, optionId) => {
-              const r = await runCommand(api.host, "agent.answer", {
-                agentId: childAgentId,
-                requestId,
-                answer: { kind: "permission", optionId },
-              });
+              const r = await answerRequest(
+                api,
+                {
+                  agentId: childAgentId,
+                  requestId,
+                  answer: { kind: "permission", optionId },
+                },
+                optionId,
+              );
               if (r.error) api.overlays.toast(r.error, { kind: "err" });
             },
             answerChildQuestion: async (childAgentId, requestId, answers) => {
-              const r = await runCommand(api.host, "agent.answer", {
-                agentId: childAgentId,
-                requestId,
-                answer: { kind: "question", answers },
-              });
+              const r = await answerRequest(
+                api,
+                {
+                  agentId: childAgentId,
+                  requestId,
+                  answer: { kind: "question", answers },
+                },
+                t("question.title"),
+              );
               if (r.error) api.overlays.toast(r.error, { kind: "err" });
             },
             trustBootstrap: async (targetWsId, setupCommand, checksum) => {
@@ -4651,18 +4668,22 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
 
   const onAnswer = useCallback(
     async (item: ItemOf<"question">, answers: Record<string, string[]> | null) => {
-      const result = await runCommand(api.host, "agent.answer", {
-        agentId,
-        requestId: item.requestId,
-        answer: { kind: "question", answers },
-      });
+      const result = await answerRequest(
+        api,
+        {
+          agentId,
+          requestId: item.requestId,
+          answer: { kind: "question", answers },
+        },
+        api.t("question.title"),
+      );
       // An unconfirmed delivery closes its dock, so the error must survive unmount.
       if (result.error && (result.transportUnknown || result.receipt?.error?.code === "outcome_unknown")) {
         api.overlays.toast(result.error, { kind: "err" });
       }
       return result.error;
     },
-    [agentId, api.host, api.overlays],
+    [agentId, api],
   );
 
   const historyNotice = convReady

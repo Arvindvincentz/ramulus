@@ -1,0 +1,141 @@
+import type { DropTarget } from "./state/layout.ts";
+
+export const sharedWindowKey = "ramulus.desktop.shared.v1";
+export const legacyWindowKey = "ramulus.workbench.v1";
+export function windowStorageKey(id?: string) {
+  return !id || id === "initial" ? legacyWindowKey : `ramulus.window.v1.${id}`;
+}
+export function outboxKey(key: string) {
+  return key === legacyWindowKey ? "ramulus.outbox.v1" : `ramulus.outbox.v1:${key}`;
+}
+const localFields = new Set([
+  "glass",
+  "darkGlass",
+  "stageGlass",
+  "darkStageGlass",
+  "zoom",
+  "stageScale",
+  "textScale",
+  "cornerFit",
+  "fontSmoothing",
+  "openMode",
+  "webLinks",
+  "tabRows",
+]);
+export function sharedPrefs(prefs: object) {
+  const shared = Object.fromEntries(Object.entries(prefs).filter(([key]) => !localFields.has(key)));
+  if (shared.rail) {
+    shared.rail = { ...shared.rail };
+    delete shared.rail.visible;
+    delete shared.rail.showGuide;
+  }
+  return shared;
+}
+
+export type WindowRestore = "all" | "last" | "empty";
+export interface WindowIdentity {
+  id: string;
+  kind: "workbench" | "float";
+  parent?: string;
+  compact: boolean;
+  pinned: boolean;
+}
+
+export interface WindowTab {
+  key: string;
+  resource?: string;
+  scope: string;
+  pane: string;
+  title: string;
+  context?: string;
+  workspace?: string;
+  host?: string;
+  visible: boolean;
+}
+
+export interface WindowSummary {
+  title: string;
+  newWindowChord?: string | null;
+  tabs: WindowTab[];
+  workspace?: string;
+  workspaceHost?: string;
+  protected: boolean;
+}
+
+export type WindowAction =
+  | { type: "new"; workspace?: string; project?: string }
+  | { type: "focus"; id: string; tab?: WindowTab }
+  | { type: "close" | "reopen" | "ready" | "suspend" }
+  | { type: "list"; point?: WindowPoint }
+  | { type: "configure"; compact?: boolean; pinned?: boolean; restore?: WindowRestore }
+  | { type: "report"; summary: WindowSummary; roots?: { workspace: string; path: string }[] }
+  | {
+      type: "offer";
+      token: string;
+      target: "float" | "return" | "drop" | "window";
+      id?: string;
+      point?: WindowPoint;
+      placement?: WindowPlacement;
+      browsers?: string[];
+    }
+  | { type: "stop-capture" }
+  | { type: "hover"; point?: WindowPoint }
+  | { type: "prepared" | "commit" | "done" | "abort"; token: string }
+  | { type: "referenced"; token: string }
+  | { type: "permit-close" }
+  | { type: "can-quit"; allow: boolean };
+
+export interface WindowPoint {
+  x: number;
+  y: number;
+}
+
+export interface WindowPlacement {
+  scope: string;
+  drop: DropTarget;
+}
+
+export interface WindowList {
+  dropTarget?: string;
+  windows: (WindowIdentity & WindowSummary)[];
+  restore: WindowRestore;
+  recent: boolean;
+}
+
+export type WindowEvent =
+  | { type: "destination"; token: string; title: string }
+  | { type: "focus"; tab: WindowTab }
+  | { type: "open"; workspace?: string; project?: string }
+  | { type: "hover"; point?: WindowPoint }
+  | { type: "offer"; token: string; point?: WindowPoint; placement?: WindowPlacement; created?: boolean }
+  | { type: "prepared" | "commit" | "done" | "abort"; token: string }
+  | { type: "close" | "quit" | "return" | "changed" | "capture" | "unsaved" };
+
+export interface DesktopWindows {
+  identity: WindowIdentity;
+  send(action: WindowAction): Promise<WindowList | undefined>;
+  listen(listener: (event: WindowEvent) => void): () => void;
+}
+
+export interface WindowDropEvent {
+  point?: WindowPoint;
+  target?: DropTarget;
+}
+
+export function collectWindowBlobKeys(storage: Storage, keys: Set<string>) {
+  try {
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (!key || !/^ramulus\.(?:workbench\.v1|window\.v1\.|transfer\.v1\.|outbox\.v1)/.test(key)) continue;
+      const value = storage.getItem(key);
+      if (value?.includes('"blobKey"'))
+        JSON.parse(value, (field, item: unknown) => {
+          if (field === "blobKey" && typeof item === "string") keys.add(item);
+          return item;
+        });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}

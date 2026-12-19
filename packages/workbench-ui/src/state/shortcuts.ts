@@ -13,6 +13,7 @@ export type ShortcutPresetId = "ramulus" | "web-safe" | "vscode";
 export type ShortcutId =
   // Tabs & window groups
   | "new-agent"
+  | "new-window"
   | "new-terminal"
   | "new-browser"
   | "close-tab"
@@ -141,6 +142,7 @@ export const SHORTCUT_SCOPE_LABEL: Readonly<Record<ShortcutScope, MessageKey>> =
 export const SHORTCUTS: readonly ShortcutDef[] = [
   // Tabs & window groups
   { id: "new-agent", group: "tabs", scope: "tabs", label: "keys.newAgent", defaults: ["⌘T"] },
+  { id: "new-window", group: "tabs", scope: "global", label: "window.new", defaults: ["⌘N"] },
   { id: "new-terminal", group: "tabs", scope: "tabs", label: "keys.newTerminal", defaults: ["⇧⌘T"] },
   { id: "new-browser", group: "tabs", scope: "tabs", label: "keys.newBrowser", defaults: ["⌥⌘/"] },
   { id: "close-tab", group: "tabs", scope: "tabs", label: "keys.closeTab", defaults: ["⌘W"] },

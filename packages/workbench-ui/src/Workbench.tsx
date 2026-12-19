@@ -70,8 +70,15 @@ import { Shell } from "./shell/Shell.tsx";
 import type { DestDef } from "./shell/types.ts";
 import { type DraftMaterial, draftBlobStore } from "./state/draft-store.ts";
 import { ensureBundledFontsLoaded } from "./state/font-loader.ts";
-import { activeKey } from "./state/layout.ts";
-import { OUTBOX_STORAGE_KEY, outboxStore, setOutboxStorageKey, useAllOutboxAnswers } from "./state/outbox-store.ts";
+import { activeKey, createGroup } from "./state/layout.ts";
+import {
+  answerScope,
+  checkAnswerReceipt,
+  OUTBOX_STORAGE_KEY,
+  outboxStore,
+  setOutboxStorageKey,
+  useAllOutboxAnswers,
+} from "./state/outbox-store.ts";
 import {
   READING_WIDTH_VALUE,
   requiredBundledFonts,
@@ -1062,7 +1069,14 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     }
     if (workspaces.length && (connection !== "connecting" || workspaces.some((w) => !w.archived && !w.unavailable))) {
       const ws = currentWs(api);
-      if (ws && ws !== s.ws) s.set(() => ({ ws }));
+      if (ws && ws !== s.ws) {
+        const scope = `workbench@${ws}`;
+        s.set((state) =>
+          api.platform.desktop?.windows && !state.ws && !state.groups[scope]
+            ? { ws, groups: { ...state.groups, [scope]: createGroup([`new:${ws}:initial`]) } }
+            : { ws },
+        );
+      }
     }
   }, [workspaces, hostSources, ui, api, connection, store]);
 
@@ -1873,8 +1887,11 @@ function LocaleSync({ i18n }: { i18n: I18n }) {
 }
 
 /** Global root drainer for offline-queued `agent.answer` approvals/questions so Mobile Hub taps replay on reconnect even without opening a conversation. */
-function OutboxAnswerDrainer() {
+function OutboxAnswerDrainer({ desktop }: { desktop: boolean }) {
   const host = useHostStore();
+  const ui = useUiStore();
+  const transferring = useUi((state) => state.transferring);
+  const translate = useT();
   const tree = useHostTree();
   const answersByAgent = useAllOutboxAnswers();
   const drainingRef = useRef<Set<string>>(new Set());
@@ -1895,7 +1912,13 @@ function OutboxAnswerDrainer() {
   }, []);
 
   useEffect(() => {
-    if (!browserOnline || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+    if (
+      transferring ||
+      ui.getState().transferring ||
+      !browserOnline ||
+      (typeof navigator !== "undefined" && navigator.onLine === false)
+    )
+      return;
     const entries = Object.entries(answersByAgent);
     if (entries.length === 0) return;
 
@@ -1903,25 +1926,32 @@ function OutboxAnswerDrainer() {
     for (const [agentId, list] of entries) {
       if (list.length === 0) continue;
       const agent = agentById.get(agentId);
-      // Converge automatically when the request was already answered elsewhere (e.g. Desktop).
-      if (agent && agent.attention === null) {
-        for (const item of list) {
-          if (item.status !== "sending") outboxStore.getState().removeAnswer(agentId, item.id);
-        }
-        continue;
-      }
+      const scopeKey = answerScope(host, agentId);
+      if (desktop && (!agent || !scopeKey)) continue;
+      const eligible = list.filter((item) => (item.scopeKey ? item.scopeKey === scopeKey : !desktop));
       const wsConn = agent ? (host.connectionForWorkspace?.(agent.workspaceId) ?? tree.connection) : tree.connection;
-      if (wsConn !== "live") continue;
 
-      for (const item of list) {
+      for (const item of eligible) {
+        if (!item.receiptOnly && agent?.attention === null) {
+          if (item.status !== "sending") outboxStore.getState().removeAnswer(agentId, item.id);
+          continue;
+        }
+        if (wsConn !== "live") continue;
         if (item.status !== "queued" || drainingRef.current.has(item.id)) continue;
+        if (!outboxStore.getState().answersByAgent[agentId]?.includes(item)) continue;
         const preview = tree.pendingPreviews?.[agentId];
-        if (preview && preview.requestId !== item.requestId && agent?.attention !== null) {
+        if (!item.receiptOnly && preview && preview.requestId !== item.requestId && agent?.attention !== null) {
           // A newer pending request replaced the stale offline queued one; drop cleanly.
           outboxStore.getState().removeAnswer(agentId, item.id);
           continue;
         }
         drainingRef.current.add(item.id);
+        if (item.receiptOnly) {
+          void checkAnswerReceipt(host, item, translate("host.receiptNotFound")).finally(() =>
+            drainingRef.current.delete(item.id),
+          );
+          continue;
+        }
         outboxStore.getState().markAnswerSending(agentId, item.id);
         void runCommand(
           host,
@@ -1938,8 +1968,8 @@ function OutboxAnswerDrainer() {
               outboxStore.getState().removeAnswer(agentId, item.id);
               return;
             }
-            if (res.receipt === null) {
-              // Transient network drop again: re-queue with original idempotent commandId.
+            if (res.receipt === null || res.receipt.error?.code === "outcome_unknown") {
+              drainingRef.current.delete(item.id);
               outboxStore.getState().markAnswerQueued(agentId, item.id);
               return;
             }
@@ -1961,9 +1991,38 @@ function OutboxAnswerDrainer() {
           });
       }
     }
-  }, [answersByAgent, browserOnline, host, tree.agents, tree.connection, tree.pendingPreviews]);
+  }, [
+    answersByAgent,
+    browserOnline,
+    host,
+    tree.agents,
+    tree.connection,
+    tree.pendingPreviews,
+    ui,
+    transferring,
+    translate,
+    desktop,
+  ]);
 
   return null;
+}
+
+import { checkWindowOwners, flushWindow, restoreWindow } from "./state/window-transfer.ts";
+import { collectWindowBlobKeys } from "./windows.ts";
+
+function WindowRecovery({ retry, open, locked }: { retry: () => void; open: () => void; locked: boolean }) {
+  const translate = useT();
+  return (
+    <div className="window-progress" role="alert">
+      <span>{translate(locked ? "window.recovery" : "window.failed")}</span>
+      <button type="button" className="btn" onClick={retry}>
+        {translate("window.check")}
+      </button>
+      <button type="button" className="btn" onClick={open}>
+        {translate("window.new")}
+      </button>
+    </div>
+  );
 }
 
 export function Workbench({
@@ -1976,10 +2035,46 @@ export function Workbench({
   manageStore = true,
   autoOnboard = false,
 }: WorkbenchProps) {
-  const ui = useMemo(
-    () => createUiStore(storageKey, seedPrefsFromKey ? { seedPrefsFromKey } : undefined),
-    [seedPrefsFromKey, storageKey],
+  const windows = platform.desktop?.windows;
+  const desktopStore = windows ? store : undefined;
+  const { ui, blocked } = useMemo(() => {
+    const ui = createUiStore(storageKey, { seedPrefsFromKey, desktopWindow: !!windows });
+    try {
+      if (windows) restoreWindow(ui, windows.identity.id, desktopStore);
+      return { ui, blocked: false };
+    } catch {
+      return { ui, blocked: true };
+    }
+  }, [seedPrefsFromKey, storageKey, windows, desktopStore]);
+  const [recovery, setRecovery] = useState({ ui, blocked });
+  const needsRecovery = recovery.ui === ui ? recovery.blocked : blocked;
+  const retry = useMemo(
+    () => () => {
+      if (!windows || !needsRecovery) return;
+      try {
+        restoreWindow(ui, windows.identity.id, desktopStore);
+        setRecovery({ ui, blocked: false });
+      } catch {}
+    },
+    [windows, needsRecovery, ui, desktopStore],
   );
+  useEffect(() => {
+    if (!windows) return;
+    const id = windows.identity.id;
+    const check = () => {
+      if (needsRecovery) return retry();
+      try {
+        if (checkWindowOwners(id, store)) return;
+        flushWindow(ui, id, store);
+      } catch {}
+      document.title = "Ramulus";
+      void windows.send({ type: "suspend" }).catch(() => {});
+      setRecovery({ ui, blocked: true });
+    };
+    const detach = (store.subscribeTree ?? store.subscribe)(check);
+    check();
+    return detach;
+  }, [needsRecovery, store, retry, windows, ui]);
   const inst = useMemo(() => i18n ?? createLazyI18n(resolveLocalePreference(ui.getState().prefs.locale)), [i18n, ui]);
   const prevStoreRef = useRef<HostStore | null>(null);
   const lastMobileVisRecheckRef = useRef(0);
@@ -2030,13 +2125,14 @@ export function Workbench({
             }
           }
         }
+        if (platform.desktop?.windows && !collectWindowBlobKeys(localStorage, liveBlobKeys)) return;
         void draftBlobStore.gcOrphans(liveBlobKeys, storageKey);
       }, 4_000);
     }
     const unsubPurge = store.cache?.onScopePurged((scopeKey) => {
       mediaUrlPool.purgeScope(scopeKey);
       purgeGitHubAvatars(store, scopeKey);
-      clearFileSessions();
+      clearFileSessions({ preserveWindowEdits: !!platform.desktop?.windows });
     });
     const onAppResume = () => {
       lastMobileVisRecheckRef.current = Date.now();
@@ -2084,7 +2180,18 @@ export function Workbench({
       document.removeEventListener("visibilitychange", onVis);
       if (typeof document !== "undefined") delete document.documentElement.dataset.pageHidden;
     };
-  }, [isMobilePlatform, isRemoteOnly, manageStore, storageKey, store, ui]);
+  }, [isMobilePlatform, isRemoteOnly, manageStore, storageKey, store, ui, platform.desktop?.windows]);
+  if (needsRecovery) {
+    let locked = false;
+    try {
+      if (windows) locked = !checkWindowOwners(windows.identity.id, store);
+    } catch {}
+    return (
+      <I18nProvider i18n={inst}>
+        <WindowRecovery locked={locked} retry={retry} open={() => void windows?.send({ type: "new" })} />
+      </I18nProvider>
+    );
+  }
   return (
     <UiContext.Provider value={ui}>
       <I18nProvider i18n={inst}>
@@ -2093,7 +2200,7 @@ export function Workbench({
             <ImageLightboxProvider platform={platform}>
               <MediaPreviewProvider platform={platform}>
                 <LocaleSync i18n={inst} />
-                <OutboxAnswerDrainer />
+                <OutboxAnswerDrainer desktop={!!windows} />
                 <Root
                   synthetic={synthetic}
                   platform={platform}

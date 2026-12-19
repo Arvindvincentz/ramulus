@@ -15,6 +15,13 @@ export interface BuildMenuOptions {
   productName?: string;
   distribution?: "stable" | "beta" | "nightly";
   windowActions?: { closeWorkbench: () => void; quitDesktop: () => void };
+  windows?: {
+    newWindowChord?: string | null | undefined;
+    create(): void;
+    close(): void;
+    reopen(): void;
+    items: { title: string; focus(): void; tabs?: { title: string; focus(): void }[] }[];
+  };
   onAction: (action: DesktopMenuAction, win: BaseWindow | undefined) => void;
   onStudio?: () => void;
   onOpenExternal?: (url: string) => void;
@@ -24,6 +31,20 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
   const isMac = (opts.platform ?? process.platform) === "darwin";
   const resolvedLocale = normalizeDesktopLocale(opts.locale);
   const copy = DESKTOP_MENU_COPY[resolvedLocale];
+  const [newWindow, closeWindow, reopenWindow] = (
+    {
+      "zh-CN": ["新建窗口", "关闭窗口", "重新打开最近关闭的窗口"],
+      "zh-TW": ["新增視窗", "關閉視窗", "重新開啟最近關閉的視窗"],
+      en: ["New Window", "Close Window", "Reopen Closed Window"],
+      ja: ["新しいウィンドウ", "ウィンドウを閉じる", "閉じたウィンドウを再度開く"],
+      ko: ["새 창", "창 닫기", "닫은 창 다시 열기"],
+      es: ["Nueva ventana", "Cerrar ventana", "Reabrir ventana cerrada"],
+      fr: ["Nouvelle fenêtre", "Fermer la fenêtre", "Rouvrir la fenêtre fermée"],
+      de: ["Neues Fenster", "Fenster schließen", "Geschlossenes Fenster wieder öffnen"],
+      "pt-BR": ["Nova janela", "Fechar janela", "Reabrir janela fechada"],
+      ru: ["Новое окно", "Закрыть окно", "Открыть закрытое окно"],
+    } as const satisfies Record<Locale, readonly [string, string, string]>
+  )[resolvedLocale];
   const productName = opts.productName ?? "Ramulus";
   const webAppUrl = opts.distribution === "nightly" ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp;
   const dispatch = (action: DesktopMenuAction) => (_item: unknown, win: BaseWindow | undefined) => {
@@ -76,9 +97,32 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
       ]
     : [];
 
+  const chord = opts.windows?.newWindowChord === undefined ? "⌘N" : opts.windows.newWindowChord;
+  const accelerator =
+    chord &&
+    /^[⌘⌥⇧⌃]*(?:[A-Z0-9]|F[1-9]|F1[0-9]|F2[0-4]|Space|Tab|Enter|Backspace|Delete|Escape|PageUp|PageDown|Home|End|Arrow(?:Up|Down|Left|Right)|[,./;'[\]\\=-])$/.test(
+      chord,
+    )
+      ? chord
+          .replace("⌘", "CmdOrCtrl+")
+          .replace("⌥", "Alt+")
+          .replace("⇧", "Shift+")
+          .replace("⌃", "Control+")
+          .replace("Arrow", "")
+      : undefined;
   const fileMenu: MenuItemConstructorOptions = {
     label: copy.file,
     submenu: [
+      ...(opts.windows
+        ? [
+            {
+              label: newWindow,
+              ...(accelerator ? { accelerator } : {}),
+              registerAccelerator: false,
+              click: opts.windows.create,
+            },
+          ]
+        : []),
       {
         label: copy.newAgent,
         accelerator: "CmdOrCtrl+T",
@@ -176,8 +220,28 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
   const windowMenu: MenuItemConstructorOptions = {
     label: copy.window,
     submenu: [
+      ...(opts.windows
+        ? [
+            { label: closeWindow, click: opts.windows.close },
+            { label: reopenWindow, click: opts.windows.reopen },
+            { type: "separator" as const },
+          ]
+        : []),
       { role: "minimize" },
       { role: "zoom" },
+      ...(opts.windows?.items.map((item, index) => {
+        const label = `${index + 1} · ${item.title.replaceAll("&", "&&")}`;
+        return item.tabs?.length
+          ? {
+              label,
+              submenu: [
+                { label, click: item.focus },
+                { type: "separator" as const },
+                ...item.tabs.map((tab) => ({ label: tab.title.replaceAll("&", "&&"), click: tab.focus })),
+              ],
+            }
+          : { label, click: item.focus };
+      }) ?? []),
       ...(isMac ? [{ type: "separator" as const }, { role: "front" as const }] : []),
     ],
   };

@@ -2,6 +2,31 @@
 import type { zhCN } from "./zh-CN.ts";
 
 export const ptBR: Record<keyof typeof zhCN, string> = {
+  "window.new": "Nova janela",
+  "window.close": "Fechar janela",
+  "window.reopen": "Reabrir janela fechada",
+  "window.open": "Abrir em nova janela",
+  "window.move": "Mover para nova janela",
+  "window.copy": "Copiar para nova janela",
+  "window.moveGroup": "Mover grupo para nova janela",
+  "window.copyGroup": "Copiar grupo para nova janela",
+  "window.return": "Voltar à área de trabalho",
+  "window.compact": "Modo compacto",
+  "window.pin": "Sempre no topo",
+  "window.all": "Restaurar todas as janelas ao iniciar",
+  "window.last": "Restaurar apenas a última área ao iniciar",
+  "window.empty": "Abrir janela vazia ao iniciar",
+  "window.progress": "Transferindo abas…",
+  "window.failed": "Falha na transferência. Verifique o destino, as permissões e o espaço livre.",
+  "window.check": "Verificar resultado",
+  "window.recovery":
+    "Esta janela foi bloqueada para proteger seus rascunhos. Reconecte-se ao Host original com a mesma conta e verifique novamente.",
+  "window.unsaved": "Não foi possível salvar. Libere espaço e tente novamente.",
+  "window.reload": "Recarregar pode apagar dados de formulários não enviados. Mover a página?",
+  "window.capture": "Pare a sessão ao vivo ou a gravação antes de fechar.",
+  "window.captureOwner":
+    "Outra janela controla a gravação. Continue nela ou tente novamente quando a gravação terminar.",
+  "window.snapshot": "Cópia somente leitura das alterações não salvas",
   "studio.json": "Timeline JSON",
   "studio.invalid": "Invalid timeline. Check the format, sources and ranges.",
   "studio.micLost": "Microphone unavailable. Check permissions and the device.",

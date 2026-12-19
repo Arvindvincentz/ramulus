@@ -140,7 +140,7 @@ function captureReadingAnchor(scroller: HTMLElement): ThreadReadingAnchor | unde
 
 const scrollMemory = new Map<string, ScrollBookmark>();
 
-function saveScrollMemory(agentId: string, bookmark: ScrollBookmark): void {
+export function saveScrollMemory(agentId: string, bookmark: ScrollBookmark): void {
   if (!agentId) return;
   scrollMemory.delete(agentId);
   scrollMemory.set(agentId, bookmark);
@@ -150,7 +150,7 @@ function saveScrollMemory(agentId: string, bookmark: ScrollBookmark): void {
   }
 }
 
-function readScrollMemory(agentId: string): ScrollBookmark | undefined {
+export function readScrollMemory(agentId: string): ScrollBookmark | undefined {
   const saved = scrollMemory.get(agentId);
   if (!saved) return undefined;
   scrollMemory.delete(agentId);

@@ -46,6 +46,7 @@ import {
 } from "../state/ui-store.ts";
 import { openVideoStudio } from "../studio/entry.ts";
 import { resolveThemeSelection, transitionThemePrefs } from "../theme-transition.ts";
+import type { WindowList } from "../windows.ts";
 import { canSwitchAgentExecutor, triggerSwitchAgentForConversation } from "../workbench/AgentPicker.tsx";
 import { agentKey, graphKey } from "../workbench/keys.ts";
 import { requestConversationJump, requestHistoryFocus } from "../workbench/model/conversation-jump.ts";
@@ -55,6 +56,7 @@ import {
   preloadFileViewForPath,
 } from "../workbench/model/file-preload.ts";
 import { useFormTier, useShell } from "./context.ts";
+import { windowCommands } from "./desktop-windows.tsx";
 import { getInputModality, triggerHaptic, useDeviceEnvironment } from "./environment.ts";
 import type { PaletteItem } from "./types.ts";
 
@@ -67,6 +69,20 @@ const DESKTOP_ONLY_ICONS = new Set(["splitR", "splitD", "panelL", "panelR"]);
 
 export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
   const api = useShell();
+  const [windowList, setWindowList] = useState<WindowList>();
+  useEffect(() => {
+    const windows = api.platform.desktop?.windows;
+    if (!windows || mode !== "command") return;
+    const refresh = () =>
+      void windows
+        .send({ type: "list" })
+        .then(setWindowList)
+        .catch(() => {});
+    refresh();
+    return windows.listen((event) => {
+      if (event.type === "changed") refresh();
+    });
+  }, [api.platform.desktop?.windows, mode]);
   const t = useT();
   const activeLocale = useLocale();
   const { appearance } = useResolvedTheme();
@@ -349,6 +365,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
       }
     }
     const common: PaletteItem[] = [
+      ...windowCommands(api, windowList),
       ...activeConversationCommands,
       {
         group: "palette.groupCommands",
@@ -742,6 +759,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
     );
   }, [
     mode,
+    windowList,
     fileItems,
     agents,
     workspaces,

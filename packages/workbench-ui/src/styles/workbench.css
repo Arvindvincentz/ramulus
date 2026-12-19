@@ -422,9 +422,12 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: min(30dvh, 12rem);
+  overflow-y: auto;
 }
 .conn-pop-outbox-row {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 8px;

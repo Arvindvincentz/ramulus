@@ -20,9 +20,11 @@ import {
   mountWorkbench,
   preloadSavedConversation,
   readSavedPriorityHostKey,
+  setOutboxStorageKey,
   setWindowInactive,
   type WorkbenchPlatform,
 } from "@ramulus/workbench-ui";
+import { outboxKey, windowStorageKey } from "@ramulus/workbench-ui/windows";
 import type { DesktopBootstrapArgs } from "./boot.ts";
 import "@ramulus/workbench-ui/styles.css";
 
@@ -76,7 +78,19 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
   });
   const { hostConnections } = client;
   if (!hostConnections) throw new Error("Local Host connections are unavailable");
-  const registry = hostConnections;
+  const bindingsKey = "ramulus.desktop.connections.v1";
+  const registry = {
+    read: () => hostConnections.read(),
+    async update(change: Parameters<typeof hostConnections.update>[0]) {
+      const next = await hostConnections.update(change);
+      if (bridge.desktop?.windows) {
+        try {
+          localStorage.setItem(bindingsKey, String(next.revision));
+        } catch {}
+      }
+      return next;
+    },
+  };
   let connections: HostConnections | undefined;
   let legacy: HostBindingsDocument | undefined;
   let legacyChecked = Boolean(savedBindings);
@@ -102,6 +116,7 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
     return legacy;
   }
   const store = createHostDirectoryStore(client, defaultRouteFetch, {
+    sharedSse: !!bridge.desktop?.windows,
     initialHosts: legacy?.hosts ?? [],
     async saveBinding(key, row) {
       const known = connections?.hosts.find(({ binding }) => binding.hostId === key);
@@ -575,12 +590,21 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
         .catch(() => grantChecks.delete(key));
     }
   });
-  const priorityHost = readSavedPriorityHostKey("ramulus.workbench.v1");
+  const identity = bridge.desktop?.windows?.identity;
+  const storageKey = windowStorageKey(identity?.id);
+  if (identity) setOutboxStorageKey(outboxKey(storageKey));
+  const priorityHost = readSavedPriorityHostKey(storageKey);
   if (priorityHost) store.directory.setPriorityHostKey?.(priorityHost);
   store.start();
-  preloadSavedConversation(store, "ramulus.workbench.v1");
+  preloadSavedConversation(store, storageKey);
   refreshBindingsInBackground();
-  mountWorkbench(root, { store, platform, autoOnboard: true, manageStore: false });
+  mountWorkbench(root, {
+    store,
+    platform,
+    storageKey,
+    autoOnboard: !identity || identity.id === "initial",
+    manageStore: false,
+  });
 
   // Drain any cold-launch deep links (and trigger main-process open-file flush) after Workbench mounts.
   void bridge
@@ -665,6 +689,11 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
     return keys;
   };
   window.addEventListener("online", onNetworkChange);
+  const onBindingsChanged = (event: StorageEvent) => {
+    if (event.key === bindingsKey && Number(event.newValue) > (connections?.revision ?? -1))
+      refreshBindingsInBackground();
+  };
+  if (identity) window.addEventListener("storage", onBindingsChanged);
   window.addEventListener("focus", onFocus);
   const unsubPowerSuspend = bridge.onPowerSuspend?.(onPowerSuspend);
   const unsubPowerResume = bridge.onPowerResume?.(onPowerResume);
@@ -698,6 +727,7 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
       endWindowResize?.();
       endWindowResize = null;
       window.removeEventListener("online", onNetworkChange);
+      window.removeEventListener("storage", onBindingsChanged);
       window.removeEventListener("focus", onFocus);
       network?.removeEventListener("change", onNetworkChange);
       if (networkChangeTimer !== null) {

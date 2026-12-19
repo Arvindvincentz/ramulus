@@ -117,7 +117,8 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
 
   const activeProfileId = useUi((s) => s.browserData.activeProfileId);
   const browserSettings = useUi((s) => s.browserData.settings);
-  const storedTab = useUi((s) => s.browsers[tabKey]);
+  const storedTab = useUi((s) => s.browserLanding?.tabs[tabKey] ?? s.browsers[tabKey]);
+  const pendingHandoff = useUi((state) => !!state.browserLanding?.tabs[tabKey]);
   const sessionId = keyArg(tabKey);
   const hostSession = useVisibleHostTree((s) => s.browserSessions?.find((b) => b.id === sessionId));
   const adapter = api.platform.browser;
@@ -315,6 +316,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   const updateTab = useCallback(
     (fn: (current: BrowserTab) => BrowserTab) => {
       api.ui.getState().set((s) => {
+        if (s.browserLanding?.tabs[tabKey]) return {};
         // A Host session can already be displaying a page before the first local write.
         const cur = s.browsers[tabKey] ?? tabRef.current;
         const next = fn(cur);
@@ -561,11 +563,19 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   // Bind Desktop <webview> WebContents guestId to Host BrowserSession so Desktop Live Bridge drives this exact tab
   useEffect(() => {
     if (!nativeDesktop || !adapter?.bindSession || !hostSession?.id || !guestId) return;
-    void adapter.bindSession(guestId, hostSession.id).catch(() => {});
+    let active = true;
+    const notify = (ok: boolean) => {
+      if (active) api.ui.getState().browserLanding?.bound(tabKey, ok);
+    };
+    void adapter.bindSession(guestId, hostSession.id).then(
+      () => notify(true),
+      () => notify(false),
+    );
     return () => {
+      active = false;
       void adapter.bindSession?.(guestId, null).catch(() => {});
     };
-  }, [adapter, guestId, hostSession?.id, nativeDesktop]);
+  }, [adapter, api.ui, guestId, hostSession?.id, nativeDesktop, tabKey]);
 
   // Reset stale guestId & crash state when profile changes (recreates <webview> partition)
   const prevProfileIdRef = useRef(tab.profileId);
@@ -590,7 +600,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   // Push local Desktop/Synthetic <webview> state back to Host BrowserSession (debounced & deduplicated).
   // Never push from webFallback (H5/Mobile), where the Host backend is the authoritative browser engine.
   useEffect(() => {
-    if (webFallback || !hostSession?.id || !api.host.client.browser) return;
+    if (webFallback || !hostSession?.id || !api.host.client.browser || pendingHandoff) return;
     const urlVal = normalizeComparableUrl(tab.url || "");
     const titleVal = tab.title || "";
     const faviconVal = tab.favicon ?? null;
@@ -647,6 +657,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     return () => clearTimeout(timer);
   }, [
     api.host.client.browser,
+    pendingHandoff,
     audible,
     canGoBack,
     canGoForward,
