@@ -6,14 +6,15 @@ import { type CompanionPublicMessage, type CompanionStreamPhase, companionPrevie
  * Raw tool titles, traces and private reasoning are never used as progress text. */
 export function companionProgressLabel(
   phase: CompanionStreamPhase | null,
-  latest: CompanionPublicMessage | undefined,
+  messages: readonly CompanionPublicMessage[] | undefined,
 ): string {
-  if (!phase || !latest || phase.turnId !== latest.turnId || phase.companionId !== latest.companionId) return "";
-  if (phase.phase !== "thinking" && phase.phase !== "reading_memory" && phase.phase !== "working") return "";
-  return isCompanionProgressUpdate(latest) ? companionPreviewText(latest.text) : "";
+  if (!phase || phase.phase === "queued" || phase.phase === "waiting") return "";
+  // A queued follow-up can already be at the tail while this turn is still working.
+  const latest = messages?.findLast((m) => m.turnId === phase.turnId && m.companionId === phase.companionId);
+  return latest && isCompanionProgressUpdate(latest) ? companionPreviewText(latest.text) : "";
 }
 
-/** Progress is reported in the name capsule. Keep explicit requests, files and
+/** Routine progress is transient. Keep explicit requests, files and
  * urgent notices actionable even if a publisher attached them to a progress update. */
 export function filterVisibleStreamMessages(
   messages: readonly CompanionPublicMessage[],

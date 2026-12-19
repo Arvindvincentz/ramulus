@@ -1092,6 +1092,9 @@ describe("portable package security & export/import round-trip", () => {
     const companionL0 = buildL0Bootstrap({ scenario: "companion", companionRole: "main" });
     expect(companionL0).toContain("Visual replies (GenUI");
     expect(companionL0).toContain("ramulus companion publish");
+    expect(companionL0).toContain("$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-companion-main/SKILL.md");
+    expect(companionL0).toContain('"$RAMULUS_CLI_BIN" companion publish --intent answer --text');
+    expect(companionL0).toContain("--intent progress");
     expect(companionL0).toContain("UI motion");
     expect(companionL0).toContain("abs paths in `data-rm-img`/`data-src`/`data-rm-video`");
     expect(estimateTokens(companionL0)).toBeLessThanOrEqual(260);
@@ -1111,6 +1114,7 @@ describe("portable package security & export/import round-trip", () => {
       companionRole: "worker",
       envContext: { workspaceName: "demo", browserReady: true, computerReady: true },
     });
+    expect(companionWorkerReadyL0).not.toContain("companion publish");
     expect(companionWorkerReadyL0).not.toContain("**Browser");
     expect(companionWorkerReadyL0).not.toContain("**Computer");
 

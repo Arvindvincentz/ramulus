@@ -597,6 +597,8 @@ function CompanionRow({
         <span className="companion-row-av">
           <CompanionAvatar
             companionId={companion.companionId}
+            followWork
+            motion={active && status.tone === "working" ? "hero" : "calm"}
             appearance={companion.appearance}
             state={status.pose}
             size={inbox ? 56 : 34}
@@ -634,7 +636,7 @@ function CompanionRow({
         </span>
       </button>
 
-      <div className="companion-row-acts" data-active={active ? "true" : undefined}>
+      <div className="companion-row-acts">
         <button
           type="button"
           className={`ibtn sm companion-row-pin-btn${isPinned ? " is-pinned" : ""}`}
@@ -1022,7 +1024,9 @@ export function CompanionList({ inbox = false }: { inbox?: boolean }) {
         >
           {showHostHeader ? (
             <div className="sh">
-              <span className="t">{group.hostName}</span>
+              <span className="t" title={group.hostName}>
+                {group.hostName}
+              </span>
               <HostStatusLabel group={group} />
               <button
                 type="button"

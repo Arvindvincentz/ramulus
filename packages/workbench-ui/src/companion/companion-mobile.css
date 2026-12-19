@@ -5,7 +5,6 @@
   --talk-overlap: 20px;
   --talk-top: calc(var(--mob-top-pad-t) + var(--talk-face) - var(--talk-overlap) + 44px);
   --talk-glass: var(--mob-glass-bg-strong, var(--glass-pop));
-  --talk-shadow: var(--elevation-raised), inset 0 0 0 1px var(--glass-rim);
 }
 
 .app[data-companion-talk] .stage > .conn-tag {
@@ -60,12 +59,14 @@
 .companion-mobile-identity::before {
   border-radius: var(--radius-pill);
   background: var(--talk-glass);
-  box-shadow: var(--talk-shadow);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
 }
 .companion-mobile-control {
   position: relative;
+  box-shadow:
+    var(--elevation-raised),
+    inset 0 0 0 1px var(--glass-rim);
   width: 44px;
   height: 44px;
   border-radius: var(--radius-round);
@@ -110,7 +111,7 @@
 .companion-mobile-identity {
   isolation: isolate;
   position: relative;
-  max-width: min(100%, 9em);
+  max-width: min(100%, 11em);
   height: 44px;
   margin-top: calc(-1 * var(--talk-overlap));
   padding: 1px 14px 0;
@@ -121,6 +122,7 @@
 }
 .companion-mobile-identity::before {
   content: "";
+  box-shadow: var(--elevation-raised);
   position: absolute;
   inset: 3px 0;
   z-index: -1;

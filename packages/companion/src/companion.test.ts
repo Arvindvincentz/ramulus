@@ -109,6 +109,9 @@ describe("@ramulus/companion workspace files, managed AGENTS.md block & collisio
     expect(inserted.content).toContain(COMPANION_MANAGED_BEGIN);
     expect(inserted.content).toContain(COMPANION_MANAGED_END);
     expect(inserted.content).toContain("ramulus-genui");
+    expect(inserted.content).toContain("ramulus plan create");
+    expect(inserted.content).toContain("ramulus companion watch add");
+    expect(inserted.content).not.toContain("companion trigger upsert");
     expect(inserted.content).toContain("fenced `genui` HTML block");
 
     const section2 = renderManagedAgentsSection({ companionName: "Maple", slug: "maple" });

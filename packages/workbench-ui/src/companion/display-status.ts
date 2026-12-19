@@ -76,6 +76,10 @@ export function resolveForegroundPhase(
   };
 }
 
+export function companionWorkPose(phase: CompanionStreamPhase | null): "thinking" | "running" {
+  return phase?.phase === "thinking" || phase?.phase === "reading_memory" ? "thinking" : "running";
+}
+
 function status(
   tone: CompanionStatusTone,
   labelKey: MessageKey,
@@ -118,9 +122,11 @@ export function resolveCompanionDisplayStatus(
   if ((!phase && companion.blockingCount > 0) || pendingPermissions > 0 || phase?.phase === "waiting") {
     return status("attention", "companion.displayStatus.needsYou", "waiting", { live: true });
   }
+  if (phase?.phase === "queued" && !companion.activeWorkerCount && !companion.activeDelegationCount) {
+    return status("muted", "companion.phase.queued", "idle");
+  }
   const activeWork = companion.activeWorkerCount + companion.activeDelegationCount + (phase ? 1 : 0);
-  const workingPose: CompanionPoseState =
-    phase?.phase === "thinking" || phase?.phase === "reading_memory" ? "thinking" : "running";
+  const workingPose = companionWorkPose(phase);
   if (activeWork > 1) {
     return status("working", "companion.displayStatus.workingCount", workingPose, {
       labelValues: { n: activeWork },
@@ -137,6 +143,10 @@ export function resolveCompanionDisplayStatus(
     return status("ready", "companion.displayStatus.ready", "listening");
   }
   return status("ready", "companion.displayStatus.ready", quiet ? "sleeping" : "idle");
+}
+
+export function turnActionKey(status: CompanionTurn["status"] | undefined) {
+  return status === "running" || status === "queued" ? "companion.turn.progress" : "companion.turn.detail";
 }
 
 export function turnStatusKey(status: CompanionTurn["status"]): MessageKey {

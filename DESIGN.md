@@ -82,7 +82,7 @@ While dragging a splitter or resizing a window (`:root.is-shell-resizing`), floa
 | `--motion-activity` | `1100ms` | Subtle running-state pulse |
 | `--ease-standard` / `--ease-theme` / `--ease-expo` / `--ease-spring` | Cubic-bezier curves | Standard settles, unhurried radial theme sweeps, smooth decelerations, playful micro-bounces |
 
-- **Companion activity** shares one compact line with the name. The portrait responds to a tap and reflects real work. While active, a short public update or phase replaces the name in the same type style. Longer updates and plan steps open on demand. The conversation reserves space for messages, results and decisions. Stop stays in the composer. Respect `prefers-reduced-motion` for all nonessential transitions.
+- **Companion activity** lives in the clickable capsule centered above each conversation. Sidebar portraits tilt while thinking and nod while working. Status text and badges stay still. Open the capsule to inspect the current turn or search the conversation. While active, a short public update or phase replaces the name in the same type style. Three dots at the end of the conversation show an active reply alongside its latest public update. They disappear when the reply arrives or work stops. Plan steps open on demand. Stop stays in the composer. Respect `prefers-reduced-motion` for all nonessential transitions.
 - **Keep the identity pure**:
   - Do not sharpen generous corners into rigid enterprise boxes, flat tables or harsh grids.
   - Do not flatten the product into a cold, joyless gray shell, and do not import generic marketing-page clichés, loud gradients, neon glows, novelty display fonts, filler badges or restless loop animations.
