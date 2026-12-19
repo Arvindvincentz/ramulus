@@ -2038,10 +2038,29 @@ function ProcessGroup({
   autoExpandKey?: string | null | undefined;
 }) {
   const t = useT();
-  // A batch can first appear between calls. Keep its initial disclosure through
-  // idle gaps and the following reply so completed steps and images stay in place.
-  const initiallyActive = useRef(e.active).current;
-  const [open, toggle] = useFindAwareOpen(actions.agent.id, e.id, initiallyActive, autoExpandKey);
+  const api = useShell();
+  // An idle gap is still active. Only inspect explicit child choices when the
+  // segment ends, so an open output or diff survives the incoming reply.
+  const [wasActive, setWasActive] = useState(e.active);
+  const [keepOpen, setKeepOpen] = useState(false);
+  if (wasActive !== e.active) {
+    setWasActive(e.active);
+    const choices = api.ui.getState().open;
+    const prefix = `thread:${actions.agent.id}:`;
+    setKeepOpen(
+      !e.active &&
+        e.steps.some((step) => {
+          if (step.k === "plan") return false;
+          if (choices[`${prefix}${step.k}:${step.id}`]) return true;
+          return (
+            step.k === "tool" &&
+            step.item.diffs.length > 0 &&
+            groupDiffsByPath(step.item.diffs).some((diff, i) => choices[`${prefix}diff:${step.id}:${diff.path}:${i}`])
+          );
+        }),
+    );
+  }
+  const [open, toggle] = useFindAwareOpen(actions.agent.id, e.id, e.active || keepOpen, autoExpandKey);
 
   // Track which step IDs existed on first sight so newly spawned steps glide in once,
   // then retire into `seenSteps` so virtualizer remounts never replay entrance animations.

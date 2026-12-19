@@ -1214,11 +1214,9 @@ describe("Conversation stream surface", () => {
         text: "Ready to review.",
         streaming: true,
       };
-      // The first reply line leaves the timeline intact.
-      renderItems([...idleItems, reply]);
-      expect(container.querySelector('[data-msg-entry-id="reply"]')).toBeTruthy();
-      expect(container.querySelector('.proc-body [data-find-entry="tc1"]')).toBe(toolRow);
-      renderItems(idleItems);
+      const header = container.querySelector<HTMLButtonElement>(".turn-group > .work-head");
+      if (!header) throw new Error("Expected process group header");
+      expect(header.getAttribute("aria-expanded")).toBe("true");
       const runningTool = toolItems.find((it) => it.kind === "tool_call");
       if (!runningTool) throw new Error("Expected running tool");
       const secondCall = {
@@ -1254,12 +1252,22 @@ describe("Conversation stream surface", () => {
       const galleries = timeline.querySelectorAll(".tool-artifacts .img-gallery");
       expect(galleries).toHaveLength(photos.length);
       const finished = [...idleItems, { ...secondCall, status: "completed" as const }, ...photos];
-      renderItems([...finished, { ...reply, order: 7 }]);
+      renderItems(finished);
       expect(timeline.querySelector('[data-find-entry="tc1"]')).toBe(toolRow);
       expect(container.querySelector(".proc-body .img-gallery")).toBe(galleries[0]);
+      // A progress message ends this segment even while the turn continues.
+      const progress = { ...reply, order: 7 };
+      renderItems([...finished, progress]);
+      expect(container.querySelector('[data-msg-entry-id="reply"]')).toBeTruthy();
+      expect(header.getAttribute("aria-expanded")).toBe("false");
+      expect(header.querySelector(".work-digest")).toBeTruthy();
+      act(() => vi.advanceTimersByTime(350));
+      expect(container.querySelector(".proc-body")).toBeNull();
+      fireEvent.click(header);
+      expect(container.querySelectorAll(".proc-body .img-gallery")).toHaveLength(photos.length);
+      renderItems([...finished, { ...progress, streaming: false }]);
+      expect(header.getAttribute("aria-expanded")).toBe("true");
       renderItems([...idleItems, secondCall]);
-      const header = container.querySelector<HTMLButtonElement>(".turn-group > .work-head");
-      if (!header) throw new Error("Expected process group header");
       expect(header.getAttribute("aria-expanded")).toBe("true");
       fireEvent.click(header);
       expect(header.getAttribute("aria-expanded")).toBe("false");
