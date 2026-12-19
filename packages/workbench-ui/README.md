@@ -126,7 +126,7 @@ Conversation readers keep their first visible message and its offset during hist
 
 Conversation find scrolls to matching text when it is present in the rendered message. A viewport resize keeps a previously visible match in the reading area. Text highlights refresh when mounted rows change.
 
-The Agent sidebar builds archive and hierarchy indexes once for sibling rows and mounts child rows when their branches expand. Status and text filters match only top-level Agents (excluding level-2+ child Agents) using the same state as the row badges, and the phone hub filters and counts top-level Agents consistently across every status tab.
+The Agent sidebar builds archive and hierarchy indexes once for sibling rows and mounts child rows when their branches expand. Status and text filters match only top-level Agents. The sidebar and phone hub both include unarchived idle Agents in **Done**. Reading a reply clears its unread styling and completion badge while keeping the conversation in the list and the phone count unchanged.
 
 The sidebar and phone hub show the first five native subagents in each expanded list. **Show more** reveals up to five more at a time. Pinned, active, in-progress and attention rows stay visible in their original order. The sidebar also keeps branches with children or mounted sessions visible. New work respects a manually collapsed parent. Hover previews and selection apply to individual rows.
 

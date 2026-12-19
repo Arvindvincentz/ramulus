@@ -51,7 +51,7 @@ function residentPriority(agent: Agent): number {
   const status = agentStatusFilter(agent);
   if (status === "needs") return 0;
   if (status === "progress") return 1;
-  if (status === "done") return 2;
+  if (status === "done" && (agent.state === "done" || agent.unread)) return 2;
   return 3;
 }
 

@@ -285,6 +285,9 @@ export function agentStatusFilter(agent: Agent): Exclude<StatusFilter, "all"> | 
     case "running":
     case "pending":
       return "progress";
+    case "idle":
+      // Reading clears the completion badge, but the conversation still belongs in Done.
+      return agent.archived ? null : "done";
     case "done":
       return "done";
     default:

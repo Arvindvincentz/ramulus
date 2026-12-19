@@ -683,9 +683,9 @@ describe("WorkbenchSidebarBody default sort & calm recent-activity refresh", () 
     fireEvent.click(screen.getByRole("button", { name: "进行中" }));
     expect(visibleAgentIds()).toEqual(["l1-run"]);
 
-    // Status filter: "已完成" shows only level-1 done agent, hiding l3-done.
+    // Done includes idle and completed roots, while the completed grandchild stays hidden.
     fireEvent.click(screen.getByRole("button", { name: "已完成" }));
-    expect(visibleAgentIds()).toEqual(["l1-done"]);
+    expect(visibleAgentIds()).toEqual(["l1-done", "l1-idle"]);
 
     // Status filter: "需要你" shows empty state because only level-2/3 subagents need attention.
     fireEvent.click(needsBtn);

@@ -202,6 +202,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(doneTab.getAttribute("aria-selected")).toBe("true");
       expect(doneTab.querySelector(".num")?.textContent).toBe(String(cards().length));
       expect(cards().some((card) => card.textContent?.includes("复核主题预设对比度"))).toBe(true);
+      expect(cards().some((card) => card.textContent?.includes("完善仓库 Wiki 工作台 · 另一版"))).toBe(true);
       expect(cards().some((card) => card.textContent?.includes("双语链接对齐"))).toBe(false);
       expect(cards().some((card) => card.textContent?.includes("审计事件退订测试"))).toBe(false);
       expect(cards().some((card) => card.textContent?.includes("核对 StrictMode 双挂载"))).toBe(false);

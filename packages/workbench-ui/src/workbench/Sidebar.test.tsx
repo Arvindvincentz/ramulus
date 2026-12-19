@@ -344,7 +344,7 @@ describe("rebuilt destination sidebars", () => {
     }
   });
 
-  it("filters an Agent by its running and completion marks until its reply is read", async () => {
+  it("keeps an Agent in Done after reading its reply and removes it while running", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0, streamIntervalMs: 1 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     const title = "完善仓库 Wiki 工作台 · 另一版";
@@ -354,7 +354,7 @@ describe("rebuilt destination sidebars", () => {
       expect(idleRow.querySelector(".amark .chk")).toBeNull();
       const filters = within(screen.getByRole("group", { name: "按状态筛选" }));
       fireEvent.click(filters.getByRole("button", { name: "已完成" }));
-      expect(screen.queryByRole("treeitem", { name: new RegExp(title) })).toBeNull();
+      expect(screen.getByRole("treeitem", { name: `${title}，Codex，空闲` })).toBeTruthy();
 
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       await act(async () => {
@@ -367,6 +367,7 @@ describe("rebuilt destination sidebars", () => {
         await vi.advanceTimersByTimeAsync(1);
         expect((await receipt).status).toBe("accepted");
       });
+      expect(screen.queryByRole("treeitem", { name: new RegExp(title) })).toBeNull();
       fireEvent.click(filters.getByRole("button", { name: "进行中" }));
       const runningRow = screen.getByRole("treeitem", { name: `${title}，Codex，运行中` });
       expect(runningRow.querySelector(".amark .chk")).toBeNull();
@@ -380,8 +381,6 @@ describe("rebuilt destination sidebars", () => {
 
       fireEvent.click(unreadRow);
       await act(async () => vi.advanceTimersByTimeAsync(16));
-      expect(screen.queryByRole("treeitem", { name: new RegExp(title) })).toBeNull();
-      fireEvent.click(filters.getByRole("button", { name: "全部" }));
       const readRow = screen.getByRole("treeitem", { name: `${title}，Codex，空闲` });
       expect(readRow.classList.contains("is-unread")).toBe(false);
       expect(readRow.querySelector(".amark .chk")).toBeNull();
