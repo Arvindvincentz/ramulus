@@ -1503,6 +1503,24 @@ class CodexSession implements AgentSession {
         library?.subagents?.length ? stageCodexSubagents(library) : Promise.resolve([]),
       ]);
       const config: JsonObject = {};
+      // Codex may filter the app-server environment (e.g. inherit = "core").
+      // Bind only this Agent's CLI context via private thread RPC, never argv or user config.
+      const binding = this.#options.env;
+      if (binding?.RAMULUS_AGENT_TOKEN && binding.RAMULUS_AGENT_ID && binding.RAMULUS_CLI_BIN) {
+        for (const key of [
+          "RAMULUS_CLI_BIN",
+          "RAMULUS_AGENT_ID",
+          "RAMULUS_AGENT_TOKEN",
+          "RAMULUS_HOST_URL",
+          "RAMULUS_HOST_SOCKET",
+          "RAMULUS_PROJECT_ID",
+          "RAMULUS_WORKSPACE_ID",
+          "RAMULUS_SPEC_ID",
+        ]) {
+          if (binding[key]) config[`shell_environment_policy.set.${key}`] = binding[key];
+        }
+        if (skillsDir && library?.skills.length) config["shell_environment_policy.set.RAMULUS_SKILLS_DIR"] = skillsDir;
+      }
       const cachedCatalog = this.#options.model ? (this.#catalogCache?.get() ?? null) : null;
       const [hookStates, , probedCatalog, nativeConfig] = await Promise.all([
         library?.hooks.length ? codexHookStates(this.#rpc, this.#options.cwd, library.hooks) : Promise.resolve(null),

@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+For a Host-bound Codex Agent, Ramulus passes the CLI path, session identity, Agent credential, Host connection and scope through per-thread shell settings. This keeps the CLI bound when Codex inherits only core variables. The adapter leaves the user's configuration file and general inheritance policy unchanged.
+
 Library targets follow registered external executors. Factory Droid accepts native subagent Profiles in global and project `.factory/droids` directories. Native Sync retains source-specific frontmatter at the original destination when updating imported Profiles.
 
 External Agent adapters, protocols and native-session integration covering 21 built-in external Agent adapters plus Custom ACP.

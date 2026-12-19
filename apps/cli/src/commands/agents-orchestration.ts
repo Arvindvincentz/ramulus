@@ -1654,6 +1654,69 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
 
   registry.register({
     family: "agent",
+    subcommand: "compact",
+    summary: cliText(
+      "Compact context after this turn or immediately if idle. To resume work, queue the next step with agent send before ending the turn.",
+      "本轮结束后压缩上下文，空闲时立即执行。要在压缩后续做，请在本轮结束前用 agent send 排入下一步。",
+    ),
+    usage: "ramulus agent compact [agentId] [--instructions <text>]",
+    examples: ["ramulus agent compact", 'ramulus agent compact --instructions "Keep decisions and next steps"'],
+    flags: [
+      {
+        name: "agent",
+        type: "string",
+        description: cliText("Agent ID (defaults to RAMULUS_AGENT_ID)", "Agent ID（默认使用 RAMULUS_AGENT_ID）"),
+      },
+      {
+        name: "instructions",
+        type: "string",
+        description: cliText("What to preserve during compaction", "压缩时需要保留的内容"),
+      },
+    ],
+    mutating: true,
+    requiredCapabilities: ["agent.control"],
+    handler: async ({ parsed, args, env }) => {
+      const rawId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const agentId = rawId ? normalizeAgentIdInput(rawId) : "";
+      if (!agentId || args.length > 1 || (args.length && flagStr(parsed, "agent")))
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_argument",
+          message: "Usage: ramulus agent compact [agentId] [--instructions <text>]",
+        });
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const receipt = assertReceiptAccepted(
+          await target.client.command(
+            "agent.compact",
+            { agentId, instructions: flagStr(parsed, "instructions") },
+            flagStr(parsed, "command-id"),
+          ),
+          "agent compact",
+        );
+        const queuedSelf = receipt.result?.queued === "true" && agentId === env.RAMULUS_AGENT_ID;
+        const data = {
+          agentId,
+          ...receipt.result,
+          ...(queuedSelf
+            ? {
+                hint: cliText(
+                  'Compaction runs after you end this turn. If asked to continue, first queue the next step with agent send "$RAMULUS_AGENT_ID" --mode queue --text "<next step>", then end this turn without waiting or doing the work now.',
+                  '压缩会在本轮结束后执行。如需继续，请先用 agent send "$RAMULUS_AGENT_ID" --mode queue --text "<下一步>" 排入任务，再结束本轮。不要在本轮等待或执行该任务。',
+                  env,
+                ),
+              }
+            : {}),
+        };
+        return { data, receipt };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "agent",
     subcommand: "stop",
     summary: "Stop a running Agent (supports --cascade to stop descendant subtree)",
     usage: "ramulus agent stop <agentId> [--cascade]",
@@ -2399,7 +2462,10 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "agent",
     subcommand: "handoff",
-    summary: "Hand off a compact reference-first summary to a target Workspace or Agent",
+    summary: cliText(
+      "Start a new session with a handoff summary, or use --target for an existing Agent",
+      "用交接摘要启动新会话，或用 --target 指定已有 Agent",
+    ),
     usage:
       "ramulus agent handoff --workspace <wsId> --summary <text> [--files a,b] [--target <agentId>] [--executor <exec>] [--model <id>] [--effort <lvl>] [--profile <role>]",
     flags: [

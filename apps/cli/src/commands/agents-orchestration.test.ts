@@ -138,6 +138,7 @@ function makeSnapshot(partial: Partial<Snapshot> = {}): Snapshot {
 async function startMockOrchestrationHost(options: {
   getSnapshot: () => Snapshot;
   onCommand?: (body: Record<string, unknown>) => Record<string, unknown>;
+  rejection?: { code: string; message: string };
   onEvents?: (reqUrl: URL, res: ServerResponse) => void;
   onAgentContext?: (agentId: string) => { status?: number; body: unknown };
 }) {
@@ -230,9 +231,9 @@ async function startMockOrchestrationHost(options: {
         res.end(
           JSON.stringify({
             commandId: body.commandId,
-            status: "accepted",
-            result,
-            error: null,
+            status: options.rejection ? "rejected" : "accepted",
+            result: options.rejection ? null : result,
+            error: options.rejection ?? null,
             at: Date.now(),
           }),
         );
@@ -283,6 +284,58 @@ async function startMockOrchestrationHost(options: {
 }
 
 describe("CLI orchestration ergonomics & fault tolerance", () => {
+  it("compacts the bound session or an explicit Agent and preserves queued and completed receipts", async () => {
+    const host = await startMockOrchestrationHost({
+      getSnapshot: () => makeSnapshot(),
+      onCommand: ({ agentId }) =>
+        agentId === "a-coord"
+          ? { queued: "true", followUpId: "f-1" }
+          : { compacted: "true", tokensBefore: "1200", tokensAfter: "500" },
+    });
+    const queued = await runCli(
+      ["agent", "compact", "--instructions", "keep tasks", "--command-id", "c-compact", "--json"],
+      host.env,
+    );
+    expect(queued.exitCode).toBe(EXIT_OK);
+    expect(JSON.parse(queued.stdout).data).toEqual({
+      agentId: "a-coord",
+      queued: "true",
+      followUpId: "f-1",
+      hint: expect.stringContaining("agent send"),
+    });
+    expect(host.receivedCommands[0]).toMatchObject({
+      type: "agent.compact",
+      agentId: "a-coord",
+      instructions: "keep tasks",
+      commandId: "c-compact",
+    });
+    const done = await runCli(["agent", "compact", "ramulus://agent/a-other", "--json"], host.env);
+    expect(JSON.parse(done.stdout).data).toEqual({
+      agentId: "a-other",
+      compacted: "true",
+      tokensBefore: "1200",
+      tokensAfter: "500",
+    });
+    expect(host.receivedCommands).toHaveLength(2);
+  });
+
+  it("requires an unambiguous compaction target and propagates rejection without sending a follow-up", async () => {
+    const host = await startMockOrchestrationHost({
+      getSnapshot: () => makeSnapshot(),
+      rejection: { code: "unsupported", message: "Compaction unavailable" },
+    });
+    for (const args of [[], ["a-one", "--agent", "a-two"], ["a-one", "a-two"]]) {
+      const invalid = await runCli(["agent", "compact", ...args, "--json"], { ...host.env, RAMULUS_AGENT_ID: "" });
+      expect(invalid.exitCode).toBe(EXIT_USAGE);
+    }
+    expect(host.receivedCommands).toHaveLength(0);
+    const denied = await runCli(["agent", "compact", "--agent", "a-other", "--json"], host.env);
+    expect(denied.exitCode).not.toBe(EXIT_OK);
+    expect(JSON.parse(denied.stdout).error.code).toBe("unsupported");
+    expect(host.receivedCommands).toHaveLength(1);
+    expect(host.receivedCommands[0]).toMatchObject({ type: "agent.compact", agentId: "a-other" });
+  });
+
   it("agent report rejects unknown --status, maps safe synonyms, parses --finding shorthand and --summary-file", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ramulus-orch-report-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

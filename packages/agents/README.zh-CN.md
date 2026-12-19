@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+对于绑定到 Host 的 Codex Agent，Ramulus 通过线程级 Shell 设置传递 CLI 路径、会话身份、Agent 凭据、Host 连接与作用域信息。即使 Codex 仅继承核心变量，CLI 也能保持会话绑定。适配器保留用户配置文件和通用继承策略。
+
 Library 的目标来自已注册的外部执行器。Factory Droid 支持全局和项目 `.factory/droids` 目录中的原生子 Agent 角色。更新导入角色时，原生同步在原文件中保留专属元数据。
 
 外部 Agent 适配器、协议与原生会话集成，涵盖 21 个内置外部 Agent 适配器以及 Custom ACP。

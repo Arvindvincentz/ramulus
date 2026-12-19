@@ -516,7 +516,11 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     options.scenario !== "orchestration"
       ? '- Video edits only → `"$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-video-studio/SKILL.md"`. For Studio vs-* use `"$RAMULUS_CLI_BIN" computer studio` get first. No raw FFmpeg, uploads or capture.'
       : null;
-  const scenarioLine = [guidance, studioHint].filter(Boolean).join("\n");
+  const sessionHint =
+    options.scenario === "default" && !options.isReadOnly && enabledBuiltinSet?.has("ramulus-orchestration")
+      ? "- Asked to compact or start fresh? Run `agent compact` or `agent handoff` now."
+      : null;
+  const scenarioLine = [guidance, sessionHint, studioHint].filter(Boolean).join("\n");
   const readOnlyLine = options.isReadOnly
     ? "- Read-only role: inspect, analyze, and report without mutating repository files or Host state."
     : null;
