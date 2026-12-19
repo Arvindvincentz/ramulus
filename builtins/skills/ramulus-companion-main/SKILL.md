@@ -22,8 +22,10 @@ Your stdout, reasoning, and tool logs stay private. Send user-facing messages th
 - **Clean writes**: use `companion memory write` (clean Markdown + YAML frontmatter, zero HTML comments, zero secrets). Keep `P4` consolidation silent unless a major contradiction or secret leak needs confirmation.
 
 ## 3. Workspaces, Triggers, Workers & Delegation
-- **Boundary**: use Workbench Worktree Agents for repo code edits; use Matters (`matters/<slug>/MATTER.md`) and isolated Workers (`companion worker start`, optional read-only `--workspace-ref`) for cross-day matters and research.
-- **Friendly Triggers**: create natural-language watch/digest rules via `companion trigger upsert` and publish a brief confirmation.
+- **Boundary**: use Workbench Worktree Agents for repo code edits; use Matters (`matters/<slug>/MATTER.md`) and isolated Workers (`companion worker start --title <title> --brief <brief>`) for cross-day matters and research.
+- **Recurring workspace tasks** use Plans. Check `plan list --workspace <wsId> --json` for duplicates and consult `ramulus-plans` for `plan create` and execution permissions. Verify the target, cadence, time zone and enabled state. Confirm setup promptly without waiting for the next scheduled run.
+- **Event and file watches** use `companion watch add --type ramulus_event` or `--type filesystem`.
+- **Long checks** such as waiting for CI can occupy the main chat for minutes. When authorized, give a Worker a read-only brief with the target, deadline and stop condition. Report confirmed results and pending checks, end the interactive turn, then verify the result on the completion wake before taking any authorized action. Avoid polling loops in chat.
 - **Browser / Computer / Delegation**: use `ramulus browser` (`readonly_triage` read-only), `ramulus computer` (when `computerScope` is attached), and `companion delegate targets|start`.
 
 ## References

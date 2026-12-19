@@ -13,7 +13,7 @@ import {
   useCompanionSlice,
 } from "../companion/companion-ref.ts";
 import { resolveCompanionWorkspaceAccess } from "../companion/companion-workspaces-model.ts";
-import { resolveCompanionDisplayStatus } from "../companion/display-status.ts";
+import { resolveCompanionDisplayStatus, turnActionKey } from "../companion/display-status.ts";
 import {
   COMPANION_EMPTY_KEY,
   COMPANION_FLEX_TYPES,
@@ -186,6 +186,12 @@ export function useCompanionTabInfo(key: string): TabInfo {
   });
   const companionId = companion?.companionId ?? null;
   const effectivePhase = useCompanionPhase(companionId);
+  const inspectedTurnId = type === "companion-turn" ? companionTurnTarget(key).turnId : null;
+  const inspectedStatus = useCompanionSlice(inspectedTurnId ? companionId : null, (s) =>
+    inspectedTurnId && companionId
+      ? s.companionTurns?.[companionId]?.find((turn) => turn.turnId === inspectedTurnId)?.status
+      : undefined,
+  );
   const quiet = useCompanionSlice(companionId, (s) =>
     companionId ? Boolean(s.companionConfigs?.[companionId]?.quiet) : false,
   );
@@ -246,11 +252,12 @@ export function useCompanionTabInfo(key: string): TabInfo {
     case "companion-studio":
       return { title: t("companion.studio.title"), icon: "palette" };
     case "companion-turn": {
-      const { turnId } = companionTurnTarget(key);
+      const turnId = inspectedTurnId;
+      const title = t(turnActionKey(inspectedStatus));
       return {
-        title: t("companion.turn.detail"),
+        title,
         ...(turnId ? { badge: turnId.slice(-6) } : {}),
-        tip: turnId ? `${t("companion.turn.detail")} · ${turnId}` : t("companion.turn.detail"),
+        tip: turnId ? `${title} · ${turnId}` : title,
         icon: "inspect",
       };
     }

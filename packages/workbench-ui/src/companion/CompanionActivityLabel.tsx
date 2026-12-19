@@ -24,10 +24,10 @@ export function CompanionActivityLabel({
 }) {
   const t = useT();
   const current = status.tone === "working" || (status.pose === "waiting" && phase?.phase === "waiting") ? phase : null;
-  const latest = useCompanionSlice(current?.companionId, (s) =>
-    current ? s.companionConversations?.[current.companionId]?.messages.at(-1) : undefined,
+  const messages = useCompanionSlice(current?.companionId, (s) =>
+    current ? s.companionConversations?.[current.companionId]?.messages : undefined,
   );
-  const milestone = companionProgressLabel(current, latest);
+  const milestone = companionProgressLabel(current, messages);
   // Sub-frame tool calls should not churn either the capsule width or the polite live region.
   const tool = current?.phase === "reading_memory" || current?.phase === "working";
   const showTool = useDelayedPending(tool);
@@ -78,12 +78,11 @@ export function compactActivity(update: string, fallback: string): string {
 
 export function turnActivityItems(api: ShellApi, phase: CompanionStreamPhase): MenuItem[] {
   const { turnId, companionId, plan } = phase;
-  const latest = api.host.getState().companionConversations?.[companionId]?.messages.at(-1);
-  const update = companionProgressLabel(phase, latest);
+  const update = companionProgressLabel(phase, api.host.getState().companionConversations?.[companionId]?.messages);
   const elapsed = formatShortDuration(Math.max(0, Date.now() - phase.startedAt));
   const items: MenuItem[] = [
     {
-      label: api.t("companion.turn.detail"),
+      label: api.t("companion.turn.progress"),
       icon: "list",
       sub: [update || api.t(`companion.phase.${phase.phase}`), phase.toolTitle, elapsed].filter(Boolean).join(" · "),
       run: () => api.openTab(companionTurnKey(companionId, turnId), { dest: "companion" }),

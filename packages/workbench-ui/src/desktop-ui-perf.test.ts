@@ -146,8 +146,17 @@ describe("workbench UI performance invariants", () => {
     expect(keyframeBlock(read("workbench/graph-view.css"), "graph-shimmer")).toContain("translate3d(");
     expect(keyframeBlock(read("workbench/graph-view.css"), "graph-shimmer")).not.toContain("background-position");
     expect(keyframeBlock(read("styles/settings.css"), "kb-pulse")).not.toContain("background");
+    const companionListCss = read("companion/companion-shell.css");
+    expect(companionListCss).not.toContain("companion-work-orbit");
+    const companionAvatarCss = read("companion/companion-avatar.css");
+    for (const pose of ["companion-think-sway", "companion-work-groove"]) {
+      expect(companionListCss).toContain(pose);
+      expect(keyframeBlock(companionAvatarCss, pose)).toContain("transform:");
+    }
     const companionStreamCss = read("companion/companion-stream.css");
-    expect(companionStreamCss).not.toMatch(/\.companion-(phase-row|typing-bubble|typing-dots)/);
+    const dots = keyframeBlock(companionStreamCss, "companion-stream-dot");
+    expect(dots).toContain("transform:");
+    expect(dots).not.toMatch(/background|box-shadow|filter|margin|height|width/);
     expect(companionStreamCss).not.toMatch(
       /\.companion-stream-wrap\.has-backdrop\s+\.companion-msg-bubble\s*\{[^}]*backdrop-filter/,
     );
