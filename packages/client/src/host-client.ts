@@ -274,12 +274,15 @@ import {
   type StreamDelta,
   type StreamDeltaBatch,
   type StreamProfile,
+  StudioAsset,
+  StudioAssetList,
   type StudioRequest,
   StudioResult,
   SuitePackage,
   SuitePreview,
   SystemDoctorReport,
   SystemDoctorRoutes,
+  studioAssetsRoute,
   studioRoute,
   type TailscaleServeEnableInput,
   TerminalBuffer,
@@ -1656,6 +1659,9 @@ export interface HostClient {
   listFiles(workspaceId: string, path: string, signal?: AbortSignal): Promise<FileEntry[]>;
   workspaceTree?(workspaceId: string, signal?: AbortSignal): Promise<WorkspaceTree>;
   studio(workspaceId: string, input: StudioRequest, signal?: AbortSignal): Promise<StudioResult>;
+  studioAssets(workspaceId: string, signal?: AbortSignal): Promise<StudioAsset[]>;
+  studioImportAsset(workspaceId: string, file: Blob, name: string, signal?: AbortSignal): Promise<StudioAsset>;
+  studioDeleteAsset(workspaceId: string, assetId: string, signal?: AbortSignal): Promise<void>;
   studioWallpaper(workspaceId: string, projectId: string, file: Blob, signal?: AbortSignal): Promise<{ path: string }>;
   studioCamera(
     workspaceId: string,
@@ -5189,6 +5195,24 @@ export function createHostClient(options: HostClientOptions): HostClient {
         signal: signal ?? null,
         timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
       }),
+    studioAssets: (ws, signal) =>
+      json(StudioAssetList, studioAssetsRoute(ws), { signal: signal ?? null }).then((v) => v.assets),
+    studioImportAsset: (ws, file, name, signal) => {
+      const form = new FormData();
+      form.append("file", file, name);
+      return json(StudioAsset, studioAssetsRoute(ws), {
+        method: "POST",
+        body: form,
+        signal: signal ?? null,
+        timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
+      });
+    },
+    studioDeleteAsset: async (ws, assetId, signal) => {
+      await request(`${studioAssetsRoute(ws)}/${encodeURIComponent(assetId)}`, {
+        method: "DELETE",
+        signal: signal ?? null,
+      });
+    },
     studioWallpaper: (ws, id, file, signal) =>
       json(z.object({ path: z.string() }), `${studioRoute(ws)}/wallpaper?${new URLSearchParams({ id })}`, {
         method: "POST",

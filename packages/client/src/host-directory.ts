@@ -8381,6 +8381,18 @@ export function createHostDirectoryStore(
       );
       return { ...result, projects: result.projects.map((p) => ({ ...p, workspaceId: id })) };
     },
+    async studioAssets(id, signal) {
+      const { entry, value } = route(id);
+      return entry.store.client.studioAssets(value, signal);
+    },
+    async studioImportAsset(id, file, name, signal) {
+      const { entry, value } = route(id);
+      return entry.store.client.studioImportAsset(value, file, name, signal);
+    },
+    async studioDeleteAsset(id, assetId, signal) {
+      const { entry, value } = route(id);
+      return entry.store.client.studioDeleteAsset(value, assetId, signal);
+    },
     async studioWallpaper(ws, id, file, signal) {
       const { entry, value } = route(ws);
       return entry.store.client.studioWallpaper(value, id, file, signal);

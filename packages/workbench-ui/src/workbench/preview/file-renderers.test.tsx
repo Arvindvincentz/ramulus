@@ -1010,6 +1010,35 @@ describe("performance & virtualization regressions", () => {
     Object.defineProperty(video, "duration", { value: 20, configurable: true });
     fireEvent.loadedMetadata(video);
     expect(video.currentTime).toBe(9);
+    expect(document.querySelector(".preview-video-center-play")).toBeNull();
+    fireEvent.play(video);
+    fireEvent.pause(video);
+    expect(document.querySelector(".preview-video-center-play")).toBeNull();
+    const seek = document.querySelector<HTMLElement>(".preview-video-hud .preview-scrub")!;
+    vi.spyOn(seek, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 26));
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => {});
+    const play = vi.spyOn(video, "play").mockResolvedValue(undefined);
+    Object.defineProperty(video, "paused", { value: false, configurable: true });
+    fireEvent.pointerMove(seek, { pointerId: 7, pointerType: "mouse", clientX: 50 });
+    expect(document.querySelector(".preview-scrub-tip")?.textContent).toBe("0:05");
+    expect(document.querySelector(".preview-video-time")?.textContent).toContain("0:05");
+    fireEvent.pointerLeave(seek);
+    expect(document.querySelector(".preview-scrub-tip")).toBeNull();
+    fireEvent.pointerDown(seek, { pointerId: 1, button: 0, clientX: 100 });
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".preview-scrub-tip")?.textContent).toBe("0:10");
+    fireEvent.pointerMove(seek, { pointerId: 2, clientX: 14 });
+    expect(video.currentTime).toBe(10);
+    fireEvent.pointerUp(seek, { pointerId: 1, clientX: 140 });
+    expect(video.currentTime).toBe(14);
+    expect(play).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(seek, { pointerId: 2, button: 0, clientX: 120 });
+    fireEvent.pointerCancel(seek, { pointerId: 2 });
+    expect(play).toHaveBeenCalledTimes(1);
+    fireEvent.click(document.querySelector(".preview-hud-pill")!);
+    fireEvent.click(screen.getByRole("button", { name: "1.25×" }));
+    expect(video.playbackRate).toBe(1.25);
+    expect(document.querySelector(".preview-video-rates")).toBeNull();
 
     // 2. Video with audio (`hasAudioHint={true}`) shows mute button & volume slider.
     rerender(

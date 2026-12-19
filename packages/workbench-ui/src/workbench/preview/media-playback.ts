@@ -10,13 +10,7 @@ export function playbackSource(kind: "audio" | "video", hasAudio = true) {
   return Source?.isTypeSupported?.(mime) ? { Source, mime, managed: Source === managed } : null;
 }
 
-function contains(ranges: TimeRanges, time: number) {
-  for (let index = 0; index < ranges.length; index++) {
-    if (ranges.start(index) <= time && time < ranges.end(index)) return true;
-  }
-  return false;
-}
-
+// GenUI also embeds this function in its offline frame. Keep it self-contained.
 export function attachMediaParts(
   media: HTMLMediaElement,
   source: MediaSource,
@@ -24,6 +18,12 @@ export function attachMediaParts(
   playback: FilePlayback,
   fail: (reason: "preview.mediaReadFailed" | "preview.mediaErrorDetail") => void,
 ) {
+  function contains(ranges: TimeRanges, time: number) {
+    for (let index = 0; index < ranges.length; index++) {
+      if (ranges.start(index) <= time && time < ranges.end(index)) return true;
+    }
+    return false;
+  }
   const { duration, partSeconds } = playback;
   const last = Math.ceil(duration / partSeconds) - 1;
   let buffer: SourceBuffer | undefined;
