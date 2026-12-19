@@ -63,6 +63,7 @@ import {
   writeJson,
   writeListenOverride,
 } from "./private-state.ts";
+import { supervisorLeaseIsFree } from "./runtime.ts";
 import { resolveUserShellEnv, sanitizeTempDirEnv } from "./shell-env.ts";
 import { serviceStatus } from "./status.ts";
 
@@ -415,6 +416,9 @@ export function createLocalHostControl(
     return { baseUrl: config.baseUrl, token: null };
   }
 
+  // A successor takes the lease before publishing its own token. Do not rediscover the
+  // previous record during that window, even if the OS has reused its PID.
+  let staleSupervisorToken: string | undefined;
   function readRawDiscovery(): Discovery | null {
     const path = discoveryPath(config.home);
     let found: Discovery | null;
@@ -446,6 +450,11 @@ export function createLocalHostControl(
     }
     if (typeof found.token !== "string" || !/^[a-f0-9]{64}$/.test(found.token) || !validBaseUrl) {
       rmSync(path, { force: true });
+      return null;
+    }
+    if (found.token === staleSupervisorToken) return null;
+    if (supervisorLeaseIsFree(serviceDir(config.home))) {
+      staleSupervisorToken = found.token;
       return null;
     }
     // Recovery and shutdown also use the raw discovery, before checking its target.

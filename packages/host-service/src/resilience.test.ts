@@ -71,6 +71,43 @@ describe("Local Host service resilience and self-healing", () => {
     return { home, control, instance: (await control.status()).instance! };
   }
 
+  it("ignores a reused PID after the supervisor lease is released and bootstraps once", {
+    timeout: 15_000,
+  }, async () => {
+    const home = makeTempHome("ramulus-reused-pid-");
+    const target = `http://127.0.0.1:${await allocFreePort()}`;
+    const stale: Discovery = {
+      pid: process.pid,
+      target,
+      token: "a".repeat(64),
+      baseUrl: `http://127.0.0.1:${await allocFreePort()}`,
+    };
+    const lease = join(serviceDir(home), "supervisor.lease");
+    const release = acquireServiceLease(lease, "test supervisor");
+    writeFileSync(discoveryPath(home), JSON.stringify(stale));
+    // Never let test teardown signal the unrelated live PID, even on regression.
+    cleanups.push(() => {
+      release();
+      if (readJson<Discovery>(discoveryPath(home))?.pid === process.pid) rmSync(discoveryPath(home));
+    });
+    const control = createLocalHostControl(entry, {
+      RAMULUS_HOME: home,
+      RAMULUS_SKIP_SHELL_ENV: "1",
+      VITEST: "true",
+      RAMULUS_HOST_URL: target,
+      npm_node_execpath: process.execPath,
+    });
+    await expect(control.status()).rejects.toThrow();
+    release();
+    expect((await control.status()).actions).toContain("start");
+    expect(readJson<Discovery>(discoveryPath(home))).toEqual(stale);
+    const op = await control.bootstrap();
+    await expect.poll(async () => (await control.operation(op!.id))?.outcome, { timeout: 8_000 }).toBe("complete");
+    expect((await control.status()).state).toBe("running");
+    expect(readJson<Discovery>(discoveryPath(home))?.pid).not.toBe(process.pid);
+    expect(readFileSync(join(home, "launches"), "utf8").trim().split("\n")).toHaveLength(1);
+  });
+
   it("keeps status authenticated with long multilingual titles and preserves exact activity counts", async () => {
     const { home, control } = await startManaged();
     const activeAgentSummaries = Array.from({ length: 12 }, (_, i) => ({

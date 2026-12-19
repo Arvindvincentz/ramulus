@@ -1,5 +1,5 @@
 import { mkdirSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { closurePath, type HostClosure, serviceId, writeJson } from "./private-state.ts";
 
@@ -63,6 +63,18 @@ function openLeaseTransaction(path: string): DatabaseSync {
       // Ignore close failures on an uninitialized/corrupt lease file.
     }
     throw error;
+  }
+}
+
+export const supervisorLease = "supervisor.lease";
+
+/** Only a successful transaction proves the lease is free. Never repair or unlink it during discovery. */
+export function supervisorLeaseIsFree(directory: string): boolean {
+  try {
+    openLeaseTransaction(join(directory, supervisorLease)).close();
+    return true;
+  } catch {
+    return false;
   }
 }
 

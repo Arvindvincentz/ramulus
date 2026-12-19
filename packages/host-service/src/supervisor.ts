@@ -77,6 +77,7 @@ import {
   MANAGED_HOST_LIVENESS_VERSION,
   type ManagedHostLivenessPing,
   type ManagedHostLivenessPong,
+  supervisorLease,
 } from "./runtime.ts";
 import { isSessionEndpoint, runSessionLauncher } from "./session-launch.ts";
 import { sanitizeTempDirEnv } from "./shell-env.ts";
@@ -96,7 +97,6 @@ const stopTimeout = (() => {
 })();
 const cleanClosureExitGraceMs = 1_500;
 const reviewLife = 90_000;
-const directoryLease = "supervisor.lease";
 const preflightReuseWindowMs = 1_000;
 const handoffFreshnessMs = 30_000;
 const deferPollIntervalMs = (() => {
@@ -2439,7 +2439,7 @@ if (process.argv[2] === "--preflight-desktop-host") {
 } else {
   const config = JSON.parse(process.argv[2] ?? "null") as ServiceConfig;
   config.baseUrl = localUrl(config.baseUrl);
-  const release = acquireServiceLease(join(serviceDir(config.home), directoryLease), "Local Host supervisor");
+  const release = acquireServiceLease(join(serviceDir(config.home), supervisorLease), "Local Host supervisor");
   process.once("exit", release);
   config.home = realpathSync(config.home);
   await new Supervisor(config, release).listen();
