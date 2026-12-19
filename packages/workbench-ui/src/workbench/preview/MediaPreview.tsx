@@ -1,7 +1,7 @@
 // Upgraded Media preview for images/SVG, audio and video:
 // - Images: 120fps viewport zoom/pan, backdrop swatches, rotate/flip, crisp pixel mode,
 //   sibling folder navigation, fullscreen Lightbox jump, copy & download.
-// - Video: HTTP Range 206 streaming (or Blob fallback), Ramulus Tier-4 frosted glass HUD,
+// - Video: HTTP Range 206 streaming (or Blob fallback), dedicated transport below the picture,
 //   buffered pill scrubber with hover time preview, frame step, speed, loop, copy-frame,
 //   PiP, fullscreen, full keyboard shortcuts, tab-hidden auto-pause & codec error fallback.
 // - Audio: Ramulus acoustic card with subtle waveform bars, buffered pill scrubber,
@@ -212,17 +212,20 @@ function MediaScrubber({
   buffered,
   onSeek,
   onScrubStateChange,
+  onHoverTime,
   variant = "video",
 }: {
   currentTime: number;
   duration: number;
   buffered: readonly BufferedRange[];
   onSeek: (time: number) => void;
-  onScrubStateChange?: (scrubbing: boolean) => void;
+  onScrubStateChange?: (scrubbing: boolean, cancelled?: boolean) => void;
+  onHoverTime?: (time: number | null) => void;
   variant?: "video" | "audio";
 }) {
   const t = useT();
   const trackRef = useRef<HTMLDivElement>(null);
+  const pointer = useRef<number | null>(null);
   const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [hoverPos, setHoverPos] = useState<{ pct: number; time: number } | null>(null);
 
@@ -242,6 +245,14 @@ function MediaScrubber({
     [safeDuration],
   );
 
+  const finishScrub = (id: number, cancelled: boolean) => {
+    if (pointer.current !== id) return;
+    pointer.current = null;
+    setScrubTime(null);
+    setHoverPos(null);
+    onHoverTime?.(null);
+    onScrubStateChange?.(false, cancelled);
+  };
   return (
     <div
       ref={trackRef}
@@ -254,44 +265,49 @@ function MediaScrubber({
       aria-valuenow={Math.round(shownTime)}
       aria-valuetext={`${formatMediaTime(shownTime)} / ${formatMediaTime(safeDuration)}`}
       onPointerMove={(e) => {
+        if (pointer.current !== null && pointer.current !== e.pointerId) return;
         const pt = timeFromClientX(e.clientX);
-        if (pt) setHoverPos(pt);
-      }}
-      onPointerLeave={() => {
-        if (scrubTime === null) setHoverPos(null);
-      }}
-      onPointerDown={(e) => {
-        if (e.button !== 0 || safeDuration <= 0) return;
-        e.preventDefault();
-        const el = e.currentTarget;
-        try {
-          el.setPointerCapture(e.pointerId);
-        } catch {}
-        const startPt = timeFromClientX(e.clientX);
-        if (!startPt) return;
-        setScrubTime(startPt.time);
-        setHoverPos(startPt);
-        onScrubStateChange?.(true);
-        onSeek(startPt.time);
-
-        const onMove = (ev: PointerEvent) => {
-          const pt = timeFromClientX(ev.clientX);
-          if (!pt) return;
+        if (!pt) return;
+        if (pointer.current === e.pointerId) {
           setScrubTime(pt.time);
           setHoverPos(pt);
           onSeek(pt.time);
-        };
-        const onEnd = () => {
-          setScrubTime(null);
-          onScrubStateChange?.(false);
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onEnd);
-          window.removeEventListener("pointercancel", onEnd);
-        };
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onEnd);
-        window.addEventListener("pointercancel", onEnd);
+        } else if (e.pointerType !== "touch") {
+          setHoverPos(pt);
+          onHoverTime?.(pt.time);
+        }
       }}
+      onPointerLeave={() => {
+        if (pointer.current === null) setHoverPos(null);
+        onHoverTime?.(null);
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || pointer.current !== null) return;
+        const start = timeFromClientX(e.clientX);
+        if (!start) return;
+        e.preventDefault();
+        e.currentTarget.focus({ preventScroll: true });
+        try {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+          // A touch may have already ended before the browser delivered pointerdown.
+          return;
+        }
+        pointer.current = e.pointerId;
+        setScrubTime(start.time);
+        setHoverPos(start);
+        onHoverTime?.(null);
+        onScrubStateChange?.(true);
+        onSeek(start.time);
+      }}
+      onPointerUp={(e) => {
+        if (pointer.current !== e.pointerId) return;
+        const pt = timeFromClientX(e.clientX);
+        if (pt) onSeek(pt.time);
+        finishScrub(e.pointerId, false);
+      }}
+      onPointerCancel={(e) => finishScrub(e.pointerId, true)}
+      onLostPointerCapture={(e) => finishScrub(e.pointerId, true)}
       onKeyDown={(e) => {
         if (safeDuration <= 0) return;
         let next: number | null = null;
@@ -351,6 +367,8 @@ export default function MediaPreview({
   compact = false,
   initialTime,
   initialRate,
+  initialMuted = false,
+  initialVolume = 1,
   autoPlay = false,
   defaultLoop = false,
   posterUrl,
@@ -387,6 +405,8 @@ export default function MediaPreview({
   initialTime?: number | undefined;
   /** Optional initial playback rate (e.g. 0.75, 1, 1.5, 2). */
   initialRate?: number | undefined;
+  initialMuted?: boolean | undefined;
+  initialVolume?: number | undefined;
   /** Start playback automatically once metadata settles (used for seamless inline -> modal handoff). */
   autoPlay?: boolean | undefined;
   /** Initial loop state. */
@@ -442,8 +462,12 @@ export default function MediaPreview({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState<BufferedRange[]>([]);
-  const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(initialVolume);
+  const [muted, setMuted] = useState(initialMuted);
+  const [showCover, setShowCover] = useState(!initialTime && !autoPlay);
+  const [hoverTime, setHoverTime] = useState<number | null>(null);
+  const [videoPanel, setVideoPanel] = useState<"speed" | "more" | null>(null);
+  const resumeAfterScrub = useRef(false);
   const [rate, setRate] = useState<number>(() =>
     typeof initialRate === "number" && Number.isFinite(initialRate) && initialRate >= 0.25 && initialRate <= 4
       ? initialRate
@@ -570,6 +594,11 @@ export default function MediaPreview({
     prevUrlRef.current = url;
     setError(null);
     setReady(false);
+    setShowCover(!initialTime && !autoPlay);
+    setHoverTime(null);
+    setVideoPanel(null);
+    resumeAfterScrub.current = false;
+    setScrubbing(false);
     setPlaying(false);
     setBuffering(false);
     setCurrentTime(0);
@@ -578,7 +607,7 @@ export default function MediaPreview({
     setHudVisible(true);
     setHasAudioTrack(typeof hasAudioHint === "boolean" ? hasAudioHint : null);
     clearTimers();
-  }, [url, clearTimers, hasAudioHint]);
+  }, [url, clearTimers, hasAudioHint, initialTime, autoPlay]);
 
   useEffect(() => {
     const media = mediaRef.current;
@@ -774,6 +803,8 @@ export default function MediaPreview({
   // Sync fullscreen & Picture-in-Picture status when changed via Esc or OS chrome.
   useEffect(() => {
     if (kind !== "video" || !url || typeof document === "undefined") return;
+    const shell = videoShellRef.current;
+    if (shell && document.activeElement === shell.closest(".att-preview-modal")) shell.focus({ preventScroll: true });
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement && document.fullscreenElement === videoShellRef.current));
     };
@@ -881,6 +912,7 @@ export default function MediaPreview({
       const dur = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : duration;
       const clamped = dur > 0 ? Math.max(0, Math.min(dur, targetSec)) : Math.max(0, targetSec);
       media.currentTime = clamped;
+      setShowCover(false);
       setCurrentTime(clamped);
       wakeHud();
     },
@@ -899,6 +931,7 @@ export default function MediaPreview({
 
   const toggleMute = useCallback(
     (showFlash = false) => {
+      if (volume === 0) setVolume(1);
       setMuted((prev) => {
         const next = !prev;
         if (showFlash) triggerFlash(next ? "mute" : "volume");
@@ -906,7 +939,7 @@ export default function MediaPreview({
       });
       wakeHud();
     },
-    [triggerFlash, wakeHud],
+    [triggerFlash, wakeHud, volume],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -1455,6 +1488,12 @@ export default function MediaPreview({
   const handleVideoKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
     const key = e.key;
+    if (key === "Escape" && videoPanel) {
+      e.preventDefault();
+      setVideoPanel(null);
+      return;
+    }
+    if (key === " " && e.target instanceof HTMLButtonElement) return;
     if (key === " " || key === "k" || key === "K") {
       e.preventDefault();
       togglePlay(true);
@@ -1504,7 +1543,7 @@ export default function MediaPreview({
             className={`preview-video-shell${isFullscreen ? " is-fullscreen" : ""}`}
             data-ready={ready ? "true" : "false"}
             data-playing={playing ? "true" : "false"}
-            data-hud={hudVisible ? "visible" : "hidden"}
+            data-hud={hudVisible || videoPanel ? "visible" : "hidden"}
             aria-label={name}
             // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable media player region for keyboard shortcuts
             tabIndex={0}
@@ -1534,7 +1573,10 @@ export default function MediaPreview({
               poster={posterUrl}
               playsInline
               preload="metadata"
-              onClick={() => togglePlay(true)}
+              onClick={() => {
+                setVideoPanel(null);
+                togglePlay(true);
+              }}
               onDoubleClick={() => void toggleFullscreen()}
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
@@ -1554,7 +1596,11 @@ export default function MediaPreview({
                 if (hasAudioTrack === null) probeVideoAudio(e.currentTarget);
                 if (!scrubbing) setCurrentTime(e.currentTarget.currentTime);
               }}
-              onPlay={() => setPlaying(true)}
+              onSeeking={() => setShowCover(false)}
+              onPlay={() => {
+                setShowCover(false);
+                setPlaying(true);
+              }}
               onPause={() => {
                 if (bufferTimerRef.current !== null) {
                   clearTimeout(bufferTimerRef.current);
@@ -1580,12 +1626,15 @@ export default function MediaPreview({
                 <span className="spin" aria-hidden="true" />
                 <span>{t("preview.buffering")}</span>
               </div>
-            ) : !playing ? (
+            ) : showCover && !playing && !scrubbing ? (
               <button
                 type="button"
                 className="preview-video-center-play"
                 aria-label={t("preview.play")}
-                onClick={() => togglePlay(false)}
+                onClick={() => {
+                  videoShellRef.current?.focus({ preventScroll: true });
+                  togglePlay(false);
+                }}
               >
                 <Icon name="play" />
               </button>
@@ -1618,10 +1667,24 @@ export default function MediaPreview({
                 duration={duration}
                 buffered={buffered}
                 onSeek={seekTo}
-                onScrubStateChange={setScrubbing}
+                onHoverTime={setHoverTime}
+                onScrubStateChange={(active, cancelled) => {
+                  setScrubbing(active);
+                  const media = mediaRef.current;
+                  if (!media) return;
+                  if (active) {
+                    resumeAfterScrub.current = !media.paused && !media.ended;
+                    if (resumeAfterScrub.current) media.pause();
+                  } else {
+                    if (!cancelled && resumeAfterScrub.current && !tabHidden && !document.hidden && !media.ended) {
+                      void media.play().catch(() => {});
+                    }
+                    resumeAfterScrub.current = false;
+                  }
+                }}
                 variant="video"
               />
-              <div className="preview-video-controls">
+              <div className="preview-video-controls" data-panel={videoPanel}>
                 <div className="preview-video-group">
                   <button
                     type="button"
@@ -1632,24 +1695,17 @@ export default function MediaPreview({
                   >
                     <Icon name={playing ? "pause" : "play"} cls="sm" />
                   </button>
-                  <button
-                    type="button"
-                    className="preview-hud-btn preview-hud-step"
-                    aria-label={t("preview.prevFrame")}
-                    data-tip={t("preview.prevFrame")}
-                    onClick={() => stepBy(-FRAME_STEP_SEC, true)}
-                  >
-                    <Icon name="chev" cls="xs preview-prev" />
-                  </button>
-                  <button
-                    type="button"
-                    className="preview-hud-btn preview-hud-step"
-                    aria-label={t("preview.nextFrame")}
-                    data-tip={t("preview.nextFrame")}
-                    onClick={() => stepBy(FRAME_STEP_SEC, true)}
-                  >
-                    <Icon name="chev" cls="xs" />
-                  </button>
+                  <span className={`preview-video-time num${duration >= 3600 ? " has-hours" : ""}`}>
+                    <span className={hoverTime === null ? undefined : "is-preview"}>
+                      {formatMediaTime(hoverTime ?? currentTime)}
+                    </span>
+                    <span className="preview-video-total">
+                      <span className="preview-video-time-sep">/</span>
+                      {formatMediaTime(duration)}
+                    </span>
+                  </span>
+                </div>
+                <div className="preview-video-group preview-video-sound">
                   {hasAudioTrack !== false ? (
                     <>
                       <button
@@ -1677,23 +1733,25 @@ export default function MediaPreview({
                       />
                     </>
                   ) : null}
-                  <span className="preview-video-time num">
-                    {formatMediaTime(currentTime)}
-                    <span className="preview-video-time-sep">/</span>
-                    {formatMediaTime(duration)}
-                  </span>
                 </div>
-
-                <div className="preview-video-group">
+                <div className="preview-video-group preview-video-extra">
                   <button
                     type="button"
-                    className="preview-hud-pill num"
-                    aria-label={`${t("preview.playbackSpeed")}: ${rate}×`}
-                    aria-haspopup="menu"
-                    data-tip={t("preview.playbackSpeed")}
-                    onClick={(e) => openRateMenu(e.currentTarget)}
+                    className="preview-hud-btn preview-hud-step"
+                    aria-label={t("preview.prevFrame")}
+                    data-tip={t("preview.prevFrame")}
+                    onClick={() => stepBy(-FRAME_STEP_SEC, true)}
                   >
-                    {rate}×
+                    <Icon name="chev" cls="xs preview-prev" />
+                  </button>
+                  <button
+                    type="button"
+                    className="preview-hud-btn preview-hud-step"
+                    aria-label={t("preview.nextFrame")}
+                    data-tip={t("preview.nextFrame")}
+                    onClick={() => stepBy(FRAME_STEP_SEC, true)}
+                  >
+                    <Icon name="chev" cls="xs" />
                   </button>
                   <button
                     type="button"
@@ -1729,16 +1787,54 @@ export default function MediaPreview({
                       <Icon name="pip" cls="sm" />
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    className="preview-hud-btn"
-                    aria-label={t(isFullscreen ? "preview.exitFullscreen" : "preview.fullscreen")}
-                    data-tip={t(isFullscreen ? "preview.exitFullscreen" : "preview.fullscreen")}
-                    onClick={() => void toggleFullscreen()}
-                  >
-                    <Icon name={isFullscreen ? "fullscreenExit" : "fullscreen"} cls="sm" />
-                  </button>
                 </div>
+                <button
+                  type="button"
+                  className="preview-hud-pill num"
+                  aria-label={`${t("preview.playbackSpeed")}: ${rate}×`}
+                  aria-expanded={videoPanel === "speed"}
+                  data-tip={t("preview.playbackSpeed")}
+                  onClick={() => setVideoPanel(videoPanel === "speed" ? null : "speed")}
+                >
+                  {rate}×
+                </button>
+                <button
+                  type="button"
+                  className="preview-hud-btn preview-video-more"
+                  aria-label={t("common.more")}
+                  aria-expanded={videoPanel === "more"}
+                  onClick={() => setVideoPanel(videoPanel === "more" ? null : "more")}
+                >
+                  <Icon name="more" cls="sm" />
+                </button>
+                <button
+                  type="button"
+                  className="preview-hud-btn"
+                  aria-label={t(isFullscreen ? "preview.exitFullscreen" : "preview.fullscreen")}
+                  data-tip={t(isFullscreen ? "preview.exitFullscreen" : "preview.fullscreen")}
+                  onClick={() => void toggleFullscreen()}
+                >
+                  <Icon name={isFullscreen ? "fullscreenExit" : "fullscreen"} cls="sm" />
+                </button>
+                {videoPanel === "speed" ? (
+                  <fieldset className="preview-video-rates" aria-label={t("preview.playbackSpeed")}>
+                    {PLAYBACK_RATES.map((r) => (
+                      <button
+                        key={r}
+                        className="preview-hud-btn num"
+                        type="button"
+                        aria-pressed={rate === r}
+                        onClick={() => {
+                          setRate(r);
+                          setVideoPanel(null);
+                          videoShellRef.current?.focus({ preventScroll: true });
+                        }}
+                      >
+                        {r}×
+                      </button>
+                    ))}
+                  </fieldset>
+                ) : null}
               </div>
             </div>
           </section>
