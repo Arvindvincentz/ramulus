@@ -2346,6 +2346,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   health.runIsolated("startup", "runtime_recover", () => runtime.recover());
   health.runIsolated("startup", "orchestration_recover", () => orchestration.recover());
   health.runIsolated("startup", "worktrees_recover", () => worktrees.recover());
+  health.runIsolated("startup", "worktrees_reconcile_missing", () => worktrees.reconcileMissingWorktrees());
   health.runIsolated("startup", "worktree_discovery_start", () => worktreeDiscovery.start());
   health.runIsolated("startup", "runtime_sessions_recover", () => {
     const activeAgentRows = db

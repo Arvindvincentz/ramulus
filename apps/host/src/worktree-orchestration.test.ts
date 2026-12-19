@@ -1955,7 +1955,7 @@ describe("M0/M1/M2 Worktree, Recursive Orchestration, Graph & AgentAccess securi
     expect(root).toBeTruthy();
   }, 20_000);
 
-  it("handles edge-case deletion paths: externally deleted worktree, custom path + read-only files + broken gitdir, monorepo subpackage guard, and primary-repo refusal", async () => {
+  it("handles edge-case deletion paths: auto-reconciled managed worktrees, custom path + read-only files + broken gitdir, monorepo subpackage guard, and primary-repo refusal", async () => {
     const { root, repoDir, host, client, workspaceId } = await setupHostWithGitRepo();
     const projectId = host.repo.workspace(workspaceId)!.projectId;
 
@@ -1971,7 +1971,7 @@ describe("M0/M1/M2 Worktree, Recursive Orchestration, Graph & AgentAccess securi
     expect(subRm.error?.code).toBe("forbidden");
     expect(existsSync(subDir)).toBe(true);
 
-    // 2. Externally deleted worktree (`rm -rf` on disk) still reports `worktree: true` and removes cleanly (pruning git + branch + DB).
+    // 2. A missing managed worktree is auto-reconciled after Git marks it prunable.
     const wtGone = await client.command("worktree.create", {
       sourceWorkspaceId: workspaceId,
       branch: "feat/externally-deleted",
@@ -1989,17 +1989,36 @@ describe("M0/M1/M2 Worktree, Recursive Orchestration, Graph & AgentAccess securi
     const inspectedGone = host.repo.workspace(wtGoneId);
     expect(inspectedGone?.unavailable).toBeTruthy();
     expect(inspectedGone?.worktree).toBe(true);
-    const rmGone = await client.command("worktree.remove", { workspaceId: wtGoneId });
-    expect(rmGone.status, rmGone.error?.message).toBe("accepted");
+    const autoReconciled = await host.worktrees.reconcileMissingWorktrees();
+    expect(autoReconciled.removedCount).toBe(1);
     expect(host.repo.workspace(wtGoneId)).toBeNull();
     const branchesAfterGone = git(repoDir, ["branch", "--list"])
       .split(/\r?\n/)
       .map((b) => b.replace(/^[*\s+]+/, ""));
-    expect(branchesAfterGone).not.toContain("feat/externally-deleted");
+    expect(branchesAfterGone).toContain("feat/externally-deleted");
 
-    // 3. Custom-path worktree outside `worktreesRoot` with read-only files & broken gitdir pointer removes cleanly.
+    // Custom-path worktrees remain available for an explicit cleanup decision.
     const customParent = mkdtempSync(join(tmpdir(), "ramulus-custom-wt-"));
     cleanups.push(() => rmSync(customParent, { recursive: true, force: true }));
+    const customMissingPath = join(customParent, "custom-missing");
+    const wtCustomMissing = await client.command("worktree.create", {
+      sourceWorkspaceId: workspaceId,
+      branch: "feat/custom-missing",
+      createBranch: true,
+      baseRef: "main",
+      path: customMissingPath,
+      name: "custom-missing",
+      projectId: null,
+      grantToCaller: false,
+    });
+    expect(wtCustomMissing.status, wtCustomMissing.error?.message).toBe("accepted");
+    const wtCustomMissingId = wtCustomMissing.result!.workspaceId!;
+    rmSync(customMissingPath, { recursive: true, force: true });
+    const skippedExternal = await host.worktrees.reconcileMissingWorktrees();
+    expect(skippedExternal.removedCount).toBe(0);
+    expect(host.repo.workspace(wtCustomMissingId)).not.toBeNull();
+
+    // 3. Custom-path worktree outside `worktreesRoot` with read-only files & broken gitdir pointer removes cleanly.
     const customWtPath = join(customParent, "custom-feat");
     const wtCustom = await client.command("worktree.create", {
       sourceWorkspaceId: workspaceId,

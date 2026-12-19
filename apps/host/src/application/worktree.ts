@@ -112,6 +112,20 @@ function pathWithin(parent: string, child: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.includes(`\0`));
 }
 
+function canonicalPathForWorktree(path: string): string {
+  const abs = resolve(path);
+  try {
+    return realpathSync(abs);
+  } catch {
+    const parent = dirname(abs);
+    try {
+      return join(realpathSync(parent), basename(abs));
+    } catch {
+      return abs;
+    }
+  }
+}
+
 function toPosixRelative(parent: string, child: string): string {
   const rel = relative(parent, child);
   return rel ? rel.replaceAll("\\", "/") : "";
@@ -249,6 +263,134 @@ export class WorktreeService {
       }
     });
     return stale.length;
+  }
+
+  /**
+   * Removes stale registrations for Ramulus-managed worktrees whose checkout directory
+   * disappeared and Git has confirmed the worktree as prunable.
+   *
+   * The branch is intentionally retained. A missing managed checkout can be caused by
+   * an external cleanup, while a missing managed root can also mean that its volume is
+   * temporarily unavailable. Requiring the root and primary repository to be present,
+   * plus Git's `prunable` marker, keeps this recovery narrow and reversible at the
+   * branch level.
+   */
+  async reconcileMissingWorktrees(): Promise<{ removedCount: number; skippedCount: number }> {
+    if (!existsSync(this.worktreesRoot)) return { removedCount: 0, skippedCount: 0 };
+
+    const allWorkspaces = this.repo.workspaces();
+    const managedRoot = canonicalPathForWorktree(this.worktreesRoot);
+    const candidates = allWorkspaces
+      .filter(
+        (ws) =>
+          !ws.archived &&
+          ws.worktree &&
+          !ws.primary &&
+          ws.unavailable &&
+          pathWithin(managedRoot, canonicalPathForWorktree(ws.path)) &&
+          managedRoot !== canonicalPathForWorktree(ws.path),
+      )
+      .sort((a, b) => {
+        const depth = (ws: Workspace) => {
+          let value = 0;
+          let origin = ws.originWorkspaceId;
+          const seen = new Set<string>([ws.id]);
+          while (origin && !seen.has(origin)) {
+            seen.add(origin);
+            value += 1;
+            origin = allWorkspaces.find((entry) => entry.id === origin)?.originWorkspaceId ?? null;
+          }
+          return value;
+        };
+        return depth(b) - depth(a);
+      });
+
+    let removedCount = 0;
+    let skippedCount = 0;
+    const touchedRepoKeys = new Set<string>();
+
+    for (const ws of candidates) {
+      if (this.activeChildWorktreesOf(ws.id).length > 0) {
+        skippedCount += 1;
+        continue;
+      }
+      try {
+        this.assertCanRemoveWorktree(ws);
+      } catch {
+        skippedCount += 1;
+        continue;
+      }
+
+      const baseRepoPath = this.resolveBaseRepoPath(ws, allWorkspaces);
+      if (!baseRepoPath || !existsSync(baseRepoPath)) {
+        skippedCount += 1;
+        continue;
+      }
+      const baseDetails = readWorkspaceDetails(baseRepoPath);
+      const repoKey = ws.git?.repoKey ?? baseDetails.git?.repoKey ?? null;
+      const gitCommonDir = ws.git?.gitCommonDir ?? baseDetails.git?.gitCommonDir ?? null;
+
+      let prunable = false;
+      try {
+        const entries = await listWorktreesPorcelain(baseRepoPath, undefined, { prefetchDirty: false });
+        const targetPath = canonicalPathForWorktree(ws.path);
+        prunable = entries.some((entry) => canonicalPathForWorktree(entry.path) === targetPath && entry.prunable);
+      } catch {
+        skippedCount += 1;
+        continue;
+      }
+      if (!prunable) {
+        skippedCount += 1;
+        continue;
+      }
+
+      try {
+        await this.runWithEnv(() =>
+          removeGitWorktree({
+            baseRepoPath,
+            worktreePath: ws.path,
+            forceDirty: false,
+            forceUnmerged: false,
+            deleteBranch: null,
+            inferDeleteBranch: false,
+            managedWorktreesRoot: this.worktreesRoot,
+          }),
+        );
+        const now = this.now();
+        const preDeletedBrowsers = this.repo.browserSessions().filter((session) => session.workspaceId === ws.id);
+        const preDeletedComputers = this.repo.computerSessions().filter((session) => session.workspaceId === ws.id);
+        this.repo.write(() => {
+          this.repo.deleteWorkspace(ws.id);
+          this.repo.saveWorktreeOp({
+            id: newId("wtop"),
+            commandId: newId("cmd"),
+            kind: "remove",
+            repoKey,
+            gitCommonDir,
+            sourceWorkspaceId: ws.originWorkspaceId ?? null,
+            targetPath: ws.path,
+            branch: ws.branch,
+            status: "completed",
+            workspaceId: ws.id,
+            projectId: ws.projectId,
+            error: null,
+            createdAt: now,
+            updatedAt: now,
+          });
+        });
+        this.closeWorkspaceTerminals?.(ws.id, {
+          browsers: preDeletedBrowsers,
+          computers: preDeletedComputers,
+        });
+        if (repoKey) touchedRepoKeys.add(repoKey);
+        removedCount += 1;
+      } catch {
+        skippedCount += 1;
+      }
+    }
+
+    for (const repoKey of touchedRepoKeys) this.invalidateTelemetry(repoKey);
+    return { removedCount, skippedCount };
   }
 
   /** Emits or updates a structured `worktree_op` card inside the initiating Agent's active turn. */
