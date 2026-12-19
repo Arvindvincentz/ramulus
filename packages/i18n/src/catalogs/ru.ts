@@ -7249,7 +7249,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "mob.queueActions": "Действия с очередью сообщений",
   "host.pair.stepDone": "Подключено",
   "host.pair.repairBanner":
-    "Повторное сопряжение {name} — вставьте, отсканируйте или импортируйте новое приглашение, чтобы заменить истёкшие учётные данные.",
+    "Повторное сопряжение с {name} — вставьте, отсканируйте или импортируйте новое приглашение для обновления доступа и маршрутов.",
   "host.pair.existingHostNotice":
     "Повторное сопряжение существующего Host — заменяет предыдущее разрешение, сохраняя ваш локальный псевдоним и режим маршрута.",
   "host.pair.pasteBtn": "Вставить",
@@ -7307,6 +7307,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "host.detail.routeStatusUnavailable": "Недоступен",
   "host.detail.routeStatusRejected": "Отклонён",
   "host.detail.routeStatusUntested": "Ещё не проверялся",
+  "host.detail.routeMissing": "Пока нет адреса",
+  "host.detail.addTailscale":
+    "Подключите оба устройства к одной сети Tailscale. Включите Tailscale HTTPS на хосте и проверьте права в разделе авторизованных устройств. Повторите проверку маршрутов.",
+  "host.detail.allowTailscale": "Передать этому устройству адрес Tailscale HTTPS хоста без повторного сопряжения.",
   "host.detail.routeCheckedAt": "Проверено {time}",
   "host.detail.authSection": "Авторизация и безопасность",
   "host.detail.grantedWorkspaces": "Область доступа",
@@ -11436,6 +11440,12 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "cloudAccount.yourHosts": "Ваши Host-узлы",
   "cloudAccount.noHosts":
     "К аккаунту ещё не привязаны Host-узлы. Привяжите компьютер в Настройках › Host и подключения.",
+  "cloudAccount.directoryUpdated": "Каталог обновлён {time}",
+  "cloudAccount.heartbeat.sign_in":
+    "Войдите снова, чтобы возобновить синхронизацию. У сопряжённых устройств останется доступ.",
+  "cloudAccount.heartbeat.network": "Каталог недоступен. Host повторит попытку автоматически.",
+  "cloudAccount.heartbeat.directory": "Каталог отклонил обновление. Проверьте привязку Host к аккаунту.",
+  "cloudAccount.directoryFailed": "Не удалось обновить каталог. Показаны последние доступные данные.",
   "cloudAccount.hostOnline": "В сети",
   "cloudAccount.hostOffline": "Не в сети",
   "cloudAccount.hostConnected": "Подключён",

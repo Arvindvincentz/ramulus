@@ -119,6 +119,7 @@ function createInitialSnapshot(): CloudAccountSnapshot {
 
 let snapshot: CloudAccountSnapshot = createInitialSnapshot();
 const listeners = new Set<() => void>();
+let localSessionHost: HostClient | undefined;
 let hostBindInFlight: Promise<CloudBindingStatus | null> | null = null;
 let directoryRefreshInFlight: Promise<CloudHostDirectoryEntry[]> | null = null;
 let lastDirectoryRefreshAt = 0;
@@ -257,6 +258,9 @@ export function clearPendingCloudAuthNotices(): void {
 }
 
 export function setCloudHostStatusSnapshot(hostStatus: CloudBindingStatus | null): void {
+  if (hostStatus && !hostStatus.bound && loadStoredCloudSession()?.hostManaged) {
+    broadcastCloudAuthUpdated({ session: null });
+  }
   setSnapshot((prev) => {
     if (
       prev.hostStatus === hostStatus ||
@@ -268,6 +272,7 @@ export function setCloudHostStatusSnapshot(hostStatus: CloudBindingStatus | null
         prev.hostStatus.user?.id === hostStatus.user?.id &&
         prev.hostStatus.user?.plan === hostStatus.user?.plan &&
         prev.hostStatus.lastHeartbeatAt === hostStatus.lastHeartbeatAt &&
+        prev.hostStatus.heartbeatFailure === hostStatus.heartbeatFailure &&
         prev.hostStatus.lastError === hostStatus.lastError)
     ) {
       return prev;
@@ -332,7 +337,26 @@ export async function ensureFreshCloudSession(
       ...(nightlyAccount ? { distribution: "nightly" as const } : {}),
     });
   try {
-    const refreshed = await cloud.refreshSession(cur.refreshToken, signal);
+    // Bound Desktop and its Host share one rotating login. Only the Host may spend
+    // its refresh token. An unrelated browser / mobile login rotates independently.
+    const local = localSessionHost?.localCloudAccess;
+    const access =
+      cur.sessionId && local
+        ? await local(
+            {
+              accountId: cur.user.id,
+              sessionId: cur.sessionId,
+              refreshToken: cur.refreshToken,
+              controlPlaneUrl: cloud.controlPlaneUrl,
+            },
+            signal,
+          )
+        : null;
+    if (!access && cur.hostManaged) return null;
+    if (access && access.sessionId !== cur.sessionId) return null;
+    const refreshed = access
+      ? { ...access, refreshToken: cur.refreshToken, hostManaged: true as const }
+      : await cloud.refreshSession(cur.refreshToken, signal);
     const latest = loadStoredCloudSession();
     if (!latest || latest.user.id !== cur.user.id || refreshed.user.id !== cur.user.id) return null;
     // The SDK may already have persisted its own successful rotation.
@@ -348,6 +372,7 @@ export async function ensureFreshCloudSession(
       return cur.sessionId && cur.sessionId === latest.sessionId && latest.expiresAt > Date.now() ? latest : null;
     }
     if (error instanceof Error && "status" in error && error.status === 401) {
+      if ("code" in error && error.code === "unauthorized" && localSessionHost?.localCloudAccess) return null;
       broadcastCloudAuthUpdated({ session: null });
       return null;
     }
@@ -360,12 +385,14 @@ export async function ensureFreshCloudSession(
  * Eliminates duplicate bind races between OAuth deep-link handlers and Settings cards.
  */
 export async function bindLocalHostToCloudOnce(
-  hostClient: Pick<HostClient, "bindCloudAccount">,
+  hostClient: Pick<HostClient, "bindCloudAccount" | "localCloudAccess">,
   session: CloudSessionTokens,
   controlPlaneUrl?: string | null,
 ): Promise<CloudBindingStatus | null> {
   if (!hostClient.bindCloudAccount) return null;
   if (hostBindInFlight) return hostBindInFlight;
+  const stored = loadStoredCloudSession();
+  if (stored?.hostManaged && stored.refreshToken === session.refreshToken) return snapshot.hostStatus;
   const origin = controlPlaneUrl ?? snapshot.hostStatus?.controlPlaneUrl ?? DEFAULT_CLOUD_CONTROL_PLANE_URL;
   hostBindInFlight = hostClient
     .bindCloudAccount({
@@ -378,6 +405,15 @@ export async function bindLocalHostToCloudOnce(
       entitlementsJwt: session.entitlementsJwt,
     })
     .then((status) => {
+      const latest = loadStoredCloudSession();
+      if (
+        status.bound &&
+        hostClient.localCloudAccess &&
+        session.sessionId &&
+        latest?.refreshToken === session.refreshToken
+      ) {
+        saveStoredCloudSession({ ...latest, hostManaged: true });
+      }
       setCloudHostStatusSnapshot(status);
       return status;
     })
@@ -477,7 +513,7 @@ export async function signOutCloudAccount(
     options.cloudClient ?? createCloudClient({ controlPlaneUrl, ...(distribution ? { distribution } : {}) });
   if (cur) {
     saveStoredSyncKey(cur.user.id, null, distribution ? { distribution } : undefined);
-    await cloud.logout(cur.accessToken, cur.refreshToken).catch(() => {});
+    await cloud.logout(cur.accessToken, cur.hostManaged ? undefined : cur.refreshToken).catch(() => {});
   }
   if (snapshot.hostStatus?.bound && hostClient?.unbindCloudAccount) {
     const st = await hostClient
@@ -502,6 +538,7 @@ export function useCloudDirectoryRouteHealing(hostStore: HostStore, isRemoteOnly
       setCloudSyncSnapshot({});
     }
     let disposed = false;
+    if (!isRemoteOnly) localSessionHost = hostStore.client;
 
     const hydrateHostBinding = async () => {
       if (isRemoteOnly || !hostStore.client.getCloudAccount) return;
@@ -586,6 +623,7 @@ export function useCloudDirectoryRouteHealing(hostStore: HostStore, isRemoteOnly
 
     return () => {
       disposed = true;
+      if (localSessionHost === hostStore.client) localSessionHost = undefined;
       clearTimeout(bootTimer);
       clearInterval(periodicTimer);
       window.removeEventListener("ramulus:cloud-auth-updated", onAuthUpdated);
@@ -602,6 +640,7 @@ export function useCloudDirectoryRouteHealing(hostStore: HostStore, isRemoteOnly
 /** Test-only helper to reset module state cleanly between vitest cases. */
 export function resetCloudAccountStateForTest(): void {
   nightlyAccount = false;
+  localSessionHost = undefined;
   hostBindInFlight = null;
   directoryRefreshInFlight = null;
   lastDirectoryRefreshAt = 0;

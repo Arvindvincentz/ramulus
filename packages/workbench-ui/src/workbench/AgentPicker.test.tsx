@@ -176,6 +176,26 @@ describe("<ExecChip> & AgentPickerPopover", () => {
     expect(document.querySelector(".pop.agent-picker")).toBeNull();
   });
 
+  it("holds the unfiltered height through empty results and preserves search focus on clear", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "执行器：Codex" }));
+    const input = screen.getByRole("textbox");
+    const list = document.querySelector<HTMLElement>(".ap-list")!;
+    const measure = vi.spyOn(list, "offsetHeight", "get").mockReturnValue(212);
+    input.focus();
+    fireEvent.change(input, { target: { value: "c" } });
+    measure.mockReturnValue(64);
+    fireEvent.change(input, { target: { value: "no-such-result" } });
+    expect(list.style.height).toBe("212px");
+    const clear = document.querySelector<HTMLButtonElement>(".ap-clear")!;
+    expect(fireEvent.mouseDown(clear)).toBe(false);
+    clear.focus();
+    fireEvent.click(clear);
+    expect(document.activeElement).toBe(input);
+    expect(list.style.height).toBe("");
+    measure.mockRestore();
+  });
+
   it("supports search filtering, keyboard navigation skipping disabled rows, and staged Escape", () => {
     const onPick = vi.fn();
     render(<Harness onPick={onPick} />);

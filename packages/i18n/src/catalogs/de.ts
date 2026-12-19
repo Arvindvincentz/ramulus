@@ -7500,7 +7500,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "mob.queueActions": "Aktionen für eingereihte Nachrichten",
   "host.pair.stepDone": "Verbunden",
   "host.pair.repairBanner":
-    "{name} erneut koppeln – füge eine neue Einladung ein, scanne oder importiere sie, um die abgelaufenen Zugangsdaten zu ersetzen.",
+    "{name} erneut koppeln – füge eine neue Einladung ein, scanne oder importiere sie, um Zugriff und Routen zu aktualisieren.",
   "host.pair.existingHostNotice":
     "Bestehenden Host erneut koppeln – ersetzt die bisherige Autorisierung, behält aber deinen lokalen Alias und den Routenmodus bei.",
   "host.pair.pasteBtn": "Einfügen",
@@ -7558,6 +7558,11 @@ export const de: Record<keyof typeof zhCN, string> = {
   "host.detail.routeStatusUnavailable": "Nicht verfügbar",
   "host.detail.routeStatusRejected": "Abgelehnt",
   "host.detail.routeStatusUntested": "Noch nicht getestet",
+  "host.detail.routeMissing": "Noch keine Adresse",
+  "host.detail.addTailscale":
+    "Verbinde beide Geräte mit demselben Tailnet. Aktiviere Tailscale HTTPS auf dem Host und prüfe die Berechtigungen unter „Autorisierte Geräte“. Teste die Routen erneut.",
+  "host.detail.allowTailscale":
+    "Teile die Tailscale-HTTPS-Adresse dieses Hosts mit dem Gerät, ohne es erneut zu koppeln.",
   "host.detail.routeCheckedAt": "Geprüft {time}",
   "host.detail.authSection": "Autorisierung & Sicherheit",
   "host.detail.grantedWorkspaces": "Zugriffsbereich",
@@ -11696,6 +11701,12 @@ export const de: Record<keyof typeof zhCN, string> = {
   "cloudAccount.yourHosts": "Deine Hosts",
   "cloudAccount.noHosts":
     "Noch keine Hosts verknüpft. Verknüpfe deinen Computer unter Einstellungen › Host & Verbindungen.",
+  "cloudAccount.directoryUpdated": "Verzeichnis aktualisiert um {time}",
+  "cloudAccount.heartbeat.sign_in":
+    "Erneut anmelden, um Host-Updates fortzusetzen. Gekoppelte Geräte behalten Zugriff.",
+  "cloudAccount.heartbeat.network": "Verzeichnis nicht erreichbar. Der Host versucht es automatisch erneut.",
+  "cloudAccount.heartbeat.directory": "Das Verzeichnis hat das Update abgelehnt. Kontoverknüpfung des Hosts prüfen.",
+  "cloudAccount.directoryFailed": "Aktualisierung fehlgeschlagen. Die letzten verfügbaren Daten werden angezeigt.",
   "cloudAccount.hostOnline": "Online",
   "cloudAccount.hostOffline": "Offline",
   "cloudAccount.hostConnected": "Verbunden",

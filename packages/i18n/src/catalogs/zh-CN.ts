@@ -7091,7 +7091,7 @@ export const zhCN = {
 
   // Deep Host pairing, import, diagnostics & fleet management
   "host.pair.stepDone": "完成连接",
-  "host.pair.repairBanner": "正在重新配对「{name}」— 扫码、粘贴或导入新邀请以替换已失效凭据。",
+  "host.pair.repairBanner": "正在重新配对「{name}」。请扫码、粘贴或导入新邀请，更新授权和连接路径。",
   "host.pair.existingHostNotice": "正在重新配对已有 Host — 将替换原有授权，并保留本地别名与连接路径偏好。",
   "host.pair.pasteBtn": "粘贴",
   "host.pair.qrPhoto": "识别二维码图片",
@@ -7144,6 +7144,10 @@ export const zhCN = {
   "host.detail.routeStatusUnavailable": "不可达",
   "host.detail.routeStatusRejected": "已拒绝",
   "host.detail.routeStatusUntested": "尚未检测",
+  "host.detail.routeMissing": "暂无地址",
+  "host.detail.addTailscale":
+    "将两台设备接入同一个 Tailscale 网络。在 Host 上开启 Tailscale HTTPS，并在「已授权设备」中检查此设备的权限，然后重新测试路径。",
+  "host.detail.allowTailscale": "将此 Host 的 Tailscale HTTPS 地址同步到这台设备，无需重新配对。",
   "host.detail.routeCheckedAt": "检测于 {time}",
   "host.detail.authSection": "设备授权与安全",
   "host.detail.grantedWorkspaces": "访问范围",
@@ -11060,6 +11064,11 @@ export const zhCN = {
   "cloudAccount.syncNow": "立即同步",
   "cloudAccount.yourHosts": "名下 Host 目录",
   "cloudAccount.noHosts": "该账号下尚未绑定 Host。请在电脑端「设置 › Host 与连接」中绑定本机。",
+  "cloudAccount.directoryUpdated": "目录更新于 {time}",
+  "cloudAccount.heartbeat.sign_in": "请重新登录以恢复 Host 同步。已配对设备仍可连接。",
+  "cloudAccount.heartbeat.network": "暂时无法连接目录，Host 会自动重试。",
+  "cloudAccount.heartbeat.directory": "目录未接受此次更新，请检查 Host 的账号绑定。",
+  "cloudAccount.directoryFailed": "目录刷新失败，正在显示上次获取的信息。",
   "cloudAccount.hostOnline": "在线",
   "cloudAccount.hostOffline": "离线",
   "cloudAccount.hostConnected": "已连接",

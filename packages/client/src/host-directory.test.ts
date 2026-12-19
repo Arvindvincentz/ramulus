@@ -9,6 +9,7 @@ import {
   type Snapshot,
   type StreamDelta,
   type Turn,
+  tailscaleRoutePayload,
 } from "@ramulus/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { createHostClient } from "./host-client.ts";
@@ -3251,5 +3252,144 @@ it.each([1, 4, 8])(
     await vi.waitFor(() => expect(opens).toBe(count * 2));
     expect(reads).toHaveLength(count);
     expect(network).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["auto", "relay"] as const)(
+  "learns a signed Tailscale address through a stale Relay-only directory in %s mode",
+  async (mode) => {
+    const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+    const encode = (bytes: ArrayBuffer) =>
+      btoa(String.fromCharCode(...new Uint8Array(bytes)))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replace(/=+$/, "");
+    const sign = async (bytes: Uint8Array<ArrayBuffer>) =>
+      encode(await crypto.subtle.sign("Ed25519", pair.privateKey, bytes));
+    const row = source("tablet-host");
+    const { binding } = row;
+    row.enabled = true;
+    binding.publicKey = encode(await crypto.subtle.exportKey("spki", pair.publicKey));
+    const relay = {
+      kind: "relay" as const,
+      origin: "wss://relay.example.invalid",
+      hostPublicKey: "K".repeat(43),
+      accessToken: "T".repeat(43),
+    };
+    binding.routes = [relay];
+    binding.grant.paths = mode === "auto" ? ["lan", "tailscale", "relay"] : ["relay"];
+    binding.mode = mode;
+    const identity = {
+      hostId: binding.hostId,
+      dataEpoch: binding.dataEpoch,
+      instanceId: "inst",
+      publicKey: binding.publicKey,
+    };
+    const address = "https://studio.example.ts.net:8444";
+    let origin: string | null = address;
+    let wrongGrant = mode === "relay";
+    let wrongHost = false;
+    let failSave = false;
+    const saved: RemoteHostBinding[] = [];
+    const probes: string[] = [];
+    const sentCredentials: boolean[] = [];
+    const store = createHostDirectoryStore(
+      createHostClient({ baseUrl: "https://local.invalid" }),
+      (route) => async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname === HostAccessRoutes.proof) {
+          probes.push(route.kind);
+          if (route.kind === "tailscale") {
+            sentCredentials.push(new Headers(init?.headers).has("authorization"));
+            if (wrongHost) return Response.json({ ...identity, hostId: "another-host" });
+            throw new TypeError("offline");
+          }
+          const nonce = url.searchParams.get("nonce")!;
+          const signature = await sign(hostProofPayload(identity, nonce));
+          const signed = await sign(
+            tailscaleRoutePayload(identity, nonce, wrongGrant ? "other" : binding.grant.id, origin),
+          );
+          return Response.json({
+            ...identity,
+            nonce,
+            signature,
+            sessionOk: true,
+            ...(url.searchParams.get("routes") === "1" && { tailscale: { origin, signature: signed } }),
+          });
+        }
+        if (url.pathname === "/api/snapshot") return Response.json({ ...row.cached.tree, seq: 1, library: [] });
+        if (url.pathname === "/api/events")
+          return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
+        return Response.json({ ok: true });
+      },
+      {
+        remoteOnly: true,
+        initialHosts: [row],
+        async saveBinding(_, update) {
+          if (failSave) throw new Error("Storage full");
+          if (update) saved.push(update.binding);
+        },
+      },
+    );
+    cleanup.push(() => store.dispose?.());
+    const live = () => store.getState().hostSources?.[0];
+    store.start();
+    await vi.waitFor(() => expect(live()?.connection).toBe("live"));
+    if (wrongGrant) {
+      expect(saved).toHaveLength(0);
+      expect(live()?.paths).toEqual(["relay"]);
+      wrongGrant = false;
+      await store.directory.recheck(binding.hostId);
+    }
+    await vi.waitFor(() => expect(live()?.paths).toContain("tailscale"));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      mode,
+      grant: { id: binding.grant.id, capabilities: ["read"], paths: expect.arrayContaining(["tailscale"]) },
+      token: binding.token,
+      syncedTailscaleOrigin: address,
+    });
+    if (mode === "auto") await vi.waitFor(() => expect(probes).toContain("tailscale"));
+    else expect(probes).not.toContain("tailscale");
+    expect(sentCredentials).not.toContain(true);
+    const reconcile = (online: boolean, staleAddress = false) =>
+      store.directory.reconcileCloudHostRoutes!([
+        {
+          ...identity,
+          hostPublicKey: binding.publicKey,
+          routes: staleAddress ? [{ kind: "tailscale", origin: address }, relay] : [relay],
+          online,
+          lastSeenAt: 1,
+          boundAt: 1,
+          name: "Studio",
+          platform: null,
+          version: null,
+          relayEdge: null,
+        },
+      ]);
+    for (const online of [false, true]) expect(await reconcile(online)).toBe(0);
+    expect(live()).toMatchObject({ connection: "live", path: "relay", mode });
+    if (mode === "relay") return;
+    wrongHost = true;
+    const before = sentCredentials.length;
+    await store.directory.recheck(binding.hostId);
+    expect(sentCredentials.length).toBeGreaterThan(before);
+    expect(sentCredentials).not.toContain(true);
+    expect(live()).toMatchObject({ connection: "live", path: "relay" });
+    wrongHost = false;
+    origin = "https://studio.example.ts.net:8445";
+    failSave = true;
+    await store.directory.recheck(binding.hostId);
+    expect(live()?.routeEndpoints?.[0]?.origin).toBe(address);
+    failSave = false;
+    await store.directory.recheck(binding.hostId);
+    await vi.waitFor(() => expect(live()?.routeEndpoints?.[0]?.origin).toBe(origin));
+    origin = null;
+    await store.directory.recheck(binding.hostId);
+    await vi.waitFor(() => expect(live()?.paths).toEqual(["relay"]));
+    for (const online of [false, true]) expect(await reconcile(online, true)).toBe(0);
+    expect(live()?.paths).toEqual(["relay"]);
+    expect(live()?.observations.some((obs) => obs.kind === "tailscale")).toBe(false);
+    expect(live()?.connection).toBe("live");
   },
 );

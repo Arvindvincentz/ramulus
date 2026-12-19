@@ -7234,7 +7234,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "mob.queueActions": "대기 중인 메시지 작업",
   "host.pair.stepDone": "연결 완료",
   "host.pair.repairBanner":
-    "{name} 다시 페어링 — 새 초대를 붙여넣거나 스캔 또는 가져와서 만료된 자격 증명을 교체하세요.",
+    "{name} 다시 페어링 — 새 초대를 붙여넣거나 스캔 또는 가져와서 접근 권한과 경로를 업데이트하세요.",
   "host.pair.existingHostNotice":
     "기존 Host 다시 페어링 — 로컬 별칭과 연결 경로 설정은 유지하면서 기존 권한을 교체합니다.",
   "host.pair.pasteBtn": "붙여넣기",
@@ -7291,6 +7291,10 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "host.detail.routeStatusUnavailable": "연결 불가",
   "host.detail.routeStatusRejected": "거부됨",
   "host.detail.routeStatusUntested": "테스트 안 함",
+  "host.detail.routeMissing": "주소 없음",
+  "host.detail.addTailscale":
+    "두 기기를 같은 Tailscale 네트워크에 연결하세요. 호스트에서 Tailscale HTTPS를 켜고 승인된 기기에서 권한을 확인한 후 경로를 다시 테스트하세요.",
+  "host.detail.allowTailscale": "다시 페어링하지 않고 이 호스트의 Tailscale HTTPS 주소를 기기와 공유합니다.",
   "host.detail.routeCheckedAt": "{time}에 확인됨",
   "host.detail.authSection": "인증 및 보안",
   "host.detail.grantedWorkspaces": "접근 범위",
@@ -11276,6 +11280,12 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "cloudAccount.syncNow": "동기화",
   "cloudAccount.yourHosts": "내 Host 목록",
   "cloudAccount.noHosts": "이 계정에 연결된 Host가 없습니다. PC의 설정 › Host 및 연결에서 연결하세요.",
+  "cloudAccount.directoryUpdated": "디렉터리 업데이트 {time}",
+  "cloudAccount.heartbeat.sign_in":
+    "Host 동기화를 재개하려면 다시 로그인하세요. 페어링된 기기는 계속 연결할 수 있습니다.",
+  "cloudAccount.heartbeat.network": "디렉터리에 연결할 수 없습니다. Host가 자동으로 다시 시도합니다.",
+  "cloudAccount.heartbeat.directory": "업데이트가 거부되었습니다. Host 계정 연결을 확인하세요.",
+  "cloudAccount.directoryFailed": "디렉터리를 업데이트하지 못했습니다. 이전 정보를 표시합니다.",
   "cloudAccount.hostOnline": "온라인",
   "cloudAccount.hostOffline": "오프라인",
   "cloudAccount.hostConnected": "연결됨",

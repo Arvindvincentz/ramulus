@@ -1,7 +1,7 @@
 // Optional Ramulus Cloud Account binding, offline-verifiable Ed25519 Entitlements,
 // Layer 1 Host Directory registration/heartbeat, and zero-QR owner JWT verification (`cloud-claim`).
 // Strictly optional & Local-first: zero outbound traffic when unbound or disabled (`RAMULUS_CLOUD_URL=off`).
-import { createPublicKey, randomUUID, verify } from "node:crypto";
+import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
 import {
   type CloudBindingStatus,
   type CloudBindRequest,
@@ -9,6 +9,8 @@ import {
   CloudDeviceFlowStart,
   CloudEntitlements,
   CloudHostDirectoryEntry,
+  CloudLocalAccess,
+  type CloudLocalSessionRequest,
   CloudProvidersDiscovery,
   CloudSessionTokens,
   type CloudUser,
@@ -225,6 +227,11 @@ export class CloudAccountService {
   private wakeHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
   private lastSuspendSignalAt = 0;
   private lastError: string | null = null;
+  private heartbeatFailure: CloudBindingStatus["heartbeatFailure"];
+  private bindingGeneration = 0;
+  private refreshing: Promise<string> | null = null;
+  private heartbeatSequence = 0;
+  private retryDelay = 0;
   private closed = false;
 
   constructor(options: CloudAccountServiceOptions) {
@@ -243,7 +250,9 @@ export class CloudAccountService {
     this.disableTimers = options.disableTimers ?? Boolean(process.env.VITEST);
 
     if (this.defaultOrigin && this.readRow()) {
-      this.ensureHeartbeatRunning();
+      // Shutdown may have marked a recently active Host offline. Publish once
+      // after startup rather than waiting up to a full idle interval.
+      this.scheduleNextHeartbeat(ROUTE_PUSH_DEBOUNCE_MS);
     }
   }
 
@@ -286,7 +295,17 @@ export class CloudAccountService {
     }
   }
 
+  private resetBinding(): void {
+    this.bindingGeneration++;
+    this.refreshing = null;
+    this.heartbeatFailure = undefined;
+    this.retryDelay = 0;
+    this.vault.setInternalSecret(VAULT_NS, "desktopLogin", null);
+    this.vault.setInternalSecret(VAULT_NS, "refreshBlocked", null);
+  }
+
   private clearTokens(): void {
+    this.resetBinding();
     this.vault.setInternalSecret(VAULT_NS, "accessToken", null);
     this.vault.setInternalSecret(VAULT_NS, "refreshToken", null);
     this.vault.setInternalSecret(VAULT_NS, "accessExpiresAt", null);
@@ -366,6 +385,7 @@ export class CloudAccountService {
       entitlementsSource: evalRes.source,
       boundAt: row.bound_at,
       lastHeartbeatAt: row.last_heartbeat_at,
+      ...(this.heartbeatFailure && { heartbeatFailure: this.heartbeatFailure }),
       lastError: this.lastError,
     };
   }
@@ -483,22 +503,94 @@ export class CloudAccountService {
       if (access) return access;
       throw new CloudAccountError("not_bound", "Host is not bound to a Ramulus Account", 401);
     }
+    if (this.refreshing) return this.refreshing;
+    if (this.vault.readInternalSecret(VAULT_NS, "refreshBlocked")) {
+      throw new CloudAccountError("cloud_sign_in_required", "Sign in again to resume Host updates", 401);
+    }
+    const generation = this.bindingGeneration;
+    const pending = this.rotateSession(origin, refresh, generation).finally(() => {
+      if (this.refreshing === pending) this.refreshing = null;
+    });
+    this.refreshing = pending;
+    return pending;
+  }
+
+  private sessionId(): string | null {
+    const payload = this.readAccessToken()?.split(".")[1];
+    const sid = payload && decodeJwtPart(payload)?.sid;
+    return typeof sid === "string" && sid ? sid : null;
+  }
+
+  /** Only the loopback operator may use this. The original login is an additional
+   * binding check, never sent to Cloud again once the Host has rotated it. */
+  async localAccess(input: CloudLocalSessionRequest): Promise<CloudLocalAccess | null> {
+    const row = this.readRow();
+    if (!row || input.accountId !== row.account_id || input.sessionId !== this.sessionId()) return null;
+    const login = this.vault.readInternalSecret(VAULT_NS, "desktopLogin");
+    const matches = login
+      ? login === createHash("sha256").update(input.refreshToken).digest("hex")
+      : input.refreshToken === this.readRefreshToken();
+    if (!matches || row.control_plane_origin !== input.controlPlaneUrl) {
+      throw new CloudAccountError("cloud_session_changed", "Sign in again to resume Host updates", 401);
+    }
+    const generation = this.bindingGeneration;
+    const accessToken = await this.ensureFreshAccessToken(row.control_plane_origin);
+    if (generation !== this.bindingGeneration || this.sessionId() !== input.sessionId) {
+      throw new CloudAccountError("cloud_session_changed", "The Host account changed", 409);
+    }
+    const status = this.getStatus();
+    return CloudLocalAccess.parse({
+      sessionId: input.sessionId,
+      accessToken,
+      expiresAt: this.readAccessExpiresAt(),
+      user: status.user,
+      entitlements: status.entitlements,
+      entitlementsJwt: this.readRow()?.entitlements_jwt,
+    });
+  }
+
+  private async rotateSession(origin: string, refresh: string, generation: number): Promise<string> {
+    const row = this.readRow();
+    if (!row || row.control_plane_origin !== origin)
+      throw new CloudAccountError("not_bound", "Host account changed", 409);
     const refreshed = await this.requestJson<unknown>(`${origin}/v1/auth/token`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ grant_type: "refresh_token", refresh_token: refresh }),
     });
+    if (generation !== this.bindingGeneration || this.closed || this.readRefreshToken() !== refresh) {
+      throw new CloudAccountError("cloud_session_changed", "The Host account changed", 409);
+    }
+    if (
+      refreshed.status === 401 ||
+      refreshed.errorCode === "refresh_in_progress" ||
+      refreshed.errorCode === "invalid_grant"
+    ) {
+      // Another process may already have rotated it. Replaying it later can revoke the winning session.
+      const reason =
+        ["refresh_in_progress", "token_reuse_detected", "invalid_grant", "account_unavailable"].find(
+          (code) => code === refreshed.errorCode,
+        ) ?? "rejected";
+      console.warn(`[cloud] Session renewal stopped (${reason}, HTTP ${refreshed.status})`);
+      this.heartbeatFailure = "sign_in";
+      this.vault.setInternalSecret(VAULT_NS, "refreshBlocked", "1");
+      throw new CloudAccountError("cloud_sign_in_required", "Sign in again to resume Host updates", 401);
+    }
     if (!refreshed.data) {
-      const status = refreshed.status === 401 ? 401 : 502;
       throw new CloudAccountError(
         refreshed.errorCode ?? "refresh_failed",
         refreshed.errorMessage ?? "Could not refresh Ramulus Cloud session",
-        status,
+        502,
       );
     }
     const parsed = CloudSessionTokens.safeParse(refreshed.data);
-    if (!parsed.success) {
+    const sid = this.sessionId();
+    if (!parsed.success || parsed.data.user.id !== row.account_id || (sid && parsed.data.sessionId !== sid)) {
+      this.vault.setInternalSecret(VAULT_NS, "refreshBlocked", "1");
       throw new CloudAccountError("invalid_response", "Invalid token refresh payload from Cloud API", 502);
+    }
+    if (!this.vault.readInternalSecret(VAULT_NS, "desktopLogin")) {
+      this.vault.setInternalSecret(VAULT_NS, "desktopLogin", createHash("sha256").update(refresh).digest("hex"));
     }
     this.storeTokens(parsed.data.accessToken, parsed.data.refreshToken, parsed.data.expiresAt);
     const now = this.now();
@@ -592,6 +684,7 @@ export class CloudAccountService {
       typeof bindRes.data.entitlementsJwt === "string" ? bindRes.data.entitlementsJwt : (input.entitlementsJwt ?? null);
 
     // 5. Persist secrets in SecretVault only; store non-secret metadata + signed JWT + JWKS in SQLite.
+    this.resetBinding();
     this.storeTokens(input.accessToken, input.refreshToken, input.expiresAt ?? this.now() + 14 * 60_000);
     const now = this.now();
     this.db
@@ -682,6 +775,7 @@ export class CloudAccountService {
     const email = input.email ?? null;
     const displayName = input.displayName?.trim() || "Managed Host";
 
+    this.resetBinding();
     // Store single-host scoped token in Vault; explicitly clear any user session / refresh tokens.
     this.vault.setInternalSecret(VAULT_NS, "accessToken", null);
     this.vault.setInternalSecret(VAULT_NS, "refreshToken", null);
@@ -817,14 +911,15 @@ export class CloudAccountService {
       throw new CloudAccountError("not_bound", "Host is not bound to a Ramulus Account", 404);
     }
     const origin = row.control_plane_origin;
-    const accessToken = await this.ensureFreshAccessToken(origin);
+    const generation = this.bindingGeneration;
     const jwksJson = await this.fetchJwksJson(origin);
+    if (generation !== this.bindingGeneration) return this.getStatus();
     if (jwksJson) {
       this.db
         .stmt<[string, number]>("UPDATE cloud_binding SET jwks_json = ?, updated_at = ? WHERE slot = 1")
         .run(jwksJson, this.now());
     }
-    await this.sendHeartbeat(true, accessToken);
+    await this.sendHeartbeat(true);
     this.onEntitlementsChanged?.();
     return this.getStatus();
   }
@@ -953,12 +1048,20 @@ export class CloudAccountService {
     return { ok: true, accountId: row.account_id };
   }
 
-  async sendHeartbeat(online = true, tokenOverride?: string): Promise<boolean> {
-    if (this.closed) return false;
+  async sendHeartbeat(online = true): Promise<boolean> {
+    if (this.closed || !this.enabled) return false;
+    const generation = this.bindingGeneration;
+    const sequence = ++this.heartbeatSequence;
+    const previousFailure = this.heartbeatFailure;
+    let phase = "session";
+    let status = 0;
+    const stale = () => this.closed || this.bindingGeneration !== generation || this.heartbeatSequence !== sequence;
     const row = this.readRow();
     if (!row) return false;
     try {
-      const token = tokenOverride ?? (await this.ensureFreshAccessToken(row.control_plane_origin));
+      const token = await this.ensureFreshAccessToken(row.control_plane_origin);
+      if (stale()) return false;
+      phase = "directory";
       const telemetry = this.getTelemetry();
       const res = await this.requestJson<{ ok?: boolean; lastSeenAt?: number }>(
         `${row.control_plane_origin}/v1/hosts/${encodeURIComponent(this.identity.identity.hostId)}/heartbeat`,
@@ -980,7 +1083,11 @@ export class CloudAccountService {
           }),
         },
       );
+      if (stale()) return false;
       if (res.data?.ok) {
+        if (previousFailure) console.info("[cloud] Host heartbeat recovered");
+        this.heartbeatFailure = undefined;
+        this.retryDelay = 0;
         const now = this.now();
         this.db
           .stmt<[number, number]>("UPDATE cloud_binding SET last_heartbeat_at = ?, updated_at = ? WHERE slot = 1")
@@ -988,12 +1095,27 @@ export class CloudAccountService {
         this.lastError = null;
         return true;
       }
+      status = res.status;
+      this.heartbeatFailure = status === 401 ? "sign_in" : status >= 500 || status === 429 ? "network" : "directory";
       this.lastError = res.errorMessage ?? "Heartbeat failed";
-      return false;
     } catch (err) {
+      if (stale()) return false;
+      status = err instanceof CloudAccountError ? err.status : 0;
+      this.heartbeatFailure = status === 401 ? "sign_in" : "network";
       this.lastError = err instanceof Error ? err.message : String(err);
-      return false;
     }
+    if (previousFailure !== this.heartbeatFailure) {
+      // Keep transition diagnostics free of credentials, URLs and upstream error text.
+      console.warn(`[cloud] Host heartbeat failed (${phase}, ${this.heartbeatFailure}, status ${status})`);
+    }
+    if (this.heartbeatFailure === "network" && !this.disableTimers) {
+      // Retry well before the 20-minute directory window, even after a failed idle heartbeat.
+      this.retryDelay = Math.min(120_000, this.retryDelay ? this.retryDelay * 2 : 30_000);
+      if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+      this.scheduleNextHeartbeat(this.retryDelay);
+    }
+    return false;
   }
 
   notifyRoutesChanged(): void {
@@ -1011,10 +1133,10 @@ export class CloudAccountService {
     this.scheduleNextHeartbeat();
   }
 
-  private scheduleNextHeartbeat(): void {
+  private scheduleNextHeartbeat(retryMs?: number): void {
     if (this.closed || this.disableTimers || this.heartbeatTimer) return;
     if (!this.readRow()) return;
-    const delayMs = computeHeartbeatIntervalMs(this.getTelemetry());
+    const delayMs = retryMs ?? computeHeartbeatIntervalMs(this.getTelemetry());
     this.heartbeatTimer = setTimeout(() => {
       this.heartbeatTimer = null;
       void this.sendHeartbeat(true).finally(() => {

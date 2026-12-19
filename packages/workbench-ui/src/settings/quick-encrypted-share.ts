@@ -1,12 +1,9 @@
 // One-click Zero-Knowledge Encrypted Share helper for Workbench turns, specs, and messages.
 // Strictly client-side AES-256-GCM encryption: key stays in `#k=` URL fragment and never reaches the server.
-import {
-  createCloudClient,
-  encryptShareSnapshot,
-  loadStoredCloudSession,
-  saveStoredCloudSession,
-} from "@ramulus/client";
+import { createCloudClient, encryptShareSnapshot, loadStoredCloudSession } from "@ramulus/client";
 import { type CloudShareKind, RAMULUS_URLS } from "@ramulus/core";
+
+import { ensureFreshCloudSession } from "../model/use-cloud-account.ts";
 
 let shareInFlight = false;
 
@@ -36,11 +33,9 @@ export async function createQuickEncryptedShare(input: {
   shareInFlight = true;
   try {
     const cloud = createCloudClient();
-    let session = initialSession;
-    if (session.expiresAt <= Date.now() + 60_000) {
-      session = await cloud.refreshSession(session.refreshToken);
-      saveStoredCloudSession(session);
-    }
+    const session = await ensureFreshCloudSession(cloud);
+    if (!session || session.user.id !== initialSession.user.id)
+      return { ok: false, error: "Sign in to Ramulus Account to create encrypted share links" };
     const enc = await encryptShareSnapshot({
       kind: input.kind,
       title: input.title.trim().slice(0, 120) || "Ramulus Snapshot",

@@ -59,6 +59,17 @@ import {
 } from "./CloudSignInDialog.tsx";
 import { canOfferDefaultRelay, hasRelayRoute, primeRemoteAccessStatus } from "./remote-access-resource.ts";
 
+function hostPlatformName(platform: string) {
+  if (platform === "darwin") return getDefaultDeviceName("macos");
+  if (platform === "win32") return getDefaultDeviceName("windows");
+  if (platform === "linux") return getDefaultDeviceName("linux");
+  return platform;
+}
+
+function directoryTime(timestamp: number, locale: string) {
+  return new Date(timestamp).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
+}
+
 function readPendingDeviceCode(): string {
   try {
     return globalThis.sessionStorage?.getItem("ramulus.cloud.pendingDeviceCode") ?? "";
@@ -98,7 +109,8 @@ export function RamulusAccountCard({
   const acct = useCloudAccountState();
   const isRemoteOnly = isRemoteOnlyPlatform(api.platform);
   const sources = useHostTree((s) => s.hostSources);
-  const localHostId = useHostTree((s) => s.host?.id ?? null);
+  const localHostId = useHostTree((s) => (isRemoteOnly ? null : (s.host?.id ?? null)));
+  const localLive = useHostTree((s) => s.connection === "live");
   const hasHostBindingApi = !isRemoteOnly && typeof api.host.client.getCloudAccount === "function";
 
   const [hostStatus, setHostStatus] = useState<CloudBindingStatus | null>(() => acct.hostStatus);
@@ -176,7 +188,7 @@ export function RamulusAccountCard({
     if (fresh && fresh !== session) {
       setSession(fresh);
     }
-    return fresh ?? session;
+    return fresh;
   }, [cloud, session]);
 
   const ensureValidAccessToken = useCallback(
@@ -235,6 +247,25 @@ export function RamulusAccountCard({
   useEffect(() => {
     void loadHostStatus();
   }, [loadHostStatus]);
+
+  useEffect(() => {
+    setHosts([...acct.hosts]);
+  }, [acct.hosts]);
+  useEffect(() => {
+    if (hasHostBindingApi) setHostStatus(acct.hostStatus);
+  }, [acct.hostStatus, hasHostBindingApi]);
+  useEffect(() => {
+    if (!hasHostBindingApi || !hostStatus?.bound) return;
+    const check = () => {
+      if (document.visibilityState !== "hidden") void loadHostStatus();
+    };
+    const timer = setInterval(check, hostStatus.heartbeatFailure === "network" ? 30_000 : 120_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [hasHostBindingApi, hostStatus?.bound, hostStatus?.heartbeatFailure, loadHostStatus]);
 
   useEffect(() => {
     void loadProviders();
@@ -403,7 +434,7 @@ export function RamulusAccountCard({
     setNotice(null);
     setBusyAction("sync");
     try {
-      if (hostStatus?.bound && api.host.client.refreshCloudAccount) {
+      if (hasHostBindingApi && hostStatus?.bound && api.host.client.refreshCloudAccount) {
         const st = await api.host.client.refreshCloudAccount();
         setHostStatus(st);
         setCloudHostStatusSnapshot(st);
@@ -710,9 +741,10 @@ export function RamulusAccountCard({
               type="button"
               className="btn sm ghost"
               disabled={busyAction !== null}
+              aria-busy={busyAction === "sync"}
               onClick={() => void handleSyncNow()}
             >
-              <Icon name="reload" cls="xs" />
+              {busyAction === "sync" ? <span className="spin" aria-hidden="true" /> : <Icon name="reload" cls="xs" />}
               <span>{t("cloudAccount.syncNow")}</span>
             </button>
             <button
@@ -1031,7 +1063,26 @@ export function RamulusAccountCard({
             </div>
           ) : null}
 
-          {!session && hostStatus?.bound ? (
+          {hasHostBindingApi && hostStatus?.bound && hostStatus.heartbeatFailure ? (
+            <div className="rm-acct-health" role="status" data-reason={hostStatus.heartbeatFailure}>
+              <Icon name="info" cls="sm" />
+              <div>
+                <span>{t(`cloudAccount.heartbeat.${hostStatus.heartbeatFailure}`)}</span>
+                {hostStatus.lastHeartbeatAt ? (
+                  <small>
+                    {t("cloudAccount.directoryUpdated", { time: directoryTime(hostStatus.lastHeartbeatAt, locale) })}
+                  </small>
+                ) : null}
+              </div>
+              {hostStatus.heartbeatFailure === "sign_in" ? (
+                <button type="button" className="btn sm primary" onClick={() => openCloudSignInDialog(api)}>
+                  {t("cloudAccount.signInShort")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!session && hostStatus?.bound && hostStatus.heartbeatFailure !== "sign_in" ? (
             <div className="rm-acct-host-bind">
               <div className="rm-acct-host-bind-copy">
                 <span className="rm-acct-host-bind-title">{t("cloudAccount.browserSessionMissingTitle")}</span>
@@ -1066,44 +1117,80 @@ export function RamulusAccountCard({
                 <span>{loadingHosts ? "…" : String(hosts.length)}</span>
               </div>
             </div>
+            {acct.lastHostsError && !loadingHosts && !hostStatus?.heartbeatFailure ? (
+              <div className="rm-acct-health" role="status">
+                <Icon name="info" cls="sm" />
+                {t("cloudAccount.directoryFailed")}
+              </div>
+            ) : null}
             {hosts.length === 0 ? (
               <p className="rm-acct-sub">{t("cloudAccount.noHosts")}</p>
             ) : (
               <div className="rm-acct-host-list">
                 {hosts.map((entry) => {
                   const isThisHost = entry.hostId === localHostId;
-                  const pairedSource = sourceByHostId.get(entry.hostId);
+                  const source = sourceByHostId.get(entry.hostId);
+                  const pairedSource =
+                    (source?.publicKey && source.publicKey !== entry.hostPublicKey) ||
+                    (source?.host?.dataEpoch && source.host.dataEpoch !== entry.dataEpoch)
+                      ? undefined
+                      : source;
                   const isPaired = Boolean(pairedSource);
                   const isUnauthorized = pairedSource?.connection === "unauthorized";
-                  const isLiveConnected =
-                    isThisHost || (isPaired && pairedSource?.enabled && pairedSource.connection === "live");
+                  const isLiveConnected = pairedSource
+                    ? pairedSource.enabled && pairedSource.connection === "live"
+                    : !source && isThisHost && localLive;
                   const isPaused = isPaired && pairedSource?.enabled === false;
                   const canOneClickConnect =
                     ((!isThisHost && !isPaired) || isUnauthorized) && Boolean(api.platform.remoteHosts?.pairCloudHost);
-                  const routeKinds = [...new Set(entry.routes.map((r) => r.kind))];
+                  // The active device session can be newer than the last directory heartbeat.
+                  const recentlyOnline = entry.online && !acct.lastHostsError;
+                  const online = isLiveConnected || recentlyOnline;
+                  const delayed = Boolean(acct.lastHostsError) || (isLiveConnected && !recentlyOnline);
+                  const activePath =
+                    isLiveConnected && !isThisHost
+                      ? pairedSource?.directState === "active"
+                        ? "direct"
+                        : pairedSource?.path
+                      : null;
+                  const routeKinds =
+                    pairedSource && !pairedSource.local && isLiveConnected
+                      ? pairedSource.paths
+                      : [...new Set(entry.routes.map((r) => r.kind))];
                   return (
-                    <div key={entry.hostId} className="rm-acct-host-item" data-cloud-host-id={entry.hostId}>
+                    <div
+                      key={entry.hostId}
+                      className="rm-acct-host-item rm-acct-directory-row"
+                      data-connected={isLiveConnected || undefined}
+                      data-cloud-host-id={entry.hostId}
+                    >
                       <div className="rm-acct-host-meta">
                         <div className="rm-acct-host-name-row">
-                          <span className={`rm-acct-dot ${entry.online ? "is-online" : ""}`} aria-hidden="true" />
-                          <span>{entry.name}</span>
+                          <b className="rm-acct-host-label">{entry.name}</b>
                           {isThisHost ? (
                             <span className="rm-acct-provider-tag">{t("cloudAccount.thisComputer")}</span>
                           ) : null}
-                          {entry.platform ? <span className="rm-acct-provider-tag">{entry.platform}</span> : null}
-                          <span className={`rm-acct-badge ${entry.online ? "is-live" : ""}`}>
-                            {entry.online
-                              ? t("cloudAccount.hostOnline")
-                              : entry.offlineReason === "sleep"
-                                ? t("cloudAccount.hostSleeping")
-                                : t("cloudAccount.hostOffline")}
-                          </span>
-                          {(entry.activeAgentCount ?? 0) > 0 ? (
+                          {entry.platform ? (
+                            <span className="rm-acct-platform">{hostPlatformName(entry.platform)}</span>
+                          ) : null}
+                          {isLiveConnected || !acct.lastHostsError ? (
+                            <span className={`rm-acct-badge ${online ? "is-live" : ""}`}>
+                              <span className={`rm-acct-dot ${online ? "is-online" : ""}`} aria-hidden="true" />
+                              {isLiveConnected
+                                ? t("cloudAccount.hostConnected")
+                                : online
+                                  ? t("cloudAccount.hostOnline")
+                                  : entry.offlineReason === "sleep"
+                                    ? t("cloudAccount.hostSleeping")
+                                    : t("cloudAccount.hostOffline")}
+                            </span>
+                          ) : null}
+                          {recentlyOnline && (entry.activeAgentCount ?? 0) > 0 ? (
                             <span className="rm-acct-provider-tag">
                               {t("cloudAccount.hostActiveAgents", { count: entry.activeAgentCount ?? 0 })}
                             </span>
                           ) : null}
-                          {(entry.pendingApprovalCount ?? 0) > 0 ? (
+                          {recentlyOnline && (entry.pendingApprovalCount ?? 0) > 0 ? (
                             <span
                               className="rm-acct-badge"
                               style={{
@@ -1114,19 +1201,40 @@ export function RamulusAccountCard({
                               {t("cloudAccount.hostPendingApprovals", { count: entry.pendingApprovalCount ?? 0 })}
                             </span>
                           ) : null}
-                          {entry.meshOptIn ? (
-                            <span className="rm-acct-badge is-live">{t("cloudAccount.meshBadge")}</span>
+                          {entry.meshOptIn && !session && !isThisHost ? (
+                            <span className="rm-acct-provider-tag">{t("cloudAccount.meshBadge")}</span>
                           ) : null}
                         </div>
-                        {routeKinds.length > 0 || entry.relayEdge ? (
+                        {activePath || routeKinds.length > 0 ? (
                           <div className="rm-acct-route-tags">
-                            {routeKinds.map((kind) => (
-                              <span key={kind} className="rm-acct-route-pill">
-                                {t(`host.path.${kind}`)}
+                            {activePath ? (
+                              <span className="rm-acct-route-pill is-current">
+                                <Icon name="check" cls="xs" />
+                                {t(`host.path.${activePath}`)}
+                                {typeof pairedSource?.rttMs === "number" ? (
+                                  <span className="num">
+                                    {Math.round(pairedSource.rttMs).toLocaleString(locale)} ms
+                                  </span>
+                                ) : null}
                               </span>
-                            ))}
-                            {entry.relayEdge ? <span className="rm-acct-route-pill">{entry.relayEdge}</span> : null}
+                            ) : null}
+                            {routeKinds
+                              .filter((kind) => kind !== activePath)
+                              .map((kind) => (
+                                <span key={kind} className="rm-acct-route-pill">
+                                  {t(`host.path.${kind}`)}
+                                </span>
+                              ))}
+                            {recentlyOnline && entry.relayEdge ? (
+                              <span className="rm-acct-platform">{entry.relayEdge}</span>
+                            ) : null}
                           </div>
+                        ) : null}
+                        {delayed && entry.lastSeenAt > 0 && !(isThisHost && hostStatus?.heartbeatFailure) ? (
+                          <span className="rm-acct-directory-time">
+                            <Icon name="clock" cls="xs" />
+                            {t("cloudAccount.directoryUpdated", { time: directoryTime(entry.lastSeenAt, locale) })}
+                          </span>
                         ) : null}
                       </div>
 
@@ -1136,6 +1244,7 @@ export function RamulusAccountCard({
                             type="button"
                             className={`btn xs ${entry.meshOptIn ? "primary" : "ghost"}`}
                             disabled={busyAction !== null}
+                            aria-pressed={entry.meshOptIn === true}
                             title={t("cloudAccount.meshToggleHint")}
                             onClick={() => void handleToggleHostMesh(entry)}
                           >
@@ -1143,12 +1252,7 @@ export function RamulusAccountCard({
                             <span>{t("cloudAccount.meshToggle")}</span>
                           </button>
                         ) : null}
-                        {isLiveConnected ? (
-                          <span className="rm-acct-badge is-live">
-                            <Icon name="check" cls="xs" />
-                            <span>{t("cloudAccount.hostConnected")}</span>
-                          </span>
-                        ) : isUnauthorized && canOneClickConnect ? (
+                        {isLiveConnected ? null : isUnauthorized && canOneClickConnect ? (
                           <button
                             type="button"
                             className="btn sm primary"
@@ -1375,8 +1479,8 @@ export function CloudHostFleetBanner({ onPaired }: { onPaired?: ((hostId: string
   const acct = useCloudAccountState();
   const user = activeCloudUser(acct);
   const sources = useHostTree((s) => s.hostSources);
-  const localHostId = useHostTree((s) => s.host?.id ?? null);
   const isRemoteOnly = isRemoteOnlyPlatform(api.platform);
+  const localHostId = useHostTree((s) => (isRemoteOnly ? null : (s.host?.id ?? null)));
 
   const [connectingId, setConnectingId] = useState<string | null>(null);
   const [connectingAll, setConnectingAll] = useState(false);

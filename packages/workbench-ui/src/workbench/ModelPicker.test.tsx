@@ -370,6 +370,27 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(onPick).toHaveBeenLastCalledWith({ model: "gemini-4-hydrogen", effort: "medium" });
   });
 
+  it("holds the unfiltered height through empty results and preserves search focus on clear", () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
+    fireEvent.click(screen.getByTitle("Gemini 4 Hydrogen · router"));
+    const input = screen.getByRole("textbox");
+    const list = document.querySelector<HTMLElement>(".mv-list")!;
+    const measure = vi.spyOn(list, "offsetHeight", "get").mockReturnValue(212);
+    input.focus();
+    fireEvent.change(input, { target: { value: "c" } });
+    measure.mockReturnValue(64);
+    fireEvent.change(input, { target: { value: "no-such-result" } });
+    expect(list.style.height).toBe("212px");
+    const clear = document.querySelector<HTMLButtonElement>(".mv-clear")!;
+    expect(fireEvent.mouseDown(clear)).toBe(false);
+    clear.focus();
+    fireEvent.click(clear);
+    expect(document.activeElement).toBe(input);
+    expect(list.style.height).toBe("");
+    measure.mockRestore();
+  });
+
   it("supports searchable, keyboard-navigable model browsing and Escape back to effort", () => {
     const onPick = vi.fn();
     render(<Harness onPick={onPick} />);

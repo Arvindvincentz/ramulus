@@ -7340,7 +7340,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "mob.queueActions": "送信待ちメッセージの操作",
   "host.pair.stepDone": "接続完了",
   "host.pair.repairBanner":
-    "{name} を再ペアリングしています — 期限切れの認証情報を置き換えるため、新しい招待を貼り付け、スキャン、またはインポートしてください。",
+    "{name} を再ペアリングします。新しい招待を貼り付け、スキャン、またはインポートしてアクセス権と経路を更新してください。",
   "host.pair.existingHostNotice":
     "既存の Host を再ペアリングしています — ローカルエイリアスとルートモードを保持したまま、以前の権限付与を置き換えます。",
   "host.pair.pasteBtn": "貼り付け",
@@ -7397,6 +7397,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "host.detail.routeStatusUnavailable": "利用不可",
   "host.detail.routeStatusRejected": "拒否済み",
   "host.detail.routeStatusUntested": "未テスト",
+  "host.detail.routeMissing": "アドレスなし",
+  "host.detail.addTailscale":
+    "両方のデバイスを同じ Tailnet に接続してください。ホストで Tailscale HTTPS を有効にし、「承認済みデバイス」で権限を確認してから、経路を再テストしてください。",
+  "host.detail.allowTailscale": "再ペアリングせずに、このホストの Tailscale HTTPS アドレスをデバイスと共有します。",
   "host.detail.routeCheckedAt": "{time} に確認",
   "host.detail.authSection": "認可とセキュリティ",
   "host.detail.grantedWorkspaces": "アクセス範囲",
@@ -11462,6 +11466,12 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "cloudAccount.syncNow": "同期",
   "cloudAccount.yourHosts": "登録済み Host",
   "cloudAccount.noHosts": "連携済みのHostがありません。PCの「設定 › Hostと接続」から連携してください。",
+  "cloudAccount.directoryUpdated": "ディレクトリ更新日時 {time}",
+  "cloudAccount.heartbeat.sign_in":
+    "再ログインすると Host の同期が再開します。ペアリング済みの端末は引き続き接続できます。",
+  "cloudAccount.heartbeat.network": "ディレクトリに接続できません。Host が自動で再試行します。",
+  "cloudAccount.heartbeat.directory": "更新が拒否されました。Host のアカウント連携を確認してください。",
+  "cloudAccount.directoryFailed": "ディレクトリを更新できませんでした。前回の情報を表示しています。",
   "cloudAccount.hostOnline": "オンライン",
   "cloudAccount.hostOffline": "オフライン",
   "cloudAccount.hostConnected": "接続済み",

@@ -7532,7 +7532,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "mob.queueActions": "Actions des messages en attente",
   "host.pair.stepDone": "Connecté",
   "host.pair.repairBanner":
-    "Nouvel appairage de {name} — collez, scannez ou importez une nouvelle invitation pour remplacer son identifiant expiré.",
+    "Nouvel appairage de {name} — collez, scannez ou importez une nouvelle invitation pour mettre à jour les accès et les routes.",
   "host.pair.existingHostNotice":
     "Nouvel appairage d’un Host existant — remplace l’autorisation précédente tout en conservant votre alias local et le mode d’itinéraire.",
   "host.pair.pasteBtn": "Coller",
@@ -7592,6 +7592,11 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "host.detail.routeStatusUnavailable": "Indisponible",
   "host.detail.routeStatusRejected": "Refusé",
   "host.detail.routeStatusUntested": "Pas encore testé",
+  "host.detail.routeMissing": "Aucune adresse",
+  "host.detail.addTailscale":
+    "Connectez les deux appareils au même réseau Tailscale. Activez Tailscale HTTPS sur l’hôte et vérifiez les permissions sous Appareils autorisés. Testez ensuite les routes.",
+  "host.detail.allowTailscale":
+    "Partagez l’adresse HTTPS Tailscale de cet hôte avec cet appareil sans nouvel appairage.",
   "host.detail.routeCheckedAt": "Vérifié à {time}",
   "host.detail.authSection": "Autorisation et sécurité",
   "host.detail.grantedWorkspaces": "Portée d’accès",
@@ -11754,6 +11759,12 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "cloudAccount.syncNow": "Synchroniser",
   "cloudAccount.yourHosts": "Vos Hosts",
   "cloudAccount.noHosts": "Aucun Host associé. Associez votre ordinateur dans Paramètres › Host et connexions.",
+  "cloudAccount.directoryUpdated": "Annuaire mis à jour le {time}",
+  "cloudAccount.heartbeat.sign_in":
+    "Reconnectez-vous pour reprendre les mises à jour. Les appareils associés conservent leur accès.",
+  "cloudAccount.heartbeat.network": "Annuaire inaccessible. Le Host réessaiera automatiquement.",
+  "cloudAccount.heartbeat.directory": "Mise à jour refusée. Vérifiez le compte associé au Host.",
+  "cloudAccount.directoryFailed": "Échec de l’actualisation. Les dernières données disponibles sont affichées.",
   "cloudAccount.hostOnline": "En ligne",
   "cloudAccount.hostOffline": "Hors ligne",
   "cloudAccount.hostConnected": "Connecté",

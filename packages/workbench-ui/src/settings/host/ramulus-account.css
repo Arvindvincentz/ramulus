@@ -850,3 +850,92 @@
 .set-group .rm-acct-host-item {
   border-radius: var(--radius-nav);
 }
+
+/* Keep the active transport and cached directory metadata visually distinct. */
+.rm-acct-directory-row {
+  padding: 14px 16px;
+  border-radius: var(--radius-nav);
+  background: var(--stage-card);
+  gap: 12px;
+}
+.rm-acct-directory-row[data-connected] {
+  border-color: color-mix(in oklab, var(--status-accepted) 26%, var(--border));
+  background:
+    linear-gradient(110deg, color-mix(in oklab, var(--status-accepted) 6%, transparent), transparent 65%),
+    var(--stage-card);
+}
+.rm-acct-directory-row .rm-acct-host-meta {
+  flex-basis: 248px;
+  gap: 8px;
+}
+.rm-acct-host-label {
+  font-size: var(--text-control);
+  line-height: 1.35;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rm-acct-directory-row .rm-acct-acts {
+  margin-inline-start: auto;
+}
+.rm-acct-directory-row .rm-acct-route-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-caption);
+  padding: 3px 9px;
+}
+.rm-acct-route-pill.is-current {
+  color: var(--brand-accent);
+  border-color: color-mix(in oklab, var(--brand-accent) 30%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 10%, var(--raised));
+  font-weight: 600;
+}
+.rm-acct-route-pill .num {
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid color-mix(in oklab, currentColor 28%, transparent);
+}
+.rm-acct-platform,
+.rm-acct-directory-time,
+.rm-acct-health small {
+  font-size: var(--text-caption);
+  font-weight: 400;
+  color: var(--secondary);
+}
+.rm-acct-directory-time {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.rm-acct-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  padding: 11px 14px;
+  border-radius: var(--radius-nav);
+  border: 1px solid color-mix(in oklab, var(--status-attention) 30%, var(--border));
+  background: color-mix(in oklab, var(--status-attention) 7%, var(--stage-card));
+}
+.rm-acct-health > div {
+  flex: 1 1 195px;
+}
+.rm-acct-health > svg {
+  color: var(--status-attention);
+}
+.rm-acct-health small {
+  display: block;
+  margin-top: 2px;
+}
+.rm-acct-health > button {
+  margin-inline-start: auto;
+}
+:root[data-pointer="coarse"] .rm-acct-card :is(.rm-acct-directory-row, .rm-acct-health) .btn {
+  min-height: 40px;
+  min-width: 40px;
+}
+:root[data-pointer="coarse"] .rm-acct-card :is(.rm-acct-directory-row, .rm-acct-health) .btn::after {
+  inset: -3px;
+}

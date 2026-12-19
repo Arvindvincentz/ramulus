@@ -24,6 +24,7 @@ import {
   type RouteKind,
   Routes,
   supportsDirectTransport,
+  tailscaleRoutePayload,
 } from "@ramulus/core";
 import { createDirectPath, type DirectPathDiagnostics } from "./direct-path.ts";
 import { createHostClient, HostRequestError } from "./host-client.ts";
@@ -665,6 +666,7 @@ async function prove(
     for (const [name, value] of Object.entries(options?.headers ?? {})) initial.headers.set(name, value);
   }
   url.searchParams.set("nonce", nonce);
+  if (options?.headers) url.searchParams.set("routes", "1");
   // An initial read can be a long-lived SSE stream. Its open deadline
   // must not expire while the verified connection is streaming.
   const requestSignal = initial
@@ -1525,7 +1527,41 @@ function fetchWithDirectHedge(
   });
 }
 
-export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRoute: RouteFetch) {
+export function createRemoteHostConnection(
+  binding: RemoteHostBinding,
+  fetchRoute: RouteFetch,
+  onTailscaleRoute?: (origin: string | null) => void,
+) {
+  // Keep the transport's candidate list independent of the directory's persisted binding.
+  binding = { ...binding };
+  let routeRevision = 0;
+  let syncedOrigin = binding.syncedTailscaleOrigin;
+  const verifiedOrigins = new WeakSet<HostRoute>();
+  function learnRoute(proof: HostProof) {
+    if (!onTailscaleRoute || !proof.sessionOk || !proof.tailscale) return;
+    const { origin, signature } = proof.tailscale;
+    const revision = ++routeRevision;
+    const current = active;
+    if (!current) return;
+    // The legacy identity signature alone does not cover optional addresses. Verify separately
+    // off the initial snapshot path, and ignore results from superseded probes or sessions.
+    void verifyHostEd25519Signature(
+      proof.publicKey,
+      signature,
+      tailscaleRoutePayload(proof, proof.nonce, binding.grant.id, origin),
+    )
+      .then((valid) => {
+        if (
+          valid &&
+          revision === routeRevision &&
+          active === current &&
+          !stopped &&
+          current.instanceId === proof.instanceId
+        )
+          onTailscaleRoute(origin);
+      })
+      .catch(() => {});
+  }
   let mode = binding.mode;
   let allowNatTraversal = binding.allowNatTraversal !== false;
   let active: ActiveRoute | null = null;
@@ -2063,6 +2099,7 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       let confirmDelayMs: number | null = null;
       try {
         const proof = await check(current.route, current.controller.signal, current, { skipAuth });
+        if (active === current && withAuth) learnRoute(proof);
         const recent = current.latency;
         const latest = recent?.warmSamples.at(-1);
         if (allowConfirmation && recent && latest !== undefined && isLargeLatencyChange(latest, recent.ms)) {
@@ -2094,7 +2131,7 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
     opts?: { skipAuth?: boolean; initial?: (() => InitialRead | undefined) | undefined },
   ): Promise<HostProof> {
     const record = (row: Omit<RouteObservation, "kind" | "checkedAt">) => {
-      if (signal.aborted) return;
+      if (signal.aborted || !binding.routes.some((r) => routeKey(r) === routeKey(route))) return;
       const checkedAt = Date.now();
       const key = routeKey(route);
       const prevObs = routeObservations.get(key);
@@ -2118,6 +2155,22 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
     const timeoutMs = adaptiveRouteTimeoutMs(route);
     const skipAuth = Boolean(opts?.skipAuth && current && route.kind !== "relay");
     try {
+      // Serve ports can be reassigned to a different Host. Challenge a newly learned origin
+      // without device headers before sending this device's credential for the first time.
+      if (route.kind === "tailscale" && route.origin === syncedOrigin && !verifiedOrigins.has(route)) {
+        try {
+          const result = await prove(route, binding, fetchRoute, signal, { timeoutMs });
+          signal.throwIfAborted();
+          if (active) assertMatchingInstance(active, result.proof);
+        } catch (error) {
+          signal.throwIfAborted();
+          // An unverified address cannot revoke a session on another route.
+          if (routeUnavailable(error)) throw error;
+          throw new HostRequestError(503, "unavailable", "Cannot verify this Tailscale address");
+        }
+        if (route.origin !== syncedOrigin) throw new HostRequestError(503, "unavailable", "Tailscale address changed");
+        verifiedOrigins.add(route);
+      }
       const retained = suspendedRelay?.route === route ? suspendedRelay : null;
       const adapter = retained && relayFetchInstances.get(route);
       const warm =
@@ -2434,6 +2487,7 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
           probe.throwIfAborted();
           lastAllRoutesExhaustedAt = 0;
           change(route, proof.instanceId, initial?.response ? initial.controller : undefined);
+          learnRoute(proof);
         })
         .catch((error) => {
           initial?.controller.abort(error);
@@ -2940,19 +2994,32 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       if (next === "auto" && active)
         void this.recheck(false, { resetCooldowns: true, skipCurrentIfActiveWithinMs: 25_000 });
     },
-    updateRoutes(nextRoutes: readonly HostRoute[]) {
+    updateRoutes(nextRoutes: readonly HostRoute[], learnedOrigin?: string) {
       if (nextRoutes.length === 0) return;
       releaseSuspended();
       switching?.abort();
+      syncedOrigin = learnedOrigin;
       binding.routes = [...nextRoutes];
+      for (const key of routeObservations.keys()) {
+        if (!nextRoutes.some((route) => routeKey(route) === key)) routeObservations.delete(key);
+      }
+      rebuildObservationsSnapshot();
       if (active) syncDirect(active);
       lastAllRoutesExhaustedAt = 0;
       resetCooldowns();
       if (!active) {
         clearNetworkConfirmation();
       } else if (mode === "auto" && active.route.kind !== "lan" && !stopped) {
-        // Fresh LAN / Tailscale routes arrived from Cloud Directory while on Relay: race & promote immediately!
-        void this.recheck(false, { resetCooldowns: true }).catch(() => {});
+        // An authenticated recheck may itself discover the new address. Its candidate list
+        // was already frozen, so wait for it to finish before probing the additions.
+        void Promise.resolve(checking ?? selecting)
+          .then(() =>
+            this.recheck(false, {
+              resetCooldowns: true,
+              skipCurrentIfActiveWithinMs: 25_000,
+            }),
+          )
+          .catch(() => {});
       }
       publish();
     },

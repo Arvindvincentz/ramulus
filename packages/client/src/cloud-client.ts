@@ -1320,18 +1320,22 @@ export interface StoredPkceState {
   createdAt: number;
 }
 
-export function loadStoredCloudSession(storageKey = CLOUD_SESSION_KEY): CloudSessionTokens | null {
+// Local persistence only. A Host-managed login retains its original proof, which
+// must never be submitted to Cloud as a fresh rotation after an unbind or restart.
+const StoredCloudSession = CloudSessionTokens.extend({ hostManaged: z.literal(true).optional() });
+type StoredCloudSession = z.infer<typeof StoredCloudSession>;
+export function loadStoredCloudSession(storageKey = CLOUD_SESSION_KEY): StoredCloudSession | null {
   try {
     const raw = globalThis.localStorage?.getItem(storageKey);
     if (!raw) return null;
-    const parsed = CloudSessionTokens.safeParse(JSON.parse(raw));
+    const parsed = StoredCloudSession.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
 }
 
-export function saveStoredCloudSession(session: CloudSessionTokens | null, storageKey = CLOUD_SESSION_KEY): void {
+export function saveStoredCloudSession(session: StoredCloudSession | null, storageKey = CLOUD_SESSION_KEY): void {
   try {
     if (!session) {
       globalThis.localStorage?.removeItem(storageKey);

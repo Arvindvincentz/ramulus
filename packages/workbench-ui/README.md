@@ -18,6 +18,10 @@ For first-time phone or tablet pairing, **Allow access across networks** is pres
 
 In the device pairing review and in **My Hosts → Routes & Diagnostics → Automatic**, you can disable NAT traversal for one Host. The local operator controls the Host end in Remote access. Both switches default to on. **Direct** and its latency appear only after a verified application handoff. The Relay row still reports the fallback address and its own measurement. See [Relay routing](../../docs/en/architecture/relay-modernization.md). After authorization expires, the sidebar opens the pairing wizard for that Host.
 
+The active route and latency come from the device connection. A delayed directory entry shows its last update time. The local account card reports heartbeat failures and offers sign-in recovery without revoking paired devices.
+
+The account page uses the connected device’s routes when cloud discovery lags. In **My Hosts › Routes & Diagnostics**, **Test all routes** requests an authenticated check. If the original invitation omitted Tailscale, the Host operator can add it under **Authorized devices** without issuing another invitation.
+
 `preloadSavedConversation(store, storageKey)` lets Web and Mobile start a single conversation read before the Workbench mounts. It follows the focused pane in the selected workspace (`workbench@…`) or Companion (`companion@…`), including split layouts and legacy unscoped tabs. Other destinations and non-conversation tabs skip the read.
 
 The connection indicator allows five seconds for an automatic retry. An inconclusive local observation gets a second check before recovery actions appear. A sustained outage reaches the retry prompt after 15 seconds. Confirmed conflicts and authorization failures remain actionable immediately.

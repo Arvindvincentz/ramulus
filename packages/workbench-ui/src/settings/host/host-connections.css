@@ -2844,3 +2844,28 @@
     min-height: 44px;
   }
 }
+
+.host-route-card[data-status="missing"] {
+  background: color-mix(in oklab, var(--raised) 60%, var(--inset));
+  box-shadow: none;
+}
+.host-route-card[data-status="missing"] .set-status {
+  background: transparent;
+  color: var(--secondary);
+}
+.host-route-guidance {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--text-caption);
+  line-height: 1.55;
+  color: var(--text);
+}
+.host-route-guidance > svg {
+  flex: none;
+  color: var(--brand-accent);
+  margin-top: 2px;
+}
+:root[data-pointer="coarse"] .host-route-mode-wrap .host-route-seg button {
+  min-height: 44px;
+}

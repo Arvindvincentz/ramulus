@@ -7340,8 +7340,7 @@ export const en: Record<keyof typeof zhCN, string> = {
 
   // Deep Host pairing, import, diagnostics & fleet management
   "host.pair.stepDone": "Connected",
-  "host.pair.repairBanner":
-    "Re-pairing {name} — paste, scan, or import a fresh invitation to replace its expired credential.",
+  "host.pair.repairBanner": "Re-pairing {name} — paste, scan, or import a new invitation to update access and routes.",
   "host.pair.existingHostNotice":
     "Re-pairing existing Host — replaces the previous grant while keeping your local alias and route mode.",
   "host.pair.pasteBtn": "Paste",
@@ -7398,6 +7397,10 @@ export const en: Record<keyof typeof zhCN, string> = {
   "host.detail.routeStatusUnavailable": "Unavailable",
   "host.detail.routeStatusRejected": "Rejected",
   "host.detail.routeStatusUntested": "Not tested yet",
+  "host.detail.routeMissing": "No address yet",
+  "host.detail.addTailscale":
+    "Connect both devices to the same tailnet. On the Host, enable Tailscale HTTPS and check this device’s permissions under Authorized devices. Then test the routes again.",
+  "host.detail.allowTailscale": "Share this Host’s Tailscale HTTPS address with this device without pairing again.",
   "host.detail.routeCheckedAt": "Checked {time}",
   "host.detail.authSection": "Authorization & Security",
   "host.detail.grantedWorkspaces": "Access scope",
@@ -11492,6 +11495,11 @@ export const en: Record<keyof typeof zhCN, string> = {
   "cloudAccount.syncNow": "Sync",
   "cloudAccount.yourHosts": "Your Hosts",
   "cloudAccount.noHosts": "No Hosts bound to this account yet. Bind your computer in Settings › Host & connections.",
+  "cloudAccount.directoryUpdated": "Directory updated {time}",
+  "cloudAccount.heartbeat.sign_in": "Sign in again to resume Host updates. Paired devices keep their access.",
+  "cloudAccount.heartbeat.network": "Can’t reach the directory. The Host will retry automatically.",
+  "cloudAccount.heartbeat.directory": "The directory didn’t accept this Host update. Check the account binding.",
+  "cloudAccount.directoryFailed": "Directory refresh failed. Showing the last available details.",
   "cloudAccount.hostOnline": "Online",
   "cloudAccount.hostOffline": "Offline",
   "cloudAccount.hostConnected": "Connected",

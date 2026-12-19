@@ -84,6 +84,10 @@ pnpm host
 
 配置私有 Tailscale HTTPS 地址时，可运行 `tailscale serve status` 并挑选空闲 HTTPS 端口。例如使用空闲的 `8443` 端口转发监听于 `4317` 的 Host，可执行 `tailscale serve --bg --https=8443 http://127.0.0.1:4317`——或由本机操作者在「设置 › Host」中一键开启（`POST /api/host/remote-access/tailscale/serve`，自动从 `8443` 起选取首个空闲 HTTPS 端口），并使用 Serve 输出的 HTTPS URL。Ramulus 会检测根路径转发到当前 Host 端口的 HTTPS 路由，在 Serve 尚未启用时给出空闲端口与命令建议，并将探测到的源地址保存供后续邀请使用。浏览器在每个源地址上独立配对。
 
+桌面端与 Host 共用同一次登录时，由 Host 统一续期，新刷新令牌仅保存在凭据库中。已绑定的 Host 会在启动两秒后发送心跳。临时故障会在 30 秒、60 秒后重试，之后每 120 秒重试，直至恢复。登录失效时需在 Host 上重新登录。心跳状态变化日志不包含令牌或上游错误原文。
+
+配置 Tailscale HTTPS 后，通过账号连接的设备会在下次已认证的路径检查时同步地址。若旧邀请未包含 Tailscale，可打开「设备配对 › 已授权设备 › 编辑权限」，开启「使用 Tailscale HTTPS」并保存。此操作更新现有授权，保留凭据、到期时间和工作区范围，不会启动 Serve。两端都需要支持地址更新。
+
 新 Host 启动时中继保持关闭。用户在手机配对或账号设置时确认允许跨网络访问后，Host 才会向官方中继注册。Host 在注册前和保存凭据前都会检查已存的选择。用户已关闭中继、旧设置缺少选择标记、已有自建地址或环境变量接管时，均不会自动开通。可在「远程访问」修改选择。
 
 如需启用 Relay，可将 Host 指向无状态自动签发的 [Relay 服务](../relay/README.zh-CN.md)（通过 `POST /api/host/remote-access/relay/provision`、「设置 › Host」或 `ramulus host relay --provision`），或通过 `RAMULUS_RELAY_URL`、`RAMULUS_RELAY_REGISTRATION_TOKEN` 与 `RAMULUS_RELAY_ACCESS_TOKEN` 注入静态凭据。启用 Relay 的邀请会包含公开 Noise 身份与该路由的访问令牌；当 Relay 同时托管 `@ramulus/web` 时，邀请可分享为通用 `https://<relay>/invite#<payload>` 二维码链接，供零安装手机浏览器与原生移动端应用直接接入。注册令牌仅保留在 Host 本机；请确保各令牌私密且互不复用。

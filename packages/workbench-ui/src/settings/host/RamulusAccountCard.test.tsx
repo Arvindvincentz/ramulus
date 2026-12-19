@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createCloudClient, createHostStore, saveStoredCloudSession } from "@ramulus/client";
+import { createCloudClient, createHostStore, type HostSourceSummary, saveStoredCloudSession } from "@ramulus/client";
 import type { CloudBindingStatus, CloudHostDirectoryEntry, CloudSessionTokens } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../../fixtures/index.ts";
 import { HostProvider } from "../../host.tsx";
 import { I18nProvider } from "../../i18n.tsx";
+import { resetCloudAccountStateForTest, setCloudDirectoryHostsSnapshot } from "../../model/use-cloud-account.ts";
 import { type WorkbenchPlatform, webPlatform } from "../../platform.ts";
 import { createShellApi, type ShellApi } from "../../shell/api.ts";
 import { ShellContext } from "../../shell/context.ts";
@@ -20,6 +21,7 @@ import { RamulusAccountCard } from "./RamulusAccountCard.tsx";
 afterEach(() => {
   cleanup();
   saveStoredCloudSession(null);
+  resetCloudAccountStateForTest();
   vi.restoreAllMocks();
 });
 
@@ -60,15 +62,22 @@ function makeSession(): CloudSessionTokens {
 function Harness({
   platform,
   clientPatch,
+  source,
   children,
 }: {
   platform?: WorkbenchPlatform;
+  source?: HostSourceSummary;
   clientPatch?: Partial<ReturnType<typeof createFixtureClient>>;
   children: React.ReactNode;
 }) {
   const rawClient = createFixtureClient({ latencyMs: 0, script: false });
   const client = clientPatch ? Object.assign(rawClient, clientPatch) : rawClient;
   const store = createHostStore(client, { reconnectDelayMs: 10 });
+  if (source) {
+    const original = store.getState.bind(store);
+    const hostSources = [source];
+    store.getState = () => ({ ...original(), host: source.host, hostSources });
+  }
   const ui = createUiStore(null);
 
   useEffect(() => {
@@ -228,6 +237,135 @@ describe("RamulusAccountCard", () => {
     await waitFor(() => {
       expect(screen.getByText("Ramulus Account deleted")).toBeTruthy();
     });
+  });
+
+  it("uses the live remote device routes and status when the account directory is stale", async () => {
+    saveStoredCloudSession(makeSession());
+    const source: HostSourceSummary = {
+      key: "studio",
+      reference: "studio",
+      name: "Studio",
+      local: false,
+      enabled: true,
+      path: "relay",
+      host: { id: "studio", name: "Studio", kind: "remote", status: "online", version: "1" },
+      paths: ["tailscale", "relay"],
+      mode: "auto",
+      connection: "live",
+      error: null,
+      observations: [],
+      observedAt: Date.now(),
+      capabilities: ["read"],
+      authorization: null,
+    };
+    const cloud = createCloudClient({
+      controlPlaneUrl: "https://example.invalid",
+      fetch: async () =>
+        Response.json({
+          hosts: [
+            {
+              hostId: "studio",
+              hostPublicKey: "key",
+              dataEpoch: "epoch",
+              name: "Studio",
+              platform: "darwin",
+              version: "1",
+              online: false,
+              routes: [{ kind: "relay", origin: "wss://relay.example.invalid" }],
+              relayEdge: null,
+              lastSeenAt: 1,
+              boundAt: 1,
+            },
+          ],
+        }),
+    });
+    render(
+      <Harness platform={{ ...webPlatform(), kind: "mobile" }} source={source}>
+        <RamulusAccountCard cloudClient={cloud} />
+      </Harness>,
+    );
+    const card = (await screen.findByText("Studio")).closest(".rm-acct-host-item")!;
+    expect(card.textContent).toContain("Tailscale");
+    expect(card.textContent).toContain("Connected");
+    expect(card.querySelector(".is-current")?.textContent).toContain("Relay");
+    expect(card.textContent).toContain("Directory updated");
+    expect(card.textContent).not.toContain("Online");
+    expect(card.textContent).not.toContain("This computer");
+    expect(card.textContent).not.toContain("Offline");
+  });
+
+  it("does not turn a failed directory read into an offline verdict for cached Hosts", async () => {
+    saveStoredCloudSession(makeSession());
+    setCloudDirectoryHostsSnapshot([
+      {
+        hostId: "studio",
+        hostPublicKey: "key",
+        dataEpoch: "epoch",
+        name: "Studio",
+        platform: "darwin",
+        version: "1",
+        online: true,
+        activeAgentCount: 9,
+        routes: [],
+        relayEdge: null,
+        lastSeenAt: Date.now() - 60000,
+        boundAt: 1,
+      },
+    ]);
+    const cloud = createCloudClient({
+      controlPlaneUrl: "https://example.invalid",
+      fetch: async () => new Response(null, { status: 503 }),
+    });
+    render(
+      <Harness platform={{ ...webPlatform(), kind: "mobile" }}>
+        <RamulusAccountCard cloudClient={cloud} />
+      </Harness>,
+    );
+    const row = (await screen.findByText(/Directory updated/)).closest(".rm-acct-directory-row")!;
+    expect(row.textContent).toContain("Studio");
+    expect(row.textContent).not.toMatch(/Offline|Online|9 active|Connected/);
+  });
+
+  it("shows a recoverable Host heartbeat failure without exposing server messages or stale warnings after Sync", async () => {
+    const session = makeSession();
+    saveStoredCloudSession(session);
+    const status: CloudBindingStatus = {
+      enabled: true,
+      controlPlaneUrl: "https://example.invalid",
+      bound: true,
+      user: session.user,
+      entitlements: session.entitlements,
+      entitlementsValid: true,
+      entitlementsSource: "verified",
+      boundAt: 1,
+      lastHeartbeatAt: 100,
+      heartbeatFailure: "sign_in",
+      lastError: "private server details",
+    };
+    const refreshCloudAccount = vi.fn(async () => ({
+      ...status,
+      lastError: null,
+      lastHeartbeatAt: Date.now(),
+      heartbeatFailure: undefined,
+    }));
+    const cloud = createCloudClient({
+      controlPlaneUrl: "https://example.invalid",
+      fetch: async () => Response.json({ hosts: [] }),
+    });
+    render(
+      <Harness
+        platform={{ ...webPlatform(), kind: "desktop" }}
+        clientPatch={{ getCloudAccount: async () => status, refreshCloudAccount }}
+      >
+        <RamulusAccountCard cloudClient={cloud} />
+      </Harness>,
+    );
+    expect(await screen.findByText(/Sign in again to resume Host updates/)).toBeTruthy();
+    expect(screen.queryByText(/private server/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+    await waitFor(() => expect(screen.queryByText(/Sign in again to resume Host updates/)).toBeNull());
+    expect(refreshCloudAccount).toHaveBeenCalledTimes(1);
   });
 
   it("renders air-gapped disabled notice cleanly when Host sets RAMULUS_CLOUD_URL=off", async () => {

@@ -409,3 +409,56 @@ it("invitation claim/preview/redeem allow remote Web CORS preflight while invita
   expect(createPreflight.status).toBe(204);
   expect(createPreflight.headers.get("access-control-allow-origin")).toBeNull();
 });
+it("lets an operator add Tailscale to a live invitation without issuing a new credential", async () => {
+  const cfg = config();
+  const a = await start(cfg);
+  const invite = (await (
+    await a.post(HostAccessRoutes.invitations, {
+      scope: "all_workspaces",
+      workspaceIds: [],
+      capabilities: ["read"],
+    })
+  ).json()) as HostInvitation;
+  const device = await prepare(invite, "Tablet");
+  const grant = (await (await a.post(HostAccessRoutes.redeem, device)).json()) as DeviceGrant;
+  expect(grant.paths).toEqual(["lan"]);
+  const auth = { authorization: `Ramulus-Device ${device.deviceToken}` };
+  const path = `${HostAccessRoutes.proof}?nonce=${"n".repeat(43)}&routes=1`;
+  const approve = (headers: Record<string, string>) =>
+    fetch(a.url + HostAccessRoutes.device(grant.id), {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ capabilities: ["read"], addTailscale: true }),
+    });
+  expect((await approve(a.operator)).status).toBe(409);
+  const origin = "https://studio.example.ts.net:8443";
+  await a.host.remoteAccess.update({ tailscaleOrigin: origin });
+  expect(await (await a.get(path, auth)).json()).not.toHaveProperty("tailscale");
+  expect((await approve(auth)).ok).toBe(false);
+  expect(await (await a.get(HostAccessRoutes.devices, a.operator)).json()).toMatchObject([
+    { id: grant.id, canAddTailscale: true },
+  ]);
+  let closed = false;
+  const unwatch = a.host.devices.watch(grant, () => {
+    closed = true;
+  });
+  expect(await (await approve(a.operator)).json()).toMatchObject({
+    id: grant.id,
+    paths: ["lan", "tailscale"],
+    capabilities: ["read"],
+    scope: grant.scope,
+  });
+  expect(closed).toBe(false);
+  a.host.devices.updateGrant(grant.id, { capabilities: ["read", "operate"], addTailscale: true });
+  expect(closed).toBe(true);
+  unwatch();
+  expect(await (await a.get(path, {})).json()).not.toHaveProperty("tailscale");
+  expect(await (await a.get(path, { ...auth, "x-ramulus-epoch": "stale" })).json()).not.toHaveProperty("tailscale");
+  expect(await (await a.get(path, auth)).json()).toMatchObject({ sessionOk: true, tailscale: { origin } });
+  await a.stop();
+  const b = await start(cfg);
+  expect(await (await b.get(path, auth)).json()).toMatchObject({ sessionOk: true, tailscale: { origin } });
+  expect(b.host.devices.list()).toHaveLength(1);
+  b.host.devices.revoke(grant.id);
+  expect(await (await b.get(path, auth)).json()).not.toHaveProperty("tailscale");
+});

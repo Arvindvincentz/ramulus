@@ -529,6 +529,47 @@ describe("HostConnections Fleet Cards, Detail Sheet & per-Host concurrency", () 
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("explains a missing Tailscale route without offering an unusable mode or replacing the live grant", async () => {
+    const source = makeSource({
+      key: "desk",
+      name: "Studio",
+      path: "relay",
+      paths: ["relay"],
+      routeEndpoints: [{ kind: "relay", origin: "wss://relay.example.org" }],
+      observations: [],
+    });
+    const directory = makeDirectory();
+    const pair = vi.fn();
+    const platform: WorkbenchPlatform = {
+      ...webPlatform(),
+      remoteHosts: {
+        inspect: vi.fn(),
+        pair,
+        pending: () => null,
+        pendingRotation: () => null,
+        resume: vi.fn(),
+        discardPending: vi.fn(),
+        rotate: vi.fn(),
+      },
+    };
+    render(
+      <Harness directory={directory} platform={platform} sources={[source]}>
+        <HostConnections active={source} sources={[source]} select={vi.fn()} />
+      </Harness>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Inspect Studio" })[0]!);
+    const sheet = await screen.findByRole("dialog", { name: "Studio" });
+    expect(within(sheet).queryByRole("button", { name: "Tailscale" })).toBeNull();
+    const card = sheet.querySelector<HTMLElement>('.host-route-card[data-status="missing"]')!;
+    expect(card.textContent).toContain("Tailscale");
+    fireEvent.click(within(card).getByText("No address yet"));
+    expect(within(card).getByText(/enable Tailscale HTTPS/)).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Test all routes" }));
+    await waitFor(() => expect(directory.recheck).toHaveBeenCalledWith("desk", { reason: "manual" }));
+    expect(directory.setMode).not.toHaveBeenCalled();
+    expect(pair).not.toHaveBeenCalled();
+  });
+
   it("renders HostDetailSheet with overview telemetry, labeled header action, stacked multi-origin rows, and copy controls", async () => {
     const connectSpy = vi.fn(async () => {});
     const directory = makeDirectory({ connect: connectSpy });
@@ -1458,6 +1499,43 @@ describe("InviteBody 3-tier access scopes, presets, adaptive routes, 1-click Rel
       expect(addPeerSpy).toHaveBeenCalledWith({
         invitation: encodeHostInvitation(sampleInv),
         alias: "Build Box",
+      }),
+    );
+  });
+
+  it("offers Tailscale on an existing grant only with operator approval", async () => {
+    const grant = {
+      id: "tablet",
+      name: "Tablet",
+      scope: "all_workspaces" as const,
+      workspaceIds: [],
+      capabilities: ["read" as const],
+      paths: ["relay" as const],
+      devicePublicKey: SAMPLE_SECRET,
+      expiresAt: Date.now() + 60_000,
+      revokedAt: null,
+      canAddTailscale: true,
+    };
+    const update = vi.fn(async () => grant);
+    render(
+      <Harness
+        sources={[makeSource({ key: "local", local: true, name: "Studio" })]}
+        clientPatch={{ deviceAccess: { list: async () => [grant], update, invite: vi.fn(), revoke: vi.fn() } }}
+      >
+        <AuthorizedDevices />
+      </Harness>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Edit permissions" }));
+    const toggle = await screen.findByRole("switch", { name: "Use Tailscale HTTPS" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(grant.id, {
+        addTailscale: true,
+        capabilities: ["read"],
+        agentDispatchWorkspaceIds: [],
       }),
     );
   });
