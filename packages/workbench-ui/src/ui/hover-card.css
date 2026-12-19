@@ -21,7 +21,9 @@
   color: var(--text);
   contain: layout style;
   overscroll-behavior: contain;
-  animation: hcard-in var(--motion-feedback) var(--ease-standard);
+  transition:
+    opacity var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-expo);
 }
 
 .hcard[data-size="compact"] {
@@ -40,20 +42,36 @@
     0 0 0 1px color-mix(in oklab, var(--brand-accent) 16%, transparent);
 }
 
-/* Warm-switch suppresses re-playing the entrance slide when gliding between sibling rows. */
-.hcard[data-warm="true"] {
-  animation: none;
+/* A short translation keeps code at its native scale. CSS transitions also
+   reverse in place if the pointer returns before the preview has faded. */
+.hcard[data-side="top"] {
+  --peek-y: 3px;
+}
+.hcard[data-side="bottom"] {
+  --peek-y: -3px;
+}
+.hcard[data-side="left"] {
+  --peek-x: 3px;
+}
+.hcard[data-side="right"] {
+  --peek-x: -3px;
 }
 
-@keyframes hcard-in {
-  from {
+@starting-style {
+  .hcard:not([data-warm]) {
     opacity: 0;
-    transform: translate3d(0, 4px, 0) scale(0.985);
+    transform: translate(var(--peek-x, 0), var(--peek-y, 0));
   }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+}
+
+.hcard[inert] {
+  opacity: 0;
+  transform: translate(var(--peek-x, 0), var(--peek-y, 0));
+  transition-duration: var(--motion-feedback);
+}
+.hcard[inert],
+.hcard[inert]::before {
+  pointer-events: none;
 }
 
 /* Invisible hover bridge spanning the optical gap back toward the trigger anchor
@@ -109,7 +127,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .hcard {
-    animation: none;
+    transition: none;
   }
 }
 

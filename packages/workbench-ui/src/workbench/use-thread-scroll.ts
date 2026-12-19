@@ -918,6 +918,8 @@ export function useThreadScroll({
       preview.height = preview.space ? height + preview.space : 0;
       return target;
     };
+    // Reuse a live collection instead of querying the conversation on every streamed line.
+    const closingGroups = colEl?.getElementsByClassName("proc-closing");
     const onResize = (entries?: ResizeObserverEntry[]) => {
       if (tabHiddenRef.current || !readyRef.current) return;
       const ch = scrollEl.clientHeight;
@@ -1011,6 +1013,12 @@ export function useThreadScroll({
           return;
         }
         const delta = maxTop - scrollEl.scrollTop;
+        // The reply arrives before its tool group has shrunk. Do not scroll up
+        // and immediately back if the closing track will absorb that growth.
+        if (delta > 0 && !resized && !opening && chaseRafRef.current === null) {
+          const closing = closingGroups?.[0];
+          if (closing instanceof HTMLElement && closing.offsetHeight >= delta) return;
+        }
         const settlingInitial = Date.now() < initialSettleUntilRef.current;
         const incrementalAnchor =
           chaseRafRef.current === null &&

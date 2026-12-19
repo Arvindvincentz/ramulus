@@ -482,6 +482,39 @@ describe("entries helpers and Collapsible", () => {
     expect(e1c && e2c && sameEntry(e1c, e2c)).toBe(true);
   });
 
+  it("starts the tool disclosure immediately and reverses in place without stale cleanup", () => {
+    vi.useFakeTimers();
+    const view = (open: boolean) => (
+      <Collapsible open={open} startingStyle>
+        <span>image gallery</span>
+      </Collapsible>
+    );
+    const { rerender } = render(view(true));
+    const gallery = screen.getByText("image gallery");
+    const track = gallery.closest(".collapsible")!;
+    expect(track.getAttribute("data-settled")).toBe("true");
+    rerender(view(false));
+    expect(track.hasAttribute("inert")).toBe(true);
+    act(() => vi.advanceTimersByTime(100));
+    rerender(view(true));
+    expect(track.getAttribute("data-open")).toBe("true");
+    expect(track.hasAttribute("inert")).toBe(false);
+    act(() => vi.advanceTimersByTime(250));
+    expect(screen.getByText("image gallery")).toBe(gallery);
+    expect(track.hasAttribute("data-settled")).toBe(false);
+    act(() => vi.advanceTimersByTime(100));
+    expect(track.getAttribute("data-settled")).toBe("true");
+    rerender(view(false));
+    const end = () =>
+      Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "grid-template-rows" });
+    fireEvent(gallery, end());
+    expect(gallery.isConnected).toBe(true);
+    fireEvent(track, end());
+    expect(gallery.isConnected).toBe(false);
+    rerender(view(true));
+    expect(screen.getByText("image gallery").closest(".collapsible")?.getAttribute("data-open")).toBe("true");
+  });
+
   it("mounts Collapsible synchronously on open and unmounts after collapse", () => {
     vi.useFakeTimers();
     const { rerender } = render(
@@ -1261,6 +1294,7 @@ describe("Conversation stream surface", () => {
       expect(container.querySelector('[data-msg-entry-id="reply"]')).toBeTruthy();
       expect(header.getAttribute("aria-expanded")).toBe("false");
       expect(header.querySelector(".work-digest")).toBeTruthy();
+      expect(timeline.closest(".proc-closing")).toBeTruthy();
       act(() => vi.advanceTimersByTime(350));
       expect(container.querySelector(".proc-body")).toBeNull();
       fireEvent.click(header);
@@ -1344,7 +1378,8 @@ describe("Conversation stream surface", () => {
     expect(thinkPeekBlock).not.toContain("-webkit-box");
 
     const procBodyBlock = threadCss.match(/\.proc-body\s*\{[^}]+\}/)?.[0] ?? "";
-    expect(procBodyBlock).toMatch(/margin:\s*2px 0 6px 7px;/);
+    // The 4px header gap now collapses with the body. Its rail stays at 7px.
+    expect(procBodyBlock).toMatch(/margin:\s*6px 0 6px 7px;/);
     expect(procBodyBlock).toMatch(/padding-left:\s*15px;/);
 
     const collapsibleBlock = threadCss.match(/\.collapsible\s*\{[^}]+\}/)?.[0] ?? "";

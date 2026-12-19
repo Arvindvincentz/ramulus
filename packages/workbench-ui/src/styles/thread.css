@@ -2317,7 +2317,26 @@ button.compact-pill:active {
 .turn-group[data-open="true"] > .work-head {
   color: var(--text);
   background: color-mix(in oklab, var(--text) 3.5%, transparent);
-  margin-bottom: 4px;
+}
+/* Clip a single track. Keep the images and text at full size and move the
+   header gap with the body so neither edge jumps on a direction change. */
+.turn-group > .act-collapse {
+  opacity: 1;
+  transition: grid-template-rows var(--motion-sheet) var(--ease-theme);
+}
+.turn-group > .act-collapse:not([data-settled]) {
+  overflow: clip;
+}
+.turn-group > .act-collapse > .collapsible-inner {
+  /* Stretch would apply the fractional row a second time to the clip edge. */
+  align-self: start;
+  transform: none;
+  transition: none;
+}
+@starting-style {
+  .turn-group > .act-collapse[data-open="true"]:not([data-settled]) {
+    grid-template-rows: 0fr;
+  }
 }
 .work-dur {
   flex: 0 1 auto;
@@ -2380,13 +2399,20 @@ button.compact-pill:active {
 .work-head .chv {
   opacity: 0.56;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .work-head .chv {
+    transition:
+      opacity var(--motion-feedback) var(--ease-standard),
+      transform var(--motion-sheet) var(--ease-theme);
+  }
+}
 .tool-artifacts .inline-img-tile.in-gallery > img {
   object-fit: contain;
 }
 .proc-body {
   min-width: 0;
   max-width: 100%;
-  margin: 2px 0 6px 7px;
+  margin: 6px 0 6px 7px;
   padding-left: 15px;
   border-left: 1px solid color-mix(in oklab, var(--hairline) 82%, transparent);
   display: flex;
@@ -7866,6 +7892,7 @@ section[data-activity] {
   .act-line .chv,
   .q-answered-sum .chv,
   .collapsible,
+  .turn-group > .act-collapse,
   .collapsible-inner,
   .jump-target,
   .jump,

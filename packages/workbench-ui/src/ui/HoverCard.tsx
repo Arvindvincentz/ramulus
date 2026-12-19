@@ -8,6 +8,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -17,6 +18,7 @@ import { Icon } from "../icons.tsx";
 import { getActiveCssZoom, useFormTier } from "../shell/context.ts";
 import { getInputModality, readSafeAreaInsets } from "../shell/environment.ts";
 import { getKeyboardState } from "../shell/keyboard.ts";
+import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
 import { BottomSheet } from "./BottomSheet.tsx";
 
 export type HoverCardSide = "auto" | "right" | "left" | "bottom" | "top";
@@ -53,6 +55,7 @@ interface ActiveHoverCard {
   ariaLabel: string;
   pinned: boolean;
   warm: boolean;
+  exiting: boolean;
   sheetRequested: boolean;
   render: (ctx: HoverCardRenderContext) => ReactNode;
   revision: number;
@@ -63,6 +66,8 @@ const OPEN_MS = 480;
 const WARM_OPEN_MS = 180;
 const POINTER_SLOP_PX = 6;
 const CLOSE_GRACE_MS = 200;
+// Safety net for hidden windows or a cancelled --motion-feedback transition.
+const EXIT_FALLBACK_MS = 160;
 const PLACEMENT_GAP_PX = 10;
 
 type Listener = () => void;
@@ -77,6 +82,8 @@ class HoverCardController {
   private lastTouchAt = 0;
   private pointerInsideCard = false;
   private stationary = false;
+  private pointerX = 0;
+  private pointerY = 0;
   private revision = 0;
 
   subscribe = (listener: Listener): (() => void) => {
@@ -88,9 +95,9 @@ class HoverCardController {
 
   getSnapshot = (): ActiveHoverCard | null => this.state;
 
-  isOpen = (): boolean => this.state !== null;
+  isOpen = (): boolean => this.state !== null && !this.state.exiting;
 
-  activeKey = (): string | null => this.state?.key ?? null;
+  activeKey = (): string | null => (this.state?.exiting ? null : (this.state?.key ?? null));
 
   markTouch(): void {
     this.lastTouchAt = Date.now();
@@ -156,10 +163,13 @@ class HoverCardController {
       clearTimeout(this.openTimer);
       this.openTimer = null;
     }
-    if (!this.state || this.reading() || !target.contains(this.state.anchor)) return;
+    if (!this.state || this.state.exiting || this.reading() || !target.contains(this.state.anchor)) return;
     // Auto-follow can slide the row away from a motionless pointer.
     if (target instanceof HTMLElement && target.dataset.autoScroll === "true") {
-      if (this.closeTimer === null) this.stationary = true;
+      // Chrome can retarget the pointer before delivering the scroll event.
+      // Cancel only the unconfirmed leave. A real move already started exit.
+      this.clearCloseTimer();
+      this.stationary = true;
       return;
     }
     this.close(this.state.key);
@@ -167,17 +177,26 @@ class HoverCardController {
 
   onPointerMove(event: PointerEvent): void {
     if (event.pointerType === "touch" || event.buttons) return;
+    if (this.stationary && event.clientX === this.pointerX && event.clientY === this.pointerY) return;
     this.scrolled = null;
-    if (this.stationary) {
-      this.stationary = false;
-      if (this.state && !this.state.anchor.contains(event.target as Node)) this.scheduleClose(this.state.key);
-    }
+    if (this.pending && !this.pending.request.anchor.contains(event.target as Node)) this.clearOpenTimer();
     const pending = this.pending;
-    if (!pending) return;
-    if (!pending.request.anchor.contains(event.target as Node)) {
-      this.clearOpenTimer();
-      return;
+    const current = this.state;
+    if (current && !current.exiting) {
+      this.pointerX = event.clientX;
+      this.pointerY = event.clientY;
+      // A layout change can fire pointerleave alone. A move outside both surfaces
+      // confirms departure. Keep the old preview during a direct sibling handoff.
+      if (this.stationary || this.closeTimer !== null) {
+        this.stationary = false;
+        if (!current.anchor.contains(event.target as Node)) {
+          if (pending && (pending.request.group ?? "reading") === current.group) {
+            if (this.closeTimer === null) this.scheduleClose(current.key);
+          } else this.beginExit();
+        }
+      }
     }
+    if (!pending) return;
     if (this.openTimer !== null && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) <= POINTER_SLOP_PX)
       return;
     this.startDwell(pending.request, event);
@@ -192,6 +211,7 @@ class HoverCardController {
       this.state = {
         ...this.state,
         anchor: req.anchor,
+        exiting: false,
         side: req.side ?? this.state.side,
         size: req.size ?? this.state.size,
         cls: req.cls ?? this.state.cls,
@@ -228,7 +248,9 @@ class HoverCardController {
       if (req.canOpen && !req.canOpen()) return;
       if (this.state?.pinned && this.state.key !== req.key) return;
       this.clearCloseTimer();
-      const warm = this.state?.group === group;
+      const warm = this.state?.group === group && !this.state.exiting;
+      this.pointerX = pointer.clientX;
+      this.pointerY = pointer.clientY;
       this.state = {
         group,
         key: req.key,
@@ -239,6 +261,7 @@ class HoverCardController {
         ariaLabel: req.ariaLabel ?? "",
         pinned: false,
         warm,
+        exiting: false,
         sheetRequested: false,
         render: req.render,
         revision: ++this.revision,
@@ -263,6 +286,7 @@ class HoverCardController {
       ariaLabel: req.ariaLabel ?? "",
       pinned: true,
       warm: false,
+      exiting: false,
       sheetRequested: true,
       render: req.render,
       revision: ++this.revision,
@@ -284,7 +308,7 @@ class HoverCardController {
     if (!key || this.pending?.request.key === key) this.clearOpenTimer();
     if (!this.state) return;
     if (key && this.state.key !== key) return;
-    if (this.reading()) return;
+    if (this.reading() || this.state.exiting) return;
     this.clearCloseTimer();
     this.closeTimer = setTimeout(() => {
       this.closeTimer = null;
@@ -294,7 +318,28 @@ class HoverCardController {
     }, delayMs);
   }
 
+  leaveDocument(): void {
+    this.clearOpenTimer();
+    this.beginExit();
+  }
+
+  private beginExit(): void {
+    const current = this.state;
+    if (!current || current.exiting || current.pinned) return;
+    if (prefersReducedMotion()) {
+      this.close(current.key);
+      return;
+    }
+    this.clearCloseTimer();
+    this.stationary = false;
+    this.pointerInsideCard = false;
+    this.state = { ...current, exiting: true };
+    this.closeTimer = setTimeout(() => this.close(current.key), EXIT_FALLBACK_MS);
+    this.emit();
+  }
+
   setCardHovered(hovered: boolean): void {
+    if (this.state?.exiting) return;
     this.stationary = false;
     this.pointerInsideCard = hovered;
     if (hovered) {
@@ -530,7 +575,7 @@ function placeHoverCard(el: HTMLElement, anchor: HTMLElement, preferred: HoverCa
     // "auto": prefer spare right gutter on wide screens so the reading column stays unobstructed.
     if (availRight >= w + 4) {
       chosen = "right";
-    } else if (availBottom >= Math.min(h, 240) || availBottom >= availTop) {
+    } else if (availBottom >= h || availBottom >= availTop) {
       chosen = "bottom";
     } else {
       chosen = "top";
@@ -598,7 +643,7 @@ export const HoverCardLayer = memo(function HoverCardLayer() {
       if (!current || current.pinned || !(e.target instanceof Element)) return;
       if (e.target.closest('[data-auto-scroll="true"]')?.contains(current.anchor)) hoverCard.close();
     };
-    const onExit = () => hoverCard.setCardHovered(false);
+    const onExit = () => hoverCard.leaveDocument();
     const onMove = (e: PointerEvent) => hoverCard.onPointerMove(e);
     document.addEventListener("pointermove", onMove, true);
     document.addEventListener("keydown", onKeyDown, true);
@@ -624,10 +669,13 @@ export const HoverCardLayer = memo(function HoverCardLayer() {
     const el = cardRef.current;
     if (!el || !anchor || !side || isMobileSheet) return;
     const reposition = () => {
+      if (hoverCard.getSnapshot()?.exiting) return;
       if (hoverCard.reading()) {
         const { top, bottom, left, right } = readViewportRect();
-        el.style.left = `${Math.max(left, Math.min(el.offsetLeft, right - el.offsetWidth))}px`;
-        el.style.top = `${Math.max(top, Math.min(el.offsetTop, bottom - el.offsetHeight))}px`;
+        const x = Math.max(left, Math.min(el.offsetLeft, right - el.offsetWidth));
+        const y = Math.max(top, Math.min(el.offsetTop, bottom - el.offsetHeight));
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
       } else if (anchor.isConnected) placeHoverCard(el, anchor, side);
       else hoverCard.close(key);
     };
@@ -641,14 +689,20 @@ export const HoverCardLayer = memo(function HoverCardLayer() {
     };
   }, [anchor, side, key, isMobileSheet]);
 
+  // Reuse the rendered output when only the wrapper starts fading out.
+  const render = active?.render;
+  const pinned = Boolean(active?.pinned);
+  const content = useMemo(
+    () =>
+      render?.({
+        close: () => hoverCard.close(),
+        pinned,
+        togglePin: () => hoverCard.togglePin(),
+        isSheet: isMobileSheet,
+      }),
+    [render, pinned, isMobileSheet],
+  );
   if (!active) return null;
-
-  const ctx: HoverCardRenderContext = {
-    close: () => hoverCard.close(),
-    pinned: active.pinned,
-    togglePin: () => hoverCard.togglePin(),
-    isSheet: isMobileSheet,
-  };
 
   if (isMobileSheet) {
     return (
@@ -663,7 +717,7 @@ export const HoverCardLayer = memo(function HoverCardLayer() {
         closeOnScrim
         closeOnEscape
       >
-        {active.render(ctx)}
+        {content}
       </BottomSheet>
     );
   }
@@ -678,10 +732,16 @@ export const HoverCardLayer = memo(function HoverCardLayer() {
       data-size={active.size}
       data-pinned={active.pinned ? "true" : undefined}
       data-warm={active.warm ? "true" : undefined}
+      inert={active.exiting || undefined}
+      onTransitionEnd={(event) => {
+        if (active.exiting && event.target === event.currentTarget && event.propertyName === "opacity") {
+          hoverCard.close(active.key);
+        }
+      }}
       onPointerEnter={() => hoverCard.setCardHovered(true)}
       onPointerLeave={() => hoverCard.setCardHovered(false)}
     >
-      {active.render(ctx)}
+      {content}
     </div>
   );
 });

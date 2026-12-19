@@ -14,7 +14,6 @@ import { FileIcon, Icon } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { HoverCardCopyBtn, type HoverCardRenderContext, HoverCardSection, HoverCardShell } from "../ui/HoverCard.tsx";
-import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { writeClipboardText } from "./actions.tsx";
 import { InlineDiff } from "./InlineDiff.tsx";
 import { formatCompactDuration, formatHumanDuration, verbKey } from "./labels.ts";
@@ -221,7 +220,6 @@ function ToolPeekBody({ item: initialItem, actions, onExpandInline, ctx }: ToolP
   const isCodemode = isCodemodeToolCall(item);
 
   const detail = useItemDetailHydration(item.id, Boolean(item.detailOmitted && !running), actions.loadItemDetail);
-  const showLoading = useDelayedPending(detail.pending);
 
   const loadFullOutput = useCallback(async () => {
     if (!actions.readToolOutput || fullOut?.loading) return;
@@ -512,12 +510,7 @@ function ToolPeekBody({ item: initialItem, actions, onExpandInline, ctx }: ToolP
         </HoverCardSection>
       ) : null}
 
-      {showLoading && !renderedOutput ? (
-        <div className="hcard-loading" role="status">
-          <span className="spin" />
-          <span>{t("thread.loadingOutput")}</span>
-        </div>
-      ) : detail.error ? (
+      {detail.error ? (
         <div className="hcard-loading" role="alert">
           <Icon name="info" cls="xs" />
           <span>{detail.error}</span>

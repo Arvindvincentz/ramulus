@@ -2187,7 +2187,7 @@ function ProcessGroup({
           <Icon name="chev" cls="chv xs" />
         </span>
       </button>
-      <Collapsible open={open} className="act-collapse">
+      <Collapsible open={open} className={open ? "act-collapse" : "act-collapse proc-closing"} startingStyle>
         <div className="act-body proc-body">
           {e.steps.map((step) => renderStep(step, e.active && !seenSteps.has(step.id)))}
         </div>
