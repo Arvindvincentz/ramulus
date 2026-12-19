@@ -93,6 +93,7 @@ import {
   resolveToolPathTarget,
   toWorkspaceCandidates,
 } from "./model/file-navigation.ts";
+import type { ThreadTasks } from "./model/native-tasks.ts";
 import { PlanChecklist } from "./PlanDock.tsx";
 import { hasRichUserMarkdown, UserMessageContent } from "./UserMessageContent.tsx";
 import { useItemDetailHydration } from "./use-item-detail-hydration.ts";
@@ -255,6 +256,7 @@ export interface ThreadViewHandle {
 
 /** Per-entry dynamic metadata passed only to the specific entries that depend on it. */
 export interface ThreadMeta {
+  nativeTasks?: ThreadTasks | undefined;
   unresolvedTurnId: string | null;
   checkingTurn: string | null;
   restorableTurnId: string | null;
@@ -1455,7 +1457,20 @@ function LiveStepPreview({
   );
 }
 
+function BackgroundStatus({ count, live }: { count: number; live: boolean }) {
+  const t = useT();
+  const locale = useLocale();
+  return (
+    <span className="tool-background" data-live={live}>
+      {t(live ? "orch.subagent.background" : "term.offline")}
+      {count > 1 ? ` · ${formatNumber(count, locale)}` : null}
+    </span>
+  );
+}
+
 type ToolRowProps = {
+  backgroundCount?: number | undefined;
+  connected?: boolean | undefined;
   item: ToolCallItem;
   actions: ThreadActions;
   live: boolean;
@@ -1476,7 +1491,16 @@ const ToolRow = memo(function ToolRow(props: ToolRowProps) {
   return <ToolRowBody {...props} />;
 });
 
-const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, findState, autoExpandKey }: ToolRowProps) {
+const ToolRowBody = memo(function ToolRowBody({
+  item,
+  actions,
+  live,
+  fresh,
+  findState,
+  autoExpandKey,
+  backgroundCount,
+  connected,
+}: ToolRowProps) {
   const t = useT();
   const workspaces = actions.workspaces;
   const running = item.status === "running";
@@ -1574,10 +1598,12 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
     ),
   });
 
+  const background = backgroundCount ? <BackgroundStatus count={backgroundCount} live={!!connected} /> : null;
   if (rendersStandaloneDiffs) {
     const grouped = groupDiffsByPath(item.diffs);
     return (
       <div className="tool-diff-group" data-find-entry={item.id} data-find-hit={findState}>
+        {background}
         {grouped.map((g, idx) => (
           <DiffRow
             key={`${item.id}:${g.path}`}
@@ -1636,6 +1662,7 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
     const groupedDiffs = item.diffs.length > 0 && !running ? groupDiffsByPath(item.diffs) : null;
     return (
       <CodemodeRow
+        background={background}
         item={item}
         actions={actions}
         live={live}
@@ -1714,6 +1741,7 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
           <ActivityLabel active={!showVerb && running && live}>{displayTitle}</ActivityLabel>
         </span>
         {argPreview ? <span className="tool-arg ell">{argPreview}</span> : null}
+        {background}
         {running ? (
           <Elapsed since={item.createdAt} cls="tm run" />
         ) : (
@@ -2089,6 +2117,8 @@ function ProcessGroup({
     return () => clearTimeout(timer);
   }, [seenSteps, unseenStepIds]);
 
+  const tasks = meta.nativeTasks;
+  const hiddenTasks = !open && tasks ? e.steps.reduce((count, step) => count + (tasks.byItem.get(step.id) ?? 0), 0) : 0;
   const archivedPlan = useMemo(() => {
     for (let i = e.steps.length - 1; i >= 0; i--) {
       const step = e.steps[i];
@@ -2126,6 +2156,8 @@ function ProcessGroup({
     step.k === "tool" ? (
       <ToolRow
         key={step.id}
+        backgroundCount={tasks?.byItem.get(step.id)}
+        connected={tasks?.live}
         item={step.item}
         actions={actions}
         live={step.item.status === "running"}
@@ -2183,6 +2215,7 @@ function ProcessGroup({
           </span>
         ) : null}
         <span className="act-trail">
+          {hiddenTasks ? <BackgroundStatus count={hiddenTasks} live={!!tasks?.live} /> : null}
           <WorkBadges stats={e.stats} />
           <Icon name="chev" cls="chv xs" />
         </span>
@@ -3839,6 +3872,8 @@ const EntryView = memo(
         return (
           <div className="m tight" data-live={e.live ? "true" : undefined} data-fresh={fresh ? "true" : undefined}>
             <ToolRow
+              backgroundCount={meta.nativeTasks?.byItem.get(e.id)}
+              connected={meta.nativeTasks?.live}
               item={e.item}
               actions={actions}
               live={e.live}
@@ -4022,8 +4057,18 @@ const EntryView = memo(
       prev.meta.checkpointsByTurn?.get(next.e.item.turnId) === next.meta.checkpointsByTurn?.get(next.e.item.turnId)) &&
     (next.e.k !== "approval" || prev.meta.pendingApprovalCount === next.meta.pendingApprovalCount) &&
     (next.e.k !== "unknownTurn" || (prev.meta.checkingTurn !== null) === (next.meta.checkingTurn !== null)) &&
-    sameEntry(prev.e, next.e),
+    sameEntry(prev.e, next.e) &&
+    sameTaskStatus(next.e, prev.meta.nativeTasks, next.meta.nativeTasks),
 );
+
+function sameTaskStatus(entry: Entry, a?: ThreadTasks, b?: ThreadTasks) {
+  if (a === b || (entry.k !== "tool" && entry.k !== "process")) return true;
+  const same = (id: string) => {
+    const count = a?.byItem.get(id);
+    return count === b?.byItem.get(id) && (!count || a?.live === b?.live);
+  };
+  return entry.k === "tool" ? same(entry.id) : entry.steps.every((step) => same(step.id));
+}
 
 function renderEntry(
   e: Entry,

@@ -54,7 +54,7 @@ import { EmptyState } from "../ui/EmptyState.tsx";
 import { formDialog } from "../ui/form-dialog.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
-import { ActivityDock } from "./ActivityDock.tsx";
+import { ActivitySlot } from "./ActivitySection.tsx";
 import {
   agentContextAndExportMenuItems,
   archiveBlockReason,
@@ -113,8 +113,9 @@ import {
 } from "./model/entries.ts";
 import { openWorkspaceFile, openWorkspaceFileLink, toWorkspaceCandidates } from "./model/file-navigation.ts";
 import { fileMentions } from "./model/mentions.ts";
-import { taskCandidates } from "./model/native-tasks.ts";
+import { threadTasks } from "./model/native-tasks.ts";
 import { usePendingForks } from "./model/pending-forks.ts";
+import { PlanDock } from "./PlanDock.tsx";
 import { copyRichMarkdown } from "./rich-copy.ts";
 import {
   OpeningPrompt,
@@ -1335,11 +1336,10 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       sendingOptimistically,
     ],
   );
-  const nativeTasks = useMemo(() => {
-    if (!agent || agent.archived || threadConv?.hasNewer) return undefined;
-    const tasks = taskCandidates(agent, threadConv?.items ?? EMPTY_ITEMS);
-    return tasks.length ? tasks : undefined;
-  }, [agent, threadConv?.items, threadConv?.hasNewer]);
+  const nativeTasks = useMemo(
+    () => (agent && !threadConv?.hasNewer ? threadTasks(agent, entries, live) : undefined),
+    [agent, entries, live, threadConv?.hasNewer],
+  );
   const activePlan = useMemo(
     () =>
       threadConv?.hasNewer
@@ -3623,6 +3623,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       findMatchEntryIds,
       checkpointsByTurn,
       turnBranches,
+      nativeTasks,
       completedGoal,
     }),
     [
@@ -3634,6 +3635,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       findMatchEntryIds,
       forkingTurnId,
       hasPendingNativeFork,
+      nativeTasks,
       pendingApprovalCount,
       recoveredAuthTurns,
       reqErr,
@@ -5346,6 +5348,15 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                 ) : null}
               </div>
             ) : null}
+            {nativeTasks?.unlinked.length ? (
+              <div className="m tight act-line" role="status" aria-label={t("taskDock.title")}>
+                <Icon name="term" cls="sm" />
+                <span>{t(live ? "orch.subagent.background" : "term.offline")}</span>
+                <span className="ell" dir="auto">
+                  {nativeTasks.unlinked.join(" · ")}
+                </span>
+              </div>
+            ) : null}
             {!historyNotice && (!conv || conv.status === "loading") && !entries.length ? (
               <ThreadLoading />
             ) : !historyNotice && !entries.length ? (
@@ -5480,15 +5491,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           aria-label={t("orch.subagent.badge")}
         >
           <div className="subagent-managed-stack">
-            <ActivityDock
-              key={`activity:${agentId}`}
-              agentId={agentId}
-              live={live}
-              executing={executing}
-              candidates={nativeTasks ?? []}
-              plan={activePlan}
-              embedded
-            />
+            <ActivitySlot key={agentId}>
+              {activePlan ? <PlanDock key={activePlan.id} item={activePlan} executing={executing} embedded /> : null}
+            </ActivitySlot>
             <div className="subagent-managed-card">
               <div className="subagent-managed-copy">
                 <span
@@ -5661,7 +5666,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             pendingApprovals={pendingApprovalCount}
             followUps={followUpsNode}
             plan={activePlan}
-            nativeTasks={nativeTasks}
             onRetryOutbox={onRetryOutbox}
             autoResumeBar={autoResumeBar}
             blocked={blocked}

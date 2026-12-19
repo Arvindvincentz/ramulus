@@ -151,6 +151,7 @@ function NestedCallStatusMark({ status }: { status: NestedToolCall["status"] }) 
 }
 
 export interface CodemodeRowProps {
+  background?: ReactNode;
   item: ToolCallItem;
   actions: ThreadActions;
   live: boolean;
@@ -171,6 +172,7 @@ export interface CodemodeRowProps {
 }
 
 export const CodemodeRow = memo(function CodemodeRow({
+  background,
   item,
   actions,
   live,
@@ -341,6 +343,7 @@ export const CodemodeRow = memo(function CodemodeRow({
             {diffTotals.del > 0 ? <span className="m">−{diffTotals.del}</span> : null}
           </span>
         ) : null}
+        {background}
         {running ? (
           <LiveClock since={item.createdAt} />
         ) : timingLabel ? (

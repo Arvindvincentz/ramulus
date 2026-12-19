@@ -2581,6 +2581,15 @@ button.compact-pill:active {
   font: var(--text-caption) var(--font-mono);
   color: color-mix(in oklab, var(--secondary) 72%, transparent);
 }
+.tool-background {
+  flex: none;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+.tool-background[data-live="true"] {
+  color: var(--status-running);
+}
 .tool .tm {
   font: var(--text-caption) var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -4860,17 +4869,11 @@ button.compact-pill:active {
   & :is(.goal-summary .goal-mark, .plan-dock-ico) {
     width: 18px;
     height: 18px;
+    margin-inline-end: calc(var(--shelf-label-gap) - var(--shelf-gap));
   }
   & :is(.goal-summary .goal-mark .i, .goal-toggle .i, .plan-dock-chev) {
     width: 1em;
     height: 1em;
-  }
-  & :is(.goal-status, .plan-dock-label) {
-    min-inline-size: 2.25em;
-    margin-inline-start: calc(var(--shelf-label-gap) - var(--shelf-gap));
-  }
-  &:lang(en):has(> .task-dock) :is(.goal-status, .plan-dock-label) {
-    min-inline-size: 2.85em;
   }
   /* The list glyph sits slightly below the center of its viewBox. */
   & .plan-dock .plan-dock-ico {
@@ -4893,13 +4896,11 @@ button.compact-pill:active {
   }
   /* Center the readings in one column. Let a lone row use its full
      width, and keep the Plan hit area intact above the composer's rim. */
-  & .task-dock + .goal-dock .goal-timer,
   & .goal-dock:has(+ .plan-dock) .goal-timer,
-  & :is(.goal-dock, .task-dock) + .plan-dock .plan-dock-count {
+  & .goal-dock + .plan-dock .plan-dock-count {
     min-inline-size: 3.75em;
     margin-inline-end: calc(-1 * var(--shelf-gap));
   }
-  & .task-dock + .plan-dock .plan-dock-head,
   & .goal-dock + .plan-dock .plan-dock-head {
     padding-block-end: 4px;
   }
@@ -4923,12 +4924,12 @@ button.compact-pill:active {
   --shelf-end: 6px;
   --shelf-label-gap: 9px;
 }
-.dock-in > :is(.goal-dock[data-state], .plan-dock, .task-dock) {
+.dock-in > :is(.goal-dock[data-state], .plan-dock) {
   font-size: var(--shelf-font, var(--text-nav));
 }
 /* Only the first row can extend into free space above the dock. Otherwise
    clip the hit padding to protect the queue, questions or Goal above it. */
-.dock-in > :is(.goal-dock[data-state], .plan-dock, .task-dock):first-child {
+.dock-in > :is(.goal-dock[data-state], .plan-dock):first-child {
   overflow: visible;
 }
 .dock-in :is(.goal-summary, .goal-icon-btn, .plan-dock-head) {
@@ -4946,25 +4947,35 @@ button.compact-pill:active {
 }
 /* A resting capsule has 36px controls. Limit their upper hit padding to its
    4px inset so tapping the bottom of the summary cannot stop a running turn. */
-.dock-in > :is(.goal-dock, .plan-dock, .task-dock) + .composer[data-compact="auto"]:not([data-expanded]) .cbar {
+.dock-in > :is(.goal-dock, .plan-dock) + .composer[data-compact="auto"]:not([data-expanded]) .cbar {
   & :is(.send, .stopb)::after,
   & .chip.icon[data-composer-add]::before {
     top: -4px;
   }
 }
-.dock-in > :is(.goal-dock, .plan-dock, .task-dock):has(+ .composer) {
-  /* A negative margin would show a second band through the editor. */
-  margin: 0 var(--shelf-inset);
-  border-bottom: 0;
-  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
+/* Keep both rows tucked just inside the editor corners without overlapping
+   the translucent fill. The compact capsule has its own horizontal inset. */
+.dock-in:has(> [data-activity] + .composer) > [data-activity] {
+  --shelf-inset: calc(var(--space-5) - var(--space-1));
+  --shelf-bg: color-mix(in oklab, var(--glass-composer) 90%, var(--sidebar));
+  --goal-bg: var(--shelf-bg);
+  --plan-bg: var(--shelf-bg);
+  border-color: color-mix(in oklab, var(--stage-border) 75%, transparent);
+
+  & :is(.goal-title, .goal-timer, .goal-count),
+  &:not([data-complete]) :is(.plan-dock-step, .plan-dock-count) {
+    color: var(--draft-label, var(--secondary));
+  }
 }
-.dock-in > .task-dock:has(+ :is(.goal-dock, .plan-dock)),
+.dock-in:has(> [data-activity] + .composer[data-compact="auto"]) > [data-activity] {
+  --shelf-inset: var(--space-5);
+}
+.dock-in > :is(.goal-dock, .plan-dock):has(+ .composer),
 .dock-in > .goal-dock:has(+ .plan-dock) {
   margin: 0 var(--shelf-inset);
   border-bottom: 0;
   border-radius: var(--radius-menu) var(--radius-menu) 0 0;
 }
-.dock-in > .task-dock + :is(.goal-dock, .plan-dock),
 .dock-in > .goal-dock + .plan-dock {
   margin-inline: var(--shelf-inset);
   border-top: 0;
@@ -5027,8 +5038,7 @@ section[data-activity] {
       grid-template-rows var(--motion-overlay) var(--ease-standard),
       opacity var(--motion-surface) var(--ease-standard);
   }
-  /* Begin the new grid track on the same paint as its sibling's exit.
-     The shared disclosure still controls mounting and focus isolation. */
+  /* The shared disclosure controls mounting and focus isolation. */
   .activity-body > .plan-dock-collapse[inert] {
     grid-template-rows: 0fr;
     opacity: 0;
@@ -5047,11 +5057,6 @@ section[data-activity] {
   .activity-body .plan-dock-chev {
     transition:
       transform var(--motion-overlay) var(--ease-standard),
-      color var(--motion-feedback) var(--ease-standard);
-  }
-  .activity-body .task-dock-row {
-    transition:
-      background var(--motion-feedback) var(--ease-standard),
       color var(--motion-feedback) var(--ease-standard);
   }
 }

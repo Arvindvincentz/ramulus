@@ -127,6 +127,15 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     expect(baseCss).toMatch(/--glass-composer: color-mix\([^;]*var\(--draft-density\)/);
     expect(thread).toMatch(/\.composer\s*\{[^}]*background: var\(--glass-composer/);
     expect(thread).toMatch(/\.composer-surface\s*\{[^}]*background: var\(--glass-composer/);
+    const shelf = thread.split(".dock-in:has(> [data-activity] + .composer) > [data-activity] {")[1]?.split("\n}")[0];
+    expect(shelf).toContain("--shelf-inset: calc(var(--space-5) - var(--space-1))");
+    const compactShelf = thread.split(
+      '.dock-in:has(> [data-activity] + .composer[data-compact="auto"]) > [data-activity] {',
+    )[1];
+    expect(compactShelf?.split("}")[0]).toContain("--shelf-inset: var(--space-5)");
+    expect(shelf).toContain("var(--glass-composer)");
+    expect(shelf).toContain("--goal-bg: var(--shelf-bg)");
+    expect(shelf).toContain("--plan-bg: var(--shelf-bg)");
     expect(thread).not.toMatch(/\.queue-strip:has\(\+ \.composer[^}]*margin:[^;]* -/);
     for (const [file, selector] of [
       ["rich", ".q-edit-composer"],

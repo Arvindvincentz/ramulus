@@ -1,4 +1,4 @@
-/* Concentric tucked Goal shelf ("stacked cap"), restrained Composer Goal mode,
+/* Live Goal row, restrained Composer Goal mode,
    and quiet message-area goal bookends (Sent as goal + Goal achieved receipt). */
 
 .goal-dock {
@@ -43,8 +43,12 @@
   border-radius: var(--radius-control) var(--radius-control) 0 0;
 }
 
-/* When a follow-up queue sits above an active goal or plan shelf, nest it concentrically too. */
-.queue-strip:has(+ :is(.goal-dock, .plan-dock)) {
+/* An opaque queue must end before the translucent activity surface starts. */
+.queue-strip:has(+ [data-activity]) {
+  margin: 0 var(--space-4) var(--space-1);
+}
+
+.queue-strip:has(+ .goal-preview) {
   margin: 0 24px -10px;
   padding-bottom: 10px;
   border-bottom: 0;
@@ -62,7 +66,7 @@
   padding-bottom: 8px;
 }
 
-:root[data-tier="mobile"] .queue-strip:has(+ :is(.goal-dock, .plan-dock)) {
+:root[data-tier="mobile"] .queue-strip:has(+ .goal-preview) {
   margin: 0 16px -8px;
   padding-bottom: 8px;
 }

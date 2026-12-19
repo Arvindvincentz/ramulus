@@ -1,7 +1,7 @@
-/* Concentric collapsible PlanDock shelf ("stacked cap") tucked seamlessly behind the Composer top edge.
+/* Collapsible Plan row above the Composer or a managed subagent footer.
    Default single-line progress bar; expands smoothly upward into a bounded scrollable checklist. */
 
-:is(.plan-dock, .task-dock) {
+.plan-dock {
   --plan-ink: var(--status-running);
   --plan-bg: color-mix(in oklab, var(--sidebar) 46%, var(--raised));
   position: relative;
@@ -35,7 +35,7 @@
   border-radius: var(--radius-menu) var(--radius-menu) 0 0;
 }
 
-:root[data-appearance="dark"] :is(.plan-dock, .task-dock) {
+:root[data-appearance="dark"] .plan-dock {
   --plan-bg: color-mix(in oklab, var(--text) 3.5%, var(--raised));
   border-color: color-mix(in oklab, var(--border) 92%, transparent);
 }
@@ -177,7 +177,7 @@
     color var(--motion-feedback) var(--ease-standard);
 }
 
-:is(.plan-dock, .task-dock)[data-open="true"] .plan-dock-chev {
+.plan-dock[data-open="true"] .plan-dock-chev {
   transform: rotate(0deg);
   color: var(--text);
 }
@@ -257,7 +257,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .plan-dock,
-  .task-dock,
   .plan-dock-head,
   .plan-dock-progress-fill,
   .plan-dock-chev {

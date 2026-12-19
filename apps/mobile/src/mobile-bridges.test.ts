@@ -318,23 +318,27 @@ describe("@ramulus/mobile native bridges", () => {
       const root = document.createElement("div");
       document.body.appendChild(root);
       const dispose = await startMobileWorkbench(root, { storageKey: null, autoOnboard: false });
-      await flushMicrotasks();
+      try {
+        await flushMicrotasks();
 
-      pushListeners.get("pushNotificationActionPerformed")?.({
-        notification: { data: { hostId: "host_home", agentId: "agent_done_3" } },
-      });
+        pushListeners.get("pushNotificationActionPerformed")?.({
+          notification: { data: { hostId: "host_home", agentId: "agent_done_3" } },
+        });
 
-      expect(receivedDeepLinks).toEqual([
-        {
-          url: "ramulus://agent/host_home/agent_done_3",
-          hostId: "host_home",
-          agentId: "agent_done_3",
-        },
-      ]);
-
-      dispose();
-      window.removeEventListener("ramulus:deep-link", onDeepLink);
-      root.remove();
+        expect(receivedDeepLinks).toEqual([
+          {
+            url: "ramulus://agent/host_home/agent_done_3",
+            hostId: "host_home",
+            agentId: "agent_done_3",
+          },
+        ]);
+      } finally {
+        dispose();
+        window.removeEventListener("ramulus:deep-link", onDeepLink);
+        root.remove();
+        // Unmounting does not cancel lazy imports started by the live Workbench.
+        await vi.dynamicImportSettled();
+      }
     });
 
     it("degrades cleanly when PushNotifications plugin is absent", async () => {

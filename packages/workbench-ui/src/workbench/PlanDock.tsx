@@ -1,8 +1,8 @@
-// Concentric collapsible PlanDock cap tucked seamlessly behind the Composer top edge:
+// Collapsible Plan row above the Composer or managed subagent footer.
 // single-line live progress summary by default, expanding smoothly upward into a bounded
 // scrollable checklist on click; archives into `Worked for …` once the turn settles.
 import type { ItemOf } from "@ramulus/core";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
@@ -60,18 +60,15 @@ export function PlanDock({
   item,
   executing = false,
   embedded = false,
-  open,
-  setOpen,
 }: {
   item: ItemOf<"plan">;
   executing?: boolean;
   /** True when nested above a managed subagent footer card instead of `.composer`. */
   embedded?: boolean;
-  open: boolean;
-  setOpen: (open: boolean) => void;
 }) {
   const api = useShell();
   const t = useT();
+  const [open, setOpen] = useState(false);
   const panelId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -132,7 +129,7 @@ export function PlanDock({
         <span className="plan-dock-ico" aria-hidden="true">
           <ThreadIcon kind="plan" live={executing && !allDone} done={allDone} />
         </span>
-        <span className="plan-dock-label">{t("plan.title")}</span>
+        <span className={embedded ? "plan-dock-label" : "sr-only"}>{t("plan.title")}</span>
         {!open && summaryStep ? (
           <span className="plan-dock-step" dir="auto">
             {summaryStep}

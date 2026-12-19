@@ -384,15 +384,8 @@ export function GoalDock({
           <span className="goal-mark" aria-hidden="true">
             <Icon name={completed ? "check" : "goal"} cls="sm" />
           </span>
-          <span className="goal-status" role="status">
-            {active && onOpenEditor ? (
-              <>
-                <span className="sr-only">{statusLabel}</span>
-                <span aria-hidden="true">{t("goal.mode")}</span>
-              </>
-            ) : (
-              statusLabel
-            )}
+          <span className={active && onOpenEditor ? "sr-only" : "goal-status"} role="status">
+            {statusLabel}
           </span>
           <span className="goal-title" dir="auto">
             {inlineOpen ? null : goal.objective}

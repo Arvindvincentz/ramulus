@@ -129,6 +129,8 @@ describe("PlanDock", () => {
     expect(composer).toBeTruthy();
     expect(goal?.nextElementSibling).toBe(dock);
     expect(dock.nextElementSibling).toBe(composer);
+    expect(goal?.querySelector('.goal-summary .sr-only[role="status"]')?.textContent).toBe("正在推进目标");
+    expect(dock.querySelector(".plan-dock-head .sr-only")?.textContent).toBe("计划");
 
     // Live running-turn plan is pinned above Composer and NOT duplicated inside `.scroll`.
     expect(document.querySelector(".scroll .plan")).toBeNull();
@@ -137,22 +139,24 @@ describe("PlanDock", () => {
     expect(dock.querySelector(".plan-dock-step")?.textContent).toContain("运行 virtual-list 回归单测并核对测量时序");
     expect(dock.querySelector(".plan-dock-list")).toBeNull();
 
-    const tasks = dockIn.querySelector<HTMLElement>(".task-dock")!;
-    const taskHead = tasks.querySelector<HTMLButtonElement>("button")!;
-    expect(tasks.nextElementSibling).toBe(goal);
-    fireEvent.click(taskHead);
-    expect(tasks.querySelector(".task-dock-row")?.textContent).toContain("pnpm vitest");
-    fireEvent.keyDown(taskHead, { key: "Escape" });
-    expect(taskHead.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(taskHead);
-    expect(taskHead.getAttribute("aria-expanded")).toBe("true");
+    expect(dockIn.querySelector(".task-dock")).toBeNull();
+    const task = await waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>(".scroll .tool:has(.tool-background)");
+      expect(button?.textContent).toContain("pnpm vitest");
+      return button!;
+    });
+    expect(task.querySelector(".tool-background")?.textContent).toBe("后台运行");
+    fireEvent.click(task);
+    expect(task.getAttribute("aria-expanded")).toBe("true");
+    expect(task.parentElement?.querySelector(".tool-detail")?.textContent).toContain("RUN");
+    fireEvent.click(task);
 
     // Clicking the header expands the full checklist and hides the duplicated single-line step preview.
     const head = dock.querySelector<HTMLButtonElement>(".plan-dock-head")!;
     expect(head.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(head);
 
-    expect(taskHead.getAttribute("aria-expanded")).toBe("false");
+    expect(task.querySelector(".tool-background")).toBeTruthy();
     expect(dock.getAttribute("data-open")).toBe("true");
     expect(head.getAttribute("aria-expanded")).toBe("true");
     expect(dock.querySelector(".plan-dock-step")).toBeNull();
@@ -195,12 +199,7 @@ describe("PlanDock", () => {
     });
 
     await waitFor(() => expect(document.querySelector(".plan-dock")).toBeNull(), { timeout: 5000 });
-    expect(dockIn.querySelector(".task-dock")).toBeTruthy();
-    const owner = store.getState().agents.find((a) => a.id === "a-scroll")!;
-    await act(async () => {
-      emit({ type: "agent.upserted", agent: { ...owner, nativeTasks: null } });
-    });
-    await waitFor(() => expect(dockIn.querySelector(".task-dock")).toBeNull());
+    expect(dockIn.querySelector(".task-dock")).toBeNull();
     const foldBtn = await waitFor(
       () => {
         const btn = document.querySelector<HTMLButtonElement>(".turn-group > .work-head");
@@ -210,6 +209,16 @@ describe("PlanDock", () => {
       { timeout: 5000 },
     );
     expect(foldBtn.textContent).toContain("计划 4/4");
+    expect(foldBtn.querySelector(".tool-background")).toBeTruthy();
+    fireEvent.click(foldBtn);
+    expect(foldBtn.querySelector(".tool-background")).toBeNull();
+    expect(document.querySelector(".proc-body .tool .tool-background")).toBeTruthy();
+    const owner = store.getState().agents.find((a) => a.id === "a-scroll")!;
+    await act(async () => {
+      emit({ type: "agent.upserted", agent: { ...owner, nativeTasks: null } });
+    });
+    await waitFor(() => expect(document.querySelector(".tool-background")).toBeNull());
+    expect(foldBtn.getAttribute("aria-expanded")).toBe("true");
 
     // Starting a brand-new turn with a new plan ID mounts PlanDock collapsed by default.
     const nextTurn = {

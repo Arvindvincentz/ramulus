@@ -36,7 +36,7 @@ Only the native iOS shell offers a single device-wide AI sharing choice in the p
 
 Choose Goal in **+** or the slash picker to edit just the objective. Click the Goal chip or press Escape to leave the mode and keep the text. Typed commands retain their native arguments and management shortcuts.
 
-The Tasks row above the composer lists confirmed background jobs. Expand it to locate a linked tool call in the current conversation. Native children keep their own conversation cards. Only confirmed native activity is shown. Command duration and input flags do not establish background execution. Tasks and Plan share one expanded panel at a time.
+Confirmed background jobs appear beside the original tool call. A collapsed group summarizes jobs hidden inside it. Jobs without a loaded call appear at the start of the conversation window until the call loads or the native session clears the job. Native children keep their own conversation cards.
 
 The composer renders a collapsible [native goal](../../docs/en/architecture/native-capabilities.md#session-goals) above the editor when the current Agent reports one. It keeps the objective and usage readable offline and disables changes until reconnection. Command-only runtimes keep their own syntax in the picker, editor and conversation history.
 
