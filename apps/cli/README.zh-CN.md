@@ -2,6 +2,10 @@
 
 [English](README.md)
 
+## 接续会话
+
+运行 `ramulus agent compact [agentId] [--instructions <text>]` 压缩上下文。目标默认为 `RAMULUS_AGENT_ID`。运行中的 Agent 会收到排队回执。如需压缩后继续，用 `ramulus agent send <agentId> --mode queue --text "<下一步>"` 排入一条具体任务，核对两次回执后结束当前轮次。空闲时立即压缩。要让新会话接手，使用 `ramulus agent handoff --workspace <workspaceId> --summary "<目标和下一步>"`，省略 `--target`。
+
 ## 先看摘要，需要时展开
 
 ```sh

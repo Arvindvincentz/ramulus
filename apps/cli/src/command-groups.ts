@@ -102,7 +102,8 @@ export const commandGroups: readonly CommandGroup[] = [
       {
         name: "agent",
         category: "orchestration",
-        summary: "Create, message, observe, wait (SSE), delegate, report, ask/reply, fork, and search Agents",
+        summary:
+          "Create, message, observe, wait (SSE), delegate, report, ask/reply, fork, search, compact or hand off Agent sessions",
       },
       {
         name: "assignment",
