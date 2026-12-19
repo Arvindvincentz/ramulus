@@ -34,7 +34,7 @@
 ```mermaid
 flowchart TB
     subgraph Clients["四端客户端 (统一 Client SDK)"]
-        D["Desktop (macOS / Win / Linux)\n安装包 · 自动更新 · Tray · 全局浮窗\nDeep Link · 角标 · 一键截屏 · 内置 Chromium"]
+        D["Desktop (macOS / Win / Linux)\n安装包 · 自动更新 · Tray · 全局浮窗\nDeep Link · 一键截屏 · 内置 Chromium"]
         M["Mobile (Capacitor iOS / Android)\n原生工程 · APNs/FCM 推送 · 离线发件箱\n扫码/相机 · 语音输入 · 系统分享 · 生物锁"]
         W["Web / H5 (PWA)\n局域网扫码 · HTTPS 引导 · 提权管理"]
     end
@@ -74,7 +74,7 @@ flowchart TB
 | **G7** | 无三端正式安装包、签名公证与自动更新 | 仅存 macOS 本地脚本 `apps/desktop/scripts/bundle-computer.ts`（ad-hoc 签名、无 Notarization）；无 `electron-builder`、无 Windows/Linux 安装包、无 `.ico`、无 `electron-updater`、无 CI 发布流 | **P0** | 轨道 B |
 | **G8** | Windows / Linux 桌面平权严重滞后 | Windows `apps/host/src/security/vault.ts` 无 DPAPI/Credential Manager 退化为明文 hex `vault.key`；`browser.ts` `lsof` 在 Win 返回空；`shell-env.ts` 在 Win 为空实现；`ramulus_managed` 与多数脚本缺 Win 支持；Linux `node-pty` 缺 prebuild 且隐私提示硬编码 macOS | **P0** | 轨道 B |
 | **G9** | Mobile 仅停留在 Web 壳、缺后台推送与降级 Bug | `apps/mobile` 零 `@capacitor/*` 插件、无 `ios/` 与 `android/` 原生工程；**无 APNs/FCM 后台推送**；无离线发送队列、无语音/分享面板/生物锁；`apps/mobile/src/main.ts` 的 `scanQrCode`/`pickMedia` 占位实现吞掉回退逻辑 | **P1** | 轨道 C |
-| **G10** | 桌面 OS 级随手入口与常驻能力空白 | 无系统托盘/菜单栏常驻、无关闭进托盘、无开机自启、无全局快捷键 Quick Entry 浮窗、无 Composer 一键截屏、无 Desktop `ramulus://` Deep Link 与单实例锁、无 Dock 角标、无文件关联、无诊断日志一键导出；main 进程无条件拒绝麦克风/摄像头权限 | **P1** | 轨道 B |
+| **G10** | 桌面 OS 级随手入口与常驻能力空白 | 无系统托盘/菜单栏常驻、无关闭进托盘、无开机自启、无全局快捷键 Quick Entry 浮窗、无 Composer 一键截屏、无 Desktop `ramulus://` Deep Link 与单实例锁、无文件关联、无诊断日志一键导出；main 进程无条件拒绝麦克风/摄像头权限 | **P1** | 轨道 B |
 | **G11** | Web/H5 与远程端权限断层 + 跨端状态断续 | Web Cookie 遇账户/Auth/Agent 软件全 403；远程 `scope.ts` 未放行 `companion.*`/`project.create`/`schedule.*`/`library.*`/`worktree.*`；打开标签、阅读滚动位置（仅内存）不跨端同步 | **P1** | 轨道 C |
 | **G12** | 缺少 OS 级执行沙箱与非 Git 撤销保护 | `packages/engine/src/tools.ts` 的 `run_command` 在宿主机无隔离直跑 shell；非 Git 文件夹无法撤销 AI 文件改动（`changes.ts` 报 `not_git_repo`） | **P1** | 轨道 D |
 | **G13** | 首启与对话体验 | 缺任意消息编辑重发、语音 STT/TTS、富文本复制、对话导出（MD/HTML/PDF），以及 `InlineHtmlCard` 内的实时 GenUI 与 React/JSX 交互预览 | **P1** | 轨道 E |
@@ -150,7 +150,7 @@ flowchart TB
 
 #### B3. 桌面 OS 级常驻与随手入口
 1. **系统托盘 / 菜单栏常驻 (`apps/desktop/src/main/tray.ts`)**：
-   - macOS 使用自适应 monochrome Template Icon，Windows/Linux 使用高清托盘图标；动态反映运行中 / 待审批红点状态。
+   - macOS 使用自适应 monochrome Template Icon，Windows/Linux 使用高清托盘图标，显示运行和离线状态。
    - 托盘菜单包含：「快速提问（Quick Entry）」「打开主窗口」「查看待审批任务」「本机 Host 状态」「偏好设置」「退出 Ramulus」。
    - 支持「关闭主窗口时保持后台常驻托盘」设置（默认开启，可关闭）与「开机自动启动」（`app.setLoginItemSettings`）。
 2. **全局快捷键 Quick Entry 悬浮窗 (`apps/desktop/src/main/quick-entry.ts`)**：
@@ -158,9 +158,8 @@ flowchart TB
    - 呼出轻量毛玻璃悬浮输入框（`--radius-dialog`、Tier 4 悬浮材质、置顶且支持跨桌面空间显示），挂载精简版 Composer：支持直接提问、语音输入、一键附带当前屏幕/应用截屏、选择快速模型/Companion/工作区，并支持一键「展开到主窗口继续」。
 3. **一键截屏与屏幕上下文（"Snap to Composer"）**：
    - 在 Composer 附件菜单及全局快捷键中新增「截取区域」与「截取当前窗口」按钮，Desktop 侧调用 `ramulus-computer` 或 Electron `desktopCapturer` 捕获画面并直接以图片芯片附着到当前输入框。
-4. **Desktop Deep Link、单实例锁、文件关联与 Dock 角标**：
+4. **Desktop Deep Link、单实例锁与文件关联**：
    - `apps/desktop/src/main/index.ts` 注册 `app.requestSingleInstanceLock()`、`setAsDefaultProtocolClient("ramulus")`、处理 macOS `open-url` 与 Win/Linux `second-instance` 参数，将 `ramulus://pair#`、`ramulus://invite#`、`ramulus://agent/...` 与 `open-file`（文件夹直接作为 Workspace 打开、文件附着到当前草稿）统一转发给 Workbench。
-   - 订阅 Store 中全 Host 聚合的 `unread + needsAttention` 计数，实时更新 `app.dock.setBadge()` / `app.setBadgeCount()` / Windows 任务栏角标。
 5. **受控媒体权限与一键诊断导出**：
    - 将 `apps/desktop/src/main/index.ts` 的全量媒体权限拒绝改为面向受信任 Workbench 源的精细放行（`microphone` 用于语音输入、`clipboard-sanitized-write` 等），并写入 macOS `Info.plist` 权限说明。
    - 接入 Electron `crashReporter`（默认仅本地落盘崩溃转储）并在 `Settings › System` 新增「导出诊断包 (.zip)」：打包经 `SecretRedactor` 脱敏的 Desktop/Host/Supervisor/Computer 日志、崩溃摘要与 Environment Doctor JSON。
@@ -324,7 +323,7 @@ flowchart TB
 | :-: | :--- | :--- | :--- | :--- |
 | **Wave 1** | **干净机器底座 & 运行时零断链** | G1, G2, G3, G8(部分) | 修齐 `ELECTRON_RUN_AS_NODE` 4 处断链；核心运行时直接打进安装包（`bun`/`uv`/`rg` + Win 便携 `git`）+ 按需 `ffmpeg` + Environment Doctor；Browser 与 PDF 导出复用 Electron Chromium；Windows Vault DPAPI + `lsof`/`shell-env` 修复 | 在无 Node/Python/Git 的干净 macOS & Windows 虚拟机上，托管 Host、CLI shim、内置引擎、`npx`/`uvx` MCP、Git Skills 与 Browser/PDF 导出全链路跑通 |
 | **Wave 2** | **内置引擎通用化、文档解析与安全撤销** | G4, G5, G12 | 附件 50MB + 保扩展名 + PDF/DOCX/XLSX/PPTX/CSV 后端抽取与缓存；内置 Engine 双模提示词 + `fileAttachment: true` + 默认免 Key `web_search` + `fetch_url` + 托管 `uv` `run_python`；OS 沙箱（Seatbelt/bwrap/JobObject）；非 Git 自动 Turn Checkpoint 一键撤销 | 零外部 CLI 状态下，拖入真实 PDF + Excel，内置引擎完成分析、联网查证、生成图表与新文档；在非 Git 目录修改文件后一键无损撤销；越界敏感路径读写被沙箱拦截 |
-| **Wave 3** | **三端分发、自动更新与桌面 OS 随手入口** | G7, G8(完整), G10 | `electron-builder` 三端安装包（macOS DMG / Win NSIS / Linux AppImage & deb，配齐签名/公证密钥占位 CI）+ `electron-updater`；系统托盘/菜单栏常驻、关窗托盘、开机自启；全局快捷键 Quick Entry 浮窗；一键截屏入框；Desktop `ramulus://` Deep Link + 单实例 + Dock 角标；一键导出脱敏诊断包 | 三端构建产出可安装二进制；托盘常驻、全局快捷键浮窗、截屏入框、Deep Link 唤醒与诊断包导出经真机 Cua/桌面实测通过 |
+| **Wave 3** | **三端分发、自动更新与桌面 OS 随手入口** | G7, G8(完整), G10 | `electron-builder` 三端安装包（macOS DMG / Win NSIS / Linux AppImage & deb，配齐签名/公证密钥占位 CI）+ `electron-updater`；系统托盘/菜单栏常驻、关窗托盘、开机自启；全局快捷键 Quick Entry 浮窗；一键截屏入框；Desktop `ramulus://` Deep Link + 单实例；一键导出脱敏诊断包 | 三端构建产出可安装二进制；托盘常驻、全局快捷键浮窗、截屏入框、Deep Link 唤醒与诊断包导出经真机 Cua/桌面实测通过 |
 | **Wave 4** | **零门槛多端配对与真原生移动端** | G6, G9, G11 | Desktop UI 一键扫码配对 + 远程路由可视化配置（含可选官方托管 Relay 与自建）+ `DeviceGrant` 滑动续期；Capacitor `ios/` & `android/` 原生工程与插件全量接线；修复扫码/相册降级 Bug；**官方无状态 Push Gateway + APNs/FCM 脱敏后台推送（凭证占位）**；离线发送发件箱；系统分享接入与生物锁；远程作用域补齐与跨端阅读位同步 | 手机可通过二维码在局域网上与电脑配对；锁屏状态下电脑 Agent 遇审批或完成时手机收到原生推送并点按直达；断网可排队发消息，联网自动投递 |
 | **Wave 5** | **对话体验、本地语音与搜索** | G13, G14, G15 | 3 步新手引导；消息编辑重发 + **本地多模型离线 STT 下载管理 & 本地 TTS** + 富文本复制 + 对话导出 + GenUI 与 React Artifact 预览；人话审批卡 + 限流恢复；`items_fts` 全局搜索盘活 `History`；**统一能力库 MCP 市场（移除独立 `Extensions`/Connector/`.mcpb`）**；用量看板 + 导入导出备份 + 全量 i18n 硬编码清零 | 完整普通用户端到端验收脚本（首启 → 传文档问答 → 本地语音输入 → 编辑重发 → 搜索历史 → 手机接力审批 → 导出 PDF）在中/英双语、桌面/平板/手机三端全绿通过 |
 

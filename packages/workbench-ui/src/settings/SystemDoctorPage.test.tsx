@@ -178,7 +178,6 @@ describe("SystemDoctorPage & Settings › System", () => {
             updateChannel: "stable" as const,
           },
         })),
-        setBadgeCount: vi.fn(async () => {}),
         captureScreen: vi.fn(async () => null),
         openQuickEntry: vi.fn(async () => {}),
         exportDiagnostics,

@@ -1,6 +1,6 @@
 import type { DesktopTrayState } from "@ramulus/workbench-ui";
 import { describe, expect, it, vi } from "vitest";
-import { buildTrayMenuTemplate, createDesktopTrayController, resolveTrayVisualState } from "./tray.ts";
+import { buildTrayMenuTemplate, createDesktopTrayController } from "./tray.ts";
 import { buildTrayPanelHtml, createTrayPanelController } from "./tray-panel.ts";
 
 const createWindow = vi.hoisted(() => vi.fn<(options: unknown) => void>());
@@ -86,10 +86,8 @@ function makeState(patch: Partial<DesktopTrayState> = {}): DesktopTrayState {
   return {
     locale: "en",
     connection: "live",
-    runningCount: 0,
-    attentionCount: 0,
-    unreadCount: 0,
-    badgeCount: 0,
+    running: false,
+    hasUnreadNotifications: false,
     dndUntil: null,
     dndActive: false,
     items: [],
@@ -145,13 +143,13 @@ describe("Desktop tray controller visual state", () => {
         onQuit: vi.fn(),
       });
 
-      ctrl.updateState(makeState({ runningCount: 1 }));
+      ctrl.updateState(makeState({ running: true }));
       expect(ctrl.getVisualState()).toBe("running");
 
-      ctrl.updateState(makeState({ connection: "offline", runningCount: 2 }));
+      ctrl.updateState(makeState({ connection: "offline", running: true }));
       expect(ctrl.getVisualState()).toBe("offline");
 
-      ctrl.updateState(makeState({ connection: "live", runningCount: 0 }));
+      ctrl.updateState(makeState({ connection: "live", running: false }));
       expect(ctrl.getVisualState()).toBe("idle");
 
       ctrl.destroy();
@@ -159,35 +157,28 @@ describe("Desktop tray controller visual state", () => {
     }
   });
 
-  it("prioritizes attention over running in tray visual state", () => {
-    expect(resolveTrayVisualState({ connection: "live", attentionCount: 1, runningCount: 2 })).toBe("attention");
-    expect(resolveTrayVisualState({ connection: "live", attentionCount: 0, runningCount: 1 })).toBe("running");
-    expect(resolveTrayVisualState({ connection: "offline", attentionCount: 2, runningCount: 1 })).toBe("offline");
-  });
-
-  it("keeps macOS menu bar badge count strictly aligned with badgeCount (including badgeMode=off)", () => {
+  it("keeps the menu bar icon plain when unread notifications arrive", () => {
     const ctrl = createDesktopTrayController({
       platform: "darwin",
-      showTrayCount: true,
       onQuickEntry: vi.fn(),
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
       onCheckForUpdates: vi.fn(),
       onQuit: vi.fn(),
     });
-    // badgeMode = "off" -> badgeCount = 0 even while attentionCount = 2
-    ctrl.updateState(makeState({ attentionCount: 2, unreadCount: 5, badgeCount: 0 }));
-    expect(ctrl.getBadgeCount()).toBe(0);
-    // badgeMode = "all" -> badgeCount = 5 even while attentionCount = 2
-    ctrl.updateState(makeState({ attentionCount: 2, unreadCount: 5, badgeCount: 5 }));
-    expect(ctrl.getBadgeCount()).toBe(5);
+    ctrl.updateState(
+      makeState({
+        hasUnreadNotifications: true,
+        items: [{ id: "n1", title: "Confirm", kind: "approval", unread: true }],
+      }),
+    );
+    expect(ctrl.getVisualState()).toBe("idle");
     ctrl.destroy();
   });
 
   it("surfaces local Host deferred upgrade and auto-upgrade failure notices in tray menu", () => {
     const onOpenSettings = vi.fn();
     const deferredMenu = buildTrayMenuTemplate({
-      pendingCount: 0,
       locale: "zh-CN",
       localHostNotice: { kind: "deferred_upgrade", busyCount: 2 },
       onQuickEntry: vi.fn(),
@@ -202,7 +193,6 @@ describe("Desktop tray controller visual state", () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
 
     const failedMenu = buildTrayMenuTemplate({
-      pendingCount: 0,
       locale: "en",
       localHostNotice: { kind: "upgrade_failed", busyCount: 0 },
       onQuickEntry: vi.fn(),
@@ -214,7 +204,6 @@ describe("Desktop tray controller visual state", () => {
     expect(failedMenu.some((item) => item.label === "Host auto-upgrade needs attention…")).toBe(true);
 
     const crashedMenu = buildTrayMenuTemplate({
-      pendingCount: 0,
       locale: "zh-CN",
       localHostNotice: { kind: "host_crashed", busyCount: 0 },
       onQuickEntry: vi.fn(),
@@ -257,7 +246,6 @@ describe("Desktop tray controller visual state", () => {
     expect(html).toContain('(document.documentElement.dataset.productName || "Ramulus") + " v" + ver');
 
     const menu = buildTrayMenuTemplate({
-      pendingCount: 0,
       productName: "Ramulus Nightly",
       onQuickEntry: vi.fn(),
       onOpenMainWindow: vi.fn(),

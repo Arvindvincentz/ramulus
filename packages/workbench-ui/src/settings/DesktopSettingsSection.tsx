@@ -14,7 +14,6 @@ const DEFAULT_DESKTOP_PREFS: DesktopShellPreferences = {
   launchAtLogin: false,
   quickEntryShortcut: isMacPlatform() ? "Option+Space" : "Ctrl+Alt+Space",
   updateChannel: "stable",
-  showTrayCount: true,
   autoUpgradeLocalHost: true,
 };
 

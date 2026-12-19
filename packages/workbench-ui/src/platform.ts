@@ -86,8 +86,6 @@ export interface DesktopShellPreferences {
   updateChannel: "stable" | "beta";
   updateMode?: DesktopUpdateMode;
   updatePausedUntil?: number;
-  /** Show compact pending count next to the macOS menu bar icon when items need attention (default: true). */
-  showTrayCount?: boolean;
   /** Keep the computer awake for background Companion triggers and long-running turns (default: "off"). */
   keepAwakeMode?: DesktopKeepAwakeMode;
   /** Automatically restart the local Host when idle after a newer build is installed (default: true). */
@@ -133,10 +131,8 @@ export interface DesktopTrayState {
   hostName?: string;
   onlineHosts?: number;
   totalHosts?: number;
-  runningCount: number;
-  attentionCount: number;
-  unreadCount: number;
-  badgeCount: number;
+  running: boolean;
+  hasUnreadNotifications: boolean;
   dndUntil: number | null;
   dndActive: boolean;
   quickEntryShortcut?: string;
@@ -232,7 +228,6 @@ export interface WorkbenchDesktopShellAdapter {
     shortcutRegistered?: boolean;
     shortcutError?: string | null;
   }>;
-  setBadgeCount(count: number, opts?: { urgent?: boolean }): Promise<void>;
   updateTrayState?(state: DesktopTrayState): Promise<void>;
   setLocale?(locale: Locale): Promise<void>;
   setShortcutBindings?(bindings: ShortcutPrefs["bindings"]): Promise<void>;

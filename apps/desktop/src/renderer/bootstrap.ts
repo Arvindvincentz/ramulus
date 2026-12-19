@@ -392,9 +392,6 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
       dismissByTag: async (tag) => {
         await bridge.dismissNotification?.(tag);
       },
-      setBadgeCount: async (count, opts) => {
-        await bridge.desktop?.setBadgeCount?.(count, opts);
-      },
     },
     ...(bridge.desktop ? { desktop: bridge.desktop } : {}),
     desktopEvents: {

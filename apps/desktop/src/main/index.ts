@@ -382,10 +382,8 @@ function emptyTrayState(): DesktopTrayState {
   return {
     locale: currentLocale,
     connection: "connecting",
-    runningCount: 0,
-    attentionCount: 0,
-    unreadCount: 0,
-    badgeCount: 0,
+    running: false,
+    hasUnreadNotifications: false,
     dndUntil: null,
     dndActive: false,
     quickEntryShortcut: shellPrefs.quickEntryShortcut,
@@ -394,8 +392,6 @@ function emptyTrayState(): DesktopTrayState {
 }
 let lastTrayState = emptyTrayState();
 const trayStates = new WeakMap<WebContents, DesktopTrayState>();
-const badgeStates = new WeakMap<WebContents, { count: number; urgent: boolean }>();
-let lastBadge: { count: number; urgent: boolean } | undefined;
 const activeNotificationsByTag = new Map<string, Notification>();
 
 async function ensureTrayPanel(): Promise<TrayPanelController | null> {
@@ -902,7 +898,6 @@ function initializeTray(): DesktopTrayController {
     resourcesPath: process.resourcesPath,
     productName: APP_NAME,
     ...(APP_ICON_PATH ? { fallbackIconPath: APP_ICON_PATH } : {}),
-    showTrayCount: shellPrefs.showTrayCount !== false,
     getMainWindow,
     ...(process.platform === "darwin" || process.platform === "win32"
       ? {
@@ -1246,7 +1241,6 @@ handle("ramulus:open-external", (_win, url: unknown) => {
 handle("ramulus:windows", (win, action: WindowAction) => {
   if (action?.type === "suspend") {
     trayStates.delete(win.webContents);
-    badgeStates.delete(win.webContents);
   }
   const result = content.handle(win, action);
   if (action?.type === "ready") refreshSystemTray();
@@ -1783,9 +1777,6 @@ handle("ramulus:desktop-set-prefs", async (_win, patch: unknown) => {
   ) {
     updaterController.setPolicy(next);
   }
-  if (next.showTrayCount !== prev.showTrayCount) {
-    trayController?.setShowTrayCount(next.showTrayCount !== false);
-  }
   if (next.keepAwakeMode !== prev.keepAwakeMode) {
     runtimePower.setMode(next.keepAwakeMode);
   }
@@ -1808,13 +1799,6 @@ handle("ramulus:desktop-set-prefs", async (_win, patch: unknown) => {
     ...(shortcutRegistered !== undefined ? { shortcutRegistered } : {}),
     ...(shortcutError !== undefined ? { shortcutError } : {}),
   };
-});
-
-handle("ramulus:desktop-set-badge", (win, count: unknown, opts?: unknown) => {
-  const numeric = typeof count === "number" && Number.isFinite(count) ? count : 0;
-  const urgent = Boolean(opts && typeof opts === "object" && (opts as { urgent?: unknown }).urgent === true);
-  badgeStates.set(win.webContents, { count: numeric, urgent });
-  refreshSystemTray();
 });
 
 const VALID_TRAY_PALETTES = new Set<NonNullable<DesktopTrayState["theme"]>>([
@@ -1926,22 +1910,8 @@ handle("ramulus:desktop-tray-state", (win, raw: unknown) => {
     ...(typeof rec.hostName === "string" && rec.hostName.trim() ? { hostName: rec.hostName.trim().slice(0, 80) } : {}),
     ...(typeof rec.onlineHosts === "number" ? { onlineHosts: Math.max(0, Math.trunc(rec.onlineHosts)) } : {}),
     ...(typeof rec.totalHosts === "number" ? { totalHosts: Math.max(0, Math.trunc(rec.totalHosts)) } : {}),
-    runningCount:
-      typeof rec.runningCount === "number" && Number.isFinite(rec.runningCount)
-        ? Math.max(0, Math.trunc(rec.runningCount))
-        : 0,
-    attentionCount:
-      typeof rec.attentionCount === "number" && Number.isFinite(rec.attentionCount)
-        ? Math.max(0, Math.trunc(rec.attentionCount))
-        : 0,
-    unreadCount:
-      typeof rec.unreadCount === "number" && Number.isFinite(rec.unreadCount)
-        ? Math.max(0, Math.trunc(rec.unreadCount))
-        : 0,
-    badgeCount:
-      typeof rec.badgeCount === "number" && Number.isFinite(rec.badgeCount)
-        ? Math.max(0, Math.trunc(rec.badgeCount))
-        : 0,
+    running: rec.running === true,
+    hasUnreadNotifications: rec.hasUnreadNotifications === true,
     dndUntil: typeof rec.dndUntil === "number" && Number.isFinite(rec.dndUntil) ? Math.trunc(rec.dndUntil) : null,
     dndActive: Boolean(rec.dndActive),
     quickEntryShortcut: shellPrefs.quickEntryShortcut,
@@ -1965,12 +1935,6 @@ function refreshSystemTray() {
   const owner =
     entries.find((entry) => entry.ready && trayStates.has(entry.win.webContents)) ??
     entries.find((entry) => trayStates.has(entry.win.webContents));
-  const badgeOwner = owner ?? entries[0];
-  const badge = badgeOwner && badgeStates.get(badgeOwner.win.webContents);
-  if (badge && (lastBadge?.count !== badge.count || lastBadge.urgent !== badge.urgent)) {
-    lastBadge = badge;
-    trayController?.updateBadge(badge.count, { urgent: badge.urgent });
-  }
   const state = owner && trayStates.get(owner.win.webContents);
   if (!state || state === lastTrayState || JSON.stringify(state) === JSON.stringify(lastTrayState)) return;
   lastTrayState = state;
@@ -2325,7 +2289,6 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
     }
     rendererReady.delete(contents);
     trayStates.delete(contents);
-    badgeStates.delete(contents);
     clearFrames();
     registration.remove(quitting);
     const queued = pendingWorkbenchEvents.get(contents) ?? [];
@@ -2345,7 +2308,6 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
           trayPanelController?.dispose();
           trayPanelController = null;
           lastTrayState = emptyTrayState();
-          lastBadge = undefined;
           tray.updateState(lastTrayState, true);
         } else {
           app.quit();
@@ -2380,7 +2342,6 @@ function createWindow(record = newRecord("workbench"), background = false): Brow
     stopOwnedLive(win);
     rendererReady.delete(contents);
     trayStates.delete(contents);
-    badgeStates.delete(contents);
     registration.reset();
     refreshSystemTray();
     clearFrames();

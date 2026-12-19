@@ -4,13 +4,7 @@ import { parseDesktopDeepLink } from "./deep-links.ts";
 import { buildDesktopMenuTemplate } from "./menu.ts";
 import { officialFixture } from "./official-update-fixture.ts";
 import { buildQuickEntryHtml } from "./quick-entry.ts";
-import {
-  buildTrayMenuTemplate,
-  formatTrayTooltip,
-  renderWindowsOverlayBadgePng,
-  resolveTrayIconPath,
-  resolveTrayVisualState,
-} from "./tray.ts";
+import { buildTrayMenuTemplate, formatTrayTooltip, resolveTrayIconPath, resolveTrayVisualState } from "./tray.ts";
 import { buildTrayPanelHtml, computeTrayPanelPosition } from "./tray-panel.ts";
 import { createDesktopUpdaterController, type ElectronAutoUpdaterLike } from "./updater.ts";
 
@@ -19,17 +13,11 @@ vi.mock("electron", () => ({}));
 
 describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML, and auto-updater", () => {
   it("formats localized tray tooltip, resolves semantic visual states, and builds dynamic menu items", () => {
-    expect(formatTrayTooltip(0)).toBe("Ramulus");
-    expect(formatTrayTooltip(-3)).toBe("Ramulus");
-    expect(formatTrayTooltip(2)).toBe("Ramulus (2 pending)");
-    expect(formatTrayTooltip(3, { locale: "zh-CN", runningCount: 2, dndActive: true })).toBe(
-      "Ramulus (3 项待处理 · 2 项运行中 · 免打扰)",
-    );
-
-    expect(resolveTrayVisualState({ connection: "offline", attentionCount: 2, runningCount: 1 })).toBe("offline");
-    expect(resolveTrayVisualState({ connection: "live", attentionCount: 1, runningCount: 2 })).toBe("attention");
-    expect(resolveTrayVisualState({ connection: "live", attentionCount: 0, runningCount: 2 })).toBe("running");
-    expect(resolveTrayVisualState({ connection: "live", attentionCount: 0, runningCount: 0 })).toBe("idle");
+    expect(formatTrayTooltip()).toBe("Ramulus");
+    expect(formatTrayTooltip({ locale: "zh-CN", dndActive: true })).toBe("Ramulus (免打扰)");
+    expect(resolveTrayVisualState({ connection: "offline", running: true })).toBe("offline");
+    expect(resolveTrayVisualState({ connection: "live", running: true })).toBe("running");
+    expect(resolveTrayVisualState({ connection: "live", running: false })).toBe("idle");
 
     const callbacks = {
       onQuickEntry: vi.fn(),
@@ -41,7 +29,7 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
       onQuit: vi.fn(),
     };
 
-    const idleMenu = buildTrayMenuTemplate({ pendingCount: 0, ...callbacks });
+    const idleMenu = buildTrayMenuTemplate(callbacks);
     expect(idleMenu.map((i) => i.label).filter(Boolean)).toEqual([
       "Quick Entry",
       "New Agent",
@@ -54,7 +42,6 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     ]);
 
     const readyMenu = buildTrayMenuTemplate({
-      pendingCount: 0,
       updateStatus: { state: "downloaded", channel: "stable", currentVersion: "0.1.0", availableVersion: "0.2.0" },
       ...callbacks,
     });
@@ -63,15 +50,12 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     expect(callbacks.onCheckForUpdates).not.toHaveBeenCalled();
 
     const zhMenu = buildTrayMenuTemplate({
-      pendingCount: 2,
-      runningCount: 1,
       locale: "zh-CN",
       dndActive: true,
       items: [{ id: "n1", kind: "approval", title: "Deploy Prod", agentId: "ag-1" }],
       ...callbacks,
     });
-    expect(zhMenu[0]?.label).toBe("2 项待处理 · 1 项运行中");
-    expect(zhMenu[0]?.enabled).toBe(false);
+    expect(zhMenu.some((i) => i.label?.includes("项待处理"))).toBe(false);
     expect(zhMenu.some((i) => i.label === "恢复通知")).toBe(true);
 
     const approvalItem = zhMenu.find((i) => i.label?.includes("Deploy Prod"));
@@ -86,26 +70,18 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
   it("resolves dedicated transparent silhouette tray icons on macOS and adaptive icons on Win/Linux", () => {
     const macIdle = resolveTrayIconPath({ platform: "darwin", state: "idle" });
     const macRun = resolveTrayIconPath({ platform: "darwin", state: "running" });
-    const macAtt = resolveTrayIconPath({ platform: "darwin", state: "attention" });
     const macOff = resolveTrayIconPath({ platform: "darwin", state: "offline" });
-    const winDark = resolveTrayIconPath({ platform: "win32", state: "attention", dark: true });
+    const winDark = resolveTrayIconPath({ platform: "win32", state: "idle", dark: true });
     const winLight = resolveTrayIconPath({ platform: "win32", state: "idle", dark: false });
     const linuxRun = resolveTrayIconPath({ platform: "linux", state: "running", dark: true });
 
     expect(macIdle).toMatch(/ramulus-tray-template\.png$/);
     // macOS running state keeps the pure Ramulus silhouette without a hollow ring artifact
     expect(macRun).toMatch(/ramulus-tray-template\.png$/);
-    expect(macAtt).toMatch(/ramulus-tray-attention-template\.png$/);
     expect(macOff).toMatch(/ramulus-tray-offline-template\.png$/);
-    expect(winDark).toMatch(/ramulus-tray-light-attention\.png$/);
+    expect(winDark).toMatch(/ramulus-tray-light\.png$/);
     expect(winLight).toMatch(/ramulus-tray-dark\.png$/);
     expect(linuxRun).toMatch(/ramulus-tray-light-running\.png$/);
-
-    // Windows taskbar overlay badge produces a valid 32x32 PNG
-    const badgePng = renderWindowsOverlayBadgePng(7, true);
-    expect(badgePng.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-    expect(badgePng.readUInt32BE(16)).toBe(32);
-    expect(badgePng.readUInt32BE(20)).toBe(32);
   });
 
   it.each([
@@ -122,7 +98,6 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     expect(fileEntry?.accelerator).toBeUndefined();
     const tray = buildTrayMenuTemplate({
       locale,
-      pendingCount: 0,
       workbenchClosed: true,
       onStudio: open,
       onQuickEntry: vi.fn(),

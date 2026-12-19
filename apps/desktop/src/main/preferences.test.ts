@@ -101,7 +101,6 @@ describe("Desktop shell preferences and shortcut validation", () => {
       updateChannel: "stable",
       updateMode: "notify",
       updatePausedUntil: 0,
-      showTrayCount: true,
       keepAwakeMode: "off",
       autoUpgradeLocalHost: true,
     });
@@ -112,7 +111,6 @@ describe("Desktop shell preferences and shortcut validation", () => {
       updateChannel: "stable",
       updateMode: "notify",
       updatePausedUntil: 0,
-      showTrayCount: true,
       keepAwakeMode: "off",
       autoUpgradeLocalHost: true,
     });
@@ -178,7 +176,6 @@ describe("Desktop shell preferences and shortcut validation", () => {
       updateChannel: "beta",
       updateMode: "notify",
       updatePausedUntil: 0,
-      showTrayCount: true,
       keepAwakeMode: "off",
       autoUpgradeLocalHost: true,
     });
@@ -248,7 +245,6 @@ describe("Desktop shell preferences and shortcut validation", () => {
         updateChannel: "beta",
         updateMode: "notify",
         updatePausedUntil: 0,
-        showTrayCount: true,
         keepAwakeMode: "off",
         autoUpgradeLocalHost: true,
       },
@@ -257,7 +253,7 @@ describe("Desktop shell preferences and shortcut validation", () => {
 
     const invalidMerge = mergeDesktopShellPreferences(
       validMerge.prefs,
-      { launchAtLogin: true, quickEntryShortcut: "Space", showTrayCount: false },
+      { launchAtLogin: true, quickEntryShortcut: "Space", showTrayCount: true },
       "darwin",
     );
     expect(invalidMerge.shortcutError).toBeTruthy();
@@ -268,7 +264,6 @@ describe("Desktop shell preferences and shortcut validation", () => {
       updateChannel: "beta",
       updateMode: "notify",
       updatePausedUntil: 0,
-      showTrayCount: false,
       keepAwakeMode: "off",
       autoUpgradeLocalHost: true,
     });

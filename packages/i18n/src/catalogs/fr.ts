@@ -3831,7 +3831,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "set.general": "Général",
   "set.notifications": "Notifications",
   "set.notifications.lead":
-    "Configurez les événements d’alerte, les sons, les badges, le mode Ne pas déranger et les heures silencieuses.",
+    "Configurez les événements d’alerte, les sons, le mode Ne pas déranger et les heures silencieuses.",
   "set.notify.eventsSection": "Événements d’alerte",
   "set.notify.deliverySection": "Affichage et heures silencieuses",
   "set.notify.dndActiveBadge": "NPD activé",
@@ -3854,7 +3854,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "set.about": "À propos et mises à jour",
   "set.about.lead": "Informations de version, mises à jour logicielles, nouveautés et ressources d’aide.",
   "set.rootSub.general": "Langue, disposition des fenêtres, application bureau et messagerie",
-  "set.rootSub.notifications": "Événements d’alerte, sons, badges, NPD et heures silencieuses",
+  "set.rootSub.notifications": "Événements d’alerte, sons, NPD et heures silencieuses",
   "set.rootSub.appearance": "Thèmes, mode d’affichage, translucidité, échelle et barre latérale",
   "set.rootSub.keys": "Préréglages clavier, transmission au Terminal et raccourcis",
   "set.rootSub.providers": "Comptes natifs, passerelles locales, coffre-fort d’API et Profiles",
@@ -6938,8 +6938,6 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "set.notify.sound": "Carillon doux",
   "set.notify.soundSub": "Émettre un léger carillon lorsqu’un Agent requiert votre attention.",
   "set.notify.badgeMode": "Compteur de pastille de l’app",
-  "set.notify.badgeModeSub":
-    "Choisissez ce que compte la pastille du Dock, de la barre des tâches, de la barre de menus ou de la PWA.",
   "set.notify.badgeAttention": "Action requise",
   "set.notify.badgeAll": "Tous les non-lus",
   "set.notify.badgeOff": "Désactivé",
@@ -6972,11 +6970,9 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "notif.paletteResume": "Reprendre les notifications (désactiver Ne pas déranger)",
   "notif.paletteMarkAllRead": "Tout marquer comme lu",
   "notif.markedAllReadToast": "Toutes les notifications ont été marquées comme lues",
-  "set.notify.badgesSection": "Pastilles et barre de menus",
+  "set.notify.badgesSection": "Icône de l’application",
   "set.notify.awaySection": "Push en arrière-plan et e-mails",
   "set.notify.testBlocked": "Les notifications système sont bloquées — autorisez Ramulus dans les réglages système.",
-  "set.notify.badgeOffTrayHint":
-    "Activez le compteur de pastille ci-dessus pour afficher le compteur dans la barre de menus.",
   "companion.notify.globalHint":
     "Les alertes suivent vos réglages globaux de notifications, Ne pas déranger, heures calmes et push.",
   "companion.notify.openGlobalSettings": "Réglages des notifications",
@@ -7827,9 +7823,6 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "set.desktop.closeToTray": "Garder actif dans la barre de menus / zone de notification à la fermeture",
   "set.desktop.closeToTraySub":
     "Ferme l’espace de travail pour libérer des ressources. Vous pouvez le rouvrir depuis la barre de menus pendant que le Host tourne en arrière-plan.",
-  "set.desktop.showTrayCount": "Afficher le compteur en attente dans la barre de menus",
-  "set.desktop.showTrayCountSub":
-    "Affiche un badge numérique compact à côté de l’icône de la barre de menus macOS lorsque des éléments nécessitent votre attention.",
   "set.desktop.launchAtLogin": "Lancer à l’ouverture de session",
   "set.desktop.launchAtLoginSub": "Démarre Ramulus automatiquement lorsque vous vous connectez à cet ordinateur.",
   "set.desktop.quickEntryShortcut": "Raccourci global de saisie rapide",

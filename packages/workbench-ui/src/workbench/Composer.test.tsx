@@ -928,7 +928,6 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
             updateChannel: "stable" as const,
           },
         })),
-        setBadgeCount: vi.fn(async () => {}),
         captureScreen,
         openQuickEntry: vi.fn(async () => {}),
         exportDiagnostics: vi.fn(async () => null),

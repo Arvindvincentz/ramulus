@@ -3794,7 +3794,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.group.system": "Dados e sistema",
   "set.general": "Geral",
   "set.notifications": "Notificações",
-  "set.notifications.lead": "Configure eventos de alerta, sons, selos, Não perturbe e horário silencioso.",
+  "set.notifications.lead": "Configure eventos de alerta, sons, Não perturbe e horário silencioso.",
   "set.notify.eventsSection": "Eventos de alerta",
   "set.notify.deliverySection": "Exibição e horário silencioso",
   "set.notify.dndActiveBadge": "Não perturbe",
@@ -3817,7 +3817,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.about": "Sobre e atualizações",
   "set.about.lead": "Informações da versão, atualizações de software, destaques de lançamento e recursos de ajuda.",
   "set.rootSub.general": "Idioma, layout da janela, app desktop e mensagens",
-  "set.rootSub.notifications": "Eventos de alerta, sons, selos, Não perturbe e horário silencioso",
+  "set.rootSub.notifications": "Eventos de alerta, sons, Não perturbe e horário silencioso",
   "set.rootSub.appearance": "Temas, modo de cor, translucidez, escala e barra lateral",
   "set.rootSub.keys": "Predefinições de teclas, passagem de terminal e atalhos",
   "set.rootSub.providers": "Contas nativas, gateways locais, cofre de API e Profiles",
@@ -6839,7 +6839,6 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.notify.sound": "Som suave",
   "set.notify.soundSub": "Reproduz um toque suave quando um Agente precisar de atenção.",
   "set.notify.badgeMode": "Contador no ícone do app",
-  "set.notify.badgeModeSub": "Escolha o que o contador no Dock, barra de tarefas, barra de menus ou PWA exibe.",
   "set.notify.badgeAttention": "Requer ação",
   "set.notify.badgeAll": "Todas não lidas",
   "set.notify.badgeOff": "Desativado",
@@ -6872,11 +6871,10 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "notif.paletteResume": "Retomar notificações (desativar Não perturbe)",
   "notif.paletteMarkAllRead": "Marcar todas as notificações como lidas",
   "notif.markedAllReadToast": "Todas as notificações marcadas como lidas",
-  "set.notify.badgesSection": "Ícones e barra de menus",
+  "set.notify.badgesSection": "Ícone do aplicativo",
   "set.notify.awaySection": "Push em segundo plano e e-mail",
   "set.notify.testBlocked":
     "As notificações do sistema estão bloqueadas — permita o Ramulus nas configurações do sistema.",
-  "set.notify.badgeOffTrayHint": "Ative o contador no ícone acima para exibir o número na barra de menus.",
   "companion.notify.globalHint":
     "Os alertas seguem suas configurações globais de notificações, Não perturbe, horário silencioso e push.",
   "companion.notify.openGlobalSettings": "Configurações de notificações",
@@ -7710,9 +7708,6 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.desktop.closeToTray": "Manter em execução na barra de menus / bandeja ao fechar",
   "set.desktop.closeToTraySub":
     "Fecha o espaço de trabalho e libera recursos. Você pode reabri-lo pela bandeja enquanto o Host continua em execução.",
-  "set.desktop.showTrayCount": "Mostrar contagem de pendências na barra de menus",
-  "set.desktop.showTrayCountSub":
-    "Exibe um selo numérico compacto ao lado do ícone na barra de menus do macOS quando houver itens aguardando ação.",
   "set.desktop.launchAtLogin": "Iniciar ao fazer login",
   "set.desktop.launchAtLoginSub": "Inicia o Ramulus automaticamente ao entrar neste computador.",
   "set.desktop.quickEntryShortcut": "Atalho global da Entrada Rápida",

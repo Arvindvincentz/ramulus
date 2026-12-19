@@ -979,7 +979,7 @@ describe("Desktop renderer bridge", () => {
       await expect(bridge.browser.importCookies("default", "[]")).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.getPreferences()).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.setPreferences({ closeToTray: false })).rejects.toThrow("untrusted sender");
-      await expect(bridge.desktop.setBadgeCount(3)).rejects.toThrow("untrusted sender");
+      expect(bridge.desktop).not.toHaveProperty("setBadgeCount");
       await expect(bridge.desktop.captureScreen("screen")).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.openQuickEntry()).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.exportDiagnostics()).rejects.toThrow("untrusted sender");
@@ -1231,7 +1231,7 @@ describe("Desktop renderer bridge", () => {
     await expect(native.invoke("ramulus:notify", { ...alert, hostId: "other" })).resolves.toBe(true);
   });
 
-  it("supports desktop preferences, tray badge, screen capture, updater status, and diagnostics export", async () => {
+  it("supports desktop preferences, tray activity, screen capture, updater status, and diagnostics export", async () => {
     const initialPrefs = await bridge.desktop.getPreferences();
     expect(initialPrefs.closeToTray).toBe(true);
     expect(initialPrefs.updateChannel).toBe("stable");
@@ -1249,7 +1249,6 @@ describe("Desktop renderer bridge", () => {
       updateChannel: "beta",
       updateMode: "notify",
       updatePausedUntil: 0,
-      showTrayCount: true,
       keepAwakeMode: "off",
       autoUpgradeLocalHost: true,
     });
@@ -1262,23 +1261,23 @@ describe("Desktop renderer bridge", () => {
     expect(invalidShortcut.shortcutError).toBeTruthy();
     expect(invalidShortcut.prefs.quickEntryShortcut).toBe("CmdOrCtrl+Shift+Space");
 
-    await bridge.desktop.setBadgeCount(4);
-    expect(native.effects.traySetToolTip).toHaveBeenCalledWith("Ramulus (4 pending)");
-    if (process.platform === "darwin") {
-      expect(native.effects.setDockBadge).toHaveBeenCalledWith("4");
-      expect(native.effects.traySetTitle).toHaveBeenCalledWith("4", { fontType: "monospacedDigit" });
-    } else if (process.platform !== "win32") {
-      expect(native.effects.setBadgeCount).toHaveBeenCalledWith(4);
-    }
-
     await bridge.desktop.setLocale?.("zh-CN");
+    // Change the connection first so the tooltip refresh is observable even with deduplication.
+    await bridge.desktop.updateTrayState?.({
+      locale: "zh-CN",
+      connection: "offline",
+      running: false,
+      hasUnreadNotifications: false,
+      dndUntil: null,
+      dndActive: false,
+      items: [],
+    });
     await bridge.desktop.updateTrayState?.({
       locale: "zh-CN",
       connection: "live",
-      badgeCount: 2,
-      attentionCount: 2,
-      unreadCount: 3,
-      runningCount: 1,
+      running: true,
+      hasUnreadNotifications: true,
+      ...{ badgeCount: 5, attentionCount: 5, unreadCount: 5, runningCount: 1 },
       dndUntil: null,
       dndActive: false,
       items: [
@@ -1293,7 +1292,11 @@ describe("Desktop renderer bridge", () => {
         },
       ],
     });
-    expect(native.effects.traySetToolTip).toHaveBeenCalledWith("Ramulus (2 项待处理 · 1 项运行中)");
+    expect(native.effects.traySetToolTip).toHaveBeenLastCalledWith("Ramulus");
+    expect(native.effects.setDockBadge).not.toHaveBeenCalled();
+    expect(native.effects.traySetTitle).not.toHaveBeenCalled();
+    expect(native.effects.setBadgeCount).not.toHaveBeenCalled();
+    expect(native.win.setOverlayIcon).not.toHaveBeenCalled();
     await bridge.dismissNotification("tag-1");
 
     // Screen capture skips Ramulus's own window when mode is "window"

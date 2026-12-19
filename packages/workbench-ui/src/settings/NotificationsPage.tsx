@@ -1,5 +1,5 @@
 // Settings › Notifications: converged notification control center covering OS alerts,
-// single-sound chime, honest Do Not Disturb & Quiet Hours, event filters, Dock/Menu Bar badges,
+// single-sound chime, honest Do Not Disturb & Quiet Hours, event filters, mobile and web badges,
 // Host Mobile APNs/FCM push, and Cloud Web Push & Email alerts.
 import { computeDndUntilPreset, type DndPreset, type RemoteAccessStatus, resolveActiveDndState } from "@ramulus/core";
 import { useEffect, useId, useRef, useState } from "react";
@@ -35,12 +35,6 @@ export function NotificationsPage() {
   );
   const [pickedDndPreset, setPickedDndPreset] = useState<{ preset: DndPreset; until: number | null } | null>(null);
 
-  // Desktop menu-bar counter preference (converged here alongside App badge counter).
-  const desktop = api.platform.desktop;
-  const [showTrayCount, setShowTrayCount] = useState(true);
-  const [trayCountLoaded, setTrayCountLoaded] = useState(false);
-  const [trayCountBusy, setTrayCountBusy] = useState(false);
-
   // Local Host mobile background push (APNs/FCM) configuration (converged here from Remote Access).
   const remoteOnly = isRemoteOnlyPlatform(api.platform);
   const localHostLive = useLocalHostLive();
@@ -73,24 +67,6 @@ export function NotificationsPage() {
   }, [api.platform]);
 
   useEffect(() => {
-    if (!desktop) return;
-    let alive = true;
-    void desktop
-      .getPreferences()
-      .then((deskPrefs) => {
-        if (!alive) return;
-        setShowTrayCount(deskPrefs.showTrayCount !== false);
-        setTrayCountLoaded(true);
-      })
-      .catch(() => {
-        if (alive) setTrayCountLoaded(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [desktop]);
-
-  useEffect(() => {
     if (!hasRemoteAccessApi || !localHostLive || !api.host.client.getRemoteAccess) return;
     let alive = true;
     void api.host.client
@@ -113,23 +89,6 @@ export function NotificationsPage() {
     }));
     triggerHaptic(api.platform, api.ui, "selection");
     markSaved(key);
-  };
-
-  const toggleShowTrayCount = async () => {
-    if (!desktop || trayCountBusy) return;
-    const next = !showTrayCount;
-    setTrayCountBusy(true);
-    try {
-      const res = await desktop.setPreferences({ showTrayCount: next });
-      if (!mountedRef.current) return;
-      setShowTrayCount(res.prefs.showTrayCount !== false);
-      triggerHaptic(api.platform, api.ui, "selection");
-      markSaved("notify.trayCount");
-    } catch (err) {
-      if (mountedRef.current) api.overlays.toast(formatUserError(err, t), { kind: "err" });
-    } finally {
-      if (mountedRef.current) setTrayCountBusy(false);
-    }
   };
 
   const patchMobilePush = async (patch: { pushEnabled?: boolean; pushGatewayUrl?: string | null }) => {
@@ -178,7 +137,6 @@ export function NotificationsPage() {
   ];
   const activeNotifyEvents = eventFlags.filter(Boolean).length;
   const totalNotifyEvents = eventFlags.length;
-  const badgeOff = prefs.notifications.badgeMode === "off";
 
   return (
     <>
@@ -486,43 +444,22 @@ export function NotificationsPage() {
         </SetSection>
       ) : null}
 
-      <SetSection setting="set.notify.deliverySection" title={t("set.notify.badgesSection")}>
-        <Row
-          setting="set.notify.badgeMode"
-          title={t("set.notify.badgeMode")}
-          sub={t("set.notify.badgeModeSub")}
-          saved={saved === "notify.badge"}
-        >
-          <Seg
-            label={t("set.notify.badgeMode")}
-            value={prefs.notifications.badgeMode}
-            options={[
-              ["attention", t("set.notify.badgeAttention")],
-              ["all", t("set.notify.badgeAll")],
-              ["off", t("set.notify.badgeOff")],
-            ]}
-            onChange={(badgeMode) => patchNotify({ badgeMode }, "notify.badge")}
-          />
-        </Row>
-        {desktop ? (
-          <Row
-            setting="set.desktop.showTrayCount"
-            title={t("set.desktop.showTrayCount")}
-            sub={badgeOff ? t("set.notify.badgeOffTrayHint") : t("set.desktop.showTrayCountSub")}
-            saved={saved === "notify.trayCount"}
-          >
-            <button
-              type="button"
-              className="switch"
-              role="switch"
-              aria-checked={!badgeOff && showTrayCount}
-              aria-label={t("set.desktop.showTrayCount")}
-              disabled={!trayCountLoaded || trayCountBusy || badgeOff}
-              onClick={() => void toggleShowTrayCount()}
+      {api.platform.kind !== "desktop" ? (
+        <SetSection setting="set.notify.deliverySection" title={t("set.notify.badgesSection")}>
+          <Row setting="set.notify.badgeMode" title={t("set.notify.badgeMode")} saved={saved === "notify.badge"}>
+            <Seg
+              label={t("set.notify.badgeMode")}
+              value={prefs.notifications.badgeMode}
+              options={[
+                ["attention", t("set.notify.badgeAttention")],
+                ["all", t("set.notify.badgeAll")],
+                ["off", t("set.notify.badgeOff")],
+              ]}
+              onChange={(badgeMode) => patchNotify({ badgeMode }, "notify.badge")}
             />
           </Row>
-        ) : null}
-      </SetSection>
+        </SetSection>
+      ) : null}
 
       <SetSection setting="cloudAccount.pushSectionTitle" title={t("set.notify.awaySection")}>
         {hasRemoteAccessApi && remoteAccess ? (

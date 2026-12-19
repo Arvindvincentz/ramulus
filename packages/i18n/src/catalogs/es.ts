@@ -3809,7 +3809,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.group.system": "Datos y sistema",
   "set.general": "General",
   "set.notifications": "Notificaciones",
-  "set.notifications.lead": "Configura eventos de alerta, sonidos, insignias, No molestar y horario silencioso.",
+  "set.notifications.lead": "Configura eventos de alerta, sonidos, No molestar y horario silencioso.",
   "set.notify.eventsSection": "Eventos de alerta",
   "set.notify.deliverySection": "Visualización y horario silencioso",
   "set.notify.dndActiveBadge": "No molestar",
@@ -3832,7 +3832,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.about": "Acerca de y actualizaciones",
   "set.about.lead": "Información de versión, actualizaciones de software, novedades de la versión y recursos de ayuda.",
   "set.rootSub.general": "Idioma, diseño de ventana, app de escritorio y mensajería",
-  "set.rootSub.notifications": "Eventos de alerta, sonidos, insignias, No molestar y horario silencioso",
+  "set.rootSub.notifications": "Eventos de alerta, sonidos, No molestar y horario silencioso",
   "set.rootSub.appearance": "Temas, modo de color, translucidez, escala y barra lateral",
   "set.rootSub.keys": "Esquemas de teclas, paso directo a terminal y asignaciones",
   "set.rootSub.providers": "Cuentas nativas, pasarelas locales, bóveda de API y perfiles",
@@ -6889,7 +6889,6 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.notify.sound": "Sonido suave",
   "set.notify.soundSub": "Reproduce un tono suave cuando un Agente requiera atención.",
   "set.notify.badgeMode": "Contador de insignia de la app",
-  "set.notify.badgeModeSub": "Elige qué cuenta la insignia del Dock, la barra de tareas, la barra de menús o la PWA.",
   "set.notify.badgeAttention": "Requiere acción",
   "set.notify.badgeAll": "Todo lo no leído",
   "set.notify.badgeOff": "Desactivado",
@@ -6922,11 +6921,10 @@ export const es: Record<keyof typeof zhCN, string> = {
   "notif.paletteResume": "Reanudar notificaciones (desactivar No molestar)",
   "notif.paletteMarkAllRead": "Marcar todas las notificaciones como leídas",
   "notif.markedAllReadToast": "Todas las notificaciones marcadas como leídas",
-  "set.notify.badgesSection": "Insignias y barra de menús",
+  "set.notify.badgesSection": "Icono de la aplicación",
   "set.notify.awaySection": "Push en segundo plano y correo",
   "set.notify.testBlocked":
     "Las notificaciones del sistema están bloqueadas; permite a Ramulus en Ajustes del sistema.",
-  "set.notify.badgeOffTrayHint": "Activa el contador de insignia arriba para mostrar el recuento en la barra de menús.",
   "companion.notify.globalHint":
     "Las alertas siguen tu configuración global de notificaciones, No molestar, horario silencioso y push.",
   "companion.notify.openGlobalSettings": "Ajustes de notificaciones",
@@ -7764,9 +7762,6 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.desktop.closeToTray": "Seguir ejecutándose en la barra de menús o bandeja al cerrar",
   "set.desktop.closeToTraySub":
     "Cierra el espacio de trabajo para liberar recursos. Puedes volver a abrirlo desde la bandeja mientras el Host sigue en segundo plano.",
-  "set.desktop.showTrayCount": "Mostrar recuento pendiente en la barra de menús",
-  "set.desktop.showTrayCountSub":
-    "Muestra un número compacto junto al icono de la barra de menús de macOS cuando haya elementos que requieran acción.",
   "set.desktop.launchAtLogin": "Abrir al iniciar sesión",
   "set.desktop.launchAtLoginSub": "Inicia Ramulus automáticamente cuando inicies sesión en este equipo.",
   "set.desktop.quickEntryShortcut": "Atajo global de entrada rápida",

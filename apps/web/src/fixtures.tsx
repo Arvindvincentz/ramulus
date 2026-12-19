@@ -627,7 +627,6 @@ const createFixtureDesktop = (): NonNullable<WorkbenchPlatform["desktop"]> => {
     launchAtLogin: false,
     quickEntryShortcut: "Alt+Space",
     updateChannel: "stable",
-    showTrayCount: true,
     autoUpgradeLocalHost: true,
   };
   const requestedState = params.get("updateState");
@@ -683,7 +682,6 @@ const createFixtureDesktop = (): NonNullable<WorkbenchPlatform["desktop"]> => {
       if (patch.updateChannel) emit({ ...updateStatus, channel: prefs.updateChannel });
       return { prefs, shortcutRegistered: true, shortcutError: null };
     },
-    async setBadgeCount() {},
     async captureScreen() {
       return null;
     },

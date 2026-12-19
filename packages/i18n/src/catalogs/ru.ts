@@ -3626,8 +3626,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.group.system": "Данные и система",
   "set.general": "Основные",
   "set.notifications": "Уведомления",
-  "set.notifications.lead":
-    "Настройте события уведомлений, звуковые сигналы, значки, режим «Не беспокоить» и тихие часы.",
+  "set.notifications.lead": "Настройте события уведомлений, звуковые сигналы, режим «Не беспокоить» и тихие часы.",
   "set.notify.eventsSection": "События уведомлений",
   "set.notify.deliverySection": "Отображение и тихие часы",
   "set.notify.dndActiveBadge": "Не беспокоить",
@@ -3650,7 +3649,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.about": "О программе и обновления",
   "set.about.lead": "Сведения о версии, обновления ПО, список изменений и справочные материалы.",
   "set.rootSub.general": "Язык, компоновка окна, настольное приложение и сообщения",
-  "set.rootSub.notifications": "События, звуковые сигналы, значки, режим «Не беспокоить» и тихие часы",
+  "set.rootSub.notifications": "События, звуковые сигналы, режим «Не беспокоить» и тихие часы",
   "set.rootSub.appearance": "Темы, цветовой режим, прозрачность, масштаб и панель навигации",
   "set.rootSub.keys": "Раскладки, передача клавиш в Терминал и привязки",
   "set.rootSub.providers": "Нативные аккаунты, локальные шлюзы, хранилище API и профили",
@@ -6675,7 +6674,6 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.notify.sound": "Мягкий звуковой сигнал",
   "set.notify.soundSub": "Воспроизводить мягкий сигнал, когда Агенту требуется внимание.",
   "set.notify.badgeMode": "Счётчик на значке приложения",
-  "set.notify.badgeModeSub": "Выберите, что учитывается на значке Dock, панели задач, строки меню или PWA.",
   "set.notify.badgeAttention": "Требует действий",
   "set.notify.badgeAll": "Все непрочитанные",
   "set.notify.badgeOff": "Выкл.",
@@ -6707,10 +6705,9 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "notif.paletteResume": "Возобновить уведомления (отключить «Не беспокоить»)",
   "notif.paletteMarkAllRead": "Отметить все уведомления прочитанными",
   "notif.markedAllReadToast": "Все уведомления отмечены как прочитанные",
-  "set.notify.badgesSection": "Счётчики и строка меню",
+  "set.notify.badgesSection": "Значок приложения",
   "set.notify.awaySection": "Фоновые push и эл. почта",
   "set.notify.testBlocked": "Системные уведомления заблокированы — разрешите Ramulus в настройках системы.",
-  "set.notify.badgeOffTrayHint": "Включите счётчик на значке выше, чтобы отображать число в строке меню.",
   "companion.notify.globalHint":
     "Уведомления следуют общим настройкам «Уведомления», «Не беспокоить», тихих часов и push.",
   "companion.notify.openGlobalSettings": "Настройки уведомлений",
@@ -7536,9 +7533,6 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.desktop.closeToTray": "Оставлять в трее / строке меню при закрытии",
   "set.desktop.closeToTraySub":
     "Закрывает рабочую область и освобождает ресурсы. Host продолжает работать, а рабочую область можно снова открыть из трея.",
-  "set.desktop.showTrayCount": "Показывать счётчик ожидающих в строке меню",
-  "set.desktop.showTrayCountSub":
-    "Отображать компактный значок с числом рядом со значком в строке меню macOS, когда есть задачи, требующие действия.",
   "set.desktop.launchAtLogin": "Запускать при входе в систему",
   "set.desktop.launchAtLoginSub": "Автоматически запускать Ramulus при входе на этом компьютере.",
   "set.desktop.quickEntryShortcut": "Глобальное сочетание клавиш быстрого ввода",

@@ -210,62 +210,67 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
     }
   });
 
-  it("renders converged Settings › Notifications with honest DND presets, Mobile Push, and unified Badges", async () => {
-    await preloadSettings();
-    const client = createFixtureClient({ script: false, latencyMs: 0 });
-    const updateRemoteSpy = vi.spyOn(client, "updateRemoteAccess");
-    const store = createHostStore(client);
-    const platform = webPlatform();
-    const { unmount } = render(<Workbench store={store} platform={platform} storageKey={null} synthetic />);
+  it.each(["desktop", "web"] as const)(
+    "shows badge settings only outside Desktop and keeps DND and push on %s",
+    async (kind) => {
+      await preloadSettings();
+      const client = createFixtureClient({ script: false, latencyMs: 0 });
+      const updateRemoteSpy = vi.spyOn(client, "updateRemoteAccess");
+      const store = createHostStore(client);
+      const platform = { ...webPlatform(), kind };
+      const { unmount } = render(<Workbench store={store} platform={platform} storageKey={null} synthetic />);
 
-    // Open Settings › Notifications via topbar/shortcut or UI state
-    await waitFor(() => {
-      expect(document.querySelector(".topbar")).toBeTruthy();
-    });
-    // Trigger Settings shortcut (Cmd+,) then navigate to Notifications tab
-    await act(async () => {
-      fireEvent.keyDown(window, { key: ",", ...primaryModifier() });
-    });
-    const notifTab = await waitFor(() => {
-      const btn = Array.from(document.querySelectorAll<HTMLButtonElement>(".set-nav button")).find((b) =>
-        /Notifications|通知/.test(b.textContent ?? ""),
+      // Open Settings › Notifications via topbar/shortcut or UI state
+      await waitFor(() => {
+        expect(document.querySelector(".topbar")).toBeTruthy();
+      });
+      // Trigger Settings shortcut (Cmd+,) then navigate to Notifications tab
+      await act(async () => {
+        fireEvent.keyDown(window, { key: ",", ...primaryModifier() });
+      });
+      const notifTab = await waitFor(() => {
+        const btn = Array.from(document.querySelectorAll<HTMLButtonElement>(".set-nav button")).find((b) =>
+          /Notifications|通知/.test(b.textContent ?? ""),
+        );
+        expect(btn).toBeTruthy();
+        return btn!;
+      });
+      await act(async () => {
+        fireEvent.click(notifTab);
+      });
+
+      // Wait for converged NotificationsPage sections to render
+      const settings = within(await screen.findByRole("dialog", { name: /Settings|设置/ }));
+      const dnd30m = await settings.findByRole("button", { name: /^(30m|30 分钟)$/ }, { timeout: 5_000 });
+      expect(Boolean(document.querySelector('[data-setting="set.notify.badgeMode"]'))).toBe(kind === "web");
+      expect(document.querySelector('[data-setting="set.desktop.showTrayCount"]')).toBeNull();
+      const dnd1h = settings.getByRole("button", { name: /^(1h|1 小时)$/ });
+      await act(async () => {
+        fireEvent.click(dnd30m);
+      });
+      expect(dnd30m.getAttribute("aria-pressed")).toBe("true");
+      expect(dnd1h.getAttribute("aria-pressed")).toBe("false");
+
+      // Removed micro-knobs are no longer exposed in Settings
+      expect(
+        screen.queryByRole("switch", { name: /Only when window is in background|仅后台时发送系统通知/i }),
+      ).toBeNull();
+      expect(screen.queryByRole("switch", { name: /Suppress alerts in active chat|当前会话免打扰/i })).toBeNull();
+      expect(screen.queryByRole("switch", { name: /Coalesce rapid alerts|合并高频通知/i })).toBeNull();
+
+      // Mobile background push toggle now lives cleanly inside Settings › Notifications
+      const pushSwitch = await waitFor(() =>
+        screen.getByRole("switch", { name: /Mobile background push notifications|移动端后台推送通知/i }),
       );
-      expect(btn).toBeTruthy();
-      return btn!;
-    });
-    await act(async () => {
-      fireEvent.click(notifTab);
-    });
+      await act(async () => {
+        fireEvent.click(pushSwitch);
+      });
+      await waitFor(() => expect(updateRemoteSpy).toHaveBeenCalledWith({ pushEnabled: true }));
 
-    // Wait for converged NotificationsPage sections to render
-    const settings = within(await screen.findByRole("dialog", { name: /Settings|设置/ }));
-    const dnd30m = await settings.findByRole("button", { name: /^(30m|30 分钟)$/ }, { timeout: 5_000 });
-    const dnd1h = settings.getByRole("button", { name: /^(1h|1 小时)$/ });
-    await act(async () => {
-      fireEvent.click(dnd30m);
-    });
-    expect(dnd30m.getAttribute("aria-pressed")).toBe("true");
-    expect(dnd1h.getAttribute("aria-pressed")).toBe("false");
-
-    // Removed micro-knobs are no longer exposed in Settings
-    expect(
-      screen.queryByRole("switch", { name: /Only when window is in background|仅后台时发送系统通知/i }),
-    ).toBeNull();
-    expect(screen.queryByRole("switch", { name: /Suppress alerts in active chat|当前会话免打扰/i })).toBeNull();
-    expect(screen.queryByRole("switch", { name: /Coalesce rapid alerts|合并高频通知/i })).toBeNull();
-
-    // Mobile background push toggle now lives cleanly inside Settings › Notifications
-    const pushSwitch = await waitFor(() =>
-      screen.getByRole("switch", { name: /Mobile background push notifications|移动端后台推送通知/i }),
-    );
-    await act(async () => {
-      fireEvent.click(pushSwitch);
-    });
-    await waitFor(() => expect(updateRemoteSpy).toHaveBeenCalledWith({ pushEnabled: true }));
-
-    unmount();
-    store.stop();
-  });
+      unmount();
+      store.stop();
+    },
+  );
 });
 
 interface MockNotificationHostStore {

@@ -663,9 +663,8 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     });
   }, [api, pendingAgentDeepLinkRef, store]);
 
-  // Sync Dock / Taskbar / Mobile / PWA badge count and Desktop Tray Panel state across all connected Hosts.
-  const desktopSetBadge = platform.desktop?.setBadgeCount;
-  const notifSetBadge = platform.notifications?.setBadgeCount;
+  // Desktop shows individual tray items. Only mobile and web publish an app icon count.
+  const setBadge = platform.kind === "desktop" ? undefined : platform.notifications?.setBadgeCount;
   const updateTrayState = platform.desktop?.updateTrayState;
   const trayProjects = useHostTree((s) => (updateTrayState ? s.projects : undefined));
   const setDesktopLocale = platform.desktop?.setLocale;
@@ -692,6 +691,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     void setDesktopLocale(locale).catch(() => {});
   }, [locale, setDesktopLocale]);
 
+  const badgeMode = setBadge ? notifPrefs.badgeMode : "off";
   const badgeAndTray = useMemo(() => {
     const workspacesById = new Map(workspaces.map((w) => [w.id, w]));
     const agentsById = new Map(agents.map((a) => [a.id, a]));
@@ -699,7 +699,6 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     for (const s of hostSources ?? []) {
       if (s.host?.id) hostSourceByHostId.set(s.host.id, s);
     }
-    let runningCount = 0;
     let agentAttentionCount = 0;
     let agentUnreadCount = 0;
     const runningAgents: typeof agents = [];
@@ -710,9 +709,9 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       const conn = store.connectionForWorkspace?.(a.workspaceId) ?? connection;
       if (conn !== "live") continue;
       if (a.state === "running") {
-        runningCount += 1;
         runningAgents.push(a);
       }
+      if (badgeMode === "off") continue;
       if (isBlockingAttention(a.attention) || a.state === "waiting") {
         agentAttentionCount += 1;
       } else if (a.unread) {
@@ -739,13 +738,14 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       const companionRunning =
         hasLivePhase || hasRunningTurn || p.nativeSessionState === "starting" || (p.activeWorkerCount ?? 0) > 0;
       if (companionRunning) {
-        runningCount += 1;
         runningCompanions.push(p);
       }
       const unread = p.unreadCount ?? 0;
       const blocking = (p.blockingCount ?? 0) + permCount;
-      companionUnreadCount += unread;
-      companionBlockingCount += blocking;
+      if (badgeMode !== "off") {
+        companionUnreadCount += unread;
+        companionBlockingCount += blocking;
+      }
       if (blocking > 0 || unread > 0) {
         attentionCompanions.push({ companion: p, permCount, running: companionRunning });
       }
@@ -753,15 +753,17 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
 
     const activeNotifs: NotificationRecord[] = (notifications ?? []).filter((n) => isActiveNotification(n));
     const unreadNotifs = activeNotifs.filter((n) => isUnreadNotification(n));
-    const urgentNotifs = unreadNotifs.filter((n) => isUrgentNotificationKind(n.kind) || n.priority === "urgent");
-
-    const attentionCount = Math.max(agentAttentionCount + companionBlockingCount, urgentNotifs.length);
-    const unreadCount = Math.max(
-      agentAttentionCount + agentUnreadCount + companionUnreadCount + companionBlockingCount,
-      unreadNotifs.length,
-    );
-    const badgeCount =
-      notifPrefs.badgeMode === "off" ? 0 : notifPrefs.badgeMode === "all" ? unreadCount : attentionCount;
+    let attentionCount = 0;
+    let badgeCount = 0;
+    if (badgeMode !== "off") {
+      const urgent = unreadNotifs.filter((n) => isUrgentNotificationKind(n.kind) || n.priority === "urgent");
+      const blocking = agentAttentionCount + companionBlockingCount;
+      attentionCount = Math.max(blocking, urgent.length);
+      badgeCount =
+        badgeMode === "all"
+          ? Math.max(blocking + agentUnreadCount + companionUnreadCount, unreadNotifs.length)
+          : attentionCount;
+    }
 
     // Build top actionable items for the Desktop Tray Panel (max 8).
     const trayItems: DesktopTrayItem[] = [];
@@ -931,10 +933,8 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       connection,
       ...(host?.name ? { hostName: host.name } : {}),
       ...(enabledSources.length > 0 ? { onlineHosts, totalHosts: enabledSources.length } : {}),
-      runningCount,
-      attentionCount,
-      unreadCount,
-      badgeCount,
+      running: runningAgents.length > 0 || runningCompanions.length > 0,
+      hasUnreadNotifications: unreadNotifs.length > 0,
       dndUntil: notifPrefs.dndUntil,
       dndActive,
       voiceDictateShortcut: trayVoiceShortcut ?? "",
@@ -954,7 +954,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     host?.name,
     hostSources,
     locale,
-    notifPrefs.badgeMode,
+    badgeMode,
     notifPrefs.dndUntil,
     notifPrefs.quietHours,
     notifications,
@@ -975,10 +975,6 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
   ]);
 
   useEffect(() => {
-    // On Desktop with a live Tray controller, `updateTrayState` already sets the OS badge atomically;
-    // avoid issuing a competing duplicate `setBadgeCount` IPC call on a separate debounce timer.
-    if (updateTrayState) return;
-    const setBadge = desktopSetBadge ?? notifSetBadge;
     if (!setBadge) return;
     const { badgeCount, attentionCount } = badgeAndTray;
     const timer = setTimeout(() => {
@@ -988,7 +984,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       void setBadge(badgeCount, opts).catch(() => {});
     }, 120);
     return () => clearTimeout(timer);
-  }, [badgeAndTray, desktopSetBadge, notifSetBadge, updateTrayState]);
+  }, [badgeAndTray, setBadge]);
 
   useEffect(() => {
     if (!updateTrayState) return;
@@ -1003,13 +999,12 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
   }, [badgeAndTray.trayState, updateTrayState]);
 
   useEffect(() => {
-    const setBadge = desktopSetBadge ?? notifSetBadge;
     if (!setBadge) return;
     return () => {
       lastBadgeRef.current = 0;
       void setBadge(0).catch(() => {});
     };
-  }, [desktopSetBadge, notifSetBadge]);
+  }, [setBadge]);
 
   // Sync portable preferences with Host, run independent Layer 1 Cloud Host route self-healing,
   // run optional Layer 2 Zero-Knowledge E2EE Cloud Sync, and dispatch notifications.

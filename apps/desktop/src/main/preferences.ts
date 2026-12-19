@@ -118,7 +118,6 @@ export function defaultDesktopShellPreferences(platform: NodeJS.Platform = proce
     updateChannel: "stable",
     updateMode: "notify",
     updatePausedUntil: 0,
-    showTrayCount: true,
     keepAwakeMode: "off",
     autoUpgradeLocalHost: true,
   };
@@ -274,7 +273,6 @@ function sanitizeDesktopShellPreferences(
     updateChannel:
       rec.updateChannel === "beta" ? "beta" : rec.updateChannel === "stable" ? "stable" : defaults.updateChannel,
     ...readUpdatePolicy(rec, defaults),
-    showTrayCount: typeof rec.showTrayCount === "boolean" ? rec.showTrayCount : (defaults.showTrayCount ?? true),
     keepAwakeMode: sanitizeKeepAwakeMode(rec.keepAwakeMode, defaults.keepAwakeMode),
     autoUpgradeLocalHost:
       typeof rec.autoUpgradeLocalHost === "boolean"
@@ -324,7 +322,6 @@ export function mergeDesktopShellPreferences(
     updateChannel:
       rec.updateChannel === "beta" ? "beta" : rec.updateChannel === "stable" ? "stable" : base.updateChannel,
     ...readUpdatePolicy(rec, base),
-    showTrayCount: typeof rec.showTrayCount === "boolean" ? rec.showTrayCount : (base.showTrayCount ?? true),
     keepAwakeMode: sanitizeKeepAwakeMode(rec.keepAwakeMode, base.keepAwakeMode),
     autoUpgradeLocalHost:
       typeof rec.autoUpgradeLocalHost === "boolean" ? rec.autoUpgradeLocalHost : (base.autoUpgradeLocalHost ?? true),

@@ -741,20 +741,6 @@ export function buildTrayPanelHtml(options: {
     color: var(--p-secondary);
     letter-spacing: -0.005em;
   }
-  .sec-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-  .sec-pill-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: var(--radius-round);
-    background: var(--status-running);
-    flex-shrink: 0;
-  }
-  .sec-pill-dot.att { background: var(--status-att); }
-  .sec-pill-dot.idle { background: var(--p-muted); opacity: 0.6; }
   .sec-link {
     border: none;
     background: transparent;
@@ -1168,7 +1154,7 @@ export function buildTrayPanelHtml(options: {
       </div>
 
       <div class="sec-head">
-        <span class="sec-summary num" id="sec-summary"></span>
+        <span class="sec-summary" id="sec-summary"></span>
         <button type="button" class="sec-link" id="btn-read-all" style="display:none">
           ${trayIcon("check", 2.2)}<span id="lbl-read-all">${initCopy.markAllRead}</span>
         </button>
@@ -1220,8 +1206,6 @@ export function buildTrayPanelHtml(options: {
           ...base,
           hostsOnline: (o, t) => base.hostsOnlineTpl.replace("{o}", String(o)).replace("{t}", String(t)),
           dndMutedUntil: (time) => base.dndMutedUntilTpl.replace("{time}", String(time)),
-          pendingLabel: (n) => base.pendingTpl.replace("{n}", String(n)),
-          runningLabel: (n) => base.runningTpl.replace("{n}", String(n)),
           minutesAgo: (n) => base.minTpl.replace("{n}", String(n)),
           hoursAgo: (n) => base.hrTpl.replace("{n}", String(n)),
           daysAgo: (n) => base.dayTpl.replace("{n}", String(n)),
@@ -1419,32 +1403,6 @@ export function buildTrayPanelHtml(options: {
         return meta;
       }
 
-      function renderSectionSummary(tray, c) {
-        el.secSummary.textContent = "";
-        const addPill = (text, dotClass) => {
-          const span = document.createElement("span");
-          span.className = "sec-pill";
-          const dot = document.createElement("span");
-          dot.className = "sec-pill-dot" + (dotClass ? " " + dotClass : "");
-          span.append(dot, document.createTextNode(text));
-          el.secSummary.append(span);
-        };
-        if (tray.attentionCount > 0 && tray.runningCount > 0) {
-          addPill(c.pendingLabel(tray.attentionCount), "att");
-          const sep = document.createElement("span");
-          sep.textContent = "·";
-          sep.style.opacity = "0.45";
-          el.secSummary.append(sep);
-          addPill(c.runningLabel(tray.runningCount), "");
-        } else if (tray.attentionCount > 0) {
-          addPill(c.pendingLabel(tray.attentionCount), "att");
-        } else if (tray.runningCount > 0) {
-          addPill(c.runningLabel(tray.runningCount), "");
-        } else {
-          addPill(c.activity, "idle");
-        }
-      }
-
       let lastDesiredHeight = 0;
 
       function syncHeight() {
@@ -1535,9 +1493,9 @@ export function buildTrayPanelHtml(options: {
         el.btnQuick.classList.toggle("has-kbd", Boolean(formattedKbd));
         el.lblNew.textContent = c.newAgent;
         el.lblStudio.textContent = c.studio;
-        renderSectionSummary(tray, c);
+        el.secSummary.textContent = c.activity;
         el.lblReadAll.textContent = c.markAllRead;
-        el.btnReadAll.style.display = tray.unreadCount > 0 ? "" : "none";
+        el.btnReadAll.style.display = tray.hasUnreadNotifications ? "" : "none";
 
         el.itemList.textContent = "";
         const items = Array.isArray(tray.items) ? tray.items.slice(0, 8) : [];
@@ -1733,10 +1691,8 @@ function defaultTrayState(initialLocale: Locale = "en"): DesktopTrayState {
   return {
     locale: initialLocale,
     connection: "connecting",
-    runningCount: 0,
-    attentionCount: 0,
-    unreadCount: 0,
-    badgeCount: 0,
+    running: false,
+    hasUnreadNotifications: false,
     dndUntil: null,
     dndActive: false,
     items: [],

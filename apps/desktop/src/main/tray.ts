@@ -1,8 +1,7 @@
 // Multi-platform System Tray / Menu Bar residency, crisp Retina Template / adaptive Win-Linux icons,
-// Glass Tray Popover + localized native context menu, and macOS/Windows/Linux app badge controller.
+// Glass Tray Popover + localized native context menu.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { deflateSync } from "node:zlib";
 import type { Locale } from "@ramulus/i18n/runtime";
 import type { DesktopTrayAction, DesktopTrayState, DesktopUpdateStatus } from "@ramulus/workbench-ui";
 import {
@@ -17,7 +16,7 @@ import {
 } from "electron";
 import { DESKTOP_TRAY_COPY, normalizeDesktopLocale, STUDIO_LABEL } from "./i18n.ts";
 
-export type TrayVisualState = "idle" | "attention" | "running" | "offline";
+export type TrayVisualState = "idle" | "running" | "offline";
 
 export interface DesktopTrayLocalHostNotice {
   kind: "deferred_upgrade" | "upgrade_failed" | "host_crashed";
@@ -30,7 +29,6 @@ export interface DesktopTrayOptions {
   resourcesPath?: string;
   fallbackIconPath?: string;
   productName?: string;
-  showTrayCount?: boolean;
   getMainWindow?: () => BrowserWindow | null;
   onTogglePanel?: (anchorBounds?: Rectangle) => void;
   onTrayAction?: (action: DesktopTrayAction) => void;
@@ -45,52 +43,33 @@ export interface DesktopTrayOptions {
 
 export interface DesktopTrayController {
   readonly active: boolean;
-  updateBadge(count: number, opts?: { urgent?: boolean }): void;
   updateState(state: DesktopTrayState, workbenchClosed?: boolean): void;
   updateUpdateStatus(status: DesktopUpdateStatus | null): void;
   updateLocalHostNotice(notice: DesktopTrayLocalHostNotice | null): void;
-  setShowTrayCount(show: boolean): void;
   requestUrgentAttention(): void;
-  getBadgeCount(): number;
   getVisualState(): TrayVisualState;
   destroy(): void;
 }
 
 const TRAY_COPY = DESKTOP_TRAY_COPY;
 
-function clampBadgeCount(count: unknown): number {
-  if (typeof count !== "number" || !Number.isFinite(count)) return 0;
-  return Math.max(0, Math.min(9999, Math.trunc(count)));
-}
-
-export function resolveTrayVisualState(
-  state: Pick<DesktopTrayState, "connection" | "attentionCount" | "runningCount">,
-): TrayVisualState {
+export function resolveTrayVisualState(state: Pick<DesktopTrayState, "connection" | "running">): TrayVisualState {
   if (state.connection === "offline" || state.connection === "unauthorized") return "offline";
-  if (state.attentionCount > 0) return "attention";
-  if (state.runningCount > 0) return "running";
+  if (state.running) return "running";
   return "idle";
 }
 
-export function formatTrayTooltip(
-  count: number,
-  options?: {
-    locale?: Locale;
-    runningCount?: number;
-    connection?: DesktopTrayState["connection"];
-    dndActive?: boolean;
-    productName?: string;
-  },
-): string {
-  const clamped = clampBadgeCount(count);
-  const running = clampBadgeCount(options?.runningCount ?? 0);
+export function formatTrayTooltip(options?: {
+  locale?: Locale;
+  connection?: DesktopTrayState["connection"];
+  dndActive?: boolean;
+  productName?: string;
+}): string {
   const copy = TRAY_COPY[normalizeDesktopLocale(options?.locale)];
   const parts: string[] = [];
 
   if (options?.connection === "offline") parts.push(copy.offline);
   else if (options?.connection === "reconnecting") parts.push(copy.reconnecting);
-  if (clamped > 0) parts.push(copy.pending(clamped));
-  if (running > 0) parts.push(copy.running(running));
   if (options?.dndActive) parts.push(copy.muted);
 
   return parts.length > 0
@@ -99,8 +78,6 @@ export function formatTrayTooltip(
 }
 
 export function buildTrayMenuTemplate(options: {
-  pendingCount: number;
-  runningCount?: number;
   locale?: Locale;
   connection?: DesktopTrayState["connection"];
   hostName?: string;
@@ -110,7 +87,6 @@ export function buildTrayMenuTemplate(options: {
   updateStatus?: DesktopUpdateStatus | null;
   productName?: string;
   localHostNotice?: DesktopTrayLocalHostNotice | null;
-  includeStatusHeader?: boolean;
   workbenchClosed?: boolean;
   onQuickEntry: () => void;
   onStudio?: () => void;
@@ -123,27 +99,20 @@ export function buildTrayMenuTemplate(options: {
 }): MenuItemConstructorOptions[] {
   const copy = TRAY_COPY[normalizeDesktopLocale(options.locale)];
   const productName = options.productName ?? "Ramulus";
-  const pending = clampBadgeCount(options.pendingCount);
-  const running = clampBadgeCount(options.runningCount ?? 0);
   const header: MenuItemConstructorOptions[] = [];
 
   if (options.workbenchClosed) {
     header.push({ label: copy.workbenchClosed, enabled: false }, { type: "separator" });
-  } else if (options.includeStatusHeader !== false) {
+  } else {
     const statusParts: string[] = [];
     if (options.connection === "offline") statusParts.push(copy.offline);
     else if (options.connection === "reconnecting") statusParts.push(copy.reconnecting);
     else if (options.connection === "unauthorized") statusParts.push(copy.unauthorized);
     else if (options.hostName) statusParts.push(options.hostName);
-    if (pending > 0) statusParts.push(copy.pending(pending));
-    if (running > 0) statusParts.push(copy.running(running));
     if (statusParts.length > 0) {
       header.push({ label: statusParts.join(" · "), enabled: false });
       header.push({ type: "separator" });
     }
-  } else if (pending > 0) {
-    header.push({ label: copy.pending(pending), enabled: false });
-    header.push({ type: "separator" });
   }
 
   // Surface top actionable items directly in native context menu (especially valuable on Linux AppIndicator).
@@ -377,188 +346,14 @@ function createTrayNativeImage(options: {
   return remember(image);
 }
 
-// ── Minimal pure-JS PNG encoder for Windows Taskbar Overlay Badge (`win.setOverlayIcon`) ──
-
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(buf: Uint8Array): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) {
-    c = (CRC32_TABLE[(c ^ (buf[i] ?? 0)) & 0xff] ?? 0) ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function pngChunk(type: string, data: Uint8Array): Buffer {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length, 0);
-  const tag = Buffer.from(type, "ascii");
-  const body = Buffer.concat([tag, Buffer.from(data)]);
-  const crcBuf = Buffer.alloc(4);
-  crcBuf.writeUInt32BE(crc32(body), 0);
-  return Buffer.concat([len, body, crcBuf]);
-}
-
-function encodeRgbaPng(width: number, height: number, rgba: Uint8Array): Buffer {
-  const raw = Buffer.alloc(height * (1 + width * 4));
-  for (let y = 0; y < height; y++) {
-    const rowStart = y * (1 + width * 4);
-    raw[rowStart] = 0;
-    raw.set(rgba.subarray(y * width * 4, (y + 1) * width * 4), rowStart + 1);
-  }
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  return Buffer.concat([
-    sig,
-    pngChunk("IHDR", ihdr),
-    pngChunk("IDAT", deflateSync(raw)),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-}
-
-const FONT_3X5: Record<string, readonly string[]> = {
-  "0": ["111", "101", "101", "101", "111"],
-  "1": ["010", "110", "010", "010", "111"],
-  "2": ["111", "001", "111", "100", "111"],
-  "3": ["111", "001", "111", "001", "111"],
-  "4": ["101", "101", "111", "001", "001"],
-  "5": ["111", "100", "111", "001", "111"],
-  "6": ["111", "100", "111", "101", "111"],
-  "7": ["111", "001", "010", "010", "010"],
-  "8": ["111", "101", "111", "101", "111"],
-  "9": ["111", "101", "111", "001", "111"],
-  "+": ["000", "010", "111", "010", "000"],
-};
-
-/** Renders a crisp 32x32 circular numeric badge PNG for Windows taskbar `setOverlayIcon`. */
-export function renderWindowsOverlayBadgePng(count: number, urgent = false): Buffer {
-  const size = 32;
-  const rgba = new Uint8Array(size * size * 4);
-  const cx = 16;
-  const cy = 16;
-  const radius = 14.5;
-  const bg: readonly [number, number, number] = urgent ? [217, 119, 6] : [47, 107, 85];
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dist = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
-      if (dist <= radius + 0.75) {
-        const cov = Math.max(0, Math.min(1, radius + 0.5 - dist));
-        const o = (y * size + x) * 4;
-        rgba[o] = bg[0];
-        rgba[o + 1] = bg[1];
-        rgba[o + 2] = bg[2];
-        rgba[o + 3] = Math.round(cov * 255);
-      }
-    }
-  }
-
-  const label = count > 99 ? "99+" : String(Math.max(1, count));
-  const scale = label.length >= 3 ? 2 : 3;
-  const charW = 3 * scale;
-  const gap = label.length >= 3 ? 1 : 2;
-  const totalW = label.length * charW + (label.length - 1) * gap;
-  const totalH = 5 * scale;
-  const startX = Math.round((size - totalW) / 2);
-  const startY = Math.round((size - totalH) / 2);
-
-  for (let i = 0; i < label.length; i++) {
-    const glyph = FONT_3X5[label[i] ?? "0"];
-    if (!glyph) continue;
-    const ox = startX + i * (charW + gap);
-    for (let gy = 0; gy < 5; gy++) {
-      const row = glyph[gy] ?? "";
-      for (let gx = 0; gx < 3; gx++) {
-        if (row[gx] !== "1") continue;
-        for (let sy = 0; sy < scale; sy++) {
-          for (let sx = 0; sx < scale; sx++) {
-            const px = ox + gx * scale + sx;
-            const py = startY + gy * scale + sy;
-            if (px < 0 || px >= size || py < 0 || py >= size) continue;
-            const o = (py * size + px) * 4;
-            rgba[o] = 255;
-            rgba[o + 1] = 255;
-            rgba[o + 2] = 255;
-            rgba[o + 3] = 255;
-          }
-        }
-      }
-    }
-  }
-
-  return encodeRgbaPng(size, size, rgba);
-}
-
-const windowsBadgeImageCache = new Map<string, Electron.NativeImage>();
-const MAX_WINDOWS_BADGE_CACHE = 64;
-
-function getWindowsOverlayBadgeImage(count: number, urgent: boolean): Electron.NativeImage {
-  const label = count > 99 ? "99+" : String(Math.max(1, count));
-  const key = `${label}:${urgent ? 1 : 0}`;
-  const cached = windowsBadgeImageCache.get(key);
-  if (cached) return cached;
-  const img = nativeImage.createFromBuffer(renderWindowsOverlayBadgePng(count, urgent));
-  if (windowsBadgeImageCache.size >= MAX_WINDOWS_BADGE_CACHE) {
-    const oldest = windowsBadgeImageCache.keys().next().value;
-    if (oldest !== undefined) windowsBadgeImageCache.delete(oldest);
-  }
-  windowsBadgeImageCache.set(key, img);
-  return img;
-}
-
-function applyOsBadge(
-  count: number,
-  urgent: boolean,
-  platform: NodeJS.Platform,
-  locale: DesktopTrayState["locale"],
-  getMainWindow?: () => BrowserWindow | null,
-): void {
-  try {
-    if (platform === "darwin") {
-      app.dock?.setBadge?.(count > 0 ? String(count) : "");
-    } else if (platform === "win32") {
-      const win = getMainWindow?.();
-      if (win && !win.isDestroyed?.() && typeof win.setOverlayIcon === "function") {
-        if (count > 0 && typeof nativeImage?.createFromBuffer === "function") {
-          const overlay = getWindowsOverlayBadgeImage(count, urgent);
-          win.setOverlayIcon(overlay, TRAY_COPY[normalizeDesktopLocale(locale)].pending(count));
-        } else {
-          win.setOverlayIcon(null, "");
-        }
-      }
-    } else {
-      app.setBadgeCount?.(count);
-    }
-  } catch {
-    // Ignore unsupported dock/taskbar badge calls in headless or mocked environments.
-  }
-}
-
 export function createDesktopTrayController(options: DesktopTrayOptions): DesktopTrayController {
   const platform = options.platform ?? process.platform;
-  let badgeCount = 0;
-  let badgeUrgent = false;
-  let showTrayCount = options.showTrayCount ?? true;
   let workbenchClosed = false;
   let trayState: DesktopTrayState = {
     locale: "en",
     connection: "live",
-    runningCount: 0,
-    attentionCount: 0,
-    unreadCount: 0,
-    badgeCount: 0,
+    running: false,
+    hasUnreadNotifications: false,
     dndUntil: null,
     dndActive: false,
     items: [],
@@ -585,8 +380,6 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
     if (typeof Menu?.buildFromTemplate !== "function") return null;
     return Menu.buildFromTemplate(
       buildTrayMenuTemplate({
-        pendingCount: badgeCount,
-        runningCount: trayState.runningCount,
         locale: trayState.locale,
         connection: trayState.connection,
         ...(trayState.hostName ? { hostName: trayState.hostName } : {}),
@@ -596,7 +389,6 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
         updateStatus,
         ...(options.productName ? { productName: options.productName } : {}),
         localHostNotice,
-        includeStatusHeader: true,
         workbenchClosed,
         ...(options.onStudio ? { onStudio: options.onStudio } : {}),
         onQuickEntry: options.onQuickEntry,
@@ -645,11 +437,7 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
   function refreshTrayIcon(force = false): void {
     if (!tray || destroyed) return;
     if (typeof tray.isDestroyed === "function" && tray.isDestroyed()) return;
-    const nextVisual = resolveTrayVisualState({
-      connection: trayState.connection,
-      attentionCount: trayState.attentionCount,
-      runningCount: trayState.runningCount,
-    });
+    const nextVisual = resolveTrayVisualState(trayState);
     if (!force && nextVisual === visualState) return;
     visualState = nextVisual;
     try {
@@ -661,25 +449,7 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
   }
 
   let lastTooltip: string | null = null;
-  let lastTitle: string | null = null;
   let lastMenuKey: string | null = null;
-  let lastAppliedBadgeCount: number | null = null;
-  let lastAppliedBadgeUrgent: boolean | null = null;
-  let lastAppliedBadgeLocale: DesktopTrayState["locale"] | null = null;
-
-  function applyBadgeIfChanged(): void {
-    if (
-      lastAppliedBadgeCount === badgeCount &&
-      lastAppliedBadgeUrgent === badgeUrgent &&
-      lastAppliedBadgeLocale === trayState.locale
-    ) {
-      return;
-    }
-    lastAppliedBadgeCount = badgeCount;
-    lastAppliedBadgeUrgent = badgeUrgent;
-    lastAppliedBadgeLocale = trayState.locale;
-    applyOsBadge(badgeCount, badgeUrgent, platform, trayState.locale, options.getMainWindow);
-  }
 
   function refreshTray(): void {
     if (!tray || destroyed) return;
@@ -688,10 +458,9 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
       refreshTrayIcon(false);
       const nextTooltip = workbenchClosed
         ? `${options.productName ?? "Ramulus"} (${TRAY_COPY[trayState.locale].workbenchClosed})`
-        : formatTrayTooltip(badgeCount, {
+        : formatTrayTooltip({
             locale: trayState.locale,
             ...(options.productName ? { productName: options.productName } : {}),
-            runningCount: trayState.runningCount,
             connection: trayState.connection,
             dndActive: trayState.dndActive,
           });
@@ -699,21 +468,10 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
         lastTooltip = nextTooltip;
         tray.setToolTip?.(nextTooltip);
       }
-      if (platform === "darwin" && typeof tray.setTitle === "function") {
-        // Strictly honor `badgeCount` (which already reflects `badgeMode`: attention | all | off)
-        // so the macOS menu bar counter always matches the Dock badge and clears when badgeMode is off.
-        const label = showTrayCount && badgeCount > 0 ? (badgeCount > 99 ? "99+" : String(badgeCount)) : "";
-        if (label !== lastTitle) {
-          lastTitle = label;
-          tray.setTitle(label, { fontType: "monospacedDigit" });
-        }
-      }
       // On Linux (or when no popover handler is provided), keep native context menu bound.
       if (platform === "linux" || !options.onTogglePanel) {
         const menuKey = JSON.stringify([
           workbenchClosed,
-          badgeCount,
-          trayState.runningCount,
           trayState.locale,
           trayState.connection,
           trayState.hostName ?? "",
@@ -745,25 +503,11 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
 
   refreshTray();
 
-  function updateBadge(count: number, opts?: { urgent?: boolean }): void {
-    if (destroyed) return;
-    const nextCount = clampBadgeCount(count);
-    const nextUrgent = Boolean(opts?.urgent ?? trayState.attentionCount > 0);
-    if (nextCount === badgeCount && nextUrgent === badgeUrgent) return;
-    badgeCount = nextCount;
-    badgeUrgent = nextUrgent;
-    refreshTray();
-    applyBadgeIfChanged();
-  }
-
   function updateState(next: DesktopTrayState, closed = false): void {
     if (destroyed) return;
     trayState = next;
     workbenchClosed = closed;
-    badgeCount = clampBadgeCount(next.badgeCount);
-    badgeUrgent = next.attentionCount > 0;
     refreshTray();
-    applyBadgeIfChanged();
   }
 
   function updateUpdateStatus(status: DesktopUpdateStatus | null): void {
@@ -778,12 +522,6 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
       return;
     }
     localHostNotice = notice;
-    refreshTray();
-  }
-
-  function setShowTrayCount(show: boolean): void {
-    if (destroyed) return;
-    showTrayCount = Boolean(show);
     refreshTray();
   }
 
@@ -806,7 +544,6 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
     if (destroyed) return;
     destroyed = true;
     nativeTheme?.removeListener?.("updated", onNativeThemeUpdated);
-    applyOsBadge(0, false, platform, trayState.locale, options.getMainWindow);
     if (tray) {
       try {
         if (typeof tray.isDestroyed !== "function" || !tray.isDestroyed()) {
@@ -823,13 +560,10 @@ export function createDesktopTrayController(options: DesktopTrayOptions): Deskto
     get active() {
       return tray !== null && !destroyed && !tray.isDestroyed?.();
     },
-    updateBadge,
     updateState,
     updateUpdateStatus,
     updateLocalHostNotice,
-    setShowTrayCount,
     requestUrgentAttention,
-    getBadgeCount: () => badgeCount,
     getVisualState: () => visualState,
     destroy,
   };

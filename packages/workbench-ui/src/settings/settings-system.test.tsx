@@ -941,7 +941,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       fireEvent.click(within(nav).getByRole("button", { name: "通知" }));
       await within(dlg).findByRole("heading", { name: "通知" }, { timeout: 4_000 });
       expect(within(dlg).getByText("提醒事件")).toBeTruthy();
-      expect(within(dlg).getByText("角标与菜单栏")).toBeTruthy();
+      expect(within(dlg).getByText("应用图标")).toBeTruthy();
       expect(within(dlg).getByText("后台推送与邮件")).toBeTruthy();
       const dndGroup = within(dlg).getByRole("group", { name: "免打扰模式" });
       fireEvent.click(within(dndGroup).getByRole("button", { name: "1 小时" }));

@@ -81,10 +81,10 @@ function createMockDesktopHarness(opts?: {
   const platform: WorkbenchPlatform = {
     ...webPlatform(),
     kind: "desktop",
+    notifications: { setBadgeCount },
     desktop: {
       getPreferences: vi.fn(async () => prefs),
       setPreferences,
-      setBadgeCount,
       updateTrayState,
       captureScreen: vi.fn(async () => ({
         dataUrl: TINY_PNG_DATA_URL,
@@ -415,7 +415,7 @@ describe("Desktop Live shortcut", () => {
   });
 });
 
-describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open File & Quick Entry", () => {
+describe("Desktop Shell UI: Preferences, Updater, Tray Activity, Deep Links, Open File & Quick Entry", () => {
   it("renders Desktop App preferences in Settings › General and updater controls in Settings › About & updates", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50, treeCacheKey: null });
@@ -593,20 +593,20 @@ describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open F
     }
   });
 
-  it("syncs Dock badge count from live unread/attention agents and resets to 0 on unmount", async () => {
+  it("keeps Desktop tray activity without publishing app badge counts even on unmount", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50, treeCacheKey: null });
     const harness = createMockDesktopHarness();
     const rendered = render(<Workbench store={store} platform={harness.platform} storageKey={null} />);
 
     await waitFor(() => expect(store.getState().connection).toBe("live"));
-    // With a tray, the OS badge is part of the debounced tray state.
-    await waitFor(() => expect(harness.spies.updateTrayState.mock.lastCall?.[0].badgeCount).toBeGreaterThan(0));
-    expect(harness.spies.setBadgeCount).not.toHaveBeenCalled();
-
-    // Unmount resets Dock badge cleanly to 0
+    await waitFor(() => expect(harness.spies.updateTrayState.mock.lastCall?.[0].hasUnreadNotifications).toBe(true));
+    const tray = harness.spies.updateTrayState.mock.lastCall?.[0];
+    expect(tray?.running).toBe(true);
+    expect(tray).not.toHaveProperty("badgeCount");
+    expect(tray).not.toHaveProperty("attentionCount");
     rendered.unmount();
-    expect(harness.spies.setBadgeCount).toHaveBeenLastCalledWith(0);
+    expect(harness.spies.setBadgeCount).not.toHaveBeenCalled();
     store.stop();
     client.dispose();
   });
