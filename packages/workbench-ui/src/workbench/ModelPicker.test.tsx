@@ -830,6 +830,52 @@ describe("<ModelChip> & ModelPopover", () => {
     }
   });
 
+  it("positions the selection on entry and clearing search, but not when a refresh reorders it", async () => {
+    const reordered = {
+      ...CODEX_EXEC,
+      readiness: { ...CODEX_EXEC.readiness, models: [...CODEX_EXEC.readiness.models].reverse() },
+    };
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(
+      { ...client, refreshExecutor: async () => reordered },
+      { cachedTree: { ...(await client.snapshot()), executors: [CODEX_EXEC] } },
+    );
+    const reveal = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    try {
+      render(
+        <I18nProvider i18n={createI18n("en")}>
+          <HostProvider store={store}>
+            <OverlayProvider>
+              <ModelChip
+                exec={CODEX_EXEC}
+                workspaceId="ws-1"
+                modelId="gpt-5-codex"
+                effort="medium"
+                initialView="browse"
+                onPick={vi.fn()}
+              />
+              <OverlayLayer />
+            </OverlayProvider>
+          </HostProvider>
+        </I18nProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: /GPT-5-Codex/ }));
+      expect(reveal).toHaveBeenCalledTimes(1);
+      const search = screen.getByRole("textbox");
+      const list = screen.getByRole("radiogroup");
+      fireEvent.change(search, { target: { value: "GPT" } });
+      fireEvent.change(search, { target: { value: "" } });
+      expect(reveal).toHaveBeenCalledTimes(2);
+      list.scrollTop = 420;
+      fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
+      await waitFor(() => expect(list.firstElementChild?.getAttribute("aria-checked")).toBe("true"));
+      expect(list.scrollTop).toBe(420);
+    } finally {
+      reveal.mockRestore();
+      store.dispose?.();
+    }
+  });
+
   it("keeps the search and selection through a failed refresh and a same-size retry", async () => {
     const updated = {
       ...CODEX_EXEC,

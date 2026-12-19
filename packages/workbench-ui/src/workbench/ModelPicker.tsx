@@ -422,6 +422,8 @@ function ModelPopover(p: ModelPopoverProps) {
     enabled: windowed,
     getItemKey: rowKey,
     getScrollElement: () => listRef.current,
+    // A refresh can grow the existing list past the windowing threshold.
+    initialOffset: () => listRef.current?.scrollTop ?? 0,
     estimateSize: () => 52,
     overscan: 6,
   });
@@ -433,9 +435,18 @@ function ModelPopover(p: ModelPopoverProps) {
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const focusedIndex = focusedId ? rows.findIndex((row) => row.id === focusedId) : -1;
   const focusIdx = focusedIndex < 0 ? selectedRowIdx : focusedIndex;
-  // Reopen a long catalog at the current choice, including after compact hydration.
+  // Position once per visit or search. A catalog refresh can move the checked
+  // row while the user is reading elsewhere in the list.
+  const positionedQuery = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (view !== "browse" || !listRef.current) return;
+    if (view !== "browse" || !listRef.current) {
+      positionedQuery.current = null;
+      return;
+    }
+    if (positionedQuery.current === needle) return;
+    // Wait for the full list before consuming the initial selection reveal.
+    if (!needle && (exec.readiness.modelsOmitted || !rows.length)) return;
+    positionedQuery.current = needle;
     if (needle || selectedRowIdx === 0) {
       listRef.current.scrollTop = 0;
     } else if (windowed) {
@@ -443,7 +454,7 @@ function ModelPopover(p: ModelPopoverProps) {
     } else {
       listRef.current.querySelector<HTMLElement>('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" });
     }
-  }, [view, selectedRowIdx, needle, windowed, virtualizer]);
+  }, [view, selectedRowIdx, needle, windowed, virtualizer, exec.readiness.modelsOmitted, rows.length]);
 
   const pickModelRef = useRef<(x: ModelOption) => void>(() => {});
   const pickModel = (x: ModelOption) => {

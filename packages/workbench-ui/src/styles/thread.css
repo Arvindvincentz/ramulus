@@ -9200,7 +9200,8 @@ button.fv-wt-pill:active {
   border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  /* Revealing a row must not scroll the popover sideways during the view slide. */
+  overflow: clip;
   transform-origin: center bottom;
   animation: model-pop-in 190ms cubic-bezier(0.16, 1, 0.3, 1);
 }
