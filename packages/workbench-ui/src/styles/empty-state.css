@@ -225,6 +225,8 @@
    the thin refresh indicator instead. A fast import finishes before reveal. */
 .stage-empty.surface-pending {
   pointer-events: none;
+  box-sizing: border-box;
+  width: 100%;
   padding: 0;
   min-width: 0;
 }

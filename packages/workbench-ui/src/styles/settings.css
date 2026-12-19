@@ -426,6 +426,26 @@
   max-width: 852px;
   margin: 0 auto;
   padding: 28px 36px 64px;
+  box-sizing: border-box;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.set-page > .rm-ka-stack {
+  flex: 1 1 auto;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.set-page > .rm-ka-stack > .rm-ka-panel[data-panel-active="true"] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 100%;
+}
+.set-page > .rm-ka-stack > .rm-ka-panel[data-panel-active="true"] > .surface-pending {
+  flex: 1 1 auto;
+  min-height: clamp(220px, 42vh, 520px);
 }
 .set-page-enter {
   animation: set-page-in var(--motion-surface) var(--ease-expo);

@@ -133,13 +133,17 @@
 }
 .spin {
   display: inline-block;
+  box-sizing: border-box;
   width: 12px;
   height: 12px;
+  flex: 0 0 auto;
   border-radius: 50%;
   border: 1.5px solid color-mix(in oklab, currentColor 20%, transparent);
   border-top-color: currentColor;
   animation: spin 0.85s cubic-bezier(0.45, 0.12, 0.55, 0.88) infinite;
-  vertical-align: -2px;
+  vertical-align: middle;
+  align-self: center;
+  transform-origin: center;
 }
 .err-t {
   color: var(--status-error) !important;

@@ -31,6 +31,24 @@ describe("Settings layout, spacing & visual craft invariants", () => {
     expect(settingsCss).toMatch(/\.set-page-actions:empty\s*\{\s*display:\s*none;\s*\}/);
   });
 
+  it("centers lazy Settings loading inside the available page surface", () => {
+    expect(settingsCss).toMatch(
+      /\.set-page\s*\{[\s\S]*?box-sizing:\s*border-box;[\s\S]*?min-height:\s*100%;[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;/,
+    );
+    expect(settingsCss).toMatch(
+      /\.set-page\s*>\s*\.rm-ka-stack\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?min-height:\s*100%;[\s\S]*?display:\s*flex;/,
+    );
+    expect(settingsCss).toMatch(
+      /\.set-page\s*>\s*\.rm-ka-stack\s*>\s*\.rm-ka-panel\[data-panel-active="true"\]\s*>\s*\.surface-pending\s*\{[\s\S]*?min-height:\s*clamp\(220px,\s*42vh,\s*520px\);/,
+    );
+    expect(baseCss).toMatch(
+      /\.spin\s*\{[\s\S]*?box-sizing:\s*border-box;[\s\S]*?flex:\s*0 0 auto;[\s\S]*?vertical-align:\s*middle;/,
+    );
+    expect(settingsPagesCss).toMatch(
+      /\.spin\s*\{[\s\S]*?box-sizing:\s*border-box;[\s\S]*?flex:\s*0 0 auto;[\s\S]*?vertical-align:\s*middle;/,
+    );
+  });
+
   it("keeps page-level .set-note flush inside KeepAlivePanels while preserving card-internal inset", () => {
     expect(settingsCss).toMatch(
       /:where\(\.set-page,\s*\.set-root-results\)\s+\.set-note\s*\{\s*margin:\s*14px 0 0;\s*\}/,
