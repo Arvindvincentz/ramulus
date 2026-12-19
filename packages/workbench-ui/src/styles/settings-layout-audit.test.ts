@@ -32,9 +32,11 @@ describe("Settings layout, spacing & visual craft invariants", () => {
   });
 
   it("centers lazy Settings loading inside the available page surface", () => {
-    expect(settingsCss).toMatch(/\.set-page\s*\{[\s\S]*?box-sizing:\s*border-box;[\s\S]*?min-height:\s*100%;/);
     expect(settingsCss).toMatch(
-      /\.set-page\s*>\s*\.rm-ka-stack\s*\{[\s\S]*?min-height:\s*100%;[\s\S]*?display:\s*flex;/,
+      /\.set-page\s*\{[\s\S]*?box-sizing:\s*border-box;[\s\S]*?min-height:\s*100%;[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;/,
+    );
+    expect(settingsCss).toMatch(
+      /\.set-page\s*>\s*\.rm-ka-stack\s*\{[\s\S]*?flex:\s*1 1 auto;[\s\S]*?min-height:\s*100%;[\s\S]*?display:\s*flex;/,
     );
     expect(settingsCss).toMatch(
       /\.set-page\s*>\s*\.rm-ka-stack\s*>\s*\.rm-ka-panel\[data-panel-active="true"\]\s*>\s*\.surface-pending\s*\{[\s\S]*?min-height:\s*clamp\(220px,\s*42vh,\s*520px\);/,
