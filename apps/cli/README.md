@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+## Continue a session
+
+Run `ramulus agent compact [agentId] [--instructions <text>]` to compact context. The target defaults to `RAMULUS_AGENT_ID`. A running Agent receives a queued receipt. To continue after compaction, queue one next step with `ramulus agent send <agentId> --mode queue --text "<next step>"`, check both receipts and end the current turn. An idle Agent compacts immediately. To continue in a new session, use `ramulus agent handoff --workspace <workspaceId> --summary "<goal and next step>"` without `--target`.
+
 ## Start with a summary
 
 ```sh

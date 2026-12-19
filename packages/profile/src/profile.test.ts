@@ -1238,6 +1238,15 @@ describe("portable package security & export/import round-trip", () => {
     expect(suiteWithSkillsPkg?.sharedSkills[0]?.domain).toBe("worktree");
   });
 
+  it("routes explicit continuation requests only in writable default sessions with orchestration enabled", () => {
+    const skills = [{ name: "ramulus-orchestration", source: "builtin", description: "Orchestration" }];
+    const options = { scenario: "default" as const, skills };
+    expect(buildL0Bootstrap(options)).toContain("`agent compact` or `agent handoff`");
+    expect(buildL0Bootstrap({ ...options, isReadOnly: true })).not.toContain("agent compact");
+    expect(buildL0Bootstrap({ ...options, scenario: "spec" })).not.toContain("agent compact");
+    expect(buildL0Bootstrap({ ...options, skills: [] })).not.toContain("agent compact");
+  });
+
   it("filters built-in skills and strips matching L0 guidance lines according to builtinSkillsPolicy", () => {
     const partial = resolveAgentAdoption({
       workspaceId: "ws-1",

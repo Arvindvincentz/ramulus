@@ -873,6 +873,30 @@ rl.on("line", (line) => {
     });
   });
 
+  it("binds only the current Agent's CLI environment in Codex thread overrides", async () => {
+    const fx = fixtureEnv("codex", "fake-codex.mjs", { RAMULUS_SPEC_ID: "ambient-spec" });
+    const adapter = createCodexAdapter({ env: fx.env });
+    const binding = {
+      RAMULUS_AGENT_ID: "a-current",
+      RAMULUS_AGENT_TOKEN: "test-session",
+      RAMULUS_HOST_URL: "http://localhost:9999",
+      RAMULUS_CLI_BIN: "/test/ramulus",
+      RAMULUS_WORKSPACE_ID: "w-here",
+    };
+    const session = await adapter.start(
+      startOptions(fx.dir, {
+        env: { ...binding, RAMULUS_OTHER: "private", PROVIDER_KEY: "private" },
+      }),
+    );
+    sessions.push(session);
+    const start = fx.inbound().find((f) => f.method === "thread/start")?.params as { config: Record<string, unknown> };
+    expect(
+      Object.fromEntries(Object.entries(start.config).filter(([key]) => key.startsWith("shell_environment_policy"))),
+    ).toEqual(
+      Object.fromEntries(Object.entries(binding).map(([key, value]) => [`shell_environment_policy.set.${key}`, value])),
+    );
+  });
+
   it("allowlists only the Host Agent Unix socket in Codex ask/auto profiles and relaunches across the full boundary", async () => {
     if (process.platform === "win32") return;
     const fx = fixtureEnv("codex", "fake-codex.mjs");
