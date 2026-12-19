@@ -721,8 +721,8 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
       return (
         <div ref={ctrl.scrollRef}>
           <div ref={ctrl.colRef}>
-            <div className="turn-group">
-              <div className="proc-spotlight" />
+            <div className="tool-wrap">
+              <div className="tool-tail" />
             </div>
           </div>
         </div>
@@ -2130,7 +2130,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(liveEntry).toBeTruthy();
 
     const liveProcEst = estimateUnitHeight({ kind: "single", key: procEntry!.id, entry: procEntry! }, 390);
-    expect(liveProcEst).toBeGreaterThanOrEqual(72);
+    expect(liveProcEst).toBeGreaterThanOrEqual(36 * runningTools.length);
     expect(estimateUnitHeight({ kind: "single", key: "live:t1", entry: liveEntry! }, 390)).toBe(42);
 
     const actions: ThreadActions = {

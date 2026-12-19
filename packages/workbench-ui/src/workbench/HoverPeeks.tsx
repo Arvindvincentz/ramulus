@@ -24,6 +24,7 @@ import { ExecLogo, FileIcon, Icon } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { HoverCardCopyBtn, type HoverCardRenderContext, HoverCardSection, HoverCardShell } from "../ui/HoverCard.tsx";
+import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { writeClipboardText } from "./actions.tsx";
 import { InlineDiff } from "./InlineDiff.tsx";
 import { formatCompactDuration, formatHumanDuration, stateKey, verbKey } from "./labels.ts";
@@ -44,6 +45,7 @@ import { formatImageBytes } from "./rich/image-format.ts";
 import type { SnippetDraftMaterial } from "./SnippetPopover.tsx";
 import type { ThreadActions } from "./Thread.tsx";
 import { ThreadIcon } from "./ThreadIcons.tsx";
+import { useItemDetailHydration } from "./use-item-detail-hydration.ts";
 
 const SPILL_CHUNK_BYTES = 65_536;
 const SPILL_LOAD_ALL_CAP_BYTES = 1024 * 1024;
@@ -102,11 +104,24 @@ function AnsiPre({
   text,
   cls,
   preRef,
+  onOverflow,
 }: {
   text: string;
   cls: string;
   preRef?: React.RefObject<HTMLPreElement | null> | undefined;
+  onOverflow?: (overflow: boolean) => void;
 }) {
+  const content = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = preRef?.current;
+    if (!el || !content.current || !onOverflow || typeof ResizeObserver === "undefined") return;
+    // The text can grow without changing the height of the scroll viewport.
+    const observer = new ResizeObserver(() => onOverflow(el.scrollHeight > el.clientHeight + 1));
+    observer.observe(el);
+    observer.observe(content.current);
+    return () => observer.disconnect();
+  }, [preRef, onOverflow]);
+
   const segments = useMemo(() => {
     if (!hasAnsiCodes(text)) return null;
     const seen = new Map<string, number>();
@@ -118,24 +133,21 @@ function AnsiPre({
     });
   }, [text]);
 
-  if (!segments) {
-    return (
-      <pre ref={preRef} className={cls}>
-        {text}
-      </pre>
-    );
-  }
   return (
     <pre ref={preRef} className={cls}>
-      {segments.map((seg) =>
-        seg.cls ? (
-          <span key={seg.key} className={seg.cls}>
-            {seg.text}
-          </span>
-        ) : (
-          <Fragment key={seg.key}>{seg.text}</Fragment>
-        ),
-      )}
+      <span ref={content} className="hcard-pre-content">
+        {segments
+          ? segments.map((seg) =>
+              seg.cls ? (
+                <span key={seg.key} className={seg.cls}>
+                  {seg.text}
+                </span>
+              ) : (
+                <Fragment key={seg.key}>{seg.text}</Fragment>
+              ),
+            )
+          : text}
+      </span>
     </pre>
   );
 }
@@ -163,7 +175,7 @@ function HighlightedPre({ code, lang, cls }: { code: string; lang: string; cls: 
 
 function lineCountOf(text: string): number {
   if (!text) return 0;
-  let count = 1;
+  let count = text.endsWith("\n") ? 0 : 1;
   for (let i = 0; i < text.length; i++) {
     if (text.charCodeAt(i) === 10) count++;
   }
@@ -190,30 +202,23 @@ function statusMeta(item: ToolCallItem, t: ReturnType<typeof useT>): { label: st
 
 /* ── 1. ToolCall / DiffRow / CodemodeRow Hover Peek ── */
 
-export const ToolCallHoverPeek = memo(function ToolCallHoverPeek({
-  item: initialItem,
-  actions,
-  onExpandInline,
-  ctx,
-}: {
+interface ToolPeekProps {
   item: ToolCallItem;
   actions: ThreadActions;
   onExpandInline?: (() => void) | undefined;
   ctx: HoverCardRenderContext;
-}) {
-  const t = useT();
-  const streamed = useStreamingItem(initialItem, initialItem.status === "running");
-  // Also pick up hydrated item from store after loadItemDetail updates the conversation projection.
-  const storeItem = useHostTree((s) => {
-    const conv = s.conversations[actions.agent.id];
-    const found = conv?.items.find((x) => x.id === initialItem.id);
-    return found?.kind === "tool_call" ? found : null;
-  });
-  const item = initialItem.status === "running" ? streamed : (storeItem ?? streamed);
+}
 
+export const ToolCallHoverPeek = memo(function ToolCallHoverPeek(props: ToolPeekProps) {
+  // Never carry output, copy feedback or scroll offsets across sibling calls.
+  return <ToolPeekBody key={props.item.id} {...props} />;
+});
+
+function ToolPeekBody({ item: initialItem, actions, onExpandInline, ctx }: ToolPeekProps) {
+  const t = useT();
+  const item = useStreamingItem(initialItem, true);
   const [wrap, setWrap] = useState(true);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
+  const [outputOverflows, setOutputOverflows] = useState(false);
   const [fullOut, setFullOut] = useState<{ text: string; offset: number; hasMore: boolean; loading: boolean } | null>(
     null,
   );
@@ -225,31 +230,8 @@ export const ToolCallHoverPeek = memo(function ToolCallHoverPeek({
   const isExec = item.toolKind === "execute";
   const isCodemode = isCodemodeToolCall(item);
 
-  // Lazy-hydrate detailOmitted items on hover.
-  useEffect(() => {
-    if (!item.detailOmitted || running || !actions.loadItemDetail) return;
-    const ac = new AbortController();
-    setDetailLoading(true);
-    setDetailError(null);
-    void actions
-      .loadItemDetail(item.id, ac.signal)
-      .then(() => {
-        if (!ac.signal.aborted) setDetailLoading(false);
-      })
-      .catch((err) => {
-        if (ac.signal.aborted) return;
-        setDetailError(formatUserError(err, t) || t("error.surface"));
-        setDetailLoading(false);
-      });
-    return () => ac.abort();
-  }, [actions, item.detailOmitted, item.id, running, t]);
-
-  // Reset spill buffer if item changes during warm-switch.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset local spill state when item.id switches
-  useEffect(() => {
-    setFullOut(null);
-    setOutError(null);
-  }, [item.id]);
+  const detail = useItemDetailHydration(item.id, Boolean(item.detailOmitted && !running), actions.loadItemDetail);
+  const showLoading = useDelayedPending(detail.pending);
 
   const loadFullOutput = useCallback(async () => {
     if (!actions.readToolOutput || fullOut?.loading) return;
@@ -290,14 +272,18 @@ export const ToolCallHoverPeek = memo(function ToolCallHoverPeek({
   const badgeInfo = statusMeta(item, t);
   const showLoadMore = Boolean(
     !running &&
-      !detailLoading &&
+      !detail.pending &&
       item.outputTruncated &&
       actions.readToolOutput &&
       (fullOut === null || fullOut.hasMore),
   );
 
-  const outputLines = useMemo(() => lineCountOf(renderedOutput), [renderedOutput]);
-  const outputSize = formatImageBytes(item.outputTotalBytes ?? renderedOutput.length);
+  const visibleOutput = codemodeOut?.mainOutput || renderedOutput;
+  const outputLines = useMemo(() => lineCountOf(visibleOutput), [visibleOutput]);
+  const outputSize = useMemo(
+    () => formatImageBytes(item.outputTotalBytes ?? new TextEncoder().encode(renderedOutput).byteLength),
+    [item.outputTotalBytes, renderedOutput],
+  );
 
   const copyPayload = useMemo(() => {
     const parts: string[] = [];
@@ -335,64 +321,58 @@ export const ToolCallHoverPeek = memo(function ToolCallHoverPeek({
       iconTone={failed ? "err" : running ? "run" : undefined}
       title={titleText}
       subtitle={
-        <>
-          <span className="mono">{item.callId}</span>
-          {execInput?.cwd ? (
-            <>
-              <span>·</span>
-              <span className="mono">{execInput.cwd}</span>
-            </>
-          ) : null}
-          {codemodeOut?.wallTimeSec != null ? (
-            <>
-              <span>·</span>
-              <span className="num">{formatWallTimeSec(codemodeOut.wallTimeSec)}</span>
-            </>
-          ) : null}
-        </>
+        execInput?.cwd ? (
+          <span className="mono hcard-cwd" title={execInput.cwd}>
+            {execInput.cwd}
+          </span>
+        ) : codemodeOut?.wallTimeSec != null ? (
+          <span className="num">{formatWallTimeSec(codemodeOut.wallTimeSec)}</span>
+        ) : null
       }
       badge={
-        <span className={`hcard-badge num${badgeInfo.tone ? ` is-${badgeInfo.tone}` : ""}`}>{badgeInfo.label}</span>
+        <span title={item.callId} className={`hcard-badge num${badgeInfo.tone ? ` is-${badgeInfo.tone}` : ""}`}>
+          {badgeInfo.label}
+        </span>
       }
       actions={<HoverCardCopyBtn text={copyPayload} label={t("hover.copyAll")} onCopy={actions.copy} />}
       footer={
-        <>
-          <span className="num">
-            {item.outputTruncated ? t("hover.spilledSize", { bytes: outputSize }) : t("hover.scrollHint")}
-          </span>
-          <span className="hcard-foot-acts">
-            {primaryDiffTarget && !primaryDiffTarget.hostFs ? (
-              <button
-                type="button"
-                className="btn xs ghost"
-                onClick={() => {
-                  ctx.close();
-                  if (primaryDiffTarget.crossWorkspace) {
-                    actions.openDiff(primaryDiffTarget.path, primaryDiffTarget.workspaceId);
-                  } else {
-                    actions.openDiff(primaryDiffTarget.path);
-                  }
-                }}
-              >
-                <Icon name="splitR" cls="xs" />
-                <span>{t("tool.openDiff")}</span>
-              </button>
-            ) : null}
-            {onExpandInline ? (
-              <button
-                type="button"
-                className="btn xs ghost"
-                onClick={() => {
-                  ctx.close();
-                  onExpandInline();
-                }}
-              >
-                <Icon name="down" cls="xs" />
-                <span>{t("hover.expandInline")}</span>
-              </button>
-            ) : null}
-          </span>
-        </>
+        (item.outputTruncated || onExpandInline || (primaryDiffTarget && !primaryDiffTarget.hostFs)) && (
+          <>
+            {item.outputTruncated ? <span className="num">{t("hover.spilledSize", { bytes: outputSize })}</span> : null}
+            <span className="hcard-foot-acts">
+              {primaryDiffTarget && !primaryDiffTarget.hostFs ? (
+                <button
+                  type="button"
+                  className="btn xs ghost"
+                  onClick={() => {
+                    ctx.close();
+                    if (primaryDiffTarget.crossWorkspace) {
+                      actions.openDiff(primaryDiffTarget.path, primaryDiffTarget.workspaceId);
+                    } else {
+                      actions.openDiff(primaryDiffTarget.path);
+                    }
+                  }}
+                >
+                  <Icon name="splitR" cls="xs" />
+                  <span>{t("tool.openDiff")}</span>
+                </button>
+              ) : null}
+              {onExpandInline ? (
+                <button
+                  type="button"
+                  className="btn xs ghost"
+                  onClick={() => {
+                    ctx.close();
+                    onExpandInline();
+                  }}
+                >
+                  <Icon name="down" cls="xs" />
+                  <span>{t("hover.expandInline")}</span>
+                </button>
+              ) : null}
+            </span>
+          </>
+        )
       }
     >
       {item.locations.length > 0 ? (
@@ -439,27 +419,11 @@ export const ToolCallHoverPeek = memo(function ToolCallHoverPeek({
         </div>
       ) : null}
 
-      {detailLoading ? (
-        <div className="hcard-loading" role="status">
-          <span className="spin" />
-          <span>{t("thread.loadingOutput")}</span>
-        </div>
-      ) : detailError ? (
-        <div className="hcard-loading" role="alert">
-          <Icon name="info" cls="xs" />
-          <span>{detailError}</span>
-        </div>
-      ) : null}
-
-      {/* Execute: complete multiline shell command */}
       {execInput?.command ? (
-        <HoverCardSection
-          title={t("hover.sectionCommand")}
-          meta={execInput.cwd ?? undefined}
-          actions={<HoverCardCopyBtn text={execInput.command} label={t("hover.copyInput")} onCopy={actions.copy} />}
-        >
-          <pre className={`hcard-pre is-cmd${wrap ? "" : " is-nowrap"}`}>{`$ ${execInput.command}`}</pre>
-        </HoverCardSection>
+        <div className="hcard-sec hcard-command">
+          <HighlightedPre code={execInput.command} lang="shell" cls="hcard-pre is-cmd" />
+          <HoverCardCopyBtn text={execInput.command} label={t("hover.copyInput")} onCopy={actions.copy} />
+        </div>
       ) : null}
       {execInput?.extraJson ? (
         <HoverCardSection
@@ -528,7 +492,7 @@ export const ToolCallHoverPeek = memo(function ToolCallHoverPeek({
       ) : null}
 
       {/* Historical snapshot diffs of this specific tool call */}
-      {item.diffs.length > 0 && !detailLoading ? (
+      {item.diffs.length > 0 && !detail.pending ? (
         <HoverCardSection title={t("hover.sectionDiff")} meta={item.diffs.map((d) => d.path).join(", ")}>
           <div className="hcard-diff">
             <InlineDiff
@@ -558,21 +522,37 @@ export const ToolCallHoverPeek = memo(function ToolCallHoverPeek({
         </HoverCardSection>
       ) : null}
 
+      {showLoading && !renderedOutput ? (
+        <div className="hcard-loading" role="status">
+          <span className="spin" />
+          <span>{t("thread.loadingOutput")}</span>
+        </div>
+      ) : detail.error ? (
+        <div className="hcard-loading" role="alert">
+          <Icon name="info" cls="xs" />
+          <span>{detail.error}</span>
+          <button type="button" className="btn xs ghost" onClick={detail.retry}>
+            {t("common.retry")}
+          </button>
+        </div>
+      ) : null}
+
       {/* Full Output section */}
       {renderedOutput ? (
         <HoverCardSection
           title={t("recovery.toolOutput")}
-          meta={`${outputLines} L · ${outputSize}`}
+          meta={`${t("tool.codemode.lines", { n: outputLines })} · ${outputSize}`}
           actions={
             <>
               <button
                 type="button"
                 className={`hcard-sec-btn${wrap ? " is-active" : ""}`}
+                aria-pressed={wrap}
                 onClick={() => setWrap((v) => !v)}
               >
                 {t("hover.wrap")}
               </button>
-              {outputLines > 10 ? (
+              {outputOverflows ? (
                 <button type="button" className="hcard-sec-btn" onClick={jumpToBottom}>
                   {t("hover.jumpTail")}
                 </button>
@@ -583,8 +563,9 @@ export const ToolCallHoverPeek = memo(function ToolCallHoverPeek({
         >
           <AnsiPre
             preRef={outRef}
-            text={isCodemode && codemodeOut?.mainOutput ? codemodeOut.mainOutput : renderedOutput}
-            cls={`hcard-pre${!execInput && !formattedJsonInput && item.diffs.length === 0 ? " is-tall" : ""}${wrap ? "" : " is-nowrap"}`}
+            onOverflow={setOutputOverflows}
+            text={visibleOutput}
+            cls={`hcard-pre hcard-output${!execInput && !formattedJsonInput && item.diffs.length === 0 ? " is-tall" : ""}${wrap ? "" : " is-nowrap"}`}
           />
           {showLoadMore ? (
             <div className="tool-out-more" style={{ padding: "6px 8px" }}>
@@ -599,18 +580,18 @@ export const ToolCallHoverPeek = memo(function ToolCallHoverPeek({
                 {fullOut?.loading
                   ? t("thread.loadingOutput")
                   : t("thread.loadMoreOutput", {
-                      bytes: formatImageBytes(item.outputTotalBytes ?? item.output.length),
+                      bytes: outputSize,
                     })}
               </button>
             </div>
           ) : null}
         </HoverCardSection>
-      ) : !detailLoading && !execInput && !formattedJsonInput && item.diffs.length === 0 ? (
+      ) : !detail.pending && !detail.error && !execInput && !formattedJsonInput && item.diffs.length === 0 ? (
         <div className="hcard-empty">{t("recovery.noOutput")}</div>
       ) : null}
     </HoverCardShell>
   );
-});
+}
 
 /* ── 2. Live Running Strip Hover Peek ── */
 

@@ -2301,7 +2301,7 @@ button.compact-pill:active {
   }
 }
 
-/* ── Unified 2-Level Process Group (`Worked for ...` / live spotlight) ── */
+/* ── Unified 2-Level Process Group (`Worked for ...` / active timeline) ── */
 .turn-group {
   margin-bottom: 12px;
   contain: layout style;
@@ -2380,24 +2380,8 @@ button.compact-pill:active {
 .work-head .chv {
   opacity: 0.56;
 }
-.proc-spotlight {
-  min-width: 0;
-  max-width: 100%;
-  margin: 2px 0 6px 7px;
-  padding: 2px 0 2px 15px;
-  border-left: 1px solid color-mix(in oklab, var(--status-running) 30%, var(--hairline));
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-/* Share the three-line preview budget across parallel steps. Expanded output
-   remains available on each step, including while its siblings finish. */
-.proc-spotlight:has(> :nth-child(2)) :is(.tool-tail, .think-peek-lines) {
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-.proc-spotlight:has(> :nth-child(2)) :is(.tool-tail, .think-peek-lines) > :not(:last-child) {
-  display: none;
+.tool-artifacts .inline-img-tile.in-gallery > img {
+  object-fit: contain;
 }
 .proc-body {
   min-width: 0;
@@ -3649,7 +3633,7 @@ button.compact-pill:active {
 /* Living execution stage: persistent orbital presence mark, gentle icon crossfade,
    quiet activity ticker, silk-soft luminance sweep and smooth log-tail disclosure.
    Offset -4.5px so the 24px halo/beacon centers on the same 7.5px spine as `.act-ico`,
-   `.act-body`, `.proc-body`, `.proc-spotlight`, `.think-peek` and `.activity-stack` connectors.
+   `.act-body`, `.proc-body`, `.think-peek` and `.activity-stack` connectors.
    Under reduced motion, loops pause while keeping crisp static/color state feedback. */
 .live-mark {
   position: relative;
@@ -8378,9 +8362,6 @@ button.fv-wt-pill:active {
   }
   .m {
     margin-bottom: 14px;
-  }
-  .proc-spotlight {
-    margin-bottom: 2px;
   }
   .m.user {
     margin-top: 18px;

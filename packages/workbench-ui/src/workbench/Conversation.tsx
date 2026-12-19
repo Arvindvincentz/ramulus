@@ -4999,7 +4999,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         ) : (
           readNotice
         )}
-        <div className="scroll" ref={scrollRef} data-pin={pinned && !conv?.hasNewer ? "latest" : "reading"}>
+        <div
+          className="scroll"
+          ref={scrollRef}
+          data-auto-scroll={(pinned && !conv?.hasNewer) || undefined}
+          data-pin={pinned && !conv?.hasNewer ? "latest" : "reading"}
+        >
           <div
             className="col"
             ref={colRef}

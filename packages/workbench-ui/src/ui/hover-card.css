@@ -392,6 +392,64 @@
   color: var(--status-error);
 }
 
+/* Keep command, location and output visually distinct without repeating the header. */
+.hcard-pre-content {
+  display: block;
+}
+.hcard-cwd {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+.hcard-command {
+  flex-direction: row;
+  align-items: flex-start;
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--surface));
+}
+.hcard-command > .ibtn {
+  flex: none;
+  margin: 5px 6px 0 0;
+}
+.hcard-command .hcard-pre {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 9px 6px 9px 28px;
+  tab-size: 2;
+}
+.hcard-command .hcard-pre::before {
+  content: "$";
+  position: absolute;
+  left: 10px;
+  color: var(--brand-accent);
+  user-select: none;
+}
+.hcard .hcard-command .hcard-pre {
+  max-height: min(168px, 21dvh);
+}
+.hcard .hcard-sec:has(> .hcard-output) {
+  flex-shrink: 1;
+  min-height: 68px;
+}
+.hcard .hcard-sec:has(> .hcard-output + .tool-out-more) {
+  flex-shrink: 0;
+}
+.hcard-sec:has(> .hcard-output) > .hcard-sec-head {
+  flex: none;
+  flex-wrap: wrap;
+  padding-block: 4px;
+}
+.hcard .hcard-output {
+  max-height: 36dvh;
+  tab-size: 4;
+}
+.hcard-command .hcard-pre,
+.hcard-output {
+  font-size: var(--text-meta);
+  overscroll-behavior: auto;
+}
+
 /* Line-numbered code preview (for @file chips & snippet peeks) */
 .hcard-code-lines {
   padding: 6px 0;

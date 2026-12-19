@@ -1,6 +1,6 @@
 // Conversation entries: user · prose · think · tool · process · plan · approval · question · fail · note ·
 // unknownTurn · live — a unified 2-level model where contiguous reasoning/tool runs of 2+ steps share one
-// chronological ProcessGroup (compact live spotlight → settled summary, 1-click flat timeline) with bespoke icons.
+// chronological ProcessGroup, expanded for live work and folded when opening history.
 
 import {
   type Agent,
@@ -95,6 +95,7 @@ import {
 } from "./model/file-navigation.ts";
 import { PlanChecklist } from "./PlanDock.tsx";
 import { hasRichUserMarkdown, UserMessageContent } from "./UserMessageContent.tsx";
+import { useItemDetailHydration } from "./use-item-detail-hydration.ts";
 import { useMessageTap } from "./use-message-tap.ts";
 
 const orchestrationCardsMod = lazyModule(() => import("./OrchestrationCards.tsx"));
@@ -1210,66 +1211,6 @@ function groupDiffsByPath(diffs: readonly FileDiff[]): { path: string; primary: 
   return ordered;
 }
 
-function useItemDetailHydration(
-  itemId: string,
-  needsDetail: boolean,
-  loadItemDetail?: (itemId: string, signal?: AbortSignal) => Promise<void>,
-) {
-  const t = useT();
-  const hidden = useTabHidden();
-  const [loading, setLoading] = useState(false);
-  const [settled, setSettled] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [retrySeq, setRetrySeq] = useState(0);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset hydration status when item changes
-  useEffect(() => {
-    setLoading(false);
-    setSettled(false);
-    setError(null);
-  }, [itemId]);
-
-  const hasLoader = Boolean(loadItemDetail);
-  const loadItemDetailRef = useRef(loadItemDetail);
-  loadItemDetailRef.current = loadItemDetail;
-  const tRef = useRef(t);
-  tRef.current = t;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: retrySeq intentionally retriggers on-demand item hydration
-  useEffect(() => {
-    if (!needsDetail || !hasLoader || hidden) {
-      setLoading(false);
-      setSettled(false);
-      setError(null);
-      return;
-    }
-    const loader = loadItemDetailRef.current;
-    if (!loader) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setSettled(false);
-    setError(null);
-    void loader(itemId, controller.signal)
-      .then(() => {
-        if (controller.signal.aborted) return;
-        setLoading(false);
-        setSettled(true);
-      })
-      .catch((err) => {
-        if (controller.signal.aborted) return;
-        const msg = formatUserError(err, tRef.current);
-        setError(msg || tRef.current("error.surface"));
-        setLoading(false);
-        setSettled(true);
-      });
-    return () => controller.abort();
-  }, [hasLoader, hidden, itemId, needsDetail, retrySeq]);
-
-  const retry = useCallback(() => setRetrySeq((n) => n + 1), []);
-  const pending = Boolean(needsDetail && loadItemDetail && !error && (loading || !settled));
-  return { pending, error, retry };
-}
-
 function ItemDetailHydrationBar({
   pending,
   error,
@@ -2081,15 +2022,6 @@ const ThinkBody = memo(function ThinkBody({
   );
 });
 
-/**
- * Unified 2-level process group for any contiguous run of 2+ reasoning/tool steps.
- * - While active: renders a calm categorized summary header + compact live spotlight of the active
- *   frontier step(s) (zero redundant wrapper for single tools, zero 30-row tower).
- * - On click: expands directly into the flat chronological timeline of Think / ToolRow / DiffRow
- *   steps (maximum 2 clicks to any output/diff/reasoning; zero second-level StepCluster nesting).
- * - On settle: replace the automatic preview in the same layout pass as the incoming reply.
- *   Keep the timeline open if the reader expanded a step inside the preview.
- */
 function ProcessGroup({
   e,
   actions,
@@ -2105,53 +2037,11 @@ function ProcessGroup({
   findState?: "active" | "match" | undefined;
   autoExpandKey?: string | null | undefined;
 }) {
-  const api = useShell();
   const t = useT();
-  const [storedOpen, setStoredOpen] = useThreadOpenState(actions.agent.id, e.id);
-  const [suppressedKey, setSuppressedKey] = useState<string | null>(null);
-  const [keepOpenOnSettle, setKeepOpenOnSettle] = useState(false);
-  const prevActiveRef = useRef(e.active);
-
-  // If the user opened any step inside the live spotlight and the segment settles, keep this group
-  // open so the tool output, diff, or reasoning they are reading never slams shut in their face.
-  if (prevActiveRef.current && !e.active) {
-    prevActiveRef.current = false;
-    if (storedOpen === undefined && !keepOpenOnSettle) {
-      const openMap = api.ui.getState().open;
-      const prefix = `thread:${actions.agent.id}:`;
-      const hasOpenChild = e.steps.some((step) => {
-        if (step.k === "think") return openMap[`${prefix}think:${step.id}`] === true;
-        if (step.k === "plan") return false;
-        if (openMap[`${prefix}tool:${step.id}`] === true) return true;
-        if (step.item.diffs.length > 0) {
-          const diffPrefix = `${prefix}diff:${step.id}:`;
-          return Object.keys(openMap).some((k) => k.startsWith(diffPrefix) && openMap[k] === true);
-        }
-        return false;
-      });
-      if (hasOpenChild) setKeepOpenOnSettle(true);
-    }
-  } else {
-    prevActiveRef.current = e.active;
-  }
-
-  const effectiveKey = autoExpandKey ?? null;
-  const autoOpen = effectiveKey !== null && suppressedKey !== effectiveKey;
-  const baseOpen = storedOpen !== undefined ? storedOpen : keepOpenOnSettle;
-  const open = baseOpen || autoOpen;
-  const explicitlyCollapsed = storedOpen === false && !autoOpen;
-  const showSpotlight = e.active && !open && !explicitlyCollapsed;
-
-  const toggle = useCallback(() => {
-    if (autoOpen && !baseOpen) {
-      setSuppressedKey(effectiveKey);
-      return;
-    }
-    if (suppressedKey !== null) setSuppressedKey(null);
-    const next = !open;
-    if (!next && keepOpenOnSettle) setKeepOpenOnSettle(false);
-    setStoredOpen(next);
-  }, [autoOpen, baseOpen, effectiveKey, keepOpenOnSettle, open, setStoredOpen, suppressedKey]);
+  // A batch can first appear between calls. Keep its initial disclosure through
+  // idle gaps and the following reply so completed steps and images stay in place.
+  const initiallyActive = useRef(e.active).current;
+  const [open, toggle] = useFindAwareOpen(actions.agent.id, e.id, initiallyActive, autoExpandKey);
 
   // Track which step IDs existed on first sight so newly spawned steps glide in once,
   // then retire into `seenSteps` so virtualizer remounts never replay entrance animations.
@@ -2179,16 +2069,6 @@ function ProcessGroup({
     }, 320);
     return () => clearTimeout(timer);
   }, [seenSteps, unseenStepIds]);
-
-  const spotlightSteps = useMemo(() => {
-    if (!showSpotlight) return [];
-    const running = e.steps.filter(
-      (s) => (s.k === "tool" && s.item.status === "running") || (s.k === "think" && s.item.streaming),
-    );
-    if (running.length > 0) return running.slice(-3);
-    const last = e.steps[e.steps.length - 1];
-    return last ? [last] : [];
-  }, [e.steps, showSpotlight]);
 
   const archivedPlan = useMemo(() => {
     for (let i = e.steps.length - 1; i >= 0; i--) {
@@ -2276,7 +2156,7 @@ function ProcessGroup({
           )}
         </span>
         <span className="work-dur" title={primaryTitle}>
-          <ActivityLabel active={e.live && !showSpotlight}>{primaryTitle}</ActivityLabel>
+          <ActivityLabel active={e.live && !open}>{primaryTitle}</ActivityLabel>
         </span>
         {secondaryDigest ? (
           <span className="work-digest ell" title={secondaryDigest}>
@@ -2288,9 +2168,6 @@ function ProcessGroup({
           <Icon name="chev" cls="chv xs" />
         </span>
       </button>
-      {spotlightSteps.length > 0 ? (
-        <div className="proc-spotlight">{spotlightSteps.map((step) => renderStep(step, !seenSteps.has(step.id)))}</div>
-      ) : null}
       <Collapsible open={open} className="act-collapse">
         <div className="act-body proc-body">
           {e.steps.map((step) => renderStep(step, e.active && !seenSteps.has(step.id)))}
@@ -4345,7 +4222,7 @@ export function estimateUnitHeight(unit: ThreadUnit, containerWidth = DEFAULT_VI
       return Math.min(1400, Math.max(60, 28 + estLines * 25 + fenceBoost + tableBoost + (unit.entry.foot ? 28 : 0)));
     }
     case "process":
-      return unit.entry.active ? (narrow ? 96 : 82) : 44;
+      return unit.entry.active ? 44 + unit.entry.steps.length * (narrow ? 36 : 30) : 44;
     case "tool":
       return narrow ? 44 : 38;
     case "live":

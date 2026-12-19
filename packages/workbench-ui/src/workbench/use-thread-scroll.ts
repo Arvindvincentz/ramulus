@@ -58,7 +58,7 @@ function updatePreviewSpace(
   if (reset || (!following && !preview.space) || preview.height - height > preview.limit + 1) {
     preview.height = 0;
   } else if (height >= preview.height) {
-    const auto = following && column.querySelector<HTMLElement>(".proc-spotlight, .tool-tail, .think-peek");
+    const auto = following && column.querySelector<HTMLElement>(".tool-tail, .think-peek");
     // A manual close can briefly render the full output and its preview together.
     const closing = auto
       ? column.querySelector<HTMLElement>(':is(.tool-out-collapse, .act-collapse)[data-open="false"]')

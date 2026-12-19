@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import DOMPurify from "dompurify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
+import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import { lexMarkdownBlocks, Markdown, morphStreamingTree, renderMarkdown } from "../markdown.tsx";
 import { WorkspaceFileLookupContext } from "../model/workspace-files.ts";
@@ -1115,7 +1116,14 @@ describe("Conversation stream surface", () => {
       });
       return (
         <ShellContext.Provider value={api}>
-          <ThreadView entries={buildEntries([currentTurn], items)} actions={actions} meta={meta} freshIds={new Set()} />
+          <HostProvider store={store}>
+            <ThreadView
+              entries={buildEntries([currentTurn], items)}
+              actions={actions}
+              meta={meta}
+              freshIds={new Set()}
+            />
+          </HostProvider>
         </ShellContext.Provider>
       );
     }
@@ -1153,8 +1161,8 @@ describe("Conversation stream surface", () => {
       const reasoningRow = container.querySelector('[data-find-entry="r1"]');
       expect(reasoningRow).toBeTruthy();
       renderItems(toolItems);
-      // Once r1 + tc1 form a 2-step live ProcessGroup, the active running tool renders inside the compact spotlight.
-      const toolRow = container.querySelector('.proc-spotlight .tool-wrap[data-find-entry="tc1"]');
+      // The group opens as soon as the running tool joins the reasoning step.
+      const toolRow = container.querySelector('.proc-body .tool-wrap[data-find-entry="tc1"]');
       expect(toolRow).toBeTruthy();
       // The settled phase holds briefly instead of flipping on every raw activity change.
       expect(container.querySelector(".live-ti-swap .ti-think")).toBeTruthy();
@@ -1168,13 +1176,13 @@ describe("Conversation stream surface", () => {
       expect(container.querySelector(".live-ti-swap .ti-read")).toBeTruthy();
       expect(toolRow?.querySelectorAll(".ti-read.is-live > .ti-layer > svg")).toHaveLength(4);
       expect(toolRow?.querySelectorAll(".shine")).toHaveLength(1);
-      // Duplicate tool title in `.live-detail` is suppressed because tc1 is already shown in spotlight above.
+      // Duplicate tool title in `.live-detail` is suppressed because tc1 is already shown in the timeline above.
       expect(container.querySelector(".live .live-detail")).toBeNull();
 
-      // A short idle gap between steps keeps the last concrete step mounted in spotlight without flickering.
+      // A short idle gap between steps keeps the last concrete step mounted without flickering.
       const idleItems = toolItems.map((it) => (it.kind === "tool_call" ? { ...it, status: "completed" as const } : it));
       renderItems(idleItems);
-      expect(container.querySelector('.proc-spotlight .tool-wrap[data-find-entry="tc1"]')).toBe(toolRow);
+      expect(container.querySelector('.proc-body .tool-wrap[data-find-entry="tc1"]')).toBe(toolRow);
       expect(toolRow?.querySelectorAll(".ti-read > svg")).toHaveLength(1);
       expect(toolRow?.querySelector(".ti-read.is-live")).toBeNull();
       expect(toolRow?.querySelector(".shine")).toBeNull();
@@ -1206,10 +1214,10 @@ describe("Conversation stream surface", () => {
         text: "Ready to review.",
         streaming: true,
       };
-      // The first line replaces the automatic preview in the same layout pass.
+      // The first reply line leaves the timeline intact.
       renderItems([...idleItems, reply]);
       expect(container.querySelector('[data-msg-entry-id="reply"]')).toBeTruthy();
-      expect(container.querySelector(".proc-spotlight")).toBeNull();
+      expect(container.querySelector('.proc-body [data-find-entry="tc1"]')).toBe(toolRow);
       renderItems(idleItems);
       const runningTool = toolItems.find((it) => it.kind === "tool_call");
       if (!runningTool) throw new Error("Expected running tool");
@@ -1222,17 +1230,41 @@ describe("Conversation stream surface", () => {
         output: "indexing",
       };
       renderItems([...idleItems, secondCall]);
-      // Spotlight shifts cleanly to the newly running tool tc2 while the group stays compact.
-      expect(container.querySelector('.proc-spotlight .tool-wrap[data-find-entry="tc2"]')).toBeTruthy();
+      // The just-finished call stays beside the newly running one.
+      expect(container.querySelector('.proc-body .tool-wrap[data-find-entry="tc1"]')).toBeTruthy();
+      expect(container.querySelector('.proc-body .tool-wrap[data-find-entry="tc2"]')).toBeTruthy();
       expect(container.querySelector(".tool-tail")).toBeNull();
       act(() => vi.advanceTimersByTime(LIVE_MIN_DWELL_MS + 50));
       expect(container.querySelector(".tool-tail")?.textContent).toBe("indexing");
       renderItems([...idleItems, { ...secondCall, status: "completed" }]);
       expect(container.querySelector(".tool-tail")).toBeNull();
       renderItems([...idleItems, secondCall]);
+      // Later calls must not evict earlier images or hide finished steps behind the running command.
+      const photos = ["before.png", "during.png", "after.png"].map((file, n) => ({
+        ...runningTool,
+        id: file,
+        callId: file,
+        title: file,
+        order: 4 + n,
+        status: "completed" as const,
+        locations: [{ path: file, line: null }],
+      }));
+      renderItems([...idleItems, secondCall, ...photos]);
+      const timeline = container.querySelector(".proc-body")!;
+      const galleries = timeline.querySelectorAll(".tool-artifacts .img-gallery");
+      expect(galleries).toHaveLength(photos.length);
+      const finished = [...idleItems, { ...secondCall, status: "completed" as const }, ...photos];
+      renderItems([...finished, { ...reply, order: 7 }]);
+      expect(timeline.querySelector('[data-find-entry="tc1"]')).toBe(toolRow);
+      expect(container.querySelector(".proc-body .img-gallery")).toBe(galleries[0]);
+      renderItems([...idleItems, secondCall]);
       const header = container.querySelector<HTMLButtonElement>(".turn-group > .work-head");
       if (!header) throw new Error("Expected process group header");
-      // First click expands full flat timeline; second click explicitly collapses (hiding spotlight too).
+      expect(header.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.click(header);
+      expect(header.getAttribute("aria-expanded")).toBe("false");
+      act(() => vi.advanceTimersByTime(350));
+      expect(container.querySelector(".proc-body")).toBeNull();
       fireEvent.click(header);
       expect(header.getAttribute("aria-expanded")).toBe("true");
       expect(container.querySelector('.proc-body .tool-wrap[data-find-entry="tc1"]')).toBeTruthy();
@@ -1306,10 +1338,6 @@ describe("Conversation stream surface", () => {
     const procBodyBlock = threadCss.match(/\.proc-body\s*\{[^}]+\}/)?.[0] ?? "";
     expect(procBodyBlock).toMatch(/margin:\s*2px 0 6px 7px;/);
     expect(procBodyBlock).toMatch(/padding-left:\s*15px;/);
-
-    const procSpotlightBlock = threadCss.match(/\.proc-spotlight\s*\{[^}]+\}/)?.[0] ?? "";
-    expect(procSpotlightBlock).toMatch(/margin:\s*2px 0 6px 7px;/);
-    expect(procSpotlightBlock).toMatch(/padding:\s*2px 0 2px 15px;/);
 
     const collapsibleBlock = threadCss.match(/\.collapsible\s*\{[^}]+\}/)?.[0] ?? "";
     expect(collapsibleBlock).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
@@ -2665,13 +2693,19 @@ describe("Conversation stream surface", () => {
     expect(foldHead.querySelector(".work-diff .p")?.textContent).toBe("+3");
     expect(container.querySelector(".proc-body .think-wrap")).toBeTruthy();
 
-    // Running turn with reasoning + tools uses the same unified ProcessGroup with a compact live spotlight.
+    // The running group opens independently from the history group.
     const liveProcHead = container.querySelector<HTMLButtonElement>('.turn-group[data-active="true"] > .work-head')!;
-    expect(liveProcHead.getAttribute("aria-expanded")).toBe("false");
+    expect(liveProcHead.getAttribute("aria-expanded")).toBe("true");
     expect(liveProcHead.textContent).toContain("Edited 1 file");
     expect(liveProcHead.textContent).toContain("Ran 1 command");
-    // Spotlight surfaces the active running tool; clicking the header expands the full flat timeline including earlier edits.
-    expect(container.querySelector('.proc-spotlight [data-find-entry="tc-run-exec"]')).toBeTruthy();
+    expect(
+      container.querySelector('.turn-group[data-active="true"] .proc-body [data-find-entry="tc-run-edit"]'),
+    ).toBeTruthy();
+    expect(
+      container.querySelector('.turn-group[data-active="true"] .proc-body [data-find-entry="tc-run-exec"]'),
+    ).toBeTruthy();
+    fireEvent.click(liveProcHead);
+    expect(liveProcHead.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(liveProcHead);
     expect(liveProcHead.getAttribute("aria-expanded")).toBe("true");
     expect(container.querySelector('.proc-body [data-find-entry="tc-run-edit"]')).toBeTruthy();
@@ -2685,7 +2719,7 @@ describe("Conversation stream surface", () => {
     client.dispose();
   });
 
-  it("preserves user-opened spotlight step on settle and renders failed tool diffs with both error output and InlineDiff", () => {
+  it("preserves user-opened tool details on settle and renders failed tool diffs with both error output and InlineDiff", () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client);
     const ui = createUiStore(null);
@@ -2809,7 +2843,7 @@ describe("Conversation stream surface", () => {
     );
 
     // Failed tool with diffs renders as a failed ToolRow (not swallowed by standalone DiffRow) and opens both error output and InlineDiff.
-    const failedBtn = container.querySelector<HTMLButtonElement>('.proc-spotlight .tool[data-status="failed"]')!;
+    const failedBtn = container.querySelector<HTMLButtonElement>('.proc-body .tool[data-status="failed"]')!;
     expect(failedBtn).toBeTruthy();
     expect(failedBtn.querySelector(".tm.bad")?.textContent).toBe("exit 1");
     fireEvent.click(failedBtn);
