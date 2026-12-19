@@ -207,6 +207,7 @@ const normalizedColorCache = new Map<string, string>();
 export function resolveXtermColor(raw: string, fallback: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
+  if (trimmed.toLowerCase() === "transparent") return "rgba(0, 0, 0, 0)";
   if (SAFE_XTERM_COLOR_RE.test(trimmed)) return trimmed;
   const cached = normalizedColorCache.get(trimmed);
   if (cached) return cached;
@@ -260,7 +261,7 @@ export function resolveXtermColor(raw: string, fallback: string): string {
 export function buildTerminalTheme(
   appearance: "light" | "dark",
   readVar: (name: string, fallback: string) => string,
-  backgroundToken = "--inset",
+  backgroundToken = "--terminal-fill",
 ): ITheme {
   const dark = appearance === "dark";
   const bgFallback = dark ? "#121316" : "#f4f4f6";
