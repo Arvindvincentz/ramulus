@@ -127,6 +127,9 @@ class FakeIpcClient extends EventEmitter {
   frameSeq = 100;
   advanceFrameEachCall = true;
   readonly rpcCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  notify(method: string, params: Record<string, unknown> = {}) {
+    this.rpcCalls.push({ method, params });
+  }
   readonly overlayUpserts: unknown[] = [];
   readonly overlayClears: unknown[] = [];
 

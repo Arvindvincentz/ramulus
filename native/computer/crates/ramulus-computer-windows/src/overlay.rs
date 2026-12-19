@@ -258,6 +258,14 @@ pub fn init(cfg: CursorConfig) {
         |event: ramulus_computer_core::cursor_events::CursorEvent| {
             use ramulus_computer_core::cursor_events::{CursorEvent, CursorEventPhase};
             let (session, cmd) = match event {
+                CursorEvent::Presentation { session, settings } => (session, OverlayCommand::SetTaskCursor(settings)),
+                CursorEvent::Control { session, active } => {
+                    return if active {
+                        revive_cursor(session)
+                    } else {
+                        remove_cursor(session)
+                    };
+                }
                 CursorEvent::SetSessionLabel { session, label } => (session, OverlayCommand::SetSessionLabel(label)),
                 CursorEvent::Action {
                     session,

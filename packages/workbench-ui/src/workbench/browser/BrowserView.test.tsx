@@ -1,4 +1,5 @@
-import { type BrowserVideoPlayback, createHostStore } from "@ramulus/client";
+import { type BrowserVideoPlayback, createHostDirectoryStore, createHostStore } from "@ramulus/client";
+import { type BrowserCursorEvent, BrowserSession, buildBrowserActScript } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef, Profiler } from "react";
@@ -11,6 +12,7 @@ import { ShellContext } from "../../shell/context.ts";
 import { createUiStore, UiContext } from "../../state/ui-store.ts";
 import { Workbench } from "../../Workbench.tsx";
 import { BrowserView } from "../lazy-surfaces.ts";
+import { BrowserAgentCursor } from "./BrowserAgentCursor.tsx";
 import { BrowserRemoteCanvas } from "./BrowserRemoteCanvas.tsx";
 import { BrowserSurface } from "./BrowserSurface.tsx";
 import { BrowserToolbar } from "./BrowserToolbar.tsx";
@@ -60,6 +62,124 @@ function makeMockAdapter(): WorkbenchBrowserAdapter {
 }
 
 describe("BrowserView end-to-end interactions", () => {
+  it.each([true, false])("binds only a local Desktop guest to the raw session ID (local=%s)", async (local) => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const session = await client.browser!.openSession({
+      workspaceId: (await client.snapshot()).workspaces[0]!.id,
+      name: "Review orders",
+      url: "https://example.com/orders",
+    });
+    const store = createHostDirectoryStore(client, () => fetch);
+    store.isLocalResource = () => local;
+    const bindSession = vi.fn(async () => {});
+    const browser = { ...makeMockAdapter(), nativeWebview: true, bindSession };
+    const { container } = render(
+      <Workbench store={store} platform={{ ...webPlatform(), browser }} storageKey={null} />,
+    );
+    try {
+      fireEvent.keyDown(await screen.findByRole("treeitem", { name: "Review orders" }), { key: "Enter" });
+      await act(async () => BrowserView.preload());
+      if (!local) {
+        await waitFor(() => expect(container.querySelector(".wbb-remote-frame")).toBeTruthy());
+        expect(container.querySelector(".wbb-webview")).toBeNull();
+        expect(bindSession).not.toHaveBeenCalled();
+        return;
+      }
+      await waitFor(() => expect(container.querySelector(".wbb-webview")).toBeTruthy());
+      const view = container.querySelector(".wbb-webview")!;
+      Object.assign(view, {
+        getWebContentsId: () => 17,
+        canGoBack: () => false,
+        canGoForward: () => false,
+        setZoomFactor: vi.fn(),
+      });
+      fireEvent(view, new Event("dom-ready"));
+      await waitFor(() => expect(bindSession).toHaveBeenCalledWith(17, session.id));
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("captures the visible part of a target before a click detaches it without adding DOM nodes", () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    button.getBoundingClientRect = () => new DOMRect(-20, 20, 100, 40);
+    button.onclick = () => button.remove();
+    button.id = "cursor-probe";
+    const script = buildBrowserActScript({ selector: "#cursor-probe", op: "click" });
+    const result = new Function(`return ${script}`)();
+    expect(button.isConnected).toBe(false);
+    expect(result.cursor).toEqual({ nx: 40 / innerWidth, ny: 40 / innerHeight });
+    expect(document.querySelector(".wbb-agent-cursor")).toBeNull();
+  });
+
+  it("renders only the controlling lease, follows a new target and retires on timeout and takeover", async () => {
+    const store = createHostStore(createFixtureClient({ script: false, latencyMs: 0 }));
+    store.start();
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    const session = BrowserSession.parse({
+      id: "bs-test",
+      workspaceId: null,
+      agentId: null,
+      createdAt: 1,
+      updatedAt: 1,
+      lastActivityAt: 1,
+      state: "agent_acting",
+      controller: { kind: "agent", actorId: "a-1", leaseId: "bl-test", expiresAt: Date.now() + 60_000 },
+    });
+    let emit: (event: BrowserCursorEvent) => void = () => {};
+    store.subscribeBrowserCursor = (sessionId, listener) => {
+      expect(sessionId).toBe(session.id);
+      emit = listener;
+      return () => {};
+    };
+    const i18n = createI18n("en");
+    const view = (current: BrowserSession) => (
+      <I18nProvider i18n={i18n}>
+        <HostProvider store={store}>
+          <BrowserAgentCursor session={current} />
+        </HostProvider>
+      </I18nProvider>
+    );
+    const event: BrowserCursorEvent = {
+      type: "browser.cursor",
+      sessionId: session.id,
+      leaseId: "bl-test",
+      action: "click",
+      label: "检查登录页",
+      nx: 0.8,
+      ny: 0.95,
+    };
+    vi.useFakeTimers();
+    try {
+      const { container, rerender } = render(view(session));
+      act(() => emit({ ...event, leaseId: "wrong" }));
+      expect(container.textContent).toBe("");
+      act(() => emit(event));
+      expect(container.querySelector(".comp-agent-badge.is-left.is-above")?.textContent).toBe(event.label);
+      expect(container.querySelector(".wbb-agent-click")).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(14_000);
+      });
+      act(() => emit({ ...event, action: "type", nx: 0.15 }));
+      act(() => {
+        vi.advanceTimersByTime(20_000);
+      });
+      expect(container.querySelector<HTMLElement>(".wbb-agent-cursor")?.style.left).toBe("15%");
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(container.textContent).toBe("");
+      act(() => emit(event));
+      rerender(view({ ...session, controller: { ...session.controller, kind: "human" } }));
+      expect(container.textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+      store.stop();
+    }
+  });
+
   it("offers system sign-in only to the requesting guest without changing browser or desktop sessions", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const browser = client.browser!;

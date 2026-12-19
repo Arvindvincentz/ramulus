@@ -33,6 +33,7 @@ import {
   BackupScheduleConfig,
   BackupScheduleRunResult,
   type BackupScheduleUpdate,
+  BrowserCursorEvent,
   BrowserDiscoveredServer,
   BrowserSessionSummary,
   binaryFilePreview,
@@ -1817,6 +1818,7 @@ export interface HostClient {
     | CompanionStreamPhase
     | CompanionTraceStreamEvent
     | SoftwareStreamEvent
+    | BrowserCursorEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
     | WorktreeDiscoveryStreamEvent
@@ -6016,6 +6018,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
             continue;
           }
           if (isValidStreamDeltaBatch(data)) yield data;
+        } else if (m.event === "browser-cursor") {
+          let data: unknown;
+          try {
+            data = JSON.parse(m.data);
+          } catch {
+            continue;
+          }
+          const cursor = BrowserCursorEvent.safeParse(data);
+          if (cursor.success) yield cursor.data;
         } else if (m.event === "software") {
           let data: unknown;
           try {

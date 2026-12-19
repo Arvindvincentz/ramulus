@@ -4965,6 +4965,11 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.settings.cursor.badge.compact": "Compacta",
   "computer.settings.cursor.badge.detailed": "Detallada",
   "computer.settings.cursor.badge.hidden": "Oculta",
+  "computer.settings.cursor.idle": "Visibilidad tras la acción",
+  "computer.settings.cursor.control": "Durante el control",
+  "computer.cursor.example": "Revisar acceso",
+  "computer.cursor.action":
+    "{action, select, move {Mover} click {Clic} type {Escribir} drag {Arrastrar} observe {Ver} scroll {Desplazar} other {Esperar}}",
   "computer.settings.cursor.captureExclusion": "Excluir superposición de la captura de video",
   "computer.settings.cursor.previewTitle": "Vista previa interactiva del cursor",
   "computer.settings.cursor.previewHint":

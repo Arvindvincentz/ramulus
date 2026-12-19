@@ -2,6 +2,7 @@
 import type { AgentCapabilities } from "./agent-protocol.ts";
 import type { Agent, AgentState, AttentionKind, PermissionMode, Workspace, WorkspaceRole } from "./model.ts";
 import type { Schedule, WorkRun } from "./scheduling.ts";
+import { knownExecutorDisplayName } from "./usage.ts";
 
 /** A new Agent is titled from the first 22 characters of its first message. */
 export function titleFromText(text: string): string {
@@ -279,6 +280,40 @@ export function sanitizeNativeTitle(raw: string | null | undefined): string | nu
   return chars.length > MAX_NATIVE_TITLE_CODEPOINTS
     ? chars.slice(0, MAX_NATIVE_TITLE_CODEPOINTS).join("").trim()
     : cleaned;
+}
+
+export function agentCursorLabel(
+  session: { customTitle?: string | null | undefined; name?: string | null | undefined },
+  actorId: string,
+  agent?: Pick<Agent, "title" | "titleSource" | "executor" | "nativeSubagent"> | null,
+): string {
+  const candidates = [
+    session.customTitle,
+    agent?.titleSource === "user" ? agent.title : null,
+    session.name,
+    agent?.nativeSubagent?.role,
+    agent?.titleSource === "native" ? agent.title : null,
+  ];
+  for (const candidate of candidates) {
+    const title = sanitizeNativeTitle(candidate);
+    if (!title || title === actorId || /^(?:__cua_runtime_|(?:cs|br|bs|a|ag|w|ws|cl|bl)-[\da-z]+$)/i.test(title)) {
+      continue;
+    }
+    if (/[/\\@=]|[\da-f]{12,}|\d{7,}|(?:token|password|secret|api[_ -]?key)\b/i.test(title)) continue;
+    const text = title
+      .replace(/[-_](?:[a-f\d]{6,}|\d{4,})$/i, "")
+      .replace(/[_-]+/g, " ")
+      .trim();
+    if (!text || /^(?:default|browser|computer|session|agent|test|task|\d+)$/i.test(text)) continue;
+    const chars = Array.from(text);
+    const limit = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text) ? 10 : 20;
+    if (chars.length <= limit) return text;
+    const short = chars.slice(0, limit - 1).join("");
+    const boundary = short.lastIndexOf(" ");
+    return `${(boundary >= limit * 0.6 ? short.slice(0, boundary) : short).trimEnd()}…`;
+  }
+  if (actorId.startsWith("companion:")) return "Companion";
+  return knownExecutorDisplayName(agent?.executor) ?? "Ramulus";
 }
 
 /** States where an Agent currently has live or pending execution work. */

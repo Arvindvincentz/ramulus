@@ -286,6 +286,18 @@ export function ComputerStageView({
   const frameRecovery = useRef<ReturnType<typeof watchComputerFrames> | null>(null);
   const canvasRef = useRef<ComputerCanvasHandle>(null);
   const gestureRef = useRef<GestureCursorHandle>(null);
+  useEffect(() => {
+    if (
+      hidden ||
+      session?.controller.kind === "human" ||
+      session?.state === "handoff_waiting" ||
+      session?.state === "stopped" ||
+      streamStatus === "error" ||
+      streamStatus === "reconnecting"
+    ) {
+      gestureRef.current?.clearAgentCursors();
+    }
+  }, [hidden, session?.controller.kind, session?.state, streamStatus]);
   const streamRef = useRef<ComputerStreamConnection | null>(null);
   const liveAudioRef = useRef<ReturnType<typeof useLiveAudio> | null>(null);
   const seqRef = useRef(0);

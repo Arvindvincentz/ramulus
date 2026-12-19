@@ -1273,6 +1273,8 @@ export const ComputerControlEnvelope = z.discriminatedUnion("type", [
     rotationRad: z.number(),
     action: CursorPoseAction,
     label: z.string().optional(),
+    dismissed: z.boolean().optional(),
+    ageMs: z.number().nonnegative().optional(),
     seq: z.number().int().nonnegative(),
   }),
   z.object({
@@ -1467,9 +1469,14 @@ export const ComputerCursorSettings = z
     halo: z.boolean().default(true),
     rotate: z.boolean().default(false),
     badge: z.enum(["compact", "detailed", "hidden"]).default("compact"),
+    idle: z.enum(["short", "normal", "control"]).optional(),
     captureExclusion: z.boolean().default(true),
   })
   .prefault({});
+
+export function agentCursorIdleMs(idle: ComputerSettings["cursor"]["idle"]): number {
+  return idle === "control" ? 0 : idle === "short" ? 15_000 : 30_000;
+}
 
 export const ComputerLiveSettings = z
   .object({

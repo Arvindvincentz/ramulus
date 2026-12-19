@@ -8354,6 +8354,13 @@ export function createApp(
         };
 
         const unwatch = grant ? host.devices.watch(grant, abort) : undefined;
+        const unsubscribeCursor =
+          ap || companionPrincipal || (grant && !grant.capabilities.includes("read"))
+            ? undefined
+            : host.browser.subscribeCursor((event, workspaceId) => {
+                if (grant && workspaceId && !visibleWorkspace(host, grant, workspaceId)) return;
+                push(frame("browser-cursor", event), { droppable: true });
+              });
         const unsubscribe = subscribeBroadcast((raw, getSerialized, getCompactSerialized) => {
           if (isScoped && !isVisible(raw)) {
             if ("seq" in raw) collapseDurableCursor(raw.seq);
@@ -8449,6 +8456,7 @@ export function createApp(
             host.workspaceWatcher.removeStream(streamKey);
           }
           host.push.noteStreamClosed(pushOwnerId);
+          unsubscribeCursor?.();
           unsubscribe();
           unwatch?.();
         };

@@ -2,6 +2,7 @@
 // Tests for the fake HostClient over SYNTHETIC fixture data (illustrative only, not product facts).
 import { createHostStore } from "@ramulus/client";
 import {
+  type BrowserCursorEvent,
   CarriedContextBundle,
   type CompanionStreamPhase,
   type CompanionTraceStreamEvent,
@@ -150,6 +151,7 @@ describe("fixture client", () => {
       | CompanionStreamPhase
       | CompanionTraceStreamEvent
       | SoftwareStreamEvent
+      | BrowserCursorEvent
       | SlashCommandsStreamEvent
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent

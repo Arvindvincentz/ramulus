@@ -8670,6 +8670,15 @@ export function createHostDirectoryStore(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    subscribeBrowserCursor(sessionId, listener) {
+      const { entry, value } = sessionId.includes("~")
+        ? resolve(sessionId)
+        : { entry: primaryEntry(), value: sessionId };
+      return (
+        entry.store.subscribeBrowserCursor?.(value, (event, age) => listener({ ...event, sessionId }, age)) ??
+        (() => {})
+      );
+    },
     subscribeTree(listener) {
       treeListeners.add(listener);
       return () => treeListeners.delete(listener);

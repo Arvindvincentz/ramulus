@@ -61,6 +61,7 @@ export interface BrowserDriverWaitResult {
 
 export interface BrowserDriverActResult {
   ok: boolean;
+  cursor?: { nx: number; ny: number };
   code?: string;
   message?: string;
   url?: string;

@@ -7,7 +7,7 @@
 //! - Dedicated Binary Media Pipe (`u32_le streamIdLen + utf8 streamId` handshake
 //!   followed by raw `[32B RMC2 Header + payload]` frames).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -385,6 +385,7 @@ impl RpcError {
 
 #[async_trait]
 pub trait IpcV2Backend: Send + Sync {
+    fn configure_cursor(&self, _session: &str, _settings: Option<crate::cursor_events::CursorPresentation>) {}
     async fn hello(&self) -> DaemonHelloResult;
     async fn configure(&self, params: Value) -> Result<Value, RpcError>;
     async fn permissions_status(&self) -> PermissionsStatusResult;
@@ -1614,6 +1615,44 @@ impl Drop for ControlReply {
     }
 }
 
+struct ConnectionCursors {
+    backend: Arc<dyn IpcV2Backend>,
+    sessions: HashSet<String>,
+}
+
+impl ConnectionCursors {
+    fn update(&mut self, params: &Value) {
+        let Some(session) = params["sessionId"]
+            .as_str()
+            .filter(|id| id.starts_with("cs-") && id.len() <= 128)
+        else {
+            return;
+        };
+        let Ok(settings) =
+            serde_json::from_value::<Option<crate::cursor_events::CursorPresentation>>(params["presentation"].clone())
+        else {
+            return;
+        };
+        if settings.is_some() {
+            if self.sessions.len() >= 256 && !self.sessions.contains(session) {
+                return;
+            }
+            self.sessions.insert(session.to_owned());
+        } else if !self.sessions.remove(session) {
+            return;
+        }
+        self.backend.configure_cursor(session, settings);
+    }
+}
+
+impl Drop for ConnectionCursors {
+    fn drop(&mut self) {
+        for session in &self.sessions {
+            self.backend.configure_cursor(session, None);
+        }
+    }
+}
+
 /// Serve one full-duplex Control JSON-RPC 2.0 connection.
 /// `initial_prefix` may hold already-peeked/read bytes from protocol auto-detection.
 pub async fn serve_control_connection<S>(server: Arc<IpcV2Server>, stream: S, initial_prefix: Vec<u8>) -> Result<()>
@@ -1621,6 +1660,10 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (raw_reader, mut writer) = tokio::io::split(stream);
+    let mut cursors = ConnectionCursors {
+        backend: Arc::clone(&server.backend),
+        sessions: HashSet::new(),
+    };
     let mut reader = tokio::io::AsyncReadExt::chain(std::io::Cursor::new(initial_prefix), raw_reader);
 
     let (out_tx, mut out_rx) = mpsc::channel::<ControlReply>(256);
@@ -1710,6 +1753,10 @@ where
         }
 
         let Some(req_id) = id else {
+            if method == "cursor.configure" {
+                cursors.update(&params);
+                continue;
+            }
             // A notification cannot receive or later close its new stream.
             if method == "stream.open" {
                 continue;

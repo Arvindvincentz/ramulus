@@ -423,12 +423,17 @@ const EXECUTOR_DISPLAY_NAMES: Record<string, string> = {
   lmstudio: "LM Studio",
 };
 
+export function knownExecutorDisplayName(executor?: string): string | undefined {
+  const key = executor?.trim().toLowerCase();
+  return key && Object.hasOwn(EXECUTOR_DISPLAY_NAMES, key) ? EXECUTOR_DISPLAY_NAMES[key] : undefined;
+}
+
 export function usageExecutorDisplayName(executor: string): string {
   const trimmed = executor.trim();
   if (!trimmed) return "Unknown";
   const tilde = trimmed.indexOf("~");
   const raw = tilde >= 0 ? trimmed.slice(tilde + 1) : trimmed;
-  const hit = EXECUTOR_DISPLAY_NAMES[raw.toLowerCase()];
+  const hit = knownExecutorDisplayName(raw);
   if (hit) return hit;
   return raw.charAt(0).toUpperCase() + raw.slice(1);
 }

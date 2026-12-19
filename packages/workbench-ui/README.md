@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+Browser and Computer share the cursor badge and idle controls in Computer settings. A short session title such as “Check sign-in” helps distinguish concurrent tasks. Desktop binds a local browser guest to its Host-local session ID. Remote and headless sessions use the owning Host's live frame. Browser draws above the guest or live frame, leaving the page and its screenshots unchanged. Taking control hides the Agent cursor.
+
 Streaming rows stop listening for text and tool-output deltas while their tab, page or native window is hidden. The client continues to collect updates. On return, the row displays the latest content immediately and animates new arrivals at the existing display cadence. A visible window keeps animating when another window has focus. Streaming code blocks release incremental parser state while hidden. Markdown stabilization and visual fence detection reuse complete lines, including ordinary code, and recheck partial delimiters and rewritten prefixes.
 
 The glass frame allows half the viewport width for a dock (each dock is limited to 40%), plus the rail, safe areas, header and corner radius. The navigation rail and docked sidebar keep the bottom gradient until the end of the content fits at least 28 CSS pixels above the edge. Without an intersection observer the gradient stays in place.

@@ -236,6 +236,17 @@ export const BrowserActOp = z.enum([
 ]);
 export type BrowserActOp = z.infer<typeof BrowserActOp>;
 
+export const BrowserCursorEvent = z.object({
+  type: z.literal("browser.cursor"),
+  sessionId: Id,
+  leaseId: Id,
+  label: z.string().min(1).max(64),
+  action: z.enum(["move", "click", "type", "scroll"]),
+  nx: z.number().min(0).max(1),
+  ny: z.number().min(0).max(1),
+});
+export type BrowserCursorEvent = z.infer<typeof BrowserCursorEvent>;
+
 export const BrowserActInput = z.object({
   ref: z.string().min(1).max(64).optional(),
   selector: z.string().min(1).max(512).optional(),

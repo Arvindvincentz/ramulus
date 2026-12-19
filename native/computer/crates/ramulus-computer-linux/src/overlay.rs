@@ -369,6 +369,14 @@ pub fn init(cfg: CursorConfig) {
         |event: ramulus_computer_core::cursor_events::CursorEvent| {
             use ramulus_computer_core::cursor_events::{CursorEvent, CursorEventPhase};
             let (session, cmd) = match event {
+                CursorEvent::Presentation { session, settings } => (session, OverlayCommand::SetTaskCursor(settings)),
+                CursorEvent::Control { session, active } => {
+                    return if active {
+                        revive_cursor(session)
+                    } else {
+                        remove_cursor(session)
+                    };
+                }
                 CursorEvent::SetSessionLabel { session, label } => (session, OverlayCommand::SetSessionLabel(label)),
                 CursorEvent::Action {
                     session,
@@ -636,7 +644,7 @@ static SHELL_HELPER_POSES: Mutex<Option<ShellHelperPoses>> = Mutex::new(None);
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct ShellHelperLabels {
-    labels: HashMap<CursorKey, (Option<String>, bool)>,
+    labels: HashMap<CursorKey, (Option<String>, bool, bool)>,
     /// The session whose label the helper paints now.
     painted: Option<CursorKey>,
 }
@@ -658,13 +666,19 @@ impl ShellHelperLabels {
             OverlayMsg::Revive(_) | OverlayMsg::Wake => return false,
         };
         match cmd {
+            OverlayCommand::SetTaskCursor(settings) => {
+                let label = ramulus_computer_overlay::sanitize_session_label(&settings.label);
+                let show = settings.badge != ramulus_computer_core::cursor_events::TaskBadge::Hidden;
+                self.labels.insert(key.clone(), (label, show, true));
+                true
+            }
             OverlayCommand::SetSessionLabel(label) => {
-                self.labels.entry(key.clone()).or_insert((None, true)).0 =
+                self.labels.entry(key.clone()).or_insert((None, true, false)).0 =
                     ramulus_computer_overlay::sanitize_session_label(label);
                 true
             }
             OverlayCommand::SetSessionLabelVisible(show) => {
-                self.labels.entry(key.clone()).or_insert((None, true)).1 = *show;
+                self.labels.entry(key.clone()).or_insert((None, true, false)).1 = *show;
                 true
             }
             _ => false,
@@ -679,8 +693,8 @@ impl ShellHelperLabels {
             return None;
         }
         self.painted = Some(key.to_owned());
-        let (label, show) = self.labels.get(key).cloned().unwrap_or((None, true));
-        Some(label.filter(|_| show && verbose).unwrap_or_default())
+        let (label, show, task) = self.labels.get(key).cloned().unwrap_or((None, true, false));
+        Some(label.filter(|_| show && (task || verbose)).unwrap_or_default())
     }
 }
 

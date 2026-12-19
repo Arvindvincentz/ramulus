@@ -13,6 +13,7 @@ import { Icon, Kbd } from "../icons.tsx";
 import { Row, Seg, SetSection } from "../settings/controls.tsx";
 import { useShell } from "../shell/context.ts";
 import { useUi } from "../state/ui-store.ts";
+import { AgentCursorBadge } from "../ui/AgentCursor.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { usePanelVisible } from "../ui/KeepAlivePanels.tsx";
 import { RangeSlider } from "../ui/RangeSlider.tsx";
@@ -1135,11 +1136,14 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
                 >
                   <VectorCursorSvg shape="default" color="var(--comp-agent-accent, #2f6b55)" variant="agent" />
                 </span>
-                {settings.cursor.badge !== "hidden" ? (
-                  <span className="comp-agent-badge" style={{ background: "var(--comp-agent-accent, #2f6b55)" }}>
-                    {settings.cursor.badge === "detailed" ? t("computer.badge.agentMove") : t("computer.badge.agent")}
-                  </span>
-                ) : null}
+                <AgentCursorBadge
+                  mode={settings.cursor.badge}
+                  label={t("computer.cursor.example")}
+                  action={previewCursor.clicked ? "click" : "move"}
+                  nx={previewCursor.x}
+                  ny={previewCursor.y}
+                  color="var(--brand-accent)"
+                />
               </div>
             </section>
 
@@ -1165,6 +1169,18 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
                   ["quiet", t("computer.settings.cursor.motion.quiet")],
                 ]}
                 onChange={(motionStyle) => patchCursor({ motionStyle })}
+              />
+            </Row>
+            <Row title={t("computer.settings.cursor.idle")}>
+              <Seg
+                label={t("computer.settings.cursor.idle")}
+                value={settings.cursor.idle ?? "normal"}
+                options={[
+                  ["short", t("set.host.autoResume.seconds", { n: 15 })],
+                  ["normal", t("set.host.autoResume.seconds", { n: 30 })],
+                  ["control", t("computer.settings.cursor.control")],
+                ]}
+                onChange={(idle) => patchCursor({ idle })}
               />
             </Row>
             <Row title={t("computer.settings.cursor.badge")}>

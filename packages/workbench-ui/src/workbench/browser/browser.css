@@ -3095,6 +3095,77 @@
   will-change: transform;
 }
 
+.wbb-agent-cursor {
+  position: absolute;
+  z-index: 8;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+  translate: -3.7px -1.8px;
+  user-select: none;
+}
+
+.wbb-agent-cursor.is-idle {
+  opacity: 0.68;
+}
+
+.wbb-agent-cursor.has-halo::before,
+.wbb-agent-click {
+  content: "";
+  position: absolute;
+  left: 3.7px;
+  top: 1.8px;
+  width: 30px;
+  height: 30px;
+  translate: -50% -50%;
+  border-radius: var(--radius-round);
+  background: radial-gradient(circle, color-mix(in oklab, var(--brand-accent) 30%, transparent), transparent 72%);
+}
+
+.wbb-agent-cursor[data-action="type"]::after {
+  content: "";
+  position: absolute;
+  left: -2px;
+  top: -7px;
+  height: 16px;
+  border-left: 2px solid var(--brand-accent);
+}
+
+.wbb-agent-click {
+  border: 2px solid var(--brand-accent);
+  animation: wbb-agent-click var(--motion-sheet) var(--ease-standard) forwards;
+}
+
+@keyframes wbb-agent-click {
+  from {
+    scale: 0.45;
+  }
+  to {
+    scale: 1.35;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wbb-agent-cursor:not([data-motion="quiet"]) {
+    transition-property: top, left, opacity;
+    transition-duration: var(--motion-surface);
+    transition-timing-function: var(--ease-standard);
+  }
+  .wbb-agent-cursor[data-motion="snappy"] {
+    transition-duration: var(--motion-feedback);
+  }
+  .wbb-agent-cursor[data-motion="soft_spring"] {
+    transition-duration: var(--motion-overlay);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wbb-agent-click {
+    display: none;
+  }
+}
+
 .wbb-remote-loading,
 .wbb-remote-empty {
   display: flex;

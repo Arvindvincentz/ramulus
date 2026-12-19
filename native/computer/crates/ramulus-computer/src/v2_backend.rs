@@ -834,8 +834,17 @@ impl DaemonIpcV2Backend {
         })
     }
 
-    fn add_target_args(args: &mut serde_json::Map<String, Value>, target: &TargetSummary) {
-        if let (Some(pid), Some(wid)) = (target.pid, target.window_id) {
+    fn add_target_args(
+        args: &mut serde_json::Map<String, Value>,
+        window: Option<(i64, u64)>,
+        tool: &str,
+        is_agent: bool,
+    ) {
+        if cfg!(target_os = "macos") && is_agent && tool == "move_cursor" {
+            if let Some((pid, wid)) = window {
+                args.insert("target".into(), json!({"kind": "window", "pid": pid, "window_id": wid}));
+            }
+        } else if let Some((pid, wid)) = window {
             args.insert("pid".into(), json!(pid));
             args.insert("window_id".into(), json!(wid));
         } else {
@@ -1013,11 +1022,11 @@ impl DaemonIpcV2Backend {
         tool: &str,
         mut args: serde_json::Map<String, Value>,
     ) -> Result<Value, RpcError> {
-        Self::add_target_args(&mut args, target);
+        let is_agent = actor_kind == Some("agent");
+        Self::add_target_args(&mut args, target.pid.zip(target.window_id), tool, is_agent);
         if let Some(sid) = session_id.filter(|s| !s.is_empty()) {
             args.insert("session".into(), json!(sid));
         }
-        let is_agent = actor_kind == Some("agent");
         args.insert("_input_origin".into(), json!(gesture_input_origin(actor_kind)));
         if ramulus_computer_core::post_action_wait::accepts(tool) {
             args.insert("post_action_wait".into(), json!("none"));
@@ -1174,6 +1183,14 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 ax_prune_v2: true,
             },
         }
+    }
+
+    fn configure_cursor(
+        &self,
+        session: &str,
+        settings: Option<ramulus_computer_core::cursor_events::CursorPresentation>,
+    ) {
+        self.sdk.configure_cursor(session, settings);
     }
 
     async fn configure(&self, params: Value) -> Result<Value, RpcError> {
@@ -1674,6 +1691,14 @@ impl IpcV2Backend for DaemonIpcV2Backend {
 
             match params.action.as_str() {
                 "move" | "pointer_move" => {
+                    if is_agent {
+                        let mut args = serde_json::Map::new();
+                        args.insert("x".into(), json!(lx));
+                        args.insert("y".into(), json!(ly));
+                        self.invoke_gesture(&target, params.session_id.as_deref(), actor_opt, "move_cursor", args)
+                            .await?;
+                        return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
+                    }
                     if preserve {
                         return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                     }
@@ -2134,9 +2159,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 let mut map = serde_json::Map::new();
                 map.insert("x".into(), json!(x));
                 map.insert("y".into(), json!(y));
-                // The viewer draws its own pointer. Moving the Agent overlay for a
-                // background window adds latency without delivering hover to the app.
-                if target.window_id.is_none() {
+                if target.window_id.is_none() || (cfg!(target_os = "macos") && actor_opt == Some("agent")) {
                     if cfg!(target_os = "macos") && actor_opt == Some("human") {
                         map.insert("delivery_mode".into(), json!("foreground"));
                     }
@@ -4460,6 +4483,22 @@ fn resolve_macos_permissions_status(
 mod permissions_status_tests {
     use super::resolve_macos_permissions_status;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn agent_moves_use_a_window_target_or_overlay_only_screen_points() {
+        use super::DaemonIpcV2Backend;
+        use serde_json::json;
+
+        let mut args = serde_json::Map::new();
+        DaemonIpcV2Backend::add_target_args(&mut args, Some((42, 17)), "move_cursor", true);
+        assert_eq!(json!(args), json!({"target":{"kind":"window","pid":42,"window_id":17}}));
+        args.clear();
+        DaemonIpcV2Backend::add_target_args(&mut args, None, "move_cursor", true);
+        assert!(args.is_empty());
+        DaemonIpcV2Backend::add_target_args(&mut args, None, "move_cursor", false);
+        assert_eq!(json!(args), json!({"scope":"desktop"}));
+    }
 
     #[test]
     fn skips_in_process_probes_when_fresh_reports_missing_grants() {

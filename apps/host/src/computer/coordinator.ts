@@ -7,6 +7,8 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  agentCursorIdleMs,
+  agentCursorLabel,
   type CompanionTokenPrincipal,
   type ComputerActionObserveResult,
   type ComputerAttachBrowserResult,
@@ -242,6 +244,7 @@ const UNKNOWN_INPUT_CODES = new Set(["input_unknown", "outcome_unknown"]);
 
 interface ActiveLease {
   lease: ComputerInputLease;
+  cursor?: { actorId: string; label: string };
   timer: NodeJS.Timeout;
   connectionId: string | null;
   deviceGrantId: string | null;
@@ -628,6 +631,42 @@ export class ComputerCoordinator {
     }
   };
 
+  agentCursor(sessionId: string) {
+    return this.leases.get(sessionId)?.cursor;
+  }
+
+  private syncAgentCursor(sessionId: string, refreshName = false): void {
+    const cursor = this.agentCursor(sessionId);
+    if (!cursor) return;
+    if (refreshName) {
+      const session = this.getSessionFast(sessionId);
+      if (session) cursor.label = agentCursorLabel(session, cursor.actorId, this.repo.agent?.(cursor.actorId));
+    }
+    if (!this.ipc.isConnected()) return;
+    const settings = this.getSettings().cursor;
+    this.ipc.notify("cursor.configure", {
+      sessionId,
+      presentation: {
+        label: cursor.label,
+        badge: settings.badge,
+        float: settings.float,
+        rotate: settings.rotate,
+        halo: settings.halo,
+        idleHideMs: agentCursorIdleMs(settings.idle),
+      },
+    });
+  }
+
+  private dropLease(sessionId: string): void {
+    const active = this.leases.get(sessionId);
+    if (!active) return;
+    clearTimeout(active.timer);
+    this.leases.delete(sessionId);
+    if (active.cursor && this.ipc.isConnected()) {
+      this.ipc.notify("cursor.configure", { sessionId, presentation: null });
+    }
+  }
+
   private isRustInputFastPathEnabled(): boolean {
     if (process.env.RAMULUS_RUST_INPUT_FASTPATH === "0") return false;
     return Boolean(
@@ -742,6 +781,7 @@ export class ComputerCoordinator {
     this.permissionsCache.clear();
     this.inspectReads.clear();
     this.syncBlackoutToDaemon(this.getSettings());
+    for (const sessionId of this.leases.keys()) this.syncAgentCursor(sessionId);
     if (typeof this.ipc.subscribeTargets === "function") {
       void this.ipc
         .subscribeTargets(AbortSignal.timeout(3_000))
@@ -845,8 +885,22 @@ export class ComputerCoordinator {
       this.unsubscribeRepo = this.repo.subscribe((ev) => {
         if (ev.type === "computer.settings.upserted") {
           this.invalidateSettingsCache();
+          for (const sessionId of this.leases.keys()) this.syncAgentCursor(sessionId);
         } else if (ev.type === "computer.session.upserted") {
+          const previous = this.sessionCache.get(ev.session.id);
           this.sessionCache.set(ev.session.id, ev.session);
+          if (previous?.name !== ev.session.name || previous?.customTitle !== ev.session.customTitle) {
+            this.syncAgentCursor(ev.session.id, true);
+          }
+        } else if (ev.type === "agent.upserted") {
+          for (const [sessionId, active] of this.leases) {
+            if (active.cursor?.actorId === ev.agent.id) {
+              const session = this.getSessionFast(sessionId);
+              if (session && active.cursor.label !== agentCursorLabel(session, ev.agent.id, ev.agent)) {
+                this.syncAgentCursor(sessionId, true);
+              }
+            }
+          }
         } else if (ev.type === "computer.session.removed") {
           this.sessionCache.delete(ev.sessionId);
           this.inspectReads.delete(ev.sessionId);
@@ -1953,8 +2007,12 @@ export class ComputerCoordinator {
     timer.unref?.();
 
     const deviceGrantId = actor.kind === "device" ? (actor.deviceGrant?.id ?? null) : null;
+    const actorId = autonomousComputerActorId(actor) ?? actor.actorId;
     this.leases.set(sessionId, {
       lease,
+      ...(holderKind === "agent" && {
+        cursor: { actorId, label: agentCursorLabel(session, actorId, this.repo.agent?.(actorId)) },
+      }),
       timer,
       connectionId: options.connectionId ?? null,
       deviceGrantId,
@@ -1992,6 +2050,8 @@ export class ComputerCoordinator {
 
     if (holderKind === "human") {
       this.syncHumanLeaseToRust(updatedSession, lease, deviceGrantId);
+    } else {
+      this.syncAgentCursor(sessionId);
     }
 
     return lease;
@@ -2081,10 +2141,7 @@ export class ComputerCoordinator {
     outcome: ComputerAuditEvent["outcome"] = "ok",
   ): void {
     const active = this.leases.get(sessionId);
-    if (active) {
-      clearTimeout(active.timer);
-      this.leases.delete(sessionId);
-    }
+    this.dropLease(sessionId);
     const revokeReason =
       eventType === "lease.session_closed"
         ? "session_closed"
@@ -3802,10 +3859,7 @@ export class ComputerCoordinator {
     this.assertSessionViewable(session, actor);
 
     const active = this.leases.get(sessionId);
-    if (active) {
-      clearTimeout(active.timer);
-      this.leases.delete(sessionId);
-    }
+    this.dropLease(sessionId);
     void this.revokeLeaseInRust({
       sessionId,
       ...(active ? { leaseId: active.lease.id } : {}),
@@ -4055,9 +4109,7 @@ export class ComputerCoordinator {
     void this.liveRunner.stop(id).catch(() => {});
     this.cancelInFlightForSession(id);
     this.cancelPendingApproval(id, "deny");
-    const active = this.leases.get(id);
-    if (active) clearTimeout(active.timer);
-    this.leases.delete(id);
+    this.dropLease(id);
     const lease = this.revokeLeaseInRust({ sessionId: id, reason: "emergency_stop" });
     this.latestFrameAnchors.delete(id);
     this.inspectRevisions.delete(id);
@@ -5649,10 +5701,7 @@ export class ComputerCoordinator {
     this.probeCache.clear();
     this.targetsCache.clear();
     this.permissionsCache.clear();
-    for (const [sessionId, active] of this.leases) {
-      clearTimeout(active.timer);
-      this.leases.delete(sessionId);
-    }
+    for (const sessionId of this.leases.keys()) this.dropLease(sessionId);
     for (const sessionId of [...this.pendingApprovals.keys()]) {
       this.cancelPendingApproval(sessionId, "deny");
     }

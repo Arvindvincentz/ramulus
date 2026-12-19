@@ -2866,6 +2866,32 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(codexPath?.getAttribute("d")).toBe(localPath?.getAttribute("d"));
     expect(codexPath?.getAttribute("fill")).not.toBe("#000000");
 
+    act(() => {
+      ref.current?.pushPose({
+        type: "cursor.pose",
+        actorIndex: 1,
+        actorId: "agent-codex",
+        actorKind: "agent",
+        dismissed: true,
+        nx: 0.42,
+        ny: 0.52,
+        rotationRad: 0,
+        action: "idle",
+        seq: 6,
+      });
+      ref.current?.pushPose({
+        actorIndex: 1,
+        nx: 0.42,
+        ny: 0.52,
+        rotationRad: 0,
+        action: "click",
+        seq: 5,
+      });
+    });
+    expect(container.querySelectorAll(".comp-agent-cursor")).toHaveLength(1);
+    expect(container.textContent).toContain("Companion");
+    expect(container.textContent).not.toContain("Codex");
+
     // Emergency stop clears all Agent cursors cleanly.
     act(() => {
       ref.current?.clearAgentCursors();

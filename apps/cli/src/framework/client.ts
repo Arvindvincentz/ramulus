@@ -361,6 +361,7 @@ export async function waitUntilHostEvent<T>(
       try {
         // CLI state waits consume durable updates and never need token-by-token text deltas.
         for await (const ev of client.observe(cursor, controller.signal, undefined, { focus: [] })) {
+          if (ev.type === "browser.cursor") continue;
           sawEvent = true;
           if ("seq" in ev && typeof ev.seq === "number" && ev.seq > cursor) {
             cursor = ev.seq;

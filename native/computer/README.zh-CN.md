@@ -10,6 +10,10 @@
 
 `browser_type` 使用输入框的原生选区替换邮箱和数字。对于可读取的文本控件，驱动检查请求的文字是否在输入前不存在、输入后出现。操作记录只保存判断结果，不包含字段内容。提交表单、原本已有相同文本、字段会自动规范化输入或无法回读时，效果仍标为无法验证。若操作疑似未生效，请先检查字段再重试。
 
+## Agent 光标
+
+Host 可在同一控制连接上先发送 `cursor.configure` 通知，再发送输入。即使只有一个 Agent，光标停稳后也会显示任务名称。每个会话分别设置角标模式、停留时间、光晕、旋转和浮动效果。显示信息设为 `null` 或连接断开时会移除浮层。显示信息不会替换会话标识。旧版守护进程会忽略该通知。
+
 ## 架构
 
 - `ramulus-computer-contract` — 共享工具与线缆协议 Schema，包含 `live_ipc.rs`（`BlackoutMode`/`PrivacyBlackoutSyncParams`、`LiveAnnotation`/`OverlayAnnotationsUpsertParams`/`OverlayAnnotationsClearParams`、`FrameAnchor`/`StaleFrameNack`、`ObserveAfterParams`/`ObserveAfterResult` 与 `GlobalSafetyEvent`）。

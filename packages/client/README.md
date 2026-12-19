@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+`HostStore.subscribeBrowserCursor` listens for live Agent actions on a single Browser session. The Host directory routes scoped session IDs to their owner. Each store retains the latest point in memory so a newly opened view can show it for the remaining idle time. Navigation, handoff, lease changes, removal and stream resets invalidate it. Cursor frames skip tree updates, persistent caches and durable replay. Older Hosts send no cursor frames.
+
 `openFilePlayback` requests metadata and the first compatible media part from the workspace's Host. Further `readPart` requests carry the original ETag and the same Free Relay confirmation. A missing route or unsupported conversion returns `null` so the caller can use the original preview. Authorization failures, version changes and transfer errors propagate to the caller.
 
 `createHostDirectoryStore` can share event streams across same-origin windows with `sharedSse`. Desktop enables it for local and paired Hosts. The channel and Web Lock are scoped to the stream key, Host identity, data epoch and grant. A window with no resolved scope uses its own stream. The elected window combines focus lists and forwards events. Other windows can take over after it closes. Snapshots, command receipts and drafts remain local to each client.

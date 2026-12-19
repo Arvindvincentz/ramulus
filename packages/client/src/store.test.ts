@@ -1,5 +1,6 @@
 import {
   type Agent,
+  BrowserSession,
   createDefaultCompanionInstanceConfig,
   createDefaultHostCompanionDefaults,
   type HostEvent,
@@ -369,6 +370,54 @@ describe("projection", () => {
 });
 
 describe("store", () => {
+  it("routes ephemeral browser cursors only to the subscribed tab without advancing the durable sequence", async () => {
+    const stream = eventStream();
+    const session = BrowserSession.parse({
+      id: "bs-1",
+      workspaceId: "w1",
+      agentId: "a1",
+      createdAt: 1,
+      updatedAt: 1,
+      lastActivityAt: 1,
+      controller: { kind: "agent", actorId: "a1", leaseId: "bl-1", expiresAt: Date.now() + 60_000 },
+    });
+    const store = makeStore(async (input) =>
+      new URL(String(input)).pathname === "/api/events"
+        ? stream.response()
+        : Response.json({ ...snapshot, browserSessions: [session] }),
+    );
+    const receive = vi.fn();
+    const off = store.subscribeBrowserCursor!("bs-1", receive);
+    await stream.opened;
+    const event = {
+      type: "browser.cursor",
+      sessionId: "bs-1",
+      leaseId: "bl-1",
+      action: "click",
+      label: "检查登录页",
+      nx: 0.5,
+      ny: 0.1,
+    };
+    const send = (pose: unknown) => stream.write(`event: browser-cursor\ndata: ${JSON.stringify(pose)}\n\n`);
+    send({ ...event, nx: 2 });
+    send({ ...event, sessionId: "bs-2" });
+    send(event);
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledExactlyOnceWith(event));
+    expect(store.getState().seq).toBe(snapshot.seq);
+    off();
+    send(event);
+    stream.send({ type: "host.cursor", seq: 4 });
+    await waitForState(store, (state) => state.seq === 4);
+    expect(receive).toHaveBeenCalledTimes(1);
+    const late = vi.fn();
+    store.subscribeBrowserCursor!("bs-1", late)();
+    expect(late).toHaveBeenCalledExactlyOnceWith(event, expect.any(Number));
+    stream.send({ type: "browser.session.upserted", seq: 5, session: { ...session, url: "https://example.org" } });
+    await waitForState(store, (state) => state.seq === 5);
+    store.subscribeBrowserCursor!("bs-1", late)();
+    expect(late).toHaveBeenCalledTimes(1);
+  });
+
   it("fetches a finished reply across a filtered gap while the focus update is still pending", async () => {
     const stream = eventStream();
     const ack = deferred<Response>();

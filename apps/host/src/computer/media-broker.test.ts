@@ -1248,6 +1248,39 @@ describe("MediaBroker Path C weak-network resilience", () => {
     }
   });
 
+  it("shows the last lease position to the first viewer without restarting its lifetime", async () => {
+    let now = Date.now();
+    const { ipc, broker, coordinator, actor, session } = await setupBroker({ now: () => now });
+    const cursor = { actorId: "a-check", label: "核对订单" };
+    vi.spyOn(coordinator, "agentCursor").mockReturnValue(cursor);
+    ipc.emit("cursor.pose", {
+      sessionId: session.id,
+      actorId: session.id,
+      actorKind: "agent",
+      nx: 0,
+      ny: 0,
+      screenX: 320,
+      screenY: 400,
+      rotationRad: 0,
+      action: "click",
+      seq: 7,
+    });
+    now += 17_000;
+    const abort = new AbortController();
+    cleanups.push(() => abort.abort());
+    const reader = broker.openHttpStream(session.id, actor, abort.signal).getReader();
+    const packet = decodeComputerStreamPacket((await reader.read()).value!);
+    expect(packet?.packetType).toBe(COMPUTER_STREAM_PACKET_CONTROL);
+    expect(JSON.parse(new TextDecoder().decode(packet!.payload))).toMatchObject({
+      type: "cursor.pose",
+      actorId: cursor.actorId,
+      label: cursor.label,
+      ageMs: 17_000,
+      nx: 0.25,
+      ny: 0.5,
+    });
+  });
+
   it("normalizes screen-space Agent cursor poses against target bounds, announces metadata, and skips human poses", async () => {
     const { ipc, broker, coordinator, actor, session } = await setupBroker({
       httpKeepaliveIntervalMs: 60_000,

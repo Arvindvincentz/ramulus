@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+Browser publishes droppable `browser-cursor` SSE frames to viewers with read access to the session's workspace. Only successful Agent actions with a known point produce frames. The Host excludes selectors, keys and form values. Computer sends cursor presentation separately from input over the native control socket and retires it on loss of control.
+
 For [native questions](../../docs/en/architecture/native-capabilities.md#questions), the Host validates each answer and masks secret fields in conversation history. A non-blocking prompt raises a notification while the Agent keeps its running state. A message reply steers the active turn or enters the interactive scheduler after completion. Late admission, the question update and the original answer receipt commit together.
 
 The Host checks `skipPolicy` before consuming a request. Skipping a message closes only that item and its notification in the original session. It never steers or schedules work. A partial message reply quotes only the answered questions. Native RPC skips go through the same single-use relay as answers. The Host rejects a skip once delivery is in progress.

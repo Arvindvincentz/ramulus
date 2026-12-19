@@ -248,6 +248,19 @@ ${SAFE_QUERY_SELECTOR_HELPER}
       return ac.includes("password") || ac.includes("cc-number") || ac.includes("cc-csc");
     };
 
+    const position = (target) => {
+      if (!BLOCK_PASSWORD || !target || target === document.body || target === document.documentElement ||
+          isSensitive(target) || !target.getBoundingClientRect) return;
+      const rect = target.getBoundingClientRect();
+      const left = Math.max(0, rect.left);
+      const top = Math.max(0, rect.top);
+      const right = Math.min(innerWidth, rect.right);
+      const bottom = Math.min(innerHeight, rect.bottom);
+      if (right > left && bottom > top) {
+        return { nx: (left + right) / (2 * innerWidth), ny: (top + bottom) / (2 * innerHeight) };
+      }
+    };
+
     if (INPUT.op === "scroll" && !INPUT.ref && !INPUT.selector) {
       window.scrollBy(INPUT.deltaX || 0, INPUT.deltaY || 400);
       return { ok: true, url: location.href, title: document.title || "" };
@@ -255,10 +268,11 @@ ${SAFE_QUERY_SELECTOR_HELPER}
 
     if (INPUT.op === "press" && !INPUT.ref && !INPUT.selector) {
       const target = document.activeElement || document.body;
+      const cursor = position(target);
       const key = INPUT.key || INPUT.value || "Enter";
       target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
       target.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
-      return { ok: true, url: location.href, title: document.title || "" };
+      return { ok: true, url: location.href, title: document.title || "", cursor };
     }
 
     const lookup = findEl();
@@ -277,6 +291,7 @@ ${SAFE_QUERY_SELECTOR_HELPER}
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
     }
 
+    const cursor = position(el);
     const setNativeValue = (target, val) => {
       const proto = target.tagName === "TEXTAREA"
         ? HTMLTextAreaElement.prototype
@@ -350,7 +365,7 @@ ${SAFE_QUERY_SELECTOR_HELPER}
       case "scroll_into_view":
         break;
     }
-    return { ok: true, url: location.href, title: document.title || "" };
+    return { ok: true, url: location.href, title: document.title || "", cursor };
   })()`;
 }
 

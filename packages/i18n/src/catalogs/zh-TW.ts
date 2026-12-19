@@ -4692,6 +4692,11 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "computer.settings.cursor.badge.compact": "精簡",
   "computer.settings.cursor.badge.detailed": "詳細",
   "computer.settings.cursor.badge.hidden": "隱藏",
+  "computer.settings.cursor.idle": "游標停留時間",
+  "computer.settings.cursor.control": "控制期間常駐",
+  "computer.cursor.example": "檢查登入頁",
+  "computer.cursor.action":
+    "{action, select, move {移動} click {點擊} type {輸入} drag {拖曳} observe {檢視} scroll {捲動} other {等待}}",
   "computer.settings.cursor.captureExclusion": "從視訊擷取中排除疊加層",
   "computer.settings.cursor.previewTitle": "互動式游標即時預覽",
   "computer.settings.cursor.previewHint": "在框內移動游標或點擊，即可預覽主題配色、光暈與動態效果。",

@@ -595,6 +595,25 @@ describe("CLI orchestration ergonomics & fault tolerance", () => {
     expect(currentSnap.seq).toBe(20);
   });
 
+  it("ignores transient browser cursors while waiting for Agent state", async () => {
+    const client = {
+      observe: async function* () {
+        yield {
+          type: "browser.cursor",
+          sessionId: "br-1",
+          leaseId: "lease-1",
+          label: "Review",
+          action: "move",
+          nx: 0.5,
+          ny: 0.5,
+        };
+        yield { seq: 11, type: "agent.upserted", agent: makeAgent({ id: "a-1", state: "done" }) };
+      },
+    } as unknown as HostClient;
+    const result = await waitUntilHostEvent(client, { since: 10, timeoutMs: 2_000, check: (event) => event.type });
+    expect(result).toEqual({ timedOut: false, result: "agent.upserted" });
+  });
+
   it("waitUntilHostEvent reconnects on clean EOF and transient error and recovers missed state from snapshot()", async () => {
     let observeCalls = 0;
     let snapshotCalls = 0;

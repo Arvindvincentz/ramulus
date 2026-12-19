@@ -19,6 +19,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import {
+  agentCursorLabel,
   BROWSER_DEESCALATE_IDLE_MS,
   type BrowserActInput,
   type BrowserActResult,
@@ -28,6 +29,7 @@ import {
   type BrowserBatchStep,
   type BrowserBatchStepResult,
   type BrowserConsoleEntry,
+  BrowserCursorEvent,
   type BrowserCustomViewport,
   type BrowserDiscoveredServer,
   type BrowserEvalResult,
@@ -231,6 +233,7 @@ function isDetachedSessionError(err: unknown): boolean {
 interface ActiveBrowserLease {
   lease: BrowserInputLease;
   timer: NodeJS.Timeout;
+  cursorLabel?: { name: BrowserSession["name"]; title: BrowserSession["customTitle"]; label: string };
 }
 
 export function sanitizeBrowserUrl(raw: string | undefined | null): string {
@@ -258,6 +261,57 @@ export function sanitizeBrowserUrl(raw: string | undefined | null): string {
 
 export class BrowserCoordinator {
   private readonly watchDevice: BrowserCoordinatorOptions["watchDevice"];
+  private readonly cursorListeners = new Set<(event: BrowserCursorEvent, workspaceId: string | null) => void>();
+
+  subscribeCursor(listener: (event: BrowserCursorEvent, workspaceId: string | null) => void): () => void {
+    this.cursorListeners.add(listener);
+    return () => this.cursorListeners.delete(listener);
+  }
+
+  private publishCursor(
+    session: BrowserSession,
+    actor: BrowserActor,
+    op: BrowserActInput["op"] | BrowserRawInputAction["kind"],
+    position?: { nx: number; ny: number },
+  ): void {
+    if (!position || !this.cursorListeners.size || !isAutonomousBrowserActor(actor)) return;
+    const active = this.leases.get(session.id);
+    if (!active) return;
+    const { lease } = active;
+    if (lease.holderKind !== "agent" || lease.holderId !== actor.actorId || lease.expiresAt <= this.now()) return;
+    if (
+      !active.cursorLabel ||
+      active.cursorLabel.name !== session.name ||
+      active.cursorLabel.title !== session.customTitle
+    ) {
+      const actorId = autonomousBrowserActorId(actor) ?? actor.actorId;
+      active.cursorLabel = {
+        name: session.name,
+        title: session.customTitle,
+        label: agentCursorLabel(session, actorId, this.repo.agent?.(actorId)),
+      };
+    }
+    const action = ["click", "dblclick", "check", "uncheck", "select", "pointer_down"].includes(op)
+      ? "click"
+      : ["type", "press", "fill"].includes(op)
+        ? "type"
+        : ["scroll", "scroll_into_view", "wheel"].includes(op)
+          ? "scroll"
+          : "move";
+    const parsed = BrowserCursorEvent.safeParse({
+      type: "browser.cursor",
+      sessionId: session.id,
+      leaseId: lease.id,
+      label: active.cursorLabel.label,
+      action,
+      nx: position.nx,
+      ny: position.ny,
+    });
+    if (parsed.success) {
+      for (const listener of this.cursorListeners) listener(parsed.data, session.workspaceId);
+    }
+  }
+
   readonly repo: CommandStore;
   private readonly dataDir: string;
   private readonly now: () => number;
@@ -1159,7 +1213,8 @@ export class BrowserCoordinator {
     }
     const latestUrl = res.url ? (res.url === "about:blank" ? "" : res.url) : session.url;
     const latestTitle = res.title ?? session.title;
-    this.applyNavPatch(sid, { url: latestUrl, title: latestTitle, backend: driver.kind });
+    const updated = this.applyNavPatch(sid, { url: latestUrl, title: latestTitle, backend: driver.kind });
+    if (latestUrl === session.url) this.publishCursor(updated, actor, input.op, res.cursor);
     return {
       ok: true,
       sessionId: sid,
@@ -1204,6 +1259,7 @@ export class BrowserCoordinator {
     let latestUrl = session.url;
     let latestTitle = session.title;
     let navDirty = false;
+    let pendingCursor: { op: BrowserActInput["op"]; position: { nx: number; ny: number } } | undefined;
     for (let i = 0; i < input.steps.length; i++) {
       if (signal?.aborted) break;
       const step = input.steps[i];
@@ -1224,7 +1280,13 @@ export class BrowserCoordinator {
           if (!res.ok) {
             this.throwActError(sid, actInput, res, actor);
           }
+          const previousUrl = latestUrl;
           if (res.url) latestUrl = res.url === "about:blank" ? "" : res.url;
+          if (latestUrl !== previousUrl) pendingCursor = undefined;
+          else if (res.cursor) {
+            if (latestUrl === session.url) this.publishCursor(session, actor, step.op, res.cursor);
+            else pendingCursor = { op: step.op, position: res.cursor };
+          }
           if (res.title !== undefined) latestTitle = res.title;
           navDirty = true;
           results.push({
@@ -1238,6 +1300,7 @@ export class BrowserCoordinator {
           const url = sanitizeBrowserUrl(step.url);
           if (!url) throw new BrowserError(400, "invalid_url", "Provide a valid http:// or https:// URL");
           const nav = await runStepWithRetry((d) => d.navigate(sid, url, signal));
+          pendingCursor = undefined;
           latestUrl = nav.url === "about:blank" ? "" : nav.url;
           latestTitle = nav.title;
           navDirty = true;
@@ -1263,7 +1326,10 @@ export class BrowserCoordinator {
               },
             );
           }
-          if (w.url) latestUrl = w.url === "about:blank" ? "" : w.url;
+          if (w.url && w.url !== latestUrl) {
+            pendingCursor = undefined;
+            latestUrl = w.url === "about:blank" ? "" : w.url;
+          }
           if (w.title) latestTitle = w.title;
           if (!w.matched) {
             allOk = false;
@@ -1314,7 +1380,13 @@ export class BrowserCoordinator {
     }
     this.touchActivity(sid);
     if (navDirty && this.repo.browserSession(sid)) {
-      this.applyNavPatch(sid, { url: latestUrl, title: latestTitle, backend: driver.kind, lastError: null });
+      const updated = this.applyNavPatch(sid, {
+        url: latestUrl,
+        title: latestTitle,
+        backend: driver.kind,
+        lastError: null,
+      });
+      if (pendingCursor) this.publishCursor(updated, actor, pendingCursor.op, pendingCursor.position);
     }
     const latest = this.getSession(sid, actor);
     const snapshot = input.includeSnapshot
@@ -1468,6 +1540,7 @@ export class BrowserCoordinator {
         );
       }
     });
+    if ("nx" in action) this.publishCursor(session, actor, action.kind, action);
     return { ok: true };
   }
 

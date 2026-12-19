@@ -1,0 +1,40 @@
+.comp-agent-badge {
+  position: absolute;
+  left: 17px;
+  top: 14px;
+  padding: 3px 8px;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--comp-agent-badge-color) 16%, var(--raised));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--comp-agent-badge-color) 55%, transparent),
+    var(--elevation-raised);
+  color: var(--text);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.comp-agent-badge.is-left {
+  right: 22px;
+  left: auto;
+}
+
+.comp-agent-badge.is-above {
+  bottom: 21px;
+  top: auto;
+}
+
+.comp-cursor-svg {
+  display: block;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.comp-cursor-svg.is-macos {
+  filter: drop-shadow(0 1px 1.8px rgba(0, 0, 0, 0.36));
+}

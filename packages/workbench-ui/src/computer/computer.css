@@ -1027,18 +1027,8 @@ button.comp-hud-stop {
   transform: rotate(var(--comp-agent-rotation, 0rad));
 }
 
-.comp-cursor-svg {
-  display: block;
-  flex-shrink: 0;
-  overflow: visible;
-}
-
-.comp-cursor-svg.is-macos {
-  filter: drop-shadow(0 1px 1.8px rgba(0, 0, 0, 0.36));
-}
-
 .comp-agent-cursor.is-idle {
-  opacity: 0.38;
+  opacity: 0.68;
 }
 
 .comp-agent-cursor.is-clicking .comp-cursor-svg {
@@ -1053,8 +1043,10 @@ button.comp-hud-stop {
     top 80ms var(--ease-standard);
 }
 
-.comp-agent-cursor.has-float .comp-cursor-svg {
-  animation: comp-cursor-float 2.4s var(--ease-standard) infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .comp-agent-cursor.has-float:not(.is-idle, .is-clicking) .comp-cursor-svg {
+    animation: comp-cursor-float 2.4s var(--ease-standard) infinite;
+  }
 }
 
 @keyframes comp-cursor-float {
@@ -1080,20 +1072,6 @@ button.comp-hud-stop {
     transparent 74%
   );
   pointer-events: none;
-}
-
-.comp-agent-badge {
-  margin-left: -4px;
-  margin-top: 13px;
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--comp-agent-badge-color) 16%, var(--raised));
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--comp-agent-badge-color) 55%, transparent);
-  color: var(--text);
-  font-size: var(--text-micro);
-  font-weight: 600;
-  line-height: 1.25;
-  white-space: nowrap;
 }
 
 .comp-drag-pill {

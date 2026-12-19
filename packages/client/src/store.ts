@@ -10,7 +10,9 @@ import {
   type AgentSoftwareStatus,
   type Assignment,
   type AutoResumeSettings,
+  agentCursorIdleMs,
   assignmentReportIds,
+  type BrowserCursorEvent,
   type BrowserSession,
   builtinSkillsPoliciesEqual,
   type CachedHostTree,
@@ -342,6 +344,7 @@ export interface HostStore {
   subscribeChange?(listener: (change: StoreChange) => void): () => void;
   /** Subscribe only to non-conversation tree updates (Sidebar/Header/Tabs stay idle during streaming). */
   subscribeTree?(listener: () => void): () => void;
+  subscribeBrowserCursor?(sessionId: string, listener: (event: BrowserCursorEvent, ageMs?: number) => void): () => void;
   /** Subscribe only to one Agent's conversation updates (zero cross-pane re-renders during streaming). */
   subscribeConversation?(agentId: string, listener: () => void): () => void;
   getConversation?(agentId: string): ConversationState | undefined;
@@ -2622,6 +2625,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const listeners = new Set<() => void>();
   const changeListeners = new Set<(change: StoreChange) => void>();
   const treeListeners = new Set<() => void>();
+  const browserCursors = new Map<string, Set<(event: BrowserCursorEvent) => void>>();
+  const latestBrowserCursors = new Map<string, { event: BrowserCursorEvent; at: number }>();
   const convListeners = new Map<string, Set<() => void>>();
   const observedCompanionWindows = new Map<string, number>();
   const companionListeners = new Map<string, Set<() => void>>();
@@ -4349,6 +4354,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   }
 
   function resetStream() {
+    latestBrowserCursors.clear();
     activeStreamId = null;
     activeStreamAttempt = null;
     activeSharedSse = null;
@@ -4510,6 +4516,23 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       invalidateResource("effort:", { hard: true });
     }
     switch (e.type) {
+      case "browser.session.removed":
+      case "browser.handoff.requested":
+        latestBrowserCursors.delete(e.sessionId);
+        break;
+      case "browser.session.upserted": {
+        const session = e.session;
+        const last = latestBrowserCursors.get(session.id);
+        if (
+          last &&
+          (session.controller.leaseId !== last.event.leaseId ||
+            session.loading ||
+            prev.browserSessions?.find((candidate) => candidate.id === session.id)?.url !== session.url)
+        ) {
+          latestBrowserCursors.delete(session.id);
+        }
+        break;
+      }
       case "item.upserted": {
         if (e.item.kind === "note" || e.item.kind === "carried_context") {
           invalidateResource(`agentContextDetail:${e.item.agentId}`, { exact: true });
@@ -5998,6 +6021,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 invalidateResource(`commits:${e.workspaceId}`);
               }
               scheduleObservedChangesReload(e.workspaceId, 120);
+            } else if (e.type === "browser.cursor") {
+              latestBrowserCursors.set(e.sessionId, { event: e, at: Date.now() });
+              for (const listener of browserCursors.get(e.sessionId) ?? []) listener(e);
             } else if (e.type === "worktree.discovery.updated") {
               invalidateResource("worktreeDiscovery:");
             } else if (e.type === "history.index.updated") {
@@ -7643,6 +7669,23 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     subscribeChange(l) {
       changeListeners.add(l);
       return () => changeListeners.delete(l);
+    },
+    subscribeBrowserCursor(sessionId, listener) {
+      const listeners = browserCursors.get(sessionId) ?? new Set();
+      browserCursors.set(sessionId, listeners);
+      listeners.add(listener);
+      const last = latestBrowserCursors.get(sessionId);
+      if (last) {
+        const age = Math.max(0, Date.now() - last.at);
+        const idleMs = agentCursorIdleMs(state.computerSettings?.cursor.idle);
+        const session = state.browserSessions?.find((candidate) => candidate.id === sessionId);
+        if (session?.controller.leaseId === last.event.leaseId && (!idleMs || age < idleMs)) listener(last.event, age);
+        else latestBrowserCursors.delete(sessionId);
+      }
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) browserCursors.delete(sessionId);
+      };
     },
     subscribeTree(l) {
       treeListeners.add(l);

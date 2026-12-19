@@ -4860,6 +4860,11 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.settings.cursor.badge.compact": "Compact",
   "computer.settings.cursor.badge.detailed": "Detailed",
   "computer.settings.cursor.badge.hidden": "Hidden",
+  "computer.settings.cursor.idle": "Cursor visibility after activity",
+  "computer.settings.cursor.control": "While in control",
+  "computer.cursor.example": "Check sign-in",
+  "computer.cursor.action":
+    "{action, select, move {Moving} click {Clicking} type {Typing} drag {Dragging} observe {Viewing} scroll {Scrolling} other {Waiting}}",
   "computer.settings.cursor.captureExclusion": "Exclude overlay from video capture",
   "computer.settings.cursor.previewTitle": "Interactive cursor preview",
   "computer.settings.cursor.previewHint": "Move pointer or click inside to preview theme color, halo, and motion.",

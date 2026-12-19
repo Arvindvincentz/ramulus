@@ -7,6 +7,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import {
+  agentCursorIdleMs,
+  agentCursorLabel,
   COMPUTER_DIRECT_STUN_URL,
   COMPUTER_FRAME_FLAG_KEYFRAME,
   COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH,
@@ -148,6 +150,7 @@ interface SessionSubscriber {
 }
 
 interface AnnouncedAgentCursor {
+  sourceSessionId: string;
   actorIndex: number;
   actorId: string;
   label: string;
@@ -157,7 +160,6 @@ interface AnnouncedAgentCursor {
   action: CursorPoseAction;
   seq: number;
   lastPoseAt: number;
-  lastControlPacket: Uint8Array | null;
 }
 
 interface SessionFanout {
@@ -172,9 +174,6 @@ interface SessionFanout {
   lastRecoveryIdrAt: number;
   recoveryIdrTimer: NodeJS.Timeout | null;
   bounds: { x: number; y: number; width: number; height: number } | null;
-  controllerKind: "none" | "human" | "agent";
-  controllerActorId: string | null;
-  agentId: string | null;
 }
 
 interface RustWebRtcPeerEntry {
@@ -313,24 +312,20 @@ export class MediaBroker {
     },
   });
   private readonly actorIndexMap = new Map<string, number>();
-  private readonly agentTitleCache = new Map<string, string | null>();
+  private readonly lastCursorByLease = new WeakMap<{ actorId: string; label: string }, AnnouncedAgentCursor>();
   private readonly unsubscribeRepo: (() => void) | null = null;
   private nextActorIndex = 1;
   private closed = false;
 
-  private getAgentTitleCached(agentId: string): string | undefined {
-    const cached = this.agentTitleCache.get(agentId);
-    if (cached !== undefined) return cached ?? undefined;
-    const title =
-      typeof this.coordinator.repo.agent === "function"
-        ? (this.coordinator.repo.agent(agentId)?.title?.trim() ?? null)
-        : null;
-    if (this.agentTitleCache.size >= 256) {
-      const oldest = this.agentTitleCache.keys().next().value;
-      if (oldest !== undefined) this.agentTitleCache.delete(oldest);
+  private dismissCursors(sessionId: string): void {
+    for (const fanout of this.fanouts.values()) {
+      for (const [index, entry] of fanout.announcedActors) {
+        if (entry.sourceSessionId !== sessionId) continue;
+        fanout.announcedActors.delete(index);
+        const packet = this.buildAnnouncedControlPacket(entry, true);
+        for (const sub of fanout.subscribers) sub.onPacket(packet);
+      }
     }
-    this.agentTitleCache.set(agentId, title);
-    return title ?? undefined;
   }
 
   private readonly onCursorPose = (pose: DaemonCursorPoseNotify) => {
@@ -342,12 +337,18 @@ export class MediaBroker {
 
     const targets: SessionFanout[] = [];
     const direct = this.fanouts.get(pose.sessionId);
+    const cursor = this.coordinator.agentCursor(pose.sessionId);
+    if (pose.actorId === pose.sessionId && !cursor) return;
+    const source = this.coordinator.getSessionFast(pose.sessionId);
     if (direct && direct.subscribers.size > 0) {
       targets.push(direct);
     }
     if (screenX !== null && screenY !== null) {
       for (const candidate of this.fanouts.values()) {
         if (candidate === direct || candidate.subscribers.size === 0) continue;
+        const destination = this.coordinator.getSessionFast(candidate.sessionId);
+        if (!source || !destination || source.workspaceId !== destination.workspaceId) continue;
+        if (destination.target.kind === "window" && source.targetId !== destination.targetId) continue;
         const b = candidate.bounds;
         if (!b || b.width <= 0 || b.height <= 0) continue;
         if (screenX >= b.x && screenX <= b.x + b.width && screenY >= b.y && screenY <= b.y + b.height) {
@@ -355,84 +356,53 @@ export class MediaBroker {
         }
       }
     }
-    if (targets.length === 0) return;
+    if (!cursor && targets.length === 0) return;
 
     const now = this.now();
-    for (const fanout of targets) {
-      const b = fanout.bounds;
+    const actorId = cursor?.actorId ?? pose.actorId ?? "agent";
+    const label = cursor?.label ?? agentCursorLabel({ customTitle: pose.label ?? null }, actorId);
+    let actorIndex = this.actorIndexMap.get(actorId);
+    if (actorIndex === undefined) {
+      if (this.actorIndexMap.size >= 254) {
+        const oldest = this.actorIndexMap.keys().next().value;
+        if (oldest !== undefined) this.actorIndexMap.delete(oldest);
+      }
+      actorIndex = this.nextActorIndex;
+      this.nextActorIndex = this.nextActorIndex >= 254 ? 1 : this.nextActorIndex + 1;
+      this.actorIndexMap.set(actorId, actorIndex);
+    }
+    const project = (bounds: SessionFanout["bounds"]): AnnouncedAgentCursor => {
       const nx =
-        screenX !== null && screenY !== null && b && b.width > 0
-          ? Math.max(0, Math.min(1, (screenX - b.x) / b.width))
+        screenX !== null && screenY !== null && bounds && bounds.width > 0
+          ? Math.max(0, Math.min(1, (screenX - bounds.x) / bounds.width))
           : Math.max(0, Math.min(1, pose.nx));
       const ny =
-        screenX !== null && screenY !== null && b && b.height > 0
-          ? Math.max(0, Math.min(1, (screenY - b.y) / b.height))
+        screenX !== null && screenY !== null && bounds && bounds.height > 0
+          ? Math.max(0, Math.min(1, (screenY - bounds.y) / bounds.height))
           : Math.max(0, Math.min(1, pose.ny));
-
-      const resolvedActorId =
-        pose.actorId && pose.actorId !== pose.sessionId
-          ? pose.actorId
-          : fanout.controllerKind === "agent" && fanout.controllerActorId
-            ? fanout.controllerActorId
-            : (fanout.agentId ?? pose.actorId ?? "agent");
-
-      const agentTitle = pose.label?.trim() ? undefined : this.getAgentTitleCached(resolvedActorId);
-      const resolvedLabel = (pose.label?.trim() || agentTitle || "Agent").slice(0, 28);
-
-      let actorIndex = this.actorIndexMap.get(resolvedActorId);
-      if (actorIndex === undefined) {
-        if (this.actorIndexMap.size >= 254) {
-          const oldest = this.actorIndexMap.keys().next().value;
-          if (oldest !== undefined) this.actorIndexMap.delete(oldest);
-        }
-        actorIndex = this.nextActorIndex;
-        this.nextActorIndex = this.nextActorIndex >= 254 ? 1 : this.nextActorIndex + 1;
-        this.actorIndexMap.set(resolvedActorId, actorIndex);
-      }
-
-      const prevAnnounced = fanout.announcedActors.get(actorIndex);
-      const needsAnnounce =
-        !prevAnnounced || prevAnnounced.actorId !== resolvedActorId || prevAnnounced.label !== resolvedLabel;
-      let controlPacket: Uint8Array | null = null;
-      if (needsAnnounce) {
-        const controlEnvelope: ComputerControlEnvelope = {
-          type: "cursor.pose",
-          actorIndex,
-          actorId: resolvedActorId,
-          actorKind: "agent",
-          label: resolvedLabel,
-          nx,
-          ny,
-          rotationRad: pose.rotationRad,
-          action: pose.action,
-          seq: pose.seq,
-        };
-        controlPacket = encodeComputerStreamPacket(
-          COMPUTER_STREAM_PACKET_CONTROL,
-          textEncoder.encode(JSON.stringify(controlEnvelope)),
-        );
-      }
-      fanout.announcedActors.set(actorIndex, {
+      return {
+        sourceSessionId: pose.sessionId,
         actorIndex,
-        actorId: resolvedActorId,
-        label: resolvedLabel,
+        actorId,
+        label,
         nx,
         ny,
         rotationRad: pose.rotationRad,
         action: pose.action,
         seq: pose.seq,
         lastPoseAt: now,
-        lastControlPacket: controlPacket,
-      });
-
-      const binaryPose = encodeCursorPoseBinary({
-        actorIndex,
-        nx,
-        ny,
-        rotationRad: pose.rotationRad,
-        action: pose.action,
-        seq: pose.seq,
-      });
+      };
+    };
+    const local = project(direct?.bounds ?? source?.target.bounds ?? null);
+    if (cursor) this.lastCursorByLease.set(cursor, local);
+    for (const fanout of targets) {
+      const entry = fanout === direct ? local : project(fanout.bounds);
+      const previous = fanout.announcedActors.get(actorIndex);
+      const needsAnnounce =
+        !previous || previous.actorId !== actorId || previous.label !== label || !this.canReplayCursor(previous, now);
+      const controlPacket = needsAnnounce ? this.buildAnnouncedControlPacket(entry) : null;
+      fanout.announcedActors.set(actorIndex, entry);
+      const binaryPose = encodeCursorPoseBinary(entry);
       const binaryPacket = encodeComputerStreamPacket(COMPUTER_STREAM_PACKET_CURSOR_POSE, binaryPose);
       for (const sub of fanout.subscribers) {
         if (controlPacket) sub.onPacket(controlPacket);
@@ -504,7 +474,7 @@ export class MediaBroker {
         if (fanout) {
           const now = this.now();
           for (const announced of fanout.announcedActors.values()) {
-            if (now - announced.lastPoseAt > 5_000) continue;
+            if (!this.canReplayCursor(announced, now)) continue;
             const pkt = this.buildAnnouncedControlPacket(announced);
             const decoded = decodeComputerStreamPacket(pkt);
             if (decoded && decoded.packetType === COMPUTER_STREAM_PACKET_CONTROL) {
@@ -784,9 +754,11 @@ export class MediaBroker {
           }
         }
         if (ev.type === "computer.session.removed") {
+          this.dismissCursors(ev.sessionId);
           this.unconfirmedStreams.delete(ev.sessionId);
           void this.closeSession(ev.sessionId);
         } else if (ev.type === "computer.session.upserted") {
+          if (ev.session.controller.kind !== "agent") this.dismissCursors(ev.session.id);
           const fanout = this.fanouts.get(ev.session.id);
           if (fanout && fanout.targetId !== ev.session.targetId) {
             // A viewer of the old window needs a fresh media ticket. Do not
@@ -796,12 +768,7 @@ export class MediaBroker {
           }
           if (fanout) {
             fanout.bounds = ev.session.target.bounds;
-            fanout.controllerKind = ev.session.controller.kind;
-            fanout.controllerActorId = ev.session.controller.actorId;
-            fanout.agentId = ev.session.agentId;
           }
-        } else if (ev.type === "agent.upserted") {
-          this.agentTitleCache.set(ev.agent.id, ev.agent.title?.trim() ?? null);
         }
       });
     }
@@ -1531,9 +1498,6 @@ export class MediaBroker {
         lastRecoveryIdrAt: -Infinity,
         recoveryIdrTimer: null,
         bounds: sess?.target.bounds ?? null,
-        controllerKind: sess?.controller.kind ?? "none",
-        controllerActorId: sess?.controller.actorId ?? null,
-        agentId: sess?.agentId ?? null,
       };
       this.fanouts.set(sessionId, fanout);
     }
@@ -2315,14 +2279,19 @@ export class MediaBroker {
     this.coordinator.setSessionStreamRateLimit(sessionId, rate.limit());
   }
 
-  private buildAnnouncedControlPacket(entry: AnnouncedAgentCursor): Uint8Array {
-    if (entry.lastControlPacket) return entry.lastControlPacket;
+  private canReplayCursor(entry: AnnouncedAgentCursor, now: number): boolean {
+    const timeout = agentCursorIdleMs(this.coordinator.getSettings().cursor.idle);
+    return timeout ? now - entry.lastPoseAt < timeout : !!this.coordinator.agentCursor(entry.sourceSessionId);
+  }
+
+  private buildAnnouncedControlPacket(entry: AnnouncedAgentCursor, dismissed = false): Uint8Array {
     const controlEnvelope: ComputerControlEnvelope = {
       type: "cursor.pose",
       actorIndex: entry.actorIndex,
       actorId: entry.actorId,
       actorKind: "agent",
       label: entry.label,
+      ...(dismissed ? { dismissed } : { ageMs: Math.max(0, this.now() - entry.lastPoseAt) }),
       nx: entry.nx,
       ny: entry.ny,
       rotationRad: entry.rotationRad,
@@ -2333,7 +2302,6 @@ export class MediaBroker {
       COMPUTER_STREAM_PACKET_CONTROL,
       textEncoder.encode(JSON.stringify(controlEnvelope)),
     );
-    entry.lastControlPacket = packet;
     return packet;
   }
 
@@ -2380,9 +2348,6 @@ export class MediaBroker {
         lastRecoveryIdrAt: -Infinity,
         recoveryIdrTimer: null,
         bounds: sess?.target.bounds ?? null,
-        controllerKind: sess?.controller.kind ?? "none",
-        controllerActorId: sess?.controller.actorId ?? null,
-        agentId: sess?.agentId ?? null,
       };
       this.fanouts.set(sessionId, fanout);
     }
@@ -2400,8 +2365,13 @@ export class MediaBroker {
     if (fanout.subscribers.size > 1) this.syncViewerLimits(fanout);
     // Replay recently active Agent cursor identities so late-joining viewers immediately show name badges.
     const now = this.now();
+    const cursor = this.coordinator.agentCursor(sessionId);
+    const local = cursor && this.lastCursorByLease.get(cursor);
+    if (cursor && local && this.canReplayCursor(local, now)) {
+      fanout.announcedActors.set(local.actorIndex, { ...local, label: cursor.label });
+    }
     for (const entry of fanout.announcedActors.values()) {
-      if (now - entry.lastPoseAt <= 5_000) {
+      if (this.canReplayCursor(entry, now)) {
         subscriber.onPacket(this.buildAnnouncedControlPacket(entry));
       }
     }
@@ -2609,7 +2579,6 @@ export class MediaBroker {
     this.tickets.clear();
     this.actorConnections.clear();
     this.actorIndexMap.clear();
-    this.agentTitleCache.clear();
     if (closeStreamPromises.length > 0) {
       await Promise.allSettled(closeStreamPromises);
     }

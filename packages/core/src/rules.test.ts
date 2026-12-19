@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Command } from "./commands.ts";
 import {
   agentArchiveHasActiveWork,
+  agentCursorLabel,
   canArchive,
   collectArchivedAncestors,
   collectUnarchivedSubtree,
@@ -17,6 +18,19 @@ import {
 } from "./rules.ts";
 
 describe("rules", () => {
+  it("prefers task meaning without exposing generated ids, raw prompts or private paths", () => {
+    const worker = { executor: "codex", titleSource: "user" as const, title: "检查登录页" };
+    expect(agentCursorLabel({ customTitle: "核对订单" }, "a-worker", worker)).toBe("核对订单");
+    expect(agentCursorLabel({ name: "session" }, "a-worker", worker)).toBe("检查登录页");
+    expect(agentCursorLabel({ name: "checkout-review-178812" }, "a-worker")).toBe("checkout review");
+    expect(agentCursorLabel({ name: "cs-19g86p" }, "a-worker", { ...worker, titleSource: "default" })).toBe("Codex");
+    expect(agentCursorLabel({ customTitle: "br-sample123", name: "检查登录页" }, "a-worker")).toBe("检查登录页");
+    expect(agentCursorLabel({ name: "__cua_runtime_test:cs-task" }, "a-worker")).toBe("Ramulus");
+    expect(agentCursorLabel({ name: "/Users/private" }, "companion:123")).toBe("Companion");
+    expect(agentCursorLabel({ name: "token=secret" }, "a-worker")).toBe("Ramulus");
+    expect(agentCursorLabel({ name: "检查付款页面提交失败的提示" }, "a-worker")).toBe("检查付款页面提交失…");
+  });
+
   it("indexes schedule blockers in the same order as individual archive checks", () => {
     const makeAgent = (id: string, parentId: string | null, archived = false) => ({
       id,

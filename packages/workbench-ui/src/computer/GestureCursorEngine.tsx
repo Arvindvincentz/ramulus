@@ -11,6 +11,7 @@ import type {
   CursorPoseBinary,
   SystemCursorShapeName,
 } from "@ramulus/core";
+import { agentCursorIdleMs } from "@ramulus/core";
 import {
   forwardRef,
   useCallback,
@@ -27,6 +28,7 @@ import { useCssZoom } from "../shell/context.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
 import { resolveShortcutEvent } from "../state/shortcuts.ts";
 import { UiContext } from "../state/ui-store.ts";
+import { AgentCursorBadge, CursorArrow } from "../ui/AgentCursor.tsx";
 import {
   applyPointerBallistics,
   applyTargetMagnetism,
@@ -405,21 +407,7 @@ export function VectorCursorSvg({
       </svg>
     );
   }
-  // Classic macOS stemmed diagonal arrow: vertical left spine, 45° right edge, angled tail,
-  // pinpoint tip at (4, 2) with crisp outer white border via paintOrder="stroke fill".
-  return (
-    <svg className="comp-cursor-svg is-macos" viewBox="0 0 24 24" width={22} height={22} aria-hidden="true">
-      <path
-        d="M4 2 L4 17.8 L7.7 14.3 L10.3 20.2 L12.7 19.2 L10.1 13.4 L15.2 13.4 Z"
-        fill={coreFill}
-        stroke={rimStroke}
-        strokeWidth="2.35"
-        strokeLinejoin="miter"
-        strokeMiterlimit="3"
-        paintOrder="stroke fill"
-      />
-    </svg>
-  );
+  return <CursorArrow color={coreFill} />;
 }
 
 const MULTI_AGENT_PALETTE = ["var(--comp-agent-accent, #2f6b55)", "#2563eb", "#d97706", "#7c3aed", "#db2777"] as const;
@@ -532,12 +520,12 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
     const agentNodesRef = useRef(new Map<string, HTMLDivElement>());
     const agentTargetsRef = useRef<Map<string, AgentPoseState>>(new Map());
     const agentDisplaysRef = useRef<Map<string, AgentPoseState>>(new Map());
-    const actorDirectoryRef = useRef<Map<number, { actorId: string; label?: string | undefined }>>(new Map());
+    const actorDirectoryRef = useRef<Map<number, { actorId: string; label: string | undefined; seq: number }>>(
+      new Map(),
+    );
     const agentClickTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
     const agentTiltTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-    const agentIdleTimersRef = useRef<
-      Map<string, { fade: ReturnType<typeof setTimeout>; clear: ReturnType<typeof setTimeout> }>
-    >(new Map());
+    const agentIdleTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
     const lastHitResultRef = useRef<CursorHitResult | null>(null);
     const uiStore = useContext(UiContext);
     const lastHitAtRef = useRef(0);
@@ -746,10 +734,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         agentClickTimersRef.current.clear();
         for (const id of agentTiltTimersRef.current.values()) clearTimeout(id);
         agentTiltTimersRef.current.clear();
-        for (const entry of agentIdleTimersRef.current.values()) {
-          clearTimeout(entry.fade);
-          clearTimeout(entry.clear);
-        }
+        for (const timer of agentIdleTimersRef.current.values()) clearTimeout(timer);
         agentIdleTimersRef.current.clear();
       };
     }, [releaseActiveLivePress, releasePressedKeys]);
@@ -869,6 +854,47 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
       [dragLocked, sendDrag],
     );
 
+    const retireCursor = useCallback((actorId: string) => {
+      for (const timers of [agentIdleTimersRef.current, agentClickTimersRef.current, agentTiltTimersRef.current]) {
+        clearTimeout(timers.get(actorId));
+        timers.delete(actorId);
+      }
+      agentTargetsRef.current.delete(actorId);
+      if (agentDisplaysRef.current.delete(actorId)) setAgentCursors([...agentDisplaysRef.current.values()]);
+    }, []);
+
+    const idleMs = agentCursorIdleMs(cursorSettings.idle);
+    const scheduleIdle = useCallback(
+      (actorId: string) => {
+        if (agentIdleTimersRef.current.has(actorId)) return;
+        const check = () => {
+          agentIdleTimersRef.current.delete(actorId);
+          const target = agentTargetsRef.current.get(actorId);
+          if (!target || !mountedRef.current) return;
+          const age = Date.now() - (target.lastUpdatedAt ?? 0);
+          if (idleMs && age >= idleMs) return retireCursor(actorId);
+          const fadeAt = idleMs ? idleMs * 0.75 : 30_000;
+          const idle = age >= fadeAt;
+          const display = agentDisplaysRef.current.get(actorId);
+          if (display && idle !== display.idle) {
+            agentDisplaysRef.current.set(actorId, { ...display, idle });
+            setAgentCursors([...agentDisplaysRef.current.values()]);
+          }
+          if (!idle || idleMs) {
+            agentIdleTimersRef.current.set(actorId, setTimeout(check, (idle ? idleMs : fadeAt) - age));
+          }
+        };
+        check();
+      },
+      [idleMs, retireCursor],
+    );
+
+    useEffect(() => {
+      for (const timer of agentIdleTimersRef.current.values()) clearTimeout(timer);
+      agentIdleTimersRef.current.clear();
+      for (const actorId of agentTargetsRef.current.keys()) scheduleIdle(actorId);
+    }, [scheduleIdle]);
+
     useImperativeHandle(
       ref,
       () => ({
@@ -883,13 +909,22 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
               return;
             }
             actorId = pose.actorId;
+            if (pose.dismissed) {
+              retireCursor(actorId);
+              if (pose.actorIndex && actorDirectoryRef.current.get(pose.actorIndex)?.actorId === actorId) {
+                actorDirectoryRef.current.delete(pose.actorIndex);
+              }
+              return;
+            }
             label = pose.label;
             actorIndex = pose.actorIndex;
             if (typeof actorIndex === "number" && actorIndex >= 1) {
               const prevDir = actorDirectoryRef.current.get(actorIndex);
+              if (prevDir && prevDir.actorId !== actorId) retireCursor(prevDir.actorId);
               actorDirectoryRef.current.set(actorIndex, {
                 actorId,
-                label: label ?? prevDir?.label,
+                label: label ?? (prevDir?.actorId === actorId ? prevDir.label : undefined),
+                seq: pose.seq,
               });
             }
           } else {
@@ -901,14 +936,17 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
             }
             actorIndex = pose.actorIndex;
             const dir = actorDirectoryRef.current.get(pose.actorIndex);
-            actorId = dir?.actorId ?? `agent-${pose.actorIndex}`;
-            label = dir?.label;
+            if (!dir || dir.seq === pose.seq) return;
+            dir.seq = pose.seq;
+            actorId = dir.actorId;
+            label = dir.label;
           }
 
           const prevTarget = agentTargetsRef.current.get(actorId);
           const prevDisplay = agentDisplaysRef.current.get(actorId);
           const resolvedLabel = label ?? prevTarget?.label ?? prevDisplay?.label;
-          const isClick = pose.action === "click";
+          const ageMs = "ageMs" in pose ? (pose.ageMs ?? 0) : 0;
+          const isClick = pose.action === "click" && ageMs < 180;
           const allowTilt = pose.action === "move" || pose.action === "drag";
           const clampedRot =
             allowTilt && Number.isFinite(pose.rotationRad)
@@ -925,7 +963,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
             label: resolvedLabel,
             clicking: isClick ? true : prevDisplay?.clicking,
             idle: false,
-            lastUpdatedAt: Date.now(),
+            lastUpdatedAt: Date.now() - ageMs,
           };
           agentTargetsRef.current.set(actorId, next);
 
@@ -967,30 +1005,6 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
             agentClickTimersRef.current.set(actorId, timer);
           }
 
-          // Graceful idle fade (4.5s) and cleanup (9s) so resting Agent cursors don't linger forever.
-          const prevIdle = agentIdleTimersRef.current.get(actorId);
-          if (prevIdle) {
-            clearTimeout(prevIdle.fade);
-            clearTimeout(prevIdle.clear);
-          }
-          const fade = setTimeout(() => {
-            if (!mountedRef.current) return;
-            const curDisp = agentDisplaysRef.current.get(actorId);
-            if (curDisp && !curDisp.idle) {
-              agentDisplaysRef.current.set(actorId, { ...curDisp, idle: true });
-              setAgentCursors([...agentDisplaysRef.current.values()]);
-            }
-          }, 4_500);
-          const clear = setTimeout(() => {
-            agentIdleTimersRef.current.delete(actorId);
-            if (!mountedRef.current) return;
-            agentTargetsRef.current.delete(actorId);
-            if (agentDisplaysRef.current.delete(actorId)) {
-              setAgentCursors([...agentDisplaysRef.current.values()]);
-            }
-          }, 9_000);
-          agentIdleTimersRef.current.set(actorId, { fade, clear });
-
           if (!prevDisplay) {
             const initial: AgentPoseState = {
               ...next,
@@ -1012,6 +1026,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
             }
             ensureLoopRunning();
           }
+          scheduleIdle(actorId);
 
           // Follow Agent Camera on mobile: Smart Focus-Follow Zoom gently eases into 1.85x when observing an active Agent
           if (mobileSettings.followAgentCamera && !interactive && touchInput && smartFocusZoom) {
@@ -1033,10 +1048,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           agentClickTimersRef.current.clear();
           for (const id of agentTiltTimersRef.current.values()) clearTimeout(id);
           agentTiltTimersRef.current.clear();
-          for (const entry of agentIdleTimersRef.current.values()) {
-            clearTimeout(entry.fade);
-            clearTimeout(entry.clear);
-          }
+          for (const timer of agentIdleTimersRef.current.values()) clearTimeout(timer);
           agentIdleTimersRef.current.clear();
           agentTargetsRef.current.clear();
           agentDisplaysRef.current.clear();
@@ -1101,6 +1113,8 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
       }),
       [
         cursorSettings.rotate,
+        retireCursor,
+        scheduleIdle,
         ensureLoopRunning,
         geometryEpoch,
         interactive,
@@ -1292,7 +1306,13 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
             idle: cur.idle ?? target.idle,
           };
           agentDisplaysRef.current.set(actorId, next);
-          if (cur.action !== next.action || cur.label !== next.label) metadataChanged = true;
+          if (
+            cur.action !== next.action ||
+            cur.label !== next.label ||
+            cur.nx > 0.5 !== next.nx > 0.5 ||
+            cur.ny > 0.5 !== next.ny > 0.5
+          )
+            metadataChanged = true;
           const node = agentNodesRef.current.get(actorId);
           if (node) {
             node.style.left = `${next.nx * 100}%`;
@@ -2620,13 +2640,14 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
                   >
                     <VectorCursorSvg shape={shape} color={color} variant="agent" />
                   </span>
-                  {cursorSettings.badge !== "hidden" ? (
-                    <span className="comp-agent-badge" style={{ ["--comp-agent-badge-color" as string]: color }}>
-                      {cursorSettings.badge === "detailed"
-                        ? `${ac.label || "Agent"} · ${ac.action}`
-                        : ac.label || "Agent"}
-                    </span>
-                  ) : null}
+                  <AgentCursorBadge
+                    mode={cursorSettings.badge}
+                    label={ac.label}
+                    action={ac.action}
+                    nx={displayed.nx}
+                    ny={displayed.ny}
+                    color={color}
+                  />
                 </div>
               );
             })}

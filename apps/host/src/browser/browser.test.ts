@@ -140,6 +140,7 @@ class StubBrowserDriver implements BrowserDriver {
     }
     return {
       ok: true,
+      cursor: { nx: 0.25, ny: 0.75 },
       url: this.sessions.get(sessionId)?.url ?? "",
       title: this.sessions.get(sessionId)?.title ?? "",
     };
@@ -479,12 +480,50 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
     expect(agentSess.agentId).toBe(workerAgent.id);
     expect(agentSess.lifecycle).toBe("task");
 
+    const poses: unknown[] = [];
+    const stop = host.browser.subscribeCursor((event, scope) => {
+      expect(scope).toBe(workspaceId);
+      poses.push(event);
+    });
+    const fill = await appFetch(`/api/browser/sessions/${agentSess.id}/act`, {
+      method: "POST",
+      headers: workerHeaders,
+      body: JSON.stringify({ op: "fill", ref: "@e1", value: "private" }),
+    });
+    expect(fill.status).toBe(200);
+    expect(poses).toEqual([
+      {
+        type: "browser.cursor",
+        sessionId: agentSess.id,
+        action: "type",
+        label: "Worker",
+        leaseId: host.repo.browserSession(agentSess.id)?.controller.leaseId,
+        nx: 0.25,
+        ny: 0.75,
+      },
+    ]);
+    await host.browser.act(userSess.id, { op: "click", ref: "@e1" }, { kind: "local-operator", actorId: "operator" });
+    expect(poses).toHaveLength(1);
+    const batch = await appFetch(`/api/browser/sessions/${agentSess.id}/batch`, {
+      method: "POST",
+      headers: workerHeaders,
+      body: JSON.stringify({
+        steps: [
+          { kind: "navigate", url: "http://localhost:5173/next" },
+          { kind: "act", op: "click", ref: "@e1" },
+        ],
+      }),
+    });
+    expect(batch.status).toBe(200);
+    expect(poses[1]).toMatchObject({ action: "click", label: "Worker" });
     const passActRes = await appFetch(`/api/browser/sessions/${agentSess.id}/act`, {
       method: "POST",
       headers: workerHeaders,
       body: JSON.stringify({ op: "fill", ref: "@e2", value: "secret" }),
     });
     expect(passActRes.status).toBe(403);
+    expect(poses).toHaveLength(2);
+    stop();
     expect(host.repo.browserSession(agentSess.id)?.state).toBe("handoff_waiting");
     await host.browser.navigate(agentSess.id, "http://localhost:5173/continue", {
       kind: "local-operator",

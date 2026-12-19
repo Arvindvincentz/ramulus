@@ -1,4 +1,5 @@
 import "./browser/browser.css";
+import { unscopeIdentifier } from "@ramulus/core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostStore, useVisibleHostTree } from "../host.tsx";
@@ -28,6 +29,7 @@ import {
   useUi,
 } from "../state/ui-store.ts";
 import { openBrowserActivity } from "./browser/BrowserActivityDialog.tsx";
+import { BrowserAgentCursor } from "./browser/BrowserAgentCursor.tsx";
 import { BrowserCaptureDock } from "./browser/BrowserCaptureDock.tsx";
 import { BrowserCoPilotDrawer } from "./browser/BrowserCoPilotDrawer.tsx";
 import { BrowserDevToolsPanel } from "./browser/BrowserDevToolsPanel.tsx";
@@ -121,7 +123,9 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   const pendingHandoff = useUi((state) => !!state.browserLanding?.tabs[tabKey]);
   const sessionId = keyArg(tabKey);
   const hostSession = useVisibleHostTree((s) => s.browserSessions?.find((b) => b.id === sessionId));
-  const adapter = api.platform.browser;
+  const hostRendered =
+    hostSession?.backend === "headless_cdp" || (sessionId.includes("~") && !host.isLocalResource?.(sessionId));
+  const adapter = hostRendered ? undefined : api.platform.browser;
   const nativeDesktop = !!adapter?.nativeWebview;
   const synthetic = Boolean(api.synthetic);
   const webFallback = !nativeDesktop && !synthetic;
@@ -233,7 +237,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findMatch, setFindMatch] = useState({ active: 0, total: 0 });
-  const [, setLoadError] = useState<BrowserLoadError | null>(null);
+  const [loadError, setLoadError] = useState<BrowserLoadError | null>(null);
   const hoveredHitRef = useRef<BrowserHoverHit | null>(null);
   const lastHoverPointRef = useRef<{ x: number; y: number } | null>(null);
   const hoverPendingRef = useRef(false);
@@ -567,7 +571,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     const notify = (ok: boolean) => {
       if (active) api.ui.getState().browserLanding?.bound(tabKey, ok);
     };
-    void adapter.bindSession(guestId, hostSession.id).then(
+    void adapter.bindSession(guestId, unscopeIdentifier(hostSession.id)).then(
       () => notify(true),
       () => notify(false),
     );
@@ -2283,6 +2287,9 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
                     onOpenExternal={openExternalCurrent}
                     onGoStart={handleGoStart}
                   >
+                    {hostSession && !hidden && !loadError && captureMode === "off" ? (
+                      <BrowserAgentCursor key={`${hostSession.id}:${hostSession.url}`} session={hostSession} />
+                    ) : null}
                     {captureMode !== "off" ? (
                       <BrowserCaptureDock
                         ref={captureDockRef}

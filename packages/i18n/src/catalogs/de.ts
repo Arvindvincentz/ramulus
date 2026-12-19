@@ -4978,6 +4978,11 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.settings.cursor.badge.compact": "Kompakt",
   "computer.settings.cursor.badge.detailed": "Ausführlich",
   "computer.settings.cursor.badge.hidden": "Ausgeblendet",
+  "computer.settings.cursor.idle": "Cursor nach Aktion anzeigen",
+  "computer.settings.cursor.control": "Während der Steuerung",
+  "computer.cursor.example": "Anmeldung prüfen",
+  "computer.cursor.action":
+    "{action, select, move {Bewegen} click {Klicken} type {Tippen} drag {Ziehen} observe {Ansehen} scroll {Scrollen} other {Warten}}",
   "computer.settings.cursor.captureExclusion": "Overlay von der Videoaufnahme ausschließen",
   "computer.settings.cursor.previewTitle": "Interaktive Cursor-Vorschau",
   "computer.settings.cursor.previewHint":

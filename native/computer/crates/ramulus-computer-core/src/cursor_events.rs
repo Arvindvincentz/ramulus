@@ -12,6 +12,7 @@ use ramulus_computer_contract::{
     CursorSemantics, CursorThemeSelection,
 };
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,14 @@ pub enum CursorEventPhase {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CursorEvent {
+    Presentation {
+        session: String,
+        settings: CursorPresentation,
+    },
+    Control {
+        session: String,
+        active: bool,
+    },
     SetSessionLabel {
         session: String,
         label: String,
@@ -83,6 +92,61 @@ pub fn clear_cursor_event_sink() {
     *sink_slot().write().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskBadge {
+    Compact,
+    Detailed,
+    Hidden,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CursorPresentation {
+    pub label: String,
+    pub badge: TaskBadge,
+    pub idle_hide_ms: u32,
+    pub float: bool,
+    pub rotate: bool,
+    pub halo: bool,
+}
+
+fn presentations() -> &'static RwLock<HashMap<String, Option<CursorPresentation>>> {
+    static SLOT: OnceLock<RwLock<HashMap<String, Option<CursorPresentation>>>> = OnceLock::new();
+    SLOT.get_or_init(Default::default)
+}
+
+pub fn configure_cursor(session: String, settings: Option<CursorPresentation>) {
+    let mut entries = presentations().write().unwrap_or_else(|err| err.into_inner());
+    match settings {
+        Some(settings) => {
+            if entries.len() >= 256 && !entries.contains_key(&session) {
+                return;
+            }
+            let deferred = crate::agent_cursor::overlay_suppressed(&session);
+            let created = entries
+                .insert(session.clone(), deferred.then(|| settings.clone()))
+                .is_none();
+            drop(entries);
+            if created {
+                emit(CursorEvent::Control {
+                    session: session.clone(),
+                    active: true,
+                });
+            }
+            if !deferred {
+                emit(CursorEvent::Presentation { session, settings });
+            }
+        }
+        None => {
+            if entries.remove(&session).is_some() {
+                drop(entries);
+                emit(CursorEvent::Control { session, active: false });
+            }
+        }
+    }
+}
+
 fn explicit_session(args: &Value) -> Option<String> {
     args.get("session")
         .or_else(|| args.get("_session_id"))
@@ -94,7 +158,26 @@ fn explicit_session(args: &Value) -> Option<String> {
 
 pub fn begin_tool(name: &str, args: &Value) -> Option<(String, CursorAction)> {
     let session = explicit_session(args)?;
-    if let Some(label) = args
+    let settings = presentations()
+        .read()
+        .unwrap_or_else(|err| err.into_inner())
+        .get(&session)
+        .cloned();
+    if let Some(pending) = settings {
+        if pending.is_some() && !crate::agent_cursor::overlay_suppressed(&session) {
+            let deferred = presentations()
+                .write()
+                .unwrap_or_else(|err| err.into_inner())
+                .get_mut(&session)
+                .and_then(Option::take);
+            if let Some(settings) = deferred {
+                emit(CursorEvent::Presentation {
+                    session: session.clone(),
+                    settings,
+                });
+            }
+        }
+    } else if let Some(label) = args
         .get("_public_session_label")
         .and_then(Value::as_str)
         .map(str::trim)
@@ -102,7 +185,7 @@ pub fn begin_tool(name: &str, args: &Value) -> Option<(String, CursorAction)> {
     {
         emit(CursorEvent::SetSessionLabel {
             session: session.clone(),
-            label: label.to_owned(),
+            label: if label.starts_with("cs-") { "Ramulus" } else { label }.to_owned(),
         });
     }
     if name == "start_session" {
@@ -216,6 +299,46 @@ mod tests {
     fn test_sink_guard() -> std::sync::MutexGuard<'static, ()> {
         static TEST_SINK: Mutex<()> = Mutex::new(());
         TEST_SINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[test]
+    fn task_label_is_scoped_and_released_without_changing_session_identity() {
+        let _guard = test_sink_guard();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let captured = Arc::clone(&events);
+        install_cursor_event_sink(Arc::new(move |event| captured.lock().unwrap().push(event)));
+        let session = "__cua_runtime_test:cs-task";
+        let presentation = CursorPresentation {
+            label: "核对订单".into(),
+            badge: TaskBadge::Compact,
+            float: true,
+            rotate: false,
+            halo: true,
+            idle_hide_ms: 0,
+        };
+        configure_cursor(session.into(), Some(presentation));
+        let args = json!({"session":session, "_public_session_label":"cs-task", "x":1, "y":2});
+        let (key, _) = begin_tool("click", &args).unwrap();
+        assert_eq!(key, session);
+        configure_cursor(session.into(), None);
+        begin_tool("click", &args);
+        clear_cursor_event_sink();
+        let events = events.lock().unwrap();
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, CursorEvent::Presentation { settings, .. } if settings.idle_hide_ms == 0)));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, CursorEvent::Control { active: false, .. })));
+        let labels: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                CursorEvent::Presentation { settings, .. } => Some(settings.label.as_str()),
+                CursorEvent::SetSessionLabel { label, .. } => Some(label.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, ["核对订单", "Ramulus"]);
     }
 
     #[test]

@@ -4826,6 +4826,11 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.settings.cursor.badge.compact": "컴팩트",
   "computer.settings.cursor.badge.detailed": "자세히",
   "computer.settings.cursor.badge.hidden": "숨김",
+  "computer.settings.cursor.idle": "동작 후 커서 표시 시간",
+  "computer.settings.cursor.control": "제어 중 항상 표시",
+  "computer.cursor.example": "로그인 확인",
+  "computer.cursor.action":
+    "{action, select, move {이동} click {클릭} type {입력} drag {드래그} observe {보기} scroll {스크롤} other {대기}}",
   "computer.settings.cursor.captureExclusion": "비디오 캡처에서 오버레이 제외",
   "computer.settings.cursor.previewTitle": "인터랙티브 커서 미리보기",
   "computer.settings.cursor.previewHint": "안에서 포인터를 움직이거나 클릭하여 테마 색상, 광채 및 모션을 미리 보세요.",

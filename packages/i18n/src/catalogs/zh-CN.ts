@@ -4724,6 +4724,11 @@ export const zhCN = {
   "computer.settings.cursor.badge.compact": "紧凑",
   "computer.settings.cursor.badge.detailed": "详细",
   "computer.settings.cursor.badge.hidden": "隐藏",
+  "computer.settings.cursor.idle": "光标停留时间",
+  "computer.settings.cursor.control": "控制期间常显",
+  "computer.cursor.example": "检查登录页",
+  "computer.cursor.action":
+    "{action, select, move {移动} click {点击} type {输入} drag {拖动} observe {查看} scroll {滚动} other {等待}}",
   "computer.settings.cursor.captureExclusion": "从视频推流中排除叠加层",
   "computer.settings.cursor.previewTitle": "交互式光标实时预览",
   "computer.settings.cursor.previewHint": "在框内移动或点击，实时预览主题配色、光晕与动效。",

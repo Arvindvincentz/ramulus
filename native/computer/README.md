@@ -10,6 +10,10 @@ The native CDP adapter compares `semantic_v2` layout bounds with the viewport in
 
 `browser_type` uses the field's native selection to replace email and number values. For readable text controls it checks whether the requested text was absent before delivery and present afterward. The action record includes the result without the field value. Submission, pre-existing text, sanitized values and unavailable readback leave the effect unverifiable. Inspect the field before retrying a suspected no-op.
 
+## Agent cursors
+
+The Host sends optional `cursor.configure` notifications before input on the same control connection. Task labels appear at rest, even for a single Agent. Each session has its own badge mode, idle timeout, halo, rotation and float settings. A null presentation or disconnect removes the overlay. Display metadata never replaces the session key. Older daemons ignore this notification.
+
 ## Architecture
 
 - `ramulus-computer-contract` — Shared tool and wire contract schemas, including `live_ipc.rs` (`BlackoutMode`/`PrivacyBlackoutSyncParams`, `LiveAnnotation`/`OverlayAnnotationsUpsertParams`/`OverlayAnnotationsClearParams`, `FrameAnchor`/`StaleFrameNack`, `ObserveAfterParams`/`ObserveAfterResult`, and `GlobalSafetyEvent`).

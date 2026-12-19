@@ -12,6 +12,7 @@ import { EmptyState } from "../../ui/EmptyState.tsx";
 import { useVoiceDictation } from "../use-voice-dictation.ts";
 import { VoiceDictationBar, VoiceDictationButton } from "../VoiceDictationBar.tsx";
 
+import { BrowserAgentCursor } from "./BrowserAgentCursor.tsx";
 import { remoteInputQueue } from "./remote-input.ts";
 
 function base64ToBlob(dataBase64: string, mime: string): Blob {
@@ -149,6 +150,12 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const applyCanvasTransform = useCallback((nextPan: { x: number; y: number }, nextZoom: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const stage = stageRef.current;
+    if (stage) {
+      stage.style.setProperty("--wbb-pan-x", `${nextPan.x}px`);
+      stage.style.setProperty("--wbb-pan-y", `${nextPan.y}px`);
+      stage.style.setProperty("--wbb-zoom", String(nextZoom));
+    }
     canvas.style.transform =
       nextZoom === 1 && nextPan.x === 0 && nextPan.y === 0
         ? ""
@@ -1130,6 +1137,15 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
                 : `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
           }}
         />
+        {hasFrame && connected && !hidden && !pageHidden && !streamError ? (
+          <BrowserAgentCursor
+            key={`${session.id}:${session.url}`}
+            session={session}
+            canvas={canvasRef}
+            zoom={zoom}
+            pan={pan}
+          />
+        ) : null}
         {!hasFrame ? (
           streamError || streamClosed ? (
             <div className="wbb-remote-loading" role="status">

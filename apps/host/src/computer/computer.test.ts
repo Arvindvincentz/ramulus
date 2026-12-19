@@ -1784,6 +1784,9 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     const session = await h.host.computer.openSession({ targetId: SAMPLE_TARGET.id, agentId: agent.id }, agentActor);
     const agentLease = h.host.computer.takeControl(session.id, agentActor);
     expect(h.host.computer.getSession(session.id).state).toBe("agent_acting");
+    expect(h.host.computer.agentCursor(session.id)?.label).toBe("Codex");
+    h.host.repo.write(() => h.host.repo.saveAgent({ ...agent, title: "检查登录页", titleSource: "user" }));
+    expect(h.host.computer.agentCursor(session.id)?.label).toBe("检查登录页");
 
     // Start an in-flight agent batch call and preempt with human takeControl
     const inFlightBatch = h.host.computer.batch(session.id, [{ op: "click", token: "btn" }], agentActor);
@@ -1791,6 +1794,19 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(humanLease.holderKind).toBe("human");
     expect(h.host.computer.getSession(session.id).controller.leaseId).toBe(humanLease.id);
     await expect(inFlightBatch).rejects.toMatchObject({ code: "cancelled" });
+    expect(h.host.computer.agentCursor(session.id)).toBeUndefined();
+    await vi.waitFor(() => {
+      const commands = daemon.rpcCalls.filter((call) => call.method === "cursor.configure");
+      expect(commands.map((call) => call.params.presentation)).toContainEqual({
+        label: "检查登录页",
+        badge: "compact",
+        float: true,
+        rotate: false,
+        halo: true,
+        idleHideMs: 30_000,
+      });
+      expect(commands.at(-1)?.params).toEqual({ sessionId: session.id, presentation: null });
+    });
 
     // Agent cannot preempt human lease
     expect(() => h.host.computer.takeControl(session.id, agentActor)).toThrow(/Human operator holds active control/);

@@ -124,6 +124,14 @@ impl SdkAdapter {
         self.driver.local_history_manager()
     }
 
+    pub fn configure_cursor(
+        &self,
+        session: &str,
+        settings: Option<ramulus_computer_core::cursor_events::CursorPresentation>,
+    ) {
+        ramulus_computer_core::cursor_events::configure_cursor(format!("{}{session}", self.runtime_prefix), settings);
+    }
+
     pub fn permissions_pending_result(&self) -> Option<Value> {
         self.driver.permissions_pending_result()
     }

@@ -378,6 +378,7 @@ pub enum OverlayMsg {
 /// Commands sent from MCP tool handlers to the overlay's render thread.
 #[derive(Debug, Clone)]
 pub enum OverlayCommand {
+    SetTaskCursor(ramulus_computer_core::cursor_events::CursorPresentation),
     /// Animate the cursor to a new screen position.
     MoveTo {
         x: f64,
@@ -395,7 +396,10 @@ pub enum OverlayCommand {
         heading_radians: Option<f64>,
     },
     /// Start the click-press visual.
-    ClickPulse { x: f64, y: f64 },
+    ClickPulse {
+        x: f64,
+        y: f64,
+    },
     /// Toggle the held-button visual state.
     SetPressed(bool),
     /// Show or hide the overlay.

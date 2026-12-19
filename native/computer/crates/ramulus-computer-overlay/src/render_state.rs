@@ -177,6 +177,7 @@ pub struct RenderStateCore {
     /// Whether the badge may paint [`Self::session_label`]. Hiding it keeps
     /// the label itself, the cursor and the delivery/target chips.
     pub show_session_label: bool,
+    pub task_label: bool,
     /// Elapsed time since the session label was revealed with the cursor.
     pub session_badge_secs: f64,
     /// Whether the user's hardware pointer is currently over this synthetic
@@ -263,6 +264,7 @@ impl RenderStateCore {
             pinned_target_off_workspace: false,
             session_label: None,
             show_session_label: true,
+            task_label: false,
             session_badge_secs: SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS,
             session_badge_hovered: false,
             badge_modifiers: None,
@@ -559,6 +561,13 @@ impl RenderStateCore {
         if self.shown_session_label().is_none() {
             return 0.0;
         }
+        if self.task_label {
+            return if self.is_moving() {
+                0.0
+            } else {
+                self.minimal_name_presence
+            };
+        }
         match self.badge_mode() {
             BadgeMode::Off => return 0.0,
             BadgeMode::Minimal => {
@@ -622,11 +631,19 @@ impl RenderStateCore {
         if !self.is_revealed() {
             return false;
         }
+        if self
+            .shown_session_label()
+            .is_some_and(crate::session_badge::prepare_label_font)
+        {
+            return true;
+        }
         let acting = self.visual.resolved_action != CursorAction::Idle;
         match self.badge_mode() {
             BadgeMode::Verbose => {
-                (self.shown_session_label().is_some()
-                    && self.session_badge_secs < SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS)
+                (self.task_label && self.minimal_name_presence != self.minimal_name_target())
+                    || (!self.task_label
+                        && self.shown_session_label().is_some()
+                        && self.session_badge_secs < SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS)
                     || self.badge_modifier_fade_secs.is_some()
                     || self.key_chip.is_some()
                     || acting
@@ -639,7 +656,7 @@ impl RenderStateCore {
     /// Where the minimal badge's session name is heading: shown at rest while
     /// another agent cursor is on screen, hidden otherwise.
     fn minimal_name_target(&self) -> f32 {
-        if self.shown_session_label().is_some() && self.peer_cursors_visible && !self.is_moving() {
+        if self.shown_session_label().is_some() && (self.task_label || self.peer_cursors_visible) && !self.is_moving() {
             1.0
         } else {
             0.0
@@ -698,7 +715,10 @@ impl RenderStateCore {
     /// from [`Self::session_badge_needs_frame_tick`]: a faded badge needs hover
     /// hit-testing, not continuous 60 fps repainting.
     pub fn session_badge_needs_hover_poll(&self) -> bool {
-        self.badge_mode() != BadgeMode::Off && self.shown_session_label().is_some() && self.is_revealed()
+        !self.task_label
+            && self.badge_mode() != BadgeMode::Off
+            && self.shown_session_label().is_some()
+            && self.is_revealed()
     }
 
     /// Update hover state from a platform-native hardware pointer sample.
@@ -1069,6 +1089,9 @@ impl RenderStateCore {
                 true
             }
             OverlayCommand::ShowKeyCombo(keys) => {
+                if self.task_label {
+                    return false;
+                }
                 let Some(combo) = crate::badge_mode::format_key_combo(&keys) else {
                     return false;
                 };
@@ -1110,6 +1133,29 @@ impl RenderStateCore {
                         );
                     }
                 }
+                true
+            }
+            OverlayCommand::SetTaskCursor(settings) => {
+                use ramulus_computer_core::cursor_events::TaskBadge;
+                self.task_label = true;
+                self.key_chip = None;
+                self.session_label = crate::sanitize_session_label(&settings.label);
+                self.show_session_label = settings.badge != TaskBadge::Hidden;
+                self.badge_mode_override = Some(match settings.badge {
+                    TaskBadge::Compact => BadgeMode::Minimal,
+                    TaskBadge::Detailed => BadgeMode::Verbose,
+                    TaskBadge::Hidden => BadgeMode::Off,
+                });
+                self.options_override = Some(CursorOptions {
+                    float: settings.float,
+                    rotate: if settings.rotate {
+                        crate::RotateMode::Lean
+                    } else {
+                        crate::RotateMode::Off
+                    },
+                    halo: settings.halo,
+                });
+                self.motion.idle_hide_ms = settings.idle_hide_ms.min(60_000) as f64;
                 true
             }
             OverlayCommand::SetSessionLabel(label) => {
@@ -1885,6 +1931,36 @@ mod session_badge_and_action_tests {
     }
 
     const FRAME: f64 = 1.0 / 60.0;
+
+    #[test]
+    fn task_name_appears_at_rest_without_hover_until_hidden() {
+        use ramulus_computer_core::cursor_events::{CursorPresentation, TaskBadge};
+        let mut core = minimal_core();
+        let mut settings = CursorPresentation {
+            label: "核对订单".into(),
+            idle_hide_ms: 30_000,
+            badge: TaskBadge::Compact,
+            float: false,
+            rotate: false,
+            halo: true,
+        };
+        core.apply_command_base(OverlayCommand::SetTaskCursor(settings.clone()), false, false);
+        move_to(&mut core, 100.0, 90.0);
+        for _ in 0..240 {
+            core.tick_motion(FRAME);
+        }
+        assert_eq!(core.motion.idle_hide_ms, 30_000.0);
+        assert_eq!(core.shown_session_label(), Some("核对订单"));
+        assert_eq!(core.session_badge_alpha(), 1.0);
+        assert!(!core.session_badge_needs_hover_poll());
+        settings.badge = TaskBadge::Detailed;
+        core.apply_command_base(OverlayCommand::SetTaskCursor(settings.clone()), false, false);
+        core.apply_command_base(OverlayCommand::ShowKeyCombo(vec!["return".into()]), false, false);
+        assert!(core.key_chip.is_none());
+        settings.badge = TaskBadge::Hidden;
+        core.apply_command_base(OverlayCommand::SetTaskCursor(settings), false, false);
+        assert_eq!(core.session_badge_alpha(), 0.0);
+    }
 
     fn move_to(core: &mut RenderStateCore, x: f64, y: f64) {
         core.apply_command_base(
