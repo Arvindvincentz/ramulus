@@ -272,7 +272,9 @@
   --chrome-glass: var(--glass-surface-curve);
   --chrome-ambient-a: color-mix(in oklab, var(--brand-accent) calc(var(--glass-surface-curve) * 5.5%), transparent);
   --chrome-ambient-b: color-mix(in oklab, var(--brand-accent) calc(var(--glass-surface-curve) * 3.5%), transparent);
-  --chrome-rim: color-mix(in srgb, #ffffff calc(48% + var(--chrome-glass) * 36%), transparent);
+  /* The border owns the outline. Use the same soft light as the glass wash
+     so a highlight never adds a second high-contrast edge to small controls. */
+  --chrome-rim: var(--glass-light);
   --chrome-border: color-mix(in oklab, var(--text) calc(7% + var(--chrome-glass) * 4%), transparent);
   --chrome-track: color-mix(in oklab, var(--text) calc(5% + var(--chrome-glass) * 2%), transparent);
   --chrome-well: color-mix(in srgb, var(--raised) calc(56% - var(--chrome-glass) * 28%), transparent);
@@ -282,9 +284,7 @@
   --chrome-card: color-mix(in srgb, var(--raised) calc(66% - var(--chrome-glass) * 34%), transparent);
   --chrome-pill: color-mix(in srgb, var(--raised) calc(92% - var(--chrome-glass) * 50%), transparent);
   --chrome-pill-hover: color-mix(in srgb, var(--raised) calc(96% - var(--chrome-glass) * 40%), transparent);
-  --chrome-pill-shadow:
-    0 1px 2px color-mix(in oklab, var(--text) calc(7% + var(--chrome-glass) * 3%), transparent),
-    inset 0 1px 0 var(--chrome-rim), inset 0 0 0 1px var(--chrome-border);
+  --chrome-pill-shadow: var(--elevation-raised);
   --chrome-float: color-mix(in srgb, var(--raised) calc(96% - var(--chrome-glass) * 20%), transparent);
   --chrome-accent-pill: color-mix(in oklab, var(--brand-accent) 10%, transparent);
   --chrome-accent-pill-hover: color-mix(in oklab, var(--brand-accent) 16%, transparent);
@@ -292,9 +292,7 @@
   --chrome-selection: color-mix(in oklab, var(--brand-accent) 11.5%, transparent);
   --chrome-selection-hover: color-mix(in oklab, var(--brand-accent) 15%, transparent);
   --chrome-selection-border: color-mix(in oklab, var(--brand-accent) 14%, transparent);
-  --chrome-selection-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff calc(24% + var(--chrome-glass) * 28%), transparent),
-    inset 0 0 0 1px var(--chrome-selection-border);
+  --chrome-selection-shadow: none;
   --chrome-dot-ring: color-mix(in srgb, var(--sidebar) calc(100% - var(--chrome-glass) * 54%), transparent);
   /* Functional content-over-content surfaces stay denser (and gently lift when the stage is translucent)
      to prevent double-layer ghosting while chrome & nav pills stay airy. */
@@ -332,12 +330,12 @@
   --glass-blur-sheet: blur(24px) saturate(1.28);
   --glass-veil-blur: none;
   --glass-tip-blur: blur(14px) saturate(1.24);
-  --glass-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 80%), transparent);
+  --glass-rim: var(--glass-light);
   --glass-rim-bottom: transparent;
   --glass-edge-glow: transparent;
   --glass-highlight: inset 0 1px 0 var(--glass-rim);
-  --glass-pill-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 60%), transparent);
-  --glass-border: color-mix(in oklab, var(--text) calc(7% + var(--glass-surface-curve) * 6%), var(--border));
+  --glass-pill-rim: var(--glass-light);
+  --glass-border: color-mix(in oklab, var(--text) calc(var(--glass-surface-curve) * 5%), var(--border));
   --glass-pill-bg: var(--glass-pop);
   --glass-pill-shadow: var(--elevation-raised), inset 0 1px 0 var(--glass-pill-rim);
   --glass-lens-bg: var(--selection);
@@ -380,7 +378,6 @@
   --glass-divider: color-mix(in oklab, #ffffff calc(5.5% + var(--glass-surface-curve) * 3.5%), transparent);
   --chrome-ambient-a: color-mix(in oklab, var(--brand-accent) calc(var(--glass-surface-curve) * 5%), transparent);
   --chrome-ambient-b: color-mix(in oklab, var(--brand-accent) calc(var(--glass-surface-curve) * 3%), transparent);
-  --chrome-rim: color-mix(in srgb, #ffffff calc(5.5% + var(--chrome-glass) * 5%), transparent);
   --chrome-border: color-mix(in oklab, #ffffff calc(5.5% + var(--chrome-glass) * 2.5%), transparent);
   --chrome-track: color-mix(in oklab, var(--text) calc(5% + var(--chrome-glass) * 2%), transparent);
   --chrome-well: color-mix(in oklab, #ffffff 5%, transparent);
@@ -406,7 +403,6 @@
     #ffffff calc(12% + var(--chrome-glass) * 3%),
     color-mix(in srgb, var(--raised) calc(80% - var(--chrome-glass) * 42%), transparent)
   );
-  --chrome-pill-shadow: 0 1px 3px #00000048, inset 0 1px 0 var(--chrome-rim), inset 0 0 0 1px var(--chrome-border);
   --chrome-float: color-mix(in srgb, var(--raised) calc(96% - var(--chrome-glass) * 16%), transparent);
   --chrome-accent-pill: color-mix(in oklab, var(--brand-accent) 14%, transparent);
   --chrome-accent-pill-hover: color-mix(in oklab, var(--brand-accent) 20%, transparent);
@@ -414,9 +410,6 @@
   --chrome-selection: color-mix(in oklab, var(--brand-accent) 15%, transparent);
   --chrome-selection-hover: color-mix(in oklab, var(--brand-accent) 20%, transparent);
   --chrome-selection-border: color-mix(in oklab, var(--brand-accent) 17%, transparent);
-  --chrome-selection-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff calc(5.5% + var(--chrome-glass) * 5%), transparent),
-    inset 0 0 0 1px var(--chrome-selection-border);
   --chrome-dot-ring: color-mix(in srgb, var(--sidebar) calc(100% - var(--chrome-glass) * 36%), transparent);
   --glass-sheet: color-mix(
     in srgb,
@@ -440,10 +433,8 @@
   --stage-card: color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 36%), transparent);
   --stage-panel: color-mix(in srgb, var(--surface) calc(100% - var(--stage-tl-curve) * 32%), transparent);
   --control-fill: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 24%), transparent);
-  --glass-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 11%), transparent);
   --glass-rim-bottom: transparent;
   --glass-edge-glow: transparent;
-  --glass-pill-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 8%), transparent);
   --glass-border: color-mix(in srgb, var(--text) calc(10% + var(--glass-surface-curve) * 5%), transparent);
   --glass-pill-bg: var(--glass-pop);
   --glass-pill-shadow: var(--elevation-raised), inset 0 1px 0 var(--glass-pill-rim);
@@ -507,8 +498,6 @@
   );
   --glass-blur: blur(22px) saturate(1.54);
   --glass-blur-sheet: blur(22px) saturate(1.42);
-  --glass-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 88%), transparent);
-  --glass-pill-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 68%), transparent);
 }
 :root:not([data-native-translucency]):not([data-glass="off"]):not(
   [data-native-reduced-transparency="true"]
@@ -538,8 +527,6 @@
   );
   --glass-blur: blur(22px) saturate(1.52) brightness(1.04);
   --glass-blur-sheet: blur(22px) saturate(1.4) brightness(1.03);
-  --glass-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 10%), transparent);
-  --glass-pill-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 8%), transparent);
 }
 :root:not([data-native-translucency]):not([data-glass="off"]):not(
   [data-native-reduced-transparency="true"]

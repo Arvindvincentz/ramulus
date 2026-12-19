@@ -691,7 +691,7 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
                     }}
                     onClick={() => activateRow(row)}
                   >
-                    <span className={`ap-tile${row.checked ? " is-checked" : ""}${isMuted ? " is-muted" : ""}`}>
+                    <span className={`ap-tile${isMuted ? " is-muted" : ""}`}>
                       <ExecLogo
                         executor={row.exec.id}
                         icon={row.exec.manifest?.icon ?? row.exec.manifest?.registryId ?? null}

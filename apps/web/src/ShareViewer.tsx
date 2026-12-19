@@ -768,7 +768,7 @@ function ShareViewerApp({ shareId }: { shareId: string }) {
               fontSize: 15,
             }}
           >
-            <img src="/icon-192.png" alt="" width={28} height={28} style={{ borderRadius: 999 }} />
+            <img src="/icon-maskable-192.png" alt="" width={28} height={28} style={{ borderRadius: 999 }} />
             <span>Ramulus</span>
             <span
               style={{

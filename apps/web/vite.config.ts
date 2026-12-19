@@ -133,30 +133,30 @@ function shellServiceWorker(): Plugin {
         const preload = await transformWithEsbuild(script, "early-preload.js", { minify: true, target: "es2022" });
         const earlyPreloadScript = `<script>${preload.code}</script>`;
         const manifestPath = nightly ? "/manifest-nightly.webmanifest" : "/manifest.webmanifest";
+        // Public icon URLs are stable. A change to the artwork alone must still refresh the shell.
+        const manifestSource = readFileSync(resolve(import.meta.dirname, "public/manifest.webmanifest"), "utf8");
+        const shellHash = createHash("sha256").update(manifestSource);
+        for (const [fileName, icon] of Object.entries({
+          "favicon.svg": "ramulus-app-nightly.svg",
+          "favicon.ico": "ramulus-nightly.ico",
+          "icon-192.png": "ramulus-app-nightly-192.png",
+          "icon-512.png": "ramulus-app-nightly-512.png",
+          "icon-maskable-192.png": "ramulus-app-nightly-maskable-192.png",
+          "icon-maskable-512.png": "ramulus-app-nightly-maskable-512.png",
+          "icon-monochrome-192.png": "ramulus-app-nightly-monochrome-192.png",
+          "icon-monochrome-512.png": "ramulus-app-nightly-monochrome-512.png",
+          "apple-touch-icon.png": "ramulus-app-nightly-180.png",
+        })) {
+          const path = nightly
+            ? resolve(import.meta.dirname, "../../design/assets/brand", icon)
+            : resolve(import.meta.dirname, "public", fileName);
+          const bytes = readFileSync(path);
+          shellHash.update(fileName).update(bytes);
+          if (nightly) this.emitFile({ type: "asset", fileName, source: bytes });
+        }
         if (nightly) {
-          // The worker precaches the same URLs on each private Host origin.
-          for (const [fileName, icon] of Object.entries({
-            "favicon.svg": "ramulus-app-nightly.svg",
-            "favicon.ico": "ramulus-nightly.ico",
-            "icon-192.png": "ramulus-app-nightly-192.png",
-            "icon-512.png": "ramulus-app-nightly-512.png",
-            "apple-touch-icon.png": "ramulus-app-nightly-180.png",
-          }))
-            this.emitFile({
-              type: "asset",
-              fileName,
-              source: readFileSync(resolve(import.meta.dirname, "../../design/assets/brand", icon)),
-            });
-          const appManifest = JSON.parse(
-            readFileSync(resolve(import.meta.dirname, "public/manifest.webmanifest"), "utf8"),
-          ) as Record<string, unknown>;
+          const appManifest = JSON.parse(manifestSource) as Record<string, unknown>;
           appManifest.id = "/?distribution=nightly";
-          appManifest.icons = [192, 512].map((size) => ({
-            src: `/icon-${size}.png`,
-            sizes: `${size}x${size}`,
-            type: "image/png",
-            purpose: "any",
-          }));
           appManifest.name = "Ramulus Nightly";
           appManifest.short_name = "Ramulus Nightly";
           this.emitFile({
@@ -200,7 +200,7 @@ function shellServiceWorker(): Plugin {
           manifestPath,
           ...(remoteMode && nightly ? { remoteModules: remote } : {}),
         };
-        const id = createHash("sha256")
+        const id = shellHash
           .update(nextSource)
           .update(JSON.stringify(manifest))
           .update(template)

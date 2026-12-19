@@ -219,6 +219,28 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     }
   });
 
+  it("keeps the outline on the control or row and leaves the icon inside it unframed", () => {
+    const thread = readFileSync(resolve(STYLES_DIR, "thread.css"), "utf8");
+    const mobile = readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8");
+    const avatar = readFileSync(resolve(STYLES_DIR, "avatar.css"), "utf8");
+    const shell = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
+    for (const [css, selectors] of [
+      [thread, [".ap-tile", ".rm-session-badge.is-row .rm-session-badge-ico"]],
+      [mobile, [".mob-agent-mark", ".mob-subagent-mark", ".mob-create-qic"]],
+      [shell, [".tabs .tacts"]],
+    ] as const) {
+      for (const selector of selectors) {
+        const rule = css.split(`\n${selector} {`)[1]?.split("}")[0];
+        expect(rule, selector).toBeDefined();
+        expect(rule, selector).not.toMatch(/\b(?:background|border|box-shadow):/);
+      }
+    }
+    expect(avatar).not.toMatch(/\.eav(?:\.[\w-]+)?\s*\{[^}]*box-shadow:\s*inset/);
+    expect(thread).not.toMatch(/\.tpk-tile \.eav[^{]*\{[^}]*box-shadow:/);
+    expect(baseCss).not.toMatch(/--chrome-(?:pill|selection)-shadow:[^;]*inset 0 0 0/);
+    expect(thread).not.toMatch(/--composer-halo:[^;]*inset/);
+  });
+
   it("keeps empty-state actions visible when background windows pause animations", () => {
     const empty = readFileSync(resolve(STYLES_DIR, "empty-state.css"), "utf8");
     const shell = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");

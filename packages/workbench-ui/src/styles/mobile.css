@@ -2108,16 +2108,9 @@ button.mob-title-btn:active {
 .mob-subagent-mark {
   width: 24px;
   height: 24px;
-  border-radius: var(--radius-round);
-  background: color-mix(in srgb, var(--text) 4.5%, var(--surface));
   display: inline-grid;
   place-items: center;
   flex: none;
-}
-
-.mob-subagent-mark .amark {
-  width: 18px;
-  height: 18px;
 }
 
 .mob-subagent-copy {
@@ -2167,8 +2160,6 @@ button.mob-title-btn:active {
 .mob-agent-mark {
   width: 36px;
   height: 36px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--text) 4.5%, var(--surface));
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -2178,6 +2169,17 @@ button.mob-title-btn:active {
 .mob-agent-mark .amark {
   width: 24px;
   height: 24px;
+}
+
+/* The badge cutout uses --pad as the inset from the edge of the mark. */
+:is(.mob-agent-mark, .mob-title-btn) .amark .logo {
+  width: calc(100% - 2 * var(--pad));
+  height: calc(100% - 2 * var(--pad));
+}
+
+:is(.mob-agent-mark, .mob-title-btn) .amark .logo.ramulus :is(img, .brand-mark) {
+  width: 100%;
+  height: 100%;
 }
 
 .mob-agent-copy {
@@ -2385,8 +2387,6 @@ button.mob-title-btn:active {
 .mob-create-qic {
   width: 32px;
   height: 32px;
-  border-radius: var(--radius-nav);
-  background: color-mix(in srgb, var(--text) 5%, var(--surface));
   color: var(--secondary);
   display: inline-grid;
   place-items: center;
@@ -2407,7 +2407,6 @@ button.mob-title-btn:active {
 }
 
 .mob-create-qbtn.is-active .mob-create-qic {
-  background: color-mix(in oklab, var(--brand-accent) 16%, transparent);
   color: var(--brand-accent);
 }
 

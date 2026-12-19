@@ -906,7 +906,6 @@ button.rm-session-badge-main {
   height: 14px;
   flex: none;
   overflow: hidden;
-  border-radius: var(--radius-round);
 }
 .rm-session-badge-ico .logo,
 .rm-session-badge-ico svg,
@@ -1027,9 +1026,6 @@ button.rm-session-badge-main {
 .rm-session-badge.is-row .rm-session-badge-ico {
   width: 26px;
   height: 26px;
-  border-radius: var(--radius-mark);
-  background: var(--chrome-track);
-  border: 1px solid color-mix(in oklab, var(--chrome-border) 60%, transparent);
 }
 .rm-session-badge.is-row .rm-session-badge-ico .logo,
 .rm-session-badge.is-row .rm-session-badge-ico svg,
@@ -5852,9 +5848,7 @@ section[data-activity] {
 }
 /* Paint the same reading surface once, on either the editor or its moving shell. */
 .composer {
-  --composer-halo:
-    inset 0 1px 0 var(--stage-rim), var(--elevation-raised),
-    0 4px 16px -5px color-mix(in oklab, var(--text) 10%, transparent);
+  --composer-halo: var(--elevation-raised), 0 4px 16px -5px color-mix(in oklab, var(--text) 10%, transparent);
   position: relative;
   z-index: 1;
   min-width: 0;
@@ -5869,7 +5863,7 @@ section[data-activity] {
   transition: border-color var(--motion-feedback);
 }
 :root[data-appearance="dark"] .composer {
-  --composer-halo: inset 0 1px 0 var(--stage-rim), var(--elevation-raised), 0 6px 18px -6px rgb(0 0 0 / 0.28);
+  --composer-halo: var(--elevation-raised), 0 6px 18px -6px rgb(0 0 0 / 0.28);
 }
 .composer[data-compact="auto"] {
   --composer-rest-control: 30px;
@@ -7096,9 +7090,7 @@ section[data-activity] {
   border-radius: var(--radius-pill);
   background: var(--draft-control, color-mix(in oklab, var(--raised) 78%, var(--surface)));
   border: 1px solid var(--stage-border);
-  box-shadow:
-    inset 0 1px 0 var(--glass-rim),
-    0 1px 2px color-mix(in oklab, var(--text) 4%, transparent);
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 4%, transparent);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     box-shadow var(--motion-feedback) var(--ease-standard),
@@ -7107,9 +7099,7 @@ section[data-activity] {
 :root[data-appearance="dark"] .new-target-location {
   background: var(--draft-control, color-mix(in oklab, var(--raised) 74%, var(--surface)));
   border-color: color-mix(in oklab, var(--border) 88%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, #ffffff 6%, transparent),
-    0 2px 6px -2px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 2px 6px -2px rgba(0, 0, 0, 0.28);
 }
 .new-target-location.is-unav {
   border-color: color-mix(in oklab, var(--status-error) 34%, var(--border));
@@ -7589,18 +7579,6 @@ section[data-activity] {
   display: grid;
   place-items: center;
   flex: none;
-}
-.tpk-tile .eav:not(.is-brand) {
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 55%, transparent),
-    inset 0 0 0 1px var(--av-ring),
-    0 1px 2.5px color-mix(in srgb, var(--text) 8%, transparent);
-}
-:root[data-appearance="dark"] .tpk-tile .eav:not(.is-brand) {
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 12%, transparent),
-    inset 0 0 0 1px var(--av-ring),
-    0 1px 3px #00000038;
 }
 .tpk-tile.is-unav {
   filter: saturate(0.45);
@@ -9443,14 +9421,7 @@ button.fv-wt-pill:active {
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 9px;
-  background: var(--stage-card);
-  border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
-  box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 6%, transparent);
   flex: none;
-  transition:
-    border-color var(--motion-feedback) var(--ease-standard),
-    background var(--motion-feedback) var(--ease-standard);
 }
 .ap-tile .logo {
   width: 18px;
@@ -9460,21 +9431,12 @@ button.fv-wt-pill:active {
   width: 18px;
   height: 18px;
 }
-.ap-tile.is-checked {
-  border-color: color-mix(in oklab, var(--brand-accent) 34%, transparent);
-}
-.ap-tile.is-muted {
-  background: color-mix(in oklab, var(--text) 4%, transparent);
-  border-color: transparent;
-  box-shadow: none;
-}
 .ap-tile.is-muted .logo {
   opacity: 0.76;
 }
 .ap-tile.is-lg {
   width: 38px;
   height: 38px;
-  border-radius: 11px;
 }
 .ap-tile.is-lg .logo {
   width: 22px;

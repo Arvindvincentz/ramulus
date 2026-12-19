@@ -3384,10 +3384,7 @@ img.wm {
   flex: none;
   align-self: center;
   align-items: center;
-  padding: 2px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text) 3.5%, transparent);
-  border: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+  padding: 3px;
 }
 .tabs .tacts > .ibtn {
   width: 26px;

@@ -115,7 +115,9 @@ Desktop 和 Host 首次启动时在 `<RAMULUS_HOME>/.ramulus-distribution` 写�
 | :---: | :---: | :---: |
 | ![浅色图标](../../../design/assets/brand/ramulus-app-alabaster.png) | ![深色图标](../../../design/assets/brand/ramulus-app-obsidian.png) | ![Nightly 图标](../../../design/assets/brand/ramulus-app-nightly.png) |
 
-[SVG 源稿](../../../design/assets/brand/ramulus-app-nightly.svg) · [1024 像素 PNG](../../../design/assets/brand/ramulus-app-nightly.png)。桌面端还使用 [macOS 图标](../../../design/assets/brand/ramulus-nightly.icns)和 [Windows 图标](../../../design/assets/brand/ramulus-nightly.ico)。
+在 macOS 上运行 `pnpm --filter @ramulus/mobile generate:icons`，重新生成 PNG、ICNS、ICO 和 Android 资源。月牙与双叶共用同一套坐标。桌面图标保留留白，Apple 触控图标和 PWA 可遮罩图标铺满画布，由系统裁切外形。PWA 还需要独立的透明背景图标和单色图标。
+
+[浏览器 SVG 图标](../../../design/assets/brand/ramulus-app-nightly.svg) · [1024 像素 PNG](../../../design/assets/brand/ramulus-app-nightly.png)。桌面端还使用 [macOS 图标](../../../design/assets/brand/ramulus-nightly.icns)和 [Windows 图标](../../../design/assets/brand/ramulus-nightly.ico)。
 
 ### 迁移与同步
 

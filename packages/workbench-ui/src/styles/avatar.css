@@ -1,11 +1,10 @@
 /* Unified Project, Workspace & Git Worktree Identity System (EntityAvatar, Identity Studio & ProjectDetail). */
 
-/* ── EntityAvatar core geometry & tactile sheen ───────────────────────────── */
+/* ── EntityAvatar core geometry ───────────────────────────── */
 .eav {
   --av-bg: color-mix(in srgb, var(--brand-accent) 13%, var(--raised));
   --av-bg-deep: color-mix(in srgb, var(--brand-accent) 22%, var(--inset));
   --av-fg: var(--brand-accent);
-  --av-ring: color-mix(in srgb, var(--text) 10%, transparent);
   position: relative;
   display: inline-grid;
   place-items: center;
@@ -14,29 +13,16 @@
   user-select: none;
   color: var(--av-fg);
   background: linear-gradient(155deg, var(--av-bg) 0%, var(--av-bg-deep) 100%);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 55%, transparent),
-    inset 0 0 0 1px var(--av-ring);
-  transition:
-    transform var(--motion-feedback) var(--ease-spring),
-    box-shadow var(--motion-feedback) var(--ease-standard);
+  transition: transform var(--motion-feedback) var(--ease-spring);
 }
 
-:root[data-appearance="dark"] .eav {
-  --av-ring: color-mix(in srgb, #ffffff 12%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 12%, transparent),
-    inset 0 0 0 1px var(--av-ring);
-}
-
-.eav.has-img {
-  background: var(--raised);
-  box-shadow: inset 0 0 0 1px var(--av-ring);
+/* Images and marks supply their own silhouette. Preserve the chosen tone for
+   custom icons and monograms, including the fallback when an image fails. */
+.eav:is(.has-img, .is-brand, .is-icon[data-kind="auto"]) {
+  background: transparent;
 }
 
 .eav.is-brand {
-  background: transparent;
-  box-shadow: none;
   overflow: visible;
 }
 
@@ -48,23 +34,23 @@
 
 /* Concentric squircle sizes matching Ramulus shape language */
 .eav.is-xs {
-  width: 16px;
-  height: 16px;
+  --av-size: 16px;
   border-radius: 5px;
-  font-size: var(--text-micro);
 }
 
 .eav.is-sm {
-  width: 18px;
-  height: 18px;
+  --av-size: 18px;
   border-radius: 5.5px;
-  font-size: var(--text-micro);
 }
 
 .eav.is-md {
-  width: 20px;
-  height: 20px;
+  --av-size: 20px;
   border-radius: 6px;
+}
+
+.eav:is(.is-xs, .is-sm, .is-md) {
+  width: var(--av-size);
+  height: var(--av-size);
   font-size: var(--text-micro);
 }
 
@@ -87,10 +73,6 @@
   height: 64px;
   border-radius: var(--radius-control);
   font-size: calc(24px * var(--text-scale, 1));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 65%, transparent),
-    inset 0 0 0 1px var(--av-ring),
-    0 6px 18px -6px color-mix(in srgb, var(--text) 16%, transparent);
 }
 
 /* 8 curated warm tones — balanced for all 6 Light & Dark Ramulus palettes */
@@ -176,6 +158,11 @@
   --av-fg: #d9e0dc;
 }
 
+/* Keep both initials within small tiles, even for wide pairs like WW. */
+.eav:is(.is-xs, .is-sm, .is-md) .eav-mono:not(.is-one, .is-cjk) {
+  font-size: min(1em, calc(var(--av-size) * 0.48));
+}
+
 /* Monogram typography */
 .eav-mono {
   font-weight: 600;
@@ -215,6 +202,11 @@
 }
 
 /* Vector stroke icon inside EntityAvatar */
+.eav.is-icon[data-kind="auto"] .eav-ic {
+  width: 80%;
+  height: 80%;
+}
+
 .eav-ic {
   display: inline-grid;
   place-items: center;

@@ -115,7 +115,9 @@ Keep the two-leaf silhouette and desktop margins. Place a warm gold crescent abo
 | :---: | :---: | :---: |
 | ![Light icon](../../../design/assets/brand/ramulus-app-alabaster.png) | ![Dark icon](../../../design/assets/brand/ramulus-app-obsidian.png) | ![Nightly icon](../../../design/assets/brand/ramulus-app-nightly.png) |
 
-[SVG source](../../../design/assets/brand/ramulus-app-nightly.svg) · [1024 px PNG](../../../design/assets/brand/ramulus-app-nightly.png). Desktop also uses the [macOS icon](../../../design/assets/brand/ramulus-nightly.icns) and [Windows icon](../../../design/assets/brand/ramulus-nightly.ico).
+Run `pnpm --filter @ramulus/mobile generate:icons` on macOS to regenerate the PNG, ICNS, ICO and Android resources. Keep the crescent and leaves in the same coordinate system. The desktop tile includes margins. Apple touch icons and maskable PWA icons fill the canvas so the system can apply its own shape. The PWA also needs separate transparent and monochrome icons.
+
+[Browser SVG](../../../design/assets/brand/ramulus-app-nightly.svg) · [1024 px PNG](../../../design/assets/brand/ramulus-app-nightly.png). Desktop also uses the [macOS icon](../../../design/assets/brand/ramulus-nightly.icns) and [Windows icon](../../../design/assets/brand/ramulus-nightly.ico).
 
 ### Migration and sync
 

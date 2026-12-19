@@ -183,6 +183,44 @@ describe("mobile and PWA app icon craft, safe zones, and contrast invariants", (
     }
   });
 
+  it("reserves desktop margins for Nightly desktop assets and leaves the home screen mask to the OS", () => {
+    const nightly = (suffix: string) => parsePng(resolve(brandDir, `ramulus-app-nightly${suffix}.png`));
+    const desktop = nightly("");
+    const touch = nightly("-180");
+    expect(desktop.width).toBe(1024);
+    expect(touch.width).toBe(180);
+    expect(touch.colorType).toBe(2);
+    expect(pixelAt(touch, 0, 0)[0]).toBeLessThan(60);
+    // One clean transition from transparent to indigo, without a shadow or bright inset stroke.
+    expect(pixelAt(desktop, 512, 94)[3]).toBe(0);
+    // Shoulders must meet the straight runs of the system mask without exposing a white backing.
+    for (const x of [344, 680]) expect(pixelAt(desktop, x, 98)[3]).toBe(255);
+    for (let y = 98; y <= 116; y++) {
+      const [r, , , a] = pixelAt(desktop, 512, y);
+      expect(a).toBe(255);
+      expect(r).toBeLessThan(65);
+    }
+    for (const size of [192, 512]) {
+      const any = nightly(`-${size}`);
+      const maskable = nightly(`-maskable-${size}`);
+      const mono = nightly(`-monochrome-${size}`);
+      for (const image of [any, maskable, mono]) {
+        expect([image.width, image.height]).toEqual([size, size]);
+      }
+      expect(pixelAt(any, 0, 0)[3]).toBe(0);
+      expect(pixelAt(any, size / 2, Math.floor(size * 0.04))[3]).toBe(255);
+      expect(maskable.colorType).toBe(2);
+      expect(pixelAt(maskable, 0, 0)[0]).toBeLessThan(60);
+      expect(mono.colorType).toBe(6);
+      const silhouette = measureGlyph(mono, (_r, _g, _b, a) => a > 0);
+      expect(silhouette.maxDiamFrac).toBeLessThan(0.8);
+      expect(silhouette.widthFrac).toBeGreaterThan(0.45);
+      const moon = measureGlyph(maskable, (r, g, b) => r > 245 && g > 210 && b < 220);
+      expect(moon.count).toBeGreaterThan(size * size * 0.005);
+      expect(moon.maxDiamFrac).toBeLessThan(0.8);
+    }
+  });
+
   it("keeps Android Adaptive Icon foreground shadow-free, properly scaled inside 66dp safe circle, and high contrast over background", () => {
     const bg = parsePng(resolve(mobileAssets, "icon-background.png"));
     const fg = parsePng(resolve(mobileAssets, "icon-foreground.png"));
@@ -295,9 +333,18 @@ describe("mobile and PWA app icon craft, safe zones, and contrast invariants", (
     // manifest.webmanifest declares any, maskable, and monochrome entries, all precached by sw.js.
     const manifest = JSON.parse(readFileSync(resolve(webPublic, "manifest.webmanifest"), "utf8")) as {
       icons: { src: string; sizes: string; purpose?: string }[];
+      shortcuts: { icons: { src: string; purpose: string }[] }[];
     };
     const purposes = new Set(manifest.icons.map((i) => i.purpose));
     expect(purposes).toEqual(new Set(["any", "maskable", "monochrome"]));
+    for (const shortcut of manifest.shortcuts) {
+      expect(shortcut.icons).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ src: "/icon-192.png", purpose: "any" }),
+          expect.objectContaining({ src: "/icon-maskable-192.png", purpose: "maskable" }),
+        ]),
+      );
+    }
     const sw = readFileSync(resolve(webPublic, "sw.js"), "utf8");
     for (const icon of manifest.icons) {
       expect(sw, `sw.js missing precache entry for ${icon.src}`).toContain(`"${icon.src}"`);

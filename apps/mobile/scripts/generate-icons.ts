@@ -82,7 +82,7 @@ export function opticalBranchTransform(scale: number): TransformSpec {
 // Target framing constants (0..100 normalized canvas).
 const IOS_FULL_BLEED = opticalBranchTransform(0.94); // 51.8% x 56.8%, maxDiam 72.7%
 const SQUIRCLE_ANY = opticalBranchTransform(0.9); // 49.6% x 54.4% inside 2..98 squircle
-const PWA_MASKABLE = opticalBranchTransform(0.8); // 44.1% x 48.3%, maxDiam 61.9% (< 80% W3C safe circle)
+const PWA_MASKABLE = opticalBranchTransform(0.86); // Keep both the leaves and Nightly crescent inside the 80% safe circle.
 const ANDROID_ADAPTIVE = opticalBranchTransform(0.63); // 34.7% x 38.1% of 108dp = 52.1% x 57.1% of 72dp viewport (matches iOS 1:1; ~52.6dp < 66dp safe circle)
 // Match the 48pt HTML emblem (viewBox 15 14 72 72) on both native launch screens.
 const SPLASH_MARK = { scale: 100 / 72, tx: -100 / 72, ty: 0 };
@@ -892,13 +892,31 @@ function renderSquircleObsidian(size: number, transform: TransformSpec): Buffer 
   return encodePng(size, size, canvas.toBuffer(false), false);
 }
 
-// Apple macOS HIG desktop icon: 822x822 superellipse inside 1024x1024 canvas with soft natural elevation shadow.
-const DESKTOP_SQUIRCLE_TRANSFORM: TransformSpec = { scale: 0.836, tx: 0, ty: -0.4 };
+// Leave a short straight run between the continuous corners. A four-arc superellipse
+// pulls away from the system mask at the shoulders and exposes a white seam on macOS.
+const DESKTOP_TILE: readonly Subpath[] = [
+  {
+    start: [30, 2],
+    cubics: [
+      [30, 2, 70, 2, 70, 2],
+      [90, 2, 98, 10, 98, 30],
+      [98, 30, 98, 70, 98, 70],
+      [98, 90, 90, 98, 70, 98],
+      [70, 98, 30, 98, 30, 98],
+      [10, 98, 2, 90, 2, 70],
+      [2, 70, 2, 30, 2, 30],
+      [2, 10, 10, 2, 30, 2],
+    ],
+  },
+];
+// Allow the tile to extend just past the system mask at every scale.
+const DESKTOP_SQUIRCLE_TRANSFORM: TransformSpec = { scale: 0.848, tx: 0, ty: 0 };
+const DESKTOP_BRANCH = opticalBranchTransform(SQUIRCLE_ANY.scale * DESKTOP_SQUIRCLE_TRANSFORM.scale);
 
 function renderDesktopAppIcon(size: number, dark: boolean): Buffer {
   const canvas = new Canvas(size, size);
   const scale = size / 100;
-  const sqSub = transformSubpaths(SQUIRCLE_SUBPATHS, DESKTOP_SQUIRCLE_TRANSFORM);
+  const sqSub = transformSubpaths(DESKTOP_TILE, DESKTOP_SQUIRCLE_TRANSFORM);
   const sqPolys = flattenSubpaths(sqSub, scale);
   const sqMask = rasterizeFillMask(sqPolys, size, size);
 
@@ -918,39 +936,23 @@ function renderDesktopAppIcon(size: number, dark: boolean): Buffer {
     }
   }
 
-  const bounds = { x0: 0.098, y0: 0.094, span: 0.804 };
+  const span = 0.96 * DESKTOP_SQUIRCLE_TRANSFORM.scale;
+  const bounds = { x0: (1 - span) / 2, y0: (1 - span) / 2, span };
   if (dark) {
     paintObsidianBackground(canvas, sqMask, bounds);
   } else {
     paintAlabasterBackground(canvas, sqMask, bounds);
   }
 
-  if (dark && size >= 48) {
-    const rimSub = transformSubpaths(RIM_SUBPATHS, DESKTOP_SQUIRCLE_TRANSFORM);
-    const rimPolys = flattenSubpaths(rimSub, scale);
-    const rimMask = clipMask(rasterizeStrokeMask(rimPolys, size, size, Math.max(1, 1.35 * scale)), sqMask);
-    canvas.fill((u, v) => linearGradAt(u, (v - bounds.y0) / bounds.span, 0.5, 0, 0.5, 1, OBSIDIAN_RIM_STOPS), rimMask);
-  }
-
-  if (dark) {
-    const borderWidth = Math.max(1.2, 1.8 * scale);
-    const borderMask = clipMask(rasterizeStrokeMask(sqPolys, size, size, borderWidth), sqMask);
-    canvas.fill(() => [0, 0, 0, 0.26], borderMask);
-  } else if (size <= 32) {
+  if (!dark && size <= 32) {
     // Keep 16px/32px Finder list-view icons crisply delineated on pure-white backgrounds.
     const borderMask = clipMask(rasterizeStrokeMask(sqPolys, size, size, 1.2), sqMask);
     canvas.fill(() => [0, 0, 0, 0.12], borderMask);
   }
 
-  const innerBranchScale = SQUIRCLE_ANY.scale * DESKTOP_SQUIRCLE_TRANSFORM.scale;
-  const branchTransform: TransformSpec = {
-    scale: innerBranchScale,
-    tx: +(OPTICAL_DX * innerBranchScale + DESKTOP_SQUIRCLE_TRANSFORM.tx).toFixed(3),
-    ty: +(OPTICAL_DY * innerBranchScale + DESKTOP_SQUIRCLE_TRANSFORM.ty).toFixed(3),
-  };
   paintBranch(
     canvas,
-    branchTransform,
+    DESKTOP_BRANCH,
     dark ? LIGHT_BRANCH_STOPS : DARK_BRANCH_STOPS,
     size >= 128
       ? {
@@ -1158,10 +1160,125 @@ function generateAndroidResources(): Record<string, string> {
   };
 }
 
+// The original Nightly crescent, expressed in the same 100-unit coordinates as the leaves.
+// Moving the whole mark together keeps the moon inside Android and PWA masks.
+const CRESCENT_SUBPATHS: readonly Subpath[] = [
+  {
+    start: [38.792, 9.399],
+    cubics: [
+      [39.39, 9.306, 39.736, 9.957, 39.377, 10.409],
+      [37.427, 13.06, 37.41, 16.664, 39.335, 19.333],
+      [41.26, 22, 44.688, 23.121, 47.816, 22.105],
+      [48.428, 21.893, 48.853, 22.61, 48.441, 23.089],
+      [46.2, 26.353, 42.077, 27.751, 38.312, 26.526],
+      [34.548, 25.299, 32.04, 21.741, 32.15, 17.783],
+      [32.261, 13.825, 34.964, 10.413, 38.792, 9.399],
+    ],
+  },
+];
+
+const NIGHTLY_SKY: Stop[] = [
+  { offset: 0, color: [25, 23, 64, 1] },
+  { offset: 0.42, color: [43, 45, 130, 1] },
+  { offset: 0.76, color: [74, 66, 178, 1] },
+  { offset: 1, color: [131, 115, 198, 1] },
+];
+const NIGHTLY_LIGHTS = [
+  {
+    cx: 0.01,
+    cy: 1.11,
+    r: 0.77,
+    stops: [
+      { offset: 0, color: [128, 237, 238, 1] },
+      { offset: 0.48, color: [64, 136, 236, 0.77] },
+      { offset: 1, color: [40, 113, 254, 0] },
+    ],
+  },
+  {
+    cx: 0.94,
+    cy: 1.16,
+    r: 0.67,
+    stops: [
+      { offset: 0, color: [255, 218, 165, 1] },
+      { offset: 0.38, color: [237, 158, 204, 0.76] },
+      { offset: 1, color: [157, 106, 245, 0] },
+    ],
+  },
+  {
+    cx: 0.33,
+    cy: 0.18,
+    r: 0.49,
+    stops: [
+      { offset: 0, color: [197, 191, 255, 0.21] },
+      { offset: 0.42, color: [165, 151, 255, 0.17] },
+      { offset: 1, color: [155, 153, 255, 0] },
+    ],
+  },
+] as const;
+const NIGHTLY_LEAVES: Stop[] = [
+  { offset: 0, color: [255, 255, 252, 1] },
+  { offset: 0.65, color: [241, 250, 255, 1] },
+  { offset: 1, color: [202, 234, 255, 1] },
+];
+const NIGHTLY_GOLD: Stop[] = [
+  { offset: 0, color: [255, 249, 215, 1] },
+  { offset: 1, color: [255, 218, 147, 1] },
+];
+
+type NightlyFrame = "desktop" | "any" | "maskable" | "monochrome" | "touch";
+function renderNightly(size: number, frame: NightlyFrame): Buffer {
+  const desktop = frame === "desktop";
+  const mono = frame === "monochrome";
+  const opaque = frame === "touch" || frame === "maskable";
+  const tile = desktop ? DESKTOP_SQUIRCLE_TRANSFORM : { scale: 1, tx: 0, ty: 0 };
+  const transform = {
+    desktop: DESKTOP_BRANCH,
+    touch: IOS_FULL_BLEED,
+    any: SQUIRCLE_ANY,
+    maskable: PWA_MASKABLE,
+    monochrome: PWA_MASKABLE,
+  }[frame];
+  const canvas = new Canvas(size, size);
+  const mask = (paths: readonly Subpath[], t: TransformSpec) =>
+    rasterizeFillMask(flattenSubpaths(transformSubpaths(paths, t), size / 100), size, size);
+  const black = (): RGBA => [0, 0, 0, 1];
+  if (mono) {
+    canvas.fill(black, mask([...BRANCH_SUBPATHS, ...CRESCENT_SUBPATHS], transform));
+  } else {
+    // Composite the sky first, then apply coverage once. Repainting a translucent edge
+    // per gradient creates a hard fringe, especially at favicon sizes.
+    const span = opaque ? 1 : 0.96 * tile.scale;
+    const u = (x: number) => (x - 0.5) / span + 0.5;
+    const v = (y: number) => (y - 0.5 - tile.ty / 100) / span + 0.5;
+    canvas.fill((x, y) => linearGradAt(u(x), v(y), 0.27, 0, 0.63, 1, NIGHTLY_SKY));
+    for (const { cx, cy, r, stops } of NIGHTLY_LIGHTS) {
+      canvas.fill((x, y) => radialGradAt(u(x), v(y), cx, cy, r, stops));
+    }
+    paintBranch(canvas, transform, NIGHTLY_LEAVES, {
+      dyFrac: 0.01,
+      blurFrac: 0.015,
+      color: [18, 17, 71],
+      opacity: 0.32,
+    });
+    canvas.fill(
+      (x, y) => linearGradAt(u(x), v(y), 0.4, 0.14, 0.49, 0.3, NIGHTLY_GOLD),
+      mask(CRESCENT_SUBPATHS, transform),
+    );
+    if (!opaque) {
+      const coverage = mask(desktop ? DESKTOP_TILE : SQUIRCLE_SUBPATHS, tile);
+      for (let i = 0; i < coverage.length; i++) {
+        const alpha = coverage[i] ?? 0;
+        if (alpha === 0) canvas.data.fill(0, i * 4, i * 4 + 3);
+        canvas.data[i * 4 + 3] = alpha;
+      }
+    }
+  }
+  return encodePng(size, size, canvas.toBuffer(opaque), opaque);
+}
+
 export function generateAndroidNightlyResources(): Record<string, string> {
   const adaptiveD = subpathsToSvgD(transformSubpaths(BRANCH_SUBPATHS, ANDROID_ADAPTIVE, 1.08));
-  const moonD =
-    "M40.83 20.82 C41.28 20.75 41.54 21.24 41.27 21.58 A5.70 5.70 0 0 0 47.62 30.38 C48.08 30.22 48.40 30.76 48.09 31.12 A6.72 6.72 0 1 1 40.83 20.82Z";
+  const moonD = subpathsToSvgD(transformSubpaths(CRESCENT_SUBPATHS, ANDROID_ADAPTIVE, 1.08));
   const backgroundXml = `<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -1197,16 +1314,14 @@ export function generateAndroidNightlyResources(): Record<string, string> {
             </gradient>
         </aapt:attr>
     </path>
-    <group android:scaleX="1.08" android:scaleY="1.08" android:pivotX="0" android:pivotY="0">
-        <path android:pathData="${moonD}">
-            <aapt:attr name="android:fillColor">
-                <gradient android:startX="41" android:startY="21" android:endX="48" android:endY="32" android:type="linear">
-                    <item android:offset="0.0" android:color="#FFFFF9D7" />
-                    <item android:offset="1.0" android:color="#FFFFDA93" />
-                </gradient>
-            </aapt:attr>
-        </path>
-    </group>
+    <path android:pathData="${moonD}">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="45" android:startY="28" android:endX="52" android:endY="40" android:type="linear">
+                <item android:offset="0.0" android:color="#FFFFF9D7" />
+                <item android:offset="1.0" android:color="#FFFFDA93" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>
 `;
   const monochromeXml = `<?xml version="1.0" encoding="utf-8"?>
@@ -1216,9 +1331,7 @@ export function generateAndroidNightlyResources(): Record<string, string> {
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path android:fillColor="#FF000000" android:pathData="${adaptiveD}" />
-    <group android:scaleX="1.08" android:scaleY="1.08" android:pivotX="0" android:pivotY="0">
-        <path android:fillColor="#FF000000" android:pathData="${moonD}" />
-    </group>
+    <path android:fillColor="#FF000000" android:pathData="${moonD}" />
 </vector>
 `;
   const colorsXml = `<?xml version="1.0" encoding="utf-8"?>
@@ -1242,6 +1355,51 @@ function writeOutput(filePath: string, data: Buffer | string): void {
   writeFileSync(filePath, data);
   const size = typeof data === "string" ? Buffer.byteLength(data) : data.length;
   console.log(`  wrote ${filePath} (${size} B)`);
+}
+
+function writeMacIcon(filePath: string, render: (size: number) => Buffer): void {
+  if (process.platform !== "darwin") return;
+  const images = new Map<number, Buffer>();
+  const getDesktopPng = (size: number): Buffer => {
+    const existing = images.get(size);
+    if (existing) return existing;
+    const rendered = render(size);
+    images.set(size, rendered);
+    return rendered;
+  };
+  const scratch = mkdtempSync(join(tmpdir(), "ramulus-icns-"));
+  try {
+    const iconset = join(scratch, "Ramulus.iconset");
+    mkdirSync(iconset, { recursive: true });
+    for (const size of [16, 32, 128, 256, 512]) {
+      writeFileSync(join(iconset, `icon_${size}x${size}.png`), getDesktopPng(size));
+      writeFileSync(join(iconset, `icon_${size}x${size}@2x.png`), getDesktopPng(size * 2));
+    }
+
+    execFileSync("iconutil", ["-c", "icns", iconset, "-o", filePath]);
+    console.log(`  wrote ${filePath}`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function writeNightlyIcons(brandDir: string): void {
+  const desktop = renderNightly(1024, "desktop");
+  writeOutput(resolve(brandDir, "ramulus-app-nightly.png"), desktop);
+  writeMacIcon(resolve(brandDir, "ramulus-nightly.icns"), (size) =>
+    size === 1024 ? desktop : renderNightly(size, "desktop"),
+  );
+  writeOutput(
+    resolve(brandDir, "ramulus-nightly.ico"),
+    encodeIco([16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, png: renderNightly(size, "any") }))),
+  );
+  writeOutput(resolve(brandDir, "ramulus-app-nightly-180.png"), renderNightly(180, "touch"));
+  for (const size of [192, 512]) {
+    for (const frame of ["any", "maskable", "monochrome"] as const) {
+      const suffix = frame === "any" ? "" : `-${frame}`;
+      writeOutput(resolve(brandDir, `ramulus-app-nightly${suffix}-${size}.png`), renderNightly(size, frame));
+    }
+  }
 }
 
 export function generateAllMobileIcons(repoRoot: string): void {
@@ -1284,14 +1442,6 @@ export function generateAllMobileIcons(repoRoot: string): void {
     writeOutput(resolve(brandDir, `ramulus-tray-light${suffix}.png`), renderTrayIcon(32, "light", state));
   }
 
-  const desktopSizes = new Map<number, Buffer>([[1024, desktopAlabaster]]);
-  const getDesktopPng = (size: number): Buffer => {
-    const existing = desktopSizes.get(size);
-    if (existing) return existing;
-    const rendered = renderDesktopAppIcon(size, false);
-    desktopSizes.set(size, rendered);
-    return rendered;
-  };
   writeOutput(
     resolve(brandDir, "ramulus.ico"),
     encodeIco(
@@ -1301,22 +1451,10 @@ export function generateAllMobileIcons(repoRoot: string): void {
       })),
     ),
   );
-  if (process.platform === "darwin") {
-    const scratch = mkdtempSync(join(tmpdir(), "ramulus-icns-"));
-    try {
-      const iconset = join(scratch, "Ramulus.iconset");
-      mkdirSync(iconset, { recursive: true });
-      for (const size of [16, 32, 128, 256, 512]) {
-        writeFileSync(join(iconset, `icon_${size}x${size}.png`), getDesktopPng(size));
-        writeFileSync(join(iconset, `icon_${size}x${size}@2x.png`), getDesktopPng(size * 2));
-      }
-      const icnsPath = resolve(brandDir, "ramulus.icns");
-      execFileSync("iconutil", ["-c", "icns", iconset, "-o", icnsPath]);
-      console.log(`  wrote ${icnsPath}`);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-  }
+  writeMacIcon(resolve(brandDir, "ramulus.icns"), (size) =>
+    size === 1024 ? desktopAlabaster : renderDesktopAppIcon(size, false),
+  );
+  writeNightlyIcons(brandDir);
 
   // 1. High-resolution 1024x1024 mobile brand masters & Capacitor @capacitor/assets inputs
   const mobileAlabaster = renderFullBleedAlabaster(1024, IOS_FULL_BLEED);

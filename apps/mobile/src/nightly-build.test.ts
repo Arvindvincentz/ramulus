@@ -72,7 +72,17 @@ describe("Android Nightly packaging contract", () => {
     expect(foreground).toContain("#FFFFF9D7");
     expect(foreground).toContain("#FFFFDA93");
     expect(background).toContain("#FF191740");
-    expect(monochrome).toContain("A5.70");
+    const paths = (xml: string) => [...xml.matchAll(/android:pathData="([^"]+)"/g)].map((m) => m[1] ?? "");
+    const artwork = paths(foreground);
+    expect(artwork).toHaveLength(2);
+    expect(paths(monochrome)).toEqual(artwork);
+    // The cubic curves stay inside the convex hull of their control points.
+    for (const xml of [foreground, monochrome]) expect(xml).not.toContain("<group");
+    for (const path of artwork) {
+      const points = [...path.matchAll(/([\d.]+) ([\d.]+)/g)];
+      expect(points.length).toBeGreaterThan(5);
+      for (const [, x, y] of points) expect(Math.hypot(Number(x) - 54, Number(y) - 54)).toBeLessThan(33);
+    }
     expect(gradle).toContain("nightly-res");
   });
 });
