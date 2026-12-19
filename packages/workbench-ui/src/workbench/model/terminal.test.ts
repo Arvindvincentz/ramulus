@@ -86,6 +86,13 @@ describe("terminal theme, fonts and runtime registry", () => {
     expect(resolveXtermColor("color-mix(in oklab, #276952 66%, #ffffff)", "#84cfa8")).toMatch(/^(?:#|rgba?\()/);
   });
 
+  it("keeps the terminal background transparent when the stage owns the glass surface", () => {
+    const theme = buildTerminalTheme("dark", (name, fallback) =>
+      name === "--terminal-fill" ? "transparent" : fallback,
+    );
+    expect(theme.background).toBe("rgba(0, 0, 0, 0)");
+  });
+
   it("tracks and clears runtime status per local terminal id", () => {
     updateTerminalRuntime("t-test", { status: { kind: "running" }, hasOutput: true });
     expect(getTerminalRuntime("t-test").status).toEqual({ kind: "running" });

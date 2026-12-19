@@ -1466,7 +1466,8 @@
   color: var(--status-error);
 }
 
-/* Terminal canvas shares the stage surface. Contextual controls sit above its output. */
+/* The pane owns the terminal glass surface. Keep xterm transparent so output
+   sits directly in that surface without a second rounded rectangle. */
 .term-shell {
   position: relative;
   flex: 1;
@@ -1490,12 +1491,12 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) max(var(--space-4), var(--sar)) var(--space-4) max(var(--space-4), var(--sal));
   white-space: normal;
   overflow: hidden;
   position: relative;
 }
-/* Unpadded inner mount target so FitAddon measures the exact inner content box under box-sizing: border-box. */
+/* The mount stays unpadded so FitAddon measures the exact inner content box under box-sizing: border-box. */
 .xterm-canvas {
   flex: 1;
   min-height: 0;
@@ -1504,6 +1505,9 @@
   padding: 0;
   position: relative;
   overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 .xterm-host .xterm {
   height: 100%;
@@ -1536,6 +1540,16 @@
   .xterm-host .xterm-viewport::-webkit-scrollbar-thumb:hover {
     background: color-mix(in oklab, var(--text) 32%, transparent);
     background-clip: padding-box;
+  }
+}
+@supports not ((backdrop-filter: saturate(1)) or (-webkit-backdrop-filter: saturate(1))) {
+  .xterm-canvas {
+    background: transparent;
+  }
+}
+@media (max-width: 719px) {
+  .xterm-host {
+    padding: var(--space-2) max(var(--space-2), var(--sar)) var(--space-3) max(var(--space-2), var(--sal));
   }
 }
 .term-loading {
@@ -1575,8 +1589,8 @@
   gap: var(--space-1);
   min-height: var(--workspace-header-height);
   padding: var(--space-1) max(var(--space-3), var(--sar)) var(--space-1) max(var(--space-3), var(--sal));
-  background: var(--stage-fill);
-  border-bottom: 1px solid var(--border);
+  background: transparent;
+  border-bottom: 0;
   color: var(--secondary);
 }
 .term-split-bar {

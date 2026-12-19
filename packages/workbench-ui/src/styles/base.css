@@ -345,6 +345,9 @@
   --stage-rim: color-mix(in srgb, #ffffff calc(var(--stage-tl-curve) * 65%), transparent);
   --window-fill: linear-gradient(var(--glass-chrome), var(--glass-chrome)), var(--wallpaper);
   --stage-fill: color-mix(in srgb, var(--surface) var(--stage-opacity), transparent);
+  /* The stage owns the terminal surface. Xterm stays transparent so the terminal
+     feels like one continuous glass pane instead of a nested card. */
+  --terminal-fill: transparent;
   /* Harmonious editorial OKLCH palette for context-window composition bars (ContextRing & ContextInspector). */
   --ctx-seg-instructions: color-mix(in oklab, var(--brand-accent) 76%, var(--surface));
   --ctx-seg-conversation: color-mix(in oklab, oklch(0.63 0.082 248) 86%, var(--surface));
@@ -541,6 +544,7 @@
     --glass-pop: var(--raised) !important;
     --glass-dialog: var(--raised) !important;
     --glass-bnav: var(--raised) !important;
+    --terminal-fill: var(--inset) !important;
   }
 }
 /* Outrank non-native `:root:not(...)[data-tier][data-appearance]` (0,6,0) so expensive GPU blurs
@@ -814,6 +818,7 @@
   --glass-rim: transparent;
   --glass-edge-glow: transparent;
   --glass-highlight: inset 0 0 0 transparent;
+  --terminal-fill: var(--inset);
 }
 :root[data-stage-glass="off"] {
   --stage-tl: 0;
@@ -823,6 +828,7 @@
   --stage-rim: transparent;
   --glass-composer: var(--raised);
   --overlay-stage-lift: 0%;
+  --terminal-fill: var(--inset);
 }
 :root[data-stage-glass="off"][data-appearance="dark"] {
   --stage-rim: color-mix(in srgb, #ffffff 4.5%, transparent);
@@ -862,6 +868,7 @@
   --glass-rim: transparent !important;
   --glass-edge-glow: transparent !important;
   --glass-highlight: inset 0 0 0 transparent !important;
+  --terminal-fill: var(--inset) !important;
 }
 @media (prefers-reduced-transparency: reduce) {
   :root {
@@ -899,6 +906,7 @@
     --glass-rim: transparent !important;
     --glass-edge-glow: transparent !important;
     --glass-highlight: inset 0 0 0 transparent !important;
+    --terminal-fill: var(--inset) !important;
   }
 }
 * {

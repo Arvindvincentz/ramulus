@@ -393,6 +393,7 @@ function TerminalSession({
     const initFontSize = Math.max(9, Math.min(28, Math.round(initTermPrefs.fontSize * initStageScale)));
     const term = new Terminal({
       allowProposedApi: true,
+      allowTransparency: true,
       disableStdin: true,
       scrollback: initTermPrefs.scrollback,
       fontFamily: resolveTerminalFontStack(initPrefs.typography) || TERMINAL_FONT_FAMILY,
@@ -407,7 +408,7 @@ function TerminalSession({
       rescaleOverlappingGlyphs: true,
       macOptionIsMeta: initTermPrefs.macOptionIsMeta,
       rightClickSelectsWord: false,
-      theme: buildTerminalTheme(appearanceRef.current, cssVar, "--surface"),
+      theme: buildTerminalTheme(appearanceRef.current, cssVar, "--terminal-fill"),
     });
     termRef.current = term;
 
@@ -1184,13 +1185,34 @@ function TerminalSession({
     }
   }, [hostConnection, status.kind]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rebuild xterm theme from CSS variables whenever resolvedTheme palette changes
+  // Rebuild xterm's rasterized background when the palette or live glass tokens change.
   useEffect(() => {
-    const term = termRef.current;
-    if (!term) return;
-    term.options.theme = buildTerminalTheme(appearance, cssVar, "--surface");
-    webglRef.current?.clearTextureAtlas();
-    term.clearTextureAtlas();
+    let previousSignature = "";
+    const applyTerminalTheme = () => {
+      const term = termRef.current;
+      if (!term) return;
+      const signature = [
+        resolvedTheme,
+        appearance,
+        cssVar("--terminal-fill", ""),
+        cssVar("--text", ""),
+        cssVar("--brand-accent", ""),
+      ].join("|");
+      if (signature === previousSignature) return;
+      previousSignature = signature;
+      term.options.theme = buildTerminalTheme(appearance, cssVar, "--terminal-fill");
+      webglRef.current?.clearTextureAtlas();
+      term.clearTextureAtlas();
+    };
+
+    applyTerminalTheme();
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(applyTerminalTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "data-glass", "data-stage-glass", "data-native-reduced-transparency"],
+    });
+    return () => observer.disconnect();
   }, [resolvedTheme, appearance]);
 
   const canGive = (hasSelection || hasOutput) && !!ws && !ws.archived;
