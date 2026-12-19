@@ -125,7 +125,34 @@ describe("shortcuts model", () => {
 
     // Non-macOS treats Ctrl as canonical primary modifier `⌘`
     expect(eventMatchesChord(macCtrlT, "⌘T", false)).toBe(true);
-    expect(eventMatchesChord(macCmdT, "⌘T", false)).toBe(true);
+    expect(eventMatchesChord(macCmdT, "⌘T", false)).toBe(false);
+    expect(captureShortcutEvent(macCmdT, false).ok).toBe(false);
+    expect(resolveShortcutEvent({ ...macCmdT, key: "d", code: "KeyD" }, null, false)).toBeNull();
+    const altGraph = { ...macCtrlT, altKey: true, getModifierState: (mod: string) => mod === "AltGraph" };
+    expect(resolveShortcutEvent(altGraph, applyShortcutPreset(defaultShortcutPrefs(), "web-safe"), false)).toBeNull();
+    expect(captureShortcutEvent(altGraph, false).ok).toBe(false);
+  });
+
+  it.each(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "c", "f", "r"])(
+    "leaves system window management with %s to the OS",
+    (key) => {
+      const input = { key, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
+      const mac = { ...input, getModifierState: (mod: string) => mod === "Fn" };
+      const custom = sanitizeShortcutPrefs({ bindings: { "quick-open": [`⌃${key}`] } });
+      expect(resolveShortcutEvent(mac, custom, true)).toBeNull();
+      expect(captureShortcutEvent(mac, true).ok).toBe(false);
+      expect(resolveShortcutEvent({ ...input, ctrlKey: false, metaKey: true }, null, false)).toBeNull();
+      if (key.startsWith("Arrow")) {
+        expect(eventMatchesChord({ ...input, metaKey: true }, `⌃⌘${key}`, false)).toBe(false);
+      }
+    },
+  );
+
+  it("keeps redo and browser history distinct on Windows and Linux", () => {
+    const event = { key: "y", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
+    const options = { mac: false, scopes: ["browser"] } as const;
+    expect(resolveShortcutEvent(event, null, options)).toBeNull();
+    expect(resolveShortcutEvent({ ...event, key: "h" }, null, options)).toBe("browser-history");
   });
 
   it.each([true, false])("keeps cycling effort local to the composer and rebindable (mac=%s)", (mac) => {
@@ -154,19 +181,19 @@ describe("shortcuts model", () => {
     const ctrlArrow = { ...ctrl, key: `Arrow${direction}` };
     const fnArrow = { ...ctrlArrow, getModifierState: (mod: string) => mod === "Fn" };
     const chord = `⌃${page}`;
-    expect(defaultChords(id, true)[0]).toBe(chord);
-    expect(formatChordText(chord, true)).toBe(shiftKey ? "Fn⌃↑" : "Fn⌃↓");
-    expect(chordSearchKey(`Fn+Control+${direction}`, true)).toBe(chordSearchKey(chord, true));
+    expect(defaultChords(id, true)[0]).toBe(shiftKey ? "⇧⌘[" : "⇧⌘]");
+    expect(formatChordText(chord, true)).toBe(chord);
+    expect(chordSearchKey(`Fn+Control+${direction}`, true)).not.toBe(chordSearchKey(chord, true));
     expect(resolveShortcutEvent(pageKey, null, true)).toBe(id);
-    expect(resolveShortcutEvent(fnArrow, null, true)).toBe(id);
-    expect(isTabSwitchShortcut(fnArrow, null, true)).toBe(true);
+    expect(resolveShortcutEvent(fnArrow, null, true)).toBeNull();
+    expect(isTabSwitchShortcut(fnArrow, null, true)).toBe(false);
     expect(isTabSwitchShortcut(ctrlArrow, null, true)).toBe(false);
-    expect(captureShortcutEvent(fnArrow, true)).toEqual({ ok: true, chord });
+    expect(captureShortcutEvent(fnArrow, true).ok).toBe(false);
     expect(resolveShortcutEvent(ctrlArrow, null, true)).toBeNull();
     expect(resolveShortcutEvent({ ...pageKey, ctrlKey: false }, null, true)).toBeNull();
     expect(resolveShortcutEvent({ ...pageKey, shiftKey: true }, null, true)).toBeNull();
     expect(shouldAppHandleInTerminal(pageKey, null, true)).toBe(true);
-    expect(shouldAppHandleInTerminal(fnArrow, null, true)).toBe(true);
+    expect(shouldAppHandleInTerminal(fnArrow, null, true)).toBe(false);
     expect(
       resolveShortcutEvent({ ...bracket, shiftKey: false, key: code === "BracketLeft" ? "[" : "]" }, null, true),
     ).toBe(shiftKey ? "focus-prev-group" : "focus-next-group");

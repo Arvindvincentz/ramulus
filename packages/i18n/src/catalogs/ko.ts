@@ -7504,9 +7504,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.desktop.launchAtLogin": "로그인 시 자동 실행",
   "set.desktop.launchAtLoginSub": "이 컴퓨터에 로그인할 때 Ramulus를 자동으로 시작합니다.",
   "set.desktop.quickEntryShortcut": "전역 빠른 입력 단축키",
-  "set.desktop.quickEntryShortcutSub":
-    "어느 앱에서나 플로팅 빠른 입력 창을 엽니다(예: Alt+Space 또는 CommandOrControl+Shift+Space).",
-  "set.desktop.quickEntryPlaceholder": "Alt+Space",
+  "set.desktop.quickEntryShortcutSub": "어느 앱에서나 빠른 입력 창을 엽니다(기본값 {shortcut}).",
+  "set.desktop.quickEntryPlaceholder": "{shortcut}",
   "set.desktop.applyShortcut": "적용",
   "set.desktop.testQuickEntry": "빠른 입력 테스트",
   "set.desktop.shortcutConflict": "단축키를 사용할 수 없습니다: {message}",

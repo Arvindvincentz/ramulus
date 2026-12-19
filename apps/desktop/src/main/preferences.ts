@@ -87,7 +87,7 @@ const RESERVED_COMBOS = new Set([
   "cmd+tab",
   "alt+tab",
   "alt+f4",
-  "ctrl+alt+delete",
+  "alt+ctrl+delete",
   "cmd+w",
   "cmdorctrl+w",
   "cmd+c",
@@ -107,7 +107,7 @@ const RESERVED_COMBOS = new Set([
 export type ShortcutValidationResult = { ok: true; accelerator: string } | { ok: false; error: string };
 
 function defaultQuickEntryShortcut(platform: NodeJS.Platform = process.platform): string {
-  return platform === "darwin" ? "Option+Space" : "Alt+Space";
+  return platform === "darwin" ? "Option+Space" : "Ctrl+Alt+Space";
 }
 
 export function defaultDesktopShellPreferences(platform: NodeJS.Platform = process.platform): DesktopShellPreferences {
@@ -239,7 +239,9 @@ export function validateQuickEntryShortcut(value: unknown, locale: Locale = "en"
   }
 
   const normalizedCombo = `${[...seenGroups].sort().join("+")}+${mainKey.canonical.toLowerCase()}`;
-  if (RESERVED_COMBOS.has(normalizedCombo)) {
+  const windowNavigation =
+    seenGroups.has("super") && ["Up", "Down", "Left", "Right", "Tab"].includes(mainKey.canonical);
+  if (windowNavigation || RESERVED_COMBOS.has(normalizedCombo)) {
     return {
       ok: false,
       error: copy.shortcutReserved(trimmed),

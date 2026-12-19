@@ -7779,9 +7779,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.desktop.launchAtLogin": "Bei Anmeldung starten",
   "set.desktop.launchAtLoginSub": "Startet Ramulus automatisch, wenn du dich an diesem Computer anmeldest.",
   "set.desktop.quickEntryShortcut": "Globaler Kurzbefehl für Schnelleingabe",
-  "set.desktop.quickEntryShortcutSub":
-    "Öffnet das schwebende Schnelleingabe-Fenster aus jeder App heraus (z. B. Alt+Space oder CommandOrControl+Shift+Space).",
-  "set.desktop.quickEntryPlaceholder": "Alt+Space",
+  "set.desktop.quickEntryShortcutSub": "Öffnet die Schnelleingabe aus jeder App heraus (standardmäßig {shortcut}).",
+  "set.desktop.quickEntryPlaceholder": "{shortcut}",
   "set.desktop.applyShortcut": "Anwenden",
   "set.desktop.testQuickEntry": "Schnelleingabe testen",
   "set.desktop.shortcutConflict": "Kurzbefehl nicht verfügbar: {message}",

@@ -7616,9 +7616,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "set.desktop.launchAtLogin": "ログイン時に起動",
   "set.desktop.launchAtLoginSub": "この PC にサインインしたときに Ramulus を自動的に起動します。",
   "set.desktop.quickEntryShortcut": "グローバルクイック入力ショートカット",
-  "set.desktop.quickEntryShortcutSub":
-    "どのアプリからでもフローティングのクイック入力ウィンドウを呼び出します（例: Alt+Space や CommandOrControl+Shift+Space）。",
-  "set.desktop.quickEntryPlaceholder": "Alt+Space",
+  "set.desktop.quickEntryShortcutSub": "どのアプリからでもクイック入力を開きます（既定は {shortcut}）。",
+  "set.desktop.quickEntryPlaceholder": "{shortcut}",
   "set.desktop.applyShortcut": "適用",
   "set.desktop.testQuickEntry": "クイック入力をテスト",
   "set.desktop.shortcutConflict": "ショートカットを利用できません: {message}",

@@ -67,7 +67,7 @@ import { type DraftMaterial, draftBlobStore, revokeDraftMaterialUrls } from "../
 import { panes } from "../state/layout.ts";
 import { outboxStore, useOutboxForAgent } from "../state/outbox-store.ts";
 import { type PermissionSurface, resolvePermission } from "../state/permissions.ts";
-import { isTabSwitchShortcut, resolveShortcutEvent } from "../state/shortcuts.ts";
+import { resolveShortcutEvent } from "../state/shortcuts.ts";
 import {
   type ComposerPrefs,
   composerOf,
@@ -3045,7 +3045,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
               if (trigger && filtered.length) {
                 const safeSel = Math.min(trigger.sel, filtered.length - 1);
                 if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                  if (isTabSwitchShortcut(e, api.ui.getState().prefs.shortcuts)) return false;
+                  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
                   e.preventDefault();
                   const d = e.key === "ArrowDown" ? 1 : -1;
                   const nextSel = (safeSel + d + filtered.length) % filtered.length;

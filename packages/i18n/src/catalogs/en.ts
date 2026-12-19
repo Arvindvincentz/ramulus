@@ -7615,9 +7615,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.desktop.launchAtLogin": "Launch at login",
   "set.desktop.launchAtLoginSub": "Start Ramulus automatically when you sign in to this computer.",
   "set.desktop.quickEntryShortcut": "Global Quick Entry shortcut",
-  "set.desktop.quickEntryShortcutSub":
-    "Summon the floating Quick Entry window from any app (for example Alt+Space or CommandOrControl+Shift+Space).",
-  "set.desktop.quickEntryPlaceholder": "Alt+Space",
+  "set.desktop.quickEntryShortcutSub": "Open Quick Entry from any app (default {shortcut}).",
+  "set.desktop.quickEntryPlaceholder": "{shortcut}",
   "set.desktop.applyShortcut": "Apply",
   "set.desktop.testQuickEntry": "Test Quick Entry",
   "set.desktop.shortcutConflict": "Shortcut unavailable: {message}",

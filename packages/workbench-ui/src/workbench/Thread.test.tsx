@@ -13,6 +13,7 @@ import { WorkspaceFileLookupContext } from "../model/workspace-files.ts";
 import { webPlatform } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext, TabVisibilityContext } from "../shell/context.ts";
+import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { createGroup } from "../state/layout.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
@@ -3243,7 +3244,7 @@ describe("Conversation auto markRead gating", () => {
 
         // Open Settings overlay
         await act(async () => {
-          fireEvent.keyDown(window, { key: ",", metaKey: true });
+          fireEvent.keyDown(window, { key: ",", ...primaryModifier() });
         });
         await screen.findByRole("dialog", { name: /Settings|设置/ }, { timeout: 5_000 });
 

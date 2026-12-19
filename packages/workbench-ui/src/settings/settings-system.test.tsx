@@ -9,6 +9,7 @@ import { createFixtureClient } from "../fixtures/index.ts";
 import type { T } from "../i18n.tsx";
 import { needsPreferenceReview, resolvePreferencesSyncTarget } from "../model/use-prefs-sync.ts";
 import { webPlatform } from "../platform.ts";
+import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { clearWorkbenchCustomBackdrop, loadWorkbenchCustomBackdrop } from "../state/ambient-backdrop.ts";
 import { OUTBOX_STORAGE_KEY, outboxStore, setOutboxStorageKey } from "../state/outbox-store.ts";
 import { defaultShortcutPrefs, formatChordText } from "../state/shortcuts.ts";
@@ -823,7 +824,7 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       await waitFor(() => expect(app.store.getState().connection).toBe("live"));
       // Wait for an active conversation tab so ShortcutCheatsheet renders the context-scoped section.
       await waitFor(() => expect(document.querySelector('[data-tab-panel^="agent:"]')).toBeTruthy());
-      fireEvent.keyDown(window, { key: "/", code: "Slash", metaKey: true });
+      fireEvent.keyDown(window, { key: "/", code: "Slash", ...primaryModifier() });
       await act(async () => {
         await vi.dynamicImportSettled();
       });
@@ -831,6 +832,10 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       expect(sheet).toBeTruthy();
       expect(within(sheet).getByText("当前上下文可用")).toBeTruthy();
 
+      fireEvent.keyDown(window, { key: "/", code: "Slash", ...primaryModifier(), altKey: true });
+      expect(screen.getByRole("dialog", { name: "快捷键速查" })).toBe(sheet);
+      fireEvent.keyDown(window, { key: "Escape", isComposing: true });
+      expect(screen.getByRole("dialog", { name: "快捷键速查" })).toBe(sheet);
       fireEvent.keyDown(window, { key: "Escape" });
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "快捷键速查" })).toBeNull());
     } finally {

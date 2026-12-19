@@ -7,7 +7,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { ShellContext, useTabHidden } from "../shell/context.ts";
 import { getKeyboardState } from "../shell/keyboard.ts";
 import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
-import { isTabSwitchShortcut } from "../state/shortcuts.ts";
+import { isSystemShortcut, isTabSwitchShortcut } from "../state/shortcuts.ts";
 import { canNestedScrollConsumeY, observeThreadTouch } from "./thread-touch.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
 
@@ -1236,7 +1236,7 @@ export function useThreadScroll({
       const isDown = DOWNWARD_KEYS.has(ke.key);
       if (!isUp && !isDown) return;
       // Switching tabs should not detach a thread that's following new messages.
-      if (isTabSwitchShortcut(ke, shellRef.current?.ui?.getState?.().prefs.shortcuts)) return;
+      if (isSystemShortcut(ke) || isTabSwitchShortcut(ke, shellRef.current?.ui?.getState?.().prefs.shortcuts)) return;
       const target = ke.target as HTMLElement | null;
       const isEditable =
         !!target &&
@@ -1244,7 +1244,7 @@ export function useThreadScroll({
           target.tagName === "TEXTAREA" ||
           target.isContentEditable ||
           !!target.closest?.('[contenteditable="true"]'));
-      if (isEditable && !(ke.metaKey || ke.ctrlKey)) return;
+      if (isEditable) return;
       if (isUp) {
         detachByUser();
       } else {

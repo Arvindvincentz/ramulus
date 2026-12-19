@@ -17,6 +17,7 @@ import {
 } from "./model/use-notifications.ts";
 import { isWindowInForeground, useWindowForeground } from "./model/window-foreground.ts";
 import { type WorkbenchPlatform, webPlatform } from "./platform.ts";
+import { primaryModifier } from "./shell/navigation.test-support.ts";
 import { createUiStore, defaultNotificationPrefs, sanitizeNotificationPrefs, UiContext } from "./state/ui-store.ts";
 import { normalizeDeepLink, preloadSettings, Workbench } from "./Workbench.tsx";
 
@@ -223,7 +224,7 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
     });
     // Trigger Settings shortcut (Cmd+,) then navigate to Notifications tab
     await act(async () => {
-      fireEvent.keyDown(window, { key: ",", metaKey: true });
+      fireEvent.keyDown(window, { key: ",", ...primaryModifier() });
     });
     const notifTab = await waitFor(() => {
       const btn = Array.from(document.querySelectorAll<HTMLButtonElement>(".set-nav button")).find((b) =>

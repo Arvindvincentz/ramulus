@@ -1,10 +1,10 @@
 // Controlled Electron Application Menu:
 // - Provides standard macOS App/Edit/View/Window menus without hijacking Workbench shortcuts.
 // - Never registers `role: "close"` (Cmd+W), `role: "reload"` (Cmd+R), or Chromium `webFrame` zoom accelerators.
-// - Uses `registerAccelerator: false` on Workbench actions so menu hints stay visible while user custom keybindings remain authoritative.
 import { RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
 import type { Locale } from "@ramulus/i18n/runtime";
 import type { DesktopMenuAction } from "@ramulus/workbench-ui";
+import type { ShortcutPrefs } from "@ramulus/workbench-ui/shortcuts";
 import type { BaseWindow, MenuItemConstructorOptions } from "electron";
 import { DESKTOP_MENU_COPY, DESKTOP_TRAY_COPY, normalizeDesktopLocale, STUDIO_LABEL } from "./i18n.ts";
 
@@ -14,6 +14,7 @@ export interface BuildMenuOptions {
   locale?: Locale;
   productName?: string;
   distribution?: "stable" | "beta" | "nightly";
+  bindings?: ShortcutPrefs["bindings"];
   windowActions?: { closeWorkbench: () => void; quitDesktop: () => void };
   windows?: {
     newWindowChord?: string | null | undefined;
@@ -46,6 +47,8 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
     } as const satisfies Record<Locale, readonly [string, string, string]>
   )[resolvedLocale];
   const productName = opts.productName ?? "Ramulus";
+  const hint = (action: keyof ShortcutPrefs["bindings"], accelerator: string) =>
+    opts.bindings?.[action] ? {} : { accelerator, registerAccelerator: false };
   const webAppUrl = opts.distribution === "nightly" ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp;
   const dispatch = (action: DesktopMenuAction) => (_item: unknown, win: BaseWindow | undefined) => {
     opts.onAction(action, win);
@@ -76,8 +79,7 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
             { type: "separator" },
             {
               label: copy.settings,
-              accelerator: "CmdOrCtrl+,",
-              registerAccelerator: false,
+              ...hint("open-settings", "CmdOrCtrl+,"),
               click: dispatch("open-settings"),
             },
             {
@@ -125,14 +127,12 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
         : []),
       {
         label: copy.newAgent,
-        accelerator: "CmdOrCtrl+T",
-        registerAccelerator: false,
+        ...hint("new-agent", "CmdOrCtrl+T"),
         click: dispatch("new-agent"),
       },
       {
         label: copy.newTerminal,
-        accelerator: "CmdOrCtrl+Shift+T",
-        registerAccelerator: false,
+        ...hint("new-terminal", "CmdOrCtrl+Shift+T"),
         click: dispatch("new-terminal"),
       },
       {
@@ -143,8 +143,7 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
       { type: "separator" },
       {
         label: copy.openFolder,
-        accelerator: "CmdOrCtrl+O",
-        registerAccelerator: false,
+        ...hint("open-folder", "CmdOrCtrl+O"),
         click: dispatch("open-folder"),
       },
       ...(isMac
@@ -153,8 +152,7 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
             { type: "separator" as const },
             {
               label: copy.settings,
-              accelerator: "CmdOrCtrl+,",
-              registerAccelerator: false,
+              ...hint("open-settings", "CmdOrCtrl+,"),
               click: dispatch("open-settings"),
             },
             ...quitItems,
@@ -182,33 +180,28 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
     submenu: [
       {
         label: copy.commandPalette,
-        accelerator: "CmdOrCtrl+K",
-        registerAccelerator: false,
+        ...hint("command-palette", "CmdOrCtrl+K"),
         click: dispatch("command-palette"),
       },
       {
         label: copy.cheatsheet,
-        accelerator: "CmdOrCtrl+/",
-        registerAccelerator: false,
+        ...hint("shortcuts-cheatsheet", "CmdOrCtrl+/"),
         click: dispatch("shortcuts-cheatsheet"),
       },
       { type: "separator" },
       {
         label: copy.actualSize,
-        accelerator: "CmdOrCtrl+0",
-        registerAccelerator: false,
+        ...hint("zoom-reset", "CmdOrCtrl+0"),
         click: dispatch("zoom-reset"),
       },
       {
         label: copy.zoomIn,
-        accelerator: "CmdOrCtrl+=",
-        registerAccelerator: false,
+        ...hint("zoom-in", "CmdOrCtrl+="),
         click: dispatch("zoom-in"),
       },
       {
         label: copy.zoomOut,
-        accelerator: "CmdOrCtrl+-",
-        registerAccelerator: false,
+        ...hint("zoom-out", "CmdOrCtrl+-"),
         click: dispatch("zoom-out"),
       },
       { type: "separator" },
@@ -218,6 +211,7 @@ export function buildDesktopMenuTemplate(opts: BuildMenuOptions): MenuItemConstr
   };
 
   const windowMenu: MenuItemConstructorOptions = {
+    ...(isMac ? { role: "windowMenu" as const } : {}),
     label: copy.window,
     submenu: [
       ...(opts.windows

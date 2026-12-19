@@ -38,6 +38,7 @@ import {
 } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext, setActiveCssZoom, TabVisibilityContext } from "../shell/context.ts";
+import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { Workbench } from "../Workbench.tsx";
@@ -840,7 +841,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(onSendAction).toHaveBeenCalledWith({ kind: "text", text: "你好世界" });
 
     // ⌘⇧. triggers Emergency Stop immediately
-    fireEvent.keyDown(surface, { key: ".", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(surface, { key: ".", ...primaryModifier(), shiftKey: true });
     expect(onEmergencyStop).toHaveBeenCalledTimes(1);
 
     // 3x Escape triggers Emergency Stop

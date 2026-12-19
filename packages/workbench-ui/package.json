@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.tsx",
     "./fixtures": "./src/fixtures/index.ts",
+    "./shortcuts": "./src/state/shortcuts.ts",
     "./styles.css": "./src/styles/index.css",
     "./studio-region": "./src/studio/region-geometry.ts",
     "./tray-icons": "./src/tray-icons.ts",

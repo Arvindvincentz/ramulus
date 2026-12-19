@@ -7813,8 +7813,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "set.desktop.launchAtLoginSub": "Démarre Ramulus automatiquement lorsque vous vous connectez à cet ordinateur.",
   "set.desktop.quickEntryShortcut": "Raccourci global de saisie rapide",
   "set.desktop.quickEntryShortcutSub":
-    "Ouvre la fenêtre flottante de saisie rapide depuis n’importe quelle application (par exemple Alt+Space ou CommandOrControl+Shift+Space).",
-  "set.desktop.quickEntryPlaceholder": "Alt+Space",
+    "Ouvre la saisie rapide depuis n’importe quelle application ({shortcut} par défaut).",
+  "set.desktop.quickEntryPlaceholder": "{shortcut}",
   "set.desktop.applyShortcut": "Appliquer",
   "set.desktop.testQuickEntry": "Tester la saisie rapide",
   "set.desktop.shortcutConflict": "Raccourci indisponible : {message}",

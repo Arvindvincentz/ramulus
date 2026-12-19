@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it } from "vitest";
 import { createFixtureClient } from "../fixtures/fixture-client.ts";
 import { webPlatform } from "../platform.ts";
+import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { Workbench } from "../Workbench.tsx";
 
 afterEach(cleanup);
@@ -272,7 +273,7 @@ describe("PlanDock", () => {
 
     // Open in-chat find on the active a-wiki conversation and search for text from Turn 1's archived plan.
     const convEl = foldHead.closest<HTMLElement>(".conv")!;
-    fireEvent.keyDown(convEl, { key: "f", code: "KeyF", metaKey: true });
+    fireEvent.keyDown(convEl, { key: "f", code: "KeyF", ...primaryModifier() });
     const findInput = await waitFor(
       () => {
         const input = convEl.querySelector<HTMLInputElement>(".conv-findbar input");

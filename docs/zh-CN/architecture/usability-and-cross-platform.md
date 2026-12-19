@@ -154,7 +154,7 @@ flowchart TB
    - 托盘菜单包含：「快速提问（Quick Entry）」「打开主窗口」「查看待审批任务」「本机 Host 状态」「偏好设置」「退出 Ramulus」。
    - 支持「关闭主窗口时保持后台常驻托盘」设置（默认开启，可关闭）与「开机自动启动」（`app.setLoginItemSettings`）。
 2. **全局快捷键 Quick Entry 悬浮窗 (`apps/desktop/src/main/quick-entry.ts`)**：
-   - 注册可自定义全局快捷键（默认 macOS `Option+Space`、Windows/Linux `Alt+Space`，冲突时自动提示并允许修改）。
+   - 注册可自定义全局快捷键（默认 macOS `Option+Space`、Windows/Linux `Ctrl+Alt+Space`，冲突时自动提示并允许修改）。
    - 呼出轻量毛玻璃悬浮输入框（`--radius-dialog`、Tier 4 悬浮材质、置顶且支持跨桌面空间显示），挂载精简版 Composer：支持直接提问、语音输入、一键附带当前屏幕/应用截屏、选择快速模型/Companion/工作区，并支持一键「展开到主窗口继续」。
 3. **一键截屏与屏幕上下文（"Snap to Composer"）**：
    - 在 Composer 附件菜单及全局快捷键中新增「截取区域」与「截取当前窗口」按钮，Desktop 侧调用 `ramulus-computer` 或 Electron `desktopCapturer` 捕获画面并直接以图片芯片附着到当前输入框。

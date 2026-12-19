@@ -108,7 +108,7 @@ describe("Desktop shell preferences and shortcut validation", () => {
     expect(defaultDesktopShellPreferences("win32")).toEqual({
       closeToTray: true,
       launchAtLogin: false,
-      quickEntryShortcut: "Alt+Space",
+      quickEntryShortcut: "Ctrl+Alt+Space",
       updateChannel: "stable",
       updateMode: "notify",
       updatePausedUntil: 0,
@@ -116,7 +116,7 @@ describe("Desktop shell preferences and shortcut validation", () => {
       keepAwakeMode: "off",
       autoUpgradeLocalHost: true,
     });
-    expect(defaultDesktopShellPreferences("linux").quickEntryShortcut).toBe("Alt+Space");
+    expect(defaultDesktopShellPreferences("linux").quickEntryShortcut).toBe("Ctrl+Alt+Space");
 
     const dir = await mkdtemp(join(tmpdir(), "ramulus-prefs-"));
     tempDirs.push(dir);
@@ -125,6 +125,8 @@ describe("Desktop shell preferences and shortcut validation", () => {
 
     await writeFile(join(dir, SHELL_PREFS_FILENAME), "{corrupt json", "utf8");
     expect(loadDesktopShellPreferences(dir, "linux")).toEqual(defaultDesktopShellPreferences("linux"));
+    await writeFile(join(dir, SHELL_PREFS_FILENAME), JSON.stringify({ quickEntryShortcut: "Alt+Space" }));
+    expect(loadDesktopShellPreferences(dir, "win32").quickEntryShortcut).toBe("Alt+Space");
   });
 
   it("seeds Beta notifications only on fresh installs and keeps an existing Stable preference", async () => {
@@ -216,6 +218,12 @@ describe("Desktop shell preferences and shortcut validation", () => {
       "Alt+Space\nInjected", // control char
       "Command+Q", // OS-reserved quit
       "Alt+F4", // OS-reserved close
+      "Ctrl+Alt+Delete",
+      "Option+Control+Delete",
+      "Meta+Left",
+      "Super+Shift+Right",
+      "Control+Super+Up",
+      "Super+Tab",
       "Alt+Tab", // OS-reserved switcher
       "CmdOrCtrl+C", // OS-reserved copy
       `CmdOrCtrl+Shift+Alt+${"A".repeat(30)}`, // > 40 chars

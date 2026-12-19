@@ -58,6 +58,11 @@ export function BrowserMenu(p: BrowserMenuProps) {
   const env = useDeviceEnvironment();
   const t = useT();
   const externalKbd = useShortcutChord("browser-open-external");
+  const historyKbd = useShortcutChord("browser-history");
+  const captureKbd = useShortcutChord("browser-capture");
+  const findKbd = useShortcutChord("browser-find");
+  const reloadKbd = useShortcutChord("browser-hard-reload");
+  const devtoolsKbd = useShortcutChord("browser-devtools");
   const isVirtualKb = env.input.keyboardMode === "virtual";
   const webFallback = p.webFallback ?? !p.nativeDesktop;
   const [view, setView] = useState<SubView>("root");
@@ -460,7 +465,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
         <button type="button" className="mi" role="menuitem" onClick={() => runAndClose(p.onOpenHistory)}>
           <Icon name="history" cls="sm" />
           <span className="grow ell">{t("browser.history")}</span>
-          {!isVirtualKb ? <Kbd k="⌘Y" /> : null}
+          {!isVirtualKb && historyKbd ? <Kbd k={historyKbd} /> : null}
         </button>
         <button type="button" className="mi" role="menuitem" onClick={() => runAndClose(p.onOpenSettings)}>
           <Icon name="gear" cls="sm" />
@@ -496,7 +501,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
         <Icon name="target" cls="sm" />
         <span className="grow ell">{t("browser.grabElement")}</span>
         {p.captureMode === "grab" ? <Icon name="check" cls="sm" /> : null}
-        {!isVirtualKb ? <Kbd k="⌘⇧C" /> : null}
+        {!isVirtualKb && captureKbd ? <Kbd k={captureKbd} /> : null}
       </button>
       <button
         type="button"
@@ -520,7 +525,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
       >
         <Icon name="search" cls="sm" />
         <span className="grow ell">{t("browser.findOnPage")}</span>
-        {!isVirtualKb ? <Kbd k="⌘F" /> : null}
+        {!isVirtualKb && findKbd ? <Kbd k={findKbd} /> : null}
       </button>
 
       <div className="wbb-zoom-row">
@@ -593,7 +598,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
       >
         <Icon name="reload" cls="sm" />
         <span className="grow ell">{t("browser.hardReload")}</span>
-        {!isVirtualKb ? <Kbd k="⌘⇧R" /> : null}
+        {!isVirtualKb && reloadKbd ? <Kbd k={reloadKbd} /> : null}
       </button>
       <button
         type="button"
@@ -606,7 +611,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
         <Icon name="code" cls="sm" />
         <span className="grow ell">{p.devToolsOpen ? t("browser.devtoolsClose") : t("browser.devtools")}</span>
         {p.devToolsOpen ? <Icon name="check" cls="sm" /> : null}
-        {!isVirtualKb ? <Kbd k="⌥⌘I" /> : null}
+        {!isVirtualKb && devtoolsKbd ? <Kbd k={devtoolsKbd} /> : null}
       </button>
       {p.nativeDesktop && p.hasPage ? (
         <button type="button" className="mi" role="menuitem" onClick={() => runAndClose(p.onShowPasskeys)}>
@@ -671,7 +676,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
       <button type="button" className="mi" role="menuitem" onClick={() => runAndClose(p.onOpenHistory)}>
         <Icon name="history" cls="sm" />
         <span className="grow ell">{t("browser.history")}</span>
-        {!isVirtualKb ? <Kbd k="⌘Y" /> : null}
+        {!isVirtualKb && historyKbd ? <Kbd k={historyKbd} /> : null}
       </button>
       <button type="button" className="mi" role="menuitem" onClick={() => runAndClose(p.onOpenSettings)}>
         <Icon name="gear" cls="sm" />

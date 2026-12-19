@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
+import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { formatChordText } from "../state/shortcuts.ts";
 import { Workbench } from "../Workbench.tsx";
 
@@ -60,7 +61,7 @@ describe("Settings › Keyboard shortcuts", () => {
       fireEvent.keyDown(window, { key: "x", code: "KeyX" });
       expect(screen.getByText(/请同时按住 ⌘ 或 Ctrl/)).toBeTruthy();
 
-      fireEvent.keyDown(window, { key: "O", code: "KeyO", metaKey: true, shiftKey: true });
+      fireEvent.keyDown(window, { key: "O", code: "KeyO", ...primaryModifier(), shiftKey: true });
       expect(screen.getByRole("button", { name: `修改「按文件名打开」的快捷键 ${shiftCmdO}` })).toBeTruthy();
       expect(screen.getByText(`已修改 · 默认 ${cmdP}`)).toBeTruthy();
 
@@ -73,7 +74,7 @@ describe("Settings › Keyboard shortcuts", () => {
 
       // Assign a conflicting chord to "新建浏览器" (⌘O is owned by 打开文件夹) and resolve by moving it
       fireEvent.click(screen.getByRole("button", { name: `修改「新建浏览器」的快捷键 ${formatChordText("⌥⌘/")}` }));
-      fireEvent.keyDown(window, { key: "o", code: "KeyO", metaKey: true });
+      fireEvent.keyDown(window, { key: "o", code: "KeyO", ...primaryModifier() });
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toContain("已用于「打开文件夹」");
       fireEvent.click(within(alert).getByRole("button", { name: "移到这里" }));
@@ -98,14 +99,14 @@ describe("Settings › Keyboard shortcuts", () => {
       await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
       // Press the newly bound ⇧⌘O -> opens file palette!
-      fireEvent.keyDown(window, { key: "O", code: "KeyO", metaKey: true, shiftKey: true });
+      fireEvent.keyDown(window, { key: "O", code: "KeyO", ...primaryModifier(), shiftKey: true });
       const palInput = await screen.findByPlaceholderText("按文件名打开…");
       expect(palInput).toBeTruthy();
       fireEvent.keyDown(palInput, { key: "Escape" });
       await waitFor(() => expect(screen.queryByPlaceholderText("按文件名打开…")).toBeNull());
 
       // Old ⌘P should no longer open file palette
-      fireEvent.keyDown(window, { key: "p", code: "KeyP", metaKey: true });
+      fireEvent.keyDown(window, { key: "p", code: "KeyP", ...primaryModifier() });
       expect(screen.queryByPlaceholderText("按文件名打开…")).toBeNull();
 
       // Reopen settings and reset all shortcuts

@@ -25,6 +25,7 @@ import { I18nProvider, type T } from "../i18n.tsx";
 import { isSettingPageId, searchSettings } from "../settings/registry.ts";
 import type { ShellApi } from "../shell/api.ts";
 import { FormTierContext, ShellContext } from "../shell/context.ts";
+import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { createGroup } from "../state/layout.ts";
 import { defaultShortcutPrefs, setShortcutChords } from "../state/shortcuts.ts";
 import { createUiStore, UiContext, useUi } from "../state/ui-store.ts";
@@ -1842,7 +1843,7 @@ describe("Companion mode UX overhaul regressions", () => {
     expect(document.querySelector(".companion-talk-tool-btn")).toBeNull();
 
     // Keyboard Cmd+F still opens the in-conversation search bar cleanly.
-    fireEvent.keyDown(window, { key: "f", metaKey: true });
+    fireEvent.keyDown(window, { key: "f", ...primaryModifier() });
     await waitFor(() => expect(document.querySelector(".companion-search-bar")).not.toBeNull());
   });
 

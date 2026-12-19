@@ -8,6 +8,7 @@ import { useT } from "../i18n.tsx";
 import { Icon, Kbd } from "../icons.tsx";
 import {
   effectiveChords,
+  resolveShortcutEvent,
   SHORTCUT_GROUPS,
   SHORTCUT_SCOPE_LABEL,
   SHORTCUTS,
@@ -114,10 +115,10 @@ export function ShortcutCheatsheet() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (
         e.key === "Escape" ||
-        ((e.metaKey || e.ctrlKey) && (e.key === "/" || e.code === "Slash")) ||
+        resolveShortcutEvent(e, shortcuts) === "shortcuts-cheatsheet" ||
         (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey)
       ) {
         e.preventDefault();
@@ -127,7 +128,7 @@ export function ShortcutCheatsheet() {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [close]);
+  }, [close, shortcuts]);
 
   const contextItems = useMemo(() => {
     if (!ctxScope) return [];

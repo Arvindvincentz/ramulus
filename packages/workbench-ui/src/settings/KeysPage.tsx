@@ -23,6 +23,7 @@ import {
   isMacPlatform,
   isShortcutCleared,
   isShortcutModified,
+  isSystemShortcut,
   reservedChordKind,
   resetAllShortcuts,
   resetShortcut,
@@ -124,6 +125,7 @@ export function KeysPage() {
   useEffect(() => {
     if (!capturing) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isSystemShortcut(e)) return;
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
@@ -179,6 +181,7 @@ export function KeysPage() {
   useEffect(() => {
     if (!recordingSearch) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isSystemShortcut(e)) return;
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();

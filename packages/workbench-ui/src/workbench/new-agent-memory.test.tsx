@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
+import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { preloadSettings, Workbench } from "../Workbench.tsx";
 
 afterEach(() => {
@@ -227,7 +228,7 @@ describe("New Agent memory, draft persistence, and recovery", () => {
     await pickExecutorInActiveNew("Claude Code");
 
     // Open Settings via Cmd+, and navigate to Permissions & defaults
-    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    fireEvent.keyDown(window, { key: ",", ...primaryModifier() });
     const dlg = await screen.findByRole("dialog", { name: "设置" });
     const nav = dlg.querySelector<HTMLElement>(".set-nav") ?? dlg;
     fireEvent.click(within(nav).getByRole("button", { name: "权限与默认" }));

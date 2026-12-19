@@ -6,11 +6,20 @@ import { createFixtureClient } from "../fixtures/fixture-client.ts";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import { createGroup } from "../state/layout.ts";
 import { answerScope, outboxStore } from "../state/outbox-store.ts";
+import { isMacPlatform } from "../state/shortcuts.ts";
 import { createUiStore } from "../state/ui-store.ts";
 import { resolveTransfer, snapshotTransfer, stageSource } from "../state/window-transfer.ts";
 import { Workbench } from "../Workbench.tsx";
 import { type DesktopWindows, type WindowEvent, windowStorageKey } from "../windows.ts";
 import { dropTabMention, previewTabMention, registerComposerDropSink } from "./touch-drag.ts";
+
+function pressNewWindowShortcut() {
+  return fireEvent.keyDown(window, {
+    key: "n",
+    code: "KeyN",
+    ...(isMacPlatform() ? { metaKey: true } : { ctrlKey: true }),
+  });
+}
 
 const stops: (() => void)[] = [];
 afterEach(() => {
@@ -211,7 +220,7 @@ describe("Desktop window commands", () => {
   it("dispatches one new window and flushes before confirming close", async () => {
     const { send, events, emit, result } = await mount("workbench");
     await waitFor(() => expect(send).toHaveBeenCalledWith({ type: "ready" }));
-    fireEvent.keyDown(window, { key: "n", code: "KeyN", metaKey: true });
+    expect(pressNewWindowShortcut()).toBe(false);
     expect(send.mock.calls.filter(([action]) => action.type === "new")).toHaveLength(1);
     await emit({ type: "close" });
     expect(send).toHaveBeenCalledWith({ type: "permit-close" });
@@ -232,7 +241,7 @@ describe("Desktop window commands", () => {
   });
   it("leaves the browser shortcut available without a desktop adapter", async () => {
     await mount("web");
-    expect(fireEvent.keyDown(window, { key: "n", code: "KeyN", metaKey: true })).toBe(true);
+    expect(pressNewWindowShortcut()).toBe(true);
     expect(document.querySelector(".float-header")).toBeNull();
   });
 });

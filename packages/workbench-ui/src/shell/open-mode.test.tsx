@@ -13,6 +13,7 @@ import { createWorkbenchActions } from "../workbench/actions.tsx";
 import { workbenchDest } from "../workbench/index.tsx";
 import { openWebLink } from "../workbench/model/web-links.ts";
 import { createShellApi, draftKey } from "./api.ts";
+import { primaryModifier } from "./navigation.test-support.ts";
 import type { DestDef } from "./types.ts";
 import { useWebLinks } from "./use-web-links.ts";
 
@@ -565,7 +566,7 @@ describe("Workbench default split opening (openMode)", () => {
 
       // Open Settings via Cmd+,
       await act(async () => {
-        fireEvent.keyDown(window, { key: ",", metaKey: true });
+        fireEvent.keyDown(window, { key: ",", ...primaryModifier() });
       });
 
       await vi.dynamicImportSettled();
@@ -637,7 +638,7 @@ describe("Workbench default split opening (openMode)", () => {
 
       // Switch setting to 'tab' and close the split pane, then open another file -> stays single-pane
       await act(async () => {
-        fireEvent.keyDown(window, { key: ",", metaKey: true });
+        fireEvent.keyDown(window, { key: ",", ...primaryModifier() });
       });
       await waitFor(() => expect(screen.getByRole("button", { name: "当前窗格" })).toBeTruthy());
       fireEvent.click(screen.getByRole("button", { name: "当前窗格" }));

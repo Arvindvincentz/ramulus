@@ -616,7 +616,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(pop?.classList.contains("is-sheet")).toBe(false);
       fireEvent.keyDown(document, { key: "Escape" });
 
-      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      pressPrimaryShortcut("k");
       const palDlg = document.querySelector<HTMLElement>(".veil.pal .dlg");
       expect(palDlg).toBeTruthy();
       expect(palDlg?.classList.contains("pal-mobile")).toBe(false);
@@ -626,7 +626,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       await act(async () => setViewport(710, 900));
       expect(app?.dataset.tier).toBe("mobile");
 
-      fireEvent.keyDown(window, { key: "k", metaKey: true });
+      pressPrimaryShortcut("k");
       expect(document.querySelector(".dlg.pal-mobile")).toBeTruthy();
       fireEvent.keyDown(document.querySelector(".dlg.pal-mobile") as HTMLElement, { key: "Escape" });
 
@@ -1649,7 +1649,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
 
       // Zoom in 5 times: 1 -> 1.1 -> 1.25 -> 1.5 -> 1.75 -> 2.0 (1440/2=720, 900/2=450 -> mobile tier)
       for (let i = 0; i < 5; i += 1) {
-        fireEvent.keyDown(window, { key: "=", metaKey: true });
+        pressPrimaryShortcut("=");
       }
       await waitFor(() => expect(document.documentElement.style.getPropertyValue("--css-zoom")).toBe("2"));
       expect(document.documentElement.style.zoom).toBe("2");
@@ -1658,7 +1658,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(app?.dataset.vhBand).toBe("tight");
 
       // Reset zoom with Cmd+0 restores wide tier cleanly
-      fireEvent.keyDown(window, { key: "0", metaKey: true });
+      pressPrimaryShortcut("0");
       await waitFor(() => expect(document.documentElement.style.getPropertyValue("--css-zoom")).toBe("1"));
       expect(document.documentElement.style.zoom).toBe("");
       expect(app?.dataset.tier).toBe("wide");
@@ -1698,9 +1698,9 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(setZoomFactor).toHaveBeenCalledWith(1, 44);
 
       // Zoom to 150% (1.1 -> 1.25 -> 1.5): native viewport becomes 960x600 -> medium-dock (NOT double-divided 640x400 mobile!)
-      fireEvent.keyDown(window, { key: "=", metaKey: true });
-      fireEvent.keyDown(window, { key: "=", metaKey: true });
-      fireEvent.keyDown(window, { key: "=", metaKey: true });
+      pressPrimaryShortcut("=");
+      pressPrimaryShortcut("=");
+      pressPrimaryShortcut("=");
       await waitFor(() => expect(document.documentElement.style.getPropertyValue("--native-zoom")).toBe("1.5"));
       expect(document.documentElement.style.getPropertyValue("--css-zoom")).toBe("1");
       expect(document.documentElement.style.zoom).toBe("");

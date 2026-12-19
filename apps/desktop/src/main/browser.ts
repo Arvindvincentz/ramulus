@@ -40,6 +40,7 @@ import type {
   BrowserLocalImportResult,
   DetectedLocalBrowser,
 } from "@ramulus/workbench-ui";
+import { resolveShortcutEvent, type ShortcutPrefs } from "@ramulus/workbench-ui/shortcuts";
 import {
   type BrowserWindow,
   clipboard,
@@ -79,6 +80,7 @@ export interface WebviewInputLike {
   alt: boolean;
   shift: boolean;
   isComposing?: boolean;
+  modifiers?: string[];
 }
 
 /**
@@ -86,25 +88,31 @@ export interface WebviewInputLike {
  * to the Ramulus host renderer so global & browser-chrome shortcuts never die inside the guest.
  * Preserves normal webpage editing keys (Cmd/Ctrl+C/V/X/A/Z) inside guest inputs.
  */
-export function shouldForwardWebviewInput(input: WebviewInputLike, isMac = process.platform === "darwin"): boolean {
+export function shouldForwardWebviewInput(
+  input: WebviewInputLike,
+  isMac = process.platform === "darwin",
+  prefs?: ShortcutPrefs,
+): boolean {
   if (input.type !== "keyDown" || input.isComposing) return false;
   const key = input.key.toLowerCase();
   if (["meta", "control", "alt", "shift", "os", "process", "unidentified"].includes(key)) return false;
-  // DevTools F12 shortcut
-  if (key === "f12" && !input.meta && !input.control && !input.alt && !input.shift) return true;
-  const primary = isMac ? input.meta && !input.control : input.control && !input.meta;
-  if (input.control && !input.meta && !input.alt) {
-    if (key === "tab" || input.code === "Tab") return true;
-    // Apple keyboards report Fn+Control+↑/↓ as Control+PageUp/PageDown.
-    if (isMac && !input.shift && (key === "pageup" || key === "pagedown")) return true;
-  }
-  if (!primary) return false;
-  // Keep bare copy/paste/cut/select-all/undo/redo inside the webpage (except Shift+Cmd+C capture dock).
-  if (!input.alt && WEBVIEW_EDIT_KEYS.has(key)) {
-    if (key === "c" && input.shift) return true;
-    return false;
-  }
-  return true;
+  if (!input.control && !input.meta && !/^f([1-9]|1[0-2])$/.test(key)) return false;
+  if (input.modifiers?.some((mod) => /^(altgr|altgraph|fn)$/i.test(mod))) return false;
+  if (!input.alt && WEBVIEW_EDIT_KEYS.has(key) && !(key === "c" && input.shift)) return false;
+  return (
+    resolveShortcutEvent(
+      {
+        key: input.key,
+        ...(input.code ? { code: input.code } : {}),
+        metaKey: input.meta,
+        ctrlKey: input.control,
+        altKey: input.alt,
+        shiftKey: input.shift,
+      },
+      prefs,
+      { mac: isMac, scopes: ["browser", "global", "tabs"] },
+    ) !== null
+  );
 }
 
 export function browserPartition(profileId: unknown): string | null {
@@ -645,6 +653,7 @@ interface StoredExtensionsDoc {
 }
 
 export interface BrowserControllerDeps {
+  getShortcuts?: () => ShortcutPrefs;
   desktopData: string;
   handle: <A extends unknown[], R>(channel: string, fn: (win: BrowserWindow, ...args: A) => R) => void;
   isQuitting: () => boolean;
@@ -986,7 +995,7 @@ export function createDesktopBrowserController(deps: BrowserControllerDeps) {
       });
       guest.on("before-input-event", (event, input) => {
         if (deps.isQuitting() || win.isDestroyed()) return;
-        if (!shouldForwardWebviewInput(input)) return;
+        if (!shouldForwardWebviewInput(input, process.platform === "darwin", deps.getShortcuts?.())) return;
         event.preventDefault();
         win.webContents.send("ramulus:webview-shortcut", {
           key: input.key,

@@ -18,6 +18,7 @@ import { I18nProvider } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
+import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { Palette } from "../shell/Palette.tsx";
 import {
   applyShortcutPreset,
@@ -173,7 +174,7 @@ describe("M6 shortcuts registry & global search-history", () => {
       focusSignalled = true;
     });
     try {
-      fireEvent.keyDown(window, { key: "F", code: "KeyF", metaKey: true, shiftKey: true });
+      fireEvent.keyDown(window, { key: "F", code: "KeyF", ...primaryModifier(), shiftKey: true });
       expect(focusSignalled).toBe(true);
       await waitFor(() => {
         expect(document.querySelector(".dest-switcher")?.textContent).toContain("历史");
@@ -955,7 +956,7 @@ describe("Conversation full-history find, aroundTurn window, jump & CSS.highligh
       // Open find bar via ⌘F
       const convEl = container.querySelector<HTMLElement>(".conv");
       if (!convEl) throw new Error("Expected .conv element");
-      fireEvent.keyDown(convEl, { key: "f", code: "KeyF", metaKey: true });
+      fireEvent.keyDown(convEl, { key: "f", code: "KeyF", ...primaryModifier() });
 
       const findInput = await screen.findByPlaceholderText("Find in conversation…");
       fireEvent.change(findInput, { target: { value: "sqlite" } });
@@ -1435,11 +1436,11 @@ describe("Conversation full-history find, aroundTurn window, jump & CSS.highligh
       const convEl = container.querySelector<HTMLElement>(".conv");
       if (!convEl) throw new Error("Expected .conv element");
       // Old ⌘F no longer opens find because user rebound conversation-find to ⇧⌘G
-      fireEvent.keyDown(convEl, { key: "f", code: "KeyF", metaKey: true });
+      fireEvent.keyDown(convEl, { key: "f", code: "KeyF", ...primaryModifier() });
       expect(screen.queryByPlaceholderText("Find in conversation…")).toBeNull();
 
       // Custom ⇧⌘G opens find
-      fireEvent.keyDown(convEl, { key: "G", code: "KeyG", metaKey: true, shiftKey: true });
+      fireEvent.keyDown(convEl, { key: "G", code: "KeyG", ...primaryModifier(), shiftKey: true });
       const findInput = await screen.findByPlaceholderText("Find in conversation…");
       fireEvent.change(findInput, { target: { value: "walnut" } });
 
@@ -1554,7 +1555,7 @@ describe("Conversation full-history find, aroundTurn window, jump & CSS.highligh
 
       const convEl = container.querySelector<HTMLElement>(".conv");
       if (!convEl) throw new Error("Expected .conv element");
-      fireEvent.keyDown(convEl, { key: "f", code: "KeyF", metaKey: true });
+      fireEvent.keyDown(convEl, { key: "f", code: "KeyF", ...primaryModifier() });
       const findInput = await screen.findByPlaceholderText("Find in conversation…");
       fireEvent.change(findInput, { target: { value: "quartz" } });
 

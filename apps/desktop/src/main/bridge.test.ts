@@ -899,6 +899,24 @@ describe("Desktop renderer bridge", () => {
     expect(native.win.webContents.send).toHaveBeenCalledWith("ramulus:window-fullscreen-changed", false);
   });
 
+  it("updates menu shortcuts from the trusted Workbench and restores defaults", async () => {
+    const { Menu } = await import("electron");
+    await bridge.desktop.setShortcutBindings?.({ "new-agent": [] });
+    const items = vi.mocked(Menu.buildFromTemplate).mock.lastCall?.[0] ?? [];
+    const keys = items.flatMap((item) =>
+      Array.isArray(item.submenu) ? item.submenu.map((entry) => entry.accelerator) : [],
+    );
+    expect(keys).toContain("CmdOrCtrl+O");
+    expect(keys).not.toContain("CmdOrCtrl+T");
+    await bridge.desktop.setShortcutBindings?.({});
+    const restored = vi.mocked(Menu.buildFromTemplate).mock.lastCall?.[0] ?? [];
+    expect(
+      restored.some(
+        (item) => Array.isArray(item.submenu) && item.submenu.some((child) => child.accelerator === "CmdOrCtrl+T"),
+      ),
+    ).toBe(true);
+  });
+
   it.each(["foreign WebContents", "subframe", "navigated frame", "detached frame", "destroyed window"])(
     "denies %s before any privileged effect",
     async (source) => {
@@ -908,6 +926,7 @@ describe("Desktop renderer bridge", () => {
       if (source === "detached frame") native.event.senderFrame = null;
       if (source === "destroyed window") native.win.isDestroyed.mockReturnValue(true);
       await expect(bridge.host()).rejects.toThrow("untrusted sender");
+      await expect(bridge.desktop.setShortcutBindings?.({ "command-palette": [] })).rejects.toThrow("untrusted sender");
       await expect(native.invoke("ramulus:windows", { type: "new" })).rejects.toThrow("untrusted sender");
       await expect(native.invoke("ramulus:windows", { type: "permit-close" })).rejects.toThrow("untrusted sender");
       await expect(bridge.localHostStatus()).rejects.toThrow("untrusted sender");

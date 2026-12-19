@@ -21,6 +21,7 @@ import type {
 } from "@ramulus/host-service";
 import type { Locale } from "@ramulus/i18n/runtime";
 import { createBrowserFullscreen } from "./browser-fullscreen.ts";
+import type { ShortcutPrefs } from "./state/shortcuts.ts";
 
 export type PlatformKind = "web" | "desktop" | "mobile";
 
@@ -234,6 +235,7 @@ export interface WorkbenchDesktopShellAdapter {
   setBadgeCount(count: number, opts?: { urgent?: boolean }): Promise<void>;
   updateTrayState?(state: DesktopTrayState): Promise<void>;
   setLocale?(locale: Locale): Promise<void>;
+  setShortcutBindings?(bindings: ShortcutPrefs["bindings"]): Promise<void>;
   captureScreen(mode: "screen" | "window"): Promise<DesktopScreenCaptureResult | null>;
   openQuickEntry(): Promise<void>;
   exportDiagnostics(): Promise<DesktopDiagnosticsExportResult | null>;

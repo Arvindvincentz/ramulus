@@ -6,12 +6,13 @@ import { Icon } from "../icons.tsx";
 import type { DesktopShellPreferences } from "../platform.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
+import { isMacPlatform } from "../state/shortcuts.ts";
 import { Row, SetSection } from "./controls.tsx";
 
 const DEFAULT_DESKTOP_PREFS: DesktopShellPreferences = {
   closeToTray: true,
   launchAtLogin: false,
-  quickEntryShortcut: "Alt+Space",
+  quickEntryShortcut: isMacPlatform() ? "Option+Space" : "Ctrl+Alt+Space",
   updateChannel: "stable",
   showTrayCount: true,
   autoUpgradeLocalHost: true,
@@ -149,7 +150,7 @@ export function DesktopSettingsSection() {
       <Row
         setting="set.desktop.quickEntryShortcut"
         title={t("set.desktop.quickEntryShortcut")}
-        sub={t("set.desktop.quickEntryShortcutSub")}
+        sub={t("set.desktop.quickEntryShortcutSub", { shortcut: DEFAULT_DESKTOP_PREFS.quickEntryShortcut })}
         saved={savedKey === "shortcut"}
         extra={
           shortcutError ? (
@@ -165,7 +166,7 @@ export function DesktopSettingsSection() {
             type="text"
             className="input mono desk-shortcut-input"
             value={shortcutDraft}
-            placeholder={t("set.desktop.quickEntryPlaceholder")}
+            placeholder={t("set.desktop.quickEntryPlaceholder", { shortcut: DEFAULT_DESKTOP_PREFS.quickEntryShortcut })}
             aria-label={t("set.desktop.quickEntryShortcut")}
             disabled={!loaded || savingKey === "shortcut"}
             onChange={(e) => {

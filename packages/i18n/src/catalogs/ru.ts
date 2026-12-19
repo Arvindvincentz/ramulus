@@ -7522,9 +7522,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.desktop.launchAtLogin": "Запускать при входе в систему",
   "set.desktop.launchAtLoginSub": "Автоматически запускать Ramulus при входе на этом компьютере.",
   "set.desktop.quickEntryShortcut": "Глобальное сочетание клавиш быстрого ввода",
-  "set.desktop.quickEntryShortcutSub":
-    "Вызов плавающего окна быстрого ввода из любого приложения (например, Alt+Space или CommandOrControl+Shift+Space).",
-  "set.desktop.quickEntryPlaceholder": "Alt+Space",
+  "set.desktop.quickEntryShortcutSub": "Открывает окно быстрого ввода из любого приложения (по умолчанию {shortcut}).",
+  "set.desktop.quickEntryPlaceholder": "{shortcut}",
   "set.desktop.applyShortcut": "Применить",
   "set.desktop.testQuickEntry": "Проверить быстрый ввод",
   "set.desktop.shortcutConflict": "Сочетание клавиш недоступно: {message}",

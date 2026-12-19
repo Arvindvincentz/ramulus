@@ -503,6 +503,7 @@ const bridge: RamulusDesktopBridge = {
     setBadgeCount: (count, opts) => ipcRenderer.invoke("ramulus:desktop-set-badge", count, opts),
     updateTrayState: (state: DesktopTrayState) => ipcRenderer.invoke("ramulus:desktop-tray-state", state),
     setLocale: (locale: Locale) => ipcRenderer.invoke("ramulus:desktop-set-locale", locale),
+    setShortcutBindings: (bindings) => ipcRenderer.invoke("ramulus:desktop-shortcut-bindings", bindings),
     captureScreen: (mode) => ipcRenderer.invoke("ramulus:desktop-capture-screen", mode),
     openQuickEntry: () => ipcRenderer.invoke("ramulus:desktop-open-quick-entry"),
     exportDiagnostics: () => ipcRenderer.invoke("ramulus:desktop-export-diagnostics"),

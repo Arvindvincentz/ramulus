@@ -42,7 +42,6 @@ import { preloadSettingsPage } from "../settings/SettingsPages.tsx";
 import { type Group, activeKey as groupActiveKey, type LayoutNode, panes } from "../state/layout.ts";
 import {
   DEST_SHORTCUT_ID,
-  isMacPlatform,
   primaryChord,
   resolveShortcutEvent,
   SHORTCUT_BY_ID,
@@ -968,6 +967,11 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   useNavHistory(destId, seats.compact && destId === "companion" ? null : key);
   useShortcuts(seats, rightOn, rememberOpener);
   useWebLinks(api);
+
+  const shortcutBindings = useUi((state) => state.prefs.shortcuts.bindings);
+  useEffect(() => {
+    void api.platform.desktop?.setShortcutBindings?.(shortcutBindings).catch(console.error);
+  }, [api.platform.desktop, shortcutBindings]);
 
   // Wire Desktop native menu actions, webview forwarded shortcuts & notification click deep-links.
   useEffect(() => {
@@ -3958,14 +3962,13 @@ function useShortcuts(seats: Seats, rightShown: boolean, rememberOpener: () => v
           api.focusComposer();
           return;
         case "voice-dictate":
-          if (!isMacPlatform() && e.getModifierState("AltGraph")) return;
           if (!e.repeat && api.toggleVoiceDictation()) handled();
           return;
         case "stop-agent":
           if (api.stopActiveAgent()) handled();
           return;
         case "archive-agent": {
-          if (s.dest !== "workbench" || (!isMacPlatform() && e.getModifierState("AltGraph"))) return;
+          if (s.dest !== "workbench") return;
           if (curSeats.compact && mobileHubCoversStage(s.mobileView, s.mobileTab)) return;
           const key = api.activeKey();
           if (!key || keyType(key) !== "agent") return;

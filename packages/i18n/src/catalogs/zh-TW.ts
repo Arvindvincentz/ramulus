@@ -7254,9 +7254,8 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "set.desktop.launchAtLogin": "登入時自動啟動",
   "set.desktop.launchAtLoginSub": "登入這台電腦時自動啟動 Ramulus。",
   "set.desktop.quickEntryShortcut": "全域快速輸入快捷鍵",
-  "set.desktop.quickEntryShortcutSub":
-    "從任何應用程式喚出浮動的快速輸入視窗（例如 Alt+Space 或 CommandOrControl+Shift+Space）。",
-  "set.desktop.quickEntryPlaceholder": "Alt+Space",
+  "set.desktop.quickEntryShortcutSub": "從任何應用程式喚出浮動的快速輸入視窗（預設為 {shortcut}）。",
+  "set.desktop.quickEntryPlaceholder": "{shortcut}",
   "set.desktop.applyShortcut": "套用",
   "set.desktop.testQuickEntry": "測試喚出",
   "set.desktop.shortcutConflict": "快捷鍵無法使用：{message}",

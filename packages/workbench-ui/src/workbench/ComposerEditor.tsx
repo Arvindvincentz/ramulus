@@ -21,6 +21,7 @@ import { draftReferences, pastedReference } from "../model/reference-paste.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
 import { composerSelection, rememberSelection } from "../state/composer-selection.ts";
+import { isSystemShortcut } from "../state/shortcuts.ts";
 import { createInlineTokenSvgElement, tokenIconKind } from "./inline-token-icons.tsx";
 import {
   analyzeComposerDoc,
@@ -977,7 +978,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
           // 50ms Safari/iOS WebKit IME compositionend guard: never interpret IME commit Enter/Escape/Arrow as send or splitBlock.
           const inCompositionWindow = event.isComposing || event.keyCode === 229 || isComposingRef.current;
           const postCompositionGuard = performance.now() - compositionEndedAtRef.current < IME_GUARD_MS;
-          if (inCompositionWindow) {
+          if (inCompositionWindow || isSystemShortcut(event)) {
             return false;
           }
           if (postCompositionGuard && (event.key === "Enter" || event.key === "Escape")) {

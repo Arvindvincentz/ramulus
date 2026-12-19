@@ -7,6 +7,53 @@ import { sanitizeWindowBounds } from "./window-bounds.ts";
 vi.mock("electron", () => ({}));
 
 describe("Desktop menu, webview forwarding, and window bounds", () => {
+  it.each(["en", "zh-CN"] as const)("registers the localized native macOS Window menu in %s", (locale) => {
+    const options = { locale, onAction: vi.fn() };
+    const template = buildDesktopMenuTemplate({ platform: "darwin", ...options });
+    const windows = template.filter((item) => item.role === "windowMenu");
+    expect(windows).toHaveLength(1);
+    const submenu = windows[0]?.submenu;
+    expect(Array.isArray(submenu) && submenu.map((item) => item.role)).toEqual([
+      "minimize",
+      "zoom",
+      undefined,
+      "front",
+    ]);
+    for (const platform of ["win32", "linux"] as const) {
+      expect(buildDesktopMenuTemplate({ platform, ...options }).some((item) => item.role === "windowMenu")).toBe(false);
+    }
+  });
+
+  it.each(["darwin", "win32", "linux"] as const)("drops obsolete menu keys on %s", (platform) => {
+    const template = buildDesktopMenuTemplate({
+      platform,
+      bindings: { "new-agent": [], "command-palette": ["⇧⌘P"] },
+      onAction: vi.fn(),
+    });
+    const keys = template.flatMap((item) =>
+      Array.isArray(item.submenu) ? item.submenu.map((entry) => entry.accelerator) : [],
+    );
+    expect(keys).not.toContain("CmdOrCtrl+T");
+    expect(keys).not.toContain("CmdOrCtrl+K");
+    expect(keys).toContain("CmdOrCtrl+O");
+  });
+
+  it.each([true, false])("preserves unbound guest keys and forwards only active shortcuts (mac %s)", (mac) => {
+    const key = { type: "keyDown", key: "k", meta: mac, control: !mac, alt: false, shift: false };
+    const prefs = { bindings: { "command-palette": ["⌘U"], "browser-reload": [] }, terminalPolicy: "app" as const };
+    expect(shouldForwardWebviewInput(key, mac, prefs)).toBe(false);
+    expect(shouldForwardWebviewInput({ ...key, key: "u" }, mac, prefs)).toBe(true);
+    expect(shouldForwardWebviewInput({ ...key, key: "r" }, mac, prefs)).toBe(false);
+    for (const edit of ["ArrowLeft", "ArrowRight", "Backspace", "Delete", "Home", "End", "s"]) {
+      expect(shouldForwardWebviewInput({ ...key, key: edit }, mac)).toBe(false);
+    }
+    expect(shouldForwardWebviewInput({ ...key, key: "y" }, mac)).toBe(mac);
+    expect(shouldForwardWebviewInput({ ...key, key: "v", alt: true, modifiers: ["altGr"] }, mac)).toBe(false);
+    expect(
+      shouldForwardWebviewInput({ ...key, key: "PageUp", meta: false, control: true, modifiers: ["fn"] }, mac),
+    ).toBe(false);
+  });
+
   it.each([
     ["⇧⌘J", "Shift+CmdOrCtrl+J"],
     [null, undefined],
@@ -22,6 +69,7 @@ describe("Desktop menu, webview forwarding, and window bounds", () => {
       expect(item?.accelerator).toBe(expected);
     },
   );
+
   it("builds a controlled macOS menu without window-killing Cmd+W, reload, or webFrame zoom roles", () => {
     const onAction = vi.fn();
     const template = buildDesktopMenuTemplate({ platform: "darwin", isDev: false, onAction });

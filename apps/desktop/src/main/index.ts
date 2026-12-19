@@ -26,6 +26,7 @@ import type {
   SystemPermissionsSnapshot,
   WindowAction,
 } from "@ramulus/workbench-ui";
+import { defaultShortcutPrefs, sanitizeShortcutPrefs } from "@ramulus/workbench-ui/shortcuts";
 import {
   app,
   BrowserWindow,
@@ -808,9 +809,12 @@ function openStudio() {
   sendWorkbenchEvent(getMainWindow() ?? focusMainWindow(), "studio:open", null);
 }
 
+let shortcutPrefs = defaultShortcutPrefs();
+
 function rebuildAppMenu(): void {
   if (typeof Menu?.buildFromTemplate !== "function" || typeof Menu?.setApplicationMenu !== "function") return;
   const template = buildDesktopMenuTemplate({
+    bindings: shortcutPrefs.bindings,
     onStudio: openStudio,
     windows: {
       newWindowChord: content.ordered()[0]?.summary.newWindowChord,
@@ -976,6 +980,7 @@ if (gotSingleInstanceLock) {
 }
 
 const browserController = createDesktopBrowserController({
+  getShortcuts: () => shortcutPrefs,
   desktopData,
   handle,
   isQuitting: () => quitting,
@@ -1983,6 +1988,13 @@ function refreshSystemTray() {
   liveCapsuleController.setTheme(lastTrayState);
   studioWindows.setTheme(lastTrayState);
 }
+
+handle("ramulus:desktop-shortcut-bindings", (_win, bindings: unknown) => {
+  const next = sanitizeShortcutPrefs({ bindings }, process.platform === "darwin");
+  if (JSON.stringify(next.bindings) === JSON.stringify(shortcutPrefs.bindings)) return;
+  shortcutPrefs = next;
+  rebuildAppMenu();
+});
 
 handle("ramulus:desktop-set-locale", (_win, locale: unknown) => {
   const next: Locale = normalizeDesktopLocale(locale, currentLocale);

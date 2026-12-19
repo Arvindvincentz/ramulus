@@ -29,6 +29,10 @@ Site decisions live in private per-profile files under `browser-permissions/`. F
 
 ### Desktop integration
 
+On macOS, use **Window → Move & Resize** or `Fn+Control+←` / `Fn+Control+→` to tile the Workbench where supported. The system manages window placement. `Cmd+W` still closes the active Workbench tab. On Windows and Linux, use the window manager’s shortcuts. Quick Entry defaults to `Option+Space` on macOS and `Ctrl+Alt+Space` on Windows and Linux. Existing `Alt+Space` bindings remain in place. Change them under **Settings → General → Desktop App** to free the window menu shortcut.
+
+The Workbench sends shortcut overrides through the trusted Desktop bridge. Desktop removes obsolete menu accelerators and uses `@ramulus/workbench-ui/shortcuts` to forward matching browser, tab and global actions from embedded pages. Other key combinations stay with the page or system.
+
 Desktop attempts to register `CommandOrControl+Shift+Space` for Live. If available, this shortcut opens the Live target picker or focuses the active capsule's text field. The shortcut never selects a screen or starts the microphone. Capsule presentation uses an inactive window. Explicit text entry temporarily enables focus. Submission, dismissal, blur and stop relinquish it. Typed instructions and microphone actions go only to the owning Workbench renderer for the current run. The emergency shortcut remains independent.
 
 macOS Desktop packages the pinned Sherpa and ONNX Runtime libraries alongside the voice bridge. The local packaging check loads the bridge with the signed executable before launch. Speech models remain in the managed voice directory.
