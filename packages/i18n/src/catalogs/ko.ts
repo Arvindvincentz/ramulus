@@ -692,6 +692,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "wb.add": "새로 만들기",
   "wb.addMenu": "새 프로젝트 또는 폴더 열기",
   "wb.showArchived": "보관된 Agent 표시",
+  "wb.foldTree": "프로젝트 트리 접기",
+  "wb.restoreTree": "프로젝트 트리 복원",
   "wb.expandAll": "모두 펼치기",
   "wb.collapseAll": "워크스페이스로 모두 접기",
   "wb.noAgents": "아직 Agent가 없습니다",

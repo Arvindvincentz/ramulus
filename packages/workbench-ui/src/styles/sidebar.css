@@ -427,6 +427,19 @@
   color: var(--secondary);
 }
 
+.sb-fold-tree .i .ic-nudge-down {
+  transform: translateY(1.5px);
+}
+.sb-fold-tree .i .ic-nudge-up {
+  transform: translateY(-1.5px);
+}
+.sb-fold-tree[data-folded="true"] .i .ic-nudge-down {
+  transform: translateY(1.5px) scaleY(-1);
+}
+.sb-fold-tree[data-folded="true"] .i .ic-nudge-up {
+  transform: translateY(-1.5px) scaleY(-1);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .sb .sbb[data-tree] .sh .ibtn:hover {
     background: color-mix(in oklab, var(--text) 7%, transparent);

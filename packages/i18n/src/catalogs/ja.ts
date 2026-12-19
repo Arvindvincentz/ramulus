@@ -695,6 +695,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "wb.add": "新規",
   "wb.addMenu": "新規プロジェクトまたはフォルダーを開く",
   "wb.showArchived": "アーカイブ済みの Agent を表示",
+  "wb.foldTree": "プロジェクトツリーを折りたたむ",
+  "wb.restoreTree": "プロジェクトツリーを元に戻す",
   "wb.expandAll": "すべて展開",
   "wb.collapseAll": "ワークスペースごとに折りたたむ",
   "wb.noAgents": "Agent はまだありません",

@@ -341,6 +341,137 @@ describe("rebuilt destination sidebars", () => {
     }
   });
 
+  it("keeps visible worktrees when folding conversations and restores manual disclosures after filtering", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
+      await waitFor(() => expect(row("a:a-scroll")).toBeTruthy());
+      fireEvent.click(row("a:a-scroll")!);
+      await waitFor(() => expect(row("a:a-scroll")?.hasAttribute("aria-current")).toBe(true));
+      fireEvent.click(row("p:p-personal")!);
+      const button = screen.getByRole("button", { name: "收拢项目树" });
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-label")).toBe("摊开项目树");
+      expect(row("p:p-personal")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("p:p-essay")?.getAttribute("aria-expanded")).toBe("true");
+      expect(row("w:w-book")).toBeTruthy();
+      expect(row("w:w-linux")).toBeTruthy();
+      expect(row("w:w-main")).toBeTruthy();
+      expect(row("w:w-renderer")).toBeTruthy();
+      expect(row("a:a-scroll")).toBeTruthy();
+      await waitFor(() => expect(row("a:a-theme")).toBeNull());
+      expect(row("a:a-composer")).toBeNull();
+      expect(row("w:w-book")?.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(row("w:w-renderer")!);
+      expect(row("a:a-composer")).toBeTruthy();
+      fireEvent.click(row("p:p-personal")!);
+      expect(row("w:w-home")).toBeTruthy();
+      const filters = within(screen.getByRole("group", { name: "按状态筛选" }));
+      fireEvent.click(filters.getByRole("button", { name: "需要你" }));
+      expect(button.hasAttribute("disabled")).toBe(true);
+      expect(row("a:a-wiki")).toBeTruthy();
+      fireEvent.click(filters.getByRole("button", { name: "全部" }));
+      fireEvent.click(button);
+      expect(row("p:p-personal")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("p:p-essay")?.getAttribute("aria-expanded")).toBe("true");
+      expect(row("a:a-theme")).toBeTruthy();
+      expect(row("a:a-scroll")?.hasAttribute("aria-current")).toBe(true);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps active roots visible while folding their child conversations and tasks", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0, streamIntervalMs: 1 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
+      await waitFor(() => expect(row("a:a-theme")).toBeTruthy());
+      fireEvent.click(row("a:a-theme")!);
+      await waitFor(() => expect(row("a:a-theme")?.hasAttribute("aria-current")).toBe(true));
+      fireEvent.click(screen.getByRole("button", { name: "收拢项目树" }));
+      await waitFor(() => {
+        expect(row("a:a-composer")).toBeNull();
+        expect(row("a:a-sub2")).toBeNull();
+        expect(document.querySelector(".sb-wb-tree .sb-sess-row")).toBeNull();
+        expect(row("a:a-ch3")).toBeNull();
+      });
+      expect(row("a:a-scroll")).toBeTruthy();
+      expect(row("a:a-review")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("a:a-scroll")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("sess:w-main")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("host-sessions")?.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(row("a:a-review")!.querySelector(".row-chev")!);
+      expect(row("a:a-sub2")).toBeTruthy();
+      expect(row("a:a-sub3")).toBeNull();
+      fireEvent.click(row("sess:w-main")!);
+      const sessions = Array.from(document.querySelectorAll(".sb-wb-tree .sb-sess-row"), (row) => row.textContent);
+      expect(sessions.filter((text) => text?.includes("vitest"))).toHaveLength(1);
+      expect(sessions.some((text) => text?.includes("dev-server"))).toBe(true);
+      expect(row("w:w-main")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("a:a-theme")?.hasAttribute("aria-current")).toBe(true);
+      expect(row("w:w-renderer")?.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(row("w:w-renderer")!);
+      expect(row("a:a-composer")).toBeTruthy();
+      expect(row("w:w-main")?.getAttribute("aria-expanded")).toBe("false");
+
+      expect(row("a:a-fork")).toBeNull();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await act(async () => {
+        const receipt = store.command("agent.send", {
+          agentId: "a-fork",
+          text: "Check folded activity",
+          mentions: [],
+          mode: "queue",
+        });
+        await vi.advanceTimersByTimeAsync(1);
+        expect((await receipt).status).toBe("accepted");
+      });
+      expect(row("a:a-fork")).toBeTruthy();
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(row("a:a-fork")).toBeNull();
+      expect(row("a:a-theme")?.hasAttribute("aria-current")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps a linked Agent's deep active path and can reverse a fold before the exit settles", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const row = (node: string) => document.querySelector<HTMLElement>(`.sb-wb-tree [data-node="${node}"]`);
+      await waitFor(() => expect(row("a:a-sub3")).toBeTruthy());
+      fireEvent.click(row("a:a-sub3")!);
+      await waitFor(() => expect(row("a:a-sub3")?.hasAttribute("aria-current")).toBe(true));
+      const button = screen.getByRole("button", { name: "收拢项目树" });
+      fireEvent.click(button);
+      fireEvent.click(button);
+      expect(row("a:a-sub2b")).toBeTruthy();
+      fireEvent.click(button);
+      await waitFor(() => {
+        expect(row("a:a-sub2b")).toBeNull();
+        expect(document.querySelector(".sb-wb-tree .sb-sess-row")).toBeNull();
+      });
+      expect(row("w:w-renderer")).toBeTruthy();
+      expect(row("a:a-review")).toBeTruthy();
+      expect(row("a:a-sub2")).toBeTruthy();
+      expect(row("a:a-sub3")?.hasAttribute("aria-current")).toBe(true);
+      fireEvent.click(button);
+      expect(row("a:a-sub2b")).toBeTruthy();
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it.each(["a-review", null, "missing"])(
     "shows only the recorded creator beside a populated worktree (creator %s)",
     async (createdByAgentId) => {

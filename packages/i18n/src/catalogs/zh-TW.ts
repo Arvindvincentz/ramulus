@@ -682,6 +682,8 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "wb.add": "新增",
   "wb.addMenu": "新增專案或開啟資料夾",
   "wb.showArchived": "顯示已封存的 Agent",
+  "wb.foldTree": "收合專案樹",
+  "wb.restoreTree": "還原專案樹",
   "wb.expandAll": "全部展開",
   "wb.collapseAll": "全部收合至工作區",
   "wb.noAgents": "尚無 Agent",

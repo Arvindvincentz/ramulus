@@ -698,6 +698,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "wb.add": "Novo",
   "wb.addMenu": "Novo projeto ou abrir pasta",
   "wb.showArchived": "Mostrar agentes arquivados",
+  "wb.foldTree": "Recolher árvore de projetos",
+  "wb.restoreTree": "Restaurar árvore de projetos",
   "wb.expandAll": "Expandir tudo",
   "wb.collapseAll": "Recolher para espaços de trabalho",
   "wb.noAgents": "Nenhum agente ainda",

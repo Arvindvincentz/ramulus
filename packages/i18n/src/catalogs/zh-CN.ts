@@ -692,6 +692,8 @@ export const zhCN = {
   "wb.add": "新建",
   "wb.addMenu": "新建项目或打开文件夹",
   "wb.showArchived": "显示已归档的 Agent",
+  "wb.foldTree": "收拢项目树",
+  "wb.restoreTree": "摊开项目树",
   "wb.expandAll": "全部展开",
   "wb.collapseAll": "全部收起到工作区",
   "wb.noAgents": "还没有 Agent",

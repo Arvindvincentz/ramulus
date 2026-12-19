@@ -702,6 +702,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "wb.add": "Создать",
   "wb.addMenu": "Новый проект или открыть папку",
   "wb.showArchived": "Показать архивных агентов",
+  "wb.foldTree": "Свернуть дерево проектов",
+  "wb.restoreTree": "Восстановить дерево проектов",
   "wb.expandAll": "Развернуть все",
   "wb.collapseAll": "Свернуть до рабочих областей",
   "wb.noAgents": "Агентов пока нет",

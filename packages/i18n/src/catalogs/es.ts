@@ -697,6 +697,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "wb.add": "Nuevo",
   "wb.addMenu": "Nuevo proyecto o abrir carpeta",
   "wb.showArchived": "Mostrar agentes archivados",
+  "wb.foldTree": "Contraer el árbol de proyectos",
+  "wb.restoreTree": "Restaurar el árbol de proyectos",
   "wb.expandAll": "Expandir todo",
   "wb.collapseAll": "Contraer a espacios de trabajo",
   "wb.noAgents": "Aún no hay agentes",
