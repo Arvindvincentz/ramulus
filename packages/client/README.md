@@ -207,6 +207,6 @@ When the verified Host instance reports that its Computer daemon is unavailable,
 
 ## Video Studio
 
-Use `client.studio(workspaceId, request, signal)` for local projects and `client.studioCamera` to attach a separate WebM camera take. The directory resolves the workspace, target and optional Agent on one Host. After a lost response, read the project before retrying. File preview tickets serve workspace-relative media.
+Use `client.studio(workspaceId, request, signal)` for local projects and `client.studioCamera` to attach a separate WebM camera take. The directory resolves the workspace, target and optional Agent on one Host. After a lost response, read the project before retrying. `studioAssets`, `studioImportAsset` and `studioDeleteAsset` manage the Host-level Studio material library. File preview tickets serve both workspace-relative source media and scoped `.ramulus-studio/...` generated media.
 
-Use `client.studioWallpaper(workspaceId, projectId, file, signal)` to upload a selected raster file. The result contains its workspace-relative path.
+Use `client.studioWallpaper(workspaceId, projectId, file, signal)` to upload a selected raster file. The result contains its scoped Studio media path.

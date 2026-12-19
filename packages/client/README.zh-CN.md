@@ -207,6 +207,6 @@ Companion 详情订阅跟踪每个 Companion 的消息、触发器运行、通�
 
 ## 视频工作室
 
-使用 `client.studio(workspaceId, request, signal)` 操作本地工程，使用 `client.studioCamera` 附加独立的 WebM 人像轨。目录把工作区、录制目标和可选 Agent 解析到同一 Host。响应丢失时先读取工程再重试。使用文件预览票据读取工作区媒体。
+使用 `client.studio(workspaceId, request, signal)` 操作本地工程，使用 `client.studioCamera` 附加独立的 WebM 人像轨。目录把工作区、录制目标和可选 Agent 解析到同一 Host。响应丢失时先读取工程再重试。使用 `studioAssets`、`studioImportAsset` 和 `studioDeleteAsset` 管理 Host 级 Studio 素材库。文件预览票据同时读取工作区源媒体和受限的 `.ramulus-studio/...` 自动生成媒体。
 
-通过 `client.studioWallpaper(workspaceId, projectId, file, signal)` 上传选定的位图，结果包含工作区相对路径。
+通过 `client.studioWallpaper(workspaceId, projectId, file, signal)` 上传选定的位图，结果包含受限的 Studio 媒体路径。

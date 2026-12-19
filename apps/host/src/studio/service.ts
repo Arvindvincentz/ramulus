@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, stat, statfs, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Command,
   isBuiltinSkillEnabled,
   probeImageDimensionsFromBytes,
+  type StudioAsset,
   type StudioCapture,
   type StudioProject,
   type StudioRequest,
@@ -509,15 +510,86 @@ export class StudioService {
     await store.get(id);
     if (!blob.byteLength || blob.byteLength > 32 * 1024 * 1024) issue("studio_invalid_wallpaper", 400);
     const data = new Uint8Array(blob);
-    const kind = ["jpeg", "webp", "png"].find((k) => {
-      const dim = probeImageDimensionsFromBytes(data, `image/${k}`);
-      return dim && dim.width * dim.height <= 48_000_000 && Math.min(dim.width, dim.height) >= 2;
+    const match = ["jpeg", "webp", "png"]
+      .map((kind) => ({ kind, dimensions: probeImageDimensionsFromBytes(data, `image/${kind}`) }))
+      .find(
+        (candidate) =>
+          candidate.dimensions &&
+          candidate.dimensions.width * candidate.dimensions.height <= 48_000_000 &&
+          Math.min(candidate.dimensions.width, candidate.dimensions.height) >= 2,
+      );
+    if (!match?.dimensions) issue("studio_invalid_wallpaper", 400);
+    const asset = await store.createAsset({
+      name: `wallpaper-${id}.${match.kind}`,
+      mime: `image/${match.kind}`,
+      size: data.byteLength,
+      kind: "image",
+      width: match.dimensions.width,
+      height: match.dimensions.height,
+      bytes: data,
     });
-    if (!kind) issue("studio_invalid_wallpaper", 400);
-    const dir = await store.createDir(id, `background-${randomUUID()}`);
-    const path = join(dir, `wallpaper.${kind}`);
-    await writeFile(path, data, { flag: "wx", mode: 0o600 });
-    return { path: await store.path(path) };
+    return { path: asset.path };
+  }
+  async listAssets(workspace: string, root: string) {
+    return new StudioStore(this.host.config.dataDir, workspace, root).listAssets();
+  }
+  async importAsset(
+    workspace: string,
+    root: string,
+    name: string,
+    mime: string,
+    blob: ArrayBuffer,
+  ): Promise<StudioAsset> {
+    const store = new StudioStore(this.host.config.dataDir, workspace, root);
+    const bytes = new Uint8Array(blob);
+    if (!bytes.byteLength || bytes.byteLength > 512 * 1024 * 1024) issue("studio_asset_too_large", 413);
+    const normalizedMime =
+      (mime || "application/octet-stream").split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+    const kind: StudioAsset["kind"] = normalizedMime.startsWith("image/")
+      ? "image"
+      : normalizedMime.startsWith("video/")
+        ? "video"
+        : normalizedMime.startsWith("audio/")
+          ? "audio"
+          : "other";
+    let width: number | undefined;
+    let height: number | undefined;
+    let durationMs: number | undefined;
+    let hasAudio: boolean | undefined;
+    if (kind === "image") {
+      const dimensions = probeImageDimensionsFromBytes(bytes, normalizedMime);
+      if (!dimensions || dimensions.width * dimensions.height > 80_000_000) issue("studio_invalid_media", 400);
+      width = dimensions.width;
+      height = dimensions.height;
+    } else if (kind === "video" || kind === "audio") {
+      const temp = await mkdtemp(join(this.host.config.dataDir, "studio-probe-"));
+      const probePath = join(temp, "probe");
+      try {
+        await writeFile(probePath, bytes, { flag: "wx", mode: 0o600 });
+        const result = await probe({ cwd: temp, signal: undefined }, probePath).catch(importProbeError);
+        durationMs = result.durationMs;
+        width = result.width || undefined;
+        height = result.height || undefined;
+        hasAudio = !!result.audio;
+        if (kind === "video" && !result.video) issue("studio_invalid_media", 400);
+      } finally {
+        await rm(temp, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+    return store.createAsset({
+      name,
+      mime: normalizedMime,
+      size: bytes.byteLength,
+      kind,
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(hasAudio !== undefined ? { hasAudio } : {}),
+      bytes,
+    });
+  }
+  async deleteAsset(workspace: string, root: string, id: string) {
+    return new StudioStore(this.host.config.dataDir, workspace, root).removeAsset(id);
   }
   async camera(workspace: string, root: string, id: string, takeId: string, blob: ArrayBuffer, offsetMs: number) {
     if (!Number.isInteger(offsetMs) || Math.abs(offsetMs) > 120000 || !blob.byteLength)

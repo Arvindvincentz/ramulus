@@ -1,4 +1,4 @@
-import type { StudioCapture, StudioProject, StudioRequest, StudioResult } from "@ramulus/core";
+import type { StudioAsset, StudioCapture, StudioProject, StudioRequest, StudioResult } from "@ramulus/core";
 import { isBuiltinSkillEnabled } from "@ramulus/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
@@ -13,7 +13,7 @@ import { CameraSettings, useCameras } from "./CameraSettings.tsx";
 import { CaptureSetup } from "./CaptureSetup.tsx";
 import { type CameraFile, CameraTrack, cameraHeights } from "./camera.ts";
 import { recorder, type StudioStep, studioOutlet } from "./float.ts";
-import { ProjectShelf, SourceInput } from "./ProjectShelf.tsx";
+import { ProjectShelf, SourceInput, StudioAssetShelf } from "./ProjectShelf.tsx";
 import { StudioEditor } from "./StudioEditor.tsx";
 import { StudioNotes } from "./StudioNotes.tsx";
 import "./studio.css";
@@ -154,6 +154,8 @@ function StudioDialog({
   const [current, setCurrent] = useState<StudioProject>();
   const [step, setStep] = useState<StudioStep>(first ?? "recent");
   const [paths, setPaths] = useState({ screen: "", camera: "", mic: "", system: "", subtitles: "" });
+  const [assets, setAssets] = useState<StudioAsset[]>([]);
+  const [assetTarget, setAssetTarget] = useState<"screen" | "camera" | "mic" | "system" | "subtitles">("screen");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -311,6 +313,12 @@ function StudioDialog({
         }
         setProjects(data.projects);
         setCaps(data.capabilities);
+        void client
+          .studioAssets(workspace, ac.signal)
+          .then((items) => {
+            if (!ac.signal.aborted) setAssets(items);
+          })
+          .catch(() => {});
         if (finishQuick && (found || !data.capabilities.recording)) {
           void finishQuick(found || data.projects.length ? "recent" : "import", found?.id);
           return;
@@ -526,6 +534,25 @@ function StudioDialog({
     for (const k of ["mic", "camera", "system", "subtitles"] as const) if (paths[k].trim()) input[k] = paths[k].trim();
     void request(input);
   };
+  const importAssets = (files: FileList) =>
+    void run(async () => {
+      const imported: StudioAsset[] = [];
+      for (const file of Array.from(files)) {
+        imported.push(await client.studioImportAsset(workspace, file, file.name));
+      }
+      setAssets((currentAssets) => [
+        ...imported,
+        ...currentAssets.filter((asset) => !imported.some((item) => item.id === asset.id)),
+      ]);
+    });
+  const selectAsset = (asset: StudioAsset) => {
+    setPaths((currentPaths) => ({ ...currentPaths, [assetTarget]: asset.path }));
+  };
+  const deleteAsset = (asset: StudioAsset) =>
+    void run(async () => {
+      await client.studioDeleteAsset(workspace, asset.id);
+      setAssets((currentAssets) => currentAssets.filter((item) => item.id !== asset.id));
+    });
   const setup =
     !!caps && (!current || current.status === "paused") && (step === "record" || current?.status === "paused");
   useEffect(() => {
@@ -643,7 +670,17 @@ function StudioDialog({
               </div>
               {step === "import" ? (
                 <div className="vs-stack">
-                  <small>{t("studio.relative")}</small>
+                  <StudioAssetShelf
+                    workspace={workspace}
+                    assets={assets}
+                    busy={busy}
+                    target={assetTarget}
+                    onTargetChange={setAssetTarget}
+                    onImport={importAssets}
+                    onSelect={selectAsset}
+                    onDelete={deleteAsset}
+                  />
+                  <small>{t("studio.assets.workspaceHint")}</small>
                   {(["screen", "mic", "camera", "system", "subtitles"] as const).map((k) => (
                     <SourceInput
                       key={k}
