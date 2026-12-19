@@ -6591,6 +6591,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "keys.archiveAgent": "Archive current conversation",
   "keys.nextAttention": "Jump to next Agent needing attention",
   "keys.expandComposer": "Expand or collapse composer",
+  "keys.cycleEffort": "Cycle reasoning effort",
   "keys.prevTurn": "Previous conversation turn",
   "keys.nextTurn": "Next conversation turn",
   "keys.conversationFind": "Find in current conversation",

@@ -6499,6 +6499,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "keys.archiveAgent": "현재 대화 보관",
   "keys.nextAttention": "확인이 필요한 다음 Agent로 이동",
   "keys.expandComposer": "입력창 펼치기 또는 접기",
+  "keys.cycleEffort": "추론 강도 순환 전환",
   "keys.prevTurn": "이전 대화 턴",
   "keys.nextTurn": "다음 대화 턴",
   "keys.conversationFind": "현재 대화에서 찾기",

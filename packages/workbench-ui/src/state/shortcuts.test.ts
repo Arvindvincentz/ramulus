@@ -128,6 +128,18 @@ describe("shortcuts model", () => {
     expect(eventMatchesChord(macCmdT, "⌘T", false)).toBe(true);
   });
 
+  it.each([true, false])("keeps cycling effort local to the composer and rebindable (mac=%s)", (mac) => {
+    const options = { mac, scopes: ["conversation"] } as const;
+    const event = { key: mac ? "Dead" : "e", code: "KeyE", metaKey: mac, ctrlKey: !mac, altKey: true, shiftKey: false };
+    expect(resolveShortcutEvent(event, null, mac)).toBeNull();
+    expect(resolveShortcutEvent(event, null, options)).toBe("cycle-effort");
+    const custom = setShortcutChords(defaultShortcutPrefs(), "cycle-effort", ["F8"]);
+    expect(resolveShortcutEvent(event, custom, options)).toBeNull();
+    const rebound = { ...event, key: "F8", code: "F8", altKey: false, metaKey: false, ctrlKey: false };
+    expect(resolveShortcutEvent(rebound, custom, options)).toBe("cycle-effort");
+    expect(resolveShortcutEvent(rebound, setShortcutChords(custom, "cycle-effort", []), options)).toBeNull();
+  });
+
   it.each([
     ["prev-tab", "{", "BracketLeft", "PageUp", "ArrowLeft", true],
     ["next-tab", "}", "BracketRight", "PageDown", "ArrowRight", false],

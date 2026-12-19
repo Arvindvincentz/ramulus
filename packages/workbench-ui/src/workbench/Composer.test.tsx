@@ -8,6 +8,7 @@ import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import { outboxStore } from "../state/outbox-store.ts";
+import { isMacPlatform } from "../state/shortcuts.ts";
 import { Workbench } from "../Workbench.tsx";
 import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor.tsx";
 import { ContextRing } from "./ContextRing.tsx";
@@ -19,6 +20,22 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+function pressEffort(input: HTMLElement, overrides: KeyboardEventInit = {}, altGraph = false) {
+  const event = new KeyboardEvent("keydown", {
+    key: "e",
+    code: "KeyE",
+    altKey: true,
+    metaKey: isMacPlatform(),
+    ctrlKey: !isMacPlatform(),
+    bubbles: true,
+    cancelable: true,
+    ...overrides,
+  });
+  vi.spyOn(event, "getModifierState").mockImplementation((key) => key === "AltGraph" && altGraph);
+  fireEvent(input, event);
+  return event.defaultPrevented;
+}
 
 describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock convergence", () => {
   it.each(["w-main", "companionfs_companion-ramulus"])(
@@ -1318,7 +1335,44 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
     }
   });
 
-  it("supports /effort and /effort <level> on dynamic modelEffortOptions executors with non-default models", async () => {
+  it("cycles only the focused composer's effort, preserving draft text and ignoring repeat and IME", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const command = vi.spyOn(client, "command");
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      fireEvent.click(await screen.findByText("完善仓库 Wiki 工作台"));
+      const input = await screen.findByRole("textbox", { name: "消息输入" });
+      const tier = () => input.closest(".composer")?.querySelector(".chip.model")?.getAttribute("data-effort-tier");
+      const updates = () => command.mock.calls.filter(([type]) => type === "agent.configure");
+      fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "draft in progress" }));
+      input.focus();
+      expect(pressEffort(document.body)).toBe(false);
+      pressEffort(input, { repeat: true });
+      pressEffort(input, { isComposing: true });
+      if (!isMacPlatform()) expect(pressEffort(input, {}, true)).toBe(false);
+      expect(updates()).toHaveLength(0);
+      expect(pressEffort(input)).toBe(true);
+      await waitFor(() => expect(tier()).toBe("low"));
+      expect(pressEffort(input)).toBe(true);
+      await waitFor(() =>
+        expect(updates().map(([, payload]) => payload)).toEqual([
+          expect.objectContaining({ agentId: "a-wiki", effort: "low" }),
+          expect.objectContaining({ agentId: "a-wiki", effort: "medium" }),
+        ]),
+      );
+      await waitFor(() => expect(tier()).toBe("medium"));
+      expect(input.textContent).toBe("draft in progress");
+      expect(document.activeElement).toBe(input);
+      expect(document.querySelector(".model-pop")).toBeNull();
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("shares dynamic effort options between shortcuts and /effort on a non-default model", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const origSnapshot = client.snapshot.bind(client);
     const dynamicModelId = "magpie/auto/claude-opus-5-5";
@@ -1394,11 +1448,19 @@ describe("Step 7 Tiptap ComposerEditor, triggers, ContextRing & QueueDock conver
       const input = await screen.findByRole("textbox", { name: "消息输入" });
       const composer = input.closest(".composer") as HTMLElement;
 
+      expect(modelEffortOptions).not.toHaveBeenCalled();
+      pressEffort(input);
+      pressEffort(input);
+      await waitFor(() => expect(configured.at(-1)?.effort).toBe("max"));
+      expect(modelEffortOptions).toHaveBeenCalledTimes(1);
+      configured.length = 0;
+
       // 1. `/effort` without arguments opens the effort view popover (rather than toasting unsupported).
       fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "/effort" }));
       await waitFor(() => expect(composer.getAttribute("data-armed-command")).toBe("effort"));
       fireEvent.click(composer.querySelector(".send")!);
       await waitFor(() => expect(document.querySelector(".model-pop")).not.toBeNull());
+      expect(modelEffortOptions).toHaveBeenCalledTimes(1);
       fireEvent.keyDown(window, { key: "Escape" });
 
       // 2. `/effort xhigh` queries `modelEffortOptions` dynamically and applies `xhigh`.

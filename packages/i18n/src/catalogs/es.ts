@@ -6710,6 +6710,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "keys.archiveAgent": "Archivar conversación actual",
   "keys.nextAttention": "Ir al siguiente Agente que requiere atención",
   "keys.expandComposer": "Expandir o contraer el editor de mensajes",
+  "keys.cycleEffort": "Alternar entre niveles de razonamiento",
   "keys.prevTurn": "Turno de conversación anterior",
   "keys.nextTurn": "Siguiente turno de conversación",
   "keys.conversationFind": "Buscar en la conversación actual",

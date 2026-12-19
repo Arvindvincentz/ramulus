@@ -26,7 +26,7 @@ import { isSettingPageId, searchSettings } from "../settings/registry.ts";
 import type { ShellApi } from "../shell/api.ts";
 import { FormTierContext, ShellContext } from "../shell/context.ts";
 import { createGroup } from "../state/layout.ts";
-import { defaultShortcutPrefs } from "../state/shortcuts.ts";
+import { defaultShortcutPrefs, setShortcutChords } from "../state/shortcuts.ts";
 import { createUiStore, UiContext, useUi } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { compactActivity } from "./CompanionActivityLabel.tsx";
@@ -1132,6 +1132,20 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / 1.2s recon
     expect(document.querySelector(".composer .chip.prof")).not.toBeNull();
     expect(document.querySelector(".composer .chip.model")).not.toBeNull();
 
+    act(() => {
+      ctx.ui.getState().set((state) => ({
+        prefs: { ...state.prefs, shortcuts: setShortcutChords(state.prefs.shortcuts, "cycle-effort", ["F8"]) },
+      }));
+    });
+    expect(document.querySelector(".composer .chip.model")?.getAttribute("data-kbd")).toBe("F8");
+    const editor = document.querySelector<HTMLElement>(".composer .composer-editor")!;
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: "F8" });
+    });
+    expect(onConfigureExec).toHaveBeenCalledWith(expect.objectContaining({ mode: "override", effort: "high" }));
+    fireEvent.keyDown(editor, { key: "F8" });
+    expect(onConfigureExec).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "override", effort: "low" }));
+
     // Clicking @ opens shared ComposerTriggerPop with Matters, Workspaces & sibling Companions
     fireEvent.click(document.querySelector(".composer .chip.mention-toggle")!);
     const pop = await waitFor(() => {
@@ -1160,7 +1174,6 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / 1.2s recon
     await waitFor(() => expect(document.querySelector(".composer .stopb")).not.toBeNull());
     expect(document.querySelector(".composer .send-split")).toBeNull();
 
-    const editor = document.querySelector<HTMLElement>(".composer .composer-editor")!;
     fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "先聚焦移动端断点" }));
     await waitFor(() => {
       expect(document.querySelector(".composer .send-split.has-alt")).not.toBeNull();

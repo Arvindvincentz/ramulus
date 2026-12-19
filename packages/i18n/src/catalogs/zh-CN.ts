@@ -6368,6 +6368,7 @@ export const zhCN = {
   "keys.archiveAgent": "归档当前对话",
   "keys.nextAttention": "跳至下一个待处理 Agent",
   "keys.expandComposer": "展开或收起输入框",
+  "keys.cycleEffort": "循环切换推理强度",
   "keys.prevTurn": "跳至上一轮对话",
   "keys.nextTurn": "跳至下一轮对话",
   "keys.conversationFind": "在当前对话中查找",

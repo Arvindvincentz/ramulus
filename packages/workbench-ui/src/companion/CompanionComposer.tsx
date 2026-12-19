@@ -63,6 +63,7 @@ import { SnippetPopover } from "../workbench/SnippetPopover.tsx";
 import { UserMessageContent } from "../workbench/UserMessageContent.tsx";
 import { useCompactComposer, useFoldedDraftCaretLock } from "../workbench/use-compact-composer.ts";
 import type { TriggerCandidate, TriggerSection } from "../workbench/use-composer-triggers.ts";
+import { useEffortShortcut } from "../workbench/use-effort-shortcut.ts";
 import { useVoiceDictation } from "../workbench/use-voice-dictation.ts";
 import { VoiceDictationBar, VoiceDictationButton } from "../workbench/VoiceDictationBar.tsx";
 import { useCompanionCapsuleMotion } from "./companion-capsule-motion.ts";
@@ -1286,6 +1287,22 @@ export const CompanionComposer = memo(function CompanionComposer({
           },
         }
       : null;
+  const effortShortcut = useEffortShortcut(
+    companionTargetKey,
+    uploadWorkspaceId,
+    onConfigureExec && hostOnline && !disabled ? activeExec : null,
+    resolvedModel,
+    async (effort) => {
+      if (!activeExec || !onConfigureExec) return;
+      return onConfigureExec({
+        mode: "override",
+        executor: rawExecutorKey(activeExec.id),
+        model: resolvedModel.modelId,
+        effort,
+        fast: fastActive,
+      });
+    },
+  );
   const modelPicker: ModelChipProps | null =
     onConfigureExec &&
     activeExec &&
@@ -1295,6 +1312,7 @@ export const CompanionComposer = memo(function CompanionComposer({
           workspaceId: uploadWorkspaceId,
           modelId: resolvedModel.modelId,
           effort: resolvedModel.effort,
+          effortShortcut: effortShortcut.hint,
           fast: fastActive,
           initialView: isMobile ? "browse" : undefined,
           onPick: (c) => {
@@ -1860,10 +1878,9 @@ export const CompanionComposer = memo(function CompanionComposer({
               }, 150);
             }}
             onKeyDown={(e) => {
-              if (
-                resolveShortcutEvent(e, api.ui.getState().prefs.shortcuts, { scopes: ["conversation"] }) ===
-                "expand-composer"
-              ) {
+              const shortcut = resolveShortcutEvent(e, api.ui.getState().prefs.shortcuts, { scopes: ["conversation"] });
+              if (shortcut === "cycle-effort") return effortShortcut.handle(e);
+              if (shortcut === "expand-composer") {
                 e.preventDefault();
                 toggleEditorExpanded();
                 return true;

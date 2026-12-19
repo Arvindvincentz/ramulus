@@ -6739,6 +6739,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "keys.archiveAgent": "Aktuelle Unterhaltung archivieren",
   "keys.nextAttention": "Zum nächsten Agent mit Handlungsbedarf springen",
   "keys.expandComposer": "Eingabefeld erweitern oder einklappen",
+  "keys.cycleEffort": "Denkaufwand durchschalten",
   "keys.prevTurn": "Vorherige Gesprächsrunde",
   "keys.nextTurn": "Nächste Gesprächsrunde",
   "keys.conversationFind": "In aktueller Unterhaltung suchen",

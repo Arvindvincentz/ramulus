@@ -38,6 +38,7 @@ export interface ModelChipProps {
   modelId: string | null;
   loading?: boolean;
   effort: string | null;
+  effortShortcut?: string | undefined;
   /** Optional extra class name(s) for trigger styling outside the Composer bar. */
   className?: string | undefined;
   /** Short toolbar text only. The picker and accessible name retain the full catalog label. */
@@ -178,6 +179,7 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
       aria-haspopup="dialog"
       aria-label={tip}
       data-tip={tip}
+      data-kbd={p.effortShortcut}
       onClick={() => openWith()}
     >
       <span className="mn">{p.compactLabel || label}</span>
@@ -189,7 +191,9 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
       {eff ? (
         <span className="ef" data-tier={tier ?? undefined} data-short={effShort}>
           <span className="ef-dot" aria-hidden="true" />
-          <span className="ef-txt">{eff}</span>
+          <span className="ef-txt" aria-live="polite">
+            {eff}
+          </span>
         </span>
       ) : null}
       <Icon name="down" cls="xs" />

@@ -6497,6 +6497,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "keys.archiveAgent": "Архивировать текущую беседу",
   "keys.nextAttention": "Перейти к следующему Агенту, требующему внимания",
   "keys.expandComposer": "Развернуть или свернуть поле ввода",
+  "keys.cycleEffort": "Переключить уровень рассуждений",
   "keys.prevTurn": "Предыдущая реплика беседы",
   "keys.nextTurn": "Следующая реплика беседы",
   "keys.conversationFind": "Найти в текущей беседе",

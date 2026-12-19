@@ -45,18 +45,20 @@ export function useModelEffortOptions(
   const retry = useCallback(() => {
     void refresh(true);
   }, [refresh]);
-  const refreshNative = async () => {
+  const load = async (force = false) => {
     // The manual catalog response may already have moved the selection to a new revision.
     const current = resourceKey(host.getState());
     if (!read || !current || !executor || !model) return;
-    await host.resources.read(current, (signal) => read(workspaceId, executor, model, signal, true), {
+    return host.resources.read(current, (signal) => read(workspaceId, executor, model, signal, force), {
       ...effortCache,
       tags,
-      force: true,
+      force,
     });
   };
   return {
-    refreshNative,
+    load,
+    refreshNative: () => load(true),
+    key,
     data: data ?? undefined,
     error,
     pending: loading,

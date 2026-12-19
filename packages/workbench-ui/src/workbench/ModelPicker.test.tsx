@@ -10,6 +10,7 @@ import { ShellContext } from "../shell/context.ts";
 import { buildDeviceEnvironment, DeviceEnvironmentContext } from "../shell/environment.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { ModelChip, type ModelChipProps } from "./ModelPicker.tsx";
+import { useEffortShortcut } from "./use-effort-shortcut.ts";
 import { useActiveExecutorCatalog } from "./use-executor-catalog.ts";
 import { useModelEffortOptions } from "./use-model-effort-options.ts";
 
@@ -209,6 +210,53 @@ describe("model cache expiry", () => {
 });
 
 describe("<ModelChip> & ModelPopover", () => {
+  it("drops late shortcut reads after switching conversations and skips single-level models", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const levels = { efforts: ["low", "high"], defaultEffort: "low" };
+    let finish!: (options: typeof levels) => void;
+    const delayed = new Promise<typeof levels>((resolve) => {
+      finish = resolve;
+    });
+    const read = vi.fn(() => delayed);
+    const store = createHostStore({ ...client, modelEffortOptions: read });
+    const exec = { ...CODEX_EXEC, capabilities: { ...CODEX_EXEC.capabilities, modelEffortOptions: true } };
+    const apply = vi.fn(async () => null);
+    const model = { ...CODEX_EXEC.readiness.models[0]!, efforts: [], defaultEffort: null };
+    const hook = renderHook(
+      ({ target, efforts }: { target: string; efforts: string[] }) =>
+        useEffortShortcut(target, "ws", exec, { model: { ...model, efforts }, modelId: model.id, effort: null }, apply),
+      {
+        initialProps: { target: "first", efforts: [] as string[] },
+        wrapper: ({ children }) => (
+          <I18nProvider i18n={createI18n("en")}>
+            <HostProvider store={store}>
+              <ShellContext.Provider value={{ overlays: { toast: vi.fn() } } as never}>
+                {children}
+              </ShellContext.Provider>
+            </HostProvider>
+          </I18nProvider>
+        ),
+      },
+    );
+    try {
+      expect(hook.result.current.handle(new KeyboardEvent("keydown"))).toBe(true);
+      hook.rerender({ target: "second", efforts: [] });
+      await act(async () => {
+        finish(levels);
+        await delayed;
+      });
+      hook.rerender({ target: "third", efforts: ["medium"] });
+      expect(hook.result.current.handle(new KeyboardEvent("keydown"))).toBe(false);
+      expect(hook.result.current.hint).toBeUndefined();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(apply).not.toHaveBeenCalled();
+    } finally {
+      hook.unmount();
+      store.dispose?.();
+      client.dispose();
+    }
+  });
+
   it("renders tier-tagged trigger chip, switches efforts via stops, and resets to default", () => {
     const onPick = vi.fn();
     render(<Harness onPick={onPick} />);

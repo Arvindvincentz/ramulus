@@ -6659,6 +6659,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "keys.archiveAgent": "Arquivar conversa atual",
   "keys.nextAttention": "Ir para o próximo Agente que precisa de atenção",
   "keys.expandComposer": "Expandir ou recolher campo de mensagem",
+  "keys.cycleEffort": "Alternar entre níveis de esforço de raciocínio",
   "keys.prevTurn": "Turno anterior da conversa",
   "keys.nextTurn": "Próximo turno da conversa",
   "keys.conversationFind": "Localizar na conversa atual",

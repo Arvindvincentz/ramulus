@@ -243,6 +243,8 @@ Host 复核旧目录，或因探测失败、结果为空、模型减少而保留
 
 输入框依据各 Host 的执行器目录提供模型搜索与可用推理深度控制。对已有 Agent 切换权限模式会立即作用于实时会话（并自动批准新覆盖的待审请求；涉及原生启动标志的切换会在空闲会话上立即生效，或等待当前进行中回合结束后生效），模型与推理深度变更则在下一回合生效。Agents 设置页支持刷新目录并展示各执行器的认证状态。
 
+在工作台或 Companion 的消息输入框中，按 **Option+Command+E**（macOS）或 **Ctrl+Alt+E**（Windows 和 Linux）可按顺序切换当前模型支持的推理强度。模型按钮显示新档位，草稿保持不变。到达最后一档后再按一次即可回到第一档。在「设置 → 键盘快捷键」中可修改或清除「循环切换推理强度」的按键绑定。
+
 在模型选择器与 Plan 编辑器中，选择 OpenCode 模型会为所选 Workspace 动态加载该模型的推理深度选项；选择器在保留 Agent 显式配置的同时呈现加载、重试与原生默认状态。
 
 History 目标页（`destinations/history/`）提供统一的只读浏览、多维分面筛选（`time`、`project`、`workspace`、`executor`、多 Host `sources`、`lifecycle` 与特征标签）以及横跨活跃与已归档 Ramulus 会话的全文搜索，具备 UTF-16 安全的 `<mark>` 高亮片段、批量归档/恢复（`agent.archiveBatch`）、主从只读预览（桌面分屏、平板 `.set-sheet`、手机主从栈）、直接复用操作（在指定回合打开、恢复、Fork、复制上下文、交接与 Markdown/JSON 导出），以及显式按需的**导入本地会话**能力（`QuickHistoryImport.tsx`，可从 `HistoryFilterBar`、`HistorySidebar` 来源菜单、空态引导及新建对话历史弹窗打开，支持单工作区/本机全部目录浏览、执行器筛选与手动输入 Session ID + `sourceCwd` 导入，完整保留 `outcome_unknown` 回执恢复）。在新建对话栏点击**历史对话**直接打开基于 `history.sessions` / `history.search` 的 `WorkspaceHistoryDialog.tsx`，实现毫秒级工作区/项目历史检索、活跃/已归档筛选、键盘导航与一键前往完整 History 页。会话内查找（`conversation-find`，`⌘F`）借助 `searchConversation` + `loadConversationAroundTurn` / `loadNewerTurns` / `returnToLatestTurns` 搜索完整多页对话，通过 `ThreadViewHandle.scrollToEntry` 在虚拟化线程中精准跳转、匹配时自动展开折叠的活动/工具/思考行，并使用零 DOM 变更的 `CSS.highlights` 实现词级高亮；命令面板（`⌘K`）追加防抖的历史与消息命中结果，`search-history`（`⇧⌘F`）直达 History 搜索。

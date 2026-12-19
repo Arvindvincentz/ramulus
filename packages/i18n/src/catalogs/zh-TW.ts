@@ -6287,6 +6287,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "keys.archiveAgent": "封存目前對話",
   "keys.nextAttention": "跳至下一個待處理的 Agent",
   "keys.expandComposer": "展開或收合輸入框",
+  "keys.cycleEffort": "循環切換推理強度",
   "keys.prevTurn": "上一輪對話",
   "keys.nextTurn": "下一輪對話",
   "keys.conversationFind": "在目前對話中尋找",

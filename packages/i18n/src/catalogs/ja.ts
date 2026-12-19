@@ -6597,6 +6597,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "keys.archiveAgent": "現在の会話をアーカイブ",
   "keys.nextAttention": "対応が必要な次の Agent へ移動",
   "keys.expandComposer": "入力欄を展開／折りたたむ",
+  "keys.cycleEffort": "推論レベルを順に切り替える",
   "keys.prevTurn": "前の会話ターンへ",
   "keys.nextTurn": "次の会話ターンへ",
   "keys.conversationFind": "現在の会話内を検索",

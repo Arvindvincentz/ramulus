@@ -154,6 +154,7 @@ import { UserMessageContent } from "./UserMessageContent.tsx";
 import { useCompactComposer, useFoldedDraftCaretLock } from "./use-compact-composer.ts";
 import { type LinkedControlState, type TriggerCandidate, useComposerTriggers } from "./use-composer-triggers.ts";
 import { useDraftSubmission } from "./use-draft-submission.ts";
+import { useEffortShortcut } from "./use-effort-shortcut.ts";
 import { useActiveExecutorCatalog, useExecutorInventory } from "./use-executor-catalog.ts";
 import { useNow } from "./use-now.ts";
 import { useSlashCommands } from "./use-slash-commands.ts";
@@ -2159,6 +2160,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           }
         }
       }
+      return outcome;
     } else {
       const nextFast = Boolean(c.fast !== undefined ? c.fast : prefs.fast);
       setPrefs({
@@ -2200,6 +2202,14 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       }
     }
   };
+
+  const effortShortcut = useEffortShortcut(
+    p.target,
+    p.workspaceId,
+    gates.models && !hardBlocked && !switchingExecutor ? exec : null,
+    model,
+    (effort) => configure({ effort }),
+  );
 
   const handlePickExecutor = (e: ExecutorInfo) => {
     const preferred = resolvePreferredModelConfig({
@@ -3018,11 +3028,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
               }, 150);
             }}
             onKeyDown={(e) => {
-              // Toggle tall expanded editor via configurable conversation shortcut (default ⇧⌘E / Ctrl+Shift+E)
-              if (
-                resolveShortcutEvent(e, api.ui.getState().prefs.shortcuts, { scopes: ["conversation"] }) ===
-                "expand-composer"
-              ) {
+              const shortcut = resolveShortcutEvent(e, api.ui.getState().prefs.shortcuts, { scopes: ["conversation"] });
+              if (shortcut === "cycle-effort") return effortShortcut.handle(e);
+              if (shortcut === "expand-composer") {
                 e.preventDefault();
                 toggleEditorExpanded();
                 return true;
@@ -3444,6 +3452,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             const modelNode = gates.models ? (
               <ModelChip
                 ref={modelChipRef}
+                effortShortcut={effortShortcut.hint}
                 loading={catalog.loading}
                 exec={exec as ExecutorInfo}
                 workspaceId={p.workspaceId}
