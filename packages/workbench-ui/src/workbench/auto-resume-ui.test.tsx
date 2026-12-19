@@ -67,17 +67,23 @@ describe("Auto-resume Workbench UI", () => {
     );
 
     expect(screen.getByText("断联自动恢复")).toBeTruthy();
-    expect(screen.getByText("激进自动恢复")).toBeTruthy();
-    expect(screen.getByText("Host 重启或崩溃回来")).toBeTruthy();
+    expect(screen.getByText("尽量恢复")).toBeTruthy();
+    expect(screen.getByText("Host 重启后")).toBeTruthy();
+
+    expect(screen.queryByText("重试次数上限")).toBeNull();
 
     // Switch to safe mode -> persists directly via Host auto-resume endpoint (never via client preferences sync)
-    fireEvent.click(screen.getByText("仅安全恢复"));
-    expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ mode: "safe" }), undefined, undefined);
+    fireEvent.click(screen.getByText("仅状态明确时"));
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: "safe", maxAttempts: 2 }),
+      undefined,
+      undefined,
+    );
     expect(prefsSpy).not.toHaveBeenCalled();
 
     // Switch to off -> hides trigger toggles
     fireEvent.click(screen.getByText("关闭"));
-    expect(screen.queryByText("Host 重启或崩溃回来")).toBeNull();
+    expect(screen.queryByText("Host 重启后")).toBeNull();
   });
 
   it("renders Composer autoResumeBar countdown, triggerNow, cancel, and exhausted states", async () => {

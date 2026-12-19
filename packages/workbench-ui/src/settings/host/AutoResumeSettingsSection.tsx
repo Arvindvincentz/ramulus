@@ -26,8 +26,6 @@ const FRESHNESS_OPTIONS: readonly { ms: number; key: "window30m" | "window2h" | 
   { ms: 24 * 3_600_000, key: "window24h" },
 ];
 
-const ATTEMPT_OPTIONS: readonly number[] = [1, 2, 3];
-
 export function AutoResumeSettingsSection({
   connected,
   hostKey,
@@ -110,6 +108,7 @@ export function AutoResumeSettingsSection({
       })
       .catch((err) => {
         if (!mountedRef.current || seq !== saveSeqRef.current) return;
+        setSettings(resolved);
         api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
       });
   };
@@ -201,15 +200,21 @@ export function AutoResumeSettingsSection({
               onChange={(ms) => commit({ freshnessWindowMs: ms })}
             />
           </Row>
-          <Row title={t("set.host.autoResume.maxAttempts")} sub={t("set.host.autoResume.maxAttemptsSub")}>
-            <Seg<number>
-              label={t("set.host.autoResume.maxAttempts")}
-              value={settings.maxAttempts}
-              disabled={!connected}
-              options={ATTEMPT_OPTIONS.map((n) => [n, t("set.host.autoResume.times", { n })])}
-              onChange={(n) => commit({ maxAttempts: n })}
-            />
-          </Row>
+          {settings.maxAttempts !== DEFAULT_AUTO_RESUME_SETTINGS.maxAttempts ? (
+            <Row
+              title={t("set.host.autoResume.maxAttempts")}
+              sub={t("set.host.autoResume.times", { n: settings.maxAttempts })}
+            >
+              <button
+                type="button"
+                className="btn sm"
+                disabled={!connected}
+                onClick={() => commit({ maxAttempts: DEFAULT_AUTO_RESUME_SETTINGS.maxAttempts })}
+              >
+                {t("set.appearance.reset")}
+              </button>
+            </Row>
+          ) : null}
         </Disclosure>
       ) : null}
     </SetSection>

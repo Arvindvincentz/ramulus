@@ -520,7 +520,6 @@ export function TypographyPage() {
     <div className="typo-page">
       <PageHead
         title={t("set.typography")}
-        lead={t("set.typo.lead")}
         actions={
           isCustomized ? (
             <button type="button" className="btn sm ghost" onClick={resetAll}>
@@ -712,21 +711,19 @@ export function TypographyPage() {
           />
         </Row>
 
-        <Row
-          setting="set.typo.nerdFallback"
-          title={t("set.typo.nerdFallback")}
-          sub={t("set.typo.nerdFallbackSub")}
-          saved={saved === "font.nerd"}
-        >
-          <button
-            type="button"
-            className="switch"
-            role="switch"
-            aria-checked={typography.terminalNerdFallback}
-            aria-label={t("set.typo.nerdFallback")}
-            onClick={() => patchTypography({ terminalNerdFallback: !typography.terminalNerdFallback }, "font.nerd")}
-          />
-        </Row>
+        {typography.terminalNerdFallback !== defaultTypographyPrefs().terminalNerdFallback ? (
+          <Row setting="set.typo.nerdFallback" title={t("set.typo.nerdFallback")} sub={t("set.typo.nerdFallbackSub")}>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() =>
+                patchTypography({ terminalNerdFallback: defaultTypographyPrefs().terminalNerdFallback }, "font.nerd")
+              }
+            >
+              {t("set.appearance.reset")}
+            </button>
+          </Row>
+        ) : null}
 
         <Row
           setting="set.typo.smoothing"

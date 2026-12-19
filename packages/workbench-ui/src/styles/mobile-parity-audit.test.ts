@@ -144,6 +144,10 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
   it("tints only message backgrounds and preserves both Companion bubble colors", () => {
     const thread = readFileSync(resolve(STYLES_DIR, "thread.css"), "utf8");
     const companion = readFileSync(resolve(SRC_ROOT, "companion/companion-stream.css"), "utf8");
+    const phone = readFileSync(resolve(SRC_ROOT, "companion/companion-mobile.css"), "utf8");
+    expect(phone).toMatch(
+      /\[data-backdrop-active="true"\][^{]*\.companion-talk-stage\[data-phone-talk\]:not\(\.has-backdrop\)\s*\{\s*background: transparent/,
+    );
     expect(baseCss).toContain("--message-density: 100%;");
     expect(baseCss).toMatch(/--message-density: calc\(100% - var\(--stage-tl-curve\)/);
     expect(baseCss).toMatch(/--message-fill: [^;]*var\(--surface-user-message\) var\(--message-density\)/);

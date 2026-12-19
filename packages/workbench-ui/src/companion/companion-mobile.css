@@ -4,7 +4,7 @@
   --talk-face: 86px;
   --talk-overlap: 20px;
   --talk-top: calc(var(--mob-top-pad-t) + var(--talk-face) - var(--talk-overlap) + 44px);
-  --talk-glass: color-mix(in oklab, var(--raised) 87%, var(--glass-pop));
+  --talk-glass: var(--mob-glass-bg-strong, var(--glass-pop));
   --talk-shadow: var(--elevation-raised), inset 0 0 0 1px var(--glass-rim);
 }
 
@@ -16,6 +16,13 @@
   --talk-clearance: var(--talk-top);
   background: color-mix(in oklab, var(--surface) 76%, var(--inset));
   --talk-fade: calc(var(--talk-clearance) + 14px);
+}
+
+/* The mobile shell already paints the reading canvas. Keep the local base
+   for a Companion background and for phones with no active backdrop. */
+:root:is([data-backdrop-active="true"], [data-native-translucency])
+  .companion-talk-stage[data-phone-talk]:not(.has-backdrop) {
+  background: transparent;
 }
 
 .companion-talk-stage[data-phone-talk] > .companion-mobile-header {
@@ -278,7 +285,7 @@
   }
   & .composer-editor[data-empty="true"]::before {
     font-size: inherit;
-    color: var(--text-dim);
+    color: var(--draft-label, var(--secondary));
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;

@@ -71,7 +71,7 @@ export function General() {
 
   return (
     <>
-      <PageHead title={t("set.general")} lead={t("set.general.lead")} />
+      <PageHead title={t("set.general")} />
 
       <SetSection setting="set.general.interface" title={t("set.general.interface")}>
         <FullscreenSetting />
@@ -436,7 +436,7 @@ export function Appearance() {
 
   return (
     <>
-      <PageHead title={t("set.appearance")} lead={t("set.appearance.lead")} />
+      <PageHead title={t("set.appearance")} />
 
       <SetSection
         setting="appearance.theme"

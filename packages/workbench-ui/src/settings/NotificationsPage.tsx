@@ -182,7 +182,7 @@ export function NotificationsPage() {
 
   return (
     <>
-      <PageHead title={t("set.notifications")} lead={t("set.notifications.lead")} />
+      <PageHead title={t("set.notifications")} />
 
       <SetSection setting="set.notify.section" title={t("set.notify.section")}>
         <Row

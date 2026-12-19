@@ -83,7 +83,9 @@ describe("Workbench Worktree Auto-Discovery UI (Streamlined Unified Settings)", 
 
     try {
       const autoButton = screen.getByRole("button", { name: "Auto-add" });
-      const detachedSwitch = screen.getByRole("switch", { name: "Include detached HEAD" });
+      expect(screen.queryByText("Watch live changes")).toBeNull();
+      fireEvent.click(screen.getByText("Worktree discovery options").closest("summary")!);
+      const detachedSwitch = screen.getByRole("switch", { name: "Include worktrees without a branch" });
       expect(autoButton.getAttribute("aria-pressed")).toBe("true");
       expect(detachedSwitch.getAttribute("aria-checked")).toBe("true");
 
@@ -148,7 +150,7 @@ describe("Workbench Worktree Auto-Discovery UI (Streamlined Unified Settings)", 
       expect(footerCloseBtn).toBeTruthy();
       fireEvent.click(footerCloseBtn!);
 
-      // Toggling "Include detached HEAD" surfaces the detached fixture worktree
+      // Toggling "Include worktrees without a branch" surfaces the detached fixture worktree
       fireEvent.click(detachedSwitch);
       await waitFor(() => {
         expect(host.getState().worktreeDiscoverySettings?.includeDetached).toBe(true);

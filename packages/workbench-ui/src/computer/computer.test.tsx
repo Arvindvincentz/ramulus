@@ -2062,19 +2062,81 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(document.body.textContent).not.toMatch(/macOS|Host Mac/i);
   });
 
-  it("ComputerSettingsSection renders L2/L3 controls without naked <select> and updates settings", async () => {
+  it("keeps consent with remote viewing, hides encoder controls and only loads diagnostics on demand", async () => {
     const { container } = render(
       <TestHarness>
         <ComputerSettingsSection connected />
       </TestHarness>,
     );
-
     expect(container.querySelectorAll("select")).toHaveLength(0);
     expect(screen.getByText(/Interactive cursor preview/i)).toBeTruthy();
-    const advSummary = screen.getByText(/Advanced & Performance Tuning/i).closest("summary");
-    expect(advSummary).toBeTruthy();
-    fireEvent.click(advSummary!);
-    await waitFor(() => expect(screen.getByText(/Reset to Defaults/i)).toBeTruthy());
+    expect(container.textContent).not.toMatch(
+      /HEVC|Encoder queue depth|Max AX elements|AI vision max frame rate|Restore performance defaults/i,
+    );
+    fireEvent.click(screen.getByText("Quality and remote access").closest("summary")!);
+    expect(screen.getByRole("group", { name: "Quality preset" })).toBeTruthy();
+    expect(screen.queryByText("Allow TURN video trial")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Allow relay" }));
+    expect(await screen.findByText("Allow TURN video trial")).toBeTruthy();
+    expect(screen.getByText("Allow Viewer NAT traversal")).toBeTruthy();
+    expect(screen.queryByTestId("computer-loop-telemetry")).toBeNull();
+  });
+
+  it("preserves legacy tuning during edits and only resets retired fields on explicit request", async () => {
+    let api: ShellApi | undefined;
+    render(
+      <TestHarness
+        onReady={(value) => {
+          api = value;
+        }}
+      >
+        <ComputerSettingsSection connected />
+      </TestHarness>,
+    );
+    await waitFor(() => expect(api?.host.getState().connection).toBe("live"));
+    const host = api!.host;
+    const defaults = DEFAULT_COMPUTER_SETTINGS;
+    const saved = {
+      ...defaults,
+      streaming: {
+        ...defaults.streaming,
+        remoteAccess: "relay" as const,
+        allowManagedTurn: true,
+        encoderPreference: "hevc" as const,
+      },
+      advanced: { ...defaults.advanced, queueDepth: 4 as const, keyGapMs: 26 },
+      live: { ...defaults.live, enabled: true, voiceBargeIn: false, aiVisionMaxFps: 3 },
+      safety: { ...defaults.safety, allowQuickJsScript: false, sensitiveAppBlocklist: ["Private Notes"] },
+    };
+    fireEvent.click(screen.getByText("Quality and remote access").closest("summary")!);
+    const saver = screen.getByRole("button", { name: "Saver" });
+    await act(async () => {
+      await host.client.computer.updateSettings(saved);
+    });
+    // Edit as soon as the Host projection updates, even if the UI has not repainted yet.
+    await waitFor(() => expect(host.getState().computerSettings).toEqual(saved));
+    fireEvent.click(saver);
+    await waitFor(() =>
+      expect(host.getState().computerSettings).toEqual({
+        ...saved,
+        streaming: { ...saved.streaming, qualityPreset: "saver" },
+      }),
+    );
+    fireEvent.click(screen.getByText("Connection diagnostics").closest("summary")!);
+    fireEvent.click(await screen.findByRole("button", { name: "Restore performance defaults" }));
+    await waitFor(() =>
+      expect(host.getState().computerSettings).toEqual({
+        ...saved,
+        streaming: {
+          ...saved.streaming,
+          qualityPreset: "saver",
+          encoderPreference: defaults.streaming.encoderPreference,
+        },
+        advanced: { ...saved.advanced, queueDepth: defaults.advanced.queueDepth },
+        live: { ...saved.live, aiVisionMaxFps: defaults.live.aiVisionMaxFps },
+      }),
+    );
+    expect(screen.queryByText("Restore performance defaults")).toBeNull();
   });
 
   it("keeps takeover and emergency stop visible while display settings live in the controls menu", async () => {
@@ -2967,8 +3029,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       </TestHarness>,
     );
 
-    const advSummary = screen.getByText(/Advanced & Performance Tuning/i).closest("summary")!;
-    fireEvent.click(advSummary);
+    fireEvent.click(screen.getByText("Agent access and safety").closest("summary")!);
 
     const section = container.querySelector<HTMLElement>('[data-setting="computer.settings.isolation"]')!;
     expect(section.querySelectorAll('[role="radio"]')).toHaveLength(2);
@@ -3307,7 +3368,7 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     expect(summary.stages.total).toBeCloseTo(400, 5);
   });
 
-  it("ComputerSettingsSection renders streamlined Dual-Mode cards, 1-click Live toggle, on-demand 4-step wizard, simplified Live Engine keys, and collapsed Advanced overrides", async () => {
+  it("ComputerSettingsSection renders streamlined Dual-Mode cards, 1-click Live toggle, on-demand 4-step wizard, simplified Live Engine keys, and independent privacy and diagnostics panels", async () => {
     const updateSpy = vi.fn();
     const setEmergencyShortcutSpy = vi.fn(async (accelerator: string) => ({
       registered: true,
@@ -3455,16 +3516,17 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     fireEvent.click(within(wizard).getByRole("button", { name: "Enable Live Co-Presence" }));
     await waitFor(() => expect(screen.queryByTestId("computer-live-wizard")).toBeNull());
 
-    // Opening collapsed L3 Advanced disclosure reveals blackoutMode override, isolation, and closed-loop telemetry
+    // Viewing or changing privacy settings must not start telemetry.
     expect(screen.queryByTestId("computer-loop-telemetry")).toBeNull();
-    const advSummary = screen.getByText(/Advanced & Performance Tuning/i).closest("summary")!;
-    fireEvent.click(advSummary);
+    fireEvent.click(screen.getByText("Live Co-Presence & Safety").closest("summary")!);
 
     const liveSection = container.querySelector<HTMLElement>('[data-setting="computer.settings.live"]')!;
     const blackoutGroup = within(liveSection).getByRole("group", { name: "Privacy blackout" });
     fireEvent.click(within(blackoutGroup).getByRole("button", { name: "Off" }));
     await waitFor(() => expect(screen.getByTestId("computer-blackout-off-warning")).toBeTruthy());
 
+    expect(screen.queryByTestId("computer-loop-telemetry")).toBeNull();
+    fireEvent.click(screen.getByText("Connection diagnostics").closest("summary")!);
     const loopCard = await screen.findByTestId("computer-loop-telemetry");
     await waitFor(() => expect(within(loopCard).getByText("Average stage breakdown")).toBeTruthy());
     expect(within(loopCard).getByText("Capture")).toBeTruthy();

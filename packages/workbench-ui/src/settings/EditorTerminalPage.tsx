@@ -135,7 +135,6 @@ export function EditorTerminalPage() {
     <div className="et-page">
       <PageHead
         title={t("set.editor")}
-        lead={t("set.editor.lead")}
         actions={
           isCustomized ? (
             <button type="button" className="btn sm ghost" onClick={resetAll}>

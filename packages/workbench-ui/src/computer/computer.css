@@ -2271,38 +2271,6 @@ button.comp-hud-stop {
   color: var(--secondary);
 }
 
-.comp-adv-drawer {
-  padding: 8px 16px 14px;
-}
-
-.comp-adv-toggle {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--inset);
-}
-
-.comp-adv-toggle-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.comp-adv-toggle-copy b {
-  font-size: var(--text-meta);
-}
-
-.comp-adv-toggle-copy span {
-  font-size: var(--text-caption);
-  color: var(--secondary);
-}
-
 .comp-adv-body {
   padding: 12px 16px 14px;
   display: flex;
@@ -3300,7 +3268,7 @@ button.comp-hud-stop {
   padding: 12px 14px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--stage-card);
+  background: var(--draft-control, var(--stage-card));
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     background var(--motion-feedback) var(--ease-standard);
@@ -3308,7 +3276,7 @@ button.comp-hud-stop {
 
 .comp-dual-card.is-active {
   border-color: color-mix(in oklab, var(--brand-accent) 42%, var(--border));
-  background: color-mix(in oklab, var(--brand-accent) 5%, var(--raised));
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--settings-card, var(--raised)));
 }
 
 .comp-dual-head {
@@ -3404,8 +3372,16 @@ button.comp-hud-stop {
   color: var(--status-accepted);
 }
 
-.comp-set-drawer {
-  padding-block: 8px 10px;
+.comp-set-drawer > .rm-disc.set-disc-in-group > .rm-disc-sum {
+  min-height: 48px;
+  font-size: var(--text-control);
+  color: var(--text);
+}
+.comp-set-drawer .rm-disc-chev {
+  color: var(--settings-label);
+}
+.comp-set-drawer .comp-adv-body[inert] {
+  opacity: 0.6;
 }
 
 .comp-adv-group {
@@ -3447,7 +3423,7 @@ button.comp-hud-stop {
   padding: 13px 14px;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--stage-card);
+  background: var(--draft-control, var(--stage-card));
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     background var(--motion-feedback) var(--ease-standard);
@@ -3455,7 +3431,7 @@ button.comp-hud-stop {
 
 .comp-live-engine-card[data-tier="realtime"] {
   border-color: color-mix(in oklab, var(--brand-accent) 38%, var(--border));
-  background: color-mix(in oklab, var(--brand-accent) 5%, var(--raised));
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--settings-card, var(--raised)));
 }
 
 .comp-live-engine-status,
@@ -3523,6 +3499,14 @@ button.comp-hud-stop {
   gap: 6px;
 }
 
+.comp-live-engine-head-row .tag,
+.comp-live-key-chips .tag {
+  max-width: 100%;
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
 .comp-live-key-chips {
   display: flex;
   align-items: center;
@@ -3541,8 +3525,25 @@ button.comp-hud-stop {
   gap: 10px;
 }
 
-.comp-live-provider-seg {
+.comp-live-engine-form .set-row:has(.comp-live-provider-seg) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  padding-inline: 0;
+}
+
+.comp-live-engine-form .comp-live-provider-seg {
+  width: 100%;
+  min-width: 0;
   flex-wrap: wrap;
+  border-radius: var(--radius-control);
+}
+
+.comp-live-engine-form .comp-live-provider-seg > button {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .comp-live-engine-fields {

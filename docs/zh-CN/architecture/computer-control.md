@@ -43,7 +43,7 @@ Ramulus Computer V2 严格避免多端、多网络割裂实现，收口为四个
 3. **前端单内核渲染与手势引擎（`packages/workbench-ui/src/computer/`）：**
    - `<ComputerCanvas>` 通过 Dedicated Worker + `OffscreenCanvas`（`computer-decode-worker.ts`，不支持环境自动平滑回退主线程 `VideoDecoder`）在独立线程完成 H.264/HEVC 解码与绘制，落地三层防残影合成器（Layer 0 硬件视频 / Worker 离屏画布 / WebRTC `<video>`；Layer 1 原始像素清晰细节画布，任意新运动帧或几何/代次变化立即清零防残影；Layer 2 光标与批注），支持 WebRTC 原生 Opus 音轨与 WebCodecs Opus 解码（`computer-audio.ts`），并在真实呈现后回传 `markFramePresented`。
    - `<GestureCursorEngine>` 在常规桌面鼠标模式下直接复用零延迟原生 OS 硬件光标，仅在触控板、直接点触、指针锁定与 Agent 光标场景渲染矢量 SVG 光标，并在首次点击自动接管后无缝重放该次点击。
-   - L3 默认折叠的高级调优抽屉（`ComputerSettingsSection.tsx`）提供完整双语（`zh-CN`/`en` 及全 10 语种）全阶段实时诊断 HUD，展示传输通道、渲染管线、分辨率、FPS/RTT/码率/丢帧、6 阶段耗时条（采集、编码、排队、网络、解码、呈现）与本地化 `limiterReason`。
+   - L3 默认折叠的连接诊断面板（`ComputerSettingsSection.tsx`）提供完整双语（`zh-CN`/`en` 及全 10 语种）全阶段实时诊断 HUD，展示传输通道、渲染管线、分辨率、FPS/RTT/码率/丢帧、6 阶段耗时条（采集、编码、排队、网络、解码、呈现）与本地化 `limiterReason`。
 4. **直接激活 `native/computer/` 已有核心资产：**
    - 直接复用并激活仓库内已有的 `display.rs`、`pointer_shape.rs`、`damage_watch.rs` / `damage_settle.rs`、`fast_path`、`batch_tools`（`run_steps`）、QuickJS 沙箱（`run_script`）、`ramulus-computer-overlay` 与 `ramulus-computer-motion`。
 
@@ -66,8 +66,8 @@ Ramulus Computer V2 严格避免多端、多网络割裂实现，收口为四个
   - **默认安全护栏：** 密码输入框（`AXSecureTextField` / `UIA_IsPassword`）、钥匙串与密码管理器默认对 Agent 拦截并柔和转交人工 `handoff`。
 - **三层渐进式设置体系：**
   - **L1（画布内悬浮控件）**在桌面和平板上提供目标切换、随状态切换的接管或仅观看，以及紧急停止（`⌘⇧.` 或连按三次 Esc）。等待人工交接时，接管操作位于交接横幅中。可从电脑页页眉或工作台查看器工具栏进入沉浸全屏。画面缩放、分辨率、链路、画质、输入和会话工具可以从控制栏菜单打开。录制时，主栏会显示停止录制按钮。手机上的手势工具条保留了便于单手操作的触控和缩放入口。
-  - **L2（`设置 › AI 与能力 › 电脑控制`）：** 严格使用 `WizardOptionCard`、`WizardToggleList` 与 `RangeSlider`（零裸 `<select>`）组织为 6 组：Agent 输入方式、实时推流与传输、移动端与触控手势、Agent 自动化与安全围栏（可视化敏感 App 列表、QuickJS 开关、动作速率上限、自动 `handoff`、自动录屏）、实时共在模式（`ComputerSettings.live`：显式 `enabled` 开关、`defaultSubMode`、`clickPacing`、全局急停快捷键/双击 Esc、`physicalPreemptThresholdPx`、`blackoutMode` 与 `customRedactedRects`、`allowRealtimeModelDirect`、`voiceBargeIn`、`aiVisionMaxFps`/`aiVisionMaxEdge`），以及自适应光效光标（带实时互动预览框）。
-  - **L3（默认折叠的高级与性能调优抽屉）：** 实时性能诊断仪表盘（`FPS`、`encodeUs`、`decodeMs`、`RTT`、`encoder`、`dropped`、`loss`）、一键恢复默认，以及 `transportLock`、`queueDepth`、码率上下限、关键帧间隔、`RAMULUS_COMPUTER_*` 输入节奏、`fastPath`、`axMaxElements`/`axMaxDepth`、截图编码与 `idleEncoderReleaseS` 微调。
+  - **L2（`设置 › AI 与能力 › 电脑控制`）** 直接显示不共享的应用。Agent 访问与安全、实时协同与安全、画质与远程观看、光标与手势分别设置。选择允许中继后，用户可分别授权公网直连和托管 TURN。切回仅本机或局域网时会撤销这两项授权。
+  - **L3（连接诊断）** 展开后加载实时诊断。新 Host 的帧率、编码、补帧、实时视觉、输入接管阈值、传输和辅助功能采集沿用统一默认值。日常修改保留原有的自定义参数。检测到这些旧参数时才会显示恢复入口，恢复范围仅限已收起的调校项，不共享应用名单、隐私、访问权限、画质和其他 Host 偏好都会保留。
 
 ## 移动端手势移动光标与动效系统
 

@@ -228,7 +228,6 @@ export function Settings() {
     const panel = stage?.querySelector<HTMLElement>(`[data-keep-alive-panel="${CSS.escape(displayPage)}"]`) ?? stage;
     const target = jump.key ? panel?.querySelector<HTMLElement>(`[data-setting="${CSS.escape(jump.key)}"]`) : null;
     const element = target || panel?.querySelector<HTMLElement>("h1");
-    element?.focus({ preventScroll: true });
     setJump((prev) => (prev === jump ? null : prev));
     if (target) {
       let ancestor: HTMLElement | null = target.parentElement;
@@ -245,7 +244,10 @@ export function Settings() {
         window.clearTimeout(flashTimerRef.current.timer);
         flashTimerRef.current.el.classList.remove("flash");
       }
-      target.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      target.scrollIntoView?.({
+        block: target.clientHeight > (stage?.clientHeight ?? 0) ? "start" : "center",
+        behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      });
       target.classList.remove("flash");
       void target.offsetWidth;
       target.classList.add("flash");
@@ -255,6 +257,7 @@ export function Settings() {
       }, 1600);
       flashTimerRef.current = { timer, el: target };
     }
+    element?.focus({ preventScroll: true });
   }, [displayPage, jump, readyPages]);
   useLayoutEffect(() => {
     if (seat !== "push" || root) return;
@@ -651,11 +654,7 @@ export function Settings() {
                   ) : null}
                 </button>
                 {!cloudUser && page !== "account" && (!cloudAcct.hostStatus || cloudAcct.hostStatus.enabled) ? (
-                  <button
-                    type="button"
-                    className="btn xs primary set-nav-acct-cta"
-                    onClick={() => openCloudSignInDialog(api)}
-                  >
+                  <button type="button" className="btn sm set-nav-acct-cta" onClick={() => openCloudSignInDialog(api)}>
                     {t("cloudAccount.signInShort")}
                   </button>
                 ) : null}

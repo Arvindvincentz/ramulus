@@ -14,6 +14,10 @@
   z-index: var(--z-settings, 40);
   display: grid;
   --setnav: 244px;
+  /* Tint the group once. Keep labels legible and avoid a blur layer per row. */
+  --settings-card: var(--glass-composer);
+  --settings-label: var(--draft-label, var(--secondary));
+  --settings-edge: inset 0 1px 0 var(--stage-rim), var(--elevation-raised);
   grid-template-columns: var(--setnav) minmax(0, 1fr);
   grid-template-rows: calc(var(--chrome-header-h, 44px) + var(--sat-eff)) minmax(0, 1fr);
   pointer-events: none;
@@ -278,7 +282,7 @@
   font-size: var(--text-micro);
   font-weight: 600;
   letter-spacing: 0.025em;
-  color: var(--secondary);
+  color: var(--chrome-secondary, var(--secondary));
 }
 .set-nav .set-grp:first-child .sh {
   padding-top: 2px;
@@ -419,9 +423,9 @@
   }
 }
 .set-page {
-  max-width: 780px;
+  max-width: 852px;
   margin: 0 auto;
-  padding: 32px 40px 72px;
+  padding: 28px 36px 64px;
 }
 .set-page-enter {
   animation: set-page-in var(--motion-surface) var(--ease-expo);
@@ -463,7 +467,7 @@
   max-width: 66ch;
 }
 .set-section {
-  margin-top: 28px;
+  margin-top: 22px;
   scroll-margin-top: 20px;
 }
 .set-section:empty {
@@ -481,9 +485,11 @@
   font-size: var(--text-meta);
   font-weight: 600;
   color: var(--secondary);
-  margin-bottom: 9px;
+  margin-bottom: 7px;
+  padding-inline: 4px;
 }
 .set-section .sec-h-title {
+  font-size: var(--text-control);
   color: var(--text);
   font-weight: 600;
 }
@@ -553,10 +559,10 @@
   display: block;
 }
 .set-group {
-  border: 1px solid var(--border);
+  border: 1px solid var(--stage-border);
   border-radius: var(--radius-card);
-  background: var(--stage-card);
-  box-shadow: var(--elevation-raised);
+  background: var(--settings-card, var(--stage-card));
+  box-shadow: var(--settings-edge, var(--elevation-raised));
   overflow: hidden;
 }
 .set-group + .set-group,
@@ -580,6 +586,17 @@
 }
 .set-row + .set-row {
   border-top: 1px solid var(--hairline, var(--border));
+}
+.set-group > .set-row + .set-row {
+  border-top: none;
+}
+.set-group > .set-row + .set-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--space-4) auto;
+  height: 1px;
+  background: var(--hairline, var(--border));
+  pointer-events: none;
 }
 .set-row .rt {
   flex: 1;
@@ -607,10 +624,12 @@
 }
 .set-sub {
   display: block;
-  font-size: var(--text-caption);
-  color: var(--secondary);
-  margin-top: 2px;
-  line-height: 1.45;
+  font-size: var(--text-meta);
+  color: var(--settings-label, var(--secondary));
+  margin-top: 3px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 .set-row .ctl {
   position: relative;
@@ -734,7 +753,8 @@
 
 /* ── Settings-scoped base controls polish ──────────── */
 .set-veil .seg button {
-  height: 26px;
+  min-height: var(--seg-h);
+  height: auto;
   padding: 0 11px;
   font-size: var(--text-caption);
   font-weight: 500;
@@ -788,7 +808,7 @@
   margin-left: auto;
 }
 .theme-cards-wrap {
-  padding: 10px;
+  padding: var(--space-4);
 }
 .set-row + .theme-cards-wrap {
   border-top: 1px solid var(--hairline, var(--border));
@@ -805,7 +825,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-nav);
   padding: 9px 9px 10px;
-  background: var(--stage-card);
+  background: var(--draft-control, var(--stage-card));
   cursor: pointer;
   text-align: left;
   transition:
@@ -2068,10 +2088,10 @@ button.set-row.hit:focus-visible {
   }
   .set-root-list {
     overflow: hidden;
-    border: 1px solid var(--border);
+    border: 1px solid var(--stage-border);
     border-radius: var(--radius-card);
-    background: var(--raised);
-    box-shadow: var(--elevation-raised);
+    background: var(--settings-card);
+    box-shadow: var(--settings-edge);
   }
   .set-root-row {
     display: flex;
@@ -2392,6 +2412,9 @@ button.set-row.hit:focus-visible {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+:root[data-tier="mobile"] .set-page-head:not(:has(.lead, .set-page-actions)) + .set-section {
+  margin-top: 0;
 }
 :root[data-tier="mobile"] .set-veil[data-seat="push"][data-root="false"] .set-page .lead {
   margin-top: 0;
@@ -2809,7 +2832,12 @@ button.set-row.hit:focus-visible {
     scrollbar-width: none;
   }
   .set-row:has(.ctl > .seg) .seg button {
-    flex: 1 0 auto;
+    flex: 1 1 auto;
+    min-height: 34px;
+    padding: 5px 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
     justify-content: center;
     min-width: 0;
   }
@@ -3184,10 +3212,10 @@ button.set-row.hit:focus-visible {
 .rm-disc.set-disc-standalone {
   width: 100%;
   margin-top: 20px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--stage-border);
   border-radius: var(--radius-card);
-  background: var(--raised);
-  box-shadow: var(--elevation-raised);
+  background: var(--settings-card, var(--stage-card));
+  box-shadow: var(--settings-edge, var(--elevation-raised));
   overflow: hidden;
 }
 .set-section > .rm-disc.set-disc-standalone {
@@ -3311,10 +3339,13 @@ button.set-row.hit:focus-visible {
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .set-row:has(.ctl > .seg) .seg > button,
-  .set-row .seg > button {
-    flex: 0 0 auto;
-    white-space: nowrap;
+  /* Six durations need two rows to keep each choice readable and tappable. */
+  .set-row .seg:has(> button:nth-of-type(6)) {
+    flex-wrap: wrap;
+    border-radius: var(--radius-control);
+  }
+  .set-row:has(.ctl > .seg) .seg:has(> button:nth-of-type(6)) > button {
+    flex: 1 1 30%;
   }
 }
 @media (pointer: coarse) {
@@ -3370,7 +3401,8 @@ button.set-row.hit:focus-visible {
 
 .set-nav-acct {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   padding: 7px 8px;
   border-radius: var(--radius-control);
@@ -3389,6 +3421,8 @@ button.set-row.hit:focus-visible {
 
 .set-nav-acct-main {
   display: flex;
+  flex: 1 1 max-content;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -3443,9 +3477,7 @@ button.set-row.hit:focus-visible {
 }
 
 .set-nav-acct-name {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  display: block;
   font-size: var(--text-meta);
   font-weight: 600;
   color: var(--text);
@@ -3455,8 +3487,8 @@ button.set-row.hit:focus-visible {
 }
 
 .set-nav-acct-sub {
-  font-size: var(--text-micro);
-  color: var(--secondary);
+  font-size: var(--text-caption);
+  color: var(--chrome-secondary, var(--secondary));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3480,7 +3512,9 @@ button.set-row.hit:focus-visible {
 }
 
 .set-nav-acct-cta {
-  width: 100%;
+  flex: 1 0 auto;
+  max-width: 100%;
+  color: var(--brand-accent);
   justify-content: center;
   border-radius: var(--radius-pill);
 }

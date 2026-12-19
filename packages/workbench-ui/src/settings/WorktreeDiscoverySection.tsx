@@ -1,6 +1,6 @@
 // Settings › General › Worktree auto-discovery:
 // Clean, unified Host-wide discovery mode (with safe Auto-add backlog guard),
-// live watcher & detached HEAD switches, and conditional ignored-path restore list.
+// discovery scope, legacy watcher recovery, and conditional ignored-path restore list.
 import {
   DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
   type HostWorktreeDiscoverySettings,
@@ -176,45 +176,43 @@ export function WorktreeDiscoverySection() {
         </div>
       ) : null}
 
-      <Row
-        setting="set.wtDisc.watchLive"
-        title={t("wt.disc.watchLive")}
-        sub={t("wt.disc.watchLiveDesc")}
-        saved={saved === "watchLive"}
-      >
-        <button
-          type="button"
-          className="switch"
-          role="switch"
-          aria-checked={currentSettings.watchLive}
-          aria-label={t("wt.disc.watchLive")}
-          disabled={!canEdit || busy}
-          onClick={() => {
-            triggerHaptic(api.platform, api.ui, "selection");
-            void persist({ watchLive: !currentSettings.watchLive }, "watchLive");
-          }}
-        />
-      </Row>
-
-      <Row
-        setting="set.wtDisc.includeDetached"
-        title={t("wt.disc.includeDetached")}
-        sub={t("wt.disc.includeDetachedDesc")}
-        saved={saved === "includeDetached"}
-      >
-        <button
-          type="button"
-          className="switch"
-          role="switch"
-          aria-checked={currentSettings.includeDetached}
-          aria-label={t("wt.disc.includeDetached")}
-          disabled={!canEdit || busy}
-          onClick={() => {
-            triggerHaptic(api.platform, api.ui, "selection");
-            void persist({ includeDetached: !currentSettings.includeDetached }, "includeDetached");
-          }}
-        />
-      </Row>
+      {currentSettings.mode !== "off" ? (
+        <Disclosure variant="section" className="set-disc-in-group" summary={t("set.wtDisc.options")}>
+          {currentSettings.watchLive !== DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS.watchLive ? (
+            <Row setting="set.wtDisc.watchLive" title={t("wt.disc.watchLive")} sub={t("wt.disc.watchLiveDesc")}>
+              <button
+                type="button"
+                className="btn sm"
+                disabled={!canEdit || busy}
+                onClick={() =>
+                  void persist({ watchLive: DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS.watchLive }, "watchLive")
+                }
+              >
+                {t("set.appearance.reset")}
+              </button>
+            </Row>
+          ) : null}
+          <Row
+            setting="set.wtDisc.includeDetached"
+            title={t("wt.disc.includeDetached")}
+            sub={t("wt.disc.includeDetachedDesc")}
+            saved={saved === "includeDetached"}
+          >
+            <button
+              type="button"
+              className="switch"
+              role="switch"
+              aria-checked={currentSettings.includeDetached}
+              aria-label={t("wt.disc.includeDetached")}
+              disabled={!canEdit || busy}
+              onClick={() => {
+                triggerHaptic(api.platform, api.ui, "selection");
+                void persist({ includeDetached: !currentSettings.includeDetached }, "includeDetached");
+              }}
+            />
+          </Row>
+        </Disclosure>
+      ) : null}
 
       {currentSettings.ignoredPaths.length > 0 ? (
         <Row

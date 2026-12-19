@@ -1341,14 +1341,6 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
     keywords: ["ligatures", "code ligatures", "programming", "连字", "编程连字"],
   },
   {
-    id: "typo.nerdFallback",
-    page: "typography",
-    label: "set.typo.nerdFallback",
-    anchor: "set.typo.nerdFallback",
-    scope: "device",
-    keywords: ["nerd font", "powerline", "glyph", "terminal icons", "图标回退"],
-  },
-  {
     id: "typo.smoothing",
     page: "typography",
     label: "set.typo.smoothing",
@@ -1777,10 +1769,10 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
   {
     id: "host.computer.streaming",
     page: "computer",
-    label: "computer.settings.streaming",
+    label: "computer.settings.group.displayAndStream",
     anchor: "computer.settings.streaming",
     scope: "host",
-    keywords: ["fps", "quality", "hevc", "h264", "lossless", "串流", "画质", "帧率"],
+    keywords: ["quality", "remote access", "relay", "串流", "画质", "远程观看", "中继"],
   },
   {
     id: "host.computer.mobile",
@@ -1796,7 +1788,23 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
     label: "computer.settings.safety",
     anchor: "computer.settings.safety",
     scope: "host",
-    keywords: ["blocklist", "denylist", "rate limit", "handoff", "record", "黑名单", "安全护栏", "录制"],
+    keywords: ["rate limit", "handoff", "record", "安全护栏", "录制", "交接"],
+  },
+  {
+    id: "host.computer.blocklist",
+    page: "computer",
+    label: "computer.settings.safety.blocklist",
+    anchor: "computer.settings.safety.blocklist",
+    scope: "host",
+    keywords: ["blocklist", "denylist", "excluded apps", "黑名单", "不共享"],
+  },
+  {
+    id: "host.computer.live",
+    page: "computer",
+    label: "computer.settings.live",
+    anchor: "computer.settings.live",
+    scope: "host",
+    keywords: ["blackout", "privacy", "emergency stop", "double esc", "隐私", "紧急停止", "遮罩"],
   },
   {
     id: "host.computer.cursor",
@@ -1812,7 +1820,7 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
     label: "computer.settings.advanced",
     anchor: "computer.settings.advanced",
     scope: "host",
-    keywords: ["telemetry", "webrtc", "bitrate", "ax", "高级", "码率"],
+    keywords: ["telemetry", "webrtc", "fps", "latency", "diagnostics", "帧率", "遥测", "延迟"],
   },
   {
     id: "host.diagCmd",
