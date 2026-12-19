@@ -500,6 +500,8 @@ describe("<DraftOrchBar> & Unified 2-Tab Session Setup Studio", () => {
     expect(await within(studio).findAllByRole("tab")).toHaveLength(2);
     expect(studio.querySelector(".orch-studio-tabs")?.getAttribute("data-active-index")).toBe("0");
     expect(studio.querySelector(".orch-studio-tab-thumb")).toBeTruthy();
+    expect(studio.querySelector(".orch-studio-foot .orch-launch-seg")).toBeTruthy();
+    expect(studio.querySelector(".orch-studio-body + .orch-launch-mode-row")).toBeNull();
     expect(studio.textContent).toContain("3 个角色");
 
     // Vanilla row displays "默认" with revised concise copy and no duplicate "默认" badge

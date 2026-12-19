@@ -1410,34 +1410,6 @@ export function SessionOrchStudio(p: SessionOrchStudioProps) {
         )}
       </div>
 
-      <div className="orch-launch-mode-row">
-        <fieldset
-          className="orch-launch-seg"
-          aria-label={t("draft.orch.launchMode")}
-          data-active-index={sel.graphLaunchMode === "confirm" ? "1" : "0"}
-        >
-          <span className="orch-launch-seg-thumb" aria-hidden="true" />
-          <button
-            type="button"
-            aria-pressed={(sel.graphLaunchMode ?? "direct") === "direct"}
-            className={`orch-launch-seg-btn${(sel.graphLaunchMode ?? "direct") === "direct" ? " is-active" : ""}`}
-            onClick={() => handleSelectLaunchMode("direct")}
-          >
-            <Icon name="bolt" cls="xs" />
-            <span>{t("draft.orch.launchMode.direct")}</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={sel.graphLaunchMode === "confirm"}
-            className={`orch-launch-seg-btn${sel.graphLaunchMode === "confirm" ? " is-active" : ""}`}
-            onClick={() => handleSelectLaunchMode("confirm")}
-          >
-            <Icon name="diagram" cls="xs" />
-            <span>{t("draft.orch.launchMode.confirm")}</span>
-          </button>
-        </fieldset>
-      </div>
-
       <div className="orch-studio-foot">
         <div className="orch-studio-foot-left">
           {canManageLibrary ? (
@@ -1453,6 +1425,36 @@ export function SessionOrchStudio(p: SessionOrchStudioProps) {
               <span>{t(tab === "suite" ? "draft.orch.suite.manage" : "draft.orch.profile.manage")}</span>
             </button>
           ) : null}
+        </div>
+
+        <div className="orch-studio-foot-mode">
+          <fieldset
+            className="orch-launch-seg"
+            aria-label={t("draft.orch.launchMode")}
+            data-active-index={sel.graphLaunchMode === "confirm" ? "1" : "0"}
+          >
+            <span className="orch-launch-seg-thumb" aria-hidden="true" />
+            <button
+              type="button"
+              aria-pressed={(sel.graphLaunchMode ?? "direct") === "direct"}
+              aria-label={t("draft.orch.launchMode.direct")}
+              className={`orch-launch-seg-btn${(sel.graphLaunchMode ?? "direct") === "direct" ? " is-active" : ""}`}
+              onClick={() => handleSelectLaunchMode("direct")}
+            >
+              <Icon name="bolt" cls="xs" />
+              <span>{t("draft.orch.autoTag")}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={sel.graphLaunchMode === "confirm"}
+              aria-label={t("draft.orch.launchMode.confirm")}
+              className={`orch-launch-seg-btn${sel.graphLaunchMode === "confirm" ? " is-active" : ""}`}
+              onClick={() => handleSelectLaunchMode("confirm")}
+            >
+              <Icon name="diagram" cls="xs" />
+              <span>{t("common.confirm")}</span>
+            </button>
+          </fieldset>
         </div>
 
         <div className="orch-studio-foot-right">

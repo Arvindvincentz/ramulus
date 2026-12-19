@@ -565,20 +565,22 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     options.scenario === "companion" && (options.companionRole === "main" || options.companionRole == null)
       ? "in `ramulus companion publish --text` (or `genui publish`)"
       : "(or `create_genui`/`genui publish`)";
-  const fullGenuiLine =
-    !hasGenui || isOrchestrationWorker
-      ? null
+  const fullGenuiLine = !hasGenui
+    ? null
+    : isOrchestrationWorker
+      ? "- **Visual replies (GenUI):** Use one `genui` surface when visual evidence, a chart, comparison, flow, or UI showcase is part of the task. Skip brief reports."
       : isOrchestrationCoordinator
         ? "- **Visual replies (GenUI):** Use fenced `genui` blocks (`ramulus-genui`) for user-facing charts, comparisons, or media showcases."
         : '- **Visual replies (GenUI, live)** Fenced `genui title="..." kind=<k> [libs=...]` ' +
           genuiDelivery +
           ". Prefer `genui` over ASCII art/tables for charts, flows, >=3 options, or choices (`ramulus.submit`). Add a short replay for UI motion/complex flows, shots (`data-rm-showcase`) for style changes, and visuals when they aid clarity (`ramulus-genui`). Use `.rm-card`, `data-rm-ic` and abs paths in `data-rm-img`/`data-src`/`data-rm-video` (no raw `src`/`./`). Skip brief prose.";
-  const conciseGenuiLine =
-    !hasGenui || isOrchestrationWorker
-      ? null
+  const conciseGenuiLine = !hasGenui
+    ? null
+    : isOrchestrationWorker
+      ? "- **Visual replies (GenUI):** Use one `genui` surface when visual evidence, a chart, comparison, flow, or UI showcase is part of the task. Skip brief reports."
       : isOrchestrationCoordinator
         ? "- **Visual replies (GenUI):** Use `genui` (`ramulus-genui`) for user-facing visual summaries."
-        : "- **Visual replies (GenUI)** Prefer `genui` for charts, flows, >=3 options, choices, replays (`data-rm-video`) for UI motion/complex flows, and shots (`data-rm-showcase`) for style changes or clarity. Use `.rm-card` & abs paths (`ramulus-genui`).";
+        : "- **Visual replies (GenUI):** For charts, flows, timelines, 3+ option comparisons, UI changes, screenshot comparisons, or complex interactions, emit one `genui` surface before the final reply. Skip brief Q&A, 1–3 bullets, and routine confirmations.";
   const emitAutomationRouting =
     options.scenario !== "browser" &&
     options.scenario !== "computer" &&

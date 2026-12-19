@@ -989,7 +989,7 @@ describe("portable package security & export/import round-trip", () => {
     // Coordinator in orchestration gets compact 1-line GenUI hint rather than verbose fullGenuiLine
     expect(res.adoption.l0Bootstrap).not.toContain("data-rm-showcase");
 
-    // Background orchestration workers omit verbose GenUI instructions to stay compact and focused
+    // Background orchestration workers retain a compact GenUI cue for visual evidence
     const workerRes = resolveAgentAdoption({
       workspaceId: "ws-1",
       executor: "codex",
@@ -1000,7 +1000,8 @@ describe("portable package security & export/import round-trip", () => {
       catalog,
     });
     expect(workerRes.summary.l0Tokens).toBeLessThanOrEqual(350);
-    expect(workerRes.adoption.l0Bootstrap).not.toContain("Visual replies (GenUI");
+    expect(workerRes.adoption.l0Bootstrap).toContain("Visual replies (GenUI");
+    expect(workerRes.adoption.l0Bootstrap).toContain("visual evidence");
     expect(workerRes.adoption.l0Bootstrap).not.toContain("data-rm-showcase");
 
     const specRes = resolveAgentAdoption({
