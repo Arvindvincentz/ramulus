@@ -120,6 +120,8 @@ const MIRRORED_CSS_VARS = [
   "--glass-lens-shadow",
   "--stage-tl",
   "--stage-tl-curve",
+  "--stage-card",
+  "--stage-panel",
   "--stage-fill",
   "--stage-border",
   "--stage-shadow",
@@ -256,6 +258,8 @@ const LIGHT_DEFAULTS: Record<string, string> = {
     "0 1px 5px -1px color-mix(in srgb, #121c17 13%, transparent), inset 0 1px 0 color-mix(in srgb, #ffffff 90%, transparent), inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 16%, transparent)",
   "--stage-tl": String(resolveFollowedStageGlass(GLASS_DEFAULT, GLASS_DARK_DEFAULT, "light") / 100),
   "--stage-tl-curve": "calc(var(--stage-tl) * (2 - var(--stage-tl)))",
+  "--stage-card": "color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 46%), transparent)",
+  "--stage-panel": "color-mix(in srgb, var(--surface) calc(100% - var(--stage-tl-curve) * 40%), transparent)",
   "--stage-fill": "var(--surface)",
   "--stage-border": "color-mix(in oklab, var(--border) 90%, transparent)",
   "--stage-shadow": "0 1px 2px #16232b0a, 0 8px 24px -6px #16232b12",
@@ -334,6 +338,8 @@ const DARK_DEFAULTS: Record<string, string> = {
     "0 2px 8px -2px #00000062, inset 0 1px 0 color-mix(in srgb, #ffffff 22%, transparent), inset 0 0 0 1px color-mix(in srgb, #ffffff 10%, transparent)",
   "--stage-tl": String(resolveFollowedStageGlass(GLASS_DEFAULT, GLASS_DARK_DEFAULT, "dark") / 100),
   "--stage-tl-curve": "calc(var(--stage-tl) * (2 - var(--stage-tl)))",
+  "--stage-card": "color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 36%), transparent)",
+  "--stage-panel": "color-mix(in srgb, var(--surface) calc(100% - var(--stage-tl-curve) * 32%), transparent)",
   "--stage-fill": "var(--surface)",
   "--stage-border": "color-mix(in oklab, #ffffff 7%, var(--border))",
   "--stage-shadow": "0 1px 3px #00000040, 0 12px 32px -8px #00000066",
@@ -462,6 +468,8 @@ export function readRamulusVisualSnapshot(opts?: {
   if (stageGlass === "off" || reducedTransparency) {
     tokens["--stage-tl"] = "0";
     tokens["--stage-tl-curve"] = "0";
+    tokens["--stage-card"] = "var(--raised)";
+    tokens["--stage-panel"] = "var(--surface)";
     tokens["--stage-fill"] = "var(--surface)";
     tokens["--glass-composer"] = "var(--raised)";
   }
@@ -737,9 +745,9 @@ const GENUI_NATIVE_KIT_CSS = `
 .num{font-variant-numeric:tabular-nums;}
 
 /* Concentric Ramulus containers & 4-tier Liquid Glass architecture (DESIGN.md) */
-/* Tier 2: Opaque reading sheet with zero blur and subtle top specular ridge */
+/* Tier 2: Stage-adaptive reading sheet with zero blur and subtle top specular ridge */
 .rm-card{
-  background:var(--raised);
+  background:var(--stage-card,var(--raised));
   border:1px solid var(--stage-border,var(--hairline));
   border-radius:var(--radius-card,22px);
   padding:16px;

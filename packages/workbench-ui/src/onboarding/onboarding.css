@@ -4,6 +4,10 @@
    opened from onboarding float cleanly above it. */
 
 .ob {
+  --ob-glass-curve: var(--glass-surface-curve, 0);
+  --ob-sheet-fill: calc(100% - var(--ob-glass-curve) * 18%);
+  --ob-card-fill: calc(100% - var(--ob-glass-curve) * 26%);
+  --ob-soft-fill: calc(100% - var(--ob-glass-curve) * 38%);
   position: fixed;
   top: calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1));
   right: 0;
@@ -16,7 +20,10 @@
   background:
     radial-gradient(58% 50% at 16% 6%, color-mix(in oklab, var(--brand-accent) 7%, transparent), transparent 68%),
     radial-gradient(50% 46% at 88% 92%, color-mix(in oklab, var(--brand-accent) 5%, transparent), transparent 66%),
-    var(--mob-canvas-bg, var(--glass-chrome, var(--sidebar)));
+    linear-gradient(135deg, color-mix(in oklab, var(--brand-accent) 3%, transparent), transparent 42%),
+    color-mix(in srgb, var(--glass-chrome, var(--sidebar)) var(--ob-soft-fill), transparent);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   animation: ob-open 240ms var(--ease-expo) both;
   overflow: hidden;
 }
@@ -104,10 +111,14 @@
   padding: 4px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-divider, var(--hairline));
-  background: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve, 0.51) * 34%), transparent);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, #ffffff calc(var(--ob-glass-curve) * 12%), transparent), transparent),
+    color-mix(in srgb, var(--raised) calc(100% - var(--ob-glass-curve) * 42%), transparent);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--elevation-raised);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff calc(var(--ob-glass-curve) * 28%), transparent),
+    var(--elevation-raised);
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -223,11 +234,15 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-dialog);
-  border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
-  background: color-mix(in srgb, var(--surface) calc(100% - var(--glass-surface-curve, 0.51) * 6%), transparent);
+  border: 1px solid color-mix(in oklab, var(--border) 74%, transparent);
+  background:
+    linear-gradient(145deg, color-mix(in oklab, var(--brand-accent) 3.5%, transparent), transparent 36%),
+    color-mix(in srgb, var(--surface) var(--ob-sheet-fill), transparent);
   backdrop-filter: var(--glass-blur-sheet);
   -webkit-backdrop-filter: var(--glass-blur-sheet);
-  box-shadow: var(--elevation-overlay);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff calc(var(--ob-glass-curve) * 30%), transparent),
+    var(--elevation-overlay);
   overflow: hidden;
 }
 
@@ -261,7 +276,10 @@
   gap: 8px;
   padding: 14px var(--ob-inset);
   border-top: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 22%, transparent);
+  background:
+    linear-gradient(180deg, transparent, color-mix(in oklab, var(--inset) 18%, transparent)),
+    color-mix(in srgb, var(--surface) calc(100% - var(--ob-glass-curve) * 34%), transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--border) 52%, transparent);
 }
 
 .ob-foot .btn {
@@ -529,7 +547,12 @@
   padding: 15px 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--raised) 82%, var(--inset));
+  background:
+    linear-gradient(145deg, color-mix(in oklab, var(--brand-accent) 3%, transparent), transparent 42%),
+    color-mix(in srgb, var(--raised) var(--ob-card-fill), transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff calc(var(--ob-glass-curve) * 22%), transparent),
+    0 8px 24px color-mix(in srgb, var(--text) 4%, transparent);
   display: flex;
   flex-direction: column;
   gap: 11px;
@@ -650,7 +673,8 @@
   padding: 15px 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--raised) 86%, var(--inset));
+  background: color-mix(in srgb, var(--raised) var(--ob-card-fill), transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff calc(var(--ob-glass-curve) * 20%), transparent);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -746,11 +770,13 @@
     radial-gradient(64% 62% at 50% 42%, color-mix(in oklab, var(--brand-accent) 7%, transparent), transparent 72%),
     linear-gradient(
       180deg,
-      color-mix(in oklab, var(--raised) 86%, var(--inset)) 0%,
-      color-mix(in oklab, var(--inset) 62%, var(--surface)) 100%
+      color-mix(in srgb, var(--raised) var(--ob-card-fill), transparent) 0%,
+      color-mix(in srgb, var(--inset) var(--ob-soft-fill), transparent) 100%
     );
   padding: 12px;
-  box-shadow: var(--elevation-raised);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff calc(var(--ob-glass-curve) * 26%), transparent),
+    var(--elevation-raised);
 }
 
 .ob-hero-svg {
@@ -4163,6 +4189,8 @@
 @media (prefers-reduced-transparency: reduce) {
   .ob {
     background: var(--sidebar);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   .ob-stepper,
