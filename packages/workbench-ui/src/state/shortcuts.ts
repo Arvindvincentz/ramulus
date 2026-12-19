@@ -291,7 +291,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
     label: "keys.goDest",
     dest: "companion",
     destLabel: "rail.companion",
-    defaults: [],
+    defaults: ["⌘7"],
   },
 
   // Pane-scoped shortcuts (active only when the corresponding pane has focus)

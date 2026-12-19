@@ -432,12 +432,28 @@ function ScheduleRow({ schedule, recent }: { schedule: Schedule; recent?: WorkRu
   const api = useShell();
   const t = useT();
   const locale = useLocale();
+  const host = useHostStore();
   const companionId =
     schedule.companionId ?? (schedule.target.kind === "companion_trigger" ? schedule.target.companionId : null);
   const where = useWhere(schedule.workspaceId, companionId);
   const isCompanion = isCompanionSchedule(schedule);
   const state = planState(schedule, recent);
   const label = t(`plans.state.${state}`);
+  const manage = usePlanManagement(schedule.workspaceId);
+  const mutation = usePlanMutation(
+    host,
+    {
+      workspaceId: schedule.workspaceId ?? `companion:${companionId ?? "default"}`,
+      key: scheduleKey(schedule.id),
+      title: schedule.title,
+    },
+    (receipt) => {
+      if (receipt.status === "rejected") {
+        api.overlays.toast(receipt.error?.message ?? t("plans.status.rejected"), { kind: "err" });
+      }
+    },
+  );
+  const editable = manage && !mutation.locked;
   const when =
     schedule.nextAt === null
       ? label
@@ -479,7 +495,26 @@ function ScheduleRow({ schedule, recent }: { schedule: Schedule; recent?: WorkRu
           {[cadenceText(schedule, t, locale), where].filter(Boolean).join(" · ")}
         </div>
       </div>
-      <div className="dtrail num">{when}</div>
+      <div className="dtrail num plans-schedule-trail">
+        <button
+          type="button"
+          className="switch"
+          role="switch"
+          aria-checked={schedule.enabled}
+          disabled={!editable || (!schedule.enabled && !schedule.executionAuthorized)}
+          aria-label={t(schedule.enabled ? "plans.pause" : "plans.enable")}
+          data-tip={t(schedule.enabled ? "plans.pause" : "plans.enable")}
+          onClick={() =>
+            void mutation.submit({
+              type: "schedule.enable",
+              scheduleId: schedule.id,
+              revision: schedule.revision,
+              enabled: !schedule.enabled,
+            })
+          }
+        />
+        <span>{when}</span>
+      </div>
     </div>
   );
 }

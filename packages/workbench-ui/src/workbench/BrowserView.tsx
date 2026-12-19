@@ -222,6 +222,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   const [canGoForward, setCanGoForward] = useState(false);
   const [guestId, setGuestId] = useState<number | null>(null);
   const [showPasskeys, setShowPasskeys] = useState(false);
+  const [handoffAction, setHandoffAction] = useState<"resume" | "cancel" | null>(null);
   const [devToolsOpen, setDevToolsOpen] = useState(false);
   const [devToolsMountGen, setDevToolsMountGen] = useState(0);
   const [liveErrors, setLiveErrors] = useState<{ errors: number; warnings: number }>({ errors: 0, warnings: 0 });
@@ -2054,6 +2055,22 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     [noteLocalUrl, recordVisit, updateTab],
   );
 
+  const resolveBrowserHandoff = useCallback(
+    async (action: "resume" | "cancel") => {
+      if (!hostSession || handoffAction) return;
+      setHandoffAction(action);
+      try {
+        if (action === "resume") await api.host.client.browser?.resumeHandoff(hostSession.id);
+        else await api.host.client.browser?.cancelHandoff(hostSession.id);
+      } catch (err) {
+        api.overlays.toast(formatUserError(err, t), { kind: "err" });
+      } finally {
+        setHandoffAction(null);
+      }
+    },
+    [api.host.client.browser, api.overlays, handoffAction, hostSession, t],
+  );
+
   return (
     <div ref={rootRef} className="wb-browser" data-has-page={String(!!tab.url)}>
       <BrowserToolbar
@@ -2091,8 +2108,15 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
 
       {hostSession?.handoff &&
       (hostSession.handoff.status === "waiting" || hostSession.handoff.status === "human_taking_over") ? (
-        <div className="wbb-handoff-banner" role="status">
-          <Icon name="hand" cls="sm" />
+        <div
+          className="wbb-handoff-banner"
+          role="status"
+          data-handoff-status={hostSession.handoff.status}
+          data-handoff-busy={handoffAction ? "true" : undefined}
+        >
+          <span className="wbb-handoff-mark" aria-hidden="true">
+            <Icon name="hand" cls="sm" />
+          </span>
           <div className="wbb-handoff-copy">
             <strong>{t("sessions.state.handoff")}</strong>
             {hostSession.handoff.reason ? <span>{hostSession.handoff.reason}</span> : null}
@@ -2110,23 +2134,19 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
             <button
               type="button"
               className="btn xs primary"
-              onClick={() =>
-                void api.host.client.browser
-                  ?.resumeHandoff(hostSession.id)
-                  .catch((err) => api.overlays.toast(formatUserError(err, t), { kind: "err" }))
-              }
+              disabled={handoffAction !== null}
+              aria-busy={handoffAction === "resume" || undefined}
+              onClick={() => void resolveBrowserHandoff("resume")}
             >
-              <Icon name="play" cls="xs" />
+              {handoffAction === "resume" ? <span className="spin" /> : <Icon name="play" cls="xs" />}
               {t("sessions.handoffResume")}
             </button>
             <button
               type="button"
               className="btn xs ghost"
-              onClick={() =>
-                void api.host.client.browser
-                  ?.cancelHandoff(hostSession.id)
-                  .catch((err) => api.overlays.toast(formatUserError(err, t), { kind: "err" }))
-              }
+              disabled={handoffAction !== null}
+              aria-busy={handoffAction === "cancel" || undefined}
+              onClick={() => void resolveBrowserHandoff("cancel")}
             >
               {t("sessions.handoffCancel")}
             </button>

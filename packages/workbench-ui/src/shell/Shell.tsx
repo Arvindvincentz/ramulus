@@ -2199,6 +2199,7 @@ function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boo
   const api = useShell();
   const t = useT();
   const cur = useUi((s) => s.dest);
+  const companionKbd = useShortcutChord("go-companion");
   const companionSummary = useCompanionChromeSummary(null);
   const nightly = api.platform.distribution === "nightly";
   const appName = nightly ? t("nightly.appName") : "Ramulus";
@@ -2222,6 +2223,7 @@ function BrandHeader({ railVisible, inert }: { railVisible: boolean; inert?: boo
       aria-label={t("shell.switchDest")}
       aria-haspopup="menu"
       data-tip={t("shell.switchDest")}
+      data-kbd={cur === "companion" ? companionKbd : undefined}
       inert={inert || undefined}
       onClick={(e) =>
         api.overlays.popover(e.currentTarget, (close) => <DestinationMenu close={close} />, {

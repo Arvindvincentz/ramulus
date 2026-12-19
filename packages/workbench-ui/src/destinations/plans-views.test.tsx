@@ -5,7 +5,7 @@ import {
   type HostSourceSummary,
   type HostStore,
 } from "@ramulus/client";
-import type { WorkRun } from "@ramulus/core";
+import type { Schedule, WorkRun } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -51,6 +51,7 @@ async function mountPlans(
     locale?: "zh-CN" | "en";
     remoteCapabilities?: HostSourceSummary["capabilities"] | null;
     extraRuns?: WorkRun[];
+    scheduleOverrides?: Partial<Schedule>;
     empty?: boolean;
     commandOverride?: HostClient["command"];
   } = {},
@@ -69,7 +70,13 @@ async function mountPlans(
     snapshot: async (signal) => {
       const snap = await origSnapshot(signal);
       if (opts.empty) return { ...snap, schedules: [], runs: [] };
-      return opts.extraRuns?.length ? { ...snap, runs: [...opts.extraRuns, ...(snap.runs ?? [])] } : snap;
+      return {
+        ...snap,
+        ...(opts.scheduleOverrides
+          ? { schedules: (snap.schedules ?? []).map((schedule) => ({ ...schedule, ...opts.scheduleOverrides })) }
+          : {}),
+        ...(opts.extraRuns?.length ? { runs: [...opts.extraRuns, ...(snap.runs ?? [])] } : {}),
+      };
     },
     command: commandSpy,
   };
@@ -253,5 +260,59 @@ describe("Plans Workbench queue & RunDetail unknown-run controls", () => {
     );
     expect(screen.queryByRole("button", { name: "Close & release" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Release unresolved run" })).toBeNull();
+  });
+
+  it("offers an enabled schedule switch in the overview and pauses it from the row", async () => {
+    const { commandSpy } = await mountPlans({ locale: "en" });
+
+    const toggle = (await screen.findAllByRole("switch", { name: "Pause" }))[0]!;
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(toggle.hasAttribute("disabled")).toBe(false);
+
+    fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(commandSpy).toHaveBeenCalledWith(
+        "schedule.enable",
+        { scheduleId: "sched-wb-nightly", revision: 1, enabled: false },
+        expect.any(String),
+      ),
+    );
+  });
+
+  it("offers an enable switch for paused schedules and keeps unauthorized schedules disabled", async () => {
+    const { commandSpy } = await mountPlans({
+      locale: "en",
+      scheduleOverrides: { enabled: false },
+    });
+
+    const toggle = (await screen.findAllByRole("switch", { name: "Enable" }))[0]!;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(toggle.hasAttribute("disabled")).toBe(false);
+
+    fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(commandSpy).toHaveBeenCalledWith(
+        "schedule.enable",
+        { scheduleId: "sched-wb-nightly", revision: 1, enabled: true },
+        expect.any(String),
+      ),
+    );
+
+    cleanup();
+    await mountPlans({
+      locale: "en",
+      scheduleOverrides: { enabled: false, executionAuthorized: false },
+    });
+    const unauthorizedToggle = (await screen.findAllByRole("switch", { name: "Enable" }))[0]!;
+    expect(unauthorizedToggle.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("disables overview schedule switches without operate access", async () => {
+    await mountPlans({ locale: "en", remoteCapabilities: ["read"] });
+
+    const toggle = (await screen.findAllByRole("switch", { name: "Pause" }))[0]!;
+    expect(toggle.hasAttribute("disabled")).toBe(true);
   });
 });

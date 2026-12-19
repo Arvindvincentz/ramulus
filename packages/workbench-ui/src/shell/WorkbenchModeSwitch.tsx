@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { useShortcutChord } from "../state/ui-store.ts";
 
 type Mode = "workbench" | "companion";
 
@@ -18,6 +19,7 @@ export function WorkbenchModeSwitch({
   onPreload?: (mode: Mode) => void;
 }) {
   const t = useT();
+  const companionKbd = useShortcutChord("go-companion");
   return (
     <fieldset className="wb-mode-switch" data-mode={mode ?? "other"} aria-label={t("shell.switchMode")}>
       {(["workbench", "companion"] as const).map((item) => {
@@ -30,6 +32,7 @@ export function WorkbenchModeSwitch({
             aria-label={label}
             aria-pressed={mode === item}
             data-tip={item === "companion" ? companionTip : undefined}
+            data-kbd={item === "companion" ? companionKbd : undefined}
             onPointerEnter={() => onPreload?.(item)}
             onFocus={() => onPreload?.(item)}
             onClick={() => {

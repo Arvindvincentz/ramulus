@@ -239,6 +239,7 @@ describe("shortcuts model", () => {
   it("manages overrides, clearing, conflicts, sanitization and reset", () => {
     let prefs = defaultShortcutPrefs();
     expect(primaryChord("quick-open", prefs)).toBe("⌘P");
+    expect(primaryChord("go-companion", prefs)).toBe("⌘7");
     expect(isShortcutModified("quick-open", prefs)).toBe(false);
 
     prefs = setShortcutChords(prefs, "quick-open", ["⇧⌘O"]);
@@ -280,6 +281,7 @@ describe("shortcuts model", () => {
     expect(findShortcutConflicts(prefs).size).toBe(0);
     prefs = resetAllShortcuts(prefs);
     expect(countModifiedShortcuts(prefs)).toBe(0);
+    expect(primaryChord("go-companion", prefs)).toBe("⌘7");
 
     // Sanitization drops malformed bindings and unknown ids
     const sanitized = sanitizeShortcutPrefs({
@@ -347,6 +349,7 @@ describe("shortcuts model", () => {
     expect(detectShortcutPreset(prefs)).toBe("web-safe");
     expect(primaryChord("close-tab", prefs)).toBe("⌥⌘W");
     expect(primaryChord("new-agent", prefs)).toBe("⌥⌘T");
+    expect(primaryChord("go-companion", prefs)).toBe("⌥⌘0");
 
     prefs = applyShortcutPreset(prefs, "vscode");
     expect(detectShortcutPreset(prefs)).toBe("vscode");

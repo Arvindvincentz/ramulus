@@ -256,32 +256,45 @@ export function buildQuickEntryHtml(options: {
      while a calibrated translucent palette wash + soft directional sheen let macOS's native rounded bezel
      and glass refraction shine continuously around every corner with zero sharp text bleed-through. */
   :root[data-native-vibrancy="true"]:not([data-glass="off"]) {
-    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 30%), transparent);
+    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 48%), transparent);
     --surface-sheen:
-      radial-gradient(120% 85% at 50% 0%, rgba(255, 255, 255, calc(0.24 + var(--glass-curve) * 0.24)) 0%, transparent 56%),
+      radial-gradient(
+        120% 110% at 50% -22%,
+        rgba(255, 255, 255, calc(0.2 + var(--glass-curve) * 0.24)) 0%,
+        transparent 58%
+      ),
       linear-gradient(
-        166deg,
-        rgba(255, 255, 255, calc(0.14 + var(--glass-curve) * 0.2)) 0%,
-        transparent 48%,
-        rgba(22, 35, 43, calc(var(--glass-curve) * 0.04)) 100%
+        180deg,
+        rgba(255, 255, 255, calc(0.1 + var(--glass-curve) * 0.1)) 0%,
+        rgba(255, 255, 255, calc(var(--glass-curve) * 0.025)) 40%,
+        rgba(22, 35, 43, calc(var(--glass-curve) * 0.045)) 100%
       );
     --seg-bg: color-mix(in srgb, var(--p-text) 6%, transparent);
-    --seg-active-bg: color-mix(in srgb, var(--p-raised) 84%, transparent);
-    --pill-bg: color-mix(in srgb, var(--p-raised) 48%, transparent);
+    --seg-active-bg: color-mix(in srgb, var(--p-raised) 68%, transparent);
+    --pill-bg: color-mix(in srgb, var(--p-raised) 34%, transparent);
   }
   :root[data-native-vibrancy="true"][data-appearance="dark"]:not([data-glass="off"]) {
-    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 36%), transparent);
+    --surface-bg: color-mix(in srgb, var(--p-surface) calc(100% - var(--glass-curve) * 54%), transparent);
     --surface-sheen:
-      radial-gradient(120% 85% at 50% 0%, rgba(255, 255, 255, calc(0.055 + var(--glass-curve) * 0.06)) 0%, transparent 54%),
+      radial-gradient(
+        120% 110% at 50% -20%,
+        rgba(255, 255, 255, calc(0.045 + var(--glass-curve) * 0.085)) 0%,
+        transparent 56%
+      ),
+      radial-gradient(
+        95% 120% at 12% 104%,
+        rgba(82, 132, 188, calc(0.025 + var(--glass-curve) * 0.06)) 0%,
+        transparent 70%
+      ),
       linear-gradient(
-        166deg,
-        rgba(255, 255, 255, calc(0.03 + var(--glass-curve) * 0.045)) 0%,
-        transparent 44%,
-        rgba(0, 0, 0, calc(var(--glass-curve) * 0.18)) 100%
+        180deg,
+        rgba(255, 255, 255, calc(0.035 + var(--glass-curve) * 0.04)) 0%,
+        rgba(255, 255, 255, calc(var(--glass-curve) * 0.012)) 38%,
+        rgba(0, 0, 0, calc(var(--glass-curve) * 0.12)) 100%
       );
     --seg-bg: rgba(0, 0, 0, 0.28);
-    --seg-active-bg: color-mix(in srgb, var(--p-raised) 82%, transparent);
-    --pill-bg: rgba(255, 255, 255, 0.055);
+    --seg-active-bg: color-mix(in srgb, var(--p-raised) 56%, transparent);
+    --pill-bg: rgba(255, 255, 255, 0.045);
   }
 
   @media (prefers-reduced-transparency: reduce) {
@@ -338,10 +351,27 @@ export function buildQuickEntryHtml(options: {
     background: var(--surface-sheen), var(--surface-bg);
     padding: 16px 16px 13px;
     -webkit-app-region: drag;
+    -webkit-backdrop-filter: blur(22px) saturate(145%);
+    backdrop-filter: blur(22px) saturate(145%);
     box-shadow:
       inset 0 1px 0 var(--rim),
       inset 0 -1px 0 var(--rim-bottom),
       inset 0 0 0 1px var(--edge);
+  }
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(118deg, rgba(255, 255, 255, 0.11) 0%, transparent 19%, transparent 78%, rgba(255, 255, 255, 0.025) 100%),
+      radial-gradient(70% 60% at 50% 0%, rgba(255, 255, 255, 0.08), transparent 72%);
+    opacity: calc(0.35 + var(--glass-curve) * 0.65);
+    mix-blend-mode: screen;
+  }
+  .card > * {
+    position: relative;
+    z-index: 1;
   }
   :root[data-floating="true"] .card {
     border-radius: var(--radius-dialog);
@@ -356,6 +386,14 @@ export function buildQuickEntryHtml(options: {
     border-radius: 0;
     border: none;
     box-shadow: inset 0 1px 0 var(--rim), inset 0 -1px 0 var(--rim-bottom);
+  }
+  :root[data-native-vibrancy="true"] .card::after {
+    content: "";
+    position: absolute;
+    inset: 1px;
+    pointer-events: none;
+    border: 1px solid color-mix(in srgb, white 12%, transparent);
+    opacity: calc(0.35 + var(--glass-curve) * 0.45);
   }
 
   .input-row {

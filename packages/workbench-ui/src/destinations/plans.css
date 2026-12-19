@@ -80,6 +80,10 @@
   max-width: 40%;
 }
 
+.plans-page .plans-schedule-trail {
+  gap: 10px;
+}
+
 .plans-page .empty-note {
   margin: 0;
 }

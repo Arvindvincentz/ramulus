@@ -2222,48 +2222,185 @@
 
 /* ── Host Browser Handoff Banner & Remote Snapshot Preview ─ */
 .wbb-handoff-banner {
-  display: flex;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 12px;
+  padding: 10px 14px;
   margin: 0 10px 8px;
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--warn) 12%, var(--raised));
-  border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
+  border-radius: var(--radius-card);
+  background:
+    radial-gradient(circle at 0% 50%, color-mix(in oklab, var(--warn) 13%, transparent), transparent 34%),
+    linear-gradient(135deg, color-mix(in oklab, var(--raised) 92%, var(--warn)), var(--raised));
+  border: 1px solid color-mix(in oklab, var(--warn) 30%, var(--glass-border));
   color: var(--text);
   font-size: var(--text-caption);
-  flex-wrap: wrap;
+  box-shadow:
+    var(--elevation-raised),
+    inset 0 1px 0 var(--glass-highlight);
+  animation: wbb-handoff-enter 380ms var(--ease-spring) both;
 }
 
-.wbb-handoff-banner > .i {
+.wbb-handoff-banner::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: "";
+  background: linear-gradient(
+    105deg,
+    transparent 12%,
+    color-mix(in oklab, var(--warn) 13%, transparent) 50%,
+    transparent 86%
+  );
+  opacity: 0.55;
+  transform: translateX(-62%);
+  animation: wbb-handoff-sheen 1.4s var(--ease-standard) 180ms both;
+  pointer-events: none;
+}
+
+@keyframes wbb-handoff-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.985);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes wbb-handoff-sheen {
+  to {
+    transform: translateX(62%);
+  }
+}
+
+.wbb-handoff-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-round);
   color: var(--warn);
+  background: color-mix(in oklab, var(--warn) 13%, transparent);
+  border: 1px solid color-mix(in oklab, var(--warn) 26%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 12%, transparent);
   flex: none;
 }
 
 .wbb-handoff-copy {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex: 1 1 160px;
+  display: grid;
+  gap: 3px;
+  align-content: center;
   min-width: 0;
-  flex-wrap: wrap;
 }
 
 .wbb-handoff-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-weight: 600;
+  line-height: 1.2;
+}
+
+.wbb-handoff-copy strong::before {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  content: "";
+  background: var(--warn);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--warn) 12%, transparent);
+  animation: wbb-handoff-pulse 2.4s var(--ease-standard) infinite;
 }
 
 .wbb-handoff-copy span {
   color: var(--secondary);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
 }
 
 .wbb-handoff-acts {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 8px;
   flex: none;
+}
+
+.wbb-handoff-acts .btn {
+  min-height: 34px;
+  padding-inline: 13px;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-spring),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+
+.wbb-handoff-acts .btn.primary {
+  box-shadow: 0 5px 16px color-mix(in oklab, var(--button) 18%, transparent);
+}
+
+.wbb-handoff-acts .btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.97);
+}
+
+.wbb-handoff-acts .btn:disabled {
+  opacity: 0.62;
+}
+
+@keyframes wbb-handoff-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@media (max-width: 680px) {
+  .wbb-handoff-banner {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+    margin-inline: 6px;
+    padding: 10px;
+  }
+
+  .wbb-handoff-copy span {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .wbb-handoff-acts {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .wbb-handoff-acts .btn {
+    flex: 1;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wbb-handoff-banner,
+  .wbb-handoff-banner::before,
+  .wbb-handoff-copy strong::before {
+    animation: none;
+  }
 }
 
 .wbb-passkeys {
