@@ -64,6 +64,7 @@ function companionLocalMsg(key: MessageKey): string {
 
 import type { OpenBesideOption } from "../shell/api.ts";
 import { useShell, useTabHidden } from "../shell/context.ts";
+import { paneOfKey } from "../state/layout.ts";
 import { type CompanionViewId, useUi } from "../state/ui-store.ts";
 import { openWorkspaceFile } from "../workbench/model/file-navigation.ts";
 import { mediaUrlPool } from "../workbench/rich/media-pool.ts";
@@ -2351,7 +2352,10 @@ export function useCompanionActions() {
       if (companionPeekRunId) {
         const targetCompanionId = resolveActiveCompanionId(companionId);
         if (targetCompanionId) {
-          api.openTab(companionTurnKey(targetCompanionId, companionPeekRunId), { dest: "companion", beside: true });
+          const key = companionTurnKey(targetCompanionId, companionPeekRunId);
+          // A progress tab may already be behind the chat in this pane.
+          const existing = paneOfKey(api.group(api.ui.getState(), "companion"), key);
+          api.openTab(key, { dest: "companion", beside: !existing });
         }
       }
     },

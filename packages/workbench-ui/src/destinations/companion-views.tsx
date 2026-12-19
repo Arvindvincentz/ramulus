@@ -4,12 +4,11 @@
 
 import { binaryFilePreview, type CompanionRef } from "@ramulus/core";
 import { useMemo, useState } from "react";
-import { CompanionActivityLabel, turnActivityItems } from "../companion/CompanionActivityLabel.tsx";
+import { CompanionActivityLabel } from "../companion/CompanionActivityLabel.tsx";
 import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
 import { useCompanionPhase } from "../companion/companion-ref.ts";
 import { resolveCompanionDisplayStatus } from "../companion/display-status.ts";
 import {
-  COMPANION_EMPTY_KEY,
   companionIdOfTabKey,
   companionTurnTarget,
   isBorrowedWorkbenchTabKey,
@@ -248,12 +247,16 @@ export function NewCompanionAction() {
 }
 
 export function CompanionCrumb({ tabKey }: { tabKey: string | null }) {
+  // Talk owns its identity in the pane. Other destinations still need a link back to it.
+  if (!tabKey || keyType(tabKey) === "companion-talk" || keyType(tabKey) === "companion-empty") return null;
+  return <CompanionDetailCrumb tabKey={tabKey} />;
+}
+
+function CompanionDetailCrumb({ tabKey }: { tabKey: string }) {
   const api = useShell();
   const t = useT();
-  const type = tabKey ? keyType(tabKey) : "";
-  const tabCompanionId = tabKey ? companionIdOfTabKey(tabKey) : null;
-  const info = useCompanionTabInfo(tabKey ?? COMPANION_EMPTY_KEY);
-  const { companion } = useActiveCompanion(tabCompanionId);
+  const info = useCompanionTabInfo(tabKey);
+  const { companion } = useActiveCompanion(companionIdOfTabKey(tabKey));
   const companionId = companion?.companionId ?? null;
   const effectivePhase = useCompanionPhase(companionId);
   const quiet = useCompanionSlice(companionId, (s) =>
@@ -267,7 +270,6 @@ export function CompanionCrumb({ tabKey }: { tabKey: string | null }) {
   }
 
   const status = resolveCompanionDisplayStatus(companion, { phase: effectivePhase, quiet, pendingPermissions });
-  const isTalkTab = !tabKey || type === "companion-talk" || type === "companion-empty";
 
   return (
     <>
@@ -275,12 +277,8 @@ export function CompanionCrumb({ tabKey }: { tabKey: string | null }) {
         type="button"
         className="crumb-with-av companion-crumb-companion"
         data-companion-space={companion.companionId}
-        aria-haspopup={isTalkTab && effectivePhase ? "menu" : undefined}
-        onClick={(e) => {
-          if (isTalkTab && effectivePhase) api.overlays.menu(e.currentTarget, turnActivityItems(api, effectivePhase));
-          else openCompanionViewTab(api, "talk", { companionId: companion.companionId });
-        }}
-        data-tip={t(isTalkTab && effectivePhase ? "companion.turn.detail" : "companion.view.talk")}
+        onClick={() => openCompanionViewTab(api, "talk", { companionId: companion.companionId })}
+        data-tip={t("companion.view.talk")}
       >
         <CompanionAvatar
           companionId={companion.companionId}
@@ -290,13 +288,9 @@ export function CompanionCrumb({ tabKey }: { tabKey: string | null }) {
         />
         <CompanionActivityLabel name={companion.name} status={status} phase={effectivePhase} />
       </button>
-      {!isTalkTab ? (
-        <>
-          <span className="sep">/</span>
-          <span className="cur">{info.title}</span>
-          {info.badge ? <span className="tag companion-crumb-host">{info.badge}</span> : null}
-        </>
-      ) : null}
+      <span className="sep">/</span>
+      <span className="cur">{info.title}</span>
+      {info.badge ? <span className="tag companion-crumb-host">{info.badge}</span> : null}
     </>
   );
 }

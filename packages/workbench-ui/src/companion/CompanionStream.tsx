@@ -93,7 +93,7 @@ import { resolveCompanionBubbleTone } from "./companion-bubble-tone.ts";
 import { buildCompanionFailureView, extractRawErrorFromNotice } from "./companion-failure.ts";
 import { useLiveCompanionPose } from "./companion-motion.ts";
 import { buildQuoteExcerpt, type CompanionReplyQuote, parseQuotedMessage } from "./companion-reply-quote.ts";
-import { formatShortDuration } from "./display-status.ts";
+import { formatShortDuration, turnActionKey } from "./display-status.ts";
 import { openCompanionMessageRef } from "./open-ref.ts";
 import {
   useCompanionActions,
@@ -770,6 +770,16 @@ type VirtualStreamItem =
       groupNext: boolean;
     };
 
+function StreamDots() {
+  return (
+    <span className="companion-stream-dots" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}
+
 export interface CompanionStreamProps {
   hostId: string | null;
   companion: CompanionSummary;
@@ -792,8 +802,10 @@ export interface CompanionStreamProps {
   reload: (forceTail?: boolean) => Promise<void>;
   scrollAnchorSeq: number | null;
   setScrollAnchorSeq: (seq: number | null) => void;
-  activity?: "replying" | "pending" | null;
-  /** The phone header owns the portrait and progress for this Talk surface. */
+  activity?: "thinking" | "running" | "pending" | null;
+  /** Plain public milestone for the current reply only. */
+  progress?: string;
+  /** The phone header owns the portrait for this Talk surface. */
   mobileHeader?: boolean;
   outbox: readonly CompanionOutboxItem[];
   disconnectNoticeVisible: boolean;
@@ -842,6 +854,7 @@ export const CompanionStream = memo(function CompanionStream({
   scrollAnchorSeq,
   setScrollAnchorSeq,
   activity,
+  progress,
   mobileHeader = false,
   outbox,
   disconnectNoticeVisible,
@@ -1842,7 +1855,7 @@ export const CompanionStream = memo(function CompanionStream({
       if (msg.turnId) {
         menuItems.push({ sep: true });
         menuItems.push({
-          label: t("companion.turn.detail"),
+          label: t(turnActionKey(linkedTurn?.status)),
           icon: "inspect",
           run: () => peekRun(msg.turnId, companion.companionId),
         });
@@ -1893,6 +1906,7 @@ export const CompanionStream = memo(function CompanionStream({
     setRevealedTouchId((cur) => (cur === messageId ? null : messageId));
   }, []);
 
+  const replyPose = activity === "thinking" || activity === "running" ? activity : null;
   const trimmedGreeting = greeting?.trim() ?? "";
   const openingGreeting =
     trimmedGreeting &&
@@ -2019,15 +2033,7 @@ export const CompanionStream = memo(function CompanionStream({
                   aria-busy={loadingOlder || undefined}
                   onClick={() => void triggerLoadOlder(true)}
                 >
-                  {showOlderLoading ? (
-                    <span className="companion-stream-pager-dots" aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
-                    </span>
-                  ) : (
-                    <Icon name="arrowUp" cls="xs" />
-                  )}
+                  {showOlderLoading ? <StreamDots /> : <Icon name="arrowUp" cls="xs" />}
                   <span>{showOlderLoading ? t("conv.loading") : t("companion.stream.loadOlder")}</span>
                 </button>
               </div>
@@ -2178,15 +2184,7 @@ export const CompanionStream = memo(function CompanionStream({
                   aria-busy={loadingNewer || undefined}
                   onClick={() => void triggerLoadNewer(true)}
                 >
-                  {showNewerLoading ? (
-                    <span className="companion-stream-pager-dots" aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
-                    </span>
-                  ) : (
-                    <Icon name="arrowDown" cls="xs" />
-                  )}
+                  {showNewerLoading ? <StreamDots /> : <Icon name="arrowDown" cls="xs" />}
                   <span>{showNewerLoading ? t("conv.loading") : t("companion.stream.loadNewer")}</span>
                 </button>
               </div>
@@ -2270,6 +2268,21 @@ export const CompanionStream = memo(function CompanionStream({
             </div>
           ) : null}
 
+          {replyPose && !tabHidden && !hasNewer && !disconnectNoticeVisible && permissions.length === 0 ? (
+            <div className="companion-reply-status" role="status" aria-atomic="true">
+              <div className="companion-typing-bubble">
+                <StreamDots />
+                {progress ? (
+                  <span>{progress}</span>
+                ) : (
+                  <span className="sr-only">
+                    {t(replyPose === "thinking" ? "companion.phase.thinking" : "companion.phase.working")}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : null}
+
           {permissions.length > 0 && onAnswerPermission ? (
             <div className="companion-perm-stack" aria-live="polite">
               {permissions.map((perm) => (
@@ -2287,7 +2300,7 @@ export const CompanionStream = memo(function CompanionStream({
 
       <JumpToLatest
         visible={!atBottom || hasNewer}
-        executing={!tabHidden && activity === "replying"}
+        executing={!tabHidden && !!replyPose}
         attention={permissions.length > 0}
         unseen={unseenCount}
         onJump={() => jumpToLatest(true)}
@@ -2446,12 +2459,15 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
     isRefsOpen || msg.refs.length <= VISIBLE_REF_LIMIT ? msg.refs : msg.refs.slice(0, VISIBLE_REF_LIMIT);
   const hiddenRefCount = Math.max(0, msg.refs.length - visibleRefs.length);
 
+  const traceAction = t(turnActionKey(linkedTurn?.status));
   const traceSummaryParts: string[] = [];
   if (msg.execSummary?.toolCount) {
     traceSummaryParts.push(t("companion.exec.tools", { n: msg.execSummary.toolCount }));
   }
   const dur = msg.execSummary ? formatShortDuration(msg.execSummary.durationMs) : "";
   if (dur) traceSummaryParts.push(dur);
+  const traceSummary = traceSummaryParts.join(" · ");
+  const traceLabel = traceSummary ? `${traceAction} · ${traceSummary}` : traceAction;
 
   const parsedQuote = parseQuotedMessage(msg.text);
   const msgBodyText = parsedQuote.body;
@@ -2686,7 +2702,7 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
               <span className="companion-msg-time">{formatShortTime(msg.createdAt, locale)}</span>
               {msg.turnId ? (
                 <button type="button" className="companion-msg-system-link" onClick={() => onPeekRun(msg.turnId)}>
-                  <span>{t("companion.turn.detail")}</span>
+                  <span>{traceAction}</span>
                   <Icon name="chev" cls="xs" />
                 </button>
               ) : null}
@@ -2801,10 +2817,14 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
                     ) : null}
                   </div>
                   {msg.turnId ? (
-                    <button type="button" className="companion-msg-trace-btn" onClick={() => onPeekRun(msg.turnId)}>
-                      <span className="ell">
-                        {traceSummaryParts.length > 0 ? traceSummaryParts.join(" · ") : t("companion.turn.detail")}
-                      </span>
+                    <button
+                      type="button"
+                      className="companion-msg-trace-btn"
+                      aria-label={traceLabel}
+                      data-tip={traceAction}
+                      onClick={() => onPeekRun(msg.turnId)}
+                    >
+                      <span className="ell">{traceSummary || traceAction}</span>
                       <Icon name="chev" cls="xs" />
                     </button>
                   ) : null}
@@ -2898,11 +2918,10 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
                   <button
                     type="button"
                     className="companion-msg-foot-btn is-trace"
+                    aria-label={traceLabel}
                     onClick={() => onPeekRun(msg.turnId)}
                   >
-                    <span>
-                      {traceSummaryParts.length > 0 ? traceSummaryParts.join(" · ") : t("companion.turn.detail")}
-                    </span>
+                    <span>{traceSummary || traceAction}</span>
                     <Icon name="chev" cls="xs" />
                   </button>
                 ) : null}
