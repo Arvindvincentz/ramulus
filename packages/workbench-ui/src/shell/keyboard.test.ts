@@ -429,6 +429,72 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
     expect(computeScrollShiftPx(392, 627, 0, true, 270, true)).toBe(152.5);
   });
 
+  it("skips per-frame thread clip work on solid H5 tablet stages", () => {
+    const app = document.body.appendChild(document.createElement("div"));
+    app.className = "app";
+    app.dataset.tier = "medium-dock";
+    app.innerHTML = `
+      <main class="stage">
+        <div data-stage-scope="wb" data-stage-active="true">
+          <div class="conv">
+            <div class="scroll-stage"><div class="scroll" data-pin="latest"><div class="col"></div></div></div>
+            <div class="dock"><div class="dock-in"><div class="composer"></div></div></div>
+          </div>
+        </div>
+      </main>
+    `;
+    const dock = app.querySelector<HTMLElement>(".dock")!;
+    const scrollStage = app.querySelector<HTMLElement>(".scroll-stage")!;
+    vi.spyOn(dock, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 700, 820, 80));
+
+    const controller = createKeyboardMotionController({ getAppEl: () => app, commitLayout: () => {} });
+    const base: KeyboardState = {
+      ...getKeyboardState(),
+      inset: 0,
+      rawHeight: 0,
+      targetHeight: null,
+      open: false,
+      phase: "closed",
+      durationMs: 0,
+      viewportDurationMs: 0,
+      viewportHeight: 800,
+      stableHeight: 800,
+    };
+    try {
+      delete document.documentElement.dataset.backdropActive;
+      controller.apply(base, 1, true, false);
+      controller.apply(
+        { ...base, inset: 300, rawHeight: 300, open: true, phase: "opening", viewportHeight: 500 },
+        1,
+        true,
+        true,
+      );
+      expect(scrollStage.style.clipPath).toBe("");
+
+      controller.apply(base, 1, false, false);
+      controller.apply(
+        { ...base, inset: 300, rawHeight: 300, open: true, phase: "opening", viewportHeight: 500 },
+        1,
+        false,
+        true,
+      );
+      expect(scrollStage.style.clipPath).toBe("");
+
+      document.documentElement.dataset.backdropActive = "true";
+      controller.apply(base, 1, true, false);
+      controller.apply(
+        { ...base, inset: 300, rawHeight: 300, open: true, phase: "opening", viewportHeight: 500 },
+        1,
+        true,
+        true,
+      );
+      expect(scrollStage.style.clipPath).toContain("inset");
+    } finally {
+      controller.dispose();
+      delete document.documentElement.dataset.backdropActive;
+    }
+  });
+
   it("starts the native phone Talk dock and message clip on the same dismissal frame", () => {
     const app = document.body.appendChild(document.createElement("div"));
     app.dataset.tier = "mobile";

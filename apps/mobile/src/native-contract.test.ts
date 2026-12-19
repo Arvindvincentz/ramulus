@@ -187,6 +187,9 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
     expect(chromePluginJava).toContain("WindowCompat.setDecorFitsSystemWindows(window, false)");
     expect(chromePluginJava).toContain("WindowInsetsAnimationCompat.Callback");
     expect(chromePluginJava).toContain("DISPATCH_MODE_STOP");
+    expect(chromePluginJava).toContain("TABLET_SMALLEST_WIDTH_DP = 600");
+    expect(chromePluginJava).toContain("smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP");
+    expect(chromePluginJava).toContain("authoritative onProgress path");
     expect(chromePluginJava).toContain("pendingApplyImeSeq");
     expect(chromePluginJava).toContain("ANDROID_SHOW_EASING");
     expect(chromePluginJava).toContain("ANDROID_HIDE_EASING");

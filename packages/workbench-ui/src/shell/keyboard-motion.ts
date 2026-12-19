@@ -656,6 +656,24 @@ function scrollShiftFor(s: CapturedSurface, lift: number) {
   return computeScrollShiftPx(s.sh0, s.ch0, s.top0, s.trackScrollGpu, lift, s.centeredContent);
 }
 
+// Solid stages already hide the lifted thread behind the dock's opaque mask and
+// `.scroll-stage { overflow: clip; }`. Updating their clip-path on every IME
+// frame only adds main-thread style and paint work. Ambient backdrops keep the
+// thread transparent, so they still need the moving clip.
+function shouldAnimateDockThreadClip(surface: CapturedSurface): boolean {
+  if (typeof document !== "undefined" && document.documentElement.dataset.backdropActive === "true") return true;
+  if (surface.isMobile) return true;
+  // Conversation/create stages have an opaque dock mask and overflow clipping
+  // on both the native tablet and H5 paths. Keep sidebar footer clips and
+  // other tablet surfaces unchanged because their backdrop can remain visible
+  // below the footer.
+  return !surface.dock.closest(".conv, .companion-talk-stage, .mob-create-stage, .newwrap");
+}
+
+function writeStyleIfChanged(el: HTMLElement, property: "transform" | "clipPath" | "transition", value: string): void {
+  if (el.style[property] !== value) el.style[property] = value;
+}
+
 // ── Strategy B · Overlay Surfaces (Dialogs, BottomSheets, Floating Sheets) ───
 
 type OverlayAnchor = "bottom" | "center" | "top";
@@ -1204,7 +1222,7 @@ export function createKeyboardMotionController({
         );
       }
 
-      if (s.scrollClipEl) {
+      if (s.scrollClipEl && shouldAnimateDockThreadClip(s)) {
         const morph = getActiveDockMorph(s.dock);
         if (morph) morph.handOffClip();
         const startBase = Math.max(0, -startY);
@@ -1306,27 +1324,30 @@ export function createKeyboardMotionController({
       const { lift: travel, trim } = dockTravel(s, cur, kb, loss, fitViewport, zoom);
       const deltaLift = closing ? Math.min(Math.abs(cur.closeDockDeltas[i] ?? 0), travel) : travel;
       const transform = deltaLift > 0 ? `translate3d(0, ${-deltaLift}px, 0)` : "";
-      s.dock.style.transform = transform;
+      writeStyleIfChanged(s.dock, "transform", transform);
       if (s.draft) setDraftTrim(s.draft, trim);
       for (const pill of s.floatingPills) {
-        pill.style.transition = transform ? "none" : "";
-        pill.style.transform = transform;
+        writeStyleIfChanged(pill, "transition", transform ? "none" : "");
+        writeStyleIfChanged(pill, "transform", transform);
       }
-      if (s.scrollClipEl) {
+      if (s.scrollClipEl && shouldAnimateDockThreadClip(s)) {
         const morph = getActiveDockMorph(s.dock);
         if (morph) morph.handOffClip();
         const clip = deltaLift + (morph ? morph.getLiveShift() : 0);
-        s.scrollClipEl.style.clipPath = clip > 0 ? `inset(0px 0px ${clip.toFixed(2)}px 0px)` : "";
+        writeStyleIfChanged(s.scrollClipEl, "clipPath", clip > 0 ? `inset(0px 0px ${clip.toFixed(2)}px 0px)` : "");
       }
       if (s.paneClipEl) {
         const clip = (cur.baseVpH - kb.viewportHeight) / zoom;
-        s.paneClipEl.style.clipPath =
-          clip > 0 ? `inset(0px 0px ${clip.toFixed(2)}px 0px round var(--radius-card))` : "";
+        writeStyleIfChanged(
+          s.paneClipEl,
+          "clipPath",
+          clip > 0 ? `inset(0px 0px ${clip.toFixed(2)}px 0px round var(--radius-card))` : "",
+        );
       }
       if (s.scrollInner && s.trackScrollGpu && stillPinned(s)) {
         const shift = scrollShiftFor(s, deltaLift);
         const scrollShift = closing ? Math.min(Math.abs(cur.closeScrollDeltas[i] ?? 0), shift) : shift;
-        s.scrollInner.style.transform = scrollShift > 0 ? `translate3d(0, ${-scrollShift}px, 0)` : "";
+        writeStyleIfChanged(s.scrollInner, "transform", scrollShift > 0 ? `translate3d(0, ${-scrollShift}px, 0)` : "");
       }
     }
   };
@@ -1465,7 +1486,7 @@ export function createKeyboardMotionController({
         );
       }
 
-      if (s.scrollClipEl && dy < -1) {
+      if (s.scrollClipEl && dy < -1 && shouldAnimateDockThreadClip(s)) {
         const morph = getActiveDockMorph(s.dock);
         if (morph) morph.handOffClip();
         const startBase = Math.abs(dy);
@@ -2281,7 +2302,7 @@ export function createKeyboardMotionController({
                     rev.animations,
                   );
                 }
-                if (s.scrollClipEl && dy < -1) {
+                if (s.scrollClipEl && dy < -1 && shouldAnimateDockThreadClip(s)) {
                   const morph = getActiveDockMorph(s.dock);
                   if (morph) morph.handOffClip();
                   const startBase = Math.abs(dy);

@@ -59,6 +59,7 @@ public class RamulusNativeChromePlugin extends Plugin {
   private static final String ANDROID_HIDE_EASING = "cubic-bezier(0.2, 0, 0, 1)";
   private static final int ANDROID_SHOW_FALLBACK_MS = 260;
   private static final int ANDROID_HIDE_FALLBACK_MS = 220;
+  private static final int TABLET_SMALLEST_WIDTH_DP = 600;
 
   private WindowInsetsAnimationCompat activeImeAnimation;
   private boolean activeImeStreaming = false;
@@ -467,6 +468,8 @@ public class RamulusNativeChromePlugin extends Plugin {
   }
 
   private void installImeAnimationCallback(final View decorView) {
+    final boolean tabletDevice =
+      decorView.getResources().getConfiguration().smallestScreenWidthDp >= TABLET_SMALLEST_WIDTH_DP;
     ViewCompat.setWindowInsetsAnimationCallback(
       decorView,
       new WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_STOP) {
@@ -507,8 +510,12 @@ public class RamulusNativeChromePlugin extends Plugin {
             // and authoritative target height (eliminating 120Hz evaluateJavascript IPC beat-frequency stutter).
             // Fall back to subpixel direct-fast-path onProgress streaming for interactive drags (rawDur <= 0) or
             // OEM ROMs that omit targetPx on frame 0.
+            // A tablet's IME animation is often driven by an OEM surface at a different refresh rate than the
+            // WebView. Keep tablets on the authoritative onProgress path so the composer follows the real frame
+            // instead of racing a guessed WebView WAAPI curve. Phones retain the single-IPC compositor path.
             boolean canDriveCompositorWaapi =
-              Build.VERSION.SDK_INT < Build.VERSION_CODES.R || ((!targetVisible || targetPx > 0) && rawDur > 0);
+              Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+              (!tabletDevice && ((!targetVisible || targetPx > 0) && rawDur > 0));
             if (canDriveCompositorWaapi) {
               activeImeStreaming = false;
               int fallbackMs = "closing".equals(phase) ? ANDROID_HIDE_FALLBACK_MS : ANDROID_SHOW_FALLBACK_MS;
