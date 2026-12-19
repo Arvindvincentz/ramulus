@@ -3221,7 +3221,7 @@ button.compact-pill:active {
 }
 .card.ask {
   border-color: color-mix(in oklab, var(--status-attention) 28%, var(--border));
-  background: color-mix(in oklab, var(--status-attention) 3.2%, var(--raised));
+  background: color-mix(in oklab, var(--status-attention) 3.2%, var(--stage-card));
 }
 .card.ask[data-fresh="true"] {
   animation:
@@ -3233,11 +3233,11 @@ button.compact-pill:active {
 }
 @keyframes ask-arrive-tint {
   0% {
-    background: color-mix(in oklab, var(--status-attention) 7.5%, var(--raised));
+    background: color-mix(in oklab, var(--status-attention) 7.5%, var(--stage-card));
     border-color: color-mix(in oklab, var(--status-attention) 48%, var(--border));
   }
   100% {
-    background: color-mix(in oklab, var(--status-attention) 3.2%, var(--raised));
+    background: color-mix(in oklab, var(--status-attention) 3.2%, var(--stage-card));
     border-color: color-mix(in oklab, var(--status-attention) 28%, var(--border));
   }
 }
@@ -3251,7 +3251,7 @@ button.compact-pill:active {
   border-color: color-mix(in oklab, var(--err-tone) 28%, var(--border));
   background:
     radial-gradient(85% 110% at 0% 0%, color-mix(in oklab, var(--err-tone) 7.5%, transparent), transparent 66%),
-    var(--raised);
+    var(--stage-card);
 }
 .card.fail.is-attention {
   --err-tone: var(--status-attention);
@@ -3264,7 +3264,7 @@ button.compact-pill:active {
   border-color: color-mix(in oklab, var(--status-attention) 30%, var(--border));
   background:
     radial-gradient(85% 110% at 0% 0%, color-mix(in oklab, var(--status-attention) 8%, transparent), transparent 66%),
-    var(--raised);
+    var(--stage-card);
 }
 .card.fail h5 .i {
   color: var(--status-error);
@@ -3278,7 +3278,7 @@ button.compact-pill:active {
   border-color: color-mix(in oklab, var(--status-accepted) 30%, var(--border));
   background:
     radial-gradient(85% 110% at 0% 0%, color-mix(in oklab, var(--status-accepted) 8.5%, transparent), transparent 66%),
-    var(--raised);
+    var(--stage-card);
 }
 .card.recovered h5 .i {
   color: var(--status-accepted);
@@ -5032,7 +5032,7 @@ section[data-activity] {
 
 /* Align the queue with the top edge of the composer without painting underneath it. */
 .queue-strip {
-  --queue-bg: color-mix(in oklab, var(--sidebar) 46%, var(--raised));
+  --queue-bg: color-mix(in oklab, var(--sidebar) 46%, var(--stage-card));
   container-type: inline-size;
   container-name: queue;
   position: relative;
@@ -5056,7 +5056,7 @@ section[data-activity] {
   margin: 0 22px;
 }
 :root[data-appearance="dark"] .queue-strip {
-  --queue-bg: color-mix(in oklab, var(--text) 3.5%, var(--raised));
+  --queue-bg: color-mix(in oklab, var(--text) 3.5%, var(--stage-card));
   border-color: color-mix(in oklab, var(--border) 92%, transparent);
 }
 .queue-dock[data-held="true"] {

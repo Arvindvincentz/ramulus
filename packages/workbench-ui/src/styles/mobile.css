@@ -213,14 +213,14 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  background: color-mix(in srgb, var(--sidebar) 48%, var(--stage-fill));
+  background: var(--pane-header-muted);
   border-bottom: 1px solid var(--hairline);
   -webkit-user-select: none;
   user-select: none;
 }
 
 .mob-pane-bar[data-focus="true"] {
-  background: color-mix(in oklab, var(--focus) 7%, var(--stage-fill));
+  background: color-mix(in oklab, var(--focus) 7%, transparent);
 }
 
 .mob-pane-title {

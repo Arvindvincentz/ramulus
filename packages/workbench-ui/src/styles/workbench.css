@@ -2419,13 +2419,13 @@
   border-color: color-mix(in oklab, var(--approval-tone) 30%, var(--border));
   background:
     radial-gradient(85% 110% at 0% 0%, color-mix(in oklab, var(--approval-tone) 8%, transparent), transparent 66%),
-    var(--raised);
+    var(--stage-card);
 }
 :root[data-appearance="dark"] .card.ask.approval-card {
   border-color: color-mix(in oklab, var(--approval-tone) 34%, var(--border));
   background:
     radial-gradient(85% 110% at 0% 0%, color-mix(in oklab, var(--approval-tone) 7%, transparent), transparent 66%),
-    var(--raised);
+    var(--stage-card);
 }
 .card.ask.approval-card[data-risk="read"] {
   --approval-tone: var(--status-accepted);

@@ -2938,7 +2938,7 @@ img.wm {
     var(--stage-shadow);
 }
 .grp[data-multi="true"] .pane[data-focus="false"] > .tabs {
-  background: color-mix(in oklab, var(--sidebar) 62%, var(--stage-fill));
+  background: var(--pane-header-muted);
 }
 .grp[data-multi="true"] .pane[data-focus="false"] > .tabs > .strip {
   opacity: 0.84;
@@ -2957,8 +2957,8 @@ img.wm {
   gap: var(--space-2);
   min-height: var(--workspace-header-height);
   padding: var(--space-1) var(--space-2);
-  background: color-mix(in srgb, var(--sidebar) 45%, var(--stage-fill));
-  border-bottom: 1px solid var(--border);
+  background: var(--pane-header);
+  border-bottom: 1px solid var(--hairline);
   flex: none;
   contain: style;
   transition: background var(--motion-feedback) var(--ease-standard);
@@ -2968,7 +2968,6 @@ img.wm {
    deducts the gap+border already spent above it */
 .grp:not([data-multi="true"]) .tabs {
   background: transparent;
-  border-bottom-color: var(--hairline);
 }
 .grp[data-multi="true"] .tabs {
   min-height: calc(var(--workspace-header-height) - var(--pane-gap) - 1px);
@@ -3083,9 +3082,7 @@ img.wm {
   background: var(--tab-bg);
   color: var(--selection-text);
   font-weight: 500;
-  box-shadow:
-    0 1px 2px color-mix(in oklab, var(--text) 5%, transparent),
-    inset 0 1px 0 var(--glass-pill-rim);
+  box-shadow: var(--glass-lens-shadow);
 }
 .tabs .strip[data-rows="1"] > .tab:not(:last-child)::after {
   content: "";

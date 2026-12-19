@@ -1129,11 +1129,6 @@ button.pill:active:not(:disabled) {
   transform: scale(0.96);
 }
 
-:root[data-appearance="dark"] .seg button:is([aria-pressed="true"], [aria-selected="true"], .on),
-:root[data-appearance="dark"] .src-seg button[aria-checked="true"] {
-  background: color-mix(in srgb, var(--text) 11%, var(--raised));
-}
-
 .tab .x {
   transition:
     opacity var(--motion-feedback) var(--ease-standard),

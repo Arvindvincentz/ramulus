@@ -1165,7 +1165,7 @@
   width: min(var(--reading-width), calc(100% - 24px));
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-border);
-  background: var(--glass-pill-bg);
+  background: color-mix(in srgb, var(--raised) 70%, var(--glass-pill-bg));
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-pill-shadow);

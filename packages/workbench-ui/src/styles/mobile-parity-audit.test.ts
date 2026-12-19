@@ -141,6 +141,33 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     for (const css of [tray, mobile]) expect(css).not.toMatch(/\.new-composer-tray\s*\{[^}]*margin-top:\s*-/);
   });
 
+  it("uses one palette preview for the account swatches and Settings in either appearance", () => {
+    expect(baseCss).toMatch(/\.dots button\s*\{[^}]*background: var\(--tp-ac,/);
+    for (const palette of BOOT_PALETTES) {
+      const swatch = `.dots button[data-tv="${palette}"]`;
+      for (const prefix of ["", ':root[data-appearance="dark"] ']) {
+        const rule = palettesCss.split(`\n${prefix}${swatch},`)[1]?.split("}")[0];
+        expect(rule).toContain(`.theme-prev[data-tv="${palette}"]`);
+        const appearance = prefix ? "dark" : "light";
+        const variant = palettesCss
+          .split(`:root[data-theme="${palette}"][data-appearance="${appearance}"] {`)[1]
+          ?.split("}")[0];
+        const button = /--button: (#[\da-f]+);/i.exec(variant ?? "")?.[1];
+        expect(rule).toContain(`--tp-ac: ${button};`);
+      }
+    }
+  });
+
+  it("keeps the stage visible through split headers on desktop and phone", () => {
+    const shell = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
+    const mobile = readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8");
+    expect(shell).toMatch(/\.tabs\s*\{[^}]*background: var\(--pane-header\)/);
+    expect(mobile).toMatch(/\.mob-pane-bar\s*\{[^}]*background: var\(--pane-header-muted\)/);
+    for (const css of [shell, mobile]) {
+      expect(css).not.toMatch(/(?:\.tabs|\.mob-pane-bar)[^{]*\{[^}]*background:[^;]*var\(--stage-fill\)/);
+    }
+  });
+
   it("tints only message backgrounds and preserves both Companion bubble colors", () => {
     const thread = readFileSync(resolve(STYLES_DIR, "thread.css"), "utf8");
     const companion = readFileSync(resolve(SRC_ROOT, "companion/companion-stream.css"), "utf8");
