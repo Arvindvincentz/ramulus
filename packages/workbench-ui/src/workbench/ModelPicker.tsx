@@ -105,6 +105,31 @@ export function modelDisplayName(m: ModelOption | undefined, fallbackId: string 
   return m.label || m.resolvedModel || m.id;
 }
 
+/** The composer and the read-only session preview share the catalog spelling and intensity color. */
+export function modelEffortBadge(t: ReturnType<typeof useT>, m: ModelOption | undefined, effort: string | null) {
+  const efforts = m?.efforts ?? [];
+  const displayEffort = matchCatalogEffort(efforts, effort) ?? effort;
+  const effortIdx = displayEffort ? Math.max(0, efforts.indexOf(displayEffort)) : 0;
+  const eff = displayEffort ? effortLabel(t, displayEffort) : "";
+  const effCompact = displayEffort && eff ? effortCompactLabel(eff, displayEffort) : "";
+  const effShort = effCompact && effCompact !== eff ? effCompact : undefined;
+  const tier: EffortTier | null = displayEffort
+    ? resolveEffortTier(displayEffort, effortIdx, Math.max(1, efforts.length))
+    : null;
+  return {
+    label: eff,
+    tier,
+    badge: eff ? (
+      <span className="ef" data-tier={tier ?? undefined} data-short={effShort}>
+        <span className="ef-dot" aria-hidden="true" />
+        <span className="ef-txt" aria-live="polite">
+          {eff}
+        </span>
+      </span>
+    ) : null,
+  };
+}
+
 function modelSubId(m: ModelOption, displayName: string): string {
   if (m.resolvedModel && m.resolvedModel !== m.id) return `${m.id} · ${m.resolvedModel}`;
   return m.id !== displayName ? m.id : "";
@@ -138,15 +163,7 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
     p.modelId,
     t(p.loading || p.exec.readiness.status === "probing" ? "agents.store.probing" : "model.defaultBadge"),
   );
-  const efforts = m?.efforts ?? [];
-  const displayEffort = matchCatalogEffort(efforts, p.effort) ?? p.effort;
-  const effortIdx = displayEffort ? Math.max(0, efforts.indexOf(displayEffort)) : 0;
-  const eff = displayEffort ? effortLabel(t, displayEffort) : "";
-  const effCompact = displayEffort && eff ? effortCompactLabel(eff, displayEffort) : "";
-  const effShort = effCompact && effCompact !== eff ? effCompact : undefined;
-  const tier: EffortTier | null = displayEffort
-    ? resolveEffortTier(displayEffort, effortIdx, Math.max(1, efforts.length))
-    : null;
+  const { label: eff, tier, badge } = modelEffortBadge(t, m, p.effort);
   const fastActive = p.fast !== undefined && modelSupportsFast(p.exec, m) && p.fast;
   const tip = eff
     ? t(fastActive ? "model.tipFast" : "model.tip", { model: label, effort: eff, src: p.exec.name })
@@ -188,14 +205,7 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
           <Icon name="bolt" cls="xs" />
         </span>
       ) : null}
-      {eff ? (
-        <span className="ef" data-tier={tier ?? undefined} data-short={effShort}>
-          <span className="ef-dot" aria-hidden="true" />
-          <span className="ef-txt" aria-live="polite">
-            {eff}
-          </span>
-        </span>
-      ) : null}
+      {badge}
       <Icon name="down" cls="xs" />
     </button>
   );

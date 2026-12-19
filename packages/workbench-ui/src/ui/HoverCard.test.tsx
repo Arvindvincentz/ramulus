@@ -444,7 +444,7 @@ describe("Workbench integrated HoverCard cases", () => {
       expect(document.querySelector(".tip-file")).toBeNull();
       fireEvent.pointerOut(link, mouse);
 
-      // 4. Hovering a Sidebar Agent row previews its full title, workspace, and branch.
+      // 4. The session card shows model settings without repeating sidebar ancestry or internal IDs.
       const agentNode = container.querySelector<HTMLElement>('.sb-agent-node[data-flip-key="a-scroll"] > .row');
       expect(agentNode).toBeTruthy();
       if (agentNode) fireEvent.pointerEnter(agentNode, { pointerType: "mouse" });
@@ -455,8 +455,10 @@ describe("Workbench integrated HoverCard cases", () => {
       advance(1);
       const agentCard = document.querySelector(".hcard");
       expect(agentCard).toBeTruthy();
-      expect(agentCard?.textContent).toContain("a-scroll");
-      expect(agentCard?.textContent).toContain("rebuild-desktop-renderer");
+      expect(agentCard?.textContent).toContain("验证虚拟列表滚动修复");
+      expect(agentCard?.querySelector(".sb-preview-model")?.textContent).toContain("GPT-5-Codex");
+      expect(agentCard?.querySelector('.ef[data-tier="medium"]')).toBeTruthy();
+      expect(agentCard?.textContent).not.toMatch(/a-scroll|rebuild-desktop-renderer/);
     } finally {
       vi.useRealTimers();
       store.stop();

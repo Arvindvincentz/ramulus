@@ -623,34 +623,6 @@ button.hcard-step {
   gap: 5px;
 }
 
-/* Metadata grid (Sidebar Agent / Commit card) */
-.hcard-meta-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-.hcard-meta-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 55%, transparent);
-  font-size: var(--text-micro);
-  color: var(--secondary);
-}
-
-.hcard-meta-pill > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Footer bar */
 .hcard-foot {
   display: flex;

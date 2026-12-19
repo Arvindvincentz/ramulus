@@ -4,30 +4,20 @@
 // - Think (reasoning) collapsed previews
 // - Workspace @file:line inline code peeks
 // - Composer collapsed paste & file selection snippet peeks
-// - Left Sidebar Agent summary peeks
 // - Right Sidebar Changes mini-diff & Commits detail peeks
-import type {
-  Agent,
-  ChangeArea,
-  FileDiff,
-  ItemOf,
-  Project,
-  Workspace,
-  WorkspaceCommit,
-  WorkspaceCommitDetail,
-} from "@ramulus/core";
+import type { ChangeArea, FileDiff, ItemOf, WorkspaceCommit, WorkspaceCommitDetail } from "@ramulus/core";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostStore, useHostTree, useStreamingItem } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
-import { ExecLogo, FileIcon, Icon } from "../icons.tsx";
+import { FileIcon, Icon } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { HoverCardCopyBtn, type HoverCardRenderContext, HoverCardSection, HoverCardShell } from "../ui/HoverCard.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { writeClipboardText } from "./actions.tsx";
 import { InlineDiff } from "./InlineDiff.tsx";
-import { formatCompactDuration, formatHumanDuration, stateKey, verbKey } from "./labels.ts";
+import { formatCompactDuration, formatHumanDuration, verbKey } from "./labels.ts";
 import {
   compactNestedToolName,
   extractCodemodeInput,
@@ -37,7 +27,7 @@ import {
   isCodemodeToolCall,
   parseCodemodeOutput,
 } from "./model/codemode.ts";
-import { type Entry, formatToolInput, type ToolCallItem, textExcerpt } from "./model/entries.ts";
+import { type Entry, formatToolInput, type ToolCallItem } from "./model/entries.ts";
 import { resolveToolPathTarget } from "./model/file-navigation.ts";
 import { DIFF_RESOURCE_STALE_MS } from "./model/file-preload.ts";
 import { hasAnsiCodes, parseAnsiSegments } from "./rich/ansi.ts";
@@ -813,115 +803,6 @@ export const SnippetHoverPeek = memo(function SnippetHoverPeek({
           <pre className="hcard-pre is-tall">{snippet.content}</pre>
         )}
       </div>
-    </HoverCardShell>
-  );
-});
-
-/* ── 7. Left Sidebar Agent Row Hover Peek ── */
-
-export const AgentSidebarHoverPeek = memo(function AgentSidebarHoverPeek({
-  agent,
-  workspace: propWorkspace,
-  project: propProject,
-  onOpen,
-  ctx,
-}: {
-  agent: Agent;
-  workspace?: Workspace | undefined;
-  project?: Project | undefined;
-  onOpen: () => void;
-  ctx: HoverCardRenderContext;
-}) {
-  const t = useT();
-  const resolvedWs = useHostTree((s) => propWorkspace ?? s.workspaces.find((w) => w.id === agent.workspaceId));
-  const resolvedProject = useHostTree(
-    (s) => propProject ?? (resolvedWs ? s.projects.find((p) => p.id === resolvedWs.projectId) : undefined),
-  );
-  const workspace = resolvedWs;
-  const project = resolvedProject;
-  const latestExcerpt = useHostTree((s) => {
-    const conv = s.conversations[agent.id];
-    if (!conv?.items.length) return null;
-    for (let i = conv.items.length - 1; i >= 0; i--) {
-      const it = conv.items[i];
-      if (!it) continue;
-      if (it.kind === "agent_message" && it.text.trim()) {
-        return textExcerpt(it.text, false, 180);
-      }
-      if (it.kind === "tool_call" && it.status === "running") {
-        return `${t(verbKey(it.toolKind))}: ${it.title}`;
-      }
-      if (it.kind === "user_message" && it.text.trim()) {
-        return textExcerpt(it.text, false, 160);
-      }
-    }
-    return null;
-  });
-
-  const statusTone =
-    agent.state === "running" ? "run" : agent.state === "failed" ? "err" : agent.attention ? "warn" : undefined;
-
-  return (
-    <HoverCardShell
-      ctx={ctx}
-      icon={<ExecLogo executor={agent.executor} />}
-      title={agent.title}
-      subtitle={
-        <>
-          <span>{agent.executor}</span>
-          {agent.model ? (
-            <>
-              <span>·</span>
-              <span className="mono">{agent.model}</span>
-            </>
-          ) : null}
-        </>
-      }
-      badge={<span className={`hcard-badge${statusTone ? ` is-${statusTone}` : ""}`}>{t(stateKey(agent.state))}</span>}
-      footer={
-        <>
-          <span className="mono">{agent.id}</span>
-          <span className="hcard-foot-acts">
-            <button
-              type="button"
-              className="btn xs ghost"
-              onClick={() => {
-                ctx.close();
-                onOpen();
-              }}
-            >
-              <Icon name="arrowR" cls="xs" />
-              <span>{t("hover.openSession")}</span>
-            </button>
-          </span>
-        </>
-      }
-    >
-      <div className="hcard-meta-grid">
-        {project ? (
-          <span className="hcard-meta-pill">
-            <Icon name="folder" cls="xs" />
-            <span>{project.name}</span>
-          </span>
-        ) : null}
-        {workspace ? (
-          <span className="hcard-meta-pill">
-            <Icon name="work" cls="xs" />
-            <span>{workspace.name}</span>
-          </span>
-        ) : null}
-        {workspace?.branch ? (
-          <span className="hcard-meta-pill mono">
-            <Icon name="branch" cls="xs" />
-            <span>{workspace.branch}</span>
-          </span>
-        ) : null}
-      </div>
-      {latestExcerpt ? (
-        <div className="hcard-sec">
-          <div className="hcard-prose">{latestExcerpt}</div>
-        </div>
-      ) : null}
     </HoverCardShell>
   );
 });

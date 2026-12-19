@@ -6231,7 +6231,7 @@ section[data-activity] {
   fill: color-mix(in oklab, var(--fast-c) 35%, transparent);
   stroke: var(--fast-c);
 }
-.chip.model .ef {
+:is(.chip.model, .sb-preview-model) .ef {
   display: inline-flex;
   align-items: center;
   gap: 3.5px;
@@ -6249,12 +6249,12 @@ section[data-activity] {
     background var(--motion-surface) var(--ease-standard),
     color var(--motion-surface) var(--ease-standard);
 }
-.chip.model .ef-txt {
+:is(.chip.model, .sb-preview-model) .ef-txt {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.chip.model .ef-dot {
+:is(.chip.model, .sb-preview-model) .ef-dot {
   width: 5.5px;
   height: 5.5px;
   border-radius: var(--radius-round);

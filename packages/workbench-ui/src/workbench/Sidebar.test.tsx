@@ -273,6 +273,57 @@ describe("sidebar tree model", () => {
 });
 
 describe("rebuilt destination sidebars", () => {
+  it("previews projects, workspaces and sessions with status counts and readable model labels", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const snapshot = await client.snapshot();
+    const executor = "%5B%22demo%22%2C%22epoch%22%2Cnull%5D~claude";
+    const agents = snapshot.agents.map((a) => (a.id === "a-review" ? { ...a, executor, effort: "high" } : a));
+    const executors = snapshot.executors.map((e) => (e.id === "claude" ? { ...e, id: executor } : e));
+    vi.spyOn(client, "snapshot").mockResolvedValue({ ...snapshot, agents, executors });
+    const store = createHostStore(client);
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await screen.findByRole("treeitem", { name: /^主检出，Ramulus/ });
+      vi.useFakeTimers();
+      const peek = async (node: string) => {
+        const row = document.querySelector<HTMLElement>(`[data-node="${node}"]`)!;
+        fireEvent.pointerEnter(row, { pointerType: "mouse" });
+        await act(async () => vi.advanceTimersByTimeAsync(520));
+        const card = document.querySelector<HTMLElement>(".sb-preview")!;
+        expect(card).toBeTruthy();
+        fireEvent.pointerLeave(row, { pointerType: "mouse" });
+        return card;
+      };
+      const project = await peek("p:p-ramulus");
+      expect(within(project).getByRole("img", { name: "3 个工作区" }).textContent).toBe("3");
+      expect(within(project).getByRole("img", { name: "14 个 Agent" }).textContent).toBe("14");
+      expect(within(project).getByRole("img", { name: /进行中/ }).textContent).toBe("2");
+      expect(within(project).getByRole("img", { name: /需要你/ }).textContent).toBe("5");
+      expect(project.querySelectorAll(".sb-preview-stat svg")).toHaveLength(4);
+      expect(within(project).getByRole("button", { name: "项目详情" })).toBeTruthy();
+      const workspace = await peek("w:w-main");
+      expect(within(workspace).getByRole("img", { name: "7 个 Agent" })).toBeTruthy();
+      expect(within(workspace).getByRole("img", { name: /需要你/ }).textContent).toBe("3");
+      expect(within(workspace).queryByRole("img", { name: /进行中/ })).toBeNull();
+      expect(workspace.textContent).toContain("main");
+      expect(workspace.textContent).toContain("~/dev/ramulus");
+      expect(within(workspace).getByRole("button", { name: "打开工作区" })).toBeTruthy();
+      const session = await peek("a:a-review");
+      expect(session.textContent).toContain("审阅渲染器订阅清理");
+      expect(session.textContent).toContain("Claude Sonnet 4.5");
+      expect(session.querySelector('.ef[data-tier="high"]')?.textContent).toBe("高");
+      expect(session.textContent).not.toMatch(/%5B|~claude|claude-sonnet|a-review|~\/dev|Ramulus/);
+      fireEvent.click(within(session).getByRole("button", { name: "打开会话" }));
+      expect(document.querySelector(".sb-preview")).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(document.querySelector('.tab[data-key="agent:a-review"][aria-selected="true"]')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("waits for a confirmed empty tree and recovers a failed cold start without offering a false create action", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const fail = vi.spyOn(client, "snapshot").mockRejectedValue(new Error("offline"));
@@ -484,7 +535,7 @@ describe("rebuilt destination sidebars", () => {
         render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
         const row = await screen.findByRole("treeitem", { name: /^渲染器实验/ });
         const mainRow = screen.getByRole("treeitem", { name: /^主检出，Ramulus/ });
-        expect(mainRow.getAttribute("data-tip")).toContain("main");
+        expect(mainRow.hasAttribute("data-tip")).toBe(false);
         const group = row.closest(".sb-ws-group")!;
         expect(group.querySelector('[data-node="a:a-scroll"]')).toBeTruthy();
         expect(group.querySelector('[data-node="a:a-composer"]')).toBeTruthy();
