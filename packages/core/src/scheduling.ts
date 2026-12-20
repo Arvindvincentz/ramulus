@@ -34,6 +34,7 @@ export const ScheduleTarget = z.discriminatedUnion("kind", [
     executor: ExecutorId,
     model: z.string().nullable(),
     effort: z.string().nullable(),
+    serviceTier: z.string().trim().min(1).max(64).nullable().optional(),
     permissionMode: PermissionMode,
     text: z.string().trim().min(1).max(100_000),
   }),

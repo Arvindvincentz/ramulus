@@ -56,6 +56,7 @@ import {
   fastSiblingBaseId,
   findFastConfig,
   findFastSiblingModelId,
+  findServiceTierConfig,
   findThinkingSiblingModelId,
   findThoughtConfig,
   nativeEffortValue,
@@ -1140,6 +1141,7 @@ function findCompactSlashCommand(commands: readonly SlashCommand[]): SlashComman
 interface ConfigModelSnapshot {
   model: string | null;
   effort: string | null;
+  serviceTier: string | null | undefined;
   fast: boolean | undefined;
 }
 
@@ -1148,8 +1150,10 @@ function extractConfigModelSnapshot(options: acp.SessionConfigOption[]): ConfigM
   let model: string | null = modelOption?.currentValue ?? null;
   const thought = findThoughtConfig(options);
   const fastBinding = findFastConfig(options);
+  const serviceTierBinding = findServiceTierConfig(options);
 
   let effort: string | null = null;
+  const serviceTier: string | null | undefined = serviceTierBinding?.option.currentValue || undefined;
   let fast: boolean | undefined = fastBinding ? fastBinding.isFast : undefined;
 
   if (thought) {
@@ -1180,7 +1184,7 @@ function extractConfigModelSnapshot(options: acp.SessionConfigOption[]): ConfigM
     }
   }
 
-  return { model, effort, fast };
+  return { model, effort, serviceTier, fast };
 }
 
 function diffsOf(content: unknown, cwd = ""): FileDiff[] {
@@ -3201,7 +3205,7 @@ class AcpSession implements AgentSession {
     );
   }
 
-  async #applyModel({ model, effort, fast }: ModelSelection, resetEffort: boolean): Promise<void> {
+  async #applyModel({ model, effort, serviceTier, fast }: ModelSelection, resetEffort: boolean): Promise<void> {
     const option = selectConfig(this.#configOptions, "model");
     const wireModelChoices = option
       ? selectChoices(option)
@@ -3218,6 +3222,7 @@ class AcpSession implements AgentSession {
     let targetWireModel = resolvedModel;
     let thinkingSiblingHandled = false;
     let fastSiblingHandled = false;
+    let serviceTierHandled = false;
     if (resolvedModel) {
       const thinkingSibling = findThinkingSiblingModelId(wireModelChoices, resolvedModel);
       if (thinkingSibling && effort !== null) {
@@ -3296,7 +3301,24 @@ class AcpSession implements AgentSession {
       }
     }
 
-    if (fast !== undefined && !fastSiblingHandled && !thoughtHasFast) {
+    const serviceTierBinding = findServiceTierConfig(this.#configOptions);
+    if (serviceTierBinding && serviceTier !== undefined) {
+      const targetTier = serviceTier
+        ? serviceTierBinding.values.find((value) => value.toLowerCase() === serviceTier.trim().toLowerCase())
+        : (serviceTierBinding.values.find((value) =>
+            /^(standard|default|normal|regular|off|false|auto)$/i.test(value),
+          ) ?? serviceTierBinding.values[0]);
+      if (!targetTier) {
+        throw new AgentError(
+          "unsupported",
+          `${this.#config.name} does not offer service tier ${serviceTier ?? "standard"}`,
+        );
+      }
+      await this.#setConfig(serviceTierBinding.option, targetTier, "unsupported");
+      serviceTierHandled = true;
+    }
+
+    if (fast !== undefined && !fastSiblingHandled && !serviceTierHandled && !thoughtHasFast) {
       const fastBinding = findFastConfig(this.#configOptions);
       if (fastBinding) {
         const targetFastValue = fast ? fastBinding.fastValue : fastBinding.standardValue;
@@ -4913,12 +4935,14 @@ class AcpSession implements AgentSession {
             if (
               nextModel.model !== prevModel.model ||
               nextModel.effort !== prevModel.effort ||
+              nextModel.serviceTier !== prevModel.serviceTier ||
               nextModel.fast !== prevModel.fast
             ) {
               this.#core.emit({
                 type: "session.model",
                 model: nextModel.model,
                 effort: nextModel.effort,
+                serviceTier: nextModel.serviceTier,
                 ...(nextModel.fast !== undefined ? { fast: nextModel.fast } : {}),
               });
             }

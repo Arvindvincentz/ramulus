@@ -246,6 +246,7 @@ export const Item = z.discriminatedUnion("kind", [
     executor: z.string(),
     model: z.string().nullable().optional(),
     effort: z.string().nullable().optional(),
+    serviceTier: z.string().trim().min(1).max(64).nullable().optional(),
     routingSource: RoutingSource.nullable().optional(),
     routingReason: z.string().nullable().optional(),
     heterogeneousWith: PackageSlug.nullable().optional(),

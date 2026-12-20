@@ -2180,6 +2180,22 @@ rl.on("line", (line) => {
     expect(events.of("turn.done")).toHaveLength(0);
   });
 
+  it("maps an explicit service tier independently from legacy Fast", () => {
+    const catalog = [
+      {
+        id: "m-priority",
+        label: "Priority Model",
+        efforts: ["medium"],
+        defaultEffort: "medium",
+        serviceTiers: ["standard", "priority"],
+        isDefault: true,
+      },
+    ];
+    expect(
+      resolveCodexSelection({ model: "m-priority", effort: "medium", serviceTier: "priority", fast: false }, catalog),
+    ).toMatchObject({ model: "m-priority", effort: "medium", serviceTier: "priority" });
+  });
+
   it("detects Fast tier across Codex 0.177.4 serviceTiers, additionalSpeedTiers, and legacy supportedServiceTiers", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ramulus-codex-fast-tiers-"));
     tempDirs.push(dir);

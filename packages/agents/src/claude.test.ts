@@ -1295,7 +1295,15 @@ rl.on("line", (line) => {
         { value: "haiku", displayName: "Haiku", supportsFast: false, supportsEffort: false },
       ]),
     ).toEqual([
-      { id: "opus", label: "Opus", efforts: ["high"], defaultEffort: null, supportsFast: true, isDefault: false },
+      {
+        id: "opus",
+        label: "Opus",
+        efforts: ["high"],
+        defaultEffort: null,
+        serviceTiers: ["fast"],
+        supportsFast: true,
+        isDefault: false,
+      },
       {
         id: "haiku",
         label: "Haiku",

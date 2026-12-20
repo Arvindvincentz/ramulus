@@ -379,6 +379,7 @@ export const PendingExecutorSwitch = z.object({
   fromExecutor: ExecutorId,
   fromModel: z.string().nullable(),
   fromEffort: z.string().nullable(),
+  fromServiceTier: z.string().trim().min(1).max(64).nullable().optional(),
   fromFast: z.boolean().optional(),
   fromPermissionMode: PermissionMode,
   fromAuthBindingOverride: AgentAuthOverride.nullable().optional(),
@@ -479,6 +480,8 @@ export const Agent = z.object({
   executor: ExecutorId,
   model: z.string().nullable(),
   effort: z.string().nullable(),
+  /** Exact native service tier; older records may omit this and use `fast`. */
+  serviceTier: z.string().trim().min(1).nullable().optional(),
   fast: z.boolean().optional(),
   permissionMode: PermissionMode,
   authBindingOverride: AgentAuthOverride.nullable().optional(),

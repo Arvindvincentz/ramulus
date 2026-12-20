@@ -209,7 +209,14 @@ export interface ComposerProps {
   /** Origin executor ID of a staged uncommitted switch (clicking it reverts at zero cost). */
   revertExecutor?: string | null | undefined;
   /** Conversation settings shown on the chips (Agent record); drafts use local prefs. */
-  current?: { executor?: string; model: string | null; effort: string | null; perm: PermissionMode; fast?: boolean };
+  current?: {
+    executor?: string;
+    model: string | null;
+    effort: string | null;
+    serviceTier?: string | null | undefined;
+    perm: PermissionMode;
+    fast?: boolean;
+  };
   /** Active-conversation Suite & Profile switcher rendered in `.cbar > .l` (NewAgent uses DraftOrchBar in the tray). */
   orch?: {
     suite: string | null;
@@ -287,6 +294,7 @@ export interface ComposerProps {
     executor?: string;
     model: string | null;
     effort: string | null;
+    serviceTier?: string | null | undefined;
     perm: PermissionMode;
     fast?: boolean;
   }) => Promise<string | null | ConfigureOutcome>;
@@ -296,6 +304,7 @@ export interface ComposerProps {
         executor: string;
         model?: string | null | undefined;
         effort?: string | null | undefined;
+        serviceTier?: string | null | undefined;
         perm: PermissionMode;
         fast?: boolean;
       }) => Promise<string | null | ConfigureOutcome>)
@@ -576,7 +585,12 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   const probing = exec?.readiness.status === "probing";
   const showProbe = useDelayedPending(probing);
   const showReadiness = !gates.send.enabled && !!exec && (!probing || showProbe);
-  const model = resolveModel(exec, (p.current ?? prefs).model, (p.current ?? prefs).effort);
+  const model = resolveModel(
+    exec,
+    (p.current ?? prefs).model,
+    (p.current ?? prefs).effort,
+    (p.current ?? prefs).serviceTier,
+  );
   const fastActive = modelSupportsFast(exec, model.model) && Boolean((p.current ?? prefs).fast);
   const permSurface: PermissionSurface = p.permissionSurface ?? "workbench";
   const resolvedPerm = useMemo(
@@ -1704,12 +1718,14 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 nextModel: matchedOpt,
                 currentModelId: model.modelId,
                 currentEffort: model.effort,
+                currentServiceTier: model.serviceTier,
                 currentFast: fastActive,
                 workspaceId: p.workspaceId,
               });
               await configure({
                 model: hit.modelId,
                 effort: tier.effort,
+                serviceTier: tier.serviceTier,
                 ...(exec.capabilities.fastTier ? { fast: tier.fast } : {}),
               });
             } else {
@@ -2132,6 +2148,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       executor?: string;
       model: string | null;
       effort: string | null;
+      serviceTier?: string | null | undefined;
       perm: PermissionMode;
       fast?: boolean;
     }>,
@@ -2142,13 +2159,15 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       ...(c.executor ? { executor: c.executor } : {}),
       model: model.modelId,
       effort: model.effort,
+      serviceTier: model.serviceTier,
       perm,
       ...c,
       ...(resolvedFast !== undefined ? { fast: resolvedFast } : {}),
     };
     // Using the native default during an outage only changes this draft or conversation.
     const touchedModelOrTier =
-      c.model !== null && (c.model !== undefined || c.effort !== undefined || c.fast !== undefined);
+      c.model !== null &&
+      (c.model !== undefined || c.effort !== undefined || c.serviceTier !== undefined || c.fast !== undefined);
     if (p.onConfigure) {
       if (c.perm) setPermBusy(true);
       let raw: string | null | ConfigureOutcome;
@@ -2175,6 +2194,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
               executorId: c.executor ?? execId,
               modelId: next.model,
               effort: next.effort,
+              serviceTier: next.serviceTier,
               fast: Boolean(next.fast),
               workspaceId: p.workspaceId,
               origin: "conversation",
@@ -2222,6 +2242,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
               executorId: c.executor ?? execId,
               modelId: next.model,
               effort: next.effort,
+              serviceTier: next.serviceTier,
               fast: nextFast,
               workspaceId: p.workspaceId,
               origin: "draft",
@@ -2278,6 +2299,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             executor: e.id,
             model: switchModel,
             effort: switchEffort,
+            serviceTier: catalogHydrated ? preferred.serviceTier : (preferred.serviceTier ?? undefined),
             perm: nextPerm,
             fast: preferred.fast,
           });
@@ -2307,6 +2329,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
         executor: e.id,
         model: preferred.model,
         effort: preferred.effort,
+        serviceTier: preferred.serviceTier,
         perm: nextPerm,
         fast: preferred.fast,
       });
@@ -2316,6 +2339,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       executor: e.id,
       model: preferred.model,
       effort: preferred.effort,
+      serviceTier: preferred.serviceTier,
       fast: preferred.fast,
       executorTouched: true,
     });
@@ -3505,16 +3529,18 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 workspaceId={p.workspaceId}
                 modelId={model.modelId}
                 effort={model.effort}
+                serviceTier={model.serviceTier}
                 fast={fastActive}
                 resolveTierForModel={
                   permSurface !== "companion"
-                    ? (nextModelOpt, curModelId, curEffort, curFast) =>
+                    ? (nextModelOpt, curModelId, curEffort, curFast, curServiceTier) =>
                         resolveModelSwitchTier({
                           prefs: ui.getState().prefs.composer,
                           exec: exec as ExecutorInfo,
                           nextModel: nextModelOpt,
                           currentModelId: curModelId,
                           currentEffort: curEffort,
+                          currentServiceTier: curServiceTier,
                           currentFast: curFast,
                           workspaceId: p.workspaceId,
                         })
@@ -3531,6 +3557,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                             executorId: exec.id,
                             modelId: sel.model,
                             effort: sel.effort,
+                            serviceTier: sel.serviceTier,
                             fast: sel.fast,
                           }),
                         );

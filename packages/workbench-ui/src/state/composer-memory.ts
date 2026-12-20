@@ -16,6 +16,7 @@ export type ComposerMemoryMode = (typeof COMPOSER_MEMORY_MODES)[number];
 
 interface ModelTierMemory {
   effort: string | null;
+  serviceTier?: string | null | undefined;
   fast: boolean;
   updatedAt: number;
 }
@@ -23,6 +24,7 @@ interface ModelTierMemory {
 interface ExecutorModelMemory {
   model: string | null;
   effort: string | null;
+  serviceTier?: string | null | undefined;
   fast: boolean;
   updatedAt: number;
 }
@@ -89,12 +91,14 @@ export interface ResolvedInitialExecutor {
 export interface ResolvedModelConfig {
   model: string | null;
   effort: string | null;
+  serviceTier: string | null;
   fast: boolean;
   source: ModelResolutionSource;
 }
 
 export interface ResolvedModelSwitchTier {
   effort: string | null;
+  serviceTier: string | null;
   fast: boolean;
   fromMemory: boolean;
 }
@@ -176,11 +180,13 @@ function sanitizeExecutorModelEntry(raw: unknown): ExecutorModelMemory | null {
   const rec = raw as Record<string, unknown>;
   const model = cleanString(rec.model);
   const effort = cleanString(rec.effort);
+  const serviceTier = cleanString(rec.serviceTier);
   const fast = Boolean(rec.fast);
-  if (!model && !effort && !fast) return null;
+  if (!model && !effort && !serviceTier && !fast) return null;
   return {
     model,
     effort,
+    serviceTier,
     fast,
     updatedAt: cleanTimestamp(rec.updatedAt),
   };
@@ -216,9 +222,11 @@ export function sanitizeComposerMemoryPrefs(raw: unknown): ComposerMemoryPrefs {
       if (!normalizedKey) continue;
       const m = v as Record<string, unknown>;
       const effort = cleanString(m.effort);
+      const serviceTier = cleanString(m.serviceTier);
       const fast = Boolean(m.fast);
       const entry: ModelTierMemory = {
         effort,
+        serviceTier,
         fast,
         updatedAt: cleanTimestamp(m.updatedAt),
       };
@@ -386,12 +394,15 @@ function resolveTierFromEntry(
   exec: ExecutorInfo,
   modelOpt: ModelOption | undefined,
   desiredEffort: string | null,
+  desiredServiceTier: string | null,
   desiredFast: boolean,
-): { effort: string | null; fast: boolean } {
+): { effort: string | null; serviceTier: string | null; fast: boolean } {
   const effort = validateEffortForModel(exec, modelOpt, desiredEffort);
+  const serviceTier =
+    modelOpt?.serviceTiers?.find((tier) => tier.toLowerCase() === desiredServiceTier?.toLowerCase()) ?? null;
   const inferredFast = desiredFast || (desiredEffort ? splitFastEffortToken(desiredEffort).fast : false);
   const fast = modelSupportsFast(exec, modelOpt) ? Boolean(inferredFast) : false;
-  return { effort, fast };
+  return { effort, serviceTier, fast };
 }
 
 /**
@@ -411,14 +422,20 @@ export function resolvePreferredModelConfig(input: {
   workspaceId?: string | null;
 }): ResolvedModelConfig {
   const { prefs, exec, workspaceId } = input;
-  if (!exec) return { model: null, effort: null, fast: false, source: "catalog_default" };
+  if (!exec) return { model: null, effort: null, serviceTier: null, fast: false, source: "catalog_default" };
 
   const catDefault = defaultModel(exec);
   const rawExec = rawExecutorKey(exec.id);
   const models = exec.readiness.models ?? [];
 
   if (!rawExec || (!exec.capabilities.modelCatalog && models.length === 0)) {
-    return { model: catDefault.model, effort: catDefault.effort, fast: false, source: "catalog_default" };
+    return {
+      model: catDefault.model,
+      effort: catDefault.effort,
+      serviceTier: null,
+      fast: false,
+      source: "catalog_default",
+    };
   }
 
   const candidates: { entry: ExecutorModelMemory | undefined; source: ModelResolutionSource }[] = [];
@@ -448,6 +465,7 @@ export function resolvePreferredModelConfig(input: {
         return {
           model: wantedModelId,
           effort: cand.entry.effort,
+          serviceTier: cand.entry.serviceTier ?? null,
           fast: Boolean(exec.capabilities.fastTier && cand.entry.fast),
           source: cand.source,
         };
@@ -463,9 +481,16 @@ export function resolvePreferredModelConfig(input: {
           cand.source !== "executor_default" &&
           (modelMem?.updatedAt ?? 0) >= cand.entry.updatedAt;
         const desiredEffort = useModelMem ? (modelMem?.effort ?? null) : cand.entry.effort;
+        const desiredServiceTier = useModelMem ? (modelMem?.serviceTier ?? null) : (cand.entry.serviceTier ?? null);
         const desiredFast = useModelMem ? Boolean(modelMem?.fast) : cand.entry.fast;
-        const { effort, fast } = resolveTierFromEntry(exec, matchedOpt, desiredEffort, desiredFast);
-        return { model: matchedOpt.id, effort, fast, source: cand.source };
+        const { effort, serviceTier, fast } = resolveTierFromEntry(
+          exec,
+          matchedOpt,
+          desiredEffort,
+          desiredServiceTier,
+          desiredFast,
+        );
+        return { model: matchedOpt.id, effort, serviceTier, fast, source: cand.source };
       }
     }
   }
@@ -476,12 +501,24 @@ export function resolvePreferredModelConfig(input: {
     const tierKey = modelMemoryKey(rawExec, catDefault.model);
     const modelMem = tierKey ? prefs.byModel[tierKey] : undefined;
     if (modelMem) {
-      const { effort, fast } = resolveTierFromEntry(exec, defaultOpt, modelMem.effort, modelMem.fast);
-      return { model: catDefault.model, effort, fast, source: "executor_memory" };
+      const { effort, serviceTier, fast } = resolveTierFromEntry(
+        exec,
+        defaultOpt,
+        modelMem.effort,
+        modelMem.serviceTier ?? null,
+        modelMem.fast,
+      );
+      return { model: catDefault.model, effort, serviceTier, fast, source: "executor_memory" };
     }
   }
 
-  return { model: catDefault.model, effort: catDefault.effort, fast: false, source: "catalog_default" };
+  return {
+    model: catDefault.model,
+    effort: catDefault.effort,
+    serviceTier: null,
+    fast: false,
+    source: "catalog_default",
+  };
 }
 
 /**
@@ -495,16 +532,19 @@ export function resolveModelSwitchTier(input: {
   nextModel: ModelOption;
   currentModelId: string | null;
   currentEffort: string | null;
+  currentServiceTier?: string | null | undefined;
   currentFast: boolean;
   workspaceId?: string | null;
 }): ResolvedModelSwitchTier {
-  const { prefs, exec, nextModel, currentModelId, currentEffort, currentFast, workspaceId } = input;
+  const { prefs, exec, nextModel, currentModelId, currentEffort, currentServiceTier, currentFast, workspaceId } = input;
   const dynamic = Boolean(exec.capabilities.modelEffortOptions && !modelHasKnownEfforts(nextModel));
   const supportsFast = modelSupportsFast(exec, nextModel);
 
   if (nextModel.id === currentModelId) {
     return {
       effort: dynamic ? currentEffort : validateEffortForModel(exec, nextModel, currentEffort),
+      serviceTier:
+        nextModel.serviceTiers?.find((tier) => tier.toLowerCase() === currentServiceTier?.toLowerCase()) ?? null,
       fast: supportsFast && currentFast,
       fromMemory: false,
     };
@@ -512,22 +552,23 @@ export function resolveModelSwitchTier(input: {
 
   const rawExec = rawExecutorKey(exec.id);
   if (rawExec) {
-    let remembered: { effort: string | null; fast: boolean } | null = null;
+    let remembered: { effort: string | null; serviceTier: string | null; fast: boolean } | null = null;
     if (prefs.memoryMode === "workspace" && workspaceId) {
       const wsExec = prefs.byWorkspace[workspaceId]?.byExecutor?.[rawExec];
       if (wsExec?.model === nextModel.id) {
-        remembered = { effort: wsExec.effort, fast: wsExec.fast };
+        remembered = { effort: wsExec.effort, serviceTier: wsExec.serviceTier ?? null, fast: wsExec.fast };
       }
     }
     if (!remembered && prefs.memoryMode !== "off") {
       const tierKey = modelMemoryKey(rawExec, nextModel.id);
       const modelMem = tierKey ? prefs.byModel[tierKey] : undefined;
-      if (modelMem) remembered = { effort: modelMem.effort, fast: modelMem.fast };
+      if (modelMem)
+        remembered = { effort: modelMem.effort, serviceTier: modelMem.serviceTier ?? null, fast: modelMem.fast };
     }
     if (!remembered) {
       const pinned = prefs.executorDefaults[rawExec];
       if (pinned?.model === nextModel.id) {
-        remembered = { effort: pinned.effort, fast: pinned.fast };
+        remembered = { effort: pinned.effort, serviceTier: pinned.serviceTier ?? null, fast: pinned.fast };
       }
     }
     if (remembered) {
@@ -540,6 +581,8 @@ export function resolveModelSwitchTier(input: {
             nextModel.defaultEffort ??
             nextModel.efforts[0] ??
             null),
+        serviceTier:
+          nextModel.serviceTiers?.find((tier) => tier.toLowerCase() === remembered.serviceTier?.toLowerCase()) ?? null,
         fast: supportsFast && rememberedFast,
         fromMemory: true,
       };
@@ -551,6 +594,8 @@ export function resolveModelSwitchTier(input: {
     : (matchCatalogEffort(nextModel.efforts, currentEffort) ?? nextModel.defaultEffort ?? nextModel.efforts[0] ?? null);
   return {
     effort: fallbackEffort,
+    serviceTier:
+      nextModel.serviceTiers?.find((tier) => tier.toLowerCase() === currentServiceTier?.toLowerCase()) ?? null,
     fast: supportsFast && currentFast,
     fromMemory: false,
   };
@@ -624,6 +669,7 @@ export function recordModelChoice(
     executorId: string | null | undefined;
     modelId: string | null | undefined;
     effort: string | null | undefined;
+    serviceTier?: string | null | undefined;
     fast?: boolean;
     workspaceId?: string | null;
     origin: "draft" | "conversation";
@@ -638,15 +684,17 @@ export function recordModelChoice(
   const now = input.now ?? Date.now();
   const cleanModel = cleanString(input.modelId);
   const cleanEffort = cleanString(input.effort);
+  const cleanServiceTier = cleanString(input.serviceTier);
   const fast = Boolean(input.fast);
 
   const prevExec = prefs.byExecutor[rawExec];
   const nextModel = cleanModel ?? prevExec?.model ?? null;
   const execEntry: ExecutorModelMemory | null =
-    nextModel || cleanEffort || fast
+    nextModel || cleanEffort || cleanServiceTier || fast
       ? {
           model: nextModel,
           effort: cleanEffort,
+          serviceTier: cleanServiceTier,
           fast,
           updatedAt: now,
         }
@@ -664,6 +712,7 @@ export function recordModelChoice(
         ...prefs.byModel,
         [tierKey]: {
           effort: cleanEffort,
+          serviceTier: cleanServiceTier,
           fast,
           updatedAt: now,
         },
@@ -724,6 +773,7 @@ export function pinExecutorModelDefault(
     executorId: string | null | undefined;
     modelId: string | null | undefined;
     effort: string | null | undefined;
+    serviceTier?: string | null | undefined;
     fast?: boolean;
     now?: number;
   },
@@ -731,10 +781,17 @@ export function pinExecutorModelDefault(
   const rawExec = rawExecutorKey(input.executorId);
   const cleanModel = cleanString(input.modelId);
   const cleanEffort = cleanString(input.effort);
+  const cleanServiceTier = cleanString(input.serviceTier);
   const fast = Boolean(input.fast);
-  if (!rawExec || (!cleanModel && !cleanEffort && !fast)) return prefs;
+  if (!rawExec || (!cleanModel && !cleanEffort && !cleanServiceTier && !fast)) return prefs;
   const now = input.now ?? Date.now();
-  const entry: ExecutorModelMemory = { model: cleanModel, effort: cleanEffort, fast, updatedAt: now };
+  const entry: ExecutorModelMemory = {
+    model: cleanModel,
+    effort: cleanEffort,
+    serviceTier: cleanServiceTier,
+    fast,
+    updatedAt: now,
+  };
   return {
     ...prefs,
     executorDefaults: boundRecordByUpdatedAt({ ...prefs.executorDefaults, [rawExec]: entry }, MAX_EXECUTOR_ENTRIES),
