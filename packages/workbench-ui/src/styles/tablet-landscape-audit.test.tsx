@@ -437,6 +437,30 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     expect(siblingSpinner).toMatch(/margin-block-start:\s*-5px/);
   });
 
+  it("keeps docked tablet seams distinct and connector rails legible on high-density screens", () => {
+    const sidebarCss = readFileSync(resolve(SRC_ROOT, "styles/sidebar.css"), "utf8");
+
+    expect(shellCss).toContain(
+      ':root[data-form-factor="tablet"] .app[data-left-seat="dock"][data-left="on"]:not([data-tier="mobile"])',
+    );
+    expect(shellCss).toContain("--stage-left: 8px;");
+    expect(shellCss).toContain(':root[data-form-factor="tablet"] .app[data-left-seat="dock"] .sb');
+    expect(shellCss).toContain("box-shadow: inset -1px 0 var(--glass-divider);");
+
+    expect(sidebarCss).toContain(':root[data-form-factor="tablet"] .sbb[data-tree="rails"]');
+    expect(sidebarCss).toContain("--tree-line: color-mix(in oklab, var(--text) 18%, transparent);");
+    expect(sidebarCss).toContain("stroke-width: 1.2;");
+    expect(sidebarCss).toContain('.sbb[data-tree="rails"] .row > .row-pill');
+    expect(sidebarCss).toContain(':root[data-form-factor="tablet"][data-pointer="coarse"]');
+    expect(sidebarCss).toContain("max-width: 34%;");
+    expect(sidebarCss).toContain("margin-top: 8px;");
+    expect(sidebarCss).toContain(".sbb[data-tree] .row.agent.is-child > .row-pill");
+    expect(sidebarCss).toContain("min-height: 36px;");
+    expect(sidebarCss).toContain("min-height: 34px;");
+    expect(sidebarCss).toContain(".ws-two .l2 > .ws-host");
+    expect(sidebarCss).toContain(".ws-two .l2 > .br");
+  });
+
   it("keeps landscape tablet viewports documented across AGENTS.md, verification docs, and acceptance skill", () => {
     const requiredDocs = [
       "AGENTS.md",
