@@ -59,6 +59,7 @@ import { agentKey, wsAndRest } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
 import { preloadConversation } from "./lazy-surfaces.ts";
 import { type OptimisticSend, recordFirstPrompt } from "./model/entries.ts";
+import { defaultWorktreeBaseRef, useWorkspaceGitBranches } from "./model/worktree-telemetry.ts";
 import { OpeningPrompt } from "./Thread.tsx";
 import { useAuthorizedSubmission } from "./use-draft-submission.ts";
 
@@ -427,6 +428,13 @@ export function NewAgentDraft({
   const [wtDraft, setWtDraft] = useState<{ workspaceId: string; state: DraftWorktreeState } | null>(null);
   const [creatingWt, setCreatingWt] = useState(false);
   const wsDirtyCount = useHostTree((s) => (wsId ? (s.changesByWorkspace[wsId]?.data?.files.length ?? 0) : 0));
+  const worktreeEnabled = Boolean(ws?.git && !ws.unavailable && !ws.archived);
+  const wt: DraftWorktreeState =
+    ws && wtDraft?.workspaceId === ws.id
+      ? wtDraft.state
+      : { mode: "current", branch: "", baseRef: null, carry: "none" };
+  const worktreeBranches = useWorkspaceGitBranches(ws, worktreeEnabled && wt.mode === "new");
+  const defaultBaseRef = defaultWorktreeBaseRef(worktreeBranches.data, ws?.branch);
   const waitingForHost = !ws && conn.phase !== "live" && conn.fleetSummary.online === 0;
   const showConnecting = useDelayedPending(waitingForHost && conn.isBusy);
 
@@ -795,9 +803,6 @@ export function NewAgentDraft({
     </>
   );
 
-  const worktreeEnabled = Boolean(ws.git && !ws.unavailable && !ws.archived);
-  const wt: DraftWorktreeState =
-    wtDraft?.workspaceId === ws.id ? wtDraft.state : { mode: "current", branch: "", baseRef: null, carry: "none" };
   const setWt = (state: DraftWorktreeState) => setWtDraft({ workspaceId: ws.id, state });
   const showWorktreeDrawer = wt.mode === "new" && worktreeEnabled;
 
@@ -807,6 +812,7 @@ export function NewAgentDraft({
         <DraftWorktreeBase
           workspace={ws}
           baseRef={wt.baseRef}
+          defaultBaseRef={defaultBaseRef}
           disabled={creatingWt}
           onChange={(baseRef) => setWt({ ...wt, baseRef })}
         />
@@ -1251,7 +1257,7 @@ export function NewAgentDraft({
                 sourceWorkspaceId: ws.id,
                 branch: branchName,
                 createBranch: true,
-                baseRef: wt.baseRef ?? ws.branch ?? null,
+                baseRef: wt.baseRef ?? defaultWorktreeBaseRef(worktreeBranches.data, ws.branch),
                 path: null,
                 name: branchName,
                 projectId: ws.projectId,
@@ -1479,6 +1485,7 @@ export function NewAgentDraft({
               <div className="new-tray-left">{orchBarEl}</div>
               <DraftTrayActions
                 workspace={ws}
+                defaultBaseRef={defaultBaseRef}
                 disabled={!!pending || !!waitingRunId || creatingWt}
                 worktreeEnabled={worktreeEnabled}
                 worktreeState={wt}

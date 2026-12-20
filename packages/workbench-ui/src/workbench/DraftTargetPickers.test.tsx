@@ -672,9 +672,9 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
         fireEvent.click(screen.getByRole("button", { name: "New Worktree" }));
         const pop = within(document.querySelector<HTMLElement>(".wt-draft-pop")!);
         fireEvent.change(pop.getByRole("textbox", { name: "New branch name" }), { target: { value: "feat/check" } });
-        expect(branches).not.toHaveBeenCalled();
+        await waitFor(() => expect(branches).toHaveBeenCalledTimes(1));
         if (baseRef) {
-          fireEvent.click(pop.getByRole("button", { name: `From ${current}` }));
+          fireEvent.click(pop.getByRole("button", { name: /^From / }));
           const search = await screen.findByRole("searchbox", { name: "Base branch" });
           fireEvent.change(search, { target: { value: "missing" } });
           expect(await screen.findByText("No matches")).toBeTruthy();
@@ -689,7 +689,7 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
         await waitFor(() =>
           expect(command.mock.calls.find(([type]) => type === "worktree.create")?.[1]).toMatchObject({
             sourceWorkspaceId: "w-renderer",
-            baseRef: baseRef ?? current,
+            baseRef: baseRef ?? "origin/main",
             branch: "feat/check",
             createBranch: true,
           }),

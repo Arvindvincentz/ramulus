@@ -1186,18 +1186,20 @@ function WorktreeBaseOptions({
 export function DraftWorktreeBase({
   workspace,
   baseRef,
+  defaultBaseRef,
   disabled,
   onChange,
 }: {
   workspace: Workspace;
   baseRef: string | null;
+  defaultBaseRef?: string | undefined;
   disabled: boolean;
   onChange: (ref: string | null) => void;
 }) {
   const api = useShell();
   const t = useT();
   const current = workspace.branch ?? "HEAD";
-  const selected = baseRef ?? current;
+  const selected = baseRef ?? defaultBaseRef ?? current;
   const label = t("draft.wt.fromHint", { ref: selected });
   return (
     <button
@@ -1214,7 +1216,7 @@ export function DraftWorktreeBase({
               workspace={workspace}
               selected={selected}
               select={(name) => {
-                onChange(name === current ? null : name);
+                onChange(name);
                 close();
               }}
             />
@@ -1232,6 +1234,7 @@ export function DraftWorktreeBase({
 function DraftWorktreePopover({
   workspace: ws,
   initial,
+  defaultBaseRef,
   dirtyCount,
   disabled,
   onChange,
@@ -1239,6 +1242,7 @@ function DraftWorktreePopover({
 }: {
   workspace: Workspace;
   initial: DraftWorktreeState;
+  defaultBaseRef?: string | undefined;
   dirtyCount: number;
   disabled: boolean;
   onChange: (next: DraftWorktreeState) => void;
@@ -1273,6 +1277,7 @@ function DraftWorktreePopover({
           <DraftWorktreeBase
             workspace={ws}
             baseRef={st.baseRef}
+            defaultBaseRef={defaultBaseRef}
             disabled={disabled}
             onChange={(baseRef) => commit({ baseRef })}
           />
@@ -1367,6 +1372,7 @@ function DraftWorktreePopover({
 export function DraftTrayActions({
   workspace: ws,
   disabled = false,
+  defaultBaseRef,
   worktreeEnabled = false,
   worktreeState,
   dirtyCount = 0,
@@ -1374,6 +1380,7 @@ export function DraftTrayActions({
 }: {
   workspace: Workspace;
   disabled?: boolean;
+  defaultBaseRef?: string | undefined;
   worktreeEnabled?: boolean;
   worktreeState?: DraftWorktreeState | undefined;
   dirtyCount?: number;
@@ -1405,6 +1412,7 @@ export function DraftTrayActions({
         <DraftWorktreePopover
           workspace={ws}
           initial={initial}
+          defaultBaseRef={defaultBaseRef}
           dirtyCount={latestWtRef.current.dirtyCount}
           disabled={latestWtRef.current.disabled}
           onChange={(next) => latestWtRef.current.onChangeWorktree?.(next)}

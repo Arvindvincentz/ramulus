@@ -22,7 +22,7 @@ import {
   WizardStep,
 } from "../ui/Wizard.tsx";
 import { openIdentityPickerDialog } from "./IdentityPickerDialog.tsx";
-import { useWorkspaceGitBranches } from "./model/worktree-telemetry.ts";
+import { defaultWorktreeBaseRef, useWorkspaceGitBranches } from "./model/worktree-telemetry.ts";
 
 export function openWorktreeWizard(api: ShellApi, sourceWorkspace: Workspace) {
   api.overlays.dialog((close) => <WorktreeWizardBody sourceWorkspace={sourceWorkspace} close={close} />, {
@@ -60,7 +60,8 @@ function WorktreeWizardBody({ sourceWorkspace, close }: { sourceWorkspace: Works
   const [branch, setBranch] = useState("");
   const [existingBranch, setExistingBranch] = useState("");
   const [customBaseRef, setCustomBaseRef] = useState<string | null>(null);
-  const baseRef = customBaseRef ?? source.branch ?? branchesRes.data?.defaultBranch ?? "HEAD";
+  const defaultBaseRef = defaultWorktreeBaseRef(branchesRes.data, source.branch);
+  const baseRef = customBaseRef ?? defaultBaseRef;
   const [name, setName] = useState("");
   const [customPath, setCustomPath] = useState("");
   const [avatar, setAvatar] = useState<EntityAvatarModel | null>(null);

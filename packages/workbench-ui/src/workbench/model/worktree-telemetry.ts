@@ -219,6 +219,29 @@ export function useWorkspaceGitBranches(ws: Workspace | null | undefined, enable
 }
 
 /**
+ * Select the repository's default branch as the base for a new worktree.
+ * Prefer the origin-tracking ref when it is available, then the local default
+ * branch. The current checkout is only a fallback for repositories whose
+ * branch metadata has not loaded or has no default.
+ */
+export function defaultWorktreeBaseRef(
+  data: Pick<GitBranchListResult, "defaultBranch" | "local" | "remote"> | null | undefined,
+  current: string | null | undefined,
+): string {
+  const defaultBranch = data?.defaultBranch?.trim();
+  if (defaultBranch) {
+    const normalizedDefault = defaultBranch.replace(/^origin\//, "");
+    const originRef = data?.remote.find((branch) => branch.name === `origin/${normalizedDefault}`)?.name;
+    if (originRef) return originRef;
+    if (data?.local.some((branch) => branch.name === normalizedDefault)) return normalizedDefault;
+    const remoteRef = data?.remote.find((branch) => branch.name === defaultBranch)?.name;
+    if (remoteRef) return remoteRef;
+    return normalizedDefault;
+  }
+  return current?.trim() || "HEAD";
+}
+
+/**
  * Low-frequency PR status hook (Owner Locked Decision 5):
  * - Fetches immediately on open/mount, post-push, post-PR create, or manual refresh;
  * - While window is focused & Host is live, runs a coalesced 3-minute TTL refresh (Host batches per repo).
