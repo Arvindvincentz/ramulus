@@ -96,6 +96,8 @@ let model = { id: "m1", provider: "prov", name: "M1", reasoning: true, contextWi
 const uiWaiting = new Map();
 let streaming = false;
 let abortId = null;
+let queuedPrompt = null;
+let followUpBusyRemaining = Math.max(0, Number(process.env.FAKE_PI_BUSY_FOLLOW_UP_COUNT ?? 0) || 0);
 
 const respond = (id, command, data) =>
   send({ id, type: "response", command, success: true, ...(data === undefined ? {} : { data }) });
@@ -113,6 +115,11 @@ function settle(stopReason, aborted = false, extra = {}) {
   send({ type: "message_end", message: assistant(stopReason, extra) });
   send({ type: "agent_end", messages: [], willRetry: false });
   send({ type: "agent_settled", aborted });
+  if (queuedPrompt) {
+    const next = queuedPrompt;
+    queuedPrompt = null;
+    setTimeout(() => scenario(next), 0);
+  }
 }
 
 function finishAbort() {
@@ -271,6 +278,9 @@ function scenario(text) {
     send({ type: "agent_settled", aborted: false });
   } else if (text === "fail") {
     settle("error", false, { errorMessage: "model exploded" });
+  } else if (text === "delayed-run") {
+    upd({ type: "text_delta", contentIndex: 0, delta: "still working" });
+    setTimeout(() => settle("stop"), 100);
   } else {
     settle("stop");
   }
@@ -341,6 +351,25 @@ onFrames((frame) => {
     case "set_thinking_level":
       return respond(id, type);
     case "prompt":
+      if (frame.streamingBehavior === "followUp" && followUpBusyRemaining > 0) {
+        followUpBusyRemaining -= 1;
+        return fail(
+          id,
+          type,
+          "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.",
+        );
+      }
+      if (streaming && frame.streamingBehavior === "followUp") {
+        queuedPrompt = frame.message;
+        return respond(id, type, { disposition: "queued" });
+      }
+      if (streaming && !frame.streamingBehavior) {
+        return fail(
+          id,
+          type,
+          "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.",
+        );
+      }
       if (goalExtension && frame.message.startsWith("/goal ")) {
         if (frame.message === "/goal status") {
           send({ type: "extension_ui_request", method: "notify", notifyType: "info", message: "Goal status" });
@@ -406,6 +435,11 @@ onFrames((frame) => {
         return respond(id, type, { disposition: "handled" });
       }
       if (frame.message === "/handled") return respond(id, type, { disposition: "handled" });
+      if (process.env.FAKE_PI_DELAYED_HANDLED_RUN && frame.message === "/handled-delayed") {
+        respond(id, type, { disposition: "handled" });
+        setTimeout(() => scenario("delayed-run"), 25);
+        return;
+      }
       if (typeof frame.message === "string" && frame.message.startsWith("/name ")) {
         sessionName = frame.message.slice(6).trim();
         return respond(id, type, { disposition: "handled" });
