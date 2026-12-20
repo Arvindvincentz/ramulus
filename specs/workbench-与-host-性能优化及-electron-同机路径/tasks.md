@@ -23,8 +23,8 @@ status: active
 
 ## Phase 2 Electron 同机传输试验
 
-- [ ] [#T11] 定义 `LocalHostTransport` 和现有 HTTP/SSE transport 的最小接口，明确 control plane、snapshot plane、event plane 的路由范围。
-- [ ] [#T12] 为 local transport 建立 nonce、Token proof、hostId、dataEpoch、instanceId、grant、scope、protocol version 和 capability handshake。实现失败回退与诊断原因。
+- [x] [#T11] 定义 `LocalHostTransport` 和现有 HTTP/SSE transport 的最小接口，明确 control plane、snapshot plane、event plane 的路由范围。
+- [x] [#T12] 为 local transport 建立 nonce、Token proof、hostId、dataEpoch、instanceId、grant、scope、protocol version 和 capability handshake。实现失败回退与诊断原因。
 - [ ] [#T13] 完成 MessagePort broker spike，测量主进程到 Host 子进程的结构化复制、窗口生命周期和 Host restart 行为。
 - [ ] [#T14] 完成本地 Unix domain socket 或 Windows named pipe spike，测量连接创建、HTTP 适配、清理、权限和跨平台行为。若平台无法支持，保留明确的 not-run 记录。
 - [ ] [#T15] 比较 HTTP/SSE baseline、MessagePort 和 socket 的 p50、p95、p99、CPU、RSS、GC、网络字节、seq 正确性和故障恢复。只有超过收益门槛才进入实现。
