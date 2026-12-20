@@ -3497,6 +3497,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "library.lead.files": "AGENTS.md など、Agent 自身の指示ファイルです。",
   "library.lead.mcp": "Agent に提供する MCP サーバーです。",
   "library.lead.skills": "Agent が必要なときに読み込める再利用可能な指示です。",
+  "library.lead.companions": "すべてのCompanionを確認し、個別の能力を設定します。",
   "library.lead.hooks": "Agent イベントで実行されるスクリプトです。",
   "library.lead.profiles": "作業を引き継ぐことができるロールです。",
   "library.lead.suites": "Profile と Skill のバンドルです。",
@@ -9245,7 +9246,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "companion.template.researcher.rule2": "複数日にわたる調査は構造化された MATTER.md に継続記録する。",
   "companion.settings.openLibrary": "Library を開く",
   "companion.settings.libraryBoundLead":
-    "トップレベルの Library にある MCP・Skills・Connectors からこの Companion 用に有効化します。",
+    "Library にインストール済みの能力から、この Companion が使うものを選択します。",
   "companion.settings.autoMemoryExtract": "サイレント記憶自動整理",
   "companion.settings.autoMemoryExtractSub":
     "バックグラウンドで長期メモを整理し期限切れを自動アーカイブ（ワンクリック復元可）。",
@@ -9550,6 +9551,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "library.section.profiles": "Profile",
   "library.section.skills": "Skill",
   "library.section.mcp": "MCP サーバー",
+  "library.section.companions": "Companions",
+  "library.section.short.companions": "仲間",
   "library.section.hooks": "Hook",
   "library.section.instructions": "指示",
   "library.section.files": "リポジトリ・ネイティブファイル",

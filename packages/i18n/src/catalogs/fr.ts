@@ -3569,6 +3569,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "library.lead.files": "Fichiers d’instructions propres aux Agents, tels que AGENTS.md.",
   "library.lead.mcp": "Serveurs MCP proposés aux Agents.",
   "library.lead.skills": "Instructions réutilisables que les Agents peuvent charger selon leurs besoins.",
+  "library.lead.companions": "Parcourez tous les Companions, puis configurez les capacités de chacun.",
   "library.lead.hooks": "Scripts exécutés lors des événements d’Agent.",
   "library.lead.profiles": "Rôles auxquels confier des tâches.",
   "library.lead.suites": "Ensembles regroupant des Profiles et des Skills.",
@@ -9475,7 +9476,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "Tiens à jour des notes MATTER.md structurées pour les recherches sur plusieurs jours.",
   "companion.settings.openLibrary": "Ouvrir Library",
   "companion.settings.libraryBoundLead":
-    "Activez les serveurs MCP, Skills et Connecteurs installés dans votre Library.",
+    "Choisissez les capacités installées dans la Library que ce Companion peut utiliser.",
   "companion.settings.autoMemoryExtract": "Organisation silencieuse de la mémoire",
   "companion.settings.autoMemoryExtractSub":
     "Synthétise les notes durables en arrière-plan et archive les expirations avec annulation en un clic.",
@@ -9786,6 +9787,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "library.section.profiles": "Profiles",
   "library.section.skills": "Skills",
   "library.section.mcp": "Serveurs MCP",
+  "library.section.companions": "Companions",
+  "library.section.short.companions": "Companions",
   "library.section.hooks": "Hooks",
   "library.section.instructions": "Instructions",
   "library.section.files": "Fichiers du dépôt et natifs",

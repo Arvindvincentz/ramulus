@@ -3393,6 +3393,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.lead.files": "Собственные файлы инструкций Агентов, например AGENTS.md.",
   "library.lead.mcp": "MCP-серверы, доступные Агентам.",
   "library.lead.skills": "Переиспользуемые инструкции, которые Агенты загружают по мере необходимости.",
+  "library.lead.companions": "Просматривайте всех Companion и настраивайте возможности каждого.",
   "library.lead.hooks": "Скрипты, запускаемые по событиям Агента.",
   "library.lead.profiles": "Роли, которым можно передавать задачи.",
   "library.lead.suites": "Наборы из Profile и Skills.",
@@ -9158,7 +9159,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "companion.template.researcher.rule2": "Ведите структурированные заметки MATTER.md для многодневных исследований.",
   "companion.settings.openLibrary": "Открыть Library",
   "companion.settings.libraryBoundLead":
-    "Подключайте MCP-серверы, Skills и коннекторы из общей Library для этого Companion.",
+    "Выберите, какие установленные в Library возможности может использовать этот Companion.",
   "companion.settings.autoMemoryExtract": "Тихая автоорганизация памяти",
   "companion.settings.autoMemoryExtractSub":
     "Тихо выделяет важные заметки в фоне и архивирует просроченные файлы с откатом в один клик.",
@@ -9468,6 +9469,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.section.profiles": "Profile",
   "library.section.skills": "Skill",
   "library.section.mcp": "Серверы MCP",
+  "library.section.companions": "Companions",
+  "library.section.short.companions": "Companions",
   "library.section.hooks": "Hooks",
   "library.section.instructions": "Инструкции",
   "library.section.files": "Файлы репозитория и нативные файлы",

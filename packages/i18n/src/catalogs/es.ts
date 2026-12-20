@@ -3547,6 +3547,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "library.lead.files": "Archivos de instrucciones propios de los agentes, como AGENTS.md.",
   "library.lead.mcp": "Servidores MCP disponibles para los agentes.",
   "library.lead.skills": "Instrucciones reutilizables que los agentes pueden cargar cuando las necesiten.",
+  "library.lead.companions": "Explora todos los Companions y configura las capacidades de cada uno.",
   "library.lead.hooks": "Scripts que se ejecutan ante eventos de los agentes.",
   "library.lead.profiles": "Roles a los que se puede delegar trabajo.",
   "library.lead.suites": "Paquetes de Profiles y Skills.",
@@ -9404,8 +9405,7 @@ export const es: Record<keyof typeof zhCN, string> = {
     "Sintetiza notas de varias fuentes en opciones claras con ventajas, desventajas y citas.",
   "companion.template.researcher.rule2": "Mantén notas estructuradas en MATTER.md para investigaciones de varios días.",
   "companion.settings.openLibrary": "Abrir Library",
-  "companion.settings.libraryBoundLead":
-    "Activa servidores MCP, Skills y Conectores instalados en tu Library principal.",
+  "companion.settings.libraryBoundLead": "Elige qué capacidades instaladas en la Library puede usar este Companion.",
   "companion.settings.autoMemoryExtract": "Auto-organización silenciosa de memoria",
   "companion.settings.autoMemoryExtractSub":
     "Destila notas duraderas en segundo plano y archiva vencidos automáticamente con deshacer.",
@@ -9718,6 +9718,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "library.section.profiles": "Profiles",
   "library.section.skills": "Skills",
   "library.section.mcp": "Servidores MCP",
+  "library.section.companions": "Companions",
+  "library.section.short.companions": "Companions",
   "library.section.hooks": "Hooks",
   "library.section.instructions": "Instrucciones",
   "library.section.files": "Repositorio y archivos nativos",

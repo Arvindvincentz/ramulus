@@ -3562,6 +3562,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "library.lead.files": "Eigene Anweisungsdateien der Agents wie AGENTS.md.",
   "library.lead.mcp": "MCP-Server, die Agents angeboten werden.",
   "library.lead.skills": "Wiederverwendbare Anweisungen, die Agents bei Bedarf laden können.",
+  "library.lead.companions": "Alle Companions anzeigen und die Fähigkeiten einzelner Companions konfigurieren.",
   "library.lead.hooks": "Skripte, die bei Agent-Ereignissen ausgeführt werden.",
   "library.lead.profiles": "Rollen, an die Aufgaben übergeben werden können.",
   "library.lead.suites": "Pakete aus Profiles und Skills.",
@@ -9436,7 +9437,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "companion.template.researcher.rule2": "Strukturierte MATTER.md-Notizen für mehrtägige Recherchethemen pflegen.",
   "companion.settings.openLibrary": "Library öffnen",
   "companion.settings.libraryBoundLead":
-    "Aktiviere installierte MCP-Server, Skills und Connectors aus der zentralen Library.",
+    "Wähle aus, welche installierten Library-Fähigkeiten dieser Companion verwenden kann.",
   "companion.settings.autoMemoryExtract": "Stille automatische Speicherpflege",
   "companion.settings.autoMemoryExtractSub":
     "Verdichtet dauerhafte Notizen leise im Hintergrund und archiviert abgelaufene Dateien widerrufbar.",
@@ -9746,6 +9747,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "library.section.profiles": "Profiles",
   "library.section.skills": "Skills",
   "library.section.mcp": "MCP-Server",
+  "library.section.companions": "Companions",
+  "library.section.short.companions": "Companions",
   "library.section.hooks": "Hooks",
   "library.section.instructions": "Anweisungen",
   "library.section.files": "Repo- & native Dateien",
