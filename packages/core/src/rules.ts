@@ -1,5 +1,4 @@
 // Pure work-model rules shared by the Host (enforcement) and clients (disabling controls).
-import type { AgentCapabilities } from "./agent-protocol.ts";
 import type { Agent, AgentState, AttentionKind, PermissionMode, Workspace, WorkspaceRole } from "./model.ts";
 import type { Schedule, WorkRun } from "./scheduling.ts";
 import { knownExecutorDisplayName } from "./usage.ts";
