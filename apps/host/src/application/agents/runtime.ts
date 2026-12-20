@@ -1858,7 +1858,7 @@ export class AgentRuntime {
       (run.sessionPermissionMode !== null && run.sessionPermissionMode !== agent.permissionMode) ||
       run.modelSelection.model !== agent.model ||
       run.modelSelection.effort !== agent.effort ||
-      run.modelSelection.serviceTier !== agent.serviceTier ||
+      run.modelSelection.serviceTier !== (agent.serviceTier ?? null) ||
       run.modelSelection.fast !== agent.fast ||
       run.hooks.some((hook) => !this.hookEnabled(agent, hook))
     );
@@ -2256,7 +2256,7 @@ export class AgentRuntime {
         const selection: ModelSelection = {
           model: agent.model,
           effort: agent.effort,
-          serviceTier: agent.serviceTier,
+          serviceTier: agent.serviceTier ?? null,
           fast: agent.fast,
         };
         const hooksCurrent = r.hooks.every((hook) => this.hookEnabled(agent, hook));
@@ -2526,7 +2526,12 @@ export class AgentRuntime {
       r.sessionAuthFingerprint = openedAuthFp;
       r.sessionAdoptionFingerprint = openedAdoptionFp;
       r.hooks = opts.library?.hooks ?? [];
-      r.modelSelection = { model: opts.model, effort: opts.effort, serviceTier: opts.serviceTier, fast: opts.fast };
+      r.modelSelection = {
+        model: opts.model,
+        effort: opts.effort,
+        serviceTier: opts.serviceTier ?? null,
+        fast: opts.fast,
+      };
       r.sessionPermissionMode = effectivePermissionMode;
       r.permissionModeDirty = false;
       if (r.turn && usedResume) r.turn.resumedFromNativeRef = true;
