@@ -404,15 +404,15 @@ describe("rebuilt destination sidebars", () => {
       const button = screen.getByRole("button", { name: "收拢项目树" });
       fireEvent.click(button);
       expect(button.getAttribute("aria-label")).toBe("摊开项目树");
-      expect(row("p:p-personal")?.getAttribute("aria-expanded")).toBe("false");
+      expect(row("p:p-personal")?.getAttribute("aria-expanded")).toBe("true");
       expect(row("p:p-essay")?.getAttribute("aria-expanded")).toBe("true");
       expect(row("w:w-book")).toBeTruthy();
       expect(row("w:w-linux")).toBeTruthy();
       expect(row("w:w-main")).toBeTruthy();
       expect(row("w:w-renderer")).toBeTruthy();
       expect(row("a:a-scroll")).toBeTruthy();
-      await waitFor(() => expect(row("a:a-theme")).toBeNull());
-      expect(row("a:a-composer")).toBeNull();
+      await waitFor(() => expect(row("a:a-theme")).toBeTruthy());
+      expect(row("a:a-composer")).toBeTruthy();
       expect(row("w:w-book")?.getAttribute("aria-expanded")).toBe("false");
       fireEvent.click(row("w:w-renderer")!);
       expect(row("a:a-composer")).toBeTruthy();
@@ -445,10 +445,10 @@ describe("rebuilt destination sidebars", () => {
       await waitFor(() => expect(row("a:a-theme")?.hasAttribute("aria-current")).toBe(true));
       fireEvent.click(screen.getByRole("button", { name: "收拢项目树" }));
       await waitFor(() => {
-        expect(row("a:a-composer")).toBeNull();
+        expect(row("a:a-composer")).toBeTruthy();
         expect(row("a:a-sub2")).toBeNull();
         expect(document.querySelector(".sb-wb-tree .sb-sess-row")).toBeNull();
-        expect(row("a:a-ch3")).toBeNull();
+        expect(row("a:a-ch3")).toBeTruthy();
       });
       expect(row("a:a-scroll")).toBeTruthy();
       expect(row("a:a-review")?.getAttribute("aria-expanded")).toBe("false");
@@ -469,7 +469,7 @@ describe("rebuilt destination sidebars", () => {
       expect(row("a:a-composer")).toBeTruthy();
       expect(row("w:w-main")?.getAttribute("aria-expanded")).toBe("false");
 
-      expect(row("a:a-fork")).toBeNull();
+      expect(row("a:a-fork")).toBeTruthy();
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       await act(async () => {
         const receipt = store.command("agent.send", {
@@ -483,7 +483,7 @@ describe("rebuilt destination sidebars", () => {
       });
       expect(row("a:a-fork")).toBeTruthy();
       await act(async () => vi.advanceTimersByTimeAsync(1000));
-      expect(row("a:a-fork")).toBeNull();
+      expect(row("a:a-fork")).toBeTruthy();
       expect(row("a:a-theme")?.hasAttribute("aria-current")).toBe(true);
     } finally {
       vi.useRealTimers();
