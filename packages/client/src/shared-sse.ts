@@ -94,6 +94,7 @@ const DEFAULT_INITIAL_OPEN_TIMEOUT_MS = 3_500;
 const DEFAULT_SILENCE_TIMEOUT_MS = 50_000;
 const DEFAULT_LEADER_TICK_MS = 20_000;
 const LEADER_REPLAY_RING_CAP = 64;
+const FOLLOWER_QUEUE_CAP = 256;
 
 /** Detects whether this runtime supports Web Locks + BroadcastChannel for multi-tab SSE sharing. */
 export function defaultSharedSseEnv(): SharedSseEnvironment | null {
@@ -195,6 +196,7 @@ export function createSharedSseSession<E extends object = ObservedStreamEvent>(
 
     channel = resolvedEnv.createChannel(channelName);
     const queue: E[] = [];
+    let queueHead = 0;
     const replayRing: Array<{ seq: number; event: E }> = [];
     let wakeQueue: (() => void) | null = null;
     let promotedToLeader = false;
@@ -214,6 +216,23 @@ export function createSharedSseSession<E extends object = ObservedStreamEvent>(
       const fn = wakeQueue;
       wakeQueue = null;
       fn?.();
+    };
+
+    const takeQueuedEvent = (): E | undefined => {
+      if (queueHead >= queue.length) {
+        queue.length = 0;
+        queueHead = 0;
+        return undefined;
+      }
+      const event = queue[queueHead++];
+      if (queueHead >= queue.length) {
+        queue.length = 0;
+        queueHead = 0;
+      } else if (queueHead >= 64 && queueHead * 2 >= queue.length) {
+        queue.splice(0, queueHead);
+        queueHead = 0;
+      }
+      return event;
     };
 
     const clearTimers = () => {
@@ -351,11 +370,21 @@ export function createSharedSseSession<E extends object = ObservedStreamEvent>(
       if (msg.kind === "event") {
         if (msg.targetTabId && msg.targetTabId !== tabId) return;
         if (currentRole === "electing") currentRole = "follower";
-        if (currentRole !== "follower") return;
+        if (currentRole !== "follower" || followerDone) return;
         if (activeLeaderId && msg.leaderId !== activeLeaderId) return;
         resetSilenceTimer();
         const evSeq = seqOf(msg.event);
         if (evSeq !== null && evSeq <= leaderSeq) return;
+        if (queue.length - queueHead >= FOLLOWER_QUEUE_CAP) {
+          // A slow follower cannot safely skip an arbitrary prefix. Force the
+          // existing snapshot recovery path before the queue grows without bound.
+          followerError = new SharedSseCatchupError(evSeq ?? leaderSeq);
+          followerDone = true;
+          queue.length = 0;
+          queueHead = 0;
+          notifyQueue();
+          return;
+        }
         queue.push(msg.event);
         notifyQueue();
         return;
@@ -398,8 +427,8 @@ export function createSharedSseSession<E extends object = ObservedStreamEvent>(
         }, initialOpenTimeoutMs);
 
         while (!input.signal.aborted && !promotedToLeader && !followerDone) {
-          while (queue.length > 0) {
-            const ev = queue.shift();
+          while (queueHead < queue.length) {
+            const ev = takeQueuedEvent();
             if (ev) {
               const s = seqOf(ev);
               if (s !== null && s > leaderSeq) leaderSeq = s;
@@ -411,8 +440,8 @@ export function createSharedSseSession<E extends object = ObservedStreamEvent>(
             wakeQueue = resolve;
           });
         }
-        while (queue.length > 0 && !input.signal.aborted) {
-          const ev = queue.shift();
+        while (queueHead < queue.length && !input.signal.aborted) {
+          const ev = takeQueuedEvent();
           if (ev) {
             const s = seqOf(ev);
             if (s !== null && s > leaderSeq) leaderSeq = s;

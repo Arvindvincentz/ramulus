@@ -1284,8 +1284,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   // The composer and branch switcher only depend on these immutable rows. A text
   // or tool-output delta can reuse their projection, including corrected Host rows.
   const items = conv?.items ?? EMPTY_ITEMS;
-  const previousControls = useRef<Item[]>([]);
+  const conversationHint = conversationChangeHint(threadConv);
+  const previousControls = useRef<Item[] | null>(null);
   const controls = useMemo(() => {
+    if (conversationHint?.kind === "stream" && previousControls.current !== null) {
+      return previousControls.current;
+    }
     const selected = items.filter(
       (it) =>
         it.kind === "user_message" ||
@@ -1295,10 +1299,10 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         it.kind === "fork_marker",
     );
     const prev = previousControls.current;
-    if (prev.length === selected.length && selected.every((it, i) => it === prev[i])) return prev;
+    if (prev && prev.length === selected.length && selected.every((it, i) => it === prev[i])) return prev;
     previousControls.current = selected;
     return selected;
-  }, [items]);
+  }, [conversationHint, items]);
   const questions = useMemo(() => pendingQuestions(controls), [controls]);
   const composerQuestions = canQueueAnswer ? questions : EMPTY_QUESTIONS;
   // The dock owns the whole queue. Preserve inline anchors for search, direct links and read-only views.
@@ -1321,7 +1325,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     liveTurnId: string | null;
     sendingOptimistically: boolean;
   } | null>(null);
-  const entryChangeHint = conversationChangeHint(threadConv);
+  const entryChangeHint = conversationHint;
   const entries = useMemo(() => {
     const turns = threadConv?.turns ?? EMPTY_TURNS;
     const items = threadConv?.items ?? EMPTY_ITEMS;
@@ -1399,13 +1403,30 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     stableNativeTasksRef.current = next;
     return next;
   }, [agent, entries, live, threadConv?.hasNewer]);
-  const activePlan = useMemo(
-    () =>
-      threadConv?.hasNewer
-        ? null
-        : (activePlanOf(threadConv?.turns ?? EMPTY_TURNS, threadConv?.items ?? EMPTY_ITEMS)?.item ?? null),
-    [threadConv?.hasNewer, threadConv?.items, threadConv?.turns],
-  );
+  const activePlanCacheRef = useRef<{
+    turns: readonly Turn[];
+    items: readonly Item[];
+    hasNewer: boolean;
+    value: NonNullable<ReturnType<typeof activePlanOf>>["item"] | null;
+  } | null>(null);
+  const activePlan = useMemo(() => {
+    const turns = threadConv?.turns ?? EMPTY_TURNS;
+    const items = threadConv?.items ?? EMPTY_ITEMS;
+    const hasNewer = threadConv?.hasNewer ?? false;
+    const previous = activePlanCacheRef.current;
+    if (
+      conversationHint?.kind === "stream" &&
+      previous &&
+      previous.turns === turns &&
+      previous.hasNewer === hasNewer &&
+      (!previous.value || conversationHint.itemId !== previous.value.id)
+    ) {
+      return previous.value;
+    }
+    const value = hasNewer ? null : (activePlanOf(turns, items)?.item ?? null);
+    activePlanCacheRef.current = { turns, items, hasNewer, value };
+    return value;
+  }, [conversationHint, threadConv?.hasNewer, threadConv?.items, threadConv?.turns]);
   const lastEntryIds = useRef<string[]>([]);
   const entryIds = useMemo(() => {
     const ids = lastEntryIds.current;

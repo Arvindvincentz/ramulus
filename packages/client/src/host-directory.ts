@@ -413,7 +413,37 @@ function scopeCompanionList<T extends { companionId: string }>(
 function scopeCompanionConversation(
   value: CompanionConversationState,
   scopeId: (id: string) => string,
+  previous?: CompanionConversationState,
+  projected?: CompanionConversationState,
 ): CompanionConversationState {
+  if (projected && previous?.messages === value.messages) return { ...value, messages: projected.messages };
+
+  const previousMessages = previous?.messages;
+  const projectedMessages = projected?.messages;
+  if (previous && projected && previousMessages && projectedMessages) {
+    if (previousMessages.length === value.messages.length) {
+      let changedAt = value.messages.length - 1;
+      while (changedAt >= 0 && previousMessages[changedAt] === value.messages[changedAt]) changedAt--;
+      if (changedAt < 0) return { ...value, messages: projectedMessages };
+      const messages = projectedMessages.slice();
+      for (let i = changedAt; i < value.messages.length; i++) {
+        const message = value.messages[i];
+        if (message) messages[i] = scopeCompanionValue(message, scopeId);
+      }
+      return { ...value, messages };
+    }
+
+    // Only patch an appended tail when the prior tail remains in place. A prepend or
+    // reorder must rebuild because positional identity is no longer aligned.
+    if (
+      previousMessages.length + 1 === value.messages.length &&
+      previousMessages.at(-1) === value.messages[previousMessages.length - 1]
+    ) {
+      const message = value.messages.at(-1);
+      if (message) return { ...value, messages: [...projectedMessages, scopeCompanionValue(message, scopeId)] };
+    }
+  }
+
   return { ...value, messages: scopeCompanionList(value.messages, scopeId) };
 }
 
@@ -422,7 +452,7 @@ function projectCompanionRecords<T extends object>(
   previous: Readonly<Record<string, T>> | undefined,
   cached: Readonly<Record<string, T>> | undefined,
   scopeId: (id: string) => string,
-  projectValue?: (value: T, scopeId: (id: string) => string) => T,
+  projectValue?: (value: T, scopeId: (id: string) => string, previousValue?: T, projectedValue?: T) => T,
 ): Readonly<Record<string, T>> {
   if (cached && current === previous) return cached;
   const result: Record<string, T> = {};
@@ -430,7 +460,9 @@ function projectCompanionRecords<T extends object>(
     const scopedId = scopeId(companionId);
     const projected = cached?.[scopedId];
     result[scopedId] =
-      projected && previous?.[companionId] === value ? projected : (projectValue?.(value, scopeId) ?? value);
+      projected && previous?.[companionId] === value
+        ? projected
+        : (projectValue?.(value, scopeId, previous?.[companionId], projected) ?? value);
   }
   return result;
 }
