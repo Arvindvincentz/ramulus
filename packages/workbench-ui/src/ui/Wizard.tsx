@@ -317,20 +317,24 @@ export function WizardDone({
   sub,
   detail,
   actions,
+  cls,
 }: {
-  icon?: IconName | undefined;
+  icon?: IconName | null | undefined;
   title: string;
   sub?: ReactNode | undefined;
   detail?: ReactNode | undefined;
   actions?: ReactNode | undefined;
+  cls?: string | undefined;
 }) {
   return (
-    <div className="wiz-done">
-      <div className="wiz-done-halo" aria-hidden="true">
-        <span className="wiz-done-badge">
-          <Icon name={icon} />
-        </span>
-      </div>
+    <div className={`wiz-done${cls ? ` ${cls}` : ""}`}>
+      {icon ? (
+        <div className="wiz-done-halo" aria-hidden="true">
+          <span className="wiz-done-badge">
+            <Icon name={icon} />
+          </span>
+        </div>
+      ) : null}
       <h4>{title}</h4>
       {sub ? <p className="wiz-done-sub">{sub}</p> : null}
       {detail ? <div className="wiz-done-detail">{detail}</div> : null}

@@ -5,3 +5,4 @@ import "./companion-shell.css";
 import "./companion-stream.css";
 import "./companion-workspace.css";
 import "./companion-mobile.css";
+import "./companion-create.css";

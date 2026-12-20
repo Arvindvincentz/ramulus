@@ -1,0 +1,102 @@
+/* Companion creation wizard completion state. Keep this feature styling scoped so the
+   shared WizardDone primitive remains stable for other guided flows. */
+
+.companion-create-done {
+  gap: 8px;
+  padding: 12px 2px 20px;
+}
+
+.companion-create-done h4 {
+  max-width: 100%;
+  font-size: clamp(var(--text-title), 4vw, var(--text-heading));
+}
+
+.companion-create-done-host {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(100%, 390px);
+  padding: 5px 10px;
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 22%, var(--border));
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--raised));
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: 1.35;
+}
+
+.companion-create-done-host > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.companion-create-done-host .i {
+  flex: none;
+  color: var(--brand-accent);
+}
+
+.companion-create-done .wiz-done-detail {
+  display: flex;
+  justify-content: center;
+  margin-top: 2px;
+  text-align: center;
+}
+
+.companion-create-done-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(100%, 260px);
+  height: 166px;
+  overflow: visible;
+}
+
+.companion-create-done-avatar {
+  z-index: 1;
+  transform: translateY(-6px);
+}
+
+.companion-create-done .wiz-done-acts {
+  width: min(100%, 420px);
+  margin-top: 4px;
+  gap: 10px;
+}
+
+.companion-create-done .wiz-done-acts .btn {
+  min-height: 40px;
+}
+
+.companion-create-done .wiz-done-acts .btn.primary {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 600px) {
+  .companion-create-done {
+    padding-bottom: 12px;
+  }
+
+  .companion-create-done-preview {
+    height: 142px;
+  }
+
+  .companion-create-done .wiz-done-acts {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .companion-create-done .wiz-done-acts .btn {
+    width: 100%;
+  }
+}
+
+:root:is([data-tier="medium-sheet"], [data-tier="mobile"]) .companion-create-done-preview {
+  height: 142px;
+}
+
+:root:is([data-tier="medium-sheet"], [data-tier="mobile"]) .companion-create-done {
+  padding-bottom: 12px;
+}
