@@ -81,13 +81,19 @@ describe("pi adapter", () => {
           name: "GT-1",
           reasoning: true,
           contextWindow: 128000,
+          serviceTiers: ["standard", "ultrafast", "turbo"],
         },
       ]),
     });
     const adapter = createPiAdapter({ env: fx.env });
     const readiness = await adapter.probe();
     expect(readiness.models).toContainEqual(
-      expect.objectContaining({ id: "openai-codex/gt-1", label: "GT-1", supportsFast: true }),
+      expect.objectContaining({
+        id: "openai-codex/gt-1",
+        label: "GT-1",
+        serviceTiers: ["standard", "ultrafast", "turbo"],
+        supportsFast: true,
+      }),
     );
     expect(adapter.capabilities()).toMatchObject({ fastTier: true });
 
@@ -122,8 +128,17 @@ describe("pi adapter", () => {
     });
 
     await session.configureModel!(
-      { model: "prov/m1", effort: "high", fast: false },
-      { model: "prov/m1", effort: "high", fast: true },
+      { model: "prov/m1", effort: "high", serviceTier: "priority", fast: false },
+      { model: "prov/m1", effort: "high", serviceTier: null, fast: true },
+    );
+    expect(hook!({ payload: { model: "gt-1" } }, { model: { api: "openai-codex-responses" } })).toMatchObject({
+      model: "gt-1",
+      service_tier: "priority",
+    });
+
+    await session.configureModel!(
+      { model: "prov/m1", effort: "high", serviceTier: null, fast: false },
+      { model: "prov/m1", effort: "high", serviceTier: "priority", fast: false },
     );
     expect(hook!({ payload: { model: "gt-1" } }, { model: { api: "openai-codex-responses" } })).toBeUndefined();
   });
@@ -387,6 +402,49 @@ describe("pi adapter", () => {
     await EventLog.until(() => events.of("turn.done").length === 2);
     expect(events.of("turn.done")).toEqual([completed, completed]);
     expect(events.of("text.done")).toEqual([{ type: "text.done", key: "2:1:1", text: "Hi!" }]);
+  });
+
+  it("retries a prompt as a follow-up when Pi is still processing the previous native run", async () => {
+    const fx = fixtureEnv("pi", "fake-pi.mjs", { FAKE_PI_DELAYED_HANDLED_RUN: "1" });
+    const adapter = createPiAdapter({ env: fx.env });
+    const session = await adapter.start(startOptions(fx.dir, { permissionMode: "auto" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    await session.send(text("/handled-delayed"));
+    await events.waitFor("turn.done");
+    await events.waitFor("text.delta");
+
+    await expect(session.send(text("hello"))).resolves.toBeUndefined();
+    expect(
+      fx.inbound().find((frame) => frame.type === "prompt" && frame.streamingBehavior === "followUp"),
+    ).toMatchObject({
+      type: "prompt",
+      message: "hello",
+      streamingBehavior: "followUp",
+    });
+  });
+
+  it("keeps retrying a busy follow-up through a transient Pi processing race", async () => {
+    const fx = fixtureEnv("pi", "fake-pi.mjs", {
+      FAKE_PI_DELAYED_HANDLED_RUN: "1",
+      FAKE_PI_BUSY_FOLLOW_UP_COUNT: "2",
+    });
+    const adapter = createPiAdapter({ env: fx.env });
+    const session = await adapter.start(startOptions(fx.dir, { permissionMode: "auto" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    await session.send(text("/handled-delayed"));
+    await events.waitFor("turn.done");
+    await events.waitFor("text.delta");
+
+    await expect(session.send(text("hello"))).resolves.toBeUndefined();
+    const prompts = fx
+      .inbound()
+      .filter((frame) => frame.type === "prompt" && frame.message === "hello")
+      .map((frame) => frame.streamingBehavior);
+    expect(prompts).toEqual([undefined, "followUp", "followUp", "followUp"]);
   });
 
   it.each([

@@ -2,8 +2,15 @@
 // shared `<PermissionModeCards>`, `<CompanionExecutorSettings>`, and `<Disclosure>` with zero duplicate controls.
 import "./companion-dest-styles.ts";
 import { COMPANION_TONE_PRESETS, getCompanionColorway } from "@ramulus/companion";
-import type { CompanionBackdropPreset, CompanionRef, HostCompanionDefaults, PermissionMode } from "@ramulus/core";
-import { DEFAULT_COMPANION_PERMISSION_MODE } from "@ramulus/core";
+import {
+  type CompanionBackdropPreset,
+  type CompanionRef,
+  companionExecutorSettings,
+  DEFAULT_COMPANION_PERMISSION_MODE,
+  defaultCompanionExecutor,
+  type HostCompanionDefaults,
+  type PermissionMode,
+} from "@ramulus/core";
 import { type ChangeEvent, type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useConnectionOverview } from "../host/use-connection-state.ts";
@@ -15,11 +22,13 @@ import { formatWorkspacePath } from "../model/tree.ts";
 import type { DesktopKeepAwakeMode } from "../platform.ts";
 import { copyClientText } from "../platform-io.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
+import { findExecutorByRawKey } from "../state/composer-memory.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { SurfacePending } from "../ui/lazy-chunk.tsx";
 import { RemoteDirBrowser } from "../ui/RemoteDirBrowser.tsx";
 import { WizardToggleList, WizardToggleRow } from "../ui/Wizard.tsx";
 import { SessionIdBadge } from "../workbench/EntityIdChip.tsx";
+import { effectivePermission } from "../workbench/model/composer.ts";
 import { PermissionModeCards } from "../workbench/PermPicker.tsx";
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import { CompanionOfflineBanner } from "./CompanionCreateWizard.tsx";
@@ -146,6 +155,19 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
   if (!companion) return null;
 
   const hostOnline = source ? source.enabled && source.connection === "live" : conn.online;
+  const permissionSelection = companionExecutorSettings(hostDefaults, scope === "companion" ? config : null, "main");
+  const permissionExecutor =
+    (permissionSelection.executor ? findExecutorByRawKey(executors, permissionSelection.executor) : undefined) ??
+    defaultCompanionExecutor(executors);
+  const storedPermissionMode: PermissionMode =
+    (scope === "companion" ? config?.permissionMode : null) ??
+    hostDefaults?.permissionMode ??
+    DEFAULT_COMPANION_PERMISSION_MODE;
+  const effectivePermissionMode = permissionExecutor
+    ? effectivePermission(permissionExecutor, storedPermissionMode)
+    : storedPermissionMode;
+  const supportedPermissionModes = permissionExecutor?.capabilities.permissionModes;
+  const permissionWasClamped = effectivePermissionMode !== storedPermissionMode;
   const colorway = getCompanionColorway(companion.appearance.speciesId, companion.appearance.colorwayId);
   const tintColor = companion.appearance.customCoatColor ?? colorway.palette.coat;
   const displayStatus = resolveCompanionDisplayStatus(companion, {
@@ -175,14 +197,13 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
     confirmHostFullAccess(api, t, permissionHostKey(api.host, { hostId: companion?.hostId ?? null }), scopeKey);
 
   const permOverride = config?.permissionMode ?? null;
-  const effectivePerm: PermissionMode =
-    permOverride ?? hostDefaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
   const activeBackdropPreset: CompanionBackdropPreset = config?.appearance.backdropPreset ?? "none";
   const activeBackdropEntry = COMPANION_BACKDROP_PRESETS.find((p) => p.id === activeBackdropPreset);
 
   const handleSelectCompanionPerm = async (mode: PermissionMode) => {
     if (saving || !hostOnline) return;
-    if (mode === "full" && effectivePerm !== "full") {
+    if (supportedPermissionModes && !supportedPermissionModes.includes(mode)) return;
+    if (mode === "full" && effectivePermissionMode !== "full") {
       const ok = await confirmFullAccess(`companion:${rawCompanionId(companion.companionId)}`);
       if (!ok) return;
     }
@@ -250,12 +271,12 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
             ),
           );
         }
-        const { executor, model, effort } = spec;
+        const { executor, model, effort, serviceTier } = spec;
         return saveOutcome(
           updateHostDefaults(
             role === "main"
-              ? { mainExecutor: executor, mainModel: model, mainEffort: effort }
-              : { workerExecutor: executor, workerModel: model, workerEffort: effort },
+              ? { mainExecutor: executor, mainModel: model, mainEffort: effort, mainServiceTier: serviceTier }
+              : { workerExecutor: executor, workerModel: model, workerEffort: effort, workerServiceTier: serviceTier },
             companion.hostId,
           ),
         );
@@ -721,11 +742,13 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
                     ) : null}
                   </div>
                   <PermissionModeCards
-                    value={effectivePerm}
+                    value={effectivePermissionMode}
                     label={t("companion.cfg.permission")}
                     disabled={saving || !hostOnline}
+                    supportedModes={supportedPermissionModes}
                     onSelect={(mode) => void handleSelectCompanionPerm(mode)}
                   />
+                  {permissionWasClamped ? <p className="perm-native-note">{t("perm.source.clamped")}</p> : null}
                 </div>
 
                 <div className="companion-cfg-row is-wrap">
@@ -1025,6 +1048,9 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
           <HostDefaultsSections
             defaults={hostDefaults}
             executorSettings={executorSettings}
+            effectivePermissionMode={effectivePermissionMode}
+            supportedPermissionModes={supportedPermissionModes}
+            permissionWasClamped={permissionWasClamped}
             saving={saving || !hostOnline}
             onConfirmFull={() => confirmFullAccess(`companion-host:${companion.hostId}`)}
             onSave={(patch) => void saveOutcome(updateHostDefaults(patch, companion.hostId))}
@@ -1043,6 +1069,9 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
 function HostDefaultsSections({
   defaults,
   executorSettings,
+  effectivePermissionMode,
+  supportedPermissionModes,
+  permissionWasClamped,
   saving,
   onConfirmFull,
   onSave,
@@ -1050,6 +1079,9 @@ function HostDefaultsSections({
 }: {
   defaults: HostCompanionDefaults | null;
   executorSettings: ReactNode;
+  effectivePermissionMode: PermissionMode;
+  supportedPermissionModes?: readonly PermissionMode[] | undefined;
+  permissionWasClamped: boolean;
   saving: boolean;
   onConfirmFull: () => Promise<boolean>;
   onSave: (patch: Parameters<ReturnType<typeof useCompanionActions>["updateHostDefaults"]>[0]) => void;
@@ -1099,9 +1131,10 @@ function HostDefaultsSections({
       .finally(() => setKeepAwakeBusy(false));
   };
 
-  const perm: PermissionMode = defaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
+  const perm: PermissionMode = effectivePermissionMode;
   const handleSelectHostPerm = async (mode: PermissionMode) => {
     if (saving || mode === perm) return;
+    if (supportedPermissionModes && !supportedPermissionModes.includes(mode)) return;
     if (mode === "full") {
       const ok = await onConfirmFull();
       if (!ok) return;
@@ -1137,8 +1170,10 @@ function HostDefaultsSections({
               value={perm}
               label={t("companion.cfg.permission")}
               disabled={saving}
+              supportedModes={supportedPermissionModes}
               onSelect={(mode) => void handleSelectHostPerm(mode)}
             />
+            {permissionWasClamped ? <p className="perm-native-note">{t("perm.source.clamped")}</p> : null}
           </div>
 
           <WizardToggleList>

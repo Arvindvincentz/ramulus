@@ -94,7 +94,8 @@ svg {
   box-shadow:
     var(--shadow),
     inset 0 1px 0 var(--rim);
-  backdrop-filter: blur(22px) saturate(1.35);
+  --capsule-blur: blur(22px) saturate(1.35);
+  backdrop-filter: var(--capsule-blur);
   transition:
     background-color var(--motion-surface) var(--ease-standard),
     box-shadow var(--motion-surface) var(--ease-standard);
@@ -102,12 +103,12 @@ svg {
 }
 :root[data-solid="true"] .glass {
   background: var(--p-surface);
-  backdrop-filter: none;
+  --capsule-blur: none;
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .glass {
     background: var(--p-surface);
-    backdrop-filter: none;
+    --capsule-blur: none;
   }
 }
 .capsule {

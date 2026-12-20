@@ -2954,6 +2954,7 @@ button.comp-hud-stop {
   background: color-mix(in oklab, var(--inset) 56%, transparent);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
+  contain: layout style;
   pointer-events: none;
 }
 
@@ -3830,8 +3831,8 @@ button.comp-hud-stop {
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--glass-border) 86%, var(--border));
   background: var(--glass-sheen-pop), color-mix(in oklab, var(--glass-pop) 92%, var(--raised));
-  -webkit-backdrop-filter: blur(22px) saturate(1.45);
-  backdrop-filter: blur(22px) saturate(1.45);
+  -webkit-backdrop-filter: var(--glass-live-blur);
+  backdrop-filter: var(--glass-live-blur);
   box-shadow:
     0 14px 34px -18px color-mix(in oklab, var(--text) 30%, transparent),
     var(--glass-highlight);
@@ -3881,8 +3882,8 @@ button.comp-hud-stop {
   padding: 8px 10px;
   border-radius: var(--radius-composer);
   background: var(--glass-sheen-pop), color-mix(in oklab, var(--glass-pop) 92%, var(--raised));
-  -webkit-backdrop-filter: blur(22px) saturate(1.45);
-  backdrop-filter: blur(22px) saturate(1.45);
+  -webkit-backdrop-filter: var(--glass-live-blur);
+  backdrop-filter: var(--glass-live-blur);
   border: 1px solid color-mix(in oklab, var(--glass-border) 86%, var(--border));
   box-shadow:
     0 18px 44px -22px color-mix(in oklab, var(--text) 34%, transparent),

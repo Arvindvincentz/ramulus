@@ -944,6 +944,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(enHtml).toContain('data-theme="neutral"');
       expect(enHtml).toContain("prefers-reduced-motion: reduce");
       expect(enHtml).toContain("prefers-reduced-transparency: reduce");
+      expect(enHtml).toContain("--capsule-blur: none");
       expect(enHtml).toContain("default-src 'none'");
       expect(enHtml).toContain("script-src 'nonce-capsuleNonceEn1'");
       expect(enHtml).toContain("connect-src 'none'");

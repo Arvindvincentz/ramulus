@@ -45,6 +45,20 @@ describe("workbench UI performance invariants", () => {
     expect(shell).not.toMatch(/\.tb-mode-btn\s+\.companion-avatar\s*\{[^}]*filter:\s*saturate/);
   });
 
+  it("routes every Computer and Graph glass blur through shared pauseable tokens", () => {
+    const computer = read("computer/computer.css");
+    const graph = read("workbench/graph-view.css");
+    const browser = read("workbench/browser/browser.css");
+    expect(computer).not.toMatch(/(?:-webkit-)?backdrop-filter:\s*blur\(/);
+    expect(graph).not.toMatch(/(?:-webkit-)?backdrop-filter:\s*blur\(/);
+    expect(computer).toContain("var(--glass-live-blur)");
+    expect(graph).toContain("var(--glass-whisper-blur)");
+    const closedDrawer = /\.wbb-copilot-drawer\s*\{([\s\S]*?)\n\}/.exec(browser)?.[1] ?? "";
+    const openDrawer = /\.wbb-copilot-drawer\[data-open="true"\]\s*\{([\s\S]*?)\n\}/.exec(browser)?.[1] ?? "";
+    expect(closedDrawer).not.toContain("will-change");
+    expect(openDrawer).toContain("will-change: transform, opacity");
+  });
+
   it("keeps status badges, guide pulse, and clock hand GPU-friendly without idle infinite loops or inner SVG animation", () => {
     const controls = read("styles/controls.css");
     const shell = read("styles/shell.css");

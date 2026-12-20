@@ -33,12 +33,19 @@ export const ModelOption = z.object({
   defaultEffort: z.string().nullable(),
   /** True when `efforts` was verified (distinguishes verified empty `[]` from unprobed dynamic models). */
   effortsKnown: z.boolean().optional(),
+  /** Exact native service-tier choices advertised by this model (for example `standard`, `priority`, or `ultrafast`). */
+  serviceTiers: z.array(z.string().trim().min(1)).optional(),
   /** Whether the model natively supports Fast service tier (e.g. Codex Fast). */
   supportsFast: z.boolean().optional(),
   isDefault: z.boolean(),
 });
 export type ModelOption = z.infer<typeof ModelOption>;
-export const ModelEffortOptions = ModelOption.pick({ efforts: true, defaultEffort: true, supportsFast: true });
+export const ModelEffortOptions = ModelOption.pick({
+  efforts: true,
+  defaultEffort: true,
+  serviceTiers: true,
+  supportsFast: true,
+});
 export type ModelEffortOptions = z.infer<typeof ModelEffortOptions>;
 
 export const Readiness = z.object({
@@ -375,6 +382,8 @@ export const StartOptions = z.object({
   turnOrigin: TurnOrigin.optional(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
+  /** Exact native service tier; `fast` remains the legacy boolean compatibility field. */
+  serviceTier: z.string().trim().min(1).nullable().optional(),
   fast: z.boolean().optional(),
   permissionMode: PermissionMode,
   library: LibraryAdoption.extend({ directory: z.string() }).optional(),
@@ -390,7 +399,7 @@ export const StartOptions = z.object({
   assistantMode: AssistantMode.optional(),
 });
 export type StartOptions = z.infer<typeof StartOptions>;
-export type ModelSelection = Pick<StartOptions, "model" | "effort" | "fast">;
+export type ModelSelection = Pick<StartOptions, "model" | "effort" | "serviceTier" | "fast">;
 
 export const ToolKind = z.enum(["read", "search", "execute", "edit", "fetch", "write", "mcp", "agent", "other"]);
 export type ToolKind = z.infer<typeof ToolKind>;
@@ -563,6 +572,7 @@ export const AgentEvent = z.discriminatedUnion("type", [
     type: z.literal("session.model"),
     model: z.string().nullable().optional(),
     effort: z.string().nullable().optional(),
+    serviceTier: z.string().trim().min(1).nullable().optional(),
     fast: z.boolean().optional(),
   }),
   z.object({

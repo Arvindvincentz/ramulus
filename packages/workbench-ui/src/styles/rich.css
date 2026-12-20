@@ -377,6 +377,19 @@
   position: relative;
   margin: 30px 0 12px;
   max-width: 100%;
+  isolation: isolate;
+  contain: layout style;
+  animation: genui-shell-in var(--motion-surface) var(--ease-expo) both;
+}
+@keyframes genui-shell-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .md > .md-block:first-child > .genui-shell {
   margin-top: 30px;
@@ -395,12 +408,69 @@
   /* Keep the transparent iframe viewport unrounded so GenUI content owns its own corner geometry without clipping. */
   border-radius: 0;
   background: transparent;
+  transition: height var(--motion-surface) var(--ease-expo);
+  will-change: height;
+}
+.genui-frame.is-streaming-frame {
+  transition-duration: var(--motion-feedback);
 }
 .genui-frame.is-double-buffer-staging {
   position: absolute;
   inset: 0;
   opacity: 0;
   pointer-events: none;
+}
+.genui-view-stage {
+  position: relative;
+  min-width: 0;
+}
+.genui-view-stage.is-transitioning {
+  overflow: hidden;
+  transition: height var(--motion-surface) var(--ease-expo);
+}
+.genui-view-surface {
+  min-width: 0;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--motion-surface) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-expo);
+}
+.genui-view-surface.is-inactive {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+}
+.genui-view-surface.is-active {
+  position: relative;
+  visibility: visible;
+  pointer-events: auto;
+}
+.genui-source-surface.is-active {
+  animation: genui-source-in var(--motion-surface) var(--ease-expo) both;
+}
+@keyframes genui-source-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.996);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .genui-shell,
+  .genui-frame,
+  .genui-view-stage,
+  .genui-view-surface,
+  .genui-source-surface.is-active {
+    animation: none;
+    transition: none;
+  }
 }
 /* Float cleanly above the card top-right edge with a seamless hover bridge so badges/segmented controls inside .rm-head are never occluded. */
 .genui-chrome {

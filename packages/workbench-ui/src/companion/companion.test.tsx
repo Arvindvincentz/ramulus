@@ -32,6 +32,7 @@ import { createUiStore, UiContext, useUi } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { compactActivity } from "./CompanionActivityLabel.tsx";
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
+import { CompanionCapabilitiesView } from "./CompanionCapabilitiesView.tsx";
 import { CompanionComposer } from "./CompanionComposer.tsx";
 import { CompanionList } from "./CompanionList.tsx";
 import { CompanionMattersView, matterBody } from "./CompanionMattersView.tsx";
@@ -138,6 +139,48 @@ function mountWithShell(
 
   return { ...utils, host, ui, fixture, go, openTab, openExternal, setRight, openSettings };
 }
+
+it("keeps capability selection local to the open Companion", async () => {
+  const ctx = mountWithShell(() => <CompanionCapabilitiesView />);
+
+  await screen.findByRole("heading", { name: "能力" });
+  const playwright = await screen.findByRole("switch", { name: "playwright" });
+  expect(playwright.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(playwright);
+  await waitFor(() => {
+    expect(
+      ctx.host
+        .getState()
+        .companionConfigs?.["companion-ramulus"]?.libraryBindings.find(
+          (binding) => binding.entryId === "lib-mcp-playwright",
+        )?.mode,
+    ).toBe("disable");
+  });
+
+  fireEvent.click(screen.getByRole("switch", { name: "playwright" }));
+  await waitFor(() => {
+    expect(
+      ctx.host
+        .getState()
+        .companionConfigs?.["companion-ramulus"]?.libraryBindings.find(
+          (binding) => binding.entryId === "lib-mcp-playwright",
+        )?.mode,
+    ).toBe("enable");
+  });
+
+  const row = screen.getByRole("switch", { name: "playwright" }).closest(".companion-capability-item");
+  expect(row).not.toBeNull();
+  fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "默认" }));
+  await waitFor(() => {
+    expect(
+      ctx.host
+        .getState()
+        .companionConfigs?.["companion-ramulus"]?.libraryBindings.some(
+          (binding) => binding.entryId === "lib-mcp-playwright",
+        ),
+    ).toBe(false);
+  });
+});
 
 describe("Companion note ownership", () => {
   it("keeps the body, including user dividers, and removes only the generated header", () => {
@@ -758,7 +801,8 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     expect(screen.queryByText(/次\/分/)).toBeNull();
 
     // Capabilities stays a focused summary without exposing implementation-level workspace grant clutter.
-    await screen.findByText("当前 Companion 的能力");
+    await screen.findByRole("button", { name: "能力" });
+    expect(document.querySelector(".companion-capability-summary-hero")).toBeNull();
     expect(screen.queryByText("ramulus-companion-main")).toBeNull();
     expect(screen.queryByText("工作区访问权限")).toBeNull();
   });

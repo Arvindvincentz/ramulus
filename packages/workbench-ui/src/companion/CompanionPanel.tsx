@@ -63,6 +63,7 @@ import { openCompanionTriggerWizard } from "./CompanionTriggerWizard.tsx";
 import { CompanionWorkspacesPane } from "./CompanionWorkspacesPane.tsx";
 import { attachRefToCompanionComposer } from "./companion-composer-refs.ts";
 import { useLiveCompanionPose } from "./companion-motion.ts";
+import { recentCompanionTurns, unarchivedCompanionMatters } from "./companion-panel-model.ts";
 import { formatShortDuration, turnStatusKey } from "./display-status.ts";
 import { openCompanionViewTab } from "./keys.ts";
 import {
@@ -419,7 +420,7 @@ function useCompanionEffectiveRuntimeLabel(companion: CompanionSummary): string 
     const exec = effective.executor
       ? findExecutorByRawKey(executors, effective.executor)
       : defaultCompanionExecutor(executors);
-    const model = resolveModel(exec, effective.model, effective.effort);
+    const model = resolveModel(exec, effective.model, effective.effort, effective.serviceTier);
     const execLabel = exec?.name ?? effective.executor ?? "";
     const modelOpt = exec?.readiness.models.find((m) => m.id === model.modelId);
     const modelLabel = modelOpt?.label ?? model.modelId ?? "";
@@ -446,18 +447,22 @@ function CompanionActivity({ companion }: { companion: CompanionSummary }) {
   const { turns } = turnState;
   const { delegations, replyDelegation } = delegationState;
   const { matters, resolveMatter } = useCompanionMatters(companion.companionId);
+  const recentTurns = useMemo(() => recentCompanionTurns(turns), [turns]);
 
   if (route.kind === "history") {
     return (
       <div className="companion-page">
         <PageBar title={t("companion.panel.history")} onBack={() => setRoute({ kind: "overview" })}>
-          <span className="companion-page-count num">{turns.length}</span>
+          <span className="companion-page-window">{t("companion.panel.recent7Days")}</span>
+          <span className="companion-page-count num">{recentTurns.length}</span>
         </PageBar>
         <div className="companion-page-body companion-rows-list">
-          {turns.length === 0 ? (
-            <p className="companion-quiet-note">{t("companion.inspector.emptyRun")}</p>
+          {recentTurns.length === 0 ? (
+            <p className="companion-quiet-note">
+              {turns.length === 0 ? t("companion.panel.noTurnsYet") : t("companion.panel.noRecentTurns")}
+            </p>
           ) : (
-            turns.map((turn) => (
+            recentTurns.map((turn) => (
               <TurnRow key={turn.turnId} turn={turn} onOpen={() => peekRun(turn.turnId, companion.companionId)} />
             ))
           )}
@@ -721,7 +726,7 @@ function ActivityOverview({
         ),
     [memoryRuns],
   );
-  const recentTurns = turns.slice(0, 5);
+  const recentTurns = useMemo(() => recentCompanionTurns(turns).slice(0, 5), [turns]);
 
   const needsCount = permissions.length + questions.length + waiting.length + pendingMemConflicts.length;
   const progressCount = (activeTurn ? 1 : 0) + liveWorkers.length + liveDelegations.length;
@@ -1010,15 +1015,20 @@ function ActivityOverview({
               <Icon name="history" cls="xs" />
               <span>{t("companion.panel.history")}</span>
             </span>
-            {turns.length > 0 ? (
-              <button type="button" className="companion-panel-card-link" onClick={onOpenHistory}>
-                <span className="num">{turns.length}</span>
-                <Icon name="chev" cls="xs" />
-              </button>
-            ) : null}
+            <span className="companion-panel-card-head-side">
+              <span className="companion-panel-window">{t("companion.panel.recent7Days")}</span>
+              {recentTurns.length > 0 ? (
+                <button type="button" className="companion-panel-card-link" onClick={onOpenHistory}>
+                  <span className="num">{recentTurns.length}</span>
+                  <Icon name="chev" cls="xs" />
+                </button>
+              ) : null}
+            </span>
           </div>
           {recentTurns.length === 0 ? (
-            <p className="companion-quiet-note">{t("companion.panel.noTurnsYet")}</p>
+            <p className="companion-quiet-note">
+              {turns.length === 0 ? t("companion.panel.noTurnsYet") : t("companion.panel.noRecentTurns")}
+            </p>
           ) : (
             <div className="companion-sec-body">
               {recentTurns.map((turn) => (
@@ -1271,11 +1281,12 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
   const api = useShell();
   const t = useT();
   const { setView, openFile } = useCompanionActions();
-  const { activeMatters, matters, resolveMatter } = useCompanionMatters(companion.companionId);
+  const { matters, resolveMatter } = useCompanionMatters(companion.companionId);
   const { workers, stopWorker, archiveWorker } = useCompanionWorkers(companion.companionId);
   const { delegations, targets, replyDelegation, cancelDelegation } = useCompanionDelegations(companion.companionId);
 
-  const openMatters = activeMatters.filter((m) => m.status === "active" || m.status === "blocked");
+  const unarchivedMatters = useMemo(() => unarchivedCompanionMatters(matters), [matters]);
+  const openMatters = unarchivedMatters.filter((m) => m.status === "active" || m.status === "blocked");
   const liveWorkers = workers.filter((w) => w.status === "running" || w.status === "queued" || w.status === "idle");
   const rawSelfId = rawCompanionId(companion.companionId);
   const outbound = delegations.filter(
@@ -1369,13 +1380,13 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
               />
             ))
           )}
-          {matters.length > openMatters.length ? (
+          {unarchivedMatters.length > openMatters.length ? (
             <button
               type="button"
               className="companion-sec-more"
               onClick={() => setView("matters", { companionId: companion.companionId })}
             >
-              <span>{t("companion.panel.allMatters", { n: matters.length })}</span>
+              <span>{t("companion.panel.allMatters", { n: unarchivedMatters.length })}</span>
               <Icon name="chev" cls="xs" />
             </button>
           ) : null}
@@ -1747,7 +1758,6 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
   const hostStore = useHostStore();
   const { config, hostDefaults } = useSelectedCompanionConfig(companion.companionId);
   const library = useHostTree((s) => s.library);
-  const workspaces = useHostTree((s) => s.workspaces);
   const [composio, setComposio] = useState<ComposioStatus | null>(null);
 
   useEffect(() => {
@@ -1777,38 +1787,10 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
     });
   }, [config?.libraryBindings, hostDefaults?.libraryBindings, library]);
 
-  const companionWorkspaces = useMemo(
-    () =>
-      workspaces.filter(
-        (workspace) =>
-          !workspace.archived &&
-          workspace.role !== "companion" &&
-          (!workspace.hostId || workspace.hostId === companion.hostId),
-      ),
-    [companion.hostId, workspaces],
-  );
   return (
     <div className="companion-activity companion-capability-summary-pane">
       <PageBar title={t("companion.panel.capabilities")} onBack={onBack} />
       <div className="companion-activity-body">
-        <section className="companion-panel-card companion-capability-summary-hero">
-          <div className="companion-capability-summary-hero-copy">
-            <span className="companion-panel-dot is-working" aria-hidden="true" />
-            <div>
-              <b>{t("companion.panel.capabilitiesSummary")}</b>
-              <p>{t("companion.panel.capabilitiesSummarySub", { companion: companion.name })}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn xs primary"
-            onClick={() => openCompanionViewTab(api, "market", { companionId: companion.companionId })}
-          >
-            <Icon name="globe" cls="xs" />
-            <span>{t("companion.panel.openMarket")}</span>
-          </button>
-        </section>
-
         <div className="companion-capability-summary-grid">
           <section className="companion-panel-card companion-capability-summary-card">
             <div className="companion-capability-summary-card-head">
@@ -1820,26 +1802,13 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
                 <span>{t("companion.panel.bentoEnabled", { n: enabledCapabilities.length })}</span>
               </div>
             </div>
-            <div className="companion-capability-summary-metrics">
-              <span>
-                <b className="num">{enabledCapabilities.filter((entry) => entry.resource.kind === "skill").length}</b>
-                {t("companion.market.skillCount")}
-              </span>
-              <span>
-                <b className="num">{enabledCapabilities.filter((entry) => entry.resource.kind === "mcp").length}</b>
-                {t("companion.market.mcpCount")}
-              </span>
-              <span>
-                <b className="num">{t("companion.market.active")}</b>
-                {t("companion.panel.computer")}
-              </span>
-            </div>
             <button
               type="button"
-              className="btn xs ghost"
-              onClick={() => openCompanionViewTab(api, "market", { companionId: companion.companionId })}
+              className="btn xs primary"
+              onClick={() => openCompanionViewTab(api, "capabilities", { companionId: companion.companionId })}
             >
-              {t("companion.panel.openMarket")}
+              <Icon name="link" cls="xs" />
+              <span>{t("companion.view.capabilities")}</span>
             </button>
           </section>
 
@@ -1850,7 +1819,9 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
               </span>
               <div>
                 <b>{t("library.connectors.composioTitle")}</b>
-                <span>{composio?.connected ? t("library.connectors.connected") : t("companion.market.available")}</span>
+                <span>
+                  {composio?.connected ? t("library.connectors.connected") : t("library.connectors.connectCta")}
+                </span>
               </div>
             </div>
             <p>
@@ -1863,25 +1834,9 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
             <button
               type="button"
               className="btn xs ghost"
-              onClick={() => openCompanionViewTab(api, "market", { companionId: companion.companionId })}
+              onClick={() => openCompanionViewTab(api, "capabilities", { companionId: companion.companionId })}
             >
-              {t("companion.market.connectApps")}
-            </button>
-          </section>
-
-          <section className="companion-panel-card companion-capability-summary-card">
-            <div className="companion-capability-summary-card-head">
-              <span className="companion-capability-summary-icon" data-tone="working">
-                <Icon name="branch" cls="sm" />
-              </span>
-              <div>
-                <b>{t("companion.panel.workspaces")}</b>
-                <span>{t("companion.panel.projectsSummary", { n: companionWorkspaces.length })}</span>
-              </div>
-            </div>
-            <p>{t("companion.panel.workspaceGrants")}</p>
-            <button type="button" className="btn xs ghost" onClick={() => api.setRtab("workspaces")}>
-              {t("companion.panel.workspaces")}
+              {t("library.connectors.openConnectors")}
             </button>
           </section>
         </div>

@@ -325,23 +325,40 @@
   max-height: min(28dvh, 184px);
 }
 
-.goal-preview > .goal-row {
-  padding: 7px 12px;
-  align-items: flex-start;
+/* The typed command preview is the pre-flight version of the live Goal shelf.
+   Keep the same glass layer, inset, row height and text hierarchy. */
+.dock-in > .goal-dock.goal-preview:has(+ .composer) {
+  --shelf-bg: color-mix(in oklab, var(--glass-composer, var(--raised)) 90%, var(--sidebar));
+  --goal-bg: var(--shelf-bg);
+  margin: 0 calc(var(--space-5) - var(--space-1));
+  border-color: color-mix(in oklab, var(--stage-border) 75%, transparent);
+  border-bottom: 0;
+  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
+  overflow: hidden;
+  font-size: var(--shelf-font, var(--text-nav));
 }
 
-.goal-guide {
-  overflow-wrap: anywhere;
+.goal-preview > .goal-row {
+  padding-inline: 6px;
+  align-items: center;
+}
+
+.goal-command-summary {
+  cursor: default;
+}
+
+.goal-command-copy {
   min-width: 0;
+  overflow-wrap: anywhere;
   line-height: 1.4;
 }
 
-.goal-guide code {
+.goal-command-copy .goal-title {
   font-weight: var(--weight-medium);
-  color: var(--text);
 }
 
 .goal-hint {
+  display: block;
   color: var(--secondary);
   margin-top: 2px;
   font-size: var(--text-caption);

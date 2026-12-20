@@ -133,7 +133,6 @@ const COMPANION_VIEW_NAV = [
   { id: "matters", icon: "goal", labelKey: "companion.view.matters" },
   { id: "triggers", icon: "bolt", labelKey: "companion.view.triggers" },
   { id: "workspace", icon: "sparkles", labelKey: "companion.view.workspace" },
-  { id: "market", icon: "globe", labelKey: "companion.view.market" },
   { id: "capabilities", icon: "link", labelKey: "companion.view.capabilities" },
   { id: "settings", icon: "sliders", labelKey: "companion.view.settings" },
 ] as const satisfies ReadonlyArray<{
@@ -144,7 +143,6 @@ const COMPANION_VIEW_NAV = [
     | "companion.view.matters"
     | "companion.view.triggers"
     | "companion.view.workspace"
-    | "companion.view.market"
     | "companion.view.capabilities"
     | "companion.view.settings";
 }>;
@@ -254,7 +252,6 @@ export function useCompanionTabInfo(key: string): TabInfo {
     case "companion-memory":
       return { title: t("companion.view.workspace"), icon: "sparkles" };
     case "companion-market":
-      return { title: t("companion.view.market"), icon: "globe" };
     case "companion-capabilities":
       return { title: t("companion.view.capabilities"), icon: "link" };
     case "companion-settings":
@@ -401,11 +398,6 @@ export const companionDestination: DestDef = {
           label: t("companion.view.workspace"),
           icon: "sparkles",
           run: () => openCompanionViewTab(api, "workspace", { paneId }),
-        },
-        {
-          label: t("companion.view.market"),
-          icon: "globe",
-          run: () => openCompanionViewTab(api, "market", { paneId }),
         },
         {
           label: t("companion.view.capabilities"),

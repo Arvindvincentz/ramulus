@@ -801,12 +801,13 @@ export class CompanionWorkspaceSyncService {
   }
 
   getCapabilityStatus(companion: CompanionInstanceConfig, defaults: HostCompanionDefaults): CompanionCapabilityStatus {
-    const mainExec = resolveCompanionExecution({
+    const resolvedMain = resolveCompanionExecution({
       defaults,
       companion,
       role: "main",
       executors: this.executors,
-    }).executor;
+    });
+    const mainExec = resolvedMain.executor;
     const budget = this.getInstructionBudget(companion, defaults);
     const targetSkills = this.resolveTargetSkills(companion, defaults);
     const ledger = this.readSkillLedger(companion.companionId);
@@ -874,7 +875,7 @@ export class CompanionWorkspaceSyncService {
       }
     }
 
-    const effectivePerm = companion.permissionMode ?? defaults.permissionMode;
+    const effectivePerm = resolvedMain.permissionMode;
     return {
       companionId: companion.companionId,
       runtimeRevision: companion.runtimeRevision,

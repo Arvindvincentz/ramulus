@@ -3400,7 +3400,6 @@
   border-left: 1px solid var(--glass-border);
   background: var(--glass-sheen-sheet), var(--glass-sheet);
   contain: layout style;
-  will-change: transform, opacity;
   transition:
     transform var(--motion-overlay) var(--ease-expo),
     opacity var(--motion-surface) var(--ease-standard),
@@ -3412,6 +3411,7 @@
   visibility: visible;
   transform: translate3d(0, 0, 0);
   pointer-events: auto;
+  will-change: transform, opacity;
   -webkit-backdrop-filter: var(--glass-blur-sheet);
   backdrop-filter: var(--glass-blur-sheet);
   box-shadow: var(--elevation-peek-right), var(--glass-highlight);

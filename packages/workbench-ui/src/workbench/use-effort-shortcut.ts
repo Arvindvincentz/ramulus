@@ -13,7 +13,7 @@ export function useEffortShortcut(
   target: string,
   workspaceId: string,
   executor: ExecutorInfo | null | undefined,
-  selection: ReturnType<typeof resolveModel>,
+  selection: Pick<ReturnType<typeof resolveModel>, "model" | "modelId" | "effort">,
   apply: (effort: string) => Promise<unknown>,
 ) {
   const { overlays } = useShell();

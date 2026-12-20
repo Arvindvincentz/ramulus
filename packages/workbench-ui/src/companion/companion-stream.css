@@ -2496,6 +2496,7 @@
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--elevation-dialog), var(--glass-highlight);
   overflow: hidden;
+  contain: layout style;
   animation: rise var(--motion-surface) var(--ease-spring);
 }
 
@@ -2959,6 +2960,7 @@
   background: color-mix(in oklab, var(--surface) 78%, transparent);
   -webkit-backdrop-filter: var(--glass-blur-sheet);
   backdrop-filter: var(--glass-blur-sheet);
+  contain: layout style;
   pointer-events: none;
 }
 

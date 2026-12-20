@@ -326,6 +326,14 @@ function piModelId(model: JsonObject): string {
   return `${str(model.provider)}/${str(model.id)}`;
 }
 
+function isPiBusyPromptError(error: unknown): boolean {
+  const message = errorMessage(error);
+  return /agent is already processing/i.test(message) && /streamingBehavior/i.test(message);
+}
+
+const PI_BUSY_PROMPT_RETRY_DELAYS_MS = [0, 100, 250, 500] as const;
+const PI_BUSY_PROMPT_IDLE_POLL_DELAYS_MS = [150, 300, 500, 750, 1_000] as const;
+
 const PI_AUTH_CHECK_CONCURRENCY = 3;
 
 const PI_ENV_PROVIDER_MAP: ReadonlyArray<readonly [string, string]> = [
@@ -519,6 +527,19 @@ async function readCatalog(
   }
 }
 
+function piModelServiceTiers(model: JsonObject): string[] {
+  const values: string[] = [];
+  for (const raw of [
+    ...arr(model.serviceTiers),
+    ...arr(model.additionalSpeedTiers),
+    ...arr(model.supportedServiceTiers),
+  ]) {
+    const value = typeof raw === "string" ? raw.trim() : str(obj(raw).id) || str(obj(raw).value) || str(obj(raw).name);
+    if (value && !values.some((existing) => existing.toLowerCase() === value.toLowerCase())) values.push(value);
+  }
+  return values;
+}
+
 function piModelSupportsFast(model: JsonObject): boolean | undefined {
   if (model.supportsFast === true || model.supportsFastMode === true) return true;
   if (model.supportsFast === false || model.supportsFastMode === false) return false;
@@ -528,7 +549,8 @@ function piModelSupportsFast(model: JsonObject): boolean | undefined {
     ...arr(model.additionalSpeedTiers),
     ...arr(model.supportedServiceTiers),
   ].map((value) => (typeof value === "string" ? value : str(obj(value).id) || str(obj(value).name)));
-  if (tierValues.some((value) => /^(?:fast|priority)$/i.test(value.trim()))) return true;
+  if (tierValues.some((value) => /^(?:fast|ultrafast|priority|highspeed|turbo|lightning)$/i.test(value.trim())))
+    return true;
 
   const api = str(model.api).trim();
   return api === "openai-codex-responses" || api === "openai-responses" ? true : undefined;
@@ -547,6 +569,7 @@ function toModels(
       const id = piModelId(m);
       const isDefault = id === currentId;
       const efforts = derivePiThinkingLevels(m);
+      const serviceTiers = piModelServiceTiers(m);
       const supportsFast = piModelSupportsFast(m);
       let defaultEffort: string | null = null;
       if (efforts.length > 0) {
@@ -562,6 +585,7 @@ function toModels(
         efforts,
         defaultEffort,
         ...(efforts.length === 0 ? { effortsKnown: true } : {}),
+        ...(serviceTiers.length > 0 ? { serviceTiers } : {}),
         ...(supportsFast !== undefined ? { supportsFast } : {}),
         isDefault,
       };
@@ -991,14 +1015,14 @@ type PiFastTierStage = {
   tempDir: string;
 };
 
-async function stagePiFastTier(env: NodeJS.ProcessEnv, fast: boolean): Promise<PiFastTierStage> {
-  const tempDir = await mkdtemp(join(resolveSafeTempDir(env), "ramulus-pi-fast-"));
+async function stagePiFastTier(env: NodeJS.ProcessEnv, serviceTier: string | null): Promise<PiFastTierStage> {
+  const tempDir = await mkdtemp(join(resolveSafeTempDir(env), "ramulus-pi-service-tier-"));
   const statePath = join(tempDir, "state");
   const extensionPath = join(tempDir, "extension.mjs");
-  await writeFile(statePath, fast ? "fast\n" : "off\n", { mode: 0o600 });
+  await writeFile(statePath, `${serviceTier ?? "off"}\n`, { mode: 0o600 });
   await writeFile(
     extensionPath,
-    `import { readFileSync } from "node:fs";\n\nconst statePath = ${JSON.stringify(statePath)};\n\nexport default function (pi) {\n  pi.on("before_provider_request", (event, ctx) => {\n    const api = ctx.model?.api;\n    if (api !== "openai-codex-responses" && api !== "openai-responses") return;\n    if (readFileSync(statePath, "utf8").trim() !== "fast") return;\n    const payload = event.payload;\n    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;\n    return { ...payload, service_tier: "fast" };\n  });\n}\n`,
+    `import { readFileSync } from "node:fs";\n\nconst statePath = ${JSON.stringify(statePath)};\n\nexport default function (pi) {\n  pi.on("before_provider_request", (event, ctx) => {\n    const api = ctx.model?.api;\n    if (api !== "openai-codex-responses" && api !== "openai-responses") return;\n    const serviceTier = readFileSync(statePath, "utf8").trim();\n    if (!serviceTier || serviceTier === "off") return;\n    const payload = event.payload;\n    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;\n    return { ...payload, service_tier: serviceTier };\n  });\n}\n`,
     { mode: 0o600 },
   );
   return { extensionPath, statePath, tempDir };
@@ -1016,6 +1040,7 @@ class PiSession implements AgentSession {
   readonly #fastTier: PiFastTierStage | null;
   #turn = 0;
   #cancelling = false;
+  #cancelRequestedTurn: number | null = null;
   #messages = new Map<string, number>();
   #tools = new Map<
     string,
@@ -1337,8 +1362,9 @@ class PiSession implements AgentSession {
       targetEffort = selection.effort === null || wantAuto ? this.#defaultThinkingLevel : selection.effort;
     }
     await this.#applyModel(modelChanged ? selection.model : null, targetEffort);
-    if (this.#fastTier && selection.fast !== previous.fast) {
-      await writeFile(this.#fastTier.statePath, selection.fast === true ? "fast\n" : "off\n", { mode: 0o600 });
+    if (this.#fastTier && (selection.serviceTier !== previous.serviceTier || selection.fast !== previous.fast)) {
+      const serviceTier = selection.serviceTier?.trim() || (selection.fast === true ? "fast" : null);
+      await writeFile(this.#fastTier.statePath, `${serviceTier ?? "off"}\n`, { mode: 0o600 });
     }
     if (modelChanged) {
       const state = await this.#channel.command({ type: "get_state" });
@@ -1411,12 +1437,69 @@ class PiSession implements AgentSession {
     return { type, message, ...(images.length ? { images } : {}) };
   }
 
+  async #promptWithRecovery(cmd: JsonObject, turn: number): Promise<JsonObject | null> {
+    const isCurrent = () =>
+      turn === this.#turn &&
+      this.#cancelRequestedTurn !== turn &&
+      !this.#cancelling &&
+      !this.#core.closing &&
+      !this.#proc.hasExited;
+    let lastBusyError: unknown = null;
+
+    try {
+      return await this.#channel.command(cmd, 60_000);
+    } catch (error) {
+      if (!isPiBusyPromptError(error)) throw error;
+      lastBusyError = error;
+    }
+
+    // The first follow-up is immediate. Later attempts cover the short window in
+    // which Pi is still draining the previous native run or its one-at-a-time queue.
+    for (const delayMs of PI_BUSY_PROMPT_RETRY_DELAYS_MS) {
+      if (!isCurrent()) return null;
+      if (delayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      if (!isCurrent()) return null;
+      try {
+        return await this.#channel.command({ ...cmd, streamingBehavior: "followUp" }, 60_000);
+      } catch (error) {
+        if (!isPiBusyPromptError(error)) throw error;
+        lastBusyError = error;
+      }
+    }
+
+    // A Pi version or extension can reject follow-up while the native run is
+    // settling. Once get_state reports idle, retry the original prompt, which
+    // remains safe because every busy response rejected the input before admit.
+    for (const delayMs of PI_BUSY_PROMPT_IDLE_POLL_DELAYS_MS) {
+      if (!isCurrent()) return null;
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      if (!isCurrent()) return null;
+      let state: JsonObject;
+      try {
+        state = await this.#channel.command({ type: "get_state" }, 3_000);
+      } catch (error) {
+        if (this.#proc.hasExited) throw error;
+        continue;
+      }
+      if (state.isStreaming === true) continue;
+      try {
+        return await this.#channel.command(cmd, 60_000);
+      } catch (error) {
+        if (!isPiBusyPromptError(error)) throw error;
+        lastBusyError = error;
+      }
+    }
+
+    throw lastBusyError instanceof Error ? lastBusyError : new Error("Pi remained busy while accepting a prompt");
+  }
+
   async send(input: TurnInput): Promise<void> {
     this.#goalResumePending = false;
     this.#core.beginTurn();
     const turn = ++this.#turn;
     this.#runStarted = false;
     this.#cancelling = false;
+    this.#cancelRequestedTurn = null;
     this.#lastAssistant = null;
     this.#lastRetryError = null;
     this.#messages.clear();
@@ -1442,7 +1525,13 @@ class PiSession implements AgentSession {
         this.#core.endTurn("interrupted", null, { undelivered: true });
         return;
       }
-      const reply = await this.#channel.command(cmd, 60_000);
+      const reply = await this.#promptWithRecovery(cmd, turn);
+      if (!reply) {
+        if (turn === this.#turn && this.#core.turnActive) {
+          this.#core.endTurn("interrupted", null, { undelivered: true });
+        }
+        return;
+      }
       // An extension handles its own input and can start a separate run via sendUserMessage.
       if (reply.disposition === "handled" && turn === this.#turn && this.#core.turnActive) {
         await this.#refreshSessionName();
@@ -1628,6 +1717,7 @@ class PiSession implements AgentSession {
   async cancel(): Promise<void> {
     if (!this.#core.turnActive) return;
     const turn = this.#turn;
+    this.#cancelRequestedTurn = turn;
     this.#cancelling = true;
     // Pi's abort waits for idle. An extension can be waiting for a dialog without an abort signal.
     const abort = this.#channel.command({ type: "abort" }, 15_000);
@@ -2757,7 +2847,8 @@ export function createPiAdapter(options: AdapterOptions): AgentAdapter {
     if (!fork?.forkOnly && opts.library?.skills.length) {
       env = { ...env, RAMULUS_SKILLS_DIR: join(opts.library.directory, "skills") };
     }
-    const fastTier = fork?.forkOnly ? null : await stagePiFastTier(env, opts.fast === true);
+    const serviceTier = opts.serviceTier?.trim() || (opts.fast === true ? "fast" : null);
+    const fastTier = fork?.forkOnly ? null : await stagePiFastTier(env, serviceTier);
     const session = new PiSession(
       launch.binary,
       opts,

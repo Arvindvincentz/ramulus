@@ -1399,7 +1399,12 @@ describe("Executors discovery and warm cache", () => {
           prewarmCalls += 1;
           expect(models).toEqual(["m2", "m3"]);
           onBatch({
-            m2: { efforts: ["medium", "high"], defaultEffort: "medium", supportsFast: true },
+            m2: {
+              efforts: ["medium", "high"],
+              defaultEffort: "medium",
+              serviceTiers: ["standard", "priority"],
+              supportsFast: true,
+            },
             m3: { efforts: [], defaultEffort: null, supportsFast: false },
           });
           return { complete: true };
@@ -1419,6 +1424,7 @@ describe("Executors discovery and warm cache", () => {
     expect(models.find((m) => m.id === "m2")).toMatchObject({
       efforts: ["medium", "high"],
       defaultEffort: "medium",
+      serviceTiers: ["standard", "priority"],
       supportsFast: true,
     });
     expect(models.find((m) => m.id === "m3")).toMatchObject({
@@ -1432,6 +1438,7 @@ describe("Executors discovery and warm cache", () => {
     expect(await executors.modelEffortOptions("opencode", "/workspace-a", "m2")).toEqual({
       efforts: ["medium", "high"],
       defaultEffort: "medium",
+      serviceTiers: ["standard", "priority"],
       supportsFast: true,
     });
     expect(await executors.modelEffortOptions("opencode", "/workspace-b", "m3")).toEqual({
@@ -1448,6 +1455,7 @@ describe("Executors discovery and warm cache", () => {
     expect(executors.info("opencode")?.capabilities.fastTier).toBe(true);
     expect(executors.info("opencode")?.readiness.models.find((m) => m.id === "m2")).toMatchObject({
       efforts: ["medium", "high"],
+      serviceTiers: ["standard", "priority"],
       supportsFast: true,
     });
     await executors.close();
@@ -1460,6 +1468,7 @@ describe("Executors discovery and warm cache", () => {
     expect(restored.info("opencode")?.readiness.models.find((m) => m.id === "m2")).toMatchObject({
       efforts: ["medium", "high"],
       defaultEffort: "medium",
+      serviceTiers: ["standard", "priority"],
       supportsFast: true,
     });
     expect(restored.info("opencode")?.readiness.models.find((m) => m.id === "m3")?.effortsKnown).toBe(true);

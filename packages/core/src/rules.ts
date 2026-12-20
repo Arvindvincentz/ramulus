@@ -1,5 +1,4 @@
 // Pure work-model rules shared by the Host (enforcement) and clients (disabling controls).
-import type { AgentCapabilities } from "./agent-protocol.ts";
 import type { Agent, AgentState, AttentionKind, PermissionMode, Workspace, WorkspaceRole } from "./model.ts";
 import type { Schedule, WorkRun } from "./scheduling.ts";
 import { knownExecutorDisplayName } from "./usage.ts";
@@ -593,8 +592,31 @@ export function getWorkspaceArchiveBlocker(
   return null;
 }
 
-export function permissionModeAvailable(caps: AgentCapabilities, mode: PermissionMode): boolean {
+export function permissionModeAvailable(
+  caps: { permissionModes: readonly PermissionMode[] },
+  mode: PermissionMode,
+): boolean {
   return caps.permissionModes.includes(mode);
+}
+
+const PERMISSION_FALLBACK_ORDER: Record<PermissionMode, readonly PermissionMode[]> = {
+  "read-only": ["read-only", "ask", "auto", "full"],
+  full: ["full", "auto", "ask", "read-only"],
+  auto: ["auto", "ask", "read-only", "full"],
+  ask: ["ask", "read-only", "auto", "full"],
+};
+
+/**
+ * Resolves the closest permission mode an executor can express without silently
+ * escalating a requested restriction. The Host uses this before launching a
+ * native session, and clients use it to show the mode that will actually run.
+ */
+export function effectivePermissionMode(
+  caps: { permissionModes: readonly PermissionMode[] },
+  wanted: PermissionMode,
+): PermissionMode {
+  if (permissionModeAvailable(caps, wanted)) return wanted;
+  return PERMISSION_FALLBACK_ORDER[wanted].find((mode) => permissionModeAvailable(caps, mode)) ?? wanted;
 }
 
 /** Derive a Workspace display name from its directory. */

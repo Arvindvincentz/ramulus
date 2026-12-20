@@ -595,6 +595,7 @@ export class OrchestrationService {
       executor: nextExecutor,
       model: switchedExecutor ? null : asgn.model,
       effort: switchedExecutor ? null : asgn.effort,
+      serviceTier: switchedExecutor ? null : asgn.serviceTier,
       ...(switchedExecutor
         ? { routingSource: "degraded-fallback" as const, routingReason: retryReason, degradedReason: null }
         : {}),
@@ -609,7 +610,10 @@ export class OrchestrationService {
       completedAt: null,
       updatedAt: now,
     };
-    if (switchedExecutor) delete retried.fast;
+    if (switchedExecutor) {
+      delete retried.fast;
+      delete retried.serviceTier;
+    }
     if (!this.canLaunchInCoordination(retried.coordinationId, retried.id)) {
       const queued = { ...retried, reason: WAITING_FOR_CONCURRENCY };
       this.repo.saveAssignment(queued);
@@ -724,6 +728,7 @@ export class OrchestrationService {
           executor: string;
           model?: string | null;
           effort?: string | null;
+          serviceTier?: string | null | undefined;
           routingSource?: RoutingSource | null;
           routingReason?: string | null;
           heterogeneousWith?: string | null;
@@ -812,6 +817,7 @@ export class OrchestrationService {
         existing.executor === assignment.executor &&
         (existing.model ?? null) === assignment.model &&
         (existing.effort ?? null) === assignment.effort &&
+        (existing.serviceTier ?? null) === (assignment.serviceTier ?? null) &&
         (existing.routingSource ?? null) === (assignment.routingSource ?? null) &&
         (existing.routingReason ?? null) === (assignment.routingReason ?? null) &&
         (existing.heterogeneousWith ?? null) === (assignment.heterogeneousWith ?? null) &&
@@ -832,6 +838,7 @@ export class OrchestrationService {
         executor: assignment.executor,
         model: assignment.model,
         effort: assignment.effort,
+        serviceTier: assignment.serviceTier,
         routingSource: assignment.routingSource ?? null,
         routingReason: assignment.routingReason ?? null,
         heterogeneousWith: assignment.heterogeneousWith ?? null,
@@ -857,6 +864,7 @@ export class OrchestrationService {
       executor: assignment.executor,
       model: assignment.model,
       effort: assignment.effort,
+      serviceTier: assignment.serviceTier,
       routingSource: assignment.routingSource ?? null,
       routingReason: assignment.routingReason ?? null,
       heterogeneousWith: assignment.heterogeneousWith ?? null,
@@ -1073,6 +1081,7 @@ export class OrchestrationService {
       executor: assignment.executor,
       model: assignment.model,
       effort: assignment.effort,
+      serviceTier: assignment.serviceTier,
       ...(assignment.fast !== undefined ? { fast: assignment.fast } : {}),
       ...(inheritedAuthBinding !== undefined ? { authBindingOverride: inheritedAuthBinding } : {}),
       permissionMode: childPermissionMode,
@@ -1472,6 +1481,7 @@ export class OrchestrationService {
       requestedExecutor: cmd.executor,
       requestedModel: cmd.model,
       requestedEffort: cmd.effort,
+      requestedServiceTier: cmd.serviceTier,
       requestedFast: cmd.fast,
       suiteName: suite?.name ?? suiteName,
       profile: targetProfile,
@@ -1571,6 +1581,7 @@ export class OrchestrationService {
       routingReason: execution.routingReason,
       heterogeneousWith: execution.heterogeneousWith,
       degradedReason: execution.degradedReason,
+      ...(execution.serviceTier ? { serviceTier: execution.serviceTier } : {}),
       ...(execution.fast !== undefined ? { fast: execution.fast } : {}),
       permissionMode: effectiveMode,
       dependsOn: cmd.dependsOn,
@@ -1699,6 +1710,7 @@ export class OrchestrationService {
           executor: assignment.executor,
           model: assignment.model,
           effort: assignment.effort,
+          ...(assignment.serviceTier ? { serviceTier: assignment.serviceTier } : {}),
           ...(assignment.fast !== undefined ? { fast: assignment.fast } : {}),
           permissionMode: assignment.permissionMode ?? "auto",
           parentId: null,
@@ -2040,6 +2052,7 @@ export class OrchestrationService {
         requestedExecutor: n.executor,
         requestedModel: n.model,
         requestedEffort: n.effort,
+        requestedServiceTier: n.serviceTier,
         requestedFast: n.fast,
         suiteName: suite?.name ?? suiteName,
         profile: nodeProfile,
@@ -2095,6 +2108,7 @@ export class OrchestrationService {
         routingReason: execution.routingReason,
         heterogeneousWith: execution.heterogeneousWith,
         degradedReason: execution.degradedReason,
+        ...(execution.serviceTier ? { serviceTier: execution.serviceTier } : {}),
         ...(execution.fast !== undefined ? { fast: execution.fast } : {}),
         permissionMode: effectiveNodeMode,
         dependsOn,
@@ -2365,6 +2379,8 @@ export class OrchestrationService {
           ? null
           : asgn.model;
     const nextEffort = cmd.effort !== undefined ? cmd.effort : hasExecutorChange ? null : asgn.effort;
+    const nextServiceTier =
+      cmd.serviceTier !== undefined ? cmd.serviceTier : hasExecutorChange ? null : asgn.serviceTier;
     const suite = this.resolveSuite(asgn.suiteName);
     const profile = asgn.profile ? this.libraryCatalog.getProfile(asgn.profile, suite?.name ?? null) : null;
     const fromAgent = asgn.fromAgent.agentId !== "operator" ? this.repo.agent(asgn.fromAgent.agentId) : null;
@@ -2404,6 +2420,7 @@ export class OrchestrationService {
       executor: nextExecutor,
       model: nextModel,
       effort: nextEffort,
+      serviceTier: nextServiceTier,
       ...(hasExecutorChange
         ? { routingSource: "explicit" as const, routingReason: `Updated executor (${nextExecutor})` }
         : {}),
@@ -2493,6 +2510,8 @@ export class OrchestrationService {
             ? null
             : base.model;
       const nextEffort = cmd.effort !== undefined ? cmd.effort : hasExecutorOverride ? null : base.effort;
+      const nextServiceTier =
+        cmd.serviceTier !== undefined ? cmd.serviceTier : hasExecutorOverride ? null : base.serviceTier;
       const fromAgent = base.fromAgent.agentId !== "operator" ? this.repo.agent(base.fromAgent.agentId) : null;
       const parentPerm = fromAgent?.permissionMode ?? parentPrincipal?.permissionMode;
       const nextPerm =
@@ -2508,6 +2527,7 @@ export class OrchestrationService {
         executor: nextExecutor,
         model: nextModel,
         effort: nextEffort,
+        serviceTier: nextServiceTier,
         ...(hasExecutorOverride
           ? { routingSource: "explicit", routingReason: `Retry override (${nextExecutor})`, degradedReason: null }
           : {}),
@@ -3386,6 +3406,7 @@ export class OrchestrationService {
       fallbackExecutor,
       requestedModel: cmd.model,
       requestedEffort: cmd.effort,
+      requestedServiceTier: cmd.serviceTier,
       requestedFast: cmd.fast,
       profile: targetProfile,
       capabilityRouting: settings.capabilityRouting,
@@ -3437,6 +3458,7 @@ export class OrchestrationService {
       executor: execution.executor,
       model: execution.model,
       effort: execution.effort,
+      ...(execution.serviceTier ? { serviceTier: execution.serviceTier } : {}),
       ...(execution.fast !== undefined ? { fast: execution.fast } : {}),
       ...(execution.authBindingOverride !== undefined ? { authBindingOverride: execution.authBindingOverride } : {}),
       permissionMode: handoffPermissionMode,
@@ -4843,6 +4865,7 @@ export class OrchestrationService {
       executor: agent.executor,
       model: agent.model,
       effort: agent.effort,
+      serviceTier: agent.serviceTier ?? null,
       permissionMode: agent.permissionMode,
       state: agent.state,
       attention: agent.attention,
