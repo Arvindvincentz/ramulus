@@ -10,7 +10,7 @@ status: active
 - [x] [#T1] 固定当前工作树扫描基线，记录未提交 Companion 改动、Git revision、依赖版本和未运行的边界。不得把其他 worktree 的变化混入基线。
 - [x] [#T2] 为 Host publish、serialization、SSE push、replay、HostClient request、SSE decode、Store publish、HostDirectory projection、`buildEntries`、Markdown render 和 GPU frame 建立低开销 instrumentation。字段必须脱敏。
 - [x] [#T3] 生成 1,000、10,000、50,000 items 会话和 100、2,000、10,000 条 Companion 消息的可重复数据集，覆盖特殊 item、offset gap、删除、恢复、翻页和多 Host。
-- [ ] [#T4] 在 Electron 同机、Web loopback、LAN 或 Tailscale、Relay 运行相同基准，保存 summary JSON、raw trace、截图和录屏索引。
+- [x] [#T4] 在 Electron 同机、Web loopback、LAN 或 Tailscale、Relay 运行相同基准，保存 summary JSON、raw trace、截图和录屏索引。
 
 ## Phase 1 高频数据结构和调度
 
