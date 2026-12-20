@@ -113,7 +113,7 @@ function mountWithShell(
     } as unknown as ShellApi;
     return (
       <ShellContext.Provider value={api}>
-        {renderBody({ host, ui, api })}
+        <FormTierContext.Provider value="wide">{renderBody({ host, ui, api })}</FormTierContext.Provider>
         <OverlayLayer />
       </ShellContext.Provider>
     );
@@ -1221,7 +1221,7 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
     expect(editor.textContent).toBe("保留新草稿");
   });
 
-  it("offers a direct phone model picker, keeps settings in Add and binds Stop to the foreground turn", async () => {
+  it("keeps the phone empty state folded, then reveals Agent and model pickers after focus", async () => {
     const stop = vi.fn(async () => {});
     const send = vi.fn(async () => true);
     function PhoneComposer() {
@@ -1257,12 +1257,20 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
     const add = await screen.findByRole("button", { name: "添加" });
     expect(ctx.container.querySelector(".companion-composer[data-compact=auto]")).toBeTruthy();
     expect(ctx.container.querySelector(".cbar-strip .chip.model")).toBeTruthy();
+    expect(ctx.container.querySelector(".companion-agent-pick")).toBeNull();
+    expect(ctx.container.querySelector(".companion-model-pick")).toBeNull();
     expect(ctx.container.querySelector(".companion-composer .perm-chip")).toBeNull();
-    const model = screen.getByRole("button", { name: "模型" });
+    const editor = ctx.container.querySelector<HTMLElement>(".companion-composer .composer-editor")!;
+    act(() => editor.focus());
+    await waitFor(() =>
+      expect(ctx.container.querySelector(".companion-composer")?.getAttribute("data-expanded")).toBe("true"),
+    );
+    const agent = ctx.container.querySelector<HTMLButtonElement>(".cbar-strip .companion-exec-chip")!;
+    expect(agent.getAttribute("aria-haspopup")).toBe("menu");
+    const model = ctx.container.querySelector<HTMLButtonElement>(".cbar-strip .companion-model-chip")!;
     expect(model.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(model.getAttribute("aria-description")).toBeTruthy();
-    expect(model.textContent).not.toContain("模型");
-    expect(model.querySelector(".amark")).toBeTruthy();
+    expect(model.getAttribute("aria-label")).toBeTruthy();
+    expect(model.querySelector(".mn")).toBeTruthy();
     const stopButton = ctx.container.querySelector<HTMLButtonElement>(".companion-composer .stopb")!;
     fireEvent.click(stopButton);
     expect(stopButton.disabled).toBe(true);
@@ -1277,6 +1285,46 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
     expect(await screen.findByRole("menuitem", { name: "选择执行器" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "执行权限" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "模型" })).toBeTruthy();
+  });
+
+  it("starts the empty tablet Companion composer in regular multiline mode", async () => {
+    function TabletComposer() {
+      const companions = useHostTree((s) => s.companions);
+      const voice = useCompanionVoice();
+      const companion = companions[0];
+      if (!companion) return null;
+      return (
+        <FormTierContext.Provider value="medium-sheet">
+          <CompanionComposer
+            companion={companion}
+            companions={companions}
+            matters={[]}
+            activeMatter={null}
+            onConfigureExec={async () => {}}
+            onConfigurePermission={async () => {}}
+            draft={null}
+            setDraft={() => {}}
+            clearDraft={async () => {}}
+            voice={voice}
+            onClearMatter={() => {}}
+            onSend={async () => {}}
+          />
+        </FormTierContext.Provider>
+      );
+    }
+
+    const ctx = mountWithShell(() => <TabletComposer />);
+    const composer = await waitFor(() => {
+      const el = ctx.container.querySelector<HTMLElement>(".companion-composer");
+      if (!el) throw new Error("Expected Companion composer");
+      return el;
+    });
+    expect(composer.dataset.compact).toBe("off");
+    expect(composer.dataset.companionCapsule).toBeUndefined();
+    expect(composer.querySelector(".cbar")?.getAttribute("data-mobile")).toBeNull();
+    expect(composer.querySelector(".composer-editor")).not.toBeNull();
+    expect(composer.querySelector(".companion-exec-chip")).not.toBeNull();
+    expect(composer.querySelector(".companion-model-chip")).not.toBeNull();
   });
 
   it("reuses Workbench ComposerEditor, ComposerTriggerPop, Exec/Model chips, and running send-split + stopb", async () => {
@@ -1999,7 +2047,7 @@ describe("Companion mode UX overhaul regressions", () => {
       expect(scroll.dataset.pin).toBe("reading");
     });
     act(() => editor.focus());
-    expect(editor.closest(".composer")?.getAttribute("data-expanded")).toBeNull();
+    await waitFor(() => expect(editor.closest(".composer")?.getAttribute("data-expanded")).toBe("true"));
     expect(scroll.dataset.pin).toBe("reading");
     expect(scroll.scrollTop).toBe(900);
     fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "接着检查" }));
