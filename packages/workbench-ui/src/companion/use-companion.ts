@@ -78,7 +78,7 @@ import type { CompanionPoseState } from "./CompanionAvatar.tsx";
 import { companionTurnKey, openCompanionViewTab } from "./keys.ts";
 
 /** Tabs of the Companion right sidebar (stored in the shell's `rtab.companion`). */
-export type CompanionPanelTab = "overview" | "workspaces" | "work" | "memory" | "files";
+export type CompanionPanelTab = "overview" | "workspaces" | "work" | "capabilities" | "memory" | "files";
 
 const EMPTY_COMPANIONS: readonly CompanionSummary[] = [];
 const EMPTY_MESSAGES: readonly CompanionPublicMessage[] = [];

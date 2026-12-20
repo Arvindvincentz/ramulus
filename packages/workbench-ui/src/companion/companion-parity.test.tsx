@@ -211,4 +211,14 @@ describe("Companion Mode Ramulbot parity UI utilities", () => {
     );
     expect(companionStreamCss).toContain("@container pane (max-width: 540px)");
   });
+
+  it("anchors empty-stage pat feedback to the portrait center instead of the bubble's static flex position", () => {
+    const companionShellCss = readFileSync(resolve(import.meta.dirname, "companion-shell.css"), "utf8");
+    const bubbleRule =
+      /\.companion-studio-character \.companion-pat-bubble,[\s\S]*?\.companion-empty-stage \.companion-pat-bubble\s*\{([\s\S]*?)\}/.exec(
+        companionShellCss,
+      )?.[1] ?? "";
+    expect(bubbleRule).toContain("left: 50%;");
+    expect(bubbleRule).toContain("translate: -50% 0;");
+  });
 });

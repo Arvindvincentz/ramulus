@@ -68,6 +68,12 @@ const CompanionTurnDetailView = deferredSurface(() =>
 const CompanionWorkspaceMemoryView = deferredSurface(() =>
   import("../companion/CompanionWorkspaceMemoryView.tsx").then((m) => ({ default: m.CompanionWorkspaceMemoryView })),
 );
+const CompanionMarketView = deferredSurface(() =>
+  import("../companion/CompanionMarketView.tsx").then((m) => ({ default: m.CompanionMarketView })),
+);
+const CompanionCapabilitiesView = deferredSurface(() =>
+  import("../companion/CompanionCapabilitiesView.tsx").then((m) => ({ default: m.CompanionCapabilitiesView })),
+);
 const LookStudio = deferredSurface(() =>
   import("../companion/LookStudio.tsx").then((m) => ({ default: m.LookStudio })),
 );
@@ -196,6 +202,10 @@ export function CompanionTabRender({ tabKey, paneId, hidden }: { tabKey: string;
       return <CompanionTriggersView companionRef={companionRef} />;
     case "companion-memory":
       return <CompanionWorkspaceMemoryView companionRef={companionRef} />;
+    case "companion-market":
+      return <CompanionMarketView companionRef={companionRef} />;
+    case "companion-capabilities":
+      return <CompanionCapabilitiesView companionRef={companionRef} />;
     case "companion-settings":
       return <CompanionSettingsView companionRef={companionRef} />;
     case "companion-studio":
@@ -306,6 +316,7 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
 
   const type = tabKey ? keyType(tabKey) : "";
   const isStudio = type === "companion-studio";
+  const isCapabilities = type === "companion-capabilities";
   const isSettings = type === "companion-settings";
   const isBorrowed = Boolean(tabKey && isBorrowedWorkbenchTabKey(tabKey));
 
@@ -343,6 +354,15 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
           },
         ]
       : []),
+    ...(phone && !isCapabilities
+      ? [
+          {
+            label: t("companion.view.capabilities"),
+            icon: "link" as const,
+            run: () => openCompanionViewTab(api, "capabilities", { companionId: companion.companionId }),
+          },
+        ]
+      : []),
     {
       label: t("companion.view.matters"),
       icon: "goal",
@@ -355,7 +375,7 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
     },
     {
       label: t("companion.view.workspace"),
-      icon: "read",
+      icon: "sparkles",
       run: () => openCompanionViewTab(api, "workspace", { companionId: companion.companionId }),
     },
     { sep: true },
@@ -377,14 +397,14 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
     },
     {
       label: t("companion.panel.memoryTriggers"),
-      icon: "read",
+      icon: "sparkles",
       run: () => {
         api.setRtab("memory");
         api.setRight(true);
       },
     },
     {
-      label: t("companion.panel.filesComputer"),
+      label: t("companion.panel.files"),
       icon: "folder",
       run: () => {
         api.setRtab("files");
@@ -446,6 +466,23 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
           >
             <Icon name="palette" cls="xs" />
             <span className="companion-top-pill-lbl">{t("companion.studio.title")}</span>
+          </button>
+          <button
+            type="button"
+            className={`btn xs ghost companion-top-pill${isCapabilities ? " is-on" : ""}`}
+            aria-pressed={isCapabilities}
+            aria-label={t("companion.view.capabilities")}
+            data-tip={t("companion.view.capabilities")}
+            onPointerEnter={() => void CompanionCapabilitiesView.preload()}
+            onFocus={() => void CompanionCapabilitiesView.preload()}
+            onClick={() =>
+              openCompanionViewTab(api, isCapabilities ? "talk" : "capabilities", {
+                companionId: companion.companionId,
+              })
+            }
+          >
+            <Icon name="link" cls="xs" />
+            <span className="companion-top-pill-lbl">{t("companion.view.capabilities")}</span>
           </button>
           <button
             type="button"

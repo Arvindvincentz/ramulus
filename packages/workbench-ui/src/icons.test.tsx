@@ -76,6 +76,11 @@ describe("Icon system & semantic anatomy", () => {
     }
   });
 
+  it("keeps shared icons block-level so inline SVG baselines cannot move neighboring content", () => {
+    const baseCss = readFileSync(resolve(import.meta.dirname, "styles/base.css"), "utf8");
+    expect(baseCss).toMatch(/\.i\s*\{\s*display:\s*block;/);
+  });
+
   it("provides duotone wash chambers on rail, chrome, and inspector icons", () => {
     for (const name of DUOTONE_ICONS) {
       const { container, unmount } = render(<Icon name={name} />);

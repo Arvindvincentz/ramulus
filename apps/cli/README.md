@@ -44,10 +44,16 @@ The Ramulus CLI uses the Client SDK for Host operations.
 | `pnpm ramulus projects`        | Show the selected Host's Project, Workspace and Agent tree.                      |
 | `pnpm ramulus extensions`      | Show the selected Host's registered extensions and readiness.                    |
 | `pnpm ramulus host pair`       | Generate a one-time link for a Web/H5 browser on the local Host.                 |
+| `pnpm ramulus voice status`    | Show the Host's speech provider, active model, and vocabulary count.              |
+| `pnpm ramulus voice terms`     | List or maintain the Host speech vocabulary.                                    |
 
 For the local Host, set `RAMULUS_HOST_URL` to its loopback HTTP or HTTPS origin when using a custom port. Set `RAMULUS_HOME` (`~/.ramulus` by default) to the same home as the Host so the CLI can read its local token.
 
 Nightly builds use the separate `ramulus-nightly` command, the `~/.ramulus-nightly` product home, its own `spaces/` directory and loopback port `24784`. Set `RAMULUS_HOME` to the same product home when invoking the Host and CLI so they share the local token and service state. The installed Computer command is `ramulus-computer-nightly`; its bundled executable remains `ramulus-computer`. Stable and Beta continue to use `ramulus` and `4317` and install `ramulus-computer`.
+
+## Voice vocabulary
+
+Use `ramulus voice terms` to inspect the vocabulary used by the selected Host. Add, remove, clear, or restore terms with `ramulus voice terms add <term> [--pronunciation <text>]`, `ramulus voice terms remove <term>`, `ramulus voice terms clear`, and `ramulus voice terms reset`. These commands are operator-only. Pinned Agent Mode cannot read or modify Host voice settings. The vocabulary is consumed by Host speech recognition and normalization before the transcript is delivered to an Agent.
 
 ## Scheduled Plans
 
@@ -141,7 +147,7 @@ Command families are declared in `src/command-groups.ts`. The CLI loads the requ
 - **JSON envelope & deterministic exit codes:** `--json` emits `{ ok: true, schemaVersion: 1, command, hostId, dataEpoch, data, receipt? }` on success and `{ ok: false, schemaVersion: 1, command, error }` on error. Exit codes (`src/framework/envelope.ts`): `0` success, `1` error, `2` usage/validation, `3` auth/forbidden/pinned-mode violation, `4` not found, `5` conflict/busy/rate-limited/wait-timeout, `6` `outcome_unknown` (inspect `ramulus receipt get <commandId> --json` before retrying).
 - **Locale behavior (`src/i18n.ts`):** Human-facing terminal output localizes to English (`en`, default) or Simplified Chinese (`zh-CN`) from `RAMULUS_LOCALE`, `LC_ALL`, `LC_MESSAGES`, and `LANG`. `--json`, `--quiet`, machine envelopes, error codes, exit codes, and command/flag syntax remain strictly English and deterministic regardless of locale.
 - **Pinned Agent Mode.** The CLI binds to the issuing Host using its scoped Agent credential. A remote `--host`, `--hosts`, `--all-hosts` or operator-only command returns exit code `3`. Authorized delegation goes through the issuing Host.
-- **34 command families (+ `vault` extension):** `version`, `commands`, `schema`, `context`, `receipt`, `status`, `doctor`, `resolve`, `completion`, `skills`, `profile`, `suite`, `project` (alias `projects`), `workspace`, `worktree`, `git`, `agent`, `assignment`, `graph`, `computer`, `browser`, `genui`, `plan`, `run`, `terminal`, `library`, `executors` (alias `agents`), `extensions`, `cloud`, `host` (`capacity`, `recommend`, `peer`, `pair`, `invite`, `add`, `devices`, service controls), `usage`, `companion`, `spec`, and `history`, plus the `vault` extension (`src/commands/auth-vault-software.ts`, alongside `agents`/`executors` software and account subcommands).
+- **35 command families (+ `vault` extension):** `version`, `commands`, `schema`, `context`, `receipt`, `status`, `doctor`, `resolve`, `completion`, `skills`, `profile`, `suite`, `project` (alias `projects`), `workspace`, `worktree`, `git`, `agent`, `assignment`, `graph`, `computer`, `browser`, `genui`, `plan`, `run`, `terminal`, `library`, `executors` (alias `agents`), `extensions`, `cloud`, `host` (`capacity`, `recommend`, `peer`, `pair`, `invite`, `add`, `devices`, service controls), `usage`, `voice`, `companion`, `spec`, and `history`, plus the `vault` extension (`src/commands/auth-vault-software.ts`, alongside `agents`/`executors` software and account subcommands).
 
 `ramulus agent wait` recognizes completed native subagents (`done`) and idle top-level Agents. It checks the snapshot first and opens an event stream only while the requested condition is outstanding.
 

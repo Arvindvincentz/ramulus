@@ -26,7 +26,13 @@ import { workbenchDest } from "./index.tsx";
 import { JumpToLatest } from "./JumpToLatest.tsx";
 import { formatCompactDuration } from "./labels.ts";
 import { buildEntries, sameEntry, tailLines } from "./model/entries.ts";
-import { type ThreadActions, type ThreadMeta, ThreadView } from "./Thread.tsx";
+import {
+  type ThreadActions,
+  type ThreadFootState,
+  type ThreadMeta,
+  ThreadView,
+  updateThreadFootState,
+} from "./Thread.tsx";
 import { ThreadIcon } from "./ThreadIcons.tsx";
 import { LIVE_IDLE_GRACE_MS, LIVE_MIN_DWELL_MS, settleDelay } from "./use-settled-activity.ts";
 import { snapCodePointEnd } from "./use-smooth-stream.ts";
@@ -440,6 +446,70 @@ describe("entries helpers and Collapsible", () => {
         : [];
       expect(tailLines(text, 3)).toEqual(expected);
     }
+  });
+
+  it("updates prose foot metadata incrementally across stream, prepend and delete changes", () => {
+    const empty: ThreadFootState = {
+      entries: [],
+      footTurns: new Set(),
+      footTurnCounts: new Map(),
+      proseCount: 0,
+    };
+    const turn = {
+      id: "t-foot",
+      agentId: "a-foot",
+      index: 1,
+      status: "completed" as const,
+      startedAt: 1,
+      endedAt: 2,
+      message: null,
+    };
+    const firstItem: Item = {
+      id: "i-foot",
+      agentId: "a-foot",
+      turnId: turn.id,
+      order: 1,
+      createdAt: 1,
+      kind: "agent_message",
+      text: "first",
+      streaming: false,
+    };
+    const firstEntries = buildEntries([turn], [firstItem]);
+    const first = updateThreadFootState(firstEntries, empty);
+    expect(first.proseCount).toBe(1);
+    expect(first.footTurns.has(turn.id)).toBe(true);
+
+    const streamedEntries = buildEntries([turn], [{ ...firstItem, text: "streamed" }]);
+    const streamed = updateThreadFootState(streamedEntries, first);
+    expect(streamed.proseCount).toBe(1);
+    expect(streamed.footTurns.has(turn.id)).toBe(true);
+
+    const prependedTurn = {
+      id: "t-foot-prepended",
+      agentId: "a-foot",
+      index: 0,
+      status: "completed" as const,
+      startedAt: 0,
+      endedAt: 1,
+      message: null,
+    };
+    const prependedItem: Item = {
+      ...firstItem,
+      id: "i-foot-prepended",
+      turnId: prependedTurn.id,
+      createdAt: 0,
+      text: "prepended",
+    };
+    const prepended = updateThreadFootState(
+      buildEntries([prependedTurn, turn], [prependedItem, { ...firstItem, text: "streamed" }]),
+      streamed,
+    );
+    expect(prepended.proseCount).toBe(2);
+    expect(prepended.footTurns.has(prependedTurn.id)).toBe(true);
+
+    const cleared = updateThreadFootState([], prepended);
+    expect(cleared.proseCount).toBe(0);
+    expect(cleared.footTurns.size).toBe(0);
   });
 
   it("compares unchanged entries as equal across delta updates", () => {

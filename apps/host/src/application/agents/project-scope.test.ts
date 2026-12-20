@@ -645,6 +645,7 @@ describe("Agent & Companion project scope convergence (Option B)", () => {
 
   it("aligns Companion Main project & workspace command guards with defaultWorkspacePolicy and workspaceGrants", async () => {
     const { host, project1Id, ws1Id, ws2Dir, personalProject } = await boot();
+    host.companion.defaults.update({ permissionMode: "ask", defaultWorkspacePolicy: "readonly_all" });
     const { principal: roDefaultPrincipal } = host.agentAccess.issueCompanionToken({
       companionId: "comp-1",
       turnId: "turn-1",

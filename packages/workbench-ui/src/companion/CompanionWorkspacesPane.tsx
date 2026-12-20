@@ -1,19 +1,10 @@
 // Companion right-sidebar "Projects / Worktrees" territory tab (`CompanionPanel` tab `"workspaces"`):
-// Centers Companion as the subject while giving direct access to this Host's Projects, Git Worktree families,
-// grouped workspace access grants (Read & write / Read-only / Not authorized), live Agents, Files, and Changes —
-// opening files, diffs, and Agents directly inside Companion's Stage beside Companion Talk.
+// Centers Companion as the subject while giving direct access to this Host's Projects and Git Worktree families,
+// with live Agents, Files, and Changes. This is a Workbench-style browsing surface. Companion already has the
+// Host's full workspace context, so the sidebar does not expose per-workspace attachment or access tiers.
 
-import {
-  type Agent,
-  type CompanionDefaultWorkspacePolicy,
-  type CompanionSummary,
-  type CompanionWorkspaceAccess,
-  type FileEntry,
-  unscopeIdentifier,
-  type Workspace,
-} from "@ramulus/core";
+import { type Agent, type CompanionSummary, type FileEntry, unscopeIdentifier, type Workspace } from "@ramulus/core";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatUserError } from "../errors.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { AgentMark, Icon } from "../icons.tsx";
@@ -28,7 +19,7 @@ import { useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
 import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
-import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
+import type { MenuItem } from "../ui/overlays.tsx";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import { writeClipboardText } from "../workbench/actions.tsx";
 import { agentKey, wsAndRest } from "../workbench/keys.ts";
@@ -40,41 +31,15 @@ import { FilesPanel } from "../workbench/Right.tsx";
 import { attachRefToCompanionComposer } from "./companion-composer-refs.ts";
 import {
   buildCompanionWorkspacesModel,
-  type CompanionAccessGroup,
+  type CompanionProjectBucket,
   type CompanionWorkspaceEntry,
-  type EffectiveCompanionWorkspaceAccess,
-  type ResolvedCompanionWorkspaceAccess,
 } from "./companion-workspaces-model.ts";
-import { rawCompanionId, useCompanionActions, useSelectedCompanionConfig } from "./use-companion.ts";
+import { useCompanionActions } from "./use-companion.ts";
 
 const WS_DETAIL_TABS = ["agents", "files", "changes"] as const;
 type WsDetailTab = (typeof WS_DETAIL_TABS)[number];
 
 const REVEAL_REVALIDATE_DELAY_MS = 180;
-
-function accessBadgeTone(effective: EffectiveCompanionWorkspaceAccess): "rw" | "ro" | "none" {
-  if (effective === "workspace") return "rw";
-  if (effective === "read-only") return "ro";
-  return "none";
-}
-
-function accessLabelKey(effective: EffectiveCompanionWorkspaceAccess) {
-  if (effective === "workspace") return "companion.ws.access.rw" as const;
-  if (effective === "read-only") return "companion.ws.access.ro" as const;
-  return "companion.ws.access.none" as const;
-}
-
-function groupTitleKey(tier: EffectiveCompanionWorkspaceAccess) {
-  if (tier === "workspace") return "companion.ws.group.rw" as const;
-  if (tier === "read-only") return "companion.ws.group.ro" as const;
-  return "companion.ws.group.none" as const;
-}
-
-function policyShortLabelKey(policy: CompanionDefaultWorkspacePolicy) {
-  if (policy === "all_workspaces") return "companion.ws.access.rw" as const;
-  if (policy === "readonly_all") return "companion.ws.access.ro" as const;
-  return "companion.ws.access.none" as const;
-}
 
 export interface CompanionWorkspacesPaneProps {
   listHeader?: ReactNode;
@@ -95,8 +60,7 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
   const host = useHostStore();
   const t = useT();
   const agentLabel = useAgentLabel();
-  const { config, hostDefaults, refresh: refreshConfig } = useSelectedCompanionConfig(companion.companionId);
-  const { grantWorkspace, setView } = useCompanionActions();
+  const { setView } = useCompanionActions();
 
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
@@ -107,7 +71,6 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
   const [selectedWsId, setSelectedWsId] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<WsDetailTab>("agents");
   const [query, setQuery] = useState("");
-  const [grantBusyWsId, setGrantBusyWsId] = useState<string | null>(null);
   const displayWorktrees = useMemo(() => sidebarAgentWorktrees(agents, workspaces), [agents, workspaces]);
 
   const prevCompanionIdRef = useRef(companion.companionId);
@@ -128,8 +91,6 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
         workspaces,
         agents,
         changesByWorkspace,
-        grants: config?.workspaceGrants ?? null,
-        hostDefaults,
         projectOrder: sidebarOrder.projects,
         workspaceOrder: sidebarOrder.workspaces,
         query,
@@ -137,8 +98,6 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
     [
       agents,
       changesByWorkspace,
-      config?.workspaceGrants,
-      hostDefaults,
       companion.hostId,
       projects,
       query,
@@ -147,6 +106,18 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
       workspaces,
     ],
   );
+
+  const projectBuckets = useMemo<CompanionProjectBucket[]>(() => {
+    const byProject = new Map<string, CompanionProjectBucket>();
+    for (const group of model.groups) {
+      for (const bucket of group.projects) {
+        const current = byProject.get(bucket.project.id);
+        if (current) current.workspaces.push(...bucket.workspaces);
+        else byProject.set(bucket.project.id, { project: bucket.project, workspaces: [...bucket.workspaces] });
+      }
+    }
+    return [...byProject.values()];
+  }, [model.groups]);
 
   const selectedEntry = useMemo<CompanionWorkspaceEntry | null>(() => {
     if (!selectedWsId) return null;
@@ -165,8 +136,6 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
       workspaces,
       agents,
       changesByWorkspace,
-      grants: config?.workspaceGrants ?? null,
-      hostDefaults,
     });
     for (const grp of full.groups) {
       for (const bucket of grp.projects) {
@@ -175,17 +144,7 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
       }
     }
     return null;
-  }, [
-    agents,
-    changesByWorkspace,
-    config?.workspaceGrants,
-    hostDefaults,
-    model.groups,
-    companion.hostId,
-    projects,
-    selectedWsId,
-    workspaces,
-  ]);
+  }, [agents, changesByWorkspace, model.groups, companion.hostId, projects, selectedWsId, workspaces]);
 
   const selectedWs = selectedEntry?.ws ?? null;
   const selectedWsConnection = useHostTree(
@@ -212,74 +171,6 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
     }, REVEAL_REVALIDATE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [host, selectedWs, selectedWsConnection, subTab, visible]);
-
-  const handleGrantWorkspace = useCallback(
-    async (ws: Workspace, access: CompanionWorkspaceAccess | null) => {
-      if (grantBusyWsId) return;
-      setGrantBusyWsId(ws.id);
-      try {
-        const res = await grantWorkspace(
-          rawCompanionId(companion.companionId),
-          { scopeKind: "workspace", scopeId: ws.id, access },
-          { hostId: companion.hostId },
-        );
-        if (res.error) {
-          api.overlays.toast(res.error, { kind: "err" });
-        } else {
-          triggerHaptic(api.platform, api.ui, "selection");
-          api.overlays.toast(t("companion.ws.grantUpdated"), { kind: "ok" });
-          await refreshConfig();
-        }
-      } catch (err) {
-        api.overlays.toast(formatUserError(err, t), { kind: "err" });
-      } finally {
-        setGrantBusyWsId(null);
-      }
-    },
-    [
-      api.overlays,
-      api.platform,
-      api.ui,
-      grantBusyWsId,
-      grantWorkspace,
-      companion.hostId,
-      companion.companionId,
-      refreshConfig,
-      t,
-    ],
-  );
-
-  const buildAccessMenuItems = useCallback(
-    (ws: Workspace, access: ResolvedCompanionWorkspaceAccess): MenuItem[] => [
-      {
-        label: t("companion.ws.access.rw"),
-        icon: "shield",
-        checked: access.workspaceGrant === "workspace",
-        run: () => void handleGrantWorkspace(ws, "workspace"),
-      },
-      {
-        label: t("companion.ws.access.ro"),
-        icon: "read",
-        checked: access.workspaceGrant === "read-only",
-        run: () => void handleGrantWorkspace(ws, "read-only"),
-      },
-      { sep: true },
-      {
-        label: t("companion.ws.access.inherit", { policy: t(policyShortLabelKey(model.defaultPolicy)) }),
-        icon: "reset",
-        checked: access.workspaceGrant === null,
-        run: () => void handleGrantWorkspace(ws, null),
-      },
-    ],
-    [handleGrantWorkspace, model.defaultPolicy, t],
-  );
-
-  const openAccessMenu = useCallback(
-    (anchor: HTMLElement, ws: Workspace, access: ResolvedCompanionWorkspaceAccess) => {
-      api.overlays.menu(anchor, buildAccessMenuItems(ws, access), { align: "end" });
-    },
-    [api.overlays, buildAccessMenuItems],
-  );
 
   const mentionWorkspace = useCallback(
     (ws: Workspace) => {
@@ -355,7 +246,7 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
 
   const openWorkspaceMenu = useCallback(
     (anchor: HTMLElement, entry: CompanionWorkspaceEntry, point?: { x: number; y: number }) => {
-      const { ws, access } = entry;
+      const { ws } = entry;
       const items: MenuItem[] = [
         {
           label: t("companion.ws.mention"),
@@ -363,7 +254,6 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
           disabled: companion.status === "archived",
           run: () => mentionWorkspace(ws),
         },
-        ...foldSubmenu(t("companion.ws.access.set"), "shield", buildAccessMenuItems(ws, access)),
         { sep: true },
         {
           label: t("companion.ws.newAgent"),
@@ -399,22 +289,12 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
       ];
       api.overlays.menu(anchor, items, point ? { point } : { align: "end" });
     },
-    [
-      api,
-      buildAccessMenuItems,
-      mentionWorkspace,
-      openNewAgentInCompanionStage,
-      openWorkspaceInWorkbench,
-      companion.status,
-      t,
-    ],
+    [api, mentionWorkspace, openNewAgentInCompanionStage, openWorkspaceInWorkbench, companion.status, t],
   );
 
   // ── Level 2: Drilled-In Workspace Detail ──────────────────────────────────
   if (selectedEntry && selectedWs) {
     const ws = selectedWs;
-    const access = selectedEntry.access;
-    const tone = accessBadgeTone(access.effective);
     const wtFamily = findWorktreeFamily(ws, workspaces);
     const wsAgents = agents
       .filter((a) => (displayWorktrees.get(a.id) ?? a.workspaceId) === ws.id && !a.archived && !a.parentId)
@@ -499,16 +379,6 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
           <div className="companion-ws-drill-acts">
             <button
               type="button"
-              className={`companion-ws-access-pill is-${tone}`}
-              disabled={grantBusyWsId === ws.id}
-              aria-haspopup="menu"
-              data-tip={t("companion.ws.access.set")}
-              onClick={(e) => openAccessMenu(e.currentTarget, ws, access)}
-            >
-              <span>{t(accessLabelKey(access.effective))}</span>
-            </button>
-            <button
-              type="button"
               className="ibtn sm"
               aria-label={t("companion.ws.mention")}
               data-tip={t("companion.ws.mention")}
@@ -529,30 +399,6 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
             </button>
           </div>
         </div>
-
-        {access.effective === "none" ? (
-          <div className="companion-ws-ungranted-banner" role="status">
-            <p>{t("companion.ws.ungrantedBanner", { name: companion.name })}</p>
-            <div className="companion-ws-ungranted-acts">
-              <button
-                type="button"
-                className="btn xs"
-                disabled={grantBusyWsId === ws.id}
-                onClick={() => void handleGrantWorkspace(ws, "read-only")}
-              >
-                {t("companion.ws.ungrantedGrantRo")}
-              </button>
-              <button
-                type="button"
-                className="btn xs primary"
-                disabled={grantBusyWsId === ws.id}
-                onClick={() => void handleGrantWorkspace(ws, "workspace")}
-              >
-                {t("companion.ws.ungrantedGrantRw")}
-              </button>
-            </div>
-          </div>
-        ) : null}
 
         <CompanionWsDetailSubtabs
           subTab={subTab}
@@ -742,9 +588,7 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
     );
   }
 
-  // ── Level 1: Territory Overview (Grouped by Authorization Tier) ───────────
-  const policyKey = `companion.ws.policy.${model.defaultPolicy}` as const;
-
+  // ── Level 1: Territory Overview ────────────────────────────────────────────
   return (
     <div className="companion-activity companion-ws-pane">
       {listHeader}
@@ -755,8 +599,10 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
               <Icon name="branch" cls="sm" />
             </span>
             <div className="companion-ws-policy-copy">
-              <b className="ell">{t("companion.ws.policyTitle", { name: companion.name })}</b>
-              <span className="companion-ws-policy-sub ell">{t(policyKey)}</span>
+              <b className="ell">{t("companion.panel.workspaces")}</b>
+              <span className="companion-ws-policy-sub ell">
+                {t("companion.inspector.wsCount", { n: model.totalWorkspaces })}
+              </span>
             </div>
             <div className="companion-ws-policy-acts">
               <button
@@ -858,69 +704,56 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
             </button>
           </div>
         ) : (
-          model.groups.map((group) => (
-            <CompanionAccessGroupCard
-              key={group.tier}
-              group={group}
-              defaultOpen={Boolean(query.trim()) || group.tier !== "none" || model.authorizedCount === 0}
-              allWorkspaces={workspaces}
-              grantBusyWsId={grantBusyWsId}
-              companionArchived={companion.status === "archived"}
-              onSelectWs={(wsId) => {
-                setSelectedWsId(wsId);
-                setSubTab("agents");
-              }}
-              onOpenAccessMenu={openAccessMenu}
-              onMentionWs={mentionWorkspace}
-              onOpenWsMenu={openWorkspaceMenu}
-            />
-          ))
+          <CompanionProjectsGroupCard
+            projects={projectBuckets}
+            defaultOpen
+            allWorkspaces={workspaces}
+            companionArchived={companion.status === "archived"}
+            onSelectWs={(wsId) => {
+              setSelectedWsId(wsId);
+              setSubTab("agents");
+            }}
+            onMentionWs={mentionWorkspace}
+            onOpenWsMenu={openWorkspaceMenu}
+          />
         )}
       </div>
     </div>
   );
 });
 
-function CompanionAccessGroupCard({
-  group,
+function CompanionProjectsGroupCard({
+  projects,
   defaultOpen,
   allWorkspaces,
-  grantBusyWsId,
   companionArchived,
   onSelectWs,
-  onOpenAccessMenu,
   onMentionWs,
   onOpenWsMenu,
 }: {
-  group: CompanionAccessGroup;
+  projects: readonly CompanionProjectBucket[];
   defaultOpen: boolean;
   allWorkspaces: readonly Workspace[];
-  grantBusyWsId: string | null;
   companionArchived: boolean;
   onSelectWs: (wsId: string) => void;
-  onOpenAccessMenu: (anchor: HTMLElement, ws: Workspace, access: ResolvedCompanionWorkspaceAccess) => void;
   onMentionWs: (ws: Workspace) => void;
   onOpenWsMenu: (anchor: HTMLElement, entry: CompanionWorkspaceEntry, point?: { x: number; y: number }) => void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(defaultOpen);
-  const tone = accessBadgeTone(group.tier);
 
   useEffect(() => {
     if (defaultOpen) setOpen(true);
   }, [defaultOpen]);
 
   return (
-    <section className={`companion-panel-card companion-ws-group is-${tone}`} aria-label={t(groupTitleKey(group.tier))}>
+    <section className="companion-panel-card companion-ws-group" aria-label={t("companion.panel.workspaces")}>
       <button type="button" className="companion-ws-group-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <span className={`companion-ws-group-dot is-${tone}`} aria-hidden="true" />
-        <span className="companion-ws-group-title">{t(groupTitleKey(group.tier))}</span>
-        <span className="companion-sec-count num">{group.workspaceCount}</span>
-        {!open && group.attentionCount > 0 ? (
-          <span className="companion-ws-sig is-att" aria-hidden="true" />
-        ) : !open && group.runningCount > 0 ? (
-          <span className="companion-ws-sig is-run" aria-hidden="true" />
-        ) : null}
+        <Icon name="branch" cls="xs" />
+        <span className="companion-ws-group-title">{t("companion.panel.workspaces")}</span>
+        <span className="companion-sec-count num">
+          {projects.reduce((count, project) => count + project.workspaces.length, 0)}
+        </span>
         <span className="companion-sec-chev" data-open={open ? "true" : undefined} aria-hidden="true">
           <Icon name="chev" cls="xs" />
         </span>
@@ -928,7 +761,7 @@ function CompanionAccessGroupCard({
 
       <SidebarCollapse open={open}>
         <div className="companion-ws-group-body">
-          {group.projects.map(({ project, workspaces }) => (
+          {projects.map(({ project, workspaces }) => (
             <div key={project.id} className="companion-ws-proj">
               <div className="companion-ws-proj-head">
                 <ProjectAvatar project={project} workspaces={allWorkspaces} size="xs" />
@@ -936,8 +769,7 @@ function CompanionAccessGroupCard({
               </div>
               <div className="companion-ws-list">
                 {workspaces.map((entry) => {
-                  const { ws, access } = entry;
-                  const wsTone = accessBadgeTone(access.effective);
+                  const { ws } = entry;
                   const hasParentInGroup =
                     entry.isFamilyChild &&
                     workspaces.some(
@@ -1006,19 +838,6 @@ function CompanionAccessGroupCard({
                       </button>
 
                       <div className="companion-ws-row-acts">
-                        <button
-                          type="button"
-                          className={`companion-ws-access-pill is-${wsTone}`}
-                          disabled={grantBusyWsId === ws.id}
-                          aria-haspopup="menu"
-                          data-tip={t("companion.ws.access.set")}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenAccessMenu(e.currentTarget, ws, access);
-                          }}
-                        >
-                          <span>{t(accessLabelKey(access.effective))}</span>
-                        </button>
                         <button
                           type="button"
                           className="ibtn sm companion-ws-mention-btn"

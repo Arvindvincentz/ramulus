@@ -1,9 +1,11 @@
 import { fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { configureWorkbenchPerfInstrumentation, startWorkbenchFrameSampler } from "./perf-instrumentation.ts";
 import { BottomSheet } from "./ui/BottomSheet.tsx";
 
 describe("Workbench UI performance optimizations", () => {
   afterEach(() => {
+    configureWorkbenchPerfInstrumentation();
     vi.restoreAllMocks();
   });
 
@@ -33,5 +35,21 @@ describe("Workbench UI performance optimizations", () => {
     fireEvent.pointerUp(handle!, { pointerId: 1, clientY: 140 });
     expect(sheet?.dataset.dragging).toBeUndefined();
     expect(childRenders).toBe(rendersAtOpen);
+  });
+
+  it("samples compositor-facing frame cadence only when instrumentation is enabled", () => {
+    let frame: FrameRequestCallback | null = null;
+    const samples: unknown[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    configureWorkbenchPerfInstrumentation({ sink: (sample) => samples.push(sample) });
+    const stop = startWorkbenchFrameSampler();
+    (frame as FrameRequestCallback | null)?.(performance.now() + 16.7);
+    stop();
+    expect(samples).toHaveLength(1);
+    expect(samples[0]).toMatchObject({ stage: "gpuFrame", count: 1 });
   });
 });

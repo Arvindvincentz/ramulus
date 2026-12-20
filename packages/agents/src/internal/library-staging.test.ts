@@ -237,6 +237,9 @@ describe("library staging & zero-mutation invariant", () => {
     const piArgs = await stagePiLibrary(launch, baseEnv);
     expect(piArgs).toContain("--skill");
     expect(piArgs).toContain(join(agentLibDir, "skills", SYSTEM_SKILL_ROUTER_NAME, "SKILL.md"));
+    expect(piArgs).toContain(
+      join(agentLibDir, "skills", SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-worktree", "SKILL.md"),
+    );
     expect(piArgs).toContain(join(agentLibDir, "skills", "stale-skill", "SKILL.md"));
 
     const acpDir = makeTemp("ramulus-acp-");
@@ -321,17 +324,21 @@ describe("library staging & zero-mutation invariant", () => {
       hooks: [],
     };
 
-    // Pi gets exactly ONE --skill flag for all 3 built-in skills, plus user router, direct user skill, and user stub.
+    // Pi gets ramulus-env plus one direct --skill path per general built-in, followed by
+    // the user router, direct user skill, and user stub.
     const piArgs = await stagePiLibrary(launch, process.env);
     const skillFlags = piArgs.flatMap((arg, idx) => (arg === "--skill" ? [piArgs[idx + 1]!] : []));
     expect(skillFlags).toEqual([
       join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, "SKILL.md"),
+      join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-core", "SKILL.md"),
+      join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-plans", "SKILL.md"),
+      join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-spec", "SKILL.md"),
       join(dir, "skills", SKILL_ROUTER_NAME, "SKILL.md"),
       join(dir, "skills", "direct-style", "SKILL.md"),
       join(dir, "skills", "team-audit", "SKILL.md"),
     ]);
-    expect(skillFlags.some((p) => p.includes("ramulus-core"))).toBe(false);
-    expect(skillFlags.some((p) => p.includes("ramulus-plans"))).toBe(false);
+    expect(skillFlags).toContain(join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-core", "SKILL.md"));
+    expect(skillFlags).toContain(join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-plans", "SKILL.md"));
     expect(existsSync(join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-core", "SKILL.md"))).toBe(true);
     expect(existsSync(join(dir, "skills", SKILL_ROUTER_NAME, ".skills", "team-audit", "SKILL.md"))).toBe(true);
 
@@ -395,6 +402,44 @@ describe("library staging & zero-mutation invariant", () => {
         join(dir, "skills"),
       ),
     ).toBeNull();
+  });
+
+  it("exposes general built-ins directly to Pi while keeping Companion skills behind ramulus-env", async () => {
+    const dir = makeTemp("ramulus-pi-companion-isolation-");
+    const piArgs = await stagePiLibrary(
+      {
+        directory: dir,
+        instructions: "",
+        guidanceScenario: "companion",
+        skills: [
+          {
+            kind: "skill",
+            name: "ramulus-core",
+            description: "Ramulus identity and CLI recovery",
+            text: "# Core",
+            source: "builtin",
+          },
+          {
+            kind: "skill",
+            name: "ramulus-companion-worker",
+            description: "Companion worker role",
+            text: "# Companion worker",
+            source: "builtin",
+          },
+        ],
+        servers: [],
+        hooks: [],
+      },
+      process.env,
+    );
+    const skillFlags = piArgs.flatMap((arg, idx) => (arg === "--skill" ? [piArgs[idx + 1]!] : []));
+    const skillsRoot = join(dir, "skills");
+    const corePath = join(skillsRoot, SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-core", "SKILL.md");
+    const companionPath = join(skillsRoot, SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-companion-worker", "SKILL.md");
+    expect(skillFlags).toContain(join(skillsRoot, SYSTEM_SKILL_ROUTER_NAME, "SKILL.md"));
+    expect(skillFlags).toContain(corePath);
+    expect(skillFlags).not.toContain(companionPath);
+    expect(existsSync(companionPath)).toBe(true);
   });
 
   it("prepends Host cliShimDir strictly to child env.PATH without modifying process.env", async () => {

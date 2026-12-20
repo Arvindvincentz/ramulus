@@ -17,6 +17,7 @@ import {
   type TurnOrigin,
 } from "@ramulus/core";
 import { stripMarkdownLine } from "../../markdown-extensions.ts";
+import { workbenchPerfEnd, workbenchPerfStart } from "../../perf-instrumentation.ts";
 import {
   extractCodemodeInput,
   extractScriptSummary,
@@ -983,11 +984,37 @@ function indexTurns(turns: readonly Turn[], items: readonly Item[]) {
   if (latest?.status === "running") {
     while (tail > 0 && items[tail - 1]?.turnId === latest.id) tail--;
   }
-  if (index.history.length !== tail || (index.history !== items && !index.history.every((it, i) => it === items[i]))) {
+  let historySame = index.history.length === tail;
+  let changedAt = -1;
+  let prefixStable = false;
+  if (historySame && index.history !== items) {
+    // Streaming corrections are usually at the tail. Walk backwards so a single
+    // changed item does not rescan the entire long conversation prefix.
+    for (let i = tail - 1; i >= 0; i--) {
+      if (index.history[i] !== items[i]) {
+        changedAt = i;
+        historySame = false;
+        break;
+      }
+    }
+  } else if (!historySame && index.history.length > 0 && index.history.length < tail) {
+    // Appends still require a prefix check because a snapshot may contain an
+    // earlier correction and a new item at the same time.
+    prefixStable = index.history.every((it, i) => it === items[i]);
+  }
+  if (!historySame) {
+    const latestId = index.ordered.at(-1)?.id;
+    let latestStart = tail;
+    if (latestId) {
+      while (latestStart > 0 && items[latestStart - 1]?.turnId === latestId) latestStart--;
+    }
+    const preserveCompletedPrefix = Boolean(
+      index.prefix && ((changedAt >= latestStart && changedAt >= 0 && index.history.length === tail) || prefixStable),
+    );
     index.history = tail === items.length ? items : items.slice(0, tail);
     index.byTurn = new Map();
     index.markers = [];
-    delete index.prefix;
+    if (!preserveCompletedPrefix) delete index.prefix;
     for (const it of index.history) {
       if (!index.ids.has(it.turnId)) {
         if (it.kind === "carried_context") index.markers.push({ k: "carriedContext", id: it.id, item: it });
@@ -1011,6 +1038,7 @@ function sameOverrides<T>(snapshot: ReadonlyMap<string, T> | undefined, value: R
 
 /** Builds the thread for one conversation. Items are already sorted by turn index and order. */
 export function buildEntries(turns: readonly Turn[], items: readonly Item[], options?: BuildEntriesOptions): Entry[] {
+  const startedAt = workbenchPerfStart();
   const { index, tail } = indexTurns(turns, items);
   const { ordered, byTurn } = index;
   const prefix = index.prefix;
@@ -1154,6 +1182,7 @@ export function buildEntries(turns: readonly Turn[], items: readonly Item[], opt
     }
   }
 
+  workbenchPerfEnd("buildEntries", startedAt, { count: items.length, changed: out.length });
   return out;
 }
 

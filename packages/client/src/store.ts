@@ -123,6 +123,7 @@ import {
   MediaFetchScheduler,
   reconcileCompanionOutboxItem,
 } from "./local-cache.ts";
+import { clientPerfEnd, clientPerfStart } from "./perf-instrumentation.ts";
 import { isTransientHostReadError } from "./remote-host.ts";
 import { createResourceCache, type ResourceCache, type ResourceInvalidationOptions } from "./resource-cache.ts";
 import {
@@ -3010,9 +3011,13 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   };
 
   const republishNow = (opts?: PublishOpts) => {
+    const startedAt = clientPerfStart();
     const prevPublished = publishedState;
     const nextPublished = computePublishedState();
-    if (nextPublished === prevPublished) return;
+    if (nextPublished === prevPublished) {
+      clientPerfEnd("store.publish", startedAt, { count: 0, changed: 0 });
+      return;
+    }
     const prevConvs = prevPublished.conversations;
     publishedState = nextPublished;
     const treeChanged = opts?.treeChanged ?? true;
@@ -3057,6 +3062,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       for (const l of changeListeners) l(change);
     }
     for (const l of listeners) l();
+    clientPerfEnd("store.publish", startedAt, {
+      count: listeners.size + treeListeners.size,
+      changed: (opts?.convIds?.length ?? 0) + (opts?.companionIds?.length ?? 0),
+    });
   };
 
   const flushPendingPublish = () => {

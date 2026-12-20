@@ -417,6 +417,24 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
         ':root[data-pointer="coarse"]',
       );
     }
+
+    const globalSpinner = /\.spin\s*\{[\s\S]*?\}/.exec(baseCss)?.[0] ?? "";
+    expect(globalSpinner).toMatch(/display:\s*inline-block/);
+    expect(globalSpinner).toMatch(/box-sizing:\s*border-box/);
+    expect(globalSpinner).toMatch(/flex:\s*0 0 auto/);
+    expect(globalSpinner).toMatch(/vertical-align:\s*middle/);
+    expect(globalSpinner).toMatch(/align-self:\s*center/);
+
+    const companionRowSpinner = /\.companion-orow-spin\s*\{[\s\S]*?\}/.exec(companionPanelCss)?.[0] ?? "";
+    expect(companionRowSpinner).toMatch(/display:\s*inline-block/);
+    expect(companionRowSpinner).toMatch(/box-sizing:\s*border-box/);
+    expect(companionRowSpinner).toMatch(/flex:\s*0 0 auto/);
+
+    const previewCss = readFileSync(resolve(SRC_ROOT, "workbench/preview/preview.css"), "utf8");
+    const siblingSpinner = /\.preview-sibling-spin\s*\{[\s\S]*?\}/.exec(previewCss)?.[0] ?? "";
+    expect(siblingSpinner).toMatch(/position:\s*absolute/);
+    expect(siblingSpinner).toMatch(/inset-block-start:\s*50%/);
+    expect(siblingSpinner).toMatch(/margin-block-start:\s*-5px/);
   });
 
   it("keeps landscape tablet viewports documented across AGENTS.md, verification docs, and acceptance skill", () => {

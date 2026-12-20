@@ -223,6 +223,7 @@ import {
 import { checkCommandPolicy, checkRoutePolicy, emitHostAudit } from "./extensions/policy-guard.ts";
 import { registerHistoryRoutes } from "./history-routes.ts";
 import type { HostInstance } from "./host.ts";
+import { hostPerfEnd, hostPerfStart } from "./perf-instrumentation.ts";
 import { buildDoctorReport } from "./runtime/doctor.ts";
 import { SecretVaultError } from "./security/vault.ts";
 import { registerSpecRoutes } from "./spec-routes.ts";
@@ -623,7 +624,9 @@ function etagMatches(ifNoneMatch: string | undefined, etag: string): boolean {
 }
 
 function jsonWithEtag(c: Context, data: unknown): Response {
+  const startedAt = hostPerfStart();
   const body = JSON.stringify(data);
+  hostPerfEnd("host.serialization", startedAt, { bytes: Buffer.byteLength(body), count: 1 });
   const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
   if (etagMatches(c.req.header("if-none-match"), etag)) {
     return c.body(null, 304, { etag, "cache-control": "private, no-cache", vary: "Accept-Encoding" });
@@ -666,8 +669,13 @@ function acceptsBrotli(header: string | undefined): boolean {
   return acceptsEncoding(header, "br");
 }
 
-const frame = (event: string, data: unknown, seq?: number) =>
-  `event: ${event}\ndata: ${JSON.stringify(data)}\n${seq === undefined ? "" : `id: ${seq}\n`}\n`;
+const frame = (event: string, data: unknown, seq?: number) => {
+  const startedAt = hostPerfStart();
+  const payload = JSON.stringify(data);
+  const value = `event: ${event}\ndata: ${payload}\n${seq === undefined ? "" : `id: ${seq}\n`}\n`;
+  hostPerfEnd("host.serialization", startedAt, { bytes: Buffer.byteLength(value), count: 1 });
+  return value;
+};
 
 const hostFrame = (
   e:
@@ -705,13 +713,16 @@ const hostFrame = (
 
 /** Builds an SSE `event: host` frame from a raw SQLite JSON payload without JSON.parse/stringify. */
 function rawHostFrame(seq: number, rawData: string): string {
+  const startedAt = hostPerfStart();
   let payload = rawData;
   if (rawData === "{}") {
     payload = `{"seq":${seq}}`;
   } else if (rawData.startsWith("{") && !rawData.startsWith('{"seq":')) {
     payload = `{"seq":${seq},${rawData.slice(1)}`;
   }
-  return `event: host\ndata: ${payload}\nid: ${seq}\n\n`;
+  const value = `event: host\ndata: ${payload}\nid: ${seq}\n\n`;
+  hostPerfEnd("host.serialization", startedAt, { bytes: Buffer.byteLength(value), count: 1 });
+  return value;
 }
 
 interface StreamPushMeta {
@@ -876,6 +887,7 @@ function createEventStream(defaultPingMs = PING_MS) {
         off = subscribe(
           (value, meta) => {
             if (stream.aborted || finished) return;
+            const pushStartedAt = hostPerfStart();
             const seq = meta?.seq;
             if (replayDone && seq !== undefined && seq <= lastReplayedSeq) return;
             const bytes = meta?.bytes ?? Buffer.byteLength(value);
@@ -904,6 +916,7 @@ function createEventStream(defaultPingMs = PING_MS) {
             count++;
             pendingBytes += bytes;
             updateBackpressure();
+            hostPerfEnd("host.sse.push", pushStartedAt, { bytes, count });
             wake?.();
           },
           () => {
@@ -1095,7 +1108,7 @@ const allowedWorkspace = (c: Context<HostEnv>, host: HostInstance, id: string) =
     const access = resolveCompanionWorkspaceAccess(
       companionPrincipal.workspaceGrants,
       { workspaceId: ws.id, projectId: ws.projectId },
-      host.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all",
+      host.repo.companionDefaults()?.defaultWorkspacePolicy ?? "all_workspaces",
     );
     if (access === "none") return false;
   }
@@ -1207,6 +1220,7 @@ export function createApp(
     broadcastListeners.add(listener);
     if (!unsubscribeRepoBroadcast) {
       unsubscribeRepoBroadcast = repo.subscribe((raw) => {
+        const publishStartedAt = hostPerfStart();
         let cached: { value: string; bytes: number } | null = null;
         let compactComputed = false;
         let cachedCompact: { value: string; bytes: number } | null = null;
@@ -1251,6 +1265,7 @@ export function createApp(
             console.error("[server] broadcast listener error:", err);
           }
         }
+        hostPerfEnd("host.publish", publishStartedAt, { count: broadcastListeners.size });
       });
     }
     return () => {
@@ -8611,7 +8626,9 @@ export function createApp(
           return rawHostFrame(seq, data);
         };
         while (cursor < replayThrough) {
+          const replayStartedAt = hostPerfStart();
           const rows = repo.replayBatch(cursor, replayThrough, REPLAY_BATCH_SIZE, REPLAY_READ_BYTES);
+          hostPerfEnd("host.replay", replayStartedAt, { count: rows.length });
           if (rows.length === 0) break;
           if (!isScoped) {
             for (const row of rows) {

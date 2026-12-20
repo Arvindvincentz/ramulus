@@ -4313,7 +4313,7 @@ button.mob-title-btn:active {
     min-height: 44px;
     padding-block: 6px;
   }
-  .pop.is-sheet.attach-pop .mi.opt > .i {
+  .pop.is-sheet.attach-pop .mi.opt > .mi-icon-slot {
     margin-top: 0;
   }
   .pop.is-sheet.attach-pop .mi.opt .ot small {

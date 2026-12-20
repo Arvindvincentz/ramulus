@@ -43,7 +43,7 @@ import {
 import { notifyVoiceStatusUpdated } from "../workbench/voice-stt-router.ts";
 import { HostPicker, hostSourceLabel, PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import type { SettingPageId } from "./registry.ts";
-import { VoiceVocabulary } from "./VoiceVocabulary.tsx";
+import { VoiceVocabulary, type VoiceVocabularyMode } from "./VoiceVocabulary.tsx";
 
 const LANGUAGE_OPTIONS = ["auto", "zh", "en", "ja", "ko", "es", "fr", "de"] as const;
 const VOICE_PREVIEW_ID = "settings:voice-preview";
@@ -672,6 +672,14 @@ export function VoiceSettingsPage({
   const installedSttModels = models.filter((m) => m.installed);
   const installedSttCount = installedSttModels.length;
   const activeSttModel = installedSttModels.find((m) => m.id === config.activeModelId) ?? installedSttModels[0] ?? null;
+  const vocabularyMode: VoiceVocabularyMode =
+    config.sttProvider === "os_dictation"
+      ? "browser"
+      : config.sttProvider === "auto"
+        ? "auto"
+        : activeSttModel?.modelKind === "qwen_asr" || activeSttModel?.modelKind === "fun_asr"
+          ? "hotwords"
+          : "normalize";
   const recommendedSttModel = models.find((m) => m.recommended) ?? models[0] ?? null;
   const anySttDownloading = Boolean(downloadingId) || models.some((m) => m.downloading);
 
@@ -1096,11 +1104,12 @@ export function VoiceSettingsPage({
                 />
               </Row>
             ) : null}
-            {config.terms && canEdit ? (
+            {config.terms ? (
               <VoiceVocabulary
                 key={effectiveKey}
                 terms={config.terms}
-                disabled={!!savingKey}
+                mode={vocabularyMode}
+                disabled={!canEdit || !!savingKey}
                 saved={savedKey === "terms"}
                 save={(terms) => void patchConfig({ terms }, "terms")}
               />

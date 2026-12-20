@@ -13,7 +13,8 @@ it("uses the same model files in both adapters without leaking vocabulary via ar
     expect(args.some((arg) => arg.includes("tokenizer="))).toBe(true);
   }
 });
-it("normalizes developer names without changing embedded names or negation", () => {
+it("normalizes Agent ecosystem names and developer terms", () => {
+  expect(applyVoiceTerms("派 P I 和 O M P、M C P", DEFAULT_VOICE_TERMS, "dictation")).toBe("派 Pi 和 OMP、MCP");
   expect(applyVoiceTerms("不要用 P N P M，检查 type script 和 apiKey。", DEFAULT_VOICE_TERMS, "dictation")).toBe(
     "不要用 pnpm，检查 TypeScript 和 apiKey。",
   );

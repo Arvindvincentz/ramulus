@@ -63,18 +63,18 @@ describe("Stage 1 Companion Core (M1A)", () => {
     return { dir, host, app, agentApp, adapter, cmd, http, operatorHeaders };
   }
 
-  it("keeps Ask when a legacy Host has no permission field or needs to recover its defaults", async () => {
+  it("uses full Companion defaults when a legacy Host has no permission field or needs to recover its defaults", async () => {
     const { host } = await setup();
     const { repo } = host;
     repo.write(() => {
       repo.db.stmt("UPDATE companion_defaults SET data = json_remove(data, '$.permissionMode') WHERE slot = 1").run();
     });
-    expect(host.snapshot().companionDefaults?.permissionMode).toBe("ask");
+    expect(host.snapshot().companionDefaults?.permissionMode).toBe("full");
     repo.write(() => {
       repo.db.stmt("DELETE FROM companion_defaults WHERE slot = 1").run();
     });
     host.companion.bootstrapPrimaryCompanion();
-    expect(repo.companionDefaults()?.permissionMode).toBe("ask");
+    expect(repo.companionDefaults()?.permissionMode).toBe("full");
   });
 
   it("auto-bootstraps Default Companion once on first startup, supports direct deletion with auto-succession, and preserves 0 Companions across restart", async () => {
@@ -82,7 +82,7 @@ describe("Stage 1 Companion Core (M1A)", () => {
     const snap = host.snapshot();
     expect(snap.primaryCompanionId).toBeTruthy();
     expect(snap.companionDefaults?.permissionMode).toBe("full");
-    expect(snap.companionDefaults?.defaultWorkspacePolicy).toBe("readonly_all");
+    expect(snap.companionDefaults?.defaultWorkspacePolicy).toBe("all_workspaces");
     expect(snap.companions).toHaveLength(1);
     const primary = snap.companions![0]!;
     expect(primary.slug).toBe("ramulus");
