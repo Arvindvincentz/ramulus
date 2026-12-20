@@ -621,6 +621,9 @@ export function PlanEditor({
   const [executor, setExecutor] = useState(initial?.target.kind === "new" ? initial.target.executor : "");
   const [model, setModel] = useState(initial?.target.kind === "new" ? initial.target.model : null);
   const [effort, setEffort] = useState(initial?.target.kind === "new" ? initial.target.effort : null);
+  const [serviceTier, setServiceTier] = useState<string | null>(
+    initial?.target.kind === "new" ? (initial.target.serviceTier ?? null) : null,
+  );
   const defaultPlanPerm = useHostPermissionPrefs(selectedWorkspace).surfaceDefaults.plans;
   const [permissionOverride, setPermission] = useState<PermissionMode | null>(
     initial?.target.kind === "new" ? initial.target.permissionMode : null,
@@ -693,7 +696,7 @@ export function PlanEditor({
     );
   }, [executor, executors]);
   const execGate = executorGate(chosenExecutor);
-  const chosenModel = resolveModel(chosenExecutor, model, effort);
+  const chosenModel = resolveModel(chosenExecutor, model, effort, serviceTier);
   const hasModelCatalog = Boolean(chosenExecutor && chosenExecutor.readiness.models.length > 0);
   const dynamicEfforts = Boolean(
     chosenExecutor?.capabilities.modelEffortOptions && !modelHasKnownEfforts(chosenModel.model),
@@ -820,6 +823,7 @@ export function PlanEditor({
             executor: chosenExecutor?.id,
             model: chosenModel.modelId,
             effort: chosenModel.effort,
+            serviceTier: chosenModel.serviceTier,
             permissionMode: chosenPermission,
             text: instructions,
           };
@@ -1076,6 +1080,7 @@ export function PlanEditor({
                         const preferred = defaultModel(picked);
                         setModel(preferred.model);
                         setEffort(preferred.effort);
+                        setServiceTier(null);
                       }}
                     />
                   </div>
@@ -1091,12 +1096,14 @@ export function PlanEditor({
                           workspaceId={selectedWorkspace}
                           modelId={chosenModel.modelId}
                           effort={displayEffort}
+                          serviceTier={chosenModel.serviceTier}
                           className="plans-model-trigger"
                           side="bottom"
                           align="end"
                           onPick={(c) => {
                             if (c.model !== undefined) setModel(c.model);
                             if (c.effort !== undefined) setEffort(c.effort);
+                            if (c.serviceTier !== undefined) setServiceTier(c.serviceTier);
                           }}
                         />
                       ) : (

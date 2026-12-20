@@ -304,6 +304,7 @@ export const CompanionExecutorSpec = z.object({
   executor: ExecutorId.nullable(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
+  serviceTier: z.string().trim().min(1).nullable().optional(),
   fast: z.boolean().optional(),
 });
 export type CompanionExecutorSpec = z.infer<typeof CompanionExecutorSpec>;
@@ -345,9 +346,11 @@ export const HostCompanionDefaults = z.object({
   mainExecutor: ExecutorId.nullable().default(null),
   mainModel: z.string().nullable().default(null),
   mainEffort: z.string().nullable().default(null),
+  mainServiceTier: z.string().trim().min(1).nullable().default(null),
   workerExecutor: ExecutorId.nullable().default(null),
   workerModel: z.string().nullable().default(null),
   workerEffort: z.string().nullable().default(null),
+  workerServiceTier: z.string().trim().min(1).nullable().default(null),
   permissionMode: PermissionMode.default("ask"),
   defaultWorkspacePolicy: CompanionDefaultWorkspacePolicy.default("readonly_all"),
   quietHours: HostCompanionQuietHours.prefault({}),
@@ -367,15 +370,28 @@ export const HostCompanionDefaults = z.object({
 export type HostCompanionDefaults = z.infer<typeof HostCompanionDefaults>;
 
 function applyExecutorSpec(
-  base: { executor: ExecutorId | null; model: string | null; effort: string | null; fast: boolean },
+  base: {
+    executor: ExecutorId | null;
+    model: string | null;
+    effort: string | null;
+    serviceTier: string | null;
+    fast: boolean;
+  },
   spec?: CompanionExecutorSpec,
-): { executor: ExecutorId | null; model: string | null; effort: string | null; fast: boolean } {
+): {
+  executor: ExecutorId | null;
+  model: string | null;
+  effort: string | null;
+  serviceTier: string | null;
+  fast: boolean;
+} {
   if (spec?.mode !== "override") return base;
   const executorChanged = spec.executor !== null && spec.executor !== base.executor;
   return {
     executor: spec.executor ?? base.executor,
     model: spec.model !== null ? spec.model : executorChanged ? null : base.model,
     effort: spec.effort !== null ? spec.effort : executorChanged ? null : base.effort,
+    serviceTier: spec.serviceTier !== undefined ? spec.serviceTier : executorChanged ? null : base.serviceTier,
     fast: spec.fast ?? base.fast,
   };
 }
@@ -390,6 +406,7 @@ export function companionExecutorSettings(
     executor: defaults?.mainExecutor ?? null,
     model: defaults?.mainModel ?? null,
     effort: defaults?.mainEffort ?? null,
+    serviceTier: defaults?.mainServiceTier ?? null,
     fast: false,
   };
   if (role !== "worker") return applyExecutorSpec(main, companion?.mainExec);
@@ -397,6 +414,7 @@ export function companionExecutorSettings(
     executor: defaults?.workerExecutor ?? main.executor,
     model: defaults?.workerModel ?? (defaults?.workerExecutor ? null : main.model),
     effort: defaults?.workerEffort ?? (defaults?.workerExecutor ? null : main.effort),
+    serviceTier: defaults?.workerServiceTier ?? (defaults?.workerExecutor ? null : main.serviceTier),
     fast: false,
   };
   return applyExecutorSpec(applyExecutorSpec(worker, companion?.mainExec), companion?.workerExec);
@@ -416,9 +434,11 @@ export const HostCompanionDefaultsPatch = z.object({
   mainExecutor: ExecutorId.nullable().optional(),
   mainModel: z.string().nullable().optional(),
   mainEffort: z.string().nullable().optional(),
+  mainServiceTier: z.string().trim().min(1).nullable().optional(),
   workerExecutor: ExecutorId.nullable().optional(),
   workerModel: z.string().nullable().optional(),
   workerEffort: z.string().nullable().optional(),
+  workerServiceTier: z.string().trim().min(1).nullable().optional(),
   permissionMode: PermissionMode.optional(),
   defaultWorkspacePolicy: CompanionDefaultWorkspacePolicy.optional(),
   quietHours: HostCompanionQuietHours.partial().optional(),

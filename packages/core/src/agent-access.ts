@@ -130,6 +130,7 @@ export const ActorContext = z.object({
     executor: ExecutorId.nullable().optional(),
     model: z.string().nullable().optional(),
     effort: z.string().nullable().optional(),
+    serviceTier: z.string().trim().min(1).max(64).nullable().optional(),
     fast: z.boolean().nullable().optional(),
     permissionMode: PermissionMode.nullable().optional(),
     profile: z.string().nullable().optional(),

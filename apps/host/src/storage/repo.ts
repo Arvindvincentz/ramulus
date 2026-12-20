@@ -1310,9 +1310,11 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const mainExecutor = raw.mainExecutor ?? null;
     const mainModel = raw.mainModel ?? null;
     const mainEffort = raw.mainEffort ?? null;
+    const mainServiceTier = raw.mainServiceTier ?? null;
     const workerExecutor = raw.workerExecutor ?? null;
     const workerModel = raw.workerModel ?? null;
     const workerEffort = raw.workerEffort ?? null;
+    const workerServiceTier = raw.workerServiceTier ?? null;
     const permissionMode = raw.permissionMode ?? "ask";
     const defaultWorkspacePolicy = raw.defaultWorkspacePolicy ?? "readonly_all";
     const rawQuietHours = raw.quietHours && typeof raw.quietHours === "object" ? raw.quietHours : null;
@@ -1366,9 +1368,11 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       mainExecutor === raw.mainExecutor &&
       mainModel === raw.mainModel &&
       mainEffort === raw.mainEffort &&
+      mainServiceTier === raw.mainServiceTier &&
       workerExecutor === raw.workerExecutor &&
       workerModel === raw.workerModel &&
       workerEffort === raw.workerEffort &&
+      workerServiceTier === raw.workerServiceTier &&
       permissionMode === raw.permissionMode &&
       defaultWorkspacePolicy === raw.defaultWorkspacePolicy &&
       quietHours === raw.quietHours &&
@@ -1393,9 +1397,11 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       mainExecutor,
       mainModel,
       mainEffort,
+      mainServiceTier,
       workerExecutor,
       workerModel,
       workerEffort,
+      workerServiceTier,
       permissionMode,
       defaultWorkspacePolicy,
       quietHours,
@@ -1421,7 +1427,10 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       (spec.mode === "inherit" || spec.mode === "override") &&
       (spec.executor === null || typeof spec.executor === "string") &&
       (spec.model === null || typeof spec.model === "string") &&
-      (spec.effort === null || typeof spec.effort === "string")
+      (spec.effort === null || typeof spec.effort === "string") &&
+      (spec.serviceTier === undefined ||
+        spec.serviceTier === null ||
+        (typeof spec.serviceTier === "string" && spec.serviceTier.trim().length > 0))
     ) {
       return spec;
     }
@@ -1430,6 +1439,9 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       executor: typeof spec?.executor === "string" ? spec.executor : null,
       model: typeof spec?.model === "string" ? spec.model : null,
       effort: typeof spec?.effort === "string" ? spec.effort : null,
+      ...(typeof spec?.serviceTier === "string" && spec.serviceTier.trim()
+        ? { serviceTier: spec.serviceTier.trim() }
+        : {}),
       ...(typeof spec?.fast === "boolean" ? { fast: spec.fast } : {}),
     };
   }

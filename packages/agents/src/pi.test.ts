@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { type AgentSession, type LibraryLaunch, SlashCommandCatalog } from "@ramulus/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { isPiGoalCommand, PiGoalBranch } from "./internal/pi-goal.ts";
@@ -32,6 +33,10 @@ async function open(model: string | null = "prov/m2") {
 }
 
 const text = (t: string) => ({ text: t, mentions: [] });
+const withoutPiFastExtension = (args: string[]) => {
+  const index = args.indexOf("--extension");
+  return index < 0 ? args : [...args.slice(0, index), ...args.slice(index + 2)];
+};
 
 describe("pi adapter", () => {
   it("keeps discovery independent of local session defaults and applies overrides on resume", async () => {
@@ -64,6 +69,78 @@ describe("pi adapter", () => {
     const result = await createPiAdapter({ env: fx.env }).probe();
     expect(result).toMatchObject({ status: "partial", auth: { state: "unknown" } });
     expect(result.models).toContainEqual(expect.objectContaining({ id: "prov/m2", isDefault: false }));
+  });
+
+  it("advertises Pi OpenAI Responses Fast models and injects service_tier on provider requests", async () => {
+    const fx = fixtureEnv("pi", "fake-pi.mjs", {
+      FAKE_PI_EXTRA_MODELS_JSON: JSON.stringify([
+        {
+          id: "gt-1",
+          provider: "openai-codex",
+          api: "openai-codex-responses",
+          name: "GT-1",
+          reasoning: true,
+          contextWindow: 128000,
+          serviceTiers: ["standard", "ultrafast", "turbo"],
+        },
+      ]),
+    });
+    const adapter = createPiAdapter({ env: fx.env });
+    const readiness = await adapter.probe();
+    expect(readiness.models).toContainEqual(
+      expect.objectContaining({
+        id: "openai-codex/gt-1",
+        label: "GT-1",
+        serviceTiers: ["standard", "ultrafast", "turbo"],
+        supportsFast: true,
+      }),
+    );
+    expect(adapter.capabilities()).toMatchObject({ fastTier: true });
+
+    const session = await adapter.start(
+      startOptions(fx.dir, { permissionMode: "auto", model: "prov/m1", effort: "high", fast: true }),
+    );
+    sessions.push(session);
+    const args = fx
+      .log()
+      .filter((entry) => Array.isArray(entry.argv))
+      .at(-1)?.argv as string[];
+    const extensionIndex = args.indexOf("--extension");
+    expect(extensionIndex).toBeGreaterThanOrEqual(0);
+    const extensionPath = args[extensionIndex + 1];
+    expect(extensionPath).toBeTruthy();
+
+    type FastHook = (event: { payload: unknown }, context: { model?: { api?: string } }) => unknown;
+    const hooks: Record<string, FastHook> = {};
+    const extension = (await import(pathToFileURL(extensionPath!).href)).default as (pi: {
+      on(name: string, handler: FastHook): void;
+    }) => void;
+    extension({
+      on: (name, handler) => {
+        hooks[name] = handler;
+      },
+    });
+    const hook = hooks.before_provider_request;
+    expect(hook).toBeDefined();
+    expect(hook!({ payload: { model: "gt-1" } }, { model: { api: "openai-codex-responses" } })).toMatchObject({
+      model: "gt-1",
+      service_tier: "fast",
+    });
+
+    await session.configureModel!(
+      { model: "prov/m1", effort: "high", serviceTier: "priority", fast: false },
+      { model: "prov/m1", effort: "high", serviceTier: null, fast: true },
+    );
+    expect(hook!({ payload: { model: "gt-1" } }, { model: { api: "openai-codex-responses" } })).toMatchObject({
+      model: "gt-1",
+      service_tier: "priority",
+    });
+
+    await session.configureModel!(
+      { model: "prov/m1", effort: "high", serviceTier: null, fast: false },
+      { model: "prov/m1", effort: "high", serviceTier: "priority", fast: false },
+    );
+    expect(hook!({ payload: { model: "gt-1" } }, { model: { api: "openai-codex-responses" } })).toBeUndefined();
   });
 
   it("reads only the selected branch and rejects malformed or legacy goal entries", () => {
@@ -244,7 +321,7 @@ describe("pi adapter", () => {
   it("starts in rpc mode, selects the model natively and reports the session id", async () => {
     const { fx, session } = await open();
     expect(session.nativeRef()).toEqual({ executor: "pi", nativeId: "pi-sess-1" });
-    expect(fx.argv()).toEqual(["--mode", "rpc"]);
+    expect(withoutPiFastExtension(fx.argv())).toEqual(["--mode", "rpc"]);
     const inbound = fx.inbound();
     expect(inbound.find((f) => f.type === "set_model")).toMatchObject({ provider: "prov", modelId: "m2" });
     expect(inbound.find((f) => f.type === "set_thinking_level")).toMatchObject({ level: "high" });
@@ -457,7 +534,7 @@ describe("pi adapter", () => {
     const session = await adapter.resume({ executor: "pi", nativeId: "pi-old" }, opts);
     sessions.push(session);
     expect(session.nativeRef()?.nativeId).toBe("pi-old");
-    expect(fx.argv()).toEqual(["--mode", "rpc", "--session", "pi-old"]);
+    expect(withoutPiFastExtension(fx.argv())).toEqual(["--mode", "rpc", "--session", "pi-old"]);
     await expect(adapter.resume({ executor: "pi", nativeId: "missing" }, opts)).rejects.toMatchObject({
       code: "session_expired",
     });
@@ -1341,7 +1418,7 @@ rl.on("line", (line) => {
       startOptions(fxRo.dir, { permissionMode: "read-only", model: "prov/m1", effort: "high" }),
     );
     sessions.push(roSession);
-    expect(fxRo.argv()).toEqual(["--mode", "rpc", "--tools", "read,grep,find,ls", "--no-mcp"]);
+    expect(withoutPiFastExtension(fxRo.argv())).toEqual(["--mode", "rpc", "--tools", "read,grep,find,ls", "--no-mcp"]);
     expect(await roSession.setPermissionMode?.("read-only")).toBe(true);
     expect(await roSession.setPermissionMode?.("auto")).toBe(false);
 

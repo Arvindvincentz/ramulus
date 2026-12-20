@@ -94,6 +94,32 @@ const FAST_BOOLEAN_IDS = new Set(["fast", "fast_mode", "fastmode", "ultrafast", 
 const STANDARD_SPEED_VALUES = new Set(["standard", "default", "normal", "regular", "off", "false", "auto"]);
 const FAST_SPEED_VALUES = new Set(["fast", "ultrafast", "priority", "highspeed", "turbo", "lightning", "on", "true"]);
 
+export interface ServiceTierConfigBinding {
+  option: SelectConfigOption;
+  values: string[];
+}
+
+/** Returns every exact value from an ACP speed/service-tier selector. */
+export function findServiceTierConfig(options: SessionConfigOption[]): ServiceTierConfigBinding | undefined {
+  for (const option of options) {
+    if (option.type !== "select") continue;
+    const normId = normalizeConfigId(option.id);
+    if (RESERVED_NON_THOUGHT_CATEGORIES.has(option.category ?? "") || option.category === "thought_level") continue;
+    const isServiceTier =
+      FAST_SELECT_IDS.has(normId) || option.category === "speed" || option.category === "service_tier";
+    if (!isServiceTier) continue;
+    const values = selectChoices(option)
+      .map((choice) => choice.value)
+      .filter((value) => value.trim().length > 0);
+    if (values.length > 0) return { option, values: [...new Set(values)] };
+  }
+  return undefined;
+}
+
+export function serviceTierValues(options: SessionConfigOption[]): string[] {
+  return findServiceTierConfig(options)?.values ?? [];
+}
+
 export interface FastConfigBinding {
   option: SelectConfigOption | BooleanConfigOption;
   fastValue: string | boolean;
@@ -283,8 +309,9 @@ export function thinkingSiblingBaseId(modelId: string): string | null {
   return null;
 }
 
-const FAST_SIBLING_CONTEXT_RE = /^(.+)-(?:fast|highspeed)(-(?:\d+[mk]))$/i;
-const FAST_SIBLING_TAIL_RE = /^(.+?)(?:-(?:fast|highspeed)|:fast)$/i;
+const FAST_SIBLING_CONTEXT_RE = /^(.+)-(?:fast|highspeed|ultrafast|priority|turbo|lightning)(-(?:\d+[mk]))$/i;
+const FAST_SIBLING_TAIL_RE =
+  /^(.+?)(?:-(?:fast|highspeed|ultrafast|priority|turbo|lightning)|:(?:fast|highspeed|ultrafast|priority|turbo|lightning))$/i;
 const FAST_LABEL_TOKEN_RE =
   /\s*(?:[·(,-]\s*)?\b(?:fast|highspeed|high[\s-]?speed|ultrafast|ultra[\s-]?fast|priority|lightning)\b(?:\s+\d+x\s+usage\s+cost)?\s*\)?/gi;
 
@@ -373,6 +400,10 @@ export function foldSiblingModelVariants(models: readonly ModelOption[]): {
     if (!base) continue;
     if (!labelsMatchFastSibling(base.label, m.label, m.id)) continue;
     base.supportsFast = true;
+    const tierMatch = m.id.match(/(?:-|:)(fast|highspeed|ultrafast|priority|turbo|lightning)(?:-|$)/i);
+    if (tierMatch?.[1]) {
+      base.serviceTiers = [...new Set([...(base.serviceTiers ?? []), tierMatch[1].toLowerCase()])];
+    }
     foldedAnyFast = true;
     if (m.isDefault) base.isDefault = true;
     if (base.efforts.length === 0 && m.efforts.length > 0) {
@@ -419,6 +450,8 @@ export function acpCatalogWithDetails(options: SessionConfigOption[], legacy: Js
   const model = selectConfig(options, "model");
   const thought = findThoughtConfig(options);
   const fastBinding = findFastConfig(options);
+  const serviceTierBinding = findServiceTierConfig(options);
+  const serviceTiers = serviceTierBinding?.values ?? [];
   const extractedThought = extractThoughtLevelOptions(options);
   const normalizedEfforts = extractedThought.efforts;
   const sessionEfforts = thought ? extractedThought : null;
@@ -481,6 +514,7 @@ export function acpCatalogWithDetails(options: SessionConfigOption[], legacy: Js
           efforts: metaEfforts.efforts,
           defaultEffort: value === current && thought ? extractedThought.defaultEffort : metaEfforts.defaultEffort,
           ...(metaEfforts.efforts.length === 0 ? { effortsKnown: true } : {}),
+          ...(serviceTiers.length > 0 ? { serviceTiers } : {}),
           ...(supportsFast ? { supportsFast: true } : {}),
           isDefault: value === current,
         };
@@ -492,6 +526,7 @@ export function acpCatalogWithDetails(options: SessionConfigOption[], legacy: Js
             label: name || value,
             efforts: normalizedEfforts,
             defaultEffort: thought ? extractedThought.defaultEffort : null,
+            ...(serviceTiers.length > 0 ? { serviceTiers } : {}),
             ...(extractedThought.supportsFast ? { supportsFast: true } : {}),
             isDefault: true,
           };
@@ -514,6 +549,7 @@ export function acpCatalogWithDetails(options: SessionConfigOption[], legacy: Js
         label: name || value,
         efforts: derived,
         defaultEffort: null,
+        ...(serviceTiers.length > 0 ? { serviceTiers } : {}),
         isDefault: value === current,
       };
     });

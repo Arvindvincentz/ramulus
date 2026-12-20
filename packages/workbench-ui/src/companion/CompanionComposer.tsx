@@ -15,7 +15,7 @@ import type {
   PermissionMode,
   Workspace,
 } from "@ramulus/core";
-import { companionFsWorkspaceId, rawExecutorKey } from "@ramulus/core";
+import { companionExecutorSettings, companionFsWorkspaceId, rawExecutorKey } from "@ramulus/core";
 import {
   type DragEvent,
   memo,
@@ -440,9 +440,10 @@ export const CompanionComposer = memo(function CompanionComposer({
     (config?.mainExec.mode === "override" ? config.mainExec.model : null) ?? hostDefaults?.mainModel ?? null;
   const rawEffort =
     (config?.mainExec.mode === "override" ? config.mainExec.effort : null) ?? hostDefaults?.mainEffort ?? null;
+  const rawServiceTier = companionExecutorSettings(hostDefaults ?? null, config ?? null, "main")?.serviceTier ?? null;
   const resolvedModel = useMemo(
-    () => resolveModel(activeExec ?? undefined, rawModel, rawEffort),
-    [activeExec, rawEffort, rawModel],
+    () => resolveModel(activeExec ?? undefined, rawModel, rawEffort, rawServiceTier),
+    [activeExec, rawEffort, rawModel, rawServiceTier],
   );
   const currentModelOption = useMemo(
     () => activeExec?.readiness.models.find((m) => m.id === resolvedModel.modelId),
@@ -1309,6 +1310,7 @@ export const CompanionComposer = memo(function CompanionComposer({
               executor: rawExecutorKey(nextExec.id),
               model: d.model,
               effort: d.effort,
+              serviceTier: null,
               fast: false,
             });
             if (!isMobile) focusEditor();
@@ -1327,6 +1329,7 @@ export const CompanionComposer = memo(function CompanionComposer({
         executor: rawExecutorKey(activeExec.id),
         model: resolvedModel.modelId,
         effort,
+        serviceTier: resolvedModel.serviceTier,
         fast: fastActive,
       });
     },
@@ -1340,6 +1343,7 @@ export const CompanionComposer = memo(function CompanionComposer({
           workspaceId: uploadWorkspaceId,
           modelId: resolvedModel.modelId,
           effort: resolvedModel.effort,
+          serviceTier: resolvedModel.serviceTier,
           effortShortcut: effortShortcut.hint,
           fast: fastActive,
           initialView: isMobile ? "browse" : undefined,
@@ -1349,6 +1353,7 @@ export const CompanionComposer = memo(function CompanionComposer({
               executor: rawExecutorKey(activeExec.id),
               model: c.model !== undefined ? c.model : resolvedModel.modelId,
               effort: c.effort !== undefined ? c.effort : resolvedModel.effort,
+              serviceTier: c.serviceTier ?? null,
               ...(c.fast !== undefined ? { fast: c.fast } : {}),
             });
             if (!isMobile) focusEditor();

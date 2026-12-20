@@ -526,7 +526,7 @@ export class AgentRuntime {
         sessionAuthFingerprint: null,
         sessionAdoptionFingerprint: null,
         hooks: [],
-        modelSelection: { model: null, effort: null },
+        modelSelection: { model: null, effort: null, serviceTier: null },
         sessionPermissionMode: null,
         pendingPermissionMode: null,
         permissionModeDirty: false,
@@ -1828,6 +1828,7 @@ export class AgentRuntime {
       ...(turnOrigin ? { turnOrigin } : {}),
       model: agent.model,
       effort: agent.effort,
+      ...(agent.serviceTier ? { serviceTier: agent.serviceTier } : {}),
       ...(agent.fast !== undefined ? { fast: agent.fast } : {}),
       permissionMode: agent.permissionMode,
       ...(writableRoots ? { writableRoots } : {}),
@@ -1857,6 +1858,7 @@ export class AgentRuntime {
       (run.sessionPermissionMode !== null && run.sessionPermissionMode !== agent.permissionMode) ||
       run.modelSelection.model !== agent.model ||
       run.modelSelection.effort !== agent.effort ||
+      run.modelSelection.serviceTier !== agent.serviceTier ||
       run.modelSelection.fast !== agent.fast ||
       run.hooks.some((hook) => !this.hookEnabled(agent, hook))
     );
@@ -2251,7 +2253,12 @@ export class AgentRuntime {
     const previous = r.session;
     r.starting = (async () => {
       if (previous) {
-        const selection: ModelSelection = { model: agent.model, effort: agent.effort, fast: agent.fast };
+        const selection: ModelSelection = {
+          model: agent.model,
+          effort: agent.effort,
+          serviceTier: agent.serviceTier,
+          fast: agent.fast,
+        };
         const hooksCurrent = r.hooks.every((hook) => this.hookEnabled(agent, hook));
         const authCurrent =
           r.sessionAuthFingerprint === null || r.sessionAuthFingerprint === this.computeAuthFingerprint(agent);
@@ -2519,7 +2526,7 @@ export class AgentRuntime {
       r.sessionAuthFingerprint = openedAuthFp;
       r.sessionAdoptionFingerprint = openedAdoptionFp;
       r.hooks = opts.library?.hooks ?? [];
-      r.modelSelection = { model: opts.model, effort: opts.effort, fast: opts.fast };
+      r.modelSelection = { model: opts.model, effort: opts.effort, serviceTier: opts.serviceTier, fast: opts.fast };
       r.sessionPermissionMode = effectivePermissionMode;
       r.permissionModeDirty = false;
       if (r.turn && usedResume) r.turn.resumedFromNativeRef = true;
@@ -5671,6 +5678,7 @@ export class AgentRuntime {
           executor: owner.executor,
           model: cleanModel ?? owner.model,
           effort: owner.effort,
+          ...(owner.serviceTier ? { serviceTier: owner.serviceTier } : {}),
           ...(owner.fast !== undefined ? { fast: owner.fast } : {}),
           permissionMode: owner.permissionMode,
           parentId: parentAgentId,
@@ -6351,6 +6359,11 @@ export class AgentRuntime {
         const nextSelection: ModelSelection = {
           model: ev.model !== undefined ? ev.model : r.modelSelection.model,
           effort: ev.effort !== undefined ? ev.effort : r.modelSelection.effort,
+          ...(ev.serviceTier !== undefined
+            ? { serviceTier: ev.serviceTier }
+            : r.modelSelection.serviceTier !== undefined
+              ? { serviceTier: r.modelSelection.serviceTier }
+              : {}),
           ...(ev.fast !== undefined
             ? { fast: ev.fast }
             : r.modelSelection.fast !== undefined
@@ -6361,6 +6374,7 @@ export class AgentRuntime {
         const patch: Partial<Agent> = {};
         if (ev.model !== undefined && agent.model !== ev.model) patch.model = ev.model;
         if (ev.effort !== undefined && agent.effort !== ev.effort) patch.effort = ev.effort;
+        if (ev.serviceTier !== undefined && agent.serviceTier !== ev.serviceTier) patch.serviceTier = ev.serviceTier;
         if (ev.fast !== undefined && agent.fast !== ev.fast) patch.fast = ev.fast;
         if (Object.keys(patch).length > 0) {
           this.repo.write(() => this.updateAgent(agentId, patch, { touchUpdatedAt: false }));

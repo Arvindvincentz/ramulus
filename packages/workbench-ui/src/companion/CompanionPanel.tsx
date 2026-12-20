@@ -398,7 +398,7 @@ function useCompanionEffectiveRuntimeLabel(companion: CompanionSummary): string 
     const exec = effective.executor
       ? findExecutorByRawKey(executors, effective.executor)
       : defaultCompanionExecutor(executors);
-    const model = resolveModel(exec, effective.model, effective.effort);
+    const model = resolveModel(exec, effective.model, effective.effort, effective.serviceTier);
     const execLabel = exec?.name ?? effective.executor ?? "";
     const modelOpt = exec?.readiness.models.find((m) => m.id === model.modelId);
     const modelLabel = modelOpt?.label ?? model.modelId ?? "";

@@ -1,7 +1,7 @@
 // Pi through `pi --mode rpc` (JSON-lines commands, responses and session events on stdio).
 // Shapes follow @earendil-works/pi-coding-agent 1.10.0 dist/modes/rpc/rpc-types.d.ts.
 import { randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -97,6 +97,7 @@ const piCapabilities: AgentCapabilities = {
   fileAttachment: true,
   compact: true,
   attachments: { images: true, files: false },
+  fastTier: true,
   nativeSessions: true,
   subagents: true,
   slashCommands: true,
@@ -518,6 +519,35 @@ async function readCatalog(
   }
 }
 
+function piModelServiceTiers(model: JsonObject): string[] {
+  const values: string[] = [];
+  for (const raw of [
+    ...arr(model.serviceTiers),
+    ...arr(model.additionalSpeedTiers),
+    ...arr(model.supportedServiceTiers),
+  ]) {
+    const value = typeof raw === "string" ? raw.trim() : str(obj(raw).id) || str(obj(raw).value) || str(obj(raw).name);
+    if (value && !values.some((existing) => existing.toLowerCase() === value.toLowerCase())) values.push(value);
+  }
+  return values;
+}
+
+function piModelSupportsFast(model: JsonObject): boolean | undefined {
+  if (model.supportsFast === true || model.supportsFastMode === true) return true;
+  if (model.supportsFast === false || model.supportsFastMode === false) return false;
+
+  const tierValues = [
+    ...arr(model.serviceTiers),
+    ...arr(model.additionalSpeedTiers),
+    ...arr(model.supportedServiceTiers),
+  ].map((value) => (typeof value === "string" ? value : str(obj(value).id) || str(obj(value).name)));
+  if (tierValues.some((value) => /^(?:fast|ultrafast|priority|highspeed|turbo|lightning)$/i.test(value.trim())))
+    return true;
+
+  const api = str(model.api).trim();
+  return api === "openai-codex-responses" || api === "openai-responses" ? true : undefined;
+}
+
 function toModels(
   catalog: { state: JsonObject; models: JsonObject[] },
   settingsDefaultThinkingLevel: string | null = null,
@@ -531,6 +561,8 @@ function toModels(
       const id = piModelId(m);
       const isDefault = id === currentId;
       const efforts = derivePiThinkingLevels(m);
+      const serviceTiers = piModelServiceTiers(m);
+      const supportsFast = piModelSupportsFast(m);
       let defaultEffort: string | null = null;
       if (efforts.length > 0) {
         if (isDefault && stateThinkingLevel && efforts.includes(stateThinkingLevel)) {
@@ -545,6 +577,8 @@ function toModels(
         efforts,
         defaultEffort,
         ...(efforts.length === 0 ? { effortsKnown: true } : {}),
+        ...(serviceTiers.length > 0 ? { serviceTiers } : {}),
+        ...(supportsFast !== undefined ? { supportsFast } : {}),
         isDefault,
       };
     });
@@ -967,6 +1001,25 @@ type Pending = {
   timer: NodeJS.Timeout | null;
 };
 
+type PiFastTierStage = {
+  extensionPath: string;
+  statePath: string;
+  tempDir: string;
+};
+
+async function stagePiFastTier(env: NodeJS.ProcessEnv, serviceTier: string | null): Promise<PiFastTierStage> {
+  const tempDir = await mkdtemp(join(resolveSafeTempDir(env), "ramulus-pi-service-tier-"));
+  const statePath = join(tempDir, "state");
+  const extensionPath = join(tempDir, "extension.mjs");
+  await writeFile(statePath, `${serviceTier ?? "off"}\n`, { mode: 0o600 });
+  await writeFile(
+    extensionPath,
+    `import { readFileSync } from "node:fs";\n\nconst statePath = ${JSON.stringify(statePath)};\n\nexport default function (pi) {\n  pi.on("before_provider_request", (event, ctx) => {\n    const api = ctx.model?.api;\n    if (api !== "openai-codex-responses" && api !== "openai-responses") return;\n    const serviceTier = readFileSync(statePath, "utf8").trim();\n    if (!serviceTier || serviceTier === "off") return;\n    const payload = event.payload;\n    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;\n    return { ...payload, service_tier: serviceTier };\n  });\n}\n`,
+    { mode: 0o600 },
+  );
+  return { extensionPath, statePath, tempDir };
+}
+
 class PiSession implements AgentSession {
   readonly executor = ID;
   readonly #core = new SessionCore<Pending>(ID, (pending) => {
@@ -976,6 +1029,7 @@ class PiSession implements AgentSession {
   readonly #channel: PiChannel;
   readonly #options: StartOptions;
   readonly #launchedPermissionMode: PermissionMode;
+  readonly #fastTier: PiFastTierStage | null;
   #turn = 0;
   #cancelling = false;
   #messages = new Map<string, number>();
@@ -1030,9 +1084,11 @@ class PiSession implements AgentSession {
     libraryArgs: string[],
     forkOnly = false,
     catalogCache: { get(): JsonObject[] | null; set(models: JsonObject[]): void } | null = null,
+    fastTier: PiFastTierStage | null = null,
   ) {
     this.#options = options;
     this.#launchedPermissionMode = options.permissionMode;
+    this.#fastTier = fastTier;
     this.#catalogCache = catalogCache;
     const args = ["--mode", "rpc"];
     if (resumeId) args.push("--session", resumeId);
@@ -1051,10 +1107,14 @@ class PiSession implements AgentSession {
     } else if (forkOnly && !hasNoMcpFlag) {
       args.push("--no-mcp");
     }
-    this.#proc = new AgentProcess(binary, [...args, ...libraryArgs, ...extraArgs], {
-      cwd: options.cwd,
-      env,
-    });
+    this.#proc = new AgentProcess(
+      binary,
+      [...args, ...libraryArgs, ...(fastTier ? ["--extension", fastTier.extensionPath] : []), ...extraArgs],
+      {
+        cwd: options.cwd,
+        env,
+      },
+    );
     this.#core.bindOutput(this.#proc.child.stdout);
     this.#channel = new PiChannel(this.#proc);
     this.#proc.onFrame((frame) => this.#onFrame(frame));
@@ -1293,6 +1353,10 @@ class PiSession implements AgentSession {
       targetEffort = selection.effort === null || wantAuto ? this.#defaultThinkingLevel : selection.effort;
     }
     await this.#applyModel(modelChanged ? selection.model : null, targetEffort);
+    if (this.#fastTier && (selection.serviceTier !== previous.serviceTier || selection.fast !== previous.fast)) {
+      const serviceTier = selection.serviceTier?.trim() || (selection.fast === true ? "fast" : null);
+      await writeFile(this.#fastTier.statePath, `${serviceTier ?? "off"}\n`, { mode: 0o600 });
+    }
     if (modelChanged) {
       const state = await this.#channel.command({ type: "get_state" });
       const stateModel = obj(state.model);
@@ -1652,6 +1716,7 @@ class PiSession implements AgentSession {
     this.#core.withdrawRequests();
     await this.#proc.terminate();
     this.#core.queue.end();
+    if (this.#fastTier) await rm(this.#fastTier.tempDir, { recursive: true, force: true });
   }
 
   // ── native frames ──
@@ -2709,12 +2774,28 @@ export function createPiAdapter(options: AdapterOptions): AgentAdapter {
     if (!fork?.forkOnly && opts.library?.skills.length) {
       env = { ...env, RAMULUS_SKILLS_DIR: join(opts.library.directory, "skills") };
     }
-    const session = new PiSession(launch.binary, opts, env, resumeId, libraryArgs, Boolean(fork?.forkOnly), {
-      get: () => getCachedCatalog(launch.binary, env),
-      set: (models) => setCachedCatalog(launch.binary, env, models),
-    });
-    await session.open(resumeId, fork);
-    return session;
+    const serviceTier = opts.serviceTier?.trim() || (opts.fast === true ? "fast" : null);
+    const fastTier = fork?.forkOnly ? null : await stagePiFastTier(env, serviceTier);
+    const session = new PiSession(
+      launch.binary,
+      opts,
+      env,
+      resumeId,
+      libraryArgs,
+      Boolean(fork?.forkOnly),
+      {
+        get: () => getCachedCatalog(launch.binary, env),
+        set: (models) => setCachedCatalog(launch.binary, env, models),
+      },
+      fastTier,
+    );
+    try {
+      await session.open(resumeId, fork);
+      return session;
+    } catch (error) {
+      await session.close().catch(() => {});
+      throw error;
+    }
   };
   return {
     id: ID,

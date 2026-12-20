@@ -425,6 +425,11 @@ export class CompanionRegistryService {
             executor: cmd.mainExec.executor !== undefined ? cmd.mainExec.executor : base.mainExec.executor,
             model: cmd.mainExec.model !== undefined ? cmd.mainExec.model : base.mainExec.model,
             effort: cmd.mainExec.effort !== undefined ? cmd.mainExec.effort : base.mainExec.effort,
+            ...(cmd.mainExec.serviceTier !== undefined
+              ? { serviceTier: cmd.mainExec.serviceTier }
+              : base.mainExec.serviceTier !== undefined
+                ? { serviceTier: base.mainExec.serviceTier }
+                : {}),
             ...(cmd.mainExec.fast !== undefined ? { fast: cmd.mainExec.fast } : {}),
           }
         : base.mainExec,
@@ -434,6 +439,11 @@ export class CompanionRegistryService {
             executor: cmd.workerExec.executor !== undefined ? cmd.workerExec.executor : base.workerExec.executor,
             model: cmd.workerExec.model !== undefined ? cmd.workerExec.model : base.workerExec.model,
             effort: cmd.workerExec.effort !== undefined ? cmd.workerExec.effort : base.workerExec.effort,
+            ...(cmd.workerExec.serviceTier !== undefined
+              ? { serviceTier: cmd.workerExec.serviceTier }
+              : base.workerExec.serviceTier !== undefined
+                ? { serviceTier: base.workerExec.serviceTier }
+                : {}),
             ...(cmd.workerExec.fast !== undefined ? { fast: cmd.workerExec.fast } : {}),
           }
         : base.workerExec,
@@ -553,6 +563,11 @@ export class CompanionRegistryService {
             executor: patch.mainExec.executor !== undefined ? patch.mainExec.executor : current.mainExec.executor,
             model: patch.mainExec.model !== undefined ? patch.mainExec.model : current.mainExec.model,
             effort: patch.mainExec.effort !== undefined ? patch.mainExec.effort : current.mainExec.effort,
+            ...(patch.mainExec.serviceTier !== undefined
+              ? { serviceTier: patch.mainExec.serviceTier }
+              : current.mainExec.serviceTier !== undefined
+                ? { serviceTier: current.mainExec.serviceTier }
+                : {}),
             ...(patch.mainExec.fast !== undefined
               ? { fast: patch.mainExec.fast }
               : current.mainExec.fast !== undefined
@@ -566,6 +581,11 @@ export class CompanionRegistryService {
             executor: patch.workerExec.executor !== undefined ? patch.workerExec.executor : current.workerExec.executor,
             model: patch.workerExec.model !== undefined ? patch.workerExec.model : current.workerExec.model,
             effort: patch.workerExec.effort !== undefined ? patch.workerExec.effort : current.workerExec.effort,
+            ...(patch.workerExec.serviceTier !== undefined
+              ? { serviceTier: patch.workerExec.serviceTier }
+              : current.workerExec.serviceTier !== undefined
+                ? { serviceTier: current.workerExec.serviceTier }
+                : {}),
             ...(patch.workerExec.fast !== undefined
               ? { fast: patch.workerExec.fast }
               : current.workerExec.fast !== undefined

@@ -627,6 +627,14 @@ export async function executeAgentFork(
         ? src.effort
         : null;
   const effectiveFast = !crossExecutor && effectiveModel === src.model ? src.fast : undefined;
+  const effectiveServiceTier =
+    !crossExecutor && effectiveModel === src.model
+      ? src.serviceTier
+      : !crossExecutor && effectiveModel && src.serviceTier
+        ? targetExecutorInfo?.readiness.models
+            .find((m) => m.id === effectiveModel)
+            ?.serviceTiers?.find((tier) => tier.toLowerCase() === src.serviceTier?.toLowerCase())
+        : null;
   const effectiveAuthBindingOverride = crossExecutor ? null : src.authBindingOverride;
   const rawPermissionMode = crossExecutor
     ? resolvePermissionModeForTarget(src, targetExecutorInfo)
@@ -675,6 +683,7 @@ export async function executeAgentFork(
       executor: finalPlan.effectiveExecutor,
       model: effectiveModel,
       effort: effectiveEffort,
+      ...(effectiveServiceTier !== undefined ? { serviceTier: effectiveServiceTier } : {}),
       ...(effectiveFast !== undefined ? { fast: effectiveFast } : { fast: undefined }),
       ...(effectiveAuthBindingOverride !== undefined ? { authBindingOverride: effectiveAuthBindingOverride } : {}),
       poolLease: finalPlan.forkMode === "native" && !crossExecutor ? (src.poolLease ?? null) : null,

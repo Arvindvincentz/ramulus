@@ -10118,6 +10118,43 @@ button.fv-wt-pill:active {
 .model-view[data-view="browse"] .mv-selection {
   margin-top: 6px;
 }
+.mv-service-tier {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: min(44vw, 260px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mv-service-tier::-webkit-scrollbar {
+  display: none;
+}
+.mv-tier-option {
+  flex: none;
+  min-height: var(--mv-target);
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  background: transparent;
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+.mv-tier-option[aria-pressed="true"] {
+  border-color: color-mix(in oklab, var(--accent) 34%, transparent);
+  color: var(--text);
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .mv-tier-option:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
 .mv-trigger,
 .mv-selected {
   container: model-identity / inline-size;

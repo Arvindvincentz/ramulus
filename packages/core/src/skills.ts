@@ -98,6 +98,7 @@ export const ProfilePackage = z.object({
   executor: ExecutorId.nullable().optional(),
   model: z.string().trim().min(1).max(160).nullable().optional(),
   effort: z.string().trim().min(1).max(64).nullable().optional(),
+  serviceTier: z.string().trim().min(1).max(64).nullable().optional(),
   preferHeterogeneousFrom: z.array(PackageSlug).max(8).optional(),
   requiredHostTags: z.array(z.string().trim().min(1).max(64)).max(8).optional(),
   nativeSubagentEligible: z.boolean().default(true),

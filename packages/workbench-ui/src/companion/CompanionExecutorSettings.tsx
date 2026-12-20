@@ -44,14 +44,14 @@ export function CompanionExecutorSettings({
     const exec = effective.executor
       ? findExecutorByRawKey(executors, effective.executor)
       : defaultCompanionExecutor(executors);
-    const model = resolveModel(exec, effective.model, effective.effort);
+    const model = resolveModel(exec, effective.model, effective.effort, effective.serviceTier);
     const title = t(main ? "companion.cfg.mainExec" : "companion.cfg.matterExec");
     const save = (next: CompanionExecutorSpec) => {
       pending.current = pending.current.then(() => onSave(role, next));
     };
     const hasHostSelection = main
-      ? defaults?.mainExecutor || defaults?.mainModel || defaults?.mainEffort
-      : defaults?.workerExecutor || defaults?.workerModel || defaults?.workerEffort;
+      ? defaults?.mainExecutor || defaults?.mainModel || defaults?.mainEffort || defaults?.mainServiceTier
+      : defaults?.workerExecutor || defaults?.workerModel || defaults?.workerEffort || defaults?.workerServiceTier;
     return (
       <fieldset
         key={role}
@@ -87,7 +87,12 @@ export function CompanionExecutorSettings({
                 mode: "override",
                 executor: rawExecutorKey(picked.id),
                 ...(picked.id === exec?.id
-                  ? { model: effective.model, effort: effective.effort, fast: effective.fast }
+                  ? {
+                      model: effective.model,
+                      effort: effective.effort,
+                      serviceTier: effective.serviceTier,
+                      fast: effective.fast,
+                    }
                   : { ...defaultModel(picked), fast: false }),
               })
             }
@@ -102,6 +107,7 @@ export function CompanionExecutorSettings({
               exec={exec}
               modelId={model.modelId}
               effort={model.effort}
+              serviceTier={model.serviceTier}
               {...(config ? { fast: effective.fast } : {})}
               onPick={(choice) =>
                 save({
@@ -109,6 +115,7 @@ export function CompanionExecutorSettings({
                   executor: rawExecutorKey(exec.id),
                   model: choice.model === undefined ? model.modelId : choice.model,
                   effort: choice.effort === undefined ? model.effort : choice.effort,
+                  serviceTier: choice.serviceTier !== undefined ? choice.serviceTier : model.serviceTier,
                   fast: choice.fast ?? effective.fast,
                 })
               }
