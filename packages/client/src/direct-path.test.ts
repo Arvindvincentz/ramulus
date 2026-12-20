@@ -1,4 +1,4 @@
-import { DIRECT_CHANNEL_LABEL, DIRECT_STUN_URLS } from "@ramulus/core";
+import { DIRECT_CHANNEL_LABEL, DIRECT_STUN_URLS, HostAccessRoutes } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDirectPath } from "./direct-path.ts";
 
@@ -16,11 +16,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function setup(open = true) {
+function setup(open = true, capabilities?: { trickleIce?: boolean }) {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0);
   const peerCreated = vi.fn();
   const peerClosed = vi.fn();
+  const addIceCandidateSpy = vi.fn(async () => {});
   const dc = Object.assign(new EventTarget(), { readyState: open ? "open" : "connecting" });
   const channel = vi.fn(() => dc);
   vi.stubGlobal(
@@ -31,17 +32,35 @@ function setup(open = true) {
         peerCreated(options);
       }
       iceGatheringState = "complete";
+      iceConnectionState = "new";
       localDescription = { type: "offer", sdp };
       createOffer = () => this.localDescription;
       setLocalDescription = vi.fn();
       setRemoteDescription = vi.fn();
+      addIceCandidate = addIceCandidateSpy;
       createDataChannel = channel;
       close = peerClosed;
     },
   );
   const changed = vi.fn();
   const verify = vi.fn(async () => 20);
-  const relay = vi.fn(async () => Response.json({ type: "answer", sdp }));
+  let icePolls = 0;
+  const iceBodies: Array<{ candidates: string[]; receivedCandidates?: string[]; endOfCandidates?: boolean }> = [];
+  const relay = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const pathname = new URL(String(input)).pathname;
+    if (capabilities?.trickleIce && pathname === HostAccessRoutes.directOffer) {
+      return Response.json({ type: "answer", sdp, sessionId: "ds-test" });
+    }
+    if (capabilities?.trickleIce && pathname === HostAccessRoutes.directIce) {
+      icePolls++;
+      iceBodies.push(JSON.parse(String(init?.body)) as (typeof iceBodies)[number]);
+      return Response.json({
+        candidates: icePolls === 1 ? ["candidate:2 1 udp 1 203.0.113.5 41000 typ srflx"] : [],
+        endOfCandidates: icePolls >= 2,
+      });
+    }
+    return Response.json({ type: "answer", sdp });
+  });
   const confirmFallback = vi.fn(async (): Promise<number | null> => 100);
   const path = createDirectPath({
     relay,
@@ -53,12 +72,119 @@ function setup(open = true) {
     instanceId: "instance",
     origin: "https://host.invalid",
     headers: {},
+    capabilities,
   });
   cleanup.push(path.close);
-  return { path, verify, changed, relay, peerCreated, peerClosed, channel, confirmFallback };
+  return {
+    path,
+    verify,
+    changed,
+    relay,
+    peerCreated,
+    peerClosed,
+    channel,
+    confirmFallback,
+    addIceCandidate: addIceCandidateSpy,
+    iceBodies,
+  };
 }
 
 describe("automatic direct path", () => {
+  it("keeps polling until the Host publishes late ICE candidates", async () => {
+    const { path, relay, addIceCandidate, iceBodies } = setup(true, { trickleIce: true });
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const iceCalls = relay.mock.calls.filter(([input]) => {
+      return new URL(String(input)).pathname === HostAccessRoutes.directIce;
+    });
+    expect(iceCalls.length).toBeGreaterThanOrEqual(2);
+    expect(addIceCandidate).toHaveBeenCalledWith({
+      candidate: "candidate:2 1 udp 1 203.0.113.5 41000 typ srflx",
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+    });
+    expect(iceBodies[1]?.receivedCandidates).toEqual(["candidate:2 1 udp 1 203.0.113.5 41000 typ srflx"]);
+  });
+
+  it("retries a late ICE candidate after a transient signaling failure", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const dc = Object.assign(new EventTarget(), { readyState: "open" });
+    let peer!: EventTarget & { iceGatheringState: string };
+    const addIceCandidateSpy = vi.fn(async () => {});
+    vi.stubGlobal(
+      "RTCPeerConnection",
+      class extends EventTarget {
+        iceGatheringState = "gathering";
+        iceConnectionState = "new";
+        localDescription = { type: "offer", sdp };
+        constructor() {
+          super();
+          peer = this as EventTarget & { iceGatheringState: string };
+        }
+        createOffer = () => this.localDescription;
+        setLocalDescription = vi.fn(async () => {});
+        setRemoteDescription = vi.fn(async () => {});
+        addIceCandidate = addIceCandidateSpy;
+        createDataChannel = () => dc;
+        close = vi.fn();
+      },
+    );
+
+    const late = "candidate:9 1 udp 1 203.0.113.9 41009 typ srflx";
+    const iceBodies: Array<{ candidates: string[]; endOfCandidates?: boolean }> = [];
+    let failedCandidateBatch = false;
+    const relay = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const pathname = new URL(String(input)).pathname;
+      if (pathname === HostAccessRoutes.directOffer) {
+        return Response.json({ type: "answer", sdp, sessionId: "ds-retry" });
+      }
+      if (pathname === HostAccessRoutes.directIce) {
+        const body = JSON.parse(String(init?.body)) as (typeof iceBodies)[number];
+        iceBodies.push(body);
+        if (body.candidates.includes(late) && !failedCandidateBatch) {
+          failedCandidateBatch = true;
+          return new Response(null, { status: 503 });
+        }
+        return Response.json({
+          candidates: [],
+          endOfCandidates: false,
+        });
+      }
+      return Response.json({ type: "answer", sdp });
+    });
+    const path = createDirectPath({
+      relay,
+      verify: vi.fn(async () => 20),
+      changed: vi.fn(),
+      relayLatency: () => 100,
+      confirmFallback: vi.fn(async () => 100),
+      grantId: "grant",
+      instanceId: "instance",
+      origin: "https://host.invalid",
+      headers: {},
+      capabilities: { trickleIce: true },
+    });
+    cleanup.push(path.close);
+
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(900);
+    peer.iceGatheringState = "complete";
+    peer.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: { candidate: late } }));
+    await vi.advanceTimersByTimeAsync(2_000);
+    const firstCandidateBatch = iceBodies.findIndex((body) => body.candidates.includes(late));
+    expect(firstCandidateBatch).toBeGreaterThanOrEqual(0);
+    const candidateBatches = iceBodies.filter((body) => body.candidates.includes(late));
+    expect(candidateBatches).toHaveLength(2);
+    expect(candidateBatches[1]?.candidates).toEqual([late]);
+    const retryIndex = iceBodies.findIndex(
+      (body, index) => index > firstCandidateBatch && body.candidates.includes(late),
+    );
+    expect(retryIndex).toBeGreaterThan(firstCandidateBatch);
+    expect(iceBodies.slice(retryIndex + 1).every((body) => !body.endOfCandidates)).toBe(true);
+  });
+
   it("postpones checks during live output and stops checking a quiet stream after a short burst", async () => {
     const { path, verify, confirmFallback } = setup();
     path.foreground(true);

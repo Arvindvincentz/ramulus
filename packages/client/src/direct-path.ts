@@ -164,13 +164,14 @@ function gatherInitialCandidates(
   return new Promise((resolve, reject) => {
     let settled = false;
     let srflxTimer: ReturnType<typeof setTimeout> | undefined;
-    const capTimer = setTimeout(() => finish(true), trickle ? GATHER_TRICKLE_CAP_MS : GATHER_LEGACY_CAP_MS);
+    const capTimer = setTimeout(() => finish(false), trickle ? GATHER_TRICKLE_CAP_MS : GATHER_LEGACY_CAP_MS);
 
     function finish(gatherCompleted: boolean) {
       if (settled) return;
       settled = true;
       clearTimeout(capTimer);
       clearTimeout(srflxTimer);
+      if (gatherCompleted || signal.aborted) pc.removeEventListener("icecandidate", onCandidate);
       pc.removeEventListener("icegatheringstatechange", onState);
       signal.removeEventListener("abort", onAbort);
       if (signal.aborted) reject(signal.reason);
@@ -181,15 +182,13 @@ function gatherInitialCandidates(
       finish(false);
     }
 
-    function onState() {
-      if (pc.iceGatheringState === "complete") finish(true);
-    }
-
-    pc.addEventListener("icecandidate", (ev) => {
+    function onCandidate(ev: Event) {
       const cand = (ev as RTCPeerConnectionIceEvent).candidate;
       if (cand?.candidate) onObservedCandidate?.(cand.candidate);
       if (settled) {
-        if (trickle) onLateCandidate(cand?.candidate || null);
+        // A non-trickle negotiation still needs the terminal event to classify gather completion.
+        if (trickle || !cand) onLateCandidate(cand?.candidate || null);
+        if (!cand) pc.removeEventListener("icecandidate", onCandidate);
         return;
       }
       if (!cand) {
@@ -201,7 +200,13 @@ function gatherInitialCandidates(
       if (trickle && srflxTimer === undefined && /\btyp srflx\b/.test(cand.candidate)) {
         srflxTimer = setTimeout(() => finish(false), SRFLX_GRACE_MS);
       }
-    });
+    }
+
+    function onState() {
+      if (pc.iceGatheringState === "complete") finish(true);
+    }
+
+    pc.addEventListener("icecandidate", onCandidate);
 
     pc.addEventListener("icegatheringstatechange", onState);
     signal.addEventListener("abort", onAbort, { once: true });
@@ -224,10 +229,20 @@ async function openChannel(
   const pc = new RTCPeerConnection({ iceServers: DIRECT_STUN_URLS.map((urls) => ({ urls })) });
   let disconnectGraceTimer: ReturnType<typeof setTimeout> | undefined;
   let trickleTimer: ReturnType<typeof setTimeout> | undefined;
+  let tricklePollTimer: ReturnType<typeof setTimeout> | undefined;
+  let tricklePollDelayMs = 100;
+  let trickleInFlight = false;
+  let remoteEndOfCandidates = false;
   const clearDisconnectGrace = () => {
     if (disconnectGraceTimer !== undefined) {
       clearTimeout(disconnectGraceTimer);
       disconnectGraceTimer = undefined;
+    }
+  };
+  const clearTricklePoll = () => {
+    if (tricklePollTimer !== undefined) {
+      clearTimeout(tricklePollTimer);
+      tricklePollTimer = undefined;
     }
   };
   const cleanup = () => {
@@ -236,6 +251,7 @@ async function openChannel(
       clearTimeout(trickleTimer);
       trickleTimer = undefined;
     }
+    clearTricklePoll();
     pc.close();
   };
   signal.addEventListener("abort", cleanup, { once: true });
@@ -244,6 +260,7 @@ async function openChannel(
     const st = pc.iceConnectionState;
     if (st === "connected" || st === "completed") {
       clearDisconnectGrace();
+      clearTricklePoll();
       onTransientDegraded(false);
     } else if (st === "disconnected") {
       // Transient 2.5s grace lets mobile Wi-Fi roam / NAT rebinds recover without dropping P2P;
@@ -280,18 +297,44 @@ async function openChannel(
   let activeSessionId: string | null = null;
   const pendingTrickle: string[] = [];
   let localEndSent = false;
+  let localEndAcknowledged = false;
+  const pendingRemoteAcknowledgements: string[] = [];
+  const appliedRemoteCandidates = new Set<string>();
+
+  const scheduleTricklePoll = (delayMs = tricklePollDelayMs) => {
+    if (
+      !trickle ||
+      !activeSessionId ||
+      signal.aborted ||
+      remoteEndOfCandidates ||
+      pc.iceConnectionState === "connected" ||
+      pc.iceConnectionState === "completed"
+    )
+      return;
+    if (tricklePollTimer !== undefined) return;
+    tricklePollTimer = setTimeout(() => {
+      tricklePollTimer = undefined;
+      void flushTrickle();
+    }, delayMs);
+  };
 
   const flushTrickle = async () => {
     if (trickleTimer !== undefined) {
       clearTimeout(trickleTimer);
       trickleTimer = undefined;
     }
-    if (!trickle || !activeSessionId || signal.aborted) return;
-    if (pendingTrickle.length === 0 && localEndSent) return;
+    if (!trickle || !activeSessionId || signal.aborted || remoteEndOfCandidates || trickleInFlight) return;
     const batch = pendingTrickle.splice(0, 32);
     const endOfCandidates = pc.iceGatheringState === "complete";
-    if (batch.length === 0 && !endOfCandidates) return;
     if (endOfCandidates) localEndSent = true;
+    const announceLocalEnd = localEndSent && !localEndAcknowledged;
+    const acknowledgedCandidates = pendingRemoteAcknowledgements.slice(0, 8);
+    const retryBatch = () => {
+      if (!signal.aborted && batch.length > 0) pendingTrickle.unshift(...batch);
+      tricklePollDelayMs = 100;
+      scheduleTricklePoll(150);
+    };
+    trickleInFlight = true;
     try {
       const res = await options.relay(options.origin + HostAccessRoutes.directIce, {
         method: "POST",
@@ -301,7 +344,8 @@ async function openChannel(
           instanceId: options.instanceId,
           grantId: options.grantId,
           candidates: batch,
-          ...(endOfCandidates ? { endOfCandidates: true } : {}),
+          ...(acknowledgedCandidates.length > 0 ? { receivedCandidates: acknowledgedCandidates } : {}),
+          ...(announceLocalEnd ? { endOfCandidates: true } : {}),
         }),
         signal,
         credentials: "omit",
@@ -309,15 +353,39 @@ async function openChannel(
       });
       if (!res.ok) {
         void res.body?.cancel().catch(() => {});
+        retryBatch();
         return;
       }
       const parsed = DirectIceResponse.safeParse(await res.json().catch(() => null));
-      if (!parsed.success || signal.aborted) return;
-      for (const candidate of parsed.data.candidates) {
-        await pc.addIceCandidate({ candidate, sdpMid: "0", sdpMLineIndex: 0 }).catch(() => {});
+      if (!parsed.success || signal.aborted) {
+        retryBatch();
+        return;
       }
+      if (acknowledgedCandidates.length > 0) {
+        pendingRemoteAcknowledgements.splice(0, acknowledgedCandidates.length);
+      }
+      if (announceLocalEnd) localEndAcknowledged = true;
+      remoteEndOfCandidates = parsed.data.endOfCandidates === true;
+      tricklePollDelayMs = parsed.data.candidates.length > 0 ? 100 : Math.min(500, tricklePollDelayMs * 2);
+      for (const candidate of parsed.data.candidates) {
+        if (appliedRemoteCandidates.has(candidate)) {
+          if (!pendingRemoteAcknowledgements.includes(candidate)) pendingRemoteAcknowledgements.push(candidate);
+          continue;
+        }
+        try {
+          await pc.addIceCandidate({ candidate, sdpMid: "0", sdpMLineIndex: 0 });
+          appliedRemoteCandidates.add(candidate);
+          if (!pendingRemoteAcknowledgements.includes(candidate)) pendingRemoteAcknowledgements.push(candidate);
+        } catch {
+          // Keep an unsupported candidate unacknowledged so a transient parser failure can be retried.
+        }
+      }
+      scheduleTricklePoll();
     } catch {
-      /* trickle is best-effort acceleration; primary offer/answer continues */
+      /* Retry the exact batch so a transient signaling failure cannot discard a required candidate. */
+      retryBatch();
+    } finally {
+      trickleInFlight = false;
     }
   };
 
@@ -385,9 +453,9 @@ async function openChannel(
   await pc.setRemoteDescription({ type: answer.type, sdp: answer.sdp });
   if (trickle && answer.sessionId) {
     activeSessionId = answer.sessionId;
-    if (pendingTrickle.length > 0 || pc.iceGatheringState === "complete") {
-      void flushTrickle();
-    }
+    // Poll even when this side has no new candidates. The Host may finish gathering
+    // its final srflx/relay candidate after the offer response has already returned.
+    void flushTrickle();
   }
   await waitFor(signal, undefined, { target: dc, event: "open", ready: () => dc.readyState === "open" });
   if (pc.sctp && pc.sctp.maxMessageSize > 0 && pc.sctp.maxMessageSize < 16 * 1024) {

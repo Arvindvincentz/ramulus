@@ -68,6 +68,8 @@ interface DirectSessionRecord {
   stop: AbortController;
   pc: RTCPeerConnection;
   pendingLocalCandidates: string[];
+  /** Candidates sent to the client but retained until a later request confirms they were applied. */
+  unacknowledgedLocalCandidates: string[];
   gatheringComplete: boolean;
 }
 
@@ -115,6 +117,7 @@ export function createDirectSessions(
       stop,
       pc,
       pendingLocalCandidates: [],
+      unacknowledgedLocalCandidates: [],
       gatheringComplete: false,
     };
     sessions.set(stop, record);
@@ -277,6 +280,12 @@ export function createDirectSessions(
     ) {
       return new Response(null, { status: 404 });
     }
+    if (batch.receivedCandidates && batch.receivedCandidates.length > 0) {
+      const acknowledged = new Set(batch.receivedCandidates);
+      record.unacknowledgedLocalCandidates = record.unacknowledgedLocalCandidates.filter(
+        (candidate) => !acknowledged.has(candidate),
+      );
+    }
     for (const raw of batch.candidates) {
       const normalized = raw.trim().replace(/^a=/, "");
       try {
@@ -285,11 +294,20 @@ export function createDirectSessions(
         // Ignore stale or unsupported candidate formats without tearing down the negotiation.
       }
     }
-    const outgoing = record.pendingLocalCandidates.splice(0, 32);
+    const outgoing = record.unacknowledgedLocalCandidates.slice(0, 32);
+    const remaining = Math.max(0, 32 - outgoing.length);
+    if (remaining > 0) {
+      const fresh = record.pendingLocalCandidates.splice(0, remaining);
+      outgoing.push(...fresh);
+      record.unacknowledgedLocalCandidates.push(...fresh);
+    }
     return Response.json(
       DirectIceResponse.parse({
         candidates: outgoing,
-        endOfCandidates: record.gatheringComplete,
+        endOfCandidates:
+          record.gatheringComplete &&
+          record.pendingLocalCandidates.length === 0 &&
+          record.unacknowledgedLocalCandidates.length === 0,
       }),
     );
   }

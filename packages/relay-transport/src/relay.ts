@@ -451,12 +451,13 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
       scheduleIdleClose(session);
       return { session, ...(earlyResponse ? { earlyResponse } : {}) };
     } catch (error) {
+      // Capture this before aborting the attempt. The previous ordering made the
+      // fallback condition permanently false, so an incompatible cached IK key
+      // poisoned every subsequent dial until the whole adapter was recreated.
+      if (useNoiseIk) noiseIkRejected = true;
       stop.abort(error);
       socket.close();
-      // If an older Host rejected 0-RTT Noise IK, disable it for this adapter and fall back cleanly to Noise XX.
-      if (useNoiseIk && !stop.signal.aborted) {
-        noiseIkRejected = true;
-      }
+      // If an older Host rejected 0-RTT Noise IK, the next dial falls back cleanly to Noise XX.
       throw error;
     }
   }
