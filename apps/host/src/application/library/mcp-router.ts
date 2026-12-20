@@ -23,6 +23,7 @@ import {
   type McpToolCallResult,
   type McpToolDefinition,
 } from "@ramulus/mcp-client";
+import { hostPerfEnd, hostPerfStart } from "../../perf-instrumentation.ts";
 import type { SecretVault } from "../../security/vault.ts";
 import { isElectronAsNode } from "../../util/cli-shim.ts";
 import { newId } from "../../util/ids.ts";
@@ -439,24 +440,29 @@ export class McpRouterService {
     await Promise.all(
       entries.map(async (entry) => {
         try {
+          const cardStartedAt = hostPerfStart();
           const key = poolKey(entry.id, entry.revision);
           const liveSlot = this.#pool.get(key);
+          let cacheHit = false;
           let desc = "";
           let toolDefs: McpToolDefinition[];
           if (liveSlot?.conn && !liveSlot.connecting) {
             desc = liveSlot.description;
             toolDefs = liveSlot.tools;
+            cacheHit = true;
           } else {
             const diskCard = this.#cards.get(key);
             if (diskCard) {
               desc = diskCard.description;
               toolDefs = diskCard.tools;
+              cacheHit = true;
             } else {
               const slot = await this.ensureBackend(entry);
               desc = slot.description;
               toolDefs = slot.tools;
             }
           }
+          hostPerfEnd("host.tool-card", cardStartedAt, { count: toolDefs.length, cacheHit });
           const disabled = new Set(entry.resource.server.disabledTools ?? []);
           const visibleNames: string[] = [];
           for (const def of toolDefs) {

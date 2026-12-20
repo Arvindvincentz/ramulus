@@ -858,7 +858,7 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
             key={key}
             type="button"
             data-menu-idx={i}
-            className={`mi${sub ? " opt" : ""}${it.danger ? " danger" : ""}`}
+            className={`mi${sub ? " opt" : ""}${it.preview ? " has-preview" : ""}${it.danger ? " danger" : ""}`}
             {...(it.checked === undefined
               ? { role: "menuitem" }
               : { role: "menuitemradio", "aria-checked": it.checked })}
@@ -890,7 +890,13 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
               it.run?.();
             }}
           >
-            {it.icon ? <Icon name={it.icon} cls="sm" /> : it.mark}
+            {it.icon ? (
+              <span className="mi-icon-slot" aria-hidden="true">
+                <Icon name={it.icon} cls="sm" />
+              </span>
+            ) : (
+              it.mark
+            )}
             {it.preview ? (
               <span className="mi-value">
                 <span>{it.label}</span>

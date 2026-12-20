@@ -46,7 +46,7 @@ import {
 import type { ProfileCatalog } from "@ramulus/profile";
 import type { Executors } from "../agents/executors.ts";
 import { CommandError } from "../command-error.ts";
-import { resolveCompanionLibraryAdoption, resolveInstructionText } from "../library/catalog.ts";
+import { resolveCompanionLibraryAdoption } from "../library/catalog.ts";
 import type { CommandStore } from "../ports.ts";
 import { resolveCompanionExecution } from "./defaults.ts";
 
@@ -442,21 +442,17 @@ export class CompanionWorkspaceSyncService {
     const memCached = this.readCachedText(memRes.absPath);
     parts.push({ label: "MEMORY.md", textOrBytes: memCached?.bytes ?? 0 });
 
-    // Active Library instructions bound to Companion/Host
-    const bindingMode = new Map<string, "enable" | "disable">();
-    for (const b of defaults.libraryBindings) bindingMode.set(b.entryId, b.mode);
-    for (const b of companion.libraryBindings) bindingMode.set(b.entryId, b.mode);
-
-    for (const entry of this.repo.library()) {
-      if (entry.disabled || entry.resource.kind !== "instruction") continue;
-      const explicit = bindingMode.get(entry.id);
-      if (explicit === "disable") continue;
-      const globalEnabled = entry.targets.some(
-        (t) => t.workspaceId === null && (t.mode ?? "enable") === "enable" && t.executor === executor,
-      );
-      if (explicit !== "enable" && !globalEnabled) continue;
-      const text = resolveInstructionText(entry.resource);
-      parts.push({ label: `library:${entry.resource.name}`, textOrBytes: text });
+    // All active Library instructions are mounted continuously. Explicit disable
+    // bindings remain available as a compatibility escape hatch.
+    const adoption = resolveCompanionLibraryAdoption({
+      repo: this.repo,
+      builtins: this.profileCatalog,
+      defaults,
+      companion,
+      executor,
+    });
+    for (const instruction of adoption.instructions) {
+      parts.push({ label: `library:${instruction.name}`, textOrBytes: instruction.text });
     }
     return parts;
   }

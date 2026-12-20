@@ -116,10 +116,6 @@ export function findServiceTierConfig(options: SessionConfigOption[]): ServiceTi
   return undefined;
 }
 
-export function serviceTierValues(options: SessionConfigOption[]): string[] {
-  return findServiceTierConfig(options)?.values ?? [];
-}
-
 export interface FastConfigBinding {
   option: SelectConfigOption | BooleanConfigOption;
   fastValue: string | boolean;

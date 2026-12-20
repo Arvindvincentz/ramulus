@@ -44,6 +44,7 @@ export * from "./native-assets.ts";
 export * from "./notifications.ts";
 export * from "./official-urls.ts";
 export * from "./orchestration.ts";
+export * from "./performance-flags.ts";
 export * from "./permission-settings.ts";
 export * from "./portable-mcp.ts";
 export * from "./providers.ts";

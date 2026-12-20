@@ -44,10 +44,16 @@ Ramulus CLI 通过 Client SDK 执行全部 Host 操作。
 | `pnpm ramulus projects` | 显示所选 Host 的 Project、Workspace 与 Agent 层级树。 |
 | `pnpm ramulus extensions` | 显示所选 Host 已注册的扩展及其就绪状态。 |
 | `pnpm ramulus host pair` | 为本机 Host 生成面向 Web/H5 浏览器的一次性配对链接。 |
+| `pnpm ramulus voice status` | 显示 Host 的语音提供方、当前模型与词表数量。 |
+| `pnpm ramulus voice terms` | 查看或维护 Host 的语音词表。 |
 
 若本机 Host 使用自定义端口，请将 `RAMULUS_HOST_URL` 设为对应的回环 HTTP 或 HTTPS 源地址；将 `RAMULUS_HOME`（默认为 `~/.ramulus`）设为与 Host 一致的主目录，以便 CLI 读取本机令牌。
 
 Nightly 版本使用独立的 `ramulus-nightly` 命令、`~/.ramulus-nightly` 产品主目录、该主目录下独立的 `spaces/` 目录和回环 `24784` 端口。从 Host 和 CLI 启动时，将 `RAMULUS_HOME` 设为同一产品主目录，以共用本机令牌和服务状态。安装后的 Computer 命令为 `ramulus-computer-nightly`，打包的可执行文件仍叫 `ramulus-computer`。Stable 与 Beta 继续使用 `ramulus` 和 `4317`，并安装 `ramulus-computer`。
+
+## 语音词表
+
+使用 `ramulus voice terms` 查看所选 Host 使用的词表。可通过 `ramulus voice terms add <term> [--pronunciation <text>]`、`ramulus voice terms remove <term>`、`ramulus voice terms clear` 与 `ramulus voice terms reset` 追加、移除、清空或恢复词条。这些命令仅限操作者使用，Pinned Agent Mode 无法读取或修改 Host 的语音设置。词表由 Host 的语音识别与文本归一化层消费，修正后的听写文本才会交给 Agent。
 
 ## 定时计划
 
@@ -141,7 +147,7 @@ Agent 软件及账号/保险库命令适用于 `--host local`（通过回环 `Ra
 - **JSON 信封与确定性退出码**：`--json` 在成功时输出 `{ ok: true, schemaVersion: 1, command, hostId, dataEpoch, data, receipt? }`，在失败时输出 `{ ok: false, schemaVersion: 1, command, error }`。退出码（`src/framework/envelope.ts`）：`0` 成功、`1` 错误、`2` 用法/参数校验失败、`3` 认证失败/无权限/违反 Pinned Agent Mode、`4` 资源未找到、`5` 状态冲突/繁忙/限流/等待超时、`6` 结果未知（`outcome_unknown`，重试前必须先运行 `ramulus receipt get <commandId> --json` 核查）。
 - **本地化策略（`src/i18n.ts`）**：面向人类阅读的终端输出会按 `RAMULUS_LOCALE`、`LC_ALL`、`LC_MESSAGES`、`LANG` 解析为英文（`en`，默认）或简体中文（`zh-CN`）；而 `--json`、`--quiet`、机器信封、错误码、退出码以及命令与参数语法无论语言环境如何都严格保持英文与确定性。
 - **Pinned Agent Mode**：CLI 使用 Agent 作用域凭据锁定至签发该凭据的 Host。传入远程 `--host`、`--hosts`、`--all-hosts` 或调用仅限操作者的命令都会返回退出码 `3`。经授权的跨 Host 委派必须经由签发 Host 发起。
-- **34 个命令族（+ `vault` 扩展）**：`version`、`commands`、`schema`、`context`、`receipt`、`status`、`doctor`、`resolve`、`completion`、`skills`、`profile`、`suite`、`project`（别名 `projects`）、`workspace`、`worktree`、`git`、`agent`、`assignment`、`graph`、`computer`、`browser`、`genui`、`plan`、`run`、`terminal`、`library`、`executors`（别名 `agents`）、`extensions`、`cloud`、`host`（`capacity`、`recommend`、`peer`、`pair`、`invite`、`add`、`devices` 及本机服务控制）、`usage`、`companion`、`spec`、`history`，另含 `vault` 扩展（`src/commands/auth-vault-software.ts`，同时承接 `agents`/`executors` 的软件与账号子命令）。
+- **35 个命令族（+ `vault` 扩展）**：`version`、`commands`、`schema`、`context`、`receipt`、`status`、`doctor`、`resolve`、`completion`、`skills`、`profile`、`suite`、`project`（别名 `projects`）、`workspace`、`worktree`、`git`、`agent`、`assignment`、`graph`、`computer`、`browser`、`genui`、`plan`、`run`、`terminal`、`library`、`executors`（别名 `agents`）、`extensions`、`cloud`、`host`（`capacity`、`recommend`、`peer`、`pair`、`invite`、`add`、`devices` 及本机服务控制）、`usage`、`voice`、`companion`、`spec`、`history`，另含 `vault` 扩展（`src/commands/auth-vault-software.ts`，同时承接 `agents`/`executors` 的软件与账号子命令）。
 
 `ramulus agent wait` 可识别已完成的原生子 Agent（`done`）与进入空闲状态的顶层 Agent；它会先读取当前快照，仅在所等待条件尚未满足时才打开事件流。
 

@@ -113,7 +113,7 @@ import {
 } from "./model/entries.ts";
 import { openWorkspaceFile, openWorkspaceFileLink, toWorkspaceCandidates } from "./model/file-navigation.ts";
 import { fileMentions } from "./model/mentions.ts";
-import { threadTasks } from "./model/native-tasks.ts";
+import { sameThreadTasks, threadTasks } from "./model/native-tasks.ts";
 import { usePendingForks } from "./model/pending-forks.ts";
 import { PlanDock } from "./PlanDock.tsx";
 import { copyRichMarkdown } from "./rich-copy.ts";
@@ -1336,10 +1336,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       sendingOptimistically,
     ],
   );
-  const nativeTasks = useMemo(
-    () => (agent && !threadConv?.hasNewer ? threadTasks(agent, entries, live) : undefined),
-    [agent, entries, live, threadConv?.hasNewer],
-  );
+  const stableNativeTasksRef = useRef<ThreadMeta["nativeTasks"]>(undefined);
+  const nativeTasks = useMemo(() => {
+    const next = agent && !threadConv?.hasNewer ? threadTasks(agent, entries, live) : undefined;
+    if (sameThreadTasks(stableNativeTasksRef.current, next)) return stableNativeTasksRef.current;
+    stableNativeTasksRef.current = next;
+    return next;
+  }, [agent, entries, live, threadConv?.hasNewer]);
   const activePlan = useMemo(
     () =>
       threadConv?.hasNewer

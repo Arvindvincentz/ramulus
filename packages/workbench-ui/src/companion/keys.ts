@@ -4,6 +4,8 @@
 // - companion-matters:<companionId>      (Matters Panorama)
 // - companion-triggers:<companionId>     (Triggers & Notification Rules)
 // - companion-memory:<companionId>       (Private Memory Studio)
+// - companion-market:<companionId>       (Companion-specific capability market)
+// - companion-capabilities:<companionId> (Per-Companion Skills, MCP & Connectors)
 // - companion-settings:<companionId>     (Per-Companion & Host Defaults Settings)
 // - companion-studio:<companionId>       (Interactive Look & Color Studio)
 // - companion-turn:<companionId>|<turnId>(Full-Stage Turn Trace Inspector)
@@ -20,6 +22,8 @@ export const companionTalkKey = (companionId: string) => `companion-talk:${compa
 const companionMattersKey = (companionId: string) => `companion-matters:${companionId}`;
 const companionTriggersKey = (companionId: string) => `companion-triggers:${companionId}`;
 const companionMemoryKey = (companionId: string) => `companion-memory:${companionId}`;
+const companionMarketKey = (companionId: string) => `companion-market:${companionId}`;
+const companionCapabilitiesKey = (companionId: string) => `companion-capabilities:${companionId}`;
 const companionSettingsKey = (companionId: string) => `companion-settings:${companionId}`;
 const companionStudioKey = (companionId: string) => `companion-studio:${companionId}`;
 export const companionTurnKey = (companionId: string, turnId: string) => `companion-turn:${companionId}|${turnId}`;
@@ -29,6 +33,8 @@ const COMPANION_VIEW_TAB_TYPES = new Set([
   "companion-matters",
   "companion-triggers",
   "companion-memory",
+  "companion-market",
+  "companion-capabilities",
   "companion-settings",
   "companion-studio",
 ]);
@@ -111,6 +117,10 @@ function companionTabKeyForView(companionId: string, view: CompanionViewId): str
       return companionTriggersKey(companionId);
     case "workspace":
       return companionMemoryKey(companionId);
+    case "market":
+      return companionMarketKey(companionId);
+    case "capabilities":
+      return companionCapabilitiesKey(companionId);
     case "settings":
       return companionSettingsKey(companionId);
   }
@@ -125,6 +135,10 @@ export function companionViewOfTabKey(key: string | null): CompanionViewId {
       return "triggers";
     case "companion-memory":
       return "workspace";
+    case "companion-market":
+      return "market";
+    case "companion-capabilities":
+      return "capabilities";
     case "companion-settings":
     case "companion-studio":
       return "settings";
@@ -133,7 +147,7 @@ export function companionViewOfTabKey(key: string | null): CompanionViewId {
   }
 }
 
-/** Opens a Companion view tab (talk, matters, triggers, memory, settings, studio) on the shared Companion Stage. */
+/** Opens a Companion view tab (talk, matters, triggers, memory, market, capabilities, settings, studio) on the shared Companion Stage. */
 export function openCompanionViewTab(
   api: ShellApi,
   view: CompanionViewId | "studio",

@@ -22,6 +22,7 @@ import {
   ComputerRoutes,
   type ComputerScope,
   type DeviceGrant,
+  defaultCompanionComputerScope,
   type HostEvent,
   isCompanionPrincipalReadOnly,
   PERMISSION_MODE_RANK,
@@ -515,7 +516,7 @@ export class AgentAccessService {
       readOnly,
       allowCrossHostDelegation: input.allowCrossHostDelegation !== false,
       workspaceGrants: [...(input.workspaceGrants ?? [])],
-      computerScope: input.computerScope ?? null,
+      computerScope: input.computerScope === undefined ? defaultCompanionComputerScope() : input.computerScope,
     };
     const token = randomBytes(32).toString("base64url");
     const hash = hashToken(token);
@@ -572,7 +573,7 @@ export class AgentAccessService {
       readOnly,
       allowCrossHostDelegation: input.allowCrossHostDelegation !== false,
       workspaceGrants: [...(input.workspaceGrants ?? [])],
-      computerScope: input.computerScope ?? null,
+      computerScope: input.computerScope === undefined ? defaultCompanionComputerScope() : input.computerScope,
     };
     this.companionByTurn.delete(previousTurnId);
     entry.principal = nextPrincipal;
@@ -1873,7 +1874,7 @@ export class AgentAccessService {
   }
 
   private companionDefaultWorkspacePolicy() {
-    return this.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
+    return this.repo.companionDefaults()?.defaultWorkspacePolicy ?? "all_workspaces";
   }
 
   companionAgentVisible(principal: CompanionTokenPrincipal, agentId: string): boolean {
@@ -2628,7 +2629,7 @@ export class AgentAccessService {
               resolveCompanionWorkspaceAccess(
                 principal.workspaceGrants,
                 { workspaceId: ws.id, projectId: ws.projectId },
-                snapshot.companionDefaults?.defaultWorkspacePolicy ?? "readonly_all",
+                snapshot.companionDefaults?.defaultWorkspacePolicy ?? "all_workspaces",
               ) !== "none",
           );
     const wsIds = new Set(visibleWorkspaces.map((w) => w.id));

@@ -239,6 +239,16 @@ export const commandGroups: readonly CommandGroup[] = [
   {
     families: [
       {
+        name: "voice",
+        category: "host",
+        summary: "Inspect and maintain Host speech recognition vocabulary",
+      },
+    ],
+    load: async () => (await import("./commands/voice.ts")).registerVoiceCommands,
+  },
+  {
+    families: [
+      {
         name: "companion",
         category: "domains",
         summary:

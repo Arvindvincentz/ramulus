@@ -53,6 +53,16 @@ export function isBuiltinSystemSkill(skill: LibrarySkill): boolean {
   return skill.source === "builtin";
 }
 
+/** Companion-turn skills stay behind ramulus-env and are never globally auto-discovered. */
+export function isCompanionSystemSkill(skill: LibrarySkill): boolean {
+  return isBuiltinSystemSkill(skill) && skill.name.startsWith("ramulus-companion-");
+}
+
+/** Built-in skills that may be exposed as first-level native Skills to general sessions. */
+export function isGeneralBuiltinSkill(skill: LibrarySkill): boolean {
+  return isBuiltinSystemSkill(skill) && !isCompanionSystemSkill(skill);
+}
+
 export function isSkillRoutable(skill: LibrarySkill): boolean {
   if (skill.name === SKILL_ROUTER_NAME || skill.name === SYSTEM_SKILL_ROUTER_NAME) return false;
   if ((skill.routerPolicy ?? "routed") === "direct") return false;

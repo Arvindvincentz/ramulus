@@ -90,7 +90,7 @@ Host 会为 Ramulus Agent 提供其采纳的指令文本、多文件 Skill（`SK
 | Claude Code | 追加提示词文件、包含原生 Skill 的附加目录（`ramulus-env` + 含 `SKILL.md` 与 `references/*.md` 的用户 Skill）以及暂存的 `.claude/agents/*.md` 子代理                                           | 附加 MCP 配置（配合 `--settings` 工具拒绝规则）         |
 | OpenCode    | 进程配置（`OPENCODE_CONFIG_CONTENT`），包含指令文件、Skill 根目录（`ramulus-env` + 含 `SKILL.md` 与 `references/*.md` 的用户 Skill）及内联 `agent` 子代理                                      | ACP 会话 MCP 服务器                                     |
 | Gemini CLI  | Agent 私有 Gemini 主目录视图中的扩展（`ramulus-env` + 含 `SKILL.md` 与 `references/*.md` 的用户 Skill）以及 `.gemini/agents/*.md` 子代理                                                      | ACP 会话 MCP 服务器                                     |
-| Pi          | 追加提示词文件与显式 Skill 文件（单个 `--skill <ramulus-env>` 参数覆盖全部内置 Skill，外加用户路由器/直连/桩参数）                                                                             | 使用内置 MCP 注册 API 的 Pi 会话扩展                    |
+| Pi          | 追加提示词文件与显式 Skill 文件（`--skill <ramulus-env>` 索引加上每个通用内置 Skill 的一个直接 `--skill` 路径，再加用户路由器/直连/桩参数）                                  | 使用内置 MCP 注册 API 的 Pi 会话扩展                    |
 | Generic ACP | 暂存目录（`ramulus-env` + 用户 Skill），通过 `--plugin-dir` + `--append-system-prompt`（`qoder`、`codebuddy`）、`--append-system-prompt` + `--skill`（`omp`）、`--add-dir` `.github/skills` 与 `.github/agents`（`copilot`）、ACP v1 `systemPrompt`（声明支持时）、`_meta.antigravity.systemPrompt.append`（`agy`）、`_meta.rules`（`grok`），或首轮 `<ramulus-library-context>` + 压缩后提醒（`prompt-fallback`）传递 | ACP 会话 MCP 服务器（按声明的 `mcpCapabilities` 门控） |
 
 MCP 支持 stdio、Streamable HTTP 与旧版 SSE（支持可选自定义请求头、`startupTimeoutSec` 与 `disabledTools`）。Library 仅保存环境变量名或 Vault 凭据 ID，由 Agent 在启动时解析或接收对应值。

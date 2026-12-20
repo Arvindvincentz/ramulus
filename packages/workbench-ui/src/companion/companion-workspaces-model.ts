@@ -1,6 +1,6 @@
 // Pure view-model helpers for Companion's right-sidebar Workspaces / Projects territory tab:
-// resolves effective Companion workspace access (explicit workspace grant > project grant > host default),
-// groups Projects & Worktree families cleanly by authorization tier, and aggregates live Agent/change signals.
+// keeps the workspace access resolver available for compatibility tests while the browsing view uses the
+// Companion's full Host workspace context and presents one Workbench-style project hierarchy.
 import type {
   Agent,
   CompanionDefaultWorkspacePolicy,
@@ -88,7 +88,7 @@ function defaultPolicyAccess(policy: CompanionDefaultWorkspacePolicy): Effective
 export function resolveCompanionWorkspaceAccess(
   ws: Pick<Workspace, "id" | "projectId">,
   grants: readonly CompanionWorkspaceGrant[] | null | undefined,
-  defaultPolicy: CompanionDefaultWorkspacePolicy = "readonly_all",
+  defaultPolicy: CompanionDefaultWorkspacePolicy = "all_workspaces",
 ): ResolvedCompanionWorkspaceAccess {
   let workspaceGrant: CompanionWorkspaceAccess | null = null;
   let projectGrant: CompanionWorkspaceAccess | null = null;
@@ -132,9 +132,9 @@ function workspaceMatchesQuery(entry: CompanionWorkspaceEntry, needle: string): 
 }
 
 /**
- * Builds the grouped Companion Workspaces model scoped to the Companion's owning Host.
- * Groups workspaces by effective access (`workspace` > `read-only` > `none`),
- * preserving Project and Worktree family hierarchy inside every group.
+ * Builds the Companion Workspaces model scoped to the Companion's owning Host.
+ * It preserves the access-aware shape for older callers while the Companion sidebar
+ * passes no per-workspace grants and therefore renders one full-access hierarchy.
  */
 export function buildCompanionWorkspacesModel(input: {
   companionHostId: string;
@@ -148,7 +148,7 @@ export function buildCompanionWorkspacesModel(input: {
   workspaceOrder?: Readonly<Record<string, readonly string[]>>;
   query?: string;
 }): CompanionWorkspacesModel {
-  const defaultPolicy: CompanionDefaultWorkspacePolicy = input.hostDefaults?.defaultWorkspacePolicy ?? "readonly_all";
+  const defaultPolicy: CompanionDefaultWorkspacePolicy = input.hostDefaults?.defaultWorkspacePolicy ?? "all_workspaces";
   const needle = (input.query ?? "").trim().toLowerCase();
 
   // Filter to non-archived, non-companion workspaces belonging to this Companion's owning Host.

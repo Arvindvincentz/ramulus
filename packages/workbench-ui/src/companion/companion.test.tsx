@@ -713,7 +713,12 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     expect(ctx.openTab).toHaveBeenCalledWith("companion-studio:companion-ramulus", { dest: "companion", beside: true });
 
     // Extra details use the Overview stack rather than adding more tabs.
-    expect(companionDestination.right?.tabs.map((tab) => tab.id)).toEqual(["overview", "work", "files"]);
+    expect(companionDestination.right?.tabs.map((tab) => tab.id)).toEqual([
+      "overview",
+      "work",
+      "files",
+      "capabilities",
+    ]);
 
     // Overview: Compact Companion header + Needs you leads (with live Delegation Handoff Card), then In progress with Workers.
     await screen.findByText("需要你");
@@ -728,7 +733,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "memory" } }));
     await screen.findByText("仅此伙伴私有");
 
-    // Files & Computer: reuses Workbench `<FilesPanel>` directly on virtual `companionfs_<companionId>` and opens files into Companion Stage tabs.
+    // Files: reuses Workbench `<FilesPanel>` directly on virtual `companionfs_<companionId>` and opens files into Companion Stage tabs.
     ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "files" } }));
     await screen.findByText("AGENTS.md");
     await screen.findByText("SOUL.md");
@@ -746,17 +751,14 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
       expect.objectContaining({ dest: "companion" }),
     );
 
-    // Computer subtab inside Files & Computer: session-first visual thumbnails, single switch toggle, and zero static rate-limit clutter.
-    fireEvent.click(screen.getByRole("button", { name: "电脑操控" }));
-    const compSwitch = await screen.findByRole("switch", { name: /电脑操控/ });
-    expect(document.querySelector(".companion-comp-thumb")).not.toBeNull();
-    fireEvent.click(compSwitch);
-    await waitFor(() => expect(compSwitch.getAttribute("aria-checked")).toBe("true"));
+    // Capabilities tab: Computer is a default capability summary, without a separate control group.
+    ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "capabilities" } }));
+    expect(screen.queryByRole("switch", { name: /电脑操控/ })).toBeNull();
+    expect(document.querySelector(".companion-computer-pane")).toBeNull();
     expect(screen.queryByText(/次\/分/)).toBeNull();
 
-    // Legacy persisted `capabilities` tab falls back cleanly to Overview without exposing workspace grant clutter.
-    ctx.ui.getState().set((s) => ({ rtab: { ...s.rtab, companion: "capabilities" } }));
-    await screen.findByText("需要你");
+    // Capabilities stays a focused summary without exposing implementation-level workspace grant clutter.
+    await screen.findByText("当前 Companion 的能力");
     expect(screen.queryByText("ramulus-companion-main")).toBeNull();
     expect(screen.queryByText("工作区访问权限")).toBeNull();
   });
@@ -1830,11 +1832,13 @@ describe("Companion mode UX overhaul regressions", () => {
     releaseConfig();
     await waitFor(() => expect(document.querySelector(".companion-cfg-hero")).not.toBeNull());
 
-    // Streamlined Companion Settings: no 6-pill jump bar, no duplicated Session Reset rows, and one-click Workspace access card
+    // Streamlined Companion Settings: grouped tabs, one session reset row, and no Projects & Worktrees controls
     expect(document.querySelectorAll(".companion-cfg-nav-pill")).toHaveLength(0);
     expect(screen.getAllByRole("button", { name: "Reset session" })).toHaveLength(1);
-    expect(screen.getByText("Workspace access")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Allow all workspaces" })).toBeTruthy();
+    expect(screen.queryByText("Workspace access")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow all workspaces" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Projects & Worktrees" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Capabilities" }).length).toBeGreaterThanOrEqual(1);
 
     // Reuses shared PermissionModeCards radio group (read-only / ask / auto / full)
     const permGroup = screen.getByRole("radiogroup", { name: "Default permission mode" });
@@ -1853,14 +1857,14 @@ describe("Companion mode UX overhaul regressions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add a rule" }));
     expect(document.querySelectorAll(".companion-rule-item")).toHaveLength(beforeRules + 1);
 
-    // Switch to Host Defaults tab: default executors, shared permission mode cards, and 3-way workspace policy
+    // Switch to Host Defaults tab: default executors and shared permission mode cards
     fireEvent.click(screen.getAllByRole("button", { name: "Host defaults" })[0]!);
     await waitFor(() => {
       const hostPermGroup = screen.getByRole("radiogroup", { name: "Default permission mode" });
       expect(within(hostPermGroup).getAllByRole("radio")).toHaveLength(4);
     });
-    expect(screen.getByText("Default workspace access")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "All workspaces" })).toBeTruthy();
+    expect(screen.queryByText("Default workspace access")).toBeNull();
+    expect(screen.queryByRole("button", { name: "All workspaces" })).toBeNull();
     expect(screen.queryByRole("button", { name: "5 min" })).toBeNull();
   });
 
