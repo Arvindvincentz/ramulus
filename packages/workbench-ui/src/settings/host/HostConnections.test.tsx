@@ -1540,6 +1540,58 @@ describe("InviteBody 3-tier access scopes, presets, adaptive routes, 1-click Rel
     );
   });
 
+  it("hides revoked device grants and removes a device after revocation", async () => {
+    const activeGrant = {
+      id: "grant-android-phone",
+      name: "Android Phone",
+      scope: "all_workspaces" as const,
+      workspaceIds: [],
+      capabilities: ["read" as const, "operate" as const],
+      paths: ["lan" as const],
+      devicePublicKey: SAMPLE_SECRET,
+      expiresAt: Date.now() + 60_000,
+      revokedAt: null,
+    };
+    const alreadyRevokedGrant = {
+      ...activeGrant,
+      id: "grant-old-phone",
+      name: "Old Android Phone",
+      revokedAt: Date.now() - 60_000,
+    };
+    let grants = [activeGrant, alreadyRevokedGrant];
+    const list = vi.fn(async () => grants);
+    const revoke = vi.fn(async (id: string) => {
+      grants = grants.map((grant) => (grant.id === id ? { ...grant, revokedAt: Date.now() } : grant));
+    });
+
+    render(
+      <Harness
+        sources={[makeSource({ key: "local", local: true, name: "Local Mac" })]}
+        clientPatch={{
+          deviceAccess: {
+            invite: vi.fn(),
+            list,
+            revoke,
+          },
+        }}
+      >
+        <AuthorizedDevices />
+      </Harness>,
+    );
+
+    expect(await screen.findByText("Android Phone")).toBeTruthy();
+    expect(screen.queryByText("Old Android Phone")).toBeNull();
+    expect(screen.queryByText("Revoked")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Revoke device" }));
+    const confirm = await screen.findByRole("dialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Revoke device" }));
+
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith(activeGrant.id));
+    await waitFor(() => expect(screen.queryByText("Android Phone")).toBeNull());
+    expect(await screen.findByText("No authorized devices")).toBeTruthy();
+  });
+
   it("keeps AuthorizedDevices rows mounted without height collapse across silent reconnect grace and offline transitions", async () => {
     const sampleGrant = {
       id: "grant-tablet-1",

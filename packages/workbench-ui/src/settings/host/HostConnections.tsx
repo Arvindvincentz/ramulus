@@ -5561,7 +5561,7 @@ export function AuthorizedDevices() {
     (signal) => (access ? access.list(signal) : Promise.reject(new Error("deviceAccess unavailable"))),
     { staleTimeMs: 15_000, tags: ["host:devices"], enabled: Boolean(access && live) },
   );
-  const rows = devicesRes.data ?? undefined;
+  const rows = devicesRes.data?.filter((row) => row.revokedAt === null) ?? undefined;
   const error = actionError || devicesRes.error || "";
   const refresh = useCallback(() => {
     setActionError("");
