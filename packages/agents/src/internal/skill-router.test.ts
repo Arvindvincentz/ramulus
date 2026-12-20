@@ -9,6 +9,8 @@ import {
   buildSystemSkillRouterDescription,
   cleanupClaudeCommandStubs,
   isBuiltinSystemSkill,
+  isCompanionSystemSkill,
+  isGeneralBuiltinSkill,
   isSkillRoutable,
   SKILL_ROUTER_NAME,
   SYSTEM_SKILL_ROUTER_NAME,
@@ -117,9 +119,13 @@ describe("Skill Router staging", () => {
 
   it("identifies built-in system skills and caps ramulus-env description to <= 1024 UTF-8 bytes", () => {
     const builtin = makeSkill("ramulus-core", { source: "builtin" });
+    const companion = makeSkill("ramulus-companion-worker", { source: "builtin" });
     const user = makeSkill("team-lint", { source: "library" });
     expect(isBuiltinSystemSkill(builtin)).toBe(true);
     expect(isBuiltinSystemSkill(user)).toBe(false);
+    expect(isCompanionSystemSkill(companion)).toBe(true);
+    expect(isGeneralBuiltinSkill(builtin)).toBe(true);
+    expect(isGeneralBuiltinSkill(companion)).toBe(false);
     expect(isSkillRoutable(makeSkill(SYSTEM_SKILL_ROUTER_NAME))).toBe(false);
 
     const manyBuiltins = Array.from({ length: 80 }, (_, i) =>

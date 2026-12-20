@@ -1269,8 +1269,9 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     (session: RuntimeSessionView) => session.active || isRuntimeSessionActive(session),
     [isRuntimeSessionActive],
   );
-  // Activity keeps a root visible. Only the selected conversation or session
-  // opens the path beneath it, including across linked worktrees.
+  // Keep every visible top-level Agent row in the folded tree. Activity still
+  // controls which child conversations, mounted sessions and branch details
+  // remain open, including across linked worktrees.
   const foldView = useMemo(() => {
     const expanded = new Set<string>();
     const keptRoots = new Set<string>();
@@ -1298,11 +1299,13 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
             expanded.add(`sess:${ws.id}`);
           }
           for (const root of roots) {
-            if (!visit(root)) continue;
             keptRoots.add(root.id);
+            if (visit(root)) keep = true;
+          }
+          if (roots.length > 0) {
+            keptWorkspaces.add(ws.id);
             keep = true;
           }
-          if (keep) keptWorkspaces.add(ws.id);
           if (keep || ws.id === activeWsId) {
             expanded.add(`p:${project.id}`);
             if (project.groupKey) expanded.add(`cp:group:${project.groupKey.trim()}`);

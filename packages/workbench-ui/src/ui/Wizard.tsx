@@ -223,6 +223,7 @@ export function WizardToggleList({ children, cls }: { children: ReactNode; cls?:
 /** Single switch row inside `WizardToggleList`. */
 export function WizardToggleRow({
   icon,
+  leading,
   title,
   description,
   badge,
@@ -231,6 +232,7 @@ export function WizardToggleRow({
   onChange,
 }: {
   icon?: IconName | undefined;
+  leading?: ReactNode | undefined;
   title: ReactNode;
   description?: ReactNode | undefined;
   badge?: ReactNode | undefined;
@@ -240,9 +242,9 @@ export function WizardToggleRow({
 }) {
   return (
     <div className={`wiz-row${disabled ? " is-disabled" : ""}`}>
-      {icon ? (
+      {leading || icon ? (
         <span className="wiz-row-ic" aria-hidden="true">
-          <Icon name={icon} cls="sm" />
+          {leading ?? <Icon name={icon as IconName} cls="sm" />}
         </span>
       ) : null}
       <div className="wiz-row-t">

@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { catalogs, createI18n, translate } from "./index.ts";
 
 describe("Companion v2.0 i18n parity and ICU messages", () => {
-  it("exposes all 6 primary views, 4 inspector tabs, 5 skill discovery levels, 7 trigger channels, and Plans/Graph keys", () => {
+  it("exposes all 7 primary views, 4 inspector tabs, 5 skill discovery levels, 7 trigger channels, and Plans/Graph keys", () => {
     const requiredKeys = [
       "companion.view.talk",
       "companion.view.matters",
       "companion.view.triggers",
       "companion.view.workspace",
       "companion.view.market",
+      "companion.view.capabilities",
       "companion.view.settings",
       "companion.inspector.run",
       "companion.inspector.radar",

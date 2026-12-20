@@ -382,6 +382,30 @@ describe("OverlayProvider toast lifecycle and stacking", () => {
 });
 
 describe("Popover scrolling and placement", () => {
+  it("renders menu icons in a fixed slot and keeps preview rows top-aligned", () => {
+    const { api } = mountOverlays();
+    const anchor = document.createElement("button");
+    document.body.appendChild(anchor);
+
+    act(() => {
+      api.menu(anchor, [
+        { label: "Copy ID", icon: "copyId", preview: "companion-example" },
+        { label: "Settings", icon: "sliders" },
+      ]);
+    });
+
+    const items = screen.getAllByRole("menuitem");
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item.firstElementChild?.classList.contains("mi-icon-slot")).toBe(true);
+      expect(item.querySelector(".mi-icon-slot > svg.i")).not.toBeNull();
+    }
+    expect(items[0]?.classList.contains("has-preview")).toBe(true);
+    expect(items[1]?.classList.contains("has-preview")).toBe(false);
+
+    anchor.remove();
+  });
+
   it("ignores scroll events originating inside the popover so scrolling down never resets scrollTop", () => {
     const { api } = mountOverlays();
     const anchor = document.createElement("button");

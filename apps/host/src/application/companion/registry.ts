@@ -443,7 +443,7 @@ export class CompanionRegistryService {
       quietHoursOverride: cmd.quietHoursOverride ?? "inherit",
       workspaceGrants: cmd.workspaceGrants ? [...cmd.workspaceGrants] : [],
       libraryBindings: cmd.libraryBindings ? [...cmd.libraryBindings] : [],
-      computerScope: cmd.computerScope ?? null,
+      computerScope: cmd.computerScope ?? base.computerScope,
     };
 
     const synced = this.sync.syncWorkspace(next, defaults, { initializeIfMissing: true });

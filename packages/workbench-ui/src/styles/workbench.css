@@ -2067,39 +2067,43 @@
   align-items: center;
   gap: 10px;
   margin: 0 0 8px;
-  padding: 7px 8px 7px 12px;
-  min-height: 40px;
-  border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--brand-accent) 6.5%, var(--inset));
-  border: 1px solid color-mix(in oklab, var(--brand-accent) 22%, var(--hairline));
-  box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 4%, transparent);
+  padding: 6px 8px 6px 10px;
+  min-height: 44px;
+  border-radius: var(--radius-nav);
+  background: color-mix(in oklab, var(--brand-accent) 4%, var(--raised));
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 16%, var(--hairline));
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--raised) 62%, transparent),
+    0 1px 2px color-mix(in oklab, var(--text) 5%, transparent);
   font-size: var(--text-caption);
   color: var(--text);
   animation: voice-dock-in var(--motion-surface) var(--ease-expo);
 }
 .composer > .composer-voice-status.voice-dock {
-  /* Composer uses padding 12px 12px 10px 16px with 28px outer radius; align left inset to 12px for exact 28 - 12 = 16px concentricity */
+  /* Composer uses padding 12px 12px 10px 16px with 28px outer radius. */
   margin: 0 0 8px -4px;
 }
 .composer-voice-status.voice-dock[data-state="listening"] {
-  background: color-mix(in oklab, var(--status-error) 6.5%, var(--inset));
-  border-color: color-mix(in oklab, var(--status-error) 26%, var(--hairline));
+  background: color-mix(in oklab, var(--brand-accent) 4.5%, var(--raised));
+  border-color: color-mix(in oklab, var(--brand-accent) 20%, var(--hairline));
 }
 .composer-voice-status.voice-dock[data-state="listening"][data-silence="true"] {
-  background: color-mix(in oklab, var(--status-attention) 7%, var(--inset));
-  border-color: color-mix(in oklab, var(--status-attention) 30%, var(--hairline));
+  background: color-mix(in oklab, var(--status-attention) 5%, var(--raised));
+  border-color: color-mix(in oklab, var(--status-attention) 22%, var(--hairline));
 }
 .composer-voice-status.voice-dock[data-state="error"] {
   flex-wrap: wrap;
   row-gap: 8px;
-  background: color-mix(in oklab, var(--status-attention) 8%, var(--inset));
-  border-color: color-mix(in oklab, var(--status-attention) 30%, var(--hairline));
+  background: color-mix(in oklab, var(--status-attention) 7%, var(--raised));
+  border-color: color-mix(in oklab, var(--status-attention) 26%, var(--hairline));
 }
 .voice-dock-lead {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   flex: none;
+  padding-inline-end: 10px;
+  border-inline-end: 1px solid color-mix(in oklab, var(--text) 9%, transparent);
 }
 .voice-dock-spin {
   flex: none;
@@ -2128,8 +2132,8 @@
   width: 2.5px;
   height: 18px;
   border-radius: var(--radius-pill);
-  background: var(--status-error);
-  opacity: 0.85;
+  background: var(--brand-accent);
+  opacity: 0.78;
   transform: scaleY(var(--bar-level, 0.22));
   transform-origin: center;
   transition: transform 75ms var(--ease-standard);
@@ -2156,17 +2160,22 @@
   line-height: 1.4;
 }
 .voice-dock:has(> .voice-dock-text.is-interim) {
-  flex-wrap: wrap;
+  align-items: center;
 }
 .voice-dock-text.is-interim {
-  order: -1;
-  flex: 0 0 100%;
+  order: 0;
+  flex: 1 1 180px;
+  min-width: 80px;
   max-height: 2lh;
   white-space: normal;
   overflow-wrap: anywhere;
-  font-size: var(--text-body);
+  font-size: var(--text-caption);
+  line-height: 1.45;
   color: var(--text);
   font-weight: var(--weight-medium);
+}
+.voice-dock:has(> .voice-dock-text.is-interim) > .voice-dock-target {
+  display: none;
 }
 .voice-dock[data-state="error"] .voice-dock-text {
   white-space: normal;
@@ -2193,7 +2202,7 @@
 .voice-dock-acts {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: none;
   margin-left: auto;
 }
@@ -2220,12 +2229,26 @@
 }
 .voice-dock-done,
 .voice-dock-action {
-  height: 28px;
+  height: 30px;
   padding: 0 11px;
-  gap: 4px;
+  gap: 5px;
   border-radius: var(--radius-pill);
   font-size: var(--text-caption);
   flex: none;
+}
+.voice-dock-done.btn.primary {
+  background: color-mix(in oklab, var(--brand-accent) 10%, var(--raised));
+  border-color: color-mix(in oklab, var(--brand-accent) 24%, var(--hairline));
+  color: var(--brand-accent);
+  box-shadow: none;
+  font-weight: var(--weight-semibold);
+}
+@media (hover: hover) and (pointer: fine) {
+  .voice-dock-done.btn.primary:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--brand-accent) 16%, var(--raised));
+    border-color: color-mix(in oklab, var(--brand-accent) 32%, var(--hairline));
+    color: var(--brand-accent);
+  }
 }
 .voice-dock-done .kbd {
   margin-left: 3px;
@@ -2373,8 +2396,8 @@
 }
 .voice-pulse-dot {
   position: relative;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: var(--radius-round);
   background: var(--status-error);
   animation: voice-dot-core 1.3s var(--ease-standard) infinite;

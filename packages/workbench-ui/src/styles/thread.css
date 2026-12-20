@@ -10025,8 +10025,8 @@ button.fv-wt-pill:active {
 .att-view .mi.opt .ot b {
   line-height: 1.5;
 }
-.att-view .mi.opt:has(small) > .i {
-  margin-top: calc((1.5em - var(--icon-sm)) / 2);
+.att-view .mi.opt:has(small) > .mi-icon-slot {
+  margin-top: calc((1.5em - var(--mi-icon-slot-size, 20px)) / 2);
 }
 .att-note {
   display: flex;
@@ -13488,61 +13488,4 @@ button.switch-divider-pill:active {
   font-size: var(--text-meta);
   font-weight: 500;
   color: var(--text);
-}
-
-/* Compact composer-docked staged executor switch strip: always reachable even when scrolled up or on mobile/tablet */
-.conv-staged-switch {
-  display: flex;
-  justify-content: center;
-  padding: 0 var(--pad-stage, 16px) 6px;
-  flex: none;
-}
-.conv-staged-switch-pill {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  width: 100%;
-  max-width: var(--col-max, 820px);
-  padding: 6px 10px 6px 12px;
-  border-radius: var(--radius-nav);
-  background: color-mix(in oklab, var(--brand-accent) 7%, var(--surface));
-  border: 1px solid color-mix(in oklab, var(--brand-accent) 22%, var(--border));
-  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.04));
-  font-size: var(--text-caption);
-}
-.conv-staged-switch-route {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text);
-}
-.conv-staged-switch-route > strong {
-  font-weight: 600;
-  font-size: var(--text-caption);
-}
-.conv-staged-switch-tag {
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  font-size: var(--text-micro);
-  font-weight: 500;
-  color: var(--brand-accent);
-  background: color-mix(in oklab, var(--brand-accent) 12%, transparent);
-  white-space: nowrap;
-}
-.conv-staged-switch-acts {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-@media (max-width: 640px) {
-  .conv-staged-switch {
-    padding: 0 10px 6px;
-  }
-  .conv-staged-switch-pill {
-    padding: 6px 8px 6px 10px;
-    gap: 6px;
-  }
 }

@@ -7,6 +7,19 @@ export interface ThreadTasks {
   live: boolean;
 }
 
+export function sameThreadTasks(previous: ThreadTasks | undefined, next: ThreadTasks | undefined): boolean {
+  if (previous === next) return true;
+  if (!previous || !next || previous.live !== next.live || previous.byItem.size !== next.byItem.size) return false;
+  for (const [itemId, count] of previous.byItem) {
+    if (next.byItem.get(itemId) !== count) return false;
+  }
+  if (previous.unlinked.length !== next.unlinked.length) return false;
+  for (let i = 0; i < previous.unlinked.length; i++) {
+    if (previous.unlinked[i] !== next.unlinked[i]) return false;
+  }
+  return true;
+}
+
 // A native task can outlive its call and turn. Match the newest rendered call
 // in this session, leaving unloaded or suppressed calls out of unrelated turns.
 export function threadTasks(agent: Agent, entries: readonly Entry[], live: boolean): ThreadTasks | undefined {

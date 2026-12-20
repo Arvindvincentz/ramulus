@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createFixtureState } from "../../fixtures/fixture-data.ts";
 import { buildEntries, type Entry } from "./entries.ts";
-import { threadTasks } from "./native-tasks.ts";
+import { sameThreadTasks, threadTasks } from "./native-tasks.ts";
 
 describe("native tasks in the conversation", () => {
   const state = createFixtureState();
@@ -26,6 +26,14 @@ describe("native tasks in the conversation", () => {
     expect(threadTasks({ ...agent, nativeTasks: null }, entries, true)).toBeUndefined();
     expect(threadTasks({ ...agent, nativeRef: null }, entries, true)).toBeUndefined();
     expect(threadTasks({ ...agent, archived: true }, entries, true)).toBeUndefined();
+  });
+
+  it("recognizes equivalent projections so streaming deltas can retain task metadata", () => {
+    const first = threadTasks(agent, entries, true);
+    const second = threadTasks(agent, entries, true);
+    expect(first).not.toBe(second);
+    expect(sameThreadTasks(first, second)).toBe(true);
+    expect(sameThreadTasks(first, first ? { ...first, live: false } : undefined)).toBe(false);
   });
 
   it("counts jobs per call and keeps unlinked jobs separate until the call loads", () => {

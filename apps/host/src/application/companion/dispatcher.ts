@@ -41,7 +41,9 @@ import {
   type CompanionWorkerSession,
   clampText,
   classifyApprovalRisk,
+  defaultCompanionComputerScope,
   type ExecutorId,
+  isCompanionLibraryEntryEnabled,
   type LibraryMcp,
   type ModelSelection,
   type NativeRef,
@@ -437,16 +439,13 @@ export class CompanionDispatcher {
       const entries = this.repo.library();
       // Merge Host-shared Companion defaults first, then Companion-specific bindings (so per-Companion overrides win)
       const defaults = this.registry.getDefaults();
-      const bindingById = new Map<string, "enable" | "disable">();
-      for (const b of defaults.libraryBindings) bindingById.set(b.entryId, b.mode);
-      for (const b of companion.libraryBindings) bindingById.set(b.entryId, b.mode);
 
       const baseUrl = this.getLocalHostBaseUrl?.() ?? null;
       const seenNames = new Set<string>();
 
       for (const entry of entries) {
         if (entry.disabled || entry.offHere || entry.resource.kind !== "mcp") continue;
-        if (bindingById.get(entry.id) !== "enable") continue;
+        if (!isCompanionLibraryEntryEnabled(defaults.libraryBindings, companion.libraryBindings, entry.id)) continue;
 
         const serverName = `ramulus-${entry.resource.name}`;
         if (seenNames.has(serverName)) continue;
@@ -1952,7 +1951,7 @@ export class CompanionDispatcher {
             scopeId: g.scopeId,
             access: g.access,
           })),
-          computerScope: companion.computerScope,
+          computerScope: companion.computerScope ?? defaultCompanionComputerScope(),
           allowCrossHostDelegation: defaults.allowCrossHostDelegation,
         });
         if (!rebound) {
@@ -1980,7 +1979,7 @@ export class CompanionDispatcher {
             scopeId: g.scopeId,
             access: g.access,
           })),
-          computerScope: companion.computerScope,
+          computerScope: companion.computerScope ?? defaultCompanionComputerScope(),
           allowCrossHostDelegation: defaults.allowCrossHostDelegation,
         });
         sessionTokenEnv = this.agentAccess.envForCompanionTurn(issued.principal, issued.token, {

@@ -1057,6 +1057,9 @@ describe("portable package security & export/import round-trip", () => {
     expect(defaultL0).toContain("complex flows");
     expect(defaultL0).toContain("style changes");
     expect(defaultL0).toContain("replay");
+    expect(defaultL0).toContain("diagnostics");
+    expect(defaultL0).toContain("risk/performance");
+    expect(defaultL0).toContain("multi-state findings");
     expect(defaultL0).toContain(".rm-card");
     expect(defaultL0).toContain("abs paths in `data-rm-img`/`data-src`/`data-rm-video`");
     expect(estimateTokens(defaultL0)).toBeLessThanOrEqual(260);

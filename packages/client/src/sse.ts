@@ -1,5 +1,7 @@
 // Minimal Server-Sent Events reader over fetch, usable in browsers, Electron, Capacitor and Node.
 
+import { clientPerfEnd, clientPerfStart } from "./perf-instrumentation.ts";
+
 export interface SseMessage {
   event: string;
   data: string;
@@ -86,8 +88,12 @@ export async function* readSse(
         finished = true;
         return;
       }
+      const decodeStartedAt = clientPerfStart();
       const chunk = decoder.decode(value, { stream: true });
-      if (!chunk) continue;
+      if (!chunk) {
+        clientPerfEnd("sse.decode", decodeStartedAt, { count: 0 });
+        continue;
+      }
       let start = 0;
       if (skipLf && chunk.charCodeAt(0) === 10) start = 1;
       skipLf = chunk.charCodeAt(chunk.length - 1) === 13;
@@ -121,6 +127,7 @@ export async function* readSse(
       if (start < len) {
         line += start === 0 ? chunk : chunk.slice(start);
       }
+      clientPerfEnd("sse.decode", decodeStartedAt, { count: len });
     }
   } finally {
     clearWatchdog();

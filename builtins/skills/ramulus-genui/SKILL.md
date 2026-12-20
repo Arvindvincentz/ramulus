@@ -1,7 +1,7 @@
 ---
 name: ramulus-genui
 version: "1.6.1"
-description: "Charts, diagrams, animation/interaction replays, screenshot comparisons, video, code/diff/table cards, timelines, math, 3D & choices (fenced `genui` or `::genui`)."
+description: "Charts, diagrams, animation/interaction replays, screenshot comparisons, video, code/diff/table cards, timelines, math, 3D, choices, diagnostics, audits, acceptance summaries, risk rankings & performance findings (fenced `genui` or `::genui`)."
 domain: genui
 ---
 
@@ -15,7 +15,7 @@ domain: genui
 | Architecture, state machines, flows (`data-rm-mermaid`) | Routine edits / short snippets |
 | Animations, complex interactions, dynamic flows (`data-rm-video`) | A single timing value |
 | UI/style shots, diffs, ≥2 shots, MP4/audio (`data-rm-showcase`/`compare`/`video`/`audio`) | Single plain image (`![alt](path)`) |
-| Pickers, calculators, timelines, code/diff/table (`ramulus.submit`, `data-rm-*`) | Raw HTML to copy (`html` fence) |
+| Pickers, calculators, timelines, code/diff/table, diagnostics, audits, acceptance summaries, risk rankings (`ramulus.submit`, `data-rm-*`) | Raw HTML to copy (`html` fence) |
 
 Default **1 card/reply** (max 8) + 1–2 sentences. **Visual media:** prefer a short [replay](references/motion-replay.md) (`data-rm-video`, normal + optional slow pass) for animations, complex interactions, or dynamic UI flows; screenshots/before-after (`data-rm-showcase`/`compare`) for frontend/style changes; and supporting images when visuals aid understanding.
 

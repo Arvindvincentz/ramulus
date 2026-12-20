@@ -338,6 +338,7 @@ import {
   type LowBandwidthMode,
 } from "./link-quality.ts";
 import type { CacheScope, MediaFetchScheduler, MediaPriority } from "./local-cache.ts";
+import { clientPerfEnd, clientPerfStart } from "./perf-instrumentation.ts";
 import { readSse } from "./sse.ts";
 import { createTerminalInputQueue } from "./terminal-input.ts";
 import {
@@ -2266,6 +2267,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
   }
 
   async function request(path: string, init: AccessInit = {}, retried = false): Promise<Response> {
+    const perfStartedAt = clientPerfStart();
+    const finishResponse = (response: Response): Response => {
+      const route = options.getRouteKind?.();
+      clientPerfEnd("hostClient.request", perfStartedAt, {
+        count: 1,
+        ...(route ? { profile: route } : {}),
+      });
+      return response;
+    };
     const {
       operator,
       allowNotModified,
@@ -2430,7 +2440,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     }
 
     if (allowNotModified && res.status === 304) {
-      return res;
+      return finishResponse(res);
     }
 
     if (res.status === 401) {
@@ -2448,7 +2458,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       }
     }
 
-    return requireSuccessfulResponse(res);
+    return finishResponse(await requireSuccessfulResponse(res));
   }
 
   async function requireSuccessfulResponse(res: Response): Promise<Response> {

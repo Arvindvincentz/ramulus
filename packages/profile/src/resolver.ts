@@ -568,19 +568,22 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const fullGenuiLine = !hasGenui
     ? null
     : isOrchestrationWorker
-      ? "- **Visual replies (GenUI):** Use one `genui` surface when visual evidence, a chart, comparison, flow, or UI showcase is part of the task. Skip brief reports."
+      ? "- **Visual replies (GenUI):** Use one `genui` surface when visual evidence is useful, including charts, comparisons, flows, UI showcases, diagnostics, root-cause analysis, audits, acceptance summaries, risk or performance findings, and multi-state reports. Skip brief reports."
       : isOrchestrationCoordinator
-        ? "- **Visual replies (GenUI):** Use fenced `genui` blocks (`ramulus-genui`) for user-facing charts, comparisons, or media showcases."
+        ? "- **Visual replies (GenUI):** Use fenced `genui` blocks (`ramulus-genui`) for user-facing charts, comparisons, media showcases, diagnostics, audits, acceptance summaries, risk or performance findings, and multi-state reports."
         : '- **Visual replies (GenUI, live)** Fenced `genui title="..." kind=<k> [libs=...]` ' +
           genuiDelivery +
-          ". Prefer `genui` over ASCII art/tables for charts, flows, >=3 options, or choices (`ramulus.submit`). Add a short replay for UI motion/complex flows, shots (`data-rm-showcase`) for style changes, and visuals when they aid clarity (`ramulus-genui`). Use `.rm-card`, `data-rm-ic` and abs paths in `data-rm-img`/`data-src`/`data-rm-video` (no raw `src`/`./`). Skip brief prose.";
+          ". Prefer `genui` over ASCII art/tables for charts, flows, >=3 options, choices (`ramulus.submit`), diagnostics, root-cause, audits, acceptance, risk/performance, or multi-state findings. Add replay for UI motion/complex flows, shots (`data-rm-showcase`) for style changes, and useful visuals. Use `.rm-card`, `data-rm-ic` and abs paths in `data-rm-img`/`data-src`/`data-rm-video` (no raw `src`/`./`). Skip brief prose.";
   const conciseGenuiLine = !hasGenui
     ? null
     : isOrchestrationWorker
-      ? "- **Visual replies (GenUI):** Use one `genui` surface when visual evidence, a chart, comparison, flow, or UI showcase is part of the task. Skip brief reports."
+      ? "- **Visual replies (GenUI):** Use one `genui` surface for visual evidence such as charts, comparisons, flows, diagnostics, audits, acceptance, risk/performance, or multi-state findings. Skip brief reports."
       : isOrchestrationCoordinator
-        ? "- **Visual replies (GenUI):** Use `genui` (`ramulus-genui`) for user-facing visual summaries."
-        : "- **Visual replies (GenUI):** For charts, flows, timelines, 3+ option comparisons, UI changes, screenshot comparisons, or complex interactions, emit one `genui` surface before the final reply. Skip brief Q&A, 1–3 bullets, and routine confirmations.";
+        ? "- **Visual replies (GenUI):** Use `genui` (`ramulus-genui`) for visual summaries, diagnostics, audits, acceptance, risk/performance, or multi-state findings."
+        : "- **Visual replies (GenUI):** For charts, flows, timelines, 3+ options, UI changes, complex interactions, multi-finding diagnosis, root-cause, audits, acceptance, risk/performance, or multi-state findings, emit one `genui` surface. Skip brief Q&A or 1–3 bullets.";
+  const minimalGenuiLine = hasGenui
+    ? "- **Visual replies (GenUI):** Use a fenced `genui` surface for diagnostics, comparisons, flows, UI changes, or multi-state findings."
+    : null;
   const emitAutomationRouting =
     options.scenario !== "browser" &&
     options.scenario !== "computer" &&
@@ -748,6 +751,12 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     cliLine,
   );
   if (estimateTokens(withoutEnv) <= 350) return withoutEnv;
+
+  const compactGenui = assemble(scenarioLine, conciseGenuiLine, readOnlyLine, cliLine);
+  if (estimateTokens(compactGenui) <= 350) return compactGenui;
+
+  const minimalGenui = assemble(minimalGenuiLine);
+  if (minimalGenuiLine && estimateTokens(minimalGenui) <= 350) return minimalGenui;
 
   const withoutGenui = assemble(scenarioLine, conciseAutomationLine, readOnlyLine, conciseDelegationLine, cliLine);
   if (estimateTokens(withoutGenui) <= 350) return withoutGenui;

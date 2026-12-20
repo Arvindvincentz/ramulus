@@ -1313,8 +1313,8 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const workerExecutor = raw.workerExecutor ?? null;
     const workerModel = raw.workerModel ?? null;
     const workerEffort = raw.workerEffort ?? null;
-    const permissionMode = raw.permissionMode ?? "ask";
-    const defaultWorkspacePolicy = raw.defaultWorkspacePolicy ?? "readonly_all";
+    const permissionMode = raw.permissionMode ?? "full";
+    const defaultWorkspacePolicy = raw.defaultWorkspacePolicy ?? "all_workspaces";
     const rawQuietHours = raw.quietHours && typeof raw.quietHours === "object" ? raw.quietHours : null;
     const quietHours =
       rawQuietHours &&

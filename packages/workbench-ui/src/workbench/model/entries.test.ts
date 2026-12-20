@@ -78,6 +78,20 @@ const question = (t: string): ItemOf<"question"> => ({
 });
 
 describe("item → entry mapping", () => {
+  it("preserves completed-turn entry references when only the latest reply changes", () => {
+    const turns = [turn("t1", 1, "completed"), turn("t2", 2, "completed"), turn("t3", 3, "completed")];
+    const items = turns.flatMap((entry) => [user(entry.id), prose(entry.id)]);
+    const before = buildEntries(turns, items);
+    const changed = items.slice();
+    changed[changed.length - 1] = { ...changed[changed.length - 1], text: "updated" } as Item;
+    const after = buildEntries(turns, changed);
+    expect(after).toHaveLength(before.length);
+    const completedPrefixLength = before.length - 2;
+    expect(after.slice(0, completedPrefixLength)).toEqual(before.slice(0, completedPrefixLength));
+    expect(after.slice(0, completedPrefixLength).every((entry, index) => entry === before[index])).toBe(true);
+    expect(after.at(-1)).not.toBe(before.at(-1));
+  });
+
   it("reuses immutable history while accepting older corrections, prepends and removals during a live turn", () => {
     const turns = [turn("new", 2, "running"), turn("old", 1, "completed")];
     const prompt = user("old");

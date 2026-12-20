@@ -14,6 +14,11 @@ import {
 
 export { ComputerScope };
 
+/** Companion Computer is available by default with the safest foreground boundary. */
+export function defaultCompanionComputerScope(): ComputerScope {
+  return ComputerScope.parse({ blockPasswordFields: true });
+}
+
 /** Host-wide project visibility & management scope for unfenced `Ramulus-Agent` sessions (never opens the Personal project to other workspaces). */
 export const AgentProjectScope = z.enum(["current_project", "all_projects"]);
 export type AgentProjectScope = z.infer<typeof AgentProjectScope>;
@@ -252,7 +257,7 @@ const ACCESS_RANK: Record<CompanionWorkspaceAccess, number> = {
 export function resolveCompanionWorkspaceAccess(
   grants: readonly Pick<CompanionTokenWorkspaceGrant, "scopeKind" | "scopeId" | "access">[],
   target: { workspaceId: string; projectId?: string | null },
-  defaultPolicy: CompanionDefaultWorkspacePolicy = "readonly_all",
+  defaultPolicy: CompanionDefaultWorkspacePolicy = "all_workspaces",
 ): CompanionWorkspaceAccess | "none" {
   let best: CompanionWorkspaceAccess | null = null;
   for (const g of grants) {

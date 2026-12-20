@@ -41,7 +41,7 @@ export class CompanionDefaultsService {
     return this.repo.companionDefaults() ?? createDefaultHostCompanionDefaults(this.hostId, 0);
   }
 
-  ensureInitialized(permissionMode: PermissionMode = "ask"): HostCompanionDefaults {
+  ensureInitialized(permissionMode: PermissionMode = "full"): HostCompanionDefaults {
     const existing = this.repo.companionDefaults();
     if (existing) return existing;
     const defaults = { ...createDefaultHostCompanionDefaults(this.hostId, this.now()), permissionMode };
