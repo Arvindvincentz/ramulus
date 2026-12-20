@@ -19,7 +19,7 @@ status: active
 - [x] [#T7] 实现 Store 的有界 delta batching。控制类、权限类、问题类、错误类、完成类和用户操作保持即时发布。为 timer、AbortController、dispose 和异常编写测试。
 - [x] [#T8] 为 Companion 增加独立的实时内存窗口和渲染派生预算，保留分页 cursor、滚动锚点和恢复语义。验证切换、隐藏、older/newer、断线和销毁都释放资源。
 - [x] [#T9] 为 inactive KeepAlive pane 暂停高成本派生工作，同时保留 DOM、React state、虚拟列表几何、滚动位置和转场动画。
-- [ ] [#T10] 评估 Markdown Envelope、MCP Tool Card、DOMPurify、Mermaid、KaTeX、代码块和 `fitConversationWindow` 的重复扫描或序列化，并只对有 profile 证据的路径优化。
+- [x] [#T10] 评估 Markdown Envelope、MCP Tool Card、DOMPurify、Mermaid、KaTeX、代码块和 `fitConversationWindow` 的重复扫描或序列化，并只对有 profile 证据的路径优化。
 
 ## Phase 2 Electron 同机传输试验
 
