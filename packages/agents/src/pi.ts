@@ -326,6 +326,14 @@ function piModelId(model: JsonObject): string {
   return `${str(model.provider)}/${str(model.id)}`;
 }
 
+function isPiBusyPromptError(error: unknown): boolean {
+  const message = errorMessage(error);
+  return /agent is already processing/i.test(message) && /streamingBehavior/i.test(message);
+}
+
+const PI_BUSY_PROMPT_RETRY_DELAYS_MS = [0, 100, 250, 500] as const;
+const PI_BUSY_PROMPT_IDLE_POLL_DELAYS_MS = [150, 300, 500, 750, 1_000] as const;
+
 const PI_AUTH_CHECK_CONCURRENCY = 3;
 
 const PI_ENV_PROVIDER_MAP: ReadonlyArray<readonly [string, string]> = [
@@ -1016,6 +1024,7 @@ class PiSession implements AgentSession {
   readonly #fastTier: PiFastTierStage | null;
   #turn = 0;
   #cancelling = false;
+  #cancelRequestedTurn: number | null = null;
   #messages = new Map<string, number>();
   #tools = new Map<
     string,
@@ -1411,12 +1420,69 @@ class PiSession implements AgentSession {
     return { type, message, ...(images.length ? { images } : {}) };
   }
 
+  async #promptWithRecovery(cmd: JsonObject, turn: number): Promise<JsonObject | null> {
+    const isCurrent = () =>
+      turn === this.#turn &&
+      this.#cancelRequestedTurn !== turn &&
+      !this.#cancelling &&
+      !this.#core.closing &&
+      !this.#proc.hasExited;
+    let lastBusyError: unknown = null;
+
+    try {
+      return await this.#channel.command(cmd, 60_000);
+    } catch (error) {
+      if (!isPiBusyPromptError(error)) throw error;
+      lastBusyError = error;
+    }
+
+    // The first follow-up is immediate. Later attempts cover the short window in
+    // which Pi is still draining the previous native run or its one-at-a-time queue.
+    for (const delayMs of PI_BUSY_PROMPT_RETRY_DELAYS_MS) {
+      if (!isCurrent()) return null;
+      if (delayMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      if (!isCurrent()) return null;
+      try {
+        return await this.#channel.command({ ...cmd, streamingBehavior: "followUp" }, 60_000);
+      } catch (error) {
+        if (!isPiBusyPromptError(error)) throw error;
+        lastBusyError = error;
+      }
+    }
+
+    // A Pi version or extension can reject follow-up while the native run is
+    // settling. Once get_state reports idle, retry the original prompt, which
+    // remains safe because every busy response rejected the input before admit.
+    for (const delayMs of PI_BUSY_PROMPT_IDLE_POLL_DELAYS_MS) {
+      if (!isCurrent()) return null;
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      if (!isCurrent()) return null;
+      let state: JsonObject;
+      try {
+        state = await this.#channel.command({ type: "get_state" }, 3_000);
+      } catch (error) {
+        if (this.#proc.hasExited) throw error;
+        continue;
+      }
+      if (state.isStreaming === true) continue;
+      try {
+        return await this.#channel.command(cmd, 60_000);
+      } catch (error) {
+        if (!isPiBusyPromptError(error)) throw error;
+        lastBusyError = error;
+      }
+    }
+
+    throw lastBusyError instanceof Error ? lastBusyError : new Error("Pi remained busy while accepting a prompt");
+  }
+
   async send(input: TurnInput): Promise<void> {
     this.#goalResumePending = false;
     this.#core.beginTurn();
     const turn = ++this.#turn;
     this.#runStarted = false;
     this.#cancelling = false;
+    this.#cancelRequestedTurn = null;
     this.#lastAssistant = null;
     this.#lastRetryError = null;
     this.#messages.clear();
@@ -1442,7 +1508,13 @@ class PiSession implements AgentSession {
         this.#core.endTurn("interrupted", null, { undelivered: true });
         return;
       }
-      const reply = await this.#channel.command(cmd, 60_000);
+      const reply = await this.#promptWithRecovery(cmd, turn);
+      if (!reply) {
+        if (turn === this.#turn && this.#core.turnActive) {
+          this.#core.endTurn("interrupted", null, { undelivered: true });
+        }
+        return;
+      }
       // An extension handles its own input and can start a separate run via sendUserMessage.
       if (reply.disposition === "handled" && turn === this.#turn && this.#core.turnActive) {
         await this.#refreshSessionName();
@@ -1628,6 +1700,7 @@ class PiSession implements AgentSession {
   async cancel(): Promise<void> {
     if (!this.#core.turnActive) return;
     const turn = this.#turn;
+    this.#cancelRequestedTurn = turn;
     this.#cancelling = true;
     // Pi's abort waits for idle. An extension can be waiting for a dialog without an abort signal.
     const abort = this.#channel.command({ type: "abort" }, 15_000);

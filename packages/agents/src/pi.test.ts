@@ -389,6 +389,49 @@ describe("pi adapter", () => {
     expect(events.of("text.done")).toEqual([{ type: "text.done", key: "2:1:1", text: "Hi!" }]);
   });
 
+  it("retries a prompt as a follow-up when Pi is still processing the previous native run", async () => {
+    const fx = fixtureEnv("pi", "fake-pi.mjs", { FAKE_PI_DELAYED_HANDLED_RUN: "1" });
+    const adapter = createPiAdapter({ env: fx.env });
+    const session = await adapter.start(startOptions(fx.dir, { permissionMode: "auto" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    await session.send(text("/handled-delayed"));
+    await events.waitFor("turn.done");
+    await events.waitFor("text.delta");
+
+    await expect(session.send(text("hello"))).resolves.toBeUndefined();
+    expect(
+      fx.inbound().find((frame) => frame.type === "prompt" && frame.streamingBehavior === "followUp"),
+    ).toMatchObject({
+      type: "prompt",
+      message: "hello",
+      streamingBehavior: "followUp",
+    });
+  });
+
+  it("keeps retrying a busy follow-up through a transient Pi processing race", async () => {
+    const fx = fixtureEnv("pi", "fake-pi.mjs", {
+      FAKE_PI_DELAYED_HANDLED_RUN: "1",
+      FAKE_PI_BUSY_FOLLOW_UP_COUNT: "2",
+    });
+    const adapter = createPiAdapter({ env: fx.env });
+    const session = await adapter.start(startOptions(fx.dir, { permissionMode: "auto" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    await session.send(text("/handled-delayed"));
+    await events.waitFor("turn.done");
+    await events.waitFor("text.delta");
+
+    await expect(session.send(text("hello"))).resolves.toBeUndefined();
+    const prompts = fx
+      .inbound()
+      .filter((frame) => frame.type === "prompt" && frame.message === "hello")
+      .map((frame) => frame.streamingBehavior);
+    expect(prompts).toEqual([undefined, "followUp", "followUp", "followUp"]);
+  });
+
   it.each([
     ["confirm", { type: "extension_ui_response", id: "ui-1", confirmed: true }, "completed"],
     ["reject", { type: "extension_ui_response", id: "ui-1", confirmed: false }, "failed"],
