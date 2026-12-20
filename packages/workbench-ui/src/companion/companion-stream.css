@@ -824,6 +824,12 @@
   contain: layout style;
 }
 
+/* Virtual rows are independently positioned and measured. Contain their layout
+   so a streaming row or rich artifact cannot invalidate its siblings. */
+.companion-vrow {
+  contain: layout style;
+}
+
 .companion-msg.is-user {
   align-items: flex-end;
 }

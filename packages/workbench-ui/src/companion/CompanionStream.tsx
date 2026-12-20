@@ -9,6 +9,7 @@ import type { CompanionOutboxItem } from "@ramulus/client";
 import { resolveCompanionPalette } from "@ramulus/companion";
 import {
   type CompanionArtifact,
+  type CompanionDelegation,
   type CompanionMessageRef,
   type CompanionPendingPermission,
   type CompanionPublicMessage,
@@ -109,6 +110,119 @@ const ROW_HEIGHT_CACHE = new Map<string, number>();
 const MAX_HEIGHT_CACHE_ENTRIES = 2400;
 const VISIBLE_REF_LIMIT = 3;
 const GENUI_MARKER_RE = /(?:^|\n)[ \t]*(?:::genui\{|(?:`{3,}|~{3,})[ \t]*genui\b)/i;
+const EMPTY_LINKED_DELEGATIONS: readonly CompanionDelegation[] = [];
+const EMPTY_MESSAGE_BY_ID = new Map<string, CompanionPublicMessage>();
+
+function messageHasDelegationRef(message: CompanionPublicMessage): boolean {
+  return message.refs.some((ref) => ref.kind === "delegation");
+}
+
+type CompanionMessageSettlementKeys = {
+  commandIds: Set<string>;
+  messageIds: Set<string>;
+  answeredMessageIds: Set<string>;
+};
+
+interface VisibleOutboxCache {
+  messages: readonly CompanionPublicMessage[];
+  outbox: readonly CompanionOutboxItem[];
+  keys: CompanionMessageSettlementKeys;
+  value: readonly CompanionOutboxItem[];
+}
+
+function addMessageSettlementKeys(keys: CompanionMessageSettlementKeys, message: CompanionPublicMessage): void {
+  if (message.clientCommandId) keys.commandIds.add(message.clientCommandId);
+  keys.messageIds.add(message.messageId);
+  if (message.choices.some((choice) => choice.chosen)) keys.answeredMessageIds.add(message.messageId);
+}
+
+function buildMessageSettlementKeys(messages: readonly CompanionPublicMessage[]): CompanionMessageSettlementKeys {
+  const keys: CompanionMessageSettlementKeys = {
+    commandIds: new Set<string>(),
+    messageIds: new Set<string>(),
+    answeredMessageIds: new Set<string>(),
+  };
+  for (const message of messages) addMessageSettlementKeys(keys, message);
+  return keys;
+}
+
+function hasRemovedMessageSettlementKey(
+  previous: CompanionPublicMessage,
+  next: CompanionPublicMessage,
+  keys: CompanionMessageSettlementKeys,
+): boolean {
+  if (previous.messageId !== next.messageId) return true;
+  if (previous.clientCommandId && previous.clientCommandId !== next.clientCommandId) {
+    return keys.commandIds.has(previous.clientCommandId);
+  }
+  return (
+    previous.choices.some((choice) => choice.chosen) &&
+    !next.choices.some((choice) => choice.chosen) &&
+    keys.answeredMessageIds.has(previous.messageId)
+  );
+}
+
+function isOutboxItemSettled(item: CompanionOutboxItem, keys: CompanionMessageSettlementKeys): boolean {
+  if (keys.commandIds.has(item.commandId)) return true;
+  const receiptMessageId = typeof item.receipt?.result?.messageId === "string" ? item.receipt.result.messageId : null;
+  if (receiptMessageId && keys.messageIds.has(receiptMessageId)) return true;
+  return (
+    item.commandType === "companion.choice.answer" &&
+    item.status === "accepted" &&
+    typeof item.payload.messageId === "string" &&
+    keys.answeredMessageIds.has(item.payload.messageId)
+  );
+}
+
+function updateMessageSettlementKeys(
+  cache: VisibleOutboxCache | null,
+  messages: readonly CompanionPublicMessage[],
+): CompanionMessageSettlementKeys {
+  if (!cache || cache.messages === messages) return cache?.keys ?? buildMessageSettlementKeys(messages);
+
+  const previous = cache.messages;
+  const previousTail = previous.at(-1);
+  const nextTail = messages.at(-1);
+  if (previous.length > 0 && previousTail && nextTail) {
+    if (messages.length === previous.length + 1 && messages[previous.length - 1] === previousTail) {
+      const keys = cache.keys;
+      addMessageSettlementKeys(keys, nextTail);
+      return keys;
+    }
+    if (
+      messages.length === previous.length &&
+      previous.length > 1 &&
+      previous[previous.length - 2] === messages[messages.length - 2] &&
+      !hasRemovedMessageSettlementKey(previousTail, nextTail, cache.keys)
+    ) {
+      const keys = cache.keys;
+      addMessageSettlementKeys(keys, nextTail);
+      return keys;
+    }
+  }
+  return buildMessageSettlementKeys(messages);
+}
+
+function filterVisibleOutbox(
+  messages: readonly CompanionPublicMessage[],
+  outbox: readonly CompanionOutboxItem[],
+  cache: VisibleOutboxCache | null,
+): VisibleOutboxCache {
+  const keys = updateMessageSettlementKeys(cache, messages);
+  if (cache?.messages === messages && cache.outbox === outbox) return cache;
+  const value = outbox.filter((item) => !isOutboxItemSettled(item, keys));
+  return { messages, outbox, keys, value };
+}
+
+function countNewCompanionMessages(messages: readonly CompanionPublicMessage[], afterSeq: number): number {
+  let count = 0;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!message || message.seq <= afterSeq) break;
+    if (message.role === "companion") count += 1;
+  }
+  return count;
+}
 
 function hasInlineGenui(text: string): boolean {
   return (
@@ -770,6 +884,135 @@ type VirtualStreamItem =
       groupNext: boolean;
     };
 
+interface StreamItemsCache {
+  messages: readonly CompanionPublicMessage[];
+  items: VirtualStreamItem[];
+  messageItemIndexes: number[];
+}
+
+interface LinkedDelegationsCacheEntry {
+  refs: readonly CompanionMessageRef[];
+  source: ReadonlyMap<string, CompanionDelegation>;
+  value: readonly CompanionDelegation[];
+}
+
+function resolveLinkedDelegations(
+  message: CompanionPublicMessage,
+  delegationsById: ReadonlyMap<string, CompanionDelegation>,
+): readonly CompanionDelegation[] {
+  if (message.role !== "companion") return EMPTY_LINKED_DELEGATIONS;
+  const linked = message.refs
+    .filter((ref): ref is Extract<CompanionMessageRef, { kind: "delegation" }> => ref.kind === "delegation")
+    .map((ref) => delegationsById.get(ref.delegationId))
+    .filter(
+      (delegation): delegation is CompanionDelegation =>
+        delegation?.status === "needs_input" || Boolean(delegation?.resultArtifacts.length),
+    );
+  return linked.length > 0 ? linked : EMPTY_LINKED_DELEGATIONS;
+}
+
+function messageHasAttachments(message: CompanionPublicMessage | undefined): boolean {
+  return Boolean(message && (message.choices.length > 0 || message.artifacts.length > 0 || message.refs.length > 0));
+}
+
+function buildMessageVirtualItem(
+  messages: readonly CompanionPublicMessage[],
+  index: number,
+): Extract<VirtualStreamItem, { kind: "message" }> {
+  const msg = messages[index];
+  if (msg === undefined) {
+    throw new RangeError(`Companion message index out of bounds: ${index}`);
+  }
+  const day = dayKey(msg.createdAt);
+  const prev = messages[index - 1];
+  const next = messages[index + 1];
+  const groupPrev =
+    prev !== undefined &&
+    msg.role !== "system" &&
+    prev.role === msg.role &&
+    dayKey(prev.createdAt) === day &&
+    !messageHasAttachments(prev);
+  const groupNext =
+    next !== undefined &&
+    msg.role !== "system" &&
+    next.role === msg.role &&
+    dayKey(next.createdAt) === day &&
+    !messageHasAttachments(msg);
+  return {
+    kind: "message",
+    key: msg.messageId,
+    message: msg,
+    groupPrev,
+    groupNext,
+  };
+}
+
+function buildStreamItems(messages: readonly CompanionPublicMessage[]): StreamItemsCache {
+  const items: VirtualStreamItem[] = [];
+  const messageItemIndexes: number[] = [];
+  let prevDay: string | null = null;
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (!msg) continue;
+    const day = dayKey(msg.createdAt);
+    if (day !== prevDay) {
+      prevDay = day;
+      items.push({ kind: "date", key: `day:${day}:${msg.messageId}`, at: msg.createdAt });
+    }
+    messageItemIndexes[i] = items.length;
+    items.push(buildMessageVirtualItem(messages, i));
+  }
+  return { messages, items, messageItemIndexes };
+}
+
+function patchTailMessage(
+  cache: StreamItemsCache,
+  messages: readonly CompanionPublicMessage[],
+): StreamItemsCache | null {
+  const lastIndex = messages.length - 1;
+  if (lastIndex < 0 || cache.messages.length !== messages.length) return null;
+  const previousTail = cache.messages[lastIndex];
+  const nextTail = messages[lastIndex];
+  if (!previousTail || !nextTail || previousTail === nextTail) return null;
+  if (lastIndex > 0 && cache.messages[lastIndex - 1] !== messages[lastIndex - 1]) return null;
+  if (dayKey(previousTail.createdAt) !== dayKey(nextTail.createdAt)) return null;
+  const itemIndex = cache.messageItemIndexes[lastIndex];
+  if (itemIndex === undefined) return null;
+  const nextItems = cache.items.slice();
+  nextItems[itemIndex] = buildMessageVirtualItem(messages, lastIndex);
+  if (lastIndex > 0) {
+    const previousItemIndex = cache.messageItemIndexes[lastIndex - 1];
+    if (previousItemIndex !== undefined) {
+      nextItems[previousItemIndex] = buildMessageVirtualItem(messages, lastIndex - 1);
+    }
+  }
+  return { messages, items: nextItems, messageItemIndexes: cache.messageItemIndexes };
+}
+
+function appendTailMessage(
+  cache: StreamItemsCache,
+  messages: readonly CompanionPublicMessage[],
+): StreamItemsCache | null {
+  if (messages.length !== cache.messages.length + 1 || cache.messages.length === 0) return null;
+  const previousTail = cache.messages.at(-1);
+  const nextTail = messages.at(-1);
+  if (!previousTail || !nextTail || messages[cache.messages.length - 1] !== previousTail) return null;
+  if (nextTail.seq <= previousTail.seq) return null;
+  const nextItems = cache.items.slice();
+  const previousItemIndex = cache.messageItemIndexes[cache.messages.length - 1];
+  const nextDay = dayKey(nextTail.createdAt);
+  const previousDay = dayKey(previousTail.createdAt);
+  if (previousItemIndex !== undefined) {
+    nextItems[previousItemIndex] = buildMessageVirtualItem(messages, cache.messages.length - 1);
+  }
+  if (nextDay !== previousDay) {
+    nextItems.push({ kind: "date", key: `day:${nextDay}:${nextTail.messageId}`, at: nextTail.createdAt });
+  }
+  const messageItemIndexes = [...cache.messageItemIndexes, nextItems.length];
+  nextItems.push(buildMessageVirtualItem(messages, messages.length - 1));
+  return { messages, items: nextItems, messageItemIndexes };
+}
+
 function StreamDots() {
   return (
     <span className="companion-stream-dots" aria-hidden="true">
@@ -882,15 +1125,48 @@ export const CompanionStream = memo(function CompanionStream({
   const t = useT();
   const locale = useLocale();
   const { peekRun, openFile } = useCompanionActions();
-  const hasDelegations = useMemo(
-    () => messages.some((m) => m.refs.some((ref) => ref.kind === "delegation")),
-    [messages],
-  );
+  const delegationMessageIdsRef = useRef<{
+    messages: readonly CompanionPublicMessage[];
+    ids: Set<string>;
+  } | null>(null);
+  const delegationMessageIds = useMemo(() => {
+    const previous = delegationMessageIdsRef.current;
+    if (previous?.messages === messages) return previous.ids;
+    if (previous && previous.messages.length === messages.length && messages.length > 0) {
+      let changedIndex = messages.length - 1;
+      while (changedIndex >= 0 && previous.messages[changedIndex] === messages[changedIndex]) changedIndex--;
+      if (changedIndex === -1) {
+        delegationMessageIdsRef.current = { messages, ids: previous.ids };
+        return previous.ids;
+      }
+      if (changedIndex === messages.length - 1) {
+        const previousTail = previous.messages[changedIndex];
+        const nextTail = messages[changedIndex];
+        const previousHasRef = previousTail ? messageHasDelegationRef(previousTail) : false;
+        const nextHasRef = nextTail ? messageHasDelegationRef(nextTail) : false;
+        if (!previousHasRef && !nextHasRef) {
+          delegationMessageIdsRef.current = { messages, ids: previous.ids };
+          return previous.ids;
+        }
+        const ids = new Set(previous.ids);
+        if (previousTail && messageHasDelegationRef(previousTail)) ids.delete(previousTail.messageId);
+        if (nextTail && messageHasDelegationRef(nextTail)) ids.add(nextTail.messageId);
+        delegationMessageIdsRef.current = { messages, ids };
+        return ids;
+      }
+    }
+    const ids = new Set<string>();
+    for (const message of messages) {
+      if (messageHasDelegationRef(message)) ids.add(message.messageId);
+    }
+    delegationMessageIdsRef.current = { messages, ids };
+    return ids;
+  }, [messages]);
   const {
     delegations,
     targets: delegationTargets,
     replyDelegation,
-  } = useCompanionDelegations(hasDelegations ? companion.companionId : null);
+  } = useCompanionDelegations(delegationMessageIds.size > 0 ? companion.companionId : null);
   const triggers = useCompanionSlice(companion.companionId, (s) => s.companionTriggers?.[companion.companionId]);
   const delegationsById = useMemo(() => new Map(delegations.map((d) => [d.delegationId, d])), [delegations]);
   const triggersById = useMemo(() => new Map(triggers?.map((tr) => [tr.triggerId, tr])), [triggers]);
@@ -905,17 +1181,47 @@ export const CompanionStream = memo(function CompanionStream({
   const restoredAnchorCompanionRef = useRef<string | null>(null);
 
   const turnsById = useMemo(() => new Map(turns.map((turn) => [turn.turnId, turn])), [turns]);
-  const messagesById = useMemo(() => new Map(messages.map((m) => [m.messageId, m])), [messages]);
+  const messagesById = useMemo(() => {
+    // Origin-message lookup is only used by failure notices. Avoid rebuilding an
+    // index over the whole transcript for ordinary streaming turns. Delegation
+    // rows also need the index while a delegation reference is present.
+    const hasFailureTurn = turns.some((turn) => turn.status === "failed" || turn.status === "unknown");
+    if (!hasFailureTurn && delegationMessageIds.size === 0) return EMPTY_MESSAGE_BY_ID;
+    return new Map(messages.map((message) => [message.messageId, message]));
+  }, [delegationMessageIds, messages, turns]);
   const searchMatchSet = useMemo(() => new Set(searchMatchIds ?? []), [searchMatchIds]);
-  const allConversationArtifacts = useMemo(() => {
+  const linkedDelegationsCacheRef = useRef(new Map<string, LinkedDelegationsCacheEntry>());
+  const linkedDelegationsByMessageId = useMemo(() => {
+    const previous = linkedDelegationsCacheRef.current;
+    const next = new Map<string, LinkedDelegationsCacheEntry>();
+    for (const messageId of delegationMessageIds) {
+      const message = messagesById.get(messageId);
+      if (!message) continue;
+      const cached = previous.get(message.messageId);
+      if (cached && cached.refs === message.refs && cached.source === delegationsById) {
+        next.set(message.messageId, cached);
+        continue;
+      }
+      next.set(message.messageId, {
+        refs: message.refs,
+        source: delegationsById,
+        value: resolveLinkedDelegations(message, delegationsById),
+      });
+    }
+    linkedDelegationsCacheRef.current = next;
+    return next;
+  }, [delegationsById, delegationMessageIds, messagesById]);
+  // Artifact lookup is interaction-driven. Do not flatten every artifact on every
+  // streaming delta when most frames never open a link.
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const getAllConversationArtifacts = useCallback(() => {
     const out: CompanionArtifact[] = [];
-    for (const m of messages) {
-      for (const a of m.artifacts) out.push(a);
+    for (const message of messagesRef.current) {
+      for (const artifact of message.artifacts) out.push(artifact);
     }
     return out;
-  }, [messages]);
-  const allConversationArtifactsRef = useRef(allConversationArtifacts);
-  allConversationArtifactsRef.current = allConversationArtifacts;
+  }, []);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -979,69 +1285,22 @@ export const CompanionStream = memo(function CompanionStream({
   }, []);
 
   // Defensively filter outbox entries against settled messages.
+  const visibleOutboxCacheRef = useRef<VisibleOutboxCache | null>(null);
   const visibleOutbox = useMemo(() => {
-    if (outbox.length === 0) return outbox;
-    const cmdIds = new Set<string>();
-    const msgIds = new Set<string>();
-    const answeredMsgIds = new Set<string>();
-    for (const m of messages) {
-      if (m.clientCommandId) cmdIds.add(m.clientCommandId);
-      msgIds.add(m.messageId);
-      if (m.choices?.some((c) => c.chosen)) answeredMsgIds.add(m.messageId);
-    }
-    return outbox.filter((item) => {
-      if (cmdIds.has(item.commandId)) return false;
-      const receiptMsgId = typeof item.receipt?.result?.messageId === "string" ? item.receipt.result.messageId : null;
-      if (receiptMsgId && msgIds.has(receiptMsgId)) return false;
-      if (
-        item.commandType === "companion.choice.answer" &&
-        item.status === "accepted" &&
-        typeof item.payload.messageId === "string" &&
-        answeredMsgIds.has(item.payload.messageId)
-      ) {
-        return false;
-      }
-      return true;
-    });
+    const next = filterVisibleOutbox(messages, outbox, visibleOutboxCacheRef.current);
+    visibleOutboxCacheRef.current = next;
+    return next.value;
   }, [messages, outbox]);
 
+  const streamItemsCacheRef = useRef<StreamItemsCache | null>(null);
   const items = useMemo<VirtualStreamItem[]>(() => {
-    const out: VirtualStreamItem[] = [];
-    let prevDay: string | null = null;
-    for (let i = 0; i < messages.length; i++) {
-      const msg = messages[i];
-      if (!msg) continue;
-      const day = dayKey(msg.createdAt);
-      if (day !== prevDay) {
-        prevDay = day;
-        out.push({ kind: "date", key: `day:${day}:${msg.messageId}`, at: msg.createdAt });
-      }
-      const prev = messages[i - 1];
-      const next = messages[i + 1];
-      const prevHasAttachments =
-        prev !== undefined && (prev.choices.length > 0 || prev.artifacts.length > 0 || prev.refs.length > 0);
-      const curHasAttachments = msg.choices.length > 0 || msg.artifacts.length > 0 || msg.refs.length > 0;
-      const groupPrev =
-        prev !== undefined &&
-        msg.role !== "system" &&
-        prev.role === msg.role &&
-        dayKey(prev.createdAt) === day &&
-        !prevHasAttachments;
-      const groupNext =
-        next !== undefined &&
-        msg.role !== "system" &&
-        next.role === msg.role &&
-        dayKey(next.createdAt) === day &&
-        !curHasAttachments;
-      out.push({
-        kind: "message",
-        key: msg.messageId,
-        message: msg,
-        groupPrev,
-        groupNext,
-      });
-    }
-    return out;
+    const previous = streamItemsCacheRef.current;
+    const next =
+      (previous && patchTailMessage(previous, messages)) ??
+      (previous && appendTailMessage(previous, messages)) ??
+      buildStreamItems(messages);
+    streamItemsCacheRef.current = next;
+    return next.items;
   }, [messages]);
 
   const tabHidden = useTabHidden();
@@ -1228,7 +1487,7 @@ export const CompanionStream = memo(function CompanionStream({
     }
     if (!initialSeqSeededRef.current && status !== "loading") {
       initialSeqSeededRef.current = true;
-      const maxSeq = messages.reduce((m, r) => Math.max(m, r.seq), 0);
+      const maxSeq = messages.at(-1)?.seq ?? 0;
       setInitialMaxSeq(maxSeq);
     }
   }, [companion.companionId, status, messages]);
@@ -1240,7 +1499,7 @@ export const CompanionStream = memo(function CompanionStream({
     }
     if (!mountHighWaterRef.current.seeded) {
       if (status === "loading") return;
-      const initialMax = messages.reduce((m, r) => Math.max(m, r.seq), 0);
+      const initialMax = messages.at(-1)?.seq ?? 0;
       mountHighWaterRef.current = { companionId: companion.companionId, seeded: true, maxSeq: initialMax };
       return;
     }
@@ -1433,7 +1692,7 @@ export const CompanionStream = memo(function CompanionStream({
     } else if (hasNewer || wasPaging || scrollAnchorSeq !== null) {
       lastSeenTailSeqRef.current = Math.max(lastSeenTailSeqRef.current, tailSeq);
     } else if (tailSeq > lastSeenTailSeqRef.current && lastSeenTailSeqRef.current > 0) {
-      const newlyArrived = messages.filter((r) => r.seq > lastSeenTailSeqRef.current && r.role === "companion").length;
+      const newlyArrived = countNewCompanionMessages(messages, lastSeenTailSeqRef.current);
       if (newlyArrived > 0) {
         setUnseenCount((c) => c + newlyArrived);
       }
@@ -1708,6 +1967,7 @@ export const CompanionStream = memo(function CompanionStream({
   const handleMarkdownLink = useCallback(
     (href: string, msgArtifacts: readonly CompanionArtifact[]) => {
       const trimmed = href.trim();
+      const allConversationArtifacts = getAllConversationArtifacts();
       const matchArtifact = (needle: string): CompanionArtifact | undefined => {
         const clean = needle
           .replace(/^\.\//, "")
@@ -1717,9 +1977,7 @@ export const CompanionStream = memo(function CompanionStream({
         if (!clean) return undefined;
         return (
           msgArtifacts.find((a) => a.name.toLowerCase() === clean || a.artifactId.toLowerCase() === clean) ??
-          allConversationArtifactsRef.current.find(
-            (a) => a.name.toLowerCase() === clean || a.artifactId.toLowerCase() === clean,
-          )
+          allConversationArtifacts.find((a) => a.name.toLowerCase() === clean || a.artifactId.toLowerCase() === clean)
         );
       };
       if (/^artifact:/i.test(trimmed)) {
@@ -1732,7 +1990,7 @@ export const CompanionStream = memo(function CompanionStream({
       if (isSafeRamulusHref(trimmed)) {
         if (
           openRamulusUri(api, trimmed, {
-            artifacts: [...msgArtifacts, ...allConversationArtifactsRef.current],
+            artifacts: [...msgArtifacts, ...allConversationArtifacts],
             onPreviewArtifact: (art) => setPreviewArtifact(art),
           })
         ) {
@@ -1750,7 +2008,7 @@ export const CompanionStream = memo(function CompanionStream({
       }
       openWebLink(api, trimmed);
     },
-    [api, openFile, companion.companionId],
+    [api, companion.companionId, getAllConversationArtifacts, openFile],
   );
 
   const handleOpenCompanionFile = useCallback(
@@ -2102,16 +2360,7 @@ export const CompanionStream = memo(function CompanionStream({
 
                 const isFresh = msg.seq > initialMaxSeq;
                 const linkedDelegations =
-                  msg.role === "companion"
-                    ? msg.refs
-                        .filter(
-                          (r): r is Extract<CompanionMessageRef, { kind: "delegation" }> => r.kind === "delegation",
-                        )
-                        .map((r) => delegationsById.get(r.delegationId))
-                        .filter(
-                          (d): d is NonNullable<typeof d> => d?.status === "needs_input" || !!d?.resultArtifacts.length,
-                        )
-                    : [];
+                  linkedDelegationsByMessageId.get(msg.messageId)?.value ?? EMPTY_LINKED_DELEGATIONS;
                 return (
                   <CompanionMessageRow
                     key={item.key}

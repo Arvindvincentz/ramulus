@@ -41,7 +41,11 @@ import { CompanionStream } from "./CompanionStream.tsx";
 import { CompanionTalkCapsule } from "./CompanionTalkCapsule.tsx";
 import { CompanionTurnDetailView } from "./CompanionTurnDetailView.tsx";
 import { normalizeCompanionTraceEntries } from "./companion-trace.ts";
-import { companionProgressLabel, filterVisibleStreamMessages } from "./companion-transcript.ts";
+import {
+  companionProgressLabel,
+  filterVisibleStreamMessages,
+  updateVisibleStreamMessages,
+} from "./companion-transcript.ts";
 import {
   foregroundCompanionTurn,
   resolveCompanionDisplayStatus,
@@ -1012,6 +1016,39 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
         { ...baseMessages[1]!, messageId: "m-live-2", seq: 5, turnId: "t-live", text: "Step 2…" },
       ]);
       expect(filtered.map((m) => m.messageId)).toEqual(["pm-1", "pm-ans-1"]);
+      const noProgressMessages = [baseMessages[0]!, baseMessages[2]!];
+      expect(filterVisibleStreamMessages(noProgressMessages)).toBe(noProgressMessages);
+      let visibleCache = updateVisibleStreamMessages(null, noProgressMessages);
+      const patchedTail = [
+        noProgressMessages[0]!,
+        { ...noProgressMessages[1]!, text: "All 14 suites passed cleanly, including the final report." },
+      ];
+      visibleCache = updateVisibleStreamMessages(visibleCache, patchedTail);
+      expect(visibleCache.visible.at(-1)?.text).toContain("including the final report");
+      const progressAppended = [
+        ...patchedTail,
+        { ...baseMessages[1]!, messageId: "pm-live-progress", seq: 6, text: "One more check…" },
+      ];
+      const afterProgress = updateVisibleStreamMessages(visibleCache, progressAppended);
+      expect(afterProgress.visible).toBe(visibleCache.visible);
+      const answerAppended = [
+        ...progressAppended,
+        { ...baseMessages[2]!, messageId: "pm-live-answer", seq: 7, text: "Final answer." },
+      ];
+      const afterAnswer = updateVisibleStreamMessages(afterProgress, answerAppended);
+      expect(afterAnswer.visible.at(-1)?.messageId).toBe("pm-live-answer");
+      const progressCache = updateVisibleStreamMessages(null, [baseMessages[0]!, baseMessages[1]!]);
+      const answerFromProgress = updateVisibleStreamMessages(progressCache, [
+        baseMessages[0]!,
+        { ...baseMessages[1]!, intent: "answer", text: "The answer is ready." },
+      ]);
+      expect(answerFromProgress.visible.map((message) => message.messageId)).toEqual(["pm-1", "pm-prog-1"]);
+      const olderPage = [
+        { ...baseMessages[0]!, messageId: "pm-older", seq: 0, text: "Older prompt" },
+        ...noProgressMessages,
+      ];
+      const afterPrepend = updateVisibleStreamMessages(visibleCache, olderPage);
+      expect(afterPrepend.visible.map((message) => message.messageId)).toEqual(["pm-older", "pm-1", "pm-ans-1"]);
       const urgent = { ...baseMessages[1]!, urgency: "urgent" as const, seq: 5 };
       const question = { ...baseMessages[1]!, choices: [{ id: "pick", label: "Keep", chosen: false }], seq: 4 };
       expect(filterVisibleStreamMessages([urgent, question, baseMessages[1]!])).toEqual([question, urgent]);

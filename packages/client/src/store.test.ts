@@ -2660,6 +2660,38 @@ describe("store", () => {
       attachment: null,
       createdAt: 150,
     });
+
+    // Repeated updates to a streaming message keep the inbox summary reference
+    // stable once its clipped preview has stopped changing.
+    const streamedText = "x".repeat(220);
+    s = applyEvent(s, {
+      seq: 9,
+      type: "companion.message.upserted",
+      message: {
+        ...msgBase,
+        messageId: "m4",
+        seq: 4,
+        role: "user",
+        intent: null,
+        text: streamedText,
+        createdAt: 200,
+      },
+    });
+    const summaryAfterFirstStreamUpdate = s.companions;
+    s = applyEvent(s, {
+      seq: 10,
+      type: "companion.message.upserted",
+      message: {
+        ...msgBase,
+        messageId: "m4",
+        seq: 4,
+        role: "user",
+        intent: null,
+        text: `${streamedText} plus more`,
+        createdAt: 200,
+      },
+    });
+    expect(s.companions).toBe(summaryAfterFirstStreamUpdate);
   });
 
   it("keeps dirty conversations dirty across unrelated SSE turn updates and failed silent refreshes until reload succeeds", async () => {
