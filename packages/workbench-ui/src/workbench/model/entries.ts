@@ -1011,6 +1011,32 @@ function indexTurns(turns: readonly Turn[], items: readonly Item[]) {
     const preserveCompletedPrefix = Boolean(
       index.prefix && ((changedAt >= latestStart && changedAt >= 0 && index.history.length === tail) || prefixStable),
     );
+    // Tail corrections and appends inside the newest completed turn can reuse every older turn group.
+    // Pagination, removals, and mixed-history corrections fall through to the full rebuild below.
+    const patchLatestTurn = Boolean(
+      latestId && ((changedAt >= latestStart && changedAt >= 0 && index.history.length === tail) || prefixStable),
+    );
+    if (patchLatestTurn && latestId) {
+      const latestItems: Item[] = [];
+      let valid = true;
+      for (let i = latestStart; i < tail; i++) {
+        const item = items[i];
+        if (!item || item.turnId !== latestId) {
+          valid = false;
+          break;
+        }
+        if (item.kind !== "follow_up") latestItems.push(item);
+      }
+      if (valid) {
+        index.history = tail === items.length ? items : items.slice(0, tail);
+        const byTurn = new Map(index.byTurn);
+        if (latestItems.length > 0) byTurn.set(latestId, latestItems);
+        else byTurn.delete(latestId);
+        index.byTurn = byTurn;
+        if (!preserveCompletedPrefix) delete index.prefix;
+        return { index, tail };
+      }
+    }
     index.history = tail === items.length ? items : items.slice(0, tail);
     index.byTurn = new Map();
     index.markers = [];
