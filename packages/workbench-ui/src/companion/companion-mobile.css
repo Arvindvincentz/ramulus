@@ -138,8 +138,10 @@
   scrollbar-gutter: auto;
   --talk-mask: linear-gradient(
     to bottom,
-    transparent,
-    rgb(0 0 0 / 0.12) calc(var(--talk-clearance) * 0.78),
+    rgb(0 0 0 / 0.06) 0,
+    rgb(0 0 0 / 0.16) calc(var(--talk-clearance) * 0.34),
+    rgb(0 0 0 / 0.42) calc(var(--talk-clearance) * 0.66),
+    rgb(0 0 0 / 0.82) calc(var(--talk-fade) - 18px),
     black var(--talk-fade),
     var(--thread-dock-fade, black 100%)
   );
