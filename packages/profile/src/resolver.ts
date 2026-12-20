@@ -568,21 +568,21 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const fullGenuiLine = !hasGenui
     ? null
     : isOrchestrationWorker
-      ? "- **Visual replies (GenUI):** Use one `genui` surface when visual evidence is useful, including charts, comparisons, flows, UI showcases, diagnostics, root-cause analysis, audits, acceptance summaries, risk or performance findings, and multi-state reports. Skip brief reports."
+      ? "- **Visual replies (GenUI):** Use one `genui` surface when visual evidence is useful, including charts, comparisons, flows, UI showcases, diagnostics, root-cause analysis, audits, acceptance summaries, risk or performance findings, and multi-state reports. Refs: no fence. Skip brief reports."
       : isOrchestrationCoordinator
-        ? "- **Visual replies (GenUI):** Use fenced `genui` blocks (`ramulus-genui`) for user-facing charts, comparisons, media showcases, diagnostics, audits, acceptance summaries, risk or performance findings, and multi-state reports."
+        ? "- **Visual replies (GenUI):** Use fenced `genui` blocks (`ramulus-genui`) for user-facing charts, comparisons, media showcases, diagnostics, audits, acceptance summaries, risk or performance findings, and multi-state reports. Refs: no fence."
         : '- **Visual replies (GenUI, live)** Fenced `genui title="..." kind=<k> [libs=...]` ' +
           genuiDelivery +
-          ". Prefer `genui` over ASCII art/tables for charts, flows, >=3 options, choices (`ramulus.submit`), diagnostics, root-cause, audits, acceptance, risk/performance, or multi-state findings. Add replay for UI motion/complex flows, shots (`data-rm-showcase`) for style changes, and useful visuals. Use `.rm-card`, `data-rm-ic` and abs paths in `data-rm-img`/`data-src`/`data-rm-video` (no raw `src`/`./`). Skip brief prose.";
+          ". Prefer `genui` over ASCII art for charts, flows, >=3 options, diagnostics, audits, risk/performance, and multi-state findings. Add replay for UI motion/complex flows and shots (`data-rm-showcase`) for style changes. Use `.rm-card`, `data-rm-ic` and abs paths in `data-rm-img`/`data-src`/`data-rm-video`. Refs: bare line, no fence. Skip brief prose.";
   const conciseGenuiLine = !hasGenui
     ? null
     : isOrchestrationWorker
-      ? "- **Visual replies (GenUI):** Use one `genui` surface for visual evidence such as charts, comparisons, flows, diagnostics, audits, acceptance, risk/performance, or multi-state findings. Skip brief reports."
+      ? "- **Visual replies (GenUI):** Use one `genui` surface for visual evidence such as charts, comparisons, flows, diagnostics, audits, acceptance, risk/performance, or multi-state findings. Refs: no fence. Skip brief reports."
       : isOrchestrationCoordinator
-        ? "- **Visual replies (GenUI):** Use `genui` (`ramulus-genui`) for visual summaries, diagnostics, audits, acceptance, risk/performance, or multi-state findings."
-        : "- **Visual replies (GenUI):** For charts, flows, timelines, 3+ options, UI changes, complex interactions, multi-finding diagnosis, root-cause, audits, acceptance, risk/performance, or multi-state findings, emit one `genui` surface. Skip brief Q&A or 1–3 bullets.";
+        ? "- **Visual replies (GenUI):** Use `genui` (`ramulus-genui`) for visual summaries, diagnostics, audits, acceptance, risk/performance, or multi-state findings. Refs: no fence."
+        : "- **Visual replies (GenUI):** For charts, flows, timelines, 3+ options, UI changes, complex interactions, multi-finding diagnosis, root-cause, audits, acceptance, risk/performance, or multi-state findings, emit one `genui` surface. Refs: no fence.";
   const minimalGenuiLine = hasGenui
-    ? "- **Visual replies (GenUI):** Use a fenced `genui` surface for diagnostics, comparisons, flows, UI changes, or multi-state findings."
+    ? "- **Visual replies (GenUI):** Use a fenced `genui` surface for diagnostics, comparisons, flows, UI changes, or multi-state findings. Refs: no fence."
     : null;
   const emitAutomationRouting =
     options.scenario !== "browser" &&

@@ -17,7 +17,7 @@ domain: genui
 | UI/style shots, diffs, ≥2 shots, MP4/audio (`data-rm-showcase`/`compare`/`video`/`audio`) | Single plain image (`![alt](path)`) |
 | Pickers, calculators, timelines, code/diff/table, diagnostics, audits, acceptance, risk rankings (`ramulus.submit`, `data-rm-*`) | Raw HTML to copy (`html` fence) |
 
-Default **1 card/reply** (max 8) + 1–2 sentences. **Visual media:** prefer a short [replay](references/motion-replay.md) (`data-rm-video`, normal + optional slow pass) for animations, complex interactions, or dynamic UI flows; screenshots/before-after (`data-rm-showcase`/`compare`) for frontend/style changes; and supporting images when visuals aid understanding.
+Prefer one card/reply and concise complementary prose. **Visual media:** prefer a short [replay](references/motion-replay.md) (`data-rm-video`) for animations or complex flows; screenshots/before-after (`data-rm-showcase`/`compare`) for frontend/style changes; and supporting images when useful.
 
 ## 3 ways to emit
 1. **Inline fence** (0 tool calls, add `summary="..."`):
@@ -30,8 +30,8 @@ Default **1 card/reply** (max 8) + 1–2 sentences. **Visual media:** prefer a s
    <script>window.ramulus.chart("c",{type:"bar",data:{labels:["US","EU"],datasets:[{label:"P95 ms",data:[42,68]}]}});</script>
    ```
    ````
-2. **Engine (`create_genui`)**: persists & archives media (`bundle_assets: true`); emit `::genui{id="..." title="..."}` on its own line.
-3. **CLI**: `"$RAMULUS_CLI_BIN" genui validate --file card.html --json`, then `genui publish --title "..." --kind report --summary "..." --file card.html` (`--no-bundle-assets` opts out).
+2. **Engine (`create_genui`)**: persists & archives media (`bundle_assets: true`); emit `::genui{id="..." title="..."}` on a bare Markdown line.
+3. **CLI**: validate, then publish with `"$RAMULUS_CLI_BIN" genui`; put the returned ref on a bare Markdown line.
 
 ## Primitives, paths & sandbox
 - Use `.rm-card`, tokens & `data-rm-*` widgets.

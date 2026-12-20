@@ -1062,6 +1062,7 @@ describe("portable package security & export/import round-trip", () => {
     expect(defaultL0).toContain("multi-state findings");
     expect(defaultL0).toContain(".rm-card");
     expect(defaultL0).toContain("abs paths in `data-rm-img`/`data-src`/`data-rm-video`");
+    expect(defaultL0).toContain("no fence");
     expect(estimateTokens(defaultL0)).toBeLessThanOrEqual(260);
 
     // L0 surfaces explicit Browser & Computer routing when Host reports them ready, while respecting token caps.
@@ -1101,6 +1102,7 @@ describe("portable package security & export/import round-trip", () => {
     expect(companionL0).toContain("--intent progress");
     expect(companionL0).toContain("UI motion");
     expect(companionL0).toContain("abs paths in `data-rm-img`/`data-src`/`data-rm-video`");
+    expect(companionL0).toContain("no fence");
     expect(estimateTokens(companionL0)).toBeLessThanOrEqual(260);
 
     // Companion main surfaces Browser when ready (computer remains gated by explicit computerScope); Companion worker omits both.
