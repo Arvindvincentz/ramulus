@@ -461,6 +461,43 @@ it("promotes an idle-gated prefetch immediately without issuing another GET", as
   await Promise.all([prefetched, other]);
 });
 
+it("keeps hover reads speculative while promoting a committed tap to interactive traffic", async () => {
+  const stalled = deferred<Conversation>();
+  const conversation = vi.fn<HostClient["conversation"]>(async (agentId) =>
+    agentId === "busy" ? stalled.promise : { agentId, items: [], turns: [] },
+  );
+  const { store } = await start({ conversation }, { getProfile: () => "lan" });
+
+  await store.loadConversation("idle-hover", { prefetch: true, intent: "hover" });
+  expect(
+    conversation.mock.calls.map(([, options]) => {
+      if (!options || "aborted" in options) return undefined;
+      return options.prefetch;
+    }),
+  ).toEqual([true]);
+
+  const busy = store.loadConversation("busy");
+  await advance();
+  const hover = store.loadConversation("hover", { prefetch: true, intent: "hover" });
+  await advance();
+  expect(conversation.mock.calls.map(([agentId]) => agentId)).toEqual(["idle-hover", "busy"]);
+
+  const commit = store.loadConversation("hover", { prefetch: true, intent: "commit" });
+  expect(commit).toBe(hover);
+  await advance();
+  expect(conversation.mock.calls.map(([agentId]) => agentId)).toEqual(["idle-hover", "busy", "hover"]);
+
+  expect(
+    conversation.mock.calls.map(([, options]) => {
+      if (!options || "aborted" in options) return undefined;
+      return options.prefetch;
+    }),
+  ).toEqual([true, undefined, undefined]);
+
+  stalled.resolve({ agentId: "busy", items: [], turns: [] });
+  await Promise.all([busy, hover]);
+});
+
 it("uses a late cached tail while the first remote route is still being verified", async () => {
   const route = deferred<void>();
   const tree = deferred<Snapshot>();
@@ -806,10 +843,11 @@ it("drops stale prefetch work under rapid hover and preserves the foreground req
   expect(clicked).toBe(hover[19]);
   await advance();
   expect(calls).toEqual(["busy", "19"]);
-  expect(Object.keys(store.getState().conversations).sort()).toEqual(["18", "19", "busy"]);
+  expect(Object.keys(store.getState().conversations).sort()).toEqual(["16", "17", "18", "19", "busy"]);
   stall.resolve({ agentId: "busy", turns: [], items: [] });
   await Promise.all([busy, ...hover]);
-  expect(calls).toEqual(["busy", "19", "18"]);
+  expect(calls.slice(0, 2)).toEqual(["busy", "19"]);
+  expect(new Set(calls.slice(2))).toEqual(new Set(["16", "17", "18"]));
 });
 
 const paginated: HostClient["conversation"] = async (agentId, options) => {

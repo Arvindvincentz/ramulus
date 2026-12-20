@@ -1897,6 +1897,59 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
+  it("starts a touch conversation prefetch before opening the Mobile Hub detail view", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    try {
+      setViewport(390, 844);
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      const load = vi.spyOn(store, "loadConversation");
+      const card = document.querySelector<HTMLButtonElement>(".mob-agent-main");
+      expect(card).toBeTruthy();
+      fireEvent.pointerDown(card!, { pointerId: 1, pointerType: "touch", button: 0 });
+      await waitFor(() =>
+        expect(
+          load.mock.calls.some(
+            ([, options]) => options?.prefetch === true && options.intent === "commit" && options.silent === true,
+          ),
+        ).toBe(true),
+      );
+    } finally {
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("warms several mobile Hub conversations while keeping the list responsive", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const load = vi.spyOn(store, "loadConversation");
+    try {
+      setViewport(390, 844);
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      await waitFor(
+        () => {
+          const warmed = load.mock.calls.filter(
+            ([, options]) => options?.prefetch === true && options.intent === "hover" && options.silent === true,
+          );
+          expect(new Set(warmed.map(([agentId]) => agentId)).size).toBeGreaterThanOrEqual(4);
+        },
+        { timeout: 2_000 },
+      );
+    } finally {
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("opens single clean tab on mobile without pre-seeding siblings, closes last tab cleanly to Hub with Undo, and supports Close others + Archive Undo", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;

@@ -449,6 +449,8 @@ export interface ConversationQueryOptions {
   compact?: boolean;
   /** Request incremental turn/item delta since `sinceSeq` when available. */
   incremental?: boolean;
+  /** Mark an idle conversation read as speculative so it yields to interactive reads on weak links. */
+  prefetch?: boolean;
   signal?: AbortSignal;
   onDecodeIssues?: (issues: readonly ProtocolDecodeIssue[]) => void;
 }
@@ -2643,6 +2645,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       init?.signal?.throwIfAborted();
       return jsonConditionalResilient(path, decode, scope, {
         signal: init?.signal ?? null,
+        ...(init?.headers ? { headers: init.headers } : {}),
         bypassCache: true,
         ...(init?.onDecodeIssues ? { onDecodeIssues: init.onDecodeIssues } : {}),
       });
@@ -4894,6 +4897,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       if (query?.sinceSeq !== undefined) qs.set("sinceSeq", String(query.sinceSeq));
       if (query?.compact) qs.set("compact", "1");
       if (query?.incremental) qs.set("incremental", "1");
+      const requestHeaders = query?.prefetch ? { "x-ramulus-prefetch": "1" } : undefined;
       const suffix = qs.size ? `?${qs.toString()}` : "";
       const path = `${Routes.conversation(agentId)}${suffix}`;
       if (query?.sinceSeq === undefined) {
@@ -4908,6 +4912,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
           "conversation",
           {
             signal: signal ?? null,
+            ...(requestHeaders ? { headers: requestHeaders } : {}),
             onNotModified: (res, cachedConv) => {
               const seqRaw = res.headers.get("x-ramulus-seq");
               if (seqRaw !== null) {
@@ -4924,7 +4929,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
         if (conv.agentId !== agentId) throw new Error("Host conversation agentId does not match");
         return conv;
       }
-      const res = await request(path, { signal: signal ?? null });
+      const res = await request(path, {
+        signal: signal ?? null,
+        ...(requestHeaders ? { headers: requestHeaders } : {}),
+      });
       const raw = await measureBody(res, res.json());
       const decoded = parseConversationResilient(raw);
       if (!decoded.ok) {

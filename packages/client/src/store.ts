@@ -1691,7 +1691,11 @@ function conversationPageBytesForProfile(profile: StreamProfile, mode: "initial"
 }
 const DEFAULT_MAX_RAM_CONVERSATIONS = 12;
 const DEFAULT_MAX_RAM_CONVERSATION_BYTES = 8 * 1024 * 1024;
-const MAX_CONVERSATION_PREFETCHES = 2;
+// Keep speculative tail reads within the direct-route read budget. The queue is still
+// P3 and yields to interaction, while four in-flight tails cover the first mobile
+// viewport without retaining a large burst of remote history.
+const MAX_CONVERSATION_TAIL_PREFETCHES = 4;
+const MAX_OLDER_TURN_PREFETCHES = 2;
 const MAX_COMPANION_LIVE_TRACES = 8;
 const MAX_IDLE_CHANGES = 16;
 const VISIBILITY_STALE_IDLE_MS = 30_000;
@@ -6232,12 +6236,13 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     if (externalSignal?.aborted) return Promise.resolve();
     const isPrefetch = Boolean(loadOptions?.prefetch);
     const prefetchIntent = loadOptions?.intent;
+    const isSpeculativePrefetch = isPrefetch && prefetchIntent !== "commit";
     if (isPrefetch) {
       if (!canPrefetchConversation(prefetchIntent)) return Promise.resolve();
       const existing = state.conversations[agentId];
       if (
         existing &&
-        (existing.status === "ready" || existing.status === "loading") &&
+        (existing.status === "ready" || (existing.status === "loading" && prefetchIntent !== "commit")) &&
         !dirtyConversations.has(agentId)
       ) {
         return Promise.resolve();
@@ -6269,15 +6274,15 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     ) {
       pending.silent &&= silent;
       pending.foreground ||= foreground;
-      if (!isPrefetch && pending.prefetch) {
+      if (!isSpeculativePrefetch && pending.prefetch) {
         pending.prefetch = false;
         pending.wakePrefetch?.();
       }
       return pending.done;
     }
-    if (isPrefetch) {
+    if (isSpeculativePrefetch) {
       const speculative = [...loading.values()].filter((read) => read.prefetch);
-      if (speculative.length >= MAX_CONVERSATION_PREFETCHES) speculative[0]?.cancel();
+      if (speculative.length >= MAX_CONVERSATION_TAIL_PREFETCHES) speculative[0]?.cancel();
     }
     if (forceTail || requestedTurn !== undefined) {
       cancelAgentConversationReads(agentId);
@@ -6393,7 +6398,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           });
           if (signal.aborted) return;
         }
-        if (read.prefetch && prefetchIntent !== "commit") {
+        if (read.prefetch) {
           await waitForInteractiveIdle(signal, 1_500, read);
           if (signal.aborted) return;
           if (read.prefetch && !canPrefetchConversation(prefetchIntent)) return read.cancel();
@@ -6435,6 +6440,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             limit: initialTurnLimitForProfile(currentProfile),
             maxBytes: conversationPageBytesForProfile(currentProfile),
             compact: true,
+            ...(read.prefetch ? { prefetch: true } : {}),
             ...(aroundTurn !== undefined ? { aroundTurn } : {}),
             ...(sinceSeq !== undefined ? { sinceSeq, incremental: true } : {}),
             signal,
@@ -6615,7 +6621,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       startedAt,
       forceTail,
       aroundTurn,
-      prefetch: isPrefetch,
+      prefetch: isSpeculativePrefetch,
       cancel,
     });
     externalSignal?.addEventListener("abort", cancel, { once: true });
@@ -6639,7 +6645,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     if (previous?.before === before && previous.expires > Date.now()) return;
     discardOlderPrefetch(agentId);
     // Each page can retain a multi-MiB response even after its promise settles.
-    if (prefetchedOlder.size >= MAX_CONVERSATION_PREFETCHES) {
+    if (prefetchedOlder.size >= MAX_OLDER_TURN_PREFETCHES) {
       const oldest = prefetchedOlder.keys().next().value;
       if (oldest !== undefined) discardOlderPrefetch(oldest);
     }
