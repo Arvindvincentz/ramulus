@@ -594,7 +594,7 @@ export function getWorkspaceArchiveBlocker(
 }
 
 export function permissionModeAvailable(
-  caps: Pick<AgentCapabilities, "permissionModes">,
+  caps: { permissionModes: readonly PermissionMode[] },
   mode: PermissionMode,
 ): boolean {
   return caps.permissionModes.includes(mode);
@@ -613,7 +613,7 @@ const PERMISSION_FALLBACK_ORDER: Record<PermissionMode, readonly PermissionMode[
  * native session, and clients use it to show the mode that will actually run.
  */
 export function effectivePermissionMode(
-  caps: Pick<AgentCapabilities, "permissionModes">,
+  caps: { permissionModes: readonly PermissionMode[] },
   wanted: PermissionMode,
 ): PermissionMode {
   if (permissionModeAvailable(caps, wanted)) return wanted;
