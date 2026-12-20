@@ -1,7 +1,8 @@
 // Settings › General & Settings › Appearance:
 // Streamlined device/interface defaults, conversation input habits, palettes, translucency, scale, and navigation rail.
 import { getLocaleMeta } from "@ramulus/i18n/runtime";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { usePrefersReducedTransparency, useResolvedTheme } from "../model/use-resolved-theme.ts";
@@ -54,6 +55,111 @@ function usePrefs(): [Prefs, (p: Partial<Prefs>) => void] {
   const api = useShell();
   const prefs = useUi((s) => s.prefs);
   return [prefs, (p) => api.ui.getState().set((s) => ({ prefs: { ...s.prefs, ...p } }))];
+}
+
+type AppearancePrefs = Omit<Prefs, "backdropOpacity" | "backdropBlur">;
+
+function useAppearancePrefs(): [AppearancePrefs, (p: Partial<Prefs>) => void] {
+  const api = useShell();
+  const prefs = useUi(
+    useShallow((s) => {
+      const { backdropOpacity: _backdropOpacity, backdropBlur: _backdropBlur, ...appearancePrefs } = s.prefs;
+      return appearancePrefs;
+    }),
+  );
+  return [prefs, (p) => api.ui.getState().set((s) => ({ prefs: { ...s.prefs, ...p } }))];
+}
+
+function BackdropAdjustments({ hasPhoto, defaultOpacity }: { hasPhoto: boolean; defaultOpacity: number }) {
+  const api = useShell();
+  const t = useT();
+  const photoPrefs = useUi(
+    useShallow((s) => ({
+      backdropOpacity: s.prefs.backdropOpacity,
+      backdropBlur: s.prefs.backdropBlur,
+    })),
+  );
+  const [saved, markSaved] = useSavedFlash();
+  const patchRef = useRef<Partial<Prefs> | null>(null);
+  const patchKeyRef = useRef<"backdropOpacity" | "backdropBlur" | null>(null);
+  const frameRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
+    },
+    [],
+  );
+
+  if (!hasPhoto) return null;
+
+  const queue = (key: "backdropOpacity" | "backdropBlur", value: number) => {
+    patchRef.current = { ...(patchRef.current ?? {}), [key]: value };
+    patchKeyRef.current = key;
+    if (frameRef.current !== null) return;
+    frameRef.current = window.requestAnimationFrame(() => {
+      const patch = patchRef.current;
+      const keyToFlash = patchKeyRef.current;
+      patchRef.current = null;
+      patchKeyRef.current = null;
+      frameRef.current = null;
+      if (patch) api.ui.getState().set((s) => ({ prefs: { ...s.prefs, ...patch } }));
+      if (keyToFlash) markSaved(keyToFlash);
+    });
+  };
+
+  const rows = [
+    {
+      key: "backdropOpacity" as const,
+      label: t("set.appearance.backdropOpacity"),
+      value: photoPrefs.backdropOpacity ?? defaultOpacity,
+      initial: defaultOpacity,
+      max: 100,
+      step: 5,
+      unit: "%",
+    },
+    {
+      key: "backdropBlur" as const,
+      label: t("set.appearance.backdropBlur"),
+      value: photoPrefs.backdropBlur,
+      initial: DEFAULT_BACKDROP_BLUR,
+      max: MAX_BACKDROP_BLUR,
+      step: 1,
+      unit: "px",
+    },
+  ];
+
+  return rows.map(({ key, label, value, initial, max, step, unit }) => (
+    <Row key={key} title={label} saved={saved === key}>
+      <RangeSlider
+        label={label}
+        min={0}
+        max={max}
+        step={step}
+        unit={unit}
+        value={value}
+        defaultValue={initial}
+        onChange={(next) => queue(key, next)}
+      />
+      <button
+        type="button"
+        className="btn xs"
+        disabled={value === initial}
+        aria-label={`${t("set.appearance.reset")} · ${label}`}
+        onClick={() => {
+          api.ui.getState().set((s) => ({
+            prefs: {
+              ...s.prefs,
+              ...(key === "backdropOpacity" ? { backdropOpacity: null } : { backdropBlur: initial }),
+            },
+          }));
+          markSaved(key);
+        }}
+      >
+        {t("set.appearance.reset")}
+      </button>
+    </Row>
+  ));
 }
 
 export function General() {
@@ -320,7 +426,7 @@ export function Appearance() {
   const isMobileTier = tier === "mobile";
   const reducedTransparency = usePrefersReducedTransparency();
   const { appearance: resolvedAppearance } = useResolvedTheme();
-  const [prefs, set] = usePrefs();
+  const [prefs, set] = useAppearancePrefs();
   const isDarkGlass = resolvedAppearance === "dark";
   const activeGlass = isDarkGlass ? prefs.darkGlass : prefs.glass;
   const activeGlassDefault = isDarkGlass ? GLASS_DARK_DEFAULT : GLASS_DEFAULT;
@@ -784,58 +890,7 @@ export function Appearance() {
             </>
           }
         />
-        {hasPhoto
-          ? (
-              [
-                {
-                  key: "backdropOpacity",
-                  label: t("set.appearance.backdropOpacity"),
-                  value: prefs.backdropOpacity ?? defaultOpacity,
-                  initial: defaultOpacity,
-                  max: 100,
-                  step: 5,
-                  unit: "%",
-                },
-                {
-                  key: "backdropBlur",
-                  label: t("set.appearance.backdropBlur"),
-                  value: prefs.backdropBlur,
-                  initial: DEFAULT_BACKDROP_BLUR,
-                  max: MAX_BACKDROP_BLUR,
-                  step: 1,
-                  unit: "px",
-                },
-              ] as const
-            ).map(({ key, label, value, initial, max, step, unit }) => (
-              <Row key={key} title={label} saved={saved === key}>
-                <RangeSlider
-                  label={label}
-                  min={0}
-                  max={max}
-                  step={step}
-                  unit={unit}
-                  value={value}
-                  defaultValue={initial}
-                  onChange={(next) => {
-                    set({ [key]: next });
-                    markSaved(key);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn xs"
-                  disabled={value === initial}
-                  aria-label={`${t("set.appearance.reset")} · ${label}`}
-                  onClick={() => {
-                    set(key === "backdropOpacity" ? { backdropOpacity: null } : { backdropBlur: initial });
-                    markSaved(key);
-                  }}
-                >
-                  {t("set.appearance.reset")}
-                </button>
-              </Row>
-            ))
-          : null}
+        <BackdropAdjustments hasPhoto={hasPhoto} defaultOpacity={defaultOpacity} />
         <Row
           setting="appearance.zoom"
           title={t("appearance.zoom")}

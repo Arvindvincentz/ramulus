@@ -22,8 +22,10 @@
     radial-gradient(50% 46% at 88% 92%, color-mix(in oklab, var(--brand-accent) 5%, transparent), transparent 66%),
     linear-gradient(135deg, color-mix(in oklab, var(--brand-accent) 3%, transparent), transparent 42%),
     color-mix(in srgb, var(--glass-chrome, var(--sidebar)) var(--ob-soft-fill), transparent);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
+  /* The inner sheet owns the frosted reading surface. Keeping the full-window
+     veil as a tint avoids a viewport-sized blur pass during every onboarding step. */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   animation: ob-open 240ms var(--ease-expo) both;
   overflow: hidden;
 }
@@ -244,6 +246,7 @@
     inset 0 1px 0 color-mix(in srgb, #ffffff calc(var(--ob-glass-curve) * 30%), transparent),
     var(--elevation-overlay);
   overflow: hidden;
+  contain: layout style;
 }
 
 .ob-scroll {

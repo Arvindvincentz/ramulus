@@ -694,8 +694,13 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
 
   const badgeMode = setBadge ? notifPrefs.badgeMode : "off";
   const badgeAndTray = useMemo(() => {
+    // Webviews and synthetic shells without either notification or tray output
+    // do not need the agent/Companion scan or tray palette derivation at all.
+    if (!setBadge && !updateTrayState) return { badgeCount: 0, attentionCount: 0, trayState: null };
+
+    const needsTray = Boolean(updateTrayState);
     const workspacesById = new Map(workspaces.map((w) => [w.id, w]));
-    const agentsById = new Map(agents.map((a) => [a.id, a]));
+    const agentsById = needsTray ? new Map(agents.map((a) => [a.id, a])) : null;
     const hostSourceByHostId = new Map<string, NonNullable<typeof hostSources>[number]>();
     for (const s of hostSources ?? []) {
       if (s.host?.id) hostSourceByHostId.set(s.host.id, s);
@@ -709,7 +714,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       if (a.archived || !workspace || workspace.archived) continue;
       const conn = store.connectionForWorkspace?.(a.workspaceId) ?? connection;
       if (conn !== "live") continue;
-      if (a.state === "running") {
+      if (needsTray && a.state === "running") {
         runningAgents.push(a);
       }
       if (badgeMode === "off") continue;
@@ -738,7 +743,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       const hasRunningTurn = (companionTurns?.[p.companionId] ?? []).some((turn) => turn.status === "running");
       const companionRunning =
         hasLivePhase || hasRunningTurn || p.nativeSessionState === "starting" || (p.activeWorkerCount ?? 0) > 0;
-      if (companionRunning) {
+      if (needsTray && companionRunning) {
         runningCompanions.push(p);
       }
       const unread = p.unreadCount ?? 0;
@@ -747,7 +752,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
         companionUnreadCount += unread;
         companionBlockingCount += blocking;
       }
-      if (blocking > 0 || unread > 0) {
+      if (needsTray && (blocking > 0 || unread > 0)) {
         attentionCompanions.push({ companion: p, permCount, running: companionRunning });
       }
     }
@@ -765,6 +770,10 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
           ? Math.max(blocking + agentUnreadCount + companionUnreadCount, unreadNotifs.length)
           : attentionCount;
     }
+
+    // Mobile/Web may need the compact badge count while Desktop alone needs
+    // the expensive tray item and custom-palette projection.
+    if (!updateTrayState) return { badgeCount, attentionCount, trayState: null };
 
     // Build top actionable items for the Desktop Tray Panel (max 8).
     const trayItems: DesktopTrayItem[] = [];
@@ -800,7 +809,7 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     });
     for (const n of prioritized) {
       if (trayItems.length >= 8) break;
-      const agent = n.agentId ? agentsById.get(n.agentId) : undefined;
+      const agent = n.agentId ? agentsById?.get(n.agentId) : undefined;
       const workspaceId = agent?.workspaceId ?? n.workspaceId;
       if (n.agentId) seenAgentIds.add(n.agentId);
       if (n.companionId) seenCompanionIds.add(n.companionId);
@@ -972,6 +981,8 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
     trayProjects,
     trayTheme,
     trayVoiceShortcut,
+    updateTrayState,
+    setBadge,
     workspaces,
   ]);
 
@@ -988,13 +999,14 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
   }, [badgeAndTray, setBadge]);
 
   useEffect(() => {
-    if (!updateTrayState) return;
-    const fingerprint = JSON.stringify(badgeAndTray.trayState);
+    if (!updateTrayState || !badgeAndTray.trayState) return;
+    const trayState = badgeAndTray.trayState;
+    const fingerprint = JSON.stringify(trayState);
     if (lastTrayFingerprintRef.current === fingerprint) return;
     const timer = setTimeout(() => {
       if (lastTrayFingerprintRef.current === fingerprint) return;
       lastTrayFingerprintRef.current = fingerprint;
-      void updateTrayState(badgeAndTray.trayState).catch(() => {});
+      void updateTrayState(trayState).catch(() => {});
     }, 150);
     return () => clearTimeout(timer);
   }, [badgeAndTray.trayState, updateTrayState]);

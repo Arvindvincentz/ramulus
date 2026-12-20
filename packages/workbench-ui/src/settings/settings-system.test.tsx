@@ -1136,13 +1136,16 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
       fireEvent.change(slider("图片不透明度"), { target: { value: "45" } });
       fireEvent.change(slider("图片模糊度"), { target: { value: "12" } });
       expect(margins()).toEqual(initialMargins);
-      expect(canvas()?.style.opacity).toBe("0.45");
-      expect(preview()?.style.opacity).toBe("0.45");
-      expect(canvas()?.style.getPropertyValue("--photo-blur")).toBe("12px");
-      expect(preview()?.style.getPropertyValue("--photo-blur")).toBe("3px");
+      await waitFor(() => {
+        expect(canvas()?.style.opacity).toBe("0.45");
+        expect(preview()?.style.opacity).toBe("0.45");
+        expect(canvas()?.style.getPropertyValue("--photo-blur")).toBe("12px");
+        expect(preview()?.style.getPropertyValue("--photo-blur")).toBe("3px");
+      });
       fireEvent.change(slider("透明度"), { target: { value: "0" } });
-      expect(canvas()).toBeNull();
+      await waitFor(() => expect(canvas()).toBeNull());
       fireEvent.change(slider("透明度"), { target: { value: "30" } });
+      await waitFor(() => expect(canvas()).not.toBeNull());
       fireEvent.click(within(choices).getByRole("button", { name: "系统桌面" }));
       expect(canvas()).toBeNull();
       fireEvent.click(photo);

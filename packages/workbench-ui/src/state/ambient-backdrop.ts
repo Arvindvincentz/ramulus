@@ -1,6 +1,7 @@
 // Device-local Ambient Backdrop presets & custom wallpaper storage (IndexedDB + memory fallback)
 // macOS blends the tint or photo over the live desktop without the opaque canvas.
 import { useSyncExternalStore } from "react";
+import { normalizeBackdropImage } from "./backdrop-image.ts";
 
 export const AMBIENT_BACKDROP_PRESETS = ["palette", "aurora", "dusk", "botanical", "linen", "custom", "none"] as const;
 
@@ -38,6 +39,14 @@ export const NATIVE_BACKDROP_META: readonly AmbientBackdropMeta[] = [
 ];
 
 export const MAX_WORKBENCH_BACKDROP_BYTES = 12 * 1024 * 1024;
+export const MAX_WORKBENCH_BACKDROP_EDGE = 4096;
+export const MAX_WORKBENCH_BACKDROP_PIXELS = 12_000_000;
+
+const WORKBENCH_BACKDROP_BUDGET = {
+  maxBytes: MAX_WORKBENCH_BACKDROP_BYTES,
+  maxEdge: MAX_WORKBENCH_BACKDROP_EDGE,
+  maxPixels: MAX_WORKBENCH_BACKDROP_PIXELS,
+} as const;
 
 export function isAmbientBackdropPreset(value: unknown): value is AmbientBackdropPreset {
   return typeof value === "string" && (AMBIENT_BACKDROP_PRESETS as readonly string[]).includes(value);
@@ -190,18 +199,20 @@ export async function saveWorkbenchCustomBackdrop(blob: Blob): Promise<boolean> 
   if (blob.size > MAX_WORKBENCH_BACKDROP_BYTES) {
     throw new Error("Backdrop image exceeds 12 MiB limit");
   }
-  if (!blob.type.startsWith("image/")) throw new Error("Invalid image type");
-  const url = URL.createObjectURL(blob);
+  const sourceUrl = URL.createObjectURL(blob);
+  let publishedUrl: string | null = null;
   try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const persisted = await writePhoto(blob);
+    const normalized = await normalizeBackdropImage(blob, WORKBENCH_BACKDROP_BUDGET, sourceUrl);
+    const url = normalized === blob ? sourceUrl : URL.createObjectURL(normalized);
+    publishedUrl = url;
+    if (normalized !== blob) URL.revokeObjectURL(sourceUrl);
+    const persisted = await writePhoto(normalized);
     if (persisted) announcePhotoChange();
-    publishPhoto(blob, url);
+    publishPhoto(normalized, url);
     return persisted;
   } catch (error) {
-    URL.revokeObjectURL(url);
+    if (publishedUrl && publishedUrl !== sourceUrl) URL.revokeObjectURL(publishedUrl);
+    URL.revokeObjectURL(sourceUrl);
     throw error;
   }
 }
@@ -222,8 +233,21 @@ export async function loadWorkbenchCustomBackdrop(): Promise<Blob | null> {
         }
       })
     : null;
-  // A completed save or removal takes precedence over an earlier read.
-  if (generation === readGeneration && memWallpaper === undefined) memWallpaper = loaded;
+  // A completed save or removal takes precedence over an earlier read. Normalize
+  // legacy blobs too, so old profiles do not bypass the current pixel budget.
+  if (generation === readGeneration && memWallpaper === undefined) {
+    if (!loaded) {
+      memWallpaper = null;
+    } else {
+      try {
+        const normalized = await normalizeBackdropImage(loaded, WORKBENCH_BACKDROP_BUDGET);
+        memWallpaper = normalized;
+        if (normalized !== loaded) void writePhoto(normalized).catch(() => {});
+      } catch {
+        memWallpaper = null;
+      }
+    }
+  }
   return memWallpaper ?? null;
 }
 
