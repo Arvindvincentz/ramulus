@@ -71,7 +71,6 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
   const [selectedWsId, setSelectedWsId] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<WsDetailTab>("agents");
   const [query, setQuery] = useState("");
-  const [grantBusyWsId, setGrantBusyWsId] = useState<string | null>(null);
   const displayWorktrees = useMemo(() => sidebarAgentWorktrees(agents, workspaces), [agents, workspaces]);
 
   const prevCompanionIdRef = useRef(companion.companionId);
