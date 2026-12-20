@@ -16,7 +16,7 @@ The [CI scripts](ci/) select PR/main checks (`plan.mjs`, including `tabletAudit`
 
 The [runner selector](ci/macos-runner.mjs) reads GitHub Actions history to choose an Apple silicon or Intel hosted runner for macOS checks in CI and Nightly.
 
-Use `pnpm verify:local` for daily work and `pnpm verify:budget` for shared slots. Preview `pnpm verify:remote plan`, prefer PR CI, use `run` for authorized development checks, then `status` and `collect` by ID. The `verify.ts` commands `verify:fast`, `verify:changed` and `verify` remain available for reproduction. See [verification](../docs/en/engineering/verification.md).
+Use `pnpm verify:local` for daily work and `pnpm verify:budget` for shared verification slots. `pnpm accept:env` and `pnpm accept:mobile boot|build` run outside those slots. Preview `pnpm verify:remote plan`, prefer PR CI, use `run` for authorized development checks, then `status` and `collect` by ID. The `verify.ts` commands `verify:fast`, `verify:changed` and `verify` remain available for reproduction. See [verification](../docs/en/engineering/verification.md).
 
 `computer-test.mjs` (`pnpm computer:test`) uses `cargo metadata` to run scoped Rust tests locally (`--changed` / `-p <crate>`) with `cargo check -p ramulus-computer` and automatically discovers all host-OS-compatible crates across the 15-crate `native/computer/` workspace in CI (`--ci`, preferring `cargo-nextest` with `native/computer/.config/nextest.toml`).
 

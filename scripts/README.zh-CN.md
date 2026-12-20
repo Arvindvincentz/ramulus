@@ -16,7 +16,7 @@
 
 [运行器选择脚本](ci/macos-runner.mjs)只读查询 GitHub Actions 的历史记录，为 CI 和 Nightly 的 macOS 检查选择 Apple 芯片或 Intel 托管运行器。
 
-日常运行 `pnpm verify:local`。用 `pnpm verify:budget` 查看共享名额。`pnpm verify:remote plan` 预览范围，`run` 请求授权的开发检查，`status` 和 `collect` 按编号查询并收集证据。优先复用 PR CI。`verify.ts` 的 `verify:fast`、`verify:changed` 和 `verify` 供本地复现。详见[验证指南](../docs/zh-CN/engineering/verification.md)。
+日常运行 `pnpm verify:local`。用 `pnpm verify:budget` 查看共享验证名额。`pnpm accept:env` 与 `pnpm accept:mobile boot|build` 不占用这套名额。`pnpm verify:remote plan` 预览范围，`run` 请求授权的开发检查，`status` 和 `collect` 按编号查询并收集证据。优先复用 PR CI。`verify.ts` 的 `verify:fast`、`verify:changed` 和 `verify` 供本地复现。详见[验证指南](../docs/zh-CN/engineering/verification.md)。
 
 `computer-test.mjs`（`pnpm computer:test`）基于 `cargo metadata` 在本地执行定向 Rust 测试（`--changed` / `-p <crate>`，并附带 `cargo check -p ramulus-computer`），在 CI（`--ci`）中自动发现全部 15 个工作区 crate 内与当前 OS 兼容的 crate 并优先通过 `cargo-nextest`（配合 `native/computer/.config/nextest.toml`）执行。
 
