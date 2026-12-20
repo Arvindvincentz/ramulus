@@ -189,6 +189,9 @@ export function useConversationItem(
         return undefined;
       }
       const hint = conversationChangeHint(conversation);
+      if (hint?.itemIds && !hint.itemIds.includes(itemId) && selectedRef.current.initialized) {
+        return selectedRef.current.item;
+      }
       if (hint?.itemId && hint.itemId !== itemId && selectedRef.current.initialized) {
         return selectedRef.current.item;
       }
@@ -218,6 +221,7 @@ function selectStreamingItem<T extends Item | undefined>(
     return live?.kind === item.kind ? (live as T) : item;
   };
   const hint = conversationChangeHint(conversation);
+  if (hint?.itemIds && !hint.itemIds.includes(item.id)) return item;
   if (hint?.itemId) {
     if (hint.itemId !== item.id) return item;
     if (hint.itemIndex !== undefined && hint.itemIndex >= 0) {

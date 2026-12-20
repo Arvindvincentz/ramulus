@@ -165,6 +165,8 @@ export interface ConversationChangeHint {
   turnId?: string;
   itemId?: string;
   itemIndex?: number;
+  /** Item IDs affected by a coalesced multi-item stream batch. */
+  itemIds?: readonly string[];
 }
 
 export interface ConversationState {
@@ -3397,7 +3399,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       let changedItemId: string | null = null;
       let changedTurnId: string | null = null;
       let changedIndex = -1;
-      let changedMultipleItems = false;
+      let changedItemIds: string[] | null = null;
       // Most streams update only the last few items. Extend the batch index backwards on demand.
       const idxById = deltas.length > 1 ? new Map<string, number>() : null;
       let unindexed = conv.items.length;
@@ -3426,7 +3428,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         if (updatedItem) {
           itemsCopy ??= conv.items.slice();
           itemsCopy[idx] = updatedItem;
-          if (changedItemId !== null && changedItemId !== d.itemId) changedMultipleItems = true;
+          if (changedItemId !== null && changedItemId !== d.itemId) {
+            changedItemIds ??= [changedItemId];
+            if (!changedItemIds.includes(d.itemId)) changedItemIds.push(d.itemId);
+          }
           if (changedItemId === null) {
             changedItemId = d.itemId;
             changedTurnId = item.turnId;
@@ -3438,8 +3443,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       if (itemsCopy) {
         nextConvs ??= { ...state.conversations };
         const nextConversation = retainConversationLayout({ ...conv, items: itemsCopy }, conv);
-        nextConvs[agentId] = changedMultipleItems
-          ? markConversationChange(nextConversation, { kind: "refresh" })
+        nextConvs[agentId] = changedItemIds
+          ? markConversationChange(nextConversation, { kind: "refresh", itemIds: changedItemIds })
           : markConversationChange(nextConversation, {
               kind: "stream",
               ...(changedItemId ? { itemId: changedItemId } : {}),

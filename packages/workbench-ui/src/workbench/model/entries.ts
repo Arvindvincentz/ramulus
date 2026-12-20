@@ -186,6 +186,7 @@ export interface BuildEntriesChangeHint {
   turnId?: string;
   itemId?: string;
   itemIndex?: number;
+  itemIds?: readonly string[];
 }
 
 export interface BuildEntriesOptions {
