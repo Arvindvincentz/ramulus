@@ -2983,7 +2983,7 @@
 .companion-market-kind {
   color: var(--brand-accent);
   font-size: var(--text-micro);
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
