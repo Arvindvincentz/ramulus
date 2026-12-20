@@ -403,11 +403,7 @@ function CompanionPinTile({
         className="companion-pin-tile"
         aria-current={active ? "page" : undefined}
         aria-label={[companion.name, t("companion.list.pinned"), statusText].filter(Boolean).join(" · ")}
-        aria-description={
-          [showHost ? hostName : null, companion.unreadCount > 0 ? t("shell.unread") : null]
-            .filter(Boolean)
-            .join(" · ") || undefined
-        }
+        aria-description={[showHost ? hostName : null].filter(Boolean).join(" · ") || undefined}
         onClick={() => open(companion)}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -427,7 +423,6 @@ function CompanionPinTile({
           <span className="companion-pin-corner-star" aria-hidden="true">
             <PinStarIcon filled size={10} />
           </span>
-          <CompanionBadge companion={companion} className="companion-pin-unread-badge" />
         </span>
 
         <span className="companion-pin-copy">
@@ -484,15 +479,8 @@ function PinnedPreview({
   hostName: string;
   showHost: boolean;
 }) {
-  const t = useT();
   const preview = usePreview(companion, hostName, true);
-  if (!preview && !showHost)
-    return (
-      <span className="companion-pin-start">
-        <Icon name="comment" cls="sm" />
-        {t("companion.inbox.start")}
-      </span>
-    );
+  if (!preview && !showHost) return null;
   return (
     <span className="companion-pin-sub" data-tone={preview?.tone}>
       {showHost && preview?.tone !== "draft" ? (

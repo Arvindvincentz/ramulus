@@ -51,6 +51,10 @@
   display: none;
 }
 
+.rbody .companion-files-pane > .companion-rctx {
+  margin: 4px 10px 4px;
+}
+
 .companion-crumb-host {
   flex: none;
 }
@@ -238,43 +242,6 @@
   flex: 0 0 102px;
 }
 
-/* A single favorite uses the row width. Keep the portrait grid for multiple pins and the phone inbox. */
-.sbb .companion-pin-item:only-child {
-  flex: 1;
-  min-width: 0;
-}
-
-.sbb .companion-pin-item:only-child .companion-pin-tile {
-  flex-direction: row;
-  gap: 12px;
-  padding: 6px 62px 6px 8px;
-  border-radius: var(--radius-control);
-  text-align: start;
-}
-
-.sbb .companion-pin-item:only-child .companion-pin-copy {
-  align-items: flex-start;
-  gap: 4px;
-}
-
-.sbb .companion-pin-item:only-child :is(.companion-pin-sub, .companion-pin-name, .companion-pin-status) {
-  max-width: 100%;
-}
-
-.sbb .companion-pin-item:only-child :is(.companion-pin-sub, .companion-pin-status) {
-  font-size: var(--text-caption);
-}
-
-.sbb .companion-pin-item:only-child .companion-pin-act {
-  top: calc(50% - 12px);
-  right: 8px;
-}
-
-.sbb .companion-pin-item:only-child .companion-pin-act.is-unpin {
-  left: auto;
-  right: 36px;
-}
-
 .sbb .companion-pin-shelf {
   padding-inline: 0;
 }
@@ -410,17 +377,6 @@
     opacity: 1;
     transform: scale(1) rotate(0deg);
   }
-}
-
-.companion-pin-unread-badge {
-  position: absolute;
-  top: -3px;
-  right: -5px;
-  border: 2px solid var(--chrome-dot-ring);
-}
-
-.companion-pin-tile[aria-current="page"] .companion-pin-unread-badge {
-  border-color: var(--chrome-dot-ring);
 }
 
 .companion-pin-copy {
