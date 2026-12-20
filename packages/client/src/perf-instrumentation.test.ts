@@ -15,7 +15,14 @@ describe("client performance instrumentation", () => {
     clientPerfEnd("store.publish", started, { count: 4, changed: 1, profile: "local" });
     expect(samples).toHaveLength(1);
     expect(samples[0]).toMatchObject({ stage: "store.publish", count: 4, changed: 1, profile: "local" });
-    expect(Object.keys(samples[0] as object).sort()).toEqual(["changed", "count", "durationMs", "profile", "stage"]);
+    expect(Object.keys(samples[0] as object).sort()).toEqual([
+      "changed",
+      "count",
+      "durationMs",
+      "flags",
+      "profile",
+      "stage",
+    ]);
   });
 
   it("honors a disabled sample rate", () => {

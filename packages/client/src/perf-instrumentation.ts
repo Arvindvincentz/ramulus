@@ -6,6 +6,8 @@
  * process-local so traces cannot accidentally leave the current Host scope.
  */
 
+import { type PerformanceFlags, resolvePerformanceFlags } from "@ramulus/core";
+
 export type ClientPerfStage = "hostClient.request" | "sse.decode" | "store.publish" | "hostDirectory.projection";
 
 export interface ClientPerfSample {
@@ -14,19 +16,23 @@ export interface ClientPerfSample {
   count?: number;
   changed?: number;
   profile?: string;
+  flags?: PerformanceFlags;
 }
 
 export type ClientPerfSink = (sample: ClientPerfSample) => void;
 
 let sink: ClientPerfSink | null = null;
 let sampleRate = 1;
+let flags: PerformanceFlags = resolvePerformanceFlags();
 
 export function configureClientPerfInstrumentation(options?: {
   sink?: ClientPerfSink | null;
   sampleRate?: number;
+  flags?: Partial<PerformanceFlags>;
 }): void {
   sink = options?.sink ?? null;
   sampleRate = Math.min(1, Math.max(0, options?.sampleRate ?? 1));
+  flags = resolvePerformanceFlags(options?.flags);
 }
 
 export function clientPerfStart(): number | null {
@@ -40,7 +46,7 @@ export function clientPerfEnd(
 ): void {
   if (startedAt === null || !sink) return;
   try {
-    sink({ stage, durationMs: Math.max(0, performance.now() - startedAt), ...metadata });
+    sink({ stage, durationMs: Math.max(0, performance.now() - startedAt), ...metadata, flags });
   } catch {
     // Instrumentation must never affect Host or UI state publication.
   }

@@ -39,7 +39,7 @@ status: active
 
 ## Phase 4 发布和回滚
 
-- [ ] [#T21] 为 projection index、frame batching、inactive pane derived work、markdown hot path 和 desktop local transport 增加独立 flags 与诊断字段。
+- [x] [#T21] 为 projection index、frame batching、inactive pane derived work、markdown hot path 和 desktop local transport 增加独立 flags 与诊断字段。
 - [ ] [#T22] 运行 scoped unit、package、Host integration、Electron acceptance、Web/H5 compatibility 和多窗口测试，明确未运行的 Mobile、live provider 或其他边界。
 - [x] [#T23] 审查缓存 scope、Token、grant、data epoch、command id、receipt、Host restart 和跨 Host 隔离，确认没有敏感数据进入 trace、cache key 或文档。
 - [ ] [#T24] 输出最终 acceptance report，包含测试 revision、场景、指标、截图或录屏、回滚方式、剩余风险和未解决的 profiling 假设。只有验收标准全部满足后才讨论默认开启。

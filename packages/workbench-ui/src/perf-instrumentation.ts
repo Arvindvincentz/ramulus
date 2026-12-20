@@ -1,3 +1,5 @@
+import { type PerformanceFlags, resolvePerformanceFlags } from "@ramulus/core";
+
 /** Opt-in Workbench hot-path samples. The default path performs no allocation. */
 
 export type WorkbenchPerfStage = "buildEntries" | "threadFoot" | "threadUnits" | "markdownRender" | "gpuFrame";
@@ -7,19 +9,23 @@ export interface WorkbenchPerfSample {
   durationMs: number;
   count?: number;
   changed?: number;
+  flags?: PerformanceFlags;
 }
 
 export type WorkbenchPerfSink = (sample: WorkbenchPerfSample) => void;
 
 let sink: WorkbenchPerfSink | null = null;
 let sampleRate = 1;
+let flags: PerformanceFlags = resolvePerformanceFlags();
 
 export function configureWorkbenchPerfInstrumentation(options?: {
   sink?: WorkbenchPerfSink | null;
   sampleRate?: number;
+  flags?: Partial<PerformanceFlags>;
 }): void {
   sink = options?.sink ?? null;
   sampleRate = Math.min(1, Math.max(0, options?.sampleRate ?? 1));
+  flags = resolvePerformanceFlags(options?.flags);
 }
 
 export function workbenchPerfStart(): number | null {
@@ -33,7 +39,7 @@ export function workbenchPerfEnd(
 ): void {
   if (startedAt === null || !sink) return;
   try {
-    sink({ stage, durationMs: Math.max(0, performance.now() - startedAt), ...metadata });
+    sink({ stage, durationMs: Math.max(0, performance.now() - startedAt), ...metadata, flags });
   } catch {
     // Instrumentation is observational and cannot break rendering.
   }
