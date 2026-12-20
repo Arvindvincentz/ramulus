@@ -1521,6 +1521,8 @@
 }
 .preview-sibling-spin {
   position: absolute;
+  inset-block-start: 50%;
+  margin-block-start: -5px;
   right: -2px;
   width: 10px;
   height: 10px;
