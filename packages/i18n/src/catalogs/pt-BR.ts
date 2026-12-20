@@ -10898,8 +10898,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "companion.cfg.composioConnectedApps":
     "{count, plural, one {# app vinculado} other {# apps vinculados}} via Composio",
   "companion.cfg.composioDisconnected": "Conecte Gmail, Agenda, Drive, Slack e mais de 1.000 apps para {companion}",
-  "companion.cfg.noCompanionCaps":
-    "Nenhum servidor MCP ou Skill vinculado a {companion} ainda. Instale pela Loja de Companions.",
+  "companion.cfg.noCompanionCaps": "Ainda não há servidores MCP ou Skills ativos instalados na Host Library.",
   "companion.cfg.noSharedCaps":
     "Nenhum servidor MCP ou Skill compartilhado pelo Host ainda. Instale pacotes compartilhados pela Loja de Companions.",
   "companion.cfg.disableCap": "Desativar",

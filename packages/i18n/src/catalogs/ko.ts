@@ -10616,8 +10616,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "companion.cfg.manageConnectors": "커넥터 관리",
   "companion.cfg.composioConnectedApps": "Composio를 통해 {count}개 앱 연결됨",
   "companion.cfg.composioDisconnected": "{companion}에 Gmail, 캘린더, Drive, Slack 등 1,000개 이상의 앱 연결하기",
-  "companion.cfg.noCompanionCaps":
-    "{companion}에 연결된 MCP 서버나 Skill이 아직 없습니다. Companion 마켓에서 설치해 보세요.",
+  "companion.cfg.noCompanionCaps": "Host Library에 활성화된 MCP 서버나 Skill이 아직 설치되지 않았습니다.",
   "companion.cfg.noSharedCaps":
     "Host 공유 MCP 서버나 Skill이 아직 없습니다. Companion 마켓에서 공유 팩을 설치해 보세요.",
   "companion.cfg.disableCap": "비활성화",

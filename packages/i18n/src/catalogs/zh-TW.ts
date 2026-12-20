@@ -10266,7 +10266,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "companion.cfg.manageConnectors": "管理連接器",
   "companion.cfg.composioConnectedApps": "已透過 Composio 連結 {count} 個應用程式",
   "companion.cfg.composioDisconnected": "為 {companion} 連接 Gmail、日曆、Drive、Slack 等 1,000+ 款應用程式",
-  "companion.cfg.noCompanionCaps": "{companion} 尚未綁定任何 MCP 伺服器或 Skill。請從 Companion 市集安裝。",
+  "companion.cfg.noCompanionCaps": "Host Library 尚未安裝任何啟用中的 MCP 伺服器或 Skill。",
   "companion.cfg.noSharedCaps": "尚無 Host 共用的 MCP 伺服器或 Skill。請從 Companion 市集安裝共用套件。",
   "companion.cfg.disableCap": "停用",
   "companion.panel.bentoMarketConnected": "{n} 項啟用中",

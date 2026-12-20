@@ -11065,8 +11065,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "{count, plural, one {# application associée} other {# applications associées}} via Composio",
   "companion.cfg.composioDisconnected":
     "Connectez Gmail, Agenda, Drive, Slack et plus de 1 000 applications pour {companion}",
-  "companion.cfg.noCompanionCaps":
-    "Aucun serveur MCP ni Skill lié à {companion} pour l’instant. Installez-en depuis le marché Companion.",
+  "companion.cfg.noCompanionCaps": "Aucun serveur MCP ni Skill actif n’est encore installé dans la Host Library.",
   "companion.cfg.noSharedCaps":
     "Aucun serveur MCP ni Skill partagé sur le Host pour l’instant. Installez des packs partagés depuis le marché Companion.",
   "companion.cfg.disableCap": "Désactiver",

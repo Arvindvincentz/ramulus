@@ -10743,8 +10743,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "{count, plural, one {# приложение} few {# приложения} many {# приложений} other {# приложения}} привязано через Composio",
   "companion.cfg.composioDisconnected":
     "Подключите Gmail, Календарь, Диск, Slack и ещё 1000+ приложений для {companion}",
-  "companion.cfg.noCompanionCaps":
-    "К {companion} пока не привязаны серверы MCP или Skill. Установите их из Companion Market.",
+  "companion.cfg.noCompanionCaps": "В Host Library пока нет активных серверов MCP или Skill.",
   "companion.cfg.noSharedCaps":
     "Общих серверов MCP или Skill на уровне Host пока нет. Установите общие наборы из Companion Market.",
   "companion.cfg.disableCap": "Отключить",

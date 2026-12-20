@@ -10791,7 +10791,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "companion.cfg.composioDisconnected":
     "{companion} 用に Gmail、カレンダー、Drive、Slack など 1,000 以上のアプリを接続",
   "companion.cfg.noCompanionCaps":
-    "{companion} に紐付けられた MCP サーバーや Skill はまだありません。Companion マーケットからインストールできます。",
+    "Host Library に有効な MCP サーバーや Skill はまだインストールされていません。",
   "companion.cfg.noSharedCaps":
     "Host 共有の MCP サーバーや Skill はまだありません。Companion マーケットから共有パックをインストールできます。",
   "companion.cfg.disableCap": "無効化",

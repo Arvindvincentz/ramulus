@@ -11013,8 +11013,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "companion.cfg.manageConnectors": "Konnektoren verwalten",
   "companion.cfg.composioConnectedApps": "{count, plural, one {# App} other {# Apps}} über Composio verknüpft",
   "companion.cfg.composioDisconnected": "Verbinde Gmail, Kalender, Drive, Slack & 1.000+ Apps für {companion}",
-  "companion.cfg.noCompanionCaps":
-    "Noch keine MCP-Server oder Skills an {companion} gebunden. Über den Companion-Markt installieren.",
+  "companion.cfg.noCompanionCaps": "In der Host Library sind noch keine aktiven MCP-Server oder Skills installiert.",
   "companion.cfg.noSharedCaps":
     "Noch keine über den Host geteilten MCP-Server oder Skills. Installiere geteilte Pakete über den Companion-Markt.",
   "companion.cfg.disableCap": "Deaktivieren",
