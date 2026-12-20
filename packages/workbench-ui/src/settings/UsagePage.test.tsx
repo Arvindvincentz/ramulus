@@ -225,7 +225,7 @@ describe("UsagePage", () => {
     const pastTs = Date.now() - 2 * 86_400_000;
     const client: HostClient = {
       ...fixture,
-      getUsageSummary: async () => ({
+      getUsageSummary: async (_query, _signal) => ({
         ...base,
         quotas: [
           {
@@ -272,6 +272,53 @@ describe("UsagePage", () => {
       expect(screen.getByText("已重置")).toBeTruthy();
       expect(screen.queryByText("即将重置")).toBeNull();
       expect(screen.queryByText("已触达限额")).toBeNull();
+    } finally {
+      view.dispose();
+      fixture.dispose();
+    }
+  });
+
+  it("keeps detailed quota errors readable inside the account card", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const base = await fixture.getUsageSummary!("30d");
+    const detail = "Unknown: Devin's model list couldn't be read (provider returned an invalid response)";
+    const client: HostClient = {
+      ...fixture,
+      getUsageSummary: async () => ({
+        ...base,
+        quotas: [
+          {
+            id: "error:devin",
+            executor: "devin",
+            executorLabel: "Devin",
+            accountLabel: null,
+            email: null,
+            orgOrWorkspace: null,
+            provider: null,
+            authKind: "unknown",
+            plan: null,
+            profileId: null,
+            profileName: null,
+            gatewayLabel: null,
+            isActive: true,
+            status: "error",
+            statusDetail: detail,
+            ordinaryUsageAllowed: null,
+            spendControlReached: null,
+            resetCreditsAvailable: null,
+            balanceDisplay: null,
+            windows: [],
+            source: "live_probe",
+            stale: false,
+            updatedAt: null,
+          },
+        ],
+      }),
+    };
+    const view = renderUsagePage(client);
+    try {
+      expect(await screen.findByText(detail)).toBeTruthy();
+      expect(view.container.querySelector(".usage-quota-note.has-detail")).not.toBeNull();
     } finally {
       view.dispose();
       fixture.dispose();

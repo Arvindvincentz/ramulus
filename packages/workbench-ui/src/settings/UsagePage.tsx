@@ -506,6 +506,7 @@ export function UsagePage({
           q.windows.length > 0 ||
           Boolean(q.balanceDisplay) ||
           q.resetCreditsAvailable != null ||
+          q.status === "error" ||
           q.status === "expired" ||
           q.status === "rate_limited",
       )

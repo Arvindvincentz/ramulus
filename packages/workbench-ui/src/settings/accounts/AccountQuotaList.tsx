@@ -263,7 +263,10 @@ function AccountQuotaCard({
           <strong className="num">{q.balanceDisplay}</strong>
         </div>
       ) : (
-        <p className={`usage-quota-note${attention ? " is-warn" : " dim"}`} title={q.statusDetail ?? undefined}>
+        <p
+          className={`usage-quota-note${attention ? " is-warn" : " dim"}${q.statusDetail ? " has-detail" : ""}`}
+          title={q.statusDetail ?? undefined}
+        >
           {noWindowNote(q)}
         </p>
       )}

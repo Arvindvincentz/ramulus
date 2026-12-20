@@ -4196,14 +4196,17 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(288px, 1fr));
   gap: 10px;
+  align-items: start;
+  grid-auto-rows: max-content;
   padding: 12px;
 }
 .usage-quota-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 13px 14px;
-  border-radius: var(--radius-nav);
+  align-self: start;
+  padding: 14px 15px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--hairline, var(--border));
   background: color-mix(in oklab, var(--text) 2%, var(--surface));
   min-width: 0;
@@ -4326,6 +4329,16 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.usage-quota-note.has-detail {
+  display: block;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in oklab, var(--text) 7%, var(--border));
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--text) 4%, var(--inset));
+  overflow-wrap: anywhere;
+  overflow: visible;
+  -webkit-line-clamp: unset;
 }
 .usage-quota-note.is-warn {
   color: var(--status-attention);
@@ -4948,6 +4961,18 @@
   }
   .usage-budget-right {
     align-items: flex-start;
+  }
+}
+@container settings (max-width: 420px) {
+  .usage-quota-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .usage-quota-head > .set-status {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .usage-quota-identity {
+    grid-column: 2;
   }
 }
 @container settings (max-width: 600px) {
