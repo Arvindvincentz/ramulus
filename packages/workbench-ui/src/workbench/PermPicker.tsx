@@ -55,11 +55,13 @@ export function PermissionModeCards({
   value,
   label,
   disabled = false,
+  supportedModes,
   onSelect,
 }: {
   value: PermissionMode;
   label: string;
   disabled?: boolean;
+  supportedModes?: readonly PermissionMode[] | undefined;
   onSelect: (mode: PermissionMode) => void;
 }) {
   const t = useT();
@@ -70,10 +72,14 @@ export function PermissionModeCards({
           key={mode}
           mode="radio"
           compact
-          disabled={disabled}
+          disabled={disabled || (supportedModes !== undefined && !supportedModes.includes(mode))}
           icon={PERM_ICON[mode]}
           title={t(`perm.${mode}`)}
-          description={t(`perm.${mode}.desc`)}
+          description={
+            supportedModes !== undefined && !supportedModes.includes(mode)
+              ? t("composer.perm.unsupported")
+              : t(`perm.${mode}.desc`)
+          }
           badge={mode === "full" ? t("set.perm.elevatedBadge") : undefined}
           selected={value === mode}
           onSelect={() => {

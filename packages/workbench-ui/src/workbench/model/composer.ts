@@ -2,6 +2,7 @@
 // a control the Agent cannot express is disabled with the reason (docs/en/architecture/native-capabilities.md).
 import {
   type ExecutorInfo,
+  effectivePermissionMode,
   type ModelOption,
   type PermissionMode,
   permissionModeAvailable,
@@ -121,13 +122,6 @@ export function busySendMode(pref: "queue" | "steer", exec: ExecutorInfo | undef
   return pref === "steer" && exec?.capabilities.steer ? "steer" : "queue";
 }
 
-const PERMISSION_FALLBACK_ORDER: Record<PermissionMode, readonly PermissionMode[]> = {
-  "read-only": ["read-only", "ask", "auto", "full"],
-  full: ["full", "auto", "ask", "read-only"],
-  auto: ["auto", "ask", "read-only", "full"],
-  ask: ["ask", "read-only", "auto", "full"],
-};
-
 /**
  * Resolves the closest permission mode the executor supports natively.
  * Steps down monotonically (`full -> auto -> ask`, `auto -> ask`) so fallback never silently
@@ -135,8 +129,7 @@ const PERMISSION_FALLBACK_ORDER: Record<PermissionMode, readonly PermissionMode[
  */
 export function effectivePermission(exec: ExecutorInfo | undefined, wanted: PermissionMode): PermissionMode {
   if (!exec) return wanted;
-  if (permissionModeAvailable(exec.capabilities, wanted)) return wanted;
-  return PERMISSION_FALLBACK_ORDER[wanted].find((m) => permissionModeAvailable(exec.capabilities, m)) ?? wanted;
+  return effectivePermissionMode(exec.capabilities, wanted);
 }
 
 /** Whether this model's effort catalog is already known (pre-warmed, static, or explicitly verified empty). */

@@ -212,6 +212,16 @@ describe("Companion Mode Ramulbot parity UI utilities", () => {
     expect(companionStreamCss).toContain("@container pane (max-width: 540px)");
   });
 
+  it("keeps the Companion file sub-tabs balanced when only Files and Artifacts are present", () => {
+    const companionPanelCss = readFileSync(resolve(import.meta.dirname, "companion-panel.css"), "utf8");
+    expect(companionPanelCss).toMatch(
+      /\.companion-panel-subtabs-seg\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/,
+    );
+    expect(companionPanelCss).not.toMatch(
+      /\.companion-panel-subtabs-seg\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/,
+    );
+  });
+
   it("anchors empty-stage pat feedback to the portrait center instead of the bubble's static flex position", () => {
     const companionShellCss = readFileSync(resolve(import.meta.dirname, "companion-shell.css"), "utf8");
     const bubbleRule =

@@ -593,8 +593,31 @@ export function getWorkspaceArchiveBlocker(
   return null;
 }
 
-export function permissionModeAvailable(caps: AgentCapabilities, mode: PermissionMode): boolean {
+export function permissionModeAvailable(
+  caps: Pick<AgentCapabilities, "permissionModes">,
+  mode: PermissionMode,
+): boolean {
   return caps.permissionModes.includes(mode);
+}
+
+const PERMISSION_FALLBACK_ORDER: Record<PermissionMode, readonly PermissionMode[]> = {
+  "read-only": ["read-only", "ask", "auto", "full"],
+  full: ["full", "auto", "ask", "read-only"],
+  auto: ["auto", "ask", "read-only", "full"],
+  ask: ["ask", "read-only", "auto", "full"],
+};
+
+/**
+ * Resolves the closest permission mode an executor can express without silently
+ * escalating a requested restriction. The Host uses this before launching a
+ * native session, and clients use it to show the mode that will actually run.
+ */
+export function effectivePermissionMode(
+  caps: Pick<AgentCapabilities, "permissionModes">,
+  wanted: PermissionMode,
+): PermissionMode {
+  if (permissionModeAvailable(caps, wanted)) return wanted;
+  return PERMISSION_FALLBACK_ORDER[wanted].find((mode) => permissionModeAvailable(caps, mode)) ?? wanted;
 }
 
 /** Derive a Workspace display name from its directory. */
