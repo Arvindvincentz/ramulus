@@ -243,7 +243,7 @@ export interface HostDirectory {
   setMode(key: string, mode: RouteKind | "auto"): Promise<void>;
   setNatTraversal?(key: string, enabled: boolean): Promise<void>;
   /** Triggers an immediate Direct P2P upgrade retry on a Relay-connected Host. */
-  retryDirect?(key: string): void;
+  retryDirect?(key: string): Promise<void>;
   /** Marks which Host keys currently have visible foreground tabs; idle sibling Hosts pause DirectPath punches after 60s. */
   setActiveHostKeys?(keys: readonly string[]): void;
   /** Hints which Host key should occupy slot #0 during cold-boot/resume staggering (e.g. saved active tab's Host). */
@@ -3808,9 +3808,10 @@ export function createHostDirectoryStore(
         publish();
       });
     },
-    retryDirect(key) {
+    async retryDirect(key) {
       const entry = entries.get(key);
-      entry?.transport?.retryDirect?.();
+      await entry?.transport?.retryDirect?.();
+      publish();
     },
     setActiveHostKeys(keys) {
       activeHostKeys = new Set(keys);

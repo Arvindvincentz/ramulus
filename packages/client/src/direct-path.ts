@@ -498,6 +498,7 @@ interface DirectLink {
 export function createDirectPath(options: Options) {
   let active: DirectLink | null = null;
   let attempt: AbortController | undefined;
+  let connectingPromise: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   let attemptCount = 0;
@@ -605,7 +606,7 @@ export function createDirectPath(options: Options) {
     if (!closed && (handoff || retry)) options.changed(handoff);
   }
 
-  async function connect() {
+  async function connectOnce() {
     if (paused || closed || attempt) return;
     const owner = new AbortController();
     attempt = owner;
@@ -683,6 +684,27 @@ export function createDirectPath(options: Options) {
       signal.removeEventListener("abort", clearDeadline);
       clearDeadline();
     }
+  }
+
+  /**
+   * Starts one direct negotiation and exposes the in-flight promise to callers
+   * such as the inline "Retry direct" action. Scheduled background attempts keep
+   * using the same single-flight promise, so a manual retry never creates two
+   * simultaneous ICE handshakes.
+   */
+  function connect(): Promise<void> {
+    if (connectingPromise) return connectingPromise;
+    const run = connectOnce();
+    connectingPromise = run;
+    void run.then(
+      () => {
+        if (connectingPromise === run) connectingPromise = null;
+      },
+      () => {
+        if (connectingPromise === run) connectingPromise = null;
+      },
+    );
+    return run;
   }
 
   async function check(link: DirectLink, busy = false) {
@@ -841,16 +863,17 @@ export function createDirectPath(options: Options) {
     fail(link: DirectLink) {
       if (link === active) disconnect("failure", "nat_blocked");
     },
-    retry() {
-      if (closed) return;
+    retry(): Promise<void> {
+      if (closed) return Promise.resolve();
       failures = 0;
       retryAt = 0;
-      if (paused) return;
+      if (paused) return Promise.resolve();
       if (active) {
-        void check(active, true);
-      } else if (!attempt) {
-        schedule(0);
+        return check(active, true);
       }
+      clearTimeout(timer);
+      timer = undefined;
+      return connect();
     },
     close() {
       closed = true;
