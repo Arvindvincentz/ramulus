@@ -189,6 +189,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(doc).toContain(".rm-glass{");
     expect(doc).toContain(".rm-glass-pill{");
     expect(doc).toContain(".rm-glass-sheet{");
+    expect(doc).toContain(".rm-media-stage:focus:not(:focus-visible){box-shadow:none;}");
+    expect(doc).toContain("inset 0 -2px 0 color-mix(in oklab,var(--focus) 72%,transparent)");
+    expect(doc).toContain(".rm-media-hud-btn:focus:not(:focus-visible){outline:none;box-shadow:none;}");
     expect(doc).toContain("global.ramulus");
     expect(doc).toContain("ramulus:theme");
     expect(doc).toContain("renderIconSvg");
@@ -420,12 +423,17 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       });
 
       // Toggle Source view and back to Preview
+      const initialFrame = view.container.querySelector("iframe.genui-frame");
+      expect(initialFrame).not.toBeNull();
       const sourceBtn = screen.getByRole("button", { name: "查看源码" });
       fireEvent.click(sourceBtn);
       expect(view.container.querySelector(".genui-source-wrap")).not.toBeNull();
+      expect(view.container.querySelector("iframe.genui-frame")).toBe(initialFrame);
+      expect(view.container.querySelector(".genui-source-surface.is-active")).not.toBeNull();
       const previewBtn = screen.getByRole("button", { name: "返回视图" });
       fireEvent.click(previewBtn);
-      expect(view.container.querySelector("iframe.genui-frame")).not.toBeNull();
+      expect(view.container.querySelector("iframe.genui-frame")).toBe(initialFrame);
+      expect(view.container.querySelector(".genui-preview-surface.is-active")).not.toBeNull();
 
       // Open Fullscreen Studio Modal and close via Escape
       fireEvent.click(screen.getByRole("button", { name: "全屏查看" }));

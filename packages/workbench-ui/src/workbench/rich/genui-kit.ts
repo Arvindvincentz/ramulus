@@ -1589,9 +1589,10 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-stage.is-empty{
   display:grid;place-items:center;min-height:160px;background:color-mix(in oklab,var(--inset) 85%,var(--surface));
 }
-.rm-media-stage:focus-visible{box-shadow:0 0 0 2px color-mix(in oklab,var(--focus) 55%,transparent);}
+.rm-media-stage:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in oklab,var(--focus) 55%,transparent);}
+.rm-media-stage:focus:not(:focus-visible){box-shadow:none;}
 .rm-media-stage > video{
-  display:block;width:100%;max-height:var(--rm-media-max-height,480px);background:#111214;object-fit:contain;cursor:pointer;
+  display:block;width:100%;max-height:var(--rm-media-max-height,480px);background:#111214;object-fit:contain;cursor:pointer;outline:none;
 }
 .rm-media-card .rm-media-stage{border:0;background:transparent;overflow:visible;}
 .rm-media-card .rm-media-stage.is-empty + .rm-media-bar .rm-media-ctrls{display:none;}
@@ -1618,7 +1619,8 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-hud.is-playing .rm-media-scrub:not(:hover,:focus-visible,.is-scrubbing) .rm-media-scrub-thumb{
   transform:translate(-50%,-50%) scale(0);transition-delay:var(--motion-surface);
 }
-.rm-media-hud .rm-media-scrub:focus-visible{box-shadow:var(--focus-glow);border-radius:var(--radius-pill);}
+.rm-media-hud .rm-media-scrub:focus-visible{box-shadow:inset 0 -2px 0 color-mix(in oklab,var(--focus) 72%,transparent);border-radius:var(--radius-pill);}
+.rm-media-hud .rm-media-scrub:focus:not(:focus-visible){box-shadow:none;}
 .rm-media-scrub{
   position:relative;height:18px;display:flex;align-items:center;cursor:pointer;
   touch-action:none;user-select:none;outline:none;flex:1 1 auto;min-width:60px;
@@ -1663,7 +1665,8 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-hud-btn[hidden]{display:none;}
 .rm-media-hud-btn:active{transform:scale(var(--press-scale-icon));}
 .rm-media-hud-btn.is-prev svg{transform:rotate(180deg);}
-.rm-media-hud-btn:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in oklab,var(--focus) 65%,transparent);}
+.rm-media-hud-btn:focus-visible{outline:none;box-shadow:inset 0 0 0 2px color-mix(in oklab,var(--focus) 65%,transparent);}
+.rm-media-hud-btn:focus:not(:focus-visible){outline:none;box-shadow:none;}
 .rm-media-time{
   margin-left:4px;font-size:11px;font-weight:500;font-variant-numeric:tabular-nums;
   color:var(--secondary);white-space:nowrap;
