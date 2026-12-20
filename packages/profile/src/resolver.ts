@@ -474,7 +474,7 @@ function scenarioGuidanceLine(
       const hasComputer = capabilities.hasBuiltin("ramulus-computer");
       const target = bound ? `Stay on live session \`${bound}\`` : "Use the active live session";
       const handoff = hasComputer ? " Hand off long/unattended tasks to `ramulus-computer`." : "";
-      return `- Computer Live: ${target} with \`ramulus-computer-live\`. Respect session permissions (\`guide\` only annotates, \`act\` allows requested actions). Yield immediately on \`physical_preempt\`/\`stale_frame_nack\`.${handoff}`;
+      return `- Computer Live: ${target} with \`ramulus-computer-live\`. Move from partial speech and fresh frames when intent is clear, ask only for ambiguity or risk, and respect session permissions (\`guide\` only annotates, \`act\` allows requested actions). Yield immediately on \`physical_preempt\`/\`stale_frame_nack\`.${handoff}`;
     }
     case "companion": {
       const companionSkill = companionRole ? COMPANION_SKILL_BY_ROLE[companionRole] : "ramulus-companion-*";
