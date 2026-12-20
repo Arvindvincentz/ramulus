@@ -36,7 +36,7 @@ import { formatUserError } from "../errors.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
 import { runCommand, useConversation, useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
-import { ExecMark, Icon, ProviderLogo } from "../icons.tsx";
+import { Icon, ProviderLogo } from "../icons.tsx";
 import { agentCopyItems } from "../model/entity-copy.ts";
 import { permissionHostKey, rememberHostPermission } from "../model/host-permission-settings.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
@@ -3707,7 +3707,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     };
   }, [agent?.nativeSessions, conv?.turns]);
   const revertExecutor = agent?.pendingExecutorSwitch?.fromExecutor ?? null;
-  const [stagedSwitchBusy, setStagedSwitchBusy] = useState<"skip" | "revert" | null>(null);
   const hostStore = useHostStore();
   const library = useVisibleHostTree((s) => s.library);
   const librarySettings = useVisibleHostTree((s) => s.librarySettings);
@@ -5550,134 +5549,47 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           </div>
         </section>
       ) : (
-        <>
-          {agent.pendingExecutorSwitch ? (
-            <div className="conv-staged-switch" role="status" aria-live="polite">
-              <div className="conv-staged-switch-pill">
-                <span className="conv-staged-switch-route">
-                  <ExecMark executor={agent.pendingExecutorSwitch.fromExecutor} />
-                  <Icon name="arrowR" cls="xs" />
-                  <ExecMark executor={agent.executor} />
-                  <strong className="ell">
-                    {t("ctx.switch.title", {
-                      to:
-                        api.host.getState().executors.find((e) => e.id === agent.executor)?.name ??
-                        unscopeIdentifier(agent.executor),
-                    })}
-                  </strong>
-                </span>
-                <span className="conv-staged-switch-tag">
-                  {agent.pendingExecutorSwitch.skipContext
-                    ? t("ctx.switch.pendingSkip")
-                    : agent.pendingExecutorSwitch.resumeTargetRef &&
-                        agent.pendingExecutorSwitch.deltaFromTurnIndex == null
-                      ? t("ctx.switch.pendingResumeExact")
-                      : t("ctx.switch.pending")}
-                </span>
-                <span className="conv-staged-switch-acts">
-                  {!(
-                    agent.pendingExecutorSwitch.resumeTargetRef &&
-                    agent.pendingExecutorSwitch.deltaFromTurnIndex == null
-                  ) ? (
-                    <button
-                      type="button"
-                      className="btn xs ghost"
-                      disabled={stagedSwitchBusy !== null || !live}
-                      onClick={() => {
-                        const staged = agent.pendingExecutorSwitch;
-                        if (!staged || stagedSwitchBusy !== null) return;
-                        setStagedSwitchBusy("skip");
-                        void runCommand(api.host, "agent.carriedContext.update", {
-                          agentId: agent.id,
-                          itemId: staged.itemId,
-                          skipContext: !staged.skipContext,
-                        })
-                          .then((res) => {
-                            if (res.error) api.overlays.toast(res.error, { kind: "err" });
-                          })
-                          .finally(() => setStagedSwitchBusy(null));
-                      }}
-                    >
-                      {stagedSwitchBusy === "skip" ? <span className="spin" /> : null}
-                      <span>
-                        {agent.pendingExecutorSwitch.skipContext
-                          ? t("ctx.switch.includeContext")
-                          : t("ctx.switch.skipContext")}
-                      </span>
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn xs ghost"
-                    disabled={stagedSwitchBusy !== null || !live}
-                    onClick={() => {
-                      const staged = agent.pendingExecutorSwitch;
-                      if (!staged || stagedSwitchBusy !== null) return;
-                      setStagedSwitchBusy("revert");
-                      const originName =
-                        api.host.getState().executors.find((e) => e.id === staged.fromExecutor)?.name ??
-                        unscopeIdentifier(staged.fromExecutor);
-                      void runCommand(api.host, "agent.switchExecutor", {
-                        agentId: agent.id,
-                        revert: true,
-                      })
-                        .then((res) => {
-                          if (res.error) api.overlays.toast(res.error, { kind: "err" });
-                          else
-                            api.overlays.toast(t("composer.exec.revertedToast", { name: originName }), { kind: "ok" });
-                        })
-                        .finally(() => setStagedSwitchBusy(null));
-                    }}
-                  >
-                    {stagedSwitchBusy === "revert" ? <span className="spin" /> : <Icon name="reset" cls="xs" />}
-                    <span>{t("ctx.switch.revert")}</span>
-                  </button>
-                </span>
-              </div>
-            </div>
-          ) : null}
-          <Composer
-            target={target}
-            paneId={paneId}
-            agentId={agent.id}
-            workspaceId={agent.workspaceId}
-            fixedExecutor={canSwitchExecutor ? null : agent.executor}
-            fixedExecutorReason={canSwitchExecutor ? undefined : fixedExecutorReason}
-            resumableExecutors={resumableExecutors}
-            resumableSessionDeltas={resumableSessionDeltas}
-            revertExecutor={revertExecutor}
-            current={composerCurrent}
-            orch={composerOrch}
-            builtinSkills={composerBuiltinSkills}
-            contextUsage={agent.lastContextUsage ?? null}
-            isolatedProfileName={isolatedProfileName}
-            onCompact={onCompact}
-            nativeGoal={agent.nativeGoal ?? null}
-            nativeId={agent.nativeRef?.nativeId ?? null}
-            onReview={onReview}
-            onFork={onFork}
-            onWorktreeTransfer={onWorktreeTransfer}
-            onResetSession={onResetSession}
-            onRename={onRename}
-            running={running}
-            usage={agent.usage ?? null}
-            historyPrompts={historyPrompts}
-            questions={composerQuestions}
-            pendingApprovals={pendingApprovalCount}
-            followUps={followUpsNode}
-            plan={activePlan}
-            onRetryOutbox={onRetryOutbox}
-            autoResumeBar={autoResumeBar}
-            blocked={blocked}
-            prepareSend={prepareSend}
-            onSent={onSent}
-            {...(canStop && { onStop: stop })}
-            onConfigure={onConfigure}
-            onSwitchExecutor={isPreSendSwitch ? undefined : onSwitchExecutor}
-            onAnswer={onAnswer}
-            onEditorFocus={onComposerFocus}
-          />
-        </>
+        <Composer
+          target={target}
+          paneId={paneId}
+          agentId={agent.id}
+          workspaceId={agent.workspaceId}
+          fixedExecutor={canSwitchExecutor ? null : agent.executor}
+          fixedExecutorReason={canSwitchExecutor ? undefined : fixedExecutorReason}
+          resumableExecutors={resumableExecutors}
+          resumableSessionDeltas={resumableSessionDeltas}
+          revertExecutor={revertExecutor}
+          current={composerCurrent}
+          orch={composerOrch}
+          builtinSkills={composerBuiltinSkills}
+          contextUsage={agent.lastContextUsage ?? null}
+          isolatedProfileName={isolatedProfileName}
+          onCompact={onCompact}
+          nativeGoal={agent.nativeGoal ?? null}
+          nativeId={agent.nativeRef?.nativeId ?? null}
+          onReview={onReview}
+          onFork={onFork}
+          onWorktreeTransfer={onWorktreeTransfer}
+          onResetSession={onResetSession}
+          onRename={onRename}
+          running={running}
+          usage={agent.usage ?? null}
+          historyPrompts={historyPrompts}
+          questions={composerQuestions}
+          pendingApprovals={pendingApprovalCount}
+          followUps={followUpsNode}
+          plan={activePlan}
+          onRetryOutbox={onRetryOutbox}
+          autoResumeBar={autoResumeBar}
+          blocked={blocked}
+          prepareSend={prepareSend}
+          onSent={onSent}
+          {...(canStop && { onStop: stop })}
+          onConfigure={onConfigure}
+          onSwitchExecutor={isPreSendSwitch ? undefined : onSwitchExecutor}
+          onAnswer={onAnswer}
+          onEditorFocus={onComposerFocus}
+        />
       )}
     </div>
   );
