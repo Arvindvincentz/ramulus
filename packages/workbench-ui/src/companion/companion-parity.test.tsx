@@ -191,12 +191,17 @@ describe("Companion Mode Ramulbot parity UI utilities", () => {
     // 3. Companion composer always defaults to capsule form across Desktop, Tablet, and Mobile (pure-GPU FLIP bloom/fold)
     expect(companionComposerTsx).toContain('data-companion-capsule={companionCapsuleEnabled ? "true" : undefined}');
     expect(companionComposerTsx).toContain("alwaysCompact: true");
+    expect(companionComposerTsx).toContain("expandOnFocus: false");
+    expect(companionComposerTsx).toContain("overflowTarget.scrollWidth > overflowTarget.clientWidth + 1");
     expect(companionStreamCss).toContain(
       '.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])',
     );
     expect(companionStreamCss).toContain("border-radius: var(--radius-pill);");
     expect(companionStreamCss).toContain("--companion-col-width: var(--reading-width, 780px);");
     expect(companionStreamCss).toContain('.companion-talk-stage[data-empty="true"]');
+    expect(companionStreamCss).toMatch(
+      /\.composer\.companion-composer\[data-companion-capsule="true"\]:not\(\[data-companion-expanded="true"\]\)\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*var\(--companion-capsule-max-w\);/,
+    );
     expect(companionCapsuleMotionTs).toContain("translate3d(");
     expect(companionCapsuleMotionTs).not.toContain("borderRadius:");
 

@@ -67,6 +67,8 @@ function measureCapsule(box: HTMLElement): CapsuleSnapshot | null {
 export interface UseCompanionCapsuleMotionOptions {
   /** Active on Desktop & Tablet (Mobile keeps `useCompactComposer({ alwaysCompact: true })` + native IME choreography). */
   enabled: boolean;
+  /** Expand from focus. Companion keeps this false and expands when its single-line content overflows. */
+  expandOnFocus?: boolean | undefined;
   /** True only when explicit user-attached materials, quote, error, voice, drag, trigger, or tall mode require expanded UI. */
   forceExpanded: boolean;
   /** Reset engagement back to the resting capsule whenever this key changes (e.g. switching Companions). */
@@ -77,7 +79,7 @@ export interface UseCompanionCapsuleMotionOptions {
 
 export function useCompanionCapsuleMotion(
   boxRef: RefObject<HTMLDivElement | null>,
-  { enabled, forceExpanded, resetKey, onExpand }: UseCompanionCapsuleMotionOptions,
+  { enabled, expandOnFocus = true, forceExpanded, resetKey, onExpand }: UseCompanionCapsuleMotionOptions,
 ): { expanded: boolean } {
   const [engaged, setEngaged] = useState(false);
   const expanded = !enabled || forceExpanded || engaged;
@@ -165,6 +167,10 @@ export function useCompanionCapsuleMotion(
       if (!expandedRef.current && target?.closest(REST_IDLE_TRIGGERS)) {
         return;
       }
+      if (!expandOnFocus) {
+        scheduleReconcile();
+        return;
+      }
       clearBlurTimer();
       deferredCollapse = false;
       setNextEngaged(true);
@@ -175,14 +181,14 @@ export function useCompanionCapsuleMotion(
       const active = document.activeElement;
       const focusInside = Boolean(active && composer.contains(active));
       const openOverlay = Boolean(composer.querySelector('[aria-expanded="true"]'));
+      const next = openOverlay || (expandOnFocus && focusInside);
       if (!expandedRef.current) {
         deferredCollapse = false;
-        if (focusInside && !(active instanceof Element && active.closest(REST_IDLE_TRIGGERS))) {
+        if (next && !(active instanceof Element && active.closest(REST_IDLE_TRIGGERS))) {
           setNextEngaged(true);
         }
         return;
       }
-      const next = focusInside || openOverlay;
       if (!next) {
         if (isKeyboardAnimating()) {
           deferredCollapse = true;
@@ -272,7 +278,7 @@ export function useCompanionCapsuleMotion(
       animationsRef.current = [];
       cleanupMorphLayers();
     };
-  }, [boxRef, enabled]);
+  }, [boxRef, enabled, expandOnFocus]);
 
   // Run post-commit pure-GPU FLIP choreography whenever `expanded` flips between resting capsule and full composer.
   useLayoutEffect(() => {
