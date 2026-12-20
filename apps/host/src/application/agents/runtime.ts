@@ -1858,7 +1858,7 @@ export class AgentRuntime {
       (run.sessionPermissionMode !== null && run.sessionPermissionMode !== agent.permissionMode) ||
       run.modelSelection.model !== agent.model ||
       run.modelSelection.effort !== agent.effort ||
-      run.modelSelection.serviceTier !== (agent.serviceTier ?? null) ||
+      (run.modelSelection.serviceTier ?? null) !== (agent.serviceTier ?? null) ||
       run.modelSelection.fast !== agent.fast ||
       run.hooks.some((hook) => !this.hookEnabled(agent, hook))
     );
