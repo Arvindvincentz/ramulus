@@ -526,7 +526,7 @@ export class AgentRuntime {
         sessionAuthFingerprint: null,
         sessionAdoptionFingerprint: null,
         hooks: [],
-        modelSelection: { model: null, effort: null, serviceTier: null },
+        modelSelection: { model: null, effort: null },
         sessionPermissionMode: null,
         pendingPermissionMode: null,
         permissionModeDirty: false,
@@ -2256,7 +2256,7 @@ export class AgentRuntime {
         const selection: ModelSelection = {
           model: agent.model,
           effort: agent.effort,
-          serviceTier: agent.serviceTier ?? null,
+          ...(agent.serviceTier ? { serviceTier: agent.serviceTier } : {}),
           fast: agent.fast,
         };
         const hooksCurrent = r.hooks.every((hook) => this.hookEnabled(agent, hook));
@@ -2529,7 +2529,7 @@ export class AgentRuntime {
       r.modelSelection = {
         model: opts.model,
         effort: opts.effort,
-        serviceTier: opts.serviceTier ?? null,
+        ...(opts.serviceTier ? { serviceTier: opts.serviceTier } : {}),
         fast: opts.fast,
       };
       r.sessionPermissionMode = effectivePermissionMode;
