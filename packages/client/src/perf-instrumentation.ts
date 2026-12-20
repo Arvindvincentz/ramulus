@@ -45,7 +45,3 @@ export function clientPerfEnd(
     // Instrumentation must never affect Host or UI state publication.
   }
 }
-
-export function clientPerfSink(): ClientPerfSink | null {
-  return sink;
-}
