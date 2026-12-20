@@ -67,6 +67,51 @@ it("keeps Market installs private to the current workspace and Agent and clears 
   }
 });
 
+it("passes the selected plugin name when importing from a marketplace repository", async () => {
+  const client = createFixtureClient({ script: false, latencyMs: 0 });
+  const install = vi.spyOn(client, "libraryPluginsInstall");
+  const store = createHostStore(client, { treeCacheKey: null });
+  const ui = createUiStore(null);
+  ui.getState().set((s) => ({ filter: { ...s.filter, "library:marketKind": "plugins" } }));
+  function Inner() {
+    const api = { ui, host: store, overlays: useOverlays() } as unknown as ShellApi;
+    return (
+      <ShellContext.Provider value={api}>
+        <MarketView nativeStatus={null} onAfterInstall={vi.fn()} />
+      </ShellContext.Provider>
+    );
+  }
+  try {
+    store.start();
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    render(
+      <I18nProvider i18n={createI18n("en")}>
+        <HostProvider store={store}>
+          <UiContext.Provider value={ui}>
+            <OverlayProvider>
+              <Inner />
+            </OverlayProvider>
+          </UiContext.Provider>
+        </HostProvider>
+      </I18nProvider>,
+    );
+
+    await screen.findByRole("button", { name: /Agent SDK Dev/ });
+    fireEvent.click(await screen.findByRole("button", { name: /Assign to all/ }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Import plugin" }))[0]!);
+
+    await waitFor(() => expect(install).toHaveBeenCalledOnce());
+    expect(install.mock.calls[0]?.[0]).toMatchObject({
+      source: "anthropics/claude-plugins-official",
+      names: ["agent-sdk-dev"],
+    });
+  } finally {
+    cleanup();
+    store.stop();
+    client.dispose();
+  }
+});
+
 it("connects a Library gateway to the selected workspace Agent without adding Companion bindings", async () => {
   const client = createFixtureClient({ script: false, latencyMs: 0 });
   const connect = vi.spyOn(client, "libraryComposioConnectOAuth").mockRejectedValue(new Error("Offline fixture"));

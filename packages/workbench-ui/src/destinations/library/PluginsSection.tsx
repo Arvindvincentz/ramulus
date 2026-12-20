@@ -157,7 +157,7 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
     setActiveOp({ id: opId, label: item.source, startedAt: Date.now() });
     try {
       const res = await host.client.libraryPluginsInstall(
-        { source: item.source, operationId: opId, executors },
+        { source: item.source, names: [item.name], operationId: opId, executors },
         ac.signal,
       );
       api.overlays.toast(t("library.plugins.installed", { name: res.installed[0]?.name ?? item.name }), { kind: "ok" });

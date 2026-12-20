@@ -412,6 +412,49 @@ it("Claude Plugin Bundle importer expands CLAUDE_PLUGIN_ROOT, keeps hooks untarg
   }
 });
 
+it("lists a useful plugin market catalog and installs only the selected marketplace plugin", async () => {
+  const { root, host, cleanup } = makeIsolatedHost("ramulus-wysiwyg-plugin-market-");
+  try {
+    const market = host.libraryPlugins.listMarket();
+    expect(market.length).toBeGreaterThanOrEqual(12);
+    expect(market.map((item) => item.name)).toEqual(
+      expect.arrayContaining(["agent-sdk-dev", "frontend-design", "feature-dev", "plugin-dev", "security-guidance"]),
+    );
+
+    const marketplaceRoot = join(root, "sample-marketplace");
+    for (const name of ["alpha-plugin", "beta-plugin"]) {
+      mkdirSync(join(marketplaceRoot, "plugins", name, ".claude-plugin"), { recursive: true });
+      writeFileSync(
+        join(marketplaceRoot, "plugins", name, ".claude-plugin", "plugin.json"),
+        JSON.stringify({ name, version: "1.0.0", description: `${name} description` }),
+      );
+    }
+    mkdirSync(join(marketplaceRoot, ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(marketplaceRoot, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({
+        name: "sample-marketplace",
+        plugins: [
+          { name: "alpha-plugin", source: "./plugins/alpha-plugin" },
+          { name: "beta-plugin", source: "./plugins/beta-plugin" },
+        ],
+      }),
+    );
+
+    const result = await host.libraryPlugins.install({
+      source: marketplaceRoot,
+      names: ["alpha-plugin"],
+      executors: ["claude"],
+    });
+    expect(result.installed.map((item) => item.name)).toEqual(["alpha-plugin"]);
+    expect(result.skipped).toEqual([]);
+    expect(host.libraryPlugins.list().map((item) => item.name)).toContain("alpha-plugin");
+    expect(host.libraryPlugins.list().map((item) => item.name)).not.toContain("beta-plugin");
+  } finally {
+    await cleanup();
+  }
+});
+
 it("MCP Router runs skills.<name>(args) in run_code, supports save_as, and exposes connectInfo()", async () => {
   const { host, send, cleanup } = makeIsolatedHost("ramulus-wysiwyg-router-");
   try {
