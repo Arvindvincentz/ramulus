@@ -162,18 +162,23 @@ export function GoalCommandPreview({
   return (
     <section className={compact ? "goal-shortcuts" : "goal-dock goal-preview"} aria-label={t("goal.nativeCommand")}>
       {!compact ? (
-        <div className="goal-row">
-          <span className="goal-mark" aria-hidden="true">
-            <Icon name="goal" cls="sm" />
+        <div className="goal-row goal-command-row">
+          <span className="goal-summary goal-command-summary">
+            <span className="goal-mark" aria-hidden="true">
+              <Icon name="goal" cls="sm" />
+            </span>
+            <span className="goal-command-copy">
+              <strong className="goal-status">{t("goal.nativeCommand")}</strong>{" "}
+              <code className="goal-title" dir="ltr">
+                /{command.name}
+              </code>
+              {hint && (!args || (restricted && !actions?.some((a) => a === args))) ? (
+                <span className="goal-hint" dir="auto">
+                  {hint}
+                </span>
+              ) : null}
+            </span>
           </span>
-          <div className="goal-guide">
-            <strong>{t("goal.nativeCommand")}</strong> <code dir="ltr">/{command.name}</code>
-            {hint && (!args || (restricted && !actions?.some((a) => a === args))) ? (
-              <div className="goal-hint" dir="auto">
-                {hint}
-              </div>
-            ) : null}
-          </div>
         </div>
       ) : null}
       {shortcuts ? (
