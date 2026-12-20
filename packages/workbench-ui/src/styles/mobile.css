@@ -477,14 +477,18 @@
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent var(--mob-top-pad-t),
-    rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.65),
+    rgb(0 0 0 / 0.08) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.22),
+    rgb(0 0 0 / 0.22) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.62),
+    rgb(0 0 0 / 0.72) calc(var(--mob-top-total) - 8px),
     #000 calc(var(--mob-top-total) + 6px),
     var(--thread-dock-fade, #000 100%)
   );
   mask-image: linear-gradient(
     to bottom,
     transparent var(--mob-top-pad-t),
-    rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.65),
+    rgb(0 0 0 / 0.08) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.22),
+    rgb(0 0 0 / 0.22) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.62),
+    rgb(0 0 0 / 0.72) calc(var(--mob-top-total) - 8px),
     #000 calc(var(--mob-top-total) + 6px),
     var(--thread-dock-fade, #000 100%)
   );
@@ -1163,7 +1167,9 @@ button.mob-title-btn:active {
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent var(--mob-top-pad-t),
-    rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.65),
+    rgb(0 0 0 / 0.08) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.22),
+    rgb(0 0 0 / 0.22) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.62),
+    rgb(0 0 0 / 0.72) calc(var(--mob-top-total) - 8px),
     #000 calc(var(--mob-top-total) + 6px),
     #000 calc(100% - var(--sab-eff) - 26px),
     rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff) - 6px),
@@ -1172,7 +1178,9 @@ button.mob-title-btn:active {
   mask-image: linear-gradient(
     to bottom,
     transparent var(--mob-top-pad-t),
-    rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.65),
+    rgb(0 0 0 / 0.08) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.22),
+    rgb(0 0 0 / 0.22) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.62),
+    rgb(0 0 0 / 0.72) calc(var(--mob-top-total) - 8px),
     #000 calc(var(--mob-top-total) + 6px),
     #000 calc(100% - var(--sab-eff) - 26px),
     rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff) - 6px),

@@ -6,6 +6,7 @@ import {
   createDefaultHostCompanionDefaults,
   defaultCompanionExecutor,
   type ExecutorId,
+  effectivePermissionMode,
   type HostCompanionDefaults,
   type HostCompanionDefaultsPatch,
   type PermissionMode,
@@ -154,6 +155,11 @@ export function resolveCompanionExecution(input: {
     resolved.executor && (resolved.executor !== "ramulus" || executors.info("ramulus")) ? resolved.executor : null;
   const finalExecutor = effectiveExecutor ?? defaultCompanionExecutor(executors.list())?.id ?? "codex";
   const fellBack = finalExecutor !== resolved.executor;
+  const requestedPermissionMode = companion.permissionMode ?? defaults.permissionMode;
+  const executorInfo = executors.info(finalExecutor);
+  const permissionMode = executorInfo
+    ? effectivePermissionMode(executorInfo.capabilities, requestedPermissionMode)
+    : requestedPermissionMode;
 
   return {
     executor: finalExecutor,
@@ -161,7 +167,7 @@ export function resolveCompanionExecution(input: {
     effort: fellBack ? null : resolved.effort,
     serviceTier: fellBack ? null : resolved.serviceTier,
     fast: fellBack ? false : resolved.fast,
-    permissionMode: companion.permissionMode ?? defaults.permissionMode,
+    permissionMode,
   };
 }
 

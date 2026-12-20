@@ -6,6 +6,7 @@ import {
   canArchive,
   collectArchivedAncestors,
   collectUnarchivedSubtree,
+  effectivePermissionMode,
   getAgentArchiveBlocker,
   getWorkspaceArchiveBlocker,
   indexAgentArchiveBlockers,
@@ -18,6 +19,14 @@ import {
 } from "./rules.ts";
 
 describe("rules", () => {
+  it("clamps permission modes to the closest supported native mode", () => {
+    const pi = { permissionModes: ["read-only", "auto"] as const };
+    expect(effectivePermissionMode(pi, "full")).toBe("auto");
+    expect(effectivePermissionMode(pi, "ask")).toBe("read-only");
+    expect(effectivePermissionMode(pi, "auto")).toBe("auto");
+    expect(effectivePermissionMode(pi, "read-only")).toBe("read-only");
+  });
+
   it("prefers task meaning without exposing generated ids, raw prompts or private paths", () => {
     const worker = { executor: "codex", titleSource: "user" as const, title: "检查登录页" };
     expect(agentCursorLabel({ customTitle: "核对订单" }, "a-worker", worker)).toBe("核对订单");

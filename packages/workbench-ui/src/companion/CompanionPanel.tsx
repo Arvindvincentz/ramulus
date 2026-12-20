@@ -63,6 +63,7 @@ import { openCompanionTriggerWizard } from "./CompanionTriggerWizard.tsx";
 import { CompanionWorkspacesPane } from "./CompanionWorkspacesPane.tsx";
 import { attachRefToCompanionComposer } from "./companion-composer-refs.ts";
 import { useLiveCompanionPose } from "./companion-motion.ts";
+import { recentCompanionTurns, unarchivedCompanionMatters } from "./companion-panel-model.ts";
 import { formatShortDuration, turnStatusKey } from "./display-status.ts";
 import { openCompanionViewTab } from "./keys.ts";
 import {
@@ -446,18 +447,22 @@ function CompanionActivity({ companion }: { companion: CompanionSummary }) {
   const { turns } = turnState;
   const { delegations, replyDelegation } = delegationState;
   const { matters, resolveMatter } = useCompanionMatters(companion.companionId);
+  const recentTurns = useMemo(() => recentCompanionTurns(turns), [turns]);
 
   if (route.kind === "history") {
     return (
       <div className="companion-page">
         <PageBar title={t("companion.panel.history")} onBack={() => setRoute({ kind: "overview" })}>
-          <span className="companion-page-count num">{turns.length}</span>
+          <span className="companion-page-window">{t("companion.panel.recent7Days")}</span>
+          <span className="companion-page-count num">{recentTurns.length}</span>
         </PageBar>
         <div className="companion-page-body companion-rows-list">
-          {turns.length === 0 ? (
-            <p className="companion-quiet-note">{t("companion.inspector.emptyRun")}</p>
+          {recentTurns.length === 0 ? (
+            <p className="companion-quiet-note">
+              {turns.length === 0 ? t("companion.panel.noTurnsYet") : t("companion.panel.noRecentTurns")}
+            </p>
           ) : (
-            turns.map((turn) => (
+            recentTurns.map((turn) => (
               <TurnRow key={turn.turnId} turn={turn} onOpen={() => peekRun(turn.turnId, companion.companionId)} />
             ))
           )}
@@ -721,7 +726,7 @@ function ActivityOverview({
         ),
     [memoryRuns],
   );
-  const recentTurns = turns.slice(0, 5);
+  const recentTurns = useMemo(() => recentCompanionTurns(turns).slice(0, 5), [turns]);
 
   const needsCount = permissions.length + questions.length + waiting.length + pendingMemConflicts.length;
   const progressCount = (activeTurn ? 1 : 0) + liveWorkers.length + liveDelegations.length;
@@ -1010,15 +1015,20 @@ function ActivityOverview({
               <Icon name="history" cls="xs" />
               <span>{t("companion.panel.history")}</span>
             </span>
-            {turns.length > 0 ? (
-              <button type="button" className="companion-panel-card-link" onClick={onOpenHistory}>
-                <span className="num">{turns.length}</span>
-                <Icon name="chev" cls="xs" />
-              </button>
-            ) : null}
+            <span className="companion-panel-card-head-side">
+              <span className="companion-panel-window">{t("companion.panel.recent7Days")}</span>
+              {recentTurns.length > 0 ? (
+                <button type="button" className="companion-panel-card-link" onClick={onOpenHistory}>
+                  <span className="num">{recentTurns.length}</span>
+                  <Icon name="chev" cls="xs" />
+                </button>
+              ) : null}
+            </span>
           </div>
           {recentTurns.length === 0 ? (
-            <p className="companion-quiet-note">{t("companion.panel.noTurnsYet")}</p>
+            <p className="companion-quiet-note">
+              {turns.length === 0 ? t("companion.panel.noTurnsYet") : t("companion.panel.noRecentTurns")}
+            </p>
           ) : (
             <div className="companion-sec-body">
               {recentTurns.map((turn) => (
@@ -1271,11 +1281,12 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
   const api = useShell();
   const t = useT();
   const { setView, openFile } = useCompanionActions();
-  const { activeMatters, matters, resolveMatter } = useCompanionMatters(companion.companionId);
+  const { matters, resolveMatter } = useCompanionMatters(companion.companionId);
   const { workers, stopWorker, archiveWorker } = useCompanionWorkers(companion.companionId);
   const { delegations, targets, replyDelegation, cancelDelegation } = useCompanionDelegations(companion.companionId);
 
-  const openMatters = activeMatters.filter((m) => m.status === "active" || m.status === "blocked");
+  const unarchivedMatters = useMemo(() => unarchivedCompanionMatters(matters), [matters]);
+  const openMatters = unarchivedMatters.filter((m) => m.status === "active" || m.status === "blocked");
   const liveWorkers = workers.filter((w) => w.status === "running" || w.status === "queued" || w.status === "idle");
   const rawSelfId = rawCompanionId(companion.companionId);
   const outbound = delegations.filter(
@@ -1369,13 +1380,13 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
               />
             ))
           )}
-          {matters.length > openMatters.length ? (
+          {unarchivedMatters.length > openMatters.length ? (
             <button
               type="button"
               className="companion-sec-more"
               onClick={() => setView("matters", { companionId: companion.companionId })}
             >
-              <span>{t("companion.panel.allMatters", { n: matters.length })}</span>
+              <span>{t("companion.panel.allMatters", { n: unarchivedMatters.length })}</span>
               <Icon name="chev" cls="xs" />
             </button>
           ) : null}
