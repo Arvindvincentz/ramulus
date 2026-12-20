@@ -103,9 +103,17 @@ export function isCornerFit(v: unknown): v is CornerFit {
 }
 export type StatusFilter = "all" | "needs" | "progress" | "done";
 type SidebarGroupMode = "project" | "host";
-export type CompanionViewId = "talk" | "matters" | "triggers" | "workspace" | "settings";
+export type CompanionViewId = "talk" | "matters" | "triggers" | "workspace" | "market" | "capabilities" | "settings";
 export type PlansSourceFilter = "all" | "workbench" | "companion";
-const COMPANION_VIEW_IDS: readonly CompanionViewId[] = ["talk", "matters", "triggers", "workspace", "settings"];
+const COMPANION_VIEW_IDS: readonly CompanionViewId[] = [
+  "talk",
+  "matters",
+  "triggers",
+  "workspace",
+  "market",
+  "capabilities",
+  "settings",
+];
 const LOW_BANDWIDTH_MODES = ["auto", "on", "off"] as const;
 function isLowBandwidthMode(v: unknown): v is LowBandwidthMode {
   return typeof v === "string" && (LOW_BANDWIDTH_MODES as readonly string[]).includes(v);

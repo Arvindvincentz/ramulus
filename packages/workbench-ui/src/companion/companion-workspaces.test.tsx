@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// Unit & integration tests for Companion's right-sidebar Workspaces/Projects territory tab,
-// access grouping model, in-panel Agents/Files/Changes drill-in, borrowed Companion Stage tabs,
+// Unit & integration tests for Companion's right-sidebar Projects & Worktrees territory tab,
+// in-panel Agents/Files/Changes drill-in, borrowed Companion Stage tabs,
 // and CompanionComposer context ref bridging.
 import { createHostStore } from "@ramulus/client";
 import type { Agent, CompanionWorkspaceGrant, Project, Workspace } from "@ramulus/core";
@@ -375,21 +375,30 @@ function mountCompanionWorkspaces(locale: "en" | "zh-CN" = "en", extra?: ReactNo
 
 describe("Companion inspector workspace navigation", () => {
   it("keeps workspace and memory detail pages out of the top-level tab bar", () => {
-    expect(companionDestination.right?.tabs.map((tab) => tab.id)).toEqual(["overview", "work", "files"]);
+    expect(companionDestination.right?.tabs.map((tab) => tab.id)).toEqual([
+      "overview",
+      "work",
+      "files",
+      "capabilities",
+    ]);
   });
 
-  it("renders grouped workspaces, drills into Agents/Files/Changes, opens Agents in Companion Stage, and attaches refs", async () => {
+  it("renders Projects & Worktrees, drills into Agents/Files/Changes, opens Agents in Companion Stage, and attaches refs", async () => {
     const ctx = mountCompanionWorkspaces("en");
+    const getProjectsRegion = () =>
+      screen.getAllByRole("region", { name: "Projects" }).find((node) => node.classList.contains("companion-ws-group"));
 
     // Wait for fixture snapshot & Companion config hydration
-    await screen.findByText(/Ramulus['’]s workspace access/i);
+    await screen.findAllByRole("region", { name: "Projects" });
+    const projectsRegion = getProjectsRegion();
+    expect(projectsRegion).toBeTruthy();
+    if (!projectsRegion) return;
+    expect(screen.queryByText("Read-only")).toBeNull();
+    expect(screen.queryByText("Read & write")).toBeNull();
+    expect(screen.queryByText("Not authorized")).toBeNull();
 
-    // Grouped access section should render with Read-only default
-    const roGroup = await screen.findByRole("region", { name: "Read-only" });
-    expect(roGroup).toBeTruthy();
-
-    // Find a workspace row inside the Read-only group and click to drill in
-    const firstWsRowBtn = roGroup.querySelector<HTMLButtonElement>(".companion-ws-row-main");
+    // Find a workspace row inside the single Projects & Worktrees group and click to drill in
+    const firstWsRowBtn = projectsRegion.querySelector<HTMLButtonElement>(".companion-ws-row-main");
     expect(firstWsRowBtn).toBeTruthy();
     fireEvent.click(firstWsRowBtn!);
 
@@ -425,7 +434,7 @@ describe("Companion inspector workspace navigation", () => {
 
     // Back button returns cleanly to Territory Overview
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    await screen.findByText(/Ramulus['’]s workspace access/i);
+    await waitFor(() => expect(getProjectsRegion()).toBeTruthy());
     expect(ctx.setRtab).not.toHaveBeenCalledWith("overview");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(ctx.setRtab).toHaveBeenCalledWith("overview");
@@ -472,20 +481,16 @@ describe("Companion inspector workspace navigation", () => {
     );
   });
 
-  it("promotes a workspace to Read & write inline via the access pill menu", async () => {
+  it("shows the full workspace context without attachment controls or access tiers", async () => {
     mountCompanionWorkspaces("en");
-    await screen.findByText(/Ramulus['’]s workspace access/i);
-
-    const roGroup = await screen.findByRole("region", { name: "Read-only" });
-    const accessPill = roGroup.querySelector<HTMLButtonElement>(".companion-ws-access-pill");
-    expect(accessPill).toBeTruthy();
-    fireEvent.click(accessPill!);
-
-    const rwOption = await screen.findByRole("menuitemradio", { name: /Read & write/i });
-    fireEvent.click(rwOption);
-
-    const rwGroup = await screen.findByRole("region", { name: "Read & write" });
-    expect(rwGroup.querySelectorAll(".companion-ws-row").length).toBeGreaterThanOrEqual(1);
+    const projectsRegion = (await screen.findAllByRole("region", { name: "Projects" })).find((node) =>
+      node.classList.contains("companion-ws-group"),
+    );
+    expect(projectsRegion).toBeTruthy();
+    if (!projectsRegion) return;
+    expect(projectsRegion.querySelector(".companion-ws-bind-btn")).toBeNull();
+    expect(projectsRegion.querySelector(".companion-ws-access-pill")).toBeNull();
+    expect(projectsRegion.querySelectorAll(".companion-ws-row")).not.toHaveLength(0);
   });
 
   it.each(["attach", "remove", "ignore"])("only sends side-pane references on explicit consent (%s)", async (mode) => {

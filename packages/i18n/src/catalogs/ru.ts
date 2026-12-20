@@ -7966,10 +7966,22 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "voice.livePreviewSub":
     "При прямом подключении китайский и английский текст виден сразу. Выбранная модель готовит итог.",
   "voice.terms": "Словарь речи",
+  "voice.termColumn": "Термин",
+  "voice.pronunciationColumn": "Произношение",
   "voice.termsSub":
     "Общий для этого хоста. Один термин на строку. После = можно указать произношение для чтения офлайн.",
   "voice.termsInvalid": "До 48 разных терминов по 48 символов. Проверьте специальные символы.",
   "voice.defaults": "Восстановить значения",
+  "voice.termsHintTitle": "Как используется словарь",
+  "voice.termsHintHotwords":
+    "Выбранная локальная модель получает эти термины как подсказки распознавания. Исправленная расшифровка затем передаётся Agent.",
+  "voice.termsHintNormalize":
+    "Host нормализует совпавшие термины после распознавания и передаёт исправленную расшифровку Agent.",
+  "voice.termsHintBrowser": "Браузерный ввод речи обходит словарь этого Host. Переключитесь на локальную модель.",
+  "voice.termsHintAuto":
+    "Автоматический режим предпочитает локальную модель Host и её словарь. При переходе к браузерному вводу эти термины не используются.",
+  "voice.termsPlaceholder": "Pi = P I\nMCP = M C P\nQwen3-ASR",
+  "voice.termsEdit": "Изменить словарь",
   "voice.model.sensevoice-small-int8.name": "SenseVoice Small (INT8)",
   "voice.model.sensevoice-small-int8.desc":
     "Сверхбыстрое распознавание китайской, английской, кантонской, японской и корейской речи с автопунктуацией.",
@@ -8877,6 +8889,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "companion.view.workspace": "Рабочая область и память",
   "companion.view.market": "Маркетплейс",
   "companion.view.settings": "Настройки",
+  "companion.view.capabilities": "Возможности",
+
   "companion.triggers": "Триггеры",
   "companion.workspace": "Рабочая область и память",
   "companion.market": "Маркетплейс",
@@ -9110,7 +9124,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "companion.typing.stillWorking": "Продолжаю работу…",
   "companion.panel.overview": "Обзор",
   "companion.panel.work": "Дела и делегирования",
-  "companion.panel.memoryTriggers": "Память и наблюдатели",
+  "companion.panel.memoryTriggers": "Память",
   "companion.panel.filesComputer": "Файлы и компьютер",
   "companion.panel.memoryLatestRun": "Последняя автоочистка",
   "companion.panel.memoryConflictTitle": "Память требует подтверждения",
@@ -9307,6 +9321,11 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "companion.inspector.wsCount":
     "{n, plural, one {# рабочая область} few {# рабочие области} many {# рабочих областей} other {# рабочей области}}",
   "companion.cfg.lifecycle": "Жизненный цикл",
+  "companion.cfg.projectsWorktrees": "Проекты и рабочие деревья",
+  "companion.cfg.projectsWorktreesSub": "Проекты, рабочие области и семейства рабочих деревьев в одном месте.",
+  "companion.projects.bindAll": "Использовать все рабочие области с этим Companion",
+  "companion.projects.bindWorkspace": "Использовать эту рабочую область с этим Companion",
+  "companion.projects.bound": "Используется этим Companion",
   "companion.cfg.toggleOn": "Вкл",
   "companion.cfg.toggleOff": "Выкл",
   "companion.cfg.modelPlaceholder": "Модель (необязательно)",
@@ -10724,8 +10743,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "{count, plural, one {# приложение} few {# приложения} many {# приложений} other {# приложения}} привязано через Composio",
   "companion.cfg.composioDisconnected":
     "Подключите Gmail, Календарь, Диск, Slack и ещё 1000+ приложений для {companion}",
-  "companion.cfg.noCompanionCaps":
-    "К {companion} пока не привязаны серверы MCP или Skill. Установите их из Companion Market.",
+  "companion.cfg.noCompanionCaps": "В Host Library пока нет активных серверов MCP или Skill.",
   "companion.cfg.noSharedCaps":
     "Общих серверов MCP или Skill на уровне Host пока нет. Установите общие наборы из Companion Market.",
   "companion.cfg.disableCap": "Отключить",
@@ -12628,4 +12646,43 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "graph.nodeObjectivePlaceholder": "Подробные инструкции, объём или критерии (необязательно)",
   "graph.executorAuto": "Авто",
   "graph.gateHold": "Ждать ручного подтверждения",
+  "companion.panel.capabilitiesSummary": "This Companion’s capabilities",
+  "companion.panel.capabilitiesSummarySub": "Review {companion}’s capabilities, connections, and Computer state here.",
+  "companion.panel.openMarket": "Open Companion Market",
+  "companion.panel.projectsSummary": "{n} workspaces available",
+  "companion.panel.computerSummary": "{n} live sessions",
+  "companion.market.title": "Companion Market",
+  "companion.market.lead": "Choose the Skills, MCP servers, and connected apps that {companion} can use.",
+  "companion.market.forCompanion": "Current Companion · {companion}",
+  "companion.market.heroTitle": "Assemble capabilities for this Companion",
+  "companion.market.heroBody":
+    "The Host Library installs and manages resources. This market chooses what the current Companion can use.",
+  "companion.market.statsLabel": "Capability statistics",
+  "companion.market.enabled": "Enabled",
+  "companion.market.skillCount": "Skills",
+  "companion.market.mcpCount": "MCP",
+  "companion.market.openLibrary": "Browse Host Library Market",
+  "companion.market.filter.recommended": "Recommended",
+  "companion.market.filter.enabled": "Enabled",
+  "companion.market.filter.all": "All",
+  "companion.market.connectApps": "Connect apps",
+  "companion.market.connectorSub": "Connect Gmail, Calendar, Drive, Slack, and other apps through Composio.",
+  "companion.market.emptyTitle": "No capabilities are ready to assemble",
+  "companion.market.emptyBody":
+    "Install a Skill or MCP server from the Host Library Market, then return here to enable it for this Companion.",
+  "companion.market.resources": "Capabilities to assemble",
+  "companion.market.kind.skill": "Skill",
+  "companion.market.kind.mcp": "MCP",
+  "companion.market.defaultDescription.skill": "Reusable workflow guidance and operating instructions.",
+  "companion.market.defaultDescription.mcp": "External tools and service connections for this Companion.",
+  "companion.market.active": "Enabled",
+  "companion.market.hostShared": "Inherited from Host",
+  "companion.market.companionOnly": "This Companion only",
+  "companion.market.available": "Available",
+  "companion.market.enable": "Enable",
+  "companion.market.disable": "Disable",
+  "companion.market.boundaryTitle": "Installation and selection stay separate",
+  "companion.market.boundaryBody":
+    "The Host Library installs and maintains resources. Companion Market composes the current Companion’s capability set.",
+  "companion.market.manageLibrary": "Manage Host Library",
 };

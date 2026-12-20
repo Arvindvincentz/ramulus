@@ -56,6 +56,7 @@ import {
 } from "./model/ramulus-entities.ts";
 import { openRamulusUri } from "./model/ramulus-navigation.ts";
 import { WorkspaceFileLookupContext } from "./model/workspace-files.ts";
+import { workbenchPerfEnd, workbenchPerfStart } from "./perf-instrumentation.ts";
 import type { ShellApi } from "./shell/api.ts";
 import { ShellContext } from "./shell/context.ts";
 import { hoverCard } from "./ui/HoverCard.tsx";
@@ -2902,16 +2903,19 @@ const MarkdownBody = memo(function MarkdownBody({
   }, [smoothed]);
 
   const { blocks, links, linksKey, settled, tailFenceSyntheticallyClosed } = useMemo(() => {
+    const startedAt = workbenchPerfStart();
     if (!effectiveStreaming || envelopeSplit) blockScan.current = null;
     if (envelopeSplit) {
       prefix.current = { source: "", blocks: [] };
-      return {
+      const result = {
         blocks: [] as MarkdownBlockToken[],
         links: EMPTY_LINKS,
         linksKey: "",
         settled: [] as MarkdownBlockToken[],
         tailFenceSyntheticallyClosed: false,
       };
+      workbenchPerfEnd("markdownRender", startedAt, { count: smoothed.length, changed: 0 });
+      return result;
     }
     if (!effectiveStreaming) prefix.current = { source: "", blocks: [] };
     let visibleText: string;
@@ -2935,7 +2939,9 @@ const MarkdownBody = memo(function MarkdownBody({
       effectiveStreaming ? prefix.current : undefined,
       renderVisualizations,
     );
-    return { ...parsed, settled: prefix.current.blocks, tailFenceSyntheticallyClosed: syntheticFenceClosed };
+    const result = { ...parsed, settled: prefix.current.blocks, tailFenceSyntheticallyClosed: syntheticFenceClosed };
+    workbenchPerfEnd("markdownRender", startedAt, { count: smoothed.length, changed: result.blocks.length });
+    return result;
   }, [effectiveStreaming, envelopeSplit, smoothed, renderVisualizations]);
 
   // Remember how many blocks were already present on mount so history and mid-stream tab switches

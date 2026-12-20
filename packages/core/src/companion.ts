@@ -1,6 +1,11 @@
 // Companion v2.0 domain contracts shared across Core, Host, Client SDK, @ramulus/companion, CLI and Workbench UI.
 import { z } from "zod";
-import { CompanionDefaultWorkspacePolicy, type CompanionTurnRole, CompanionWorkspaceAccess } from "./agent-access.ts";
+import {
+  CompanionDefaultWorkspacePolicy,
+  type CompanionTurnRole,
+  CompanionWorkspaceAccess,
+  defaultCompanionComputerScope,
+} from "./agent-access.ts";
 import type { ExecutorInfo } from "./agent-protocol.ts";
 import { ApprovalRiskView } from "./approval.ts";
 import { ComputerScope } from "./computer.ts";
@@ -249,6 +254,33 @@ export const CompanionLibraryBinding = z.object({
 });
 export type CompanionLibraryBinding = z.infer<typeof CompanionLibraryBinding>;
 
+/**
+ * Companion Library entries are mounted continuously by default.
+ *
+ * Bindings remain as a compact compatibility layer for explicit exceptions.
+ * A `disable` binding is the only value that removes an entry from the
+ * default mount. An `enable` binding is still accepted for older clients and
+ * for preserving pinned revisions.
+ */
+export function resolveCompanionLibraryBindingMode(
+  hostBindings: readonly CompanionLibraryBinding[],
+  companionBindings: readonly CompanionLibraryBinding[],
+  entryId: string,
+): CompanionLibraryBinding["mode"] | null {
+  const own = companionBindings.findLast((binding) => binding.entryId === entryId);
+  if (own) return own.mode;
+  const shared = hostBindings.findLast((binding) => binding.entryId === entryId);
+  return shared?.mode ?? null;
+}
+
+export function isCompanionLibraryEntryEnabled(
+  hostBindings: readonly CompanionLibraryBinding[],
+  companionBindings: readonly CompanionLibraryBinding[],
+  entryId: string,
+): boolean {
+  return resolveCompanionLibraryBindingMode(hostBindings, companionBindings, entryId) !== "disable";
+}
+
 // ── Addressing, Defaults & Per-Companion Configuration ───────────────────────────────
 
 export const CompanionRef = z.object({
@@ -348,8 +380,8 @@ export const HostCompanionDefaults = z.object({
   workerExecutor: ExecutorId.nullable().default(null),
   workerModel: z.string().nullable().default(null),
   workerEffort: z.string().nullable().default(null),
-  permissionMode: PermissionMode.default("ask"),
-  defaultWorkspacePolicy: CompanionDefaultWorkspacePolicy.default("readonly_all"),
+  permissionMode: PermissionMode.default("full"),
+  defaultWorkspacePolicy: CompanionDefaultWorkspacePolicy.default("all_workspaces"),
   quietHours: HostCompanionQuietHours.prefault({}),
   defaultPace: CompanionAlertPace.default("normal"),
   maxConcurrentWorkersPerCompanion: z.number().int().min(1).max(8).default(3),
@@ -643,7 +675,7 @@ export function createDefaultCompanionInstanceConfig(input: {
     quietHoursOverride: "inherit",
     workspaceGrants: [],
     libraryBindings: [],
-    computerScope: null,
+    computerScope: defaultCompanionComputerScope(),
     nativeSessionState: "dormant",
     nativeRef: null,
     nativeSessionConfigHash: null,

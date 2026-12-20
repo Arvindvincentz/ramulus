@@ -1599,7 +1599,8 @@ export function discoverWorktreeBootstrap(
           // ignore
         }
       }
-      if (existsSync(join(sourcePath, "pnpm-lock.yaml"))) setupCommand = "pnpm install --frozen-lockfile";
+      if (existsSync(join(sourcePath, "pnpm-lock.yaml")))
+        setupCommand = "pnpm install --frozen-lockfile --prefer-offline --optimistic-repeat-install";
       else if (existsSync(join(sourcePath, "bun.lock")) || existsSync(join(sourcePath, "bun.lockb")))
         setupCommand = "bun install";
       else if (existsSync(join(sourcePath, "uv.lock"))) setupCommand = "uv sync";

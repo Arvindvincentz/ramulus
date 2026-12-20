@@ -2,35 +2,22 @@
 // shared `<PermissionModeCards>`, `<CompanionExecutorSettings>`, and `<Disclosure>` with zero duplicate controls.
 import "./companion-dest-styles.ts";
 import { COMPANION_TONE_PRESETS, getCompanionColorway } from "@ramulus/companion";
-import type {
-  CompanionBackdropPreset,
-  CompanionDefaultWorkspacePolicy,
-  CompanionInstanceConfig,
-  CompanionLibraryBinding,
-  CompanionRef,
-  CompanionWorkspaceAccess,
-  ComposioStatus,
-  HostCompanionDefaults,
-  McpHealthReport,
-  PermissionMode,
-} from "@ramulus/core";
+import type { CompanionBackdropPreset, CompanionRef, HostCompanionDefaults, PermissionMode } from "@ramulus/core";
 import { DEFAULT_COMPANION_PERMISSION_MODE } from "@ramulus/core";
 import { type ChangeEvent, type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { ComposioLoginWizard } from "../destinations/library/ConnectorsPanel.tsx";
 import { formatUserError } from "../errors.ts";
 import { useConnectionOverview } from "../host/use-connection-state.ts";
-import { useHostStore, useHostTree } from "../host.tsx";
+import { useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { confirmHostFullAccess, permissionHostKey } from "../model/host-permission-settings.ts";
 import { formatWorkspacePath } from "../model/tree.ts";
 import type { DesktopKeepAwakeMode } from "../platform.ts";
-import { copyClientText, openExternalUrl } from "../platform-io.ts";
+import { copyClientText } from "../platform-io.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { SurfacePending } from "../ui/lazy-chunk.tsx";
 import { RemoteDirBrowser } from "../ui/RemoteDirBrowser.tsx";
-import { ServiceBrandIcon } from "../ui/ServiceBrandIcon.tsx";
 import { WizardToggleList, WizardToggleRow } from "../ui/Wizard.tsx";
 import { SessionIdBadge } from "../workbench/EntityIdChip.tsx";
 import { PermissionModeCards } from "../workbench/PermPicker.tsx";
@@ -40,6 +27,7 @@ import { CompanionExecutorSettings } from "./CompanionExecutorSettings.tsx";
 import { PinStarIcon } from "./CompanionList.tsx";
 import { COMPANION_BACKDROP_PRESETS, useCompanionBackdrop } from "./companion-backdrop.ts";
 import { resolveCompanionDisplayStatus } from "./display-status.ts";
+import { openCompanionViewTab } from "./keys.ts";
 import {
   rawCompanionId,
   resolveCompanionFromList,
@@ -52,6 +40,7 @@ import {
 
 const KEEP_AWAKE_MODES: readonly DesktopKeepAwakeMode[] = ["off", "prevent_sleep", "prevent_lock"];
 const COMPANION_KEEP_AWAKE_CACHE = new WeakMap<object, DesktopKeepAwakeMode>();
+type CompanionSettingsTab = "identity" | "execution" | "lifecycle";
 
 interface RuleDraftItem {
   id: number;
@@ -93,11 +82,11 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
     deleteCompanion,
     bindDirectory,
     unbindDirectory,
-    grantWorkspace,
     updateHostDefaults,
   } = useCompanionActions();
 
   const [scope, setScope] = useState<"companion" | "host">("companion");
+  const [activeSettingsTab, setActiveSettingsTab] = useState<CompanionSettingsTab>("identity");
   const [showRelocate, setShowRelocate] = useState(false);
   const [relocateDraft, setRelocateDraft] = useState(() => config?.workspacePath ?? "");
   const [saving, setSaving] = useState(false);
@@ -154,15 +143,6 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
     workspaces.find((ws) => ws.hostId === companion?.hostId && ws.path === config?.workspacePath && !ws.archived) ??
     hostWorkspaces[0];
 
-  const grantableWorkspaces = useMemo(() => hostWorkspaces.filter((ws) => ws.role !== "companion"), [hostWorkspaces]);
-  const wsGrantById = useMemo(() => {
-    const map = new Map<string, CompanionWorkspaceAccess>();
-    for (const g of config?.workspaceGrants ?? []) {
-      if (g.scopeKind === "workspace") map.set(g.scopeId, g.access);
-    }
-    return map;
-  }, [config?.workspaceGrants]);
-
   if (!companion) return null;
 
   const hostOnline = source ? source.enabled && source.connection === "live" : conn.online;
@@ -197,47 +177,8 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
   const permOverride = config?.permissionMode ?? null;
   const effectivePerm: PermissionMode =
     permOverride ?? hostDefaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
-  const defaultWsPolicy: CompanionDefaultWorkspacePolicy = hostDefaults?.defaultWorkspacePolicy ?? "readonly_all";
   const activeBackdropPreset: CompanionBackdropPreset = config?.appearance.backdropPreset ?? "none";
   const activeBackdropEntry = COMPANION_BACKDROP_PRESETS.find((p) => p.id === activeBackdropPreset);
-
-  const handleSetWorkspaceGrant = async (workspaceId: string, access: CompanionWorkspaceAccess | null) => {
-    if (saving || !hostOnline || !companion) return;
-    await saveOutcome(
-      grantWorkspace(
-        rawCompanionId(companion.companionId),
-        { scopeKind: "workspace", scopeId: workspaceId, access },
-        { hostId: companion.hostId },
-      ),
-    );
-  };
-
-  const handleBulkWorkspaceGrants = async (access: CompanionWorkspaceAccess | null) => {
-    if (saving || !hostOnline || !companion || grantableWorkspaces.length === 0) return;
-    setSaving(true);
-    setErrorMsg(null);
-    try {
-      for (const ws of grantableWorkspaces) {
-        const cur = wsGrantById.get(ws.id) ?? null;
-        if (cur === access) continue;
-        const res = await grantWorkspace(
-          rawCompanionId(companion.companionId),
-          { scopeKind: "workspace", scopeId: ws.id, access },
-          { hostId: companion.hostId },
-        );
-        if (res.error) {
-          setErrorMsg(res.error);
-          return;
-        }
-      }
-      api.overlays.toast(t("companion.rules.saved"), { kind: "ok" });
-      await refresh();
-    } catch (error) {
-      setErrorMsg(formatUserError(error, t));
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const handleSelectCompanionPerm = async (mode: PermissionMode) => {
     if (saving || !hostOnline) return;
@@ -355,6 +296,52 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
           </div>
         ) : null}
 
+        {scope === "companion" ? (
+          <nav className="companion-card companion-cfg-group-nav" aria-label={t("companion.settings")}>
+            <span className="companion-cfg-group-nav-title">
+              <Icon name="sliders" cls="xs" />
+              <b>{t("companion.settings")}</b>
+            </span>
+            <div className="companion-cfg-group-nav-items">
+              <button
+                type="button"
+                className={activeSettingsTab === "identity" ? "is-active" : undefined}
+                aria-current={activeSettingsTab === "identity" ? "page" : undefined}
+                onClick={() => setActiveSettingsTab("identity")}
+              >
+                <Icon name="sparkles" cls="xs" />
+                <span>{t("companion.rules.identity")}</span>
+              </button>
+              <button
+                type="button"
+                className={activeSettingsTab === "execution" ? "is-active" : undefined}
+                aria-current={activeSettingsTab === "execution" ? "page" : undefined}
+                onClick={() => setActiveSettingsTab("execution")}
+              >
+                <Icon name="agent" cls="xs" />
+                <span>{t("companion.cfg.executors")}</span>
+              </button>
+              <button
+                type="button"
+                className="is-external"
+                onClick={() => openCompanionViewTab(api, "capabilities", { companionId: companion.companionId })}
+              >
+                <Icon name="link" cls="xs" />
+                <span>{t("companion.view.capabilities")}</span>
+              </button>
+              <button
+                type="button"
+                className={activeSettingsTab === "lifecycle" ? "is-active" : undefined}
+                aria-current={activeSettingsTab === "lifecycle" ? "page" : undefined}
+                onClick={() => setActiveSettingsTab("lifecycle")}
+              >
+                <Icon name="sliders" cls="xs" />
+                <span>{t("companion.cfg.lifecycle")}</span>
+              </button>
+            </div>
+          </nav>
+        ) : null}
+
         {scope === "companion" && !config ? (
           configError ? (
             <div className="notice err" role="alert">
@@ -409,7 +396,12 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
             </section>
 
             {/* 2. Identity & Persona (SOUL.md) + Collapsible Backdrop */}
-            <section className="companion-card companion-cfg-section">
+            <section
+              id="companion-settings-identity"
+              className="companion-card companion-cfg-section"
+              data-settings-tab="identity"
+              data-active={activeSettingsTab === "identity" ? "true" : "false"}
+            >
               <div className="companion-section-head">
                 <div className="companion-cfg-sec-title">
                   <span className="companion-cfg-sec-ic" aria-hidden="true">
@@ -684,7 +676,12 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
             </section>
 
             {/* 3. Model, Unified Execution Permission, Session & Directory */}
-            <section className="companion-card companion-cfg-section">
+            <section
+              id="companion-settings-execution"
+              className="companion-card companion-cfg-section"
+              data-settings-tab="execution"
+              data-active={activeSettingsTab === "execution" ? "true" : "false"}
+            >
               <div className="companion-section-head">
                 <div className="companion-cfg-sec-title">
                   <span className="companion-cfg-sec-ic" aria-hidden="true">
@@ -729,124 +726,6 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
                     disabled={saving || !hostOnline}
                     onSelect={(mode) => void handleSelectCompanionPerm(mode)}
                   />
-                </div>
-
-                {/* One-click Workspace Access Scope */}
-                <div className="companion-cfg-perm-block">
-                  <div className="companion-cfg-perm-head">
-                    <div className="companion-cfg-copy">
-                      <b>
-                        {t("companion.wsAccess.title")}
-                        <span
-                          className={`companion-inherit-badge${defaultWsPolicy === "all_workspaces" ? " is-overridden" : ""}`}
-                        >
-                          {t(`companion.wsPolicy.${defaultWsPolicy}`)}
-                        </span>
-                      </b>
-                      <span>{t(`companion.wsPolicy.${defaultWsPolicy}.desc`)}</span>
-                    </div>
-                    <div className="companion-cfg-head-btns">
-                      {defaultWsPolicy !== "all_workspaces" ? (
-                        <button
-                          type="button"
-                          className="btn xs primary"
-                          disabled={saving || !hostOnline}
-                          onClick={() =>
-                            void saveOutcome(
-                              updateHostDefaults({ defaultWorkspacePolicy: "all_workspaces" }, companion.hostId),
-                            )
-                          }
-                        >
-                          <Icon name="check" cls="xs" />
-                          <span>{t("companion.wsAccess.allowAllOneClick")}</span>
-                        </button>
-                      ) : null}
-                      <button type="button" className="btn xs ghost" onClick={() => setScope("host")}>
-                        <span>{t("companion.cfg.scopeHostShort")}</span>
-                      </button>
-                    </div>
-                  </div>
-                  {grantableWorkspaces.length > 0 ? (
-                    <Disclosure
-                      variant="card"
-                      open={defaultWsPolicy !== "all_workspaces" && grantableWorkspaces.length <= 5 ? true : undefined}
-                      summary={
-                        <span className="companion-cfg-disc-summary">
-                          <span>{t("companion.wsAccess.perWorkspaceTitle")}</span>
-                          <span className="pill">
-                            {wsGrantById.size > 0
-                              ? t("companion.wsAccess.overrideCount", { n: wsGrantById.size })
-                              : t("companion.wsAccess.followingDefault")}
-                          </span>
-                        </span>
-                      }
-                    >
-                      <div className="companion-ws-access-inner">
-                        <div className="companion-ws-access-bar">
-                          <span className="companion-cfg-hint">{t("companion.wsAccess.perWorkspaceHint")}</span>
-                          <div className="companion-cfg-head-btns">
-                            <button
-                              type="button"
-                              className="btn xs"
-                              disabled={saving || !hostOnline}
-                              onClick={() => void handleBulkWorkspaceGrants("workspace")}
-                            >
-                              {t("companion.wsAccess.grantAllWorkspaces")}
-                            </button>
-                            {wsGrantById.size > 0 ? (
-                              <button
-                                type="button"
-                                className="btn xs ghost"
-                                disabled={saving || !hostOnline}
-                                onClick={() => void handleBulkWorkspaceGrants(null)}
-                              >
-                                {t("companion.wsAccess.resetAll")}
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="companion-ws-access-list">
-                          {grantableWorkspaces.map((ws) => {
-                            const explicit = wsGrantById.get(ws.id) ?? null;
-                            return (
-                              <div key={ws.id} className="companion-ws-access-row">
-                                <div className="companion-ws-access-meta">
-                                  <Icon name="folder" cls="xs" />
-                                  <b className="ell">{ws.name}</b>
-                                </div>
-                                <fieldset className="seg sm" aria-label={ws.name}>
-                                  <button
-                                    type="button"
-                                    disabled={saving || !hostOnline}
-                                    aria-pressed={explicit === null}
-                                    onClick={() => void handleSetWorkspaceGrant(ws.id, null)}
-                                  >
-                                    {t("companion.wsAccess.inherit")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={saving || !hostOnline}
-                                    aria-pressed={explicit === "read-only"}
-                                    onClick={() => void handleSetWorkspaceGrant(ws.id, "read-only")}
-                                  >
-                                    {t("companion.grant.readonly")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={saving || !hostOnline}
-                                    aria-pressed={explicit === "workspace"}
-                                    onClick={() => void handleSetWorkspaceGrant(ws.id, "workspace")}
-                                  >
-                                    {t("companion.grant.workspace")}
-                                  </button>
-                                </fieldset>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </Disclosure>
-                  ) : null}
                 </div>
 
                 <div className="companion-cfg-row is-wrap">
@@ -974,33 +853,31 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
                     />
                   </div>
                 ) : null}
+
+                <div className="companion-cfg-row companion-cfg-capability-link">
+                  <div className="companion-cfg-copy">
+                    <b>{t("companion.view.capabilities")}</b>
+                    <span>{t("companion.settings.libraryBoundLead")}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn sm primary"
+                    onClick={() => openCompanionViewTab(api, "capabilities", { companionId: companion.companionId })}
+                  >
+                    <Icon name="link" cls="xs" />
+                    <span>{t("companion.view.capabilities")}</span>
+                  </button>
+                </div>
               </div>
             </section>
 
-            {/* Connected Apps, MCP & Skills */}
-            <CompanionCapabilitiesSection
-              scope="companion"
-              companionName={companion.name}
-              config={config}
-              defaults={hostDefaults}
-              disabled={saving || !hostOnline}
-              onSaveCompanionBindings={(bindings) =>
-                void saveOutcome(
-                  configure(
-                    rawCompanionId(companion.companionId),
-                    { libraryBindings: bindings },
-                    { hostId: companion.hostId },
-                  ),
-                )
-              }
-              onSaveHostBindings={(bindings) =>
-                void saveOutcome(updateHostDefaults({ libraryBindings: bindings }, companion.hostId))
-              }
-              onOpenMarket={() => api.go("library")}
-            />
-
             {/* 4. Lifecycle */}
-            <section className="companion-card companion-cfg-section">
+            <section
+              id="companion-settings-lifecycle"
+              className="companion-card companion-cfg-section"
+              data-settings-tab="lifecycle"
+              data-active={activeSettingsTab === "lifecycle" ? "true" : "false"}
+            >
               <div className="companion-section-head">
                 <div className="companion-cfg-sec-title">
                   <span className="companion-cfg-sec-ic" aria-hidden="true">
@@ -1148,33 +1025,14 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
           <HostDefaultsSections
             defaults={hostDefaults}
             executorSettings={executorSettings}
-            capabilitiesSection={
-              <CompanionCapabilitiesSection
-                scope="host"
-                companionName={companion.name}
-                config={config}
-                defaults={hostDefaults}
-                disabled={saving || !hostOnline}
-                onSaveCompanionBindings={(bindings) =>
-                  void saveOutcome(
-                    configure(
-                      rawCompanionId(companion.companionId),
-                      { libraryBindings: bindings },
-                      { hostId: companion.hostId },
-                    ),
-                  )
-                }
-                onSaveHostBindings={(bindings) =>
-                  void saveOutcome(updateHostDefaults({ libraryBindings: bindings }, companion.hostId))
-                }
-                onOpenMarket={() => {
-                  api.go("library");
-                }}
-              />
-            }
             saving={saving || !hostOnline}
             onConfirmFull={() => confirmFullAccess(`companion-host:${companion.hostId}`)}
             onSave={(patch) => void saveOutcome(updateHostDefaults(patch, companion.hostId))}
+            onOpenCapabilities={() =>
+              openCompanionViewTab(api, "capabilities", {
+                companionId: companion.companionId,
+              })
+            }
           />
         )}
       </div>
@@ -1182,329 +1040,20 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
   );
 }
 
-function CompanionCapabilitiesSection({
-  scope,
-  companionName,
-  config,
-  defaults,
-  disabled,
-  onSaveCompanionBindings,
-  onSaveHostBindings,
-  onOpenMarket,
-}: {
-  scope: "companion" | "host";
-  companionName: string;
-  config: CompanionInstanceConfig | null;
-  defaults: HostCompanionDefaults | null;
-  disabled: boolean;
-  onSaveCompanionBindings: (bindings: CompanionLibraryBinding[]) => void;
-  onSaveHostBindings: (bindings: CompanionLibraryBinding[]) => void;
-  onOpenMarket: (cat: "connector" | "all") => void;
-}) {
-  const api = useShell();
-  const t = useT();
-  const hostStore = useHostStore();
-  const library = useHostTree((s) => s.library);
-  const mcpOAuthSeq = useHostTree((s) => s.mcpOAuthSeq ?? 0);
-
-  const [composio, setComposio] = useState<ComposioStatus | null>(null);
-  const [healthById, setHealthById] = useState<Map<string, McpHealthReport>>(() => new Map());
-  const [signingInId, setSigningInId] = useState<string | null>(null);
-
-  useEffect(() => {
-    void mcpOAuthSeq;
-    let alive = true;
-    if (hostStore.client.libraryComposioStatus) {
-      void hostStore.client
-        .libraryComposioStatus({ refresh: false })
-        .then((st) => {
-          if (alive) setComposio(st);
-        })
-        .catch(() => undefined);
-    }
-    if (hostStore.client.libraryMcpHealth) {
-      void hostStore.client
-        .libraryMcpHealth()
-        .then((list) => {
-          if (alive) setHealthById(new Map(list.map((r) => [r.entryId, r])));
-        })
-        .catch(() => undefined);
-    }
-    return () => {
-      alive = false;
-    };
-  }, [hostStore.client, mcpOAuthSeq]);
-
-  const sharedBindings = defaults?.libraryBindings ?? [];
-  const companionBindings = config?.libraryBindings ?? [];
-  const linkedApps = useMemo(
-    () => (composio?.toolkits ?? []).filter((tk) => tk.status === "connected"),
-    [composio?.toolkits],
-  );
-
-  const openQuickComposioConnect = () => {
-    api.overlays.dialog(
-      (close) => (
-        <ComposioLoginWizard
-          scope={{
-            kind: "companion",
-            companionId: config?.companionId ?? "",
-            companionName,
-            companionTarget: scope === "host" ? "host_shared" : "companion_scoped",
-          }}
-          autoStartOAuth
-          onConnected={(nextStatus) => {
-            setComposio(nextStatus);
-          }}
-          close={close}
-        />
-      ),
-      {
-        title: t("library.connectors.composioTitle"),
-        cls: "wiz conn-login-dialog",
-      },
-    );
-  };
-
-  const availableLibraryItems = useMemo(() => {
-    const sharedMap = new Map(sharedBindings.map((b) => [b.entryId, b.mode]));
-    const companionMap = new Map(companionBindings.map((b) => [b.entryId, b.mode]));
-    return library
-      .filter(
-        (entry) =>
-          !entry.disabled && !entry.offHere && (entry.resource.kind === "mcp" || entry.resource.kind === "skill"),
-      )
-      .map((entry) => {
-        const sharedMode = sharedMap.get(entry.id) ?? null;
-        const ownMode = companionMap.get(entry.id) ?? null;
-        const enabled =
-          scope === "host"
-            ? sharedMode === "enable"
-            : ownMode === "enable" || (ownMode === null && sharedMode === "enable");
-        const source: "host_shared" | "companion_scoped" | "none" =
-          scope === "host"
-            ? enabled
-              ? "host_shared"
-              : "none"
-            : ownMode !== null
-              ? "companion_scoped"
-              : sharedMode === "enable"
-                ? "host_shared"
-                : "none";
-        const oauthMode =
-          entry.resource.kind === "mcp" &&
-          entry.resource.server.transport !== "stdio" &&
-          Boolean(entry.resource.server.oauth);
-        return {
-          entryId: entry.id,
-          name: entry.resource.name,
-          kind: entry.resource.kind as "mcp" | "skill",
-          enabled,
-          source,
-          oauthMode,
-          health: entry.resource.kind === "mcp" ? healthById.get(entry.id) : undefined,
-        };
-      });
-  }, [companionBindings, healthById, library, scope, sharedBindings]);
-
-  const handleToggleBinding = (
-    entryId: string,
-    nextEnabled: boolean,
-    source: "host_shared" | "companion_scoped" | "none",
-  ) => {
-    if (scope === "host") {
-      if (nextEnabled) {
-        const next = [
-          ...sharedBindings.filter((b) => b.entryId !== entryId),
-          { entryId, mode: "enable" as const, pinnedRevision: null },
-        ];
-        onSaveHostBindings(next);
-      } else {
-        onSaveHostBindings(sharedBindings.filter((b) => b.entryId !== entryId));
-      }
-      return;
-    }
-    const isInheritedShared = sharedBindings.some((b) => b.entryId === entryId && b.mode === "enable");
-    if (nextEnabled) {
-      if (isInheritedShared) {
-        onSaveCompanionBindings(companionBindings.filter((b) => b.entryId !== entryId));
-      } else {
-        onSaveCompanionBindings([
-          ...companionBindings.filter((b) => b.entryId !== entryId),
-          { entryId, mode: "enable" as const, pinnedRevision: null },
-        ]);
-      }
-    } else if (isInheritedShared || source === "host_shared") {
-      onSaveCompanionBindings([
-        ...companionBindings.filter((b) => b.entryId !== entryId),
-        { entryId, mode: "disable" as const, pinnedRevision: null },
-      ]);
-    } else {
-      onSaveCompanionBindings(companionBindings.filter((b) => b.entryId !== entryId));
-    }
-  };
-
-  const handleOAuthSignIn = async (entryId: string) => {
-    if (!hostStore.client.libraryMcpOAuthStart) return;
-    setSigningInId(entryId);
-    try {
-      const flow = await hostStore.client.libraryMcpOAuthStart(entryId);
-      openExternalUrl(flow.authUrl, api.platform);
-      api.overlays.toast(t("library.connectors.waitingTitle"), { kind: "info" });
-    } catch (err) {
-      api.overlays.toast(formatUserError(err, t), { kind: "err" });
-    } finally {
-      setSigningInId(null);
-    }
-  };
-
-  return (
-    <section className="companion-card companion-cfg-section">
-      <div className="companion-section-head">
-        <div className="companion-cfg-sec-title">
-          <span className="companion-cfg-sec-ic" aria-hidden="true">
-            <Icon name="link" cls="xs" />
-          </span>
-          <h2>{t("companion.cfg.capabilities")}</h2>
-        </div>
-        <div className="companion-cfg-head-btns">
-          <button type="button" className="btn xs" onClick={() => onOpenMarket("all")}>
-            <Icon name="context" cls="xs" />
-            <span>{t("companion.settings.openLibrary")}</span>
-          </button>
-        </div>
-      </div>
-
-      <p className="companion-plans-boundary-note">{t("companion.settings.libraryBoundLead")}</p>
-
-      <div className="companion-cfg-rows">
-        <div className="companion-cap-card-list">
-          {/* Composio Connectors Overview Row */}
-          <div className="companion-cap-row">
-            <div className="companion-cap-row-main">
-              <ServiceBrandIcon name="composio" size={34} />
-              <div className="companion-cap-row-copy">
-                <strong>
-                  <span>{t("library.connectors.composioTitle")}</span>
-                  {composio?.connected ? (
-                    <span className="conn-status-pill is-ok">{t("library.connectors.connected")}</span>
-                  ) : null}
-                </strong>
-                <span>
-                  {composio?.connected
-                    ? linkedApps.length > 0
-                      ? t("companion.cfg.composioConnectedApps", { count: linkedApps.length })
-                      : composio.accountEmail || composio.accountLabel || t("library.connectors.connectedSub")
-                    : t("companion.cfg.composioDisconnected", { companion: companionName })}
-                </span>
-                {composio?.connected && linkedApps.length > 0 ? (
-                  <div className="companion-cap-app-chips">
-                    {linkedApps.slice(0, 6).map((tk) => (
-                      <span key={tk.slug} className="companion-cap-app-chip">
-                        <ServiceBrandIcon name={tk.iconRef || tk.slug} size={18} className="conn-mini-tile" />
-                        <span>{tk.name}</span>
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-            <div className="companion-cap-row-acts">
-              {composio?.connected ? (
-                <button type="button" className="btn xs primary" onClick={() => onOpenMarket("connector")}>
-                  <span>{t("companion.cfg.manageConnectors")}</span>
-                </button>
-              ) : (
-                <button type="button" className="btn xs primary" disabled={disabled} onClick={openQuickComposioConnect}>
-                  <Icon name="link" cls="xs" />
-                  <span>{t("library.connectors.connectCta")}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Library-bound MCP & Skills via shared WizardToggleList */}
-          {availableLibraryItems.length === 0 ? (
-            <div className="companion-cfg-row">
-              <div className="companion-cfg-copy">
-                <span>
-                  {scope === "host"
-                    ? t("companion.cfg.noSharedCaps")
-                    : t("companion.cfg.noCompanionCaps", { companion: companionName })}
-                </span>
-              </div>
-              <button type="button" className="btn xs primary" onClick={() => onOpenMarket("all")}>
-                <Icon name="context" cls="xs" />
-                <span>{t("companion.settings.openLibrary")}</span>
-              </button>
-            </div>
-          ) : (
-            <WizardToggleList>
-              {availableLibraryItems.map((row) => {
-                const needsAuth = row.oauthMode && row.health?.status === "needs_auth";
-                const subParts = [
-                  row.kind === "mcp" ? "MCP" : "Skill",
-                  row.source === "host_shared"
-                    ? t("companion.scope.host_shared")
-                    : row.source === "companion_scoped"
-                      ? t("companion.scope.companion_scoped")
-                      : null,
-                  row.kind === "mcp" && row.health?.status === "ok" && row.health.tools.length > 0
-                    ? t("library.connectors.toolsReady", { count: row.health.tools.length })
-                    : needsAuth
-                      ? t("companion.scope.needsSignIn")
-                      : null,
-                ].filter(Boolean);
-                return (
-                  <div key={row.entryId} className="companion-lib-toggle-item">
-                    <WizardToggleRow
-                      checked={row.enabled}
-                      disabled={disabled}
-                      onChange={(next) => handleToggleBinding(row.entryId, next, row.source)}
-                      icon={row.kind === "mcp" ? "server" : "sparkles"}
-                      title={row.name}
-                      description={subParts.join(" · ")}
-                    />
-                    {needsAuth && hostStore.client.libraryMcpOAuthStart ? (
-                      <button
-                        type="button"
-                        className="btn xs primary"
-                        disabled={signingInId === row.entryId}
-                        onClick={() => void handleOAuthSignIn(row.entryId)}
-                      >
-                        {signingInId === row.entryId ? (
-                          <span className="spin" />
-                        ) : (
-                          <Icon name="externalLink" cls="xs" />
-                        )}
-                        <span>{t("library.market.signInOAuth")}</span>
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </WizardToggleList>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-}
-
 function HostDefaultsSections({
   defaults,
   executorSettings,
-  capabilitiesSection,
   saving,
   onConfirmFull,
   onSave,
+  onOpenCapabilities,
 }: {
   defaults: HostCompanionDefaults | null;
   executorSettings: ReactNode;
-  capabilitiesSection: ReactNode;
   saving: boolean;
   onConfirmFull: () => Promise<boolean>;
   onSave: (patch: Parameters<ReturnType<typeof useCompanionActions>["updateHostDefaults"]>[0]) => void;
+  onOpenCapabilities: () => void;
 }) {
   const api = useShell();
   const t = useT();
@@ -1551,9 +1100,6 @@ function HostDefaultsSections({
   };
 
   const perm: PermissionMode = defaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
-  const wsPolicy: CompanionDefaultWorkspacePolicy = defaults?.defaultWorkspacePolicy ?? "readonly_all";
-  const WS_POLICIES: readonly CompanionDefaultWorkspacePolicy[] = ["all_workspaces", "readonly_all", "deny_all"];
-
   const handleSelectHostPerm = async (mode: PermissionMode) => {
     if (saving || mode === perm) return;
     if (mode === "full") {
@@ -1595,28 +1141,6 @@ function HostDefaultsSections({
             />
           </div>
 
-          <div className="companion-cfg-perm-block">
-            <div className="companion-cfg-perm-head">
-              <div className="companion-cfg-copy">
-                <b>{t("set.companion.defaultWorkspacePolicy")}</b>
-                <span>{t(`companion.wsPolicy.${wsPolicy}.desc`)}</span>
-              </div>
-            </div>
-            <fieldset className="seg" aria-label={t("set.companion.defaultWorkspacePolicy")}>
-              {WS_POLICIES.map((policy) => (
-                <button
-                  key={policy}
-                  type="button"
-                  disabled={saving}
-                  aria-pressed={wsPolicy === policy}
-                  onClick={() => onSave({ defaultWorkspacePolicy: policy })}
-                >
-                  {t(`companion.wsPolicy.${policy}`)}
-                </button>
-              ))}
-            </fieldset>
-          </div>
-
           <WizardToggleList>
             <WizardToggleRow
               checked={defaults?.allowCrossHostDelegation ?? true}
@@ -1635,10 +1159,19 @@ function HostDefaultsSections({
               description={t("companion.settings.autoMemoryExtractSub")}
             />
           </WizardToggleList>
+
+          <div className="companion-cfg-row companion-cfg-capability-link">
+            <div className="companion-cfg-copy">
+              <b>{t("companion.view.capabilities")}</b>
+              <span>{t("companion.settings.libraryBoundLead")}</span>
+            </div>
+            <button type="button" className="btn sm primary" onClick={onOpenCapabilities}>
+              <Icon name="link" cls="xs" />
+              <span>{t("companion.view.capabilities")}</span>
+            </button>
+          </div>
         </div>
       </section>
-
-      {capabilitiesSection}
 
       {desktopApi ? (
         <section className="companion-card companion-cfg-section">

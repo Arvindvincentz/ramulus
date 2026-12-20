@@ -4,6 +4,10 @@ packages:
 
 useNodeVersion: 24.22.2
 
+# Keep per-worktree dependency links isolated while sharing pnpm's virtual store.
+# This avoids materializing the full dependency graph for every local Agent worktree.
+enableGlobalVirtualStore: true
+
 # Exact toolchain and framework pins. Packages reference these with `catalog:`
 # when they gain a real consumer; see docs/en/engineering/toolchain.md.
 catalog:

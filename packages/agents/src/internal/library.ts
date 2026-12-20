@@ -15,6 +15,7 @@ import { libraryJsonHooks } from "./library-hooks.ts";
 import {
   cleanupClaudeCommandStubs,
   isBuiltinSystemSkill,
+  isGeneralBuiltinSkill,
   isSkillRoutable,
   SKILL_ROUTER_NAME,
   type StageSkillRouterResult,
@@ -367,7 +368,14 @@ export async function stagePiLibrary(library: LibraryLaunch, env: NodeJS.Process
   const staged = await stageLibrary(library, instructions, skills, { executor: "pi" });
   const args: string[] = [];
   if (library.instructions) args.push("--append-system-prompt", instructions);
-  if (staged.systemRouterPath) args.push("--skill", staged.systemRouterPath);
+  if (staged.systemRouterPath) {
+    // Keep ramulus-env as the compact environment index, while exposing each general
+    // built-in Skill directly so Pi can discover its name and description on startup.
+    args.push("--skill", staged.systemRouterPath);
+    for (const skill of library.skills.filter(isGeneralBuiltinSkill)) {
+      args.push("--skill", join(skills, SYSTEM_SKILL_ROUTER_NAME, ".skills", skill.name, "SKILL.md"));
+    }
+  }
   if (staged.userRouter) {
     if (staged.userRouter.routerSkillPath) args.push("--skill", staged.userRouter.routerSkillPath);
     for (const name of staged.userRouter.directNames) args.push("--skill", join(skills, name, "SKILL.md"));

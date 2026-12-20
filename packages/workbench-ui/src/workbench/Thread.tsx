@@ -40,6 +40,7 @@ import { Icon, type IconName } from "../icons.tsx";
 import { type FileOpenTargetOptions, Markdown } from "../markdown.tsx";
 import { stripMarkdownLine } from "../markdown-extensions.ts";
 import { agentCopyItems } from "../model/entity-copy.ts";
+import { startWorkbenchFrameSampler, workbenchPerfEnd, workbenchPerfStart } from "../perf-instrumentation.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
@@ -4070,6 +4071,56 @@ function sameTaskStatus(entry: Entry, a?: ThreadTasks, b?: ThreadTasks) {
   return entry.k === "tool" ? same(entry.id) : entry.steps.every((step) => same(step.id));
 }
 
+// ThreadMeta is shared by the list, but each entry consumes only a small subset of it. Compare
+// those inputs per unit so an active task or find highlight does not invalidate the whole history.
+function sameEntryMeta(entry: Entry, previous: ThreadMeta, next: ThreadMeta): boolean {
+  if (findStateOfEntry(entry, previous) !== findStateOfEntry(entry, next)) return false;
+  if (findAutoExpandTargetInEntry(entry, previous) !== findAutoExpandTargetInEntry(entry, next)) return false;
+  if (findSubSignature(entry, previous) !== findSubSignature(entry, next)) return false;
+
+  if (entry.k === "user" || entry.k === "prose" || entry.k === "fail") {
+    if ((previous.restorableTurnId === entry.item.turnId) !== (next.restorableTurnId === entry.item.turnId))
+      return false;
+    if (entry.k === "fail") {
+      if (previous.recoveredAuthTurns?.has(entry.item.turnId) !== next.recoveredAuthTurns?.has(entry.item.turnId))
+        return false;
+    }
+  }
+  if (entry.k === "user" || (entry.k === "prose" && entry.foot)) {
+    if ((previous.forkingTurnId === entry.item.turnId) !== (next.forkingTurnId === entry.item.turnId)) return false;
+    if (!sameTurnBranch(previous.turnBranches?.get(entry.item.turnId), next.turnBranches?.get(entry.item.turnId))) {
+      return false;
+    }
+    if (
+      entry.k === "prose" &&
+      previous.checkpointsByTurn?.get(entry.item.turnId) !== next.checkpointsByTurn?.get(entry.item.turnId)
+    ) {
+      return false;
+    }
+    if (entry.k === "prose" && previous.completedGoal !== next.completedGoal) return false;
+  }
+  if (entry.k === "approval") {
+    if (previous.requestErrors[entry.item.requestId] !== next.requestErrors[entry.item.requestId]) return false;
+    if (previous.pendingRequests.has(entry.item.requestId) !== next.pendingRequests.has(entry.item.requestId))
+      return false;
+    if (previous.pendingApprovalCount !== next.pendingApprovalCount) return false;
+  }
+  if (entry.k === "forkMarker" && previous.hasPendingNativeFork !== next.hasPendingNativeFork) return false;
+  if (entry.k === "unknownTurn") {
+    if ((previous.unresolvedTurnId === entry.turn.id) !== (next.unresolvedTurnId === entry.turn.id)) return false;
+    if ((previous.checkingTurn === entry.turn.id) !== (next.checkingTurn === entry.turn.id)) return false;
+    if ((previous.checkingTurn !== null) !== (next.checkingTurn !== null)) return false;
+  }
+  if (!sameTaskStatus(entry, previous.nativeTasks, next.nativeTasks)) return false;
+  return true;
+}
+
+function sameThreadUnitMeta(unit: ThreadUnit, previous: ThreadMeta, next: ThreadMeta): boolean {
+  if (previous === next) return true;
+  const entries = unit.kind === "single" ? [unit.entry] : unit.entries;
+  return entries.every((entry) => sameEntryMeta(entry, previous, next));
+}
+
 function renderEntry(
   e: Entry,
   actions: ThreadActions,
@@ -4132,6 +4183,24 @@ function renderEntry(
 type ThreadUnit =
   | { kind: "single"; key: string; entry: Entry }
   | { kind: "stack"; key: string; entries: Entry[]; live: boolean };
+
+type ThreadUnitState = {
+  entries: readonly Entry[];
+  units: ThreadUnit[];
+};
+
+// Stream updates usually replace one Entry object. Preserve every unaffected unit so the virtual window
+// can update its geometry without re-running historical message trees.
+function sameThreadUnit(previous: ThreadUnit, next: ThreadUnit): boolean {
+  if (previous === next || previous.key !== next.key || previous.kind !== next.kind) return previous === next;
+  if (previous.kind === "single" && next.kind === "single") return previous.entry === next.entry;
+  if (previous.kind !== "stack" || next.kind !== "stack" || previous.live !== next.live) return false;
+  if (previous.entries.length !== next.entries.length) return false;
+  for (let i = 0; i < previous.entries.length; i++) {
+    if (previous.entries[i] !== next.entries[i]) return false;
+  }
+  return true;
+}
 
 const VIRTUALIZE_ENTER_THRESHOLD = 36;
 const VIRTUALIZE_FORCE_THRESHOLD = 96;
@@ -4212,12 +4281,25 @@ function defaultInitialVirtualRect(): { width: number; height: number } {
   return { width: w, height: h };
 }
 
-function groupThreadEntries(entries: Entry[]): ThreadUnit[] {
+function threadUnitEntryCount(unit: ThreadUnit): number {
+  return unit.kind === "single" ? 1 : unit.entries.length;
+}
+
+function groupThreadEntriesFull(entries: readonly Entry[], previous: readonly ThreadUnit[] = []): ThreadUnit[] {
+  let previousByKey: Map<string, ThreadUnit> | undefined;
   const units: ThreadUnit[] = [];
+  const reuseUnit = (next: ThreadUnit): ThreadUnit => {
+    const positional = previous[units.length];
+    if (positional && positional.key === next.key && sameThreadUnit(positional, next)) return positional;
+    previousByKey ??= new Map(previous.map((unit) => [unit.key, unit]));
+    const prior = previousByKey.get(next.key);
+    return prior && sameThreadUnit(prior, next) ? prior : next;
+  };
   for (let i = 0; i < entries.length; ) {
     const e = entries[i] as Entry;
     if (e.k !== "think" && e.k !== "tool") {
-      units.push({ kind: "single", key: entryKey(e), entry: e });
+      const next: ThreadUnit = { kind: "single", key: entryKey(e), entry: e };
+      units.push(reuseUnit(next));
       i++;
       continue;
     }
@@ -4226,11 +4308,56 @@ function groupThreadEntries(entries: Entry[]): ThreadUnit[] {
       end++;
     }
     const group = entries.slice(i, end);
-    const live = group.some((x) => (x.k === "think" && x.item.streaming) || (x.k === "tool" && x.live));
-    units.push({ kind: "stack", key: `stack-${e.id}`, entries: group, live });
+    const next: ThreadUnit = {
+      kind: "stack",
+      key: `stack-${e.id}`,
+      entries: group,
+      live: group.some((x) => (x.k === "think" && x.item.streaming) || (x.k === "tool" && x.live)),
+    };
+    units.push(reuseUnit(next));
     i = end;
   }
   return units;
+}
+
+function groupThreadEntries(entries: readonly Entry[], previous: ThreadUnitState): ThreadUnitState {
+  if (previous.entries === entries) return previous;
+  if (previous.entries.length === 0) return { entries, units: groupThreadEntriesFull(entries) };
+
+  const sharedLength = Math.min(previous.entries.length, entries.length);
+  let changedAt = sharedLength - 1;
+  while (changedAt >= 0 && previous.entries[changedAt] === entries[changedAt]) changedAt--;
+  if (sharedLength > 0 && previous.entries[0] !== entries[0]) changedAt = 0;
+  if (changedAt < 0) {
+    if (previous.entries.length === entries.length) return { entries, units: previous.units };
+    changedAt = sharedLength;
+  }
+
+  let rebuildUnitIndex = Math.max(0, previous.units.length - 1);
+  let cursor = previous.entries.length;
+  if (changedAt < previous.entries.length) {
+    for (let i = previous.units.length - 1; i >= 0; i--) {
+      const unit = previous.units[i];
+      if (!unit) continue;
+      const start = cursor - threadUnitEntryCount(unit);
+      if (changedAt >= start && changedAt < cursor) {
+        rebuildUnitIndex = Math.max(0, i - 1);
+        break;
+      }
+      cursor = start;
+    }
+  }
+
+  let rebuildStart = 0;
+  for (let i = 0; i < rebuildUnitIndex; i++) {
+    const unit = previous.units[i];
+    if (unit) rebuildStart += threadUnitEntryCount(unit);
+  }
+  const rebuilt = groupThreadEntriesFull(entries.slice(rebuildStart), previous.units.slice(rebuildUnitIndex));
+  return {
+    entries,
+    units: [...previous.units.slice(0, rebuildUnitIndex), ...rebuilt],
+  };
 }
 
 function threadRenderWeight(unit: ThreadUnit): number {
@@ -4336,21 +4463,25 @@ function renderThreadUnit(
   return <Fragment key={unit.key}>{renderEntry(unit.entry, actions, meta, freshIds, turnsWithProseFoot)}</Fragment>;
 }
 
-const ThreadUnitContent = memo(function ThreadUnitContent({
-  unit,
-  actions,
-  meta,
-  freshIds,
-  turnsWithProseFoot,
-}: {
+type ThreadUnitContentProps = {
   unit: ThreadUnit;
   actions: ThreadActions;
   meta: ThreadMeta;
   freshIds: Set<string>;
   turnsWithProseFoot: ReadonlySet<string>;
-}) {
-  return renderThreadUnit(unit, actions, meta, freshIds, turnsWithProseFoot);
-});
+};
+
+const ThreadUnitContent = memo(
+  function ThreadUnitContent({ unit, actions, meta, freshIds, turnsWithProseFoot }: ThreadUnitContentProps) {
+    return renderThreadUnit(unit, actions, meta, freshIds, turnsWithProseFoot);
+  },
+  (previous, next) =>
+    previous.actions === next.actions &&
+    previous.freshIds === next.freshIds &&
+    previous.turnsWithProseFoot === next.turnsWithProseFoot &&
+    sameThreadUnit(previous.unit, next.unit) &&
+    sameThreadUnitMeta(next.unit, previous.meta, next.meta),
+);
 
 function scrollDomTargetIntoView(targetEl: HTMLElement, opts?: ThreadEntryScrollOptions): void {
   if (opts?.scrollToMatch?.(targetEl)) return;
@@ -4834,6 +4965,64 @@ export interface ThreadViewProps {
   scrollRef?: RefObject<HTMLDivElement | null>;
 }
 
+export type ThreadFootState = {
+  entries: readonly Entry[];
+  footTurns: ReadonlySet<string>;
+  footTurnCounts: ReadonlyMap<string, number>;
+  proseCount: number;
+};
+
+export function updateThreadFootState(entries: readonly Entry[], previous: ThreadFootState): ThreadFootState {
+  if (previous.entries === entries) return previous;
+  const startedAt = workbenchPerfStart();
+
+  const sharedLength = Math.min(previous.entries.length, entries.length);
+  let changedAt = sharedLength - 1;
+  while (changedAt >= 0 && previous.entries[changedAt] === entries[changedAt]) changedAt--;
+  if (changedAt < 0) changedAt = sharedLength;
+
+  if (changedAt === previous.entries.length && changedAt === entries.length) {
+    workbenchPerfEnd("threadFoot", startedAt, { count: entries.length, changed: 0 });
+    return {
+      entries,
+      footTurns: previous.footTurns,
+      footTurnCounts: previous.footTurnCounts,
+      proseCount: previous.proseCount,
+    };
+  }
+
+  const footTurns = new Set(previous.footTurns);
+  const footTurnCounts = new Map(previous.footTurnCounts);
+  let proseCount = previous.proseCount;
+  for (let i = changedAt; i < previous.entries.length; i++) {
+    const entry = previous.entries[i];
+    if (entry?.k !== "prose") continue;
+    proseCount--;
+    if (entry.foot) {
+      const nextCount = (footTurnCounts.get(entry.item.turnId) ?? 1) - 1;
+      if (nextCount > 0) footTurnCounts.set(entry.item.turnId, nextCount);
+      else {
+        footTurnCounts.delete(entry.item.turnId);
+        footTurns.delete(entry.item.turnId);
+      }
+    }
+  }
+  for (let i = changedAt; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry?.k !== "prose") continue;
+    proseCount++;
+    if (entry.foot) {
+      footTurnCounts.set(entry.item.turnId, (footTurnCounts.get(entry.item.turnId) ?? 0) + 1);
+      footTurns.add(entry.item.turnId);
+    }
+  }
+  workbenchPerfEnd("threadFoot", startedAt, {
+    count: entries.length,
+    changed: Math.max(0, entries.length - changedAt),
+  });
+  return { entries, footTurns, footTurnCounts, proseCount };
+}
+
 /** Renders entries, stacking adjacent think/tools rows as one connected activity timeline. */
 function VoiceConfigPrimer({ hasProse }: { hasProse: boolean }) {
   const { host } = useShell();
@@ -4861,22 +5050,30 @@ export const ThreadView = memo(
     },
     ref,
   ) {
-    const units = useMemo(() => groupThreadEntries(entries), [entries]);
+    const previousUnitsRef = useRef<ThreadUnitState>({ entries: [], units: [] });
+    const units = useMemo(() => {
+      const next = groupThreadEntries(entries, previousUnitsRef.current);
+      previousUnitsRef.current = next;
+      return next.units;
+    }, [entries]);
     const renderWeight = useMemo(() => units.reduce((sum, unit) => sum + threadRenderWeight(unit), 0), [units]);
     const threadEntries = useRef(entries);
     useLayoutEffect(() => {
       threadEntries.current = entries;
     }, [entries]);
-    const { turnsWithProseFoot, hasProse } = useMemo(() => {
-      const turnsWithProseFoot = new Set<string>();
-      let hasProse = false;
-      for (const entry of entries) {
-        if (entry.k !== "prose") continue;
-        hasProse = true;
-        if (entry.foot) turnsWithProseFoot.add(entry.item.turnId);
-      }
-      return { turnsWithProseFoot, hasProse };
+    const threadFootStateRef = useRef<ThreadFootState>({
+      entries: [],
+      footTurns: new Set(),
+      footTurnCounts: new Map(),
+      proseCount: 0,
+    });
+    const threadFootState = useMemo(() => {
+      const next = updateThreadFootState(entries, threadFootStateRef.current);
+      threadFootStateRef.current = next;
+      return next;
     }, [entries]);
+    const turnsWithProseFoot = threadFootState.footTurns;
+    const hasProse = threadFootState.proseCount > 0;
     const agentId = actions.agent.id;
     const virtualHandleRef = useRef<ThreadViewHandle | null>(null);
     const nonVirtualRafRef = useRef<number | null>(null);
@@ -4890,6 +5087,7 @@ export const ThreadView = memo(
       },
       [],
     );
+    useEffect(() => startWorkbenchFrameSampler(), []);
 
     // Once enabled, keep positional measurements through paging, finding, and live turn folds.
     // Paginated threads (`hasMore` / `hasNewer`) enter virtualized immediately on first non-empty render
@@ -4974,7 +5172,16 @@ export const ThreadView = memo(
             turnsWithProseFoot={turnsWithProseFoot}
           />
         ) : (
-          units.map((u) => renderThreadUnit(u, actions, meta, freshIds, turnsWithProseFoot))
+          units.map((unit) => (
+            <ThreadUnitContent
+              key={unit.key}
+              unit={unit}
+              actions={actions}
+              meta={meta}
+              freshIds={freshIds}
+              turnsWithProseFoot={turnsWithProseFoot}
+            />
+          ))
         )}
       </ThreadEntriesContext.Provider>
     );

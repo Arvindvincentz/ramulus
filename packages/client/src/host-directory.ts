@@ -144,6 +144,7 @@ import {
   inferDirectRouteKind,
   isLoopbackUrl,
 } from "./local-cache.ts";
+import { clientPerfEnd, clientPerfStart } from "./perf-instrumentation.ts";
 import {
   createRemoteHostConnection,
   type DirectPathDiagnostics,
@@ -1427,15 +1428,15 @@ export function createHostDirectoryStore(
     ): Item[] => {
       if (priorProjItems && priorRawItems === items) return priorProjItems as Item[];
       if (priorProjItems && priorRawItems && priorRawItems.length === items.length) {
-        let copy: Item[] | null = null;
-        for (let i = 0; i < items.length; i++) {
+        let changedAt = items.length - 1;
+        while (changedAt >= 0 && items[changedAt] === priorRawItems[changedAt]) changedAt--;
+        if (changedAt < 0) return priorProjItems as Item[];
+        const copy = priorProjItems.slice();
+        for (let i = changedAt; i < items.length; i++) {
           const item = items[i];
-          if (item && item !== priorRawItems[i]) {
-            if (!copy) copy = priorProjItems.slice();
-            copy[i] = projectItem(item);
-          }
+          if (item) copy[i] = projectItem(item);
         }
-        return copy ?? (priorProjItems as Item[]);
+        return copy;
       }
       return items.map(projectItem);
     };
@@ -2713,7 +2714,12 @@ export function createHostDirectoryStore(
   }
 
   function publishConvFastPath(entry: Entry, raw: HostState, convIds: readonly string[]): boolean {
-    if (disposed || convIds.length === 0) return false;
+    const startedAt = clientPerfStart();
+    const finish = (result: boolean, changed = 0): boolean => {
+      clientPerfEnd("hostDirectory.projection", startedAt, { count: convIds.length, changed });
+      return result;
+    };
+    if (disposed || convIds.length === 0) return finish(false);
     const source = sourceId(raw, entry.binding);
     const touchedScopedIds: string[] = [];
     let nextStateConvs: Record<string, ConversationState> | null = null;
@@ -2732,11 +2738,11 @@ export function createHostDirectoryStore(
           state = { ...state, seq: raw.seq };
           for (const listener of listeners) listener();
         }
-        return true;
+        return finish(true);
       }
     } else {
       const prev = projections.get(entry);
-      if (!prev || prev.source !== source || prev.enabled !== entry.enabled) return false;
+      if (!prev || prev.source !== source || prev.enabled !== entry.enabled) return finish(false);
       const id = (value: string) => scoped(source, value);
       let nextProjConvs: Record<string, ConversationState> | null = null;
       for (const agentId of convIds) {
@@ -2777,11 +2783,18 @@ export function createHostDirectoryStore(
         if (priorProj && priorRaw?.items === conversation.items) {
           items = priorProj.items;
         } else if (priorProj && priorRaw && priorRaw.items.length === conversation.items.length) {
-          let copy: Item[] | null = null;
-          for (let i = 0; i < conversation.items.length; i++) {
-            const rawItem = conversation.items[i];
-            if (rawItem && rawItem !== priorRaw.items[i]) {
-              if (!copy) copy = priorProj.items.slice();
+          // Delta snapshots usually replace one tail item. Find the changed suffix
+          // from the end so a 50k-item conversation does not scan its whole prefix
+          // before projecting the single new object.
+          let changedAt = conversation.items.length - 1;
+          while (changedAt >= 0 && conversation.items[changedAt] === priorRaw.items[changedAt]) changedAt--;
+          if (changedAt < 0) {
+            items = priorProj.items;
+          } else {
+            const copy = priorProj.items.slice();
+            for (let i = changedAt; i < conversation.items.length; i++) {
+              const rawItem = conversation.items[i];
+              if (!rawItem) continue;
               let hit = prev.itemCache.get(rawItem);
               if (!hit) {
                 hit = scopeItemWithSource(rawItem, source);
@@ -2789,8 +2802,8 @@ export function createHostDirectoryStore(
               }
               copy[i] = hit;
             }
+            items = copy;
           }
-          items = copy ?? priorProj.items;
         } else {
           items = conversation.items.map((rawItem) => {
             let hit = prev.itemCache.get(rawItem);
@@ -2822,7 +2835,7 @@ export function createHostDirectoryStore(
           state = { ...state, seq: raw.seq };
           for (const listener of listeners) listener();
         }
-        return true;
+        return finish(true);
       }
     }
 
@@ -2836,7 +2849,7 @@ export function createHostDirectoryStore(
       if (set) for (const listener of set) listener();
     }
     for (const listener of listeners) listener();
-    return true;
+    return finish(true, touchedScopedIds.length);
   }
 
   function wire(entry: Entry) {

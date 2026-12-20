@@ -156,6 +156,7 @@ const VALUE_FLAGS = new Set([
   "finding-json",
   "artifact",
   "audio",
+  "pronunciation",
   "entry-file",
   "directory",
   "revision",

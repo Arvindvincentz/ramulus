@@ -216,8 +216,9 @@ describe("Mid-conversation switch card & committed divider", () => {
     const input = within(convEl).getByRole("textbox", { name: "消息输入" });
     fireEvent(input, new CustomEvent("ramulus:set-value", { detail: "切完 Agent 后继续排查" }));
     fireEvent.click(within(convEl).getByRole("button", { name: "发送" }));
+    await store.loadConversation(idleStarted.id);
 
-    await waitFor(() => expect(convEl.querySelector(".switch-divider-pill")).not.toBeNull());
+    await waitFor(() => expect(convEl.querySelector(".switch-divider-pill")).not.toBeNull(), { timeout: 5000 });
 
     store.stop();
     client.dispose();

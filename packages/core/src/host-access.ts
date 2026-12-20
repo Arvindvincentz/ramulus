@@ -266,6 +266,8 @@ export const DirectIceBatch = z.object({
   instanceId: Id,
   grantId: Id,
   candidates: z.array(directCandidateLine).max(32),
+  /** Candidates received by the client in a prior response and now durably applied. */
+  receivedCandidates: z.array(directCandidateLine).max(8).optional(),
   endOfCandidates: z.boolean().optional(),
 });
 export type DirectIceBatch = z.infer<typeof DirectIceBatch>;

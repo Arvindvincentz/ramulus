@@ -10025,8 +10025,8 @@ button.fv-wt-pill:active {
 .att-view .mi.opt .ot b {
   line-height: 1.5;
 }
-.att-view .mi.opt:has(small) > .i {
-  margin-top: calc((1.5em - var(--icon-sm)) / 2);
+.att-view .mi.opt:has(small) > .mi-icon-slot {
+  margin-top: calc((1.5em - var(--mi-icon-slot-size, 20px)) / 2);
 }
 .att-note {
   display: flex;

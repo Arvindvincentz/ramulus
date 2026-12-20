@@ -64,7 +64,8 @@ export function preloadCompanionDestination(): Promise<void> {
 const COMPANION_PANEL_TABS: RightDef["tabs"] = [
   { id: "overview", icon: "inbox", title: "companion.panel.overview" },
   { id: "work", icon: "goal", title: "companion.panel.work" },
-  { id: "files", icon: "folder", title: "companion.panel.filesComputer" },
+  { id: "files", icon: "folder", title: "companion.panel.files" },
+  { id: "capabilities", icon: "link", title: "companion.panel.capabilities" },
 ];
 
 function useCompanionPanelCount(tab: string): number {
@@ -90,7 +91,7 @@ function useCompanionPanelCount(tab: string): number {
   const companionGrants = useCompanionSlice(companionId, (s) =>
     companionId ? (s.companionConfigs?.[companionId]?.workspaceGrants ?? null) : null,
   );
-  const defaultPolicy = useHostTree((s) => s.companionDefaults?.defaultWorkspacePolicy ?? "readonly_all");
+  const defaultPolicy = useHostTree((s) => s.companionDefaults?.defaultWorkspacePolicy ?? "all_workspaces");
   const workspaceAlertCount = useHostTree((s) => {
     if (tab !== "overview" || !companionHostId) return 0;
     const accessibleWsIds = new Set<string>();
@@ -118,7 +119,8 @@ function useCompanionPanelCount(tab: string): number {
   if (tab === "overview" || tab === "activity")
     return (activeCompanion?.blockingCount ?? 0) + pendingPermissions + pendingMemoryConflicts + workspaceAlertCount;
   if (tab === "work") return activeWorkCount;
-  if (tab === "files" || tab === "computer") return computerAlertCount;
+  if (tab === "capabilities") return computerAlertCount;
+  if (tab === "files") return 0;
   return 0;
 }
 
@@ -130,7 +132,9 @@ const COMPANION_VIEW_NAV = [
   { id: "talk", icon: "comment", labelKey: "companion.view.talk" },
   { id: "matters", icon: "goal", labelKey: "companion.view.matters" },
   { id: "triggers", icon: "bolt", labelKey: "companion.view.triggers" },
-  { id: "workspace", icon: "read", labelKey: "companion.view.workspace" },
+  { id: "workspace", icon: "sparkles", labelKey: "companion.view.workspace" },
+  { id: "market", icon: "globe", labelKey: "companion.view.market" },
+  { id: "capabilities", icon: "link", labelKey: "companion.view.capabilities" },
   { id: "settings", icon: "sliders", labelKey: "companion.view.settings" },
 ] as const satisfies ReadonlyArray<{
   id: CompanionViewId;
@@ -140,6 +144,8 @@ const COMPANION_VIEW_NAV = [
     | "companion.view.matters"
     | "companion.view.triggers"
     | "companion.view.workspace"
+    | "companion.view.market"
+    | "companion.view.capabilities"
     | "companion.view.settings";
 }>;
 
@@ -246,7 +252,11 @@ export function useCompanionTabInfo(key: string): TabInfo {
     case "companion-triggers":
       return { title: t("companion.view.triggers"), icon: "bolt" };
     case "companion-memory":
-      return { title: t("companion.view.workspace"), icon: "read" };
+      return { title: t("companion.view.workspace"), icon: "sparkles" };
+    case "companion-market":
+      return { title: t("companion.view.market"), icon: "globe" };
+    case "companion-capabilities":
+      return { title: t("companion.view.capabilities"), icon: "link" };
     case "companion-settings":
       return { title: t("companion.view.settings"), icon: "sliders" };
     case "companion-studio":
@@ -389,8 +399,18 @@ export const companionDestination: DestDef = {
         },
         {
           label: t("companion.view.workspace"),
-          icon: "read",
+          icon: "sparkles",
           run: () => openCompanionViewTab(api, "workspace", { paneId }),
+        },
+        {
+          label: t("companion.view.market"),
+          icon: "globe",
+          run: () => openCompanionViewTab(api, "market", { paneId }),
+        },
+        {
+          label: t("companion.view.capabilities"),
+          icon: "link",
+          run: () => openCompanionViewTab(api, "capabilities", { paneId }),
         },
         { sep: true },
         {

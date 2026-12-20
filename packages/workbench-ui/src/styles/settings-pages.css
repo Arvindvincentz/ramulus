@@ -3601,6 +3601,37 @@
   max-width: none;
 }
 
+.voice-vocab-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--control-fill);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--secondary);
+}
+.voice-vocab-hint-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--brand-accent);
+}
+.voice-vocab-hint[data-vocab-mode="browser"] .voice-vocab-hint-icon {
+  color: var(--status-attention);
+}
+.voice-vocab-hint-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.voice-vocab-hint-copy b {
+  color: var(--text);
+  font-size: var(--text-meta);
+}
+.voice-vocab-hint-copy span {
+  line-height: 1.45;
+}
+
 .voice-stack-row textarea.voice-terms {
   height: auto;
   min-height: 7em;
@@ -3610,25 +3641,63 @@
   border-radius: var(--radius-nav);
 }
 
-.voice-term-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.voice-term-table-wrap {
+  max-height: min(340px, 34dvh);
+  overflow: auto;
+  border: 1px solid var(--hairline, var(--border));
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--text) 1.8%, transparent);
 }
-.voice-term {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 5px 11px;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  background: var(--control-fill);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+.voice-term-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.voice-term-table th,
+.voice-term-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline, var(--border));
+  text-align: start;
   font-size: var(--text-meta);
 }
-.voice-term > span {
+.voice-term-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  width: 50%;
+  background: var(--stage-card);
   color: var(--secondary);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
+}
+.voice-term-table th + th,
+.voice-term-table td + td {
+  border-inline-start: 1px solid var(--hairline, var(--border));
+}
+.voice-term-table tbody tr:nth-child(odd) {
+  background: color-mix(in oklab, var(--text) 1.8%, transparent);
+}
+.voice-term-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.voice-term-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+.voice-term-reading {
+  color: var(--secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  overflow-wrap: anywhere;
+}
+.voice-term-reading > span {
+  color: var(--tertiary);
+}
+.voice-term-empty {
+  color: var(--tertiary);
 }
 .voice-stack-row > .voice-model-acts {
   justify-content: flex-end;
@@ -3783,6 +3852,9 @@
   }
   .voice-lang-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .voice-term-table-wrap {
+    max-height: 280px;
   }
   .voice-engine-grid {
     grid-template-columns: 1fr;

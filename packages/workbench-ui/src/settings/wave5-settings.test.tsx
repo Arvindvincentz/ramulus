@@ -107,13 +107,23 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       const group = dlg.querySelector<HTMLElement>('[data-setting="voice.terms"]')!;
       fireEvent.click(group.querySelector("summary")!);
       expect(within(group).getByText("TypeScript")).toBeTruthy();
-      fireEvent.click(within(group).getByRole("button", { name: "编辑" }));
+      expect(within(group).getByRole("columnheader", { name: "词条" })).toBeTruthy();
+      expect(within(group).getByRole("columnheader", { name: "读音" })).toBeTruthy();
+      expect(group.querySelectorAll(".voice-term-table tbody tr").length).toBeGreaterThan(1);
+      fireEvent.click(within(group).getByRole("button", { name: "编辑词表" }));
       const input = within(group).getByRole("textbox");
       fireEvent.change(input, { target: { value: "API\napi" } });
       expect(input.getAttribute("aria-invalid")).toBe("true");
-      fireEvent.change(input, { target: { value: "" } });
+      fireEvent.change(input, { target: { value: "Pi = P I\nOMP = O M P" } });
       fireEvent.click(within(group).getByRole("button", { name: "保存" }));
-      await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ terms: [] }));
+      await waitFor(() =>
+        expect(updateSpy).toHaveBeenCalledWith({
+          terms: [
+            { term: "Pi", pronunciation: "P I" },
+            { term: "OMP", pronunciation: "O M P" },
+          ],
+        }),
+      );
       const localProvider = within(dlg).getByRole("button", { name: /本地离线神经 TTS/ });
       fireEvent.click(localProvider);
       await waitFor(() => expect(updateSpy).toHaveBeenCalledWith({ ttsProvider: "local_neural" }));

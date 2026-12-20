@@ -5770,7 +5770,7 @@ export class ComputerCoordinator {
     if (!workspaceId || p.role === "delegate") return false;
     const ws = this.repo.workspace(workspaceId);
     if (!ws) return false;
-    const defaultPolicy = this.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
+    const defaultPolicy = this.repo.companionDefaults()?.defaultWorkspacePolicy ?? "all_workspaces";
     return (
       resolveCompanionWorkspaceAccess(
         p.workspaceGrants,

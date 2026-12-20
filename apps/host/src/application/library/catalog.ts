@@ -141,17 +141,9 @@ export function resolveCompanionLibraryAdoption(input: {
   }
 
   for (const entry of repo.library()) {
-    if (entry.disabled) continue;
+    if (entry.disabled || entry.offHere) continue;
     const explicit = bindingMap.get(entry.id);
     if (explicit?.mode === "disable") continue;
-    const globalEnabled = entry.targets.some(
-      (t) =>
-        t.workspaceId === null &&
-        !libraryProfileAddress(t.executor) &&
-        (t.mode ?? "enable") === "enable" &&
-        (t.executor === executor || entry.resource.kind !== "instruction"),
-    );
-    if (explicit?.mode !== "enable" && !globalEnabled) continue;
 
     const { resource, revision } = resolveEntryResource(repo, entry, {
       pinnedRevision: explicit?.pinnedRevision ?? 0,

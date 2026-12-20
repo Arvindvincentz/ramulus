@@ -1414,6 +1414,7 @@ code {
   white-space: nowrap;
 }
 .i {
+  display: block;
   width: var(--icon-md);
   height: var(--icon-md);
   fill: none;
@@ -4558,6 +4559,19 @@ fieldset {
   width: 15px;
   height: 15px;
 }
+.mi-icon-slot {
+  --mi-icon-slot-size: 20px;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 var(--mi-icon-slot-size);
+  width: var(--mi-icon-slot-size);
+  height: var(--mi-icon-slot-size);
+  align-self: center;
+}
+.mi-icon-slot > .i {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
 .create-menu .mi .kbd {
   margin-left: auto;
   gap: 3px;
@@ -4627,6 +4641,11 @@ fieldset {
 }
 .mi .i {
   color: var(--secondary);
+}
+.mi.opt > .mi-icon-slot,
+.mi.has-preview > .mi-icon-slot {
+  align-self: flex-start;
+  margin-top: 2px;
 }
 @media (hover: hover) and (pointer: fine) {
   .mi:hover:not([aria-disabled="true"]) .i {

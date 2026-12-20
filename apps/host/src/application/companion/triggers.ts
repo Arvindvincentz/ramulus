@@ -299,7 +299,7 @@ export class CompanionTriggerService {
     if (workspaceId) {
       const ws = this.#deps.repo.workspace(workspaceId);
       if (!ws) throw new CommandError("not_found", `Workspace not found: ${workspaceId}`);
-      const defaultPolicy = this.#deps.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
+      const defaultPolicy = this.#deps.repo.companionDefaults()?.defaultWorkspacePolicy ?? "all_workspaces";
       const access = resolveCompanionWorkspaceAccess(
         companion.workspaceGrants,
         { workspaceId, projectId: ws.projectId },
