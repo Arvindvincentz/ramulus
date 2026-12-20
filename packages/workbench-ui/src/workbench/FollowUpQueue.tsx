@@ -5,7 +5,7 @@
 import { newCommandId } from "@ramulus/client";
 import type { AttachmentRef, CommandOf, ItemOf } from "@ramulus/core";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { runCommand, useConversation, useHostTree } from "../host.tsx";
+import { runCommand, useConversationItem, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { useWorkspaceFiles } from "../model/workspace-files.ts";
@@ -805,8 +805,7 @@ function EditFollowUp({
   const [busy, setBusy] = useState(false);
   const [unresolved, setUnresolved] = useState<CommandOf<"agent.followUp.edit"> | null>(null);
   const { files, live } = useWorkspaceFiles(workspaceId, true);
-  const conv = useConversation(item.agentId);
-  const current = conv?.items.find((x) => x.id === item.id);
+  const current = useConversationItem(item.agentId, item.id);
   const latest = current?.kind === "follow_up" ? current : item;
   const changed = latest.revision !== revision;
   const pending = latest.status === "pending";
