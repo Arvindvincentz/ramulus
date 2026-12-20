@@ -1445,6 +1445,7 @@ function fetchWithDirectHedge(
   parentSignal: AbortSignal,
   hedgeDelayMs: number,
   onRelayWon: () => void,
+  onDirectFailure: () => void,
 ): Promise<{ response: Response; viaRelayHedge: boolean }> {
   parentSignal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -1495,6 +1496,10 @@ function fetchWithDirectHedge(
 
     const launchRelayHedge = () => {
       if (settled || relayStarted || parentSignal.aborted) return;
+      if (hedgeTimer !== undefined) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = undefined;
+      }
       relayStarted = true;
       void relaySend(targetUrl, { ...reqInit, signal: relayCtrl.signal }).then(
         (res) => {
@@ -1517,10 +1522,22 @@ function fetchWithDirectHedge(
     void directSend(targetUrl, { ...reqInit, signal: directCtrl.signal }).then(
       (res) => finishResolve(res, false),
       (err) => {
+        // Relay winning the hedge deliberately aborts the still-pending Direct leg. That
+        // cancellation is local to this request and must not tear down the healthy link.
+        if (settled) return;
         directFailed = true;
         directErr = err;
-        if (!relayStarted || relayFailed || parentSignal.aborted) {
+        if (parentSignal.aborted) {
           finishReject(err);
+        } else {
+          onDirectFailure();
+          if (!relayStarted) {
+            // A hard Direct failure is stronger evidence than the hedge delay. Reuse the
+            // already-authenticated Relay immediately instead of forcing a full route retry.
+            launchRelayHedge();
+          } else if (relayFailed) {
+            finishReject(err);
+          }
         }
       },
     );
@@ -2630,6 +2647,7 @@ export function createRemoteHostConnection(
               quality.noteHedgedFallback();
               current.direct?.noteHedgedFallback(link);
             },
+            () => current.direct?.fail(link),
           );
           response = hedged.response;
           viaRelayHedge = hedged.viaRelayHedge;

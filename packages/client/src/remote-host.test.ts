@@ -549,6 +549,71 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
     },
   );
 
+  it("keeps Direct alive when Relay wins a slow-read hedge", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[2] }]);
+    const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", document);
+    const sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+    const closed = vi.fn();
+    vi.stubGlobal(
+      "RTCPeerConnection",
+      class extends EventTarget {
+        iceGatheringState = "complete";
+        localDescription = { type: "offer", sdp };
+        createDataChannel = () => Object.assign(new EventTarget(), { readyState: "open" });
+        createOffer = () => this.localDescription;
+        setLocalDescription = vi.fn();
+        setRemoteDescription = vi.fn();
+        close = closed;
+      },
+    );
+
+    let advertised = false;
+    let directReadAborted = false;
+    const send =
+      (carrier: "relay" | "direct"): typeof fetch =>
+      async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname === HostAccessRoutes.proof) {
+          const identity = await signProof(url.searchParams.get("nonce")!, { sessionOk: true });
+          return Response.json({ ...identity, ...(carrier === "relay" && advertised ? { natTraversal: true } : {}) });
+        }
+        if (url.pathname === HostAccessRoutes.directOffer) return Response.json({ type: "answer", sdp });
+        if (carrier === "direct" && url.pathname === "/api/workspaces/w1/files") {
+          return new Promise<Response>((_, reject) => {
+            const signal = init?.signal;
+            const onAbort = () => {
+              directReadAborted = true;
+              reject(signal?.reason ?? new DOMException("Direct request cancelled", "AbortError"));
+            };
+            if (signal?.aborted) onAbort();
+            else signal?.addEventListener("abort", onAbort, { once: true });
+          });
+        }
+        return Response.json([]);
+      };
+    vi.spyOn(transport, "createRelayFetch").mockReturnValue(send("relay"));
+    vi.spyOn(transport, "createDirectFetch").mockResolvedValue(send("direct"));
+
+    const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+    cleanup.push(() => conn.stop());
+    conn.start();
+    await conn.client.prepareRoute();
+    await conn.setMode("relay");
+    advertised = true;
+    await conn.recheck(true);
+    document.visibilityState = "hidden";
+    await conn.setMode("auto");
+    document.visibilityState = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(conn.directState()).toBe("active"), { timeout: 2_500 });
+
+    await expect(conn.client.listFiles("w1", "")).resolves.toEqual([]);
+    await vi.waitFor(() => expect(directReadAborted).toBe(true));
+    await vi.waitFor(() => expect(conn.directState()).toBe("active"));
+    expect(closed).not.toHaveBeenCalled();
+  });
+
   it("recovers the device opt-out with the pending redemption without sending it to the Host", async () => {
     const { binding, signProof } = await makeKeyAndBinding([ROUTES[2]]);
     const invitation = {
