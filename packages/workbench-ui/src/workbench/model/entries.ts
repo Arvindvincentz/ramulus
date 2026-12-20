@@ -1001,7 +1001,6 @@ function indexTurns(turns: readonly Turn[], items: readonly Item[]) {
     // Appends still require a prefix check because a snapshot may contain an
     // earlier correction and a new item at the same time.
     prefixStable = index.history.every((it, i) => it === items[i]);
-    historySame = prefixStable;
   }
   if (!historySame) {
     const latestId = index.ordered.at(-1)?.id;

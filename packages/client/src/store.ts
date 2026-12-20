@@ -761,7 +761,7 @@ function projectConversation(c: ConversationState, event: ConversationEvent): Co
   if (event.type === "turn.upserted") {
     const index = c.turns.findLastIndex((t) => t.id === event.turn.id);
     const current = c.turns[index];
-    if (c.hasNewer && !current) return c;
+    if (c.hasNewer && !current && (!("seq" in event) || event.seq <= (c.seq ?? 0))) return c;
     if (current && current.status !== "running" && event.turn.status === "running") return c;
     const { turns, reordered } = upsertSortedTurn(c.turns, event.turn, index);
     const items = reordered ? sortItems(c.items.slice(), turns) : c.items;
@@ -777,7 +777,12 @@ function projectConversation(c: ConversationState, event: ConversationEvent): Co
     return { ...c, items, ...(seq !== undefined ? { seq } : {}) };
   }
   if (event.type === "item.upserted") {
-    if (c.hasNewer && !c.turns.some((t) => t.id === event.item.turnId)) return c;
+    if (
+      c.hasNewer &&
+      !c.turns.some((t) => t.id === event.item.turnId) &&
+      (!("seq" in event) || event.seq <= (c.seq ?? 0))
+    )
+      return c;
     const index = c.items.findLastIndex((item) => item.id === event.item.id);
     const current = c.items[index];
     const item = mergeItem(current, event.item);
