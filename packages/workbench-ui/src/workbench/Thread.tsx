@@ -4192,6 +4192,7 @@ type ThreadUnit =
 type ThreadUnitState = {
   entries: readonly Entry[];
   units: ThreadUnit[];
+  renderWeight: number;
 };
 
 // Stream updates usually replace one Entry object. Preserve every unaffected unit so the virtual window
@@ -4325,20 +4326,35 @@ function groupThreadEntriesFull(entries: readonly Entry[], previous: readonly Th
   return units;
 }
 
+function sumThreadRenderWeight(units: readonly ThreadUnit[]): number {
+  let total = 0;
+  for (const unit of units) total += threadRenderWeight(unit);
+  return total;
+}
+
 function groupThreadEntries(entries: readonly Entry[], previous: ThreadUnitState): ThreadUnitState {
   if (previous.entries === entries) return previous;
-  if (previous.entries.length === 0) return { entries, units: groupThreadEntriesFull(entries) };
+  if (previous.entries.length === 0) {
+    const units = groupThreadEntriesFull(entries);
+    return { entries, units, renderWeight: sumThreadRenderWeight(units) };
+  }
 
   const sharedLength = Math.min(previous.entries.length, entries.length);
   let changedAt = sharedLength - 1;
   while (changedAt >= 0 && previous.entries[changedAt] === entries[changedAt]) changedAt--;
   if (sharedLength > 0 && previous.entries[0] !== entries[0]) changedAt = 0;
   if (changedAt < 0) {
-    if (previous.entries.length === entries.length) return { entries, units: previous.units };
+    if (previous.entries.length === entries.length)
+      return { entries, units: previous.units, renderWeight: previous.renderWeight };
     changedAt = sharedLength;
   }
 
   let rebuildUnitIndex = Math.max(0, previous.units.length - 1);
+  if (changedAt === previous.entries.length && previous.units.at(-1)?.kind === "single") {
+    // A new entry after a stable single row cannot change that row's grouping.
+    // Keep it out of the rebuilt suffix during the common append-only stream path.
+    rebuildUnitIndex = previous.units.length;
+  }
   let cursor = previous.entries.length;
   if (changedAt < previous.entries.length) {
     for (let i = previous.units.length - 1; i >= 0; i--) {
@@ -4358,10 +4374,12 @@ function groupThreadEntries(entries: readonly Entry[], previous: ThreadUnitState
     const unit = previous.units[i];
     if (unit) rebuildStart += threadUnitEntryCount(unit);
   }
-  const rebuilt = groupThreadEntriesFull(entries.slice(rebuildStart), previous.units.slice(rebuildUnitIndex));
+  const previousTail = previous.units.slice(rebuildUnitIndex);
+  const rebuilt = groupThreadEntriesFull(entries.slice(rebuildStart), previousTail);
   return {
     entries,
     units: [...previous.units.slice(0, rebuildUnitIndex), ...rebuilt],
+    renderWeight: previous.renderWeight - sumThreadRenderWeight(previousTail) + sumThreadRenderWeight(rebuilt),
   };
 }
 
@@ -5080,13 +5098,14 @@ export const ThreadView = memo(
     },
     ref,
   ) {
-    const previousUnitsRef = useRef<ThreadUnitState>({ entries: [], units: [] });
-    const units = useMemo(() => {
+    const previousUnitsRef = useRef<ThreadUnitState>({ entries: [], units: [], renderWeight: 0 });
+    const unitState = useMemo(() => {
       const next = groupThreadEntries(entries, previousUnitsRef.current);
       previousUnitsRef.current = next;
-      return next.units;
+      return next;
     }, [entries]);
-    const renderWeight = useMemo(() => units.reduce((sum, unit) => sum + threadRenderWeight(unit), 0), [units]);
+    const units = unitState.units;
+    const renderWeight = unitState.renderWeight;
     const threadEntries = useRef(entries);
     useLayoutEffect(() => {
       threadEntries.current = entries;

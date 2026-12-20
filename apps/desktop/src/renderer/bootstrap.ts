@@ -26,6 +26,7 @@ import {
 } from "@ramulus/workbench-ui";
 import { outboxKey, windowStorageKey } from "@ramulus/workbench-ui/windows";
 import type { DesktopBootstrapArgs } from "./boot.ts";
+import { connectDesktopActivityLifecycle } from "./window-activity.ts";
 import "@ramulus/workbench-ui/styles.css";
 
 const FOCUS_RECHECK_COOLDOWN_MS = 15_000;
@@ -323,9 +324,6 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
       endWindowResize = null;
       end();
     }
-  });
-  const unsubWindowActivity = bridge.onWindowActivity?.((inactive) => {
-    setWindowInactive(inactive);
   });
   void bridge
     .getWindowFullscreen()
@@ -637,12 +635,8 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
         .finally(() => recheck("network"));
     }, 350);
   };
-  const onPowerSuspend = () => {
-    store.directory.suspend?.();
-  };
-  const onPowerResume = () => {
+  const onPowerResume = (resumed: boolean) => {
     // Resume suspended Relay/SSE streams at 0ms without paying the 350ms network debounce!
-    const resumed = store.directory.resume?.() === true;
     lastRecheckAt = Date.now();
     void bridge
       .host(false)
@@ -657,6 +651,13 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
         else refreshBindingsInBackground();
       });
   };
+  const activityConnection = connectDesktopActivityLifecycle({
+    bridge,
+    suspend: () => store.directory.suspend?.(),
+    resume: () => store.directory.resume?.(),
+    onWindowInactive: setWindowInactive,
+    onPowerResume,
+  });
   const onFocus = () => {
     if (Date.now() - lastRecheckAt < FOCUS_RECHECK_COOLDOWN_MS) return;
     recheck("periodic");
@@ -692,8 +693,6 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
   };
   if (identity) window.addEventListener("storage", onBindingsChanged);
   window.addEventListener("focus", onFocus);
-  const unsubPowerSuspend = bridge.onPowerSuspend?.(onPowerSuspend);
-  const unsubPowerResume = bridge.onPowerResume?.(onPowerResume);
   const network = (navigator as Navigator & { connection?: EventTarget }).connection;
   network?.addEventListener("change", onNetworkChange);
   const timer = setInterval(() => {
@@ -708,8 +707,7 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
   window.addEventListener(
     "pagehide",
     () => {
-      unsubPowerSuspend?.();
-      unsubPowerResume?.();
+      activityConnection.dispose();
       unsubscribeGrantChecks?.();
       unsubDeepLink?.();
       unsubOpenFile?.();
@@ -719,7 +717,6 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
       quickEntries.dispose?.();
       unsubFullscreen();
       unsubWindowResizePhase?.();
-      unsubWindowActivity?.();
       setWindowInactive(false);
       endWindowResize?.();
       endWindowResize = null;

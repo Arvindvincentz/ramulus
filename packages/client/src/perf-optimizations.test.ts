@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHostClient } from "./host-client.ts";
 import { createHostDirectoryStore } from "./host-directory.ts";
 import { readSse, SseTimeoutError } from "./sse.ts";
-import { createHostStore } from "./store.ts";
+import { conversationChangeHint, createHostStore } from "./store.ts";
 
 function makeSnapshot(): Snapshot {
   return {
@@ -307,6 +307,11 @@ describe("Client SDK performance optimizations", () => {
 
       await vi.waitFor(() => expect(store.getState().seq).toBe(201));
       expect(store.getConversation!("a1")?.items.length).toBe(200);
+      expect(conversationChangeHint(store.getConversation!("a1"))).toMatchObject({
+        kind: "append",
+        itemId: "i-201",
+        itemIndex: 199,
+      });
       // Coalesced into a tiny handful of publishes (typically 1) instead of 200!
       expect(allNotifies).toBeLessThanOrEqual(5);
       expect(convNotifies).toBeLessThanOrEqual(5);

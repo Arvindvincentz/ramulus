@@ -17,6 +17,7 @@ import {
   applyDelta,
   applyEvent,
   applySoftwareEvent,
+  conversationChangeHint,
   conversationLayout,
   createHostStore,
   type HostState,
@@ -1067,6 +1068,11 @@ describe("store", () => {
     stream.send({ type: "item.delta", agentId: "a1", itemId: "i1", field: "text", offset: 4, delta: "o" });
     stream.send({ type: "item.delta", agentId: "a1", itemId: "i1", field: "text", offset: 5, delta: "!" });
     await vi.waitFor(() => expect(store.getConversation!("a1")?.items[0]).toMatchObject({ text: "Hello!" }));
+    expect(conversationChangeHint(store.getConversation!("a1"))).toMatchObject({
+      kind: "stream",
+      itemId: "i1",
+      itemIndex: 0,
+    });
     expect(convHits).toBe(1);
     expect(treeHits).toBe(0);
 
