@@ -28,7 +28,7 @@ status: active
 - [x] [#T13] 完成 MessagePort broker spike，测量主进程到 Host 子进程的结构化复制、窗口生命周期和 Host restart 行为。
 - [x] [#T14] 完成本地 Unix domain socket 或 Windows named pipe spike，测量连接创建、HTTP 适配、清理、权限和跨平台行为。若平台无法支持，保留明确的 not-run 记录。
 - [x] [#T15] 比较 HTTP/SSE baseline、MessagePort 和 socket 的 p50、p95、p99、CPU、RSS、GC、网络字节、seq 正确性和故障恢复。只有超过收益门槛才进入实现。
-- [ ] [#T16] 验证 local transport 与 shared SSE 多窗口 leader/follower、focus、ring replay、catchup、410 resync 和权限隔离的组合行为。
+- [x] [#T16] 验证 local transport 与 shared SSE 多窗口 leader/follower、focus、ring replay、catchup、410 resync 和权限隔离的组合行为。
 
 ## Phase 3 视觉和体验保护
 
