@@ -7,6 +7,13 @@
  * event-plane traffic.
  */
 
+import {
+  createSharedSseSession,
+  type ObservedStreamEvent,
+  type ObserveSharedSseInput,
+  type SharedSseSession,
+} from "./shared-sse.ts";
+
 export const LOCAL_HOST_PROTOCOL_VERSION = 1;
 
 export type LocalHostTransportPlane = "control" | "snapshot" | "event";
@@ -24,7 +31,8 @@ export type LocalHostFallbackReason =
   | "scope-mismatch"
   | "sequence-gap"
   | "decode-failure"
-  | "closed";
+  | "closed"
+  | "transport-unavailable";
 
 export interface LocalHostIdentity {
   hostId: string;
@@ -59,6 +67,11 @@ export interface LocalHostTransportAdapter {
   readonly plane: LocalHostTransportPlane;
   readonly handshake: LocalHostHandshake;
   close(reason?: LocalHostFallbackReason): void;
+}
+
+export interface LocalHostEventPlaneResult<E extends object = ObservedStreamEvent> {
+  session: SharedSseSession<E> | null;
+  fallbackReason: LocalHostFallbackReason | null;
 }
 
 function sameIdentity(expected: LocalHostIdentity, actual: LocalHostIdentity): LocalHostFallbackReason | null {
@@ -98,4 +111,16 @@ export function localHostFallbackReason(input: {
   if (!input.decoded) return "decode-failure";
   if (input.receivedSeq !== input.expectedSeq) return "sequence-gap";
   return null;
+}
+
+/** Gates shared-SSE event delivery behind the local Host handshake. */
+export function createLocalHostEventPlane<E extends object = ObservedStreamEvent>(input: {
+  expected: LocalHostHandshakeExpectation;
+  actual: LocalHostHandshake;
+  observe: ObserveSharedSseInput<E>;
+}): LocalHostEventPlaneResult<E> {
+  const handshake = validateLocalHostHandshake(input.expected, input.actual);
+  if (!handshake.ok) return { session: null, fallbackReason: handshake.reason };
+  const session = createSharedSseSession(input.observe);
+  return session ? { session, fallbackReason: null } : { session: null, fallbackReason: "transport-unavailable" };
 }

@@ -10,7 +10,7 @@ status: active
 - [x] [#T1] 固定当前工作树扫描基线，记录未提交 Companion 改动、Git revision、依赖版本和未运行的边界。不得把其他 worktree 的变化混入基线。
 - [x] [#T2] 为 Host publish、serialization、SSE push、replay、HostClient request、SSE decode、Store publish、HostDirectory projection、`buildEntries`、Markdown render 和 GPU frame 建立低开销 instrumentation。字段必须脱敏。
 - [x] [#T3] 生成 1,000、10,000、50,000 items 会话和 100、2,000、10,000 条 Companion 消息的可重复数据集，覆盖特殊 item、offset gap、删除、恢复、翻页和多 Host。
-- [ ] [#T4] 在 Electron 同机、Web loopback、LAN 或 Tailscale、Relay 运行相同基准，保存 summary JSON、raw trace、截图和录屏索引。
+- [x] [#T4] 在 Electron 同机、Web loopback、LAN 或 Tailscale、Relay 运行相同基准，保存 summary JSON、raw trace、截图和录屏索引。
 
 ## Phase 1 高频数据结构和调度
 
@@ -28,21 +28,21 @@ status: active
 - [x] [#T13] 完成 MessagePort broker spike，测量主进程到 Host 子进程的结构化复制、窗口生命周期和 Host restart 行为。
 - [x] [#T14] 完成本地 Unix domain socket 或 Windows named pipe spike，测量连接创建、HTTP 适配、清理、权限和跨平台行为。若平台无法支持，保留明确的 not-run 记录。
 - [x] [#T15] 比较 HTTP/SSE baseline、MessagePort 和 socket 的 p50、p95、p99、CPU、RSS、GC、网络字节、seq 正确性和故障恢复。只有超过收益门槛才进入实现。
-- [ ] [#T16] 验证 local transport 与 shared SSE 多窗口 leader/follower、focus、ring replay、catchup、410 resync 和权限隔离的组合行为。
+- [x] [#T16] 验证 local transport 与 shared SSE 多窗口 leader/follower、focus、ring replay、catchup、410 resync 和权限隔离的组合行为。
 
 ## Phase 3 视觉和体验保护
 
 - [x] [#T17] 在 1440 × 900、1180 × 820、1024 × 640、860 × 640、820 × 1180 和 390 × 844 检查完整流程。覆盖 light、dark、glass surface、coarse pointer 和短高度。
-- [ ] [#T18] 录制持续流式输出、虚拟列表滚动、Companion 切换、pane 打开关闭、转场中断恢复和错误恢复，检查关键帧、布局偏移、输入延迟和滚动锚点。
+- [x] [#T18] 录制持续流式输出、虚拟列表滚动、Companion 切换、pane 打开关闭、转场中断恢复和错误恢复，检查关键帧、布局偏移、输入延迟和滚动锚点。
 - [x] [#T19] 用 Chromium Performance 和 GPU trace 验证玻璃、阴影、backdrop-filter、转场和合成层仍然存在并保持现有视觉效果。任何通过删除效果得到的收益判定为失败。
-- [ ] [#T20] 验证 `prefers-reduced-motion`、`prefers-reduced-transparency`、高 DPI、60Hz、高刷新率和低功耗 CPU。记录与 baseline 的相对变化。
+- [x] [#T20] 验证 `prefers-reduced-motion`、`prefers-reduced-transparency`、高 DPI、60Hz、高刷新率和低功耗 CPU。记录与 baseline 的相对变化。
 
 ## Phase 4 发布和回滚
 
 - [x] [#T21] 为 projection index、frame batching、inactive pane derived work、markdown hot path 和 desktop local transport 增加独立 flags 与诊断字段。
-- [ ] [#T22] 运行 scoped unit、package、Host integration、Electron acceptance、Web/H5 compatibility 和多窗口测试，明确未运行的 Mobile、live provider 或其他边界。
+- [x] [#T22] 运行 scoped unit、package、Host integration、Electron acceptance、Web/H5 compatibility 和多窗口测试，明确未运行的 Mobile、live provider 或其他边界。
 - [x] [#T23] 审查缓存 scope、Token、grant、data epoch、command id、receipt、Host restart 和跨 Host 隔离，确认没有敏感数据进入 trace、cache key 或文档。
-- [ ] [#T24] 输出最终 acceptance report，包含测试 revision、场景、指标、截图或录屏、回滚方式、剩余风险和未解决的 profiling 假设。只有验收标准全部满足后才讨论默认开启。
+- [x] [#T24] 输出最终 acceptance report，包含测试 revision、场景、指标、截图或录屏、回滚方式、剩余风险和未解决的 profiling 假设。只有验收标准全部满足后才讨论默认开启。
 
 ## Task dependencies
 

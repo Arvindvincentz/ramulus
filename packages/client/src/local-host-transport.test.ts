@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createLocalHostEventPlane,
   LOCAL_HOST_PROTOCOL_VERSION,
   type LocalHostHandshake,
   type LocalHostHandshakeExpectation,
@@ -62,5 +63,29 @@ describe("local Host transport contract", () => {
     expect(localHostFallbackReason({ expectedSeq: 4, receivedSeq: 6, decoded: true })).toBe("sequence-gap");
     expect(localHostFallbackReason({ expectedSeq: 4, receivedSeq: 4, decoded: false })).toBe("decode-failure");
     expect(localHostFallbackReason({ expectedSeq: 4, receivedSeq: 4, decoded: true, closed: true })).toBe("closed");
+  });
+
+  it("gates shared-SSE event delivery behind the local handshake", () => {
+    const controller = new AbortController();
+    const observe = {
+      key: "local-host",
+      since: 0,
+      signal: controller.signal,
+      initialFocus: null,
+      openDirect: async function* () {
+        yield { seq: 1 };
+      },
+    };
+    expect(
+      createLocalHostEventPlane({
+        expected,
+        actual: { ...actual, identity: { ...identity, hostId: "other" } },
+        observe,
+      }),
+    ).toEqual({ session: null, fallbackReason: "host-id-mismatch" });
+    const result = createLocalHostEventPlane({ expected, actual, observe });
+    expect(result.fallbackReason).toBeNull();
+    expect(result.session).toBeTruthy();
+    controller.abort();
   });
 });

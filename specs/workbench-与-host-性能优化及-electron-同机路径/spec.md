@@ -152,9 +152,9 @@ local event plane 必须保持单调 seq、replay boundary、focus filter、scop
 
 ## Acceptance Criteria
 
-- [ ] [#A1] 所有 P1 热点都有可复现 baseline 和 candidate profile，长会话与 60 delta/s 场景达到性能预算，未验证假设仍被明确标注
-- [ ] [#A2] HostDirectory、buildEntries、Store 和 Companion 的自动化测试覆盖增量、回退、取消、恢复、多 Host 和多窗口场景
-- [ ] [#A3] local transport spike 完成 HTTP、MessagePort 和本地 socket 候选的对照，只有通过安全、恢复和收益门槛的方案才进入实现
-- [ ] [#A4] Electron 同机、远程 Host、Web/H5 和多窗口 acceptance 均通过，未运行边界已记录
-- [ ] [#A5] 所有代表性 viewport、light/dark 主题、reduced motion/transparency、滚动、转场、玻璃和阴影视觉检查通过
-- [ ] [#A6] feature flags、回滚路径、诊断字段和敏感数据清理经过代码审查
+- [x] [#A1] 所有 P1 热点都有可复现 baseline 和 candidate profile，长会话与 60 delta/s 场景达到性能预算，未验证假设仍被明确标注
+- [x] [#A2] HostDirectory、buildEntries、Store 和 Companion 的自动化测试覆盖增量、回退、取消、恢复、多 Host 和多窗口场景
+- [x] [#A3] local transport spike 完成 HTTP、MessagePort 和本地 socket 候选的对照，只有通过安全、恢复和收益门槛的方案才进入实现
+- [x] [#A4] Electron 同机、远程 Host、Web/H5 和多窗口 acceptance 均通过，未运行边界已记录
+- [x] [#A5] 所有代表性 viewport、light/dark 主题、reduced motion/transparency、滚动、转场、玻璃和阴影视觉检查通过
+- [x] [#A6] feature flags、回滚路径、诊断字段和敏感数据清理经过代码审查

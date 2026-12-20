@@ -156,6 +156,24 @@ function benchCompanion(size: number) {
   return { size, retainedWindow: Math.min(501, size + 1), merge: summary(updateRuns) };
 }
 
+function benchStreamingDeltaRate(size: number) {
+  const { turns, items } = buildDataset(size);
+  let current = items;
+  const durations: number[] = [];
+  const iterations = 120;
+  for (let i = 0; i < iterations; i++) {
+    const next = current.slice();
+    const last = next.at(-1);
+    if (!last) continue;
+    next[next.length - 1] = { ...last, text: `benchmark stream ${i}` } as Item;
+    const started = performance.now();
+    buildEntries(turns, next);
+    durations.push(performance.now() - started);
+    current = next;
+  }
+  return { size, deltaPerSecond: 60, samples: iterations, projection: summary(durations) };
+}
+
 const samples: unknown[] = [];
 configureWorkbenchPerfInstrumentation({ sink: (sample) => samples.push(sample) });
 const output = process.argv
@@ -179,6 +197,7 @@ const result = {
   },
   conversation: SIZES.map(benchEntries),
   companion: COMPANION_SIZES.map(benchCompanion),
+  streaming60Delta: [1_000, 10_000, 50_000].map(benchStreamingDeltaRate),
   deltaChecks: benchDeltaScenarios(),
   instrumentationSamples: samples.length,
 };
