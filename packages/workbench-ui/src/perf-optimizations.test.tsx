@@ -37,6 +37,39 @@ describe("Workbench UI performance optimizations", () => {
     expect(childRenders).toBe(rendersAtOpen);
   });
 
+  it("does not schedule a frame sampler when the sample rate is zero", () => {
+    const requestAnimationFrame = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", requestAnimationFrame);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    configureWorkbenchPerfInstrumentation({ sink: vi.fn(), sampleRate: 0 });
+
+    const stop = startWorkbenchFrameSampler();
+    stop();
+
+    expect(requestAnimationFrame).not.toHaveBeenCalled();
+  });
+
+  it("applies fractional sampling to each frame without ending the loop", () => {
+    let frame: FrameRequestCallback | null = null;
+    const samples: unknown[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    vi.spyOn(Math, "random").mockReturnValueOnce(0.9).mockReturnValueOnce(0.1);
+    configureWorkbenchPerfInstrumentation({ sink: (sample) => samples.push(sample), sampleRate: 0.5 });
+
+    const stop = startWorkbenchFrameSampler();
+    (frame as FrameRequestCallback | null)?.(performance.now() + 16.7);
+    expect(samples).toHaveLength(0);
+    (frame as FrameRequestCallback | null)?.(performance.now() + 16.7);
+    stop();
+
+    expect(samples).toHaveLength(1);
+    expect(samples[0]).toMatchObject({ stage: "gpuFrame", count: 1 });
+  });
+
   it("samples compositor-facing frame cadence only when instrumentation is enabled", () => {
     let frame: FrameRequestCallback | null = null;
     const samples: unknown[] = [];

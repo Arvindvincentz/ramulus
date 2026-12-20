@@ -24,7 +24,7 @@ import { HostProvider, useHostTree } from "../host.tsx";
 import { I18nProvider, type T } from "../i18n.tsx";
 import { isSettingPageId, searchSettings } from "../settings/registry.ts";
 import type { ShellApi } from "../shell/api.ts";
-import { FormTierContext, ShellContext } from "../shell/context.ts";
+import { FormTierContext, ShellContext, TabVisibilityContext } from "../shell/context.ts";
 import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { createGroup } from "../state/layout.ts";
 import { defaultShortcutPrefs, setShortcutChords } from "../state/shortcuts.ts";
@@ -54,7 +54,12 @@ import {
   turnActionKey,
 } from "./display-status.ts";
 import { MobileCompanionHeader } from "./MobileCompanionHeader.tsx";
-import { useCompanionActions, useCompanionStream, useCompanionVoice } from "./use-companion.ts";
+import {
+  useCompanionActions,
+  useCompanionPendingQuestions,
+  useCompanionStream,
+  useCompanionVoice,
+} from "./use-companion.ts";
 
 const disposers: (() => void)[] = [];
 
@@ -179,6 +184,33 @@ it("keeps capability selection local to the open Companion", async () => {
           (binding) => binding.entryId === "lib-mcp-playwright",
         ),
     ).toBe(false);
+  });
+});
+
+describe("Companion hidden subscriptions", () => {
+  it("pauses derived Companion listeners while a keep-alive panel is hidden", async () => {
+    let setHidden: ((value: boolean) => void) | null = null;
+    function ProbeContent() {
+      const { questions } = useCompanionPendingQuestions("companion-ramulus");
+      return <output data-testid="pending-count">{questions.length}</output>;
+    }
+    function Probe() {
+      const [hidden, updateHidden] = useState(true);
+      setHidden = updateHidden;
+      return (
+        <TabVisibilityContext.Provider value={hidden}>
+          <ProbeContent />
+        </TabVisibilityContext.Provider>
+      );
+    }
+
+    const { host } = mountWithShell(() => <Probe />);
+    const subscribe = vi.spyOn(host, "subscribeCompanion");
+    await waitFor(() => expect(screen.getByTestId("pending-count").textContent).toBe("0"));
+    expect(subscribe).not.toHaveBeenCalled();
+
+    act(() => setHidden?.(false));
+    await waitFor(() => expect(subscribe).toHaveBeenCalledWith("companion-ramulus", expect.any(Function), false));
   });
 });
 

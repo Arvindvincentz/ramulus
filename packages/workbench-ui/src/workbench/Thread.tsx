@@ -5087,7 +5087,11 @@ export const ThreadView = memo(
       },
       [],
     );
-    useEffect(() => startWorkbenchFrameSampler(), []);
+    const tabHidden = useTabHidden();
+    useEffect(() => {
+      if (tabHidden) return;
+      return startWorkbenchFrameSampler();
+    }, [tabHidden]);
 
     // Once enabled, keep positional measurements through paging, finding, and live turn folds.
     // Paginated threads (`hasMore` / `hasNewer`) enter virtualized immediately on first non-empty render

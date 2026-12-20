@@ -51,13 +51,18 @@ export function workbenchPerfEnd(
  * source for layer and raster attribution.
  */
 export function startWorkbenchFrameSampler(): () => void {
-  if (!sink || typeof globalThis.requestAnimationFrame !== "function") return () => {};
+  if (!sink || sampleRate <= 0 || typeof globalThis.requestAnimationFrame !== "function") return () => {};
   let active = true;
   let previous = performance.now();
   let raf = 0;
   const tick = (now: number) => {
-    if (!active) return;
-    workbenchPerfEnd("gpuFrame", previous, { count: 1, changed: Math.max(0, Math.round(now - previous)) });
+    if (!active || !sink || sampleRate <= 0) {
+      active = false;
+      return;
+    }
+    if (sampleRate >= 1 || Math.random() < sampleRate) {
+      workbenchPerfEnd("gpuFrame", previous, { count: 1, changed: Math.max(0, Math.round(now - previous)) });
+    }
     previous = now;
     raf = globalThis.requestAnimationFrame(tick);
   };
