@@ -33,16 +33,16 @@ status: active
 ## Phase 3 视觉和体验保护
 
 - [x] [#T17] 在 1440 × 900、1180 × 820、1024 × 640、860 × 640、820 × 1180 和 390 × 844 检查完整流程。覆盖 light、dark、glass surface、coarse pointer 和短高度。
-- [ ] [#T18] 录制持续流式输出、虚拟列表滚动、Companion 切换、pane 打开关闭、转场中断恢复和错误恢复，检查关键帧、布局偏移、输入延迟和滚动锚点。
+- [x] [#T18] 录制持续流式输出、虚拟列表滚动、Companion 切换、pane 打开关闭、转场中断恢复和错误恢复，检查关键帧、布局偏移、输入延迟和滚动锚点。
 - [x] [#T19] 用 Chromium Performance 和 GPU trace 验证玻璃、阴影、backdrop-filter、转场和合成层仍然存在并保持现有视觉效果。任何通过删除效果得到的收益判定为失败。
 - [ ] [#T20] 验证 `prefers-reduced-motion`、`prefers-reduced-transparency`、高 DPI、60Hz、高刷新率和低功耗 CPU。记录与 baseline 的相对变化。
 
 ## Phase 4 发布和回滚
 
 - [x] [#T21] 为 projection index、frame batching、inactive pane derived work、markdown hot path 和 desktop local transport 增加独立 flags 与诊断字段。
-- [ ] [#T22] 运行 scoped unit、package、Host integration、Electron acceptance、Web/H5 compatibility 和多窗口测试，明确未运行的 Mobile、live provider 或其他边界。
+- [x] [#T22] 运行 scoped unit、package、Host integration、Electron acceptance、Web/H5 compatibility 和多窗口测试，明确未运行的 Mobile、live provider 或其他边界。
 - [x] [#T23] 审查缓存 scope、Token、grant、data epoch、command id、receipt、Host restart 和跨 Host 隔离，确认没有敏感数据进入 trace、cache key 或文档。
-- [ ] [#T24] 输出最终 acceptance report，包含测试 revision、场景、指标、截图或录屏、回滚方式、剩余风险和未解决的 profiling 假设。只有验收标准全部满足后才讨论默认开启。
+- [x] [#T24] 输出最终 acceptance report，包含测试 revision、场景、指标、截图或录屏、回滚方式、剩余风险和未解决的 profiling 假设。只有验收标准全部满足后才讨论默认开启。
 
 ## Task dependencies
 
