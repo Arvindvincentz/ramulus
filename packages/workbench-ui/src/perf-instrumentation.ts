@@ -14,6 +14,10 @@ export interface WorkbenchPerfSample {
 
 export type WorkbenchPerfSink = (sample: WorkbenchPerfSample) => void;
 
+export function isWorkbenchPerformanceFlagEnabled(flag: keyof PerformanceFlags): boolean {
+  return flags[flag];
+}
+
 let sink: WorkbenchPerfSink | null = null;
 let sampleRate = 1;
 let flags: PerformanceFlags = resolvePerformanceFlags();

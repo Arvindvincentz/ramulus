@@ -40,7 +40,12 @@ import { Icon, type IconName } from "../icons.tsx";
 import { type FileOpenTargetOptions, Markdown } from "../markdown.tsx";
 import { stripMarkdownLine } from "../markdown-extensions.ts";
 import { agentCopyItems } from "../model/entity-copy.ts";
-import { startWorkbenchFrameSampler, workbenchPerfEnd, workbenchPerfStart } from "../perf-instrumentation.ts";
+import {
+  isWorkbenchPerformanceFlagEnabled,
+  startWorkbenchFrameSampler,
+  workbenchPerfEnd,
+  workbenchPerfStart,
+} from "../perf-instrumentation.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
@@ -4991,6 +4996,31 @@ export function updateThreadFootState(entries: readonly Entry[], previous: Threa
     };
   }
 
+  let proseChanged = false;
+  for (let i = changedAt; i < previous.entries.length; i++) {
+    if (previous.entries[i]?.k === "prose") {
+      proseChanged = true;
+      break;
+    }
+  }
+  if (!proseChanged) {
+    for (let i = changedAt; i < entries.length; i++) {
+      if (entries[i]?.k === "prose") {
+        proseChanged = true;
+        break;
+      }
+    }
+  }
+  if (!proseChanged) {
+    workbenchPerfEnd("threadFoot", startedAt, { count: entries.length, changed: 0 });
+    return {
+      entries,
+      footTurns: previous.footTurns,
+      footTurnCounts: previous.footTurnCounts,
+      proseCount: previous.proseCount,
+    };
+  }
+
   const footTurns = new Set(previous.footTurns);
   const footTurnCounts = new Map(previous.footTurnCounts);
   let proseCount = previous.proseCount;
@@ -5089,7 +5119,7 @@ export const ThreadView = memo(
     );
     const tabHidden = useTabHidden();
     useEffect(() => {
-      if (tabHidden) return;
+      if (tabHidden && isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork")) return;
       return startWorkbenchFrameSampler();
     }, [tabHidden]);
 

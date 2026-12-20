@@ -180,6 +180,20 @@ describe("Client SDK performance optimizations", () => {
     }
   });
 
+  it("passes Host Directory performance flags to the local projection store", () => {
+    const client = createHostClient({ baseUrl: "http://127.0.0.1:4317" });
+    const store = createHostDirectoryStore(client, () => async () => new Response(null, { status: 404 }), {
+      performanceFlags: { clientFrameBatching: false, inactivePaneDerivedWork: false },
+    });
+    try {
+      expect(store.performanceFlags.clientFrameBatching).toBe(false);
+      expect(store.performanceFlags.inactivePaneDerivedWork).toBe(false);
+      expect(store.performanceFlags.clientProjectionIndex).toBe(true);
+    } finally {
+      store.dispose?.();
+    }
+  });
+
   it("coalesces burst SSE replay events into minimal subscriber notifications while converging state", async () => {
     const now = Date.now();
     const snap: Snapshot = {
@@ -321,6 +335,42 @@ describe("Client SDK performance optimizations", () => {
       sseCtrl.enqueue(enc.encode(`id: 202\nevent: host\ndata: ${JSON.stringify(usageEvt)}\n\n`));
       await vi.waitFor(() => expect(store.getState().seq).toBe(202));
       expect(treeNotifies).toBe(beforeTree);
+
+      const immediateStore = createHostStore(client, {
+        reconnectDelayMs: 50,
+        performanceFlags: { clientFrameBatching: false },
+      });
+      immediateStore.start();
+      try {
+        await vi.waitFor(() => expect(immediateStore.getState().connection).toBe("live"));
+        await immediateStore.loadConversation("a1");
+        let immediateNotifies = 0;
+        const offImmediate = immediateStore.subscribe(() => immediateNotifies++);
+        const immediateLines: string[] = [];
+        for (let i = 2; i <= 6; i++) {
+          const evt = {
+            seq: i,
+            type: "item.upserted",
+            item: {
+              id: `immediate-${i}`,
+              agentId: "a1",
+              turnId: "t1",
+              order: i,
+              createdAt: now + i,
+              kind: "agent_message",
+              text: `immediate ${i}`,
+              streaming: false,
+            },
+          };
+          immediateLines.push(`id: ${i}\nevent: host\ndata: ${JSON.stringify(evt)}\n\n`);
+        }
+        sseCtrl.enqueue(enc.encode(immediateLines.join("")));
+        await vi.waitFor(() => expect(immediateStore.getState().seq).toBe(6));
+        expect(immediateNotifies).toBeGreaterThan(1);
+        offImmediate();
+      } finally {
+        immediateStore.dispose?.();
+      }
 
       offAll();
       offTree();

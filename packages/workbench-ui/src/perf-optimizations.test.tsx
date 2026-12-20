@@ -1,6 +1,10 @@
 import { fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { configureWorkbenchPerfInstrumentation, startWorkbenchFrameSampler } from "./perf-instrumentation.ts";
+import {
+  configureWorkbenchPerfInstrumentation,
+  isWorkbenchPerformanceFlagEnabled,
+  startWorkbenchFrameSampler,
+} from "./perf-instrumentation.ts";
 import { BottomSheet } from "./ui/BottomSheet.tsx";
 
 describe("Workbench UI performance optimizations", () => {
@@ -35,6 +39,12 @@ describe("Workbench UI performance optimizations", () => {
     fireEvent.pointerUp(handle!, { pointerId: 1, clientY: 140 });
     expect(sheet?.dataset.dragging).toBeUndefined();
     expect(childRenders).toBe(rendersAtOpen);
+  });
+
+  it("exposes independent runtime rollout flags", () => {
+    configureWorkbenchPerfInstrumentation({ flags: { inactivePaneDerivedWork: false } });
+    expect(isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork")).toBe(false);
+    expect(isWorkbenchPerformanceFlagEnabled("clientFrameBatching")).toBe(true);
   });
 
   it("does not schedule a frame sampler when the sample rate is zero", () => {

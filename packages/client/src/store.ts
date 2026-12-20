@@ -65,6 +65,7 @@ import {
   type NotificationRecord,
   normalizeBuiltinSkillsPolicy,
   type PeerHostSummary,
+  type PerformanceFlags,
   type Project,
   type ProtocolDecodeAction,
   type ProtocolDecodeIssue,
@@ -77,6 +78,7 @@ import {
   type RouteKind,
   Routes,
   resolveLibraryTarget,
+  resolvePerformanceFlags,
   type Schedule,
   type SlashCommand,
   type Snapshot,
@@ -322,6 +324,8 @@ export interface StoreChange {
 
 export interface HostStore {
   readonly client: HostClient;
+  /** Resolved performance rollout switches used by this Host projection. */
+  readonly performanceFlags: PerformanceFlags;
   readonly directory?: HostDirectory;
   readonly cache?: ClientCacheStorage;
   readonly resources: ResourceCache;
@@ -484,6 +488,8 @@ export interface HostStoreOptions {
   /** Known paired Host scope available synchronously at boot before IDB hydrates (e.g. Mobile Keychain). */
   initialScope?: CacheScope | null;
   getProfile?: () => StreamProfile;
+  /** Runtime rollout switches for Client projection and SSE publication behavior. */
+  performanceFlags?: Partial<PerformanceFlags>;
   maxRamConversations?: number;
   /** Soft limit for a paged conversation. Active and adjacent turns stay in memory even if larger. */
   maxRamConversationBytes?: number;
@@ -2575,6 +2581,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const ownsCache = !options.cache;
   const cache = options.cache ?? createClientCacheStorage();
   const resources = createResourceCache();
+  const performanceFlags = resolvePerformanceFlags(options.performanceFlags);
   const maxRamConversations = Math.max(1, options.maxRamConversations ?? DEFAULT_MAX_RAM_CONVERSATIONS);
   const maxRamConversationBytes = Math.max(1, options.maxRamConversationBytes ?? DEFAULT_MAX_RAM_CONVERSATION_BYTES);
   const localLoopback = isLoopbackUrl(client.baseUrl);
@@ -3105,6 +3112,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
    */
   const setBatched = (next: HostState, opts?: PublishOpts) => {
     if (next === state) return;
+    if (!performanceFlags.clientFrameBatching) {
+      set(next, opts);
+      return;
+    }
     state = next;
     mergePendingPublish(opts);
     schedulePendingPublish();
@@ -7742,6 +7753,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
 
   return {
     client,
+    performanceFlags,
     cache,
     resources,
     mediaScheduler,

@@ -484,6 +484,22 @@ describe("entries helpers and Collapsible", () => {
     expect(streamed.proseCount).toBe(1);
     expect(streamed.footTurns.has(turn.id)).toBe(true);
 
+    const optimisticSend = {
+      commandId: "cmd-live-foot",
+      agentId: "a-foot",
+      text: "live",
+      mentions: [],
+      startedAt: 1,
+    };
+    const liveState = updateThreadFootState(buildEntries([], [], { optimisticSend }), empty);
+    const changedLive = updateThreadFootState(
+      buildEntries([], [], { optimisticSend: { ...optimisticSend, text: "live update" } }),
+      liveState,
+    );
+    expect(changedLive.proseCount).toBe(0);
+    expect(changedLive.footTurns).toBe(liveState.footTurns);
+    expect(changedLive.footTurnCounts).toBe(liveState.footTurnCounts);
+
     const prependedTurn = {
       id: "t-foot-prepended",
       agentId: "a-foot",

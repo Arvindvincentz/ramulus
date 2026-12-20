@@ -75,6 +75,7 @@ import {
   type NotificationReadAllInput,
   type NotificationRecord,
   type PendingNativeFork,
+  type PerformanceFlags,
   type Project,
   type ProjectWorktreeDiscovery,
   type PushTokenRegistration,
@@ -689,6 +690,8 @@ export function createHostDirectoryStore(
     remoteOnly?: boolean;
     beforeRemoteCommand?: (review: RemoteCommandReview) => void | Promise<void>;
     sharedSse?: boolean;
+    /** Runtime rollout switches passed to every local and paired Host Store. */
+    performanceFlags?: Partial<PerformanceFlags>;
   } = {},
 ): HostStore & { directory: HostDirectory } {
   const remoteOnly = Boolean(options.remoteOnly);
@@ -803,6 +806,7 @@ export function createHostDirectoryStore(
       isCompanionObserved: (id) =>
         observedCompanionWindows.has(scoped(sourceId(local.store.getState()) ?? "local", id)),
       cache,
+      ...(options.performanceFlags ? { performanceFlags: options.performanceFlags } : {}),
       ...(remoteOnly ? { treeCacheKey: null } : {}),
       ...(options.sharedSse && !remoteOnly ? { sharedSseKey: "directory:local" } : {}),
       getProfile: () => {
@@ -3056,6 +3060,7 @@ export function createHostDirectoryStore(
         acceptCachedTree: (tree) => validCache(binding, tree) !== undefined,
         ...(options.sharedSse ? { sharedSseKey: `remote:${binding.hostId}|${binding.grant.id}` } : {}),
         cache,
+        ...(options.performanceFlags ? { performanceFlags: options.performanceFlags } : {}),
         grantId: binding.grant.id,
         initialScope: { hostId: binding.hostId, dataEpoch: binding.dataEpoch, grantId: binding.grant.id },
         getProfile: () => {
@@ -8735,6 +8740,7 @@ export function createHostDirectoryStore(
     client,
     directory,
     refreshExecutorModels,
+    performanceFlags: local.store.performanceFlags,
     cache,
     resources,
     ...(local.store.mediaScheduler ? { mediaScheduler: local.store.mediaScheduler } : {}),
