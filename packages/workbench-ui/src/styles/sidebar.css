@@ -1600,6 +1600,21 @@
   --tree-path: color-mix(in oklab, var(--brand-accent) 78%, transparent);
 }
 
+/* Tablet rasterization benefits from a little more line contrast. Keep the
+   desktop hierarchy quiet, but give coarse-pointer rails enough weight to stay
+   continuous between rounded rows on high-density screens. */
+:root[data-form-factor="tablet"] .sbb[data-tree="rails"] {
+  --tree-line: color-mix(in oklab, var(--text) 18%, transparent);
+  --tree-line-sub: color-mix(in oklab, var(--text) 14%, transparent);
+  --tree-line-deep: color-mix(in oklab, var(--text) 11%, transparent);
+}
+
+:root[data-form-factor="tablet"][data-appearance="dark"] .sbb[data-tree="rails"] {
+  --tree-line: color-mix(in oklab, var(--text) 20%, transparent);
+  --tree-line-sub: color-mix(in oklab, var(--text) 15%, transparent);
+  --tree-line-deep: color-mix(in oklab, var(--text) 12%, transparent);
+}
+
 :root[data-appearance="dark"] .sbb[data-tree="rails"] {
   --tree-line: color-mix(in oklab, var(--text) 16%, transparent);
   --tree-line-sub: color-mix(in oklab, var(--text) 12%, transparent);
@@ -1632,6 +1647,7 @@
   position: absolute;
   left: var(--tree-rail-x);
   pointer-events: none;
+  z-index: 0;
   transition:
     background-color var(--motion-surface) var(--ease-standard),
     color var(--motion-surface) var(--ease-standard),
@@ -1719,7 +1735,7 @@
 .sbb[data-tree="rails"] svg.elbow path {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.1;
+  stroke-width: 1.2;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
   transition: stroke-width var(--motion-surface) var(--ease-standard);
@@ -1730,6 +1746,10 @@
   background: var(--tree-path);
   width: 1.4px;
   transform: translateX(-0.2px);
+  z-index: 1;
+}
+
+.sbb[data-tree="rails"] .row > .row-pill {
   z-index: 1;
 }
 
@@ -3257,4 +3277,88 @@
 .sb-preview-path {
   font-size: var(--text-caption);
   -webkit-line-clamp: 2;
+}
+
+/* Tablet sidebar density pass. Keep coarse-pointer row hit areas intact while
+   tightening the surrounding rhythm and giving titles a little more room than
+   low-priority path metadata. */
+:root[data-form-factor="tablet"][data-pointer="coarse"] {
+  .sb .sb-top {
+    padding: 0 8px 4px;
+    gap: 2px;
+  }
+
+  .sb .sb-filter {
+    margin-top: 2px;
+  }
+
+  .sb .sb-filter.lead {
+    margin-top: max(0px, calc((var(--workspace-header-height) - var(--filter-h, 36px)) / 2 - 2px));
+  }
+
+  .sb .sbb[data-tree] {
+    padding: 0 8px 16px;
+  }
+
+  .sb .sbb[data-tree] .sh {
+    padding-block: 7px 3px;
+  }
+
+  .sb .sbb[data-tree] > .sh:first-child,
+  .sb .sbb[data-tree] > .sb-section:first-child > .sh:first-child {
+    padding-top: 4px;
+  }
+
+  .sb-section + .sb-section {
+    margin-top: 4px;
+  }
+
+  .sb-proj-group + .sb-proj-group {
+    margin-top: 3px;
+  }
+
+  .sb-proj-group[data-group-sep="true"] {
+    margin-top: 8px;
+    padding-top: 6px;
+  }
+
+  .sbb[data-tree] .row > .row-pill {
+    --row-pill-gap: 6px;
+    padding-inline-end: 6px;
+  }
+
+  .sbb[data-tree="rails"] .ws-two .l2 {
+    max-width: 34%;
+    margin-left: 4px;
+    font-size: var(--text-micro);
+  }
+
+  /* Agent branches use a descending cadence. The root stays touch-friendly,
+     while child and mounted-session rows reclaim the space their hierarchy no
+     longer needs. */
+  .sbb[data-tree] .row.agent > .row-pill {
+    min-height: 38px;
+  }
+
+  .sbb[data-tree] .row.agent.is-child > .row-pill {
+    min-height: 36px;
+  }
+
+  .sbb[data-tree] .row.agent.is-deep > .row-pill {
+    min-height: 34px;
+  }
+
+  .sbb[data-tree] .row.sb-sess-row.is-mounted > .row-pill {
+    min-height: 32px;
+  }
+}
+
+/* Narrow tablet workspaces get their title back. Branch pills and primary
+   checkout tags remain visible, while filesystem and host paths move out of
+   the row's first-glance hierarchy. */
+@media (max-width: 1040px) {
+  :root[data-form-factor="tablet"][data-pointer="coarse"] .sbb[data-tree="rails"] .ws-two .l2 > .ws-host,
+  :root[data-form-factor="tablet"][data-pointer="coarse"] .sbb[data-tree="rails"] .ws-two .l2 > .br {
+    display: none;
+  }
 }

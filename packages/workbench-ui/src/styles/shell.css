@@ -2612,6 +2612,17 @@ img.wm {
   position: relative;
   container: stage / size;
 }
+
+/* Touch tablets need a quiet seam between the docked navigation and the reading pane.
+   Desktop keeps the pane flush with the sidebar, while tablet glass gets one stable
+   inset so the sidebar edge and the pane border never rasterize into a single line. */
+:root[data-form-factor="tablet"] .app[data-left-seat="dock"][data-left="on"]:not([data-tier="mobile"]) {
+  --stage-left: 8px;
+}
+
+:root[data-form-factor="tablet"] .app[data-left-seat="dock"] .sb {
+  box-shadow: inset -1px 0 var(--glass-divider);
+}
 .stage > [data-stage-scope] {
   display: flex;
   flex: 1;
