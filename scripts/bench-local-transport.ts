@@ -210,7 +210,7 @@ await mkdir(root, { recursive: true });
 try {
   const result = {
     schemaVersion: 1,
-    transportProfile: "synthetic-loopback",
+    transportProfile: process.env.TRANSPORT_PROFILE ?? "synthetic-loopback",
     count: COUNT,
     handshake: {
       valid: validateHandshake(handshake),
