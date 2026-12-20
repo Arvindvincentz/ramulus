@@ -9,12 +9,14 @@ import { type ComputerLiveRunnerStatus, ComputerLoopTelemetryEntry } from "@ramu
 export const COMPUTER_LOOP_TELEMETRY_MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const COMPUTER_LOOP_TELEMETRY_MAX_ROTATED_FILES = 3;
 export const COMPUTER_LOOP_TELEMETRY_RING_CAPACITY = 500;
+export const COMPUTER_LOOP_TELEMETRY_MAX_PENDING_BYTES = 4 * 1024 * 1024;
 
 export interface ComputerLoopTelemetryStoreOptions {
   dataDir?: string | null | undefined;
   maxFileBytes?: number;
   maxRotatedFiles?: number;
   ringCapacity?: number;
+  maxPendingBytes?: number;
 }
 
 export interface ComputerLoopTelemetrySummary {
@@ -88,8 +90,10 @@ export class ComputerLoopTelemetryStore {
   private readonly maxFileBytes: number;
   private readonly maxRotatedFiles: number;
   private readonly ringCapacity: number;
+  private readonly maxPendingBytes: number;
   private readonly ring: ComputerLoopTelemetryEntry[] = [];
   private readonly pendingLines: string[] = [];
+  private pendingBytes = 0;
   private dirEnsured = false;
   private flushing = false;
   private writeQueue: Promise<void> = Promise.resolve();
@@ -100,6 +104,7 @@ export class ComputerLoopTelemetryStore {
     this.maxFileBytes = Math.max(1024, options.maxFileBytes ?? COMPUTER_LOOP_TELEMETRY_MAX_FILE_BYTES);
     this.maxRotatedFiles = Math.max(0, options.maxRotatedFiles ?? COMPUTER_LOOP_TELEMETRY_MAX_ROTATED_FILES);
     this.ringCapacity = Math.max(1, options.ringCapacity ?? COMPUTER_LOOP_TELEMETRY_RING_CAPACITY);
+    this.maxPendingBytes = Math.max(1024, options.maxPendingBytes ?? COMPUTER_LOOP_TELEMETRY_MAX_PENDING_BYTES);
     this.hydrateFromDisk();
   }
 
@@ -131,7 +136,15 @@ export class ComputerLoopTelemetryStore {
       this.ring.splice(0, this.ring.length - this.ringCapacity);
     }
     if (!this.filePath) return;
-    this.pendingLines.push(`${JSON.stringify(copy)}\n`);
+    const line = `${JSON.stringify(copy)}\n`;
+    const lineBytes = Buffer.byteLength(line, "utf8");
+    if (lineBytes > this.maxPendingBytes) return;
+    while (this.pendingLines.length > 0 && this.pendingBytes + lineBytes > this.maxPendingBytes) {
+      const dropped = this.pendingLines.shift();
+      if (dropped !== undefined) this.pendingBytes -= Buffer.byteLength(dropped, "utf8");
+    }
+    this.pendingLines.push(line);
+    this.pendingBytes += lineBytes;
     this.scheduleDrain();
   }
 
@@ -183,6 +196,7 @@ export class ComputerLoopTelemetryStore {
           break;
         }
         this.pendingLines.shift();
+        this.pendingBytes -= buf.byteLength;
         batch.push(buf);
         batchBytes += buf.byteLength;
       }

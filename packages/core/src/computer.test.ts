@@ -18,6 +18,7 @@ import {
   ComputerActionObserveResult,
   ComputerAuditEvent,
   ComputerBlackoutMode,
+  ComputerCapabilities,
   ComputerClickPacing,
   ComputerControlBatchRequest,
   ComputerControlEnvelope,
@@ -91,6 +92,29 @@ describe("Computer recording", () => {
     };
     expect(ComputerRecordingStats.parse(video)).toEqual(video);
     expect(ComputerRecordingStats.safeParse({ ...video, frames: 0 }).success).toBe(false);
+  });
+});
+
+describe("Computer capability contract", () => {
+  it("preserves native recording, vision, and media capabilities", () => {
+    const capabilities = ComputerCapabilities.parse({
+      pointerShape: true,
+      backgroundInput: true,
+      protectedRecording: true,
+      studioApplicationAudio: true,
+      scopedVisionFrames: true,
+      media: {
+        rustWebrtc: true,
+        hevcWebrtc: false,
+        opusAudio: true,
+        directWs: true,
+        browserMedia: true,
+        inputFastPath: false,
+        relayMux: true,
+      },
+    });
+    expect(capabilities.media?.directWs).toBe(true);
+    expect(capabilities.protectedRecording).toBe(true);
   });
 });
 

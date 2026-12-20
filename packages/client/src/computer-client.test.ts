@@ -89,7 +89,23 @@ describe("ComputerClient REST & stream negotiation", () => {
             platform: "darwin",
             arch: "arm64",
             encoders: ["videotoolbox"],
-            capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+            capabilities: {
+              virtualDisplay: true,
+              pointerShape: true,
+              backgroundInput: true,
+              studioApplicationAudio: true,
+              protectedRecording: true,
+              scopedVisionFrames: true,
+              media: {
+                rustWebrtc: true,
+                hevcWebrtc: true,
+                opusAudio: true,
+                directWs: true,
+                browserMedia: true,
+                inputFastPath: true,
+                relayMux: true,
+              },
+            },
             permissions: { accessibility: true, screenRecording: true, restartRequired: true },
             activeSessions: 0,
           });
@@ -170,6 +186,10 @@ describe("ComputerClient REST & stream negotiation", () => {
     expect(calls.some((c) => c.url === "/api/computer/status?fresh=1")).toBe(true);
     expect(await client.listTargets({ app: "Demo" })).toEqual([target]);
     expect(freshStatus.capabilities).not.toHaveProperty("virtualDisplay");
+    expect(freshStatus.capabilities.studioApplicationAudio).toBe(true);
+    expect(freshStatus.capabilities.protectedRecording).toBe(true);
+    expect(freshStatus.capabilities.scopedVisionFrames).toBe(true);
+    expect(freshStatus.capabilities.media?.directWs).toBe(true);
     await expect(client.openSession("virtual:new")).rejects.toThrow();
     await expect(client.openSession(target.id, { createVirtualDisplay: {} } as never)).rejects.toThrow();
     expect(calls.some((call) => call.url === "/api/computer/sessions")).toBe(false);
