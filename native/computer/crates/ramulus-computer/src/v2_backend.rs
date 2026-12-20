@@ -1288,12 +1288,19 @@ impl IpcV2Backend for DaemonIpcV2Backend {
 
             let own_pid = std::process::id() as i32;
             let mut bg_capable_cache: HashMap<i32, bool> = HashMap::new();
+            let mut headless_cache: HashMap<i32, bool> = HashMap::new();
             for w in ramulus_computer_macos::windows::all_windows() {
                 // Skip non-standard layers, own overlay/helper windows, macOS menu-bar/status strips
-                // (<= 44pt tall), tiny utility widgets, and unnamed off-space Cocoa helper ghosts.
+                // (<= 44pt tall), tiny utility widgets, unnamed off-space Cocoa helper ghosts,
+                // and platform windows created by Chromium Headless. New Headless shares the
+                // regular Chromium window stack, so WindowServer can report its hidden pages
+                // under the user's installed browser name.
                 if w.layer != 0
                     || w.pid == own_pid
                     || ramulus_computer_macos::windows::is_non_interactive_layer0_window(&w.app_name, &w.title)
+                    || *headless_cache
+                        .entry(w.pid)
+                        .or_insert_with(|| ramulus_computer_macos::browser::platform::is_headless_process(w.pid))
                     || w.bounds.width < 80.0
                     || w.bounds.height <= 44.0
                     || (w.title.is_empty() && w.on_current_space != Some(true))
