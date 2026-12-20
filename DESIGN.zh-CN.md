@@ -32,7 +32,7 @@ Desktop、Tablet 和 Phone 共享同一套形状语法（[base.css](packages/wor
 ### 六套明暗配色与同心波纹切换
 
 - **温润耐看的配色体系**：内置 `neutral`（默认纯净白底与曜石石墨）、`ramulus`（青瓷素白与深松玉绿）、`paper`（书页暖白与烘焙深咖）、`rose`（山茶柔白与暮梅深黑）、`iris`（雾岚薰紫与暮夜深靛）、`slate`（冷雾石板与极夜深蓝）六套明暗配色（[palettes.css](packages/workbench-ui/src/styles/palettes.css)）。每套配色均按 OKLCH 感知色阶严格校准表面层级（`--inset < --sidebar < --surface <= --raised`），在深色下以低饱和染灰与克制的细描边营造沉静耐看的层次，并配以清晰的品牌强调色（`--brand-accent`、`--button`、`--focus`）和语义状态色（`--status-running`、`--status-attention`、`--status-accepted`、`--status-error`）。
-- **色点极性与当前外观严格一致**：账号浮层与设置页中的配色色点始终随当前浅色/深色外观动态映射——浅色模式展示各配色的浅色强调色，深色模式展示对应的深色强调色，绝不反向或写死静态色值。
+- **色点极性与当前外观严格一致**：账号浮层与设置页中的配色色点使用与背景层次匹配的视觉样本——浅色模式使用更明亮的色点，深色模式使用更深沉的色点；完整的设置页主题预览仍展示当前外观对应的语义强调色。
 - **全界面语义色覆盖**：包括嵌入式浏览器工具栏、起始页磁贴、批注浮层与采集 HUD 在内的所有界面，全部基于 Workbench 语义 token 着色，不夹带脱离配色体系的硬编码蓝色或平台默认色。
 - **自定义调色工作台（OKLCH 生成、单槽微调与分享码）**：在六套内置色板之外，用户可在「设置 › 外观」自由创作、保存（最多 24 套）、跨设备同步并分享个人主题（[custom-themes.ts](packages/workbench-ui/src/state/custom-themes.ts)、[CustomThemeStudio.tsx](packages/workbench-ui/src/settings/CustomThemeStudio.tsx)）。每套自定义主题以紧凑的明暗双端种子（`base` 底色基调、`accent` 强调色、`contrast` 对比度 `0–100`）在 OKLCH 空间实时派生全套语义 Token，默认保障表面单调层级（`inset < sidebar < surface <= raised`）与 WCAG AA/AAA 可读性；并可通过可折叠 `<Disclosure>` 展开 7 项核心槽位（主画布、侧栏导航、浮层卡片、主文字、边框线、强调色、用户气泡）手动微调，附带实时对比度体检与一键自动修正、明暗一键互补派生、`ramulus-theme:v1:...` 分享码导入导出，以及 Web/Mobile/Desktop 首帧零闪烁回填与原生窗口/托盘同步。
 - **同心波纹主题切换**：切换配色或浅深外观时，新主题从被点击的控件中心以同心波纹在 `--motion-theme: 680ms` 内沿 `--ease-theme` 曲线舒缓铺展（[theme-transition.ts](packages/workbench-ui/src/theme-transition.ts)）。过渡快照期间（`[data-theme-transition="radial"]`），浮层暂停模糊，氛围底布和照片保持可见。开启「减少动态效果」或使用 macOS 原生毛玻璃时，主题立即切换，避免旧页面透过新页面显现。

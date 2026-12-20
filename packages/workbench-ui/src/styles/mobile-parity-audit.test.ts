@@ -150,20 +150,32 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     for (const css of [tray, mobile]) expect(css).not.toMatch(/\.new-composer-tray\s*\{[^}]*margin-top:\s*-/);
   });
 
-  it("uses one palette preview for the account swatches and Settings in either appearance", () => {
-    expect(baseCss).toMatch(/\.dots button\s*\{[^}]*background: var\(--tp-ac,/);
+  it("keeps account swatches polarity-aware while Settings previews use semantic accents", () => {
+    expect(baseCss).toMatch(/\.dots button\s*\{[^}]*background: var\(--dot-fill, var\(--button\)\)/);
+    const dotFills = {
+      ramulus: { light: "#82caa5", dark: "#2c7159" },
+      paper: { light: "#dfb17b", dark: "#91592c" },
+      rose: { light: "#e599ab", dark: "#a6415a" },
+      iris: { light: "#b7a3ee", dark: "#644d9e" },
+      slate: { light: "#8eb6ea", dark: "#326299" },
+      neutral: { light: "#e3e5eb", dark: "#444854" },
+    } as const;
     for (const palette of BOOT_PALETTES) {
-      const swatch = `.dots button[data-tv="${palette}"]`;
-      for (const prefix of ["", ':root[data-appearance="dark"] ']) {
-        const rule = palettesCss.split(`\n${prefix}${swatch},`)[1]?.split("}")[0];
-        expect(rule).toContain(`.theme-prev[data-tv="${palette}"]`);
-        const appearance = prefix ? "dark" : "light";
-        const variant = palettesCss
-          .split(`:root[data-theme="${palette}"][data-appearance="${appearance}"] {`)[1]
-          ?.split("}")[0];
-        const button = /--button: (#[\da-f]+);/i.exec(variant ?? "")?.[1];
-        expect(rule).toContain(`--tp-ac: ${button};`);
-      }
+      const lightDot = palettesCss.split(`.dots button[data-tv="${palette}"] {`)[1]?.split("}")[0];
+      const darkDot = palettesCss
+        .split(`:root[data-appearance="dark"] .dots button[data-tv="${palette}"] {`)[1]
+        ?.split("}")[0];
+      expect(lightDot).toContain(`--dot-fill: ${dotFills[palette].light};`);
+      expect(darkDot).toContain(`--dot-fill: ${dotFills[palette].dark};`);
+
+      const lightPreview = palettesCss.split(`.theme-prev[data-tv="${palette}"],`)[1]?.split("}")[0];
+      expect(lightPreview).toContain(`--tp-ac:`);
+      const darkPreview = palettesCss
+        .split(
+          `:root[data-appearance="dark"] .theme-cards:not([data-preview-appearance="light"]) .theme-prev[data-tv="${palette}"],`,
+        )[1]
+        ?.split("}")[0];
+      expect(darkPreview).toContain(`--tp-ac:`);
     }
   });
 
