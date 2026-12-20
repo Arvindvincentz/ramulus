@@ -1,12 +1,13 @@
 /** Opt-in Host transport samples. Values are aggregate and process-local. */
 
-export type HostPerfStage = "host.serialization" | "host.sse.push" | "host.replay";
+export type HostPerfStage = "host.publish" | "host.serialization" | "host.sse.push" | "host.replay" | "host.tool-card";
 
 export interface HostPerfSample {
   stage: HostPerfStage;
   durationMs: number;
   bytes?: number;
   count?: number;
+  cacheHit?: boolean;
 }
 
 let sink: ((sample: HostPerfSample) => void) | null = null;

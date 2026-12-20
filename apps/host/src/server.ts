@@ -1220,6 +1220,7 @@ export function createApp(
     broadcastListeners.add(listener);
     if (!unsubscribeRepoBroadcast) {
       unsubscribeRepoBroadcast = repo.subscribe((raw) => {
+        const publishStartedAt = hostPerfStart();
         let cached: { value: string; bytes: number } | null = null;
         let compactComputed = false;
         let cachedCompact: { value: string; bytes: number } | null = null;
@@ -1264,6 +1265,7 @@ export function createApp(
             console.error("[server] broadcast listener error:", err);
           }
         }
+        hostPerfEnd("host.publish", publishStartedAt, { count: broadcastListeners.size });
       });
     }
     return () => {
@@ -8624,7 +8626,9 @@ export function createApp(
           return rawHostFrame(seq, data);
         };
         while (cursor < replayThrough) {
+          const replayStartedAt = hostPerfStart();
           const rows = repo.replayBatch(cursor, replayThrough, REPLAY_BATCH_SIZE, REPLAY_READ_BYTES);
+          hostPerfEnd("host.replay", replayStartedAt, { count: rows.length });
           if (rows.length === 0) break;
           if (!isScoped) {
             for (const row of rows) {

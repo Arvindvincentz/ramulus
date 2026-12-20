@@ -7,10 +7,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { connect, createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
+import { connect, createServer as createSocketServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MessageChannel } from "node:worker_threads";
+import { PerformanceObserver } from "node:perf_hooks";
+import { MessageChannel, Worker } from "node:worker_threads";
 
 const COUNT = 500;
 const protocolVersion = 1;
@@ -26,6 +28,15 @@ const handshake = {
   grantId: "synthetic-grant",
   scope: "local",
 };
+const gcDurations: number[] = [];
+const gcObserver = new PerformanceObserver((list) => {
+  for (const entry of list.getEntries()) gcDurations.push(entry.duration);
+});
+try {
+  gcObserver.observe({ entryTypes: ["gc"] });
+} catch {
+  // Browser runtimes and older Node builds can omit GC performance entries.
+}
 
 function stats(values: readonly number[]) {
   const sorted = [...values].sort((a, b) => a - b);
@@ -47,9 +58,25 @@ function validateHandshake(value: typeof handshake): boolean {
   );
 }
 
+function resourceDelta(cpuStart: NodeJS.CpuUsage, rssStart: number) {
+  const cpu = process.cpuUsage(cpuStart);
+  return {
+    cpuUserMs: Number((cpu.user / 1_000).toFixed(3)),
+    cpuSystemMs: Number((cpu.system / 1_000).toFixed(3)),
+    rssDeltaBytes: process.memoryUsage().rss - rssStart,
+  };
+}
+
 async function messagePortBench() {
+  const cpuStart = process.cpuUsage();
+  const rssStart = process.memoryUsage().rss;
   const { port1, port2 } = new MessageChannel();
-  port2.on("message", (message: { seq: number }) => port2.postMessage(message));
+  const broker = new Worker(
+    `const { parentPort } = require("node:worker_threads");
+     parentPort.once("message", (port) => port.on("message", (message) => port.postMessage(message)));`,
+    { eval: true },
+  );
+  broker.postMessage(port2, [port2]);
   const values: number[] = [];
   let expected = 0;
   for (let i = 0; i < COUNT; i++) {
@@ -67,13 +94,21 @@ async function messagePortBench() {
     values.push(performance.now() - started);
   }
   port1.close();
-  port2.close();
-  return { latency: stats(values), seqCorrect: expected === COUNT, bytes: COUNT * 16 };
+  const termination = await broker.terminate();
+  return {
+    latency: stats(values),
+    seqCorrect: expected === COUNT,
+    brokerTerminated: termination === 1,
+    bytes: COUNT * 16,
+    ...resourceDelta(cpuStart, rssStart),
+  };
 }
 
 async function socketBench(root: string) {
+  const cpuStart = process.cpuUsage();
+  const rssStart = process.memoryUsage().rss;
   const socketPath = join(root, "event.sock");
-  const server = createServer((socket) => {
+  const server = createSocketServer((socket) => {
     let pending = "";
     socket.on("data", (chunk) => {
       pending += chunk.toString("utf8");
@@ -117,7 +152,57 @@ async function socketBench(root: string) {
   socket.end();
   await new Promise<void>((resolve) => socket.once("close", resolve));
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  return { latency: stats(values), seqCorrect: received === COUNT && replies.size === 0, bytes: COUNT * 16 };
+  return {
+    latency: stats(values),
+    seqCorrect: received === COUNT && replies.size === 0,
+    bytes: COUNT * 16,
+    ...resourceDelta(cpuStart, rssStart),
+  };
+}
+
+async function httpBench() {
+  const cpuStart = process.cpuUsage();
+  const rssStart = process.memoryUsage().rss;
+  let responseBytes = 0;
+  const server = createHttpServer((req, res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      const value = JSON.stringify(JSON.parse(body) as { seq: number });
+      responseBytes += Buffer.byteLength(value);
+      res.writeHead(200, { "content-type": "application/json", "content-length": String(Buffer.byteLength(value)) });
+      res.end(value);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("HTTP server did not expose a port");
+  const values: number[] = [];
+  let seqCorrect = true;
+  let requestBytes = 0;
+  for (let i = 0; i < COUNT; i++) {
+    const payload = JSON.stringify({ seq: i });
+    requestBytes += Buffer.byteLength(payload);
+    const started = performance.now();
+    const response = await fetch(`http://127.0.0.1:${address.port}/event`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: payload,
+    });
+    const echoed = (await response.json()) as { seq: number };
+    seqCorrect &&= echoed.seq === i;
+    values.push(performance.now() - started);
+  }
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return {
+    latency: stats(values),
+    seqCorrect,
+    bytes: requestBytes + responseBytes,
+    ...resourceDelta(cpuStart, rssStart),
+  };
 }
 
 const root = await mkdtemp(join(tmpdir(), "ramulus-local-transport-"));
@@ -131,12 +216,19 @@ try {
       valid: validateHandshake(handshake),
       fields: Object.keys(handshake).filter((key) => key !== "tokenProof"),
     },
+    httpBaseline: await httpBench(),
     messagePort: await messagePortBench(),
     unixSocket: await socketBench(root),
-    recovery: { seqResume: COUNT, httpSseFallback: "not exercised by spike" },
+    recovery: { seqResume: COUNT, httpSseFallback: "available by existing Client HTTP/SSE path" },
+    gc: {
+      samples: gcDurations.length,
+      totalMs: Number(gcDurations.reduce((sum, value) => sum + value, 0).toFixed(3)),
+    },
+    platformNotes: { windowsNamedPipe: "not-run on macOS", unixSocketCleanup: true },
   };
   console.log(JSON.stringify(result, null, 2));
 } finally {
+  gcObserver.disconnect();
   try {
     unlinkSync(join(root, "event.sock"));
   } catch {

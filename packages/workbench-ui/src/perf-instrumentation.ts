@@ -1,6 +1,6 @@
 /** Opt-in Workbench hot-path samples. The default path performs no allocation. */
 
-export type WorkbenchPerfStage = "buildEntries" | "threadFoot" | "threadUnits" | "markdownRender";
+export type WorkbenchPerfStage = "buildEntries" | "threadFoot" | "threadUnits" | "markdownRender" | "gpuFrame";
 
 export interface WorkbenchPerfSample {
   stage: WorkbenchPerfStage;
@@ -37,4 +37,27 @@ export function workbenchPerfEnd(
   } catch {
     // Instrumentation is observational and cannot break rendering.
   }
+}
+
+/**
+ * Samples browser frame cadence only while instrumentation is enabled. This is
+ * a compositor-facing frame proxy, so GPU trace remains the authoritative
+ * source for layer and raster attribution.
+ */
+export function startWorkbenchFrameSampler(): () => void {
+  if (!sink || typeof globalThis.requestAnimationFrame !== "function") return () => {};
+  let active = true;
+  let previous = performance.now();
+  let raf = 0;
+  const tick = (now: number) => {
+    if (!active) return;
+    workbenchPerfEnd("gpuFrame", previous, { count: 1, changed: Math.max(0, Math.round(now - previous)) });
+    previous = now;
+    raf = globalThis.requestAnimationFrame(tick);
+  };
+  raf = globalThis.requestAnimationFrame(tick);
+  return () => {
+    active = false;
+    if (typeof globalThis.cancelAnimationFrame === "function") globalThis.cancelAnimationFrame(raf);
+  };
 }

@@ -40,7 +40,7 @@ import { Icon, type IconName } from "../icons.tsx";
 import { type FileOpenTargetOptions, Markdown } from "../markdown.tsx";
 import { stripMarkdownLine } from "../markdown-extensions.ts";
 import { agentCopyItems } from "../model/entity-copy.ts";
-import { workbenchPerfEnd, workbenchPerfStart } from "../perf-instrumentation.ts";
+import { startWorkbenchFrameSampler, workbenchPerfEnd, workbenchPerfStart } from "../perf-instrumentation.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
@@ -5087,6 +5087,7 @@ export const ThreadView = memo(
       },
       [],
     );
+    useEffect(() => startWorkbenchFrameSampler(), []);
 
     // Once enabled, keep positional measurements through paging, finding, and live turn folds.
     // Paginated threads (`hasMore` / `hasNewer`) enter virtualized immediately on first non-empty render

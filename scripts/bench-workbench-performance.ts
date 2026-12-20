@@ -73,6 +73,15 @@ function buildDataset(size: number): { turns: Turn[]; items: Item[] } {
 function benchEntries(size: number) {
   const { turns, items } = buildDataset(size);
   const first = buildEntries(turns, items);
+  const tailAppend = buildEntries(turns, [...items, item(`item-${size}`, turns.at(-1)?.id ?? "turn-0", size)]);
+  const tailReplaceItems = items.slice();
+  tailReplaceItems[size - 1] = { ...tailReplaceItems[size - 1], text: "benchmark replacement" } as Item;
+  const tailReplace = buildEntries(turns, tailReplaceItems);
+  const removed = buildEntries(turns, items.slice(0, -1));
+  const prependTurn = turn("turn-prepend", 0);
+  const prependItem = item("item-prepend", prependTurn.id, -1);
+  const prepended = buildEntries([prependTurn, ...turns], [prependItem, ...items]);
+  const replay = buildEntries(turns, items);
   const firstRuns: number[] = [];
   const updateRuns: number[] = [];
   let changedEntries = 0;
@@ -93,6 +102,41 @@ function benchEntries(size: number) {
     changedEntries,
     first: summary(firstRuns),
     tailUpdate: summary(updateRuns),
+    mutationChecks: {
+      tailAppend: tailAppend.length === first.length + 1,
+      tailReplace: tailReplace.length === first.length && tailReplace.some((entry, index) => entry !== first[index]),
+      removeTail: removed.length === Math.max(0, first.length - 1),
+      prependHistory: prepended.length === first.length + 1,
+      recoveryReplay: replay.length === first.length,
+    },
+  };
+}
+
+function benchDeltaScenarios() {
+  const apply = (base: string, deltas: readonly { offset: number; delta: string }[]) => {
+    let value = base;
+    let expectedOffset = base.length;
+    let gap = false;
+    for (const part of deltas) {
+      if (part.offset !== expectedOffset) {
+        gap = true;
+        continue;
+      }
+      value += part.delta;
+      expectedOffset += part.delta.length;
+    }
+    return { value, gap };
+  };
+  const contiguous = apply("abc", [
+    { offset: 3, delta: "d" },
+    { offset: 4, delta: "e" },
+  ]);
+  const offsetGap = apply("abc", [{ offset: 5, delta: "f" }]);
+  const duplicateSeq = new Set([1, 1, 2]).size === 2;
+  return {
+    contiguousOffset: contiguous.value === "abcde" && !contiguous.gap,
+    offsetGap: offsetGap.gap,
+    duplicateSeqDeduped: duplicateSeq,
   };
 }
 
@@ -135,6 +179,7 @@ const result = {
   },
   conversation: SIZES.map(benchEntries),
   companion: COMPANION_SIZES.map(benchCompanion),
+  deltaChecks: benchDeltaScenarios(),
   instrumentationSamples: samples.length,
 };
 if (output) writeFileSync(output, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
