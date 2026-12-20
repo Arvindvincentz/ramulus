@@ -189,6 +189,18 @@ type ThumbnailCapableClient = {
     assetKey: string,
     opts?: { agentId?: string | null; companionId?: string | null; resourceId?: string | null; signal?: AbortSignal },
   ) => Promise<Blob>;
+  openGenuiAssetPlayback?: (
+    genuiId: string,
+    assetKey: string,
+    opts: {
+      agentId?: string | null;
+      companionId?: string | null;
+      resourceId?: string | null;
+      largeOnly: boolean;
+      allowLarge: boolean;
+      signal: AbortSignal;
+    },
+  ) => Promise<FilePlayback | null>;
 };
 
 function inferImageMimeFromPath(filePath: string): string {
@@ -709,6 +721,29 @@ export const InlineGenui = memo(function InlineGenui({
 
       if (assetKey) {
         if (!inferred) throw new Error("Unsupported media format");
+        const client = api?.host.client as ThumbnailCapableClient | undefined;
+        const segmented = opts.segmented && !!client?.openGenuiAssetPlayback && !!playbackSource(inferred.kind);
+        if (segmented && client?.openGenuiAssetPlayback) {
+          const playback = await client
+            .openGenuiAssetPlayback(doc?.id ?? directive.id, assetKey, {
+              agentId: agentId ?? null,
+              companionId: companionId ?? null,
+              resourceId: ownerHint,
+              largeOnly: false,
+              allowLarge,
+              signal: opts.signal,
+            })
+            .catch((err: unknown) => {
+              if (err instanceof HostRequestError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+                return null;
+              }
+              throw err;
+            });
+          if (playback && playbackSource(inferred.kind, playback.hasAudio)) {
+            loadedMediaKeysRef.current.add(trimmed);
+            return { playback, name, path: displayPath, mime: inferred.mime, kind: inferred.kind, size: playback.size };
+          }
+        }
         blob = await fetchGenuiArchivedAsset(assetKey, opts.signal);
       } else {
         if (/^(?:https?|data|blob|javascript|vbscript):/i.test(trimmed)) {
@@ -826,7 +861,20 @@ export const InlineGenui = memo(function InlineGenui({
         size: blob.size,
       };
     },
-    [api, fetchGenuiArchivedAsset, hostScope, isResourceRelayRoute, ownerHint, workspaceId, workspacePath, workspaces],
+    [
+      api,
+      agentId,
+      companionId,
+      directive.id,
+      doc?.id,
+      fetchGenuiArchivedAsset,
+      hostScope,
+      isResourceRelayRoute,
+      ownerHint,
+      workspaceId,
+      workspacePath,
+      workspaces,
+    ],
   );
 
   const readWorkspaceFileForGenui = useCallback(

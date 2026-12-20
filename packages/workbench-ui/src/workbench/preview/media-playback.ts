@@ -26,13 +26,45 @@ export function attachMediaParts(
   }
   const { duration, partSeconds } = playback;
   const last = Math.ceil(duration / partSeconds) - 1;
+  const maxConcurrentReads = 2;
+  const prefetchAheadParts = 2;
+  const maxPrefetchAheadParts = 4;
+  const keepBehindParts = 2;
+  const keepAheadParts = 8;
+  const cacheLimit = 4;
   let buffer: SourceBuffer | undefined;
-  let pending: { index: number; controller: AbortController } | undefined;
-  let appended: number | undefined;
   let stopped = false;
+  let ended = false;
+  const pending = new Map<number, AbortController>();
+  const ready = new Map<number, ArrayBuffer>();
+  const cache = new Map<number, ArrayBuffer>();
+  let pumping = false;
+  let pumpAgain = false;
+  const probeTime = (index: number) => index * partSeconds + Math.min(0.04, (duration - index * partSeconds) / 2);
+  const remember = (index: number, bytes: ArrayBuffer) => {
+    cache.delete(index);
+    cache.set(index, bytes);
+    while (cache.size > cacheLimit) {
+      const oldest = cache.keys().next();
+      if (oldest.done) break;
+      cache.delete(oldest.value);
+    }
+  };
   const cancel = () => {
-    pending?.controller.abort();
-    pending = undefined;
+    for (const controller of pending.values()) controller.abort();
+    pending.clear();
+    ready.clear();
+  };
+  const cancelOutsideWindow = (current: number, end: number) => {
+    for (const [index, controller] of pending) {
+      if (index < current || index > end) {
+        controller.abort();
+        pending.delete(index);
+      }
+    }
+    for (const index of ready.keys()) {
+      if (index < current || index > end) ready.delete(index);
+    }
   };
   const stop = () => {
     stopped = true;
@@ -48,62 +80,98 @@ export function attachMediaParts(
     fail("preview.mediaErrorDetail");
   };
   const pump = () => {
-    if (stopped || !buffer || buffer.updating || source.readyState === "closed") return;
+    if (pumping) {
+      pumpAgain = true;
+      return;
+    }
+    pumping = true;
     try {
-      const current = Math.min(last, Math.floor(media.currentTime / partSeconds));
-      const end = Math.min(last, current + (media.paused ? 0 : 2));
-      if (pending && (pending.index < current || pending.index > end)) cancel();
-      if (pending) return;
-      const ranges = buffer.buffered;
-      if (appended !== undefined) {
-        const start = appended * partSeconds;
-        if (!contains(ranges, start + Math.min(0.04, (duration - start) / 2))) {
-          decodeError();
-          return;
+      do {
+        pumpAgain = false;
+        if (stopped || !buffer || buffer.updating || source.readyState === "closed") continue;
+        const current = Math.min(last, Math.max(0, Math.floor(media.currentTime / partSeconds)));
+        const rate = Number.isFinite(media.playbackRate) && media.playbackRate > 0 ? media.playbackRate : 1;
+        const ahead = media.paused
+          ? 0
+          : Math.min(maxPrefetchAheadParts, Math.max(prefetchAheadParts, Math.ceil(rate * prefetchAheadParts)));
+        const end = Math.min(last, current + ahead);
+        cancelOutsideWindow(current, end);
+        const ranges = buffer.buffered;
+        const keepFrom = Math.max(0, current - keepBehindParts) * partSeconds;
+        const keepUntil = Math.min(duration, (current + keepAheadParts) * partSeconds);
+        if (ranges.length && ranges.start(0) < keepFrom - 0.05) {
+          buffer.remove(0, keepFrom);
+          continue;
         }
-        appended = undefined;
-      }
-      const keepFrom = Math.max(0, current - 2) * partSeconds;
-      const keepUntil = (current + 4) * partSeconds;
-      if (ranges.length && ranges.start(0) < keepFrom - 0.05) {
-        buffer.remove(0, keepFrom);
-        return;
-      }
-      if (ranges.length && ranges.end(ranges.length - 1) > keepUntil + 0.05) {
-        buffer.remove(keepUntil, Infinity);
-        return;
-      }
-      for (let index = current; index <= end; index++) {
-        const start = index * partSeconds;
-        if (contains(ranges, start + Math.min(0.04, (duration - start) / 2))) continue;
-        const controller = new AbortController();
-        pending = { index, controller };
-        void playback.readPart(index, controller.signal).then(
-          (bytes) => {
-            if (controller.signal.aborted || !buffer) return;
-            pending = undefined;
-            try {
-              buffer.timestampOffset = start;
-              buffer.appendWindowStart = 0;
-              buffer.appendWindowEnd = start + partSeconds + 0.001;
-              buffer.appendWindowStart = Math.max(0, start - 0.001);
-              appended = index;
-              buffer.appendBuffer(bytes);
-            } catch {
-              decodeError();
-            }
-          },
-          () => {
-            if (controller.signal.aborted) return;
-            stop();
-            fail("preview.mediaReadFailed");
-          },
-        );
-        return;
-      }
-      if (end === last && source.readyState === "open") source.endOfStream();
+        if (ranges.length && ranges.end(ranges.length - 1) > keepUntil + 0.05) {
+          buffer.remove(keepUntil, Infinity);
+          continue;
+        }
+
+        let firstMissing = -1;
+        for (let index = current; index <= end; index++) {
+          if (!contains(ranges, probeTime(index))) {
+            firstMissing = index;
+            break;
+          }
+        }
+        if (firstMissing < 0) {
+          if (!ended && end === last && contains(ranges, probeTime(last)) && pending.size === 0 && ready.size === 0) {
+            ended = true;
+            if (source.readyState === "open") source.endOfStream();
+          }
+          continue;
+        }
+
+        const cached = cache.get(firstMissing);
+        if (cached) {
+          ready.set(firstMissing, cached);
+        }
+        const next = ready.get(firstMissing);
+        if (next) {
+          ready.delete(firstMissing);
+          const start = firstMissing * partSeconds;
+          try {
+            buffer.timestampOffset = start;
+            buffer.appendWindowStart = Math.max(0, start - 0.001);
+            buffer.appendWindowEnd = start + partSeconds + 0.001;
+            buffer.appendBuffer(next);
+          } catch {
+            decodeError();
+          }
+          continue;
+        }
+
+        for (let index = current; index <= end && pending.size < maxConcurrentReads; index++) {
+          if (contains(ranges, probeTime(index)) || ready.has(index) || pending.has(index)) continue;
+          const cachedPart = cache.get(index);
+          if (cachedPart) {
+            ready.set(index, cachedPart);
+            continue;
+          }
+          const controller = new AbortController();
+          pending.set(index, controller);
+          void playback.readPart(index, controller.signal).then(
+            (bytes) => {
+              pending.delete(index);
+              if (controller.signal.aborted || stopped) return;
+              remember(index, bytes);
+              ready.set(index, bytes);
+              pump();
+            },
+            () => {
+              pending.delete(index);
+              if (controller.signal.aborted || stopped) return;
+              stop();
+              fail("preview.mediaReadFailed");
+            },
+          );
+        }
+      } while (pumpAgain && !stopped);
     } catch {
       decodeError();
+    } finally {
+      pumping = false;
     }
   };
   const open = () => {

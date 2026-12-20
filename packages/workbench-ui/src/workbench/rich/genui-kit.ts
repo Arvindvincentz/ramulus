@@ -3182,7 +3182,7 @@ function buildGenuiBridgeScript(
           ev.stopPropagation();
           if (!img.isConnected) return;
           clearImageFallback(img);
-          img.src = LOADING_IMG_PLACEHOLDER;
+          img.removeAttribute("src");
           img.setAttribute("data-rm-img-state", "loading");
           loadImageViaHost(rawPath, { maxEdge: maxEdge || 960, allowLarge: isRelayGate, force: true }).then(function(res) {
             if (!img.isConnected) return;
@@ -3228,8 +3228,6 @@ function buildGenuiBridgeScript(
     }
   }
 
-  var LOADING_IMG_PLACEHOLDER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-
   function hydrateLocalImages(rootEl) {
     var scope = rootEl || document;
     if (!scope || !scope.querySelectorAll) return;
@@ -3252,10 +3250,9 @@ function buildGenuiBridgeScript(
           applyImageUrl(img, anyWarm.url, rawPath, false, maxEdge);
           img.setAttribute("data-rm-img-state", "upgrading");
         } else {
-          if (!img.getAttribute("src")) {
-            // Avoid Chromium's broken-image icon + alt text overlap while the Host RPC shimmer is in flight.
-            img.src = LOADING_IMG_PLACEHOLDER;
-          }
+          // Keep the element src-less while the Host RPC is in flight. The loading state is
+          // rendered by CSS, so a transparent 1×1 GIF can never flash as a fake cover image.
+          if (img.getAttribute("src")) img.removeAttribute("src");
           img.setAttribute("data-rm-img-state", "loading");
         }
         loadImageViaHost(rawPath, { maxEdge: maxEdge }).then(function(res) {
@@ -4081,6 +4078,28 @@ function buildGenuiBridgeScript(
     media.src = url;
   }
 
+  // A video without an explicit data-poster should still open on a real frame. The
+  // first decoded frame is cheap to capture at a bounded edge and avoids a generic
+  // placeholder while keeping the original media source seekable.
+  function captureVideoPoster(video) {
+    if (!video || video.poster || !video.videoWidth || !video.videoHeight) return;
+    try {
+      var maxEdge = 960;
+      var scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+      var width = Math.max(1, Math.round(video.videoWidth * scale));
+      var height = Math.max(1, Math.round(video.videoHeight * scale));
+      var canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      var ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, width, height);
+      video.poster = canvas.toDataURL("image/jpeg", 0.82);
+    } catch (_) {
+      // Some managed playback implementations do not expose a drawable frame.
+    }
+  }
+
   function mountRamulusScrubber(opts) {
     var media = opts.media;
     var isAudio = Boolean(opts.isAudio);
@@ -4487,7 +4506,11 @@ function buildGenuiBridgeScript(
     });
 
     video.addEventListener("loadedmetadata", function() { probeAudio(); syncTime(); scheduleMeasure(); });
-    video.addEventListener("loadeddata", function() { probeAudio(); syncTime(); });
+    video.addEventListener("loadeddata", function() {
+      if (!posterPath) captureVideoPoster(video);
+      probeAudio();
+      syncTime();
+    });
     video.addEventListener("seeking", function() { stage.classList.remove("is-cover"); });
     video.addEventListener("progress", syncTime);
     video.addEventListener("timeupdate", function() { probeAudio(); syncTime(); });
@@ -4765,22 +4788,21 @@ function buildGenuiBridgeScript(
           stEl.textContent = lbl("loadingMedia", "Loading media…");
           stage.appendChild(stEl);
           scheduleMeasure();
-          loadMediaViaHost(rawPath, { allowLarge: allowLarge, force: force, segmented: !isAudio }).then(function(res) {
+          loadMediaViaHost(rawPath, { allowLarge: allowLarge, force: force, segmented: !isAudio }).then(async function(res) {
             if (!el.isConnected) return;
-            stage.innerHTML = "";
             var media = document.createElement(isAudio ? "audio" : "video");
-            media.preload = "metadata";
+            media.preload = !isAudio && !posterPath ? "auto" : "metadata";
             media.playbackRate = activeRate;
             if (loop) media.loop = true;
             if (!isAudio) {
               media.playsInline = true;
               if (muted) media.muted = true;
               if (posterPath) {
-                loadImageViaHost(posterPath, { maxEdge: 960 }).then(function(imgRes) {
-                  if (media.isConnected && imgRes && imgRes.url) media.poster = imgRes.url;
-                }).catch(function() {});
+                const poster = await loadImageViaHost(posterPath, { maxEdge: 960 }).catch(() => null);
+                if (poster?.url) media.poster = poster.url;
               }
             }
+            stage.innerHTML = "";
             mediaElRef = media;
             attachVideoSource(media, rawPath, res, function(err) {
               if (mediaElRef === media) showMediaError(err);

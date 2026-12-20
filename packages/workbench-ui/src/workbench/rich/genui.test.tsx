@@ -2197,9 +2197,11 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(String(replies.find((r) => r.callId === "race-asset")?.url)).toMatch(/^data:image\/png;base64,/);
       expect(String(replies.find((r) => r.callId === "race-hostfs")?.url)).toMatch(/^data:image\/png;base64,/);
 
-      // 4. Verify transparent loading placeholder, warm-preview fallback preservation, priority image queue, and generous RPC timeouts are shipped in srcDoc.
+      // 4. Verify the CSS loading state, warm-preview fallback preservation, priority image queue,
+      // and generous RPC timeouts are shipped in srcDoc without a fake image data URL.
       const srcdoc = iframe?.getAttribute("srcdoc") ?? "";
-      expect(srcdoc).toContain("LOADING_IMG_PLACEHOLDER");
+      expect(srcdoc).not.toContain("LOADING_IMG_PLACEHOLDER");
+      expect(srcdoc).toContain("transparent 1×1 GIF can never flash");
       expect(srcdoc).toContain('data-rm-img-state", "upgrading"');
       expect(srcdoc).toContain("IMAGE_RPC_CONCURRENCY");
       expect(srcdoc).toContain(
