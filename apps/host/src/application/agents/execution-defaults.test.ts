@@ -71,6 +71,7 @@ const CODEX_MODELS: ModelOption[] = [
     efforts: ["low", "medium", "high", "xhigh"],
     defaultEffort: "high",
     supportsFast: true,
+    serviceTiers: ["standard", "priority"],
     isDefault: true,
   },
   {
@@ -156,6 +157,7 @@ describe("resolveInheritedExecution", () => {
       executor: "codex",
       model: "gpt-6.2-sol",
       effort: "xhigh",
+      serviceTier: null,
       fast: true,
       authBindingOverride: { kind: "host_credential", credentialId: "cred-1" },
     });
@@ -171,6 +173,7 @@ describe("resolveInheritedExecution", () => {
       executor: "codex",
       model: "gpt-6.2-sol",
       effort: "xhigh",
+      serviceTier: null,
       fast: true,
       authBindingOverride: undefined,
     });
@@ -186,6 +189,7 @@ describe("resolveInheritedExecution", () => {
       executor: "claude",
       model: null,
       effort: null,
+      serviceTier: null,
       fast: undefined,
       authBindingOverride: undefined,
     });
@@ -538,6 +542,31 @@ describe("resolveExecutionWithRouting (6-level capability routing)", () => {
     });
     expect(cleanSwitch.model).toBeNull();
     expect(cleanSwitch.effort).toBeNull();
+  });
+
+  it("validates remembered service tiers against the selected model catalog", () => {
+    const parent = { ...PARENT_AGENT, executor: "claude" as const, model: "claude-opus-4-6", effort: "high" };
+    const valid = resolveExecutionWithRouting({
+      parent,
+      requestedExecutor: "codex",
+      composerMemory: {
+        memoryMode: "global",
+        byExecutor: { codex: { model: "gpt-6.2-sol", effort: "high", serviceTier: "PRIORITY" } },
+      },
+      executors,
+    });
+    expect(valid.serviceTier).toBe("priority");
+
+    const invalid = resolveExecutionWithRouting({
+      parent,
+      requestedExecutor: "codex",
+      composerMemory: {
+        memoryMode: "global",
+        byExecutor: { codex: { model: "gpt-6.2-sol", effort: "high", serviceTier: "turbo" } },
+      },
+      executors,
+    });
+    expect(invalid.serviceTier).toBeNull();
   });
 
   it("handles readiness degradation with 'inherit' vs 'any-ready' and concise degradedReason", () => {

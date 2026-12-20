@@ -204,6 +204,7 @@ export function triggerSwitchAgentForConversation(api: ShellApi, agent: Agent): 
           const catalogHydrated = picked.readiness.models.length > 0;
           const switchModel = catalogHydrated ? preferred.model : (preferred.model ?? undefined);
           const switchEffort = catalogHydrated ? preferred.effort : (preferred.effort ?? undefined);
+          const switchServiceTier = catalogHydrated ? preferred.serviceTier : (preferred.serviceTier ?? undefined);
           const nextPerm = effectivePermission(picked, agent.permissionMode);
           const hadAuthOverride = Boolean(
             agent.authBindingOverride && unscopeIdentifier(agent.executor) !== unscopeIdentifier(picked.id),
@@ -219,6 +220,7 @@ export function triggerSwitchAgentForConversation(api: ShellApi, agent: Agent): 
                   executor: picked.id,
                   ...(switchModel !== undefined ? { model: switchModel } : {}),
                   ...(switchEffort !== undefined ? { effort: switchEffort } : {}),
+                  ...(switchServiceTier !== undefined ? { serviceTier: switchServiceTier } : {}),
                   permissionMode: nextPerm,
                   ...(preferred.fast !== undefined ? { fast: preferred.fast } : {}),
                 },

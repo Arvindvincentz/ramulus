@@ -81,13 +81,19 @@ describe("pi adapter", () => {
           name: "GT-1",
           reasoning: true,
           contextWindow: 128000,
+          serviceTiers: ["standard", "ultrafast", "turbo"],
         },
       ]),
     });
     const adapter = createPiAdapter({ env: fx.env });
     const readiness = await adapter.probe();
     expect(readiness.models).toContainEqual(
-      expect.objectContaining({ id: "openai-codex/gt-1", label: "GT-1", supportsFast: true }),
+      expect.objectContaining({
+        id: "openai-codex/gt-1",
+        label: "GT-1",
+        serviceTiers: ["standard", "ultrafast", "turbo"],
+        supportsFast: true,
+      }),
     );
     expect(adapter.capabilities()).toMatchObject({ fastTier: true });
 
@@ -122,8 +128,17 @@ describe("pi adapter", () => {
     });
 
     await session.configureModel!(
-      { model: "prov/m1", effort: "high", fast: false },
-      { model: "prov/m1", effort: "high", fast: true },
+      { model: "prov/m1", effort: "high", serviceTier: "priority", fast: false },
+      { model: "prov/m1", effort: "high", serviceTier: null, fast: true },
+    );
+    expect(hook!({ payload: { model: "gt-1" } }, { model: { api: "openai-codex-responses" } })).toMatchObject({
+      model: "gt-1",
+      service_tier: "priority",
+    });
+
+    await session.configureModel!(
+      { model: "prov/m1", effort: "high", serviceTier: null, fast: false },
+      { model: "prov/m1", effort: "high", serviceTier: "priority", fast: false },
     );
     expect(hook!({ payload: { model: "gt-1" } }, { model: { api: "openai-codex-responses" } })).toBeUndefined();
   });

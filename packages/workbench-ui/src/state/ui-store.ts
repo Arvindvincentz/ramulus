@@ -609,6 +609,8 @@ export interface ComposerPrefs {
   executor: string | null;
   model: string | null;
   effort: string | null;
+  /** Native service tier chosen before sending. */
+  serviceTier?: string | null | undefined;
   /** Native Fast service tier (e.g. Codex Fast) chosen before sending. */
   fast?: boolean;
   /** Drafts may be retargeted before the first send. */

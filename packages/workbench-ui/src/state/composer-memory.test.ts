@@ -283,7 +283,7 @@ describe("composer memory model", () => {
         currentFast: false,
         workspaceId: "ws-1",
       }),
-    ).toEqual({ effort: "xhigh", fast: true, fromMemory: true });
+    ).toEqual({ effort: "xhigh", serviceTier: null, fast: true, fromMemory: true });
 
     // Switching model from Neon back to Flash restores Flash's own remembered low + fast:false!
     expect(
@@ -296,7 +296,7 @@ describe("composer memory model", () => {
         currentFast: true,
         workspaceId: "ws-1",
       }),
-    ).toEqual({ effort: "low", fast: false, fromMemory: true });
+    ).toEqual({ effort: "low", serviceTier: null, fast: false, fromMemory: true });
 
     // Codex still independently remembers GPT-6 Luna at high + fast
     expect(resolvePreferredModelConfig({ prefs, exec: codex, workspaceId: "ws-1" })).toMatchObject({
@@ -304,6 +304,44 @@ describe("composer memory model", () => {
       effort: "high",
       fast: true,
     });
+  });
+
+  it("remembers and restores a native service tier with the model", () => {
+    const priorityModel: ModelOption = {
+      ...NEON,
+      serviceTiers: ["standard", "priority"],
+    };
+    const priorityExec = makeExec("agy", { models: [FLASH, priorityModel], fastTier: true });
+    let prefs = defaultComposerMemoryPrefs();
+    prefs = recordModelChoice(prefs, {
+      executorId: "agy",
+      modelId: priorityModel.id,
+      effort: "high",
+      serviceTier: "priority",
+      fast: false,
+      workspaceId: "ws-1",
+      origin: "draft",
+      now: 100,
+    });
+
+    expect(resolvePreferredModelConfig({ prefs, exec: priorityExec, workspaceId: "ws-1" })).toMatchObject({
+      model: priorityModel.id,
+      effort: "high",
+      serviceTier: "priority",
+      fast: false,
+    });
+    expect(
+      resolveModelSwitchTier({
+        prefs,
+        exec: priorityExec,
+        nextModel: priorityModel,
+        currentModelId: FLASH.id,
+        currentEffort: "low",
+        currentServiceTier: null,
+        currentFast: false,
+        workspaceId: "ws-1",
+      }),
+    ).toMatchObject({ effort: "high", serviceTier: "priority", fast: false, fromMemory: true });
   });
 
   it("supports dynamic effort executors (e.g. OpenCode) without dropping remembered effort", () => {
@@ -334,7 +372,7 @@ describe("composer memory model", () => {
         currentFast: false,
         workspaceId: "ws-1",
       }),
-    ).toEqual({ effort: "high", fast: false, fromMemory: true });
+    ).toEqual({ effort: "high", serviceTier: null, fast: false, fromMemory: true });
   });
 
   it("conversation model/tier changes update that executor's memory without hijacking default Agent", () => {
@@ -485,8 +523,19 @@ describe("composer memory model", () => {
     expect(clean.rememberFromConversations).toBe(true);
     expect(clean.defaultExecutor).toBe("codex");
     expect(clean.lastExecutor).toBeNull();
-    expect(clean.byExecutor.agy).toEqual({ model: "gemini-4-neon", effort: "xhigh", fast: true, updatedAt: 50 });
-    expect(clean.byModel["agy::gemini-4-neon"]).toEqual({ effort: "xhigh", fast: true, updatedAt: 50 });
+    expect(clean.byExecutor.agy).toEqual({
+      model: "gemini-4-neon",
+      effort: "xhigh",
+      serviceTier: null,
+      fast: true,
+      updatedAt: 50,
+    });
+    expect(clean.byModel["agy::gemini-4-neon"]).toEqual({
+      effort: "xhigh",
+      serviceTier: null,
+      fast: true,
+      updatedAt: 50,
+    });
     expect(clean.orchByWorkspace["ws-1"]).toEqual({
       suite: "coding",
       profile: null,
