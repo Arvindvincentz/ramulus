@@ -484,12 +484,12 @@
   display: none;
 }
 .mob-companion-list .companion-pin-act.is-more {
-  top: 0;
-  right: max(0px, calc(50% - var(--pin-size) / 2 - 26px));
+  top: 5px;
+  right: 4px;
   opacity: 1;
   pointer-events: auto;
   transform: none;
-  padding: 0 0 14px 14px;
+  padding: 0;
 }
 .mob-companion-list .companion-pin-act.is-more .i {
   width: 17px;
