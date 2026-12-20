@@ -35,7 +35,7 @@ status: active
 - [x] [#T17] 在 1440 × 900、1180 × 820、1024 × 640、860 × 640、820 × 1180 和 390 × 844 检查完整流程。覆盖 light、dark、glass surface、coarse pointer 和短高度。
 - [x] [#T18] 录制持续流式输出、虚拟列表滚动、Companion 切换、pane 打开关闭、转场中断恢复和错误恢复，检查关键帧、布局偏移、输入延迟和滚动锚点。
 - [x] [#T19] 用 Chromium Performance 和 GPU trace 验证玻璃、阴影、backdrop-filter、转场和合成层仍然存在并保持现有视觉效果。任何通过删除效果得到的收益判定为失败。
-- [ ] [#T20] 验证 `prefers-reduced-motion`、`prefers-reduced-transparency`、高 DPI、60Hz、高刷新率和低功耗 CPU。记录与 baseline 的相对变化。
+- [x] [#T20] 验证 `prefers-reduced-motion`、`prefers-reduced-transparency`、高 DPI、60Hz、高刷新率和低功耗 CPU。记录与 baseline 的相对变化。
 
 ## Phase 4 发布和回滚
 
