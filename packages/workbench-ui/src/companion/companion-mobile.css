@@ -423,39 +423,30 @@
    corners so the centre of the face always opens the conversation. */
 .mob-companion-list .companion-pin-shelf {
   --pin-columns: 3;
-  --pin-size: clamp(64px, 22cqw, 82px);
+  --pin-size: clamp(58px, 18cqw, 64px);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px 0;
-  padding: 0 0 4px;
-}
-.mob-companion-list .companion-pin-shelf:has(+ .companion-host) {
-  border-bottom: 1px solid var(--hairline);
+  gap: 8px;
+  padding: 0 8px 4px;
 }
 .mob-companion-list .companion-pin-shelf:has(> :nth-child(2):last-child),
 .mob-companion-list .companion-pin-shelf:has(> :nth-child(4):last-child) {
   --pin-columns: 2;
-  --pin-size: 80px;
+  --pin-size: 64px;
 }
 .mob-companion-list .companion-pin-item {
-  flex: 0 0 calc(100% / var(--pin-columns));
-  max-width: 186px;
+  flex: 0 0 min(112px, calc((100% - (var(--pin-columns) - 1) * 8px) / var(--pin-columns)));
+  max-width: 112px;
   min-width: 0;
 }
 .mob-companion-list .companion-pin-item:only-child {
-  flex-basis: 100%;
-  --pin-size: 94px;
-  max-width: 230px;
-}
-.mob-companion-inbox[data-alone] .companion-pin-item:only-child {
-  --pin-size: 108px;
-  margin-top: min(8dvh, 68px);
+  --pin-size: 64px;
 }
 .mob-companion-list .companion-pin-tile {
   height: 100%;
-  padding: 12px 5px 16px;
-  gap: 7px;
+  padding: 10px 6px 12px;
+  gap: 6px;
 }
 .mob-companion-list .companion-pin-face,
 .mob-companion-list .companion-pin-face .companion-avatar {
@@ -473,32 +464,14 @@
   text-wrap: balance;
   word-break: keep-all;
   overflow-wrap: anywhere;
-  font-size: var(--text-control);
+  font-size: var(--text-nav);
   max-width: 100%;
   line-height: var(--leading-control);
 }
-.mob-companion-list .companion-pin-item:only-child .companion-pin-name {
-  font-size: var(--text-title);
-}
 .mob-companion-list .companion-pin-sub,
 .mob-companion-list .companion-pin-status {
-  font-size: var(--text-caption);
+  font-size: var(--text-micro);
   max-width: 100%;
-}
-.mob-companion-list .companion-pin-start {
-  display: none;
-}
-.mob-companion-inbox[data-alone] .companion-pin-start {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-top: 8px;
-  color: var(--brand-accent);
-  background: var(--selection);
-  font-size: var(--text-nav);
-  font-weight: var(--weight-medium);
-  border-radius: var(--radius-pill);
-  padding: 8px 15px;
 }
 .mob-companion-list .companion-pin-sub[data-tone="draft"] b {
   color: var(--brand-accent);
@@ -519,11 +492,6 @@
 .mob-companion-list .companion-pin-act.is-more .i {
   width: 17px;
   height: 17px;
-}
-.mob-companion-list .companion-pin-unread-badge {
-  left: 0;
-  right: auto;
-  top: 2px;
 }
 .mob-companion-list .companion-pin-corner-star {
   right: 3px;

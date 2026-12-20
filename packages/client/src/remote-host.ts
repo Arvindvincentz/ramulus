@@ -1743,9 +1743,25 @@ export function createRemoteHostConnection(
           useRelayResponse(current, observed);
           return;
         }
-        void checkActiveRoute(current, allowConfirmation).catch((error) => {
-          if (active === current) invalidateForProofError(error);
-        });
+        void checkActiveRoute(current, allowConfirmation)
+          .then(() => {
+            // A healthy Relay can hide a LAN route that became reachable after the
+            // initial Happy Eyeballs race. Reuse this foreground latency refresh as
+            // a platform-independent opportunity to promote a better direct route.
+            const onCellular = mode === "auto" && networkType === "cellular";
+            const hasBetterRoute = binding.routes.some(
+              (route) =>
+                route !== current.route &&
+                routeRank(route, onCellular) < routeRank(current.route, onCellular) &&
+                !isCooledDown(route),
+            );
+            if (active !== current || current.route.kind !== "relay" || mode !== "auto" || checking || !hasBetterRoute)
+              return;
+            void apiRef?.recheck(false).catch(() => {});
+          })
+          .catch((error) => {
+            if (active === current) invalidateForProofError(error);
+          });
       },
       Math.min(delay, untilExpiry),
     );

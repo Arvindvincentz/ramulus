@@ -561,13 +561,6 @@ impl RenderStateCore {
         if self.shown_session_label().is_none() {
             return 0.0;
         }
-        if self.task_label {
-            return if self.is_moving() {
-                0.0
-            } else {
-                self.minimal_name_presence
-            };
-        }
         match self.badge_mode() {
             BadgeMode::Off => return 0.0,
             BadgeMode::Minimal => {
@@ -640,10 +633,8 @@ impl RenderStateCore {
         let acting = self.visual.resolved_action != CursorAction::Idle;
         match self.badge_mode() {
             BadgeMode::Verbose => {
-                (self.task_label && self.minimal_name_presence != self.minimal_name_target())
-                    || (!self.task_label
-                        && self.shown_session_label().is_some()
-                        && self.session_badge_secs < SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS)
+                self.shown_session_label().is_some()
+                    && self.session_badge_secs < SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS
                     || self.badge_modifier_fade_secs.is_some()
                     || self.key_chip.is_some()
                     || acting
@@ -654,9 +645,10 @@ impl RenderStateCore {
     }
 
     /// Where the minimal badge's session name is heading: shown at rest while
-    /// another agent cursor is on screen, hidden otherwise.
+    /// another agent cursor is on screen, hidden otherwise. A task cursor uses
+    /// the same minimal behavior and reveals its name through hover.
     fn minimal_name_target(&self) -> f32 {
-        if self.shown_session_label().is_some() && (self.task_label || self.peer_cursors_visible) && !self.is_moving() {
+        if self.shown_session_label().is_some() && self.peer_cursors_visible && !self.is_moving() {
             1.0
         } else {
             0.0
@@ -715,10 +707,7 @@ impl RenderStateCore {
     /// from [`Self::session_badge_needs_frame_tick`]: a faded badge needs hover
     /// hit-testing, not continuous 60 fps repainting.
     pub fn session_badge_needs_hover_poll(&self) -> bool {
-        !self.task_label
-            && self.badge_mode() != BadgeMode::Off
-            && self.shown_session_label().is_some()
-            && self.is_revealed()
+        self.badge_mode() != BadgeMode::Off && self.shown_session_label().is_some() && self.is_revealed()
     }
 
     /// Update hover state from a platform-native hardware pointer sample.
@@ -1933,7 +1922,7 @@ mod session_badge_and_action_tests {
     const FRAME: f64 = 1.0 / 60.0;
 
     #[test]
-    fn task_name_appears_at_rest_without_hover_until_hidden() {
+    fn task_name_uses_hover_reveal_instead_of_staying_under_the_cursor() {
         use ramulus_computer_core::cursor_events::{CursorPresentation, TaskBadge};
         let mut core = minimal_core();
         let mut settings = CursorPresentation {
@@ -1951,8 +1940,12 @@ mod session_badge_and_action_tests {
         }
         assert_eq!(core.motion.idle_hide_ms, 30_000.0);
         assert_eq!(core.shown_session_label(), Some("核对订单"));
+        assert_eq!(core.session_badge_alpha(), 0.0);
+        assert!(core.session_badge_needs_hover_poll());
+        assert!(core.update_session_badge_hover(Some(core.pos)));
         assert_eq!(core.session_badge_alpha(), 1.0);
-        assert!(!core.session_badge_needs_hover_poll());
+        assert!(core.update_session_badge_hover(Some((900.0, 900.0))));
+        assert_eq!(core.session_badge_alpha(), 0.0);
         settings.badge = TaskBadge::Detailed;
         core.apply_command_base(OverlayCommand::SetTaskCursor(settings.clone()), false, false);
         core.apply_command_base(OverlayCommand::ShowKeyCombo(vec!["return".into()]), false, false);

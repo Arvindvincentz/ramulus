@@ -159,6 +159,12 @@ test("workflow and contributor instructions stay aligned without expanding relea
     assert.doesNotMatch(content, /L1\.5|verify:changed.{1,30}before push/, path);
   }
 });
+test("acceptance harnesses run outside the shared verification slot coordinator", () => {
+  for (const path of ["scripts/accept-env.ts", "scripts/accept-mobile.ts"]) {
+    const source = file(path);
+    assert.doesNotMatch(source, /local-budget|reserve\(|releaseBudget|budgetId/, path);
+  }
+});
 function isolated(t) {
   const dir = mkdtempSync(join(tmpdir(), "verification-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

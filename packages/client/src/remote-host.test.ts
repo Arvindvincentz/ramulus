@@ -2122,4 +2122,37 @@ describe("parseHostInviteInput, parseHostInvitation & encodeHostInvitationDeepLi
       vi.unstubAllGlobals();
     }
   });
+
+  it("rechecks better direct routes after a healthy Relay latency refresh", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([ROUTES[0], ROUTES[2]]);
+    let lanUp = false;
+    const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", page);
+    vi.useFakeTimers();
+
+    const probes: Record<RouteKind, number> = { lan: 0, tailscale: 0, relay: 0 };
+    const fetchRoute: RouteFetch = (route) => async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/host/identity") {
+        probes[route.kind]++;
+        if (route.kind === "lan" && !lanUp) throw new TypeError("LAN unavailable");
+        return Response.json(await signProof(url.searchParams.get("nonce") ?? "", { sessionOk: true }));
+      }
+      return Response.json([]);
+    };
+
+    const conn = createRemoteHostConnection(binding, fetchRoute);
+    cleanup.push(() => conn.stop());
+    conn.start();
+    await conn.client.listFiles("w1", "");
+    expect(conn.path()).toBe("relay");
+
+    lanUp = true;
+    await vi.advanceTimersByTimeAsync(180_000);
+    await vi.waitFor(() => expect(probes.lan).toBe(2));
+    await vi.advanceTimersByTimeAsync(1_500);
+    await vi.waitFor(() => expect(conn.path()).toBe("lan"));
+
+    expect(probes.lan).toBeGreaterThanOrEqual(2);
+  });
 });

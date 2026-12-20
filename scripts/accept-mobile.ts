@@ -3,6 +3,7 @@
 // plugins, system bars/safe-area, soft keyboard, edge gestures, deep links, or native builds.
 // Works directly over system Android SDK (`adb`, `emulator`) and Xcode (`xcrun simctl`, `xcodebuild`)
 // with zero external orchestrator dependencies, and bridges straight to `pnpm accept:env` Hosts.
+// Mobile acceptance boot and build are independent of the shared verification-slot coordinator.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,7 +12,6 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { reserve } from "./ci/local-budget.mjs";
 
 type MobilePlatform = "android" | "ios";
 
@@ -2388,11 +2388,9 @@ async function main(): Promise<void> {
         await cmdDevices(parsed);
         return;
       case "boot":
-        await reserve("accept:mobile boot");
         await cmdBoot(parsed);
         return;
       case "build":
-        await reserve("accept:mobile build");
         await cmdBuild(parsed);
         return;
       case "install":

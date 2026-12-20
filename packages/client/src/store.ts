@@ -1229,9 +1229,34 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
       );
       const existingCompanion = companionIdx !== -1 ? s.companions[companionIdx] : undefined;
       if (existingCompanion) {
-        const preview = companionMessagePreview(msg);
-        const newerActivity = (existingCompanion.latestActivityAt ?? 0) < msg.createdAt;
-        const newerPreview = preview !== null && (existingCompanion.latestMessage?.createdAt ?? 0) <= msg.createdAt;
+        // Progress deltas remain in the conversation projection so the active stream can
+        // render its milestone label. They do not belong in the inbox summary though.
+        // Keeping them out prevents every token-sized update from invalidating the
+        // Companion list and the Workbench chrome.
+        const summaryMessage = msg.role !== "system" && msg.intent !== "progress";
+        const currentPreview = existingCompanion.latestMessage;
+        // Once the clipped list preview has reached its ellipsis, appending to the same
+        // streamed message cannot change the visible summary. Skip the markdown cleanup
+        // pass until a later message or attachment changes the summary identity.
+        const previewIsStable =
+          summaryMessage &&
+          currentPreview !== null &&
+          currentPreview.createdAt === msg.createdAt &&
+          currentPreview.role === msg.role &&
+          currentPreview.text.length === 160 &&
+          currentPreview.text.endsWith("…") &&
+          msg.artifacts.length === 0 &&
+          msg.text.length > currentPreview.text.length;
+        const preview = previewIsStable ? null : companionMessagePreview(msg);
+        const newerActivity = summaryMessage && (existingCompanion.latestActivityAt ?? 0) < msg.createdAt;
+        const newerPreview =
+          preview !== null &&
+          (!currentPreview ||
+            (currentPreview.createdAt <= msg.createdAt &&
+              (currentPreview.createdAt !== preview.createdAt ||
+                currentPreview.role !== preview.role ||
+                currentPreview.text !== preview.text ||
+                currentPreview.attachment !== preview.attachment)));
         const isNewUnreadCompanionMsg =
           !wasAlreadyInConv &&
           msg.role === "companion" &&
@@ -1667,7 +1692,11 @@ function conversationPageBytesForProfile(profile: StreamProfile, mode: "initial"
 }
 const DEFAULT_MAX_RAM_CONVERSATIONS = 12;
 const DEFAULT_MAX_RAM_CONVERSATION_BYTES = 8 * 1024 * 1024;
-const MAX_CONVERSATION_PREFETCHES = 2;
+// Keep speculative tail reads within the direct-route read budget. The queue is still
+// P3 and yields to interaction, while four in-flight tails cover the first mobile
+// viewport without retaining a large burst of remote history.
+const MAX_CONVERSATION_TAIL_PREFETCHES = 4;
+const MAX_OLDER_TURN_PREFETCHES = 2;
 const MAX_COMPANION_LIVE_TRACES = 8;
 const MAX_IDLE_CHANGES = 16;
 const VISIBILITY_STALE_IDLE_MS = 30_000;
@@ -2901,26 +2930,35 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     convIds?: readonly string[];
     companionIds?: readonly string[];
     treeChanged?: boolean;
+    /** Align high-frequency stream-only notifications to the next paint. */
+    frameAligned?: boolean;
   };
 
   let pendingPublish: {
     treeChanged: boolean;
     convIds: Set<string> | null;
     companionIds: Set<string> | null;
+    frameAligned: boolean;
     timer: ReturnType<typeof setTimeout> | null;
+    raf: number | null;
   } | null = null;
 
   const mergePendingPublish = (opts?: PublishOpts) => {
     const incomingTree = opts?.treeChanged ?? true;
+    const incomingFrameAligned = opts?.frameAligned === true;
     if (!pendingPublish) {
       pendingPublish = {
         treeChanged: incomingTree,
         convIds: opts?.convIds ? new Set(opts.convIds) : null,
         companionIds: opts?.companionIds ? new Set(opts.companionIds) : null,
+        frameAligned: incomingFrameAligned,
         timer: null,
+        raf: null,
       };
       return;
     }
+    const wasFrameAligned = pendingPublish.frameAligned;
+    if (!incomingFrameAligned) pendingPublish.frameAligned = false;
     if (incomingTree) pendingPublish.treeChanged = true;
     if (opts?.convIds === undefined) {
       pendingPublish.convIds = null;
@@ -2932,11 +2970,42 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     } else if (pendingPublish.companionIds !== null) {
       for (const id of opts.companionIds) pendingPublish.companionIds.add(id);
     }
+    if (wasFrameAligned && !pendingPublish.frameAligned && pendingPublish.raf !== null) {
+      if (typeof globalThis.cancelAnimationFrame === "function") {
+        globalThis.cancelAnimationFrame(pendingPublish.raf);
+      }
+      pendingPublish.raf = null;
+    }
+  };
+
+  const schedulePendingPublish = () => {
+    if (!pendingPublish || pendingPublish.timer !== null || pendingPublish.raf !== null) return;
+    const frameAligned =
+      pendingPublish.frameAligned &&
+      globalThis.document?.visibilityState !== "hidden" &&
+      typeof globalThis.requestAnimationFrame === "function";
+    if (frameAligned) {
+      pendingPublish.raf = globalThis.requestAnimationFrame(() => {
+        if (pendingPublish) pendingPublish.raf = null;
+        flushPendingPublish();
+      });
+      return;
+    }
+    const delay = pendingPublish.frameAligned && globalThis.document?.visibilityState === "hidden" ? 250 : 0;
+    pendingPublish.timer = setTimeout(() => {
+      if (pendingPublish) pendingPublish.timer = null;
+      flushPendingPublish();
+    }, delay);
   };
 
   const clearPendingPublish = () => {
     if (pendingPublish?.timer !== null && pendingPublish?.timer !== undefined) {
       clearTimeout(pendingPublish.timer);
+    }
+    if (pendingPublish?.raf !== null && pendingPublish?.raf !== undefined) {
+      if (typeof globalThis.cancelAnimationFrame === "function") {
+        globalThis.cancelAnimationFrame(pendingPublish.raf);
+      }
     }
     pendingPublish = null;
   };
@@ -3004,6 +3073,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const batch = pendingPublish;
     pendingPublish = null;
     if (batch.timer !== null) clearTimeout(batch.timer);
+    if (batch.raf !== null && typeof globalThis.cancelAnimationFrame === "function") {
+      globalThis.cancelAnimationFrame(batch.raf);
+    }
     if (disposed) return;
     republishNow({
       treeChanged: batch.treeChanged,
@@ -3035,12 +3107,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     if (next === state) return;
     state = next;
     mergePendingPublish(opts);
-    if (pendingPublish && pendingPublish.timer === null) {
-      pendingPublish.timer = setTimeout(() => {
-        if (pendingPublish) pendingPublish.timer = null;
-        flushPendingPublish();
-      }, 0);
-    }
+    schedulePendingPublish();
   };
 
   const cancelDesyncTimer = (agentId: string) => {
@@ -4180,6 +4247,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       const onPageHide = () => {
         flushPendingTreePersist();
         flushPendingConvPersists();
+        flushPendingCompanionPersists();
+        flushPendingPublish();
       };
       globalThis.window.addEventListener("online", onOnline);
       globalThis.window.addEventListener("offline", onOffline);
@@ -4198,6 +4267,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           lastHiddenAt = Date.now();
           flushPendingTreePersist();
           flushPendingConvPersists();
+          flushPendingCompanionPersists();
+          flushPendingPublish();
           // When backgrounded on a Relay route, suspend the SSE stream after 30s so idle
           // mobile/browser tabs stop waking Cloudflare Durable Objects until the user returns.
           if (relayBgSuspendMs > 0 && isRelayRoute()) {
@@ -4219,6 +4290,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           return;
         }
         if (globalThis.document.visibilityState !== "visible") return;
+        flushPendingPublish();
         if (deltaBuffer.length > 0) {
           deltaFlushCancel?.();
           deltaFlushCancel = null;
@@ -4804,7 +4876,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
   }
 
-  const companionPersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const companionPersistCancels = new Map<string, () => void>();
 
   const persistCompanionMessagesSnapshot = (companionId: string, conv: CompanionConversationState) => {
     const scope = currentScope();
@@ -4821,23 +4893,23 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
 
   /** Coalesces rapid companion message IDB writes instead of writing on every single event. */
   const schedulePersistCompanionMessages = (companionId: string) => {
-    const prev = companionPersistTimers.get(companionId);
-    if (prev !== undefined) clearTimeout(prev);
-    const timer = setTimeout(() => {
-      companionPersistTimers.delete(companionId);
+    companionPersistCancels.get(companionId)?.();
+    const cancel = scheduleIdlePersist(220, 2_000, () => {
+      companionPersistCancels.delete(companionId);
       const conv = state.companionConversations?.[companionId];
       if (conv) persistCompanionMessagesSnapshot(companionId, conv);
-    }, 1_200);
-    companionPersistTimers.set(companionId, timer);
+    });
+    companionPersistCancels.set(companionId, cancel);
   };
 
   const flushPendingCompanionPersists = () => {
-    for (const [companionId, timer] of companionPersistTimers) {
-      clearTimeout(timer);
+    for (const cancel of companionPersistCancels.values()) cancel();
+    const companionIds = [...companionPersistCancels.keys()];
+    companionPersistCancels.clear();
+    for (const companionId of companionIds) {
       const conv = state.companionConversations?.[companionId];
       if (conv) persistCompanionMessagesSnapshot(companionId, conv);
     }
-    companionPersistTimers.clear();
   };
 
   const setCompanionOutboxInState = (
@@ -5765,6 +5837,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 e.type === "companion.memory.run.upserted" ||
                 e.type === "companion.memory.updated" ||
                 e.type === "companion.notification.delivered";
+              const frameAlignedCompanionMessage =
+                e.type === "companion.message.upserted" || e.type === "companion.message.removed";
               const companionEventPid =
                 e.type === "companion.message.upserted"
                   ? e.message.companionId
@@ -5828,6 +5902,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                         ? {
                             convIds: [],
                             ...(companionEventPid ? { companionIds: [companionEventPid] } : {}),
+                            ...(frameAlignedCompanionMessage ? { frameAligned: true } : {}),
                             treeChanged:
                               next.companions !== prevState.companions ||
                               next.companionWorkers !== prevState.companionWorkers ||
@@ -6170,12 +6245,13 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     if (externalSignal?.aborted) return Promise.resolve();
     const isPrefetch = Boolean(loadOptions?.prefetch);
     const prefetchIntent = loadOptions?.intent;
+    const isSpeculativePrefetch = isPrefetch && prefetchIntent !== "commit";
     if (isPrefetch) {
       if (!canPrefetchConversation(prefetchIntent)) return Promise.resolve();
       const existing = state.conversations[agentId];
       if (
         existing &&
-        (existing.status === "ready" || existing.status === "loading") &&
+        (existing.status === "ready" || (existing.status === "loading" && prefetchIntent !== "commit")) &&
         !dirtyConversations.has(agentId)
       ) {
         return Promise.resolve();
@@ -6207,15 +6283,15 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     ) {
       pending.silent &&= silent;
       pending.foreground ||= foreground;
-      if (!isPrefetch && pending.prefetch) {
+      if (!isSpeculativePrefetch && pending.prefetch) {
         pending.prefetch = false;
         pending.wakePrefetch?.();
       }
       return pending.done;
     }
-    if (isPrefetch) {
+    if (isSpeculativePrefetch) {
       const speculative = [...loading.values()].filter((read) => read.prefetch);
-      if (speculative.length >= MAX_CONVERSATION_PREFETCHES) speculative[0]?.cancel();
+      if (speculative.length >= MAX_CONVERSATION_TAIL_PREFETCHES) speculative[0]?.cancel();
     }
     if (forceTail || requestedTurn !== undefined) {
       cancelAgentConversationReads(agentId);
@@ -6331,7 +6407,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           });
           if (signal.aborted) return;
         }
-        if (read.prefetch && prefetchIntent !== "commit") {
+        if (read.prefetch) {
           await waitForInteractiveIdle(signal, 1_500, read);
           if (signal.aborted) return;
           if (read.prefetch && !canPrefetchConversation(prefetchIntent)) return read.cancel();
@@ -6373,6 +6449,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             limit: initialTurnLimitForProfile(currentProfile),
             maxBytes: conversationPageBytesForProfile(currentProfile),
             compact: true,
+            ...(read.prefetch ? { prefetch: true } : {}),
             ...(aroundTurn !== undefined ? { aroundTurn } : {}),
             ...(sinceSeq !== undefined ? { sinceSeq, incremental: true } : {}),
             signal,
@@ -6553,7 +6630,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       startedAt,
       forceTail,
       aroundTurn,
-      prefetch: isPrefetch,
+      prefetch: isSpeculativePrefetch,
       cancel,
     });
     externalSignal?.addEventListener("abort", cancel, { once: true });
@@ -6577,7 +6654,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     if (previous?.before === before && previous.expires > Date.now()) return;
     discardOlderPrefetch(agentId);
     // Each page can retain a multi-MiB response even after its promise settles.
-    if (prefetchedOlder.size >= MAX_CONVERSATION_PREFETCHES) {
+    if (prefetchedOlder.size >= MAX_OLDER_TURN_PREFETCHES) {
       const oldest = prefetchedOlder.keys().next().value;
       if (oldest !== undefined) discardOlderPrefetch(oldest);
     }

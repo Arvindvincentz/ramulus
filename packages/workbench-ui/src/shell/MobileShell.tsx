@@ -1866,11 +1866,16 @@ function MobileSubAgentRow({ sub, label }: { sub: Agent; label: ReturnType<typeo
       ref={rowRef}
       type="button"
       className="mob-subagent-row"
+      data-mobile-agent-id={sub.id}
       data-native-subagent={sub.nativeSubagent ? "true" : undefined}
       data-pressing={longPress.pressing ? "true" : undefined}
       onPointerDown={(e) => {
-        if (e.pointerType !== "touch" && !sub.archived && !api.host.getState().conversations[sub.id]) {
-          void api.host.loadConversation(sub.id, { silent: true });
+        if (!sub.archived && e.button === 0 && !api.host.getState().conversations[sub.id]) {
+          void api.host.loadConversation(sub.id, {
+            silent: true,
+            prefetch: true,
+            intent: "commit",
+          });
         }
         longPress.onPointerDown(e);
       }}
@@ -2334,6 +2339,7 @@ const MobileAgentCard = memo(function MobileAgentCard({
       <div
         ref={cardRef}
         className={`mob-agent-card${subAgentCount > 0 ? " has-subs" : ""}`}
+        data-mobile-agent-id={agent.id}
         data-state={displayAgent.state}
         data-attention={agent.attention ? "true" : undefined}
         data-touch-drag=""
@@ -2364,8 +2370,12 @@ const MobileAgentCard = memo(function MobileAgentCard({
             type="button"
             className="mob-agent-main"
             onPointerDown={(e) => {
-              if (e.pointerType !== "touch" && !agent.archived && !api.host.getState().conversations[agent.id]) {
-                void api.host.loadConversation(agent.id, { silent: true });
+              if (!agent.archived && e.button === 0 && !api.host.getState().conversations[agent.id]) {
+                void api.host.loadConversation(agent.id, {
+                  silent: true,
+                  prefetch: true,
+                  intent: "commit",
+                });
               }
             }}
             onClick={() => {
@@ -2820,6 +2830,102 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
   const showWelcomeBanner = !onboarded && !welcomeDismissed && !isNoHostEmpty && !isDemoActive;
   const showFab = !isNoHostEmpty && (workspaces.length > 0 || !conn.isDegraded);
 
+  // Mobile has no hover lead time. Warm the first four likely conversations after the Hub settles so
+  // the next tap can reuse a tail while the user is still scanning the list. The store bounds the
+  // speculative queue and the Client marks these reads P3, allowing an actual tap to win the slot.
+  const hubScrollRef = useRef<HTMLDivElement | null>(null);
+  const mobileWarmupRef = useRef<{ key: string; ids: readonly string[] } | null>(null);
+  const prefetchMobileConversation = useCallback(
+    (agentId: string) => {
+      if (peeking || conn.phase !== "live" || document.visibilityState === "hidden") return;
+      const agent = allAgentsById.get(agentId);
+      if (!agent || agent.archived) return;
+      void api.host.loadConversation(agentId, { silent: true, prefetch: true, intent: "hover" });
+    },
+    [allAgentsById, api.host, conn.phase, peeking],
+  );
+  useEffect(() => {
+    if (peeking || conn.phase !== "live" || visible.length === 0) return;
+    const candidates = visible
+      .filter((agent) => !agent.archived)
+      .slice(0, 4)
+      .map((agent) => agent.id);
+    if (candidates.length === 0) return;
+    const key = `${activeWsId ?? "*"}|${candidates.join(",")}`;
+    if (mobileWarmupRef.current?.key === key) return;
+    mobileWarmupRef.current = { key, ids: candidates };
+    let started = false;
+    let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      timer = null;
+      if (document.visibilityState === "hidden") return;
+      const requestIdle = (
+        globalThis as {
+          requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+          cancelIdleCallback?: (id: number) => void;
+        }
+      ).requestIdleCallback;
+      if (typeof requestIdle === "function") {
+        idleId = requestIdle(
+          () => {
+            idleId = null;
+            started = true;
+            for (const agentId of candidates) prefetchMobileConversation(agentId);
+          },
+          { timeout: 900 },
+        );
+      } else {
+        started = true;
+        for (const agentId of candidates) prefetchMobileConversation(agentId);
+      }
+    }, 240);
+    let idleId: number | null = null;
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      if (idleId !== null) {
+        (globalThis as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(idleId);
+        idleId = null;
+      }
+      if (!started && mobileWarmupRef.current?.key === key) mobileWarmupRef.current = null;
+    };
+  }, [activeWsId, conn.phase, peeking, prefetchMobileConversation, visible]);
+
+  // Keep a rolling warm window while the user scrolls through a long Hub. A generous
+  // root margin gives the remote read time to finish before a card reaches the thumb
+  // zone, while the store's bounded P3 queue prevents this from becoming a list-wide
+  // fan-out.
+  useEffect(() => {
+    if (
+      peeking ||
+      conn.phase !== "live" ||
+      visible.length === 0 ||
+      !hubScrollRef.current ||
+      typeof IntersectionObserver === "undefined"
+    )
+      return;
+    const root = hubScrollRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (document.visibilityState === "hidden") return;
+        const warmupIds = new Set(mobileWarmupRef.current?.ids ?? []);
+        const nearby = entries
+          .filter(
+            (entry) =>
+              entry.isIntersecting && !warmupIds.has((entry.target as HTMLElement).dataset.mobileAgentId ?? ""),
+          )
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
+          .slice(0, 2);
+        for (const entry of nearby) {
+          const agentId = (entry.target as HTMLElement).dataset.mobileAgentId;
+          if (agentId) prefetchMobileConversation(agentId);
+        }
+      },
+      { root, rootMargin: "420px 0px" },
+    );
+    for (const card of root.querySelectorAll<HTMLElement>("[data-mobile-agent-id]")) observer.observe(card);
+    return () => observer.disconnect();
+  }, [conn.phase, peeking, prefetchMobileConversation, visible]);
+
   const refreshHub = useCallback(async () => {
     if (conn.phase === "no_host") return;
     await conn.retry();
@@ -2867,6 +2973,7 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
     >
       <PullToRefresh
         className="mob-hub-scroll"
+        scrollRef={hubScrollRef}
         onRefresh={refreshHub}
         onHaptic={(cue) => triggerHaptic(api.platform, api.ui, cue)}
       >

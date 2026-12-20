@@ -460,21 +460,34 @@
   align-self: center;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 4px;
   max-width: calc(100% - 32px);
-  min-height: 38px;
-  margin: 10px 0 0;
-  padding: 3px 12px 3px 6px;
-  border: 1px solid transparent;
+  min-height: 32px;
+  margin: 8px 0 0;
+  padding: 1px 6px 1px 3px;
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text) 6%, var(--surface));
+  background: var(--glass-sheen-pop), var(--glass-pill-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   color: var(--text);
-  font-size: var(--text-nav);
+  font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   cursor: pointer;
   transition:
     background var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard),
     transform var(--motion-feedback) var(--ease-spring);
+  box-shadow: var(--glass-pill-shadow);
+}
+.companion-talk-capsule .companion-activity-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  max-width: min(100%, 8em);
+  padding: 2px 2px;
+  border-radius: var(--radius-pill);
+  background: transparent;
 }
 .companion-talk-capsule .companion-work-dots,
 .companion-talk-capsule .companion-wait-badge {
@@ -482,6 +495,8 @@
 }
 .companion-talk-chevron {
   flex: none;
+  margin-inline-start: -2px;
+  padding-inline-end: 2px;
   color: var(--secondary);
   transform: rotate(90deg);
 }
@@ -490,7 +505,10 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .companion-talk-capsule:hover {
-    background: color-mix(in oklab, var(--text) 10%, var(--surface));
+    background: var(--glass-sheen-pop), var(--glass-pop);
+    box-shadow:
+      var(--elevation-raised),
+      inset 0 1px 0 var(--glass-pill-rim);
   }
 }
 .companion-talk-capsule:focus-visible {
@@ -821,6 +839,12 @@
   flex-direction: column;
   gap: 6px;
   max-width: 100%;
+  contain: layout style;
+}
+
+/* Virtual rows are independently positioned and measured. Contain their layout
+   so a streaming row or rich artifact cannot invalidate its siblings. */
+.companion-vrow {
   contain: layout style;
 }
 
@@ -1825,7 +1849,7 @@
    sculpted with a crisp hairline rim, luminous top highlight, and whisper-tight neutral elevation
    (no muddy edge fog), smoothly blooming into the full composer on focus, attachments, quote, or voice. */
 .composer.companion-composer[data-companion-capsule="true"] {
-  --companion-capsule-ctl: 36px;
+  --companion-capsule-ctl: 32px;
   --companion-capsule-max-w: 840px;
   --companion-capsule-shadow: 0 1px 2px rgb(15 20 30 / 0.045), 0 4px 12px -5px rgb(15 20 30 / 0.08);
   --companion-capsule-shadow-hover: 0 1px 3px rgb(15 20 30 / 0.06), 0 6px 16px -5px rgb(15 20 30 / 0.11);
@@ -1871,23 +1895,68 @@
   transition: none;
 }
 
+/* Keep Agent and model selection in the same horizontal line as the composer.
+   The complete Agent name remains available through the accessible label and
+   picker, while the capsule uses the compact mark as its visual identity. */
+.composer.companion-composer .companion-exec-chip {
+  width: 32px;
+  min-width: 32px;
+  padding-inline: 0;
+  gap: 0;
+}
+
+.composer.companion-composer .companion-exec-chip .lbl-opt {
+  display: none;
+}
+
+.composer.companion-composer .companion-model-chip {
+  max-width: 12ch;
+  min-width: 0;
+  padding-inline: 7px 6px;
+}
+
+.composer.companion-composer .companion-model-chip .mn {
+  max-width: 12ch;
+}
+
+.composer.companion-composer .companion-model-chip .ef {
+  width: 7px;
+  padding: 0;
+  gap: 0;
+  background: transparent;
+}
+
+.composer.companion-composer .companion-model-chip .ef-txt {
+  display: none;
+}
+
+.composer.companion-composer .companion-model-chip .ef::after {
+  content: none;
+  display: none;
+}
+
+.composer.companion-composer .companion-model-chip .ef-dot {
+  width: 6px;
+  height: 6px;
+}
+
 .composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"] {
   max-width: 100%;
-  padding: 13px 14px 11px 18px;
+  padding: 10px 12px 8px 14px;
   border-radius: var(--radius-composer);
 }
 
 .composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"] .composer-editor {
-  min-height: 52px;
+  min-height: 44px;
 }
 
 .composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"][data-empty="true"] {
-  padding: 15px 15px 12px 19px;
+  padding: 12px 13px 9px 15px;
 }
 
 .composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"][data-empty="true"]
   .composer-editor {
-  min-height: 60px;
+  min-height: 48px;
 }
 
 .composer.companion-composer[data-companion-capsule="true"][data-companion-expanded="true"]:focus-within {
@@ -1903,13 +1972,16 @@
 }
 
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) {
-  width: calc(100% - 20px);
-  max-width: min(calc(100% - 20px), var(--companion-capsule-max-w));
+  /* Share the stream column's exact inline edges. The capsule's surface still
+     supplies its own rim, so an extra inset here would make the composer drift
+     away from the conversation text on both sides. */
+  width: 100%;
+  max-width: var(--companion-capsule-max-w);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 8px;
-  padding: 7px 8px;
+  column-gap: 6px;
+  padding: 5px 6px;
   border-radius: var(--radius-pill);
   cursor: text;
 }
@@ -2096,6 +2168,32 @@
   .r
   > :not(.voice-btn, .send, .send-split, .stopb) {
   display: none;
+}
+
+.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
+  .cbar
+  .r
+  > :is(.companion-exec-chip, .companion-model-chip) {
+  display: inline-flex;
+}
+
+@media (pointer: coarse) {
+  .composer.companion-composer .companion-exec-chip {
+    width: 44px;
+    min-width: 44px;
+    min-height: 40px;
+  }
+
+  .composer.companion-composer .companion-model-chip {
+    min-height: 40px;
+  }
+}
+
+@container composer (max-width: 520px) {
+  .composer.companion-composer .companion-model-chip,
+  .composer.companion-composer .companion-model-chip .mn {
+    max-width: 10ch;
+  }
 }
 
 /* ── 7b. Quote Reply Chips, Composer Quote Bar & Capability Warning ───────── */

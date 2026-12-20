@@ -676,6 +676,22 @@ fn process_arguments(pid: i64) -> Result<Vec<Vec<u8>>, BrowserRefusal> {
     Ok(args)
 }
 
+fn has_headless_argument(args: &[Vec<u8>]) -> bool {
+    args.iter()
+        .any(|arg| arg == b"--headless" || arg.starts_with(b"--headless="))
+}
+
+/// Returns whether a process was launched in Chromium Headless mode.
+///
+/// New Headless uses the regular Chromium window stack and may create
+/// WindowServer entries even though no user-visible window is shown. Those
+/// entries must not become native Computer targets.
+pub fn is_headless_process(pid: i32) -> bool {
+    process_arguments(i64::from(pid))
+        .ok()
+        .is_some_and(|args| has_headless_argument(&args))
+}
+
 fn user_data_dir_from_arguments_with_relative_fallback(
     args: &[Vec<u8>],
     default: Option<PathBuf>,
@@ -1629,6 +1645,35 @@ impl BrowserPlatform for MacOsBrowserPlatform {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn headless_argument_matches_bare_and_value_forms() {
+        assert!(has_headless_argument(&[
+            b"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".to_vec(),
+            b"--headless".to_vec(),
+        ]));
+        assert!(has_headless_argument(
+            &[b"chrome".to_vec(), b"--headless=new".to_vec(),]
+        ));
+        assert!(has_headless_argument(&[
+            b"browser".to_vec(),
+            b"--headless=chrome".to_vec(),
+        ]));
+    }
+
+    #[test]
+    fn regular_browser_arguments_are_not_headless() {
+        assert!(!has_headless_argument(&[b"Safari".to_vec(), b"--private".to_vec(),]));
+        assert!(!has_headless_argument(&[
+            b"firefox".to_vec(),
+            b"--profile".to_vec(),
+            b"/tmp/profile".to_vec(),
+        ]));
+        assert!(!has_headless_argument(&[
+            b"browser".to_vec(),
+            b"--headless-mode=off".to_vec(),
+        ]));
+    }
 
     #[test]
     fn brave_default_user_data_dir_is_its_brave_software_profile_root() {

@@ -189,6 +189,16 @@ describe("typed reads", () => {
     await expect(client.conversation("a1")).rejects.toThrow("agentId does not match");
   });
 
+  it("marks speculative conversation reads so interactive requests can pass them on weak links", async () => {
+    const seen = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      expect(new Headers(init?.headers).get("x-ramulus-prefetch")).toBe("1");
+      return Response.json({ agentId: "a1", turns: [], items: [] });
+    });
+    const client = clientFor(seen);
+    await client.conversation("a1", { compact: true, prefetch: true });
+    expect(seen).toHaveBeenCalledOnce();
+  });
+
   it("rejects a successful non-SSE response when opening an event stream", async () => {
     const client = clientFor(async () => new Response("<html></html>", { headers: { "content-type": "text/html" } }));
     const events = client.observe(0, new AbortController().signal);

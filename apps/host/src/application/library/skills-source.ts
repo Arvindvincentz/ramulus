@@ -558,9 +558,9 @@ export class SkillsSourceService {
       }
     }
 
-    // Bounded fast enrichment for skills.sh items lacking descriptions (top 12, <= 1.5s budget)
+    // Enrich descriptions in the background. The leaderboard response should not wait on GitHub.
     if (!process.env.VITEST) {
-      await this.#enrichMissingSkillDescriptions(out, signal);
+      void this.#enrichMissingSkillDescriptions(out).catch(() => undefined);
     }
 
     return out.map((item) => ({

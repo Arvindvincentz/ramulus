@@ -527,6 +527,10 @@ describe("workbench UI performance invariants", () => {
 
     const terminal = read("workbench/TerminalView.tsx");
     expect(terminal).toContain("useTabHidden()");
+    expect(terminal).toContain("createTerminalFrameScheduler");
+    expect(terminal).toContain("frameScheduler.schedule({ resize: true });");
+    expect(terminal).not.toContain("webglRef.current?.clearTextureAtlas()");
+    expect(terminal).toContain("const needsFullRefresh = wasHidden || atlasDirtyRef.current;");
 
     const scroll = read("workbench/use-thread-scroll.ts");
     expect(scroll).toContain("scheduleScrollBookmark");
@@ -559,7 +563,9 @@ describe("workbench UI performance invariants", () => {
     expect(richCss).not.toContain(".companion-msg-bubble:has(.genui-shell)");
     expect(richCss).not.toContain(":has(.draft-materials)");
     expect(richCss).not.toContain("backdrop-filter: blur(");
-    expect(read("onboarding/onboarding.css")).not.toContain("backdrop-filter: blur(");
+    const onboardingCss = read("onboarding/onboarding.css");
+    expect(onboardingCss).toContain("backdrop-filter: var(--glass-blur);");
+    expect(onboardingCss).toContain("@media (prefers-reduced-transparency: reduce)");
     expect(read("companion/companion-stream.css")).not.toContain(".companion-msg-row.is-companion:has(.genui-shell)");
     expect(threadCss).not.toContain(":has(.blocked-note)");
     expect(mobileCss).not.toContain(":has(.blocked-note)");
@@ -577,7 +583,16 @@ describe("workbench UI performance invariants", () => {
     expect(companionStreamSrc).toContain("const CompanionMessageRow = memo(");
     expect(companionStreamSrc).toContain("lastValidItemsRef");
     expect(companionStreamSrc).toContain("flushPendingScrollAnchor");
+    expect(companionStreamSrc).toContain("getAllConversationArtifacts");
+    expect(companionStreamSrc).not.toContain("const allConversationArtifacts = useMemo(");
+    expect(companionStreamSrc).toContain("patchTailMessage");
+    expect(companionStreamSrc).toContain("appendTailMessage");
+    expect(companionStreamSrc).toContain("linkedDelegationsCacheRef");
     expect(companionStreamSrc).not.toContain("onLink={(href) => handleMarkdownLink(");
+    const companionTalkSrc = read("companion/CompanionTalkView.tsx");
+    expect(companionTalkSrc).toContain("visibleMessagesRef");
+    expect(read("companion/companion-transcript.ts")).toContain("if (!hasProgress && !outOfOrder) return messages;");
+    expect(read("companion/companion-stream.css")).toMatch(/\.companion-vrow\s*\{[\s\S]*?contain:\s*layout\s+style;/);
 
     // 3. CompanionPanel does not subscribe to full Companion message stream deltas.
     const companionPanelSrc = read("companion/CompanionPanel.tsx");

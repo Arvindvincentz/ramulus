@@ -19,9 +19,130 @@ export function companionProgressLabel(
 export function filterVisibleStreamMessages(
   messages: readonly CompanionPublicMessage[],
 ): readonly CompanionPublicMessage[] {
+  let hasProgress = false;
+  let outOfOrder = false;
+  let previousSeq = Number.NEGATIVE_INFINITY;
+  for (const msg of messages) {
+    if (isCompanionProgressUpdate(msg)) {
+      hasProgress = true;
+      continue;
+    }
+    if (msg.seq < previousSeq) outOfOrder = true;
+    previousSeq = msg.seq;
+  }
+  if (!hasProgress && !outOfOrder) return messages;
+
   const visible = messages.filter((msg) => !isCompanionProgressUpdate(msg));
-  if (visible.some((msg, i) => msg.seq < (visible[i - 1]?.seq ?? 0))) return visible.sort((a, b) => a.seq - b.seq);
-  return visible.length === messages.length ? messages : visible;
+  if (outOfOrder) return visible.sort((a, b) => a.seq - b.seq);
+  return visible;
+}
+
+export interface VisibleStreamMessagesCache {
+  source: readonly CompanionPublicMessage[];
+  visible: readonly CompanionPublicMessage[];
+  sorted: boolean;
+}
+
+/**
+ * Updates the presentation projection for the common streaming cases without
+ * rescanning the complete transcript. Older-page prepends, middle edits and
+ * sequence regressions use the full projection to preserve ordering semantics.
+ */
+export function updateVisibleStreamMessages(
+  cache: VisibleStreamMessagesCache | null,
+  messages: readonly CompanionPublicMessage[],
+): VisibleStreamMessagesCache {
+  if (cache?.source === messages) return cache;
+
+  const previous = cache?.source;
+  const previousVisible = cache?.visible;
+  if (previous && previousVisible && !cache.sorted && previous.length > 0) {
+    const previousTail = previous[previous.length - 1];
+    const nextTail = messages[messages.length - 1];
+
+    // A streamed message is replaced in place. Since it is the source tail,
+    // it is also the last visible row when it is visible.
+    if (
+      messages.length === previous.length &&
+      previous.length > 1 &&
+      previous[previous.length - 2] === messages[messages.length - 2] &&
+      previousTail &&
+      nextTail &&
+      previousTail.messageId === nextTail.messageId
+    ) {
+      const previousIsVisible = !isCompanionProgressUpdate(previousTail);
+      const nextIsVisible = !isCompanionProgressUpdate(nextTail);
+      if (previousIsVisible || nextIsVisible) {
+        if (previousVisible === previous && previousIsVisible && nextIsVisible) {
+          const previousVisibleBeforeTail = previousVisible[previousVisible.length - 2];
+          if (previousVisibleBeforeTail && previousVisibleBeforeTail.seq > nextTail.seq) {
+            return buildVisibleStreamMessages(messages);
+          }
+          return { source: messages, visible: messages, sorted: false };
+        }
+        const nextVisible = [...previousVisible];
+        if (previousIsVisible && nextIsVisible) {
+          const lastIndex = nextVisible.length - 1;
+          if (lastIndex < 0 || nextVisible[lastIndex] !== previousTail) {
+            return buildVisibleStreamMessages(messages);
+          }
+          const previousVisibleBeforeTail = nextVisible[lastIndex - 1];
+          if (lastIndex > 0 && previousVisibleBeforeTail && previousVisibleBeforeTail.seq > nextTail.seq) {
+            return buildVisibleStreamMessages(messages);
+          }
+          nextVisible[lastIndex] = nextTail;
+        } else if (nextIsVisible) {
+          const previousVisibleTail = nextVisible[nextVisible.length - 1];
+          if (previousVisibleTail && previousVisibleTail.seq > nextTail.seq) {
+            return buildVisibleStreamMessages(messages);
+          }
+          nextVisible.push(nextTail);
+        } else {
+          const lastIndex = nextVisible.length - 1;
+          if (lastIndex < 0 || nextVisible[lastIndex] !== previousTail) {
+            return buildVisibleStreamMessages(messages);
+          }
+          nextVisible.pop();
+        }
+        return {
+          source: messages,
+          visible: previousVisible === previous && previousIsVisible && nextIsVisible ? messages : nextVisible,
+          sorted: false,
+        };
+      }
+      return { source: messages, visible: previousVisible === previous ? messages : previousVisible, sorted: false };
+    }
+
+    // A newly published message is appended to the tail. Progress rows do not
+    // enter the visible transcript.
+    const previousVisibleTail = previousVisible.at(-1);
+    if (
+      messages.length === previous.length + 1 &&
+      previousTail === messages[previous.length - 1] &&
+      nextTail &&
+      (!previousVisibleTail || previousVisibleTail.seq <= nextTail.seq)
+    ) {
+      if (isCompanionProgressUpdate(nextTail)) {
+        return { source: messages, visible: previousVisible, sorted: false };
+      }
+      return {
+        source: messages,
+        visible: previousVisible === previous ? messages : [...previousVisible, nextTail],
+        sorted: false,
+      };
+    }
+  }
+
+  return buildVisibleStreamMessages(messages);
+}
+
+function buildVisibleStreamMessages(messages: readonly CompanionPublicMessage[]): VisibleStreamMessagesCache {
+  const visible = filterVisibleStreamMessages(messages);
+  return {
+    source: messages,
+    visible,
+    sorted: visible.length > 1 && visible.some((msg, index) => msg.seq < (visible[index - 1]?.seq ?? msg.seq)),
+  };
 }
 
 function messageSearchHaystack(msg: CompanionPublicMessage): string {

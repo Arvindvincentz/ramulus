@@ -329,10 +329,29 @@ function CompanionCreateWizard({
   if (createdCompanion) {
     return (
       <WizardDone
-        icon="spark"
+        cls="companion-create-done"
+        icon={null}
         title={t("companion.create.created", { name: createdCompanion.name })}
-        sub={targetHostGroup?.hostName}
-        detail={<CompanionAvatar appearance={previewAppearance} state="wave" size={96} glow motion="hero" />}
+        sub={
+          targetHostGroup?.hostName ? (
+            <span className="companion-create-done-host">
+              <Icon name="server" cls="xs" />
+              <span>{targetHostGroup.hostName}</span>
+            </span>
+          ) : null
+        }
+        detail={
+          <div className="companion-create-done-preview">
+            <CompanionAvatar
+              appearance={previewAppearance}
+              state="wave"
+              size={120}
+              glow
+              motion="hero"
+              className="companion-create-done-avatar"
+            />
+          </div>
+        }
         actions={
           <>
             <button type="button" className="btn ghost" onClick={onCancel}>

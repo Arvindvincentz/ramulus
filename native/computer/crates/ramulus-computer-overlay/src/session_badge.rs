@@ -129,6 +129,40 @@ fn load_fallback() -> Option<fontdue::Font> {
     ])
 }
 
+#[derive(Clone, Copy)]
+struct LabelFonts {
+    primary: &'static fontdue::Font,
+    fallback: Option<&'static fontdue::Font>,
+}
+
+impl LabelFonts {
+    fn index_for_character(self, character: char) -> usize {
+        if self.primary.has_glyph(character) {
+            return 0;
+        }
+        if self.fallback.is_some_and(|font| font.has_glyph(character)) {
+            return 1;
+        }
+        0
+    }
+
+    fn font_for_index(self, index: usize) -> &'static fontdue::Font {
+        if index == 1 {
+            self.fallback.unwrap_or(self.primary)
+        } else {
+            self.primary
+        }
+    }
+
+    fn available(self) -> Vec<&'static fontdue::Font> {
+        let mut fonts = vec![self.primary];
+        if let Some(fallback) = self.fallback {
+            fonts.push(fallback);
+        }
+        fonts
+    }
+}
+
 pub(crate) fn prepare_label_font(text: &str) -> bool {
     if text.is_ascii()
         || FALLBACK.get().is_some()
@@ -151,26 +185,20 @@ pub(crate) fn prepare_label_font(text: &str) -> bool {
     FALLBACK.get().is_none()
 }
 
-fn label_font(text: &str) -> Option<&'static fontdue::Font> {
-    select_label_font(text, || {
-        prepare_label_font(text);
-        FALLBACK.get().and_then(Option::as_ref)
-    })
-}
-
-fn select_label_font(
-    text: &str,
-    fallback: impl FnOnce() -> Option<&'static fontdue::Font>,
-) -> Option<&'static fontdue::Font> {
+fn label_fonts(text: &str) -> Option<LabelFonts> {
     let primary = font()?;
     if text.is_ascii() || text.chars().all(|character| primary.has_glyph(character)) {
-        return Some(primary);
+        return Some(LabelFonts {
+            primary,
+            fallback: None,
+        });
     }
-    Some(
-        fallback()
-            .filter(|candidate| text.chars().all(|character| candidate.has_glyph(character)))
-            .unwrap_or(primary),
-    )
+    prepare_label_font(text);
+    let fallback = FALLBACK.get().and_then(Option::as_ref).filter(|candidate| {
+        text.chars()
+            .any(|character| !primary.has_glyph(character) && candidate.has_glyph(character))
+    });
+    Some(LabelFonts { primary, fallback })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -181,10 +209,29 @@ struct TextBounds {
     height: f32,
 }
 
-fn text_layout(font: &fontdue::Font, text: &str, font_size: f32) -> Layout {
+fn text_layout(fonts: LabelFonts, text: &str, font_size: f32) -> Layout {
     let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
     layout.reset(&LayoutSettings::default());
-    layout.append(&[font], &TextStyle::new(text, font_size, 0));
+    let available = fonts.available();
+    let mut run_start = 0;
+    let mut run_font = None;
+    for (offset, character) in text.char_indices() {
+        let font_index = fonts.index_for_character(character);
+        if run_font.is_none() {
+            run_font = Some(font_index);
+            run_start = offset;
+        } else if run_font != Some(font_index) {
+            layout.append(
+                &available,
+                &TextStyle::new(&text[run_start..offset], font_size, run_font.unwrap_or(0)),
+            );
+            run_start = offset;
+            run_font = Some(font_index);
+        }
+    }
+    if let Some(font_index) = run_font {
+        layout.append(&available, &TextStyle::new(&text[run_start..], font_size, font_index));
+    }
     layout
 }
 
@@ -211,13 +258,8 @@ fn text_bounds(layout: &Layout) -> Option<TextBounds> {
     })
 }
 
-fn ellipsize_to_width(
-    font: &fontdue::Font,
-    label: &str,
-    font_size: f32,
-    max_width: f32,
-) -> Option<(String, TextBounds)> {
-    let layout = text_layout(font, label, font_size);
+fn ellipsize_to_width(fonts: LabelFonts, label: &str, font_size: f32, max_width: f32) -> Option<(String, TextBounds)> {
+    let layout = text_layout(fonts, label, font_size);
     let bounds = text_bounds(&layout)?;
     if bounds.width <= max_width {
         return Some((label.to_owned(), bounds));
@@ -230,13 +272,13 @@ fn ellipsize_to_width(
     while !characters.is_empty() {
         characters.pop();
         let candidate = format!("{}…", characters.iter().collect::<String>());
-        let layout = text_layout(font, &candidate, font_size);
+        let layout = text_layout(fonts, &candidate, font_size);
         let bounds = text_bounds(&layout)?;
         if bounds.width <= max_width {
             return Some((candidate, bounds));
         }
     }
-    let layout = text_layout(font, "…", font_size);
+    let layout = text_layout(fonts, "…", font_size);
     text_bounds(&layout).map(|bounds| ("…".to_owned(), bounds))
 }
 
@@ -274,12 +316,6 @@ pub fn sanitize_session_label(input: &str) -> Option<String> {
         result.push('…');
     }
     Some(result)
-}
-
-/// Height of a capital letter above the baseline at `font_size`.
-fn cap_height(font: &fontdue::Font, font_size: f32) -> f32 {
-    let metrics = font.metrics('H', font_size);
-    metrics.height as f32 + metrics.ymin as f32
 }
 
 fn rounded_rect(rect: Rect, radius: f32) -> Option<Path> {
@@ -393,7 +429,7 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
         return None;
     }
 
-    let font = label_font(input.label.unwrap_or_default())?;
+    let fonts = label_fonts(input.label.unwrap_or_default())?;
     let font_size = FONT_SIZE * scale;
     let chip_width = match chip_count {
         0 => 0.0,
@@ -411,7 +447,7 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
     let label_data = if show_label {
         input
             .label
-            .and_then(|label| ellipsize_to_width(font, label, font_size, max_text_width))
+            .and_then(|label| ellipsize_to_width(fonts, label, font_size, max_text_width))
     } else {
         None
     };
@@ -443,20 +479,11 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
     };
     let content_width = text_width + group_gap + chip_width;
     let mut cursor_x = x + ((badge_width - content_width) * 0.5).max(HORIZONTAL_PADDING * scale);
-    // Vertically, names centre the font's cap height so every name shares
-    // one baseline. Labels without lowercase (key combos such as ⌘A, whose
-    // symbols reach below the baseline) centre their own ink instead. Both
-    // snap to whole device pixels so the glyph rounding cannot shift them.
-    let baseline = y + badge_height * 0.5 + cap_height(font, font_size) * 0.5;
-    let ascent = font
-        .horizontal_line_metrics(font_size)
-        .map_or(font_size * 0.8, |metrics| metrics.ascent);
+    // Centre the visible ink rather than one font's baseline. This keeps a
+    // mixed CJK/Latin label visually aligned when the fallback font has a
+    // different ascent or cap height from the platform UI font.
     let label = label_data.map(|(text, bounds)| {
-        let origin_y = if text.chars().any(char::is_lowercase) {
-            baseline - ascent
-        } else {
-            y + (badge_height - bounds.height) * 0.5 - bounds.min_y
-        };
+        let origin_y = y + (badge_height - bounds.height) * 0.5 - bounds.min_y;
         let origin = (cursor_x - bounds.min_x, origin_y.round());
         cursor_x += bounds.width + BADGE_CHIP_GROUP_GAP * scale;
         BadgeLabelLayout { text, origin }
@@ -495,7 +522,7 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
 
 /// Paint the badge below the cursor without rotating it with cursor heading.
 pub fn paint_session_badge(pixmap: &mut Pixmap, layout: &SessionBadgeLayout, session_fill: [u8; 4], alpha_scale: f32) {
-    let Some(font) = label_font(layout.label.as_ref().map_or("", |label| &label.text)) else {
+    let Some(fonts) = label_fonts(layout.label.as_ref().map_or("", |label| &label.text)) else {
         return;
     };
     let rect = layout.rect;
@@ -581,8 +608,9 @@ pub fn paint_session_badge(pixmap: &mut Pixmap, layout: &SessionBadgeLayout, ses
 
     if let Some(label) = &layout.label {
         let label_opacity = (alpha_scale * layout.label_alpha).clamp(0.0, 1.0);
-        let text = text_layout(font, &label.text, FONT_SIZE * scale);
+        let text = text_layout(fonts, &label.text, FONT_SIZE * scale);
         for glyph in text.glyphs() {
+            let font = fonts.font_for_index(glyph.font_index);
             let (metrics, bitmap) = font.rasterize_config(glyph.key);
             if metrics.width == 0 || metrics.height == 0 {
                 continue;
@@ -624,22 +652,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pending_fallback_keeps_the_primary_badge_font() {
-        let primary = font().unwrap();
-        let text = "Review \u{10ffff}";
-        assert!(!primary.has_glyph('\u{10ffff}'));
-        let selected = select_label_font(text, || None).unwrap();
-        assert!(std::ptr::eq(selected, primary));
-    }
-
-    #[test]
     #[cfg(target_os = "macos")]
     fn chinese_task_label_has_distinct_glyphs() {
         let label = "核对订单";
         FALLBACK.get_or_init(load_fallback);
-        let selected = label_font(label).unwrap();
+        let fonts = label_fonts(label).unwrap();
+        let selected = fonts.fallback.unwrap_or(fonts.primary);
         assert!(label.chars().all(|character| selected.has_glyph(character)));
         assert_ne!(selected.lookup_glyph_index('核'), selected.lookup_glyph_index('单'));
+    }
+
+    #[test]
+    fn mixed_cjk_and_latin_labels_use_per_run_fonts() {
+        let label = "核对 Companion 与产品侧 MCP Skill 对接";
+        FALLBACK.get_or_init(load_fallback);
+        let fonts = label_fonts(label).unwrap();
+        let text = text_layout(fonts, label, FONT_SIZE);
+        assert!(text.glyphs().iter().any(|glyph| glyph.font_index == 0));
+        if fonts.fallback.is_some() {
+            assert!(text.glyphs().iter().any(|glyph| glyph.font_index == 1));
+        }
+        assert_eq!(
+            text.glyphs().iter().map(|glyph| glyph.parent).collect::<String>(),
+            label
+        );
     }
 
     #[test]
@@ -749,8 +785,8 @@ mod tests {
     /// device pixels, using the same rounding as `paint_session_badge`.
     fn label_ink(layout: &SessionBadgeLayout) -> (f32, f32, f32, f32) {
         let label = layout.label.as_ref().unwrap();
-        let font = label_font(&label.text).unwrap();
-        let text = text_layout(font, &label.text, FONT_SIZE * layout.scale);
+        let fonts = label_fonts(&label.text).unwrap();
+        let text = text_layout(fonts, &label.text, FONT_SIZE * layout.scale);
         let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for glyph in text.glyphs() {
             if glyph.width == 0 || glyph.height == 0 {
@@ -823,10 +859,10 @@ mod tests {
     }
 
     #[test]
-    fn labels_share_one_baseline() {
+    fn labels_share_one_visual_center() {
         for scale in [1.0f32, 2.0] {
-            let origin_y = |text: &str| {
-                session_badge_layout(SessionBadgeInput {
+            let center_y = |text: &str| {
+                let layout = session_badge_layout(SessionBadgeInput {
                     label: Some(text),
                     delivery: None,
                     target: None,
@@ -836,15 +872,14 @@ mod tests {
                     chip_alpha: 0.0,
                     clip: None,
                 })
-                .unwrap()
-                .label
-                .unwrap()
-                .origin
-                .1
+                .unwrap();
+                let (_, top, _, bottom) = label_ink(&layout);
+                (top + bottom) * 0.5
             };
-            assert_eq!(origin_y("research"), origin_y("Typing"));
-            assert_eq!(origin_y("research"), origin_y("writer"));
-            assert_eq!(origin_y("research"), origin_y("Ctrl+C"));
+            let center = center_y("research");
+            for text in ["Typing", "writer", "Ctrl+C"] {
+                assert!((center - center_y(text)).abs() <= 1.0 * scale + 0.01, "{text} @{scale}");
+            }
         }
     }
 

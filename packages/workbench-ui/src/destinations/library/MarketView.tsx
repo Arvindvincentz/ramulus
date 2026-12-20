@@ -2340,6 +2340,7 @@ function MarketContent({
       const res = await host.client.libraryPluginsInstall(
         {
           source: item.source,
+          names: [item.name],
           executors,
           operationId: opId,
         },

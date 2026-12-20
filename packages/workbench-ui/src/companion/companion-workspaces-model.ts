@@ -19,6 +19,7 @@ import {
   workspaceSignals,
   workspacesOf,
 } from "../model/tree.ts";
+import { sidebarAgentWorktrees } from "../workbench/model/agent-ownership.ts";
 
 export type EffectiveCompanionWorkspaceAccess = CompanionWorkspaceAccess | "none";
 
@@ -163,11 +164,19 @@ export function buildCompanionWorkspacesModel(input: {
   );
   const projectById = new Map(orderedProjects.map((p) => [p.id, p]));
 
-  const agentIdx = indexAgents(input.agents);
+  // A top-level Agent keeps its original checkout as `workspaceId`. When it
+  // creates or owns a Worktree, the Workbench presents the conversation tree
+  // under that Worktree through this display projection. Companion must use
+  // the same projection so counts, live signals, and attention links stay
+  // attached to the workspace row users can see.
+  const displayWorktrees = sidebarAgentWorktrees(input.agents, hostWorkspaces);
+  const agentIdx = indexAgents(input.agents, undefined, undefined, undefined, undefined, displayWorktrees);
   const activeAgentCountByWs = new Map<string, number>();
   for (const a of input.agents) {
     if (a.archived || a.parentId || !hostWsById.has(a.workspaceId)) continue;
-    activeAgentCountByWs.set(a.workspaceId, (activeAgentCountByWs.get(a.workspaceId) ?? 0) + 1);
+    const displayWorkspaceId = displayWorktrees.get(a.id) ?? a.workspaceId;
+    if (!hostWsById.has(displayWorkspaceId)) continue;
+    activeAgentCountByWs.set(displayWorkspaceId, (activeAgentCountByWs.get(displayWorkspaceId) ?? 0) + 1);
   }
 
   const tierBuckets: Record<EffectiveCompanionWorkspaceAccess, CompanionProjectBucket[]> = {
@@ -241,7 +250,8 @@ export function buildCompanionWorkspacesModel(input: {
   for (const agent of input.agents) {
     if (agent.archived) continue;
     if (agentStatusFilter(agent) !== "needs") continue;
-    const ws = hostWsById.get(agent.workspaceId);
+    const displayWorkspaceId = displayWorktrees.get(agent.id) ?? agent.workspaceId;
+    const ws = hostWsById.get(displayWorkspaceId);
     if (!ws) continue;
     const project = projectById.get(ws.projectId);
     if (!project) continue;

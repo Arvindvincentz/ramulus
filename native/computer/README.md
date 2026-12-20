@@ -12,7 +12,7 @@ The native CDP adapter compares `semantic_v2` layout bounds with the viewport in
 
 ## Agent cursors
 
-The Host sends optional `cursor.configure` notifications before input on the same control connection. Task labels appear at rest, even for a single Agent. Each session has its own badge mode, idle timeout, halo, rotation and float settings. A null presentation or disconnect removes the overlay. Display metadata never replaces the session key. Older daemons ignore this notification.
+The Host sends optional `cursor.configure` notifications before input on the same control connection. Task cursors use the minimal badge by default, keeping the name hidden while moving and revealing it on hover. A detailed badge can still show action context, and the label can be explicitly hidden. Each session has its own badge mode, idle timeout, halo, rotation and float settings. A null presentation or disconnect removes the overlay. Display metadata never replaces the session key. Older daemons ignore this notification.
 
 ## Architecture
 

@@ -36,8 +36,9 @@ import { deriveStageContextRef } from "./companion-composer-refs.ts";
 import type { CompanionReplyQuote } from "./companion-reply-quote.ts";
 import {
   companionProgressLabel,
-  filterVisibleStreamMessages,
   findCompanionMessageMatches,
+  updateVisibleStreamMessages,
+  type VisibleStreamMessagesCache,
 } from "./companion-transcript.ts";
 import { companionWorkPose } from "./display-status.ts";
 import { companionTalkKey, isBorrowedWorkbenchTabKey } from "./keys.ts";
@@ -167,7 +168,12 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     () => (companion ? resolveCompanionPalette(companion.appearance) : null),
     [companion],
   );
-  const visibleMessages = useMemo(() => filterVisibleStreamMessages(stream.messages), [stream.messages]);
+  const visibleMessagesRef = useRef<VisibleStreamMessagesCache | null>(null);
+  const visibleMessages = useMemo(() => {
+    const next = updateVisibleStreamMessages(visibleMessagesRef.current, stream.messages);
+    visibleMessagesRef.current = next;
+    return next.visible;
+  }, [stream.messages]);
 
   const effectivePhase = summaryState.phase;
 

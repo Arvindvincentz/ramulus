@@ -41,7 +41,11 @@ import { CompanionStream } from "./CompanionStream.tsx";
 import { CompanionTalkCapsule } from "./CompanionTalkCapsule.tsx";
 import { CompanionTurnDetailView } from "./CompanionTurnDetailView.tsx";
 import { normalizeCompanionTraceEntries } from "./companion-trace.ts";
-import { companionProgressLabel, filterVisibleStreamMessages } from "./companion-transcript.ts";
+import {
+  companionProgressLabel,
+  filterVisibleStreamMessages,
+  updateVisibleStreamMessages,
+} from "./companion-transcript.ts";
 import {
   foregroundCompanionTurn,
   resolveCompanionDisplayStatus,
@@ -415,6 +419,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     const capsule = await screen.findByRole("button", { name: /Ramulus/ });
     expect(capsule.getAttribute("aria-haspopup")).toBe("menu");
     expect(capsule.textContent).toContain("Ramulus");
+    expect(capsule.querySelector(".companion-avatar")?.getAttribute("style")).toContain("--pw: 26px");
     fireEvent.click(capsule.querySelector(".companion-avatar")!);
     const find = await screen.findByRole("menuitem", { name: "搜索对话" });
     expect(screen.queryByRole("menuitem", { name: /查看进度/ })).toBeNull();
@@ -1014,6 +1019,39 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
         { ...baseMessages[1]!, messageId: "m-live-2", seq: 5, turnId: "t-live", text: "Step 2…" },
       ]);
       expect(filtered.map((m) => m.messageId)).toEqual(["pm-1", "pm-ans-1"]);
+      const noProgressMessages = [baseMessages[0]!, baseMessages[2]!];
+      expect(filterVisibleStreamMessages(noProgressMessages)).toBe(noProgressMessages);
+      let visibleCache = updateVisibleStreamMessages(null, noProgressMessages);
+      const patchedTail = [
+        noProgressMessages[0]!,
+        { ...noProgressMessages[1]!, text: "All 14 suites passed cleanly, including the final report." },
+      ];
+      visibleCache = updateVisibleStreamMessages(visibleCache, patchedTail);
+      expect(visibleCache.visible.at(-1)?.text).toContain("including the final report");
+      const progressAppended = [
+        ...patchedTail,
+        { ...baseMessages[1]!, messageId: "pm-live-progress", seq: 6, text: "One more check…" },
+      ];
+      const afterProgress = updateVisibleStreamMessages(visibleCache, progressAppended);
+      expect(afterProgress.visible).toBe(visibleCache.visible);
+      const answerAppended = [
+        ...progressAppended,
+        { ...baseMessages[2]!, messageId: "pm-live-answer", seq: 7, text: "Final answer." },
+      ];
+      const afterAnswer = updateVisibleStreamMessages(afterProgress, answerAppended);
+      expect(afterAnswer.visible.at(-1)?.messageId).toBe("pm-live-answer");
+      const progressCache = updateVisibleStreamMessages(null, [baseMessages[0]!, baseMessages[1]!]);
+      const answerFromProgress = updateVisibleStreamMessages(progressCache, [
+        baseMessages[0]!,
+        { ...baseMessages[1]!, intent: "answer", text: "The answer is ready." },
+      ]);
+      expect(answerFromProgress.visible.map((message) => message.messageId)).toEqual(["pm-1", "pm-prog-1"]);
+      const olderPage = [
+        { ...baseMessages[0]!, messageId: "pm-older", seq: 0, text: "Older prompt" },
+        ...noProgressMessages,
+      ];
+      const afterPrepend = updateVisibleStreamMessages(visibleCache, olderPage);
+      expect(afterPrepend.visible.map((message) => message.messageId)).toEqual(["pm-older", "pm-1", "pm-ans-1"]);
       const urgent = { ...baseMessages[1]!, urgency: "urgent" as const, seq: 5 };
       const question = { ...baseMessages[1]!, choices: [{ id: "pick", label: "Keep", chosen: false }], seq: 4 };
       expect(filterVisibleStreamMessages([urgent, question, baseMessages[1]!])).toEqual([question, urgent]);
@@ -1314,7 +1352,7 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
     await waitFor(() => expect(onStop).toHaveBeenCalledTimes(1));
   });
 
-  it("defaults CompanionComposer to resting capsule across empty, active-matter, split-context, draft, and Companion switches, blooming on focus and folding on Escape", async () => {
+  it("defaults CompanionComposer to a resting capsule and keeps it single-line on focus", async () => {
     function CapsuleHarness() {
       const companions = useHostTree((s) => s.companions);
       const [companionIdx, setCompanionIdx] = useState(0);
@@ -1412,15 +1450,33 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
     expect(composer.dataset.companionCapsule).toBe("true");
     expect(composer.dataset.companionExpanded).toBeUndefined();
 
-    // Focusing the editor blooms the capsule
+    // Focusing the editor keeps the capsule resting. Content overflow is the
+    // signal that promotes it into the multiline composer.
     const editor = composer.querySelector<HTMLElement>(".composer-editor")!;
     fireEvent.focusIn(editor);
+    expect(composer.dataset.companionExpanded).toBeUndefined();
+
+    // A line that exceeds the editor's real available width promotes the
+    // composer. The measurement includes the space left after right-side
+    // controls because it reads the editor's rendered clientWidth.
+    const line = editor.querySelector<HTMLElement>("p")!;
+    Object.defineProperties(line, {
+      clientWidth: { configurable: true, value: 120 },
+      scrollWidth: { configurable: true, value: 130 },
+    });
+    Object.defineProperties(editor, {
+      clientHeight: { configurable: true, value: 30 },
+      scrollHeight: { configurable: true, value: 30 },
+    });
+    expect(line.clientWidth).toBe(120);
+    expect(line.scrollWidth).toBe(130);
+    fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "This line needs another row" }));
+    fireEvent.input(editor);
     await waitFor(() => expect(composer.dataset.companionExpanded).toBe("true"));
 
-    // Pressing Escape blurs and folds back to the resting capsule even with draft text present
-    fireEvent.focus(editor);
-    fireEvent.keyDown(composer, { key: "Escape" });
-    fireEvent.focusOut(composer);
+    // Clearing the draft releases the automatic promotion and returns to the
+    // quiet resting capsule.
+    fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "" }));
     await waitFor(() => expect(composer.dataset.companionExpanded).toBeUndefined());
 
     // Clicking Send directly on the resting capsule does not prematurely jolt/expand it
@@ -1812,7 +1868,7 @@ describe("Companion mode UX overhaul regressions", () => {
     expect(screen.queryByRole("button", { name: "5 min" })).toBeNull();
   });
 
-  it("reuses shared PermChip in CompanionComposer and shared ApprovalRequestCard in CompanionPermissionCard", async () => {
+  it("keeps permission approval cards separate from the streamlined Companion composer", async () => {
     const onConfigPerm = vi.fn().mockResolvedValue(undefined);
     const onAnswerPerm = vi.fn().mockResolvedValue(undefined);
     const { CompanionPermissionCard } = await import("./CompanionPermissionCard.tsx");
@@ -1868,13 +1924,9 @@ describe("Companion mode UX overhaul regressions", () => {
     fireEvent.click(within(card!).getByRole("button", { name: "仅允许本次" }));
     await waitFor(() => expect(onAnswerPerm).toHaveBeenCalledWith("turn-1", "req-1", "allow"));
 
-    // Shared icon-only PermChip renders inside CompanionComposer and triggers onConfigurePermission
-    const permChip = await screen.findByRole("button", { name: /^权限：/ });
-    expect(permChip.classList.contains("icon")).toBe(true);
-    fireEvent.click(permChip);
-    const menu = await screen.findByRole("menu");
-    fireEvent.click(within(menu).getByRole("menuitemradio", { name: /自动判断/ }));
-    await waitFor(() => expect(onConfigPerm).toHaveBeenCalledWith("auto"));
+    // Permission changes stay in Companion settings and approval cards, keeping the Composer row focused on editing.
+    expect(screen.queryByRole("button", { name: /^权限：/ })).toBeNull();
+    expect(onConfigPerm).not.toHaveBeenCalled();
   });
 
   it("stays in Companion history on phone focus and follows the new message on send", async () => {
@@ -1903,7 +1955,7 @@ describe("Companion mode UX overhaul regressions", () => {
       expect(scroll.dataset.pin).toBe("reading");
     });
     act(() => editor.focus());
-    await waitFor(() => expect(editor.closest(".composer")?.getAttribute("data-expanded")).toBe("true"));
+    expect(editor.closest(".composer")?.getAttribute("data-expanded")).toBeNull();
     expect(scroll.dataset.pin).toBe("reading");
     expect(scroll.scrollTop).toBe(900);
     fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "接着检查" }));
@@ -1964,7 +2016,7 @@ describe("Companion mode UX overhaul regressions", () => {
     act(() => editor.focus());
     fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "Follow up about that earlier answer" }));
     await waitFor(() =>
-      expect(document.querySelector(".companion-composer")?.getAttribute("data-companion-expanded")).toBe("true"),
+      expect(document.querySelector(".companion-composer")?.getAttribute("data-companion-expanded")).toBeNull(),
     );
     expect(fireEvent.pointerDown(jump)).toBe(false);
     expect(document.activeElement).toBe(editor);

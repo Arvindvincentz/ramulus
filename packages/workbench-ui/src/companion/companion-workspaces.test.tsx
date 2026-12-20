@@ -183,6 +183,81 @@ describe("companion-workspaces-model", () => {
     expect(model.attentionAgents.map((item) => item.agent.id)).toEqual(["a-need"]);
   });
 
+  it("projects Agent-created Worktrees into Companion counts, signals, attention, and detail ownership", () => {
+    const project = makeProject({ id: "p-main", name: "Ramulus" });
+    const home = makeWorkspace({
+      id: "w-main",
+      projectId: project.id,
+      name: "ramulus",
+      primary: true,
+      branch: "main",
+      git: {
+        gitCommonDir: "/repo/ramulus/.git",
+        repoKey: "r1",
+        primaryPath: "/repo/ramulus",
+        headCommit: "abc",
+        detached: false,
+      },
+    });
+    const worktree = makeWorkspace({
+      id: "w-wt",
+      projectId: project.id,
+      name: "fix-companion",
+      primary: false,
+      worktree: true,
+      branch: "fix/companion",
+      originWorkspaceId: home.id,
+      createdByAgentId: "a-root",
+      git: {
+        gitCommonDir: "/repo/ramulus/.git",
+        repoKey: "r1",
+        primaryPath: "/repo/ramulus",
+        headCommit: "def",
+        detached: false,
+      },
+    });
+    const root = makeAgent({
+      id: "a-root",
+      workspaceId: home.id,
+      title: "Review Companion",
+      state: "waiting",
+      attention: "approval",
+    });
+    const child = makeAgent({
+      id: "a-child",
+      workspaceId: home.id,
+      parentId: root.id,
+      title: "Run checks",
+      state: "running",
+    });
+
+    const model = buildCompanionWorkspacesModel({
+      companionHostId: "host-local",
+      projects: [project],
+      workspaces: [home, worktree],
+      agents: [root, child],
+      hostDefaults: { defaultWorkspacePolicy: "readonly_all" },
+    });
+    const entries = model.groups.flatMap((group) => group.projects.flatMap((bucket) => bucket.workspaces));
+    const entry = entries.find((item) => item.ws.id === worktree.id);
+
+    expect(entry).toMatchObject({
+      ws: worktree,
+      agentCount: 1,
+      runningCount: 1,
+      attentionCount: 1,
+    });
+    expect(model.attentionAgents).toHaveLength(1);
+    expect(model.attentionAgents[0]).toMatchObject({
+      agent: root,
+      workspace: worktree,
+      project,
+    });
+    // The persisted Agent checkout remains the primary workspace. The
+    // Companion display projection is what follows the Agent-created Worktree.
+    expect(root.workspaceId).toBe(home.id);
+  });
+
   it("classifies borrowed workbench keys vs Companion view keys cleanly", () => {
     expect(isBorrowedWorkbenchTabKey("agent:a-1")).toBe(true);
     expect(isBorrowedWorkbenchTabKey("diff:w-1:unstaged:src/a.ts")).toBe(true);

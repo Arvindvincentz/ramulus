@@ -25,6 +25,7 @@ import { writeClipboardText } from "../workbench/actions.tsx";
 import { agentKey, wsAndRest } from "../workbench/keys.ts";
 import { useAgentLabel } from "../workbench/labels.ts";
 import { ChangesPanel } from "../workbench/lazy-surfaces.ts";
+import { sidebarAgentWorktrees } from "../workbench/model/agent-ownership.ts";
 import { findWorktreeFamily } from "../workbench/model/file-navigation.ts";
 import { FilesPanel } from "../workbench/Right.tsx";
 import { attachRefToCompanionComposer } from "./companion-composer-refs.ts";
@@ -70,6 +71,8 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
   const [selectedWsId, setSelectedWsId] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<WsDetailTab>("agents");
   const [query, setQuery] = useState("");
+  const [grantBusyWsId, setGrantBusyWsId] = useState<string | null>(null);
+  const displayWorktrees = useMemo(() => sidebarAgentWorktrees(agents, workspaces), [agents, workspaces]);
 
   const prevCompanionIdRef = useRef(companion.companionId);
   // Reset drill-in selection when switching Companions
@@ -219,7 +222,9 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
 
   const openWorkspaceInWorkbench = useCallback(
     (ws: Workspace) => {
-      const targetAgent = agents.find((a) => a.workspaceId === ws.id && !a.archived && !a.parentId);
+      const targetAgent = agents.find(
+        (a) => (displayWorktrees.get(a.id) ?? a.workspaceId) === ws.id && !a.archived && !a.parentId,
+      );
       if (targetAgent) {
         api.openTab(agentKey(targetAgent.id), { dest: "workbench" });
       } else {
@@ -228,7 +233,7 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
       }
       if (overlay) api.setRight(false);
     },
-    [agents, api, overlay],
+    [agents, api, displayWorktrees, overlay],
   );
 
   const openNewAgentInCompanionStage = useCallback(
@@ -293,7 +298,7 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
     const ws = selectedWs;
     const wtFamily = findWorktreeFamily(ws, workspaces);
     const wsAgents = agents
-      .filter((a) => a.workspaceId === ws.id && !a.archived && !a.parentId)
+      .filter((a) => (displayWorktrees.get(a.id) ?? a.workspaceId) === ws.id && !a.archived && !a.parentId)
       .sort((a, b) => compareAgents(a, b, "attention"));
     const activeWsFilePath =
       activeKey && keyType(activeKey) === "file" && wsAndRest(activeKey).ws === ws.id
