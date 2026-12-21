@@ -28,7 +28,7 @@ const RAMULUS_CHART_ADAPTER_JS = `
   // each resize would add the heading and gap to the previous canvas height. Chart.js
   // reads CSS max-height on every resize, including before it allocates a HiDPI bitmap.
   var chartHeightHints = new WeakMap();
-  var previousMaxHeights = new WeakMap();
+  var previousBounds = new WeakMap();
   Chart.register({
     id: "ramulusChartHeight",
     beforeInit: function(chart) {
@@ -49,14 +49,18 @@ const RAMULUS_CHART_ADAPTER_JS = `
       var maxHeight = getComputedStyle(canvas).maxHeight;
       var limit = maxHeight.endsWith("px") ? parseFloat(maxHeight) : Infinity;
       height = Math.min(Math.max(height, 120), 640, limit);
-      previousMaxHeights.set(canvas, style.maxHeight);
-      style.height = style.maxHeight = height + "px";
+      // A hidden staging frame may start at zero. Reserve the full height when
+      // it becomes visible so it settles in one pass even after a zero-size resize.
+      previousBounds.set(canvas, { minHeight: style.minHeight, maxHeight: style.maxHeight });
+      style.minHeight = style.maxHeight = height + "px";
     },
     beforeDestroy: function(chart) {
       var canvas = chart.canvas;
-      if (!previousMaxHeights.has(canvas)) return;
-      canvas.style.maxHeight = previousMaxHeights.get(canvas);
-      previousMaxHeights.delete(canvas);
+      var bounds = previousBounds.get(canvas);
+      if (!bounds) return;
+      canvas.style.minHeight = bounds.minHeight;
+      canvas.style.maxHeight = bounds.maxHeight;
+      previousBounds.delete(canvas);
     },
   });
 

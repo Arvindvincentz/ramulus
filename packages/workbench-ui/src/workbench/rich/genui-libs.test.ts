@@ -42,8 +42,10 @@ describe("GenUI chart height", () => {
     const card = canvas.parentElement!;
     document.body.append(card);
     try {
+      chart.resize(0, 0);
+      expect(canvas.style.minHeight).toBe("190px");
       expect(canvas.style.maxHeight).toBe("190px");
-      let height = 190;
+      let height = Number.parseFloat(canvas.style.minHeight);
       for (const width of [700, 700, 700, 320, 700]) {
         chart.resize(width, height + 34);
         height = chart.height;
@@ -55,6 +57,7 @@ describe("GenUI chart height", () => {
       chart.destroy();
       card.remove();
     }
+    expect(canvas.style.minHeight).toBe("");
     expect(canvas.style.maxHeight).toBe("");
     expect(canvas.height).toBe(190);
   });
