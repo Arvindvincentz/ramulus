@@ -2738,6 +2738,63 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     }
   });
 
+  it("keeps remote cursor prediction out of the native fine-pointer path", () => {
+    const ref = createRef<GestureCursorHandle>();
+    const { container } = render(
+      <I18nProvider i18n={testI18n}>
+        <GestureCursorEngine
+          ref={ref}
+          interactive
+          geometryEpoch={1}
+          touchMode="touchpad"
+          isRemoteHost
+          rttMs={120}
+          mobileSettings={DEFAULT_COMPUTER_SETTINGS.mobile}
+          cursorSettings={DEFAULT_COMPUTER_SETTINGS.cursor}
+          shortcutsToRemote
+          stickyModifiers={[]}
+          dragLocked={false}
+          showMicroHint={false}
+          zoom={1}
+          panX={0}
+          panY={0}
+          frameWidth={800}
+          frameHeight={600}
+          onZoomPanChange={() => {}}
+          onSendAction={() => {}}
+          onHitTest={() => {}}
+          onEmergencyStop={() => {}}
+          onDismissHint={() => {}}
+          onCycleTouchMode={() => {}}
+          onToggleDock={() => {}}
+          onConsumeLatchedModifiers={() => {}}
+        />
+      </I18nProvider>,
+    );
+    const surface = container.querySelector(".comp-gesture-surface") as HTMLElement;
+    vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 800, height: 600 }),
+    );
+
+    fireEvent.pointerMove(surface, { pointerId: 1, pointerType: "mouse", clientX: 400, clientY: 300 });
+    act(() => {
+      ref.current?.pushPose({
+        type: "cursor.pose",
+        actorId: "human-op",
+        actorKind: "human",
+        nx: 0.52,
+        ny: 0.48,
+        rotationRad: 0,
+        action: "move",
+        seq: 1,
+      });
+    });
+
+    expect(container.querySelector<HTMLElement>(".comp-pred-cursor")?.dataset.active).toBe("false");
+    expect(container.querySelector(".comp-local-cursor")).toBeNull();
+    expect(surface.style.cursor).not.toBe("none");
+  });
+
   it("renders pixel-accurate macOS control cursor and multi-agent macOS-silhouette Agent cursors with real names while ignoring human poses", async () => {
     const { createRef } = await import("react");
     const { ComputerSettings } = await import("@ramulus/core");

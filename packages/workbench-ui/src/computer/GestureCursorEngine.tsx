@@ -479,6 +479,12 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
     const predCursorRef = useRef<HTMLDivElement>(null);
     const cursorPredictorRef = useRef<CursorPredictor>(new CursorPredictor());
     const showLocalVectorCursorRef = useRef(false);
+    // A fine-pointer desktop session should use the system cursor as the only
+    // local pointer. Touch and pointer-lock sessions still opt into the vector
+    // cursor below, while remote pose prediction stays out of the native path.
+    const nativeDesktopCursorRef = useRef(
+      !touchInput && typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: fine)").matches),
+    );
     const isRemoteHostRef = useRef(isRemoteHost);
     isRemoteHostRef.current = isRemoteHost;
     const rttMsRef = useRef(rttMs);
@@ -617,11 +623,17 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         const locked = !!surface && document.pointerLockElement === surface;
         surface?.removeAttribute("data-desktop-cursor");
         setPointerLocked(locked);
+        nativeDesktopCursorRef.current = !locked && !touchInput;
         onPointerLockChange?.(locked);
       };
       document.addEventListener("pointerlockchange", onLockChange);
       return () => document.removeEventListener("pointerlockchange", onLockChange);
-    }, [onPointerLockChange]);
+    }, [onPointerLockChange, touchInput]);
+
+    useEffect(() => {
+      nativeDesktopCursorRef.current =
+        !touchInput && !pointerLocked && Boolean(window.matchMedia?.("(pointer: fine)").matches);
+    }, [pointerLocked, touchInput]);
 
     // Demand-driven rAF coalesced desktop pointer_move + edge auto-pan + inertial scroll + Agent cursor lerp
     const pendingDesktopMoveRef = useRef<{
@@ -778,7 +790,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         interactive: interactiveRef.current,
         isRemoteHost: isRemoteHostRef.current,
         rttMs: rttMsRef.current,
-        suppressForLocalVectorCursor: showLocalVectorCursorRef.current,
+        suppressForLocalVectorCursor: showLocalVectorCursorRef.current || nativeDesktopCursorRef.current,
       });
       const node = predCursorRef.current;
       if (node) {
@@ -1818,6 +1830,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
       onDismissHint();
       if (e.pointerType !== "touch") {
         setLastPointerKind("mouse");
+        nativeDesktopCursorRef.current = !pointerLocked;
         const point = pointerPoint(e);
         updateDesktopCursor(point);
         if (!point?.inside || e.button < 0 || e.button > 2 || desktopPressRef.current) return;
@@ -1862,7 +1875,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           interactive: true,
           isRemoteHost: isRemoteHostRef.current,
           rttMs: rttMsRef.current,
-          suppressForLocalVectorCursor: showLocalVectorCursorRef.current,
+          suppressForLocalVectorCursor: showLocalVectorCursorRef.current || nativeDesktopCursorRef.current,
         });
         let predictedRippleSpawned = false;
         if (predictActive) {
@@ -1911,6 +1924,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         }
         return;
       }
+      nativeDesktopCursorRef.current = false;
       handleTouchPointerDown(e);
     };
 
@@ -2012,6 +2026,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.pointerType !== "touch") {
         setLastPointerKind("mouse");
+        nativeDesktopCursorRef.current = !pointerLocked;
         const press = desktopPressRef.current;
         let point = pointerPoint(e);
         if (pointerLocked && fittedVideoRect) {
@@ -2065,6 +2080,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         ensureLoopRunning();
         return;
       }
+      nativeDesktopCursorRef.current = false;
       handleTouchPointerMove(e);
     };
 

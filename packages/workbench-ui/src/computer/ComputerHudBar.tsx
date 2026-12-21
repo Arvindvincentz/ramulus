@@ -75,6 +75,7 @@ export interface ComputerHudBarProps {
   onToggleRecord(): void;
   onToggleCoPilot(): void;
   onToggleImmersive(): void;
+  onOpenControlCenter?(): void;
   onToggleAutoHideHud(): void;
   curtainActive?: boolean;
   onToggleCurtain?: (() => void) | undefined;
@@ -620,10 +621,23 @@ export function ComputerHudBar(p: ComputerHudBarProps) {
           aria-haspopup="menu"
           aria-label={t("computer.hud.moreControls")}
           data-tip={t("computer.hud.moreControls")}
-          onClick={(e) => openControlsMenu(e.currentTarget)}
+          onClick={(e) => (p.onOpenControlCenter ? p.onOpenControlCenter() : openControlsMenu(e.currentTarget))}
         >
           <Icon name="more" cls="sm" />
         </button>
+
+        {p.hasControl ? (
+          <button
+            type="button"
+            className={`ibtn sm comp-l1-pointer${p.pointerLocked ? " is-on" : ""}`}
+            aria-label={t("computer.keys.pointerLock")}
+            aria-pressed={p.pointerLocked}
+            data-tip={t("computer.keys.pointerLock")}
+            onClick={p.onTogglePointerLock}
+          >
+            <Icon name="cursor" cls="xs" />
+          </button>
+        ) : null}
 
         <button
           type="button"

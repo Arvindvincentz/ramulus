@@ -4413,6 +4413,447 @@ button.comp-hud-stop {
   }
 }
 
+/* ── StarDesk-inspired Control Center & Keyboard sheets ─────────────────── */
+.comp-center-layer,
+.comp-keyboard-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 32;
+  display: flex;
+  justify-content: flex-end;
+  background: color-mix(in srgb, #07111b 42%, transparent);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: comp-center-in 180ms var(--ease-standard) both;
+}
+
+.comp-center-panel {
+  width: min(382px, 100%);
+  height: 100%;
+  overflow: auto;
+  padding: max(16px, var(--sat-eff)) 14px max(18px, var(--sab-eff));
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  border-left: 1px solid var(--glass-border);
+  box-shadow:
+    -20px 0 56px -28px #000b,
+    var(--glass-highlight);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.comp-center-head,
+.comp-keyboard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.comp-center-head > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.comp-center-eyebrow {
+  color: var(--secondary);
+  font-size: var(--text-micro);
+  letter-spacing: 0.03em;
+}
+
+.comp-center-head strong {
+  color: var(--text);
+  font-size: var(--text-title);
+  letter-spacing: -0.015em;
+}
+
+.comp-center-quick {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.comp-center-quick-btn,
+.comp-center-tool-grid button {
+  min-width: 0;
+  min-height: 64px;
+  padding: 9px 7px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--raised) 78%, transparent);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: var(--text-micro);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+
+.comp-center-quick-btn:active,
+.comp-center-tool-grid button:active {
+  transform: scale(0.96);
+}
+
+.comp-center-quick-btn.is-on,
+.comp-center-tool-grid button.is-on {
+  background: color-mix(in oklab, var(--brand-accent) 18%, var(--raised));
+  color: var(--brand-accent);
+}
+
+.comp-center-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comp-center-section h3 {
+  margin: 0;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.comp-center-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--inset) 86%, transparent);
+  border: 1px solid var(--hairline);
+  min-inline-size: 0;
+}
+
+.comp-center-segmented,
+.comp-keyboard-mods {
+  margin: 0;
+}
+
+.comp-center-segmented button {
+  min-height: 34px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  color: var(--secondary);
+  font-size: var(--text-micro);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.comp-center-segmented button.is-selected {
+  background: var(--button);
+  color: var(--button-text);
+  box-shadow: var(--elevation-raised);
+}
+
+.comp-center-row {
+  min-height: 42px;
+  padding: 0 11px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--raised) 74%, transparent);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: start;
+  font-size: var(--text-caption);
+}
+
+.comp-center-row.is-on {
+  border-color: color-mix(in oklab, var(--brand-accent) 38%, var(--hairline));
+  color: var(--brand-accent);
+}
+
+.comp-center-row-state {
+  width: 9px;
+  height: 9px;
+  margin-left: auto;
+  border-radius: var(--radius-round);
+  background: var(--secondary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--secondary) 14%, transparent);
+}
+
+.comp-center-row-state[data-active="true"] {
+  background: var(--brand-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-accent) 16%, transparent);
+}
+
+.comp-center-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.comp-center-tool-grid button {
+  min-height: 52px;
+  flex-direction: row;
+  justify-content: flex-start;
+  padding-inline: 10px;
+  text-align: start;
+}
+
+.comp-center-stop {
+  margin-top: auto;
+  min-height: 42px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklab, var(--status-error) 40%, var(--border));
+  background: color-mix(in oklab, var(--status-error) 12%, var(--raised));
+  color: var(--status-error);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.comp-keyboard-layer {
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.comp-keyboard-sheet {
+  width: min(900px, calc(100% - 24px));
+  max-height: min(86%, 620px);
+  overflow: auto;
+  padding: 11px 14px 15px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  box-shadow:
+    0 -20px 60px -28px #000d,
+    var(--glass-highlight);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.comp-keyboard-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.comp-keyboard-tabs button {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+
+.comp-keyboard-tabs button.is-selected {
+  color: var(--brand-accent);
+  background: color-mix(in oklab, var(--brand-accent) 13%, var(--raised));
+}
+
+.comp-keyboard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 11px;
+}
+
+.comp-keyboard-mods,
+.comp-keyboard-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.comp-keyboard-mods {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+.comp-keyboard-mods button,
+.comp-keyboard-row button {
+  min-height: 42px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--raised) 86%, transparent);
+  color: var(--text);
+  font-size: var(--text-caption);
+  box-shadow: inset 0 1px 0 var(--glass-pill-rim);
+}
+
+.comp-keyboard-mods button.is-selected {
+  background: var(--button);
+  color: var(--button-text);
+  border-color: transparent;
+}
+
+.comp-keyboard-row button:active {
+  transform: scale(0.97);
+  background: var(--selection);
+}
+
+.comp-keyboard-row button.is-wide {
+  grid-column: span 2;
+}
+
+.comp-keyboard-specials {
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.comp-keyboard-specials .is-space {
+  grid-column: span 3;
+}
+
+.comp-tutorial-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, #07111b 66%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(0.8);
+  backdrop-filter: blur(10px) saturate(0.8);
+}
+
+.comp-tutorial-card {
+  position: relative;
+  width: min(620px, 100%);
+  min-height: 370px;
+  padding: 28px 30px 24px;
+  border-radius: var(--radius-dialog);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  box-shadow: var(--elevation-dialog), var(--glass-highlight);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  text-align: center;
+}
+
+.comp-tutorial-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 150px;
+  color: var(--brand-accent);
+}
+
+.comp-tutorial-art > .i {
+  position: relative;
+  z-index: 1;
+  width: 64px;
+  height: 64px;
+  filter: drop-shadow(0 12px 20px color-mix(in oklab, var(--brand-accent) 30%, transparent));
+}
+
+.comp-tutorial-glow {
+  position: absolute;
+  width: 150px;
+  height: 150px;
+  border-radius: var(--radius-round);
+  background: radial-gradient(circle, color-mix(in oklab, var(--brand-accent) 28%, transparent), transparent 68%);
+  animation: comp-tutorial-pulse 2.2s var(--ease-standard) infinite;
+}
+
+.comp-tutorial-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.comp-tutorial-step {
+  color: var(--brand-accent);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+}
+
+.comp-tutorial-copy h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: clamp(20px, 2.2vw, 28px);
+  letter-spacing: -0.02em;
+}
+
+.comp-tutorial-copy p {
+  margin: 0 auto;
+  max-width: 46ch;
+  color: var(--secondary);
+  font-size: var(--text-body);
+  line-height: 1.55;
+}
+
+.comp-tutorial-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+
+.comp-tutorial-actions > .ibtn {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+}
+
+.comp-tutorial-next {
+  min-width: 160px;
+}
+
+@keyframes comp-tutorial-pulse {
+  0%,
+  100% {
+    opacity: 0.62;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes comp-center-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 720px) {
+  .comp-center-layer {
+    align-items: flex-end;
+  }
+
+  .comp-center-panel {
+    width: 100%;
+    height: min(82%, 680px);
+    border-left: 0;
+    border-top: 1px solid var(--glass-border);
+    border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
+    box-shadow:
+      0 -20px 60px -28px #000d,
+      var(--glass-highlight);
+  }
+
+  .comp-keyboard-sheet {
+    width: 100%;
+    max-height: 78%;
+    border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
+  }
+}
+
 @container comp-pane (min-width: 480px) {
   .comp-stage-col > .comp-stage-top-stack .comp-l1-device {
     max-width: min(50%, calc(100% - 336px));

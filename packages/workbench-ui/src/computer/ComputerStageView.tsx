@@ -45,8 +45,11 @@ import { useVoiceDictation, useVoiceLevels } from "../workbench/use-voice-dictat
 import { VoiceDictationBar, VoiceDictationButton } from "../workbench/VoiceDictationBar.tsx";
 import { ComputerAnnotationDock } from "./ComputerAnnotationDock.tsx";
 import { ComputerCanvas, type ComputerCanvasHandle, type ComputerStreamTelemetry } from "./ComputerCanvas.tsx";
+import { ComputerControlCenter } from "./ComputerControlCenter.tsx";
 import { ComputerCoPilotDrawer } from "./ComputerCoPilotDrawer.tsx";
 import { ComputerHudBar } from "./ComputerHudBar.tsx";
+import { ComputerKeyboardSheet } from "./ComputerKeyboardSheet.tsx";
+import { ComputerTutorialOverlay } from "./ComputerTutorialOverlay.tsx";
 import { openComputerWizard } from "./ComputerWizard.tsx";
 import { type ComputerAudioPlayer, createComputerAudioPlayer } from "./computer-audio.ts";
 import {
@@ -214,6 +217,7 @@ export function ComputerStageView({
   );
   const [frameSize, setFrameSize] = useState({ w: 0, h: 0 });
   const [showHint, setShowHint] = useState(!localPrefs.hintSeen);
+  const [tutorialStep, setTutorialStep] = useState<number | null>(() => (localPrefs.hintSeen ? null : 0));
   const [stopTracker] = useState(() => new StopProgressTracker());
   const [stopDelivery, setStopDelivery] = useState<"pending" | "unknown" | "confirmed" | null>(null);
   const stopPending = stopDelivery === "pending";
@@ -257,6 +261,8 @@ export function ComputerStageView({
   const [hostTargets, setHostTargets] = useState<ComputerTarget[]>([]);
   const [pointerLocked, setPointerLocked] = useState(false);
   const [coPilotOpen, setCoPilotOpen] = useState(false);
+  const [controlCenterOpen, setControlCenterOpen] = useState(false);
+  const [keyboardSheetOpen, setKeyboardSheetOpen] = useState(false);
   const [hudAutoTucked, setHudAutoTucked] = useState(false);
   const [handoffHud, setHandoffHud] = useState<{
     handoffId: string;
@@ -472,6 +478,8 @@ export function ComputerStageView({
     setLiveTelemetry(null);
     setDiagHudOpen(false);
     setImePillOpen(false);
+    setControlCenterOpen(false);
+    setKeyboardSheetOpen(false);
     setImeDraft("");
     setDragLocked(false);
     setStickyModifiers(DEFAULT_STICKY_MODIFIERS);
@@ -540,19 +548,10 @@ export function ComputerStageView({
     lastReportedDroppedRef.current = 0;
   }, [sessionId]);
 
-  // Dismiss 3s micro-hint automatically
-  useEffect(() => {
-    if (!showHint) return;
-    const timer = setTimeout(() => {
-      setShowHint(false);
-      api.ui.getState().set((s) => ({ computerPrefs: { ...s.computerPrefs, hintSeen: true } }));
-    }, 3000);
-    return () => clearTimeout(timer);
-  }, [api.ui, showHint]);
-
   const dismissHint = useCallback(() => {
     if (!showHint) return;
     setShowHint(false);
+    setTutorialStep(null);
     api.ui.getState().set((s) => ({ computerPrefs: { ...s.computerPrefs, hintSeen: true } }));
   }, [api.ui, showHint]);
 
@@ -2837,6 +2836,7 @@ export function ComputerStageView({
             onToggleRecord={() => void handleToggleRecord()}
             onToggleCoPilot={() => setCoPilotOpen((o) => !o)}
             onToggleImmersive={toggleImmersive}
+            onOpenControlCenter={() => setControlCenterOpen(true)}
             onToggleAutoHideHud={() =>
               api.ui.getState().set((s) => ({
                 computerPrefs: { ...s.computerPrefs, autoHideHud: !s.computerPrefs.autoHideHud },
@@ -2935,6 +2935,31 @@ export function ComputerStageView({
                     ? `${hostSource.name} · ${session?.target.label ?? t("computer.target")}`
                     : (session?.target.label ?? t("computer.target"))}
                 </span>
+              </button>
+
+              {enableTouchInput ? (
+                <button
+                  type="button"
+                  className="comp-mob-pill-icon comp-mob-pill-mode-entry"
+                  aria-label={t("computer.gesture.touchMode")}
+                  data-tip={t(`computer.gesture.mode.${touchMode}`)}
+                  onClick={(e) => openTouchActions(e.currentTarget)}
+                >
+                  <Icon
+                    name={touchMode === "touchpad" ? "cursor" : touchMode === "direct" ? "hand" : "search"}
+                    cls="xs"
+                  />
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                className="comp-mob-pill-icon"
+                aria-label={t("computer.hud.moreControls")}
+                data-tip={t("computer.hud.moreControls")}
+                onClick={() => setControlCenterOpen(true)}
+              >
+                <Icon name="sliders" cls="xs" />
               </button>
 
               {liveViewer ? null : liveLaunch}
@@ -3323,7 +3348,7 @@ export function ComputerStageView({
               remoteOs={remotePlatform}
               stickyModifiers={activeStickyModifierList(stickyModifiers)}
               dragLocked={dragLocked}
-              showMicroHint={enableTouchInput && showHint}
+              showMicroHint={enableTouchInput && showHint && tutorialStep === null}
               touchInput={enableTouchInput}
               zoom={zoomPan.zoom}
               panX={zoomPan.panX}
@@ -3409,6 +3434,7 @@ export function ComputerStageView({
             ) : null}
 
             {showHint &&
+            tutorialStep === null &&
             !isLiveSession &&
             !interactive &&
             !annotating &&
@@ -3734,6 +3760,54 @@ export function ComputerStageView({
                 onSendKey={handleSendDockKey}
               />
             ) : null}
+
+            <ComputerControlCenter
+              open={controlCenterOpen && !annotating}
+              targetLabel={session?.target.label ?? t("computer.target")}
+              touchMode={touchMode}
+              pointerLocked={pointerLocked}
+              audioEnabled={Boolean(localPrefs.audioEnabled)}
+              recording={recording}
+              clipboardSync={localPrefs.clipboardSync}
+              quality={quality}
+              scaleMode={localPrefs.scaleMode}
+              immersive={immersive}
+              onClose={() => setControlCenterOpen(false)}
+              onOpenTarget={openTargetPicker}
+              onToggleImmersive={toggleImmersive}
+              onToggleAudio={handleToggleAudio}
+              onTogglePointerLock={() => gestureRef.current?.setPointerLock(!pointerLocked)}
+              onToggleClipboard={() =>
+                api.ui.getState().set((s) => ({
+                  computerPrefs: { ...s.computerPrefs, clipboardSync: !s.computerPrefs.clipboardSync },
+                }))
+              }
+              onOpenKeyboard={() => setKeyboardSheetOpen(true)}
+              onOpenAnnotate={() => void handleOpenAnnotate()}
+              onToggleRecord={() => void handleToggleRecord()}
+              onToggleCoPilot={() => setCoPilotOpen((open) => !open)}
+              onSetTouchMode={setTouchMode}
+              onSetQuality={handleQualityChange}
+              onSetScaleMode={(scaleMode) =>
+                api.ui.getState().set((s) => ({ computerPrefs: { ...s.computerPrefs, scaleMode } }))
+              }
+              onEmergencyStop={() => void handleEmergencyStop()}
+            />
+
+            <ComputerKeyboardSheet
+              open={keyboardSheetOpen && !annotating}
+              stickyModifiers={activeStickyModifierList(stickyModifiers)}
+              onClose={() => setKeyboardSheetOpen(false)}
+              onSendKey={handleSendDockKey}
+              onToggleModifier={(key) =>
+                setStickyModifiers((previous) => ({
+                  ...previous,
+                  [key]: previous[key] === "off" ? "latched" : "off",
+                }))
+              }
+            />
+
+            <ComputerTutorialOverlay step={tutorialStep} onStep={setTutorialStep} onClose={dismissHint} />
           </div>
           {liveViewer ? tools : null}
           {liveViewer && !annotating && !sharing && canControl ? (
