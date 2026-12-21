@@ -53,7 +53,7 @@ import { AgentError, buildAgentError, errorMessage, transportLost } from "./inte
 import { arr, contentText, type JsonObject, num, obj, str } from "./internal/json.ts";
 import { stageClaudeLibrary } from "./internal/library.ts";
 import { formatPromptText } from "./internal/mentions.ts";
-import { clampCanonicalEffort, matchModelOption } from "./internal/model-match.ts";
+import { clampCanonicalEffort, matchModelOption, nativeFastSupport } from "./internal/model-match.ts";
 import { readClaudeSettingsEnv } from "./internal/native-gateways.ts";
 import { normalizeWorkspacePath } from "./internal/paths.ts";
 import { type ProbeLoginReport, probeCli } from "./internal/probe.ts";
@@ -496,20 +496,7 @@ export function toClaudeModels(value: unknown): ModelOption[] {
       const { efforts } = normalizeCanonicalEfforts(rawEfforts, null);
       const resolved = str(model.resolvedModel);
       const label = id === "default" ? resolveDefaultLabel(model, entries) : str(model.displayName) || id;
-      const supportsFast =
-        model.supportsFastMode === true || model.supportsFast === true
-          ? true
-          : model.supportsFastMode === false || model.supportsFast === false
-            ? false
-            : undefined;
-      const nativeTiers = [...arr(model.serviceTiers), ...arr(model.supportedServiceTiers)]
-        .map((entry) =>
-          typeof entry === "string"
-            ? entry.trim()
-            : str(obj(entry).id) || str(obj(entry).value) || str(obj(entry).name),
-        )
-        .filter(Boolean);
-      const serviceTiers = nativeTiers.length > 0 ? nativeTiers : supportsFast ? ["fast"] : [];
+      const supportsFast = nativeFastSupport(model);
       return {
         id,
         label,
@@ -517,7 +504,6 @@ export function toClaudeModels(value: unknown): ModelOption[] {
         efforts,
         defaultEffort: null,
         ...(efforts.length === 0 ? { effortsKnown: true } : {}),
-        ...(serviceTiers.length > 0 ? { serviceTiers } : {}),
         ...(supportsFast !== undefined ? { supportsFast } : {}),
         isDefault: id === "default",
       };
@@ -1012,10 +998,9 @@ class ClaudeSession implements AgentSession {
   readonly #core = new SessionCore<Pending>(ID);
   readonly #proc: AgentProcess;
   readonly #control: ControlChannel;
-  readonly #options: StartOptions;
   readonly #sourceSessionId: string | null;
   readonly #launchedPermissionMode: PermissionMode;
-  readonly #initialServiceTier: string | null;
+  readonly #initialFast: boolean | undefined;
   #sessionId: string;
   #forkIdentityRejected = false;
   readonly #cwd: string;
@@ -1083,10 +1068,9 @@ class ClaudeSession implements AgentSession {
     libraryArgs: string[],
     forkOpts?: ClaudeForkOptions,
   ) {
-    this.#options = options;
     this.#sourceSessionId = forkOpts?.sourceSessionId ?? null;
     this.#launchedPermissionMode = options.permissionMode;
-    this.#initialServiceTier = options.serviceTier?.trim() || (options.fast === true ? "fast" : null);
+    this.#initialFast = options.fast;
     this.#sessionId = forkOpts ? (forkOpts.targetSessionId ?? randomUUID()) : (resumeId ?? randomUUID());
     this.#cwd = options.cwd;
     const sessionArg = forkOpts
@@ -1121,17 +1105,11 @@ class ClaudeSession implements AgentSession {
       // Startup barrier: a resume of an unknown session fails here instead of on first send.
       const initResponse = await this.#control.request({ subtype: "initialize" }, 30_000);
       this.#catalogModels = toClaudeModels(initResponse.models);
-      if (this.#initialServiceTier) {
-        const selected =
-          this.#catalogModels.find((model) => model.id === this.#options.model) ??
-          this.#catalogModels.find((model) => model.isDefault);
-        const initialTierSupported = selected
-          ? selected.serviceTiers?.some((tier) => tier.toLowerCase() === this.#initialServiceTier?.toLowerCase()) ===
-            true
-          : this.#initialServiceTier.toLowerCase() === "fast";
-        if (initialTierSupported) {
-          await this.#control.request({ subtype: "apply_flag_settings", settings: { fastMode: true } });
-        }
+      if (this.#initialFast === true) {
+        await this.#control.request({
+          subtype: "apply_flag_settings",
+          settings: { fastMode: true },
+        });
       }
       if (!this.#sourceSessionId) {
         this.#core.setNativeId(this.#sessionId);
@@ -1390,28 +1368,12 @@ class ClaudeSession implements AgentSession {
         ? null
         : claudeWireEffort(previous.effort, prevMatchedModel?.efforts);
     const effortChanged = nextEffort !== prevEffort;
-    const nextServiceTier = selection.serviceTier?.trim() || (selection.fast === true ? "fast" : null);
-    const previousServiceTier = previous.serviceTier?.trim() || (previous.fast === true ? "fast" : null);
-    if (
-      nextServiceTier &&
-      matchedModel?.serviceTiers?.length &&
-      !matchedModel.serviceTiers.some((tier) => tier.toLowerCase() === nextServiceTier.toLowerCase())
-    ) {
-      return false;
-    }
-    const fastChanged = nextServiceTier !== previousServiceTier;
+    const fastChanged = Boolean(selection.fast) !== Boolean(previous.fast);
     const wireModel = selection.model !== null ? (matchedModel?.id ?? selection.model) : null;
     const settings: JsonObject = {
       ...(selection.model !== previous.model && wireModel !== null ? { model: wireModel } : {}),
       ...(effortChanged ? { effortLevel: nextEffort } : {}),
-      ...(fastChanged
-        ? {
-            fastMode:
-              nextServiceTier !== null &&
-              nextServiceTier.toLowerCase() !== "standard" &&
-              nextServiceTier.toLowerCase() !== "default",
-          }
-        : {}),
+      ...(fastChanged ? { fastMode: Boolean(selection.fast) } : {}),
     };
     if (!resetToDefault && Object.keys(settings).length === 0) return true;
     try {

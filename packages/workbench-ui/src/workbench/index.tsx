@@ -822,6 +822,18 @@ function TerminalTopActions({ localId }: { localId: string }) {
   const giveTip = runtime.hasSelection ? t("term.giveSelection") : t("term.giveOutput");
   return (
     <>
+      {runtime.hasSelection ? (
+        <button
+          type="button"
+          className="ibtn"
+          aria-label={t("term.copy")}
+          data-tip={t("term.copy")}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => ctrl?.copy()}
+        >
+          <Icon name="copy" cls="sm" />
+        </button>
+      ) : null}
       {!isMobile ? (
         <button
           type="button"

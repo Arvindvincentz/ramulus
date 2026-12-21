@@ -66,7 +66,7 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
     expect(searchSettings("更新日志", ctx).some((h) => h.page === "about" && h.target === "about.changelogTitle")).toBe(
       true,
     );
-    for (const platform of ["desktop", "web"] as const) {
+    for (const platform of ["desktop", "web", "mobile"] as const) {
       const hits = searchSettings("软件更新", { ...ctx, platform, isTouch: platform === "web" });
       expect(hits.some((h) => h.page === "about" && h.target === "set.desktop.updates")).toBe(true);
     }

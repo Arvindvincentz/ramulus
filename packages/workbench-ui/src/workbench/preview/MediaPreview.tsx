@@ -43,9 +43,9 @@ import {
 } from "../rich/media-actions.ts";
 import { mediaUrlPool } from "../rich/media-pool.ts";
 import { getPreparedImageBlobSync, isSvgBlob, prepareImageBlobForImg } from "../rich/svg-utils.ts";
-import { PreviewStatus, type PreviewZoom, stepZoom } from "./Controls.tsx";
+import { PreviewStatus, type PreviewZoom, stepZoom, VideoLoadingStatus } from "./Controls.tsx";
 import { PreviewHeaderControls, usePreviewHeaderMenu, usePreviewHeaderState } from "./header-slot.tsx";
-import { attachMediaParts, playbackSource } from "./media-playback.ts";
+import { attachMediaParts, followVideoProgress, playbackSource } from "./media-playback.ts";
 import {
   detectBlobMp4AudioTrack,
   detectStreamMp4AudioTrack,
@@ -212,7 +212,6 @@ function MediaScrubber({
   buffered,
   onSeek,
   onScrubStateChange,
-  onHoverTime,
   variant = "video",
 }: {
   currentTime: number;
@@ -220,7 +219,6 @@ function MediaScrubber({
   buffered: readonly BufferedRange[];
   onSeek: (time: number) => void;
   onScrubStateChange?: (scrubbing: boolean, cancelled?: boolean) => void;
-  onHoverTime?: (time: number | null) => void;
   variant?: "video" | "audio";
 }) {
   const t = useT();
@@ -250,7 +248,6 @@ function MediaScrubber({
     pointer.current = null;
     setScrubTime(null);
     setHoverPos(null);
-    onHoverTime?.(null);
     onScrubStateChange?.(false, cancelled);
   };
   return (
@@ -274,12 +271,10 @@ function MediaScrubber({
           onSeek(pt.time);
         } else if (e.pointerType !== "touch") {
           setHoverPos(pt);
-          onHoverTime?.(pt.time);
         }
       }}
       onPointerLeave={() => {
         if (pointer.current === null) setHoverPos(null);
-        onHoverTime?.(null);
       }}
       onPointerDown={(e) => {
         if (e.button !== 0 || pointer.current !== null) return;
@@ -296,7 +291,6 @@ function MediaScrubber({
         pointer.current = e.pointerId;
         setScrubTime(start.time);
         setHoverPos(start);
-        onHoverTime?.(null);
         onScrubStateChange?.(true);
         onSeek(start.time);
       }}
@@ -330,8 +324,8 @@ function MediaScrubber({
             style={{ left: `${seg.startPct}%`, width: `${seg.widthPct}%` }}
           />
         ))}
-        <span className="preview-scrub-fill" style={{ width: `${progressPct}%` }} />
-        <span className="preview-scrub-thumb" style={{ left: `${progressPct}%` }} />
+        <span className="preview-scrub-fill" style={{ width: `var(--playing-position, ${progressPct}%)` }} />
+        <span className="preview-scrub-thumb" style={{ left: `var(--playing-position, ${progressPct}%)` }} />
       </div>
       {hoverPos ? (
         <span className="preview-scrub-tip num" style={{ left: `${Math.max(4, Math.min(96, hoverPos.pct))}%` }}>
@@ -465,7 +459,6 @@ export default function MediaPreview({
   const [volume, setVolume] = useState(initialVolume);
   const [muted, setMuted] = useState(initialMuted);
   const [showCover, setShowCover] = useState(!initialTime && !autoPlay);
-  const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [videoPanel, setVideoPanel] = useState<"speed" | "more" | null>(null);
   const resumeAfterScrub = useRef(false);
   const [rate, setRate] = useState<number>(() =>
@@ -589,17 +582,17 @@ export default function MediaPreview({
   }, [parts, mediaSource, error]);
 
   const prevUrlRef = useRef(url);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevUrlRef.current === url) return;
     prevUrlRef.current = url;
     setError(null);
     setReady(false);
     setShowCover(!initialTime && !autoPlay);
-    setHoverTime(null);
     setVideoPanel(null);
     resumeAfterScrub.current = false;
     setScrubbing(false);
     setPlaying(false);
+    setFlashBadge(null);
     setBuffering(false);
     setCurrentTime(0);
     setDuration(0);
@@ -781,24 +774,28 @@ export default function MediaPreview({
     };
   }, [kind, mediaSource, probeVideoAudio]);
 
-  useEffect(() => {
+  // Keep a stable ref while time updates and pointer moves re-render the HUD.
+  // Avoid rewriting playback properties (especially rate) on every frame.
+  const bindMedia = useCallback((media: HTMLMediaElement | null) => {
+    mediaRef.current = media;
+  }, []);
+
+  useLayoutEffect(() => {
     const media = mediaRef.current;
-    if (!media) return;
-    media.playbackRate = rate;
-  }, [rate]);
+    if (!media || !mediaSource) return;
+    if (media instanceof HTMLAudioElement) media.disableRemotePlayback = Boolean(parts?.managed);
+    if (media.defaultPlaybackRate !== rate) media.defaultPlaybackRate = rate;
+    if (media.playbackRate !== rate) media.playbackRate = rate;
+    if (media.loop !== loop) media.loop = loop;
+    if (media.volume !== volume) media.volume = volume;
+    if (media.muted !== muted) media.muted = muted;
+  }, [loop, mediaSource, muted, parts?.managed, rate, volume]);
 
   useEffect(() => {
-    const media = mediaRef.current;
-    if (!media) return;
-    media.loop = loop;
-  }, [loop]);
-
-  useEffect(() => {
-    const media = mediaRef.current;
-    if (!media) return;
-    media.volume = volume;
-    media.muted = muted;
-  }, [volume, muted]);
+    const video = mediaRef.current;
+    const rail = videoShellRef.current?.querySelector<HTMLElement>(".preview-scrub-rail");
+    if (mediaSource && !error && video instanceof HTMLVideoElement && rail) return followVideoProgress(video, rail);
+  }, [mediaSource, error]);
 
   // Sync fullscreen & Picture-in-Picture status when changed via Esc or OS chrome.
   useEffect(() => {
@@ -911,7 +908,7 @@ export default function MediaPreview({
       if (!media) return;
       const dur = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : duration;
       const clamped = dur > 0 ? Math.max(0, Math.min(dur, targetSec)) : Math.max(0, targetSec);
-      media.currentTime = clamped;
+      if (media.currentTime !== clamped) media.currentTime = clamped;
       setShowCover(false);
       setCurrentTime(clamped);
       wakeHud();
@@ -1467,10 +1464,11 @@ export default function MediaPreview({
   };
 
   const handleMediaWaiting = () => {
-    if (bufferTimerRef.current !== null) return;
+    if (bufferTimerRef.current !== null || scrubbing || mediaRef.current?.paused) return;
     bufferTimerRef.current = setTimeout(() => {
       bufferTimerRef.current = null;
-      setBuffering(true);
+      const media = mediaRef.current;
+      if (media && !media.paused && !media.ended && media.readyState < 3) setBuffering(true);
     }, BUFFER_BADGE_DELAY_MS);
   };
 
@@ -1535,13 +1533,14 @@ export default function MediaPreview({
   };
 
   if (kind === "video") {
+    const pending = !ready && !posterUrl && !released && !playing;
     return (
-      <div className="preview-body">
+      <div className="preview-body" data-media-kind="video" aria-busy={pending || buffering}>
         <div className="preview-scroll preview-media preview-media-video">
           <section
             ref={videoShellRef}
             className={`preview-video-shell${isFullscreen ? " is-fullscreen" : ""}`}
-            data-ready={ready ? "true" : "false"}
+            data-ready={ready || posterUrl ? "true" : "false"}
             data-playing={playing ? "true" : "false"}
             data-hud={hudVisible || videoPanel ? "visible" : "hidden"}
             aria-label={name}
@@ -1557,15 +1556,7 @@ export default function MediaPreview({
           >
             {/* biome-ignore lint/a11y/useMediaCaption: preview displays the supplied local media with its native tracks */}
             <video
-              ref={(el) => {
-                mediaRef.current = el;
-                if (el) {
-                  el.playbackRate = rate;
-                  el.loop = loop;
-                  el.volume = volume;
-                  el.muted = muted;
-                }
-              }}
+              ref={bindMedia}
               className="preview-video-el"
               aria-label={name}
               disableRemotePlayback={parts?.managed}
@@ -1621,7 +1612,9 @@ export default function MediaPreview({
               onPlaying={(e) => handleMediaReady(e.currentTarget)}
             />
 
-            {buffering ? (
+            {pending ? (
+              <VideoLoadingStatus />
+            ) : buffering ? (
               <div className="preview-video-status-pill" role="status">
                 <span className="spin" aria-hidden="true" />
                 <span>{t("preview.buffering")}</span>
@@ -1640,7 +1633,7 @@ export default function MediaPreview({
               </button>
             ) : null}
 
-            {flashBadge ? (
+            {flashBadge && !buffering && !pending ? (
               <div key={flashBadge.id} className="preview-video-flash" aria-hidden="true">
                 <Icon name={flashBadge.icon} />
                 {flashBadge.text ? <span>{flashBadge.text}</span> : null}
@@ -1667,7 +1660,6 @@ export default function MediaPreview({
                 duration={duration}
                 buffered={buffered}
                 onSeek={seekTo}
-                onHoverTime={setHoverTime}
                 onScrubStateChange={(active, cancelled) => {
                   setScrubbing(active);
                   const media = mediaRef.current;
@@ -1696,9 +1688,7 @@ export default function MediaPreview({
                     <Icon name={playing ? "pause" : "play"} cls="sm" />
                   </button>
                   <span className={`preview-video-time num${duration >= 3600 ? " has-hours" : ""}`}>
-                    <span className={hoverTime === null ? undefined : "is-preview"}>
-                      {formatMediaTime(hoverTime ?? currentTime)}
-                    </span>
+                    <span>{formatMediaTime(currentTime)}</span>
                     <span className="preview-video-total">
                       <span className="preview-video-time-sep">/</span>
                       {formatMediaTime(duration)}
@@ -1981,16 +1971,7 @@ export default function MediaPreview({
 
           {/* biome-ignore lint/a11y/useMediaCaption: preview displays the supplied local media with its native tracks */}
           <audio
-            ref={(el) => {
-              mediaRef.current = el;
-              if (el) {
-                el.disableRemotePlayback = Boolean(parts?.managed);
-                el.playbackRate = rate;
-                el.loop = loop;
-                el.volume = volume;
-                el.muted = muted;
-              }
-            }}
+            ref={bindMedia}
             className="preview-audio-native"
             aria-label={name}
             src={mediaSource}

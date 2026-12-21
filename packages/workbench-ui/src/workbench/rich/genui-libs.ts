@@ -24,6 +24,46 @@ const RAMULUS_CHART_ADAPTER_JS = `
   if (!Chart || !global.ramulus) return;
   var instances = [];
 
+  // Chart.js observes the whole parent. When the canvas shares a card with a heading,
+  // each resize would add the heading and gap to the previous canvas height. Chart.js
+  // reads CSS max-height on every resize, including before it allocates a HiDPI bitmap.
+  var chartHeightHints = new WeakMap();
+  var previousBounds = new WeakMap();
+  Chart.register({
+    id: "ramulusChartHeight",
+    beforeInit: function(chart) {
+      var canvas = chart.canvas;
+      var parent = canvas.parentElement;
+      var hint = chartHeightHints.get(canvas);
+      chartHeightHints.delete(canvas);
+      if (!parent || !chart.options.responsive || chart.options.maintainAspectRatio) return;
+      var shared = Array.prototype.some.call(parent.childNodes, function(node) {
+        if (node.nodeType === 3) return Boolean(node.textContent.trim());
+        return node !== canvas && node.nodeType === 1 && !node.matches("script,style,template");
+      });
+      if (!shared) return;
+
+      var style = canvas.style;
+      var pixels = style.height.endsWith("px") ? parseFloat(style.height) : 0;
+      var height = pixels || hint || canvas.height || 240;
+      var maxHeight = getComputedStyle(canvas).maxHeight;
+      var limit = maxHeight.endsWith("px") ? parseFloat(maxHeight) : Infinity;
+      height = Math.min(Math.max(height, 120), 640, limit);
+      // A hidden staging frame may start at zero. Reserve the full height when
+      // it becomes visible so it settles in one pass even after a zero-size resize.
+      previousBounds.set(canvas, { minHeight: style.minHeight, maxHeight: style.maxHeight });
+      style.minHeight = style.maxHeight = height + "px";
+    },
+    beforeDestroy: function(chart) {
+      var canvas = chart.canvas;
+      var bounds = previousBounds.get(canvas);
+      if (!bounds) return;
+      canvas.style.minHeight = bounds.minHeight;
+      canvas.style.maxHeight = bounds.maxHeight;
+      previousBounds.delete(canvas);
+    },
+  });
+
   function hexToRgba(color, alpha) {
     if (!color || typeof color !== "string") return "rgba(47,107,85," + alpha + ")";
     var c = color.trim();
@@ -379,6 +419,9 @@ const RAMULUS_CHART_ADAPTER_JS = `
     var el = typeof canvasOrId === "string" ? document.getElementById(canvasOrId) : canvasOrId;
     if (!el) throw new Error("ramulus.chart: canvas not found: " + canvasOrId);
     var themed = themeChartConfig(config || {});
+    // Chart.js sets a missing height attribute while acquiring the canvas context.
+    var canvas = el.canvas || el;
+    if (canvas.getAttribute) chartHeightHints.set(canvas, Number(canvas.getAttribute("height")) || 240);
     var chart = new Chart(el, themed);
     instances.push(chart);
     return chart;

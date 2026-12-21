@@ -1086,7 +1086,7 @@
   gap: 8px;
   padding: 6px 10px;
   border-radius: var(--radius-nav);
-  background: var(--code-surface);
+  background: var(--code-fill);
   font-size: var(--text-caption);
   min-width: 0;
 }
@@ -2586,7 +2586,7 @@
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-nav);
-  background: var(--code-surface);
+  background: var(--code-fill);
 }
 
 /* ── Revision History Diff Modal ── */
@@ -2718,7 +2718,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   padding: 12px 14px;
 }
 .lib-rev-preview-head {
@@ -2753,7 +2753,7 @@
   overflow: auto;
   padding: 10px 12px;
   border-radius: var(--radius-nav);
-  background: var(--code-surface);
+  background: var(--code-fill);
   font-size: var(--text-code);
   line-height: 1.55;
   white-space: pre-wrap;
@@ -2766,11 +2766,11 @@
   border-radius: var(--radius-mark);
 }
 .lib-diff-line.is-add {
-  background: var(--diff-added);
+  background: var(--diff-added-fill);
   color: var(--diff-added-text);
 }
 .lib-diff-line.is-del {
-  background: var(--diff-removed);
+  background: var(--diff-removed-fill);
   color: var(--diff-removed-text);
 }
 .lib-diff-sig {
@@ -3014,6 +3014,103 @@
     border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--border));
     color: var(--text);
   }
+}
+
+/* ── Aggregated By-Agent view ── */
+.lib-by-agent {
+  display: grid;
+  gap: 14px;
+}
+.lib-agent-strip-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.lib-agent-strip {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.lib-agent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-spring);
+}
+.lib-agent-pill .logo {
+  width: 15px;
+  height: 15px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .lib-agent-pill:hover:not(.is-active):not(:disabled) {
+    background: var(--hover);
+    border-color: color-mix(in oklab, var(--text) 18%, var(--border));
+    color: var(--text);
+  }
+}
+.lib-agent-pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.lib-agent-pill.is-active {
+  border-color: color-mix(in oklab, var(--brand-accent) 44%, var(--border));
+  background: var(--selection);
+  color: var(--text);
+}
+.lib-count-badge {
+  min-width: 2ch;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 6%, var(--raised));
+  color: var(--secondary);
+  font-size: var(--text-micro);
+  text-align: center;
+}
+.lib-agent-pill.is-active .lib-count-badge {
+  background: color-mix(in oklab, var(--brand-accent) 14%, var(--raised));
+  color: var(--text);
+}
+.lib-by-agent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.lib-by-agent-scope {
+  color: var(--secondary);
+  font-size: var(--text-caption);
+}
+.lib-by-agent-kinds {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.lib-by-agent-kinds > .lib-mini-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.lib-agent-kind {
+  display: grid;
+  gap: 2px;
 }
 
 /* Collapsible "Turned off" & welcoming "In your agents" sections */
@@ -3294,6 +3391,63 @@
 }
 
 /* ── First-Class Skill & MCP Market ── */
+.lib-discovery .lib-mkt-search-wrap {
+  margin-top: 10px;
+}
+.lib-discovery .lib-mkt-search-input {
+  align-self: stretch;
+  font-size: max(var(--text-nav), var(--ios-input-min, 0px));
+}
+.lib-discovery-rows {
+  transition: opacity var(--motion-feedback) var(--ease-standard);
+}
+.lib-discovery-rows[aria-busy="true"] {
+  opacity: 0.6;
+}
+.lib-discovery-rows > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+}
+.lib-discovery-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 12px 0;
+  text-align: start;
+  color: var(--text);
+  border-radius: var(--radius-nav);
+}
+.lib-discovery-preview > .ic {
+  color: var(--secondary);
+}
+.lib-discovery-preview strong {
+  font-size: var(--text-nav);
+  font-weight: var(--weight-semibold);
+}
+.lib-discovery-preview .library-entry-copy > small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.lib-discovery-rows .lib-mkt-installed-pill {
+  flex: none;
+}
+.library-rows > li[data-market-reveal] {
+  background: var(--selection);
+  box-shadow: var(--focus-glow);
+}
+@media (pointer: coarse) {
+  .lib-discovery :is(.lib-group-toggle, .lib-mkt-search-bar, .btn) {
+    min-height: 44px;
+  }
+}
 .lib-market-page {
   min-width: 0;
 }
@@ -3952,6 +4106,7 @@
     display: none;
   }
   .lib-collapse-grid,
+  .lib-discovery-rows,
   .lib-chev,
   .library-chip,
   .library-chip .logo,
@@ -5288,5 +5443,51 @@
   .lib-chrome-right .lib-ac-anchor .lib-ac-trigger {
     padding-inline: 8px;
     gap: 4px;
+  }
+}
+
+/* Keep project-native discovery visible from Global without making it read like a global asset list. */
+.lib-projects-section.is-global-context {
+  margin-top: 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--hairline);
+}
+.lib-projects-section.is-global-context > .lib-subhead {
+  margin-bottom: 2px;
+}
+.lib-projects-section.is-global-context > .lib-subhead h2 {
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.lib-projects-section.is-global-context .lib-project-card {
+  background: color-mix(in oklab, var(--text) 1.2%, var(--surface));
+  box-shadow: none;
+}
+
+@media (max-width: 1100px) {
+  .lib-agent-strip-row {
+    flex-wrap: nowrap;
+  }
+  .lib-agent-strip,
+  .lib-by-agent-kinds {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-inline-end: 20px;
+    -webkit-mask-image: linear-gradient(90deg, black 0, black calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(90deg, black 0, black calc(100% - 20px), transparent 100%);
+  }
+  .lib-agent-strip::-webkit-scrollbar,
+  .lib-by-agent-kinds::-webkit-scrollbar {
+    display: none;
+  }
+  .lib-agent-pill,
+  .lib-by-agent-kinds > .lib-mini-pill {
+    flex: none;
+    white-space: nowrap;
   }
 }

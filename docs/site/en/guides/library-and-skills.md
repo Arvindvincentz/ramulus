@@ -27,7 +27,9 @@ The group header distinguishes Agents with all eligible items from those with so
 
 Open a Skill to read its rendered files. Choose **Edit** to change a file. Open an item from **Effective preview** to inspect its version and source, then return to the same list. Creating an instruction set leaves the current set active. Review the affected Agents and files before switching. A saved set may still have pending file changes.
 
-Expand **Discover** under Skills or MCP to search the market. Creation and market installation use the current workspace and selected target. With no Agent selected, Skills and MCP servers default to Library only. Companion sharing is optional for global installations. Plugins require explicit global targets.
+Expand **Discover** under Skills or MCP to preview up to six market results. Choose **Open Market** or press Enter in the search field to continue with the same search and category. Select **In Library** on an installed item to find it in the resource list.
+
+Creation and market installation use the current workspace and selected target. With no Agent selected, Skills and MCP servers default to Library only. Companion sharing is optional for global installations. Plugins require explicit global targets.
 
 Choose **Compare local copy** to inspect the files that differ when a local Skill has the same name as a Library Skill. Keep the original or save a separate unassigned copy. Bulk import skips these variants.
 

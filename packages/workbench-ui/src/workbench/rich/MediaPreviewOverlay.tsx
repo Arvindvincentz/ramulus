@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import type { WorkbenchPlatform } from "../../platform.ts";
 import { saveClientFile } from "../../platform-io.ts";
 import { useWindowTrafficLights } from "../../shell/window-actions.ts";
+import { MediaPreview, PdfPreview } from "../preview/lazy-previews.ts";
 
 export type GlobalMediaPreviewKind = "video" | "audio" | "pdf";
 
@@ -210,6 +211,8 @@ export function MediaPreviewProvider({
   }, [ModalImpl, state]);
 
   const open = useCallback((request: MediaPreviewRequest) => {
+    // Resolve the same renderer used by FileView in parallel with the modal.
+    void (request.kind === "pdf" ? PdfPreview : MediaPreview).preload().catch(() => {});
     void preloadMediaPreviewModal().catch(() => {});
     const sessionId = nextSessionIdRef.current++;
     setState({ sessionId, request });

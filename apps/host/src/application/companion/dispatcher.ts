@@ -174,7 +174,6 @@ interface WarmSessionEntry {
   executor: ExecutorId;
   model: string | null;
   effort: string | null;
-  serviceTier: string | null | undefined;
   fast: boolean;
   permissionMode: PermissionMode;
   runtimeRevision: string | null;
@@ -591,7 +590,6 @@ export class CompanionDispatcher {
       executor: ExecutorId;
       model: string | null;
       effort: string | null;
-      serviceTier: string | null | undefined;
       fast: boolean;
       permissionMode: PermissionMode;
     },
@@ -604,7 +602,6 @@ export class CompanionDispatcher {
           executor: resolved.executor,
           model: resolved.model,
           effort: resolved.effort,
-          serviceTier: resolved.serviceTier,
           fast: resolved.fast,
           permissionMode: resolved.permissionMode,
           runtimeRevision,
@@ -1349,7 +1346,6 @@ export class CompanionDispatcher {
         ...(cmd.executor !== undefined ? { executor: cmd.executor } : {}),
         ...(cmd.model !== undefined ? { model: cmd.model } : {}),
         ...(cmd.effort !== undefined ? { effort: cmd.effort } : {}),
-        ...(cmd.serviceTier !== undefined ? { serviceTier: cmd.serviceTier } : {}),
       },
     });
 
@@ -1436,7 +1432,6 @@ export class CompanionDispatcher {
         ...(cmd.executor !== undefined ? { executor: cmd.executor } : {}),
         ...(cmd.model !== undefined ? { model: cmd.model } : {}),
         ...(cmd.effort !== undefined ? { effort: cmd.effort } : {}),
-        ...(cmd.serviceTier !== undefined ? { serviceTier: cmd.serviceTier } : {}),
       },
       ...(internalOpts?.onTurnDone ? { onTurnDone: internalOpts.onTurnDone } : {}),
     });
@@ -1975,24 +1970,9 @@ export class CompanionDispatcher {
         } else if (warm.untrustedSource !== input.untrustedSource || warm.grantCap !== input.grantCap) {
           sessionResetReason = "trust_boundary_changed";
           await resetWarm(sessionResetReason);
-        } else if (
-          warm.model !== resolved.model ||
-          warm.effort !== resolved.effort ||
-          warm.serviceTier !== resolved.serviceTier ||
-          warm.fast !== resolved.fast
-        ) {
-          const prevSel: ModelSelection = {
-            model: warm.model,
-            effort: warm.effort,
-            serviceTier: warm.serviceTier,
-            fast: warm.fast,
-          };
-          const nextSel: ModelSelection = {
-            model: resolved.model,
-            effort: resolved.effort,
-            serviceTier: resolved.serviceTier,
-            fast: resolved.fast,
-          };
+        } else if (warm.model !== resolved.model || warm.effort !== resolved.effort || warm.fast !== resolved.fast) {
+          const prevSel: ModelSelection = { model: warm.model, effort: warm.effort, fast: warm.fast };
+          const nextSel: ModelSelection = { model: resolved.model, effort: resolved.effort, fast: resolved.fast };
           const configured = warm.session.configureModel
             ? await untilCancelled(
                 warm.session.configureModel(nextSel, prevSel).catch(() => false),
@@ -2005,7 +1985,6 @@ export class CompanionDispatcher {
           } else {
             warm.model = resolved.model;
             warm.effort = resolved.effort;
-            warm.serviceTier = resolved.serviceTier;
             warm.fast = resolved.fast;
           }
         }
@@ -2100,7 +2079,6 @@ export class CompanionDispatcher {
           cwd: startCwd,
           model: resolved.model,
           effort: resolved.effort,
-          serviceTier: resolved.serviceTier,
           ...(resolved.fast !== undefined ? { fast: resolved.fast } : {}),
           permissionMode: resolved.permissionMode,
           ...(writableRoots ? { writableRoots } : {}),
@@ -2151,7 +2129,6 @@ export class CompanionDispatcher {
           executor: resolved.executor,
           model: resolved.model,
           effort: resolved.effort,
-          serviceTier: resolved.serviceTier,
           fast: resolved.fast,
           permissionMode: resolved.permissionMode,
           runtimeRevision: synced.runtimeRevision,

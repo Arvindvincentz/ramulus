@@ -24,10 +24,16 @@ export function formatCompactCount(n: number | null | undefined): string | null 
 }
 
 function normalizeEndpointSignature(summary: string): string | null {
-  const s = summary.trim().toLowerCase();
+  const s = summary.trim();
   if (!s) return null;
-  if (/^https?:\/\//.test(s)) {
-    return `url:${s.replace(/\/+$/, "")}`;
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const url = new URL(s);
+      url.pathname = url.pathname.replace(/\/+$/, "");
+      return `url:${url.href}`;
+    } catch {
+      return null;
+    }
   }
   if (/^(npx|uvx|bunx|node|python3?|docker)\s+/.test(s)) {
     return `cmd:${s.replace(/\s+/g, " ")}`;
@@ -69,39 +75,39 @@ export function aggregateNativeInventory(items: readonly NativeInventoryItem[]):
   const groups: Array<{
     key: string;
     kind: LibrarySyncKind;
-    endpointSig: string | null;
     members: NativeInventoryItem[];
   }> = [];
   const byKey = new Map<string, (typeof groups)[number]>();
-  const byMcpEndpoint = new Map<string, (typeof groups)[number]>();
 
   for (const item of items) {
     let key: string;
-    let endpointSig: string | null = null;
     if (item.kind === "skill" && item.meta?.skillVariant) {
-      key = JSON.stringify(["skill-variant", item.executor, item.name, item.path]);
+      // Older Hosts and incomplete reads lack a content fingerprint. Keep those copies separate.
+      const fingerprint = item.meta.fingerprint;
+      key = fingerprint
+        ? JSON.stringify(["skill-variant", canonicalAssetSlug(item.name), fingerprint])
+        : JSON.stringify(["skill-variant", item.executor, item.name, item.path]);
     } else if (item.kind === "mcp") {
-      key = `mcp:${canonicalAssetSlug(item.name)}`;
-      endpointSig = normalizeEndpointSignature(item.summary);
+      const endpointSig = normalizeEndpointSignature(item.summary);
+      key = endpointSig ? `mcp-endpoint:${endpointSig}` : `mcp-name:${canonicalAssetSlug(item.name)}`;
     } else if (item.kind === "hook") {
       const ev = item.meta?.event ?? item.meta?.nativeEvent ?? "";
       const cmd = item.summary.trim().toLowerCase();
       key = `hook:${ev}:${cmd || canonicalAssetSlug(item.name)}`;
-    } else if (item.kind === "instruction") {
-      key = `instruction:${item.executor}:${canonicalAssetSlug(item.name)}`;
+    } else if (item.kind === "instruction" || item.kind === "profile") {
+      const fingerprint = item.meta?.fingerprint;
+      key = fingerprint
+        ? `${item.kind}:fingerprint:${fingerprint}`
+        : `${item.kind}:${item.executor}:${canonicalAssetSlug(item.name)}`;
     } else {
       key = `${item.kind}:${canonicalAssetSlug(item.name)}`;
     }
 
     let group = byKey.get(key);
-    if (!group && item.kind === "mcp" && endpointSig) {
-      group = byMcpEndpoint.get(endpointSig);
-    }
     if (!group) {
-      group = { key, kind: item.kind, endpointSig, members: [] };
+      group = { key, kind: item.kind, members: [] };
       groups.push(group);
       byKey.set(key, group);
-      if (item.kind === "mcp" && endpointSig) byMcpEndpoint.set(endpointSig, group);
     }
     if (!group.members.some((m) => m.executor === item.executor && m.path === item.path && m.name === item.name)) {
       group.members.push(item);

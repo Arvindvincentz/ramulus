@@ -1713,6 +1713,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       readWorktreesFast: (gitCommonDir, opts) => readGitWorktreesFast(gitCommonDir, opts),
       readWorktreesDirFingerprint: (gitCommonDir) => readWorktreesDirFingerprint(gitCommonDir),
     },
+    canAutoArchive: (ws) => !terminals.list(ws.id).some((term) => term.running) && worktrees.canAutoArchive(ws),
     invalidateWorkspaceCache: (path) => invalidateWorkspaceCaches(path),
     invalidateTelemetry: (repoKey) => worktrees.invalidateTelemetry(repoKey),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),

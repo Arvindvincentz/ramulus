@@ -581,9 +581,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
           const capacityMeta =
             cap && src.connection === "live"
               ? [
-                  cap.slots.hostLimit !== null
-                    ? t("sb.hostLoadSlots", { active: cap.slots.hostUsed, limit: cap.slots.hostLimit })
-                    : t("sb.hostLoad", { active: cap.slots.hostUsed }),
+                  t("sb.hostLoad", { active: cap.slots.hostUsed }),
                   `${cap.executors.filter((e) => e.status === "ready").length} ready`,
                   `${cap.platform.os}/${cap.platform.arch}`,
                 ].join(" · ")
@@ -675,12 +673,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
               capacityMeta:
                 localCapacity && connection === "live"
                   ? [
-                      localCapacity.slots.hostLimit !== null
-                        ? t("sb.hostLoadSlots", {
-                            active: localCapacity.slots.hostUsed,
-                            limit: localCapacity.slots.hostLimit,
-                          })
-                        : t("sb.hostLoad", { active: localCapacity.slots.hostUsed }),
+                      t("sb.hostLoad", { active: localCapacity.slots.hostUsed }),
                       `${localCapacity.executors.filter((e) => e.status === "ready").length} ready`,
                       `${localCapacity.platform.os}/${localCapacity.platform.arch}`,
                     ].join(" · ")

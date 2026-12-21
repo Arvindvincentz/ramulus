@@ -190,31 +190,30 @@ const editorTheme = EditorView.theme({
   },
   ".cm-line": { paddingInline: "12px 20px" },
   ".cm-gutters": {
-    // Keep sticky line numbers legible over horizontally scrolling source.
-    backgroundColor: "color-mix(in srgb, var(--surface) 94%, transparent)",
-    borderRight: "1px solid var(--hairline)",
-    color: "var(--secondary)",
+    backgroundColor: "transparent",
+    borderRight: "none",
+    color: "var(--text-dim)",
     userSelect: "none",
+  },
+  ".cm-scroller[data-scrolled-x] .cm-gutters": {
+    backgroundColor: "var(--surface)",
+    boxShadow: "inset -1px 0 var(--hairline)",
   },
   ".cm-lineNumbers .cm-gutterElement": {
     paddingInline: "14px 10px",
     minWidth: "44px",
     fontVariantNumeric: "tabular-nums",
-    opacity: "0.62",
   },
   ".cm-foldGutter .cm-gutterElement": {
     paddingInline: "2px 6px",
     cursor: "pointer",
-    opacity: "0.52",
-    transition: "opacity var(--motion-feedback) var(--ease-standard)",
+    transition: "color var(--motion-feedback) var(--ease-standard)",
   },
-  ".cm-foldGutter .cm-gutterElement:hover": { opacity: "1", color: "var(--text)" },
-  ".cm-activeLine": { backgroundColor: "color-mix(in oklab, var(--brand-accent) 4.5%, transparent)" },
-  ".cm-activeLineGutter": {
+  ".cm-foldGutter .cm-gutterElement:hover": { color: "var(--text)" },
+  ".cm-activeLine, .cm-activeLineGutter": {
     backgroundColor: "color-mix(in oklab, var(--brand-accent) 6%, transparent)",
-    color: "var(--text)",
-    opacity: "1",
   },
+  ".cm-activeLineGutter": { color: "var(--text)", fontWeight: "var(--weight-semibold)" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--brand-accent)", borderLeftWidth: "2px" },
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
     backgroundColor: "var(--selection)",
@@ -232,7 +231,7 @@ const editorTheme = EditorView.theme({
     backgroundColor: "color-mix(in oklab, var(--status-error) 20%, transparent)",
   },
   ".cm-foldPlaceholder": {
-    backgroundColor: "var(--inset)",
+    backgroundColor: "var(--code-fill)",
     border: "1px solid var(--border)",
     color: "var(--secondary)",
     borderRadius: "var(--radius-pill)",
@@ -725,6 +724,8 @@ export default function SourcePreview({
     }
     const onScroll = () => {
       lastScrollTop = scroller.scrollTop;
+      // Only mask the sticky gutter when source can slide underneath it.
+      scroller.toggleAttribute("data-scrolled-x", scroller.scrollLeft !== 0);
       if (scrollRafRef.current !== null) return;
       scrollRafRef.current = requestAnimationFrame(() => {
         scrollRafRef.current = null;

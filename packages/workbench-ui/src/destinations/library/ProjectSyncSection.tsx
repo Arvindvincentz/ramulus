@@ -32,11 +32,13 @@ export function ProjectSyncSection({
   agentId,
   filterKind,
   onChanged,
+  globalContext = false,
 }: {
   focusWorkspaceId?: string | null | undefined;
   filterKind?: LibrarySyncKind | undefined;
   agentId?: string | undefined;
   onChanged?: (() => void) | undefined;
+  globalContext?: boolean | undefined;
 }) {
   const t = useT();
   const api = useShell();
@@ -342,7 +344,7 @@ export function ProjectSyncSection({
   }
 
   return (
-    <section className="lib-projects-section">
+    <section className={`lib-projects-section${globalContext ? " is-global-context" : ""}`}>
       <input
         ref={fileInputRef}
         type="file"

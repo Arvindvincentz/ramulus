@@ -144,7 +144,7 @@ import {
 } from "./rich/media-actions.ts";
 import type { WorkspacePathCandidate } from "./rich/workspace-href.ts";
 import { ThreadIcon, type ThreadIconKind } from "./ThreadIcons.tsx";
-import { useNow } from "./use-now.ts";
+import { useNow, useStreamHidden } from "./use-now.ts";
 import { LIVE_MIN_DWELL_MS, useSettledActivity } from "./use-settled-activity.ts";
 import { type ThreadReadingAnchor, threadScrollScale } from "./use-thread-scroll.ts";
 import {
@@ -2072,8 +2072,10 @@ function ProcessGroup({
   // segment ends, so an open output or diff survives the incoming reply.
   const [wasActive, setWasActive] = useState(e.active);
   const [keepOpen, setKeepOpen] = useState(false);
+  const [autoFold, setAutoFold] = useState(false);
   if (wasActive !== e.active) {
     setWasActive(e.active);
+    setAutoFold(!e.active);
     const choices = api.ui.getState().open;
     const prefix = `thread:${actions.agent.id}:`;
     setKeepOpen(
@@ -2090,6 +2092,7 @@ function ProcessGroup({
     );
   }
   const [open, toggle] = useFindAwareOpen(actions.agent.id, e.id, e.active || keepOpen, autoExpandKey);
+  if (open && autoFold) setAutoFold(false);
 
   // Track which step IDs existed on first sight so newly spawned steps glide in once,
   // then retire into `seenSteps` so virtualizer remounts never replay entrance animations.
@@ -2098,13 +2101,21 @@ function ProcessGroup({
     seenStepsRef.current = new Set(e.steps.map((s) => s.id));
   }
   const seenSteps = seenStepsRef.current;
+  const hidden = useStreamHidden(e.active);
+  const wasHidden = useRef(hidden);
+  const catchingUp = hidden || wasHidden.current;
   const unseenStepIds = useMemo(
     () => e.steps.filter((s) => !seenSteps.has(s.id)).map((s) => s.id),
     [e.steps, seenSteps],
   );
   const [, setSeenStepsEpoch] = useState(0);
   useEffect(() => {
+    wasHidden.current = hidden;
     if (unseenStepIds.length === 0) return;
+    if (catchingUp) {
+      for (const id of unseenStepIds) seenSteps.add(id);
+      return;
+    }
     const timer = setTimeout(() => {
       let added = false;
       for (const id of unseenStepIds) {
@@ -2116,7 +2127,7 @@ function ProcessGroup({
       if (added) setSeenStepsEpoch((v) => v + 1);
     }, 320);
     return () => clearTimeout(timer);
-  }, [seenSteps, unseenStepIds]);
+  }, [catchingUp, hidden, seenSteps, unseenStepIds]);
 
   const tasks = meta.nativeTasks;
   const hiddenTasks = !open && tasks ? e.steps.reduce((count, step) => count + (tasks.byItem.get(step.id) ?? 0), 0) : 0;
@@ -2221,9 +2232,15 @@ function ProcessGroup({
           <Icon name="chev" cls="chv xs" />
         </span>
       </button>
-      <Collapsible open={open} className={open ? "act-collapse" : "act-collapse proc-closing"} startingStyle>
+      <Collapsible
+        open={open}
+        className={
+          open ? "act-collapse" : autoFold ? "act-collapse proc-closing proc-auto-closing" : "act-collapse proc-closing"
+        }
+        startingStyle
+      >
         <div className="act-body proc-body">
-          {e.steps.map((step) => renderStep(step, e.active && !seenSteps.has(step.id)))}
+          {e.steps.map((step) => renderStep(step, e.active && !catchingUp && !seenSteps.has(step.id)))}
         </div>
       </Collapsible>
     </div>
@@ -2763,7 +2780,6 @@ function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: Thre
   }
 
   const ariaLabel = detailText ? `${verbLabel} · ${detailText}` : verbLabel;
-  const activityKey = a.kind === "tool" ? `tool:${a.toolKind}` : a.kind;
   const hasStats = !replying && e.stats.stepCount > 0;
   const hasDiff = e.stats.diffStats.add > 0 || e.stats.diffStats.del > 0;
 
@@ -2785,12 +2801,12 @@ function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: Thre
       ) : (
         <span className="live-mark">
           <span className="live-halo" aria-hidden="true" />
-          <span className="live-ti-swap" key={phaseIcon}>
+          <span className="live-ti-swap">
             <ThreadIcon kind={phaseIcon} live cls="live-ti" />
           </span>
         </span>
       )}
-      <span className="live-activity" key={activityKey}>
+      <span className="live-activity">
         <b>
           <ActivityLabel active={!waiting && !replying && !e.optimistic}>{verbLabel}</ActivityLabel>
         </b>
@@ -3590,10 +3606,8 @@ const ProseEntryBody = memo(function ProseEntryBody({
   const api = useShell();
   const t = useT();
   const locale = useLocale();
-  const hadFootOnMountRef = useRef(!!e.foot);
   const wasStreamingRef = useRef(e.item.streaming);
   if (e.item.streaming) wasStreamingRef.current = true;
-  const animateFoot = !!e.foot && (fresh || !hadFootOnMountRef.current);
   const usage = e.foot?.usage;
   const [localForking, setLocalForking] = useState(false);
   const forking = localForking || Boolean(forkingTurn);
@@ -3665,7 +3679,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
         <div
           className="turn-foot"
           data-latest={e.foot.latest ? "true" : undefined}
-          data-fresh-foot={animateFoot ? "true" : undefined}
+          data-fresh-foot={fresh && !wasStreamingRef.current ? "true" : undefined}
         >
           <fieldset className="msg-acts" aria-label={t("msg.answerActions")}>
             <CopyButton text={e.item.text} label={t("msg.copyAnswer")} onCopy={actions.copyRich ?? actions.copy} />
@@ -4320,38 +4334,30 @@ function groupThreadEntriesFull(entries: readonly Entry[], previous: readonly Th
   return units;
 }
 
+// One Host update can settle a tool, replace a reply and retire its status
+// row together. Only the shared prefix is safe to keep in both indexes.
+function firstChangedEntry(previous: readonly Entry[], entries: readonly Entry[]): number {
+  const limit = Math.min(previous.length, entries.length);
+  let index = 0;
+  while (index < limit && previous[index] === entries[index]) index++;
+  return index;
+}
+
 function groupThreadEntries(entries: readonly Entry[], previous: ThreadUnitState): ThreadUnitState {
   if (previous.entries === entries) return previous;
   if (previous.entries.length === 0) return { entries, units: groupThreadEntriesFull(entries) };
 
-  const sharedLength = Math.min(previous.entries.length, entries.length);
-  let changedAt = sharedLength - 1;
-  while (changedAt >= 0 && previous.entries[changedAt] === entries[changedAt]) changedAt--;
-  if (sharedLength > 0 && previous.entries[0] !== entries[0]) changedAt = 0;
-  if (changedAt < 0) {
-    if (previous.entries.length === entries.length) return { entries, units: previous.units };
-    changedAt = sharedLength;
+  const changedAt = firstChangedEntry(previous.entries, entries);
+  if (changedAt === previous.entries.length && changedAt === entries.length) {
+    return { entries, units: previous.units };
   }
-
-  let rebuildUnitIndex = Math.max(0, previous.units.length - 1);
-  let cursor = previous.entries.length;
-  if (changedAt < previous.entries.length) {
-    for (let i = previous.units.length - 1; i >= 0; i--) {
-      const unit = previous.units[i];
-      if (!unit) continue;
-      const start = cursor - threadUnitEntryCount(unit);
-      if (changedAt >= start && changedAt < cursor) {
-        rebuildUnitIndex = Math.max(0, i - 1);
-        break;
-      }
-      cursor = start;
-    }
-  }
-
-  let rebuildStart = 0;
-  for (let i = 0; i < rebuildUnitIndex; i++) {
-    const unit = previous.units[i];
-    if (unit) rebuildStart += threadUnitEntryCount(unit);
+  // Include the preceding unit when touching a boundary so adjacent
+  // reasoning and tool rows can merge into one stack.
+  let rebuildUnitIndex = previous.units.length;
+  let rebuildStart = previous.entries.length;
+  while (rebuildUnitIndex > 0 && rebuildStart >= changedAt) {
+    const unit = previous.units[--rebuildUnitIndex];
+    if (unit) rebuildStart -= threadUnitEntryCount(unit);
   }
   const rebuilt = groupThreadEntriesFull(entries.slice(rebuildStart), previous.units.slice(rebuildUnitIndex));
   return {
@@ -4471,15 +4477,24 @@ type ThreadUnitContentProps = {
   turnsWithProseFoot: ReadonlySet<string>;
 };
 
+function sameUnitArrivals(unit: ThreadUnit, previous: Set<string>, next: Set<string>) {
+  if (previous === next) return true;
+  if (unit.kind === "single") return previous.has(unit.key) === next.has(unit.key);
+  return unit.entries.every((entry) => previous.has(entryKey(entry)) === next.has(entryKey(entry)));
+}
+
 const ThreadUnitContent = memo(
   function ThreadUnitContent({ unit, actions, meta, freshIds, turnsWithProseFoot }: ThreadUnitContentProps) {
     return renderThreadUnit(unit, actions, meta, freshIds, turnsWithProseFoot);
   },
   (previous, next) =>
     previous.actions === next.actions &&
-    previous.freshIds === next.freshIds &&
-    previous.turnsWithProseFoot === next.turnsWithProseFoot &&
     sameThreadUnit(previous.unit, next.unit) &&
+    sameUnitArrivals(next.unit, previous.freshIds, next.freshIds) &&
+    (next.unit.kind !== "single" ||
+      next.unit.entry.k !== "user" ||
+      previous.turnsWithProseFoot.has(next.unit.entry.item.turnId) ===
+        next.turnsWithProseFoot.has(next.unit.entry.item.turnId)) &&
     sameThreadUnitMeta(next.unit, previous.meta, next.meta),
 );
 
@@ -4732,6 +4747,10 @@ const VirtualizedThreadUnits = forwardRef<
           const key = instance.options.getItemKey(idx);
           const cached = instance.itemSizeCache.get(key);
           if (cached !== undefined) return cached;
+          // During a split, React attaches each row between Markdown DOM
+          // writes. Wait for the observer's batch at the final pane width
+          // instead of forcing a full layout for every row in the commit.
+          if (typeof ResizeObserver !== "undefined") return instance.options.estimateSize(idx);
         }
         const rectH = el.getBoundingClientRect().height / zoom;
         rawHeight = rectH > 0 ? rectH : (el as HTMLElement).offsetHeight;
@@ -4976,10 +4995,7 @@ export function updateThreadFootState(entries: readonly Entry[], previous: Threa
   if (previous.entries === entries) return previous;
   const startedAt = workbenchPerfStart();
 
-  const sharedLength = Math.min(previous.entries.length, entries.length);
-  let changedAt = sharedLength - 1;
-  while (changedAt >= 0 && previous.entries[changedAt] === entries[changedAt]) changedAt--;
-  if (changedAt < 0) changedAt = sharedLength;
+  const changedAt = firstChangedEntry(previous.entries, entries);
 
   if (changedAt === previous.entries.length && changedAt === entries.length) {
     workbenchPerfEnd("threadFoot", startedAt, { count: entries.length, changed: 0 });

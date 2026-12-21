@@ -92,6 +92,12 @@ iOS 系统启动屏、Capacitor Storyboard 与 Android 启动 Drawable 均与 HT
   - `app/src/main/res/values-*/strings.xml` 与 `app/src/main/res/xml/locales_config.xml`：通过 `AndroidManifest.xml` 中的 `android:localeConfig="@xml/locales_config"` 声明原生单应用 10 语种支持（`en`、`zh-CN`、`zh-TW`、`ja`、`ko`、`es`、`fr`、`de`、`pt-BR`、`ru`），并与本地化的 iOS `.lproj/InfoPlist.strings`、Android 通知渠道、生物识别弹窗及系统分享导入草稿协同工作。
   - `app/build.gradle`：配置 `applicationId "dev.ramulus.mobile"`、`minSdk 26`、`targetSdk 36`、Release 构建的 R8 混淆与资源裁剪（及可选 `-PsplitAbi=true`）、按 `google-services.json` 存在与否条件启用 FCM，以及基于环境变量的发布签名与自动未签名回退。Nightly 构建变体使用 `dev.ramulus.mobile.nightly`、`Ramulus Nightly` 和 `ramulus-nightly://`；Stable 仍使用 `dev.ramulus.mobile` 与 `ramulus://`。仅当当前构建变体包含 Firebase 应用资源时，Android 桥接才会暴露推送通知能力。
 
+## 移动端更新检测
+
+原生应用启动后会检查更新，回到前台或恢复联网时按五分钟冷却时间补检，在前台且联网时每六小时检查一次。也可在「设置 → 关于与更新」手动检查或重试。正式版和测试版使用 `channels.json` 中对应移动平台的版本。Android Nightly 根据全局构建序号检查 `nightly/manifest.json` 中标记为已签名的 Android 安装包。
+
+Android 优先打开已发布的 Google Play 链接，其次尝试对应版本的官方 APK。iOS 正式版优先打开 App Store，测试版优先打开 TestFlight。打开失败时，应用会依次尝试下一种方式，最后打开当前渠道的[官网下载页](https://ramulus.dev/zh-CN/download/#mobile)。检查失败或页面打开后下载失败时，也可手动进入官网下载页。应用只检查发布信息，下载和安装由用户在应用外完成。
+
 ## AI 共享与上架核验
 
 仅原生 iOS 应用询问 AI 共享权限。首次配对可操作的 Host 时，选择「配对并允许」可授权本机配对的所有 Host 将任务内容发送给各自配置的第三方 AI 服务。选择「仅配对」则保持共享关闭。本设备会记住选择，覆盖现有及以后的连接，重启或更换模型后仍然有效。可在「设置 → 我的 Host」更改。未选择时，旧连接和仅通过 Cloud 添加的连接默认关闭共享。关闭共享后，本设备会阻止新的 AI 任务和重试，不弹出授权对话框。仍可查看内容、停止任务和停用定时任务。关闭共享不会撤回已上传的文件，也不会停止已运行或已安排的任务。Host 设备授权和 Agent 原生审批保持独立。
