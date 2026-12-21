@@ -91,11 +91,7 @@ function AgentPeerPermissions({
           <WizardToggleList>
             {peers.map((peer) => {
               const cap = peer.capacity;
-              const loadPart = cap
-                ? cap.slots.hostLimit !== null
-                  ? t("sb.hostLoadSlots", { active: cap.slots.hostUsed, limit: cap.slots.hostLimit })
-                  : t("sb.hostLoad", { active: cap.slots.hostUsed })
-                : null;
+              const loadPart = cap ? t("sb.hostLoad", { active: cap.slots.hostUsed }) : null;
               const platformPart = cap ? `${cap.platform.os}/${cap.platform.arch}` : null;
               const wsPart = peer.delegationWorkspaceIds?.length ? `${peer.delegationWorkspaceIds.length} ws` : null;
               const desc = [
