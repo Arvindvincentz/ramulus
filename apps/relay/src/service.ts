@@ -966,6 +966,8 @@ export function createRelayServer(options: RelayServerOptions = {}) {
       closing ??= new Promise<void>((resolve, reject) => {
         clearInterval(idleReaper);
         webhookIngress.close();
+        for (const hub of peerRelayHubs.values()) hub.close();
+        peerRelayHubs.clear();
         for (const owner of [...registrations.values()]) teardownHostDevices(owner);
         registrations.clear();
         for (const socket of sockets.clients) socket.terminate();
