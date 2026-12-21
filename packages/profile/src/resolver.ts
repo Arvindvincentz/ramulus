@@ -404,8 +404,9 @@ function formatEnvContextLine(
   return parts.length > 0 ? `- Env: ${parts.join(" · ")}.` : null;
 }
 
-const liveOptIn = "`ramulus-computer-live` only for explicit “Go Live”.";
-const actionGuidance = "For action requests, inspect, act and verify to completion.";
+const liveOptIn =
+  "Start `ramulus-computer-live` only for explicit “Go Live” or Live mode by name. “Show me the button in real time”, demos and recording never start Live.";
+const actionGuidance = "For actions, inspect, act and verify to completion.";
 
 function scenarioGuidanceLine(
   scenario: GuidanceScenario,
@@ -420,7 +421,7 @@ function scenarioGuidanceLine(
 ): string | null {
   const action = readOnly ? "Observe only." : `${actionGuidance} Recover stale controls yourself.`;
   const liveReminder =
-    capabilities.hasBuiltin("ramulus-computer-live") && envContext?.computerLiveReady ? ` ${liveOptIn}` : "";
+    capabilities.hasBuiltin("ramulus-computer-live") && envContext?.computerLiveReady ? `\n- ${liveOptIn}` : "";
   switch (scenario) {
     case "default": {
       const native = "- Use native tools first for edits, search and single-tree Git.";
@@ -455,9 +456,9 @@ function scenarioGuidanceLine(
       const hasComputer = capabilities.hasBuiltin("ramulus-computer");
       const session = bound ? `Keep bound session \`${bound}\` for matching work.` : "Reuse the matching task session.";
       const dialogs = hasComputer
-        ? " User windows and OS dialogs → background `ramulus-computer`, then verify in the same tab."
+        ? " OS dialogs → background `ramulus-computer`, then verify in the same tab. No automatic foreground fallback."
         : "";
-      return `- Browser Co-Pilot: ${browserTargetGuidance(true)} ${session} ${action} Keep forms and in-page dialogs here. Use snapshot/batch/console/network and human handoff for sign-in.${dialogs}${liveReminder}`;
+      return `- Browser Co-Pilot: ${browserTargetGuidance(true, hasComputer)} ${session} ${action} Keep forms and in-page dialogs here. Use snapshot/batch/console/network and human handoff for sign-in.${dialogs}${liveReminder}`;
     }
     case "computer": {
       if (!capabilities.hasBuiltin("ramulus-computer")) return null;
@@ -468,7 +469,7 @@ function scenarioGuidanceLine(
       const browser = capabilities.hasBuiltin("ramulus-browser");
       const check =
         browser && envContext?.browserReady === false ? " Check `ramulus browser status` once if needed." : "";
-      return `- Computer Co-Pilot: ${browserTargetGuidance(browser)}${check} User browser windows, native apps and OS dialogs → \`ramulus-computer\` (background input first), ${target}. ${action} Verify in the same tab after OS dialogs. Hand off sign-in. Never substitute the primary display.${liveReminder}`;
+      return `- Computer Co-Pilot: ${browserTargetGuidance(browser, true)}${check} Apps/OS dialogs and pointing out buttons → \`ramulus-computer\` (background input first), ${target}. ${action} Recheck tab after dialogs. Hand off sign-in. No automatic foreground fallback or display substitution.${liveReminder}`;
     }
     case "computer_live": {
       if (!capabilities.hasBuiltin("ramulus-computer-live") || !envContext?.computerLiveReady) return null;
@@ -552,7 +553,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     options.scenario !== "spec" &&
     options.scenario !== "companion" &&
     options.scenario !== "orchestration"
-      ? "- Video edits only → `ramulus-video-studio`. vs-* → `computer studio` get first. No raw FFmpeg, uploads or capture."
+      ? "- Video edits only → `ramulus-video-studio`. vs-* → `computer studio` get. No FFmpeg, uploads or capture."
       : null;
   const sessionHint =
     options.scenario === "default" && !options.isReadOnly && enabledBuiltinSet?.has("ramulus-orchestration")
@@ -611,7 +612,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
         ? "- **Visual replies (GenUI)** — before publishing charts, flows, comparisons or UI evidence, use `ramulus-genui` in `ramulus companion publish --intent answer --text`. For UI motion use replay and abs paths in `data-rm-img`/`data-src`/`data-rm-video`. Send refs on a bare line, no fence. Skip brief replies."
         : isOrchestrationWorker
           ? "- **Visual replies (GenUI)** — use `ramulus-genui` for visual evidence in complex reports. Keep brief reports in prose. Refs on a bare line, no fence."
-          : "- **Visual replies (GenUI)** — use `ramulus-genui` once before replying for charts, flows, timelines, 3+ options, UI changes, complex interactions or diagnostics. Skip simple replies. Bare refs, no fence.";
+          : "- **Visual replies (GenUI)** — use `ramulus-genui` once for charts, flows, timelines, 3+ options, UI changes, complex interactions or diagnostics. Skip simple replies. Bare refs, no fence.";
   const fullGenuiLine =
     !visualCue || options.scenario === "companion" || options.scenario === "orchestration"
       ? visualCue
@@ -640,7 +641,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const automationLine = (compact: boolean) => {
     const routes: string[] = [];
     if (browserReady || computerReady) {
-      routes.push(browserTargetGuidance(hasBuiltin("ramulus-browser")));
+      routes.push(browserTargetGuidance(hasBuiltin("ramulus-browser"), computerReady));
       if (hasBuiltin("ramulus-browser") && options.envContext?.browserReady === false)
         routes.push("Check `ramulus browser status` once if needed.");
       if (!compact && browserReady) routes.push('Web/DOM → `"$RAMULUS_CLI_BIN" browser`.');
@@ -648,22 +649,15 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     if (computerReady)
       routes.push(
         compact
-          ? "User browsers/apps/OS dialogs → background `ramulus-computer`."
-          : 'User browser, native dialogs or requested recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first).',
+          ? "Apps/OS dialogs → background Computer. No automatic foreground fallback."
+          : 'User browser, native dialogs or requested recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first). No automatic foreground fallback.',
       );
     if ((computerReady || browserReady) && !options.isReadOnly && options.scenario !== "companion") {
       routes.push(actionGuidance);
     }
-    if (computerLiveReady) routes.push(liveOptIn);
-    if (!routes.length) return null;
-    const label = browserReady
-      ? computerReady
-        ? "Browser & Computer"
-        : "Browser"
-      : computerReady
-        ? "Computer"
-        : "Computer Live";
-    return `- **${label}:** ${routes.join(" ")}`;
+    if (!routes.length) return computerLiveReady ? `- **Computer Live:** ${liveOptIn}` : null;
+    const label = browserReady ? (computerReady ? "Browser & Computer" : "Browser") : "Computer";
+    return `- **${label}:** ${routes.join(" ")}${computerLiveReady ? `\n- ${liveOptIn}` : ""}`;
   };
   const fullAutomationLine = automationLine(false);
   const conciseAutomationLine = automationLine(true);
@@ -707,6 +701,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     [...verbose, refsLine, ...role, fullDelegationLine, customSkillsLine],
     [...verbose, refsLine, ...role, fullDelegationLine],
     [...verbose, ...role, fullDelegationLine],
+    [envLine, scenarioLine, orchFastPathLine, fullAutomationLine, visualCue, ...role, fullDelegationLine],
     [envLine, ...compact, ...role, fullDelegationLine],
     [envLine, ...compact, refsLine, ...role, conciseDelegationLine],
     [envLine, ...compact, readOnlyLine, profileLine, conciseDelegationLine],

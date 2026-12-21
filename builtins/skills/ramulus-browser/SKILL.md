@@ -1,7 +1,7 @@
 ---
 name: ramulus-browser
 version: "2.0.0"
-description: "Use the requested browser or built-in Browser for pages, forms, DOM, console and network."
+description: "Use Ramulus browser sessions for pages, forms, DOM, console and network. For user Chrome use Computer."
 domain: browser
 ---
 
@@ -9,7 +9,7 @@ domain: browser
 
 ## Choose the browser before opening a page
 
-1. **Follow the user's target first.** “Use Chrome”, “my work profile”, a particular tab, a named Ramulus session, or an explicit headless check selects that context. An existing signed-in tab or unsaved form also requires that context. Use a matching authorized connection or the verified user browser window via Computer. If the required target is unavailable or ambiguous, explain the gap or ask which one. Never silently substitute a different browser or profile.
+1. **Follow the user's target first.** “Use Chrome”, “my work profile”, a particular tab, a named Ramulus session, or an explicit headless check selects that context. An existing signed-in tab or unsaved form also requires that context. For the user’s Chrome, use `ramulus-computer` on the verified window unless an authorized connection already controls that exact profile. `ramulus-browser` cannot attach to a running user browser. If the required target is unavailable or ambiguous, explain the gap or ask which one. Never silently substitute a different browser or profile.
 2. **Default to the built-in Desktop Browser** for ordinary pages, dev servers, DOM, console and network checks, even from Computer. Reuse the matching task session. For a new session choose `--backend desktop_bridge` explicitly. Automatic routing can skip directly to headless.
 3. **If Desktop cannot do the task**, check `ramulus browser status --json` once if uncertain. Prefer the user's existing browser profile next. Use an authorized browser connection or verify the exact window with `ramulus-computer` when enabled. Preserve tabs and sign-in. Use `--backend headless_cdp` last, only when the earlier routes cannot meet the need and a separate session is suitable. Explain a switch briefly. Never switch to bypass access controls, login or handoff.
 

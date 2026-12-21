@@ -546,7 +546,9 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
       };
       const result = resolveAgentAdoption({ ...base, envContext });
       const l0 = result.adoption.l0Bootstrap;
-      expect(l0).toMatch(/requested browser.*Chrome.*actual window.*desktop_bridge.*existing profile.*headless/);
+      expect(l0).toMatch(
+        /requested browser.*Chrome.*`ramulus-computer`.*actual window.*`ramulus-browser`.*desktop_bridge.*`ramulus-computer`.*existing profile.*headless/,
+      );
       expect(l0).toContain("ramulus-genui");
       expect(l0).toContain("inspect, act and verify to completion");
       const observational = resolveAgentAdoption({ ...base, envContext, readOnly: true }).adoption.l0Bootstrap;
@@ -554,7 +556,9 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
       expect(observational).toContain("Read-only role");
       expect(result.summary.l0Tokens).toBeLessThanOrEqual(350);
       expect(l0).toContain("only for explicit “Go Live”");
+      expect(l0).toContain("“Show me the button in real time”, demos and recording never start Live");
       expect(l0).toContain("OS dialogs");
+      expect(l0).toContain("No automatic foreground fallback");
       if (guidanceScenario === "browser") {
         expect(l0).toContain("br-demo");
         expect(l0).toContain("in-page dialogs");

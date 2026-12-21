@@ -1,8 +1,9 @@
 /** A requested target is a constraint. The fallback order applies only to unspecified web tasks. */
-export function browserTargetGuidance(browserEnabled: boolean): string {
-  const target = "Honor requested browser/profile/tab. “Use Chrome” → user’s actual window. Keep signed-in tabs.";
+export function browserTargetGuidance(browserEnabled: boolean, computerEnabled: boolean): string {
+  const userBrowser = computerEnabled ? "`ramulus-computer`" : "an authorized connection";
+  const target = `Honor requested browser/profile/tab. “Use Chrome” → ${userBrowser} (actual window). Keep signed-in tabs.`;
   return browserEnabled
-    ? `${target} Web/DOM → built-in \`ramulus-browser\` (\`--backend desktop_bridge\`), then user’s existing profile, then headless if suitable.`
+    ? `${target} Other web/DOM → built-in \`ramulus-browser\` (\`--backend desktop_bridge\`) → ${userBrowser} (user’s existing profile) → headless if suitable.`
     : `${target} Otherwise prefer the user's existing profile.`;
 }
 
@@ -14,7 +15,7 @@ export function builtinSkillRoutingSteps(skills: readonly { name: string }[]): s
   const steps = ["Use native tools first for code, files, single-tree Git and CLI tests."];
   if (browser || computer) {
     steps.push(
-      browserTargetGuidance(browser) +
+      browserTargetGuidance(browser, computer) +
         " Resolve the target from available context. If still unclear or missing, ask before switching. Skip disabled tools.",
     );
     steps.push(
@@ -23,7 +24,7 @@ export function builtinSkillRoutingSteps(skills: readonly { name: string }[]): s
   }
   if (browser) {
     steps.push(
-      "Use `ramulus-browser` for page content, forms, in-page dialogs, dev servers, DOM, console and network. Reuse the matching session. Avoid `auto` when opening a new Desktop session because it can fall back to headless.",
+      "Use `ramulus-browser` for page content, forms, in-page dialogs, dev servers, DOM, console and network in Ramulus sessions. It cannot attach to the user’s Chrome profile. Reuse the matching session. Avoid `auto` when opening a new Desktop session because it can fall back to headless.",
     );
   }
   if (computer) {

@@ -312,7 +312,8 @@ describe("Skill Router staging", () => {
         skillsRoot,
       });
       const routes = await readFile(all!.routerSkillPath, "utf8");
-      expect(routes).toMatch(/Chrome.*desktop_bridge.*existing profile.*headless/);
+      expect(routes).toMatch(/Chrome.*`ramulus-computer`.*desktop_bridge.*existing profile.*headless/);
+      expect(routes).toContain("cannot attach to the user’s Chrome profile");
       expect(routes).toContain("in-page dialogs");
       expect(routes).toContain("system file picker");
       expect(routes).toContain("return to the original tab to verify");
