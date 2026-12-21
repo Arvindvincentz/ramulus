@@ -10,7 +10,43 @@ export function playbackSource(kind: "audio" | "video", hasAudio = true) {
   return Source?.isTypeSupported?.(mime) ? { Source, mime, managed: Source === managed } : null;
 }
 
-// GenUI also embeds this function in its offline frame. Keep it self-contained.
+// Both functions are also embedded in the offline GenUI frame. Keep them self-contained.
+// Native timeupdate is too sparse for short clips. Only move the rail between
+// updates, leaving React, labels and buffered-range reads at the native cadence.
+export function followVideoProgress(video: HTMLVideoElement, rail: HTMLElement) {
+  let frame: number | undefined;
+  function stop() {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+    rail.style.removeProperty("--playing-position");
+  }
+  function paint() {
+    if (!video.isConnected || video.paused || video.ended || video.seeking) {
+      stop();
+      return;
+    }
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      rail.style.setProperty("--playing-position", `${(100 * video.currentTime) / video.duration}%`);
+    }
+    frame = requestAnimationFrame(paint);
+  }
+  function start() {
+    if (frame === undefined) paint();
+  }
+  video.addEventListener("playing", start);
+  video.addEventListener("pause", stop);
+  video.addEventListener("waiting", stop);
+  video.addEventListener("seeking", stop);
+  if (!video.paused) start();
+  return () => {
+    stop();
+    video.removeEventListener("playing", start);
+    video.removeEventListener("pause", stop);
+    video.removeEventListener("waiting", stop);
+    video.removeEventListener("seeking", stop);
+  };
+}
+
 export function attachMediaParts(
   media: HTMLMediaElement,
   source: MediaSource,
@@ -133,8 +169,12 @@ export function attachMediaParts(
           const start = firstMissing * partSeconds;
           try {
             buffer.timestampOffset = start;
-            buffer.appendWindowStart = Math.max(0, start - 0.001);
+            // Each setter validates against the other bound immediately. A distant
+            // seek can put the entire new window beyond the previous one.
+            buffer.appendWindowStart = 0;
             buffer.appendWindowEnd = start + partSeconds + 0.001;
+            buffer.appendWindowStart = Math.max(0, start - 0.001);
+            ended = false;
             buffer.appendBuffer(next);
           } catch {
             decodeError();
@@ -153,15 +193,15 @@ export function attachMediaParts(
           pending.set(index, controller);
           void playback.readPart(index, controller.signal).then(
             (bytes) => {
-              pending.delete(index);
               if (controller.signal.aborted || stopped) return;
+              pending.delete(index);
               remember(index, bytes);
               ready.set(index, bytes);
               pump();
             },
             () => {
-              pending.delete(index);
               if (controller.signal.aborted || stopped) return;
+              pending.delete(index);
               stop();
               fail("preview.mediaReadFailed");
             },

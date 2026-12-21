@@ -20,11 +20,12 @@ import type { SaveClientFileMode, WorkbenchPlatform } from "../../platform.ts";
 import { triggerHaptic } from "../../shell/environment.ts";
 import { resolveShortcutEvent } from "../../state/shortcuts.ts";
 import { UiContext } from "../../state/ui-store.ts";
-import { deferredSurface } from "../../ui/lazy-chunk.tsx";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
 import { useHoldRepeat } from "../../ui/use-hold-repeat.ts";
 import { CopyActionButton, type PreviewZoom, stepZoom, useCopyFeedback } from "../preview/Controls.tsx";
-import { markUrlDecoded, predecodeImageUrl } from "./image-decode-cache.ts";
+import type { ImageSelection, LightboxImageItem } from "./ImageLightbox.tsx";
+import { ImageStage } from "./ImageStage.tsx";
+import { isUrlDecoded, markUrlDecoded, predecodeImageUrl } from "./image-decode-cache.ts";
 import { formatAspectRatio, formatImageBytes, type ImageBackdrop, type ImageSlideDirection } from "./image-format.ts";
 import {
   canCopyFileNatively,
@@ -37,10 +38,7 @@ import {
 } from "./media-actions.ts";
 import { mediaUrlPool } from "./media-pool.ts";
 import { getPreparedImageBlobSync, isSvgBlob, prepareImageBlobForImg } from "./svg-utils.ts";
-
-const LazyImageStage = deferredSurface(() => import("./ImageStage.tsx").then((m) => ({ default: m.ImageStage })));
-
-import type { ImageSelection, LightboxImageItem } from "./ImageLightbox.tsx";
+import { usePreviewBackdrop } from "./use-preview-backdrop.ts";
 
 const BG_OPTIONS = [
   { value: "surface", key: "media.lightbox.bgAuto" },
@@ -120,7 +118,7 @@ export function ImageLightboxModal({
   const [media, setMedia] = useState<{ item: LightboxImageItem; blob?: Blob; url?: string; failed?: boolean } | null>(
     () => {
       const warmUrl = item.blob && mediaUrlPool.peekBlob("lightbox", item.id, item.blob);
-      if (warmUrl && item.blob) {
+      if (warmUrl && item.blob && (isUrlDecoded(warmUrl) || !item.previewUrl)) {
         return { item, blob: item.blob, url: warmUrl };
       }
       return null;
@@ -144,6 +142,7 @@ export function ImageLightboxModal({
   if (trackedIndex !== index) {
     const prevIdx = trackedIndex;
     setTrackedIndex(index);
+    setRetrySeq(0);
     const explicit = pendingDirRef.current;
     pendingDirRef.current = 0;
     const nextDir: ImageSlideDirection = explicit !== 0 ? explicit : index > prevIdx ? 1 : index < prevIdx ? -1 : 0;
@@ -172,6 +171,7 @@ export function ImageLightboxModal({
       onClose();
     }, CLOSE_ANIMATION_MS);
   }, [onClose]);
+  const backdrop = usePreviewBackdrop(requestClose);
 
   useEffect(
     () => () => {
@@ -242,12 +242,12 @@ export function ImageLightboxModal({
     // Warm pool lookup: flipping back to a recently viewed or prefetched slide renders on Frame 0 with zero flash.
     const cachedBlob = loadedBlobsRef.current.get(item)?.blob;
     const warmUrl = cachedBlob ? mediaUrlPool.peekBlob("lightbox", item.id, cachedBlob) : null;
-    if (cachedBlob && warmUrl) {
+    if (cachedBlob && warmUrl && (isUrlDecoded(warmUrl) || !item.previewUrl)) {
       setMedia({ item, blob: cachedBlob, url: warmUrl });
     } else if (item.blob) {
       const fastBlob = getPreparedImageBlobSync(item.blob);
       const pooledForBlob = fastBlob ? mediaUrlPool.peekBlob("lightbox", item.id, fastBlob) : null;
-      if (fastBlob && pooledForBlob) {
+      if (fastBlob && pooledForBlob && (isUrlDecoded(pooledForBlob) || !item.previewUrl)) {
         loadedBlobsRef.current.set(item, { blob: fastBlob, url: pooledForBlob });
         setMedia({ item, blob: fastBlob, url: pooledForBlob });
       } else {
@@ -261,23 +261,24 @@ export function ImageLightboxModal({
   // Tie the full-resolution result to its slide, lease via mediaUrlPool (30s grace),
   // and pre-decode offscreen before swapping so thumbnail -> full-res never flickers.
   useEffect(() => {
-    if (!item.blob && !item.loadFull) return;
-    if (retrySeq === 0) {
-      const cachedBlob = loadedBlobsRef.current.get(item)?.blob;
-      if (cachedBlob && mediaUrlPool.peekBlob("lightbox", item.id, cachedBlob)) {
-        const warmUrl = mediaUrlPool.acquire("lightbox", item.id, cachedBlob);
-        setMedia({ item, blob: cachedBlob, url: warmUrl });
-        return () => {
-          mediaUrlPool.release(warmUrl);
-        };
-      }
+    if (!item.blob && !item.rawBlob && !item.loadFull && !item.loadRawFull) return;
+    const cached = retrySeq === 0 ? loadedBlobsRef.current.get(item) : undefined;
+    const cachedBlob = cached && mediaUrlPool.peekBlob("lightbox", item.id, cached.blob) ? cached.blob : null;
+    if (cachedBlob && cached && isUrlDecoded(cached.url)) {
+      const warmUrl = mediaUrlPool.acquire("lightbox", item.id, cachedBlob);
+      setMedia({ item, blob: cachedBlob, url: warmUrl });
+      return () => {
+        mediaUrlPool.release(warmUrl);
+      };
     }
     const ac = new AbortController();
     let acquiredUrl: string | undefined;
     const load = async () => {
       try {
-        const rawSource = item.rawBlob ?? (item.loadRawFull ? await item.loadRawFull(ac.signal) : undefined);
-        const blob = rawSource ?? item.blob ?? (await item.loadFull?.(ac.signal));
+        const rawSource =
+          item.rawBlob ??
+          (cachedBlob ? loadedRawBlobsRef.current.get(item) : await item.loadRawFull?.(ac.signal, retrySeq > 0));
+        const blob = rawSource ?? cachedBlob ?? item.blob ?? (await item.loadFull?.(ac.signal));
         if (!blob || ac.signal.aborted) return;
         const prepared =
           getPreparedImageBlobSync(blob) ??
@@ -286,18 +287,28 @@ export function ImageLightboxModal({
         acquiredUrl = mediaUrlPool.acquire("lightbox", item.id, prepared);
         const pre = new Image();
         pre.src = acquiredUrl;
-        await pre.decode?.().catch(() => {});
+        try {
+          await pre.decode?.();
+        } catch (err) {
+          // Safari can reject decode() for an otherwise displayable image.
+          // A failed decode with no pixels must not displace the thumbnail.
+          if (!pre.naturalWidth) throw err;
+        }
         if (ac.signal.aborted || !mediaUrlPool.isLeased(acquiredUrl)) return;
         markUrlDecoded(
           acquiredUrl,
           pre.naturalWidth > 0 && pre.naturalHeight > 0 ? { width: pre.naturalWidth, height: pre.naturalHeight } : null,
         );
-        loadedRawBlobsRef.current.set(item, blob);
+        if (rawSource || !item.loadRawFull) loadedRawBlobsRef.current.set(item, blob);
         loadedBlobsRef.current.set(item, { blob: prepared, url: acquiredUrl });
         setMedia({ item, blob: prepared, url: acquiredUrl });
         setWarmThumbSeq((n) => n + 1);
       } catch {
-        if (!ac.signal.aborted) setMedia({ item, failed: true });
+        if (!ac.signal.aborted) {
+          loadedBlobsRef.current.delete(item);
+          loadedRawBlobsRef.current.delete(item);
+          setMedia({ item, failed: true });
+        }
       }
     };
     void load();
@@ -584,7 +595,7 @@ export function ImageLightboxModal({
   const currentMedia = media?.item === item ? media : null;
   const fullBlob = currentMedia?.blob ?? item.blob;
   const rawFullBlob = item.rawBlob ?? loadedRawBlobsRef.current.get(item) ?? null;
-  const loadingFull = Boolean(!currentMedia && (item.loadFull || item.loadRawFull || item.blob));
+  const loadingFull = Boolean(!currentMedia && (item.loadFull || item.loadRawFull || item.blob || item.rawBlob));
   const displaySrc = currentMedia?.url ?? item.previewUrl ?? "";
   const effectiveSize = rawFullBlob?.size ?? fullBlob?.size ?? item.size ?? null;
   const effectiveMime = item.mime ?? rawFullBlob?.type ?? fullBlob?.type ?? null;
@@ -625,10 +636,24 @@ export function ImageLightboxModal({
       ? `${t("media.lightbox.zoomIn")} (200%)`
       : `${t("media.lightbox.actualSize")} (1)`;
 
-  const dimText = natural ? `${natural.width} × ${natural.height}` : "";
-  const ratioText = natural ? formatAspectRatio(natural.width, natural.height) : "";
+  // Do not advertise the thumbnail dimensions as the original, or move
+  // the zoom controls as that smaller image is replaced.
+  const dimensions = loadingFull
+    ? item.width && item.height
+      ? { width: item.width, height: item.height }
+      : null
+    : natural;
+  const dimText = dimensions ? `${dimensions.width} × ${dimensions.height}` : "";
+  const ratioText = dimensions ? formatAspectRatio(dimensions.width, dimensions.height) : "";
   const sizeText = effectiveSize ? formatImageBytes(effectiveSize) : "";
   const hasMeta = Boolean(dimText || sizeText);
+  const loadingOriginal = loadingFull && Boolean(displaySrc);
+  const pendingMeta = loadingOriginal ? (
+    <span className="img-lb-pending-meta" role="status">
+      <span className="spin" aria-hidden="true" />
+      {t("file.loading")}
+    </span>
+  ) : null;
 
   // Always prefer unmodified full-resolution bytes; wait for `loadRawFull` / `loadFull` instead of
   // silently copying or saving a low-resolution thumbnail or LQIP while the full image is loading.
@@ -862,6 +887,7 @@ export function ImageLightboxModal({
       data-has-error={showFullError ? "true" : undefined}
       data-pulling={pullY > 0 ? "true" : undefined}
       style={rootStyle}
+      onPointerDownCapture={(event) => backdrop.press(event.button === 0)}
       role="dialog"
       aria-modal="true"
       aria-label={item.name}
@@ -880,7 +906,6 @@ export function ImageLightboxModal({
               {index + 1} / {items.length}
             </span>
           ) : null}
-          {loadingFull ? <span className="spin img-lb-spin" aria-hidden="true" /> : null}
         </div>
 
         <div className="img-lb-top-r">
@@ -975,7 +1000,12 @@ export function ImageLightboxModal({
         </div>
       ) : null}
 
-      <div className="img-lb-body">
+      <div className="img-lb-body" aria-busy={loadingFull}>
+        {loadingFull && !displaySrc ? (
+          <div className="img-lb-wait" role="status" aria-label={t("file.loading")}>
+            <span className="spin" aria-hidden="true" />
+          </div>
+        ) : null}
         {isGallery ? (
           <button
             type="button"
@@ -988,12 +1018,12 @@ export function ImageLightboxModal({
             <Icon name="left" />
           </button>
         ) : null}
-        <LazyImageStage
+        <ImageStage
           src={displaySrc}
           fallbackSrc={item.previewUrl}
           alt={item.name}
           imageKey={`${item.id}:${index}`}
-          retryToken={retrySeq}
+          retryToken={!item.loadFull && !item.loadRawFull ? retrySeq : 0}
           failed={showFullError}
           isVector={formatBadge === "SVG" || (fullBlob ? isSvgBlob(fullBlob) : undefined)}
           expectedSize={loadingFull && item.width && item.height ? { width: item.width, height: item.height } : null}
@@ -1010,9 +1040,13 @@ export function ImageLightboxModal({
           onEffectivePercentChange={setEffectivePercent}
           onGestureScaleChange={setGestureScale}
           onPullProgress={setPullY}
-          onBackdropClick={requestClose}
+          onBackdropClick={backdrop.dismiss}
           onError={() => {
-            if (!loadingFull && displaySrc) setMedia({ ...currentMedia, item, failed: true });
+            if (!loadingFull && displaySrc && !currentMedia?.failed) {
+              loadedBlobsRef.current.delete(item);
+              loadedRawBlobsRef.current.delete(item);
+              setMedia({ item, failed: true });
+            }
           }}
           onSwipe={
             isGallery
@@ -1063,7 +1097,18 @@ export function ImageLightboxModal({
                     className={`img-lb-thumb${pos === index ? " is-on is-active" : ""}`}
                     onClick={() => selectIndex(pos)}
                   >
-                    {thumbUrl ? <img src={thumbUrl} alt="" loading="lazy" /> : <span className="num">{pos + 1}</span>}
+                    {thumbUrl ? (
+                      <img
+                        key={thumbUrl}
+                        src={thumbUrl}
+                        alt=""
+                        loading="lazy"
+                        onError={(event) => {
+                          event.currentTarget.hidden = true;
+                        }}
+                      />
+                    ) : null}
+                    <span className="num">{pos + 1}</span>
                   </button>
                 );
               })}
@@ -1071,13 +1116,17 @@ export function ImageLightboxModal({
           </div>
         ) : null}
 
-        {hasMeta ? (
-          <div className="img-lb-meta-pill num" aria-hidden="true">
-            {dimText}
-            {dimText && sizeText ? " · " : ""}
-            {sizeText}
-          </div>
-        ) : null}
+        <div className="img-lb-meta-pill num" aria-hidden="true">
+          {hasMeta ? (
+            <>
+              {dimText}
+              {dimText && sizeText ? " · " : ""}
+              {sizeText}
+            </>
+          ) : (
+            pendingMeta
+          )}
+        </div>
 
         <div className="img-lb-dock" role="toolbar" aria-label={t("media.lightbox.controls")}>
           <div className="img-lb-group">
@@ -1161,10 +1210,11 @@ export function ImageLightboxModal({
             ))}
           </fieldset>
 
-          {hasMeta ? (
+          {hasMeta || loadingFull ? (
             <>
               <span className="img-lb-sep img-lb-meta-sep" aria-hidden="true" />
               <div className="img-lb-meta num">
+                {!hasMeta ? pendingMeta : null}
                 {dimText ? <span>{dimText}</span> : null}
                 {ratioText ? <span className="img-lb-meta-ratio">· {ratioText}</span> : null}
                 {sizeText ? <span>{dimText ? `· ${sizeText}` : sizeText}</span> : null}

@@ -14,7 +14,7 @@ import { useLongPress } from "../../ui/use-long-press.ts";
 import { useViewportZoomPan, type ViewportTransform } from "../../ui/use-viewport-zoom-pan.ts";
 import { createWheelSwipeController } from "../../ui/use-wheel-swipe.ts";
 import type { PreviewZoom } from "../preview/Controls.tsx";
-import { getCachedImageDim, isUrlDecoded, markUrlDecoded } from "./image-decode-cache.ts";
+import { forgetDecodedImageUrl, getCachedImageDim, isUrlDecoded, markUrlDecoded } from "./image-decode-cache.ts";
 import { formatImageBytes, type ImageBackdrop, type ImageSlideDirection } from "./image-format.ts";
 import { effectiveDevicePixelRatio } from "./image-policy.ts";
 
@@ -287,7 +287,7 @@ export function ImageStage({
       setHoldover(null);
     }
     setSlowHold(false);
-  } else if (activeSrc && decoded?.slideKey !== slideKey && isUrlDecoded(activeSrc)) {
+  } else if (activeSrc && (decoded?.slideKey !== slideKey || decoded.src !== activeSrc) && isUrlDecoded(activeSrc)) {
     // Active src arrived (e.g. Lightbox pre-decoded blob URL) already decoded: reveal synchronously on this frame.
     const cachedDim = getCachedImageDim(activeSrc);
     if (cachedDim && (!natural || natural.width !== cachedDim.width || natural.height !== cachedDim.height)) {
@@ -819,7 +819,14 @@ export function ImageStage({
   const revealAfterDecode = useCallback((imgEl: HTMLImageElement, capturedSlideKey: string, capturedSrc: string) => {
     const seq = ++decodeSeqRef.current;
     const commitLoaded = () => {
-      if (!mountedRef.current || decodeSeqRef.current !== seq || slideKeyRef.current !== capturedSlideKey) return;
+      if (
+        !mountedRef.current ||
+        imgRef.current !== imgEl ||
+        activeSrcRef.current !== capturedSrc ||
+        decodeSeqRef.current !== seq ||
+        slideKeyRef.current !== capturedSlideKey
+      )
+        return;
       const dim =
         imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0
           ? { width: imgEl.naturalWidth, height: imgEl.naturalHeight }
@@ -835,10 +842,9 @@ export function ImageStage({
       return;
     }
     if (typeof imgEl.decode === "function") {
-      void imgEl
-        .decode()
-        .catch(() => {})
-        .then(commitLoaded);
+      void imgEl.decode().then(commitLoaded, () => {
+        if (imgEl.naturalWidth > 0) commitLoaded();
+      });
     } else {
       commitLoaded();
     }
@@ -1169,7 +1175,11 @@ export function ImageStage({
                   }
                   revealAfterDecode(imgEl, slideKey, activeSrc);
                 }}
-                onError={() => {
+                onError={(e) => {
+                  if (e.currentTarget !== imgRef.current || activeSrcRef.current !== activeSrc) return;
+                  decodeSeqRef.current++;
+                  forgetDecodedImageUrl(activeSrc);
+                  setDecoded(null);
                   setHoldover(null);
                   onError?.();
                 }}
