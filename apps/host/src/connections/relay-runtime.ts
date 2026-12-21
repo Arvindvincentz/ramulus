@@ -156,7 +156,10 @@ export async function startConfiguredRelay(
   const listHooks = () => host.companion.listPublicHooks?.() ?? [];
   let lastNotifiedConnected: boolean | null = null;
   let lastNotifiedEdge: string | null = null;
-  const direct = createDirectSessions(host, privateKey, fetch, noiseIk);
+  const direct = createDirectSessions(host, privateKey, fetch, noiseIk, {
+    privateKey,
+    publicKey: route.hostPublicKey,
+  });
   // Canary Rust RelayMux (`RAMULUS_RUST_RELAY_MUX=1`): offloads Noise XX + 9-byte RelayMux
   // + 4-tier pre-encryption priority scheduling + zero-UDS-copy media streaming into `ramulus-computer`,
   // while routing loopback traffic through an ephemeral `relayApp`-backed HTTP bridge so Relay auth,

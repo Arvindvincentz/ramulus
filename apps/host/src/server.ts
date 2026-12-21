@@ -1,6 +1,6 @@
 // HTTP surface of the Host: commands, reads, SSE observation, terminals, pairing and Web/H5 assets.
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { constants, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { access, open, readdir, readFile, realpath, stat } from "node:fs/promises";
@@ -106,6 +106,8 @@ import {
   normalizePersistedHostConnections,
   PackageInitialTargets,
   PeerHostRoutes,
+  PeerRelayDescriptor,
+  PeerRelayTransport,
   PermissionPrefs,
   ProfileImportPreviewRequest,
   ProfileImportRequest,
@@ -116,6 +118,7 @@ import {
   parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
   parseSpecFsWorkspaceId,
+  peerRelayDescriptorPayload,
   presetCompanionDefaultsPatch,
   projectAgentReports,
   projectCompactExecutor,
@@ -167,6 +170,7 @@ import {
   type WorktreeDiscoveryStreamEvent,
 } from "@ramulus/core";
 import type { MaintenancePort } from "@ramulus/host-service/runtime";
+import { importRelayKey } from "@ramulus/relay-transport";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
@@ -2291,6 +2295,49 @@ export function createApp(
       return fail(c, 409, "session_changed", "Host session changed");
     }
     return peer.addIceCandidates(live, peer.key, batch.data);
+  });
+  app.post(HostAccessRoutes.peerRelay, limitBody(8 * 1024), async (c) => {
+    const peer = relay && c.env?.relayPeer;
+    const grant = grantOf(c);
+    const authorization = c.req.header("authorization");
+    if (!peer || !grant || !authorization || !peer.peerRelayPrivateKey || !peer.peerRelayPublicKey) {
+      return fail(c, 403, "forbidden", "Peer Relay is unavailable on this Host session");
+    }
+    const input = z
+      .object({ endpoint: z.string().trim().min(1).max(512), transport: z.string().trim().min(1).max(32) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return fail(c, 400, "bad_request", "Invalid Peer Relay descriptor request");
+    const transport = PeerRelayTransport.safeParse(input.data.transport);
+    if (!transport.success || transport.data !== "udp") {
+      return fail(c, 400, "bad_request", "This Host currently issues UDP Peer Relay descriptors only");
+    }
+    let endpoint: URL;
+    try {
+      endpoint = new URL(input.data.endpoint);
+    } catch {
+      return fail(c, 400, "bad_request", "Invalid Peer Relay endpoint");
+    }
+    if (endpoint.protocol !== "udp:") return fail(c, 400, "bad_request", "Peer Relay endpoint must use udp://");
+    const live = host.devices.check(authorization, true);
+    if (live?.id !== grant.id) return fail(c, 401, "device_unauthorized", "Device authorization changed");
+    const unsigned = {
+      version: 1 as const,
+      peerRelayId: randomUUID(),
+      peerRelayPublicKey: peer.peerRelayPublicKey,
+      endpoint: endpoint.toString(),
+      transport: "udp" as const,
+      sourceDeviceKey: peer.key,
+      targetHostId: host.hostId,
+      targetHostPublicKey: peer.peerRelayPublicKey,
+      grantId: grant.id,
+      instanceId: host.identity.identity.instanceId,
+      dataEpoch: host.identity.identity.dataEpoch,
+      bindingToken: randomBytes(32).toString("base64url"),
+      expiresAt: Date.now() + 60_000,
+    };
+    const signingKey = importRelayKey(peer.peerRelayPrivateKey);
+    const signature = await signingKey.sign(peerRelayDescriptorPayload(unsigned));
+    return c.json(PeerRelayDescriptor.parse({ ...unsigned, signature: Buffer.from(signature).toString("base64url") }));
   });
   app.post(HostAccessRoutes.rotate, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const grant = grantOf(c);

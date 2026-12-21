@@ -34,6 +34,8 @@ export function isDirectPeerRequest(request: Request): boolean {
 export interface RelayPeer {
   key: string;
   noiseIk?: { noiseIkKey: string; noiseIkSig: string } | undefined;
+  peerRelayPrivateKey?: string | undefined;
+  peerRelayPublicKey?: string | undefined;
   answer: (grant: DeviceGrant, peerKey: string, offer: DirectOffer, signal: AbortSignal) => Promise<Response>;
   addIceCandidates: (grant: DeviceGrant, peerKey: string, batch: DirectIceBatch) => Promise<Response>;
 }
@@ -78,6 +80,7 @@ export function createDirectSessions(
   privateKey: string,
   dispatch: (request: Request, peer?: RelayPeer) => Response | Promise<Response>,
   noiseIk?: { noiseIkKey: string; noiseIkSig: string },
+  peerRelay?: { privateKey: string; publicKey: string },
 ) {
   const key = importRelayKey(privateKey);
   const sessions = new Map<AbortController, DirectSessionRecord>();
@@ -314,7 +317,13 @@ export function createDirectSessions(
 
   return {
     fetch(request: Request, peerKey: string) {
-      return dispatch(request, { key: peerKey, noiseIk, answer, addIceCandidates });
+      return dispatch(request, {
+        key: peerKey,
+        noiseIk,
+        ...(peerRelay ? { peerRelayPrivateKey: peerRelay.privateKey, peerRelayPublicKey: peerRelay.publicKey } : {}),
+        answer,
+        addIceCandidates,
+      });
     },
     async close() {
       closed = true;

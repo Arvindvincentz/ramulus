@@ -648,6 +648,7 @@ export const HostAccessRoutes = {
   session: "/api/host/session",
   directOffer: "/api/host/session/direct",
   directIce: "/api/host/session/direct/ice",
+  peerRelay: "/api/host/session/peer-relay",
   rotate: "/api/host/session/rotate",
   receipt: (id: string) => `/api/receipts/${encodeURIComponent(id)}`,
 } as const;

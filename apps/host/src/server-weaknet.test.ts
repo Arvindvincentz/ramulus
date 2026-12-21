@@ -16,13 +16,14 @@ import {
   HostPermissionSettings,
   HostProof,
   hostProofPayload,
+  PeerRelayDescriptor,
   RELAY_INITIAL_PROOF,
   RELAY_INITIAL_READ,
   type RedeemInvite,
   Routes,
 } from "@ramulus/core";
 import { connectMaintenance } from "@ramulus/host-service/runtime";
-import { RelayHttpChannel, SocketStream } from "@ramulus/relay-transport";
+import { generateRelayKey, RelayHttpChannel, SocketStream, verifyPeerRelayDescriptor } from "@ramulus/relay-transport";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "./application/commands.ts";
 import type { HostConfig } from "./config.ts";
@@ -273,6 +274,41 @@ describe("Host weak-network HTTP & SSE optimizations", () => {
     host.devices.revoke(device.grant.id);
     expect((await send()).status).toBe(401);
     expect(peer.answer).toHaveBeenCalledOnce();
+  });
+
+  it("issues a short-lived signed UDP Peer Relay descriptor for the authenticated Relay peer", async () => {
+    const { host, relayApp, wsId } = await setupHost({ relayRoute: true });
+    const device = await redeemDevice(host, [wsId], { relay: true });
+    const relayKey = await generateRelayKey();
+    const peer = {
+      key: randomBytes(32).toString("base64url"),
+      peerRelayPrivateKey: relayKey.privateKey,
+      peerRelayPublicKey: relayKey.publicKey,
+      answer: vi.fn(),
+      addIceCandidates: vi.fn(),
+    };
+    const response = await relayApp.request(
+      HostAccessRoutes.peerRelay,
+      {
+        method: "POST",
+        headers: { ...device.headers, "content-type": "application/json" },
+        body: JSON.stringify({ endpoint: "udp://127.0.0.1:41641", transport: "udp" }),
+      },
+      { relayPeer: peer },
+    );
+    expect(response.status).toBe(200);
+    const descriptor = PeerRelayDescriptor.parse(await response.json());
+    expect(descriptor).toMatchObject({
+      transport: "udp",
+      endpoint: "udp://127.0.0.1:41641",
+      sourceDeviceKey: peer.key,
+      targetHostId: host.hostId,
+      targetHostPublicKey: relayKey.publicKey,
+      grantId: device.grant.id,
+      instanceId: host.identity.identity.instanceId,
+      dataEpoch: host.identity.identity.dataEpoch,
+    });
+    expect(await verifyPeerRelayDescriptor(descriptor, relayKey.publicKey)).toBe(true);
   });
 
   it("requires both the relay path and explicit maintenance authority on a full-scope device", async () => {
