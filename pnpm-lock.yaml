@@ -289,8 +289,8 @@ catalogs:
       specifier: 4.1.12
       version: 4.1.12
     werift:
-      specifier: 0.29.4
-      version: 0.29.4
+      specifier: 0.29.2
+      version: 0.29.2
     ws:
       specifier: 8.23.2
       version: 8.23.2
@@ -476,7 +476,7 @@ importers:
         version: 9.3.27
       werift:
         specifier: 'catalog:'
-        version: 0.29.4
+        version: 0.29.2
       ws:
         specifier: 'catalog:'
         version: 8.23.2
@@ -2647,9 +2647,6 @@ packages:
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
 
-  '@types/dns-packet@5.6.5':
-    resolution: {integrity: sha512-qXOC7XLOEe43ehtWJCMnQXvgcIpv6rPmQ1jXT98Ad8A3TB1Ue50jsCbSSSyuazScEuZ/Q026vHbrOTVkmwA+7Q==}
-
   '@types/dom-mediacapture-transform@0.1.12':
     resolution: {integrity: sha512-d7/QsLRwF864A5mgIM/YrfiglHoYn7zgCcAoJgW404r+2DwnNr7EBbLnCWpmOMgH8y0te73L1AV6H1bmauaWFw==}
 
@@ -2664,9 +2661,6 @@ packages:
 
   '@types/geojson@7946.0.16':
     resolution: {integrity: sha512-6C8nqWur3j98U6+lXDfTUWIfgvZU+EumvpHKcYjujKH7woYyLj2sUmff0tRhrqM7BohUw7Pz3ZB1jj2gW9Fvmg==}
-
-  '@types/multicast-dns@7.2.4':
-    resolution: {integrity: sha512-ib5K4cIDR4Ro5SR3Sx/LROkMDa0BHz0OPaCBL/OSPDsAXEGZ3/KQeS6poBKYVN7BfjXDL9lWNwzyHVgt/wkyCw==}
 
   '@types/node@24.19.4':
     resolution: {integrity: sha512-s04odlR3ksJrLu7QLi+pddkWLD0RmSbcP9KuWn2/ozQKAp/YgwBC/6x9kJj8yAzZnGPfxePm7zm7nysVPCRagw==}
@@ -4323,8 +4317,8 @@ packages:
   weald@1.1.3:
     resolution: {integrity: sha512-vMWtNbYuPb58NeG2+0sKA0Een4VMDwzf+3oHqh68buWRSOMUBlUeRb11LhV28czV+DUpJHRykifijZDuS9bInA==}
 
-  werift@0.29.4:
-    resolution: {integrity: sha512-BIRjzuEvCG4ARjhJQ2QajPycWlJ+b7geZMFKJphIR6ua7ZtIqMJBhr+0mklXZnUmhDaR2St6Jz835jkRMYVLhg==}
+  werift@0.29.2:
+    resolution: {integrity: sha512-zhL+FhQBYuMFM7l3ro3Uko+LBy8DrnJEUGbIHvIlEvYqyheXD4MCadgfKn+W/z2ZFkxUTMKPAOwhkazfSmjkTQ==}
     engines: {node: '>=22'}
 
   whatwg-mimetype@3.0.0:
@@ -6071,10 +6065,6 @@ snapshots:
 
   '@types/deep-eql@4.0.2': {}
 
-  '@types/dns-packet@5.6.5':
-    dependencies:
-      '@types/node': 24.19.4
-
   '@types/dom-mediacapture-transform@0.1.12':
     dependencies:
       '@types/dom-webcodecs': 0.1.13
@@ -6088,11 +6078,6 @@ snapshots:
       '@types/node': 24.19.4
 
   '@types/geojson@7946.0.16': {}
-
-  '@types/multicast-dns@7.2.4':
-    dependencies:
-      '@types/dns-packet': 5.6.5
-      '@types/node': 24.19.4
 
   '@types/node@24.19.4':
     dependencies:
@@ -7845,9 +7830,8 @@ snapshots:
       ms: 4.0.0-nightly.202508271359
       supports-color: 10.2.2
 
-  werift@0.29.4:
+  werift@0.29.2:
     dependencies:
-      '@types/multicast-dns': 7.2.4
       buffer: 6.0.3
       mediabunny: 1.66.7
       multicast-dns: 7.2.5
