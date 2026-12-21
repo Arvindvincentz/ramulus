@@ -92,6 +92,46 @@ describe("item → entry mapping", () => {
     expect(after.at(-1)).not.toBe(before.at(-1));
   });
 
+  it("uses change hints for append and correction while preserving pagination and replay behavior", () => {
+    const turns = [turn("t1", 1, "completed"), turn("t2", 2, "completed")];
+    const initial = [user("t1"), prose("t1"), user("t2"), prose("t2")];
+    const before = buildEntries(turns, initial);
+
+    const appendedItem = prose("t2", false, 6000);
+    const appendedItems = [...initial, appendedItem];
+    const appended = buildEntries(turns, appendedItems, {
+      changeHint: { kind: "append", turnId: "t2", itemId: appendedItem.id, itemIndex: 4 },
+    });
+    expect(appended).toHaveLength(before.length + 1);
+    expect(appended.slice(0, 2).every((entry, index) => entry === before[index])).toBe(true);
+
+    const correctedItems = appendedItems.slice();
+    correctedItems[1] = { ...correctedItems[1]!, text: "corrected" } as Item;
+    const corrected = buildEntries(turns, correctedItems, {
+      changeHint: { kind: "replace", turnId: "t1", itemId: correctedItems[1]!.id, itemIndex: 1 },
+    });
+    expect(corrected[1]).not.toBe(appended[1]);
+    expect(corrected[2]).toBe(appended[2]);
+    expect(corrected).toHaveLength(appended.length);
+
+    const removedItems = correctedItems.slice(0, -1);
+    const removed = buildEntries(turns, removedItems, {
+      changeHint: { kind: "remove", turnId: "t2", itemId: appendedItem.id, itemIndex: 4 },
+    });
+    expect(removed).toHaveLength(corrected.length - 1);
+
+    const replayItems = removedItems.map((item) => ({ ...item }));
+    const replay = buildEntries(turns, replayItems, { changeHint: { kind: "replay" } });
+    expect(replay.map((entry) => entry.k)).toEqual(removed.map((entry) => entry.k));
+
+    const olderTurn = turn("t0", 0, "completed");
+    const prepended = buildEntries([olderTurn, ...turns], [user("t0"), prose("t0"), ...removedItems], {
+      changeHint: { kind: "prepend", turnId: "t0", itemIndex: 0 },
+    });
+    expect(prepended).toHaveLength(removed.length + 2);
+    expect(prepended[2]).toBe(removed[0]);
+  });
+
   it("reuses immutable history while accepting older corrections, prepends and removals during a live turn", () => {
     const turns = [turn("new", 2, "running"), turn("old", 1, "completed")];
     const prompt = user("old");

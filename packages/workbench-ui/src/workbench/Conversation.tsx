@@ -2,7 +2,7 @@
 // optimistic send + immediate 0s timing, critically-damped auto-follow scroll with floating
 // jump-to-latest pill, and composer dock. Reads through the store; writes only through commands.
 
-import { cacheScopeKey, newCommandId } from "@ramulus/client";
+import { cacheScopeKey, conversationChangeHint, newCommandId } from "@ramulus/client";
 import type {
   Agent,
   AttachmentRef,
@@ -1285,8 +1285,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   // The composer and branch switcher only depend on these immutable rows. A text
   // or tool-output delta can reuse their projection, including corrected Host rows.
   const items = conv?.items ?? EMPTY_ITEMS;
-  const previousControls = useRef<Item[]>([]);
+  const conversationHint = conversationChangeHint(threadConv);
+  const previousControls = useRef<Item[] | null>(null);
   const controls = useMemo(() => {
+    if (conversationHint?.kind === "stream" && previousControls.current !== null) {
+      return previousControls.current;
+    }
     const selected = items.filter(
       (it) =>
         it.kind === "user_message" ||
@@ -1296,47 +1300,103 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         it.kind === "fork_marker",
     );
     const prev = previousControls.current;
-    if (prev.length === selected.length && selected.every((it, i) => it === prev[i])) return prev;
+    if (prev && prev.length === selected.length && selected.every((it, i) => it === prev[i])) return prev;
     previousControls.current = selected;
     return selected;
-  }, [items]);
+  }, [conversationHint, items]);
   const questions = useMemo(() => pendingQuestions(controls), [controls]);
   const composerQuestions = canQueueAnswer ? questions : EMPTY_QUESTIONS;
   // The dock owns the whole queue. Preserve inline anchors for search, direct links and read-only views.
   const dockedQuestions =
     isNativeSubagentEarly || findOpen || pendingJump || transientJumpEntryId ? EMPTY_QUESTIONS : composerQuestions;
 
-  const entries = useMemo(
-    () =>
-      buildEntries(threadConv?.turns ?? EMPTY_TURNS, threadConv?.items ?? EMPTY_ITEMS, {
-        turnStartOverrides: effectiveTurnStartOverrides,
-        optimisticSend: activeOptimistic,
-        extraOptimisticSends,
-        showOptimisticLive: sendingOptimistically && live,
-        awaitingInputTurnId: sendingOptimistically ? awaitingInputTurnId : null,
-        reconciledTurnCommands,
-        reconciledItemCommands,
-      }).filter((entry) => {
-        if (entry.k === "question" && entry.item.status === "pending") {
-          return !dockedQuestions.some((q) => q.id === entry.item.id);
-        }
-        return entry.k !== "live" || entry.optimistic || (!hasNewTurnOptimistic && entry.turn.id === liveTurnId);
-      }),
-    [
-      activeOptimistic,
-      awaitingInputTurnId,
-      dockedQuestions,
-      threadConv,
-      effectiveTurnStartOverrides,
+  const entryBuildCacheRef = useRef<{
+    entries: Entry[];
+    turns: readonly Turn[];
+    items: readonly Item[];
+    activeOptimistic: OptimisticSend | null;
+    extraOptimisticSends: readonly OptimisticSend[];
+    awaitingInputTurnId: string | null;
+    reconciledTurnCommands: typeof reconciledTurnCommands;
+    reconciledItemCommands: typeof reconciledItemCommands;
+    effectiveTurnStartOverrides: typeof effectiveTurnStartOverrides;
+    dockedQuestions: typeof dockedQuestions;
+    hasNewTurnOptimistic: boolean;
+    live: boolean;
+    liveTurnId: string | null;
+    sendingOptimistically: boolean;
+  } | null>(null);
+  const entryChangeHint = conversationHint;
+  const entries = useMemo(() => {
+    const turns = threadConv?.turns ?? EMPTY_TURNS;
+    const items = threadConv?.items ?? EMPTY_ITEMS;
+    const previous = entryBuildCacheRef.current;
+    const sameBuildInputs =
+      previous &&
+      previous.turns === turns &&
+      previous.activeOptimistic === activeOptimistic &&
+      previous.extraOptimisticSends === extraOptimisticSends &&
+      previous.awaitingInputTurnId === (sendingOptimistically ? awaitingInputTurnId : null) &&
+      previous.reconciledTurnCommands === reconciledTurnCommands &&
+      previous.reconciledItemCommands === reconciledItemCommands &&
+      previous.effectiveTurnStartOverrides === effectiveTurnStartOverrides &&
+      previous.dockedQuestions === dockedQuestions &&
+      previous.hasNewTurnOptimistic === hasNewTurnOptimistic &&
+      previous.live === live &&
+      previous.liveTurnId === liveTurnId &&
+      previous.sendingOptimistically === sendingOptimistically;
+
+    // Streaming text/output deltas update their own visible row through useStreamingItem.
+    // Keep the stable thread structure and avoid rebuilding every Entry on each token.
+    if (entryChangeHint?.kind === "stream" && sameBuildInputs) return previous.entries;
+
+    const next = buildEntries(turns, items, {
+      ...(entryChangeHint ? { changeHint: entryChangeHint } : {}),
+      turnStartOverrides: effectiveTurnStartOverrides,
+      optimisticSend: activeOptimistic,
       extraOptimisticSends,
+      showOptimisticLive: sendingOptimistically && live,
+      awaitingInputTurnId: sendingOptimistically ? awaitingInputTurnId : null,
+      reconciledTurnCommands,
+      reconciledItemCommands,
+    }).filter((entry) => {
+      if (entry.k === "question" && entry.item.status === "pending") {
+        return !dockedQuestions.some((q) => q.id === entry.item.id);
+      }
+      return entry.k !== "live" || entry.optimistic || (!hasNewTurnOptimistic && entry.turn.id === liveTurnId);
+    });
+    entryBuildCacheRef.current = {
+      entries: next,
+      turns,
+      items,
+      activeOptimistic,
+      extraOptimisticSends,
+      awaitingInputTurnId: sendingOptimistically ? awaitingInputTurnId : null,
+      reconciledTurnCommands,
+      reconciledItemCommands,
+      effectiveTurnStartOverrides,
+      dockedQuestions,
       hasNewTurnOptimistic,
       live,
       liveTurnId,
-      reconciledItemCommands,
-      reconciledTurnCommands,
       sendingOptimistically,
-    ],
-  );
+    };
+    return next;
+  }, [
+    activeOptimistic,
+    awaitingInputTurnId,
+    dockedQuestions,
+    entryChangeHint,
+    effectiveTurnStartOverrides,
+    extraOptimisticSends,
+    hasNewTurnOptimistic,
+    live,
+    liveTurnId,
+    reconciledItemCommands,
+    reconciledTurnCommands,
+    sendingOptimistically,
+    threadConv,
+  ]);
   const stableNativeTasksRef = useRef<ThreadMeta["nativeTasks"]>(undefined);
   const nativeTasks = useMemo(() => {
     const next = agent && !threadConv?.hasNewer ? threadTasks(agent, entries, live) : undefined;
@@ -1344,13 +1404,30 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     stableNativeTasksRef.current = next;
     return next;
   }, [agent, entries, live, threadConv?.hasNewer]);
-  const activePlan = useMemo(
-    () =>
-      threadConv?.hasNewer
-        ? null
-        : (activePlanOf(threadConv?.turns ?? EMPTY_TURNS, threadConv?.items ?? EMPTY_ITEMS)?.item ?? null),
-    [threadConv?.hasNewer, threadConv?.items, threadConv?.turns],
-  );
+  const activePlanCacheRef = useRef<{
+    turns: readonly Turn[];
+    items: readonly Item[];
+    hasNewer: boolean;
+    value: NonNullable<ReturnType<typeof activePlanOf>>["item"] | null;
+  } | null>(null);
+  const activePlan = useMemo(() => {
+    const turns = threadConv?.turns ?? EMPTY_TURNS;
+    const items = threadConv?.items ?? EMPTY_ITEMS;
+    const hasNewer = threadConv?.hasNewer ?? false;
+    const previous = activePlanCacheRef.current;
+    if (
+      conversationHint?.kind === "stream" &&
+      previous &&
+      previous.turns === turns &&
+      previous.hasNewer === hasNewer &&
+      (!previous.value || conversationHint.itemId !== previous.value.id)
+    ) {
+      return previous.value;
+    }
+    const value = hasNewer ? null : (activePlanOf(turns, items)?.item ?? null);
+    activePlanCacheRef.current = { turns, items, hasNewer, value };
+    return value;
+  }, [conversationHint, threadConv?.hasNewer, threadConv?.items, threadConv?.turns]);
   const lastEntryIds = useRef<string[]>([]);
   const entryIds = useMemo(() => {
     const ids = lastEntryIds.current;

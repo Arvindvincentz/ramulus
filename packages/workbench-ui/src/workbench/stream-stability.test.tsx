@@ -1,10 +1,11 @@
-import { type AgentAuthClient, createHostStore, type HostClient } from "@ramulus/client";
+import { type AgentAuthClient, type ConversationState, createHostStore, type HostClient } from "@ramulus/client";
 import type {
   Agent,
   AuthSessionView,
   ExecutorInfo,
   HostEvent,
   Item,
+  ItemOf,
   StreamDelta,
   Turn,
   Workspace,
@@ -14,7 +15,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { StrictMode, useMemo, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
-import { HostProvider, useConversation, useStreamingItem } from "../host.tsx";
+import { HostProvider, useConversation, useConversationItem, useStreamingItem } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
 import { Markdown } from "../markdown.tsx";
 import { webPlatform } from "../platform.ts";
@@ -119,6 +120,81 @@ it("suspends layout and row subscriptions in a kept-alive tab and reads the curr
   } finally {
     ui.unmount();
     setWindowInactive(false);
+    store.dispose?.();
+    client.dispose();
+  }
+});
+
+it("keeps an item-scoped editor idle during unrelated conversation streaming", () => {
+  const client = createFixtureClient({ script: false });
+  const store = createHostStore(client);
+  const followUp: ItemOf<"follow_up"> = {
+    id: "follow-up",
+    agentId: "agent",
+    turnId: "turn",
+    order: 0,
+    createdAt: 1,
+    kind: "follow_up",
+    text: "initial",
+    mentions: [],
+    position: 0,
+    revision: 1,
+    status: "pending",
+    afterTurnId: null,
+    admittedTurnId: null,
+  };
+  const streamed: ItemOf<"agent_message"> = {
+    id: "streamed",
+    agentId: "agent",
+    turnId: "turn",
+    order: 1,
+    createdAt: 2,
+    kind: "agent_message",
+    text: "first",
+    streaming: true,
+  };
+  let current: ConversationState = { status: "ready", turns: [], items: [followUp, streamed], error: null };
+  const listeners = new Set<() => void>();
+  store.getConversation = () => current;
+  store.subscribeConversation = (_id, listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  let renders = 0;
+  function Editor() {
+    const item = useConversationItem("agent", "follow-up");
+    renders++;
+    return <span>{item?.kind === "follow_up" ? item.text : "missing"}</span>;
+  }
+  const ui = render(
+    <HostProvider store={store}>
+      <Editor />
+    </HostProvider>,
+  );
+  try {
+    expect(ui.getByText("initial")).toBeTruthy();
+    expect(listeners.size).toBe(1);
+    const initialRenders = renders;
+    act(() => {
+      current = { ...current, items: [followUp, { ...streamed, text: "many tokens" }] };
+      for (const listener of listeners) listener();
+    });
+    expect(renders).toBe(initialRenders);
+    expect(ui.getByText("initial")).toBeTruthy();
+    act(() => {
+      current = {
+        ...current,
+        items: [
+          { ...followUp, text: "edited", revision: 2 },
+          { ...streamed, text: "settled" },
+        ],
+      };
+      for (const listener of listeners) listener();
+    });
+    expect(renders).toBe(initialRenders + 1);
+    expect(ui.getByText("edited")).toBeTruthy();
+  } finally {
+    ui.unmount();
     store.dispose?.();
     client.dispose();
   }

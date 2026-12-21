@@ -1,6 +1,7 @@
 import {
   type Agent,
   CachedHostTree,
+  type CompanionPublicMessage,
   type ExecutorInfo,
   HostAccessRoutes,
   hostProofPayload,
@@ -18,6 +19,58 @@ import { createHostDirectoryStore } from "./host-directory.ts";
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   while (cleanup.length) cleanup.pop()?.();
+});
+
+it("preserves scoped Companion message prefixes across incremental tail projection", async () => {
+  const local = source("companion-projection-host");
+  const first = makeProjectionMessage(1);
+  const appended = makeProjectionMessage(2);
+  let reads = 0;
+  const fetchMock: typeof globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/snapshot") return Response.json({ ...local.cached.tree, seq: 1, library: [] });
+    if (url.pathname === "/api/events") {
+      return new Response(new ReadableStream<Uint8Array>(), { headers: { "content-type": "text/event-stream" } });
+    }
+    if (url.pathname === "/api/companions/c1/messages") {
+      reads++;
+      return Response.json(
+        reads === 1
+          ? { messages: [first], hasMore: false, hasNewer: false, oldestSeq: 1, newestSeq: 1, seq: 1 }
+          : {
+              messages: [appended],
+              incremental: true,
+              hasMore: false,
+              hasNewer: false,
+              oldestSeq: 1,
+              newestSeq: 2,
+              seq: 2,
+            },
+      );
+    }
+    return new Response(null, { status: 404 });
+  };
+  const client = createHostClient({ baseUrl: "http://127.0.0.1:4317", token: "local", fetch: fetchMock });
+  const store = createHostDirectoryStore(client, () => async () => new Response(null, { status: 404 }));
+  cleanup.push(() => store.dispose?.());
+  store.start();
+  await vi.waitFor(() => expect(store.getState().connection).toBe("live"));
+
+  const sourceKey = encodeURIComponent(
+    JSON.stringify([local.binding.hostId, local.binding.dataEpoch, null]),
+  ).replaceAll("~", "%7E");
+  const scopedCompanionId = `${sourceKey}~c1`;
+  await store.loadCompanionMessages!(scopedCompanionId);
+  const firstProjected = store.getState().companionConversations?.[`${sourceKey}~c1`];
+  expect(Object.keys(store.getState().companionConversations ?? {})).toContain(`${sourceKey}~c1`);
+  expect(firstProjected?.messages).toHaveLength(1);
+  const firstProjectedMessage = firstProjected?.messages[0];
+
+  await store.loadCompanionMessages!(scopedCompanionId);
+  const secondProjected = store.getState().companionConversations?.[`${sourceKey}~c1`];
+  expect(secondProjected?.messages).toHaveLength(2);
+  expect(secondProjected?.messages[0]).toBe(firstProjectedMessage);
+  expect(secondProjected?.messages[1]?.companionId).toContain("c1");
 });
 
 it("reports the local Host probe latency separately from slow application responses", async () => {
@@ -129,6 +182,30 @@ it("round trips the local device grant's workspace and delegation IDs through th
     },
   ]);
 });
+
+function makeProjectionMessage(seq: number): CompanionPublicMessage {
+  return {
+    messageId: `pm-c1-${seq}`,
+    seq,
+    companionId: "c1",
+    hostId: "companion-projection-host",
+    turnId: `turn-${seq}`,
+    role: seq === 1 ? "user" : "companion",
+    intent: null,
+    mood: null,
+    text: `message ${seq}`,
+    sourceKind: "chat",
+    sourceLabel: null,
+    matterId: null,
+    urgency: "normal",
+    choices: [],
+    refs: [],
+    artifacts: [],
+    execSummary: null,
+    clientCommandId: null,
+    createdAt: 1000 + seq,
+  };
+}
 
 function source(hostId: string, grantId = "grant") {
   const observedAt = Date.now();

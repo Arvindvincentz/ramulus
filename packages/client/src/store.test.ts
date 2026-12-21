@@ -17,6 +17,7 @@ import {
   applyDelta,
   applyEvent,
   applySoftwareEvent,
+  conversationChangeHint,
   conversationLayout,
   createHostStore,
   type HostState,
@@ -1234,6 +1235,11 @@ describe("store", () => {
     stream.send({ type: "item.delta", agentId: "a1", itemId: "i1", field: "text", offset: 4, delta: "o" });
     stream.send({ type: "item.delta", agentId: "a1", itemId: "i1", field: "text", offset: 5, delta: "!" });
     await vi.waitFor(() => expect(store.getConversation!("a1")?.items[0]).toMatchObject({ text: "Hello!" }));
+    expect(conversationChangeHint(store.getConversation!("a1"))).toMatchObject({
+      kind: "stream",
+      itemId: "i1",
+      itemIndex: 0,
+    });
     expect(convHits).toBe(1);
     expect(treeHits).toBe(0);
 
@@ -1280,6 +1286,30 @@ describe("store", () => {
 
     offTree();
     offConv();
+  });
+
+  it("reports affected item ids for coalesced multi-item stream batches", async () => {
+    const stream = eventStream();
+    const second = { ...msg, id: "i2", text: "Yo" };
+    const store = makeStore(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/snapshot") return Response.json({ ...snapshot, agents: [agent] });
+      if (url.pathname === "/api/events") return stream.response();
+      if (url.pathname.endsWith("/conversation")) {
+        return Response.json({ agentId: agent.id, turns: [turn], items: [msg, second], seq: snapshot.seq });
+      }
+      return new Response(null, { status: 404 });
+    });
+    await waitForState(store, (s) => s.connection === "live");
+    await store.loadConversation(agent.id);
+
+    stream.send({ type: "item.delta", agentId: agent.id, itemId: msg.id, field: "text", offset: 3, delta: "lo" });
+    stream.send({ type: "item.delta", agentId: agent.id, itemId: second.id, field: "text", offset: 2, delta: "!" });
+    await vi.waitFor(() => expect(store.getConversation!(agent.id)?.items[1]).toMatchObject({ text: "Yo!" }));
+    expect(conversationChangeHint(store.getConversation!(agent.id))).toMatchObject({
+      kind: "refresh",
+      itemIds: ["i1", "i2"],
+    });
   });
 
   it("hydrates cold-boot tree & sync peekConversation without loading flash, preserves older turns, and invalidates on command 401", async () => {
