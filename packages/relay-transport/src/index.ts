@@ -50,7 +50,7 @@ export {
   verifyNoiseIkAdvertisement,
 } from "./noise-ik.ts";
 export { encodePeerRelayBase64Url, verifyPeerRelayDescriptor } from "./peer-relay.ts";
-export type { PeerRelayPacketChannelOptions } from "./peer-relay-channel.ts";
+export type { PeerRelayPacketBridgeOptions, PeerRelayPacketChannelOptions } from "./peer-relay-channel.ts";
 export { PeerRelayPacketBridge, PeerRelayPacketChannel } from "./peer-relay-channel.ts";
 export type {
   RelayFetchOptions,
@@ -120,8 +120,8 @@ export {
   RELAY_IDLE_TIMEOUT_MS,
   RELAY_INFO_PATH,
   RELAY_PATH,
-  RELAY_PING,
   RELAY_PEER_PATH,
+  RELAY_PING,
   RELAY_PING_INTERVAL_MS,
   RELAY_PONG,
   RELAY_PONG_TIMEOUT_MS,

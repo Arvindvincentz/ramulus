@@ -4,6 +4,7 @@ import {
   PeerRelayAdmissionTable,
   type PeerRelayDescriptor,
   PeerRelayPacketBridge,
+  type PeerRelayPacketBridgeOptions,
   verifyPeerRelayDescriptor,
 } from "@ramulus/relay-transport";
 import type { WebSocket } from "ws";
@@ -81,6 +82,7 @@ export class RelayPeerBridgeHub {
     source: BinaryChannel,
     target: BinaryChannel,
     now = Date.now(),
+    bridgeOptions?: PeerRelayPacketBridgeOptions,
   ): Promise<PeerRelayPacketBridge | null> {
     if (!(await verifyPeerRelayDescriptor(descriptor, this.targetHostPublicKey, now))) return null;
     const admitted = this.admissions.consume(
@@ -97,7 +99,7 @@ export class RelayPeerBridgeHub {
       now,
     );
     if (!admitted) return null;
-    return new PeerRelayPacketBridge(source, target, descriptor.bindingToken);
+    return new PeerRelayPacketBridge(source, target, descriptor.bindingToken, bridgeOptions);
   }
 }
 
@@ -138,7 +140,12 @@ export class RelayPeerSocketHub {
     this.pending.delete(flowId);
     const source = previous.hello.endpoint === "source" ? previous.socket : socket;
     const target = previous.hello.endpoint === "target" ? previous.socket : socket;
-    const bridge = await this.bridgeHub.acceptPair(hello.descriptor, source, target, now);
+    let bridge: PeerRelayPacketBridge | null = null;
+    bridge = await this.bridgeHub.acceptPair(hello.descriptor, source, target, now, {
+      onClose: () => {
+        if (bridge) this.bridges.delete(bridge);
+      },
+    });
     if (!bridge) {
       previous.socket.close();
       socket.close();

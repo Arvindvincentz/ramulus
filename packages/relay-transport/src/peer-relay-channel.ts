@@ -12,6 +12,12 @@ export interface PeerRelayPacketChannelOptions {
 
 const DEFAULT_PEER_RELAY_BUFFER_BYTES = 512 * 1024;
 
+export interface PeerRelayPacketBridgeOptions {
+  onProtocolError?: (error: Error) => void;
+  onClose?: () => void;
+  maxBufferedBytes?: number;
+}
+
 /** Binds the opaque Peer Relay envelope to any reliable ordered binary channel. */
 export class PeerRelayPacketChannel {
   private readonly channel: BinaryChannel;
@@ -105,13 +111,7 @@ export class PeerRelayPacketBridge {
     left: BinaryChannel,
     right: BinaryChannel,
     flowId: string,
-    options?:
-      | ((error: Error) => void)
-      | {
-          onProtocolError?: (error: Error) => void;
-          onClose?: () => void;
-          maxBufferedBytes?: number;
-        },
+    options?: ((error: Error) => void) | PeerRelayPacketBridgeOptions,
   ) {
     const normalized = typeof options === "function" ? { onProtocolError: options } : (options ?? {});
     this.onProtocolError = normalized.onProtocolError;
