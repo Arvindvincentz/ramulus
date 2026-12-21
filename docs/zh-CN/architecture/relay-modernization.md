@@ -124,6 +124,19 @@ Tailscale 让接收端公布常驻 DERP，发送端按需接入该区域，回�
 
 **切换规则供试验。** 健康时先比连续三个有效窗口，候选的 Host 回显中位数至少改善 20% 且 20 ms，尾延迟不恶化，切后冷却 30 秒。媒体另看可见变化延迟、冻结和文字质量。新通道先拿关键帧并验证尺寸，旧通道短暂只读，原子切换输入所有权并丢弃旧代次回调。硬故障或撤权立即退出，重验租约后才能输入。官方 DO 上相同注册的第二个 Host 会替换前者，区域备路须有独立端点、凭证和签名有效期，禁止同一 DO 双注册。
 
+### Peer Relay 协议边界
+
+Peer Relay 是独立的数据面能力。它不能把普通 Host 变成任意设备的透明代理，也不能让中继节点看到 Host HTTP。
+
+1. **接入。** Host 操作者显式启用 Peer Relay。Host authority 签发短期 descriptor，并将其绑定到源设备、目标 Host 身份、grant ID、运行实例、Peer Relay 公钥、允许的传输方式和过期时间。没有 descriptor 的设备继续使用 Direct 或区域 Relay。
+2. **不透明转发。** Peer Relay 只能收到包含 flow ID、源与目标 peer key、序列元数据和加密载荷的不透明 packet envelope。它不能解密 Noise 或 DTLS-bound 应用通道。中继只映射两条已认证的腿并转发字节，不能构造 Fetch 请求，也不能执行 Host 应用权限。
+3. **握手。** 源端和目标端通过现有已验证 Relay control path 完成 peer authentication。Peer Relay 收到签名、单次使用的 binding token，并拒绝 Host ID、grant ID、实例 ID、代次不匹配或已过期的 token。放行应用流量前，数据通道再次完成现有 Noise 身份校验或 DTLS binding 校验。
+4. **路径升级。** Peer Relay 探测期间保留当前 Relay 应用路径。只有连续三个有效 echo 窗口显示至少 20 ms 且 20% 的改善，并且尾部延迟没有恶化时才升级。新请求一起切换。现有 SSE 从已应用 cursor 继续。命令保留原 command ID 和回执恢复路径。
+5. **撤销与故障。** grant 撤销、Host 重启、Peer Relay 丢失、token 过期和身份变化都会关闭两条腿。客户端回到温连接的区域 Relay，不重放请求。中继按源、目标和设备限制流数量，暴露队列年龄与字节数，并在消费者卡死时只关闭对应流。
+6. **传输顺序。** Native 客户端可以使用已认证的 UDP 或 QUIC Peer Relay。浏览器 H5 在可用时使用 WebRTC 或 WebTransport candidate，最后回退到 WSS。Peer Relay 是 Direct 与区域 Relay 之间的高吞吐 fallback，不替代区域 Relay control path。
+
+第一版实现应同时交付签名 descriptor 和不透明 packet-forwarding fixture。正式公开部署前还需要多设备授权测试、撤销 cut point、NAT 与 UDP 封锁试验、队列上限、独立成本审查和滥用审查。
+
 **Cloudflare Realtime TURN 与 Rust `IceDriver`。** 保持 WSS 信令，用已授权的 Host 会话绑定 SDP 指纹、设备、随机数和有效期。后端保管长期密钥，按设备签发短期凭据并限额，过滤下发列表中附带的 STUN 项。客户端要求 `iceTransportPolicy: "relay"`，Host 侧由原生 Rust `ramulus-media-rtc`（`str0m` + `IceDriver`，已彻底取代旧版 `werift`）强制 `IcePolicy::ManagedTurnRelayOnly`，同时支持 UDP 3478/443 与 TLS 5349/443（`rustls` + `rustls-native-certs`）。检查实际候选对、零 host/srflx 泄露、撤销与过期重连。Cloudflare 中国网络未承载 Realtime，需单测实际出口。 [TURN](https://www.rfc-editor.org/rfc/rfc8656.html) · [服务端口](https://developers.cloudflare.com/realtime/turn/) · [凭据](https://developers.cloudflare.com/realtime/turn/generate-credentials/) · [区域与计费](https://developers.cloudflare.com/realtime/turn/faq/)
 
 ## 自动打洞与隐私
