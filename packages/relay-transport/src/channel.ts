@@ -261,6 +261,7 @@ export function openRelaySocket(
   signal: AbortSignal,
   hostAuth?: HostAuthChallengeConfig,
   extraHeaders?: Record<string, string>,
+  socketOptions?: { startImmediately?: boolean },
 ): Promise<WebSocket> {
   signal.throwIfAborted();
   if (!isRelayToken(token)) throw new TypeError("Invalid Relay access token");
@@ -287,6 +288,7 @@ export function openRelaySocket(
     let challenged = false;
     const cleanup = () => {
       signal.removeEventListener("abort", abort);
+      socket.removeEventListener("open", openImmediately);
       socket.removeEventListener("message", ready);
       socket.removeEventListener("error", onError);
       socket.removeEventListener("close", onClose);
@@ -330,6 +332,16 @@ export function openRelaySocket(
       socket.close();
       reject(signal.reason);
     };
+    const openImmediately = () => {
+      if (hostAuth || !socketOptions?.startImmediately || settled) return;
+      if (socket.protocol !== RELAY_PROTOCOL) {
+        failWith("protocol_mismatch", "Relay subprotocol mismatch");
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve(socket);
+    };
     const ready = (event: MessageEvent) => {
       if (settled) return;
       if (socket.protocol !== RELAY_PROTOCOL) {
@@ -360,6 +372,7 @@ export function openRelaySocket(
       }
       failWith("protocol_mismatch", "Unexpected Relay handshake frame");
     };
+    socket.addEventListener("open", openImmediately);
     socket.addEventListener("message", ready);
     socket.addEventListener("error", onError);
     socket.addEventListener("close", onClose);

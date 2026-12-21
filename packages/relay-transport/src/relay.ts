@@ -29,6 +29,7 @@ import {
   RELAY_PONG,
   RELAY_PONG_TIMEOUT_MS,
   RELAY_QUOTA_EXCEEDED_CODE,
+  RELAY_READY,
   RELAY_SUPERSEDED_CODE,
   type RelayCtrlHookDeliverMessage,
   type RelayCtrlHookResultMessage,
@@ -246,6 +247,10 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
   let connecting: { promise: Promise<DeviceSession>; stop: AbortController; waiters: number } | null = null;
   let verifiedNoiseIkPub: Uint8Array<ArrayBuffer> | null = null;
   let noiseIkRejected = false;
+  // Cached Host IK advertisements are verified asynchronously. Keep that work in
+  // the session lifecycle so a caller that starts the first fetch immediately
+  // cannot accidentally lose the early GET and fall back to a full RTT.
+  let noiseIkReady: Promise<boolean> | null = null;
 
   function clearIdleTimer(session: DeviceSession): void {
     if (session.idleTimer !== null) {
@@ -351,16 +356,23 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
     stop: AbortController,
     earlyReq?: PreparedEarlyMuxRequest,
   ): Promise<{ session: DeviceSession; earlyResponse?: Promise<Response> }> {
+    if (noiseIkReady) await noiseIkReady;
     generatedKey ??= configuredKey ? Promise.resolve(configuredKey) : generateKeyPair("Ed25519");
     const key = await generatedKey;
     stop.signal.throwIfAborted();
     const opening = AbortSignal.any([stop.signal, AbortSignal.timeout(connectTimeoutMs)]);
-    const socket = await openRelaySocket(endpoint, accessToken, opening);
+    const socket = await openRelaySocket(endpoint, accessToken, opening, undefined, undefined, {
+      // The current Relay buffers a bounded number of early frames while it
+      // opens the Host sid. Start cached-IK GETs on WebSocket open so the
+      // ready control frame cannot add another startup delay.
+      startImmediately: Boolean(earlyReq),
+    });
 
     let sessionRef: DeviceSession | null = null;
     const onTextMessage = (text: string) => {
       const s = sessionRef;
       if (!s || s.disposed) return;
+      if (text === RELAY_READY) return;
       if (text === RELAY_PONG) {
         if (s.pongTimer !== null) {
           clearTimeout(s.pongTimer);
@@ -542,6 +554,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
   const relayFetch: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     request.signal.throwIfAborted();
+    if (!activeSession && !connecting && noiseIkReady) await noiseIkReady;
     const canEarly =
       !activeSession && !connecting && verifiedNoiseIkPub && !noiseIkRejected
         ? prepareEarlyMuxGetRequest(request)
@@ -599,11 +612,16 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
       return session.mux.ping(timeoutMs);
     },
     async setNoiseIkKey(noiseIkKey, noiseIkSig) {
-      const verified = await verifyNoiseIkAdvertisement(hostPublicKey, hostId, noiseIkKey, noiseIkSig);
-      if (!verified) return false;
-      verifiedNoiseIkPub = verified;
-      noiseIkRejected = false;
-      return true;
+      const ready = verifyNoiseIkAdvertisement(hostPublicKey, hostId, noiseIkKey, noiseIkSig)
+        .then((verified) => {
+          if (!verified) return false;
+          verifiedNoiseIkPub = verified;
+          noiseIkRejected = false;
+          return true;
+        })
+        .catch(() => false);
+      noiseIkReady = ready;
+      return await ready;
     },
     suspend(graceMs) {
       const session = activeSession;

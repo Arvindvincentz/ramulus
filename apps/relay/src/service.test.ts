@@ -864,10 +864,13 @@ it("completes 0-RTT Noise IK with early GET payload, supports E2E mux ping and f
     privateKey: link.client.privateKey,
   });
   cleanups.push(async () => closeRelayFetch(ikFetch));
-  expect(await setRelayNoiseIkKey(ikFetch, noiseIkKey, noiseIkSig)).toBe(true);
+  // The first request must retain 0-RTT even when the caller starts it before
+  // asynchronous IK advertisement verification has settled.
+  const ikReady = setRelayNoiseIkKey(ikFetch, noiseIkKey, noiseIkSig);
 
   // First GET travels 0-RTT inside Noise IK Message 1!
   const res = await ikFetch(`${requestOrigin}/api/snapshot`);
+  expect(await ikReady).toBe(true);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ path: "/api/snapshot", ok: true });
   expect(seenPeers[0]).toBe(link.client.publicKey);
