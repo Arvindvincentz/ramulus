@@ -2952,7 +2952,6 @@ export class AgentAccessService {
               executor: actorAgent.executor,
               model: actorAgent.model,
               effort: actorAgent.effort,
-              serviceTier: actorAgent.serviceTier ?? null,
               fast: actorAgent.fast ?? null,
               permissionMode: actorAgent.permissionMode,
               profile: actorAgent.profile ?? null,

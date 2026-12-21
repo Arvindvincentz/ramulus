@@ -16,6 +16,8 @@ Hosts advertising `NativeSyncStatus.supportsBatchEdit` accept `library.editBatch
 
 Library previews carry optional entry IDs and revisions. Native delivery status can include verified instruction paths, withdrawn files and the supported project MCP filename. The version on `library.switchInstructionSet` binds the requested set, assignments and current file contents. Older Hosts can omit the preview capabilities. `portableMcpServer` builds a restricted configuration using distinct per-service variable references and rejects unsafe values or ambiguous keys.
 
+`AgentCapabilities.fastTier` and `ModelOption.supportsFast` describe Fast availability. `ModelSelection.fast` is the single speed setting. Native speed identifiers stay inside Agent adapters.
+
 `EXECUTOR_DISPLAY_ORDER` includes `kilo`, `factory-droid` and `minimax-code`. `AgentCapabilities.readOnlyEnforcement` describes the adapter's protection for read-only tasks. Treat missing values as unknown. `AuthSessionView.requiresLogin` can signal a separate native account requirement after a gateway is saved. Custom ACP definitions can opt into `isolateHome`. The optional `HostCredential.gatewayAuth` hint distinguishes anonymous catalogs from gateway or Agent keys without exposing values. Older records may omit these fields.
 
 The optional `QuestionMode` on `question.requested` and conversation questions distinguishes blocking native requests (the default), `non_blocking` requests and `message` replies. The latter carry a Host-bound `replyTo` native reference. All three use the same human-only `agent.answer` command.

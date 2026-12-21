@@ -628,7 +628,7 @@ export function useLiveTask({
     }
     const create = (exec: ExecutorInfo) => {
       const prefs = api.ui.getState().prefs.composer;
-      const { model, effort, serviceTier, fast } = resolvePreferredModelConfig({ prefs, exec, workspaceId });
+      const { model, effort, fast } = resolvePreferredModelConfig({ prefs, exec, workspaceId });
       const permissionMode = resolvePermission({
         prefs: permissionPrefs,
         surface: "workbench",
@@ -641,7 +641,6 @@ export function useLiveTask({
           executor: exec.id,
           model: exec.capabilities.modelCatalog ? null : model,
           effort,
-          serviceTier,
           fast,
           permissionMode,
           text: "",
@@ -790,9 +789,6 @@ export function useLiveTask({
                 align="end"
                 modelId={agent ? agent.model : (template?.model ?? null)}
                 effort={agent ? agent.effort : (template?.effort ?? null)}
-                {...(agent || template?.serviceTier !== undefined
-                  ? { serviceTier: agent ? agent.serviceTier : (template?.serviceTier ?? null) }
-                  : {})}
                 fast={Boolean(agent ? agent.fast : template?.fast)}
                 onPick={pickModel}
               />
