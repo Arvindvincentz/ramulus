@@ -132,6 +132,7 @@ export async function startConfiguredRelay(
     accessToken,
   });
   if (route.kind !== "relay") throw new Error("Expected a Relay route");
+  const peerRelayUdpEndpoint = env.RAMULUS_RELAY_PEER_UDP_ENDPOINT?.trim() || undefined;
   const additionalRoutes = additionalRelayUrls.map((origin) => {
     const extra = HostRoute.parse({
       kind: "relay",
@@ -159,6 +160,7 @@ export async function startConfiguredRelay(
   const direct = createDirectSessions(host, privateKey, fetch, noiseIk, {
     privateKey,
     publicKey: route.hostPublicKey,
+    ...(peerRelayUdpEndpoint ? { udpEndpoint: peerRelayUdpEndpoint } : {}),
   });
   // Canary Rust RelayMux (`RAMULUS_RUST_RELAY_MUX=1`): offloads Noise XX + 9-byte RelayMux
   // + 4-tier pre-encryption priority scheduling + zero-UDS-copy media streaming into `ramulus-computer`,

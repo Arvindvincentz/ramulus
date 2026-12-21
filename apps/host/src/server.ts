@@ -2064,6 +2064,9 @@ export function createApp(
                 eventsSnapshot: true,
                 terminalDuplex: true,
                 ...(c.env?.relayPeer?.noiseIk ?? {}),
+                ...(c.env?.relayPeer?.peerRelayUdpEndpoint
+                  ? { peerRelayUdpEndpoint: c.env.relayPeer.peerRelayUdpEndpoint }
+                  : {}),
               },
             }
           : {}),

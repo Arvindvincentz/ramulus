@@ -36,6 +36,7 @@ export interface RelayPeer {
   noiseIk?: { noiseIkKey: string; noiseIkSig: string } | undefined;
   peerRelayPrivateKey?: string | undefined;
   peerRelayPublicKey?: string | undefined;
+  peerRelayUdpEndpoint?: string | undefined;
   answer: (grant: DeviceGrant, peerKey: string, offer: DirectOffer, signal: AbortSignal) => Promise<Response>;
   addIceCandidates: (grant: DeviceGrant, peerKey: string, batch: DirectIceBatch) => Promise<Response>;
 }
@@ -80,7 +81,7 @@ export function createDirectSessions(
   privateKey: string,
   dispatch: (request: Request, peer?: RelayPeer) => Response | Promise<Response>,
   noiseIk?: { noiseIkKey: string; noiseIkSig: string },
-  peerRelay?: { privateKey: string; publicKey: string },
+  peerRelay?: { privateKey: string; publicKey: string; udpEndpoint?: string | undefined },
 ) {
   const key = importRelayKey(privateKey);
   const sessions = new Map<AbortController, DirectSessionRecord>();
@@ -321,6 +322,7 @@ export function createDirectSessions(
         key: peerKey,
         noiseIk,
         ...(peerRelay ? { peerRelayPrivateKey: peerRelay.privateKey, peerRelayPublicKey: peerRelay.publicKey } : {}),
+        ...(peerRelay?.udpEndpoint ? { peerRelayUdpEndpoint: peerRelay.udpEndpoint } : {}),
         answer,
         addIceCandidates,
       });

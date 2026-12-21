@@ -186,6 +186,7 @@ export const HostProofRelayCapabilities = z.object({
   sseCompress: z.boolean().optional(),
   noiseIkKey: Key.optional(),
   noiseIkSig: Key.optional(),
+  peerRelayUdpEndpoint: z.string().trim().min(1).max(512).optional(),
 });
 export type HostProofRelayCapabilities = z.infer<typeof HostProofRelayCapabilities>;
 

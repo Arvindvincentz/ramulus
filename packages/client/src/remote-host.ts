@@ -2956,17 +2956,20 @@ export function createRemoteHostConnection(
         await ensureActiveRoute();
       },
       async createPeerRelayDescriptor(
-        endpoint: string,
+        endpoint?: string,
         transport: PeerRelayTransport = "udp",
       ): Promise<PeerRelayDescriptor> {
         await ensureActiveRoute();
+        const resolvedEndpoint = endpoint ?? active?.relayCapabilities?.peerRelayUdpEndpoint;
+        if (!resolvedEndpoint)
+          throw new HostRequestError(503, "peer_relay_unavailable", "UDP Peer Relay is unavailable");
         const response = await routed(`${VIRTUAL_ORIGIN}${HostAccessRoutes.peerRelay}`, {
           method: "POST",
           headers: {
             ...deviceHeaders(binding),
             "content-type": "application/json",
           },
-          body: JSON.stringify({ endpoint, transport }),
+          body: JSON.stringify({ endpoint: resolvedEndpoint, transport }),
         });
         if (!response.ok) {
           throw new HostRequestError(response.status, "peer_relay_unavailable", "Peer Relay descriptor was rejected");
