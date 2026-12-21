@@ -483,7 +483,7 @@ function scenarioGuidanceLine(
           "- **Companion Main** — aim for 3–5 seconds in the user’s language. Skip setup and probes. Keep reasoning and logs private. Plain text is for Host recovery only.",
           '- **Known answer** — run `"$RAMULUS_CLI_BIN" companion publish --intent answer --text "…"` now. **One lookup** — read first. Publish only the result.',
           '- **Beyond one quick check** — first run `"$RAMULUS_CLI_BIN" companion publish --intent progress --text "…"` as a standalone call. Name the next step before reading files or drafting Worker briefs.',
-          '- Missing follow-up context? Check `"$RAMULUS_CLI_BIN" companion chat history --limit 8 --json` before dispatch. Never guess scope.',
+          '- Recover missing context via `"$RAMULUS_CLI_BIN" companion chat history --limit 8 --json`. Latest instructions override history. Ask if scope is unclear. Check operand order and signs for every subtotal.',
           '- **Dispatch slow work asynchronously now** via `"$RAMULUS_CLI_BIN" companion worker start --title "…" --brief "…" --json`. Never use native subagents for checks. Parallelize within grants and capacity. Specify exact inputs, scope, method and first evidence within 30 seconds.',
           "- **Handoff** — check accepted `workerId` receipts privately, then confirm via `--intent answer`. If blocked, publish the reason and next step immediately. End this turn. Never poll, take over or stop other work.",
           "- **Brief updates and handoffs** — one short sentence without jargon, rules or file lists.",

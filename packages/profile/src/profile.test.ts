@@ -631,6 +631,8 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(l0).toContain("as a standalone call");
     expect(l0).toContain('"$RAMULUS_CLI_BIN" companion chat history --limit 8 --json');
     expect(l0.indexOf("publish --intent progress")).toBeLessThan(l0.indexOf("companion chat history"));
+    expect(l0).toContain("Latest instructions override history");
+    expect(l0).toContain("Check operand order and signs for every subtotal");
     expect(l0).toContain("3–5 seconds");
     expect(l0).toContain('"$RAMULUS_CLI_BIN" companion worker start --title');
     expect(l0).toContain("Within 60 seconds");
