@@ -182,6 +182,8 @@ For a Host session with streaming support, Web/H5 and Mobile use [BrowserRemoteC
 
 During motion on a private direct connection the same canvas can display a WebRTC track. It keeps the CSS viewport for input mapping and shows the WebRTC badge only after drawing video. Returning to a still image cancels the old video callback without clearing the canvas.
 
+On Desktop, the browser start page offers to import sign-ins from another local browser. **Choose browser** opens the import dialog with specific domains selected and bookmarks off. Review the target profile before confirming. Agents using that profile can use its sign-ins. Dismissing the guide or importing cookies hides it across local windows. **Import browser data** remains available on the start page.
+
 On Desktop, **Browser menu → Passkey sign-in** and the login handoff bar offer a separate sign-in in the system browser. The original tab stays open and its sign-in state does not change.
 
 Computer resumes an active session or opens a picker with no target preselected. A user can share one existing window or an entire display. Viewer zoom and resizing change the local presentation, not the Host display mode.

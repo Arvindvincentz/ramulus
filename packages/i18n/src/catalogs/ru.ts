@@ -944,6 +944,11 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "browser.suggested": "Рекомендуемые",
   "browser.suggestedEmpty": "Здесь будут появляться посещённые страницы и импортированные закладки.",
   "browser.dismissSuggested": "Убрать {title} из рекомендуемых",
+  "browser.loginGuideTitle": "Перенос сеансов из другого браузера",
+  "browser.loginGuideBody":
+    "Выберите браузер на этом компьютере и укажите домены, для которых нужно импортировать файлы cookie. Агенты с тем же профилем также смогут заходить на эти сайты от вашего имени.",
+  "browser.loginGuideChoose": "Выбрать браузер",
+  "browser.loginGuideDismiss": "Больше не показывать",
   "browser.importData": "Импорт данных браузера",
   "browser.importCookies": "Импортировать Cookies…",
   "browser.profile": "Профиль",

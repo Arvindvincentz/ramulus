@@ -931,6 +931,11 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "browser.suggested": "おすすめ",
   "browser.suggestedEmpty": "アクセスしたページやインポートしたブックマークがここに表示されます。",
   "browser.dismissSuggested": "「{title}」をおすすめから削除",
+  "browser.loginGuideTitle": "他のブラウザーのログイン状態を引き継ぐ",
+  "browser.loginGuideBody":
+    "この端末のブラウザーを選び、Cookie をインポートするサイトのドメインを入力します。同じプロファイルを使う Agent も、あなたのアカウントでそのサイトを利用できます。",
+  "browser.loginGuideChoose": "ブラウザーを選択",
+  "browser.loginGuideDismiss": "今後表示しない",
   "browser.importData": "ブラウザーデータをインポート",
   "browser.importCookies": "Cookie をインポート…",
   "browser.profile": "Profile",

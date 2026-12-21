@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../../errors.ts";
 import { useLocale, useT } from "../../i18n.tsx";
 import { Icon, SafeFavicon } from "../../icons.tsx";
@@ -11,6 +11,7 @@ import {
   groupHistoryByDate,
   inspectCookieImportInput,
   parseBookmarksHtml,
+  parseImportDomains,
   profileIdFromName,
   SEARCH_ENGINES,
 } from "./model.ts";
@@ -242,11 +243,17 @@ function ImportDialogBody({
   const [detecting, setDetecting] = useState(canDetectLocal);
   const [selectedBrowserId, setSelectedBrowserId] = useState<DetectedBrowserBrand | null>(null);
   const [selectedSourceProfileId, setSelectedSourceProfileId] = useState<string>("");
+  const loginOnly = initialTab === "cookies";
   const [importCookiesFlag, setImportCookiesFlag] = useState(true);
-  const [importBookmarksFlag, setImportBookmarksFlag] = useState(true);
+  const [importBookmarksFlag, setImportBookmarksFlag] = useState(!loginOnly);
   const currentHost = useMemo(() => (currentUrl ? displayHost(currentUrl) : ""), [currentUrl]);
-  const [scopeMode, setScopeMode] = useState<"current" | "all" | "custom">(currentHost ? "current" : "all");
+  const [scopeMode, setScopeMode] = useState<"current" | "all" | "custom">(
+    currentHost ? "current" : loginOnly ? "custom" : "all",
+  );
   const [customDomains, setCustomDomains] = useState("");
+  const [invalidDomains, setInvalidDomains] = useState(false);
+  const domainInput = useRef<HTMLInputElement>(null);
+  const domainErrorId = useId();
   const [keychainDenied, setKeychainDenied] = useState(false);
 
   // File / paste state
@@ -259,6 +266,11 @@ function ImportDialogBody({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const importError = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (error) importError.current?.scrollIntoView({ block: "center" });
+  }, [error]);
 
   const profiles = useUi((s) => s.browserData.profiles);
   const activeTargetProfile = profiles.find((p) => p.id === targetProfileId) ?? profiles[0];
@@ -279,8 +291,8 @@ function ImportDialogBody({
           setSelectedBrowserId(first.id);
           const firstProf = first.profiles[0];
           setSelectedSourceProfileId(firstProf?.id ?? "");
-          setImportCookiesFlag(firstProf?.hasCookies ?? true);
-          setImportBookmarksFlag(firstProf?.hasBookmarks ?? false);
+          setImportCookiesFlag(loginOnly || (firstProf?.hasCookies ?? true));
+          setImportBookmarksFlag(!loginOnly && Boolean(firstProf?.hasBookmarks));
         }
       })
       .catch(() => {
@@ -292,7 +304,7 @@ function ImportDialogBody({
     return () => {
       cancelled = true;
     };
-  }, [canDetectLocal, nativeBrowser]);
+  }, [canDetectLocal, loginOnly, nativeBrowser]);
 
   const selectedBrowser = useMemo(
     () => detectedBrowsers.find((b) => b.id === selectedBrowserId) ?? detectedBrowsers[0] ?? null,
@@ -352,18 +364,17 @@ function ImportDialogBody({
       setError(t("browser.importSelectAtLeastOne"));
       return;
     }
-    const domains =
-      scopeMode === "current" && currentHost
-        ? [currentHost]
-        : scopeMode === "custom"
-          ? customDomains
-              .split(/[,\s]+/u)
-              .map((d) => d.trim())
-              .filter(Boolean)
-          : undefined;
-    if (importCookiesFlag && scopeMode === "custom" && !domains?.length) {
-      setError(t("browser.importDomainsRequired"));
-      return;
+    const importCookies = importCookiesFlag && selectedSourceProfile.hasCookies;
+    let domains = scopeMode === "current" && currentHost ? [currentHost] : undefined;
+    if (importCookies && scopeMode === "custom") {
+      domains = parseImportDomains(customDomains);
+      if (!domains) {
+        setError(null);
+        setInvalidDomains(true);
+        domainInput.current?.focus();
+        domainInput.current?.scrollIntoView({ block: "center" });
+        return;
+      }
     }
     setError(null);
     setKeychainDenied(false);
@@ -373,7 +384,7 @@ function ImportDialogBody({
         browserId: selectedBrowser.id,
         sourceProfileId: selectedSourceProfile.id,
         targetProfileId,
-        importCookies: importCookiesFlag && selectedSourceProfile.hasCookies,
+        importCookies,
         importBookmarks: importBookmarksFlag && selectedSourceProfile.hasBookmarks,
         ...(domains?.length ? { domains } : {}),
       });
@@ -602,8 +613,8 @@ function ImportDialogBody({
                         setSelectedBrowserId(b.id);
                         const nextProf = b.profiles[0];
                         setSelectedSourceProfileId(nextProf?.id ?? "");
-                        setImportCookiesFlag(nextProf?.hasCookies ?? true);
-                        setImportBookmarksFlag(nextProf?.hasBookmarks ?? false);
+                        setImportCookiesFlag(loginOnly || (nextProf?.hasCookies ?? true));
+                        setImportBookmarksFlag(!loginOnly && Boolean(nextProf?.hasBookmarks));
                         setError(null);
                         setKeychainDenied(false);
                       }}
@@ -709,16 +720,25 @@ function ImportDialogBody({
                   </div>
                   {scopeMode === "custom" ? (
                     <input
+                      ref={domainInput}
                       type="text"
                       className="input mono wbb-domain-input"
                       value={customDomains}
+                      aria-invalid={invalidDomains}
+                      aria-describedby={invalidDomains ? domainErrorId : undefined}
                       placeholder={t("browser.importDomainsPlaceholder")}
                       aria-label={t("browser.importScopeDomains")}
                       onChange={(e) => {
                         setCustomDomains(e.currentTarget.value);
+                        setInvalidDomains(false);
                         setError(null);
                       }}
                     />
+                  ) : null}
+                  {scopeMode === "custom" && invalidDomains ? (
+                    <p className="inline-err" id={domainErrorId} role="alert">
+                      {t("browser.importDomainsRequired")}
+                    </p>
                   ) : null}
                 </div>
               ) : null}
@@ -908,7 +928,7 @@ function ImportDialogBody({
       </div>
 
       {error ? (
-        <div className="inline-err wbb-import-err" role="alert">
+        <div ref={importError} className="inline-err wbb-import-err" role="alert">
           <Icon name="info" cls="xs" />
           <span className="grow">{error}</span>
           {keychainDenied ? (

@@ -321,6 +321,62 @@
   gap: 32px;
 }
 
+.wbb-login-guide {
+  padding: 16px 20px 18px;
+  background: var(--stage-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow-wrap: anywhere;
+}
+
+.wbb-login-guide h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  text-wrap: balance;
+}
+
+.wbb-login-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-round);
+  background: var(--wbb-accent-soft);
+  color: var(--wbb-accent);
+}
+
+.wbb-login-guide p {
+  margin: 8px 0 14px;
+  color: var(--secondary);
+  font-size: var(--text-nav);
+  line-height: 1.55;
+  text-wrap: balance;
+}
+
+.wbb-login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wbb-login-actions .btn {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--ctl-h, 34px);
+  white-space: normal;
+  padding-block: 6px;
+}
+
+@media (pointer: coarse) {
+  .wbb-login-actions .btn {
+    min-height: 44px;
+  }
+}
+
 .wbb-section {
   display: flex;
   flex-direction: column;

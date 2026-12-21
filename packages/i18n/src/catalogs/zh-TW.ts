@@ -909,6 +909,11 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "browser.suggested": "常用與推薦",
   "browser.suggestedEmpty": "你造訪過的頁面或匯入的書籤會顯示在這裡。",
   "browser.dismissSuggested": "從推薦中移除 {title}",
+  "browser.loginGuideTitle": "沿用其他瀏覽器的登入狀態",
+  "browser.loginGuideBody":
+    "選擇這台電腦上的瀏覽器，輸入要匯入 Cookie 的網站網域。使用同一設定檔的 Agent 也能以你的身分存取這些網站。",
+  "browser.loginGuideChoose": "選擇瀏覽器",
+  "browser.loginGuideDismiss": "不再提示",
   "browser.importData": "匯入瀏覽器資料",
   "browser.importCookies": "匯入 Cookies…",
   "browser.profile": "設定檔",

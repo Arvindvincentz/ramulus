@@ -300,6 +300,7 @@ describe("BrowserView end-to-end interactions", () => {
     expect(await screen.findByRole("button", { name: /127\.0\.0\.1:5173/ }, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByRole("button", { name: /127\.0\.0\.1:5173/ }).textContent).toContain("Ramulus Workbench");
     expect(screen.getByRole("button", { name: "导入浏览器数据" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "选择浏览器" })).toBeNull();
 
     // Navigate via clicking the workspace server row
     fireEvent.click(screen.getByRole("button", { name: /127\.0\.0\.1:5173/ }));
@@ -359,7 +360,7 @@ describe("BrowserView end-to-end interactions", () => {
     client.dispose();
   });
 
-  it("supports 1-click local browser import when desktop browser discovery is available", async () => {
+  async function openLocalImportStartPage() {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     const importFromLocalBrowser = vi.fn(async () => ({
@@ -371,6 +372,7 @@ describe("BrowserView end-to-end interactions", () => {
     }));
     const adapter: WorkbenchBrowserAdapter = {
       ...makeMockAdapter(),
+      nativeWebview: true,
       detectLocalBrowsers: vi.fn(async () => [
         {
           id: "chrome" as const,
@@ -412,7 +414,79 @@ describe("BrowserView end-to-end interactions", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^浏览器\s+(?:⌥⌘\/|Ctrl\+Alt\+\/)/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "导入浏览器数据" }, { timeout: 5000 }));
+    const choose = await screen.findByRole("button", { name: "选择浏览器" }, { timeout: 5000 });
+    expect(adapter.detectLocalBrowsers).not.toHaveBeenCalled();
+    return { client, store, choose, adapter, importFromLocalBrowser };
+  }
+
+  it("keeps the guide after cancellation or invalid input and retires it on a scoped import", async () => {
+    const { client, store, choose, importFromLocalBrowser } = await openLocalImportStartPage();
+    try {
+      fireEvent.click(choose);
+      fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: "选择浏览器" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      fireEvent.click(await dialog.findByRole("radio", { name: /Arc/ }));
+      fireEvent.click(dialog.getByRole("radio", { name: /Google Chrome/ }));
+      expect(dialog.getByRole("switch", { name: "书签" }).getAttribute("aria-checked")).toBe("false");
+      const input = dialog.getByRole("textbox", { name: "指定域名" });
+      const submit = dialog.getByRole("button", { name: "从 Google Chrome 导入" });
+      fireEvent.click(submit);
+      expect(importFromLocalBrowser).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(input);
+      expect(input.getAttribute("aria-describedby")).toBe(dialog.getByRole("alert").id);
+      fireEvent.change(input, { target: { value: "example.test" } });
+      expect(dialog.queryByRole("alert")).toBeNull();
+      fireEvent.click(submit);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(importFromLocalBrowser).toHaveBeenCalledWith({
+        browserId: "chrome",
+        sourceProfileId: "Default",
+        targetProfileId: "default",
+        importCookies: true,
+        importBookmarks: false,
+        domains: ["example.test"],
+      });
+      expect(screen.queryByRole("button", { name: "选择浏览器" })).toBeNull();
+      expect(screen.getByRole("button", { name: "导入浏览器数据" })).toBeTruthy();
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps the guide available when the browser has no matching cookies", async () => {
+    const { client, store, choose, importFromLocalBrowser } = await openLocalImportStartPage();
+    try {
+      importFromLocalBrowser.mockResolvedValueOnce({
+        cookiesImported: 0,
+        cookiesSkipped: 0,
+        bookmarks: [],
+        warnings: [],
+        error: null,
+      });
+      fireEvent.click(choose);
+      const dialog = within(await screen.findByRole("dialog"));
+      const input = await dialog.findByRole("textbox", { name: "指定域名" });
+      fireEvent.change(input, { target: { value: "example.test" } });
+      fireEvent.click(dialog.getByRole("button", { name: "从 Google Chrome 导入" }));
+      expect((await dialog.findByRole("alert")).textContent).toContain("没有可导入的有效数据");
+      fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.getByRole("button", { name: "选择浏览器" })).toBeTruthy();
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps general import and its original defaults available after dismissing the guide", async () => {
+    const { client, store, adapter, importFromLocalBrowser } = await openLocalImportStartPage();
+    fireEvent.click(screen.getByRole("button", { name: "不再提示" }));
+    expect(adapter.detectLocalBrowsers).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "选择浏览器" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "导入浏览器数据" }));
 
     // Auto-detected browsers & profiles appear as guided option cards
     const importDlg = screen.getByRole("dialog");

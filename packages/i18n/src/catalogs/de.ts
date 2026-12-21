@@ -942,6 +942,11 @@ export const de: Record<keyof typeof zhCN, string> = {
   "browser.suggested": "Vorschläge",
   "browser.suggestedEmpty": "Besuchte Seiten oder importierte Lesezeichen erscheinen hier.",
   "browser.dismissSuggested": "{title} aus Vorschlägen entfernen",
+  "browser.loginGuideTitle": "Anmeldungen aus einem anderen Browser übernehmen",
+  "browser.loginGuideBody":
+    "Wähle einen Browser auf diesem Computer und gib die Domains an, deren Cookies du importieren möchtest. Agenten mit demselben Profil können diese Websites auch über dein Konto nutzen.",
+  "browser.loginGuideChoose": "Browser wählen",
+  "browser.loginGuideDismiss": "Nicht mehr anzeigen",
   "browser.importData": "Browserdaten importieren",
   "browser.importCookies": "Cookies importieren…",
   "browser.profile": "Profil",

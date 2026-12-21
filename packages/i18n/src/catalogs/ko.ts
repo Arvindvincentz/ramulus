@@ -925,6 +925,11 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "browser.suggested": "추천",
   "browser.suggestedEmpty": "방문한 페이지나 가져온 북마크가 여기에 표시됩니다.",
   "browser.dismissSuggested": "추천에서 {title} 제거",
+  "browser.loginGuideTitle": "다른 브라우저의 로그인 상태 유지하기",
+  "browser.loginGuideBody":
+    "이 컴퓨터의 브라우저를 선택하고 쿠키를 가져올 사이트의 도메인을 입력하세요. 같은 프로필을 사용하는 Agent도 내 계정으로 해당 사이트에 접근할 수 있습니다.",
+  "browser.loginGuideChoose": "브라우저 선택",
+  "browser.loginGuideDismiss": "다시 표시하지 않기",
   "browser.importData": "브라우저 데이터 가져오기",
   "browser.importCookies": "쿠키 가져오기…",
   "browser.profile": "Profile",
