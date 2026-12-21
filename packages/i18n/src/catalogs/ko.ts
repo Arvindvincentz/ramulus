@@ -3195,6 +3195,18 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "library.add.instruction": "지침 추가",
   "library.add.skill": "Skill 추가",
   "library.add.mcp": "서버 추가",
+  "library.author.create": "Agent로 만들기",
+  "library.author.profile": "이 역할은 어떤 일을 하나요?",
+  "library.author.suite": "팀은 어떻게 협업하나요?",
+  "library.author.skill": "다시 사용할 작업 흐름은 무엇인가요?",
+  "library.author.profileExample": "예를 들어 접근성과 모바일 레이아웃을 점검하는 읽기 전용 프런트엔드 검토자.",
+  "library.author.suiteExample":
+    "예를 들어 한 명은 계획하고 다른 한 명은 구현하며 독립적인 검토자가 결과를 검증합니다.",
+  "library.author.skillExample": "이번 주 커밋을 바탕으로 위험과 다음 주 계획을 담은 주간 보고서를 만듭니다.",
+  "library.author.hint": "Agent가 선택한 작업 공간에서 새 대화를 열고 결과를 라이브러리에 저장합니다.",
+  "library.author.readOnly": "읽기 전용 모드에서는 라이브러리에 저장할 수 없습니다. 권한 모드를 변경하세요.",
+  "library.author.request":
+    "ramulus-library를 사용해 이 호스트의 라이브러리에 다음 요청에 맞는 {kind} 항목 하나를 만들어 주세요.\n\n{request}\n\n바로 저장하고 확인한 다음 어디서 찾을 수 있는지 알려 주세요. 이 항목만 만들고 할당이나 실행은 하지 마세요. 프로젝트 파일도 변경하지 마세요.",
   "library.add.profile": "Profile 추가",
   "library.add.suite": "Suite 추가",
   "library.start.instruction": "지침을 작성한 다음 이를 전달받을 Agent를 선택하세요.",

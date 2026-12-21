@@ -3259,6 +3259,21 @@ export const es: Record<keyof typeof zhCN, string> = {
   "library.add.instruction": "Añadir instrucción",
   "library.add.skill": "Añadir Skill",
   "library.add.mcp": "Añadir servidor",
+  "library.author.create": "Crear con agente",
+  "library.author.profile": "¿Qué debe hacer este rol?",
+  "library.author.suite": "¿Cómo debe colaborar el equipo?",
+  "library.author.skill": "¿Qué flujo de trabajo quieres reutilizar?",
+  "library.author.profileExample":
+    "Un revisor de frontend de solo lectura que compruebe la accesibilidad y el diseño móvil.",
+  "library.author.suiteExample":
+    "Una persona planifica, otra implementa y un revisor independiente verifica el resultado.",
+  "library.author.skillExample":
+    "Crea un informe de los commits semanales con los riesgos y el plan para la próxima semana.",
+  "library.author.hint":
+    "El agente abrirá un chat en este espacio de trabajo y guardará el resultado en la biblioteca.",
+  "library.author.readOnly": "El modo de solo lectura no permite guardar en la biblioteca. Cambia los permisos.",
+  "library.author.request":
+    "Usa ramulus-library para crear un elemento de tipo {kind} en la biblioteca de este host según esta solicitud.\n\n{request}\n\nGuárdalo directamente, verifica el resultado e indica dónde encontrarlo. Crea solo este elemento, sin asignarlo ni ejecutarlo. No modifiques los archivos del proyecto.",
   "library.add.profile": "Añadir Profile",
   "library.add.suite": "Añadir Suite",
   "library.start.instruction": "Escribe una instrucción y luego elige qué agentes la reciben.",

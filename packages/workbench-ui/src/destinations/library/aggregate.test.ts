@@ -87,6 +87,79 @@ describe("aggregateNativeInventory", () => {
     expect(first.aliases).toEqual(["context7-docs"]);
   });
 
+  it("keeps same-name MCP servers separate when their endpoints differ", () => {
+    const raw: NativeInventoryItem[] = [
+      {
+        executor: "claude",
+        kind: "mcp",
+        name: "docs",
+        path: "claude.json",
+        summary: "https://one.example/mcp",
+        managedByRamulus: false,
+        libraryEntryId: null,
+      },
+      {
+        executor: "codex",
+        kind: "mcp",
+        name: "docs",
+        path: "codex.toml",
+        summary: "https://two.example/mcp",
+        managedByRamulus: false,
+        libraryEntryId: null,
+      },
+    ];
+    expect(aggregateNativeInventory(raw)).toHaveLength(2);
+    expect(aggregateNativeInventory([raw[0]!, { ...raw[1]!, summary: "https://one.example/MCP" }])).toHaveLength(2);
+  });
+
+  it("aggregates same-content instructions and profiles across Agents", () => {
+    const raw: NativeInventoryItem[] = [
+      {
+        executor: "claude",
+        kind: "instruction",
+        name: "claude-instructions",
+        path: "CLAUDE.md",
+        summary: "Shared rules",
+        managedByRamulus: false,
+        libraryEntryId: null,
+        meta: { fingerprint: "sha256:same" },
+      },
+      {
+        executor: "codex",
+        kind: "instruction",
+        name: "codex-instructions",
+        path: "AGENTS.md",
+        summary: "Shared rules",
+        managedByRamulus: false,
+        libraryEntryId: null,
+        meta: { fingerprint: "sha256:same" },
+      },
+      {
+        executor: "claude",
+        kind: "profile",
+        name: "reviewer",
+        path: "reviewer.md",
+        summary: "Review role",
+        managedByRamulus: false,
+        libraryEntryId: null,
+        meta: { fingerprint: "sha256:profile" },
+      },
+      {
+        executor: "codex",
+        kind: "profile",
+        name: "reviewer",
+        path: "reviewer.toml",
+        summary: "Review role",
+        managedByRamulus: false,
+        libraryEntryId: null,
+        meta: { fingerprint: "sha256:profile" },
+      },
+    ];
+    const grouped = aggregateNativeInventory(raw);
+    expect(grouped.find((g) => g.kind === "instruction")?.sources).toEqual(["claude", "codex"]);
+    expect(grouped.find((g) => g.kind === "profile")?.sources).toEqual(["claude", "codex"]);
+  });
+
   it("aggregates identical hooks by event and summary while keeping per-agent instructions distinct", () => {
     const raw: NativeInventoryItem[] = [
       {

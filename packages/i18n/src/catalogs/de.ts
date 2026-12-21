@@ -3273,6 +3273,21 @@ export const de: Record<keyof typeof zhCN, string> = {
   "library.add.instruction": "Anweisung hinzufügen",
   "library.add.skill": "Skill hinzufügen",
   "library.add.mcp": "Server hinzufügen",
+  "library.author.create": "Mit Agent erstellen",
+  "library.author.profile": "Was soll diese Rolle übernehmen?",
+  "library.author.suite": "Wie soll das Team zusammenarbeiten?",
+  "library.author.skill": "Welchen Ablauf möchtest du wiederverwenden?",
+  "library.author.profileExample":
+    "Ein Frontend-Prüfer mit Lesezugriff, der Barrierefreiheit und mobile Layouts prüft.",
+  "library.author.suiteExample": "Eine Person plant, eine setzt um und eine dritte prüft das Ergebnis unabhängig.",
+  "library.author.skillExample":
+    "Aus den Commits einen Wochenbericht mit Risiken und Plänen für nächste Woche erstellen.",
+  "library.author.hint":
+    "Der Agent öffnet einen neuen Chat in diesem Arbeitsbereich und speichert das Ergebnis in der Bibliothek.",
+  "library.author.readOnly":
+    "Im Lesemodus kann der Agent nichts in der Bibliothek speichern. Ändere den Berechtigungsmodus.",
+  "library.author.request":
+    "Erstelle mit ramulus-library in der Bibliothek dieses Hosts einen Eintrag vom Typ {kind} für diese Anfrage.\n\n{request}\n\nSpeichere ihn direkt, prüfe das Ergebnis und sag mir, wo ich ihn finde. Erstelle nur diesen Eintrag, ohne ihn zuzuweisen oder auszuführen. Lass die Projektdateien unverändert.",
   "library.add.profile": "Profile hinzufügen",
   "library.add.suite": "Suite hinzufügen",
   "library.start.instruction": "Schreibe eine Anweisung und wähle aus, welche Agents sie erhalten.",

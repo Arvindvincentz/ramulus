@@ -194,7 +194,7 @@ describe("bring-in shared orchestration helpers", () => {
   });
 });
 
-it("surfaces same-name local skill variants separately and never hands them over or imports them in bulk", () => {
+it("aggregates identical same-name variants while keeping divergent variants safe", () => {
   const native: NativeInventoryItem = {
     kind: "skill",
     name: "review",
@@ -204,17 +204,34 @@ it("surfaces same-name local skill variants separately and never hands them over
     homeOriginEligible: true,
     managedByRamulus: false,
     libraryEntryId: "existing",
-    meta: { skillVariant: "library", skillChanges: "SKILL.md" },
+    meta: { skillVariant: "library", skillChangeCount: "1", skillChanges: "SKILL.md", fingerprint: "copy-a" },
   };
   const groups = filterUnmanagedNativeItems(
     [
       native,
       { ...native, executor: "claude", path: "claude/skills/review" },
+      {
+        ...native,
+        executor: "gemini",
+        path: "gemini/skills/review",
+        meta: { ...native.meta, fingerprint: "copy-b" },
+      },
       { ...native, managedByRamulus: true, executor: "shared-agents" },
     ],
     [],
   );
   expect(groups).toHaveLength(2);
+  expect(groups.find((g) => g.occurrences.length === 2)?.sources).toEqual(["claude", "codex"]);
+  const legacy = { skillVariant: "library", skillChangeCount: "1", skillChanges: "SKILL.md" };
+  expect(
+    filterUnmanagedNativeItems(
+      [
+        { ...native, meta: legacy },
+        { ...native, executor: "claude", path: "claude/skills/review", meta: legacy },
+      ],
+      [],
+    ),
+  ).toHaveLength(2);
   expect(groups.every((g) => !g.canHandOver)).toBe(true);
   expect(
     partitionBringInGroups(groups, { libraryNativeHandOver: vi.fn(), libraryNativeImport: vi.fn() }).actionableCount,

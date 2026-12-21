@@ -3279,6 +3279,19 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.add.instruction": "Добавить инструкцию",
   "library.add.skill": "Добавить Skill",
   "library.add.mcp": "Добавить сервер",
+  "library.author.create": "Создать с агентом",
+  "library.author.profile": "Что поручить этой роли?",
+  "library.author.suite": "Как распределить работу в команде?",
+  "library.author.skill": "Какой процесс вы хотите повторять?",
+  "library.author.profileExample":
+    "Рецензент с доступом только для чтения, который проверяет доступность и мобильную вёрстку.",
+  "library.author.suiteExample":
+    "Один участник планирует, другой реализует, независимый рецензент проверяет результат.",
+  "library.author.skillExample": "Составлять отчёт по коммитам за неделю с рисками и планами на следующую неделю.",
+  "library.author.hint": "Агент откроет новый чат в этой рабочей области и сохранит результат в библиотеке.",
+  "library.author.readOnly": "В режиме чтения нельзя сохранять данные в библиотеке. Смените режим разрешений.",
+  "library.author.request":
+    "С помощью ramulus-library создай в библиотеке этого хоста один элемент типа {kind} по следующему запросу.\n\n{request}\n\nСразу сохрани его, проверь результат и сообщи, где его найти. Создай только этот элемент. Не назначай и не запускай его, не меняй файлы проекта.",
   "library.add.profile": "Добавить Profile",
   "library.add.suite": "Добавить Suite",
   "library.start.instruction": "Напишите инструкцию, затем выберите, какие Агенты её получат.",

@@ -38,6 +38,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { composerOf, useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
+import { deferredSurface } from "../ui/lazy-chunk.tsx";
 import { type MenuItem, useOverlays } from "../ui/overlays.tsx";
 import { useLongPress } from "../ui/use-long-press.ts";
 import { WizardToggleList, WizardToggleRow } from "../ui/Wizard.tsx";
@@ -46,6 +47,7 @@ import { Section, StaticRow } from "./common.tsx";
 import { AgentAssignments, AgentFilterButton, FilteredTarget, matchesAgent } from "./library/AgentAssignments.tsx";
 import { aggregateNativeInventory } from "./library/aggregate.ts";
 import { BulkReview, BulkSelection, SelectGroup } from "./library/BulkSelection.tsx";
+import { ByAgentView } from "./library/ByAgentView.tsx";
 import { useUnmanagedNativeSummary } from "./library/bring-in.ts";
 import { type AssignmentAction, groupedRows, portableLibraryItem, selectRange } from "./library/bulk.ts";
 import { CapabilityRoutingPage } from "./library/CapabilityRoutingPage.tsx";
@@ -98,6 +100,7 @@ import {
   useLibraryScope,
   useLibrarySection,
   useLibrarySettings,
+  useLibraryViewMode,
   useRawLibrarySectionId,
   useTargetExecutors,
 } from "./library/shared.tsx";
@@ -105,6 +108,8 @@ import { GroupTargets, useLibraryEntries, useLibraryOwner, useTargetCatalog } fr
 import { rawLibraryId, targetEligibility } from "./library/target-catalog.ts";
 import { hookEventLabel } from "./library-hooks.tsx";
 import { useActiveStrip } from "./use-active-strip.ts";
+
+const AuthorWithAgent = deferredSurface(() => import("./library/AuthorWithAgent.tsx"));
 
 function formatSectionCountTip(
   detail: LibrarySectionCountDetail | null | undefined,
@@ -771,6 +776,7 @@ const ResourcePage = memo(function ResourcePage({
   const workspaces = useHostTree((state) => state.workspaces);
   const settings = useLibrarySettings();
   const scope = useLibraryScope();
+  const [viewMode, setViewMode] = useLibraryViewMode();
   const all = useLibraryEntries(scope.scopeWorkspaceId);
   const { owner, primary } = useLibraryOwner(scope.scopeWorkspaceId);
   const requestedAgent = useUi((state) => state.filter["library:agentFilter"] ?? "");
@@ -1777,6 +1783,7 @@ const ResourcePage = memo(function ResourcePage({
   };
 
   const isGalleryKind = kind === "suite" || kind === "profile";
+  const byAgent = viewMode === "agent" && !isGalleryKind && !selectMode;
   const headerPrimaryCount = focused
     ? shown.length
     : isGalleryKind
@@ -1870,6 +1877,22 @@ const ResourcePage = memo(function ResourcePage({
                 <span>{t("library.section.market")}</span>
               </button>
             ) : null}
+            {kind === "skill" || kind === "profile" || kind === "suite" ? (
+              <button
+                type="button"
+                className="btn sm lib-author-trigger"
+                aria-haspopup="dialog"
+                onClick={() =>
+                  overlays.dialog((close) => <AuthorWithAgent kind={kind} close={close} />, {
+                    title: t("library.author.create"),
+                    cls: "wiz",
+                  })
+                }
+              >
+                <Icon name="sparkles" cls="xs" />
+                {t("library.author.create")}
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn primary lib-add-item"
@@ -1911,7 +1934,7 @@ const ResourcePage = memo(function ResourcePage({
         onToggleSearchAll={() => setSearchAll((v) => !v)}
         showScope={supportsAssignment}
         agentControls={
-          supportsAssignment ? (
+          !byAgent && supportsAssignment ? (
             <>
               <AgentFilterButton
                 catalog={targetCatalog}
@@ -1951,7 +1974,10 @@ const ResourcePage = memo(function ResourcePage({
           ) : null
         }
         nativeStatus={nativeStatus}
-        unmanagedCount={kind === "suite" || focused || !scope.isGlobal ? 0 : unmanagedSummary.totalActionable}
+        showViewSwitch={supportsAssignment && !isGalleryKind && !selectMode}
+        unmanagedCount={
+          !byAgent && kind !== "suite" && !focused && scope.isGlobal ? unmanagedSummary.totalActionable : 0
+        }
         onOpenBringIn={kind === "suite" ? undefined : () => onOpenNativeSync("inventory")}
         onOpenNativeSync={supportsAssignment ? () => onOpenNativeSync("sync") : undefined}
         onOpenBackups={kind === "suite" ? undefined : () => onOpenNativeSync("conflicts")}
@@ -1959,7 +1985,7 @@ const ResourcePage = memo(function ResourcePage({
         onImportBundle={() => bundleInputRef.current?.click()}
         selectMode={selectMode}
         onToggleSelectMode={
-          shown.length > 0 || selectMode
+          !byAgent && (shown.length > 0 || selectMode)
             ? () => {
                 setSelectMode(!selectMode);
                 resetSelection(new Set());
@@ -1969,7 +1995,7 @@ const ResourcePage = memo(function ResourcePage({
         extraMenuItems={extraMenuItems}
       />
 
-      {focused ? (
+      {focused && !byAgent ? (
         <div className="lib-ac-context">
           <button
             type="button"
@@ -2159,7 +2185,15 @@ const ResourcePage = memo(function ResourcePage({
           }}
         />
       ) : null}
-      {gallery && kind === "suite" ? (
+      {byAgent ? (
+        <ByAgentView
+          nativeStatus={nativeStatus}
+          query={query}
+          onEditEntry={(entry) => openEditor(entry)}
+          onSwitchToItems={() => setViewMode("item")}
+          onChanged={onRefreshNative}
+        />
+      ) : gallery && kind === "suite" ? (
         <>
           <LibraryError mutation={mutation} />
           <SuiteGallery
@@ -2198,6 +2232,7 @@ const ResourcePage = memo(function ResourcePage({
           {!selectMode ? discovery : null}
           {!selectMode && !search ? (
             <ProjectSyncSection
+              globalContext={scope.isGlobal}
               filterKind="profile"
               focusWorkspaceId={scope.scopeWorkspaceId}
               onChanged={onRefreshNative}
@@ -2215,10 +2250,6 @@ const ResourcePage = memo(function ResourcePage({
           ) : null}
 
           <LibraryError mutation={mutation} />
-
-          {kind === "skill" && !focused && !selectMode ? (
-            <BuiltinSkillsSection catalog={builtinCatalog} onOpenNativeSync={onOpenNativeSync} />
-          ) : null}
 
           {checks.round ? (
             <CheckSummary
@@ -2432,10 +2463,15 @@ const ResourcePage = memo(function ResourcePage({
             </section>
           ) : null}
 
+          {kind === "skill" && !focused && !selectMode ? (
+            <BuiltinSkillsSection catalog={builtinCatalog} onOpenNativeSync={onOpenNativeSync} />
+          ) : null}
+
           {!search &&
           !selectMode &&
           (kind === "skill" || kind === "mcp" || kind === "hook" || kind === "instruction" || kind === "profile") ? (
             <ProjectSyncSection
+              globalContext={scope.isGlobal}
               focusWorkspaceId={scope.scopeWorkspaceId}
               filterKind={kind}
               agentId={focused?.id}

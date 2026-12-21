@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { estimateTokens } from "@ramulus/core";
+import { estimateTokens, LibraryResource } from "@ramulus/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveBuiltinsDir } from "./builtins-dir.ts";
 import { parseFrontmatter, renderFrontmatter } from "./frontmatter.ts";
@@ -52,6 +52,23 @@ afterEach(() => {
 });
 
 describe("@ramulus/profile built-in catalog", () => {
+  it("ships runnable Library creation examples for the three authoring entry points", () => {
+    const guide =
+      new ProfileCatalog(resolveBuiltinsDir({ env: {} })).getSkill("ramulus-library")?.references["create.md"] ?? "";
+    const examples = Array.from(guide.matchAll(/```json\n([\s\S]*?)\n```/g), ([, json]) =>
+      LibraryResource.parse(JSON.parse(json ?? "")),
+    );
+    expect(examples.map((e) => e.kind).sort()).toEqual(["profile", "skill", "suite"]);
+    const suite = examples.find((e) => e.kind === "suite")!;
+    const names = new Set(suite.profiles.map((p) => p.name));
+    expect(names.size).toBe(suite.profiles.length);
+    expect(names.has(suite.orchestration.entryProfile)).toBe(true);
+    for (const rule of suite.orchestration.delegationRules) {
+      expect(names.has(rule.fromProfile)).toBe(true);
+      for (const target of rule.toProfiles) expect(names.has(target)).toBe(true);
+    }
+  });
+
   it("loads and validates all 17 built-in Skills, 13 standalone built-in Profiles, and 7 paradigm built-in Suites from unified builtins/", () => {
     const catalog = new ProfileCatalog();
     const skills = catalog.listSkills();
