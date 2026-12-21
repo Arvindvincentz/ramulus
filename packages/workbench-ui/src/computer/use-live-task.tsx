@@ -17,7 +17,7 @@ import { Icon } from "../icons.tsx";
 import { useHostPermissionPrefs } from "../model/host-permission-settings.ts";
 import type { ComputerLiveCapsuleSubmission } from "../platform.ts";
 import { useShell } from "../shell/context.ts";
-import { resolvePreferredModelConfig } from "../state/composer-memory.ts";
+import { resolveInitialExecutor, resolvePreferredModelConfig } from "../state/composer-memory.ts";
 import { resolvePermission } from "../state/permissions.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { openAgentPicker } from "../workbench/AgentPicker.tsx";
@@ -85,8 +85,12 @@ export function useLiveTask({
   const draft = useComputerDestStore((s) => (id ? s.liveDrafts[id] : undefined));
   const template = draft && draft.workspaceId === workspaceId ? draft : null;
   const [picked, setPicked] = useState<string | null>(null);
+  const manualSelection = useRef(false);
   useLayoutEffect(() => {
-    if (id) setPicked(null);
+    if (id) {
+      setPicked(null);
+      manualSelection.current = false;
+    }
   }, [id]);
   const [accepted, setAccepted] = useState<{
     agentId: string;
@@ -132,17 +136,17 @@ export function useLiveTask({
   const retry = useRef<Instruction | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const agents = useHostTree((s) => (standard ? s.agents : null));
+  const executorCatalog = useHostTree((s) =>
+    standard && workspaceId ? (api.host.executorsForWorkspace?.(workspaceId) ?? s.executors) : null,
+  );
   const bound = session?.agentId ?? accepted?.agentId;
   const selected = standard ? (bound ?? picked) : null;
   const agent = agents?.find(
     (a) => a.id === selected && a.workspaceId === workspaceId && !a.archived && !a.nativeSubagent,
   );
   const executor = agent?.executor ?? (!selected ? template?.executor : undefined);
-  const executorInfo = useHostTree((s) =>
-    standard && workspaceId && executor
-      ? (api.host.executorsForWorkspace?.(workspaceId) ?? s.executors).find((item) => item.id === executor)
-      : undefined,
-  );
+  const executorInfo =
+    standard && workspaceId && executor ? executorCatalog?.find((item) => item.id === executor) : undefined;
   const unavailable = Boolean(executor && (!executorInfo || executorInfo.capabilities.imageInput !== true));
   const missing = !!selected && !agent;
   const model = standard
@@ -153,6 +157,45 @@ export function useLiveTask({
   const recipientReady = Boolean(
     (agent || (!selected && template)) && liveModelSelected(executorInfo, agent ? agent.model : template?.model),
   );
+
+  // A new Live session should be usable immediately. The old path waited for
+  // the operator to open the picker before it created the agent.create draft,
+  // which left Start Live disabled and made a temporarily stuck picker fatal.
+  // Seed the same default executor/model/permission that New Agent uses. This
+  // remains a draft until the first Live instruction, so opening Live never
+  // creates an empty Agent or overwrites a deliberate selection.
+  useEffect(() => {
+    if (manualSelection.current || !setup || !enabled || !id || !workspaceId || bound || picked || template) return;
+    if (useComputerDestStore.getState().liveDrafts[id]) return;
+    const candidates = (executorCatalog ?? []).filter(
+      (e) => e.capabilities.imageInput === true && (e.readiness.status === "ready" || e.readiness.status === "partial"),
+    );
+    if (candidates.length === 0) return;
+    const prefs = api.ui.getState().prefs.composer;
+    const resolved = resolveInitialExecutor({ prefs, executors: candidates, workspaceId });
+    const exec = resolved.executor;
+    if (!exec) return;
+    const { model, effort, fast } = resolvePreferredModelConfig({ prefs, exec, workspaceId });
+    const permissionMode = resolvePermission({
+      prefs: permissionPrefs,
+      surface: "workbench",
+      workspaceId: unscopeIdentifier(workspaceId),
+      executor: exec,
+    }).effective;
+    useComputerDestStore.getState().setLiveDraft(id, {
+      workspaceId,
+      executor: exec.id,
+      model,
+      effort,
+      fast,
+      permissionMode,
+      text: "",
+      mentions: [],
+      parentId: null,
+      guidanceScenario: "computer_live",
+    });
+  }, [api, bound, enabled, executorCatalog, id, permissionPrefs, picked, setup, template, workspaceId]);
+
   const [directFor, setDirectFor] = useState<string | null>(null);
   useEffect(() => {
     if (!setup || !enabled || !id || recipientReady || !allowDirect) return;
@@ -504,7 +547,7 @@ export function useLiveTask({
 
   function selectAgent(anchor: HTMLElement) {
     if (!workspaceId || !id || !currentRun()) return;
-    const available = (api.host.executorsForWorkspace?.(workspaceId) ?? api.host.getState().executors).filter(
+    const available = (executorCatalog ?? api.host.getState().executors).filter(
       (e) => e.capabilities.imageInput === true,
     );
     const choices = (agents ?? []).filter(
@@ -513,6 +556,7 @@ export function useLiveTask({
     );
     function select(selection: { agentId: string } | { liveDraft: CommandInput<"agent.create"> }) {
       if (!currentRun() || !id || !workspaceId) return;
+      manualSelection.current = true;
       voiceChain.current = null;
       if (bound) {
         // Rebinding a shared task requires fresh consent. Cancellation leaves the original intact.
