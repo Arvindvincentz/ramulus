@@ -3280,6 +3280,22 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "library.add.instruction": "Ajouter une instruction",
   "library.add.skill": "Ajouter un Skill",
   "library.add.mcp": "Ajouter un serveur",
+  "library.author.create": "Créer avec un agent",
+  "library.author.profile": "Quel est le rôle de cet agent ?",
+  "library.author.suite": "Comment répartir le travail ?",
+  "library.author.skill": "Quel processus souhaitez-vous réutiliser ?",
+  "library.author.profileExample":
+    "Une relecture du frontend en lecture seule pour vérifier l’accessibilité et la mise en page mobile.",
+  "library.author.suiteExample":
+    "Une personne planifie, une autre réalise et une troisième vérifie le résultat de façon indépendante.",
+  "library.author.skillExample":
+    "Résumer les commits de la semaine en signalant les risques et les projets de la semaine prochaine.",
+  "library.author.hint":
+    "L’agent ouvrira une discussion dans cet espace de travail et enregistrera le résultat dans la bibliothèque.",
+  "library.author.readOnly":
+    "Le mode lecture seule empêche l’enregistrement dans la bibliothèque. Changez de mode d’autorisation.",
+  "library.author.request":
+    "Utilise ramulus-library pour créer un élément de type {kind} dans la bibliothèque de cet hôte selon cette demande.\n\n{request}\n\nEnregistre-le directement, vérifie le résultat et indique où le trouver. Crée uniquement cet élément, sans l’attribuer ni l’exécuter. Ne modifie pas les fichiers du projet.",
   "library.add.profile": "Ajouter un Profile",
   "library.add.suite": "Ajouter une Suite",
   "library.start.instruction": "Rédigez une instruction, puis choisissez quels Agents la reçoivent.",

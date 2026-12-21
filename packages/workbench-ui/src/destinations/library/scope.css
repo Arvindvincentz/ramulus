@@ -197,3 +197,52 @@
     overflow-wrap: anywhere;
   }
 }
+
+.lib-author .wiz-h {
+  margin-bottom: 0;
+}
+.lib-author fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.lib-author textarea.input {
+  resize: vertical;
+  min-height: 88px;
+  max-height: 38dvh;
+  font-size: max(var(--text-nav), var(--ios-input-min, 0px));
+  line-height: 1.5;
+}
+.lib-author-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.lib-author-controls > .chip,
+.lib-author-controls > .lib-scope-trigger {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--control-fill);
+  border: 1px solid var(--hairline);
+  min-height: 34px;
+}
+.lib-author-controls > .perm-chip {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--radius-round);
+}
+@media (pointer: coarse), (hover: none) {
+  .lib-author-controls > :is(.chip, .lib-scope-trigger, .btn),
+  .library-page .lib-author-trigger {
+    height: auto;
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

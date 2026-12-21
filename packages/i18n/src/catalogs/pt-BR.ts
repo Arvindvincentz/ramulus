@@ -3249,6 +3249,20 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "library.add.instruction": "Adicionar instrução",
   "library.add.skill": "Adicionar Skill",
   "library.add.mcp": "Adicionar servidor",
+  "library.author.create": "Criar com agente",
+  "library.author.profile": "O que essa função deve fazer?",
+  "library.author.suite": "Como a equipe deve colaborar?",
+  "library.author.skill": "Qual fluxo de trabalho você quer reutilizar?",
+  "library.author.profileExample":
+    "Um revisor de frontend com acesso de leitura para verificar a acessibilidade e o layout móvel.",
+  "library.author.suiteExample":
+    "Uma pessoa planeja, outra desenvolve e uma terceira verifica o resultado de forma independente.",
+  "library.author.skillExample":
+    "Gerar um relatório dos commits da semana com os riscos e os planos para a próxima semana.",
+  "library.author.hint": "O agente abrirá um chat neste espaço de trabalho e salvará o resultado na biblioteca.",
+  "library.author.readOnly": "O modo somente leitura não permite salvar na biblioteca. Altere o modo de permissão.",
+  "library.author.request":
+    "Use ramulus-library para criar um item do tipo {kind} na biblioteca deste host conforme o pedido a seguir.\n\n{request}\n\nSalve diretamente, verifique o resultado e diga onde encontrá-lo. Crie apenas este item, sem atribuir nem executar. Não altere os arquivos do projeto.",
   "library.add.profile": "Adicionar Profile",
   "library.add.suite": "Adicionar Suite",
   "library.start.instruction": "Escreva uma instrução e depois escolha quais Agentes a receberão.",

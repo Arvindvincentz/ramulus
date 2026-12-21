@@ -3,6 +3,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LibraryEntry, NativeInventoryItem } from "@ramulus/core";
 import { shouldIgnoreSkillInstallEntry } from "../skill-store.ts";
+import { sha256Hex } from "./markers.ts";
 
 /** Compare only potential collisions. Keep contents (including scripts) out of the inventory.
  * Don't follow links inside a package or claim uninspectable trees match. */
@@ -87,6 +88,11 @@ export function markNativeSkillVariants(
       item.meta = {
         ...item.meta,
         skillVariant: library ? "library" : "native",
+        // The change list below is truncated and says nothing about the contents.
+        // Reuse the complete file digests, independent of directory traversal order.
+        ...(copy
+          ? { fingerprint: sha256Hex(JSON.stringify([...copy.keys()].sort().map((path) => [path, copy.get(path)]))) }
+          : {}),
         ...(!library ? { skillReference: other?.item.path ?? primary.path } : {}),
         ...(imported ? { skillImportedAs: imported.resource.name } : {}),
         ...(differences === null

@@ -3225,6 +3225,18 @@ export const en: Record<keyof typeof zhCN, string> = {
   "library.add.instruction": "Add instruction",
   "library.add.skill": "Add Skill",
   "library.add.mcp": "Add server",
+  "library.author.create": "Create with Agent",
+  "library.author.profile": "What should this role do?",
+  "library.author.suite": "How should the team work together?",
+  "library.author.skill": "Which workflow do you want to reuse?",
+  "library.author.profileExample": "A read-only frontend reviewer who checks accessibility and mobile layouts.",
+  "library.author.suiteExample":
+    "One person plans the work, another builds it, and an independent reviewer verifies the result.",
+  "library.author.skillExample": "Turn this week’s commits into a report with risks and plans for next week.",
+  "library.author.hint": "Your Agent will open a new chat in this workspace and save the result in Library.",
+  "library.author.readOnly": "Read-only mode cannot save to Library. Choose a different permission mode.",
+  "library.author.request":
+    "Use ramulus-library to create one {kind} in this Host’s Library for the following request.\n\n{request}\n\nSave it directly, verify the result and tell me where to find it. Create only this entry. Leave it unassigned, do not run it and leave project files unchanged.",
   "library.add.profile": "Add Profile",
   "library.add.suite": "Add Suite",
   "library.start.instruction": "Write an instruction, then choose which Agents receive it.",
