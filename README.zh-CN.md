@@ -1,58 +1,105 @@
 # Ramulus
 
-[English](README.md) · [官网](https://ramulus.dev/zh-CN/) · [文档](https://ramulus.dev/zh-CN/docs/) · [打开 ramulus.app](https://ramulus.app) · [云服务](https://ramulus.dev/zh-CN/cloud/) · [架构](ARCHITECTURE.zh-CN.md) · [设计](DESIGN.zh-CN.md)
+[English](README.md) · [官网](https://ramulus.dev/zh-CN/) · [文档](https://ramulus.dev/zh-CN/docs/) · [在线演示](https://ramulus.app/?demo=1) · [下载](https://ramulus.dev/zh-CN/download/) · [开始使用](#开始使用)
 
-**不同的 Agent，不同的设备，同一个工作台。**
+Ramulus 是一个本地优先、完全开源的编程工作台，用于管理工作区和编排多个编程 Agent。
 
-在电脑上发起任务，用平板审阅改动，再从手机上批准下一步。Ramulus 是本地优先的工作台，支持 Codex、Claude Code、Gemini CLI 等编程 Agent。
+- **多端互通**　桌面端、手机和平板（iOS、Android）及浏览器连接同一台 Host，访问相同的项目、对话和运行中的任务。
+- **核心能力对等**　各端都能启动和调度 Agent、操作文件、运行命令、审阅 Git 差异和处理审批。
+- **本地运行**　项目文件、终端和 Agent 都在 Host 上。切换设备或关闭客户端窗口不影响正在运行的任务。
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-connected-obsidian.webp" />
+    <img src="design/assets/brand/ramulus-connected-alabaster.webp" alt="同一工作区里，笔记本电脑显示新建 Agent 页面，平板和手机显示代码改动和测试结果。" width="100%" />
+  </picture>
+</p>
+
+## 多 Agent 编排
+
+- **递归委派**　Agent 可以拆分任务并委派给子 Agent。子 Agent 可继续分工，权限受上级限制。
+- **依赖调度**　在编排图谱中连接任务节点，设置依赖关系。无依赖的任务可并行执行，下游任务等待前置条件满足。点击节点可查看对应对话。
+- **并行开发**　任务可分配到不同工作区。多个 Agent 同时修改同一仓库时，可以用独立的 Git 工作树隔离改动。
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-branches-obsidian.webp" />
+    <img src="design/assets/brand/ramulus-branches-alabaster.webp" alt="五个工作区协作发版。Codex 统筹，Gemini CLI 写发布说明，Claude Code 把桌面端测试交给 Copilot CLI，把移动端测试交给 OpenCode。" width="100%" />
+  </picture>
+</p>
+
+[任务编排与依赖关系](docs/site/zh-CN/guides/orchestration.md) · [定时任务](apps/host/README.zh-CN.md#任务调度)
+
+## 项目树与分屏
+
+- **左侧项目树**　按项目列出工作区和 Git 工作树。展开 Agent，可以看到它的子 Agent、浏览器会话和终端。
+- **多窗格**　桌面、平板和宽屏浏览器支持横向、纵向拆分。标签页可在窗格间拖动，对话、代码差异、终端和网页预览可同时显示。
+- **手机双窗格**　竖屏上下排列。横屏宽度足够时左右并排，可以一边查看对话，一边核对改动。
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-panes-obsidian.webp" />
+    <img src="design/assets/brand/ramulus-panes-alabaster.webp" alt="左侧项目树展开限流功能的工作树、Agent、浏览器和终端。右侧分屏显示对话、代码差异和测试输出。" width="100%" />
+  </picture>
+</p>
+
+[工作区与 Git 工作树](docs/site/zh-CN/guides/workbench-and-worktrees.md) · [各端布局](docs/zh-CN/architecture/clients.md)
+
+## 原生接入与扩展管理
+
+- **Agent 接入**　原生支持 Codex、Claude Code、Gemini CLI 等 21 款以上的编程 Agent，也支持自定义 ACP Agent。通过各自的 CLI 和协议接入，沿用已有账号、订阅和审批流程。
+- **内置扩展**　内置技能和命令行工具默认从会话私有目录加载，不写入用户仓库或 Agent 全局配置。
+- **资源库**　技能、MCP 服务器和指令可按工作区、Agent 或全局范围分配。
+- **配置写入**　原生同步默认开启，会把托管条目写入相应的配置文件。支持预览分配结果、检查冲突、恢复备份和关闭同步。
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-agents-obsidian.webp" />
+    <img src="design/assets/brand/ramulus-agents-alabaster.webp" alt="六款 Agent 接入 Ramulus。测试工作区把发布清单、问题跟踪工具和项目指令分别分配给不同的 Agent。" width="100%" />
+  </picture>
+</p>
+
+[原生接入](docs/zh-CN/architecture/agent-integration.md) · [资源库与配置同步](docs/site/zh-CN/guides/library-and-skills.md)
+
+## 浏览器、Computer Use 与生成式界面
+
+- **Browser Use**　Agent 可以打开网页、检查页面元素和操作本地开发服务器上的应用。浏览器会话可从项目树打开。
+- **Computer Use**　Agent 可以操作已授权的桌面窗口。用户可实时查看、接管或停止操作。
+- **GenUI**　对话中可直接显示交互式图表、对比表和表单。卡片在沙箱内运行，图中示例为不同负载下的延迟对比。
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-computer-genui-obsidian.webp" />
+    <img src="design/assets/brand/ramulus-computer-genui-alabaster.webp" alt="电脑操作演示旁的 GenUI 卡片展示了示例测试结果，可以选择负载、比较延迟。" width="100%" />
+  </picture>
+</p>
+
+[浏览器与电脑操作](docs/site/zh-CN/guides/browser-and-computer.md) · [工作台与 GenUI](packages/workbench-ui/README.zh-CN.md)
+
+## 开源与自部署
+
+- Host、客户端和中继服务采用 [Apache 2.0](LICENSE) 许可证，原生电脑操作驱动采用 [MIT](native/computer/LICENSE.md) 许可证。
+- 支持通过局域网、Tailscale 或[自建端到端加密中继](docs/site/zh-CN/guides/multi-host-and-relay.md)连接多台 Host。
 
 ## 开始使用
 
-- **npm + 本地 PWA**。在电脑上运行下方命令，浏览器会打开本机工作台。在「设置 → 通用」选择「安装 Ramulus」，确认后就能从应用图标打开。
-- **[ramulus.app](https://ramulus.app) + npm**。打开网页版或先安装 PWA，再[用 npm 启动并连接这台电脑](scripts/npm/README.zh-CN.md#从-ramulusapp-连接本机)。如果电脑上已运行 Ramulus，选择「配对电脑」并使用邀请即可。
-- **下载 [桌面版或 Android 版](https://ramulus.dev/zh-CN/download/)**。桌面版自带 Host 和 CLI，Android 版与电脑配对。
-
-在装有 Node.js 24.x（最低 24.22.2）和 `tar` 的电脑上运行
+[桌面版](https://ramulus.dev/zh-CN/download/)自带 Host 和 CLI。也可以在项目所在的电脑上用 npm 启动，需要 Node.js 24.x（最低 24.22.2）和 `tar`。
 
 ```sh
 npx --yes --ignore-scripts ramulus-ai
 ```
 
-前台运行时请保留终端。项目、终端和 Agent 都在你的电脑上运行。
+- Host 在前台运行时，请保留终端窗口。
+- 安装本地 PWA 时，在「设置 → 通用」里选择「安装 Ramulus」。
+- 其他设备可打开 [ramulus.app](https://ramulus.app)，选择「配对电脑」，通过 Host 发出的邀请连接。
 
-[安装 PWA 与后台运行](scripts/npm/README.zh-CN.md#把工作台安装为-pwa) · [无头 Linux](https://ramulus.dev/zh-CN/download/#portable-linux) · [从源码启动](#本地开发) · [在线演示](https://ramulus.app/?demo=1)
-
-<p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-connected-obsidian.webp" />
-    <img src="design/assets/brand/ramulus-connected-alabaster.webp" alt="一枝新芽把编程 Agent 和终端连到电脑、平板和手机上的 Ramulus。" width="100%" />
-  </picture>
-</p>
-
-**一个任务，也能长出许多分支。**
-
-一个 Agent 统筹发版，两个子 Agent 分别跑测试、写发布说明。负责测试的 Agent 还能按平台继续分工。在同一个工作台里，你可以[查看每一层分支](docs/zh-CN/product/work-model.md)。
-
-<p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="design/assets/brand/ramulus-branches-obsidian.webp" />
-    <img src="design/assets/brand/ramulus-branches-alabaster.webp" alt="一扇 Ramulus 窗口长出两扇小窗口，其中一扇又长出新的分支。" width="100%" />
-  </picture>
-</p>
-
-## 核心特点
-
-- **换台设备，接着做。** 桌面端（macOS、Windows、Linux）、移动端（iOS、Android）、浏览器或 PWA（[ramulus.app](https://ramulus.app)）和命令行都能连接同一台 Host。在电脑、平板和手机上都能查看代码差异、浏览文件、处理审批和操作 GenUI 卡片。[客户端](docs/zh-CN/architecture/clients.md)
-- **原生低侵入接入 21+ 外部 Agent。** 直接走各家 CLI 自带的结构化协议接入 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）、OpenCode、Gemini CLI、Kimi Code、Copilot CLI、Kilo、Factory Droid、MiniMax Code** 等主流 Agent，并支持自定义 ACP 与官方 ACP Registry——保留原有订阅登录、Prompt Cache 与原生审批，默认绝不改动 `~/.claude` 或 `~/.codex`。[Agent 接入](docs/zh-CN/architecture/agent-integration.md)
-- **递归式多 Agent 编排、自动化与全程可视性。** 围绕 **Project → Workspace / Worktree → Agent** 支持父子递归式 Agent 调度、DAG 依赖拓扑实时可视化（Coordination Graph）、跨 Host 委派、离线定时 **Plans** 与 Webhook 自动化，以及内置 **Browser** 与 基于 MIT 许可 Rust 驱动的 **Computer** 窗口与屏幕控制，让每次执行、审批、变更与自动化轨迹都清晰可见。[工作模型](docs/zh-CN/product/work-model.md) · [Skill + CLI 与编排内核](docs/zh-CN/architecture/skill-cli-system.md)
-- **克制细腻的 UI/UX 与 Generative UI（GenUI）探索。** 提供 Alabaster / Obsidian 双外观、6 套 OKLCH 配色、自适应桌面与触控手势体验，并在对话流中内置沙箱 **Generative UI（GenUI）** 交互卡片，让 Agent 直接在电脑、平板和手机上呈现可交互的图表、方案对比与确认表单。[产品设计](DESIGN.zh-CN.md)
-- **当下即可自部署打通多 Client × 多 Host，云端调度持续演进。** 现已支持通过 **局域网（LAN / Bonjour）**、**Tailscale** 与一键 Docker 自部署 **Noise 端到端加密 Relay** 高效安全互联（中继全程零明文）；可选的 [Ramulus Cloud](https://ramulus.dev/zh-CN/cloud/) 将提供免运维全球中继与同步，并正在规划云端调度与常驻托管主机。
+[从网页版连接电脑](scripts/npm/README.zh-CN.md#从-ramulusapp-连接本机) · [安装 PWA 与后台运行](scripts/npm/README.zh-CN.md#把工作台安装为-pwa) · [无头 Linux](https://ramulus.dev/zh-CN/download/#portable-linux) · [从源码启动](#本地开发)
 
 ## 状态
 
-第一阶段正在持续开发中。权威 Host、Client SDK、CLI、多端共享 Workbench（Desktop、Mobile、Web/H5/PWA）、21 个内置外部 Agent 适配器、自定义 ACP Agent 接入、递归编排与 Coordination Graph、Plans / Spec / Companion / Library、Browser 与 MIT Rust Computer 控制以及沙箱 GenUI 交互卡片均已实现。内置 `ramulus` Agent Harness（`packages/engine`）目前已在产品层面断开，不再对外展示或透出，仅作为仓库内保留包留存以备后续重新启用。各客户端与各 Agent 的原生能力见[第一阶段范围](docs/zh-CN/product/phase-1.md)。
+Ramulus 正在持续开发中。各客户端和 Agent 的支持范围见[第一阶段说明](docs/zh-CN/product/phase-1.md)。仓库仍保留 `packages/engine` 内置执行器，当前产品没有接入该执行器。
 
-Desktop、Mobile、Web/H5/PWA 与 CLI 可以配对多台 Host，通过局域网、Tailscale 和自托管 Relay 连接。Desktop 可独立管理本机 Host，关闭工作台窗口后服务仍可继续运行。计划和运行记录保存在执行任务的 Host。[Host 连接](docs/zh-CN/architecture/clients.md#desktop-与-cli-的-host-连接) · [任务调度](apps/host/README.zh-CN.md#任务调度)
+桌面端关闭窗口后，Host 仍可继续运行。定时计划和运行记录保存在执行任务的 Host 上。[Host 连接](docs/zh-CN/architecture/clients.md#desktop-与-cli-的-host-连接) · [任务调度](apps/host/README.zh-CN.md#任务调度)
 
 Ramulus 是由多位维护者和社区共同长期维护的开源项目。欢迎[参与贡献](CONTRIBUTING.md)。我们优先保持已发布接口、配置和数据的兼容性，破坏性变更需要说明影响、迁移方法和恢复步骤。自 `v17` 起，Host 对本机 `host.db` 逐版本向前迁移，并保留与 WAL 一致的滚动备份。
 
@@ -106,7 +153,7 @@ pnpm dev
 
 - [提问与讨论](https://github.com/ramulus-ai/ramulus/discussions) · [报告缺陷](https://github.com/ramulus-ai/ramulus/issues/new/choose)
 - [官方网站（`ramulus.dev`）](https://ramulus.dev/zh-CN/) · [在线用户文档](https://ramulus.dev/zh-CN/docs/) · [即开即用 Web / PWA（`ramulus.app`）](https://ramulus.app) · [Ramulus Cloud](https://ramulus.dev/zh-CN/cloud/)
-- [开发者与架构文档](docs/zh-CN/index.md) · [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md)
+- [开发者与架构文档](docs/zh-CN/index.md) · [架构](ARCHITECTURE.zh-CN.md) · [设计](DESIGN.zh-CN.md) · [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md)
 - [安全策略](SECURITY.md) — 请通过私密通道上报安全漏洞，勿在公开 Issue 中披露
 - [品牌政策](TRADEMARKS.md) · [独立发行](docs/zh-CN/engineering/publication.md#独立发行) — 欢迎商用和自托管。独立发行时请使用自己的品牌。
 
