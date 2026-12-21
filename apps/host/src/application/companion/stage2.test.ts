@@ -468,8 +468,8 @@ describe("Stage 2 Companion Subsystems (M2A)", () => {
       companionId: primaryId,
       workerId: w1.result!.workerId,
       opId: `wrep1-${Date.now()}`,
-      status: "done",
-      summary: "API routes verified cleanly.",
+      status: "partial",
+      summary: "API routes verified cleanly.\nRemaining checks pending.",
     });
     expect(rep1.status).toBe(200);
     const rep2 = await appFetchCmd(host, agentApp, w2Token, "companion.worker.report", {
@@ -481,13 +481,31 @@ describe("Stage 2 Companion Subsystems (M2A)", () => {
     });
     expect(rep2.status).toBe(200);
 
-    s1.emit({ type: "turn.done", status: "completed", message: null });
+    expect(host.repo.companionWorker(w1.result!.workerId!)?.status).toBe("running");
+    expect(host.repo.companionSummary(primaryId)?.activeWorkerCount).toBe(1);
     s2.emit({ type: "turn.done", status: "completed", message: null });
 
     // Wait for Main coalesced P2 private_wake turn (3rd session or first main session)
     const wakeSession = await adapter.waitForSend(3);
     expect(wakeSession.sent[0]!.text).toContain("API routes verified cleanly.");
     expect(wakeSession.sent[0]!.text).toContain("Storage indices verified cleanly.");
+    const wakeLines = wakeSession.sent[0]!.text.split("\n");
+    expect(JSON.parse(wakeLines[1]!)).toMatchObject([
+      {
+        workerId: w1.result!.workerId,
+        status: "partial",
+        summary: "API routes verified cleanly.\nRemaining checks pending.",
+      },
+      { workerId: w2.result!.workerId, status: "done" },
+    ]);
+    expect(wakeLines[2]).toContain("companion publish --intent answer");
+    expect(wakeLines[2]).toContain("--intent progress");
+    expect(wakeLines[2]).toContain("Report each completed part even when another part was blocked");
+    expect(wakeSession.sent[0]!.text).not.toContain("companion turn silence");
+    expect(wakeSession.sent[0]!.text).toContain("Send one message for this wake");
+    expect(wakeSession.sent[0]!.text).toContain("Reconcile changed definitions");
+    expect(wakeSession.sent[0]!.text).toContain("retry blocked dispatch on a partial report");
+    expect(wakeSession.sent[0]!.text).toContain("2 free Worker slots");
     wakeSession.emit({ type: "turn.done", status: "completed", message: null });
 
     // Confirm exactly ONE P2 internal_wake turn was enqueued for both worker reports
@@ -495,7 +513,204 @@ describe("Stage 2 Companion Subsystems (M2A)", () => {
       .companionTurns(primaryId)
       .filter((t) => t.priority === "P2" && t.sourceKind === "internal_wake");
     expect(turns).toHaveLength(1);
+    // Finishing after a partial report must wake Main again, including on failure.
+    s1.emit({ type: "error", code: "internal", message: "Audit interrupted", retryable: false });
+    const failureWake = await adapter.waitForSend(3, 2);
+    expect(failureWake.sent[1]!.text).toContain("Audit interrupted");
+    expect(failureWake.sent[1]!.text).toContain('"status":"failed"');
+    expect(failureWake.sent[1]!.text).toContain("3 free Worker slots");
+    expect(host.repo.companionSummary(primaryId)?.activeWorkerCount).toBe(0);
+    failureWake.emit({ type: "turn.done", status: "completed", message: null });
     void createHash;
+  });
+
+  it("batches late Worker findings behind a foreground turn without mixing them into the chat prompt", async () => {
+    const { host, cmd, adapter } = await setup();
+    const companionId = host.snapshot().primaryCompanionId!;
+    const dispatcher = host.companion.dispatcher;
+    await cmd("companion.send", { companionId, text: "Quick question" });
+    const main = await adapter.waitForSend(1);
+    const checkpoint = { workerId: "first", title: "Totals", status: "partial", summary: "January checked" } as const;
+    dispatcher.schedulePrivateWake(companionId, checkpoint);
+    const wakes = () => host.repo.companionTurns(companionId).filter((turn) => turn.priority === "P2");
+    await expect.poll(() => wakes()[0]?.status).toBe("queued");
+
+    // The original timer already elapsed. Another foreground prompt takes priority.
+    await cmd("companion.send", { companionId, text: "One more question", mode: "queue" });
+    dispatcher.schedulePrivateWake(companionId, checkpoint);
+    dispatcher.schedulePrivateWake(companionId, { ...checkpoint, status: "done", summary: "All months checked" });
+    dispatcher.schedulePrivateWake(companionId, {
+      workerId: "second",
+      title: "Receipts",
+      status: "failed",
+      summary: "Missing file",
+    });
+    main.emit({ type: "turn.done", status: "completed", message: null });
+    await adapter.waitForSend(1, 2);
+    expect(main.sent[1]!.text).toBe("One more question");
+    main.emit({ type: "turn.done", status: "completed", message: null });
+    await adapter.waitForSend(1, 3);
+    const prompt = main.sent[2]!.text;
+    expect(JSON.parse(prompt.split("\n")[1]!)).toMatchObject([
+      checkpoint,
+      { workerId: "first", status: "done", summary: "All months checked" },
+      { workerId: "second", status: "failed", summary: "Missing file" },
+    ]);
+    expect(wakes()).toHaveLength(1);
+    expect(wakes()[0]?.inputPreview).not.toContain(checkpoint.summary);
+    dispatcher.schedulePrivateWake(companionId, { ...checkpoint, workerId: "third", summary: "March checked" });
+    main.emit({ type: "turn.done", status: "completed", message: null });
+    await adapter.waitForSend(1, 4);
+    const next = main.sent[3]!.text;
+    expect(next).toContain("March checked");
+    expect(next).not.toContain("January checked");
+    expect(next).toContain("companion publish --intent progress");
+    expect(next).toContain("companion turn silence");
+    main.emit({ type: "turn.done", status: "completed", message: null });
+  });
+
+  it("keeps an explicitly published Worker update visible in delivery status after a late silence", async () => {
+    const { host, agentApp, adapter } = await setup();
+    const companionId = host.snapshot().primaryCompanionId!;
+    host.companion.dispatcher.schedulePrivateWake(companionId, {
+      workerId: "check",
+      title: "Audit",
+      status: "partial",
+      summary: "One discrepancy",
+    });
+    const main = await adapter.waitForSend(1);
+    const token = main.options.env!.RAMULUS_AGENT_TOKEN!;
+    const turnId = host.repo.companionTurns(companionId).find((turn) => turn.priority === "P2")!.turnId;
+    const publish = await appFetchCmd(host, agentApp, token, "companion.publish", {
+      companionId,
+      turnId,
+      opId: "publish-wake",
+      intent: "progress",
+      text: "One discrepancy",
+    });
+    expect(publish.status).toBe(200);
+    for (let i = 0; i < 2; i++) {
+      const silence = await appFetchCmd(host, agentApp, token, "companion.turn.silence", {
+        companionId,
+        turnId,
+        opId: "silence-wake",
+        reason: "No further update",
+      });
+      expect(await silence.json()).toMatchObject({ status: "accepted", result: { publicDelivery: "published" } });
+    }
+    main.emit({ type: "turn.done", status: "completed", message: null });
+    await expect.poll(() => host.repo.companionTurn(turnId)?.status).toBe("completed");
+    expect(host.repo.companionTurn(turnId)).toMatchObject({ publicDelivery: "published", silenceReason: null });
+    expect(
+      host.repo.companionMessages(companionId, { limit: 10 }).messages.filter((m) => m.turnId === turnId),
+    ).toHaveLength(1);
+  });
+
+  it("keeps a slot through checkpoints and queued follow-ups, then reuses it without archiving", async () => {
+    const { host, adapter, cmd, agentApp } = await setup();
+    const companionId = host.snapshot().primaryCompanionId!;
+    await cmd("companion.defaults.update", { patch: { maxConcurrentWorkersPerCompanion: 1 } });
+    const counts: number[] = [];
+    const unsubscribe = host.repo.subscribe((event) => {
+      if (event.type === "companion.upserted" && event.companion.companionId === companionId) {
+        counts.push(event.companion.activeWorkerCount);
+      }
+    });
+    const start = () => cmd("companion.worker.start", { companionId, title: "Check", brief: "Read reports" });
+    const workerId = (await start()).result!.workerId!;
+    const first = await adapter.waitForSend(1);
+    const report = async (status: "partial" | "done" | "failed") => {
+      const res = await appFetchCmd(
+        host,
+        agentApp,
+        first.options.env!.RAMULUS_AGENT_TOKEN!,
+        "companion.worker.report",
+        {
+          companionId,
+          workerId,
+          status,
+          summary: `Evidence for ${status}`,
+        },
+      );
+      expect(res.status).toBe(200);
+    };
+    const send = () => cmd("companion.worker.send", { companionId, workerId, text: "Check another file" });
+    await report("partial");
+    const blocked = await start();
+    expect(blocked.error?.code).toBe("slot_limit");
+    expect(blocked.error?.message).toContain("Slots free automatically");
+    const followUp = await send();
+    expect(followUp.status).toBe("accepted");
+    await report("done");
+    expect((await start()).error?.code).toBe("slot_limit");
+    first.emit({ type: "turn.done", status: "completed", message: null });
+    await adapter.waitForSend(1, 2);
+    expect(host.repo.companionWorker(workerId)?.reportSummary).toBeNull();
+    await report("failed");
+    first.emit({ type: "turn.done", status: "completed", message: null });
+    await expect.poll(() => host.repo.companionTurn(followUp.result!.turnId!)?.status).toBe("completed");
+    expect(host.repo.companionWorker(workerId)?.status).toBe("failed");
+    expect(host.repo.companionSummary(companionId)?.activeWorkerCount).toBe(0);
+    expect(counts).toContain(1);
+    expect(counts.at(-1)).toBe(0);
+    unsubscribe();
+    expect((await start()).status).toBe("accepted");
+    expect((await send()).error?.code).toBe("slot_limit");
+  });
+
+  it("releases a finished Worker's slot and guards reactivation at capacity", async () => {
+    const { host, adapter, cmd, agentApp } = await setup();
+    const companionId = host.snapshot().primaryCompanionId!;
+    await cmd("companion.defaults.update", { patch: { maxConcurrentWorkersPerCompanion: 1 } });
+    const start = () => cmd("companion.worker.start", { companionId, title: "Audit", brief: "Check one file" });
+    const workerId = (await start()).result!.workerId!;
+    const first = await adapter.waitForSend(1);
+    const done = await appFetchCmd(host, agentApp, first.options.env!.RAMULUS_AGENT_TOKEN!, "companion.worker.report", {
+      companionId,
+      workerId,
+      status: "done",
+      summary: "No anomalies",
+    });
+    expect(done.status).toBe(200);
+    const late = await appFetchCmd(host, agentApp, first.options.env!.RAMULUS_AGENT_TOKEN!, "companion.worker.report", {
+      companionId,
+      workerId,
+      status: "partial",
+      summary: "Late checkpoint",
+    });
+    expect((await late.json()) as unknown).toMatchObject({ status: "rejected", error: { code: "invalid_state" } });
+    first.emit({ type: "turn.done", status: "completed", message: null });
+    expect(host.repo.companionWorker(workerId)?.status).toBe("idle");
+    expect(host.repo.companionSummary(companionId)?.activeWorkerCount).toBe(0);
+    expect((await start()).status).toBe("accepted");
+    const retry = await cmd("companion.worker.send", { companionId, workerId, text: "Check another file" });
+    expect(retry.error?.code).toBe("slot_limit");
+    expect(host.repo.companionWorker(workerId)?.reportSummary).toBe("No anomalies");
+  });
+
+  it("releases the last cancelled queued slot and settles all pending turns when stopping a Worker", async () => {
+    const { host, adapter, cmd } = await setup();
+    const companionId = host.snapshot().primaryCompanionId!;
+    await cmd("companion.defaults.update", {
+      patch: { maxHostCompanionSlots: 2, reservedForegroundSlots: 1, maxConcurrentWorkersPerCompanion: 2 },
+    });
+    const start = (brief: string) => cmd("companion.worker.start", { companionId, title: brief, brief });
+    await start("Busy");
+    await adapter.waitForSend(1);
+    const queuedId = (await start("Queued")).result!.workerId!;
+    const queuedTurn = host.repo.companionTurns(companionId).find((t) => t.inputPreview === "Queued")!;
+    expect(queuedTurn.status).toBe("queued");
+    await cmd("companion.turn.cancel", { companionId, turnId: queuedTurn.turnId });
+    expect(host.repo.companionSummary(companionId)?.activeWorkerCount).toBe(1);
+    expect(host.repo.companionWorker(queuedId)?.status).toBe("idle");
+    const workerId = (await start("Replacement")).result!.workerId!;
+    const followUp = await cmd("companion.worker.send", { companionId, workerId, text: "Follow-up" });
+    expect((await cmd("companion.worker.stop", { companionId, workerId })).status).toBe("accepted");
+    expect(host.repo.companionWorker(workerId)?.status).toBe("stopped");
+    expect(host.repo.companionTurn(followUp.result!.turnId!)?.status).toBe("cancelled");
+    expect(host.repo.companionTurns(companionId).some((t) => t.status === "queued")).toBe(false);
+    expect(host.repo.companionSummary(companionId)?.activeWorkerCount).toBe(1);
+    expect(host.companion.dispatcher.getCapacityCounts()).toEqual({ active: 1, queued: 0 });
   });
 
   it("logs bounded tool input previews, propagates tool metadata to tool.done, and supports semantic readTurnTrace filters & search", async () => {

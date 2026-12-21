@@ -6,13 +6,14 @@
 // - Hover-revealed (tap-revealed on touch) timestamps & turn-trace links
 // - Warm vertically centered empty state with interactive Companion avatar
 import type { CompanionOutboxItem } from "@ramulus/client";
-import { resolveCompanionPalette } from "@ramulus/companion";
+import { isCompanionProgressUpdate, resolveCompanionPalette } from "@ramulus/companion";
 import {
   type CompanionArtifact,
   type CompanionDelegation,
   type CompanionMessageRef,
   type CompanionPendingPermission,
   type CompanionPublicMessage,
+  type CompanionStreamPhase,
   type CompanionSummary,
   type CompanionTurn,
   companionFsWorkspaceId,
@@ -27,6 +28,7 @@ import {
   memo,
   type PointerEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -94,6 +96,7 @@ import { resolveCompanionBubbleTone } from "./companion-bubble-tone.ts";
 import { buildCompanionFailureView, extractRawErrorFromNotice } from "./companion-failure.ts";
 import { useLiveCompanionPose } from "./companion-motion.ts";
 import { buildQuoteExcerpt, type CompanionReplyQuote, parseQuotedMessage } from "./companion-reply-quote.ts";
+import { companionReplyKey } from "./companion-transcript.ts";
 import { formatShortDuration, turnActionKey } from "./display-status.ts";
 import { openCompanionMessageRef } from "./open-ref.ts";
 import {
@@ -1023,6 +1026,63 @@ function StreamDots() {
   );
 }
 
+type ReplyPhase = Exclude<CompanionStreamPhase["phase"], "queued" | "waiting">;
+
+/** Measure only ordinary progress. Links, cards and active search results
+ * must stay reachable even when the pane becomes narrow. */
+function ProgressBody({ children, reveal }: { children: ReactNode; reveal: boolean }) {
+  const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  const open = expanded || reveal;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const measure = () => setOverflow(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [open]);
+  return (
+    <>
+      <div ref={ref} className="companion-msg-body prose-a" data-progress-preview={!open || undefined}>
+        {children}
+      </div>
+      {overflow && !reveal ? (
+        <button type="button" className="user-fold-btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <Icon name="chev" cls={`xs user-fold-chev${expanded ? " is-open" : ""}`} />
+          <span>{t(expanded ? "thread.collapseMsg" : "thread.expandMsgCompact")}</span>
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** Keep short pauses quiet. A new public message remounts this indicator,
+ * while brief tool calls leave the dots and the last steady label in place. */
+function CompanionTypingBubble({ phase }: { phase: ReplyPhase | null }) {
+  const t = useT();
+  const [labelPhase, setLabelPhase] = useState<ReplyPhase | null>(null);
+  useEffect(() => {
+    if (!phase || phase === labelPhase) return;
+    const timer = setTimeout(() => setLabelPhase(phase), labelPhase ? 800 : 2000);
+    return () => clearTimeout(timer);
+  }, [phase, labelPhase]);
+  const label = phase && labelPhase ? t(`companion.phase.${labelPhase}`).replace(/…$/, "") : null;
+  return (
+    <>
+      <div className="companion-typing-bubble">
+        <StreamDots />
+        {label ? <span className="companion-typing-label ell">{label}</span> : null}
+      </div>
+      {!label ? <span className="sr-only">{t("companion.typing.label")}</span> : null}
+    </>
+  );
+}
+
 export interface CompanionStreamProps {
   hostId: string | null;
   companion: CompanionSummary;
@@ -1030,7 +1090,7 @@ export interface CompanionStreamProps {
   greeting?: string | null;
   /** Optional persona tone subtitle shown quietly in the Empty Companion Sanctuary. */
   tone?: string | null;
-  /** Sorted, user-facing transcript from filterVisibleStreamMessages. */
+  /** Public messages in Host sequence order, including progress. */
   messages: readonly CompanionPublicMessage[];
   turns?: readonly CompanionTurn[];
   permissions?: readonly CompanionPendingPermission[];
@@ -1045,9 +1105,8 @@ export interface CompanionStreamProps {
   reload: (forceTail?: boolean) => Promise<void>;
   scrollAnchorSeq: number | null;
   setScrollAnchorSeq: (seq: number | null) => void;
-  activity?: "thinking" | "running" | "pending" | null;
-  /** Plain public milestone for the current reply only. */
-  progress?: string;
+  activity?: ReplyPhase | "pending" | null;
+  replyTurnId?: string | null;
   /** The phone header owns the portrait for this Talk surface. */
   mobileHeader?: boolean;
   outbox: readonly CompanionOutboxItem[];
@@ -1097,7 +1156,7 @@ export const CompanionStream = memo(function CompanionStream({
   scrollAnchorSeq,
   setScrollAnchorSeq,
   activity,
-  progress,
+  replyTurnId,
   mobileHeader = false,
   outbox,
   disconnectNoticeVisible,
@@ -1581,6 +1640,14 @@ export const CompanionStream = memo(function CompanionStream({
   const totalVirtualSize =
     liveVirtualItems.length > 0 ? liveTotalVirtualSize : Math.max(liveTotalVirtualSize, lastTotalSizeRef.current);
 
+  // Match Thread's virtual list. Let mounted rows and the dots flow together
+  // while text rewraps, even before ResizeObserver updates the measurements.
+  const firstRow = vItems[0];
+  const lastRow = vItems.at(-1);
+  const before = firstRow ? firstRow.start - scrollMargin : 0;
+  const after = lastRow ? Math.max(0, totalVirtualSize - (lastRow.end - scrollMargin)) : totalVirtualSize;
+  const fullyMounted = firstRow?.index === 0 && lastRow?.index === items.length - 1;
+
   // Keep pinned to bottom when new tail messages, outbox items, permissions, or measured heights settle
   const lastPinSnapRef = useRef<{
     itemsLen: number;
@@ -1641,6 +1708,9 @@ export const CompanionStream = memo(function CompanionStream({
     else delete wrap.dataset.scrollBottom;
   }, []);
 
+  // A restored reading position can fit entirely after a resize or folding
+  // a progress message. At scrollTop 0 the browser emits no scroll event.
+  const canFitTranscript = fullyMounted && status === "ready" && !hasNewer && scrollAnchorSeq === null;
   // Keep bottom-anchored synchronously when tail images or rich embeds grow.
   useLayoutEffect(() => {
     const inner = innerRef.current;
@@ -1648,6 +1718,10 @@ export const CompanionStream = memo(function CompanionStream({
     if (!inner || !el || tabHidden || typeof ResizeObserver === "undefined") return;
     syncScrollEdges(el);
     const ro = new ResizeObserver(() => {
+      if (canFitTranscript && !atBottomRef.current && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 1) {
+        atBottomRef.current = true;
+        setAtBottom(true);
+      }
       if (
         !isKeyboardAnimating() &&
         !isComposerMorphing() &&
@@ -1667,7 +1741,7 @@ export const CompanionStream = memo(function CompanionStream({
     ro.observe(inner);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [hasNewer, scrollAnchorSeq, syncScrollEdges, tabHidden]);
+  }, [canFitTranscript, hasNewer, scrollAnchorSeq, syncScrollEdges, tabHidden]);
 
   // A final page of requested history is still a baseline, even though hasNewer flips to false.
   const pagingRef = useRef(hasNewer);
@@ -2164,7 +2238,13 @@ export const CompanionStream = memo(function CompanionStream({
     setRevealedTouchId((cur) => (cur === messageId ? null : messageId));
   }, []);
 
-  const replyPose = activity === "thinking" || activity === "running" ? activity : null;
+  const replyPhase = activity === "pending" ? null : activity;
+  const replyKey = useMemo(
+    () => (replyTurnId ? companionReplyKey(replyTurnId, messages) : null),
+    [replyTurnId, messages],
+  );
+  const tail = messages.at(-1);
+  const continuing = tail?.messageId === replyKey && visibleOutbox.length === 0;
   const trimmedGreeting = greeting?.trim() ?? "";
   const openingGreeting =
     trimmedGreeting &&
@@ -2317,9 +2397,9 @@ export const CompanionStream = memo(function CompanionStream({
             <div
               ref={listRef}
               style={{
-                height: `${totalVirtualSize}px`,
-                width: "100%",
-                position: "relative",
+                minHeight: fullyMounted ? undefined : totalVirtualSize,
+                paddingTop: Math.max(0, before),
+                paddingBottom: after,
               }}
             >
               {vItems.map((vItem) => {
@@ -2334,12 +2414,7 @@ export const CompanionStream = memo(function CompanionStream({
                       data-row-key={item.key}
                       ref={measureEl}
                       className="companion-vrow is-date"
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: 0,
-                        transform: `translateY(${vItem.start - virtualizer.options.scrollMargin}px)`,
-                      }}
+                      style={vItem === firstRow && before < 0 ? { marginTop: before } : undefined}
                     >
                       <div className="companion-date-marker" aria-hidden="true">
                         {formatDayDivider(item.at, locale, t)}
@@ -2366,7 +2441,7 @@ export const CompanionStream = memo(function CompanionStream({
                     key={item.key}
                     index={vItem.index}
                     rowKey={item.key}
-                    translateY={vItem.start - virtualizer.options.scrollMargin}
+                    topCorrection={vItem === firstRow && before < 0 ? before : 0}
                     measureEl={measureEl}
                     msg={msg}
                     companionId={companion.companionId}
@@ -2517,18 +2592,17 @@ export const CompanionStream = memo(function CompanionStream({
             </div>
           ) : null}
 
-          {replyPose && !tabHidden && !hasNewer && !disconnectNoticeVisible && permissions.length === 0 ? (
-            <div className="companion-reply-status" role="status" aria-atomic="true">
-              <div className="companion-typing-bubble">
-                <StreamDots />
-                {progress ? (
-                  <span>{progress}</span>
-                ) : (
-                  <span className="sr-only">
-                    {t(replyPose === "thinking" ? "companion.phase.thinking" : "companion.phase.working")}
-                  </span>
-                )}
-              </div>
+          {replyPhase && !tabHidden && !hasNewer && !disconnectNoticeVisible && permissions.length === 0 ? (
+            <div
+              className="companion-reply-status"
+              role="status"
+              aria-atomic="true"
+              data-continuing={continuing || undefined}
+            >
+              <CompanionTypingBubble
+                key={replyKey}
+                phase={continuing && tail?.intent === "answer" ? null : replyPhase}
+              />
             </div>
           ) : null}
 
@@ -2549,7 +2623,7 @@ export const CompanionStream = memo(function CompanionStream({
 
       <JumpToLatest
         visible={!atBottom || hasNewer}
-        executing={!tabHidden && !!replyPose}
+        executing={!tabHidden && !!replyPhase}
         attention={permissions.length > 0}
         unseen={unseenCount}
         onJump={() => jumpToLatest(true)}
@@ -2576,7 +2650,7 @@ export const CompanionStream = memo(function CompanionStream({
 interface CompanionMessageRowProps {
   index: number;
   rowKey: string;
-  translateY: number;
+  topCorrection: number;
   measureEl: (el: Element | null) => void;
   msg: CompanionPublicMessage;
   companionId: string;
@@ -2638,7 +2712,7 @@ interface CompanionMessageRowProps {
 const CompanionMessageRow = memo(function CompanionMessageRow({
   index,
   rowKey,
-  translateY,
+  topCorrection,
   measureEl,
   msg,
   companionId,
@@ -2721,6 +2795,20 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
   const parsedQuote = parseQuotedMessage(msg.text);
   const msgBodyText = parsedQuote.body;
   const msgHasGenui = msg.role === "companion" && hasInlineGenui(msgBodyText);
+  const companionContent = msg.role === "companion" && (
+    <>
+      <Markdown
+        text={msgBodyText}
+        companionId={companionId}
+        workspaceId={companionFsWorkspaceId(companionId)}
+        workspacePath={companionWorkspacePath}
+        onLink={handleLink}
+        onOpenFile={onOpenCompanionFile}
+        onFillComposer={onUsePrompt}
+      />
+      <ComposioConnectCards text={msgBodyText} onContinue={onUsePrompt} />
+    </>
+  );
   const isQueuedUserMsg = msg.role === "user" && linkedTurn?.status === "queued";
   const isFailureNotice =
     msg.role === "system" &&
@@ -2738,12 +2826,7 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
       data-group-prev={groupPrev ? "true" : undefined}
       data-group-next={groupNext ? "true" : undefined}
       data-fresh={isFreshArrival ? "true" : undefined}
-      style={{
-        position: "absolute",
-        top: 0,
-        left: 0,
-        transform: `translateY(${translateY}px)`,
-      }}
+      style={topCorrection ? { marginTop: topCorrection } : undefined}
     >
       {msg.role === "user" ? (
         <article
@@ -3008,18 +3091,13 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
                   data-group-prev={groupPrev ? "true" : undefined}
                   data-group-next={groupNext ? "true" : undefined}
                 >
-                  <div className="companion-msg-body prose-a">
-                    <Markdown
-                      text={msgBodyText}
-                      companionId={companionId}
-                      workspaceId={companionFsWorkspaceId(companionId)}
-                      workspacePath={companionWorkspacePath}
-                      onLink={handleLink}
-                      onOpenFile={onOpenCompanionFile}
-                      onFillComposer={onUsePrompt}
-                    />
-                    <ComposioConnectCards text={msgBodyText} onContinue={onUsePrompt} />
-                  </div>
+                  {isCompanionProgressUpdate(msg) && !msgHasGenui && !msg.refs.length && !parsedQuote.quote ? (
+                    <ProgressBody key={msgBodyText} reveal={isSearchCurrent || isHighlighted}>
+                      {companionContent}
+                    </ProgressBody>
+                  ) : (
+                    <div className="companion-msg-body prose-a">{companionContent}</div>
+                  )}
                 </div>
                 <div className="companion-msg-side-meta is-companion">
                   <div className="companion-msg-side-row">

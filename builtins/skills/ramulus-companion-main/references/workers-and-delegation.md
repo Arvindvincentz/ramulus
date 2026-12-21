@@ -3,15 +3,16 @@
 ## Parallel Workers (`scratch/<task>/<worker>/` Isolation)
 Offload slow analysis, conversions, or multi-step prep to background Workers so the Main Session stays responsive for `P0` human messages:
 ```sh
-ramulus companion worker start --title "Analyze CI logs" --brief "Inspect logs and write summary to scratch/t1/w1/report.md" --matter <matterId> --json
+ramulus companion worker start --title "Analyze CI logs" --brief "Read inbox/ci.log. Report the first verified failure within 30 seconds, then summarize causes with line numbers in the assigned scratch directory. Stop after two minutes." --matter <matterId> --json
 ramulus companion worker list --json
 ramulus companion worker status <workerId> --json
 ramulus companion worker send <workerId> "<follow-up>" --json
 ramulus companion worker stop <workerId> --json
 ramulus companion worker archive <workerId> --json
 ```
-- Assign each concurrent Worker a distinct `scratch/<task>/<worker>/` path so parallel writes never collide.
-- When a Worker finishes, a coalesced `P2 private_wake` wakes the Main Session. Verify its output before promoting deliverables to `outputs/` and publishing to the user.
+- The Host assigns a distinct `scratch/<task>/<worker>/` path per Worker. Use the accepted receipt's `workerId` and `scratchRelDir`. Confirm the handoff, name what remains pending and end the interactive turn without polling.
+- A private report wakes Main. Several reports can arrive together, oldest first. Use the latest status for each assignment and retain earlier evidence. If the final report has arrived, skip stale progress and combine related findings in one reply. Verify deliverables before promoting them to `outputs/`.
+- Queued and running Workers occupy slots, including after a partial report. A full queue calls for a prompt explanation of what could and could not start. Leave existing work intact and keep Main available.
 
 ## Matters
 Track multi-turn or multi-worker efforts under `matters/<slug>/MATTER.md`:

@@ -1,7 +1,7 @@
 // One Companion status resolver for every surface (Ramulbot `botStatus` model):
 // a single tone drives the avatar expression, the sidebar row's dot + word, the header capsule badge
 // and the right sidebar header, so they never disagree. Status always pairs a word with a glyph.
-import type { CompanionStreamPhase, CompanionSummary, CompanionTurn } from "@ramulus/core";
+import type { CompanionPublicMessage, CompanionStreamPhase, CompanionSummary, CompanionTurn } from "@ramulus/core";
 import type { MessageKey } from "@ramulus/i18n";
 import type { HostDotState } from "../host/use-connection-state.ts";
 import type { CompanionPoseState } from "./species.tsx";
@@ -41,13 +41,18 @@ export interface CompanionStatusInput {
  * Background workers and scheduled turns have their own controls in Work. */
 export function foregroundCompanionTurn(
   turns: readonly CompanionTurn[],
-  answeredTurnId?: string | null,
+  messages?: readonly CompanionPublicMessage[],
 ): CompanionTurn | null {
   let oldestQueued: CompanionTurn | null = null;
   for (const turn of turns) {
-    if (turn.turnId === answeredTurnId) continue;
     if (turn.sourceKind !== "chat" && turn.sourceKind !== "cli") continue;
-    if (turn.status === "running") return turn;
+    if (turn.status === "running") {
+      // A single turn can publish several answers. Only a request for input
+      // hands the conversation back before the Host settles the turn.
+      const last = messages?.findLast((m) => m.turnId === turn.turnId && m.companionId === turn.companionId);
+      if (last?.role === "companion" && (last.intent === "question" || last.choices.some((c) => !c.chosen))) continue;
+      return turn;
+    }
     if (turn.status === "queued" && (!oldestQueued || turn.queuedAt < oldestQueued.queuedAt)) oldestQueued = turn;
   }
   return oldestQueued;

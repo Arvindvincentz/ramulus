@@ -107,7 +107,7 @@ Host 生成的实体 ID 采用短类型前缀加 12 位小写字母数字后缀�
 
 遵循 Ramulus 引导优先原则（[Skill + CLI 与递归编排](skill-cli-system.md)）：
 
-- **L0 环境引导保持精炼（严格 `<= 350` tokens）**：仅增加一行简明指引，鼓励在面向用户的回复中用标准 Markdown 链接 `[名称](ramulus://...)` 引用 Ramulus 对象。
+- **L0 环境引导保持精炼（严格 默认 350 个估算 token，Companion 主会话为 700 个）**：仅增加一行简明指引，鼓励在面向用户的回复中用标准 Markdown 链接 `[名称](ramulus://...)` 引用 Ramulus 对象。
 - **完整规范沉淀在 Skill 参考文档**：新增 `builtins/skills/ramulus-core/references/identifiers-and-links.md`，并在 `ramulus-core`、`ramulus-orchestration`、`ramulus-history` 与 `ramulus-companion-main` 中交叉引用，明确列出所有 `ramulus://` URI、会话键写法及“严禁编造 ID”原则。
 - **教导规范与广泛兼容并重**：AI 按规范输出 `[审查子任务](ramulus://agent/a-xxx)` 时可获得最佳语义标题与可移植性；当外部模型或旧消息输出裸 ID、`@a-xxx`、`native:claude:xxx` 或 `artifact:report.pdf` 时，渲染层同样能优雅解析并渲染。
 

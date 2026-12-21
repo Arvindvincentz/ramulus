@@ -2,12 +2,12 @@
 // Comprehensive Companion v2.0 UI integration tests:
 // CompanionAvatar SVG engine, Unified Marketplace (fuzzy search, categories, icons, preflight/conflict, install, export, drag-drop),
 // Plans All/Workbench/Companion source filter, Companion list, right sidebar panel,
-// Outbox & silent reconnect grace, CompanionStream virtualizer & progress retirement, and Settings registry boundaries.
+// Outbox & silent reconnect grace, CompanionStream virtualizer & published progress, and Settings registry boundaries.
 import type { CompanionLocalDraft, CompanionOutboxItem } from "@ramulus/client";
 import { createHostStore } from "@ramulus/client";
 import { COMPANION_ACCESSORIES, COMPANION_SPECIES } from "@ramulus/companion";
 import {
-  type CompanionPublicMessage,
+  CompanionPublicMessage,
   type CompanionStreamPhase,
   type CompanionTurn,
   DEFAULT_COMPANION_APPEARANCE,
@@ -42,11 +42,7 @@ import { CompanionStream } from "./CompanionStream.tsx";
 import { CompanionTalkCapsule } from "./CompanionTalkCapsule.tsx";
 import { CompanionTurnDetailView } from "./CompanionTurnDetailView.tsx";
 import { normalizeCompanionTraceEntries } from "./companion-trace.ts";
-import {
-  companionProgressLabel,
-  filterVisibleStreamMessages,
-  updateVisibleStreamMessages,
-} from "./companion-transcript.ts";
+import { companionProgressLabel, companionReplyKey, findCompanionMessageMatches } from "./companion-transcript.ts";
 import {
   foregroundCompanionTurn,
   resolveCompanionDisplayStatus,
@@ -361,8 +357,29 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     const queued: CompanionTurn = { ...active, turnId: "b", queuedAt: 20, status: "queued", startedAt: null };
     const queue = [{ ...queued, turnId: "c", queuedAt: 21 }, worker, queued];
     expect(foregroundCompanionTurn([...queue, active])).toBe(active);
-    expect(foregroundCompanionTurn([...queue, active], active.turnId)).toBe(queued);
-    expect(foregroundCompanionTurn([active], active.turnId)).toBeNull();
+    const answer = CompanionPublicMessage.parse({
+      companionId: active.companionId,
+      turnId: active.turnId,
+      messageId: "reply-1",
+      seq: 1,
+      hostId: "local",
+      role: "companion",
+      intent: "answer",
+      sourceKind: "chat",
+      sourceLabel: null,
+      matterId: null,
+      text: "First result",
+      createdAt: 12,
+    });
+    const second = { ...answer, messageId: "reply-2", seq: 2 };
+    const question = { ...second, intent: "question" as const };
+    expect(foregroundCompanionTurn([...queue, active], [answer, second])).toBe(active);
+    expect(companionReplyKey(active.turnId, [answer])).toBe(answer.messageId);
+    expect(companionReplyKey(active.turnId, [answer, second])).toBe(second.messageId);
+    expect(foregroundCompanionTurn([...queue, active], [answer, question])).toBe(queued);
+    expect(foregroundCompanionTurn([active], [question])).toBeNull();
+    expect(foregroundCompanionTurn([active], [{ ...question, turnId: worker.turnId }])).toBe(active);
+    expect(foregroundCompanionTurn([{ ...active, status: "cancelled" }], [answer])).toBeNull();
     expect(foregroundCompanionTurn(queue)).toBe(queued);
     expect(foregroundCompanionTurn([worker, { ...active, status: "completed" }])).toBeNull();
     const signal: CompanionStreamPhase = {
@@ -875,11 +892,12 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
   });
 });
 
-describe("CompanionStream virtualizer, progress retirement & Outbox / silent reconnect grace", () => {
-  it("renders virtualized public rows, retires superseded progress updates cleanly, and displays Outbox & silent reconnect grace banner", async () => {
+describe("CompanionStream virtualizer, published progress & Outbox / silent reconnect grace", () => {
+  it("renders virtualized public rows, keeps each update and restarts the dots for its next reply, and displays Outbox & silent reconnect grace banner", async () => {
     const origRect = HTMLElement.prototype.getBoundingClientRect;
     const origClientH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
     const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    const origScrollH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
 
     HTMLElement.prototype.getBoundingClientRect = function getRectMock() {
       return {
@@ -896,6 +914,12 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
     };
     Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 120 });
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() {
+        return this.classList.contains("companion-msg-body") ? 720 : 600;
+      },
+    });
 
     const onReconcile = vi.fn().mockResolvedValue(undefined);
     const onRetry = vi.fn().mockResolvedValue(undefined);
@@ -994,17 +1018,25 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
         const voice = useCompanionVoice();
         const summary = useHostTree((s) => s.companions.find((p) => p.companionId === "companion-ramulus") ?? null);
         const [showDisconnect, setShowDisconnect] = useState(false);
-        const companions = stream.messages.length > 0 ? stream.messages : baseMessages;
+        const [step, setStep] = useState(0);
+        const [reading, setReading] = useState(false);
+        const companions = step === 0 ? stream.messages : baseMessages.slice(0, step);
         if (!summary) return null;
         return (
           <div>
-            <button type="button" onClick={() => setShowDisconnect(true)}>
+            <button type="button" onClick={() => setShowDisconnect((v) => !v)}>
               trigger-reconnect-notice
+            </button>
+            <button type="button" onClick={() => setStep((current) => current + 1)}>
+              advance-reply
+            </button>
+            <button type="button" onClick={() => setReading((v) => !v)}>
+              switch-phase
             </button>
             <CompanionStream
               hostId="local"
               companion={summary}
-              messages={filterVisibleStreamMessages(companions)}
+              messages={companions}
               status="ready"
               error={null}
               hasOlder={false}
@@ -1016,9 +1048,9 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
               reload={stream.reload}
               scrollAnchorSeq={null}
               setScrollAnchorSeq={stream.setScrollAnchorSeq}
-              activity="thinking"
-              progress="Checking reports"
-              outbox={outboxItems}
+              activity={step === 4 ? null : reading ? "reading_memory" : "thinking"}
+              replyTurnId={step === 0 ? "previous" : "pt-1"}
+              outbox={step === 0 ? outboxItems : []}
               disconnectNoticeVisible={showDisconnect}
               voice={voice}
               onAnswerChoice={stream.answerChoice}
@@ -1034,7 +1066,7 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
       const ctx = mountWithShell(() => <StreamHarness />, "en");
       await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
 
-      // Virtualized public rows render cleanly & superseded progress updates are retired without milestone pills
+      // Progress uses the same virtualized message rows as the final reply.
       await waitFor(() => expect(document.querySelectorAll(".companion-vrow").length).toBeGreaterThanOrEqual(2));
       expect(document.querySelector(".companion-stream-wrap .jump.is-live")?.textContent).toBe(
         "Replying · jump to latest",
@@ -1042,12 +1074,11 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
       const feedback = document.querySelector(".companion-reply-status");
       expect(feedback?.querySelector(".companion-avatar")).toBeNull();
       expect(feedback?.querySelectorAll(".companion-typing-bubble .companion-stream-dots > span")).toHaveLength(3);
-      expect(feedback?.textContent).toBe("Checking reports");
       expect(feedback?.closest(".companion-vrow")).toBeNull();
       expect(document.querySelector(".companion-milestones")).toBeNull();
       expect(document.querySelector(".companion-milestones-toggle")).toBeNull();
-      expect(document.querySelector('[data-row-key="pm-ram-2"]')).toBeNull();
-      expect(document.querySelector('[data-row-key="pm-ram-3"]')).toBeNull();
+      await waitFor(() => expect(document.querySelector('[data-row-key="pm-ram-2"]')).toBeTruthy());
+      expect(document.querySelector('[data-row-key="pm-ram-3"]')).toBeTruthy();
       expect(screen.getByText(/已完成主工作区巡检|Workspace looks clean/)).toBeTruthy();
       for (const selector of [".companion-msg-user-bubble", ".companion-msg-body"]) {
         const message = document.querySelector(selector)!;
@@ -1056,49 +1087,15 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
         expect(screen.queryByRole("menu")).toBeNull();
       }
 
-      // Progress never occupies a message row, even before the public answer arrives.
-      const filtered = filterVisibleStreamMessages([
-        ...baseMessages,
-        { ...baseMessages[1]!, messageId: "m-live-1", seq: 4, turnId: "t-live", text: "Step 1…" },
-        { ...baseMessages[1]!, messageId: "m-live-2", seq: 5, turnId: "t-live", text: "Step 2…" },
-      ]);
-      expect(filtered.map((m) => m.messageId)).toEqual(["pm-1", "pm-ans-1"]);
-      const noProgressMessages = [baseMessages[0]!, baseMessages[2]!];
-      expect(filterVisibleStreamMessages(noProgressMessages)).toBe(noProgressMessages);
-      let visibleCache = updateVisibleStreamMessages(null, noProgressMessages);
-      const patchedTail = [
-        noProgressMessages[0]!,
-        { ...noProgressMessages[1]!, text: "All 14 suites passed cleanly, including the final report." },
-      ];
-      visibleCache = updateVisibleStreamMessages(visibleCache, patchedTail);
-      expect(visibleCache.visible.at(-1)?.text).toContain("including the final report");
-      const progressAppended = [
-        ...patchedTail,
-        { ...baseMessages[1]!, messageId: "pm-live-progress", seq: 6, text: "One more check…" },
-      ];
-      const afterProgress = updateVisibleStreamMessages(visibleCache, progressAppended);
-      expect(afterProgress.visible).toBe(visibleCache.visible);
-      const answerAppended = [
-        ...progressAppended,
-        { ...baseMessages[2]!, messageId: "pm-live-answer", seq: 7, text: "Final answer." },
-      ];
-      const afterAnswer = updateVisibleStreamMessages(afterProgress, answerAppended);
-      expect(afterAnswer.visible.at(-1)?.messageId).toBe("pm-live-answer");
-      const progressCache = updateVisibleStreamMessages(null, [baseMessages[0]!, baseMessages[1]!]);
-      const answerFromProgress = updateVisibleStreamMessages(progressCache, [
-        baseMessages[0]!,
-        { ...baseMessages[1]!, intent: "answer", text: "The answer is ready." },
-      ]);
-      expect(answerFromProgress.visible.map((message) => message.messageId)).toEqual(["pm-1", "pm-prog-1"]);
-      const olderPage = [
-        { ...baseMessages[0]!, messageId: "pm-older", seq: 0, text: "Older prompt" },
-        ...noProgressMessages,
-      ];
-      const afterPrepend = updateVisibleStreamMessages(visibleCache, olderPage);
-      expect(afterPrepend.visible.map((message) => message.messageId)).toEqual(["pm-older", "pm-1", "pm-ans-1"]);
-      const urgent = { ...baseMessages[1]!, urgency: "urgent" as const, seq: 5 };
+      const nextProgress = { ...baseMessages[1]!, messageId: "next-progress", seq: 3, text: "Checking CI logs" };
+      const milestones = [baseMessages[1]!, nextProgress];
+      expect(findCompanionMessageMatches(milestones, "ci")).toEqual(["pm-prog-1", "next-progress"]);
+      expect(companionReplyKey("pt-1", milestones)).toBe(nextProgress.messageId);
+      expect(companionReplyKey("pt-1", [...milestones, { ...nextProgress, turnId: "bg", messageId: "wake" }])).toBe(
+        nextProgress.messageId,
+      );
+      expect(companionReplyKey("pt-1", [{ ...nextProgress, text: "Replayed" }])).toBe(nextProgress.messageId);
       const question = { ...baseMessages[1]!, choices: [{ id: "pick", label: "Keep", chosen: false }], seq: 4 };
-      expect(filterVisibleStreamMessages([urgent, question, baseMessages[1]!])).toEqual([question, urgent]);
       const phase: CompanionStreamPhase = {
         type: "companion.phase",
         companionId: "companion-ramulus",
@@ -1125,6 +1122,49 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
       fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
       expect(onDismiss).toHaveBeenCalledWith("cmd-outbox-1");
 
+      const advance = screen.getByRole("button", { name: "advance-reply" });
+      const switchPhase = screen.getByRole("button", { name: "switch-phase" });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const tick = (ms: number) =>
+        act(() => {
+          vi.advanceTimersByTime(ms);
+        });
+      fireEvent.click(advance);
+      const initialDots = document.querySelector(".companion-typing-bubble")!;
+      tick(1999);
+      expect(initialDots.textContent).toBe("");
+      tick(1);
+      expect(initialDots.textContent).toBe("Thinking");
+      fireEvent.click(switchPhase);
+      tick(500);
+      fireEvent.click(switchPhase);
+      tick(1000);
+      expect(initialDots.textContent).toBe("Thinking");
+      fireEvent.click(switchPhase);
+      tick(800);
+      expect(initialDots.textContent).toBe("Reading memory");
+      expect(document.querySelector(".companion-typing-bubble")).toBe(initialDots);
+      fireEvent.click(advance);
+      vi.useRealTimers();
+      const progressRow = await screen.findByText(baseMessages[1]!.text);
+      expect(progressRow.closest(".companion-msg-bubble")?.getAttribute("data-intent")).toBe("progress");
+      const nextDots = document.querySelector(".companion-typing-bubble");
+      expect(nextDots).not.toBe(initialDots);
+      expect(nextDots?.querySelectorAll(".companion-stream-dots > span")).toHaveLength(3);
+      expect(nextDots?.textContent).toBe("");
+      expect(progressRow.compareDocumentPosition(nextDots!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const body = progressRow.closest(".companion-msg-body")!;
+      const fold = body.parentElement!.querySelector("button.user-fold-btn")!;
+      expect(body.hasAttribute("data-progress-preview")).toBe(true);
+      expect(fold.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(fold);
+      expect(body.hasAttribute("data-progress-preview")).toBe(false);
+      expect(fold.getAttribute("aria-expanded")).toBe("true");
+      expect(body.textContent?.trim()).toBe(baseMessages[1]!.text);
+      fireEvent.click(fold);
+      expect(body.hasAttribute("data-progress-preview")).toBe(true);
+      expect(document.querySelector(".companion-typing-bubble")).toBe(nextDots);
+
       // silent reconnect grace: hidden during brief disconnect, shown when disconnectNoticeVisible becomes true
       expect(screen.queryByText("Reconnecting to Host… showing cached messages")).toBeNull();
       expect(typeof ctx.host.getState().silentReconnectGrace).toBe("boolean");
@@ -1134,10 +1174,27 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / silent rec
       fireEvent.click(screen.getByRole("button", { name: "trigger-reconnect-notice" }));
       expect(screen.getByText("Reconnecting to Host… showing cached messages")).toBeTruthy();
       expect(document.querySelector(".companion-reply-status")).toBeNull();
+      expect(screen.getByText(baseMessages[1]!.text)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "trigger-reconnect-notice" }));
+      expect(document.querySelector(".companion-reply-status")).toBeTruthy();
+      const beforeAnswer = document.querySelector(".companion-typing-bubble");
+      fireEvent.click(advance);
+      expect(await screen.findByText(baseMessages[2]!.text)).toBeTruthy();
+      expect(document.querySelector('[data-intent="answer"] .user-fold-btn')).toBeNull();
+      expect(document.querySelector('[data-intent="answer"] [data-progress-preview]')).toBeNull();
+      expect(screen.getAllByText(baseMessages[1]!.text)).toHaveLength(1);
+      expect(document.querySelectorAll(".companion-typing-bubble .companion-stream-dots > span")).toHaveLength(3);
+      expect(document.querySelector(".companion-typing-bubble")).not.toBe(beforeAnswer);
+      expect(document.querySelector(".companion-typing-label")).toBeNull();
+      fireEvent.click(advance);
+      expect(document.querySelector(".companion-reply-status")).toBeNull();
     } finally {
+      vi.useRealTimers();
       HTMLElement.prototype.getBoundingClientRect = origRect;
       if (origClientH) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientH);
       if (origOffsetH) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetH);
+      if (origScrollH) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollH);
+      else Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
     }
   });
 

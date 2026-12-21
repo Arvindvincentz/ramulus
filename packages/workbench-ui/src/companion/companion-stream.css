@@ -534,19 +534,35 @@
   margin-block: 10px 4px;
 }
 
+.companion-reply-status[data-continuing="true"] {
+  margin-block-start: 0;
+}
+
 .companion-typing-bubble {
   display: flex;
   align-items: center;
-  gap: 10px;
   min-width: 0;
-  max-width: 56ch;
+  max-width: 100%;
+  gap: 8px;
   padding: 10px 15px;
-  border-radius: var(--radius-message);
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--companion-reply-bg) var(--message-density), transparent);
+}
+
+.companion-typing-label {
+  max-inline-size: 10em;
   color: var(--secondary);
   font-size: var(--text-nav);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-page-hidden="true"]) .companion-typing-bubble {
+    animation: companion-msg-arrive var(--motion-surface) var(--ease-expo);
+  }
+  .companion-typing-label {
+    animation: fade var(--motion-feedback) var(--ease-standard);
+  }
 }
 
 .companion-reply-status .companion-stream-dots {
@@ -842,9 +858,9 @@
   contain: layout style;
 }
 
-/* Virtual rows are independently positioned and measured. Contain their layout
-   so a streaming row or rich artifact cannot invalidate its siblings. */
+/* Keep hover and focus actions above adjacent rows during reflow. */
 .companion-vrow {
+  position: relative;
   contain: layout style;
 }
 
@@ -1302,6 +1318,21 @@
 .companion-msg-bubble .md :not(pre) > code {
   background: var(--glass-composer);
   border: 1px solid var(--hairline);
+}
+
+.companion-msg-bubble[data-intent="progress"] .md p {
+  text-wrap: pretty;
+}
+
+.companion-msg-body[data-progress-preview]:not(:has(a, button, input, summary, img, pre, table, [tabindex])) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.companion-msg-bubble > .user-fold-btn {
+  align-self: flex-start;
 }
 
 .companion-msg-bubble[data-group-prev="true"],
@@ -2750,6 +2781,9 @@
     }
     .companion-vrow[data-group-next="true"] {
       padding-bottom: 0;
+    }
+    .companion-reply-status[data-continuing="true"] {
+      margin-block-start: 4px;
     }
   }
 }

@@ -836,8 +836,8 @@ export function companionPreviewText(text: string): string {
 }
 
 /**
- * The list preview for a conversation message, or `null` when the message is not part of the
- * visible conversation (system notices and transient progress updates).
+ * System notices and public progress remain in the conversation but do not
+ * replace the inbox preview.
  */
 export function companionMessagePreview(
   msg: Pick<CompanionPublicMessage, "role" | "intent" | "text" | "artifacts" | "createdAt">,

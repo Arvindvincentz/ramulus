@@ -163,6 +163,8 @@ Encrypted backups save Agent permission settings, Host preferences, usage settin
 
 ## Companion conversations
 
+Queued and running Workers occupy concurrency slots. A partial report keeps the slot until a final report or the end of the turn. Idle Workers can receive follow-ups subject to the same limit. Stopping a Worker settles its queued turns. A late checkpoint cannot reclaim a released slot. Reports that arrive while a private wake is queued travel together in arrival order. Main receives the evidence and current capacity when it starts processing the wake. Turn previews omit private report bodies. Main verifies new findings and explicitly publishes user-facing updates. A later silence cannot undo an explicit publication. Background text stays private.
+
 Companion sends use the running native turn for steering only after it accepts a chat or CLI prompt and while it is still receiving events. A follow-up arriving during setup, background work or teardown enters the regular queue. Cancelling a quiet session releases its slot after teardown without waiting for a new event. A post-turn skill inventory refresh can finish in the background. Its result is discarded if the session was replaced, reused or closed.
 
 Cancelling during startup releases the queue slot and closes any late native session. Ordinary progress updates retain their message IDs for turn history. They leave the final chat or CLI reply pending so the existing post-tool fallback can deliver it.

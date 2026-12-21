@@ -426,11 +426,15 @@ export function createCompanionHostModule(options: {
   });
 
   publication.attachCallbacks({
-    onWorkerReported: (worker) => {
-      dispatcher.schedulePrivateWake(
-        worker.companionId,
-        `Worker "${worker.title}" (${worker.workerId}) reported (${worker.status}): ${worker.reportSummary ?? ""}`,
-      );
+    hasWorkerFollowUp: (workerId) => dispatcher.hasWorkerFollowUp(workerId),
+    onWorkerReported: (worker, status) => {
+      dispatcher.schedulePrivateWake(worker.companionId, {
+        workerId: worker.workerId,
+        title: worker.title,
+        status,
+        summary: worker.reportSummary ?? "",
+        ...(worker.reportArtifacts.length ? { artifacts: worker.reportArtifacts } : {}),
+      });
     },
     onChoiceAnswered: (companionId, label, matterId) => {
       const companion = registry.getCompanion(companionId);

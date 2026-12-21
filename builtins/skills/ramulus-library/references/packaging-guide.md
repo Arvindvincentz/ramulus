@@ -8,7 +8,7 @@
 ## Security Rules Enforced on Validate & Import
 - No symlinks, no hidden dotfiles, no path traversal (`..`).
 - No executable scripts (`.sh`, `.js`, `.ts`, `.py`, `+x` bits). Automation scripts belong in human-approved Library Hooks.
-- Token budgets: `SKILL.md` recommended `<= 900` tokens; each `references/*.md` recommended `<= 1500` tokens.
+- Validation warns above 2,400 estimated tokens for the body of `SKILL.md`, 900 for `PROFILE.md` or `SUITE.md`, and 4,000 for each file under `references/`. The loader preserves the full text.
 - Every package carries a deterministic `sha256` content digest across all package files.
 
 ## CLI Workflow
