@@ -202,12 +202,11 @@ describe("Dedicated Computer Destination and touch viewer", () => {
         }),
       );
       await waitFor(
-        () => expect(screen.getByTestId<HTMLButtonElement>("computer-live-loop-toggle").disabled).toBe(true),
+        () => expect(screen.getByTestId<HTMLButtonElement>("computer-live-loop-toggle").disabled).toBe(false),
         { timeout: 4000 },
       );
-      expect(screen.queryByTestId("computer-live-mic")).toBeNull();
       expect(view.container.querySelectorAll(".comp-live-task-field input")).toHaveLength(0);
-      expect(screen.getAllByText("选择 Agent")).toHaveLength(1);
+      expect(screen.queryByText("选择 Agent")).toBeNull();
     } finally {
       view.unmount();
       store.stop();

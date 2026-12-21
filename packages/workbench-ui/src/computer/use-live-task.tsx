@@ -25,7 +25,7 @@ import { agentKey, computerKey } from "../workbench/keys.ts";
 import { ModelChip, type ModelChipProps } from "../workbench/ModelPicker.tsx";
 import { useObserveAgent } from "../workbench/use-observed-agents.ts";
 import { openComputerWizard } from "./ComputerWizard.tsx";
-import { hasLiveProvider, liveModelSelected, warmLiveAgent } from "./live-warm.ts";
+import { defaultLiveDraft, hasLiveProvider, liveModelSelected, warmLiveAgent } from "./live-warm.ts";
 
 const LIVE_INPUT_LIMIT = 4000;
 // A short rolling phrase is useful context, while a one-word preview creates
@@ -90,8 +90,12 @@ export function useLiveTask({
   const draft = useComputerDestStore((s) => (id ? s.liveDrafts[id] : undefined));
   const template = draft && draft.workspaceId === workspaceId ? draft : null;
   const [picked, setPicked] = useState<string | null>(null);
+  const manualSelection = useRef(false);
   useLayoutEffect(() => {
-    if (id) setPicked(null);
+    if (id) {
+      setPicked(null);
+      manualSelection.current = false;
+    }
   }, [id]);
   const [accepted, setAccepted] = useState<{
     agentId: string;
@@ -143,17 +147,17 @@ export function useLiveTask({
   const retry = useRef<Instruction | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const agents = useHostTree((s) => (standard ? s.agents : null));
+  const executorCatalog = useHostTree((s) =>
+    standard && workspaceId ? (api.host.executorsForWorkspace?.(workspaceId) ?? s.executors) : null,
+  );
   const bound = session?.agentId ?? accepted?.agentId;
   const selected = standard ? (bound ?? picked) : null;
   const agent = agents?.find(
     (a) => a.id === selected && a.workspaceId === workspaceId && !a.archived && !a.nativeSubagent,
   );
   const executor = agent?.executor ?? (!selected ? template?.executor : undefined);
-  const executorInfo = useHostTree((s) =>
-    standard && workspaceId && executor
-      ? (api.host.executorsForWorkspace?.(workspaceId) ?? s.executors).find((item) => item.id === executor)
-      : undefined,
-  );
+  const executorInfo =
+    standard && workspaceId && executor ? executorCatalog?.find((item) => item.id === executor) : undefined;
   const unavailable = Boolean(executor && (!executorInfo || executorInfo.capabilities.imageInput !== true));
   const missing = !!selected && !agent;
   const model = standard
@@ -164,6 +168,26 @@ export function useLiveTask({
   const recipientReady = Boolean(
     (agent || (!selected && template)) && liveModelSelected(executorInfo, agent ? agent.model : template?.model),
   );
+
+  // A new Live session should be usable immediately. The old path waited for
+  // the operator to open the picker before it created the agent.create draft,
+  // which left Start Live disabled and made a temporarily stuck picker fatal.
+  // Seed the same default executor/model/permission that New Agent uses. This
+  // remains a draft until the first Live instruction, so opening Live never
+  // creates an empty Agent or overwrites a deliberate selection.
+  useEffect(() => {
+    if (manualSelection.current || !setup || !enabled || !id || !workspaceId || bound || picked || template) return;
+    if (useComputerDestStore.getState().liveDrafts[id]) return;
+    const liveDraft = defaultLiveDraft({
+      workspaceId,
+      executors: executorCatalog ?? [],
+      prefs: api.ui.getState().prefs.composer,
+      permissionPrefs,
+    });
+    if (!liveDraft) return;
+    useComputerDestStore.getState().setLiveDraft(id, liveDraft);
+  }, [api, bound, enabled, executorCatalog, id, permissionPrefs, picked, setup, template, workspaceId]);
+
   const [directFor, setDirectFor] = useState<string | null>(null);
   useEffect(() => {
     if (!setup || !enabled || !id || recipientReady || !allowDirect) return;
@@ -594,7 +618,7 @@ export function useLiveTask({
 
   function selectAgent(anchor: HTMLElement) {
     if (!workspaceId || !id || !currentRun()) return;
-    const available = (api.host.executorsForWorkspace?.(workspaceId) ?? api.host.getState().executors).filter(
+    const available = (executorCatalog ?? api.host.getState().executors).filter(
       (e) => e.capabilities.imageInput === true,
     );
     const choices = (agents ?? []).filter(
@@ -603,6 +627,7 @@ export function useLiveTask({
     );
     function select(selection: { agentId: string } | { liveDraft: CommandInput<"agent.create"> }) {
       if (!currentRun() || !id || !workspaceId) return;
+      manualSelection.current = true;
       voiceChain.current = null;
       if (bound) {
         // Rebinding a shared task requires fresh consent. Cancellation leaves the original intact.
