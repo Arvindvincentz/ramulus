@@ -272,6 +272,8 @@ The picker and Agents settings show the last confirmation time while the Host re
 
 The composer uses each Host's executor catalog for model search and the available effort controls. Permission mode changes on an existing Agent apply immediately to the live session (and auto-approve newly covered pending approval prompts; native launch-flag switches take effect immediately on idle sessions or after an in-flight turn completes), while model and effort changes apply to the next turn. The Agents settings page can refresh the catalog and show the executor's authentication status.
 
+The lightning button in the model picker toggles Fast mode independently of reasoning effort. The composer shows the lightning icon when Fast mode is on. The `/fast` command changes the same setting.
+
 With the Workbench or Companion message editor focused, press **Option+Command+E** on macOS or **Ctrl+Alt+E** on Windows and Linux to cycle through the current model’s reasoning levels. The model chip shows the new level and the draft stays in place. The last level wraps to the first. Change or clear **Cycle reasoning effort** in Settings → Keyboard shortcuts.
 
 In the model picker and plan editor, selecting an OpenCode model loads that model's effort options for the selected Workspace. The picker shows loading, retry and native defaults while preserving explicit settings on the Agent.

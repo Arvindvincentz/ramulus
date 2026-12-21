@@ -369,7 +369,7 @@ export function NewAgentDraft({
       prefs.model !== null &&
       (e.readiness.models.length === 0 || e.readiness.models.some((m) => m.id === prefs.model));
     const preferred = canCarryModel
-      ? { model: prefs.model, effort: prefs.effort, serviceTier: prefs.serviceTier, fast: Boolean(prefs.fast) }
+      ? { model: prefs.model, effort: prefs.effort, fast: Boolean(prefs.fast) }
       : resolvePreferredModelConfig({ prefs: memory, exec: e, workspaceId: targetWs });
     api.ui.getState().set((s) => ({
       comp: {
@@ -379,7 +379,6 @@ export function NewAgentDraft({
           executor: e.id,
           model: preferred.model,
           effort: preferred.effort,
-          serviceTier: preferred.serviceTier,
           fast: preferred.fast,
         },
       },
@@ -390,7 +389,6 @@ export function NewAgentDraft({
     prefs.model,
     prefs.effort,
     prefs.fast,
-    prefs.serviceTier,
     executors,
     api,
     tabKey,

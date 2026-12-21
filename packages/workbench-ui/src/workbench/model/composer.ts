@@ -139,16 +139,33 @@ export function modelHasKnownEfforts(model: ModelOption | null | undefined): boo
 
 export function defaultModel(exec: ExecutorInfo | undefined): { model: string | null; effort: string | null } {
   const models = exec?.readiness.models ?? [];
-  const m = models.find((x) => x.isDefault) ?? models[0];
+  const m = reasoningOptions(models.find((x) => x.isDefault) ?? models[0]);
   const needsDynamic = Boolean(exec?.capabilities.modelEffortOptions && !modelHasKnownEfforts(m));
   return { model: m?.id ?? null, effort: needsDynamic ? null : (m?.defaultEffort ?? null) };
 }
 
-/** Whether the executor and model can use Fast service tier (e.g. Codex `serviceTier: "fast"`). */
+/** Whether the lightning toggle is available for this executor and model. */
 export function modelSupportsFast(exec: ExecutorInfo | undefined, model: ModelOption | null | undefined): boolean {
   if (!exec?.capabilities.fastTier) return false;
   if (model?.supportsFast === false) return false;
   return true;
+}
+
+/** Older catalogs may contain both "high" and "high-fast". Speed has its own switch. */
+export function reasoningEffort(id: string): string {
+  const token = splitFastEffortToken(id);
+  return token.fast ? token.effort : id;
+}
+
+export function reasoningOptions<T extends Pick<ModelOption, "efforts" | "defaultEffort"> | null | undefined>(
+  options: T,
+): T {
+  if (!options?.efforts.some((id) => /[-_ ]/.test(id) && reasoningEffort(id) !== id)) return options;
+  return {
+    ...options,
+    efforts: [...new Set(options.efforts.map(reasoningEffort))],
+    defaultEffort: options.defaultEffort && reasoningEffort(options.defaultEffort),
+  };
 }
 
 /** Matches a native or legacy effort value (e.g. "none", "default", "high-fast") against canonical `efforts`. */
@@ -165,26 +182,21 @@ export function resolveModel(
   exec: ExecutorInfo | undefined,
   model: string | null,
   effort: string | null,
-  serviceTier?: string | null,
-): { model: ModelOption | null; modelId: string | null; effort: string | null; serviceTier: string | null } {
+): { model: ModelOption | null; modelId: string | null; effort: string | null } {
   const models = exec?.readiness.models ?? [];
-  const m =
-    models.find((x) => x.id === model) ?? (model ? null : (models.find((x) => x.isDefault) ?? models[0] ?? null));
+  const m = reasoningOptions(
+    models.find((x) => x.id === model) ?? (model ? null : (models.find((x) => x.isDefault) ?? models[0] ?? null)),
+  );
   if (!m && model && exec?.readiness.modelsOmitted) {
-    return { model: null, modelId: model, effort, serviceTier: serviceTier ?? null };
+    return { model: null, modelId: model, effort };
   }
   if (exec?.capabilities.modelEffortOptions && !modelHasKnownEfforts(m)) {
-    return { model: m, modelId: m?.id ?? model, effort, serviceTier: serviceTier ?? null };
+    return { model: m, modelId: m?.id ?? model, effort };
   }
   const efforts = m?.efforts ?? [];
   const matched = matchCatalogEffort(efforts, effort);
   const e = matched ?? m?.defaultEffort ?? efforts[Math.floor((efforts.length - 1) / 2)] ?? null;
-  return {
-    model: m ?? null,
-    modelId: m?.id ?? model,
-    effort: efforts.length ? e : null,
-    serviceTier: m?.serviceTiers?.find((tier) => tier.toLowerCase() === serviceTier?.toLowerCase()) ?? null,
-  };
+  return { model: m ?? null, modelId: m?.id ?? model, effort: efforts.length ? e : null };
 }
 
 function isDisconnectedBuiltInExecutor(exec: ExecutorInfo): boolean {

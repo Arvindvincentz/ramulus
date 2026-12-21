@@ -2180,22 +2180,6 @@ rl.on("line", (line) => {
     expect(events.of("turn.done")).toHaveLength(0);
   });
 
-  it("maps an explicit service tier independently from legacy Fast", () => {
-    const catalog = [
-      {
-        id: "m-priority",
-        label: "Priority Model",
-        efforts: ["medium"],
-        defaultEffort: "medium",
-        serviceTiers: ["standard", "priority"],
-        isDefault: true,
-      },
-    ];
-    expect(
-      resolveCodexSelection({ model: "m-priority", effort: "medium", serviceTier: "priority", fast: false }, catalog),
-    ).toMatchObject({ model: "m-priority", effort: "medium", serviceTier: "priority" });
-  });
-
   it("detects Fast tier across Codex 0.177.4 serviceTiers, additionalSpeedTiers, and legacy supportedServiceTiers", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ramulus-codex-fast-tiers-"));
     tempDirs.push(dir);
@@ -2234,7 +2218,7 @@ rl.on("line", (line) => {
               { id: "standard", name: "Standard", description: "Default" },
               { id: "priority", name: "Fast", description: "Lower latency" },
             ],
-            additionalSpeedTiers: [],
+            additionalSpeedTiers: ["fast"],
           },
           {
             id: "m-speed-tier",
@@ -2296,6 +2280,9 @@ rl.on("line", (line) => {
       { id: "m-no-fast", supportsFast: false },
     ]);
 
+    // Codex can advertise priority and fast together. Only the boolean crosses the adapter boundary.
+    expect(readiness.models[0]).not.toHaveProperty("serviceTiers");
+    expect(readiness.models[0]).not.toHaveProperty("additionalSpeedTiers");
     const session = await adapter.start(startOptions(dir, { model: "m-priority", fast: true }));
     sessions.push(session);
     const events = new EventLog(session);

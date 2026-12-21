@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { clampCanonicalEffort, matchModelOption, matchWireModelId } from "./model-match.ts";
+import { clampCanonicalEffort, matchModelOption, matchWireModelId, nativeFastSupport } from "./model-match.ts";
 
 describe("model-match helpers", () => {
+  it("reduces native speed metadata to one capability and respects explicit opt-outs", () => {
+    expect(nativeFastSupport({})).toBeUndefined();
+    expect(nativeFastSupport({ serviceTiers: [] })).toBe(false);
+    expect(nativeFastSupport({ serviceTiers: [{ id: "standard" }] })).toBe(false);
+    expect(nativeFastSupport({ serviceTiers: [{ id: "priority", name: "Fast" }] })).toBe(true);
+    expect(nativeFastSupport({ supportedServiceTiers: [{ value: "FAST" }] })).toBe(true);
+    expect(nativeFastSupport({ supportsFast: false, additionalSpeedTiers: ["fast"] })).toBe(false);
+  });
+
   it("matches exact, case-insensitive, and unique slash-delimited suffix/prefix-stripped model IDs", () => {
     const magpieCatalog = ["magpie/codex/gpt-6.1-terra", "magpie/anthropic/claude-opus-4-6"];
     expect(matchWireModelId("magpie/codex/gpt-6.1-terra", magpieCatalog)).toBe("magpie/codex/gpt-6.1-terra");

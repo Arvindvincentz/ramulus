@@ -16,6 +16,8 @@ Library 按执行器和可选工作区分配资源。`library.assign` 命令对�
 
 Library 预览可携带条目 ID 与修订号。原生交付状态可包含已核实的指令路径、已撤回的文件及支持的项目 MCP 文件名。`library.switchInstructionSet` 的版本绑定候选集合、分配与当前文件内容。旧版 Host 可省略预览能力。`portableMcpServer` 为不同服务生成独立的环境变量引用，拒绝不安全的值和含义不明确的键。
 
+`AgentCapabilities.fastTier` 和 `ModelOption.supportsFast` 表示执行器和模型是否支持加速。速度设置只用 `ModelSelection.fast` 表示。原生速度标识仅在 Agent 适配器内部使用。
+
 `EXECUTOR_DISPLAY_ORDER` 包含 `kilo`、`factory-droid` 和 `minimax-code`。`AgentCapabilities.readOnlyEnforcement` 描述适配器如何约束只读任务，缺失时视为未知。`AuthSessionView.requiresLogin` 表示保存网关后仍需登录原生账号。自定义 ACP 可选择启用 `isolateHome`。可选字段 `HostCredential.gatewayAuth` 区分匿名目录、网关密钥和 Agent 密钥，不暴露密钥内容。旧记录可以缺少这些字段。
 
 `question.requested` 和会话问题通过可选的 `QuestionMode` 区分阻塞式原生请求（默认）、`non_blocking` 非阻塞请求和 `message` 消息回复。消息回复由 Host 通过 `replyTo` 绑定原生会话。三者共用仅限人工操作的 `agent.answer` 命令。
