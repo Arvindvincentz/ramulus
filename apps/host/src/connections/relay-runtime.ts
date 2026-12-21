@@ -445,6 +445,23 @@ export async function startConfiguredRelay(
       fetch: direct.fetch,
       publicHooks: [],
       getEntitlementsJwt: () => host.cloudAccount?.getEntitlementsJwt() ?? null,
+      onStateChange: (snapshot) => {
+        if (connector.connected || disposed) return;
+        if (snapshot.webAppUrl && !discoveredWebAppUrl) discoveredWebAppUrl = snapshot.webAppUrl;
+        host.remoteAccess?.setRelayStatus({
+          state: snapshot.state === "closed" ? "error" : snapshot.state,
+          connected: snapshot.connected,
+          error: snapshot.error,
+          hostPublicKey: route.hostPublicKey,
+          ...(discoveredWebAppUrl ? { webAppUrl: discoveredWebAppUrl } : {}),
+          ...(snapshot.edgeRegion !== undefined ? { edgeRegion: snapshot.edgeRegion } : {}),
+          ...(snapshot.edgeRttMs !== undefined ? { edgeRttMs: snapshot.edgeRttMs } : {}),
+          ...(snapshot.tier !== undefined ? { tier: snapshot.tier } : {}),
+          ...(snapshot.quotaState !== undefined ? { quotaState: snapshot.quotaState } : {}),
+          ...(snapshot.quotaResetAt !== undefined ? { quotaResetAt: snapshot.quotaResetAt } : {}),
+        });
+        if (snapshot.connected) host.cloudAccount?.notifyRoutesChanged();
+      },
     }),
   );
   const allConnectors = [connector, ...secondaryConnectors];
