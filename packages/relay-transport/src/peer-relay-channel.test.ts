@@ -58,6 +58,35 @@ describe("PeerRelayPacketChannel", () => {
     expect(channel.isOpen).toBe(false);
   });
 
+  it("refuses writes once the underlying channel reaches its bounded buffer", () => {
+    const channel = new MemoryChannel();
+    channel.bufferedAmount = 100;
+    const relay = new PeerRelayPacketChannel(channel, { flowId: "flow-1", maxBufferedBytes: 100 });
+    expect(relay.send(new Uint8Array([1]) as Uint8Array<ArrayBuffer>)).toBe(false);
+    channel.bufferedAmount = 0;
+    expect(relay.send(new Uint8Array([1]) as Uint8Array<ArrayBuffer>)).toBe(true);
+    relay.close();
+  });
+
+  it("closes both legs when a bridge cannot enqueue the next opaque packet", async () => {
+    const source = new MemoryChannel();
+    const sourcePeer = new MemoryChannel();
+    const target = new MemoryChannel();
+    const targetPeer = new MemoryChannel();
+    source.peer = sourcePeer;
+    sourcePeer.peer = source;
+    target.peer = targetPeer;
+    targetPeer.peer = target;
+    target.bufferedAmount = 512 * 1024;
+    const bridge = new PeerRelayPacketBridge(sourcePeer, target, "flow-bridge", { maxBufferedBytes: 512 * 1024 });
+    const sourceLeg = new PeerRelayPacketChannel(source, { flowId: "flow-bridge" });
+    expect(sourceLeg.send(new Uint8Array([9]) as Uint8Array<ArrayBuffer>)).toBe(true);
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    expect(sourcePeer.readyState).toBe(3);
+    expect(target.readyState).toBe(3);
+    bridge.close();
+  });
+
   it("bridges opaque payloads between two admitted legs", async () => {
     const source = new MemoryChannel();
     const sourcePeer = new MemoryChannel();
