@@ -1,3 +1,11 @@
+export type { PeerRelayAdmissionBinding, PeerRelayEndpoint, PeerRelayPacket, PeerRelayPacketSink } from "@ramulus/core";
+export {
+  PeerRelayAdmissionTable,
+  PeerRelayDescriptor,
+  PeerRelayPacketForwarder,
+  PeerRelayTransport,
+  peerRelayDescriptorPayload,
+} from "@ramulus/core";
 export type {
   AuthenticateRelayStreamOptions,
   BinaryChannel,
