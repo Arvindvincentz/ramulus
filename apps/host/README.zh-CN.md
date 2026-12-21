@@ -2,6 +2,24 @@
 
 [English](README.md)
 
+已认证的非计量 Relay 会话启用穿透时，可在符合条件的附件和工作区预览区间 GET 上发送 `Want-Repr-Digest: sha-256=10`。Host 返回整个文件的 [RFC 9530 表示摘要](https://www.rfc-editor.org/rfc/rfc9530#section-3)。附件使用入库时的摘要。工作区预览按需从已授权的文件句柄分块读取，每块 64 KiB，发送前再次检查文件元数据和授权。普通读取不增加文件扫描。
+
+Node Host 可在已认证的 WebSocket 身份应答中声明支持更小的上传回补批次。对每个明确提出请求的文件流，Host 在开始读取请求体时检查当前 Relay 计量策略。计量链路、无法判断或旧客户端使用普通回补。此优化不更改文件大小上限、授权、撤权或存储校验。
+
+自动模式下，已启用的 Node 对等 Host 通过 Relay 完成身份验证后，也可以主动建立 WebRTC 应用直连。「允许自动打洞直连」同时控制发起和接收。设备绑定和目标 Host 都须允许穿透。直连不要求 Relay 开启 UDP 监听。关闭穿透会终止数据通道，WebSocket 仍可用。普通直连使用配置的 STUN 列表，STUN 服务和配对端可能获知公网地址。
+
+主机进程检测到唤醒或网卡地址变化时，会通知已启用的对等连接。在每轮检查结束时，若有自动模式下经 Relay 连接的对等 Host 或符合条件的路径提示订阅者，3 秒后复查网卡，否则等待 15 秒。环境无法读取网卡信息时保留上一次结果。收到连续通知后，SDK 会合并探测，保留仍可用的数据通道和已发送的写请求。
+
+允许穿透时，目标 Host 在唤醒或网卡地址变化时也会向已配对且请求 `pathHints=1` 的 Relay 备用事件流发送可丢弃的 SSE 注释，最多每 5 秒一次。注释不含地址，不写入事件记录。撤权或关闭流时移除订阅。
+
+自动连接对等 Host 时，原生适配器把旧 WebSocket 下载是否正在由接收端控速告知客户端调度器。该读取只查询已打开的连接，不发起网络探测。
+
+在自托管 Node Peer Relay 试点中，两台 Host 都要设置 `RAMULUS_RELAY_PEER_UDP_ENDPOINT=udp://relay.example.org:4319`。目标 Host 仅在允许穿透、地址与配置一致且设备授权仍有效时接受已配对 Noise 会话的 `POST /api/host/session/peer-relay`。UDP 公钥来自该 Relay 的控制连接。仍按 Relay 路径授权和计量。授权变化或关闭穿透都会终止该路径。详见 [Relay 设置](../relay/README.zh-CN.md#端点一览)。
+
+浏览器 Peer Relay 要求目标 Node Host 和对应的 Relay 同时设置 `RAMULUS_RELAY_PEER_WEBRTC=1`，并使用数字 IPv4 UDP 地址。仅已配对的 WebSocket 可以协商专用 Noise 通道。Host 向该 Relay 注册双方的临时 ICE 凭据，仅接受配置地址作为远端候选。直连会等数据通道打开后再绑定 DTLS 身份，并声明 64 KiB 接收上限。
+
+主 Relay 和 `RAMULUS_RELAY_ADDITIONAL_URLS` 可为同一台 Host 服务。当前配置在这些入口之间共用一对凭据，请只配置同一管理方信任范围内的入口。仅主入口公布配置的 UDP 和浏览器 ICE 地址。对等 Host 启用期间会比较已验证的区域路径，停用后停止探测。
+
 浏览器向有权读取会话所在工作区的查看者发送允许丢弃的 `browser-cursor` SSE 帧。只有成功且位置已知的 Agent 动作才会产生光标帧。Host 不在帧中传递选择器、按键或表单值。电脑控制通过原生控制套接字单独传递光标显示信息，控制权结束时收回光标。
 
 对于[原生提问](../../docs/zh-CN/architecture/native-capabilities.md#提问)，Host 会校验回答，并在会话记录中遮盖秘密字段。非阻塞问题会触发通知，Agent 仍保持运行状态。消息回复在回合进行中通过插话送达，回合完成后则交给交互调度器。补答时，新回合的接纳、问题状态更新和原始回答回执在同一事务中提交。
@@ -10,7 +28,7 @@ Host 在处理跳过操作前检查 `skipPolicy`。跳过消息问题只关闭�
 
 单独读取待回答问题时，Host 返回 `Cache-Control: no-store`，以便客户端在提交较慢时核对最新状态。
 
-本地操作员可在远程访问中关闭「允许自动打洞直连」。此设置默认开启，也适用于没有保存过该选项的旧配置。只有通过 Relay 认证的已配对设备才能申请 WebRTC 应用数据通道。候选收集使用 Cloudflare STUN，对端可能看到本机 IP 地址。Host 固定信令会话的设备 Noise 公钥，每次请求都检查原设备授权。关闭开关、修改授权或轮换令牌会关闭受影响的通道。电脑画面和托管 TURN 权限保持独立。
+本地操作员可在远程访问中关闭「允许自动打洞直连」。此设置默认开启，也适用于没有保存过该选项的旧配置。只有通过 Relay 认证的已配对设备才能申请 WebRTC 应用数据通道。候选收集使用共享 STUN 列表，对端可能看到本机 IP 地址。Host 固定信令会话的设备 Noise 公钥，每次请求都检查原设备授权。关闭开关、修改授权或轮换令牌会关闭受影响的通道。电脑画面和托管 TURN 权限保持独立。
 
 已配对设备可以把首次快照或事件流订阅合并到 Relay 身份验证请求。Host 只接受经过 Noise 认证的 Relay 会话、匹配的 Host ID 和数据代次及有效设备凭据，随后通过原有的只读处理器执行范围过滤、ETag 校验和游标恢复。此优化不适用于写请求。
 
@@ -94,7 +112,7 @@ pnpm host
 
 新 Host 启动时中继保持关闭。用户在手机配对或账号设置时确认允许跨网络访问后，Host 才会向官方中继注册。Host 在注册前和保存凭据前都会检查已存的选择。用户已关闭中继、旧设置缺少选择标记、已有自建地址或环境变量接管时，均不会自动开通。可在「远程访问」修改选择。
 
-如需启用 Relay，可将 Host 指向无状态自动签发的 [Relay 服务](../relay/README.zh-CN.md)（通过 `POST /api/host/remote-access/relay/provision`、「设置 › Host」或 `ramulus host relay --provision`），或通过 `RAMULUS_RELAY_URL`、`RAMULUS_RELAY_REGISTRATION_TOKEN` 与 `RAMULUS_RELAY_ACCESS_TOKEN` 注入静态凭据。启用 Relay 的邀请会包含公开 Noise 身份与该路由的访问令牌；当 Relay 同时托管 `@ramulus/web` 时，邀请可分享为通用 `https://<relay>/invite#<payload>` 二维码链接，供零安装手机浏览器与原生移动端应用直接接入。注册令牌仅保留在 Host 本机；请确保各令牌私密且互不复用。
+如需启用 Relay，可将 Host 指向无状态自动签发的 [Relay 服务](../relay/README.zh-CN.md)（通过 `POST /api/host/remote-access/relay/provision`、「设置 › Host」或 `ramulus host relay --provision`），或通过 `RAMULUS_RELAY_URL`、`RAMULUS_RELAY_REGISTRATION_TOKEN` 与 `RAMULUS_RELAY_ACCESS_TOKEN` 注入静态凭据。自托管区域试点可以在多个 Relay 实例共享同一组凭据时，通过逗号分隔的 `RAMULUS_RELAY_ADDITIONAL_URLS` 增加 Relay origin。启用 Relay 的邀请会包含公开 Noise 身份与每条路由的访问令牌；当 Relay 同时托管 `@ramulus/web` 时，邀请可分享为通用 `https://<relay>/invite#<payload>` 二维码链接，供零安装手机浏览器与原生移动端应用直接接入。注册令牌仅保留在 Host 本机；请确保各令牌私密且互不复用。
 
 本机操作者创建邀请时选择三档访问范围之一：`full`（完整 Host 与文件系统权限）、`all_workspaces`（当前及未来所有工作区）或 `selected_workspaces`（显式指定 Workspace ID）。接收设备在注册前可先核查访问范围。邀请有效期为 10 分钟，注册成功即消耗；精确重试恢复注册会返回同一授权。设备授权有效期为 30 天。停止、应答、运行、终端、配置与注册权限均独立可选；`register` 必须搭配 `full` 访问范围。终端与原生 Agent 均在 Host 当前用户账号下运行，请仅向受信任设备授予对应执行权限。
 

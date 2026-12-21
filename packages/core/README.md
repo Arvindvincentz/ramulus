@@ -2,6 +2,12 @@
 
 [简体中文](README.zh-CN.md)
 
+`HostProofRelayCapabilities.unmeteredReprDigest` is an optional signal for a paired, unmetered Relay session. On an eligible suffix GET, `RELAY_RESUME_DIGEST_PREFERENCE` requests the SHA-256 `Repr-Digest` of the complete representation. The bounds apply to the whole file (1–5 MiB). A prefix must have arrived and more than one quarter must remain.
+
+`HostProofRelayCapabilities.peerRelayUdpRtc` advertises the native UDP pilot on a verified session. The `RPD1` datagram role identifies the local leg on each hop. Each direction has its own 256-packet duplicate window. A gap leaves the binding intact and the inner transport handles recovery. The Relay and each endpoint sign distinct challenges. A signed close retires a binding until expiry.
+
+`peerRelayIce` advertises browser relay support separately. `peerIceSdp` strips gathered candidates and replaces connection addresses before adding one approved IPv4 UDP endpoint locally. `DirectAnswer.maxReceiveFrameBytes` is optional. Without it, DTLS-bound senders use 16 KiB chunks.
+
 `Routes.filePlayback` supports optional segmented workspace previews. `MediaPlaybackInfo` describes the source version, size, duration and audio presence. A part covers 3.2 seconds and is limited to 2 MiB. Clients may fall back to the original preview when the Host lacks this route.
 
 `BrowserCursorEvent` describes an Agent action at normalized viewport coordinates for one session and control lease. `agentCursorLabel` prefers an explicit task title and excludes default prompt-derived Agent titles. `ComputerCursorSettings.idle` is optional. Omission means 30 seconds, `short` means 15 seconds and `control` keeps the cursor visible until control ends.
@@ -31,6 +37,8 @@ The optional `QuestionMode` on `question.requested` and conversation questions d
 `RemoteAccessConfig.allowNatTraversal` and `RemoteHostBinding.allowNatTraversal` control the Host and device ends of the automatic application path. Each defaults to on when unset. `PendingRedemption` stores the local choice during registration. `RedeemInvite` stays unchanged on the wire. A device needs an affirmative `HostProof.natTraversal` inside its verified Relay session before sending a data-only `DirectOffer` to `HostAccessRoutes.directOffer`.
 
 `NotificationPushTarget` adds a strict channel-neutral Agent, Companion, or Plan destination to redacted Host push payloads. Mobile resolves it to the receiving app's URL scheme. The legacy `deepLink`, `hostId` and `agentId` fields remain for older clients and Hosts.
+
+A paired device can request `pathHints=1` on its Relay event subscription. `RELAY_PATH_HINT` is a droppable SSE comment without an event ID, address or credential. It only suggests another Direct check. Older clients omit the parameter and older Hosts ignore it.
 
 On Relay, an identity request can specify `Routes.snapshot` or `Routes.events` in `RELAY_INITIAL_READ`. The response carries the UTF-8 JSON of `HostProof` as unpadded base64url in `RELAY_INITIAL_PROOF`. Older Hosts send a standalone proof. Older clients omit the request header.
 

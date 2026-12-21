@@ -482,6 +482,8 @@ export interface RemoteAccessServiceOptions {
   provisionFetch?: typeof fetch;
   isProRelayEntitled?: () => boolean;
   onRoutesChanged?: (routes: readonly HostRoute[]) => void;
+  onNatTraversalChanged?: (enabled: boolean) => void;
+  onPeerNetworkChange?: () => void;
   onLanEnabledChanged?: (enabled: boolean) => Promise<void> | void;
   onRelayConfigChanged?: () => Promise<void> | void;
 }
@@ -499,12 +501,16 @@ export class RemoteAccessService {
   private readonly listLanIpsFn: () => string[];
   private readonly provisionFetchFn: typeof fetch;
   private readonly isProRelayEntitledFn: (() => boolean) | undefined;
+  private readonly onPeerNetworkChange: RemoteAccessServiceOptions["onPeerNetworkChange"];
+  private readonly onNatTraversalChanged: RemoteAccessServiceOptions["onNatTraversalChanged"];
   private readonly onRoutesChanged: ((routes: readonly HostRoute[]) => void) | undefined;
   private onLanEnabledChanged: ((enabled: boolean) => Promise<void> | void) | undefined;
   private onRelayConfigChanged: (() => Promise<void> | void) | undefined;
   private onRelayPowerWake: (() => Promise<void> | void) | undefined;
   private lanListenerActive: boolean;
   private natTraversal = new AbortController();
+  private readonly pathWatchers = new Set<() => void>();
+  private nextPathHintAt = 0;
   private relayStatus: {
     state: RelayRuntimeState;
     connected: boolean;
@@ -559,6 +565,8 @@ export class RemoteAccessService {
     this.provisionFetchFn = options.provisionFetch ?? globalThis.fetch.bind(globalThis);
     this.isProRelayEntitledFn = options.isProRelayEntitled;
     this.onRoutesChanged = options.onRoutesChanged;
+    this.onNatTraversalChanged = options.onNatTraversalChanged;
+    this.onPeerNetworkChange = options.onPeerNetworkChange;
     this.onLanEnabledChanged = options.onLanEnabledChanged;
     this.onRelayConfigChanged = options.onRelayConfigChanged;
     this.tokens = readStoredRelayTokens(this.dataDir);
@@ -577,12 +585,31 @@ export class RemoteAccessService {
     return this.natTraversal.signal;
   }
 
+  watchPathHints(listener: () => void) {
+    this.pathWatchers.add(listener);
+    return () => {
+      this.pathWatchers.delete(listener);
+    };
+  }
+
+  hasPathHintSubscribers() {
+    return !this.natTraversal.signal.aborted && this.pathWatchers.size > 0;
+  }
+
   /** Re-syncs secondary LAN listeners, pokes outbound Relay WS for fast dead-socket recovery, and publishes fresh routes after OS power-wake or network switch. */
   refreshRuntimeOnPowerWake(): void {
     if (this.getConfig().lanEnabled && isLoopbackBindHost(this.listenHost)) {
       void Promise.resolve(this.onLanEnabledChanged?.(true)).catch(() => {});
     }
     void Promise.resolve(this.onRelayPowerWake?.()).catch(() => {});
+    this.onPeerNetworkChange?.();
+    // No durable event or per-client timer. A peer on a working fallback
+    // may be waiting minutes before it tries Direct again.
+    const now = this.now();
+    if (this.hasPathHintSubscribers() && now >= this.nextPathHintAt) {
+      this.nextPathHintAt = now + 5000;
+      for (const notify of this.pathWatchers) notify();
+    }
     this.onRoutesChanged?.(this.effectiveDirectRoutes());
   }
 
@@ -757,6 +784,7 @@ export class RemoteAccessService {
       tailscaleOrigin: Boolean(this.env.RAMULUS_TAILSCALE_ORIGIN?.trim()),
       relay: Boolean(
         this.env.RAMULUS_RELAY_URL?.trim() ||
+          this.env.RAMULUS_RELAY_ADDITIONAL_URLS?.trim() ||
           this.env.RAMULUS_RELAY_REGISTRATION_TOKEN?.trim() ||
           this.env.RAMULUS_RELAY_ACCESS_TOKEN?.trim(),
       ),
@@ -1343,8 +1371,12 @@ export class RemoteAccessService {
     }
 
     this.writeStored(next);
-    if (!next.allowNatTraversal) this.natTraversal.abort();
-    else if (this.natTraversal.signal.aborted) this.natTraversal = new AbortController();
+    const traversalWasAllowed = !this.natTraversal.signal.aborted;
+    if (next.allowNatTraversal !== traversalWasAllowed) {
+      if (next.allowNatTraversal) this.natTraversal = new AbortController();
+      else this.natTraversal.abort();
+      this.onNatTraversalChanged?.(next.allowNatTraversal);
+    }
     if (wasLanEnabled !== undefined) {
       const lanEnabled = this.getConfig().lanEnabled;
       if (lanEnabled !== wasLanEnabled || (patch.lanEnabled !== undefined && lanEnabled !== this.lanListenerActive)) {

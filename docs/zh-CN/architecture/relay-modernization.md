@@ -81,6 +81,34 @@ Cloudflare WSS 443 负责配对、信令和兜底。第一条通过验证的路�
 
 在 8 Mbps 下，串行发完 58 KiB 约需 59 ms，384 KiB 约需 393 ms。该实验隔离了排队影响，未模拟 TCP 丢包、Cloudflare 或原生视频。128 KiB 仅作敏感性对照。长距离高带宽链路需要足够的在途数据，先限制等待发送的数据年龄，再校准窗口。
 
+### 复测大文件和丢包
+
+**同时上传和下载。** 一个方向的文件数据可能挡住反向流的多条回执，使其集中到达。发送端据此估算带宽时会放大队列。双方在 [WebSocket 流上协商](../../../packages/relay-transport/README.zh-CN.md)后，接收端在同时发送大文件时用原有回执报告实际收包速率。发送端据此安排文件记录的发送间隔，共享写队列、控制帧和终端输入不用等待这个计时器。原有的每条流额度仍按已消费的字节数计算。这一做法参考了 [DERP 限制单批发送量的调度原则](https://github.com/tailscale/tailscale/blob/main/derp/derpserver/derpserver.go#L2598-L2650)，保留应用流的可靠传输。
+
+运行 `pnpm exec node scripts/bench-peer-relay.ts --bidirectional --duplex --parallel=3 --delay=40 --mbps=8`。隔离 Host 在接收三个独立的 4 MiB 附件时，同时提供另外三个各 4 MiB 的预览文件。测试逐个校验文件，核对一次重命名的回执和事件，并记录两个方向的代理排队峰值、双向全部完成时间和终端回显分位数。添加 `--down-mbps=30` 可改为下行更快，使用 `--mbps=30 --down-mbps=8` 则上行更快。添加 `--metered` 使用普通额度回补，添加 `--browser` 进行浏览器测试，采样期间保持标签页可见。
+
+**消息开销。** 并发 WebSocket 压测会输出隔离 Relay 的 `sessionTraffic` 累计值。比较 `fromDeviceMessages` 和 `fromHostMessages` 时，也要看 `fromDeviceBytes`、`fromHostBytes`、回显延迟及采样节奏。[DERP 分别统计包数和字节数](https://github.com/tailscale/tailscale/blob/main/derp/derpserver/derpserver.go#L3020-L3024)，消息数减少并不意味着流量会等比例下降。累计值包含建连和交互请求。同一会话内重复测试时，减去上次快照可得到新增流量。详见 [Relay 统计范围](../../../apps/relay/README.zh-CN.md)。
+
+**带宽变化。** 运行 `pnpm exec node scripts/bench-peer-relay.ts --bidirectional --duplex --parallel=3 --delay=60 --mbps=30 --dip-mbps=4`。代理在一秒后把带宽从 30 Mbps 降至 4 Mbps，三秒后恢复初始速率。两次切换都会计入已经排队的字节。添加 `--dip-leg=up` 或 `--dip-leg=down` 可只改变一个方向。每行 `probes` 依次记录从传输开始到输入发出的时间、终端回显往返时间和授权读取耗时，单位为毫秒。比较各轮结果前，检查最大采样延迟 `maxCadenceSlipMs` 和启动代理计时的耗时 `armMs`。分别比较两个方向的完成时间和全部文件传完的时间。
+
+[DERP 测量排队时间](https://github.com/tailscale/tailscale/blob/main/derp/derpserver/derpserver.go#L2281-L2291)，[quic-go 限制突发发送量](https://github.com/quic-go/quic-go/blob/master/internal/congestion/pacer.go#L28-L57)。WebSocket 多路复用使用本地记录时间戳和已协商的速率来限制排队的文件数据。反馈沿用现有回执格式，发送端可利用文件记录判断带宽是否恢复。
+
+**上传期间的交互。** 参考 [DERP 的控制帧优先级和单批发送上限](https://github.com/tailscale/tailscale/blob/main/derp/derpserver/derpserver.go#L2598-L2650)，客户端在加密前限制同一 WebSocket 上并发上传的发送量。上传和下载分别估算速率。客户端只在有近期参考延迟且回补持续滞后时放慢文件发送。检查吞吐、代理排队峰值和输入回显分位数时，还要比较消息数。响应变快时，终端会把更少的输入合并到同一请求里。详见[传输约定](../../../packages/relay-transport/README.zh-CN.md)。
+
+在有 POSIX 终端的环境中运行 `pnpm exec node scripts/bench-peer-relay.ts --upload --parallel=3 --delay=40 --mbps=8`。每个附件包含 4 MiB 独立随机数据。脚本建立隔离的终端和事件订阅，每 250 毫秒输入一行带编号的文本并读取设备授权。它检查每行经终端事件流按序返回，各附件仅提交一次，落盘文件的 SHA-256 匹配，并核对一次项目重命名的回执和事件。用 `--browser` 在可见的浏览器标签页复测，用 `--metered` 验证普通回补阈值。默认终端计时覆盖 SDK 的 HTTP 输入合并和 SSE 回显。添加 `--duplex` 后，测试使用 SDK 终端连接，要求全程只建立一条双向流，且不回退到 HTTP 输入。两种模式都使用回环代理，公网链路仍需单独测量。
+
+运行 `pnpm exec node scripts/bench-peer-relay.ts --bulk --ws-only --parallel=3 --fixed-cadence --delay=40 --mbps=8` 可并行下载三个各含 4 MiB 独立随机数据的文件。期间每 250 毫秒读取一次设备授权，前一请求尚未完成时仍继续采样。比较端到端延迟分位数、代理串行发送排队峰值、各文件完成时间及校验字节数。请求到达代理前还可能在 SDK 等待。添加 `--repeat` 可在同一 Node 会话复测，`--metered` 可验证普通额度回补阈值，`--browser` 可在浏览器中验证文件摘要。不加 `--fixed-cadence` 时，每次探测等待前一请求完成后再过 40 毫秒发出。
+
+[Tailscale DERP](https://github.com/tailscale/tailscale/blob/main/derp/derpserver/derpserver.go#L2281-L2293) 会测量数据包排队时间，并[限制每批待发送工作](https://github.com/tailscale/tailscale/blob/main/derp/derpserver/derpserver.go#L2414-L2448)。Ramulus 的文件传输需要按序完整交付。[WebSocket 多路复用层](../../../packages/relay-transport/README.zh-CN.md)在加密记录进入串行写队列前控制各条流的发送份额。Host 可利用旧客户端的普通额度回补限制排队。更小的回补批次仅用于双方协商成功的非计量响应。
+
+**旧 Host 的下载调度。** 客户端先看身份应答中的 `sharedDownloads` 和文件应答中的 `responseCredit`。发送端已支持共享调度时由发送端控速。对两者均未声明的旧端，客户端可以错开完整文件请求，并暂缓归还已消费额度，让已经排队的数据先传完。每条流分别计数，空闲保护间隔由块到达速度决定。收到快速样本后短时跳过错峰。测试时固定发送端版本，同时检查冷启动、再次读取、计量模式、快速链路和调用方取消。单独记录 SDK 等待、网络排队与文件总耗时。见[传输约定](../../../packages/relay-transport/README.zh-CN.md)。
+
+使用 `pnpm exec node scripts/bench-peer-relay.ts --bulk --first-file` 验证无历史下载时的首次文件读取。添加 `--nat --direct-only` 可测试直连，使用 `--attachment` 可测试已入库的附件。用 `--cut` 替换 `--first-file` 可在传输途中阻断数据报。直连时还可用 `--reset-channel` 关闭通道。分别使用 `--replace-on-resume` 或 `--meter-on-resume` 在续传前更换文件或切换到计量模式，两种情况下均须保留原始文件内容。使用 `--browser --bulk --cold` 可在前台浏览器标签页验证首次读取停滞。
+
+运行 `pnpm exec node scripts/bench-peer-relay.ts --bulk --ws-only --delay=70`，在带延迟的 WebSocket 上下载 4 MiB 文件。改用 `--delay=40 --mbps=8` 可限制 TCP 链路速率。每轮先独立下载一次，再穿插小请求重复下载。代理保持 TCP 顺序。延迟以毫秒为单位，按每个方向施加。带宽上限仅作用于 WebSocket 代理的每个方向。
+
+去掉 `--ws-only` 测试 UDP 中继，或加上 `--direct-only --nat` 测试 WebRTC 直连。通道建立后再给两条路径的两个方向施加相同的传播延迟。最后一次下载会在超过 800 字节的 UDP 数据报中每百包丢一包。添加 `--cold` 可在丢包阶段换成同样大小的未读文件。复核请求次数、续传偏移量、完整字节对比、小请求延迟和 CPU 耗时。测试在同一 Node 进程内运行，无法模拟运营商网络。近期通过非计量 WebSocket 完整读取过同一版本时，可使用缓存的摘要。兼容的 Host 还可在首次下载时通过[区间响应中的完整表示摘要](https://www.rfc-editor.org/rfc/rfc9530#section-3)支持续传。这里参考了 [Tailscale Taildrop](https://github.com/tailscale/tailscale/blob/main/feature/taildrop/resume.go) 续传时核对内容的做法。Ramulus 在交付前校验重组后的完整 Blob。验证真实浏览器时，给基准脚本添加 `--browser --bulk`，在前台标签页打开输出的回环地址。测试会在第二次读取开始后暂停传输，校验补齐后的文件，再通过 WebSocket 读取同一文件，并确认普通读取仍走原有对等路径。
+
 ## 优先修复交互与画质
 
 1. **让数据能解释卡顿。** 把 `stream.stats.pipeline` 中采集、提交编码、完成编码和耗时接到 Viewer，补充每个观看者的发送等待、收帧、解码、呈现和丢弃原因。`stream.frame_ack` 只表示收到。WebCodecs 记录 `decodeQueueSize`、解码完成至绘制时间和被覆盖帧，RTC 按统计增量算 `ΔjitterBufferDelay / ΔjitterBufferEmittedCount`、丢包和解码，分母为零时记缺失。用 `requestVideoFrameCallback` 观察提交合成的节拍。记录实际尺寸、编解码器、可获取的硬解状态、目标与实际码率及每次调档理由。 [WebRTC 统计](https://www.w3.org/TR/webrtc-stats/) · [WebCodecs](https://www.w3.org/TR/webcodecs/) · [视频回调](https://developer.mozilla.org/en-US/docs/Web/API/HTMLVideoElement/requestVideoFrameCallback)
@@ -93,7 +121,7 @@ Cloudflare WSS 443 负责配对、信令和兜底。第一条通过验证的路�
 ## 优化 Cloudflare 主路径
 
 1. **分开测 Worker、Host 和排队。** 记录建连至首个有效事件、Relay 心跳 RTT、同一条已验证连接上的 Host 回显 RTT、Mux 排队与 socket drain 等待、断线原因。按入口区域、路径和发布版本聚合。公开健康检查保持轻量，端到端探测用已配对的测试设备。按会话批量上报计数，日志仅保留诊断所需字段，排除原始令牌、业务载荷和候选地址。 [Cloudflare DO 指标](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/)
-2. **按流调度。** 现在每流有 512 KiB 窗口、128 KiB 信用回补阈值，最终共用串行写队列。加密前优先流控、输入确认、终端与首个事件，再对视频与文件按字节公平轮转。保持流内顺序、文件最低份额和单设备上限。先试 16–32 KiB 的大流突发，比较队列年龄、吞吐和配额消耗。Noise 加密后无法抢占，云端也看不到流类型。[Host SSE](../../../apps/host/src/server.ts) 当前在空闲后立即发首批，Relay 默认窗口 50 ms。保留生产端合批，测首字、终端回显和消息数。[客户端网络分档](../../../packages/client/src/local-cache.ts) 在未知 RTT 时保守，已有实测值时结合省流设置和网络状态判断。该分档与视频权益独立。 [SDK 恢复与缓存](../../../packages/client/README.zh-CN.md)
+2. **按流调度。** 普通流从 512 KiB 窗口开始。同一 WebSocket 上的并发文件响应共享自适应目标，各自保有最低份额。普通额度回补阈值为 128 KiB，协商成功的非计量下载可用 32 KiB。所有流共用串行写队列。加密前优先流控、输入确认、终端与首个事件，再对视频与文件按字节公平轮转。保持流内顺序、文件最低份额和单设备上限。先试 16–32 KiB 的大流突发，比较队列年龄、吞吐和配额消耗。Noise 加密后无法抢占，云端也看不到流类型。[Host SSE](../../../apps/host/src/server.ts) 当前在空闲后立即发首批，Relay 默认窗口 50 ms。保留生产端合批，测首字、终端回显和消息数。[客户端网络分档](../../../packages/client/src/local-cache.ts) 在未知 RTT 时保守，已有实测值时结合省流设置和网络状态判断。该分档与视频权益独立。 [SDK 恢复与缓存](../../../packages/client/README.zh-CN.md)
 3. **延续休眠和热连接。** 保留 DO WebSocket Hibernation 自动应答，客户端继续按正常空闲期限回收连接。核对本地 DO 改动上线前后的唤醒、CPU、SQL 读写与建连次数。重点验证休眠唤醒后的 attachment 重建、Host 握手替换、会话编号唯一性和午夜配额滚动。配额批量持久化要验证进程退出和低频流量反复休眠后的计数损失，确认漂移有界后再调整批量大小。 [Cloudflare WebSocket 休眠](https://developers.cloudflare.com/durable-objects/best-practices/websockets/) · [DO 生命周期](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)
 4. **在 Cloudflare 上用新对象做选址对照。** 选取代表性的 Host 与设备网络，在隔离测试环境比较默认选址与 `apac`，记录两端出口以及完整路径 P50/P95，覆盖 Host 经代理转出的情况。优先对新 Host 试点。若用户集中在东北亚或东南亚，再分别用新对象对照 `apac-ne` 或 `apac-se`。提示只在对象首次创建时生效，且是尽力而为。现有对象需要独立的迁移设计，包含注册身份到主对象的唯一所有权、旧连接退场和配额接续。生产域名继续按同一 Host 注册身份路由，避免按浏览器 PoP 创建各自的主对象。 [Cloudflare 对象选址](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint)
 
@@ -109,9 +137,13 @@ Tailscale 让接收端公布常驻 DERP，发送端按需接入该区域，回�
 | 恢复 | 故障时优先用热备，SSE 从最后应用的 durable 游标恢复。请求断在提交附近时，保留原 Host、授权、载荷和命令 ID 查回执。每个请求只向一条路径提交，路径切换不产生新的命令 ID。 |
 | 推广边界 | 区域节点压力或故障超出试点预算时撤下候选入口，由官方 Relay 接管。保留官方 Host 会话的配额边界，区域试点设置自己的并发与带宽上限。商业化时再确定统一计量与区域节点运营方式。 |
 
+**已配置的区域。** 客户端比较到同一 Host 的配对认证测量结果。采用 [netcheck 的相对门槛](https://github.com/tailscale/tailscale/blob/main/net/netcheck/netcheck.go)，同时保留试点更严格的 20 毫秒绝对门槛。三次比较中每次都须至少缩短三分之一。先用两轮签名探测验证 Host 实例和授权，再用已认证的 Host 多路复用回显复核热连接。SDK 等待至少 30 秒才会再次主动切换区域，硬故障仍可触发常规故障切换。这项机制仅用于已配置的 WebSocket 区域，单独配置的 UDP 地址归主注册连接使用。
+
+在工作区根目录执行 `pnpm exec node scripts/bench-relay-regions.ts`。两个隔离的回环 Relay 连接到同一台测试 Host。暂停 1 MiB 文件读取后，测试会反转两条链路的相对延迟。普通 SDK 读取应自动触发一次切换，事件从游标恢复，每条写入仅提交一次，原下载完成后逐字节核对。设备侧注入的延迟用来模拟路由变化。测试未覆盖公网传输、独立的生产凭据或区域计量。
+
 ### 分开选择业务和媒体路径
 
-借鉴 [Tailscale 连接升级](https://tailscale.com/docs/reference/connection-types) 的先可达、再升级和故障回退。Peer Relay 要求授权节点和双方可达的 UDP 端口，NetBird 提供 QUIC/UDP 443 和 WSS/TCP 443。Ramulus 先复用区域 WSS 做业务对照，优先让现有 WebRTC 试跑媒体。自建原生 UDP 中继、全设备 VPN 或多人 SFU 的运维成本留到有相应需求再评估。 [Peer Relay](https://tailscale.com/docs/features/peer-relay) · [NetBird](https://docs.netbird.io/selfhosted/maintenance/scaling/set-up-external-relays)
+借鉴 [Tailscale 连接升级](https://tailscale.com/docs/reference/connection-types) 的先可达、再升级和故障回退。Peer Relay 要求授权节点和双方可达的 UDP 端口。自托管 Relay 现在为固定公钥和在线动态注册提供可选的 UDP Peer Relay 监听器，WSS 继续作为回退。NetBird 提供 QUIC/UDP 443 和 WSS/TCP 443。先用 UDP 试点和区域 WSS 做业务对照，再让现有 WebRTC 试跑媒体。QUIC、WebTransport、全设备 VPN 和多人 SFU 仍属于独立的运维工作。 [Peer Relay](https://tailscale.com/docs/features/peer-relay) · [NetBird](https://docs.netbird.io/selfhosted/maintenance/scaling/set-up-external-relays)
 
 | 策略 | 业务和信令 | 画面 |
 | --- | --- | --- |
@@ -124,19 +156,60 @@ Tailscale 让接收端公布常驻 DERP，发送端按需接入该区域，回�
 
 **切换规则供试验。** 健康时先比连续三个有效窗口，候选的 Host 回显中位数至少改善 20% 且 20 ms，尾延迟不恶化，切后冷却 30 秒。媒体另看可见变化延迟、冻结和文字质量。新通道先拿关键帧并验证尺寸，旧通道短暂只读，原子切换输入所有权并丢弃旧代次回调。硬故障或撤权立即退出，重验租约后才能输入。官方 DO 上相同注册的第二个 Host 会替换前者，区域备路须有独立端点、凭证和签名有效期，禁止同一 DO 双注册。
 
+### Peer Relay 协议边界
+
+Peer Relay 是独立的数据面能力。它不能把普通 Host 变成任意设备的透明代理，也不能让中继节点看到 Host HTTP。
+
+下述签名数据报协议适用于原生节点。浏览器使用本节后面介绍的独立会话注册机制。
+
+1. **接入。** Host 操作者显式启用 Peer Relay。Host authority 签发短期 descriptor，并将其绑定到源设备、目标 Host 身份、grant ID、运行实例、Peer Relay 公钥、允许的传输方式和过期时间。没有 descriptor 的设备继续使用 Direct 或区域 Relay。
+2. **不透明转发。** Peer Relay 只能收到包含 flow ID、源与目标 peer key、序列元数据和加密载荷的不透明 packet envelope。它不能解密 Noise 或 DTLS-bound 应用通道。中继只映射两条已认证的腿并转发字节，不能构造 Fetch 请求，也不能执行 Host 应用权限。
+3. **握手。** 源端和目标端通过现有已验证 Relay control path 完成 peer authentication。Peer Relay 收到签名、单次使用的 binding token，并拒绝 Host ID、grant ID、实例 ID、代次不匹配或已过期的 token。放行应用流量前，数据通道再次完成现有 Noise 身份校验或 DTLS binding 校验。
+4. **路径升级。** Peer Relay 探测期间保留当前 Relay 应用路径。只有连续三个有效 echo 窗口显示至少 20 ms 且 20% 的改善，并且尾部延迟没有恶化时才升级。新请求一起切换。现有 SSE 从已应用 cursor 继续。命令保留原 command ID 和回执恢复路径。
+5. **撤销与故障。** grant 撤销、Host 重启、Peer Relay 丢失、token 过期和身份变化都会关闭两条腿。客户端回到温连接的区域 Relay，不重放请求。中继按源、目标和设备限制流数量，暴露队列年龄与字节数，并在消费者卡死时只关闭对应流。
+6. **传输顺序。** Native 客户端可以使用已认证的 UDP 或 QUIC Peer Relay。浏览器 H5 在可用时使用 WebRTC 或 WebTransport candidate，最后回退到 WSS。Peer Relay 是 Direct 与区域 Relay 之间的高吞吐 fallback，不替代区域 Relay control path。
+
+**Node Host 直连。** 两台已配对的 Node Host 在现有的认证 Relay 会话上交换提议和应答。直连无需 UDP Relay。发起方提供有序数据通道、现有 Relay 密钥和可中止的本地穿透策略。SDK 复用浏览器的验证和选路逻辑。参考 [magicsock 持续探测路径的方式](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go)，当 ICE 一直处于初始或检查状态且 UDP 中继已在承载请求时，SDK 每分钟最多提前刷新一次候选。慢请求期间 Host 回显正常时，保持原备用读取时限。回显也停滞时，可以提前发起一次备用 GET 或 HEAD。写入保留原始提交。
+
+运行 `pnpm exec node scripts/bench-peer-relay.ts --hosts --nat --direct-only`，用关闭 UDP 的 Relay 配对两台隔离 Node Host。测试仅在自身进程中替换 STUN 列表，只保留本地服务返回的映射候选。每个回环映射向对应端口发出数据后才接受该端口的回包。将 `--direct-only` 替换为 `--reclaim` 可测试初始直连受阻，替换为 `--outage` 可测试直连中途断流。测试覆盖实际对等 Host 管理器、事件流切换、两端的穿透开关、命令计数和撤权。映射不随目标变化，入站按地址和端口过滤。
+
+**换网恢复。** SDK 参考 [Tailscale netcheck](https://github.com/tailscale/tailscale/blob/main/net/netcheck/netcheck.go#L681-L696) 的映射比较方法安排探测。ICE 可能省略探测目标或去掉重复映射，因此只比较组件、本地关联地址和有效关联端口相同的 UDP 候选。原生通配套接字还要求 ICE 基础标识一致。若双方在 SDP 或增量候选中各自出现不同映射，立即启动符合条件的 Peer Relay 协商，保留原 ICE 搜索直到正常时限，跳过推测性重试。只有一侧受限时，仍可能通过对端实际发包的地址建立直连。
+
+SDK 将连续换网或唤醒通知合并到 150 毫秒的窗口，取消尚未接管流量的协商，清除 10 至 12 分钟的重试等待，并在重新拨号前核对授权。健康的活动通道继续承载请求。若唤醒检查失败，可提前重试一次，仍受一分钟恢复冷却时间限制，参考 [magicsock 的限频恢复](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/magicsock.go#L1585-L1610)。已连接的 WebSocket 单独探测边缘节点。仅网速估计变化时保留原退避时间。Host 有自动模式的对等连接经 Relay 通信或有符合条件的路径提示订阅者时，3 秒后复查网卡，否则等待 15 秒。从收到通知起测量的时间不含网卡检测耗时。
+
+**仅目标端换网。** 参考 [Tailscale 的 CallMeMaybe 处理](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go#L2054-L2117)，对端可提醒发起方再探测一次。已配对设备通过 `pathHints=1` 订阅后，目标 Host 可在经 Relay 或 Peer Relay 的事件流上发送 `: ramulus-path-change`。允许穿透时每 5 秒最多发送一次。注释不带地址、凭据或序号，可丢弃，不会重放。前台自动模式只在原中继仍在使用时响应，每分钟最多提前重试一次直连，重新核验授权，不重置局域网冷却时间。旧 Host 忽略参数，旧客户端可继续使用普通事件流。若换网时事件流本身已断开，则依赖原有的恢复逻辑。
+
+运行 `pnpm exec node scripts/bench-peer-relay.ts --hosts --symmetric` 模拟双方映射都随目标变化。两个 STUN 端口共用一个回环地址。测试先切换到普通映射，再发送三次唤醒通知。添加 `--park` 可等待 ICE 超时，添加 `--direct-only` 可关闭 UDP 中继。将 `--symmetric` 替换为 `--remote-wake` 可仅通知目标端，换成 `--mixed --direct-only` 可验证发起端受限、目标端开放的场景，换成 `--lost-mapping` 可丢弃正在使用的映射，换成 `--wake-write` 可在唤醒期间暂停命令响应。运营商 NAT 和真实换网仍须另行验证。
+
+**Node Host 间的 UDP 中继。** 双方配置相同的 IPv4 UDP 入口并允许穿透时，自动模式在已认证的 WebSocket 上协商。Relay 在注册连接上公布进程公钥，用签名挑战核对两端的地址与角色。两端只向自己的回环 ICE 套接字转交数据，SCTP 在 DTLS 上恢复丢包并按序交付。Noise 再次核对设备和 Host 的身份。60 秒的绑定在到期前约 15 秒通过原控制连接续签。旧绑定独立到期，续签不重建 SCTP。Rust 试运行版本保留原有路径。
+
+**浏览器试点。** [显式启用](../../../apps/relay/README.zh-CN.md#端点一览)并验证 Host 身份后，SDK 优先尝试直连，1.2 秒后可开启第二路协商，直连提前失败或两端映射均出现变化时立即尝试。专用 WebRTC 连接指向单个 IPv4 UDP 地址。双方在本地替换远端候选，专用连接不使用公共 STUN 服务器。Host 通过已认证的控制连接为该设备会话注册双方的短期 ICE 用户名和密码。Relay 分别验证两个地址的 STUN 消息完整性和反向事务，成功后才转发 STUN 和 DTLS。Relay 能看到这些临时凭据和端点元数据。SDP、DTLS 密钥、Noise 私钥和应用凭据由端点持有。注册每 40 秒续期，60 秒到期，会话关闭时立即移除。参考 [Tailscale 的路径选择逻辑](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go)，中继承载请求时继续探测直连。UDP 实际可用时清除因缺少 STUN 应答而推断的阻断状态。浏览器网速估计变化只触发限频探测，正常连接保持打开。
+
+运行 `pnpm exec node scripts/bench-peer-relay.ts --browser`，用新的浏览器会话打开一次输出的回环地址。默认测试拒绝直连，验证中继路径、文件完整性、丢包、恢复和撤权。测试前台路径发现时保持标签页可见。添加 `--renew` 检查网速变化并跨过首次注册期限，`--resume` 验证 SDK 在后台暂停探测并在前台恢复，`--direct` 验证直连读写 48,000 字节，`--direct --roam` 在健康通道上注入换网通知，`--reclaim` 在中继下载过半时暂停，恢复直连并写入一次，最后校验两次传输的内容，`--reclaim --remote-wake` 靠目标端的提示在该传输中自动恢复直连，`--equal` 验证无额外延迟的 WebSocket 基线。
+
+执行 `pnpm exec node scripts/bench-peer-relay.ts --renew` 可验证设备配对、三次回显、文件完整性、断网回退、SSE 游标和撤权。该测试只给设备的 WebSocket 链路单向增加 25 毫秒，仅对超过 800 字节的 UDP 包注入周期性丢包。可用 `--loss-first` 调换前两次 UDP 下载的顺序。使用 `--equal` 可取消人为延迟，检查客户端能否保留快速的 WebSocket。测试不反映公网条件。
+
+正式公开部署前还需要多设备授权测试、撤销 cut point、NAT 与 UDP 封锁试验、队列上限、独立成本审查和滥用审查。
+
 **Cloudflare Realtime TURN 与 Rust `IceDriver`。** 保持 WSS 信令，用已授权的 Host 会话绑定 SDP 指纹、设备、随机数和有效期。后端保管长期密钥，按设备签发短期凭据并限额，过滤下发列表中附带的 STUN 项。客户端要求 `iceTransportPolicy: "relay"`，Host 侧由原生 Rust `ramulus-media-rtc`（`str0m` + `IceDriver`，已彻底取代旧版 `werift`）强制 `IcePolicy::ManagedTurnRelayOnly`，同时支持 UDP 3478/443 与 TLS 5349/443（`rustls` + `rustls-native-certs`）。检查实际候选对、零 host/srflx 泄露、撤销与过期重连。Cloudflare 中国网络未承载 Realtime，需单测实际出口。 [TURN](https://www.rfc-editor.org/rfc/rfc8656.html) · [服务端口](https://developers.cloudflare.com/realtime/turn/) · [凭据](https://developers.cloudflare.com/realtime/turn/generate-credentials/) · [区域与计费](https://developers.cloudflare.com/realtime/turn/faq/)
 
 ## 自动打洞与隐私
 
 - **开关。** 应用层打洞在两端均默认开启，旧配置中没有保存过该选项时也一样。Host 操作员可在远程访问中关闭。设备可在配对时或「我的 Host」中对单个 Host 关闭，选择仅保存在本端。手动指定 Relay 也会跳过打洞。LAN 和 Tailscale 选路相互独立。
-- **地址可见性。** 配对后，仅当处于前台的客户端使用已认证的 Relay 路径且收到 Host 明确支持的答复，才会启动 ICE。[Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/) 会收到源地址。配对双方可能通过 [WebRTC](https://www.w3.org/TR/webrtc/#revealing-ip-addresses) 看到彼此的公网或内网 IP 地址。候选地址通过加密会话交换，不写入保存的路由。遇到旧版 Host、缺少 WebRTC 支持或 UDP 受限时继续使用 WSS。此过程不会申请 TURN 凭据。
+- **地址可见性。** 配对后，仅当处于前台的客户端使用已认证的 Relay 路径且收到 Host 明确支持的答复，才会启动 ICE。[配置的 STUN 服务](../../../packages/core/src/connectivity.ts)由 Cloudflare 和 Google 提供，能收到源地址。配对双方可能通过 [WebRTC](https://www.w3.org/TR/webrtc/#revealing-ip-addresses) 看到彼此的公网或内网 IP 地址。候选地址通过加密会话交换，不写入保存的路由。遇到旧版 Host、缺少 WebRTC 支持或 UDP 受限时继续使用 WSS。此过程不会申请 TURN 凭据。
 - **原生 Rust 媒体与 RelayMux 隐私强制。** 原生 Rust `IceDriver`（`ramulus-media-rtc/src/stun_turn.rs`）取代旧版 `werift` 后，`IcePolicy::LanOnly` 仅枚举私网 LAN/Tailscale 接口且零公网 STUN 探测，`IcePolicy::PublicDirect` 仅在双向同意后查询 STUN，`IcePolicy::ManagedTurnRelayOnly` 仅产出 TURN 中继候选（已通过零 host/srflx 泄露单测）。Host 侧 Relay 复用由 `ramulus-relay-core`（`RAMULUS_RUST_RELAY_MUX=1`）执行 Noise XX 与 9 字节 `RelayMux` 及 4 级加密前优先级调度（24 KiB 大流分片），完整保留 Cloudflare DO Hibernation 保活与 Node.js Hono 权威鉴权。 [WebRTC 策略](https://www.w3.org/TR/webrtc/)
-- **接入。** [Host](../../../apps/host/src/connections/direct.ts) 仅通过 Relay 设备会话接收数据通道提议。新通道以相同的双方密钥再次执行 Noise XX，每次请求沿用原 Relay 授权及检查规则。关闭 Host 开关、修改授权或轮换令牌会断开通道。[SDK](../../../packages/client/src/direct-path.ts) 间隔 350 毫秒检查同一运行实例的两次签名响应。两次耗时均须在参考耗时的 95% 以内，快速网络允许 15 毫秒的容差。等待已发出的写请求返回响应头后，新请求一同切换，SSE 从最后应用的游标继续。命令响应丢失时仍须使用原 ID 恢复回执。
+- **接入。** [Host](../../../apps/host/src/connections/direct.ts) 仅通过 Relay 设备会话接收数据通道提议。新通道以相同的双方密钥执行 Noise XX，或使用明确协商的 DTLS 通道绑定，每次请求沿用原 Relay 授权及检查规则。关闭 Host 开关、修改授权或轮换令牌会断开通道。[SDK](../../../packages/client/src/direct-path.ts) 验证同一运行实例的签名响应。参考 [Tailscale 的路径测量](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go#L1875-L1918)，SDK 可以使用已认证通道的回显计时。签名请求和 100 毫秒后的多路复用回显都应满足可用参考耗时的 95% 门槛，门槛最低为 15 毫秒。只有签名请求偏慢时，100 毫秒后再做一次回显，要求两次回显都通过。缺少回显能力时仍间隔 350 毫秒检查两次签名。等待已发出的写请求返回响应头后，新请求一同切换，SSE 从最后应用的游标继续。命令响应丢失时仍须使用原 ID 恢复回执。
 - **恢复。** 通道关闭后新请求回到 Relay。若已验证的直连意外中断，前台可在约 2.5 秒后快速重试一次，每分钟最多一次。一般失败按 15 秒、1 分钟、5 分钟退避，附加最高 20% 的随机延迟。网络变化会重置探测。Trickle ICE 在信令失败后重试原候选批次，Host 会保留候选，直到客户端确认已经应用。
 - **主动复查。** 前台直连每 15 秒检查一次。普通请求迟迟收不到响应头时，可提前发起独立的签名探测，五秒内只触发一组。两次签名探测均慢，或原请求和独立探测同时停滞时，SDK 会验证备用路径。只有确认 Relay 当前可用且更快，才会从仍可用的直连切换过去。
 - **流式输出。** 参考 [Tailscale 按会话活跃度调整心跳的方式](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go)，SDK 也会关注应用事件突然停顿的情况。停顿两秒后可在直连通道上发起签名检查。持续输出会推迟检查，距离上次事件八秒后停止额外检查。探测无响应时可验证备用路径，期间恢复输出则取消这次提前切换。切到后台后停止监测停顿。
 - **连接建立与恢复。** 对于唯一剩余的 Relay 路径，快照或事件流可与身份验证合并。旧 Host 仍返回独立的身份响应。客户端挂起时可保留空闲的 WebSocket 至多 60 秒，恢复时复核身份与授权。延迟读数从已认证通道提交请求开始，覆盖到 Host 的整个往返。单独记录建连和首个可用事件的耗时。
 - 验证家庭 NAT、移动网络、双重 NAT、IPv6、封 UDP 办公网与网络切换。试点只统计合资格且同意的会话，记录成功比例、直连持续占比、回退时间及节省的计费量。
+
+### 分别检查初次选路和大文件读取
+
+使用 `pnpm exec node scripts/bench-peer-relay.ts --nat --direct-only --direct-proof-delay=160` 仅延迟首次直连签名响应。加 `--slow-direct` 会让每个直连数据报都延迟 55 毫秒，该对照应继续使用 WebSocket。建连计时从允许穿透开始，不含配对和初始快照。`--await-retry` 让对照组在首次尝试失败时等候自动重试。
+
+使用 `--nat --direct-only --repeat-direct` 时，隔离 Host 只将直连文件正文限速至 16 Mbps。测试先经 WebSocket 读取一个 768 KiB 的预览文件，再经直连读取三次，之后由客户端为下一次读取选路。使用 `--metered` 和较慢的 WebSocket（`--mbps=6`）分别对照 `routes`、`fileTimes`。Chrome 使用 `--browser --direct --repeat-direct`。[文件选路](../../../packages/client/README.zh-CN.md)利用已完成的读取，不改变命令和事件的活动路径。
 
 ## 成本和容量
 

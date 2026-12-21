@@ -8,6 +8,8 @@ import {
   createDirectFetch,
   createDirectMuxFetch,
   createRelayFetch,
+  decodeSessionFrame,
+  encodeSessionFrame,
   generateRelayKey,
   getRelayFetchTelemetry,
   getRelayResponseTime,
@@ -101,6 +103,20 @@ async function connectedRelay(
     accessToken: route.accessToken,
   };
 }
+
+it("delivers the UDP Relay key when ready and session.meta arrive in one read", async () => {
+  let observed: string | undefined;
+  const link = await connectedRelay(
+    (_req, _device, key) => {
+      observed = key;
+      return new Response("ready");
+    },
+    { server: { peerRelayUdp: { host: "127.0.0.1", port: 0 } } },
+  );
+  expect(await (await link.fetch(`${requestOrigin}/api/proof`)).text()).toBe("ready");
+  expect(observed).toBeTruthy();
+  expect(observed).toBe(link.server.peerRelayDatagramHub?.publicKey);
+});
 
 it("re-pins both Relay peers on a separate ordered channel, fragments writes and preserves the standby", async () => {
   const standby = vi.fn(() => new Response("relay"));
@@ -305,7 +321,7 @@ it("forwards HTTP requests and large streamed bodies to the authenticated Host",
     },
   });
   expect(response.status).toBe(201);
-  expect(Buffer.from(await response.arrayBuffer())).toEqual(body);
+  expect(Buffer.from(await response.arrayBuffer()).equals(body)).toBe(true);
   expect(handler).toHaveBeenCalledTimes(1);
   expect(handler.mock.calls[0]?.[1]).toBe(link.client.publicKey);
   expect(relayPublicKey(link.host.privateKey)).toBe(link.host.publicKey);
@@ -564,6 +580,54 @@ async function openSignedHostControlWs(
   return ws;
 }
 
+it("counts only routed binary payloads once per direction and excludes the Host session ID", async () => {
+  const hostId = "traffic-host";
+  const route = { registrationToken: accessToken(), accessToken: accessToken() };
+  const server = createRelayServer({ routes: new Map([[hostId, route]]) });
+  cleanups.push(() => server.close());
+  server.server.listen(0, "127.0.0.1");
+  await once(server.server, "listening");
+  const address = server.server.address();
+  if (!address || typeof address === "string") throw new Error("Missing test address");
+  const url = `ws://127.0.0.1:${address.port}`;
+  const key = await generateRelayKey();
+  const host = await openSignedHostControlWs(url, hostId, route.registrationToken, key.privateKey);
+  cleanups.push(async () => host.terminate());
+  const binary = (ws: WsClient) =>
+    new Promise<Buffer>((resolve) => {
+      const read = (data: Buffer, isBinary: boolean) => {
+        if (!isBinary) return;
+        ws.off("message", read);
+        resolve(data);
+      };
+      ws.on("message", read);
+    });
+  const device = new WsClient(`${url}${RELAY_PATH}?host=${hostId}&role=device`, [
+    RELAY_PROTOCOL,
+    `${RELAY_TOKEN_PROTOCOL}${route.accessToken}`,
+  ]);
+  cleanups.push(async () => device.terminate());
+  await once(device, "open");
+  const empty = server.sessionTraffic();
+  const delivered = binary(host);
+  device.send(RELAY_PING);
+  device.send(Uint8Array.of(1, 2, 3));
+  const frame = decodeSessionFrame(await delivered);
+  if (!frame) throw new Error("Missing session frame");
+  expect([...frame.payload]).toEqual([1, 2, 3]);
+  const reply = binary(device);
+  host.send(encodeSessionFrame(frame.sid + 1, Uint8Array.of(7)));
+  host.send(encodeSessionFrame(frame.sid, Uint8Array.of(4, 5)));
+  expect([...(await reply)]).toEqual([4, 5]);
+  expect(empty).toEqual({ fromDeviceMessages: 0, fromHostMessages: 0, fromDeviceBytes: 0, fromHostBytes: 0 });
+  expect(server.sessionTraffic()).toEqual({
+    fromDeviceMessages: 1,
+    fromHostMessages: 1,
+    fromDeviceBytes: 3,
+    fromHostBytes: 2,
+  });
+});
+
 it("allows authenticated Host takeover without 409 Conflict and rejects takeover with wrong Ed25519 key", async () => {
   const hostId = "takeover-host";
   const route = { registrationToken: accessToken(), accessToken: accessToken() };
@@ -761,7 +825,7 @@ it("applies bridge backpressure pause/resume instead of terminating under slow c
     parts.push(value);
     await new Promise((r) => setTimeout(r, 5));
   }
-  expect(Buffer.concat(parts)).toEqual(payload);
+  expect(Buffer.concat(parts).equals(payload)).toBe(true);
 });
 
 it("streams request uploads larger than 16 MiB and preserves early 413 responses cleanly", async () => {
@@ -864,10 +928,13 @@ it("completes 0-RTT Noise IK with early GET payload, supports E2E mux ping and f
     privateKey: link.client.privateKey,
   });
   cleanups.push(async () => closeRelayFetch(ikFetch));
-  expect(await setRelayNoiseIkKey(ikFetch, noiseIkKey, noiseIkSig)).toBe(true);
+  // The first request must retain 0-RTT even when the caller starts it before
+  // asynchronous IK advertisement verification has settled.
+  const ikReady = setRelayNoiseIkKey(ikFetch, noiseIkKey, noiseIkSig);
 
   // First GET travels 0-RTT inside Noise IK Message 1!
   const res = await ikFetch(`${requestOrigin}/api/snapshot`);
+  expect(await ikReady).toBe(true);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ path: "/api/snapshot", ok: true });
   expect(seenPeers[0]).toBe(link.client.publicKey);
@@ -933,14 +1000,16 @@ it("authenticates zero-double-crypto DTLS-bound direct channel via createDirectM
   cleanups.push(async () => ac.abort());
 
   const hostSide = (async () => {
-    const carrier = new SocketStream(chHost, "inbound", ac.signal, { frameBytes: 64 * 1024 });
+    const carrier = new SocketStream(chHost, "inbound", ac.signal, { maxReceiveFrameBytes: 64 * 1024 });
     const stream = await authenticateDirectBinding(carrier, {
       localBinding: hostBinding,
       expectedRemoteBinding: clientBinding,
       signal: ac.signal,
     });
     const mux = new RelayMux(stream);
-    mux.serve(() => Response.json({ via: "dtls-bound-direct" }));
+    mux.serve(async (request) =>
+      request.method === "POST" ? new Response(await request.text()) : Response.json({ via: "dtls-bound-direct" }),
+    );
     return mux;
   })();
 
@@ -954,4 +1023,7 @@ it("authenticates zero-double-crypto DTLS-bound direct channel via createDirectM
   const res = await directFetch(`${requestOrigin}/api/direct-check`);
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ via: "dtls-bound-direct" });
+  const body = "x".repeat(48_000);
+  const echoed = await directFetch(`${requestOrigin}/api/direct-check`, { method: "POST", body });
+  expect(await echoed.text()).toEqual(body);
 });

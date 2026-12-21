@@ -55,6 +55,15 @@ const tls = certificate && key ? { cert: readFileSync(certificate), key: readFil
 const host = process.env.RAMULUS_RELAY_HOST ?? "127.0.0.1";
 const port = Number(process.env.RAMULUS_RELAY_PORT ?? 4318);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid Relay port");
+const peerRelayUdpPortRaw = process.env.RAMULUS_RELAY_PEER_UDP_PORT?.trim();
+const peerRelayUdpPort = !peerRelayUdpPortRaw ? null : Number(peerRelayUdpPortRaw);
+if (
+  peerRelayUdpPort !== null &&
+  (!Number.isInteger(peerRelayUdpPort) || peerRelayUdpPort < 0 || peerRelayUdpPort > 65535)
+) {
+  throw new Error("Invalid Peer Relay UDP port");
+}
+const peerRelayUdpHost = process.env.RAMULUS_RELAY_PEER_UDP_HOST?.trim() || host;
 const pushGateway = createPushGatewayOptionsFromEnv(process.env);
 
 const relay = createRelayServer({
@@ -64,8 +73,19 @@ const relay = createRelayServer({
   ...(publicWebAppUrl ? { publicWebAppUrl } : {}),
   pushGateway,
   ...(tls ? { tls } : {}),
+  ...(peerRelayUdpPort === null
+    ? {}
+    : {
+        peerRelayUdp: {
+          host: peerRelayUdpHost,
+          port: peerRelayUdpPort,
+          webRtc: process.env.RAMULUS_RELAY_PEER_WEBRTC === "1",
+        },
+      }),
 });
 
+relay.peerRelayUdp?.once("listening", () => console.log("Peer Relay UDP listening", relay.peerRelayUdp?.address()));
+relay.peerRelayUdp?.on("error", (error) => console.warn("Peer Relay UDP unavailable", error.message));
 relay.server.listen(port, host, () => {
   const address = relay.server.address();
   const features = [

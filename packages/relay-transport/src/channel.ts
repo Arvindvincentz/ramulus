@@ -217,6 +217,9 @@ export interface HostAuthChallengeConfig {
   hostId: string;
   /** True when `x-ramulus-host-auth` was sent on upgrade so the Relay may reply `"ready"` without an extra challenge RTT. */
   fastAuthSent?: boolean;
+  /** Install the control reader synchronously. Node can dispatch subsequent
+   * frames from the same TCP read before resolving the opening promise. */
+  onReady?: (socket: WebSocket) => void;
 }
 
 export type RelayUnavailableReason =
@@ -256,6 +259,7 @@ export function openRelaySocket(
   signal: AbortSignal,
   hostAuth?: HostAuthChallengeConfig,
   extraHeaders?: Record<string, string>,
+  socketOptions?: { startImmediately?: boolean },
 ): Promise<WebSocket> {
   signal.throwIfAborted();
   if (!isRelayToken(token)) throw new TypeError("Invalid Relay access token");
@@ -282,6 +286,7 @@ export function openRelaySocket(
     let challenged = false;
     const cleanup = () => {
       signal.removeEventListener("abort", abort);
+      socket.removeEventListener("open", openImmediately);
       socket.removeEventListener("message", ready);
       socket.removeEventListener("error", onError);
       socket.removeEventListener("close", onClose);
@@ -325,6 +330,16 @@ export function openRelaySocket(
       socket.close();
       reject(signal.reason);
     };
+    const openImmediately = () => {
+      if (hostAuth || !socketOptions?.startImmediately || settled) return;
+      if (socket.protocol !== RELAY_PROTOCOL) {
+        failWith("protocol_mismatch", "Relay subprotocol mismatch");
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve(socket);
+    };
     const ready = (event: MessageEvent) => {
       if (settled) return;
       if (socket.protocol !== RELAY_PROTOCOL) {
@@ -336,7 +351,13 @@ export function openRelaySocket(
         }
         settled = true;
         cleanup();
-        resolve(socket);
+        try {
+          hostAuth?.onReady?.(socket);
+          resolve(socket);
+        } catch (error) {
+          socket.close();
+          reject(error);
+        }
         return;
       }
       if (hostAuth && !challenged && typeof event.data === "string" && event.data.startsWith(RELAY_CHALLENGE_PREFIX)) {
@@ -355,6 +376,7 @@ export function openRelaySocket(
       }
       failWith("protocol_mismatch", "Unexpected Relay handshake frame");
     };
+    socket.addEventListener("open", openImmediately);
     socket.addEventListener("message", ready);
     socket.addEventListener("error", onError);
     socket.addEventListener("close", onClose);
@@ -371,6 +393,8 @@ export interface SocketStreamOptions {
   maxWriteBufferLength?: number;
   /** Optional explicit per-message wire frame cap (e.g. for DTLS-bound DataChannels with larger SCTP maxMessageSize). */
   frameBytes?: number;
+  /** Bound incoming messages separately when the two senders use different chunk sizes. */
+  maxReceiveFrameBytes?: number;
 }
 
 interface DrainWaiter {
@@ -547,7 +571,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
     const now0 = Date.now();
     this.drainStalledSince = now0;
     noteSharedSocketProgress(this.socket, this.lastDrainBuffered, now0);
-    const started = now0;
+    let drainedBytes = 0;
     let nextPollMs = this.drainPollMs;
 
     const poll = () => {
@@ -558,6 +582,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
       const before = this.socket.bufferedAmount;
       const sharedProgress = noteSharedSocketProgress(this.socket, before, now);
       if (before < this.lastDrainBuffered) {
+        drainedBytes += this.lastDrainBuffered - before;
         this.drainStalledSince = now;
         nextPollMs = this.drainPollMs;
         this.onActivity?.();
@@ -594,13 +619,16 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
       }
       this.lastDrainBuffered = this.socket.bufferedAmount;
       if (this.writeQueue.length === 0 && this.socket.bufferedAmount <= this.lowWaterMark) {
-        // A fast link can absorb a larger burst between drain polls. On a
-        // sustained backlog, return to short bursts without shrinking credits.
-        const elapsed = Date.now() - started;
-        if (elapsed <= Math.max(20, 4 * this.drainPollMs)) {
+        // Grow after observing real byte progress. A high-RTT path can take
+        // longer than 40 ms to drain a healthy window, so elapsed time alone
+        // must not collapse its write window back to the cold-start value.
+        // Stalls still reset the window below when the drain timeout fires.
+        const growthThreshold = Math.max(
+          16 * 1024,
+          Math.floor(Math.min(this.writeWindow, this.maxWriteBufferLength) / 4),
+        );
+        if (drainedBytes >= growthThreshold) {
           this.writeWindow = Math.min(this.maxWriteBufferLength, this.writeWindow * 2);
-        } else if (elapsed >= Math.max(40, 8 * this.drainPollMs)) {
-          this.writeWindow = INITIAL_WRITE_WINDOW;
         }
         this.writableNeedsDrain = false;
         const waiters = this.drainWaiters.splice(0);
@@ -609,6 +637,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
         return;
       }
       if (Date.now() - this.drainStalledSince >= this.drainTimeoutMs) {
+        this.writeWindow = INITIAL_WRITE_WINDOW;
         this.abort(new Error("Relay output buffer full"));
         return;
       }
@@ -808,6 +837,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
 }
 
 export class SocketStream extends BaseRelayMessageStream {
+  private readonly maxReceiveFrameBytes: number;
   private readonly onTextMessage: ((text: string) => void) | undefined;
 
   constructor(
@@ -817,6 +847,7 @@ export class SocketStream extends BaseRelayMessageStream {
     options: SocketStreamOptions = {},
   ) {
     super(socket, direction, signal, options);
+    this.maxReceiveFrameBytes = options.maxReceiveFrameBytes ?? this.frameBytes;
     this.onTextMessage = options.onTextMessage;
     socket.addEventListener("message", this.receive);
     socket.addEventListener("close", this.disconnected);
@@ -837,7 +868,7 @@ export class SocketStream extends BaseRelayMessageStream {
       this.onTextMessage(data);
       return;
     }
-    if (!(data instanceof ArrayBuffer) || data.byteLength === 0 || data.byteLength > this.frameBytes) {
+    if (!(data instanceof ArrayBuffer) || data.byteLength === 0 || data.byteLength > this.maxReceiveFrameBytes) {
       this.abort(new Error("Invalid Relay data frame"));
       return;
     }

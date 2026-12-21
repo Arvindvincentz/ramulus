@@ -9,6 +9,8 @@ import {
   normalizePersistedDeviceCapabilities,
   normalizePersistedHostBindingsDocument,
   normalizePersistedHostConnections,
+  peerIceAddress,
+  peerIceSdp,
   RemoteHostBinding,
   supportsDirectTransport,
 } from "./host-access.ts";
@@ -39,7 +41,12 @@ function sampleBinding(overrides: Record<string, unknown> = {}) {
 
 describe("host-access schemas", () => {
   it("keeps viewer policy and direct signaling independent of the application channel", () => {
-    for (const path of ["/api/host/session/direct", "/api/computer/sessions/1/control", "/api/browser/sessions"]) {
+    for (const path of [
+      "/api/host/session/direct",
+      "/api/host/session/peer-relay",
+      "/api/computer/sessions/1/control",
+      "/api/browser/sessions",
+    ]) {
       expect(supportsDirectTransport(path)).toBe(false);
     }
     for (const path of ["/api/host/identity", "/api/events", "/api/commands", "/api/workspaces/w/files"]) {
@@ -255,5 +262,43 @@ describe("host-access schemas", () => {
     const parsedConnections = HostConnections.parse(legacyConnections.value);
     expect(parsedConnections.hosts[0]?.binding.grant.capabilities).toEqual(["read", "operate"]);
     expect(parsedConnections.reviews[0]?.preview.capabilities).toEqual(["read", "admin"]);
+  });
+});
+
+describe("Dedicated relay ICE candidates", () => {
+  const sdp = [
+    "v=0",
+    "o=- 123 456 IN IP4 192.168.0.1",
+    "m=application 45678 UDP/DTLS/SCTP webrtc-datachannel",
+    "c=IN IP6 fd00::1",
+    "a=ice-ufrag:test",
+    "a=candidate:1 1 UDP 12345 10.1.1.2 2222 typ host",
+    "a=remote-candidates:1 10.1.1.2 2222",
+    "a=end-of-candidates",
+  ].join("\r\n");
+  it("removes gathered addresses and inserts just the locally approved target", () => {
+    const offer = peerIceSdp(sdp);
+    expect(offer).not.toMatch(/candidate|192\.168|10\.1|fd00|45678/);
+    expect(offer).toContain("a=ice-ufrag:test");
+    const vetted = peerIceSdp(offer, "udp://203.0.113.1:4319");
+    expect(vetted.match(/^a=candidate:.+$/gm)).toEqual([
+      "a=candidate:1 1 UDP 16777215 203.0.113.1 4319 typ relay raddr 0.0.0.0 rport 0",
+    ]);
+    expect(peerIceSdp(vetted)).toBe(offer);
+    expect(() => peerIceSdp(`${offer}m=audio 9 RTP 0`)).toThrow();
+  });
+  it.each([
+    "0.0.0.0:9",
+    "127.0.0.01:9",
+    "169.254.1.1:9",
+    "224.0.0.1:9",
+    "1.2.3.4:0",
+    "1.2.3.4:65536",
+    "host:9",
+    "[::1]:4319",
+    "1.1.1.1:9/path",
+  ])("rejects %s", (raw) => {
+    expect(peerIceAddress(`udp://${raw}`)).toBeUndefined();
+    expect(() => peerIceSdp(sdp, `udp://${raw}`)).toThrow();
   });
 });

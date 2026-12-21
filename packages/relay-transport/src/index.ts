@@ -1,4 +1,33 @@
 export type {
+  PeerRelayAdmissionBinding,
+  PeerRelayDatagram,
+  PeerRelayDatagramAck,
+  PeerRelayDatagramData,
+  PeerRelayDatagramHello,
+  PeerRelayDatagramRole,
+  PeerRelayEndpoint,
+  PeerRelayPacket,
+  PeerRelayPacketSink,
+} from "@ramulus/core";
+export {
+  decodePeerRelayDatagram,
+  encodePeerRelayDatagramAck,
+  encodePeerRelayDatagramAnswer,
+  encodePeerRelayDatagramChallenge,
+  encodePeerRelayDatagramClose,
+  encodePeerRelayDatagramData,
+  encodePeerRelayDatagramHello,
+  PeerRelayAdmissionTable,
+  PeerRelayDescriptor,
+  PeerRelayPacketForwarder,
+  PeerRelaySequenceWindow,
+  PeerRelayTransport,
+  peerRelayBindPayload,
+  peerRelayChallengePayload,
+  peerRelayClosePayload,
+  peerRelayDescriptorPayload,
+} from "@ramulus/core";
+export type {
   AuthenticateRelayStreamOptions,
   BinaryChannel,
   RelayUnavailableReason,
@@ -41,6 +70,11 @@ export {
   signNoiseIkAdvertisement,
   verifyNoiseIkAdvertisement,
 } from "./noise-ik.ts";
+export { encodePeerRelayBase64Url, verifyPeerRelayDescriptor } from "./peer-relay.ts";
+export type { PeerRelayPacketBridgeOptions, PeerRelayPacketChannelOptions } from "./peer-relay-channel.ts";
+export { PeerRelayPacketBridge, PeerRelayPacketChannel } from "./peer-relay-channel.ts";
+export type { PeerRelayDatagramChannelOptions, PeerRelayDatagramSocket } from "./peer-relay-datagram.ts";
+export { PeerRelayDatagramChannel } from "./peer-relay-datagram.ts";
 export type {
   RelayFetchOptions,
   RelayFetchTelemetry,
@@ -64,13 +98,18 @@ export {
   setRelayNoiseIkKey,
   startRelayHost,
   suspendRelayFetch,
+  waitForDirectMuxIdle,
+  waitForRelayFetchIdle,
 } from "./relay.ts";
 export type {
+  PeerIcePair,
+  PeerIceRegistration,
   RelayCtrlHookDeliverMessage,
   RelayCtrlHookResultMessage,
   RelayCtrlHookSyncMessage,
   RelayCtrlHostToRelayMessage,
   RelayCtrlMessage,
+  RelayCtrlPeerIce,
   RelayCtrlRelayToHostMessage,
   RelayCtrlSessionCloseMessage,
   RelayCtrlSessionMetaMessage,
@@ -109,6 +148,7 @@ export {
   RELAY_IDLE_TIMEOUT_MS,
   RELAY_INFO_PATH,
   RELAY_PATH,
+  RELAY_PEER_PATH,
   RELAY_PING,
   RELAY_PING_INTERVAL_MS,
   RELAY_PONG,

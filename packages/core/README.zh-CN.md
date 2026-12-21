@@ -2,6 +2,12 @@
 
 [English](README.md)
 
+`HostProofRelayCapabilities.unmeteredReprDigest` 用于声明已配对的非计量 Relay 会话的可选能力。符合条件的区间 GET 使用 `RELAY_RESUME_DIGEST_PREFERENCE` 请求完整内容的 SHA-256 `Repr-Digest`。大小限制按整个文件计算（1 至 5 MiB），需要已收到部分内容且剩余超过四分之一。
+
+`HostProofRelayCapabilities.peerRelayUdpRtc` 在已验证的会话中声明原生 UDP 试点能力。`RPD1` 数据报的角色字段标识当前这一跳的端点。每个方向用独立的 256 包窗口去重。丢包时保留绑定，由内层传输协议负责恢复。Relay 和两端分别签署不同的挑战消息。关闭签名通过验证后，该绑定在到期前不能复用。
+
+浏览器中继能力由 `peerRelayIce` 单独声明。`peerIceSdp` 清除收集到的候选并替换连接地址，再由本地加入一个获准的 IPv4 UDP 地址。`DirectAnswer.maxReceiveFrameBytes` 是可选字段，缺省时绑定 DTLS 的发送端按 16 KiB 分帧。
+
 `Routes.filePlayback` 提供可选的工作区分段预览。`MediaPlaybackInfo` 包含源文件版本、大小、时长和音轨信息。每段时长为 3.2 秒，大小上限为 2 MiB。旧版 Host 缺少此接口时，客户端可回退到原文件预览。
 
 `BrowserCursorEvent` 用归一化视口坐标表示单个会话和控制租约中的 Agent 动作。`agentCursorLabel` 优先采用显式任务标题，排除从提示词截取的默认 Agent 标题。`ComputerCursorSettings.idle` 为可选项，缺省时停留 30 秒，`short` 为 15 秒，`control` 表示显示至控制结束。
@@ -31,6 +37,8 @@ Library 预览可携带条目 ID 与修订号。原生交付状态可包含已�
 `RemoteAccessConfig.allowNatTraversal` 与 `RemoteHostBinding.allowNatTraversal` 分别控制 Host 和设备两端的应用自动直连，未设置时均默认开启。`PendingRedemption` 在注册期间保留本地选择，线上 `RedeemInvite` 格式不变。设备必须先在已验证的 Relay 会话中收到肯定的 `HostProof.natTraversal`，才能向 `HostAccessRoutes.directOffer` 提交仅含数据通道的 `DirectOffer`。
 
 `NotificationPushTarget` 为 Host 的精简推送载荷增加严格校验、与渠道无关的 Agent、Companion 或 Plan 目标。Mobile 会按接收应用的 URL Scheme 解析该目标。旧客户端和 Host 仍可使用原有的 `deepLink`、`hostId` 与 `agentId` 字段。
+
+已配对设备可为 Relay 上的事件订阅请求 `pathHints=1`。`RELAY_PATH_HINT` 是可丢弃的 SSE 注释，无事件编号、地址或凭据。仅用于提醒对端重新检查直连。旧客户端不请求提示，旧 Host 忽略此参数。
 
 Relay 身份请求可用 `RELAY_INITIAL_READ` 指定 `Routes.snapshot` 或 `Routes.events`，对应响应头 `RELAY_INITIAL_PROOF` 以无填充 base64url 编码 `HostProof` 的 UTF-8 JSON。旧 Host 返回独立的身份响应，旧客户端不发送该请求头。
 

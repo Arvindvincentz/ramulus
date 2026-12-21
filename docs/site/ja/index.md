@@ -1,6 +1,6 @@
 ---
 title: Ramulus の概要
-description: 21種類以上の外部AIコーディングAgentをネイティブ接続・オーケストレーション・管理できる、デスクトップ・Web・モバイル・CLI対応のローカルファーストワークベンチです。
+description: "Ramulus は複数の端末からコーディングエージェント、ワークスペース、Git ワークツリーを管理できるオープンソースの開発環境です。"
 section: getting-started
 order: 1
 ---
@@ -9,17 +9,20 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus**は最初の日から、枝（ramulus）のように**スマホ・タブレット・PC・自前クラウドサーバー・複数 Host・将来の公式マネージドマシン**まであらゆる端末と、**Codex・Claude Code・Antigravity・Pi・Oh My Pi（omp）など 21+ 外部 Agent**を、**ひとつの統一マルチデバイス UI**と**単一の Host ロジック**でつなぐために設計されました。
+**Ramulus** は手元のコンピューターでエージェントとターミナルを実行します。デスクトップ版、iOS 版、Android 版、Web 版でプロジェクトと会話を共有し、コマンドの実行、ファイル操作、Git 差分の確認、操作の承認ができます。
 
 [npm でローカル PWA を起動](getting-started/quickstart.md#npm)するか、[ramulus.app](https://ramulus.app) でパソコンを接続するか、デスクトップ版をダウンロードします。プロジェクトと Agent は接続したパソコンで動作します。
 
-## Ramulus が選ばれる理由
+## ワークベンチの機能
 
-- **ネイティブかつ低侵襲な Agent 統合** — **21種類の組み込み外部 Agent**（Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI、Grok Build、GitHub Copilot CLI、Kiro、Kimi Code、CodeBuddy、Hermes Agent、Cline、Oh My Pi、Goose、Devin、Qoder、DeepSeek Harness）に対応するファーストクラスのアダプターに加え、**Custom ACP Agents**と公式**ACP Registry**もサポートしています。Native Syncを明示的に有効化しない限り、`~/.claude`や`~/.codex`、リポジトリを勝手に書き換えることはありません。
-- **単一の Host 権限境界、4つのクライアントサーフェス** — Electron Desktop、Capacitor iOS/Android Mobile、Vite PWA Web/H5、`ramulus` CLIのすべてが、同一の型付き`@ramulus/client` SDKを使い、HTTPおよびServer-Sent Events（SSE）経由で**Host**と通信します。
-- **単なるチャットタブではない本格的なオーケストレーション** — `Project → Workspace / Worktree → Agent`の階層で作業を整理し、再帰的な子AgentやDAGタスクを生成できます。Coordination Graphで依存関係を可視化し、ネイティブまたはコンテキスト引き継ぎによる会話のフォーク（Fork）、さらにはPlansによる無人スケジュール実行にも対応しています。
-- **内蔵ブラウザとネイティブデスクトップ操作基盤** — **Ramulus Browser**（`@eN`スナップショット、Co-Pilot、モバイルキャンバス引き継ぎ）でWebアプリを検証・自動操作でき、MITライセンスのRust製ネイティブドライバー**Ramulus Computer**を使って既存のウィンドウやディスプレイを操作できます。
-- **デフォルトでローカルファースト＆プライベート** — コード、会話ログ、SQLiteデータベース（`host.db`）、OSキーチェーン保護下の`SecretVault`はすべてご自身のマシンに保持されます。リモートアクセスはLAN、Tailscale、またはセルフホスト型のNoiseエンドツーエンド暗号化Relayに対応し、中継サーバーが平文トラフィックを読むことは決してありません。
+- **タスクの編成**　ワークスペースをまたいでタスクを再帰的に委任できます。オーケストレーション図で依存関係を設定し、独立したタスクを並列実行できます。
+- **プロジェクトツリー**　左側にはワークスペースと Git ワークツリーがプロジェクトごとに並びます。各エージェントの下に子エージェント、ブラウザーセッション、ターミナルが表示されます。
+- **分割表示**　会話、差分、テスト結果を同時に表示できます。スマートフォンでは縦向きで上下に、横向きで幅が十分なら左右に二分割できます。
+- **ネイティブ連携**　Codex、Claude Code、Gemini CLI など 21 種類以上のエージェントに各ツールの CLI やプロトコルで接続し、既存のアカウントと承認手順を利用します。
+- **拡張機能の範囲**　組み込みスキルは既定でセッション専用のディレクトリから読み込まれます。ライブラリではワークスペースとエージェントごとにスキル、MCP サーバー、指示を割り当てられます。
+- **ネイティブ同期**　既定で有効です。管理対象の項目を各ツールの設定ファイルに書き込みます。割り当てのプレビュー、競合の確認、バックアップの復元、同期の無効化が可能です。
+- **ブラウザーと Computer Use**　エージェントは Web ページの検証や許可されたウィンドウの操作ができます。ユーザーは途中で操作を引き継げます。
+- **生成 UI（GenUI）**　会話内のサンドボックスで動作するカードにグラフ、比較表、入力フォームを表示できます。
 
 ## 目的別ガイド
 
@@ -34,6 +37,6 @@ order: 1
 | CLI オプション、終了コード、Pinned Agent Mode を調べる | [CLI リファレンスと自動化コントラクト](reference/cli.md) |
 | 認可レッドラインと暗号化保証を確認する | [セキュリティ・権限・プライバシーアーキテクチャ](reference/security-and-privacy.md) |
 
-## オープンコアとプロジェクトの状況
+## オープンソースとセルフホスティング
 
-Ramulus Coreは[GitHub（`ramulus-ai/ramulus`）](https://github.com/ramulus-ai/ramulus)にて**Apache License 2.0**でオープンソース公開されています（`native/computer/`配下のクロスプラットフォーム・ネイティブドライバーは[`trycua/cua`](https://github.com/trycua/cua)からの独立フォークで**MIT**ライセンスです）。インストール不要のWeb/H5ワークベンチは[ramulus.app](https://ramulus.app)からいつでも利用できます。署名済みインストーラーと**Ramulus Cloud**（マネージド・マルチリージョンE2EE Relay、設定不要のモバイルプッシュ通知、デバイス間E2EE同期、ホスト型サンドボックスHost）の先行案内は[ramulus.dev](https://ramulus.dev/ja/#waitlist)のウェイトリストからご登録ください。
+Ramulus の全コンポーネントのソースコードを [GitHub](https://github.com/ramulus-ai/ramulus) で公開しています。Host、クライアント、リレーは Apache 2.0、[Cua](https://github.com/trycua/cua) からフォークしたネイティブドライバーは MIT ライセンスです。LAN、Tailscale、または自前のエンドツーエンド暗号化リレーで複数のマシンを接続できます。

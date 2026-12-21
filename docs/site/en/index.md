@@ -1,6 +1,6 @@
 ---
 title: Introduction to Ramulus
-description: Connect every device—phone, tablet, desktop, cloud servers, and multi-Host setups—with Codex, Claude Code, Antigravity, Pi, Oh My Pi (omp), and 21+ coding Agents through one unified UI and one Host contract.
+description: "Ramulus is an open-source workbench for managing coding agents, workspaces and Git worktrees across devices."
 section: getting-started
 order: 1
 ---
@@ -9,18 +9,20 @@ order: 1
 
 [简体中文](../zh-CN/index.md)
 
-**Ramulus** is built from day one to branch out like a *ramulus*—connecting **every device you use** (phone, tablet, laptop, desktop workstation, self-hosted cloud servers, multiple Hosts, and upcoming official hosted machines) with **every coding Agent you trust** through **one responsive multi-device UI** and **one authoritative Host contract**.
+**Ramulus** runs agents and terminals on a computer you control. Desktop, iOS, Android and web clients share the same projects, conversations, commands, file access, Git diffs and approvals.
 
 Start with [npm and a local PWA](getting-started/quickstart.md#npm), open [ramulus.app](https://ramulus.app) to connect a computer, or download Desktop. Projects and Agents run on the computer you connect.
 
-## What makes Ramulus different
+## Workbench features
 
-- **Connect every Agent natively—zero lock-in** — First-class, low-intrusion adapters for **21+ external coding Agents**, including **Codex, Claude Code, Antigravity, Pi, Oh My Pi (omp), OpenCode, Gemini CLI, Kimi Code, GitHub Copilot CLI**, and more, plus **Custom ACP Agents** and the official **ACP Registry**. Your existing logins, prompt caches, thinking modes, and native approvals stay intact without mutating `~/.claude` or `~/.codex`.
-- **One unified UI, truly equal across screens** — Desktop, Tablet, Phone, Web/H5/PWA (`ramulus.app`), and CLI share the exact same Host and `@ramulus/client` SDK. Desktop gives you the full-featured control room, while your phone or browser isn't a stripped-down remote—you can **approve permissions, browse workspace files, render rich previews (code, Markdown, docs, HTML/React), interact with sandboxed GenUI cards, review full Git diffs, and dispatch orchestration Agents** anywhere.
-- **Recursive Agent orchestration, automation & full visibility** — Organize parallel work by `Project → Workspace / Worktree → Agent`, spawn recursive child Agents and DAG dependencies visualized live in the **Coordination Graph**, fork contexts natively or across executors, delegate across peer Hosts, and run unattended **Plans** and webhooks—keeping every tool call, approval, diff, and run trace clearly visible.
-- **Crafted UI/UX & Generative UI (GenUI) exploration** — Alabaster Light and Obsidian Dark appearances, 6 calibrated OKLCH palettes, responsive desktop/tablet/mobile choreography, and inline sandboxed **Generative UI (`GenUI`)** interactive cards so Agents can present charts, comparisons, and decision forms right inside conversations.
-- **Built-in Browser & Computer execution surfaces** — Automate and inspect web apps with **Ramulus Browser** (`@eN` snapshots, Co-Pilot, mobile handoff) and drive existing native app windows and displays with the MIT-licensed Rust **Ramulus Computer** driver.
-- **Fast E2EE multi-Client × multi-Host today, Cloud scheduling ahead** — Your code, SQLite state (`host.db`), and OS Keychain `SecretVault` stay on your hardware. Connect multiple clients to multiple Hosts today over **LAN (Bonjour)**, **Tailscale**, or a one-command self-hosted **Noise E2EE Relay** (zero plaintext at the relay).
+- **Orchestration** — Agents can delegate recursively across workspaces. The Orchestration graph schedules tasks by dependency. Independent branches can run in parallel.
+- **Project tree** — The left sidebar groups workspaces and Git worktrees by project. Each agent lists its child agents, browser sessions and terminals.
+- **Split panes** — Conversations, diffs and test output can stay open together. Phones support two panes, stacked in portrait or side by side in wide landscape.
+- **Native integrations** — Ramulus uses the CLIs and protocols of 21+ agents, including Codex, Claude Code and Gemini CLI. Existing accounts and approvals still apply.
+- **Extension scope** — Built-in skills load from private session directories by default. Skills, MCP servers and instructions can be assigned to individual agents and workspaces.
+- **Native Sync** — Enabled by default, it writes managed entries to native configuration files. Assignment previews, conflict checks, backups and a switch to disable sync are available.
+- **Browser and Computer Use** — Agents can inspect web pages and operate authorized desktop windows. You can take over a session.
+- **Generative UI (GenUI)** — Sandboxed cards display interactive charts, comparisons and forms in the conversation.
 
 ## Choose your path
 
@@ -37,6 +39,6 @@ Start with [npm and a local PWA](getting-started/quickstart.md#npm), open [ramul
 | Inspect 33 CLI command families, exit codes & Pinned Agent Mode | [CLI Reference](reference/cli.md) |
 | Review authorization redlines and encryption guarantees | [Security, Permissions & Privacy](reference/security-and-privacy.md) |
 
-## Open Source Today · Ramulus Cloud Ahead
+## Open source and self-hosting
 
-Ramulus Core is open source on [GitHub (`ramulus-ai/ramulus`)](https://github.com/ramulus-ai/ramulus) under **Apache License 2.0** (with `native/computer/` licensed under **MIT**, forked from [`trycua/cua`](https://github.com/trycua/cua)). You can self-host multi-Client × multi-Host connectivity right now, try the hosted instant PWA at [ramulus.app](https://ramulus.app), or visit [Ramulus Cloud](https://ramulus.dev/cloud/) to explore zero-ops global E2EE relays, official mobile push, E2EE sync, and planned cloud scheduling & always-on hosted Hosts.
+The entire Ramulus stack is open source on [GitHub](https://github.com/ramulus-ai/ramulus). The Host, clients and relay use Apache 2.0. The native Computer driver is an MIT-licensed fork of [Cua](https://github.com/trycua/cua). Connect your machines over LAN, Tailscale or a self-hosted end-to-end encrypted relay.

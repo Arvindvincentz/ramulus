@@ -1,6 +1,6 @@
 ---
 title: Ramulus 소개
-description: 데스크톱, 웹, 모바일, CLI 전반에서 21개 이상의 외부 AI 코딩 Agent를 네이티브로 연결하고 오케스트레이션하는 로컬 우선 워크벤치입니다.
+description: "Ramulus는 여러 기기에서 코딩 에이전트, 워크스페이스, Git 워크트리를 관리하는 오픈 소스 개발 환경입니다."
 section: getting-started
 order: 1
 ---
@@ -9,17 +9,20 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus**는 처음부터 가지(ramulus)처럼 **스마트폰·태블릿·데스크톱·자체 클라우드 서버·멀티 Host·향후 공식 관리형 머신**까지 모든 기기와 **Codex·Claude Code·Antigravity·Pi·Oh My Pi(omp) 등 21+ 외부 Agent**를 **하나의 통합 멀티 디바이스 UI**와 **단일 Host 로직**으로 연결하기 위해 설계되었습니다.
+**Ramulus**는 사용자의 컴퓨터에서 에이전트와 터미널을 실행합니다. 데스크톱, iOS, Android, 웹에서 프로젝트와 대화를 공유하며 명령 실행, 파일 작업, Git 변경 사항 검토, 작업 승인을 지원합니다.
 
 [npm으로 로컬 PWA를 시작](getting-started/quickstart.md#npm)하거나 [ramulus.app](https://ramulus.app)에서 컴퓨터를 연결하거나 데스크톱 앱을 다운로드하세요. 프로젝트와 Agent는 연결한 컴퓨터에서 실행됩니다.
 
-## Ramulus를 선택하는 이유
+## 워크벤치 기능
 
-- **네이티브·저침투 Agent 연동** — **21개의 내장 외부 Agent**(Codex, Claude Code, Antigravity, Pi, OpenCode, Gemini CLI, Grok Build, GitHub Copilot CLI, Kiro, Kimi Code, CodeBuddy, Hermes Agent, Cline, Oh My Pi, Goose, Devin, Qoder, DeepSeek Harness)를 위한 퍼스트클래스 어댑터와 **Custom ACP Agent** 및 공식 **ACP Registry**를 지원합니다. 사용자가 Native Sync를 명시적으로 활성화하지 않는 한 `~/.claude`, `~/.codex` 또는 코드 저장소를 절대 수정하지 않습니다.
-- **단일 Host 권한, 네 가지 클라이언트 표면** — Electron Desktop, Capacitor iOS/Android Mobile, Vite PWA Web/H5, `ramulus` CLI 등 모든 클라이언트가 동일한 타입 안전 `@ramulus/client` SDK를 통해 HTTP 및 Server-Sent Events(SSE)로 **Host**와 통신합니다.
-- **단순 채팅 탭이 아닌 진짜 오케스트레이션** — `Project → Workspace / Worktree → Agent` 구조로 작업을 구성하고, 재귀 자식 Agent와 DAG를 생성하며, Coordination Graph에서 의존성을 시각화하고, 대화를 네이티브 방식이나 컨텍스트 전달 방식으로 포크(Fork)하며, Plans에서 무인 실행을 예약할 수 있습니다.
-- **내장 실행 환경** — **Ramulus Browser**(`@eN` 스냅샷, Co-Pilot, 모바일 캔버스 핸드오프)로 웹 앱을 검사·자동화하고, MIT 라이선스의 Rust 기반 **Ramulus Computer** 드라이버로 기존 창과 디스플레이를 제어합니다.
-- **기본값부터 로컬 우선과 프라이버시 보장** — 코드, 대화 기록, SQLite 데이터베이스(`host.db`), OS 키체인 기반 `SecretVault`는 모두 사용자 머신에 유지됩니다. 원격 액세스는 LAN, Tailscale 또는 중계 서버가 평문 트래픽을 절대 볼 수 없는 자체 호스팅 Noise 종단간 암호화 Relay를 통해 동작합니다.
+- **작업 관리** — 에이전트는 여러 워크스페이스에 걸쳐 작업을 재귀적으로 위임할 수 있습니다. 오케스트레이션 그래프에서 의존 관계에 따라 실행 순서를 정하며 독립된 작업은 병렬로 실행됩니다.
+- **프로젝트 트리** — 왼쪽 사이드바에 프로젝트별로 워크스페이스와 Git 워크트리가 표시됩니다. 각 에이전트 아래에는 하위 에이전트, 브라우저 세션, 터미널이 있습니다.
+- **분할 화면** — 대화, 코드 차이, 테스트 출력을 함께 볼 수 있습니다. 휴대폰에서는 두 창이 세로 화면에서 위아래로, 너비가 충분한 가로 화면에서 좌우로 배치됩니다.
+- **네이티브 연동** — Codex, Claude Code, Gemini CLI 등 21개 이상의 에이전트를 각 도구의 CLI와 프로토콜로 연결합니다. 기존 계정과 승인 절차를 그대로 사용합니다.
+- **확장 기능 범위** — 내장 스킬은 기본적으로 세션 전용 디렉터리에서 불러옵니다. 라이브러리에서 워크스페이스와 에이전트별로 스킬, MCP 서버, 지침을 할당할 수 있습니다.
+- **네이티브 동기화** — 기본으로 활성화되며 관리 대상 항목을 각 도구의 설정 파일에 기록합니다. 할당 미리 보기, 충돌 확인, 백업 복원, 동기화 끄기를 지원합니다.
+- **브라우저와 Computer Use** — 에이전트가 웹페이지를 검사하고 허용된 창을 조작할 수 있습니다. 사용자가 언제든지 직접 제어할 수 있습니다.
+- **생성형 UI(GenUI)** — 대화 안에서 샌드박스로 격리된 카드에 대화형 차트, 비교표, 양식을 표시합니다.
 
 ## 시작 경로 선택
 
@@ -34,6 +37,6 @@ order: 1
 | CLI 플래그, 종료 코드 및 Pinned Agent Mode 확인하기 | [CLI 레퍼런스 및 자동화 계약](reference/cli.md) |
 | 권한 레드라인 및 암호화 보장 검토하기 | [보안, 권한 및 프라이버시 아키텍처](reference/security-and-privacy.md) |
 
-## 오픈 코어 및 프로젝트 현황
+## 오픈 소스와 자체 호스팅
 
-Ramulus Core는 [GitHub(`ramulus-ai/ramulus`)](https://github.com/ramulus-ai/ramulus)에서 **Apache License 2.0**으로 오픈소스 공개되어 있습니다(`native/computer/` 하위 크로스 플랫폼 네이티브 드라이버는 [`trycua/cua`](https://github.com/trycua/cua)의 독립 포크로 **MIT** 라이선스 적용). 설치 없이 브라우저에서 바로 쓰는 웹/H5 워크벤치는 [ramulus.app](https://ramulus.app)에서 열 수 있으며, 서명된 설치 파일과 **Ramulus Cloud**(관리형 멀티 리전 E2EE Relay, 무설정 모바일 푸시, 디바이스 간 E2EE 동기화, 호스팅 샌드박스 Host) 얼리 액세스는 [ramulus.dev](https://ramulus.dev/ko/#waitlist) 대기자 명단에서 신청할 수 있습니다.
+Ramulus의 전체 소스 코드는 [GitHub](https://github.com/ramulus-ai/ramulus)에 공개되어 있습니다. Host, 클라이언트, 릴레이는 Apache 2.0 라이선스이며 [Cua](https://github.com/trycua/cua)에서 포크한 네이티브 드라이버는 MIT 라이선스입니다. LAN, Tailscale 또는 직접 호스팅하는 종단 간 암호화 릴레이로 여러 컴퓨터를 연결할 수 있습니다.

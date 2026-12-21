@@ -5,13 +5,15 @@
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./udp": "./src/udp.ts"
   },
   "scripts": {
     "typecheck": "tsrs -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "@ramulus/core": "workspace:*",
     "@libp2p/crypto": "catalog:",
     "@libp2p/interface": "catalog:",
     "@libp2p/noise": "catalog:",
