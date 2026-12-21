@@ -118,10 +118,7 @@ function validIceParams(value: unknown): value is PeerIcePair["source"] {
 }
 
 export type RelayCtrlHostToRelayMessage =
-  | RelayCtrlPeerIce
-  | RelayCtrlHookSyncMessage
-  | RelayCtrlHookResultMessage
-  | RelayCtrlSessionCloseMessage;
+  RelayCtrlPeerIce | RelayCtrlHookSyncMessage | RelayCtrlHookResultMessage | RelayCtrlSessionCloseMessage;
 
 export type RelayCtrlRelayToHostMessage =
   | RelayCtrlHookDeliverMessage

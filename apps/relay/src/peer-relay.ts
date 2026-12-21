@@ -109,9 +109,7 @@ export interface RelayPeerHello {
 }
 
 export type RelayPeerHelloResult =
-  | { status: "waiting" }
-  | { status: "bridged"; bridge: PeerRelayPacketBridge }
-  | { status: "rejected" };
+  { status: "waiting" } | { status: "bridged"; bridge: PeerRelayPacketBridge } | { status: "rejected" };
 
 /** Pairs source/target socket legs before handing the opaque bridge to an upgrade adapter. */
 export class RelayPeerSocketHub {
