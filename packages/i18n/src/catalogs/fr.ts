@@ -945,6 +945,11 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "browser.suggested": "Suggestions",
   "browser.suggestedEmpty": "Les pages visitées et les favoris importés s’affichent ici.",
   "browser.dismissSuggested": "Retirer {title} des suggestions",
+  "browser.loginGuideTitle": "Rester connecté depuis un autre navigateur",
+  "browser.loginGuideBody":
+    "Choisissez un navigateur sur cet ordinateur et indiquez les domaines dont vous souhaitez importer les cookies. Les agents utilisant le même profil pourront aussi accéder à ces sites avec votre compte.",
+  "browser.loginGuideChoose": "Choisir un navigateur",
+  "browser.loginGuideDismiss": "Ne plus afficher",
   "browser.importData": "Importer les données du navigateur",
   "browser.importCookies": "Importer des cookies…",
   "browser.profile": "Profil",

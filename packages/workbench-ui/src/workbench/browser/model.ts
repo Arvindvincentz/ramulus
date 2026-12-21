@@ -300,6 +300,22 @@ export function parseBookmarksHtml(html: string, now = Date.now()): BrowserBookm
   return results;
 }
 
+/** An empty filter means all sites to Desktop. Reject incomplete scoped requests before submission. */
+export function parseImportDomains(input: string): string[] | undefined {
+  const domains = new Set<string>();
+  for (const item of input.split(/[,，\s]+/u)) {
+    if (!item) continue;
+    const url = URL.parse(EXPLICIT_SCHEME_RE.test(item) ? item : `https://${item}`);
+    if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+      return undefined;
+    }
+    const host = url.hostname.replace(/^\.+|\.+$/gu, "");
+    if (!host || host.includes("..")) return undefined;
+    domains.add(host);
+  }
+  return domains.size ? [...domains] : undefined;
+}
+
 export interface CookieImportPreview {
   count: number;
   format: "json" | "netscape" | "curl" | "header" | "unknown";

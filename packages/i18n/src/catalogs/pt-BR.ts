@@ -935,6 +935,11 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "browser.suggested": "Sugeridos",
   "browser.suggestedEmpty": "Páginas que você visita ou favoritos que você importa aparecem aqui.",
   "browser.dismissSuggested": "Remover {title} dos sugeridos",
+  "browser.loginGuideTitle": "Mantenha as sessões de outro navegador",
+  "browser.loginGuideBody":
+    "Escolha um navegador neste computador e informe os domínios dos quais deseja importar cookies. Agentes que usam o mesmo perfil também podem acessar esses sites com a sua conta.",
+  "browser.loginGuideChoose": "Escolher navegador",
+  "browser.loginGuideDismiss": "Não mostrar novamente",
   "browser.importData": "Importar dados do navegador",
   "browser.importCookies": "Importar Cookies…",
   "browser.profile": "Perfil",

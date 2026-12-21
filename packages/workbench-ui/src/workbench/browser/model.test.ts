@@ -10,6 +10,7 @@ import {
   inspectCookieImportInput,
   normalizeComparableUrl,
   parseBookmarksHtml,
+  parseImportDomains,
   profileIdFromName,
   recordHistoryVisit,
   resolveOmniboxInput,
@@ -18,6 +19,16 @@ import {
 } from "./model.ts";
 
 describe("browser omnibox & navigation model", () => {
+  it("keeps custom cookie imports scoped and rejects invalid filters instead of requesting every site", () => {
+    expect(parseImportDomains("Example.test，https://example.test/home localhost:8080")).toEqual([
+      "example.test",
+      "localhost",
+    ]);
+    for (const input of ["", " , ", "...", "https://", "example.test, .", "file:///a", "user@example.test"]) {
+      expect(parseImportDomains(input)).toBeUndefined();
+    }
+  });
+
   it("resolves URLs, loopback shorthands, domains, search queries, and blocks dangerous schemes", () => {
     expect(resolveOmniboxInput("")).toEqual({ kind: "empty" });
     expect(resolveOmniboxInput("https://github.com/anomalyco/opencode")).toEqual({

@@ -925,6 +925,11 @@ export const zhCN = {
   "browser.suggested": "常用与推荐",
   "browser.suggestedEmpty": "你访问过的页面或导入的书签会显示在这里。",
   "browser.dismissSuggested": "从推荐中移除 {title}",
+  "browser.loginGuideTitle": "沿用其他浏览器的登录状态",
+  "browser.loginGuideBody":
+    "选择本机浏览器，输入要导入 Cookie 的网站域名。使用同一配置档案的 Agent 也能以你的身份访问这些网站。",
+  "browser.loginGuideChoose": "选择浏览器",
+  "browser.loginGuideDismiss": "不再提示",
   "browser.importData": "导入浏览器数据",
   "browser.importCookies": "导入 Cookies…",
   "browser.profile": "配置档案",
