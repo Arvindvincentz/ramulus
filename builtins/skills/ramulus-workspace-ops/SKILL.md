@@ -1,7 +1,7 @@
 ---
 name: ramulus-workspace-ops
 version: "1.0.0"
-description: "Workspace file/change inspection, directory dispatch, and Host-managed Terminal execution with SSE wait."
+description: "Inspect other workspaces and terminals. Run commands in Host-managed terminals."
 domain: workspace-ops
 ---
 

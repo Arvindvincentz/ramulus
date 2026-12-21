@@ -79,7 +79,7 @@ Ramulus 将 Agent 能力组织为三层可组合包，并配合 Host 级路由�
 
 ### 14 个通用 `ramulus-env` 系统 Skill
 
-自动暂存至每个 Agent 私有的 `<skillsRoot>/ramulus-env/.skills/` 目录（恒定 `O(1)` 提示词开销，不修改用户主目录或仓库）：
+启用的通用 Skill 自动暂存到私有 `<skillsRoot>/ramulus-env/.skills/` 目录，支持原生发现的执行器逐项加载。
 
 - `ramulus-browser`（`browser`）：内置浏览器审查、导航、DOM/控制台/网络读取与页面捕获
 - `ramulus-computer`（`computer`）：优先后台操作已有窗口、无障碍树审查、批量 GUI 操作、QuickJS 脚本、等待、人工接管与 MP4 录屏，macOS 可指定 HiDPI 屏幕或窗口，最高请求 120 FPS
@@ -106,7 +106,7 @@ Ramulus 将 Agent 能力组织为三层可组合包，并配合 Host 级路由�
 
 ## 新增 Ramulus 能力（两步贡献契约）
 
-所有通用内置 Skill（`builtins/skills/ramulus-*`，不含 Companion 轮次私有的 `ramulus-companion-{main,worker,delegate}`）均会自动折叠进常驻、零安装的 **`ramulus-env` 系统 Skill 路由器**，以恒定 `O(1)` 提示词开销暂存于 Host 私有会话目录，覆盖全部 19 个内置执行器（+ 自定义 ACP），且绝不修改用户主目录或仓库。
+支持原生发现的执行器逐项展示启用的通用 Skill。模型按任务直接读取完整指南和引用，`ramulus-env` 提供备用索引。每项简短描述都会占用上下文。用户 Library 的同名 Skill 优先，可选的 `ramulus-skills` 路由独立运行。 内置指南无需安装，不改动用户主目录或仓库。
 
 向 Agent 开放新的 Ramulus 能力或工作流只需两步：
 

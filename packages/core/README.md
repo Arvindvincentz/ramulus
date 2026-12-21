@@ -8,6 +8,8 @@
 
 `peerRelayIce` advertises browser relay support separately. `peerIceSdp` strips gathered candidates and replaces connection addresses before adding one approved IPv4 UDP endpoint locally. `DirectAnswer.maxReceiveFrameBytes` is optional. Without it, DTLS-bound senders use 16 KiB chunks.
 
+`skill-guidance.ts` shares tool selection guidance across the environment header, `ramulus-env` index and retained engine. It only produces text. Host permissions still apply.
+
 `Routes.filePlayback` supports optional segmented workspace previews. `MediaPlaybackInfo` describes the source version, size, duration and audio presence. A part covers 3.2 seconds and is limited to 2 MiB. Clients may fall back to the original preview when the Host lacks this route.
 
 `BrowserCursorEvent` describes an Agent action at normalized viewport coordinates for one session and control lease. `agentCursorLabel` prefers an explicit task title and excludes default prompt-derived Agent titles. `ComputerCursorSettings.idle` is optional. Omission means 30 seconds, `short` means 15 seconds and `control` keeps the cursor visible until control ends.

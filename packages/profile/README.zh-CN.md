@@ -51,7 +51,11 @@ Agent 按需读取 Skill 正文和参考文件。Skill 正文超过 2,400 个估
 
 ## 引导优先采纳、L0 团队摘要与 `ramulus-env`
 
-`resolveAgentAdoption()` 组装一段精简且按场景定制的 **L0 环境引导**头部（`buildL0Bootstrap()`，通过 `estimateTokens` 估算，默认上限 350 个 token，Companion 主会话上限 700 个 token，按 `GuidanceScenario` —— `default`、`spec`、`orchestration`、`browser`、`computer` 或 `companion` —— 以及零 I/O 的实时 `RamulusEnvContext` Workspace/仓库/资产事实参数化），并按 `builtinSkillsPolicy`（并保留浏览器、桌面操控和 Spec 专用流程所需的 Skill）将已启用的通用内置 Ramulus Skill 挂载到 `adoption.skills` 中，交由 Host 私有目录内的 `ramulus-env` 系统 Skill 路由器零安装自动暂存（绝不改动用户主目录或用户仓库）。关闭任意内置 Skill 会同时从 `adoption.skills` 与对应的 L0 主动引导行中移除（全部关闭时完全省略 `ramulus-env`）。
+`resolveAgentAdoption()` 根据 `GuidanceScenario` 和内存中的 `RamulusEnvContext` 生成 L0 环境引导。`buildL0Bootstrap()` 的预算为 350 个估算 token，Companion 主会话为 700 个。 支持原生发现的执行器逐项展示启用的通用 Skill。模型按任务直接读取完整指南和引用，`ramulus-env` 提供备用索引。每项简短描述都会占用上下文。用户 Library 的同名 Skill 优先，可选的 `ramulus-skills` 路由独立运行。
+
+`BuiltinSkillsPolicy` 决定全局及会话启用范围，专用入口保留必需的领域 Skill，Live 还需 `ComputerSettings.live.enabled`。Companion 仅挂载当前角色的私有指南。仅当 `ramulus-genui` 生效时，才为图表、流程、多方案比较和界面证据提示使用一次可视化。简单回复保持简短。 在可写的 Git 工作区中，`worktree create` 隔离并行修改，`worktree transfer` 迁移会话。只读会话仅提示查看和比较。
+
+用户指定的浏览器、配置文件、窗口或标签页优先。“用 Chrome”指用户实际的 Chrome 窗口。需要已有登录态或未保存表单时保持原上下文。未指定时先用内置浏览器（新会话显式指定 `--backend desktop_bridge`），再尝试用户已有的浏览器配置，最后才在允许独立会话时使用 `--backend headless_cdp`。`auto` 可能直接转到无头浏览器，`--profile` 选择的是 Ramulus 配置。目标不可用时说明原因，禁止悄悄换用其他目标。登录和验证码在原会话中交给用户。
 
 当激活了某个 Suite 时，`ResolveAdoptionInput.resolvedRosterSummary`（`{ role, archetype?, executor }[]`）会让 `buildL0Bootstrap()` 追加：
 

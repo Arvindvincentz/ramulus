@@ -1,7 +1,7 @@
 ---
 name: ramulus-plans
 version: "1.0.0"
-description: "Inspect recurring Ramulus Plans, preview upcoming runs, trigger a run now, and review Run logs."
+description: "Inspect schedules and run history. Preview or run a scheduled plan."
 domain: plans
 ---
 

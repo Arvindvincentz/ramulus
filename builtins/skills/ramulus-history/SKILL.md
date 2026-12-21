@@ -1,7 +1,7 @@
 ---
 name: ramulus-history
 version: "1.0.0"
-description: "Read-only full-text search and inspection of past Ramulus Agent conversations within authorized Workspaces."
+description: "Find a past conversation. Search authorized workspaces and inspect matching turns."
 domain: orchestration
 ---
 

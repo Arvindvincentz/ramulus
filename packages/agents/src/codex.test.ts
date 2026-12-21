@@ -1682,9 +1682,9 @@ rl.on("line", (line) => {
       },
     });
     const skillsRoot = join(libDir, "skills");
-    // Built-in skill staged under ramulus-env/.skills with zero top-level stub
+    // Codex discovers the full native guide alongside the fallback index
     expect(readFileSync(join(skillsRoot, "ramulus-env", "SKILL.md"), "utf8")).toContain("ramulus-core");
-    expect(existsSync(join(skillsRoot, "ramulus-core"))).toBe(false);
+    expect(existsSync(join(skillsRoot, "ramulus-core", "SKILL.md"))).toBe(true);
     // User routed skill received Codex-specific `agents/openai.yaml` stub because executor:"codex" was passed!
     expect(readFileSync(join(skillsRoot, "user-deploy", "agents", "openai.yaml"), "utf8")).toContain(
       "allow_implicit_invocation: false",

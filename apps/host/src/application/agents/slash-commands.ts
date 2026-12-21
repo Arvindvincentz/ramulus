@@ -294,6 +294,9 @@ export function mergeSlashCommands(params: {
   const { executor, execInfo, nativeCommands, adoption } = params;
   const hostAndUi = buildCapabilityCommands(execInfo);
   const librarySkills = buildLibrarySkillCommands(executor, adoption);
+  const builtins = new Map(
+    adoption?.skills.filter((s) => s.source === "builtin").map((s) => [s.name.toLowerCase(), s.description]),
+  );
 
   // Lookup by canonical name or alias for capability-owned commands (host_action + ui_control).
   const controlledByTrigger = new Map<string, SlashCommand>();
@@ -315,8 +318,13 @@ export function mergeSlashCommands(params: {
 
   for (const raw of nativeCommands) {
     const key = raw.name.toLowerCase();
-    // Hide the internal zero-install system router skill (`ramulus-env`) from the user `/` command menu.
-    if (raw.source === "agent_skill" && key === "ramulus-env") continue;
+    // Native discovery is for the model. Keep system guides out of the picker,
+    // while retaining a user's same-name native Skill with its own description.
+    if (raw.source === "agent_skill") {
+      const description = builtins.get(key);
+      if (key === "ramulus-env" || (description !== undefined && (!raw.nativePath || raw.description === description)))
+        continue;
+    }
     // If a Host action or linked UI control owns this command name (or alias like OMP `/switch` -> `/model`),
     // merge aliases cleanly instead of showing a conflicting duplicate.
     const trigger = raw.invokeText?.replace(/^\//, "").toLowerCase() ?? key;

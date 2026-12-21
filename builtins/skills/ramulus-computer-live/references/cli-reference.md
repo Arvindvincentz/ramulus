@@ -1,5 +1,7 @@
 # Ramulus Computer Live CLI Reference
 
+Opening a new share requires an explicit “Go Live” request. Verify the bound active session and target before continuing an existing share.
+
 All live commands run via `ramulus computer` (`@ramulus/client` -> Host API) under `ComputerSettings.live`, `ComputerSettings.safety`, and session `permissionMode`. Run `ramulus help computer --json` to inspect live flags on the active Host.
 
 ## Core Session & Inspection

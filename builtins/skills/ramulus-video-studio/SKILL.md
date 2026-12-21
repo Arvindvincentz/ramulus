@@ -1,7 +1,7 @@
 ---
 name: ramulus-video-studio
 version: "1.1.0"
-description: "Edit video, cut recordings and add captions. Use for requested Studio project work, tutorial assembly or export from authorized media."
+description: "Edit video or export a Studio project. Work from supplied media. Editing never implies recording."
 domain: computer
 ---
 

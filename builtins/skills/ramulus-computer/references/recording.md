@@ -40,4 +40,4 @@ For animation demos, keep the selected window visible and try a short motion sam
 
 If the encoder drops frames at 120 FPS, try 60 FPS or HEVC when the player supports it. If the source delivers few frames, check the display refresh rate and whether the content is moving. Keep the chosen source unless the user requests a change.
 
-If the target disappears, refresh the list and verify its identity before retrying. Stop only recordings you own. For replay use the absolute MP4 path with `ramulus-genui` as described in [Workflows](workflows.md).
+If the target disappears, refresh the list and verify its identity before retrying. Stop only recordings you own. For replay use the absolute MP4 path as described in [Workflows](workflows.md).

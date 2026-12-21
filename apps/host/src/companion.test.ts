@@ -252,7 +252,7 @@ describe("Stage 1 Companion Core (M1A)", () => {
 
     // 2. Skill-ledger collision protection when a new/bound directory already owns same-named skill
     const customSkillRoot = join(dir, "skill-collision-companion");
-    const userSkillDir = join(customSkillRoot, ".claude", "skills", "ramulus-companion-main");
+    const userSkillDir = join(customSkillRoot, ".claude", "skills", "ramulus-genui");
     mkdirSync(userSkillDir, { recursive: true });
     writeFileSync(join(userSkillDir, "SKILL.md"), "# User Custom Override\n");
 
@@ -272,9 +272,9 @@ describe("Stage 1 Companion Core (M1A)", () => {
       discoveredSkills: Array<{ name: string; level: string }>;
       instructionBudget: { status: string; usedBytes: number };
     };
-    expect(
-      caps.discoveredSkills.some((c) => c.name === "ramulus-companion-main" && c.level === "pending_or_conflict"),
-    ).toBe(true);
+    expect(caps.discoveredSkills.some((c) => c.name === "ramulus-genui" && c.level === "pending_or_conflict")).toBe(
+      true,
+    );
 
     // 3. 32 KiB instruction budget warn_80 / over_100
     writeFileSync(join(companionDir, "SOUL.md"), "x".repeat(28 * 1024));

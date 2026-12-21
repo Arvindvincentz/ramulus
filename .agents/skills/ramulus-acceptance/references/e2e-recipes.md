@@ -234,7 +234,7 @@ Keep the three verification layers distinct:
      - Live streaming deltas render smoothly and converge cleanly with zero duplicated/corrupted Markdown on completion;
      - Native permission prompts or questions surface in UI and relay answers accurately (when in scope);
      - Stop/cancel terminates native execution promptly without leaving orphan processes;
-     - Default sessions get only compact L0 guidance + zero-install `ramulus-env` router without leaking Host-internal secrets, and `read-only` / `spec` fences stay enforced.
+     - Verify the compact L0 header, individual enabled general Skills on native runtimes, and `ramulus-env` fallback on prompt-only runtimes. Check user overrides, disabled Skills, Companion role isolation and `read-only` / `spec` fences. Keep Host secrets private.
 4. **Host Native Sync safety**:
    - When testing opt-in Host Native Sync, override native home env vars (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GEMINI_CLI_HOME`, `PI_CODING_AGENT_DIR`, etc.) to directories inside `<envDir>/fake-agent-homes/`.
    - Verify sync write, pre-write backup creation, conflict guard, and clean withdrawal without ever touching real user `~/.claude`, `~/.codex`, etc.

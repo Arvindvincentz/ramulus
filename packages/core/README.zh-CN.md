@@ -8,6 +8,8 @@
 
 浏览器中继能力由 `peerRelayIce` 单独声明。`peerIceSdp` 清除收集到的候选并替换连接地址，再由本地加入一个获准的 IPv4 UDP 地址。`DirectAnswer.maxReceiveFrameBytes` 是可选字段，缺省时绑定 DTLS 的发送端按 16 KiB 分帧。
 
+`skill-guidance.ts` 为环境引导、`ramulus-env` 索引和保留的执行引擎提供共同的工具选择顺序。它只生成提示文本，不执行操作或授予权限。
+
 `Routes.filePlayback` 提供可选的工作区分段预览。`MediaPlaybackInfo` 包含源文件版本、大小、时长和音轨信息。每段时长为 3.2 秒，大小上限为 2 MiB。旧版 Host 缺少此接口时，客户端可回退到原文件预览。
 
 `BrowserCursorEvent` 用归一化视口坐标表示单个会话和控制租约中的 Agent 动作。`agentCursorLabel` 优先采用显式任务标题，排除从提示词截取的默认 Agent 标题。`ComputerCursorSettings.idle` 为可选项，缺省时停留 30 秒，`short` 为 15 秒，`control` 表示显示至控制结束。

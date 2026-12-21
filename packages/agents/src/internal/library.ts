@@ -1,5 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import {
@@ -17,6 +29,7 @@ import {
   isBuiltinSystemSkill,
   isGeneralBuiltinSkill,
   isSkillRoutable,
+  resolveSharedSystemSkillCacheRoot,
   SKILL_ROUTER_NAME,
   type StageSkillRouterResult,
   SYSTEM_SKILL_ROUTER_NAME,
@@ -52,14 +65,37 @@ export interface StageLibraryResult {
   systemRouterPath: string | null;
   userRouter: StageSkillRouterResult | null;
   directUserNames: string[];
+  generalBuiltinNames: string[];
 }
 
-function resolveSharedSystemSkillCacheRoot(libraryDirectory: string): string | undefined {
-  const parent = dirname(libraryDirectory);
-  if (basename(parent) === "agents") {
-    return join(dirname(parent), ".system-skill-cache");
+// These adapters already give their runtime a private discovery directory. Pi and OMP
+// receive explicit file/directory flags instead. Prompt-only clients use the index.
+const NATIVE_SKILL_ROOTS = new Set(["codex", "claude", "gemini", "opencode", "kilo", "copilot", "qoder", "codebuddy"]);
+
+function partitionSkills(skills: LibraryLaunch["skills"]) {
+  const userSkills = skills.filter((s) => !isBuiltinSystemSkill(s));
+  const userNames = new Set(userSkills.map((s) => s.name.toLowerCase()));
+  const builtinSkills = skills.filter((s) => isBuiltinSystemSkill(s) && !userNames.has(s.name.toLowerCase()));
+  return { userSkills, builtinSkills };
+}
+
+async function exposeNativeSkill(root: string, skill: LibraryLaunch["skills"][number]) {
+  const entry = join(root, skill.name);
+  const target = join(root, SYSTEM_SKILL_ROUTER_NAME, ".skills", skill.name);
+  // The per-Agent target follows changes to the shared, digest-keyed cache.
+  const destination = await readlink(entry).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT" && error.code !== "EINVAL" && error.code !== "UNKNOWN") throw error;
+    return null;
+  });
+  if (destination === target) return;
+  await rm(entry, { recursive: true, force: true });
+  try {
+    await symlink(target, entry, process.platform === "win32" ? "junction" : "dir");
+  } catch (error) {
+    if (!["EPERM", "EACCES", "ENOSYS", "ENOTSUP", "EOPNOTSUPP"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      throw error;
+    await writeSkillDir(entry, skill);
   }
-  return undefined;
 }
 
 export async function stageLibrary(
@@ -68,21 +104,42 @@ export async function stageLibrary(
   skillsRoot: string,
   options: { executor?: string; claudeCommandsDir?: string } = {},
 ): Promise<StageLibraryResult> {
+  const { userSkills, builtinSkills } = partitionSkills(library.skills);
+  const sharedCacheRoot = resolveSharedSystemSkillCacheRoot(library.directory);
+  const scanRoot = NATIVE_SKILL_ROOTS.has(options.executor ?? "");
+  const general = builtinSkills.filter(isGeneralBuiltinSkill);
+  const generalBuiltinNames = general.map((s) => s.name);
+  const direct = scanRoot ? general : [];
+  const preserveTopLevel = new Set([SYSTEM_SKILL_ROUTER_NAME, ...direct.map((s) => s.name)]);
+  // A user override can replace a native link on resume. Never write a user guide or
+  // slash stub through that link into a shared system cache (including dangling links).
+  await Promise.all(
+    userSkills.map(async (s) => {
+      const entry = join(skillsRoot, s.name);
+      const info = await lstat(entry).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      });
+      if (info?.isSymbolicLink()) await unlink(entry);
+    }),
+  );
   const instructionsTask = library.instructions
     ? writeOwnedIfChanged(instructionPath, `${library.instructions}\n`)
     : null;
-  const builtinSkills = library.skills.filter(isBuiltinSystemSkill);
-  const userSkills = library.skills.filter((s) => !isBuiltinSystemSkill(s));
-  const sharedCacheRoot = resolveSharedSystemSkillCacheRoot(library.directory);
-
-  // Built-in Ramulus skills route through the dedicated zero-install `ramulus-env` router when any are enabled,
-  // independent of the user's opt-in `library.skillRouter` setting.
-  const preserveTopLevel = new Set([SYSTEM_SKILL_ROUTER_NAME]);
+  const systemTask = stageSystemSkillRouter({
+    skills: builtinSkills,
+    skillsRoot,
+    sharedCacheRoot,
+    nativeDiscovery: scanRoot || options.executor === "pi" || options.executor === "omp",
+  }).then(async (router) => {
+    await Promise.all(direct.map((skill) => exposeNativeSkill(skillsRoot, skill)));
+    return router;
+  });
 
   if (library.skillRouter?.enabled && userSkills.length > 0) {
     const [, systemRouter, userRouter] = await Promise.all([
       instructionsTask,
-      stageSystemSkillRouter({ skills: builtinSkills, skillsRoot, sharedCacheRoot }),
+      systemTask,
       stageSkillsWithRouter({
         executor: options.executor ?? "generic",
         skills: userSkills,
@@ -94,6 +151,7 @@ export async function stageLibrary(
     ]);
     return {
       systemRouterPath: systemRouter?.routerSkillPath ?? null,
+      generalBuiltinNames,
       userRouter,
       directUserNames: userRouter.directNames,
     };
@@ -104,7 +162,7 @@ export async function stageLibrary(
   const activeNames = new Set([...preserveTopLevel, ...userSkills.map((s) => s.name)]);
   const [, systemRouter] = await Promise.all([
     instructionsTask,
-    stageSystemSkillRouter({ skills: builtinSkills, skillsRoot, sharedCacheRoot }),
+    systemTask,
     options.claudeCommandsDir ? cleanupClaudeCommandStubs(options.claudeCommandsDir) : Promise.resolve(),
     (async () => {
       const existing = await readdir(skillsRoot).catch(() => [] as string[]);
@@ -117,6 +175,7 @@ export async function stageLibrary(
   ]);
   return {
     systemRouterPath: systemRouter?.routerSkillPath ?? null,
+    generalBuiltinNames,
     userRouter: null,
     directUserNames: userSkills.map((s) => s.name),
   };
@@ -265,19 +324,21 @@ function formatBuiltinRosterPreview(builtinSkills: readonly { name: string }[]):
   return `${builtinSkills.length} built-in Ramulus skills: ${shown}${extra}`;
 }
 
+function builtinGuidePointer(skills: LibraryLaunch["skills"], root: string) {
+  const index = join(root, SYSTEM_SKILL_ROUTER_NAME);
+  return `- **${SYSTEM_SKILL_ROUTER_NAME}** (${formatBuiltinRosterPreview(skills)}): Read \`${join(index, "SKILL.md")}\` for routing or its sibling \`.skills/<name>/SKILL.md\` directly.`;
+}
+
 /** Builds a compact staged Skills manifest pointing to on-disk `SKILL.md` files for prompt fallback. */
 export function formatGenericAcpSkillsManifest(library: LibraryLaunch, skillsRoot: string): string {
   if (library.skills.length === 0) return "";
-  const builtinSkills = library.skills.filter(isBuiltinSystemSkill);
-  const userSkills = library.skills.filter((s) => !isBuiltinSystemSkill(s));
+  const { builtinSkills, userSkills } = partitionSkills(library.skills);
   const lines: string[] = [
     "## Ramulus Staged Skills (load on demand)",
     "When a task matches one of the skills below, read its `SKILL.md` (and any `references/*.md` it links to) before proceeding:",
   ];
   if (builtinSkills.length > 0) {
-    lines.push(
-      `- **${SYSTEM_SKILL_ROUTER_NAME}** (${formatBuiltinRosterPreview(builtinSkills)}): Read \`${join(skillsRoot, SYSTEM_SKILL_ROUTER_NAME, "SKILL.md")}\``,
-    );
+    lines.push(builtinGuidePointer(builtinSkills, skillsRoot));
   }
   if (library.skillRouter?.enabled && userSkills.length > 0) {
     const routed = userSkills.filter(isSkillRoutable);
@@ -315,11 +376,9 @@ export function buildGenericAcpCompactionReminder(library: LibraryLaunch, skills
   const parts: string[] = [];
   const guidance = library.l0Bootstrap?.trim() || compactGuidanceText(library.instructions);
   if (guidance) parts.push(guidance);
-  const builtinSkills = library.skills.filter(isBuiltinSystemSkill);
+  const { builtinSkills } = partitionSkills(library.skills);
   if (builtinSkills.length > 0) {
-    parts.push(
-      `- **${SYSTEM_SKILL_ROUTER_NAME}** (${formatBuiltinRosterPreview(builtinSkills)}): Read \`${join(skillsRoot, SYSTEM_SKILL_ROUTER_NAME, "SKILL.md")}\``,
-    );
+    parts.push(builtinGuidePointer(builtinSkills, skillsRoot));
   }
   if (parts.length === 0) return null;
   return `<ramulus-env-reminder>\n${parts.join("\n\n")}\n</ramulus-env-reminder>`;
@@ -327,7 +386,6 @@ export function buildGenericAcpCompactionReminder(library: LibraryLaunch, skills
 
 /** Stages Skills and Instructions for ACP agents without native skill-root config, with env pointers and prompt fallback. */
 export async function stageGenericAcpLibrary(library: LibraryLaunch, env: NodeJS.ProcessEnv, executor = "generic") {
-  if (!library.instructions && !library.skills.length) return env;
   const instructions = join(library.directory, "instructions.md");
   const skills = join(library.directory, "skills");
   await stageLibrary(library, instructions, skills, { executor });
@@ -372,8 +430,8 @@ export async function stagePiLibrary(library: LibraryLaunch, env: NodeJS.Process
     // Keep ramulus-env as the compact environment index, while exposing each general
     // built-in Skill directly so Pi can discover its name and description on startup.
     args.push("--skill", staged.systemRouterPath);
-    for (const skill of library.skills.filter(isGeneralBuiltinSkill)) {
-      args.push("--skill", join(skills, SYSTEM_SKILL_ROUTER_NAME, ".skills", skill.name, "SKILL.md"));
+    for (const name of staged.generalBuiltinNames) {
+      args.push("--skill", join(skills, SYSTEM_SKILL_ROUTER_NAME, ".skills", name, "SKILL.md"));
     }
   }
   if (staged.userRouter) {
@@ -460,14 +518,11 @@ export async function stageOpenCodeLibrary(
       disabledMcpTools.push(`${name}_${tool}`);
     }
   }
-  if (!library.instructions && !library.skills.length && !library.subagents?.length && !disabledMcpTools.length) {
-    return env;
-  }
   const instructions = join(library.directory, "instructions.md");
   const skills = join(library.directory, "skills");
-  if (library.instructions || library.skills.length) {
-    await stageLibrary(library, instructions, skills, { executor });
-  }
+  await stageLibrary(library, instructions, skills, { executor });
+  if (!library.instructions && !library.skills.length && !library.subagents?.length && !disabledMcpTools.length)
+    return env;
   const overrides = parseOpenCodeOverrides(env[key]);
   if (disabledMcpTools.length) {
     const existingTools =
@@ -656,6 +711,7 @@ export async function stageCopilotLibrary(
   const subagents = library.subagents ?? [];
 
   if (!library.instructions && !library.skills.length && !subagents.length) {
+    await stageLibrary(library, instructions, skillsDir, { executor: "copilot" });
     await stageAndPruneSubagents(agentsDir, subagents, "copilot-md", ".agent.md");
     return { env, args: [] };
   }
@@ -711,7 +767,11 @@ export async function stageOmpLibrary(
   const pushDir = (dir: string) => {
     if (!skillDirs.includes(dir)) skillDirs.push(dir);
   };
-  if (staged.systemRouterPath) pushDir(dirname(staged.systemRouterPath));
+  if (staged.systemRouterPath) {
+    const index = dirname(staged.systemRouterPath);
+    pushDir(index);
+    for (const name of staged.generalBuiltinNames) pushDir(join(index, ".skills", name));
+  }
   if (staged.userRouter) {
     if (staged.userRouter.routerSkillPath) pushDir(dirname(staged.userRouter.routerSkillPath));
     for (const name of staged.userRouter.directNames) pushDir(join(skills, name));

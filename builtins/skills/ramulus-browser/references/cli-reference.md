@@ -5,9 +5,9 @@ All subcommands route through `@ramulus/client` and honor `--json`, Pinned Agent
 ## Subcommands
 1. `ramulus browser status [--json]` (`browser.observe`) — Check backend readiness (`desktop_bridge`, `headless_cdp`, or `unavailable`) and active session count.
 2. `ramulus browser servers [workspaceId] [--json]` (`browser.observe`) — Discover live local dev servers on this Host, prioritizing workspace-matched processes.
-3. `ramulus browser profiles [--json]` (`browser.observe`) — List named persistent Browser profiles available to Desktop and headless sessions.
+3. `ramulus browser profiles [--json]` (`browser.observe`) — List Ramulus profiles. These IDs do not select a running Chrome, Edge or Safari profile.
 4. `ramulus browser list [workspaceId] [--all] [--json]` (`browser.observe`) — List active Browser sessions (state, owner, backend, URL and error counts).
-5. `ramulus browser open [url] [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--profile <id>] [--backend auto|desktop_bridge|headless_cdp] [--viewport responsive|desktop|laptop|tablet|phone|custom] [--width <w>] [--height <h>] [--appearance system|light|dark] [--lifecycle task|workspace] [--json]` (`browser.act`) — Open or reuse a Browser session.
+5. `ramulus browser open [url] [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--profile <id>] [--backend auto|desktop_bridge|headless_cdp] [--viewport responsive|desktop|laptop|tablet|phone|custom] [--width <w>] [--height <h>] [--appearance system|light|dark] [--lifecycle task|workspace] [--json]` (`browser.act`) — Use `desktop_bridge` for a new default session. `auto` may silently fall back to `headless_cdp`. Check the user’s existing browser before choosing headless unless the user requested otherwise. `--reuse` matches by name and can return a different backend or profile. Verify the match before navigation.
 6. `ramulus browser update <session> [--title <label>] [--name <slug>] [--json]` (`browser.act`) — Update session title/name.
 7. Navigation (`browser.act`):
    - `ramulus browser navigate <session> <url> [--json]`
