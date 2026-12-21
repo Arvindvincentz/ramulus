@@ -28,6 +28,7 @@
      Never widen --rail-w to fit verbose copy or new locales: keep built-in rail labels concise (DestDef.railLabel)
      and let single-line ellipsis + hover tooltip absorb any overflow. */
   --rail-w: 54px;
+  --setnav: 244px;
   --sbw: var(--sbw-v, 296px);
   --rbw: var(--rbw-v, 316px);
   --stage-left: 0px;
@@ -278,6 +279,77 @@
 }
 .app[data-sidebar-resizing="true"] :is(.hd-left, .topbar, .hd-right, .rail, .sb, .stage, .rb) {
   pointer-events: none;
+}
+
+.app[data-tier="medium-dock"] {
+  --setnav: 228px;
+}
+/* The Settings frame must exist before its lazy module and stylesheet arrive.
+   A docked navigation column belongs to Settings even if the destination tree was closed. */
+.app[data-settings="on"][data-left-seat="dock"] {
+  --sbw: var(--setnav);
+}
+.app > .set-veil,
+.app[data-settings="on"] > .stage-empty[role="alert"] {
+  position: absolute;
+  inset: 0;
+  grid-column: 2 / -1;
+  grid-row: 1 / -1;
+  z-index: var(--z-settings, 40);
+}
+.app[data-settings="on"] > .stage-empty[role="alert"] {
+  min-height: 0;
+  overflow: auto;
+}
+.set-veil {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: calc(var(--chrome-header-h, 44px) + var(--sat-eff)) minmax(0, 1fr);
+  pointer-events: none;
+}
+.app[data-left-seat="dock"] .set-veil {
+  grid-template-columns: var(--setnav) minmax(0, 1fr);
+}
+.set-nav {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+}
+.set-opening-close {
+  grid-column: -2 / -1;
+  grid-row: 1;
+  place-self: center end;
+  margin: var(--sat-eff) calc(var(--sar) + max(8px, var(--corner-tr-x))) 0 0;
+  pointer-events: auto;
+}
+.set-opening-close::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.app[data-settings="on"] .hd-left [data-act="toggle-left"] {
+  visibility: hidden;
+}
+.app[data-settings="on"][data-rail="off"] .hd-left [data-act="toggle-left"] {
+  display: none;
+}
+/* Settings takes the stage over .app's live translucent chrome; hide underlying panels without unmounting them.
+   Pair opacity: 0 with descendant visibility/pointer-events suppression so descendants that explicitly declare
+   visibility: visible or pointer-events: auto (such as coarse-pointer .hov row actions) cannot bleed through. */
+.app[data-settings="on"] > :is(.topbar, .sb, .stage, .rb, .hd-right, .resizer, .drawer-scrim),
+.app[data-settings="on"][data-compact="true"] > :is(.rail, .mob-top, .mob-hub, .mob-substrip, .mob-bnav-wrap) {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+.app[data-settings="on"] > :is(.topbar, .sb, .stage, .rb, .hd-right, .resizer, .drawer-scrim) *,
+.app[data-settings="on"][data-compact="true"] > :is(.rail, .mob-top, .mob-hub, .mob-substrip, .mob-bnav-wrap) * {
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
 /* header row */
