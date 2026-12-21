@@ -84,6 +84,9 @@ interface DeviceLink {
   device: WebSocket;
   deviceBp: DirectionBackpressure;
   outboundBp: DirectionBackpressure;
+  outboundQueue: Uint8Array[];
+  outboundQueueBytes: number;
+  outboundWriterActive: boolean;
   lastSeen: number;
   closed: boolean;
 }
@@ -387,6 +390,8 @@ export function createRelayServer(options: RelayServerOptions = {}) {
     link.closed = true;
     clearBackpressure(link.deviceBp);
     clearBackpressure(link.outboundBp);
+    link.outboundQueue.length = 0;
+    link.outboundQueueBytes = 0;
     if (link.owner.devices.delete(link.sid)) {
       totalDeviceLinks = Math.max(0, totalDeviceLinks - 1);
     }
@@ -477,26 +482,55 @@ export function createRelayServer(options: RelayServerOptions = {}) {
    * Forwards a Host frame to one Device without ever pausing the shared Host control WebSocket.
    * Each Device tracks its own outbound stall monitor so one slow Device cannot deadlock siblings or pings.
    */
+  function pumpDevice(link: DeviceLink) {
+    const to = link.device;
+    const bp = link.outboundBp;
+    if (link.outboundWriterActive) return;
+    link.outboundWriterActive = true;
+    void (async () => {
+      try {
+        while (!link.closed && link.outboundQueue.length > 0 && to.readyState === WebSocket.OPEN) {
+          const next = link.outboundQueue.shift();
+          if (!next) break;
+          link.outboundQueueBytes = Math.max(0, link.outboundQueueBytes - next.byteLength);
+          await new Promise<void>((resolve, reject) => {
+            to.send(next, { binary: true }, (error) => (error ? reject(error) : resolve()));
+          });
+          if (bp.paused && to.readyState === WebSocket.OPEN && to.bufferedAmount <= lowWaterMark) {
+            clearBackpressure(bp);
+          }
+          if (to.bufferedAmount >= highWaterMark) {
+            bp.paused = true;
+            bp.lastBuffered = to.bufferedAmount;
+            bp.stalledSince ||= Date.now();
+          }
+        }
+      } catch {
+        closeDeviceLink(link, true, "device_write_stalled");
+      } finally {
+        link.outboundWriterActive = false;
+        if (!link.closed && link.outboundQueue.length > 0 && to.readyState === WebSocket.OPEN) {
+          pumpDevice(link);
+        }
+      }
+    })();
+  }
+
   function forwardToDevice(link: DeviceLink, wire: Uint8Array) {
     const to = link.device;
     if (to.readyState !== WebSocket.OPEN) {
       closeDeviceLink(link, true, "device_write_stalled");
       return;
     }
-    if (to.bufferedAmount + wire.byteLength > hardBufferCap) {
+    if (to.bufferedAmount + link.outboundQueueBytes + wire.byteLength > hardBufferCap) {
       closeDeviceLink(link, true, "device_write_stalled");
       return;
     }
     const bp = link.outboundBp;
-    to.send(wire, { binary: true }, (error) => {
-      if (error) {
-        closeDeviceLink(link, true, "device_write_stalled");
-        return;
-      }
-      if (bp.paused && to.readyState === WebSocket.OPEN && to.bufferedAmount <= lowWaterMark) {
-        clearBackpressure(bp);
-      }
-    });
+    link.outboundQueue.push(wire);
+    link.outboundQueueBytes += wire.byteLength;
+    pumpDevice(link);
+
     if (to.bufferedAmount >= highWaterMark) {
       if (!bp.paused) {
         bp.paused = true;
@@ -720,6 +754,9 @@ export function createRelayServer(options: RelayServerOptions = {}) {
       device,
       deviceBp: createBackpressureState(),
       outboundBp: createBackpressureState(),
+      outboundQueue: [],
+      outboundQueueBytes: 0,
+      outboundWriterActive: false,
       lastSeen: Date.now(),
       closed: false,
     };
