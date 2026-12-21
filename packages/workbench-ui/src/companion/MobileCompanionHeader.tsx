@@ -4,7 +4,7 @@ import { Icon } from "../icons.tsx";
 import { companionCopyItems } from "../model/entity-copy.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
-import { useWebUpdateAttention } from "../shell/UpdateNotice.tsx";
+import { useUpdateAttention } from "../shell/UpdateNotice.tsx";
 import { panes } from "../state/layout.ts";
 import { useUi } from "../state/ui-store.ts";
 import type { MenuItem } from "../ui/overlays.tsx";
@@ -39,7 +39,7 @@ export function MobileCompanionHeader({
   const t = useT();
   const locale = useLocale();
   const { companionId, appearance, name } = companion;
-  const updateAttention = useWebUpdateAttention();
+  const updateAttention = useUpdateAttention();
   const status = resolveCompanionDisplayStatus(companion, { ...hostState, phase, quiet, pendingPermissions });
   const inspectorOpen = useUi((s) => s.rightSheet);
   const pose = useLiveCompanionPose(companionId, status.pose, turns);

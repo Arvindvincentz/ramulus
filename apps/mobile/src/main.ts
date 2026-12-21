@@ -70,6 +70,7 @@ import {
   type MobileBuildEnvironment,
   readMobileNightlyBuildMetadata,
 } from "./build-metadata.ts";
+import { createMobileUpdates } from "./mobile-updates.ts";
 import {
   type CapacitorFilesystemPlugin,
   type CapacitorSharePlugin,
@@ -421,6 +422,7 @@ export interface CreateMobilePlatformOptions {
   consumePendingDeepLinks?: WorkbenchPlatform["consumePendingDeepLinks"];
   desktopEvents?: WorkbenchPlatform["desktopEvents"];
   syncPushPreferences?: WorkbenchNotificationsAdapter["syncPushPreferences"];
+  mobileUpdates?: WorkbenchPlatform["mobileUpdates"];
 }
 
 export interface StartMobileWorkbenchOptions {
@@ -1471,6 +1473,7 @@ export function createMobilePlatform(options: CreateMobilePlatformOptions = {}):
     ...(options.remoteHosts ? { remoteHosts: options.remoteHosts } : {}),
     ...(options.consumePendingDeepLinks ? { consumePendingDeepLinks: options.consumePendingDeepLinks } : {}),
     ...(options.desktopEvents ? { desktopEvents: options.desktopEvents } : {}),
+    ...(options.mobileUpdates ? { mobileUpdates: options.mobileUpdates } : {}),
     window: {
       trafficLights: false,
       translucency: false,
@@ -2431,11 +2434,23 @@ export async function startMobileWorkbench(
   };
 
   let pushBridgeRef: ReturnType<typeof installMobilePushBridge> | null = null;
+  const nativePlatform = Capacitor.getPlatform();
+  const mobileUpdates =
+    nativePlatform === "android" || nativePlatform === "ios"
+      ? createMobileUpdates({
+          nightly: MOBILE_DISTRIBUTION === "nightly",
+          buildVersion: MOBILE_BUILD_ENV.VITE_RAMULUS_RELEASE_VERSION,
+          openExternal: openExternalMobile,
+          locale: currentMobileLocale,
+          platform: nativePlatform,
+        })
+      : undefined;
 
   const platform = createMobilePlatform({
     remoteHosts: manager.remoteHosts,
     consumePendingDeepLinks,
     syncPushPreferences: (prefs) => pushBridgeRef?.syncPreferences(prefs) ?? Promise.resolve(),
+    mobileUpdates,
     desktopEvents: {
       onQuickEntrySubmit: (listener) => {
         shareListeners.add(listener);
@@ -2448,6 +2463,7 @@ export async function startMobileWorkbench(
       },
     },
   });
+  mobileUpdates?.start();
 
   // Prioritize saved active tab's Host in boot slot #0 before starting HostDirectory,
   // and prefetch the last active thread in parallel with any pending i18n catalog chunk.
@@ -2803,6 +2819,7 @@ export async function startMobileWorkbench(
     }
     unsubPushSync();
     pushBridge.dispose();
+    mobileUpdates?.dispose();
     disposeLifecycle();
     manager?.flushTrees();
     unmount?.();
