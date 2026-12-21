@@ -15,7 +15,9 @@ export interface BrowserStartPageProps {
   onRefreshServers(): void;
   onOpenUrl(url: string): void;
   onDismissSuggested(url: string): void;
-  onOpenImport(): void;
+  showLoginGuide: boolean;
+  onDismissLoginGuide(): void;
+  onOpenImport(initialTab: "browser" | "cookies"): void;
 }
 
 function SiteIcon({
@@ -107,6 +109,25 @@ export function BrowserStartPage(p: BrowserStartPageProps) {
   return (
     <div className="wbb-start">
       <div className="wbb-start-col">
+        {p.showLoginGuide ? (
+          <section className="wbb-login-guide">
+            <h2>
+              <span className="wbb-login-icon" aria-hidden="true">
+                <Icon name="key" />
+              </span>
+              {t("browser.loginGuideTitle")}
+            </h2>
+            <p>{t("browser.loginGuideBody")}</p>
+            <div className="wbb-login-actions">
+              <button type="button" className="btn primary" onClick={() => p.onOpenImport("cookies")}>
+                {t("browser.loginGuideChoose")}
+              </button>
+              <button type="button" className="btn ghost" onClick={p.onDismissLoginGuide}>
+                {t("browser.loginGuideDismiss")}
+              </button>
+            </div>
+          </section>
+        ) : null}
         {p.discoverEnabled ? (
           <section className="wbb-section" aria-labelledby="wbb-ws-heading">
             <div className="wbb-section-head">
@@ -194,7 +215,7 @@ export function BrowserStartPage(p: BrowserStartPageProps) {
         </section>
 
         <div className="wbb-start-foot">
-          <button type="button" className="btn wbb-import-cta" onClick={p.onOpenImport}>
+          <button type="button" className="btn wbb-import-cta" onClick={() => p.onOpenImport("browser")}>
             <Icon name="importData" cls="sm" />
             <span>{t("browser.importData")}</span>
           </button>
