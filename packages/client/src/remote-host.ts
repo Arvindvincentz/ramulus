@@ -557,7 +557,7 @@ function getRelayTransport(route: Extract<HostRoute, { kind: "relay" }>, hostId:
   let transport = relayFetches.get(route);
   if (!transport) {
     const created = loadRelayTransport()
-      .then((mod) => {
+      .then(async (mod) => {
         loadedRelay = mod;
         const fetchFn = mod.createRelayFetch({
           relayUrl: route.origin,
@@ -567,7 +567,7 @@ function getRelayTransport(route: Extract<HostRoute, { kind: "relay" }>, hostId:
         });
         const cachedIk = readCachedNoiseIk(hostId, route.hostPublicKey);
         if (cachedIk) {
-          void mod.setRelayNoiseIkKey(fetchFn, cachedIk.key, cachedIk.sig).catch(() => {});
+          await mod.setRelayNoiseIkKey(fetchFn, cachedIk.key, cachedIk.sig).catch(() => false);
         }
         relayFetchInstances.set(route, fetchFn);
         return fetchFn;
