@@ -51,6 +51,7 @@ const CONTROL_BODY_BYTES = 64 * 1024;
 const SCRIPT_BODY_BYTES = 512 * 1024;
 const CLIPBOARD_BODY_BYTES = 10 * 1024 * 1024;
 const FILE_UPLOAD_BODY_BYTES = 34 * 1024 * 1024;
+const FILE_UPLOAD_BASE64_MAX_CHARS = Math.ceil((24 * 1024 * 1024) / 3) * 4 + 4;
 
 const UpdateSessionBody = z.object({
   workspaceId: z.string().min(1).nullable().optional(),
@@ -176,7 +177,7 @@ const ClipboardWriteBody = z
 
 const FileUploadBody = z.object({
   name: z.string().min(1).max(256),
-  dataBase64: z.string().min(1),
+  dataBase64: z.string().min(1).max(FILE_UPLOAD_BASE64_MAX_CHARS),
   mime: z.string().max(128).optional(),
   copyToClipboard: z.boolean().optional(),
 });

@@ -412,6 +412,27 @@ describe("automatic direct path", () => {
     expect(relay).toHaveBeenCalledTimes(2);
   });
 
+  it("resolves a manual retry only after the new direct attempt settles", async () => {
+    const { path, relay } = setup();
+    relay.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(path.state).toBe("retrying");
+
+    const retry = path.retry();
+    let settled = false;
+    void retry.then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(350);
+    await retry;
+    expect(settled).toBe(true);
+    expect(path.state).toBe("active");
+    expect(relay).toHaveBeenCalledTimes(2);
+  });
+
   it("allows one quick recovery for a proven channel, but backs off on repeated loss", async () => {
     const { path, peerCreated } = setup();
     path.foreground(true);

@@ -858,6 +858,7 @@ export class Scheduler implements TurnScheduling {
             executor: target.executor,
             model: target.model,
             effort: target.effort,
+            ...(target.serviceTier ? { serviceTier: target.serviceTier } : {}),
             permissionMode: target.permissionMode,
             text: target.text,
             mentions: [],

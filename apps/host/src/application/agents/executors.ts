@@ -127,6 +127,10 @@ function modelHasKnownEfforts(model: ModelOption): boolean {
   return model.efforts.length > 0 || model.effortsKnown === true;
 }
 
+function modelHasKnownServiceTiers(model: ModelOption): boolean {
+  return model.serviceTiers !== undefined;
+}
+
 function executorIdentityKey(info: ExecutorInfo | undefined): string {
   if (!info) return "";
   return `${info.readiness.status}|${info.readiness.binary ?? ""}|${info.readiness.version ?? ""}|${info.auth?.activeAccountId ?? ""}`;
@@ -135,7 +139,7 @@ function executorIdentityKey(info: ExecutorInfo | undefined): string {
 function carryKnownEfforts(prevModels: readonly ModelOption[], nextModels: readonly ModelOption[]): ModelOption[] {
   const prevKnown = new Map<string, ModelOption>();
   for (const m of prevModels) {
-    if (modelHasKnownEfforts(m) || m.supportsFast !== undefined) prevKnown.set(m.id, m);
+    if (modelHasKnownEfforts(m) || m.supportsFast !== undefined || modelHasKnownServiceTiers(m)) prevKnown.set(m.id, m);
   }
   if (prevKnown.size === 0) return [...nextModels];
   let changed = false;
@@ -144,19 +148,30 @@ function carryKnownEfforts(prevModels: readonly ModelOption[], nextModels: reado
     if (!prev) return m;
     const nextFast =
       m.supportsFast === true || prev.supportsFast === true ? true : (m.supportsFast ?? prev.supportsFast);
+    const nextServiceTiers = m.serviceTiers ?? prev.serviceTiers;
+    const serviceTiersChanged = JSON.stringify(nextServiceTiers) !== JSON.stringify(m.serviceTiers);
     if (modelHasKnownEfforts(m)) {
-      if (nextFast === m.supportsFast) return m;
+      if (nextFast === m.supportsFast && !serviceTiersChanged) return m;
       changed = true;
-      return { ...m, ...(nextFast !== undefined ? { supportsFast: nextFast } : {}) };
+      return {
+        ...m,
+        ...(nextFast !== undefined ? { supportsFast: nextFast } : {}),
+        ...(nextServiceTiers !== undefined ? { serviceTiers: nextServiceTiers } : {}),
+      };
     }
-    if (!modelHasKnownEfforts(prev)) return m;
+    if (!modelHasKnownEfforts(prev) && !modelHasKnownServiceTiers(prev)) return m;
     changed = true;
     return {
       ...m,
-      efforts: prev.efforts,
-      defaultEffort: prev.defaultEffort,
-      ...(prev.effortsKnown ? { effortsKnown: true } : {}),
+      ...(modelHasKnownEfforts(prev)
+        ? {
+            efforts: prev.efforts,
+            defaultEffort: prev.defaultEffort,
+            ...(prev.effortsKnown ? { effortsKnown: true } : {}),
+          }
+        : {}),
       ...(nextFast !== undefined ? { supportsFast: nextFast } : {}),
+      ...(nextServiceTiers !== undefined ? { serviceTiers: nextServiceTiers } : {}),
     };
   });
   return changed ? merged : [...nextModels];
@@ -366,6 +381,7 @@ export class Executors {
         return {
           efforts: existingModel.efforts,
           defaultEffort: existingModel.defaultEffort,
+          ...(existingModel.serviceTiers !== undefined ? { serviceTiers: existingModel.serviceTiers } : {}),
           ...(existingModel.supportsFast !== undefined ? { supportsFast: existingModel.supportsFast } : {}),
         };
       }
@@ -855,9 +871,11 @@ export class Executors {
       const nextKnown = upd.efforts.length === 0 ? true : undefined;
       const nextFast =
         m.supportsFast === true || upd.supportsFast === true ? true : (upd.supportsFast ?? m.supportsFast);
+      const nextServiceTiers = upd.serviceTiers ?? m.serviceTiers;
       if (
         JSON.stringify(m.efforts) === JSON.stringify(upd.efforts) &&
         m.defaultEffort === upd.defaultEffort &&
+        JSON.stringify(m.serviceTiers) === JSON.stringify(nextServiceTiers) &&
         m.supportsFast === nextFast &&
         (nextKnown ? m.effortsKnown === true : true)
       ) {
@@ -868,6 +886,7 @@ export class Executors {
         ...m,
         efforts: upd.efforts,
         defaultEffort: upd.defaultEffort,
+        ...(nextServiceTiers !== undefined ? { serviceTiers: nextServiceTiers } : {}),
         ...(nextFast !== undefined ? { supportsFast: nextFast } : {}),
         ...(nextKnown ? { effortsKnown: true } : {}),
       };

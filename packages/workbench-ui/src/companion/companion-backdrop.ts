@@ -1,6 +1,7 @@
 // Per-Companion chat ambient backdrop presets + device-local custom wallpaper storage (IndexedDB + memory fallback).
 import type { CompanionBackdropPreset } from "@ramulus/core";
 import { useCallback, useEffect, useState } from "react";
+import { normalizeBackdropImage } from "../state/backdrop-image.ts";
 
 export interface CompanionBackdropPresetMeta {
   id: CompanionBackdropPreset;
@@ -31,17 +32,36 @@ const STYLE_PREFIX = "ramulus.companion.backdrop.style.v1:";
 const SCROLL_PREFIX = "ramulus.companion.scroll.v1:";
 
 const MAX_MEM_WALLPAPERS = 8;
+export const MAX_COMPANION_BACKDROP_BYTES = 8 * 1024 * 1024;
+export const MAX_COMPANION_BACKDROP_EDGE = 2048;
+export const MAX_COMPANION_BACKDROP_PIXELS = 8_000_000;
+const MAX_MEM_WALLPAPER_BYTES = 32 * 1024 * 1024;
 const memWallpapers = new Map<string, Blob>();
+let memWallpaperBytes = 0;
 const listeners = new Map<string, Set<() => void>>();
 let wallpaperDbPromise: Promise<IDBDatabase | null> | null = null;
 
-function rememberWallpaper(companionId: string, blob: Blob): void {
-  if (memWallpapers.has(companionId)) memWallpapers.delete(companionId);
-  else if (memWallpapers.size >= MAX_MEM_WALLPAPERS) {
+function forgetWallpaper(companionId: string): void {
+  const previous = memWallpapers.get(companionId);
+  if (!previous) return;
+  memWallpapers.delete(companionId);
+  memWallpaperBytes -= previous.size;
+}
+
+function rememberWallpaper(companionId: string, blob: Blob): boolean {
+  if (blob.size > MAX_COMPANION_BACKDROP_BYTES) return false;
+  forgetWallpaper(companionId);
+  while (
+    memWallpapers.size >= MAX_MEM_WALLPAPERS ||
+    (memWallpaperBytes + blob.size > MAX_MEM_WALLPAPER_BYTES && memWallpapers.size > 0)
+  ) {
     const oldest = memWallpapers.keys().next().value;
-    if (oldest !== undefined) memWallpapers.delete(oldest);
+    if (oldest === undefined) break;
+    forgetWallpaper(oldest);
   }
   memWallpapers.set(companionId, blob);
+  memWallpaperBytes += blob.size;
+  return true;
 }
 
 function notifyCompanionBackdrop(companionId: string): void {
@@ -105,13 +125,20 @@ function openWallpaperDb(): Promise<IDBDatabase | null> {
 }
 
 async function saveCompanionCustomWallpaper(companionId: string, blob: Blob): Promise<void> {
-  rememberWallpaper(companionId, blob);
+  const normalized = await normalizeBackdropImage(blob, {
+    maxBytes: MAX_COMPANION_BACKDROP_BYTES,
+    maxEdge: MAX_COMPANION_BACKDROP_EDGE,
+    maxPixels: MAX_COMPANION_BACKDROP_PIXELS,
+  });
+  if (!rememberWallpaper(companionId, normalized)) {
+    throw new RangeError("Companion backdrop image exceeds the memory budget");
+  }
   const db = await openWallpaperDb();
   if (db) {
     await new Promise<void>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).put(blob, companionId);
+        tx.objectStore(STORE_NAME).put(normalized, companionId);
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       } catch {
@@ -137,12 +164,22 @@ async function loadCompanionCustomWallpaper(companionId: string): Promise<Blob |
       resolve(null);
     }
   });
-  if (loaded) rememberWallpaper(companionId, loaded);
-  return loaded;
+  if (!loaded) return null;
+  try {
+    const normalized = await normalizeBackdropImage(loaded, {
+      maxBytes: MAX_COMPANION_BACKDROP_BYTES,
+      maxEdge: MAX_COMPANION_BACKDROP_EDGE,
+      maxPixels: MAX_COMPANION_BACKDROP_PIXELS,
+    });
+    if (!rememberWallpaper(companionId, normalized)) return null;
+    return normalized;
+  } catch {
+    return null;
+  }
 }
 
 async function clearCompanionCustomWallpaper(companionId: string): Promise<void> {
-  memWallpapers.delete(companionId);
+  forgetWallpaper(companionId);
   const db = await openWallpaperDb();
   if (db) {
     await new Promise<void>((resolve) => {

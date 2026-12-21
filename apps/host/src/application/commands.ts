@@ -1306,6 +1306,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number, turnMeta?: 
         ...(switchingExecutor ? { executor: targetExecutor } : {}),
         model: canonicalizeModelForExecutor(ctx.executors, targetExecutor, cmd.model),
         effort: cmd.effort,
+        serviceTier: cmd.serviceTier,
         permissionMode: cmd.permissionMode,
         ...(cmd.fast !== undefined ? { fast: cmd.fast } : {}),
         ...(cmd.authBindingOverride !== undefined ? { authBindingOverride: cmd.authBindingOverride } : {}),

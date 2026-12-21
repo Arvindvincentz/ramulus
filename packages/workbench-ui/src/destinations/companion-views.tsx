@@ -68,9 +68,6 @@ const CompanionTurnDetailView = deferredSurface(() =>
 const CompanionWorkspaceMemoryView = deferredSurface(() =>
   import("../companion/CompanionWorkspaceMemoryView.tsx").then((m) => ({ default: m.CompanionWorkspaceMemoryView })),
 );
-const CompanionMarketView = deferredSurface(() =>
-  import("../companion/CompanionMarketView.tsx").then((m) => ({ default: m.CompanionMarketView })),
-);
 const CompanionCapabilitiesView = deferredSurface(() =>
   import("../companion/CompanionCapabilitiesView.tsx").then((m) => ({ default: m.CompanionCapabilitiesView })),
 );
@@ -203,7 +200,6 @@ export function CompanionTabRender({ tabKey, paneId, hidden }: { tabKey: string;
     case "companion-memory":
       return <CompanionWorkspaceMemoryView companionRef={companionRef} />;
     case "companion-market":
-      return <CompanionMarketView companionRef={companionRef} />;
     case "companion-capabilities":
       return <CompanionCapabilitiesView companionRef={companionRef} />;
     case "companion-settings":
@@ -275,14 +271,33 @@ function CompanionDetailCrumb({ tabKey }: { tabKey: string }) {
   const pendingPermissions = useCompanionSlice(companionId, (s) =>
     companionId ? (s.companionPermissions?.[companionId]?.length ?? 0) : 0,
   );
+  const isCapabilities = info.title === t("companion.view.capabilities");
   if (!companion) {
     return <span className="cur">{t("companion.space")}</span>;
   }
 
   const status = resolveCompanionDisplayStatus(companion, { phase: effectivePhase, quiet, pendingPermissions });
+  const openCompanionDirectory = () => {
+    api.ui.getState().set((state) => ({
+      filter: { ...state.filter, "library:sec": "companions" },
+    }));
+    api.go("library");
+  };
 
   return (
     <>
+      {isCapabilities ? (
+        <>
+          <button type="button" className="crumb-btn" onClick={openCompanionDirectory}>
+            {t("rail.library")}
+          </button>
+          <span className="sep">/</span>
+          <button type="button" className="crumb-btn" onClick={openCompanionDirectory}>
+            {t("library.section.companions")}
+          </button>
+          <span className="sep">/</span>
+        </>
+      ) : null}
       <button
         type="button"
         className="crumb-with-av companion-crumb-companion"
@@ -296,7 +311,11 @@ function CompanionDetailCrumb({ tabKey }: { tabKey: string }) {
           state={status.pose}
           size={26}
         />
-        <CompanionActivityLabel name={companion.name} status={status} phase={effectivePhase} />
+        {isCapabilities ? (
+          <span className="crumb-label ell">{companion.name}</span>
+        ) : (
+          <CompanionActivityLabel name={companion.name} status={status} phase={effectivePhase} />
+        )}
       </button>
       <span className="sep">/</span>
       <span className="cur">{info.title}</span>

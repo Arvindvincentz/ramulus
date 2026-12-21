@@ -933,6 +933,8 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       const { liveRunId } = await coordinator.startLiveLoop(id, { maxFps: 1 }, HUMAN_ACTOR);
       const rt = handles[0]!;
       expect(rt.config.systemInstruction).toContain("prepare the next step silently");
+      expect(rt.config.systemInstruction).toContain("Treat partial speech as a rolling draft");
+      expect(rt.config.systemInstruction).toContain("Ask only when a real ambiguity");
       await vi.advanceTimersByTimeAsync(1100);
       expect(rt.frames).toHaveLength(1);
       const speak = () => coordinator.liveRunner.markSpeechStart(id, liveRunId!);
@@ -957,6 +959,7 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       const { liveRunId } = await coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
       const rt = handles[0]!;
       expect(rt.config.systemInstruction).toContain("Follow the latest correction");
+      expect(rt.config.systemInstruction).toContain("lowest-cost reversible probe");
       await vi.advanceTimersByTimeAsync(200);
       coordinator.liveRunner.markSpeechStart(id, liveRunId!);
       await vi.advanceTimersByTimeAsync(1000);

@@ -420,7 +420,7 @@ function useCompanionEffectiveRuntimeLabel(companion: CompanionSummary): string 
     const exec = effective.executor
       ? findExecutorByRawKey(executors, effective.executor)
       : defaultCompanionExecutor(executors);
-    const model = resolveModel(exec, effective.model, effective.effort);
+    const model = resolveModel(exec, effective.model, effective.effort, effective.serviceTier);
     const execLabel = exec?.name ?? effective.executor ?? "";
     const modelOpt = exec?.readiness.models.find((m) => m.id === model.modelId);
     const modelLabel = modelOpt?.label ?? model.modelId ?? "";
@@ -1758,7 +1758,6 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
   const hostStore = useHostStore();
   const { config, hostDefaults } = useSelectedCompanionConfig(companion.companionId);
   const library = useHostTree((s) => s.library);
-  const workspaces = useHostTree((s) => s.workspaces);
   const [composio, setComposio] = useState<ComposioStatus | null>(null);
 
   useEffect(() => {
@@ -1788,38 +1787,10 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
     });
   }, [config?.libraryBindings, hostDefaults?.libraryBindings, library]);
 
-  const companionWorkspaces = useMemo(
-    () =>
-      workspaces.filter(
-        (workspace) =>
-          !workspace.archived &&
-          workspace.role !== "companion" &&
-          (!workspace.hostId || workspace.hostId === companion.hostId),
-      ),
-    [companion.hostId, workspaces],
-  );
   return (
     <div className="companion-activity companion-capability-summary-pane">
       <PageBar title={t("companion.panel.capabilities")} onBack={onBack} />
       <div className="companion-activity-body">
-        <section className="companion-panel-card companion-capability-summary-hero">
-          <div className="companion-capability-summary-hero-copy">
-            <span className="companion-panel-dot is-working" aria-hidden="true" />
-            <div>
-              <b>{t("companion.panel.capabilitiesSummary")}</b>
-              <p>{t("companion.panel.capabilitiesSummarySub", { companion: companion.name })}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn xs primary"
-            onClick={() => openCompanionViewTab(api, "market", { companionId: companion.companionId })}
-          >
-            <Icon name="globe" cls="xs" />
-            <span>{t("companion.panel.openMarket")}</span>
-          </button>
-        </section>
-
         <div className="companion-capability-summary-grid">
           <section className="companion-panel-card companion-capability-summary-card">
             <div className="companion-capability-summary-card-head">
@@ -1831,26 +1802,13 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
                 <span>{t("companion.panel.bentoEnabled", { n: enabledCapabilities.length })}</span>
               </div>
             </div>
-            <div className="companion-capability-summary-metrics">
-              <span>
-                <b className="num">{enabledCapabilities.filter((entry) => entry.resource.kind === "skill").length}</b>
-                {t("companion.market.skillCount")}
-              </span>
-              <span>
-                <b className="num">{enabledCapabilities.filter((entry) => entry.resource.kind === "mcp").length}</b>
-                {t("companion.market.mcpCount")}
-              </span>
-              <span>
-                <b className="num">{t("companion.market.active")}</b>
-                {t("companion.panel.computer")}
-              </span>
-            </div>
             <button
               type="button"
-              className="btn xs ghost"
-              onClick={() => openCompanionViewTab(api, "market", { companionId: companion.companionId })}
+              className="btn xs primary"
+              onClick={() => openCompanionViewTab(api, "capabilities", { companionId: companion.companionId })}
             >
-              {t("companion.panel.openMarket")}
+              <Icon name="link" cls="xs" />
+              <span>{t("companion.view.capabilities")}</span>
             </button>
           </section>
 
@@ -1861,7 +1819,9 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
               </span>
               <div>
                 <b>{t("library.connectors.composioTitle")}</b>
-                <span>{composio?.connected ? t("library.connectors.connected") : t("companion.market.available")}</span>
+                <span>
+                  {composio?.connected ? t("library.connectors.connected") : t("library.connectors.connectCta")}
+                </span>
               </div>
             </div>
             <p>
@@ -1874,25 +1834,9 @@ function CompanionCapabilitySummaryPane({ companion, onBack }: { companion: Comp
             <button
               type="button"
               className="btn xs ghost"
-              onClick={() => openCompanionViewTab(api, "market", { companionId: companion.companionId })}
+              onClick={() => openCompanionViewTab(api, "capabilities", { companionId: companion.companionId })}
             >
-              {t("companion.market.connectApps")}
-            </button>
-          </section>
-
-          <section className="companion-panel-card companion-capability-summary-card">
-            <div className="companion-capability-summary-card-head">
-              <span className="companion-capability-summary-icon" data-tone="working">
-                <Icon name="branch" cls="sm" />
-              </span>
-              <div>
-                <b>{t("companion.panel.workspaces")}</b>
-                <span>{t("companion.panel.projectsSummary", { n: companionWorkspaces.length })}</span>
-              </div>
-            </div>
-            <p>{t("companion.panel.workspaceGrants")}</p>
-            <button type="button" className="btn xs ghost" onClick={() => api.setRtab("workspaces")}>
-              {t("companion.panel.workspaces")}
+              {t("library.connectors.openConnectors")}
             </button>
           </section>
         </div>

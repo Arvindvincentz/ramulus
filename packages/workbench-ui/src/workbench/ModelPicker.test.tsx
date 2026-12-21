@@ -73,6 +73,7 @@ function Harness({
   locale = "zh-CN",
   modelId = "gemini-4-hydrogen",
   effort = "medium",
+  serviceTier,
   fast,
   pinnedDefault,
   onPinDefault,
@@ -84,6 +85,7 @@ function Harness({
   locale?: "en" | "zh-CN";
   modelId?: string | null;
   effort?: string | null;
+  serviceTier?: string | null;
   fast?: boolean;
   pinnedDefault?: ModelChipProps["pinnedDefault"];
   onPinDefault?: ModelChipProps["onPinDefault"];
@@ -111,6 +113,7 @@ function Harness({
           workspaceId="ws-1"
           modelId={modelId}
           effort={effort}
+          {...(serviceTier !== undefined ? { serviceTier } : {})}
           {...(fast !== undefined ? { fast } : {})}
           pinnedDefault={pinnedDefault}
           onPinDefault={onPinDefault}
@@ -467,6 +470,31 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(nextFastBtn.getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("selects native service tiers with buttons and emits the selected tier", () => {
+    const onPick = vi.fn();
+    const tierExec: ExecutorInfo = {
+      ...CODEX_EXEC,
+      readiness: {
+        ...CODEX_EXEC.readiness,
+        models: [{ ...CODEX_EXEC.readiness.models[0]!, serviceTiers: ["standard", "priority"] }],
+      },
+    };
+    render(<Harness exec={tierExec} locale="en" serviceTier="standard" onPick={onPick} />);
+    fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
+
+    expect(screen.queryByRole("combobox")).toBeNull();
+    const tiers = screen.getByRole("group", { name: "Service tier" });
+    expect(tiers.querySelectorAll("button")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "standard" }).getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "priority" }));
+    expect(onPick).toHaveBeenLastCalledWith({
+      model: "gemini-4-hydrogen",
+      effort: "medium",
+      serviceTier: "priority",
+    });
+  });
+
   it("keeps Fast and pin as named icon buttons while reset changes only the reasoning level", () => {
     const onPinDefault = vi.fn();
     const onClearPinnedDefault = vi.fn();
@@ -499,7 +527,7 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(onPinDefault).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "High" }));
     fireEvent.click(pin);
-    const saved = { model: "gemini-4-hydrogen", effort: "high", fast: true };
+    const saved = { model: "gemini-4-hydrogen", effort: "high", serviceTier: null, fast: true };
     expect(onPinDefault).toHaveBeenCalledWith(saved);
     rerender(<Harness {...props} fast effort="high" locale="en" pinnedDefault={saved} />);
     fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));

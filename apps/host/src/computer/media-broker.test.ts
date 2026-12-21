@@ -96,6 +96,7 @@ class FakeIpc extends EventEmitter {
   deviceRevokeCalls: Array<Record<string, unknown>> = [];
   directConfigureCalls: Array<Record<string, unknown>> = [];
   ticketRegisterCalls: Array<Record<string, unknown>> = [];
+  ticketRevokeCalls: Array<Record<string, unknown>> = [];
   directSendControlCalls: Array<Record<string, unknown>> = [];
   private mediaListeners = new Map<string, Set<(frame: MediaPipeFrame) => void>>();
 
@@ -204,7 +205,8 @@ class FakeIpc extends EventEmitter {
       ],
     };
   }
-  async mediaTicketRevoke(_params: { ticketHash: string }) {
+  async mediaTicketRevoke(params: { ticketHash: string }) {
+    this.ticketRevokeCalls.push(params);
     return { revoked: true };
   }
   async mediaTicketRegister(params: Record<string, unknown>) {
@@ -676,6 +678,44 @@ describe("MediaBroker public direct consent", () => {
 });
 
 describe("MediaBroker stream quality", () => {
+  it("expires unused direct ticket actor bindings and revokes the native ticket", async () => {
+    let clock = 10_000;
+    const ctx = await setupBroker({ now: () => clock });
+    ctx.coordinator.attachMediaBroker(ctx.broker);
+    ctx.ipc.mediaCapabilities = {
+      rustWebrtc: true,
+      hevcWebrtc: false,
+      opusAudio: true,
+      directWs: true,
+      browserMedia: false,
+      inputFastPath: false,
+      relayMux: false,
+    };
+    await ctx.broker.issueStreamTicketWithDirect(ctx.session.id, ctx.actor);
+    clock += 40_000;
+    await ctx.broker.issueStreamTicketWithDirect(ctx.session.id, ctx.actor);
+    await vi.waitFor(() => expect(ctx.ipc.ticketRevokeCalls.length).toBeGreaterThan(0));
+  });
+
+  it("clamps viewer reconfigure requests to Host resource limits", async () => {
+    const { ipc, coordinator, broker, actor, session } = await setupBroker();
+    const viewer = new AbortController();
+    cleanups.push(() => viewer.abort());
+    broker.openHttpStream(session.id, actor, viewer.signal);
+    await vi.waitFor(() => expect(coordinator.getSessionStreamId(session.id)).toBe("stream-1"));
+    await coordinator.dispatchControl(
+      session.id,
+      { type: "stream.reconfigure", maxFps: 9999, maxBitrateBps: 999_999_999, maxWidth: 99999, maxHeight: 99999 },
+      actor,
+    );
+    expect(ipc.reconfigureCalls.at(-1)).toMatchObject({
+      maxFps: 120,
+      maxBitrateBps: 20_000_000,
+      maxWidth: 4096,
+      maxHeight: 4096,
+    });
+  });
+
   it("keeps stable high-RTT video sharp, sheds decode pressure independently, and recovers under a display cap", async () => {
     let clock = 10_000;
     const ctx = await setupBroker({ now: () => clock, abrStepUpWindowMs: 2_000 });

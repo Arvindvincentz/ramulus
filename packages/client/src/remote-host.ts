@@ -2915,11 +2915,12 @@ export function createRemoteHostConnection(
         attemptCount: 0,
       };
     },
-    retryDirect() {
+    async retryDirect(): Promise<void> {
       if (active?.direct) {
-        active.direct.retry();
+        await active.direct.retry();
       } else if (active?.route.kind === "relay") {
         syncDirect(active, true);
+        await active.direct?.retry();
       }
     },
     async pingHost(timeoutMs = 3_000): Promise<number | null> {

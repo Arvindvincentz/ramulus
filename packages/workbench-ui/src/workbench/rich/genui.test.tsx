@@ -189,6 +189,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(doc).toContain(".rm-glass{");
     expect(doc).toContain(".rm-glass-pill{");
     expect(doc).toContain(".rm-glass-sheet{");
+    expect(doc).toContain(".rm-media-stage:focus:not(:focus-visible){box-shadow:none;}");
+    expect(doc).toContain("inset 0 -2px 0 color-mix(in oklab,var(--focus) 72%,transparent)");
+    expect(doc).toContain(".rm-media-hud-btn:focus:not(:focus-visible){outline:none;box-shadow:none;}");
     expect(doc).toContain("global.ramulus");
     expect(doc).toContain("ramulus:theme");
     expect(doc).toContain("renderIconSvg");
@@ -420,12 +423,17 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       });
 
       // Toggle Source view and back to Preview
+      const initialFrame = view.container.querySelector("iframe.genui-frame");
+      expect(initialFrame).not.toBeNull();
       const sourceBtn = screen.getByRole("button", { name: "查看源码" });
       fireEvent.click(sourceBtn);
       expect(view.container.querySelector(".genui-source-wrap")).not.toBeNull();
+      expect(view.container.querySelector("iframe.genui-frame")).toBe(initialFrame);
+      expect(view.container.querySelector(".genui-source-surface.is-active")).not.toBeNull();
       const previewBtn = screen.getByRole("button", { name: "返回视图" });
       fireEvent.click(previewBtn);
-      expect(view.container.querySelector("iframe.genui-frame")).not.toBeNull();
+      expect(view.container.querySelector("iframe.genui-frame")).toBe(initialFrame);
+      expect(view.container.querySelector(".genui-preview-surface.is-active")).not.toBeNull();
 
       // Open Fullscreen Studio Modal and close via Escape
       fireEvent.click(screen.getByRole("button", { name: "全屏查看" }));
@@ -2189,9 +2197,11 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(String(replies.find((r) => r.callId === "race-asset")?.url)).toMatch(/^data:image\/png;base64,/);
       expect(String(replies.find((r) => r.callId === "race-hostfs")?.url)).toMatch(/^data:image\/png;base64,/);
 
-      // 4. Verify transparent loading placeholder, warm-preview fallback preservation, priority image queue, and generous RPC timeouts are shipped in srcDoc.
+      // 4. Verify the CSS loading state, warm-preview fallback preservation, priority image queue,
+      // and generous RPC timeouts are shipped in srcDoc without a fake image data URL.
       const srcdoc = iframe?.getAttribute("srcdoc") ?? "";
-      expect(srcdoc).toContain("LOADING_IMG_PLACEHOLDER");
+      expect(srcdoc).not.toContain("LOADING_IMG_PLACEHOLDER");
+      expect(srcdoc).toContain("transparent 1×1 GIF can never flash");
       expect(srcdoc).toContain('data-rm-img-state", "upgrading"');
       expect(srcdoc).toContain("IMAGE_RPC_CONCURRENCY");
       expect(srcdoc).toContain(

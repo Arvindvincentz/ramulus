@@ -18,6 +18,7 @@ import {
   type ComputerAudioFrame,
   ComputerAuditEvent,
   type ComputerBinaryFrameMeta,
+  ComputerCapabilities,
   ComputerClipboardReadResult,
   ComputerClipboardWriteResult,
   ComputerControlBatchResult,
@@ -81,18 +82,7 @@ export const ComputerStatus = z.object({
   platform: z.string(),
   arch: z.string(),
   encoders: z.array(z.string()),
-  capabilities: z.object({
-    targetedRecording: z.boolean().optional(),
-    studioRecording: z.boolean().optional(),
-    studioCursorEvents: z.boolean().optional(),
-    pointerShape: z.boolean(),
-    backgroundInput: z.boolean(),
-    blackoutZones: z.boolean().optional(),
-    liveAnnotations: z.boolean().optional(),
-    globalKillSwitch: z.boolean().optional(),
-    aiVisionTap: z.boolean().optional(),
-    axPruneV2: z.boolean().optional(),
-  }),
+  capabilities: ComputerCapabilities,
   permissions: z
     .object({
       accessibility: z.boolean(),

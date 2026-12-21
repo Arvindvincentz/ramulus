@@ -185,5 +185,9 @@ describe("formatUserError & classifyUserError", () => {
     );
     expect(relayGate.kind).toBe("payload_too_large");
     expect(relayGate.message).toBe(en("preview.relayLargeMediaBody"));
+
+    const backdropLimit = classifyUserError(new Error("Companion backdrop image exceeds the memory budget"), zh);
+    expect(backdropLimit.kind).toBe("payload_too_large");
+    expect(backdropLimit.message).toBe(zh("err.payloadTooLarge"));
   });
 });

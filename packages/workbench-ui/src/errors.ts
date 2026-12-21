@@ -439,6 +439,13 @@ export function classifyUserError(err: unknown, translator?: T): FormattedUserEr
     return { kind: "host_service", message: t(hostServiceKey), retryable: true };
   }
 
+  if (/^Backdrop image exceeds .*limit$/i.test(msg) || /^Companion backdrop image exceeds .*budget$/i.test(msg)) {
+    return { kind: "payload_too_large", message: t("err.payloadTooLarge"), retryable: false };
+  }
+  if (/^(?:Invalid backdrop image type|Failed to decode backdrop image)$/i.test(msg)) {
+    return { kind: "invalid_input", message: t("err.invalidInput"), retryable: false };
+  }
+
   if (msg === "Relay HTTP request exceeds its body limit") {
     return { kind: "payload_too_large", message: t("err.payloadTooLarge"), retryable: false };
   }

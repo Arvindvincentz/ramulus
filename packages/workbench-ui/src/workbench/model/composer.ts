@@ -165,20 +165,26 @@ export function resolveModel(
   exec: ExecutorInfo | undefined,
   model: string | null,
   effort: string | null,
-): { model: ModelOption | null; modelId: string | null; effort: string | null } {
+  serviceTier?: string | null,
+): { model: ModelOption | null; modelId: string | null; effort: string | null; serviceTier: string | null } {
   const models = exec?.readiness.models ?? [];
   const m =
     models.find((x) => x.id === model) ?? (model ? null : (models.find((x) => x.isDefault) ?? models[0] ?? null));
   if (!m && model && exec?.readiness.modelsOmitted) {
-    return { model: null, modelId: model, effort };
+    return { model: null, modelId: model, effort, serviceTier: serviceTier ?? null };
   }
   if (exec?.capabilities.modelEffortOptions && !modelHasKnownEfforts(m)) {
-    return { model: m, modelId: m?.id ?? model, effort };
+    return { model: m, modelId: m?.id ?? model, effort, serviceTier: serviceTier ?? null };
   }
   const efforts = m?.efforts ?? [];
   const matched = matchCatalogEffort(efforts, effort);
   const e = matched ?? m?.defaultEffort ?? efforts[Math.floor((efforts.length - 1) / 2)] ?? null;
-  return { model: m ?? null, modelId: m?.id ?? model, effort: efforts.length ? e : null };
+  return {
+    model: m ?? null,
+    modelId: m?.id ?? model,
+    effort: efforts.length ? e : null,
+    serviceTier: m?.serviceTiers?.find((tier) => tier.toLowerCase() === serviceTier?.toLowerCase()) ?? null,
+  };
 }
 
 function isDisconnectedBuiltInExecutor(exec: ExecutorInfo): boolean {
