@@ -157,7 +157,7 @@ describe("delivery rate on simultaneous Relay transfers", () => {
     expect(paced.feedback(4000, undefined, 120)).toBe(steady);
     const signal = new AbortController().signal;
     const sent = vi.fn();
-    paced.wait(48000, signal);
+    expect(paced.wait(48000, signal)).toBeUndefined();
     void paced.wait(48000, signal)?.then(sent);
     await vi.advanceTimersByTimeAsync(10);
     expect(sent).not.toHaveBeenCalled();
@@ -183,7 +183,7 @@ describe("delivery rate on simultaneous Relay transfers", () => {
     const stop = new AbortController();
     const signal = new AbortController().signal;
     expect(pacing.feedback(1, undefined, 100)).toBe(288 * 1024);
-    pacing.wait(58000, signal);
+    expect(pacing.wait(58000, signal)).toBeUndefined();
     const cancelled = pacing.wait(58000, stop.signal);
     const completed = vi.fn();
     const sibling = pacing.wait(58000, signal)?.then(completed);

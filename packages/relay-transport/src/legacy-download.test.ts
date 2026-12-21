@@ -98,10 +98,10 @@ describe("legacy WebSocket download credits", () => {
     expect(group.pacing).toBe(false);
     expect(send).toHaveBeenCalledExactlyOnceWith(2 * BLOCK);
     file.close();
-    group.before(3);
+    expect(group.before(3)).toBeUndefined();
     expect(group.before(5)).toBeUndefined();
     vi.advanceTimersByTime(15000);
-    group.before(7);
+    expect(group.before(7)).toBeUndefined();
     const waiting = group.before(9);
     expect(waiting).toBeInstanceOf(Promise);
     group.release(7);

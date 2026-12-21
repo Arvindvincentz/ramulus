@@ -62,7 +62,7 @@ describe("WebSocket upload spacing", () => {
     feedback(pacer, 380);
     const gap = async () => {
       const start = performance.now();
-      pacer.wait(data, signal);
+      expect(pacer.wait(data, signal)).toBeUndefined();
       const measured = pacer.wait(data, signal)?.then(() => performance.now() - start);
       await vi.advanceTimersByTimeAsync(200);
       return measured;
