@@ -17,6 +17,6 @@ ramulus companion worker report \
   --summary "Summarized findings and generated scratch/t1/w1/summary.md" \
   --artifact scratch/t1/w1/summary.md
 ```
-- Use `--status partial` if time or scope limited completion and state clearly what remains.
+- Use `--status partial` for an early finding during ongoing work. State what remains and continue to a final `done` or `failed` report. A checkpoint keeps the Worker active.
 - Use `--status failed` with the concrete error/blocker if the task could not succeed.
 - On exit code `6` (`outcome_unknown`), verify with `ramulus receipt get <command-id> --json` before retrying.

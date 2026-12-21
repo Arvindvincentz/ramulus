@@ -39,7 +39,7 @@ order: 3
 
 在 Ramulus 内启动的每个 Agent 默认通过两套严格隔离的机制获得环境感知：
 
-1. **L0 环境引导 + 常驻 `ramulus-env` 系统技能路由器** — 注入一段紧凑的环境头（硬上限 `<= 350` tokens），并将全部内置 Ramulus 能力技能（`ramulus-browser`、`ramulus-computer`、`ramulus-worktree`、`ramulus-orchestration`、`ramulus-spec`、`ramulus-plans`、`ramulus-history`、`ramulus-genui` 等）折叠进单一顶层索引技能 `ramulus-env`，保持 `O(1)` 恒定提示词开销且不污染 `/` 命令面板。
+1. **L0 环境引导 + 常驻 `ramulus-env` 系统技能路由器** — 注入一段紧凑的环境头（默认上限 350 个估算 token，Companion 主会话上限 700 个），并将全部内置 Ramulus 能力技能（`ramulus-browser`、`ramulus-computer`、`ramulus-worktree`、`ramulus-orchestration`、`ramulus-spec`、`ramulus-plans`、`ramulus-history`、`ramulus-genui` 等）折叠进单一顶层索引技能 `ramulus-env`，保持 `O(1)` 恒定提示词开销且不污染 `/` 命令面板。
 2. **可选用户 `ramulus-skills` 路由器** — 与内置技能彻底分桶，确保内置能力绝不会挤占用户自定义技能的描述额度（例如 Codex 的 1024 字节描述限制）。
 
 ## 编写自包含 Skill

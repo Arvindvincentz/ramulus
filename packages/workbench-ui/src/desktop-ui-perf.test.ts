@@ -604,8 +604,8 @@ describe("workbench UI performance invariants", () => {
     expect(companionStreamSrc).toContain("linkedDelegationsCacheRef");
     expect(companionStreamSrc).not.toContain("onLink={(href) => handleMarkdownLink(");
     const companionTalkSrc = read("companion/CompanionTalkView.tsx");
-    expect(companionTalkSrc).toContain("visibleMessagesRef");
-    expect(read("companion/companion-transcript.ts")).toContain("if (!hasProgress && !outOfOrder) return messages;");
+    expect(companionTalkSrc).toContain("const visibleMessages = stream.messages;");
+    expect(companionTalkSrc).toContain("findCompanionMessageMatches(visibleMessages, searchQuery)");
     expect(read("companion/companion-stream.css")).toMatch(/\.companion-vrow\s*\{[\s\S]*?contain:\s*layout\s+style;/);
 
     // 3. CompanionPanel does not subscribe to full Companion message stream deltas.

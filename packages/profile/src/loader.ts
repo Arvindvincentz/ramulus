@@ -41,8 +41,11 @@ const FORBIDDEN_SCRIPT_EXTS = new Set([
 ]);
 const MAX_PACKAGE_FILES = 128;
 const MAX_FILE_BYTES = 128 * 1024;
-const L1_TOKEN_WARN = 900;
-const L2_TOKEN_WARN = 1500;
+// Skill bodies and individual references are read on demand. Active Profile
+// and Suite entries go directly into the session instructions.
+const SKILL_L1_TOKEN_WARN = 2400;
+const PROFILE_SUITE_L1_TOKEN_WARN = 900;
+const L2_TOKEN_WARN = 4000;
 
 export interface SuiteLoadOptions {
   /** Known standalone Profile slugs (defaults to built-in `builtins/profiles/*` discovery). */
@@ -466,12 +469,12 @@ function loadSkillInternal(
       message: `Unknown skill domain: ${domainRaw}`,
     });
   }
-  if (estimateTokens(body) > L1_TOKEN_WARN) {
+  if (estimateTokens(body) > SKILL_L1_TOKEN_WARN) {
     issues.push({
       severity: "warning",
       code: "l1_token_budget",
       path: "SKILL.md",
-      message: `SKILL.md exceeds recommended L1 budget (${L1_TOKEN_WARN} tokens)`,
+      message: `SKILL.md exceeds recommended L1 budget (${SKILL_L1_TOKEN_WARN} tokens)`,
     });
   }
   const references = readMdSubdir(files, "references", issues);
@@ -607,12 +610,12 @@ function loadProfileInternal(
     }
   }
 
-  if (estimateTokens(body) > L1_TOKEN_WARN) {
+  if (estimateTokens(body) > PROFILE_SUITE_L1_TOKEN_WARN) {
     issues.push({
       severity: "warning",
       code: "l1_token_budget",
       path: "PROFILE.md",
-      message: `PROFILE.md exceeds recommended L1 budget (${L1_TOKEN_WARN} tokens)`,
+      message: `PROFILE.md exceeds recommended L1 budget (${PROFILE_SUITE_L1_TOKEN_WARN} tokens)`,
     });
   }
 
@@ -866,12 +869,12 @@ export function loadSuiteFromMap(
   const requiresProfiles = parseSlugArrayField("requiresProfiles");
   const requiresSkills = parseSlugArrayField("requiresSkills");
 
-  if (estimateTokens(body) > L1_TOKEN_WARN) {
+  if (estimateTokens(body) > PROFILE_SUITE_L1_TOKEN_WARN) {
     issues.push({
       severity: "warning",
       code: "l1_token_budget",
       path: "SUITE.md",
-      message: `SUITE.md exceeds recommended L1 budget (${L1_TOKEN_WARN} tokens)`,
+      message: `SUITE.md exceeds recommended L1 budget (${PROFILE_SUITE_L1_TOKEN_WARN} tokens)`,
     });
   }
 
