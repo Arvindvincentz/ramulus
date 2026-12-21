@@ -60,8 +60,7 @@ export interface LocalHostHandshakeExpectation {
 }
 
 export type LocalHostHandshakeResult =
-  | { ok: true; capabilities: readonly string[] }
-  | { ok: false; reason: LocalHostFallbackReason };
+  { ok: true; capabilities: readonly string[] } | { ok: false; reason: LocalHostFallbackReason };
 
 export interface LocalHostTransportAdapter {
   readonly plane: LocalHostTransportPlane;

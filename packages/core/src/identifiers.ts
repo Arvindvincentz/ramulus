@@ -1292,8 +1292,7 @@ export interface ProtocolEnvelope {
 }
 
 export type ProtocolEnvelopeSegment =
-  | { kind: "markdown"; text: string }
-  | { kind: "envelope"; envelope: ProtocolEnvelope };
+  { kind: "markdown"; text: string } | { kind: "envelope"; envelope: ProtocolEnvelope };
 
 interface EnvelopeRule {
   tag: string;

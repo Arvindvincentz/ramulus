@@ -123,14 +123,12 @@ function parseOsc7Cwd(raw: string): string | null {
 }
 
 export type TerminalStreamMessage =
-  | { type: "data"; data: string; cursor: number }
-  | { type: "exit"; exitCode: number | null; cursor: number };
+  { type: "data"; data: string; cursor: number } | { type: "exit"; exitCode: number | null; cursor: number };
 
 type Listener = (m: TerminalStreamMessage) => void;
 
 export type TerminalChangeEvent =
-  | { kind: "upserted"; terminal: TerminalInfo }
-  | { kind: "removed"; terminalId: string };
+  { kind: "upserted"; terminal: TerminalInfo } | { kind: "removed"; terminalId: string };
 
 export interface TerminalCreateOptions {
   cols: number;

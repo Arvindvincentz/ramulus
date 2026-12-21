@@ -23,8 +23,7 @@ export type ParseWorkerRequest = {
 };
 
 export type ParseWorkerResponse =
-  | { id: number; ok: true; op: "parseCsv"; result: ParsedCsvResult }
-  | { id: number; ok: false; error: string };
+  { id: number; ok: true; op: "parseCsv"; result: ParsedCsvResult } | { id: number; ok: false; error: string };
 
 interface PendingRequest {
   resolve: (result: ParsedCsvResult) => void;

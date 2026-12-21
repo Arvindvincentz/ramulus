@@ -438,9 +438,7 @@ function isLocalNetworkBlockedCode(code: string | undefined): boolean {
 }
 
 export type ParsedLocalNetworkTarget =
-  | { kind: "mdns" }
-  | { kind: "tcp"; host: string; port: number; display: string }
-  | { kind: "invalid"; reason: string };
+  { kind: "mdns" } | { kind: "tcp"; host: string; port: number; display: string } | { kind: "invalid"; reason: string };
 
 /**
  * Strictly parses and allowlists a Local Network test target.

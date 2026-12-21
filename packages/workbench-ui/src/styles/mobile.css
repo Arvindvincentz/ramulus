@@ -4531,23 +4531,23 @@ button.mob-title-btn:active {
   --ios-input-min: calc(16px / min(1, var(--css-zoom, 1)));
 
   :is(
-      input:not(
-        [type="checkbox"],
-        [type="radio"],
-        [type="range"],
-        [type="color"],
-        [type="file"],
-        [type="button"],
-        [type="submit"],
-        [type="reset"]
-      ),
-      textarea,
-      select,
-      .composer-editor,
-      .cm-content,
-      .comp-ime-bridge,
-      [contenteditable="true"]
-    ) {
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"],
+      [type="file"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"]
+    ),
+    textarea,
+    select,
+    .composer-editor,
+    .cm-content,
+    .comp-ime-bridge,
+    [contenteditable="true"]
+  ) {
     font-size: max(var(--ios-input-min), 1em);
   }
 
@@ -4572,25 +4572,25 @@ button.mob-title-btn:active {
     font-size: var(--text-nav);
   }
   :is(
-      .input,
-      .input-wrap input,
-      .lib-search-input,
-      .pal-search-wrap input,
-      .ap-search input,
-      .op-search input,
-      .tpk-search input
-    ) {
+    .input,
+    .input-wrap input,
+    .lib-search-input,
+    .pal-search-wrap input,
+    .ap-search input,
+    .op-search input,
+    .tpk-search input
+  ) {
     font-size: max(var(--text-control), var(--ios-input-min));
   }
   :is(
-      .input,
-      .input-wrap input,
-      .lib-search-input,
-      .pal-search-wrap input,
-      .ap-search input,
-      .op-search input,
-      .tpk-search input
-    )::placeholder {
+    .input,
+    .input-wrap input,
+    .lib-search-input,
+    .pal-search-wrap input,
+    .ap-search input,
+    .op-search input,
+    .tpk-search input
+  )::placeholder {
     font-size: var(--text-control);
   }
   :is(.input.sm, .ccommit-input, .conv-findbar-input, .term-find > input, .wbb-omnibox-input)::placeholder {

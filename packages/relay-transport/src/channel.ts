@@ -220,12 +220,7 @@ export interface HostAuthChallengeConfig {
 }
 
 export type RelayUnavailableReason =
-  | "auth_failed"
-  | "superseded"
-  | "host_offline"
-  | "quota_exceeded"
-  | "protocol_mismatch"
-  | "unreachable";
+  "auth_failed" | "superseded" | "host_offline" | "quota_exceeded" | "protocol_mismatch" | "unreachable";
 
 export class RelayUnavailableError extends Error {
   readonly reason: RelayUnavailableReason;

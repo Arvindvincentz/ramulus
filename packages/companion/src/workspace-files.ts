@@ -42,8 +42,7 @@ export function sanitizeCompanionSlug(input: string, fallback = "companion"): st
 // ── AGENTS.md Managed Block ───────────────────────────────────────────────────
 
 export type ManagedAgentsUpsertResult =
-  | { ok: true; content: string }
-  | { ok: false; code: "malformed_markers" | "duplicate_markers"; message: string };
+  { ok: true; content: string } | { ok: false; code: "malformed_markers" | "duplicate_markers"; message: string };
 
 export interface ManagedAgentsExtractResult {
   valid: boolean;
@@ -355,8 +354,7 @@ export interface CompanionDirectoryCollisionConstraints {
 }
 
 export type CompanionDirectoryValidationResult =
-  | { ok: true }
-  | { ok: false; code: "path_collision"; reason: string; conflictPath: string };
+  { ok: true } | { ok: false; code: "path_collision"; reason: string; conflictPath: string };
 
 /**
  * Validates that a canonicalized Companion directory does not equal or nest with:

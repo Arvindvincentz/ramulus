@@ -102,9 +102,7 @@ const COMPOUND_EXT_RE = /\.(tar\.(?:gz|bz2|xz|zst)|d\.ts)$/i;
 const MEDIA_STREAM_URL_RE = /^https?:\/\/[^/]+\/media-stream\/[A-Za-z0-9_-]{32,96}(?:[?#]|$)/i;
 
 export type MediaActionsPlatform =
-  | Partial<Pick<WorkbenchPlatform, "kind" | "device" | "browser" | "revealPath" | "haptics">>
-  | null
-  | undefined;
+  Partial<Pick<WorkbenchPlatform, "kind" | "device" | "browser" | "revealPath" | "haptics">> | null | undefined;
 
 export interface MediaToastSink {
   toast: (

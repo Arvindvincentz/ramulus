@@ -7,15 +7,7 @@ import type { ExecutorId, LibrarySyncKind } from "@ramulus/core";
 import { miniMaxConfigDir } from "./internal/acp-discovery.ts";
 
 export type NativeMcpFormat =
-  | "claude"
-  | "codex-toml"
-  | "grok-toml"
-  | "opencode"
-  | "gemini"
-  | "standard"
-  | "agy"
-  | "goose-yaml"
-  | "hermes-yaml";
+  "claude" | "codex-toml" | "grok-toml" | "opencode" | "gemini" | "standard" | "agy" | "goose-yaml" | "hermes-yaml";
 export type NativeHookFormat = "claude" | "codex" | "gemini" | "agy";
 export type NativeSubagentFormat =
   | "claude-md"

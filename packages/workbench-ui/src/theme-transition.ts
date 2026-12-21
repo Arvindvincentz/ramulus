@@ -240,11 +240,7 @@ export interface Point {
 }
 
 export type ThemeTransitionOrigin =
-  | Point
-  | Element
-  | { clientX: number; clientY: number; currentTarget?: EventTarget | null }
-  | null
-  | undefined;
+  Point | Element | { clientX: number; clientY: number; currentTarget?: EventTarget | null } | null | undefined;
 
 export interface ThemeTransitionOptions {
   setWindowAppearance?: ((appearance: WindowAppearance) => Promise<ResolvedWindowAppearance>) | undefined;

@@ -4200,8 +4200,7 @@ function renderEntry(
 }
 
 type ThreadUnit =
-  | { kind: "single"; key: string; entry: Entry }
-  | { kind: "stack"; key: string; entries: Entry[]; live: boolean };
+  { kind: "single"; key: string; entry: Entry } | { kind: "stack"; key: string; entries: Entry[]; live: boolean };
 
 type ThreadUnitState = {
   entries: readonly Entry[];

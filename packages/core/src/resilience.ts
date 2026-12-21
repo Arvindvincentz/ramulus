@@ -32,11 +32,7 @@ import { HostWorktreeDiscoverySettings } from "./worktree-discovery.ts";
 export type ProtocolDecodeScope = "snapshot" | "event" | "conversation" | "response";
 
 export type ProtocolDecodeAction =
-  | "sanitized"
-  | "quarantined_record"
-  | "dropped_slice"
-  | "skipped_event"
-  | "fatal_core";
+  "sanitized" | "quarantined_record" | "dropped_slice" | "skipped_event" | "fatal_core";
 
 export interface ProtocolDecodeIssue {
   scope: ProtocolDecodeScope;
@@ -430,8 +426,7 @@ function salvageAgent(item: Record<string, unknown>): { candidate: Record<string
 }
 
 export type ResilientSnapshotResult =
-  | { ok: true; snapshot: Snapshot; issues: ProtocolDecodeIssue[] }
-  | { ok: false; issues: ProtocolDecodeIssue[] };
+  { ok: true; snapshot: Snapshot; issues: ProtocolDecodeIssue[] } | { ok: false; issues: ProtocolDecodeIssue[] };
 
 /**
  * Decodes a Host `/api/snapshot` payload in a single per-slice pass with layered fault isolation:
