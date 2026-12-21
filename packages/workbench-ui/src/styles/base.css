@@ -347,9 +347,9 @@
   --stage-rim: color-mix(in srgb, #ffffff calc(var(--stage-tl-curve) * 65%), transparent);
   --window-fill: linear-gradient(var(--glass-chrome), var(--glass-chrome)), var(--wallpaper);
   --stage-fill: color-mix(in srgb, var(--surface) var(--stage-opacity), transparent);
-  /* The stage owns the terminal surface. Xterm stays transparent so the terminal
-     feels like one continuous glass pane instead of a nested card. */
-  --terminal-fill: transparent;
+  /* WebGL paints default-background cells with SGR attributes (dim, italic,
+     underline) as opaque rectangles. Use one solid color for the whole grid. */
+  --terminal-fill: var(--surface);
   /* Harmonious editorial OKLCH palette for context-window composition bars (ContextRing & ContextInspector). */
   --ctx-seg-instructions: color-mix(in oklab, var(--brand-accent) 76%, var(--surface));
   --ctx-seg-conversation: color-mix(in oklab, oklch(0.63 0.082 248) 86%, var(--surface));

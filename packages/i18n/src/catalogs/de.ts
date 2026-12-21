@@ -2251,6 +2251,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "term.searchNext": "Nächster Treffer",
   "term.searchCase": "Groß-/Kleinschreibung beachten",
   "term.searchRegex": "Regulärer Ausdruck",
+  "term.searchInvalidRegex": "Ungültiger Regex",
   "term.searchNoMatch": "Keine Treffer",
   "term.searchCount": "{current} / {total}",
   "term.copy": "Kopieren",

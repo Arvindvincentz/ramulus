@@ -1466,28 +1466,26 @@
   color: var(--status-error);
 }
 
-/* The pane owns the terminal glass surface. Keep xterm transparent so output
-   sits directly in that surface without a second rounded rectangle. */
+/* Match the grid through the padding and any leftover fraction of a row. */
 .term-shell {
+  --term-jump-bottom: 14px;
   position: relative;
   flex: 1;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-height: 0;
+  background: var(--terminal-fill);
+}
+/* Constrain floating controls to the terminal's row. Recovery actions,
+   keyboard hints and the accessory bar each get their own measured row. */
+.term-shell > :is(.xterm-host, .term-split-bar, .term-find, .term-jump, .conv-loading) {
+  grid-area: 1 / 1 / 2 / 2;
 }
 :root[data-tier="mobile"] .term-shell,
 :root[data-kb-open="true"] .term-shell {
   padding-bottom: var(--kb-inset, 0px);
 }
-/* Keep TerminalAccessoryBar as a normal flex child at the bottom of .term-shell so ResizeObserver/FitAddon
-   shrinks xterm rows cleanly above both the soft keyboard and the accessory bar. */
-.term-shell[data-has-kb-bar="true"] .term-kb-bar {
-  position: relative;
-  bottom: auto;
-  flex: none;
-}
 .xterm-host {
-  flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -1583,21 +1581,42 @@
 .term-find {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
-  min-height: var(--workspace-header-height);
-  padding: var(--space-1) max(var(--space-3), var(--sar)) var(--space-1) max(var(--space-3), var(--sal));
-  background: transparent;
-  border-bottom: 0;
   color: var(--secondary);
+}
+/* Searching and selecting output must never resize the grid. A row change
+   clears xterm's selection and also forces a redraw of the remote program. */
+.term-find {
+  position: absolute;
+  z-index: 12;
+  top: var(--space-2);
+  right: max(var(--space-3), var(--sar));
+  width: 440px;
+  max-width: calc(100% - max(var(--space-3), var(--sal)) - max(var(--space-3), var(--sar)));
+  flex-wrap: wrap;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-menu);
+  background: var(--raised);
+  box-shadow: var(--elevation-pop);
 }
 .term-split-bar {
   display: none;
+  align-self: start;
+  height: var(--workspace-header-height);
+  padding-inline: max(var(--space-3), var(--sal)) max(var(--space-3), var(--sar));
+}
+.term-find[data-below] {
+  top: auto;
+  bottom: calc(var(--term-jump-bottom) + var(--workspace-header-height));
 }
 .grp[data-multi="true"] .term-split-bar {
   display: flex;
+}
+.grp[data-multi="true"] .xterm-host {
+  margin-top: var(--workspace-header-height);
 }
 .term-find > input {
   min-width: 80px;
@@ -1619,6 +1638,18 @@
 }
 .term-find-count.none {
   color: var(--status-error);
+}
+.term-find-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+/* Keep the navigation buttons together as the count or error changes. */
+@container pane (max-width: 440px) {
+  .term-find-actions {
+    flex-basis: 100%;
+    justify-content: space-around;
+  }
 }
 .term-find-opt {
   height: 22px;
@@ -1656,17 +1687,11 @@
 }
 .term-jump {
   position: absolute;
-  bottom: 14px;
+  bottom: var(--term-jump-bottom);
   right: calc(18px + var(--sar));
   z-index: 11;
   margin: 0;
   transition: bottom var(--kb-duration, 210ms) var(--kb-ease, var(--ease-standard));
-}
-.term-shell[data-has-kb-bar="true"] .term-jump {
-  bottom: calc(var(--term-kb-h, 54px) + var(--sab) + 12px);
-}
-:root[data-kb-open="true"] .term-shell[data-has-kb-bar="true"] .term-jump {
-  bottom: calc(var(--term-kb-h, 54px) + var(--kb-inset, 0px) + 12px);
 }
 @media (pointer: coarse) {
   .term-find {

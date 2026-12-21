@@ -2209,6 +2209,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "term.searchNext": "다음 일치",
   "term.searchCase": "대소문자 구분",
   "term.searchRegex": "정규 표현식",
+  "term.searchInvalidRegex": "잘못된 정규식",
   "term.searchNoMatch": "일치 항목 없음",
   "term.searchCount": "{current} / {total}",
   "term.copy": "복사",

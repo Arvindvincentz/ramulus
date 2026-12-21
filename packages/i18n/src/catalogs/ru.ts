@@ -2265,6 +2265,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "term.searchNext": "Следующее совпадение",
   "term.searchCase": "Учитывать регистр",
   "term.searchRegex": "Регулярное выражение",
+  "term.searchInvalidRegex": "Ошибка в шаблоне",
   "term.searchNoMatch": "Нет совпадений",
   "term.searchCount": "{current} / {total}",
   "term.copy": "Копировать",

@@ -2207,6 +2207,7 @@ export const zhCN = {
   "term.searchNext": "下一个匹配",
   "term.searchCase": "区分大小写",
   "term.searchRegex": "正则表达式",
+  "term.searchInvalidRegex": "正则语法错误",
   "term.searchNoMatch": "无匹配",
   "term.searchCount": "{current} / {total}",
   "term.copy": "复制",
