@@ -2,7 +2,8 @@ import { z } from "zod";
 import { AccessSecret } from "./host-access.ts";
 import { Id } from "./model.ts";
 
-const Key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const PublicKey = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const Signature = z.string().regex(/^[A-Za-z0-9_-]{86}$/);
 type RelayId = z.infer<typeof Id>;
 
 export const PeerRelayTransport = z.enum(["udp", "quic", "webrtc", "webtransport"]);
@@ -12,18 +13,18 @@ export type PeerRelayTransport = z.infer<typeof PeerRelayTransport>;
 export const PeerRelayDescriptor = z.object({
   version: z.literal(1),
   peerRelayId: Id,
-  peerRelayPublicKey: Key,
+  peerRelayPublicKey: PublicKey,
   endpoint: z.string().trim().min(1).max(512),
   transport: PeerRelayTransport,
-  sourceDeviceKey: Key,
+  sourceDeviceKey: PublicKey,
   targetHostId: Id,
-  targetHostPublicKey: Key,
+  targetHostPublicKey: PublicKey,
   grantId: Id,
   instanceId: Id,
   dataEpoch: Id,
   bindingToken: AccessSecret,
   expiresAt: z.number().int().positive(),
-  signature: Key,
+  signature: Signature,
 });
 export type PeerRelayDescriptor = z.infer<typeof PeerRelayDescriptor>;
 

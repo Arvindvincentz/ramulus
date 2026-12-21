@@ -25,7 +25,7 @@ const base = {
 
 describe("Peer Relay descriptor contract", () => {
   it("parses a signed short-lived binding and produces stable payload bytes", () => {
-    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43) });
+    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(86) });
     const payload = peerRelayDescriptorPayload(base);
     expect(descriptor.transport).toBe("quic");
     expect(new TextDecoder().decode(payload)).toContain("ramulus-peer-relay-v1");
@@ -38,12 +38,12 @@ describe("Peer Relay descriptor contract", () => {
   });
 
   it("rejects missing binding fields and unsupported transports", () => {
-    expect(() => PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43), grantId: "" })).toThrow();
-    expect(() => PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43), transport: "tcp" })).toThrow();
+    expect(() => PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(86), grantId: "" })).toThrow();
+    expect(() => PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(86), transport: "tcp" })).toThrow();
   });
 
   it("consumes a matching binding once and preserves it after a mismatched attempt", () => {
-    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43) });
+    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(86) });
     const table = new PeerRelayAdmissionTable();
     expect(table.admit(descriptor, 1_000)).toBe(true);
     const binding: PeerRelayAdmissionBinding = {
@@ -62,7 +62,7 @@ describe("Peer Relay descriptor contract", () => {
   });
 
   it("rejects expired admissions and removes them during sweep", () => {
-    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43), expiresAt: 2_000 });
+    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(86), expiresAt: 2_000 });
     const table = new PeerRelayAdmissionTable();
     expect(table.admit(descriptor, 1_000)).toBe(true);
     table.sweep(2_000);
@@ -84,7 +84,7 @@ describe("Peer Relay descriptor contract", () => {
   });
 
   it("forwards ordered opaque packets in both directions without inspecting payloads", () => {
-    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43) });
+    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(86) });
     const forwarder = new PeerRelayPacketForwarder();
     const sourcePackets: Array<{ payload: Uint8Array<ArrayBuffer> }> = [];
     const targetPackets: Array<{ payload: Uint8Array<ArrayBuffer> }> = [];

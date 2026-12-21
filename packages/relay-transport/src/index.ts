@@ -41,6 +41,7 @@ export {
   signNoiseIkAdvertisement,
   verifyNoiseIkAdvertisement,
 } from "./noise-ik.ts";
+export { encodePeerRelayBase64Url, verifyPeerRelayDescriptor } from "./peer-relay.ts";
 export type {
   RelayFetchOptions,
   RelayFetchTelemetry,

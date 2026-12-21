@@ -767,6 +767,9 @@ importers:
       '@libp2p/peer-id':
         specifier: 'catalog:'
         version: 6.0.15
+      '@ramulus/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/spec:
     dependencies:
