@@ -71,6 +71,11 @@ export class RelayPeerBridgeHub {
     this.admissions = admissions;
   }
 
+  async admitDescriptor(descriptor: PeerRelayDescriptor, now = Date.now()): Promise<boolean> {
+    if (!(await verifyPeerRelayDescriptor(descriptor, this.targetHostPublicKey, now))) return false;
+    return this.admissions.admit(descriptor, now);
+  }
+
   async acceptPair(
     descriptor: PeerRelayDescriptor,
     source: BinaryChannel,
@@ -120,6 +125,7 @@ export class RelayPeerSocketHub {
     const flowId = hello.descriptor.bindingToken;
     const previous = this.pending.get(flowId);
     if (!previous) {
+      if (!(await this.bridgeHub.admitDescriptor(hello.descriptor, now))) return { status: "rejected" };
       this.pending.set(flowId, { hello, socket });
       return { status: "waiting" };
     }
