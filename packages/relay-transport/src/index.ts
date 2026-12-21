@@ -42,6 +42,8 @@ export {
   verifyNoiseIkAdvertisement,
 } from "./noise-ik.ts";
 export { encodePeerRelayBase64Url, verifyPeerRelayDescriptor } from "./peer-relay.ts";
+export type { PeerRelayPacketChannelOptions } from "./peer-relay-channel.ts";
+export { PeerRelayPacketChannel } from "./peer-relay-channel.ts";
 export type {
   RelayFetchOptions,
   RelayFetchTelemetry,
