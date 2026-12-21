@@ -1531,7 +1531,9 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  pointer-events: none;
+  /* Keep the whole modal surface in the hit-test tree. Without this, taps in
+     transparent areas can fall through to clickable content below the portal. */
+  pointer-events: auto;
   opacity: var(--lb-veil-opacity);
   /* Crisp tinted studio scrim (no full-viewport blur so lightbox pan/zoom stays 120fps) */
   background:
@@ -1551,7 +1553,8 @@
   background: var(--inset);
 }
 .img-lightbox.is-closing {
-  pointer-events: none;
+  /* Keep the modal in front until its exit animation has finished. */
+  pointer-events: auto;
 }
 .img-lightbox.is-closing .img-lb-backdrop {
   animation: imgLbVeilOut 140ms var(--ease-standard) both;

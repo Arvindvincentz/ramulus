@@ -504,6 +504,50 @@ describe("PreviewPager & ImageLightbox hold-repeat and gesture integration", () 
     expect(document.querySelector(".img-lightbox")).toBeTruthy();
   });
 
+  it("keeps backdrop taps inside the lightbox instead of forwarding them to the page below", async () => {
+    const underlayClick = vi.fn();
+    const item: LightboxImageItem = {
+      id: "backdrop-hit-test",
+      name: "backdrop-hit-test.png",
+      previewUrl: "data:image/png;base64,a",
+    };
+
+    function Launcher() {
+      const lightbox = useImageLightbox();
+      return (
+        <>
+          <button type="button" data-testid="underlay-image" onClick={underlayClick}>
+            underlay image
+          </button>
+          <button type="button" onClick={() => lightbox?.open([item], 0)}>
+            Open backdrop test
+          </button>
+        </>
+      );
+    }
+
+    render(
+      <I18nProvider i18n={createI18n("en")}>
+        <OverlayProvider>
+          <ImageLightboxProvider>
+            <Launcher />
+          </ImageLightboxProvider>
+        </OverlayProvider>
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open backdrop test" }));
+    const backdrop = await waitFor(() => {
+      const element = document.querySelector<HTMLButtonElement>(".img-lb-backdrop");
+      expect(element).not.toBeNull();
+      return element!;
+    });
+
+    fireEvent.click(backdrop);
+    expect(underlayClick).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.querySelector(".img-lightbox")).toBeNull());
+  });
+
   it("ImageLightbox releases distant slides while keeping the current slide and neighbors available", async () => {
     mediaUrlPool.purgeScope("lightbox");
     let seq = 0;
