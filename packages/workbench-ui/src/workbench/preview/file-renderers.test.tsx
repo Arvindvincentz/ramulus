@@ -1019,9 +1019,10 @@ describe("performance & virtualization regressions", () => {
     const pause = vi.spyOn(video, "pause").mockImplementation(() => {});
     const play = vi.spyOn(video, "play").mockResolvedValue(undefined);
     Object.defineProperty(video, "paused", { value: false, configurable: true });
+    const writeRate = vi.spyOn(video, "playbackRate", "set");
     fireEvent.pointerMove(seek, { pointerId: 7, pointerType: "mouse", clientX: 50 });
     expect(document.querySelector(".preview-scrub-tip")?.textContent).toBe("0:05");
-    expect(document.querySelector(".preview-video-time")?.textContent).toContain("0:05");
+    expect(document.querySelector(".preview-video-time")?.textContent).toContain("0:09");
     fireEvent.pointerLeave(seek);
     expect(document.querySelector(".preview-scrub-tip")).toBeNull();
     fireEvent.pointerDown(seek, { pointerId: 1, button: 0, clientX: 100 });
@@ -1031,6 +1032,7 @@ describe("performance & virtualization regressions", () => {
     expect(video.currentTime).toBe(10);
     fireEvent.pointerUp(seek, { pointerId: 1, clientX: 140 });
     expect(video.currentTime).toBe(14);
+    expect(writeRate).not.toHaveBeenCalled();
     expect(play).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(seek, { pointerId: 2, button: 0, clientX: 120 });
     fireEvent.pointerCancel(seek, { pointerId: 2 });
@@ -1107,6 +1109,14 @@ describe("performance & virtualization regressions", () => {
     const retriedVideo = document.querySelector("video.preview-video-el");
     expect(retriedVideo).not.toBe(failedVideo);
     expect(retriedVideo?.getAttribute("src")).toBe("http://127.0.0.1:4312/media-stream/global-demo");
+
+    // A synthetic click without a matching press, or releasing a drag on
+    // the backdrop, must not dismiss the newly opened player.
+    const backdrop = document.querySelector<HTMLElement>('[data-media-preview-modal="true"]')!;
+    fireEvent.click(backdrop);
+    fireEvent.pointerDown(retriedVideo!, { button: 0 });
+    fireEvent.click(backdrop);
+    expect(backdrop.classList.contains("is-closing")).toBe(false);
 
     // Clicking Open closes modal and triggers callback.
     fireEvent.click(screen.getByRole("button", { name: "Open" }));

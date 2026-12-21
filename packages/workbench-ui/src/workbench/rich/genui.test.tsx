@@ -2129,7 +2129,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
           workspaceId="w-main"
           workspacePath="/Users/dev/ramulus"
           workspaces={[{ id: "w-main", path: "/Users/dev/ramulus", name: `ws-${rev}` }]}
-          documentOverride={docOverride}
+          documentOverride={{ ...docOverride, libs: [...docOverride.libs] }}
         />
       );
     }
@@ -2174,6 +2174,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       );
       expect(resolvers).toHaveLength(2);
 
+      const initialSrc = iframe!.getAttribute("srcdoc");
       // 2. Before either fetch settles, __ramulusGenuiReady flips canonicalReady (false -> true) AND workspaces updates.
       await act(async () => {
         window.dispatchEvent(
@@ -2184,6 +2185,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
         );
         bumpWorkspaces();
       });
+
+      expect(iframe!.style.height).toBe("420px");
+      expect(iframe!.getAttribute("srcdoc")).toBe(initialSrc);
 
       // 3. Now resolve both in-flight fetches — BOTH RPC replies must still reach the iframe without being dropped.
       await act(async () => {
@@ -2424,6 +2428,38 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     }
   });
 
+  it("waits for each image to load and keeps failed siblings independently recoverable", async () => {
+    const html =
+      '<div class="rm-card"><img data-rm-img="data:image/png;base64,AAAA" alt="A"><img data-rm-img="data:image/png;base64,BBBB" alt="B"></div>';
+    const srcDoc = buildGenuiSrcDoc(html, {
+      nonce: "image-states",
+      snapshot: readRamulusVisualSnapshot(),
+    });
+    const bridge = srcDoc.match(/<script>([\s\S]*?)<\/script>/i)![1]!;
+    const prevHtml = document.body.innerHTML;
+    try {
+      document.body.innerHTML = html;
+      // happy-dom loads data URLs synchronously. Deliver load/error explicitly.
+      const assign = vi.fn();
+      const [first, second] = Array.from(document.querySelectorAll("img"));
+      for (const img of [first!, second!]) Object.defineProperty(img, "src", { set: assign });
+      new Function(bridge)();
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+      expect(first!.dataset.rmImgState).toBe("loading");
+      expect(second!.dataset.rmImgState).toBe("loading");
+      first!.dispatchEvent(new Event("error"));
+      second!.dispatchEvent(new Event("error"));
+      expect(document.querySelectorAll(".rm-img-fallback")).toHaveLength(2);
+      first!.dispatchEvent(new Event("load"));
+      expect(first!.dataset.rmImgState).toBe("ready");
+      expect(second!.dataset.rmImgState).toBe("error");
+      expect(document.querySelectorAll(".rm-img-fallback")).toHaveLength(1);
+      expect(second!.nextElementSibling?.className).toBe("rm-img-fallback");
+    } finally {
+      document.body.innerHTML = prevHtml;
+    }
+  });
+
   it("keeps compact video actions in sync with the player across phone and tablet layouts", async () => {
     const html = '<div class="rm-card"><div data-rm-video="data:video/mp4;base64,AAAA" data-title="Clip"></div></div>';
     const srcDoc = buildGenuiSrcDoc(html, {
@@ -2440,6 +2476,16 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const video = document.querySelector("video")!;
       const stage = video.closest(".rm-media-stage")!;
       expect(stage.classList.contains("is-cover")).toBe(true);
+      const wait = stage.querySelector<HTMLElement>(".rm-video-wait")!;
+      expect(wait.hidden).toBe(false);
+      video.dispatchEvent(new Event("canplay"));
+      expect(wait.hidden).toBe(true);
+      Object.defineProperty(video, "paused", { value: false, configurable: true });
+      video.dispatchEvent(new Event("waiting"));
+      expect(wait.hidden).toBe(false);
+      video.dispatchEvent(new Event("playing"));
+      expect(wait.hidden).toBe(true);
+      Object.defineProperty(video, "paused", { value: true, configurable: true });
       video.dispatchEvent(new Event("seeking"));
       video.dispatchEvent(new Event("pause"));
       expect(stage.classList.contains("is-cover")).toBe(false);
@@ -2451,6 +2497,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(more.getAttribute("aria-expanded")).toBe("false");
       speed.click();
       expect(speed.getAttribute("aria-expanded")).toBe("true");
+      expect(stage.contains(fast)).toBe(true);
       more.click();
       expect(speed.getAttribute("aria-expanded")).toBe("false");
       expect(more.getAttribute("aria-expanded")).toBe("true");

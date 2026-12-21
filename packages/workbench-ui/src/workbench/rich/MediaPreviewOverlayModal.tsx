@@ -1,17 +1,17 @@
 // Lazy-loaded global Tier-4 frosted glass modal for video, audio, and PDF previews.
 // Shared across GenUI media cards, Thread attachments, and any Workbench surface via `useMediaPreview()`.
 import "../preview/preview.css";
-import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../../errors.ts";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import type { SaveClientFileMode, WorkbenchPlatform } from "../../platform.ts";
 import { ShellContext } from "../../shell/context.ts";
 import { popSystemChromeOverride, pushSystemChromeOverride } from "../../theme-transition.ts";
-import { recoverableLazy } from "../../ui/lazy-chunk.tsx";
 import { type MenuItem, useOptionalOverlays } from "../../ui/overlays.tsx";
 import { PreviewStatus } from "../preview/Controls.tsx";
 import { PreviewHeaderProvider, usePreviewHeaderHost } from "../preview/header-slot.tsx";
+import { MediaPreview, PdfPreview } from "../preview/lazy-previews.ts";
 import { readRamulusVisualSnapshot } from "./genui-kit.ts";
 import { formatImageBytes } from "./image-format.ts";
 import type { LoadedMediaPreviewSource, MediaPreviewRequest } from "./MediaPreviewOverlay.tsx";
@@ -22,9 +22,7 @@ import {
   resolveDownloadFilename,
   saveMediaFile,
 } from "./media-actions.ts";
-
-const MediaPreview = recoverableLazy(() => import("../preview/MediaPreview.tsx"));
-const PdfPreview = recoverableLazy(() => import("../preview/PdfPreview.tsx"));
+import { usePreviewBackdrop } from "./use-preview-backdrop.ts";
 
 const CLOSE_ANIMATION_MS = 140;
 
@@ -78,7 +76,7 @@ export function MediaPreviewOverlayModal({
   const [attempt, setAttempt] = useState(0);
 
   const requestClose = useCallback(() => {
-    if (closing) return;
+    if (closing || closeTimerRef.current !== null) return;
     const video = modalRef.current?.querySelector("video");
     if (request.onPlaybackReturn && video && video.readyState >= 1 && !video.error) {
       const { currentTime, playbackRate, loop, muted, volume } = video;
@@ -95,6 +93,7 @@ export function MediaPreviewOverlayModal({
       onClose();
     }, CLOSE_ANIMATION_MS);
   }, [closing, onClose, request]);
+  const backdrop = usePreviewBackdrop(requestClose);
 
   useEffect(
     () => () => {
@@ -115,39 +114,35 @@ export function MediaPreviewOverlayModal({
     return () => popSystemChromeOverride(id);
   }, [request.id]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt triggers manual reload retries
+  // A new wrapper object or translated title doesn't change the media.
+  // Retry still reads the latest loader for this request.
+  const loadSource = useEffectEvent((signal: AbortSignal) => request.load?.(signal));
+  const reportLoadError = useEffectEvent((err?: unknown) => {
+    setError(err ? formatUserError(err, t) : t("preview.mediaError"));
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry and source identity govern the lifetime of a read
   useEffect(() => {
     if (immediateSource) {
       setLoaded(immediateSource);
       setError(null);
       return;
     }
-    if (!request.load) {
-      setLoaded(null);
-      setError(t("preview.mediaError"));
-      return;
-    }
     const ac = new AbortController();
-    let active = true;
     setLoaded(null);
     setError(null);
-
-    void request
-      .load(ac.signal)
-      .then((res) => {
-        if (!active || ac.signal.aborted) return;
-        setLoaded(res);
-      })
-      .catch((err: unknown) => {
-        if (!active || ac.signal.aborted) return;
-        setError(formatUserError(err, t));
-      });
-
-    return () => {
-      active = false;
-      ac.abort();
+    const run = async () => {
+      try {
+        const source = await loadSource(ac.signal);
+        if (ac.signal.aborted) return;
+        if (source) setLoaded(source);
+        else reportLoadError();
+      } catch (err) {
+        if (!ac.signal.aborted) reportLoadError(err);
+      }
     };
-  }, [attempt, immediateSource, request, t]);
+    void run();
+    return () => ac.abort();
+  }, [attempt, immediateSource, request.id, request.kind]);
 
   // Pull keyboard focus out of any sandboxed iframe (e.g. GenUI) into the modal so Escape & playback shortcuts work immediately.
   useEffect(() => {
@@ -248,8 +243,13 @@ export function MediaPreviewOverlayModal({
         data-media-preview-modal="true"
         data-traffic-lights={hasTrafficLights ? "true" : undefined}
         role="presentation"
+        onPointerDownCapture={(e) => backdrop.press(e.button === 0 && e.target === e.currentTarget)}
+        onPointerUpCapture={(e) => {
+          if (e.target !== e.currentTarget) backdrop.press(false);
+        }}
+        onPointerCancelCapture={() => backdrop.press(false)}
         onClick={(e) => {
-          if (e.target === e.currentTarget) requestClose();
+          if (e.target === e.currentTarget) backdrop.dismiss();
         }}
       >
         <div
@@ -271,7 +271,9 @@ export function MediaPreviewOverlayModal({
               >
                 {request.title}
               </span>
-              {subtitleText ? <span className="att-preview-sub ell">{subtitleText}</span> : null}
+              {subtitleText || (kind === "video" && !loaded && !error) ? (
+                <span className="att-preview-sub ell">{subtitleText}</span>
+              ) : null}
             </div>
             <span className="preview-tools-spacer" />
             <div className="fv-slot" ref={headerHost.slotRef} />

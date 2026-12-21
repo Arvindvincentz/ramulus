@@ -16,7 +16,7 @@ import {
   GLASS_DEFAULT,
   resolveFollowedStageGlass,
 } from "../../theme-chrome.ts";
-import { attachMediaParts } from "../preview/media-playback.ts";
+import { attachMediaParts, followVideoProgress } from "../preview/media-playback.ts";
 import { transpileGenuiJsxScript } from "./react-sandbox.ts";
 
 export const GENUI_OFFLINE_CSP =
@@ -160,6 +160,7 @@ const MIRRORED_CSS_VARS = [
   "--motion-feedback",
   "--motion-surface",
   "--motion-overlay",
+  "--motion-activity",
   "--ease-standard",
   "--ease-expo",
   "--ease-spring",
@@ -384,6 +385,7 @@ const SHARED_DEFAULTS: Record<string, string> = {
   "--radius-dialog": "28px",
   "--motion-feedback": "120ms",
   "--motion-surface": "180ms",
+  "--motion-activity": "1100ms",
   "--motion-overlay": "220ms",
   "--ease-standard": "cubic-bezier(0.2, 0, 0, 1)",
   "--ease-expo": "cubic-bezier(0.16, 1, 0.3, 1)",
@@ -1072,12 +1074,16 @@ const GENUI_NATIVE_KIT_CSS = `
 
 /* Host-bridged local/workspace images, Visual Showcase & Before/After Compare */
 img[data-rm-img]{display:block;max-width:100%;transition:opacity var(--motion-surface,180ms) var(--ease-standard);}
+/* Native broken-image glyphs can paint even on a source-less image
+   with alt text. Only expose the image after it has loaded. */
+img[data-rm-img]:not([data-rm-img-state]),
 img[data-rm-img][data-rm-img-state="loading"]{
-  min-height:120px;min-width:160px;border-radius:var(--radius-nav,12px);
-  background:linear-gradient(90deg,color-mix(in oklab,var(--text) 4%,var(--inset)) 0%,color-mix(in oklab,var(--text) 9%,var(--inset)) 50%,color-mix(in oklab,var(--text) 4%,var(--inset)) 100%);
-  background-size:200% 100%;animation:rmShimmer 1.4s var(--ease-standard) infinite;opacity:0.75;
+  min-height:120px;min-width:min(160px,100%);visibility:hidden;
 }
 img[data-rm-img][data-rm-img-state="error"]{display:none;}
+@media(prefers-reduced-motion:reduce){
+  img[data-rm-img]{transition:none;}
+}
 .rm-img-fallback{
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
   min-height:96px;width:100%;padding:12px 14px;border-radius:var(--radius-nav,12px);
@@ -1085,6 +1091,9 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   color:var(--secondary);font-size:var(--text-caption,12px);text-align:center;
 }
 .rm-img-fallback-msg{max-width:100%;overflow-wrap:anywhere;}
+@media(pointer:coarse){
+  .rm-img-fallback .rm-btn.is-sm{min-height:44px;}
+}
 .rm-sc-thumb-frame > .rm-img-fallback .rm-btn{display:none;}
 @keyframes rmShimmer{0%{background-position:200% 0;}100%{background-position:-200% 0;}}
 
@@ -1117,12 +1126,13 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 
 .rm-sc-stage{
   position:relative;display:grid;place-items:center;
+  width:100%;aspect-ratio:16/10;grid-template:minmax(0,1fr) / minmax(0,1fr);
   min-height:220px;max-height:460px;padding:12px;overflow:hidden;
   border-radius:var(--radius-control,16px);border:1px solid var(--hairline);
   background:radial-gradient(120% 90% at 50% 0%,color-mix(in oklab,var(--brand-accent) 6%,var(--inset)),var(--inset));
 }
 .rm-sc-stage-img{
-  max-width:100%;max-height:434px;width:auto;height:auto;object-fit:contain;
+  max-width:100%;max-height:100%;min-width:0;min-height:0;width:auto;height:auto;object-fit:contain;
   border-radius:var(--radius-nav,12px);box-shadow:var(--stage-shadow);
   border:1px solid color-mix(in oklab,var(--border) 65%,transparent);
 }
@@ -1217,7 +1227,22 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   border-radius:var(--radius-mark,8px);background:var(--inset);
   display:grid;place-items:center;
 }
-.rm-sc-thumb-frame > img{width:100%;height:100%;object-fit:cover;display:block;}
+/* Keep intrinsic image sizes out of the grid tracks, including tall screenshots
+   and source-less placeholders while the Host is still reading the file. */
+:is(.rm-sc-thumb-frame,.rm-shot-frame) > img{
+  position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;display:block;
+}
+:is(.rm-sc-thumb-frame,.rm-shot-frame) > img[data-rm-img][data-rm-img-state="loading"]{
+  min-height:0;min-width:0;
+}
+:is(.rm-sc-stage,.rm-sc-thumb-frame,.rm-shot-frame,.rm-cmp-stage,.rm-cmp-pane):has(> img[data-rm-img-state="loading"])::before{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(105deg,transparent 25%,var(--hover) 50%,transparent 75%);background-size:200% 100%;
+  animation:rmShimmer var(--motion-activity) var(--ease-standard) infinite;
+}
+@media(prefers-reduced-motion:reduce){
+  :is(.rm-sc-stage,.rm-sc-thumb-frame,.rm-shot-frame,.rm-cmp-stage,.rm-cmp-pane):has(> img[data-rm-img-state="loading"])::before{animation:none;}
+}
 .rm-sc-thumb-frame > .rm-img-fallback{min-height:100%;height:100%;padding:4px 6px;border-radius:inherit;font-size:10px;line-height:1.25;}
 .rm-sc-thumb-lbl{
   font-size:var(--text-micro,11px);color:var(--secondary);
@@ -1243,7 +1268,8 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   background:color-mix(in oklab,var(--inset) 75%,var(--surface));
   display:grid;place-items:center;
 }
-.rm-shot-frame > img{width:100%;height:100%;object-fit:contain;display:block;}
+.rm-shot-frame > .rm-img-fallback{position:absolute;inset:0;min-height:0;overflow:auto;border-radius:inherit;}
+.rm-shot-frame:has(> .rm-img-fallback) > .rm-shot-tag{display:none;}
 .rm-shot-tag{
   position:absolute;top:6px;left:6px;z-index:2;max-width:calc(100% - 12px);
   padding:2px 8px;font-size:10.5px;font-weight:var(--weight-medium,500);color:var(--text);
@@ -1264,16 +1290,17 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 /* Interactive Before / After Visual Compare */
 .rm-cmp-wrap{display:flex;flex-direction:column;gap:8px;width:100%;min-width:0;}
 .rm-cmp-stage{
-  position:relative;width:100%;max-height:434px;overflow:hidden;user-select:none;
+  position:relative;width:100%;aspect-ratio:16/10;min-height:180px;max-height:434px;overflow:hidden;user-select:none;
+  grid-template:minmax(0,1fr) / minmax(0,1fr);
   border-radius:var(--radius-nav,12px);border:1px solid var(--hairline);
   background:var(--inset);display:grid;place-items:center;
 }
-.rm-cmp-after{display:block;max-width:100%;max-height:432px;width:auto;height:auto;object-fit:contain;}
+.rm-cmp-after{display:block;max-width:100%;max-height:100%;min-height:0;min-width:0;width:auto;height:auto;object-fit:contain;}
 .rm-cmp-before-layer{
-  position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;
+  position:absolute;inset:0;display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;pointer-events:none;
   clip-path:inset(0 calc(100% - var(--rm-pos,50%)) 0 0);
 }
-.rm-cmp-before-layer > img{max-width:100%;max-height:432px;width:auto;height:auto;object-fit:contain;display:block;}
+.rm-cmp-before-layer > img{max-width:100%;max-height:100%;min-height:0;min-width:0;width:auto;height:auto;object-fit:contain;display:block;}
 .rm-cmp-line{
   position:absolute;top:0;bottom:0;left:var(--rm-pos,50%);transform:translateX(-50%);z-index:4;
   width:32px;cursor:ew-resize;touch-action:none;display:grid;place-items:center;
@@ -1309,7 +1336,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   border:1px solid var(--hairline);background:var(--inset);padding:8px;
   display:flex;flex-direction:column;gap:6px;align-items:center;
 }
-.rm-cmp-pane > img{max-width:100%;max-height:360px;object-fit:contain;border-radius:var(--radius-mark,8px);}
+.rm-cmp-pane > :is(img,.rm-img-fallback){width:100%;aspect-ratio:4/3;max-height:360px;object-fit:contain;border-radius:var(--radius-mark,8px);}
 .rm-cmp-bar{display:flex;align-items:center;justify-content:flex-end;gap:6px;}
 
 /* Suppress raw browser <details> black triangles inside GenUI */
@@ -1580,14 +1607,15 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 /* Give the picture, transport and file details one shared surface. */
 :root .rm-card:has(> .rm-media-card:only-child){padding:0;border-radius:var(--radius-card);}
 .rm-card > .rm-media-card:only-child{border:0;background:transparent;}
-/* A standalone replay auto-sizes. A transient scrollbar would resize the video while the speed row opens. */
+/* Avoid a width change while the parent fits a standalone replay. */
 :root:has(:is(body,#__rm_stream_root__) > .rm-card:only-child > .rm-media-card:only-child){scrollbar-width:none;}
 .rm-media-stage{
   width:100%;border-radius:var(--radius-nav,12px);overflow:hidden;
   border:1px solid var(--hairline);background:var(--surface);outline:none;container-type:inline-size;
 }
 .rm-media-stage.is-empty{
-  display:grid;place-items:center;min-height:160px;background:color-mix(in oklab,var(--inset) 85%,var(--surface));
+  display:grid;place-items:center;grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto calc(var(--rm-seek-height) + var(--rm-transport-height));
 }
 .rm-media-stage:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in oklab,var(--focus) 55%,transparent);}
 .rm-media-stage:focus:not(:focus-visible){box-shadow:none;}
@@ -1595,16 +1623,69 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   display:block;width:100%;max-height:var(--rm-media-max-height,480px);background:#111214;object-fit:contain;cursor:pointer;outline:none;
 }
 .rm-media-card .rm-media-stage{border:0;background:transparent;overflow:visible;}
-.rm-media-card .rm-media-stage.is-empty + .rm-media-bar .rm-media-ctrls{display:none;}
 .rm-media-card .rm-media-stage.is-empty .rm-row{justify-content:center;flex-wrap:wrap;}
-.rm-media-card .rm-media-stage > video{border-radius:var(--radius-control);}
+.rm-media-card .rm-media-stage > video{
+  border-radius:var(--radius-control);min-width:0;
+}
+.rm-media-card .rm-media-stage:not(.is-empty):not(:is(:fullscreen, :-webkit-full-screen)){
+  display:grid;grid-template-columns:minmax(0,1fr);align-items:center;
+}
+.rm-media-card .rm-media-stage > video{grid-area:1/1;}
+.rm-media-card .rm-media-stage > .rm-media-hud{grid-area:2/1;min-width:0;}
+/* Reserve the picture and transport through the initial read, failure
+   and retry. Video controls take over the same two rows on success. */
+.rm-media-card .rm-media-stage.is-empty::before,
+.rm-media-card .rm-media-stage:not(:is(:fullscreen, :-webkit-full-screen)) > video{
+  aspect-ratio:16/9;max-height:var(--rm-media-max-height,480px);
+}
+@container (max-width:440px){
+  .rm-media-card .rm-media-stage.is-empty::before,
+  .rm-media-card .rm-media-stage:not(:is(:fullscreen, :-webkit-full-screen)) > video{
+    aspect-ratio:4/3;
+  }
+}
+.rm-media-card .rm-media-stage.is-empty::before{
+  content:"";grid-area:1/1;width:100%;
+  background:#111214;border-radius:var(--radius-control);
+}
+.rm-media-card .rm-media-stage.is-empty::after{
+  content:"";grid-area:2/1;width:calc(100% - 20px);align-self:start;margin-top:calc(var(--rm-seek-height)/2);
+  height:5px;border-radius:var(--radius-pill);background:color-mix(in oklab,var(--text) 9%,transparent);
+}
+.rm-media-card .is-empty > .rm-media-status{
+  grid-area:1/1;z-index:1;max-width:calc(100% - 20px);max-height:100%;overflow:auto;
+}
+.rm-media-stage .rm-media-status.is-error{
+  background:var(--raised);border-radius:var(--radius-menu);border:1px solid var(--hairline);
+  box-shadow:var(--elevation-raised);text-align:center;gap:12px;
+}
+.rm-media-stage .rm-video-wait{
+  grid-area:1/1;align-self:center;justify-self:center;z-index:2;pointer-events:none;
+  display:inline-flex;flex-direction:row;align-items:center;gap:8px;border-radius:var(--radius-pill);
+  font-size:var(--text-caption);color:#fff;background:rgba(20,21,24,0.78);padding:8px 14px;
+  animation:rmVideoWaitIn var(--motion-feedback) var(--ease-standard) var(--motion-surface) both;
+}
+.rm-video-wait::before{
+  content:"";width:14px;height:14px;border-radius:var(--radius-round);
+  border:2px solid color-mix(in srgb,currentColor 28%,transparent);border-top-color:currentColor;
+  animation:rmVideoWaitSpin var(--motion-activity) linear infinite;
+}
+@keyframes rmVideoWaitSpin{to{transform:rotate(1turn);}}
+@keyframes rmVideoWaitIn{from{opacity:0;}to{opacity:1;}}
+@media(prefers-reduced-motion:reduce){
+  .rm-media-stage .rm-video-wait,.rm-video-wait::before{animation:none;}
+}
+.rm-media-stage .rm-video-wait[hidden]{display:none;}
+.rm-media-stage:has(.rm-video-wait:not([hidden])) .rm-media-cover{visibility:hidden;}
+.rm-media-stage:is(:fullscreen, :-webkit-full-screen) .rm-video-wait{position:absolute;}
 .rm-media-stage{--rm-seek-height:34px;--rm-transport-height:36px;}
-.rm-media-hud{display:flex;flex-wrap:wrap;align-items:center;}
+.rm-media-hud{position:relative;display:flex;flex-wrap:wrap;align-items:center;}
 .rm-media-timeline,.rm-media-tools{display:contents;}
 .rm-media-hud .is-step{order:1;}
 .rm-media-timeline .rm-media-time:last-child{margin-inline-end:auto;}
 .rm-media-timeline .rm-media-time:last-child::before{content:"/";margin-inline:5px;opacity:0.55;}
-.rm-media-hud .is-mute,.rm-media-rate{order:2;}
+.rm-media-hud .is-mute{order:0;}
+.rm-media-rate{order:2;}
 .rm-media-hud .is-loop{order:3;}
 .rm-media-hud .is-expand{order:4;}
 .rm-media-hud .rm-media-more{display:none;}
@@ -1708,9 +1789,9 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-hud .is-primary{background:transparent;color:var(--text);}
 .rm-media-hud .rm-ic{width:17px;height:17px;}
 .rm-media-hud .is-primary .rm-ic{width:21px;height:21px;}
-.rm-media-card .is-cover .rm-media-clock{margin-inline-start:10px;}
+
 @media(pointer:coarse){
-  .rm-media-stage{--rm-transport-height:44px;}
+  .rm-media-stage{--rm-transport-height:44px;--rm-seek-height:44px;}
   .rm-media-hud .rm-ic{width:18px;height:18px;}
   .rm-media-hud .rm-media-time{font-size:var(--text-meta);}
   .rm-audio-inline .rm-media-hud-btn::after{content:"";position:absolute;inset:-8px;}
@@ -1754,8 +1835,19 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-card .rm-media-title{font-size:var(--text-body);line-height:1.35;text-wrap:pretty;}
 .rm-media-card .rm-media-cap{font-size:var(--text-caption);line-height:1.45;text-wrap:balance;}
 .rm-media-card .rm-media-ctrls{display:contents;}
-.rm-media-card .rm-seg{font-variant-numeric:tabular-nums;background:var(--hover);border:0;padding:0;}
-.rm-media-card .rm-seg > button{padding:0 5px;white-space:nowrap;}
+/* Anchor the transport menus to the seek rail. Expanding one must not
+   resize the frame and move the message thread or steal native fullscreen. */
+.rm-media-hud .rm-seg{
+  display:none;flex-wrap:wrap;font-variant-numeric:tabular-nums;border:0;padding:0;
+}
+.rm-media-hud .rm-seg > button{flex:1;padding:0 4px;white-space:nowrap;min-height:var(--rm-transport-height);}
+.rm-media-rate[aria-expanded="true"] ~ .rm-media-tools .rm-seg,
+.rm-media-more[aria-expanded="true"] + .rm-media-tools{
+  position:absolute;z-index:3;bottom:calc(100% + 4px);inset-inline:4px;margin-inline:auto;
+  width:min(100% - 8px,380px);display:flex;align-items:center;justify-content:center;
+  background:var(--raised);padding:4px;border-radius:var(--radius-dialog);border:1px solid var(--hairline);
+  box-shadow:var(--elevation-raised);
+}
 .rm-media-rate{display:none;}
 .rm-media-rate .rm-ic{width:13px;height:13px;transform:rotate(90deg);transition:transform var(--motion-feedback) var(--ease-standard);}
 .rm-media-rate[aria-expanded="true"] .rm-ic{transform:rotate(-90deg);}
@@ -1767,69 +1859,44 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   }
   .rm-media-rate.is-sm[aria-expanded="true"]{background:var(--hover);color:var(--brand-accent);}
   .rm-media-card .rm-media-bar{grid-template-columns:minmax(0,1fr) auto;}
-  .rm-media-stage:not(:has(.rm-media-rate[aria-expanded="true"])) + .rm-media-bar .rm-seg{display:none;}
-  .rm-media-card .rm-seg{grid-column:1/-1;grid-row:1;flex-wrap:wrap;}
-  .rm-media-card .rm-seg > button{flex:1;}
 }
-.rm-media-cover-title{display:none;}
-/* On the poster the real play button shares the picture's grid cell. Keep the rail
-   and transport at their playback positions so the first seek never shifts the target. */
-.rm-media-card .rm-media-stage.is-cover{
-  display:grid;align-items:center;
-  grid-template:auto var(--rm-seek-height) var(--rm-transport-height) / auto minmax(0,1fr) repeat(6,auto);
-}
-.rm-media-card .is-cover > video{grid-area:1/1/2/-1;}
-.rm-media-card .is-cover .rm-media-hud{display:contents;}
-.rm-media-card .is-cover .is-primary{
-  grid-area:1/1/2/-1;justify-self:center;width:clamp(50px,9cqi,64px);height:auto;aspect-ratio:1;color:#fff;
+/* The cover is a visual cue over the clickable video. Keep the real play
+   control and timeline in a single, persistent transport row. */
+.rm-media-cover{display:none;}
+.rm-media-stage.is-cover:not(:is(:fullscreen, :-webkit-full-screen)) .rm-media-cover{
+  display:grid;place-items:center;grid-area:1/1;justify-self:center;pointer-events:none;z-index:1;
+  width:clamp(50px,9cqi,64px);aspect-ratio:1;border-radius:var(--radius-round);color:#fff;
   background:rgba(20,21,24,0.78);border:1px solid rgba(255,255,255,0.24);box-shadow:var(--elevation-raised);
 }
-.rm-media-card .is-cover .is-primary .rm-ic{width:44%;height:44%;margin-left:4%;}
-.rm-media-card .is-cover .rm-media-scrub{grid-area:2/1/3/-1;}
-.rm-media-card .is-cover .is-primary:focus-visible{outline:2px solid var(--focus);outline-offset:2px;}
-:root[data-glass="off"] .rm-media-card .is-cover .is-primary{background:#111214;}
+.rm-media-cover .rm-ic{width:44%;height:44%;margin-left:4%;}
+:root[data-glass="off"] .rm-media-stage.is-cover .rm-media-cover{background:#111214;}
 @media(prefers-reduced-transparency:reduce){
-  .rm-media-card .is-cover .is-primary{background:#111214;}
+  .rm-media-stage.is-cover .rm-media-cover{background:#111214;}
 }
 /* Short landscape phones have the width for a toolbar but little room for a footer. */
 @container (max-width:440px) or style(--rm-media-layout:compact){
   .rm-media-hud .rm-media-hud-btn{width:44px;height:44px;}
   .rm-media-hud .rm-media-more{display:grid;order:5;}
   .rm-media-hud .rm-media-more[aria-expanded="true"]{background:var(--hover);color:var(--brand-accent);}
-  .rm-media-card .rm-media-stage.is-cover{
-    grid-template:auto var(--rm-seek-height) 22px 22px / minmax(0,1fr) auto auto auto;
-  }
-  .rm-media-card .is-cover .rm-media-cover-title{
-    display:block;grid-area:3/1;font-size:var(--text-body);font-weight:var(--weight-semibold);
-    padding-inline:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-  }
-  .rm-media-card .is-cover .rm-media-time:last-child{grid-area:4/1;padding-inline:8px;}
-  .rm-media-card .is-cover .rm-media-clock{display:none;}
-  .rm-media-card .is-cover .rm-media-time:last-child::before{content:none;}
-  .rm-media-card .is-cover :is(.is-mute,.is-expand,.rm-media-more){grid-row:3/5;}
+  .rm-media-stage{--rm-transport-height:44px;}
   .rm-media-tools{display:none;}
   .rm-media-more[aria-expanded="true"] + .rm-media-tools{
-    display:flex;order:6;flex:0 0 100%;align-items:center;gap:2px;padding:0 4px;
+    flex-wrap:wrap;gap:4px;
+  }
+  .rm-media-hud .rm-media-more[aria-expanded="true"] + .rm-media-tools .rm-seg{
+    display:flex;flex:0 0 100%;background:var(--hover);
   }
   .rm-media-tools .rm-media-hud-btn{
     display:flex;align-items:center;justify-content:center;gap:4px;flex:1;min-width:0;
     border-radius:var(--radius-pill);font-size:var(--text-caption);line-height:1.2;
   }
   .rm-media-tools .rm-ic{flex:none;}
-  .rm-media-tools button::after{content:attr(aria-label);overflow-wrap:anywhere;}
+  .rm-media-tools .rm-media-hud-btn::after{content:attr(aria-label);overflow-wrap:anywhere;}
   .rm-media-card .rm-media-bar{
     grid-template-columns:minmax(0,1fr) auto;gap:4px;margin-inline:6px;padding:2px 0 4px;border:0;
   }
   .rm-media-card .rm-media-title{font-size:var(--text-body);}
-  .rm-media-card .rm-media-meta{grid-column:1/-1;gap:1px;padding:0;}
-  .rm-media-card .rm-seg{grid-column:1/-1;grid-row:1;flex-wrap:wrap;}
-  .rm-media-card .rm-seg > button{flex:1;}
-  .rm-media-card .rm-media-ctrls .rm-btn.is-ghost{grid-column:2;grid-row:2;}
-  .rm-media-card .rm-media-meta:has(+ .rm-media-ctrls .rm-btn.is-ghost){grid-column:1;}
-  .rm-media-stage:not(:has(.rm-media-more[aria-expanded="true"])) + .rm-media-bar .rm-media-ctrls{display:none;}
-  .rm-media-stage:has(.rm-media-more[aria-expanded="false"]) + .rm-media-bar{display:none;}
-}
-@container (max-width:440px) or style(--rm-media-layout:compact){
+  .rm-media-card .rm-media-meta{gap:1px;padding:0;}
   .rm-media-card .rm-media-ctrls .rm-btn.is-ghost span{display:none;}
   .rm-media-card .rm-media-ctrls .rm-btn.is-ghost .rm-ic{width:18px;height:18px;}
 }
@@ -1838,7 +1905,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 }
 @container (max-width:310px) or (440px < width <= 480px){
   .rm-media-hud:has(.has-hours) .rm-media-clock{margin-inline-end:auto;}
-  .rm-media-stage:not(.is-cover) .rm-media-clock.has-hours ~ .rm-media-time{display:none;}
+  .rm-media-stage .rm-media-clock.has-hours ~ .rm-media-time{display:none;}
 }
 @media(pointer:coarse){
   .rm-media-card .rm-seg > button,.rm-media-card .rm-btn.is-sm{min-width:44px;min-height:44px;font-size:var(--text-meta);}
@@ -1966,7 +2033,6 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 :root[data-tier="mobile"] .rm-subcard{padding:10px 12px;}
 :root[data-tier="mobile"] .rm-stage{border-radius:var(--radius-nav,12px);}
 :root[data-tier="mobile"] .rm-sc-stage{padding:8px;max-height:320px;min-height:180px;}
-:root[data-tier="mobile"] .rm-sc-stage-img{max-height:300px;}
 :root[data-tier="mobile"] .rm-sc-thumb{width:92px;}
 :root[data-tier="mobile"] .rm-table :is(thead,tbody,tfoot) :is(th,td),:root[data-tier="mobile"] .rm-tbl-scroll > table :is(thead,tbody,tfoot) :is(th,td){padding:9px 11px;}
 :root[data-tier="mobile"] .rm-table :is(thead,tbody,tfoot) tr > :is(th,td):first-child,:root[data-tier="mobile"] .rm-tbl-scroll > table :is(thead,tbody,tfoot) tr > :is(th,td):first-child{padding-left:13px;}
@@ -2786,6 +2852,7 @@ function buildGenuiBridgeScript(
   var playbackSequence = 0;
   var expandedVideo = null;
   var attachVideoParts = ${attachMediaParts};
+  var animateVideoProgress = ${followVideoProgress};
   var createdBlobUrls = [];
   var compareSeq = 0;
   var showcaseSeq = 0;
@@ -3160,16 +3227,16 @@ function buildGenuiBridgeScript(
     img.setAttribute("data-rm-img-state", "error");
     var isRelayGate = Boolean(err && err.code === "relay_large_media");
     if (img.parentNode) {
-      var existing = img.parentNode.querySelector(".rm-img-fallback");
-      if (existing) existing.remove();
+      clearImageFallback(img);
       var fb = document.createElement("div");
       fb.className = "rm-img-fallback";
-      fb.title = rawPath;
+      if (rawPath.toLowerCase().indexOf("data:") !== 0) fb.title = rawPath;
       var msg = document.createElement("span");
       msg.className = "rm-img-fallback-msg";
       msg.textContent = isRelayGate
         ? lbl("relayLargeMediaTitle", "Large file paused on Free Relay")
         : (img.getAttribute("alt") || rawPath.split(/[\\\\/]/).pop() || "Image") + " · " + lbl("previewUnavailable", "Preview unavailable");
+      if (!isRelayGate && img.closest(".rm-shot-frame")) msg.textContent = lbl("previewUnavailable", "Preview unavailable");
       fb.appendChild(msg);
       if (rawPath && rawPath.toLowerCase().indexOf("data:image/") !== 0) {
         var btn = document.createElement("button");
@@ -3194,38 +3261,63 @@ function buildGenuiBridgeScript(
         });
         fb.appendChild(btn);
       }
+      img.__rmFallback = fb;
       img.parentNode.insertBefore(fb, img.nextSibling);
     }
     scheduleMeasure();
   }
 
   function clearImageFallback(img) {
-    if (!img || !img.parentNode) return;
-    var existing = img.parentNode.querySelector(".rm-img-fallback");
-    if (existing) existing.remove();
+    if (img.__rmFallback) img.__rmFallback.remove();
+    img.__rmFallback = null;
   }
 
   function applyImageUrl(img, url, rawPath, markReady, maxEdge) {
-    img.__rmImgSeq = (img.__rmImgSeq || 0) + 1;
-    var seq = img.__rmImgSeq;
-    img.onerror = function() {
-      if (img.__rmImgSeq !== seq) return;
+    var seq = (img.__rmImgSeq || 0) + 1;
+    img.__rmImgSeq = seq;
+    var current = function() { return img.isConnected && img.__rmImgSeq === seq; };
+    // Never replace a usable thumbnail with a broken upgrade. Decode first,
+    // then publish ready only after the visible image has actually loaded.
+    var warm = img.getAttribute("src");
+    function failed() {
+      if (!current()) return;
+      if (imageAnyCache[rawPath] && imageAnyCache[rawPath].url === url) delete imageAnyCache[rawPath];
+      var key = rawPath + "::" + maxEdge;
+      if (imageDataCache[key] && imageDataCache[key].url === url) delete imageDataCache[key];
+      if (warm && warm !== url) {
+        if (img.getAttribute("src") === warm && img.naturalWidth) {
+          img.setAttribute("data-rm-img-state", "ready");
+        } else {
+          img.removeAttribute("src");
+          applyImageUrl(img, warm, rawPath, true, maxEdge);
+        }
+        return;
+      }
       showImageFallback(img, rawPath, null, maxEdge);
-    };
-    img.onload = function() {
-      if (img.__rmImgSeq !== seq) return;
-      clearImageFallback(img);
-      if (markReady) img.setAttribute("data-rm-img-state", "ready");
-      hydrateZoomableMedia(document.body);
-      scheduleMeasure();
-    };
-    clearImageFallback(img);
-    img.src = url;
-    if (markReady) {
-      img.setAttribute("data-rm-img-state", "ready");
-      hydrateZoomableMedia(document.body);
-      scheduleMeasure();
     }
+    function commit() {
+      if (!current()) return;
+      img.onerror = failed;
+      img.onload = function() {
+        if (!current()) return;
+        clearImageFallback(img);
+        if (markReady) img.setAttribute("data-rm-img-state", "ready");
+        hydrateZoomableMedia(document.body);
+        scheduleMeasure();
+      };
+      img.src = url;
+    }
+    if (!warm) img.setAttribute("data-rm-img-state", "loading");
+    img.decoding = "async";
+    if (warm && warm !== url) {
+      var probe = new Image();
+      probe.onerror = failed;
+      probe.onload = function() {
+        if (typeof probe.decode === "function") probe.decode().then(commit, function() { if (probe.naturalWidth) commit(); else failed(); });
+        else commit();
+      };
+      probe.src = url;
+    } else commit();
   }
 
   function hydrateLocalImages(rootEl) {
@@ -3291,11 +3383,8 @@ function buildGenuiBridgeScript(
       img.className = cls;
       img.alt = alt;
       img.setAttribute("data-no-zoom", "true");
-      if (src.toLowerCase().indexOf("data:image/") === 0) img.src = src;
-      else {
-        img.setAttribute("data-rm-img", src);
-        img.setAttribute("data-max-edge", String(maxEdge));
-      }
+      img.setAttribute("data-rm-img", src);
+      img.setAttribute("data-max-edge", String(maxEdge));
       return img;
     }
 
@@ -3593,11 +3682,8 @@ function buildGenuiBridgeScript(
           img.className = cls;
           img.alt = alt;
           img.setAttribute("data-no-zoom", "true");
-          if (src.toLowerCase().indexOf("data:image/") === 0) img.src = src;
-          else {
-            img.setAttribute("data-rm-img", src);
-            img.setAttribute("data-max-edge", String(maxEdge || 960));
-          }
+          img.setAttribute("data-rm-img", src);
+          img.setAttribute("data-max-edge", String(maxEdge || 960));
           return img;
         }
 
@@ -4121,6 +4207,7 @@ function buildGenuiBridgeScript(
     thumb.className = "rm-media-scrub-thumb";
     rail.appendChild(fillBar);
     rail.appendChild(thumb);
+    if (!isAudio) animateVideoProgress(media, rail);
     scrub.appendChild(rail);
 
     var tip = document.createElement("span");
@@ -4148,8 +4235,7 @@ function buildGenuiBridgeScript(
       var dur = getDur();
       var cur = typeof overrideTime === "number" ? overrideTime : (media.currentTime || 0);
       var pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
-      fillBar.style.width = pct + "%";
-      thumb.style.left = pct + "%";
+      fillBar.style.width = thumb.style.left = "var(--playing-position, " + pct + "%)";
       scrub.setAttribute("aria-valuemax", String(Math.round(dur)));
       scrub.setAttribute("aria-valuenow", String(Math.round(cur)));
       scrub.setAttribute("aria-valuetext", formatMediaClock(cur) + " / " + formatMediaClock(dur));
@@ -4206,6 +4292,8 @@ function buildGenuiBridgeScript(
       }
       function onEnd(end) {
         if (end.pointerId !== ev.pointerId) return;
+        var finalPoint = end.type === "pointerup" && pointFromX(end.clientX);
+        if (finalPoint && media.currentTime !== finalPoint.time) media.currentTime = finalPoint.time;
         scrubbing = false;
         scrub.classList.remove("is-scrubbing");
         tip.classList.remove("is-show");
@@ -4274,6 +4362,24 @@ function buildGenuiBridgeScript(
     var hud = document.createElement("div");
     hud.className = "rm-media-hud";
 
+    var wait = opts.loadingStatus || document.createElement("span");
+    wait.className = "rm-video-wait";
+    wait.setAttribute("role", "status");
+    function setPending(label) {
+      wait.hidden = !label;
+      if (label && wait.textContent !== label) wait.textContent = label;
+      stage.setAttribute("aria-busy", label ? "true" : "false");
+    }
+    function ready() { setPending(""); }
+    setPending(video.readyState < 1 && !video.poster ? lbl("loadingMedia", "Loading media…") : "");
+    video.addEventListener("waiting", function() {
+      if (!video.paused && !scrubber.isScrubbing()) setPending(lbl("buffering", "Buffering…"));
+    });
+    video.addEventListener("loadedmetadata", function() { if (video.paused) ready(); });
+    video.addEventListener("canplay", ready);
+    video.addEventListener("playing", ready);
+    video.addEventListener("pause", ready);
+    video.addEventListener("ended", ready);
     var scrubber = mountRamulusScrubber({ media: video, isAudio: false });
     var playBtn = document.createElement("button");
     playBtn.type = "button";
@@ -4324,6 +4430,7 @@ function buildGenuiBridgeScript(
     var tools = document.createElement("div");
     tools.className = "rm-media-tools";
     tools.append(prevBtn, nextBtn, loopBtn);
+    if (opts.speedSeg) tools.appendChild(opts.speedSeg);
     var moreBtn = document.createElement("button");
     moreBtn.type = "button";
     moreBtn.className = "rm-media-hud-btn rm-media-more";
@@ -4334,11 +4441,15 @@ function buildGenuiBridgeScript(
       stage.classList.remove("is-cover");
       setVideoPanel(stage, moreBtn);
     });
-    var coverTitle = document.createElement("span");
-    coverTitle.className = "rm-media-cover-title";
-    coverTitle.textContent = title;
+    if (opts.rateButton) {
+      var cover = document.createElement("span");
+      cover.className = "rm-media-cover";
+      cover.setAttribute("aria-hidden", "true");
+      cover.innerHTML = renderIconSvg("play", { size: 24 });
+      stage.appendChild(cover);
+    }
     stage.classList.toggle("is-cover", Boolean(opts.rateButton) && video.paused && !video.currentTime);
-    hud.append(playBtn, coverTitle, timeline);
+    hud.append(playBtn, timeline);
     if (opts.rateButton) hud.appendChild(opts.rateButton);
     hud.append(muteBtn, expandBtn, moreBtn, tools);
 
@@ -4362,7 +4473,8 @@ function buildGenuiBridgeScript(
       muteBtn.innerHTML = renderIconSvg(isMuted ? "mute" : "volume", { size: 14 });
     }
     function syncTime() {
-      curSpan.textContent = formatMediaClock(video.currentTime || 0);
+      var currentText = formatMediaClock(video.currentTime || 0);
+      if (curSpan.textContent !== currentText) curSpan.textContent = currentText;
       var durationText = formatMediaClock(video.duration || 0);
       if (durSpan.textContent !== durationText) {
         durSpan.textContent = durationText;
@@ -4469,7 +4581,7 @@ function buildGenuiBridgeScript(
     syncFullscreen();
 
     playBtn.addEventListener("click", function(ev) { ev.stopPropagation(); togglePlay(); });
-    video.addEventListener("click", function() { togglePlay(); });
+    video.addEventListener("click", function() { setVideoPanel(stage); togglePlay(); });
     video.addEventListener("dblclick", function(ev) { ev.preventDefault(); toggleFullscreen(); });
     prevBtn.addEventListener("click", function(ev) { ev.stopPropagation(); stepBy(-1 / 30, true); });
     nextBtn.addEventListener("click", function(ev) { ev.stopPropagation(); stepBy(1 / 30, true); });
@@ -4488,8 +4600,12 @@ function buildGenuiBridgeScript(
       ev.stopPropagation();
       toggleFullscreen();
     });
-    document.addEventListener("fullscreenchange", syncFullscreen);
-    document.addEventListener("webkitfullscreenchange", syncFullscreen);
+    // The stage survives a retry. Retire the failed player's shortcuts
+    // before binding the replacement to the same element.
+    var events = new AbortController();
+    stage.__rmVideoEvents = events;
+    document.addEventListener("fullscreenchange", syncFullscreen, { signal: events.signal });
+    document.addEventListener("webkitfullscreenchange", syncFullscreen, { signal: events.signal });
 
     stage.addEventListener("keydown", function(ev) {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -4503,7 +4619,7 @@ function buildGenuiBridgeScript(
       else if (k === ".") { ev.preventDefault(); stepBy(1 / 30, true); }
       else if ((k === "m" || k === "M") && hasAudio !== false) { ev.preventDefault(); video.muted = !video.muted; syncMute(); }
       else if (k === "f" || k === "F") { ev.preventDefault(); toggleFullscreen(); }
-    });
+    }, { signal: events.signal });
 
     video.addEventListener("loadedmetadata", function() { probeAudio(); syncTime(); scheduleMeasure(); });
     video.addEventListener("loadeddata", function() {
@@ -4518,13 +4634,17 @@ function buildGenuiBridgeScript(
     video.addEventListener("pause", syncPlay);
     video.addEventListener("ended", syncPlay);
     video.addEventListener("volumechange", syncMute);
-    stage.appendChild(hud);
+    stage.insertBefore(hud, video.nextSibling);
+    if (!wait.parentNode) stage.appendChild(wait);
     reportVideoLayout();
   }
 
+  var lastVideoOnly;
   function reportVideoLayout() {
-    var single = document.querySelector(":is(body,#__rm_stream_root__) > .rm-card:only-child > .rm-media-card:only-child .is-expand, :is(body,#__rm_stream_root__) > .rm-media-card:only-child .is-expand");
-    try { parent.postMessage({__ramulusGenuiVideoOnly: Boolean(single), nonce: nonce}, "*"); } catch (_) {}
+    var single = document.querySelector(":is(body,#__rm_stream_root__) > .rm-card:only-child > .rm-media-card:only-child, :is(body,#__rm_stream_root__) > .rm-media-card:only-child");
+    if (lastVideoOnly === Boolean(single)) return;
+    lastVideoOnly = Boolean(single);
+    try { parent.postMessage({__ramulusGenuiVideoOnly: lastVideoOnly, nonce: nonce}, "*"); } catch (_) {}
   }
 
   function mountRamulusAudioPlayer(stage, audio, opts) {
@@ -4761,7 +4881,7 @@ function buildGenuiBridgeScript(
             speedSeg.appendChild(sb);
           })(speeds[s]);
         }
-        ctrls.appendChild(speedSeg);
+        if (isAudio) ctrls.appendChild(speedSeg);
         if (rawPath.indexOf("genui-asset:") !== 0 && rawPath.indexOf("data:") !== 0) {
           var openBtn = document.createElement("button");
           openBtn.type = "button";
@@ -4784,30 +4904,36 @@ function buildGenuiBridgeScript(
           stage.innerHTML = "";
           if (!isAudio) stage.classList.add("is-empty");
           var stEl = document.createElement("div");
-          stEl.className = "rm-media-status";
+          stEl.className = isAudio ? "rm-media-status" : "rm-media-status rm-video-wait";
+          stage.setAttribute("aria-busy", "true");
+          stEl.setAttribute("role", "status");
           stEl.textContent = lbl("loadingMedia", "Loading media…");
           stage.appendChild(stEl);
           scheduleMeasure();
-          loadMediaViaHost(rawPath, { allowLarge: allowLarge, force: force, segmented: !isAudio }).then(async function(res) {
+          loadMediaViaHost(rawPath, { allowLarge: allowLarge, force: force, segmented: !isAudio }).then(function(res) {
             if (!el.isConnected) return;
             var media = document.createElement(isAudio ? "audio" : "video");
-            media.preload = !isAudio && !posterPath ? "auto" : "metadata";
+            media.preload = isAudio || posterPath ? "metadata" : "auto";
             media.playbackRate = activeRate;
             if (loop) media.loop = true;
             if (!isAudio) {
               media.playsInline = true;
               if (muted) media.muted = true;
               if (posterPath) {
-                const poster = await loadImageViaHost(posterPath, { maxEdge: 960 }).catch(() => null);
-                if (poster?.url) media.poster = poster.url;
+                // Never block playback on an optional poster or let a late
+                // poster replace a frame the user is already watching.
+                loadImageViaHost(posterPath, { maxEdge: 960 }).then(function(poster) {
+                  if (mediaElRef === media && media.readyState < 2 && media.paused && !media.currentTime) media.poster = poster.url;
+                }).catch(function() {});
               }
             }
-            stage.innerHTML = "";
+            if (isAudio) stage.innerHTML = "";
             mediaElRef = media;
             attachVideoSource(media, rawPath, res, function(err) {
               if (mediaElRef === media) showMediaError(err);
             }, allowLarge);
             if (isAudio) {
+              stage.setAttribute("aria-busy", "false");
               mountRamulusAudioPlayer(stage, media, {
                 rawPath: rawPath,
                 title: title,
@@ -4816,7 +4942,9 @@ function buildGenuiBridgeScript(
             } else {
               stage.appendChild(media);
               mountRamulusVideoPlayer(stage, media, {
+                loadingStatus: stEl,
                 rateButton: rateBtn,
+                speedSeg: speedSeg,
                 onRateChange: syncRateButton,
                 rawPath: rawPath,
                 title: title,
@@ -4830,12 +4958,16 @@ function buildGenuiBridgeScript(
           function showMediaError(err) {
             if (!el.isConnected) return;
             var isRelayGate = Boolean(err && err.code === "relay_large_media");
+            if (stage.__rmVideoEvents) stage.__rmVideoEvents.abort();
+            stage.removeAttribute("tabindex");
             mediaElRef = null;
             stage.innerHTML = "";
             stage.classList.remove("is-cover");
             if (!isAudio) stage.classList.add("is-empty");
             var fb = document.createElement("div");
-            fb.className = "rm-media-status";
+            stage.setAttribute("aria-busy", "false");
+            fb.className = "rm-media-status is-error";
+            fb.setAttribute("role", "status");
             var msg = document.createElement("span");
             msg.textContent = isRelayGate
               ? lbl("relayLargeMediaTitle", "Large file paused on Free Relay")
@@ -4862,12 +4994,14 @@ function buildGenuiBridgeScript(
                 });
                 actRow.prepend(inspect);
               }
-              var btn = document.createElement("button");
-              btn.type = "button";
-              btn.className = "rm-btn is-ghost is-sm";
-              btn.innerHTML = renderIconSvg("file", { size: 13 }) + "<span>" + escapeAttr(lbl("openMediaWorkbench", "Open in Workbench")) + "</span>";
-              btn.addEventListener("click", function() { if (global.ramulus) global.ramulus.openFile(rawPath); });
-              actRow.appendChild(btn);
+              if (isAudio) {
+                var btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "rm-btn is-ghost is-sm";
+                btn.innerHTML = renderIconSvg("file", { size: 13 }) + "<span>" + escapeAttr(lbl("openMediaWorkbench", "Open in Workbench")) + "</span>";
+                btn.addEventListener("click", function() { if (global.ramulus) global.ramulus.openFile(rawPath); });
+                actRow.appendChild(btn);
+              }
             }
             fb.appendChild(actRow);
             stage.appendChild(fb);
@@ -5918,6 +6052,11 @@ function buildGenuiBridgeScript(
     if (cur.tagName === "IMG" && next.tagName === "IMG") {
       var p1 = cur.getAttribute("data-rm-img");
       var p2 = next.getAttribute("data-rm-img");
+      if (p1 && p1 !== p2) {
+        clearImageFallback(cur);
+        cur.parentNode.replaceChild(next.cloneNode(true), cur);
+        return true;
+      }
       if (p1 && p1 === p2 && cur.getAttribute("data-rm-img-state")) {
         syncMorphAttrs(cur, next);
         return true;
@@ -5991,7 +6130,7 @@ function buildGenuiBridgeScript(
     if (readyPosted) return;
     readyPosted = true;
     var h = measure();
-    try { parent.postMessage({ __ramulusGenuiReady: true, nonce: nonce, height: h }, "*"); } catch (_) {}
+    try { parent.postMessage({ __ramulusGenuiReady: true, nonce: nonce, height: h || undefined }, "*"); } catch (_) {}
   }
 
   function runPostPaintAudit() {
@@ -6188,6 +6327,7 @@ function buildGenuiBridgeScript(
     var b = document.body;
     if (!b) return 0;
     var h = measureContentHeight();
+    if (!h || !b.offsetWidth) return 0;
     var vh = global.innerHeight;
     if (vh > prevVh && h > lastH && h - vh > 0 && h - vh <= 48) {
       ratchet++;
@@ -6200,6 +6340,9 @@ function buildGenuiBridgeScript(
   }
   function postHeight() {
     raf = 0;
+    // document.fonts.ready can resolve while only the head exists.
+    // The 80px minimum is not a measurement of the pending widgets.
+    if (document.readyState === "loading" || !document.body) return;
     var now = Date.now();
     var h = measure();
     if (!h || Math.abs(h - lastH) <= 2) return;
@@ -6253,6 +6396,7 @@ function buildGenuiBridgeScript(
       try { parent.postMessage({ __ramulusGenuiShellReady: true, nonce: nonce }, "*"); } catch (_) {}
     } else {
       hydrateAllWidgets(document.body);
+      reportVideoLayout();
     }
     if (typeof ResizeObserver !== "undefined") {
       try { new ResizeObserver(scheduleMeasure).observe(document.body); } catch (_) {}

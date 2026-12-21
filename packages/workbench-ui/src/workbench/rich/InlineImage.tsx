@@ -3,14 +3,23 @@
 // Integrates with Client SDK MediaFetchScheduler (P1 thumb in stream, P0 full in Lightbox) & ObjectUrlPool.
 import { type CacheScope, cacheScopeKey, HostRequestError } from "@ramulus/client";
 import type { AttachmentRef } from "@ramulus/core";
-import { memo, type MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { useShell } from "../../shell/context.ts";
 import type { MenuItem } from "../../ui/overlays.tsx";
 import { type LightboxImageItem, useImageLightbox } from "./ImageLightbox.tsx";
-import { getCachedImageDim, isUrlDecoded, markUrlDecoded, predecodeImageUrl } from "./image-decode-cache.ts";
+import { isUrlDecoded, markUrlDecoded, predecodeImageUrl } from "./image-decode-cache.ts";
 import { formatImageBytes } from "./image-format.ts";
 import {
   desiredWorkspaceThumbEdge,
@@ -169,7 +178,7 @@ function readWorkspacePreviewBlob(
         staleTimeMs: 30_000,
         gcTimeMs: 300_000,
         tags: [`files:${workspaceId}`],
-        ...(opts?.force || opts?.allowLarge ? { force: true } : {}),
+        force: Boolean(opts?.force || (opts?.allowLarge && host.resources.peek(resKey)?.stale !== false)),
         ...(opts?.signal ? { signal: opts.signal } : {}),
       },
     );
@@ -423,11 +432,16 @@ function useResolvedImage(
         const prevAcquired = acquiredUrl;
         // Acquire new hold first, then pre-decode before swapping an already-visible image so SWR updates never flash.
         const objUrl = mediaUrlPool.acquire(scopeKey, poolKey, blob);
-        acquiredUrl = objUrl;
         if (prevAcquired !== null && prevAcquired !== objUrl) {
-          await predecodeImageUrl(objUrl, ac.signal);
-          if (ac.signal.aborted) return;
+          // Cleanup still owns the displayed URL until the replacement is
+          // usable. A cancelled or broken refresh releases only its new lease.
+          const decoded = await predecodeImageUrl(objUrl, ac.signal);
+          if (ac.signal.aborted || !decoded) {
+            mediaUrlPool.release(objUrl);
+            return;
+          }
         }
+        acquiredUrl = objUrl;
         if (prevAcquired !== null) {
           mediaUrlPool.release(prevAcquired);
         }
@@ -512,10 +526,11 @@ function useResolvedImage(
       };
     }
     if (source.kind === "workspace") {
-      const loadRawWorkspace = (signal: AbortSignal, allowLarge: boolean) =>
+      const loadRawWorkspace = (signal: AbortSignal, allowLarge: boolean, force = false) =>
         readWorkspacePreviewBlob(api.host, source.workspaceId, source.path, {
           signal,
           allowLarge,
+          force,
         });
       const loadWorkspace = async (signal: AbortSignal, allowLarge: boolean) =>
         prepareImageBlobForImg(await loadRawWorkspace(signal, allowLarge));
@@ -538,7 +553,7 @@ function useResolvedImage(
         ...(localPath && api.platform.revealPath ? { onReveal: () => api.platform.revealPath?.(localPath) } : {}),
         onLocate: source.onLocate,
         loadFull: (signal) => loadWorkspace(signal, true),
-        loadRawFull: (signal) => loadRawWorkspace(signal, true),
+        loadRawFull: (signal, retry) => loadRawWorkspace(signal, true, retry),
         ...(loadStreamUrl ? { loadStreamUrl } : {}),
         ...(!isRelay ? { prefetch: (signal) => loadWorkspace(signal, false) } : {}),
       };
@@ -570,17 +585,20 @@ function cacheInlineImageDim(key: string, dim: { w: number; h: number }): void {
   }
 }
 
-export const InlineImage = memo(function InlineImage({
-  source,
-  inGallery = false,
-  overflowBadge = 0,
-  onClick,
-}: {
+interface InlineImageProps {
   source: InlineImageSource;
   inGallery?: boolean;
   overflowBadge?: number;
   onClick?: ((lbItem: LightboxImageItem) => void) | undefined;
-}) {
+}
+
+export const InlineImage = memo(function InlineImage(props: InlineImageProps) {
+  // A reused Markdown slot must never paint the preceding file or let its
+  // pending decode win a race with the new source.
+  return <InlineImageTile key={sourceKey(props.source)} {...props} />;
+});
+
+function InlineImageTile({ source, inGallery = false, overflowBadge = 0, onClick }: InlineImageProps) {
   const api = useShell();
   const t = useT();
   const lightbox = useImageLightbox();
@@ -603,9 +621,7 @@ export const InlineImage = memo(function InlineImage({
   const [allowLargeOverRelay, setAllowLargeOverRelay] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [retrySeq, setRetrySeq] = useState(0);
-  const [naturalDim, setNaturalDim] = useState<{ w: number; h: number } | null>(
-    () => inlineImageDimCache.get(srcKey) ?? null,
-  );
+  const [initialDim] = useState<{ w: number; h: number } | null>(() => inlineImageDimCache.get(srcKey) ?? null);
 
   const saveData = source.kind !== "data" && source.kind !== "unavailable" && isSaveDataEnabled();
   const allowFetch = source.kind !== "unavailable" && ((inView && !saveData) || userRequestedLoad);
@@ -617,35 +633,35 @@ export const InlineImage = memo(function InlineImage({
     saveData,
     allowLargeOverRelay,
   );
-  const urlAlreadyDecoded = Boolean(url && isUrlDecoded(url));
-  const isWarmReveal = warmHit || urlAlreadyDecoded;
-  const cachedDecodedDim = urlAlreadyDecoded ? getCachedImageDim(url) : null;
-  const [loaded, setLoaded] = useState(() => isWarmReveal);
+  const isWarmReveal = Boolean(url && isUrlDecoded(url));
+  const [revealedUrl, setRevealedUrl] = useState<string | null>(null);
+  const loaded = Boolean(url && (isWarmReveal || url === revealedUrl));
   const gatedBySaveData = saveData && !userRequestedLoad && !warmHit && !url;
   const failed = source.kind === "unavailable" || error || imgError;
 
-  // Reset per-image state synchronously during render when the slot switches to a different source.
-  const [prevSrcKey, setPrevSrcKey] = useState(srcKey);
-  if (prevSrcKey !== srcKey) {
-    setPrevSrcKey(srcKey);
-    setInView(source.kind === "data");
-    setUserRequestedLoad(false);
-    setAllowLargeOverRelay(false);
-    setImgError(false);
-    setRetrySeq(0);
-    setNaturalDim(
-      inlineImageDimCache.get(srcKey) ??
-        (cachedDecodedDim ? { w: cachedDecodedDim.width, h: cachedDecodedDim.height } : null),
-    );
-    setLoaded(isWarmReveal);
-  } else if (!loaded && urlAlreadyDecoded) {
-    if (cachedDecodedDim && !naturalDim) {
-      const dim = { w: cachedDecodedDim.width, h: cachedDecodedDim.height };
-      cacheInlineImageDim(srcKey, dim);
-      setNaturalDim(dim);
-    }
-    setLoaded(true);
-  }
+  const reveal = useCallback(
+    (img: HTMLImageElement) => {
+      if (!url || img !== imgRef.current) return;
+      const gen = ++decodeGenRef.current;
+      const commit = () => {
+        if (!mountedRef.current || imgRef.current !== img || decodeGenRef.current !== gen) return;
+        const width = img.naturalWidth;
+        const height = img.naturalHeight;
+        if (width && height) {
+          cacheInlineImageDim(srcKey, { w: width, h: height });
+          markUrlDecoded(url, { width, height });
+        }
+        setRevealedUrl(url);
+      };
+      if (isWarmReveal || typeof img.decode !== "function") commit();
+      else
+        void img.decode().then(commit, () => {
+          if (img.naturalWidth > 0) commit();
+          else if (mountedRef.current && imgRef.current === img && decodeGenRef.current === gen) setImgError(true);
+        });
+    },
+    [url, isWarmReveal, srcKey],
+  );
 
   // Clear stale <img> decode errors when a fresh URL resolves, and detect already-complete cached images.
   // biome-ignore lint/correctness/useExhaustiveDependencies: retrySeq keys <img>, requiring decode check on remount
@@ -654,33 +670,8 @@ export const InlineImage = memo(function InlineImage({
     if (!url) return;
     setImgError(false);
     const imgEl = imgRef.current;
-    if (imgEl?.complete && imgEl.naturalWidth > 0) {
-      const dim = imgEl.naturalHeight > 0 ? { w: imgEl.naturalWidth, h: imgEl.naturalHeight } : null;
-      const commitReady = () => {
-        if (dim) {
-          cacheInlineImageDim(srcKey, dim);
-          markUrlDecoded(url, { width: dim.w, height: dim.h });
-          setNaturalDim(dim);
-        } else {
-          markUrlDecoded(url);
-        }
-        setLoaded(true);
-      };
-      if (isWarmReveal || typeof imgEl.decode !== "function") {
-        commitReady();
-      } else {
-        const gen = decodeGenRef.current;
-        void imgEl
-          .decode()
-          .catch(() => {})
-          .then(() => {
-            if (mountedRef.current && decodeGenRef.current === gen) {
-              commitReady();
-            }
-          });
-      }
-    }
-  }, [url, retrySeq, isWarmReveal, srcKey]);
+    if (imgEl?.complete && imgEl.naturalWidth > 0) reveal(imgEl);
+  }, [url, retrySeq, reveal]);
 
   // Latch `inView` once the tile enters the viewport margin; never flip back to false when
   // swapping to the broken fallback pill (prevents DOM-detach IntersectionObserver oscillation loops).
@@ -705,11 +696,11 @@ export const InlineImage = memo(function InlineImage({
     return () => obs.disconnect();
   }, [failed, inView, source.kind]);
 
-  const effectiveDim =
-    naturalDim ?? (cachedDecodedDim ? { w: cachedDecodedDim.width, h: cachedDecodedDim.height } : null);
+  // Lock the slot to the dimensions known at first paint. Decoding a
+  // previously unknown file should not move the rest of the conversation.
   const att = source.kind === "attachment" ? source.ref : null;
-  const dimW = att?.width ?? effectiveDim?.w ?? null;
-  const dimH = att?.height ?? effectiveDim?.h ?? null;
+  const dimW = att?.width ?? initialDim?.w ?? null;
+  const dimH = att?.height ?? initialDim?.h ?? null;
   const isSvg = isSvgImageSource(source);
   // Preserve intrinsic aspectRatio on single images (with stable 4/3 placeholder before metadata arrives) to prevent CLS.
   const aspectRatio = dimW && dimH ? `${dimW} / ${dimH}` : !inGallery ? "4 / 3" : undefined;
@@ -719,6 +710,11 @@ export const InlineImage = memo(function InlineImage({
     !inGallery && !isLongImage && !isSvg && dimW !== null && dimH !== null && dimW > 0 && dimH > 0
       ? Math.max(84, Math.min(480, dimW, Math.round(360 * (dimW / dimH))))
       : null;
+  const tileStyle = {
+    ...(aspectRatio && !inGallery && !isLongImage ? { aspectRatio } : {}),
+    ...(singleMaxWidth !== null ? { maxWidth: `min(${singleMaxWidth}px, 100%)` } : {}),
+  };
+  const layoutClass = inGallery ? "in-gallery" : isLongImage ? "is-single is-long" : "is-single";
   const rawLqip = att?.lqip ?? null;
   const lqip = rawLqip && SAFE_LQIP_RE.test(rawLqip) ? rawLqip : null;
   const name = sourceName(source);
@@ -835,7 +831,8 @@ export const InlineImage = memo(function InlineImage({
       source.kind === "unavailable" ? source.path : source.kind === "workspace" ? source.path : undefined;
     return (
       <div
-        className="inline-img-broken"
+        className={canRetry ? `inline-img-broken inline-img-frame ${layoutClass}` : "inline-img-broken"}
+        style={canRetry ? tileStyle : undefined}
         role="status"
         aria-label={relayLargeMedia ? t("preview.relayLargeMediaTitle") : t("media.loadFailed")}
         title={titlePath}
@@ -849,7 +846,7 @@ export const InlineImage = memo(function InlineImage({
             onClick={() => {
               if (relayLargeMedia) setAllowLargeOverRelay(true);
               setImgError(false);
-              setLoaded(false);
+              setRevealedUrl(null);
               setInView(true);
               setUserRequestedLoad(true);
               setRetrySeq((n) => n + 1);
@@ -866,13 +863,11 @@ export const InlineImage = memo(function InlineImage({
     <button
       ref={wrapRef}
       type="button"
-      className={`inline-img-tile inline-img-frame${inGallery ? " in-gallery" : " is-single"}${isLongImage ? " is-long" : ""}${loaded ? " is-loaded" : ""}${gatedBySaveData ? " is-savedata" : ""}`}
-      data-warm={isWarmReveal ? "true" : undefined}
+      className={`inline-img-tile inline-img-frame ${layoutClass}${loaded ? " is-loaded" : ""}${gatedBySaveData ? " is-savedata" : ""}`}
+      data-warm={isWarmReveal && revealedUrl !== url ? "true" : undefined}
       data-placeholder={!loaded && !gatedBySaveData && !lqip ? "true" : undefined}
-      style={{
-        ...(aspectRatio && !inGallery && !isLongImage ? { aspectRatio } : {}),
-        ...(singleMaxWidth !== null ? { maxWidth: `min(${singleMaxWidth}px, 100%)` } : {}),
-      }}
+      style={tileStyle}
+      aria-busy={!loaded && !gatedBySaveData}
       title={gatedBySaveData ? t("media.saveDataHint") : undefined}
       aria-label={gatedBySaveData ? `${t("media.tapToLoad")} · ${name}` : name}
       onClick={open}
@@ -902,37 +897,12 @@ export const InlineImage = memo(function InlineImage({
           height={dimH ?? undefined}
           loading={url.startsWith("blob:") || url.startsWith("data:") ? "eager" : "lazy"}
           decoding="async"
-          onLoad={(ev) => {
-            const imgEl = ev.currentTarget;
-            const dim =
-              imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0
-                ? { w: imgEl.naturalWidth, h: imgEl.naturalHeight }
-                : null;
-            const commitReady = () => {
-              if (dim) {
-                cacheInlineImageDim(srcKey, dim);
-                markUrlDecoded(url, { width: dim.w, height: dim.h });
-                setNaturalDim(dim);
-              } else {
-                markUrlDecoded(url);
-              }
-              setLoaded(true);
-            };
-            if (isWarmReveal || typeof imgEl.decode !== "function") {
-              commitReady();
-              return;
-            }
-            const gen = decodeGenRef.current;
-            void imgEl
-              .decode()
-              .catch(() => {})
-              .then(() => {
-                if (mountedRef.current && decodeGenRef.current === gen) {
-                  commitReady();
-                }
-              });
+          onLoad={(ev) => reveal(ev.currentTarget)}
+          onError={(ev) => {
+            if (imgRef.current !== ev.currentTarget) return;
+            decodeGenRef.current += 1;
+            setImgError(true);
           }}
-          onError={() => setImgError(true)}
         />
       ) : null}
       {isLongImage && overflowBadge <= 0 ? <span className="inline-img-long-badge">{t("media.longImage")}</span> : null}
@@ -941,7 +911,7 @@ export const InlineImage = memo(function InlineImage({
       ) : null}
     </button>
   );
-});
+}
 
 const MAX_GALLERY_TILES = 6;
 
@@ -1016,8 +986,8 @@ export const ImageGallery = memo(function ImageGallery({
       if (src.kind === "workspace") {
         const wsScope = api.host.scopeForResource?.(src.workspaceId) ?? fallbackScope;
         const wsScopeKey = wsScope ? cacheScopeKey(wsScope) : "anon";
-        const loadRawWorkspace = (signal: AbortSignal) =>
-          readWorkspacePreviewBlob(api.host, src.workspaceId, src.path, { signal, allowLarge: true });
+        const loadRawWorkspace = (signal: AbortSignal, force = false) =>
+          readWorkspacePreviewBlob(api.host, src.workspaceId, src.path, { signal, allowLarge: true, force });
         const loadWorkspace = async (signal: AbortSignal) => prepareImageBlobForImg(await loadRawWorkspace(signal));
         const localPath = resolveLocalWorkspaceFilePath(api.host, src.workspaceId, src.path);
         const createFileTicket = api.host.client.createFileStreamTicket;

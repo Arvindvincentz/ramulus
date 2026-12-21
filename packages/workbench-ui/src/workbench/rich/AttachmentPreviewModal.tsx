@@ -48,7 +48,7 @@ export function AttachmentPreviewModal({
   if (!request || typeof document === "undefined") return null;
 
   return createPortal(
-    <MediaPreviewOverlayModal request={request} platform={shell?.platform} onClose={onClose} />,
+    <MediaPreviewOverlayModal key={request.id} request={request} platform={shell?.platform} onClose={onClose} />,
     document.body,
   );
 }
