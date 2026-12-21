@@ -2245,6 +2245,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "term.searchNext": "Siguiente coincidencia",
   "term.searchCase": "Coincidir mayúsculas y minúsculas",
   "term.searchRegex": "Expresión regular",
+  "term.searchInvalidRegex": "Regex no válida",
   "term.searchNoMatch": "Sin coincidencias",
   "term.searchCount": "{current} / {total}",
   "term.copy": "Copiar",

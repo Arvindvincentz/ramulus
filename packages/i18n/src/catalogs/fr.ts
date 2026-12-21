@@ -2258,6 +2258,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "term.searchNext": "Occurrence suivante",
   "term.searchCase": "Respecter la casse",
   "term.searchRegex": "Expression régulière",
+  "term.searchInvalidRegex": "Regex invalide",
   "term.searchNoMatch": "Aucun résultat",
   "term.searchCount": "{current} / {total}",
   "term.copy": "Copier",

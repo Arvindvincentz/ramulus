@@ -2233,6 +2233,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "term.searchNext": "Next match",
   "term.searchCase": "Match case",
   "term.searchRegex": "Regular expression",
+  "term.searchInvalidRegex": "Invalid regex",
   "term.searchNoMatch": "No matches",
   "term.searchCount": "{current} / {total}",
   "term.copy": "Copy",

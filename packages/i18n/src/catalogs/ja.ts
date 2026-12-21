@@ -2220,6 +2220,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "term.searchNext": "次の一致",
   "term.searchCase": "大文字と小文字を区別",
   "term.searchRegex": "正規表現",
+  "term.searchInvalidRegex": "正規表現エラー",
   "term.searchNoMatch": "一致なし",
   "term.searchCount": "{current} / {total}",
   "term.copy": "コピー",

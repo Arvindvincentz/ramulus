@@ -6,14 +6,14 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
-import { useT } from "../i18n.tsx";
+import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { useResolvedTheme } from "../model/use-resolved-theme.ts";
 import { copyClientText, readClientText } from "../platform-io.ts";
-import { useCssZoom, useFormTier, useShell, useTabHidden } from "../shell/context.ts";
+import { getActiveCssZoom, useCssZoom, useFormTier, useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
 import { getKeyboardState, subscribeKeyboard, useKeyboardValue } from "../shell/keyboard.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
@@ -39,6 +39,8 @@ import {
   updateTerminalRuntime,
 } from "./model/terminal.ts";
 import { terminalBacklog } from "./model/terminal-backlog.ts";
+import { findTerminalMatch, TERMINAL_HIGHLIGHT_LIMIT, terminalMatchLabel } from "./model/terminal-search.ts";
+import { fitTerminalViewport, terminalPixelScaleMatches } from "./model/terminal-viewport.ts";
 import {
   acquireTerminalWebgl,
   isSharedTerminalViewer,
@@ -232,8 +234,7 @@ function TerminalSession({
   const box = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const termRef = useRef<Terminal | null>(null);
-  const webglRef = useRef<WebglAddon | null>(null);
-  const webglTokenRef = useRef<symbol | null>(null);
+  const syncRendererRef = useRef<(() => void) | null>(null);
   const atlasDirtyRef = useRef(false);
   const frameSchedulerRef = useRef<TerminalFrameScheduler | null>(null);
   const prevHiddenRef = useRef(hidden);
@@ -267,11 +268,15 @@ function TerminalSession({
   tRef.current = t;
 
   // In-terminal search state
+  const locale = useLocale();
+  const searchStatusId = useId();
+  const searchSelection = useRef(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [findBelow, setFindBelow] = useState(false);
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regex, setRegex] = useState(false);
-  const [matches, setMatches] = useState<{ index: number; count: number }>({ index: -1, count: 0 });
+  const [matches, setMatches] = useState<{ index: number; count: number; invalid?: boolean }>({ index: -1, count: 0 });
 
   const title = displayTerminalTitle(meta, t("tab.terminal"));
 
@@ -376,8 +381,10 @@ function TerminalSession({
 
   const closeSearch = useCallback(() => {
     setSearchOpen(false);
+    setFindBelow(false);
     setMatches({ index: -1, count: 0 });
     searchRef.current?.clearDecorations();
+    if (searchSelection.current) termRef.current?.clearSelection();
     if (!isVirtualKbRef.current) termRef.current?.focus();
   }, []);
 
@@ -432,19 +439,17 @@ function TerminalSession({
     (direction: "next" | "prev", incremental = false) => {
       const addon = searchRef.current;
       if (!addon) return;
-      if (!query) {
-        addon.clearDecorations();
-        setMatches({ index: -1, count: 0 });
-        return;
-      }
       const opts = {
         caseSensitive,
         regex,
         incremental,
         decorations: searchDecorations(appearance),
       };
-      if (direction === "prev") addon.findPrevious(query, opts);
-      else addon.findNext(query, opts);
+      const result = findTerminalMatch(addon, query, opts, direction);
+      if (result !== "searched") {
+        if (searchSelection.current) termRef.current?.clearSelection();
+        setMatches({ index: -1, count: 0, invalid: result === "invalid" });
+      }
     },
     [appearance, caseSensitive, query, regex],
   );
@@ -465,7 +470,7 @@ function TerminalSession({
     const initFontSize = Math.max(9, Math.min(28, Math.round(initTermPrefs.fontSize * initStageScale)));
     const term = new Terminal({
       allowProposedApi: true,
-      allowTransparency: true,
+      minimumContrastRatio: 4.5,
       disableStdin: true,
       scrollback: initTermPrefs.scrollback,
       fontFamily: resolveTerminalFontStack(initPrefs.typography) || TERMINAL_FONT_FAMILY,
@@ -486,7 +491,7 @@ function TerminalSession({
 
     const fit = new FitAddon();
     const unicode11 = new Unicode11Addon();
-    const search = new SearchAddon({ highlightLimit: 1000 });
+    const search = new SearchAddon({ highlightLimit: TERMINAL_HIGHLIGHT_LIMIT });
     const webLinks = new WebLinksAddon((_event, uri) => {
       openWebLink(api, uri, linkSource.current);
     });
@@ -500,27 +505,49 @@ function TerminalSession({
 
     const searchSub = search.onDidChangeResults((r) => {
       setMatches({ index: r.resultIndex, count: r.resultCount });
+      // Keep the active match readable without moving the grid. Leave the
+      // controls in place while stepping through matches away from the edges.
+      const selection = term.getSelectionPosition();
+      searchSelection.current = !!selection && r.resultCount > 0;
+      if (!selection || r.resultCount <= 0) return;
+      const row = selection.start.y - term.buffer.active.viewportY;
+      if (row < 5) setFindBelow(true);
+      else if (row >= term.rows - 5) setFindBelow(false);
     });
 
     term.open(el);
     term.textarea?.setAttribute("aria-label", api.t("term.input"));
 
     const webglToken = Symbol(`term-webgl:${localId}`);
-    webglTokenRef.current = webglToken;
-    const canUseWebgl = () => envRef.current.formFactor === "desktop" || envRef.current.runtime === "electron";
-    if (canUseWebgl() && !hiddenRef.current) {
+    let pixelScaleMatches = true;
+    let webgl: WebglAddon | null = null;
+    const syncRenderer = () => {
+      if (hiddenRef.current) {
+        markTerminalWebglHidden(webglToken);
+        return;
+      }
+      const desktop = envRef.current.formFactor === "desktop" || envRef.current.runtime === "electron";
+      // CSS zoom can clip the WebGL drawing buffer or leave a blank band.
+      // Disposing just the addon restores xterm's DOM renderer in place.
+      if (!desktop || getActiveCssZoom() !== 1 || !pixelScaleMatches) {
+        releaseTerminalWebgl(webglToken);
+        webgl = null;
+        return;
+      }
+      if (markTerminalWebglVisible(webglToken)) return;
       acquireTerminalWebgl(
         webglToken,
         () => {
           try {
             const addon = new WebglAddon();
             addon.onContextLoss(() => {
+              if (webgl !== addon) return;
               releaseTerminalWebgl(webglToken, false);
               addon.dispose();
-              if (webglRef.current === addon) webglRef.current = null;
+              webgl = null;
             });
             term.loadAddon(addon);
-            webglRef.current = addon;
+            webgl = addon;
             return addon;
           } catch {
             // Headless / non-WebGL environments gracefully stay on the DOM renderer.
@@ -528,10 +555,12 @@ function TerminalSession({
           }
         },
         () => {
-          webglRef.current = null;
+          webgl = null;
         },
       );
-    }
+    };
+    syncRendererRef.current = syncRenderer;
+    syncRenderer();
 
     if (el.clientWidth > 0 && el.clientHeight > 0) fit.fit();
 
@@ -644,7 +673,7 @@ function TerminalSession({
       scrollRaf = null;
       if (disposed) return;
       const buf = term.buffer.active;
-      setScrolledUp(buf.baseY > 0 && buf.viewportY < buf.baseY - 1);
+      setScrolledUp(buf.viewportY < buf.baseY);
     };
     const updateScrollState = () => {
       if (disposed || scrollRaf !== null) return;
@@ -656,9 +685,30 @@ function TerminalSession({
     };
     updateScrollStateRef.current = updateScrollState;
 
+    // A window resize has no pointer-up in the page. Keep the existing grid
+    // through the burst, just as for splitter drags and keyboard transitions.
+    let pendingFit = false;
+    let windowResizeTimer: ReturnType<typeof setTimeout> | undefined;
+    const isDeferringFit = () => {
+      const { phase } = getKeyboardState();
+      return (
+        hiddenRef.current ||
+        windowResizeTimer !== undefined ||
+        phase === "opening" ||
+        phase === "closing" ||
+        isShellResizing()
+      );
+    };
     const resize = (opts?: { claim?: boolean }) => {
-      if (disposed || !el.clientWidth || !el.clientHeight) return;
-      fit.fit();
+      if (disposed) return;
+      if (isDeferringFit() || !el.clientWidth || !el.clientHeight) {
+        pendingFit = true;
+        return;
+      }
+      pendingFit = false;
+      const keepMatch = searchSelection.current;
+      fitTerminalViewport(term, fit.proposeDimensions(), keepMatch);
+      if (keepMatch) searchSelection.current = term.hasSelection();
       updateScrollState();
       const { cols, rows } = term;
       const size = `${cols}:${rows}`;
@@ -761,11 +811,16 @@ function TerminalSession({
     });
     const selectionSub = term.onSelectionChange(() => {
       if (disposed) return;
+      searchSelection.current = false;
       const sel = term.hasSelection() ? term.getSelection() : "";
       const hasSel = sel.trim().length > 0;
       setHasSelection(hasSel);
       if (hasSel && api.ui.getState().prefs.terminal.copyOnSelect) {
-        void copyClientText(sel, api.platform);
+        // The addon's results event follows its selection change synchronously.
+        // Never overwrite the clipboard with a programmatic find highlight.
+        queueMicrotask(() => {
+          if (!disposed && !searchSelection.current) void copyClientText(sel, api.platform);
+        });
       }
     });
     const scrollSub = term.onScroll(updateScrollState);
@@ -781,19 +836,30 @@ function TerminalSession({
 
     // xterm reflows its scrollback and resizes the remote PTY. Fit once at the
     // settled size during keyboard motion or shell drag-resize, including a reversal with no final resize.
-    let pendingFit = false;
-    const isDeferringFit = () => {
-      if (hiddenRef.current) return true;
-      const { phase } = getKeyboardState();
-      return phase === "opening" || phase === "closing" || isShellResizing();
-    };
     const flushDeferredFit = () => {
       if (!pendingFit || isDeferringFit()) return;
       pendingFit = false;
       frameScheduler.schedule({ resize: true });
     };
-    const ro = new ResizeObserver(() => {
+    const onWindowResize = () => {
+      clearTimeout(windowResizeTimer);
+      windowResizeTimer = setTimeout(() => {
+        windowResizeTimer = undefined;
+        flushDeferredFit();
+      }, 80);
+    };
+    window.addEventListener("resize", onWindowResize);
+    const ro = new ResizeObserver(([entry]) => {
       if (hiddenRef.current) return;
+      const matches = terminalPixelScaleMatches(
+        entry?.contentBoxSize?.[0],
+        entry?.devicePixelContentBoxSize?.[0],
+        window.devicePixelRatio,
+      );
+      if (matches !== pixelScaleMatches) {
+        pixelScaleMatches = matches;
+        syncRenderer();
+      }
       pendingFit = isDeferringFit();
       if (!pendingFit) frameScheduler.schedule({ resize: true });
     });
@@ -805,6 +871,7 @@ function TerminalSession({
         atlasDirtyRef.current = true;
         return;
       }
+      syncRenderer();
       frameScheduler.schedule({ atlas: true, resize: true });
     };
     window.addEventListener("ramulus:zoom-change", onZoomChange);
@@ -827,6 +894,8 @@ function TerminalSession({
         replayGuardTimerRef.current = null;
       }
       if (scrollRaf !== null) cancelAnimationFrame(scrollRaf);
+      window.removeEventListener("resize", onWindowResize);
+      clearTimeout(windowResizeTimer);
       window.removeEventListener("ramulus:zoom-change", onZoomChange);
       frameScheduler.cancel();
       if (frameSchedulerRef.current === frameScheduler) frameSchedulerRef.current = null;
@@ -839,8 +908,7 @@ function TerminalSession({
       selectionSub.dispose();
       scrollSub.dispose();
       releaseTerminalWebgl(webglToken, true);
-      webglRef.current = null;
-      webglTokenRef.current = null;
+      syncRendererRef.current = null;
       term.dispose();
       termRef.current = null;
       searchRef.current = null;
@@ -875,41 +943,8 @@ function TerminalSession({
   useEffect(() => {
     const wasHidden = prevHiddenRef.current;
     prevHiddenRef.current = hidden;
-    const term = termRef.current;
-    const webglToken = webglTokenRef.current;
-    if (!term || !webglToken) return;
-    if (hidden) {
-      markTerminalWebglHidden(webglToken);
-      return;
-    }
-    const canUseWebgl = envRef.current.formFactor === "desktop" || envRef.current.runtime === "electron";
-    if (canUseWebgl) {
-      const stillWarm = markTerminalWebglVisible(webglToken);
-      if (!stillWarm && !webglRef.current) {
-        acquireTerminalWebgl(
-          webglToken,
-          () => {
-            try {
-              const addon = new WebglAddon();
-              addon.onContextLoss(() => {
-                releaseTerminalWebgl(webglToken, false);
-                addon.dispose();
-                if (webglRef.current === addon) webglRef.current = null;
-              });
-              term.loadAddon(addon);
-              webglRef.current = addon;
-              return addon;
-            } catch {
-              // Fallback to DOM renderer when WebGL is unavailable.
-              return null;
-            }
-          },
-          () => {
-            webglRef.current = null;
-          },
-        );
-      }
-    }
+    syncRendererRef.current?.();
+    if (hidden || !termRef.current) return;
     const needsFullRefresh = wasHidden || atlasDirtyRef.current;
     frameSchedulerRef.current?.schedule({
       atlas: atlasDirtyRef.current,
@@ -1026,19 +1061,16 @@ function TerminalSession({
     const pendingChunks: string[] = [];
     let pendingLen = 0;
     let pendingCursor: number | undefined;
-    let flushKind: "none" | "raf" | "timer" = "none";
-    let flushHandle: number | ReturnType<typeof setTimeout> | null = null;
+    let flushFrame: number | undefined;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
     let lastImmediateWriteAt = 0;
+    const isBackground = () => hiddenRef.current || document.hidden;
 
     const cancelPendingFlush = () => {
-      if (flushHandle === null) return;
-      if (flushKind === "raf" && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(flushHandle as number);
-      } else if (flushKind === "timer") {
-        clearTimeout(flushHandle as ReturnType<typeof setTimeout>);
-      }
-      flushKind = "none";
-      flushHandle = null;
+      if (flushFrame !== undefined) cancelAnimationFrame(flushFrame);
+      clearTimeout(flushTimer);
+      flushFrame = undefined;
+      flushTimer = undefined;
     };
 
     const commitToXterm = (data: string, cursor: number | undefined): Promise<void> | undefined => {
@@ -1066,7 +1098,7 @@ function TerminalSession({
             }
             if (!hiddenRef.current) updateScrollStateRef.current();
           }),
-        hiddenRef.current,
+        isBackground(),
       );
     };
 
@@ -1088,7 +1120,7 @@ function TerminalSession({
       backoffAttemptRef.current = 0;
       const now = performance.now();
       // Leading-edge write when quiet so keystroke echoes hit xterm with 0ms frame delay.
-      if (flushKind === "none" && pendingLen === 0 && !hiddenRef.current && now - lastImmediateWriteAt >= 12) {
+      if (pendingLen === 0 && !isBackground() && now - lastImmediateWriteAt >= 12) {
         lastImmediateWriteAt = now;
         return commitToXterm(data, cursor);
       }
@@ -1098,21 +1130,12 @@ function TerminalSession({
       if (pendingLen >= 65_536) {
         return flushPendingChunks();
       }
-      if (flushKind === "none") {
-        if (!hiddenRef.current && typeof requestAnimationFrame === "function") {
-          flushKind = "raf";
-          flushHandle = requestAnimationFrame(() => {
-            flushKind = "none";
-            flushHandle = null;
-            void flushPendingChunks();
-          });
-        } else {
-          flushKind = "timer";
-          flushHandle = setTimeout(() => {
-            flushKind = "none";
-            flushHandle = null;
-            void flushPendingChunks();
-          }, 32);
+      if (flushTimer === undefined) {
+        // The browser can suspend frames after scheduling one, even for the
+        // active tab. Keep parsing and returning PTY credits while occluded.
+        flushTimer = setTimeout(flushPendingChunks, 32);
+        if (!isBackground() && typeof requestAnimationFrame === "function") {
+          flushFrame = requestAnimationFrame(flushPendingChunks);
         }
       }
       return undefined;
@@ -1349,13 +1372,9 @@ function TerminalSession({
   });
 
   return (
-    <div
-      className="term-shell"
-      data-select-mode={touchSelectMode ? "true" : undefined}
-      data-has-kb-bar={showAccessoryBar ? "true" : undefined}
-    >
+    <div className="term-shell" data-select-mode={touchSelectMode ? "true" : undefined}>
       {searchOpen ? (
-        <search className="term-find" aria-label={t("term.search")}>
+        <search className="term-find" data-below={findBelow || undefined} aria-label={t("term.search")}>
           <Icon name="search" cls="xs" />
           <input
             ref={searchInput}
@@ -1363,8 +1382,11 @@ function TerminalSession({
             value={query}
             placeholder={t("term.searchPlaceholder")}
             aria-label={t("term.searchPlaceholder")}
+            aria-invalid={matches.invalid || undefined}
+            aria-describedby={query ? searchStatusId : undefined}
             onChange={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "Escape") {
                 e.preventDefault();
                 closeSearch();
@@ -1375,65 +1397,71 @@ function TerminalSession({
             }}
           />
           {query ? (
-            <span className={`term-find-count num${matches.count === 0 ? " none" : ""}`} aria-live="polite">
-              {matches.count > 0
-                ? t("term.searchCount", { current: matches.index + 1, total: matches.count })
-                : t("term.searchNoMatch")}
+            <span
+              id={searchStatusId}
+              className={`term-find-count num${matches.count === 0 ? " none" : ""}`}
+              aria-live="polite"
+            >
+              {matches.invalid
+                ? t("term.searchInvalidRegex")
+                : terminalMatchLabel(t, locale, matches.index, matches.count)}
             </span>
           ) : null}
-          <button
-            type="button"
-            className="term-find-opt"
-            aria-pressed={caseSensitive}
-            data-tip={t("term.searchCase")}
-            aria-label={t("term.searchCase")}
-            onClick={() => setCaseSensitive((v) => !v)}
-          >
-            Aa
-          </button>
-          <button
-            type="button"
-            className="term-find-opt"
-            aria-pressed={regex}
-            data-tip={t("term.searchRegex")}
-            aria-label={t("term.searchRegex")}
-            onClick={() => setRegex((v) => !v)}
-          >
-            .*
-          </button>
-          <span className="term-find-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className="ibtn sm"
-            data-tip={t("term.searchPrev")}
-            aria-label={t("term.searchPrev")}
-            disabled={!query}
-            onClick={() => runSearch("prev")}
-          >
-            <Icon name="up" cls="xs" />
-          </button>
-          <button
-            type="button"
-            className="ibtn sm"
-            data-tip={t("term.searchNext")}
-            aria-label={t("term.searchNext")}
-            disabled={!query}
-            onClick={() => runSearch("next")}
-          >
-            <Icon name="down" cls="xs" />
-          </button>
-          <button
-            type="button"
-            className="ibtn sm"
-            data-tip={t("common.close")}
-            aria-label={t("common.close")}
-            onClick={closeSearch}
-          >
-            <Icon name="x" cls="xs" />
-          </button>
+          <div className="term-find-actions">
+            <button
+              type="button"
+              className="term-find-opt"
+              aria-pressed={caseSensitive}
+              data-tip={t("term.searchCase")}
+              aria-label={t("term.searchCase")}
+              onClick={() => setCaseSensitive((v) => !v)}
+            >
+              Aa
+            </button>
+            <button
+              type="button"
+              className="term-find-opt"
+              aria-pressed={regex}
+              data-tip={t("term.searchRegex")}
+              aria-label={t("term.searchRegex")}
+              onClick={() => setRegex((v) => !v)}
+            >
+              .*
+            </button>
+            <span className="term-find-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="ibtn sm"
+              data-tip={t("term.searchPrev")}
+              aria-label={t("term.searchPrev")}
+              disabled={!query || matches.invalid}
+              onClick={() => runSearch("prev")}
+            >
+              <Icon name="up" cls="xs" />
+            </button>
+            <button
+              type="button"
+              className="ibtn sm"
+              data-tip={t("term.searchNext")}
+              aria-label={t("term.searchNext")}
+              disabled={!query || matches.invalid}
+              onClick={() => runSearch("next")}
+            >
+              <Icon name="down" cls="xs" />
+            </button>
+            <button
+              type="button"
+              className="ibtn sm"
+              data-tip={t("common.close")}
+              aria-label={t("common.close")}
+              onClick={closeSearch}
+            >
+              <Icon name="x" cls="xs" />
+            </button>
+          </div>
         </search>
       ) : hasSelection ? (
-        <div className="term-tools" role="toolbar" aria-label={t("term.actions")}>
+        <div className="term-tools term-split-bar" role="toolbar" aria-label={t("term.actions")}>
           <button
             type="button"
             className="btn xs ghost"

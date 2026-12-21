@@ -2185,6 +2185,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "term.searchNext": "下一個符合項目",
   "term.searchCase": "區分大小寫",
   "term.searchRegex": "正規表示式",
+  "term.searchInvalidRegex": "正規表示式錯誤",
   "term.searchNoMatch": "無符合項目",
   "term.searchCount": "{current} / {total}",
   "term.copy": "複製",

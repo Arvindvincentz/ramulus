@@ -2237,6 +2237,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "term.searchNext": "Próxima correspondência",
   "term.searchCase": "Diferenciar maiúsculas e minúsculas",
   "term.searchRegex": "Expressão regular",
+  "term.searchInvalidRegex": "Regex inválida",
   "term.searchNoMatch": "Nenhuma correspondência",
   "term.searchCount": "{current} / {total}",
   "term.copy": "Copiar",
