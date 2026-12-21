@@ -757,6 +757,8 @@ interface BrowserData {
   profiles: BrowserProfile[];
   activeProfileId: string;
   libraries: Record<string, BrowserLibrary>;
+  /** Shared by local Desktop windows, independent of profile and portable settings. */
+  loginGuideDismissed: boolean;
   settings: BrowserSettings;
 }
 
@@ -823,6 +825,7 @@ function defaultBrowserData(): BrowserData {
     profiles: [{ id: "default", name: "Default" }],
     activeProfileId: "default",
     libraries: {},
+    loginGuideDismissed: false,
     settings: defaultBrowserSettings(),
   };
 }
@@ -1976,6 +1979,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
     profiles: safeProfiles,
     activeProfileId,
     libraries: restoreBrowserLibraries(rawBrowserData),
+    loginGuideDismissed: rawBrowserData?.loginGuideDismissed === true,
     settings: sanitizeBrowserSettings(rawBrowserData?.settings),
   };
   const rawBrowsers = p.browsers && typeof p.browsers === "object" ? p.browsers : {};

@@ -42,7 +42,7 @@ import {
 import { BrowserFindBar } from "./browser/BrowserFindBar.tsx";
 import { BrowserMenu } from "./browser/BrowserMenu.tsx";
 import { BrowserRemoteCanvas } from "./browser/BrowserRemoteCanvas.tsx";
-import { BrowserStartPage } from "./browser/BrowserStartPage.tsx";
+import { BrowserStartPage, type BrowserStartPageProps } from "./browser/BrowserStartPage.tsx";
 import { BrowserSurface } from "./browser/BrowserSurface.tsx";
 import { BrowserToolbar } from "./browser/BrowserToolbar.tsx";
 import {
@@ -91,23 +91,16 @@ const EMPTY_SERVERS: BrowserDiscoveredServer[] = [];
 const LOCAL_URL_ECHO_TTL_MS = 30_000;
 const LOCAL_URL_ECHO_MAX_ENTRIES = 32;
 
-const ConnectedBrowserStartPage = memo(function ConnectedBrowserStartPage(p: {
-  profileId: string;
-  workspaceName: string | null;
-  servers: BrowserDiscoveredServer[];
-  discoverEnabled: boolean;
-  discovering: boolean;
-  onRefreshServers: () => void;
-  onOpenUrl: (url: string) => void;
-  onDismissSuggested: (url: string) => void;
-  onOpenImport: () => void;
-}) {
+const ConnectedBrowserStartPage = memo(function ConnectedBrowserStartPage(
+  p: Omit<BrowserStartPageProps, "suggested"> & { profileId: string },
+) {
   const { history, bookmarks, dismissedSuggested } = useUi((s) => browserLibrary(s.browserData, p.profileId));
+  const dismissed = useUi((s) => s.browserData.loginGuideDismissed);
   const suggested = useMemo(
     () => buildSuggestedSites(history, bookmarks, dismissedSuggested, 8),
     [history, bookmarks, dismissedSuggested],
   );
-  return <BrowserStartPage {...p} suggested={suggested} />;
+  return <BrowserStartPage {...p} suggested={suggested} showLoginGuide={p.showLoginGuide && !dismissed} />;
 });
 
 export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string; hidden?: boolean; paneId?: string }) {
@@ -1505,16 +1498,24 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     el.style.setProperty("--wbb-dt-basis", `${Math.round(devToolsRatio * 1000) / 10}%`);
   }, [devToolsRatio, hasPage]);
 
+  const dismissLoginGuide = useCallback(() => {
+    if (api.ui.getState().browserData.loginGuideDismissed) return;
+    api.ui.getState().set((s) => ({
+      browserData: { ...s.browserData, loginGuideDismissed: true },
+    }));
+  }, [api.ui]);
+
   const openImportDialog = useCallback(
     (initialTab: "browser" | "cookies" | "bookmarks" = "browser") => {
       openBrowserImportDialog(api, tab.profileId, initialTab, {
         currentUrl: tab.url || null,
         onCookiesImported: () => {
+          dismissLoginGuide();
           if (tab.url) surfaceRef.current?.reload(false);
         },
       });
     },
-    [api, tab.profileId, tab.url],
+    [api, dismissLoginGuide, tab.profileId, tab.url],
   );
 
   const toggleDevTools = useCallback(() => {
@@ -1904,8 +1905,6 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     [api.ui, tab.profileId],
   );
 
-  const handleOpenImport = useCallback(() => openImportDialog("browser"), [openImportDialog]);
-
   const [downloads, setDownloads] = useState(0);
   useEffect(() => {
     setDownloads(0);
@@ -2193,7 +2192,9 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
             onRefreshServers={refreshServers}
             onOpenUrl={handleNavigateUrl}
             onDismissSuggested={handleDismissSuggested}
-            onOpenImport={handleOpenImport}
+            showLoginGuide={Boolean(nativeDesktop && adapter?.detectLocalBrowsers && adapter.importFromLocalBrowser)}
+            onDismissLoginGuide={dismissLoginGuide}
+            onOpenImport={openImportDialog}
           />
         ) : (
           <div
