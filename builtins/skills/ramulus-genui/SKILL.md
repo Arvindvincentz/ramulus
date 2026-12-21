@@ -25,7 +25,7 @@ Prefer one card/reply and concise complementary prose. **Visual media:** prefer 
    ```genui title="Latency" summary="US 42ms, EU 68ms" kind=chart libs=chart
    <div class="rm-card rm-stack">
      <div class="rm-between"><div class="rm-title">Latency</div><span class="rm-badge is-ok">P95 ms</span></div>
-     <canvas id="c" height="190"></canvas>
+     <div style="position:relative;height:190px"><canvas id="c"></canvas></div>
    </div>
    <script>window.ramulus.chart("c",{type:"bar",data:{labels:["US","EU"],datasets:[{label:"P95 ms",data:[42,68]}]}});</script>
    ```
