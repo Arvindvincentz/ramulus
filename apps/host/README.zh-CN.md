@@ -92,7 +92,7 @@ pnpm host
 
 新 Host 启动时中继保持关闭。用户在手机配对或账号设置时确认允许跨网络访问后，Host 才会向官方中继注册。Host 在注册前和保存凭据前都会检查已存的选择。用户已关闭中继、旧设置缺少选择标记、已有自建地址或环境变量接管时，均不会自动开通。可在「远程访问」修改选择。
 
-如需启用 Relay，可将 Host 指向无状态自动签发的 [Relay 服务](../relay/README.zh-CN.md)（通过 `POST /api/host/remote-access/relay/provision`、「设置 › Host」或 `ramulus host relay --provision`），或通过 `RAMULUS_RELAY_URL`、`RAMULUS_RELAY_REGISTRATION_TOKEN` 与 `RAMULUS_RELAY_ACCESS_TOKEN` 注入静态凭据。启用 Relay 的邀请会包含公开 Noise 身份与该路由的访问令牌；当 Relay 同时托管 `@ramulus/web` 时，邀请可分享为通用 `https://<relay>/invite#<payload>` 二维码链接，供零安装手机浏览器与原生移动端应用直接接入。注册令牌仅保留在 Host 本机；请确保各令牌私密且互不复用。
+如需启用 Relay，可将 Host 指向无状态自动签发的 [Relay 服务](../relay/README.zh-CN.md)（通过 `POST /api/host/remote-access/relay/provision`、「设置 › Host」或 `ramulus host relay --provision`），或通过 `RAMULUS_RELAY_URL`、`RAMULUS_RELAY_REGISTRATION_TOKEN` 与 `RAMULUS_RELAY_ACCESS_TOKEN` 注入静态凭据。自托管区域试点可以在多个 Relay 实例共享同一组凭据时，通过逗号分隔的 `RAMULUS_RELAY_ADDITIONAL_URLS` 增加 Relay origin。启用 Relay 的邀请会包含公开 Noise 身份与每条路由的访问令牌；当 Relay 同时托管 `@ramulus/web` 时，邀请可分享为通用 `https://<relay>/invite#<payload>` 二维码链接，供零安装手机浏览器与原生移动端应用直接接入。注册令牌仅保留在 Host 本机；请确保各令牌私密且互不复用。
 
 本机操作者创建邀请时选择三档访问范围之一：`full`（完整 Host 与文件系统权限）、`all_workspaces`（当前及未来所有工作区）或 `selected_workspaces`（显式指定 Workspace ID）。接收设备在注册前可先核查访问范围。邀请有效期为 10 分钟，注册成功即消耗；精确重试恢复注册会返回同一授权。设备授权有效期为 30 天。停止、应答、运行、终端、配置与注册权限均独立可选；`register` 必须搭配 `full` 访问范围。终端与原生 Agent 均在 Host 当前用户账号下运行，请仅向受信任设备授予对应执行权限。
 

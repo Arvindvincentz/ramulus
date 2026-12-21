@@ -757,6 +757,7 @@ export class RemoteAccessService {
       tailscaleOrigin: Boolean(this.env.RAMULUS_TAILSCALE_ORIGIN?.trim()),
       relay: Boolean(
         this.env.RAMULUS_RELAY_URL?.trim() ||
+          this.env.RAMULUS_RELAY_ADDITIONAL_URLS?.trim() ||
           this.env.RAMULUS_RELAY_REGISTRATION_TOKEN?.trim() ||
           this.env.RAMULUS_RELAY_ACCESS_TOKEN?.trim(),
       ),

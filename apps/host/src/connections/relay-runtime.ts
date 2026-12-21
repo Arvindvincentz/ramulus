@@ -86,6 +86,14 @@ export async function startConfiguredRelay(
   fetch: (request: Request, peer?: RelayPeer) => Response | Promise<Response>,
 ) {
   const envUrl = env.RAMULUS_RELAY_URL?.trim();
+  const additionalRelayUrls = [
+    ...new Set(
+      (env.RAMULUS_RELAY_ADDITIONAL_URLS ?? "")
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ),
+  ];
   const envRegistration = env.RAMULUS_RELAY_REGISTRATION_TOKEN?.trim();
   const envAccess = env.RAMULUS_RELAY_ACCESS_TOKEN?.trim();
 
@@ -124,6 +132,17 @@ export async function startConfiguredRelay(
     accessToken,
   });
   if (route.kind !== "relay") throw new Error("Expected a Relay route");
+  const additionalRoutes = additionalRelayUrls.map((origin) => {
+    const extra = HostRoute.parse({
+      kind: "relay",
+      origin,
+      hostPublicKey: route.hostPublicKey,
+      accessToken,
+    });
+    if (extra.kind !== "relay") throw new Error("Expected a Relay route");
+    return extra;
+  });
+  const relayRoutes = [route, ...additionalRoutes.filter((candidate) => candidate.origin !== route.origin)];
   let disposed = false;
   const infoAbort = new AbortController();
   let discoveredWebAppUrl: string | null = env.RAMULUS_RELAY_WEB_APP_URL?.trim() || null;
@@ -142,7 +161,7 @@ export async function startConfiguredRelay(
   // + 4-tier pre-encryption priority scheduling + zero-UDS-copy media streaming into `ramulus-computer`,
   // while routing loopback traffic through an ephemeral `relayApp`-backed HTTP bridge so Relay auth,
   // compression, NAT traversal (`directOffer`/`directIce`), and verified `relayPeer` context remain intact!
-  if (isRustRelayMuxEnabled(host, env) && host.config.port > 0) {
+  if (isRustRelayMuxEnabled(host, env) && host.config.port > 0 && relayRoutes.length === 1) {
     const ipc = host.computer.ipc;
     const relayBridge = createServer((req: IncomingMessage, res: ServerResponse) => {
       const method = req.method ?? "GET";
@@ -343,7 +362,8 @@ export async function startConfiguredRelay(
         ]);
       },
     };
-    host.setRelayRoute(route);
+    if (host.setRelayRoutes) host.setRelayRoutes(relayRoutes);
+    else host.setRelayRoute(route);
     return rustConnector;
   }
 
@@ -416,6 +436,18 @@ export async function startConfiguredRelay(
       return { status: res.status, ...(body !== undefined ? { body } : {}) };
     },
   });
+  const secondaryConnectors = relayRoutes.slice(1).map((secondaryRoute) =>
+    startRelayHost({
+      relayUrl: secondaryRoute.origin,
+      hostId: host.hostId,
+      registrationToken,
+      privateKey,
+      fetch: direct.fetch,
+      publicHooks: [],
+      getEntitlementsJwt: () => host.cloudAccount?.getEntitlementsJwt() ?? null,
+    }),
+  );
+  const allConnectors = [connector, ...secondaryConnectors];
   connector.syncPublicHooks(listHooks());
   const unsub = host.repo.subscribe((ev) => {
     if (
@@ -429,28 +461,35 @@ export async function startConfiguredRelay(
   const origClose = connector.close.bind(connector);
   const wrappedConnector = {
     get connected() {
-      return connector.connected;
+      return allConnectors.some((candidate) => candidate.connected);
     },
     get state() {
-      return connector.state;
+      return connector.connected
+        ? connector.state
+        : allConnectors.some((candidate) => candidate.state === "connecting")
+          ? "connecting"
+          : connector.state;
     },
     get lastError() {
-      return connector.lastError;
+      return connector.lastError ?? secondaryConnectors.find((candidate) => candidate.lastError)?.lastError ?? null;
     },
     route,
     syncPublicHooks(hooks: Parameters<typeof connector.syncPublicHooks>[0]) {
       connector.syncPublicHooks(hooks);
     },
     probeNow(timeoutMs = 3_000) {
-      return connector.probeNow(timeoutMs);
+      return Promise.all(allConnectors.map((candidate) => candidate.probeNow(timeoutMs))).then((results) =>
+        results.some(Boolean),
+      );
     },
     async close() {
       disposed = true;
       infoAbort.abort();
       unsub();
-      await Promise.all([origClose(), direct.close()]);
+      await Promise.all([origClose(), ...secondaryConnectors.map((candidate) => candidate.close()), direct.close()]);
     },
   };
-  host.setRelayRoute(route);
+  if (host.setRelayRoutes) host.setRelayRoutes(relayRoutes);
+  else host.setRelayRoute(route);
   return wrappedConnector;
 }

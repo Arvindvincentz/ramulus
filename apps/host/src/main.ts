@@ -549,6 +549,7 @@ let relaySyncChain: Promise<void> = Promise.resolve();
 function desiredRelayConfigKey(): { key: string | null; hasAnyEnv: boolean } {
   const hasAnyEnv = Boolean(
     env.RAMULUS_RELAY_URL?.trim() ||
+      env.RAMULUS_RELAY_ADDITIONAL_URLS?.trim() ||
       env.RAMULUS_RELAY_REGISTRATION_TOKEN?.trim() ||
       env.RAMULUS_RELAY_ACCESS_TOKEN?.trim(),
   );
@@ -556,7 +557,11 @@ function desiredRelayConfigKey(): { key: string | null; hasAnyEnv: boolean } {
   if (!cfg) return { key: null, hasAnyEnv };
   const entitlementsJwt = host.cloudAccount?.getEntitlementsJwt()?.trim() ?? "";
   const entHash = entitlementsJwt ? createHash("sha256").update(entitlementsJwt).digest("base64url").slice(0, 16) : "";
-  return { key: `${cfg.relayUrl}\0${cfg.registrationToken}\0${cfg.accessToken}\0${entHash}`, hasAnyEnv };
+  const relaySuffix = env.RAMULUS_RELAY_ADDITIONAL_URLS?.trim() ?? "";
+  return {
+    key: `${cfg.relayUrl}\0${relaySuffix}\0${cfg.registrationToken}\0${cfg.accessToken}\0${entHash}`,
+    hasAnyEnv,
+  };
 }
 
 function syncRelayRuntime(): Promise<void> {
