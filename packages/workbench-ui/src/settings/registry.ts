@@ -2000,7 +2000,6 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
     label: "set.desktop.updates",
     anchor: "set.desktop.updates",
     scope: "device",
-    platforms: ["desktop", "web"],
     keywords: [
       "update",
       "updates",

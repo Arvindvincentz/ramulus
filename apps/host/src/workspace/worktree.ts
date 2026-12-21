@@ -223,6 +223,7 @@ export interface FastGitWorktreeEntry {
 
 export interface FastGitWorktreesScanResult {
   entries: FastGitWorktreeEntry[];
+  registeredPaths: string[] | null;
   prunableCount: number;
   initializingCount: number;
   dirFingerprint: string | null;
@@ -290,7 +291,7 @@ export function readGitWorktreesFast(
   try {
     canonicalCommonDir = realpathSync(gitCommonDir);
   } catch {
-    return { entries: [], prunableCount: 0, initializingCount: 0, dirFingerprint: null };
+    return { entries: [], registeredPaths: null, prunableCount: 0, initializingCount: 0, dirFingerprint: null };
   }
 
   // 1. Primary checkout (only when non-bare `.git` directory exists).
@@ -320,19 +321,23 @@ export function readGitWorktreesFast(
   // 2. Linked worktrees indexed inside `<gitCommonDir>/worktrees/<adminName>/`.
   const worktreesDir = join(canonicalCommonDir, "worktrees");
   const dirFingerprint = readWorktreesDirFingerprint(canonicalCommonDir);
-  if (!dirFingerprint) {
-    return { entries, prunableCount, initializingCount, dirFingerprint: null };
-  }
-
+  // A checkout can be missing on disk but still registered (including locked or
+  // prunable entries). Only a complete inventory can prove an external removal.
+  let registeredPaths: string[] | null = [];
   let dirEntries: import("node:fs").Dirent[];
   try {
     dirEntries = readdirSync(worktreesDir, { withFileTypes: true });
-  } catch {
-    return { entries, prunableCount, initializingCount, dirFingerprint };
+  } catch (err) {
+    // Git removes the admin directory along with the last linked worktree.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT" || dirFingerprint !== null) registeredPaths = null;
+    return { entries, registeredPaths, prunableCount, initializingCount, dirFingerprint };
   }
 
   for (const dirent of dirEntries) {
-    if (entries.length >= maxEntries) break;
+    if (entries.length >= maxEntries) {
+      registeredPaths = null;
+      break;
+    }
     if (!dirent.isDirectory()) continue;
     const adminDir = join(worktreesDir, dirent.name);
     const lockedPath = join(adminDir, "locked");
@@ -343,6 +348,7 @@ export function readGitWorktreesFast(
         const lockReason = readFileSync(lockedPath, "utf8").slice(0, 64).trim().toLowerCase();
         if (lockReason.startsWith("initializing")) {
           initializingCount += 1;
+          registeredPaths = null;
           continue;
         }
       }
@@ -358,16 +364,18 @@ export function readGitWorktreesFast(
       gitdirMtime = Number.isFinite(st.mtimeMs) ? Math.round(st.mtimeMs) : null;
       rawGitdir = readFileSync(gitdirFile, "utf8").trim();
     } catch {
+      registeredPaths = null;
       prunableCount += 1;
       continue;
     }
-    if (!rawGitdir) {
+    if (!rawGitdir || basename(rawGitdir) !== ".git") {
+      registeredPaths = null;
       prunableCount += 1;
       continue;
     }
 
-    const resolvedDotGit = resolve(adminDir, rawGitdir);
-    const rawWorktreePath = basename(resolvedDotGit) === ".git" ? dirname(resolvedDotGit) : dirname(resolvedDotGit);
+    const rawWorktreePath = dirname(resolve(adminDir, rawGitdir));
+    registeredPaths?.push(rawWorktreePath);
     let canonicalWtPath = "";
     try {
       canonicalWtPath = realpathSync(rawWorktreePath);
@@ -394,7 +402,10 @@ export function readGitWorktreesFast(
     });
   }
 
-  return { entries, prunableCount, initializingCount, dirFingerprint };
+  if (registeredPaths && (!dirFingerprint || readWorktreesDirFingerprint(canonicalCommonDir) !== dirFingerprint)) {
+    registeredPaths = null;
+  }
+  return { entries, registeredPaths, prunableCount, initializingCount, dirFingerprint };
 }
 
 export async function listWorktreesPorcelain(

@@ -28,7 +28,12 @@ import {
 import { type DesktopUpdateStatus, isRemoteOnlyPlatform } from "../platform.ts";
 import { useFormTier, useSettingsClosing, useShell } from "../shell/context.ts";
 import { useDeviceEnvironment } from "../shell/environment.ts";
-import { hasWebUpdateAttention, useWebUpdate } from "../shell/UpdateNotice.tsx";
+import {
+  hasMobileUpdateAttention,
+  hasWebUpdateAttention,
+  useMobileUpdate,
+  useWebUpdate,
+} from "../shell/UpdateNotice.tsx";
 import { useUi } from "../state/ui-store.ts";
 import { ErrorBoundary } from "../ui/errors.tsx";
 import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
@@ -101,7 +106,8 @@ export function Settings() {
   );
   const [desktopUpdate, setDesktopUpdate] = useState(false);
   const webUpdate = useWebUpdate();
-  const updateAttention = desktopUpdate || hasWebUpdateAttention(webUpdate);
+  const mobileUpdate = useMobileUpdate();
+  const updateAttention = desktopUpdate || hasWebUpdateAttention(webUpdate) || hasMobileUpdateAttention(mobileUpdate);
 
   useEffect(() => {
     void preloadSettingsCss();
@@ -725,7 +731,8 @@ export function Settings() {
                   updateAttention && <i className="set-nav-dot" role="img" aria-label={t("updater.ready")} />
                 ) : (
                   <span className={`set-nav-ver num${updateAttention ? " has-update" : ""}`}>
-                    {updateAttention ? <i className="set-nav-dot" aria-hidden="true" /> : null}v{appVersion}
+                    {updateAttention ? <i className="set-nav-dot" aria-hidden="true" /> : null}v
+                    {mobileUpdate?.currentVersion || appVersion}
                   </span>
                 )}
               </button>
@@ -823,7 +830,7 @@ export function Settings() {
                                   ) : item.id === "about" ? (
                                     <span className={`set-nav-ver num${updateAttention ? " has-update" : ""}`}>
                                       {updateAttention ? <i className="set-nav-dot" aria-hidden="true" /> : null}v
-                                      {appVersion}
+                                      {mobileUpdate?.currentVersion || appVersion}
                                     </span>
                                   ) : null}
                                 </b>

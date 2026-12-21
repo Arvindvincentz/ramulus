@@ -397,6 +397,59 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
+  it("settles an Agent swipe from release, ignores interrupted finishes and commits the Hub immediately", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { treeCacheKey: null });
+    try {
+      setViewport(390, 844);
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const app = document.querySelector<HTMLElement>(".app")!;
+      await waitFor(() => expect(app.querySelector(".mob-agent-main")).toBeTruthy());
+      fireEvent.click(app.querySelector(".mob-agent-main")!);
+      const stage = app.querySelector<HTMLElement>(".stage")!;
+      await waitFor(() => expect(stage.querySelector("[data-shell-swipe=reading]")).toBeTruthy());
+      const reading = stage.querySelector("[data-shell-swipe=reading]")!;
+      const finger = (clientX: number) => ({ identifier: 31, clientX, clientY: 240 });
+      const swipe = (dx: number) => {
+        fireEvent.touchStart(reading, { touches: [finger(80)] });
+        fireEvent.touchMove(reading, { touches: [finger(80 + dx)], changedTouches: [finger(80 + dx)] });
+        expect(app.querySelector(".mob-hub[inert]")).toBeTruthy();
+        fireEvent.touchEnd(reading, { touches: [], changedTouches: [finger(80 + dx)] });
+      };
+      const finishes: Array<() => void> = [];
+      stage.getAnimations = () => [
+        {
+          transitionProperty: "translate",
+          finished: new Promise<void>((resolve) => finishes.push(resolve)),
+          cancel: vi.fn(),
+        } as unknown as Animation,
+      ];
+
+      swipe(38);
+      expect(app.dataset.mobileView).toBe("detail");
+      expect(app.dataset.swipeSettle).toBe("return");
+      expect(app.style.getPropertyValue("--swipe-back-x")).toBe("0px");
+      swipe(180);
+      expect(app.dataset.mobileView).toBe("hub");
+      expect(app.dataset.swipeSettle).toBe("commit");
+      expect(app.style.getPropertyValue("--swipe-back-x")).toBe("390px");
+      await act(async () => finishes[0]!());
+      expect(app.dataset.swipeSettle).toBe("commit");
+      await act(async () => finishes[1]!());
+      expect(app.dataset.swipeSettle).toBeUndefined();
+      expect(app.classList.contains("is-swiping-back")).toBe(false);
+      expect(app.style.getPropertyValue("--swipe-back-x")).toBe("");
+      expect(app.querySelector(".mob-swipe-shadow")).toBeNull();
+      expect(app.querySelector(".mob-hub:not([inert])")).toBeTruthy();
+    } finally {
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("renders mobile-native Hub, Detail stack, Bottom Nav, Bottom Inspector Sheet, Open-Tabs Sheet and 1-tap Settings", async () => {
     // The destination shell and the nested Talk and Sanctuary views load independently.
     await preloadCompanionSurfaces();

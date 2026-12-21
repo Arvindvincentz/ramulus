@@ -1,14 +1,16 @@
 import { createHostStore } from "@ramulus/client";
 import { createI18n } from "@ramulus/i18n";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { createFixtureClient } from "../../fixtures/index.ts";
 import { HostProvider } from "../../host.tsx";
 import { I18nProvider } from "../../i18n.tsx";
+import { webPlatform } from "../../platform.ts";
 import type { ShellApi } from "../../shell/api.ts";
 import { ShellContext } from "../../shell/context.ts";
 import { createUiStore, UiContext } from "../../state/ui-store.ts";
 import { OverlayProvider, useOverlays } from "../../ui/overlays.tsx";
+import { LibraryPage } from "../LibraryViews.tsx";
 import { ComposioLoginWizard } from "./ConnectorsPanel.tsx";
 import { MarketView } from "./MarketView.tsx";
 
@@ -158,3 +160,99 @@ it("connects a Library gateway to the selected workspace Agent without adding Co
     client.dispose();
   }
 });
+
+it("continues Discover searches in Market and reveals the installed row in the original scope", async () => {
+  const client = createFixtureClient({ script: false, latencyMs: 0 });
+  const skills = vi.spyOn(client, "librarySkillsMarket");
+  const mcp = vi.spyOn(client, "libraryMcpMarketPage");
+  const install = vi.spyOn(client, "librarySkillsInstall");
+  const store = createHostStore(client, { treeCacheKey: null });
+  const ui = createUiStore(null);
+  const section = (id: string) => act(() => ui.getState().set((s) => ({ filter: { ...s.filter, "library:sec": id } })));
+  ui.getState().set((s) => ({
+    filter: { ...s.filter, "library:scope": "w-main", "library:agentFilter": "codex" },
+  }));
+  function Inner() {
+    const api = { ui, host: store, platform: webPlatform(), overlays: useOverlays() } as unknown as ShellApi;
+    return (
+      <ShellContext.Provider value={api}>
+        <LibraryPage />
+      </ShellContext.Provider>
+    );
+  }
+  try {
+    store.start();
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    render(
+      <I18nProvider i18n={createI18n("en")}>
+        <HostProvider store={store}>
+          <UiContext.Provider value={ui}>
+            <OverlayProvider>
+              <Inner />
+            </OverlayProvider>
+          </UiContext.Provider>
+        </HostProvider>
+      </I18nProvider>,
+    );
+    const discover = () => within(screen.getByRole("region", { name: "Discover" }));
+    expect(skills).not.toHaveBeenCalled();
+    fireEvent.click(discover().getByRole("button", { name: "Discover" }));
+    const input = discover().getByRole("searchbox");
+    await discover().findByText("find-skills");
+    fireEvent.change(input, { target: { value: "  frontend  " } });
+    await waitFor(() =>
+      expect(skills).toHaveBeenCalledWith("frontend", expect.anything(), { tab: "popular", page: 0 }),
+    );
+    await waitFor(() => expect(discover().queryByText("find-skills")).toBeNull());
+    await discover().findByText("frontend-design");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(ui.getState().filter["library:sec"]).not.toBe("market");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ui.getState().filter).toMatchObject({
+      "library:sec": "market",
+      "library:marketKind": "skills",
+      "library:scope": "w-main",
+      "library:agentFilter": "codex",
+    });
+    expect(Object.values(ui.getState().filter)).not.toContain("frontend");
+    expect((screen.getByRole("searchbox", { name: /skills.sh/ }) as HTMLInputElement).value).toBe("frontend");
+    fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+    const installed = await screen.findByRole("button", { name: "In Library" });
+    expect(skills.mock.calls.filter(([q]) => q === "frontend")).toHaveLength(1);
+    expect(install.mock.calls[0]?.[0].targets).toEqual([{ workspaceId: "w-main", executor: "codex", mode: "enable" }]);
+    fireEvent.click(installed);
+    const entry = store.getState().library.find((e) => e.resource.name === "frontend-design");
+    expect(entry).toBeDefined();
+    await waitFor(() =>
+      expect(document.activeElement?.closest("[data-library-entry]")?.getAttribute("data-library-entry")).toBe(
+        entry?.id,
+      ),
+    );
+    expect(ui.getState().filter["library:revealEntry"]).toBeUndefined();
+
+    const manage = await discover().findByRole("button", { name: /Manage in Library · frontend-design/ });
+    expect(manage.textContent).toContain("In Library");
+    const search = discover().getByRole("searchbox") as HTMLInputElement;
+    expect(search.value).toBe("  frontend  ");
+    fireEvent.click(discover().getByRole("button", { name: "Clear filter" }));
+    expect(search.value).toBe("");
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search, { target: { value: "/local/private folder" } });
+    expect(discover().getByRole("button", { name: "From Git / Folder" })).toBeTruthy();
+    fireEvent.click(discover().getByRole("button", { name: "Open Market" }));
+    expect((screen.getByRole("searchbox", { name: /skills.sh/ }) as HTMLInputElement).value).toBe(
+      "/local/private folder",
+    );
+    expect(skills.mock.calls.some(([q]) => q?.includes("private"))).toBe(false);
+
+    section("mcp");
+    expect(mcp).not.toHaveBeenCalled();
+    fireEvent.click(discover().getByRole("button", { name: "Open Market" }));
+    expect(ui.getState().filter["library:marketKind"]).toBe("mcp");
+    await waitFor(() => expect(mcp).toHaveBeenCalledWith("", expect.anything(), { view: "popular" }));
+  } finally {
+    cleanup();
+    store.stop();
+    client.dispose();
+  }
+}, 20000);

@@ -115,6 +115,12 @@ describe("readGitWorktreesFast (zero-subprocess metadata reader)", () => {
     expect(elapsed).toBeLessThan(100);
     expect(res.prunableCount).toBe(1);
     expect(res.initializingCount).toBe(1);
+    expect(res.registeredPaths).toBeNull();
+    rmSync(initAdmin, { recursive: true });
+    expect(readGitWorktreesFast(gitCommonDir, { maxEntries: 1 }).registeredPaths).toBeNull();
+    expect(readGitWorktreesFast(gitCommonDir).registeredPaths?.sort()).toEqual(
+      [featPath, detachedPath, lockedPath, prunablePath].sort(),
+    );
 
     const byPath = new Map(res.entries.map((e) => [e.path, e]));
     expect(byPath.get(repoDir)?.primary).toBe(true);
@@ -320,6 +326,134 @@ describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persist
       },
       { timeout: 4_000 },
     );
+  });
+
+  it("archives external removals live and on restart without losing branches or the workspace identity", async () => {
+    const { root, repoDir } = createTempGitRepo();
+    const cfg = makeHostConfig();
+    const { host, close } = await openTestHost(cfg);
+    const added = await executeCommand(host, {
+      type: "workspace.add",
+      commandId: "add-repo",
+      projectId: null,
+      path: repoDir,
+      name: "repo",
+    });
+    const branch = join(root, "feature");
+    const detached = join(root, "baseline");
+    git(repoDir, ["worktree", "add", "-b", "feat/remove", branch]);
+    git(repoDir, ["worktree", "add", "--detach", detached]);
+    host.worktreeDiscovery.scanAll({ refresh: true, runAutoAdopt: true });
+    const first = host.repo.workspaceByPath(host.hostId, branch)!;
+    const last = host.repo.workspaceByPath(host.hostId, detached)!;
+    expect(first.originWorkspaceId).toBe(added.result!.workspaceId);
+    const archived: string[] = [];
+    host.repo.subscribe((event) => {
+      if (event.type === "workspace.upserted" && event.workspace.archived) archived.push(event.workspace.id);
+    });
+
+    // The cached workspace metadata can still say "available" when the watcher fires.
+    git(repoDir, ["worktree", "remove", branch]);
+    await vi.waitFor(() => expect(archived).toEqual([first.id]), { timeout: 4_000 });
+    expect(host.repo.workspace(last.id)?.archived).toBe(false);
+    expect(git(repoDir, ["branch", "--list", "feat/remove"])).toContain("feat/remove");
+    await close();
+    git(repoDir, ["worktree", "remove", detached]);
+    const { host: reopened } = await openTestHost(cfg);
+    expect(reopened.repo.workspace(first.id)?.archived).toBe(true);
+    expect(reopened.repo.workspace(last.id)?.archived).toBe(true);
+    expect(reopened.repo.workspace(added.result!.workspaceId!)?.archived).toBe(false);
+  });
+
+  it("requires a fresh automatic scan, an accessible parent and a confirmed Git removal", async () => {
+    const { root, repoDir } = createTempGitRepo();
+    const { host } = await openTestHost(makeHostConfig());
+    host.worktreeDiscovery.updateSettings({ ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS, watchLive: false });
+    await executeCommand(host, {
+      type: "workspace.add",
+      commandId: "add-repo",
+      projectId: null,
+      path: repoDir,
+      name: "repo",
+    });
+    const gone = join(root, "feature");
+    const prunable = join(root, "prunable");
+    const parent = join(root, "volume");
+    const offline = join(parent, "baseline");
+    for (const path of [gone, prunable, offline]) git(repoDir, ["worktree", "add", "--detach", path]);
+    const refresh = () => host.worktreeDiscovery.scanAll({ refresh: true, runAutoAdopt: true, reconcileRemoved: true });
+    refresh();
+    git(repoDir, ["worktree", "remove", gone]);
+    git(repoDir, ["worktree", "remove", offline]);
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(prunable, { recursive: true });
+    const archived = (path: string) => host.repo.workspaceByPath(host.hostId, path)?.archived;
+    host.worktreeDiscovery.scanAll({ refresh: true, runAutoAdopt: true });
+    expect(archived(gone)).toBe(false);
+    refresh();
+    expect(archived(gone)).toBe(true);
+    expect(archived(offline)).toBe(false);
+    expect(archived(prunable)).toBe(false);
+    mkdirSync(parent);
+    refresh();
+    expect(archived(offline)).toBe(true);
+  });
+
+  it("leaves conversations and unresolved worktree destinations available for recovery", async () => {
+    const { root, repoDir } = createTempGitRepo();
+    const { host } = await openTestHost(makeHostConfig());
+    host.worktreeDiscovery.updateSettings({ ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS, watchLive: false });
+    await executeCommand(host, {
+      type: "workspace.add",
+      commandId: "add-repo",
+      projectId: null,
+      path: repoDir,
+      name: "repo",
+    });
+    const busy = join(root, "conversation");
+    const fenced = join(root, "pending");
+    for (const path of [busy, fenced]) git(repoDir, ["worktree", "add", "--detach", path]);
+    const refresh = () => host.worktreeDiscovery.scanAll({ refresh: true, runAutoAdopt: true, reconcileRemoved: true });
+    refresh();
+    const workspace = host.repo.workspaceByPath(host.hostId, busy)!;
+    const pending = host.repo.workspaceByPath(host.hostId, fenced)!;
+    const agent = await executeCommand(host, {
+      type: "agent.create",
+      commandId: "start",
+      workspaceId: workspace.id,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "read-only",
+      parentId: null,
+      text: "Keep this session",
+      mentions: [],
+    });
+    expect(agent.status).toBe("accepted");
+    host.repo.write(() =>
+      host.repo.saveWorktreeOp({
+        id: "op",
+        commandId: "remove",
+        kind: "remove",
+        repoKey: pending.git!.repoKey,
+        gitCommonDir: pending.git!.gitCommonDir,
+        sourceWorkspaceId: pending.originWorkspaceId ?? null,
+        workspaceId: pending.id,
+        projectId: pending.projectId,
+        targetPath: pending.path,
+        branch: null,
+        status: "unknown",
+        error: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }),
+    );
+    for (const path of [busy, fenced]) git(repoDir, ["worktree", "remove", path]);
+    refresh();
+    expect(host.repo.workspace(workspace.id)?.archived).toBe(false);
+    expect(host.repo.workspace(pending.id)?.archived).toBe(false);
+    expect(host.repo.agent(agent.result!.agentId!)?.archived).toBe(false);
+    expect(host.repo.worktreeOp("op")?.status).toBe("unknown");
   });
 
   it("detects external git worktree add via fs.watch, returns ETag 304, supports rules/ignore/adoptBatch, and persists across Host restart", async () => {

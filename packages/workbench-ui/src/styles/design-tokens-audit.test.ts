@@ -32,6 +32,41 @@ function stripCssComments(source: string): string {
 describe("Design System token ratchet audit", () => {
   const cssFiles = collectCssFiles(SRC_ROOT);
 
+  it("paints one reading tint across each code frame and keeps file previews on the same stage", () => {
+    const read = (file: string) => readFileSync(join(SRC_ROOT, file), "utf8");
+    const base = read("styles/base.css");
+    const rich = read("styles/rich.css");
+    const preview = read("workbench/preview/preview.css");
+    const thread = read("styles/thread.css");
+    expect(base).toMatch(/--code-fill:[^;]*var\(--reading-floor,[^;]*var\(--stage-opacity\)/);
+    expect(base).toMatch(/--code-header-fill:[^;]*var\(--stage-tl-curve\)[^;]*transparent/);
+    expect(thread).toMatch(/\.prose-a pre:not\(\.rich-code-pre\)\s*\{[^}]*background: var\(--code-fill/);
+    expect(rich).toMatch(/\.rich-code\s*\{[^}]*background: var\(--code-fill/);
+    expect(rich).toMatch(/\.rich-code-pre\s*\{[^}]*background: transparent/);
+    expect(rich).toMatch(/\.composer-editor p\.cm-fence-line\s*\{[^}]*background: var\(--code-fill/);
+    expect(rich).toMatch(/\.md \.md-file-ref code\s*\{[^}]*background:[^;]*var\(--stage-inset\)/);
+    expect(preview).toMatch(/\.doc-code-frame\s*\{[^}]*background: var\(--code-fill/);
+    expect(preview).toMatch(/\.doc-code-frame pre\s*\{[^}]*background: transparent/);
+    expect(preview).toMatch(/\.preview-json\s*\{[^}]*background: var\(--stage-panel/);
+    expect(preview).toMatch(/\.preview-grid\s*\{[^}]*background: var\(--stage-panel/);
+  });
+
+  it("keeps diff line numbers on the same adaptive tint as their code", () => {
+    const base = readFileSync(join(SRC_ROOT, "styles/base.css"), "utf8");
+    const changes = readFileSync(join(SRC_ROOT, "workbench/changes.css"), "utf8");
+    const thread = readFileSync(join(SRC_ROOT, "styles/thread.css"), "utf8");
+    expect(base).toMatch(/--stage-inset:[^;]*var\(--stage-tl-curve\)[^;]*transparent/);
+    expect(base).toMatch(/--diff-density:[^;]*var\(--reading-floor,[^;]*var\(--stage-tl-curve\)/);
+    expect(changes).not.toMatch(/\.(?:change-diff|diff-split-row|diff-ln)\s*\{[^}]*background:/);
+    expect(changes).toMatch(/\.diff-ln\s*\{[^}]*align-items: flex-start;[^}]*line-height: 1lh/);
+    expect(changes).toMatch(/\.diff-row,\s*\.diff-split-cell\s*\{[^}]*background: var\(--stage-fill\)/);
+    for (const tone of ["added", "removed"]) {
+      const fill = `background: var(--diff-${tone}-fill);`;
+      expect(changes).toContain(`${fill}\n  color: var(--diff-${tone}-text);`);
+      expect(thread).toContain(fill);
+    }
+  });
+
   it("does not introduce new hardcoded non-zero px border-radius declarations outside styles/base.css", () => {
     let count = 0;
     for (const file of cssFiles) {

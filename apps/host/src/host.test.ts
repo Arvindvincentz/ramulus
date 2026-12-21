@@ -145,6 +145,20 @@ describe("native user input", () => {
     return { h, agentId, session, question, reply };
   }
 
+  it("keeps pending question reads fresh until the answer is recorded", async () => {
+    const { h, agentId, question, reply } = await start();
+    const app = createApp(h.host);
+    const read = () =>
+      app.request(`/api/agents/${agentId}/items/${question()!.id}`, {
+        headers: { authorization: `Bearer ${h.host.token}` },
+      });
+    const pending = await read();
+    expect(pending.headers.get("cache-control")).toBe("no-store");
+    expect(await pending.json()).toMatchObject({ status: "pending" });
+    expect((await h.cmd("agent.answer", reply)).status).toBe("accepted");
+    expect(await (await read()).json()).toMatchObject({ status: "answered", answers });
+  });
+
   it.each(["running", "completed"])(
     "dismisses just the selected async request on a %s turn without sending input",
     async (state) => {

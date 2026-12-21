@@ -839,6 +839,10 @@ function SheetGrid({
       <div
         ref={scrollRef}
         className="preview-scroll preview-grid"
+        onScroll={({ currentTarget }) => {
+          currentTarget.toggleAttribute("data-scrolled-x", currentTarget.scrollLeft !== 0);
+          currentTarget.toggleAttribute("data-scrolled-y", currentTarget.scrollTop > 0);
+        }}
         onKeyDown={(e) => {
           if (editingCell || !selectedCell || (e.target as HTMLElement).tagName === "INPUT") return;
           if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c") {

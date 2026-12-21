@@ -1,5 +1,6 @@
 export interface MobileBuildEnvironment {
   VITE_RAMULUS_DISTRIBUTION?: string;
+  VITE_RAMULUS_RELEASE_VERSION?: string;
   VITE_RAMULUS_BUILD_SHA?: string;
   VITE_RAMULUS_BUILD_DATE?: string;
   VITE_RAMULUS_RELEASE_SUMMARY?: string;

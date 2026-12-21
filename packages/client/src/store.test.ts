@@ -499,6 +499,173 @@ describe("store", () => {
     },
   );
 
+  describe("question submission", () => {
+    const field = { id: "name", prompt: "Name?", header: null, options: [], multiSelect: false, allowOther: true };
+    const question = {
+      kind: "question",
+      id: "question-1",
+      requestId: "request-1",
+      agentId: agent.id,
+      turnId: turn.id,
+      order: 1,
+      createdAt: 1,
+      skipPolicy: "individual",
+      status: "pending",
+      answers: null,
+      questions: [field, { ...field, id: "key", prompt: "Key?", fieldKind: "secret" }],
+    } satisfies Extract<Item, { kind: "question" }>;
+    const other = { ...question, id: "question-2", requestId: "request-2", order: 2 };
+    const preview = { kind: question.kind, requestId: question.requestId, questions: question.questions };
+    const answered = { ...question, status: "answered", answers: { name: ["Robin"], key: ["••••••"] } } as const;
+
+    async function setupQuestion(mode: "blocking" | "message" = "blocking") {
+      const stream = eventStream();
+      const ack = deferred<Response>();
+      const write = vi.fn(() => ack.promise);
+      const detail = vi.fn(() => Response.json(answered));
+      const reads = vi.fn(() =>
+        Response.json({ agentId: agent.id, turns: [turn], items: [{ ...question, mode }, other], seq: 3 }),
+      );
+      const store = makeStore(async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/snapshot")
+          return Response.json({
+            ...snapshot,
+            agents: [agent],
+            pendingPreviews: mode === "message" ? {} : { [agent.id]: preview },
+          });
+        if (path === "/api/events") return stream.response();
+        if (path.endsWith("/conversation")) return reads();
+        if (path.endsWith("/items/question-1")) return detail();
+        if (path === "/api/commands") return write();
+        return new Response(null, { status: 404 });
+      });
+      await waitForState(store, (s) => s.connection === "live");
+      await store.loadConversation(agent.id);
+      const conversation = () => store.getState().conversations[agent.id]!;
+      const submit = (skip = false) =>
+        store.command(
+          "agent.answer",
+          {
+            agentId: agent.id,
+            requestId: question.requestId,
+            answer: {
+              kind: "question",
+              answers: skip ? null : { name: ["Robin"], key: mode === "message" ? [] : ["private-value"] },
+            },
+          },
+          "cmd-answer",
+        );
+      const accept = () =>
+        ack.resolve(
+          Response.json({
+            commandId: "cmd-answer",
+            status: "accepted",
+            result: null,
+            error: null,
+            at: 5,
+          }),
+        );
+      const emit = (seq: number, item: Item) => {
+        stream.send({ type: "item.upserted", seq, item });
+        return waitForState(store, (s) => s.seq === seq);
+      };
+      return { store, submit, conversation, accept, ack, emit, write, reads, detail };
+    }
+
+    it.each([false, true])(
+      "settles only the confirmed item before SSE without advancing either cursor (skip=%s)",
+      async (skip) => {
+        const { store, submit, conversation, accept, emit, detail, reads } = await setupQuestion();
+        const sent = submit(skip);
+        expect(conversation().items[0]).toMatchObject({ status: "pending", answers: null });
+        accept();
+        await sent;
+        const resolved = skip ? { ...question, status: "cancelled", skipped: true } : answered;
+        expect(conversation().items).toEqual([{ ...resolved, mode: "blocking" }, other]);
+        expect(store.getState().pendingPreviews?.[agent.id]).toBeUndefined();
+        expect(conversation().seq).toBe(3);
+        expect(store.getState().seq).toBe(3);
+        expect(JSON.stringify(store.getState())).not.toContain("private-value");
+        expect(reads).toHaveBeenCalledTimes(1);
+        expect(detail).not.toHaveBeenCalled();
+        await emit(4, question);
+        expect(conversation().items[0]).toMatchObject(resolved);
+        expect(store.getState().pendingPreviews?.[agent.id]).toBeUndefined();
+        await emit(5, { ...question, status: "expired" });
+        expect(conversation().items[0]).toMatchObject({ status: "expired" });
+      },
+    );
+
+    it("settles an in-flight message after the Host reserves the reply", async () => {
+      const { submit, conversation, accept, emit } = await setupQuestion("message");
+      const sent = submit();
+      await emit(4, { ...question, mode: "message", replyPending: true });
+      accept();
+      await sent;
+      expect(conversation().items[0]).toEqual({
+        ...question,
+        mode: "message",
+        status: "answered",
+        answers: { name: ["Robin"], key: [] },
+      });
+    });
+
+    it("keeps a withdrawal and a newer prompt even if the native ID is reused", async () => {
+      const { submit, conversation, accept, emit } = await setupQuestion();
+      const sent = submit();
+      await emit(4, { ...question, status: "cancelled" });
+      await emit(5, { ...other, requestId: question.requestId });
+      accept();
+      await sent;
+      expect(conversation().items[0]).toMatchObject({ status: "cancelled", answers: null });
+      expect(conversation().items[1]).toMatchObject({ status: "pending", answers: null });
+    });
+
+    it.each(["rejected", "lost"])("leaves the question open on a %s receipt", async (status) => {
+      const { store, submit, conversation, ack } = await setupQuestion();
+      const sent = submit();
+      if (status === "lost") {
+        ack.resolve(new Response(null, { status: 502 }));
+        await expect(sent).rejects.toThrow();
+      } else {
+        ack.resolve(
+          Response.json({
+            commandId: "cmd-answer",
+            status,
+            result: null,
+            error: { code: "invalid", message: "Invalid" },
+            at: 5,
+          }),
+        );
+        await sent;
+      }
+      expect(conversation().items[0]).toMatchObject(question);
+      expect(store.getState().pendingPreviews?.[agent.id]).toEqual(preview);
+    });
+
+    it.each(["pending", "answered"])("checks one item when both response and events stall (%s)", async (status) => {
+      const { submit, conversation, accept, write, detail, reads } = await setupQuestion();
+      if (status === "pending") detail.mockImplementation(() => Response.json(question));
+      vi.useFakeTimers();
+      try {
+        const sent = submit();
+        await vi.advanceTimersByTimeAsync(1_499);
+        expect(detail).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(conversation().items[0]).toMatchObject({ status });
+        expect(detail).toHaveBeenCalledTimes(1);
+        expect(reads).toHaveBeenCalledTimes(1);
+        expect(write).toHaveBeenCalledTimes(1);
+        accept();
+        await sent;
+        expect(conversation().items[0]).toMatchObject(answered);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("keeps a live command catalog out of drafts and evicts it when the native thread changes", async () => {
     const stream = eventStream();
     const store = makeStore(async (input) =>

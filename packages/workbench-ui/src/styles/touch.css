@@ -2666,18 +2666,50 @@
   user-select: none;
 }
 
-.app.is-swiping-back .stage {
-  will-change: transform;
-  transform: translate3d(var(--swipe-back-x, 0px), 0, 0);
+/* Keep the list below the moving detail, including on translucent canvases. */
+.app.is-swiping-back > .stage {
+  z-index: calc(var(--z-chrome) - 2);
+  background: var(--surface);
+}
+
+.app.is-swiping-back > :is(.stage, .mob-top[data-mode="detail"], .mob-substrip) {
+  translate: var(--swipe-back-x, 0px) 0;
   transition: none;
 }
 
-.app.is-swiping-back .mob-hub {
-  display: flex;
+.app.is-swiping-back > :is(.mob-top[data-mode="hub"], .mob-bnav-wrap) {
+  z-index: calc(var(--z-chrome) - 3);
+}
+
+.app.is-swiping-back > .mob-hub[inert] {
   pointer-events: none;
-  will-change: transform;
-  transform: translate3d(var(--swipe-back-hub-x, calc(-24% + var(--swipe-back-x, 0px) * 0.24)), 0, 0);
+}
+.app.is-swiping-back > .mob-hub {
+  transform: translate3d(calc(-24% * var(--swipe-back-depth, 1)), 0, 0);
   transition: none;
+}
+
+.app.is-swiping-back > .mob-hub > .mob-hub-scroll {
+  transform: scale(calc(1 - 0.015 * var(--swipe-back-depth, 1)));
+}
+
+/* Only the list content springs. The page edge and its shadow stop at the viewport. */
+.app.is-swiping-back[data-swipe-settle] {
+  --back-duration: var(--motion-sheet);
+}
+.app.is-swiping-back[data-swipe-settle="return"] {
+  --back-duration: var(--motion-overlay);
+}
+.app.is-swiping-back[data-swipe-settle] > :is(.stage, .mob-top[data-mode="detail"], .mob-substrip, .mob-swipe-shadow) {
+  transition:
+    translate var(--back-duration) var(--ease-sheet),
+    opacity var(--back-duration) var(--ease-standard);
+}
+.app.is-swiping-back[data-swipe-settle] > .mob-hub {
+  transition: transform var(--back-duration) var(--ease-sheet);
+}
+.app.is-swiping-back[data-swipe-settle] > .mob-hub > .mob-hub-scroll {
+  transition: transform var(--back-duration) var(--ease-spring);
 }
 
 .mob-swipe-shadow {
@@ -2690,8 +2722,7 @@
   z-index: var(--z-chrome, 30);
   background: linear-gradient(90deg, transparent, color-mix(in oklab, #000000 18%, transparent));
   opacity: var(--swipe-back-shadow-opacity, 0);
-  transform: translate3d(calc(var(--swipe-back-x, 0px) - 22px), 0, 0);
-  will-change: transform, opacity;
+  translate: calc(var(--swipe-back-x, 0px) - 100%) 0;
 }
 
 /* ── 13b. Remote Host Directory Browser, QR Card & Welcome Banner ────────── */

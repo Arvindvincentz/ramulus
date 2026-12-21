@@ -10,7 +10,7 @@ import type { DesktopShellPreferences, DesktopUpdateMode, DesktopUpdateStatus } 
 import { openExternalUrl } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
-import { ReleaseNotes, UpdateNotice, useWebUpdate } from "../shell/UpdateNotice.tsx";
+import { ReleaseNotes, UpdateNotice, useMobileUpdate, useWebUpdate } from "../shell/UpdateNotice.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { WizardFooter, WizardHead, WizardStep } from "../ui/Wizard.tsx";
 import { PageHead, Row, Seg, SetSection } from "./controls.tsx";
@@ -36,6 +36,8 @@ export function AboutPage({
   const host = useHostTree((s) => s.host);
   const desktop = api.platform.desktop;
   const web = useWebUpdate();
+  const mobile = useMobileUpdate();
+  const mobileUpdater = api.platform.mobileUpdates;
   const isNightly = api.platform.distribution === "nightly";
   const webAppUrl = isNightly ? RAMULUS_URLS.webAppNightly : RAMULUS_URLS.webApp;
   const onOfficialWebApp = api.platform.kind === "web" && isAlreadyOnOfficialWebApp();
@@ -121,13 +123,23 @@ export function AboutPage({
   };
 
   const handleCheckUpdates = async () => {
-    if (!desktop || checkingUpdate || updateStatus?.state === "checking" || updateStatus?.state === "downloading") {
+    if (
+      (!desktop && !mobileUpdater) ||
+      checkingUpdate ||
+      updateStatus?.state === "checking" ||
+      updateStatus?.state === "downloading" ||
+      mobile?.state === "checking"
+    ) {
       return;
     }
     setCheckingUpdate(true);
     try {
-      const next = await desktop.updater.check();
-      if (mountedRef.current) setUpdateStatus(next);
+      if (desktop) {
+        const next = await desktop.updater.check();
+        if (mountedRef.current) setUpdateStatus(next);
+      } else {
+        await mobileUpdater?.check();
+      }
     } catch (err) {
       if (mountedRef.current) {
         api.overlays.toast(t("updater.error", { message: formatUserError(err, t) }), { kind: "err" });
@@ -137,7 +149,7 @@ export function AboutPage({
     }
   };
 
-  const currentVersion = (updateStatus?.currentVersion ?? "").replace(/^v/i, "");
+  const currentVersion = (updateStatus?.currentVersion ?? mobile?.currentVersion ?? "").replace(/^v/i, "");
   const hosted = api.platform.webRelease;
   const buildVersion =
     typeof import.meta.env?.VITE_RAMULUS_RELEASE_VERSION === "string"
@@ -170,16 +182,24 @@ export function AboutPage({
   const paused = (updatePrefs?.updatePausedUntil ?? 0) > Date.now();
   const prefsDisabled = !updatePrefs || savingPrefs || updState === "unsupported";
   const pending =
-    Boolean(web?.release) || updState === "downloaded" || updState === "available" || updState === "downloading";
-  const checking = web?.state === "checking" || updState === "checking" || checkingUpdate;
-  const checkFailed = web?.state === "checkFailed" || updState === "error";
-  const upToDate = web?.state === "current" || updState === "not_available";
+    Boolean(web?.release) ||
+    mobile?.state === "available" ||
+    updState === "downloaded" ||
+    updState === "available" ||
+    updState === "downloading";
+  const checking =
+    web?.state === "checking" || mobile?.state === "checking" || updState === "checking" || checkingUpdate;
+  const checkFailed = web?.state === "checkFailed" || mobile?.state === "error" || updState === "error";
+  const upToDate = web?.state === "current" || mobile?.state === "current" || updState === "not_available";
   const mode = updatePrefs?.updateMode ?? "notify";
   const pauseEnd = updatePrefs?.updatePausedUntil;
   const statusText = (() => {
     if (web?.state === "checking") return t("updater.checking");
     if (web?.state === "checkFailed") return t("updater.errorGeneric");
     if (web?.state === "current") return t("updater.upToDate");
+    if (mobile?.state === "checking") return t("updater.checking");
+    if (mobile?.state === "error") return t("updater.errorGeneric");
+    if (mobile?.state === "current") return t("updater.upToDate");
     switch (updState) {
       case "checking":
         return t("updater.checking");
@@ -194,7 +214,7 @@ export function AboutPage({
     }
   })();
 
-  const checkedAt = updateStatus?.checkedAt;
+  const checkedAt = updateStatus?.checkedAt ?? mobile?.checkedAt;
   const checkedLabel = checkedAt
     ? t("updater.lastChecked", {
         date: new Intl.DateTimeFormat(locale, {
@@ -277,7 +297,7 @@ export function AboutPage({
               placement="settings"
               desktopStatus={updateStatus}
               checkAgain={
-                updState === "available" ? (
+                updState === "available" || mobile?.state === "available" ? (
                   <button
                     type="button"
                     className="update-recheck"
@@ -309,6 +329,11 @@ export function AboutPage({
                 {checkFailed && updateStatus?.message && (
                   <Disclosure summary={t("error.details")}>{updateStatus.message}</Disclosure>
                 )}
+                {mobile?.state === "error" && (
+                  <button type="button" className="release-notes" onClick={mobileUpdater?.openWebsite}>
+                    {t("updater.openDownload")} <Icon name="externalLink" cls="xs" />
+                  </button>
+                )}
                 {!statusText && !checkedLabel && (
                   <ReleaseNotes
                     version={version}
@@ -318,7 +343,7 @@ export function AboutPage({
                   />
                 )}
               </div>
-              {(web || desktop) && updState !== "unsupported" && (
+              {(web || desktop || mobileUpdater) && updState !== "unsupported" && (
                 <button
                   type="button"
                   className="btn"

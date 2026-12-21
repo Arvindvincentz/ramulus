@@ -1,8 +1,8 @@
 // High-efficiency, zero-subprocess, event-driven Git Worktree auto-discovery coordinator.
 // Reads `<gitCommonDir>/worktrees/{gitdir,HEAD,locked}` directly via bounded stat-fingerprinted scans
 // and maintains at most one non-recursive `fs.watch` handle per active Git repository.
-import { existsSync, type FSWatcher, realpathSync, watch } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, type FSWatcher, lstatSync, realpathSync, statSync, watch } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   classifyDiscoveredWorktrees,
@@ -28,6 +28,7 @@ export interface WorktreeDiscoveryServiceOptions {
   hostId: string;
   resolveWorkspaceDirectory: WorkspaceDirectory;
   scanner: WorktreeFastScanner;
+  canAutoArchive: (workspace: Workspace) => boolean;
   invalidateWorkspaceCache?: (path?: string) => void;
   invalidateTelemetry?: (repoKey?: string | null) => void;
   now?: () => number;
@@ -69,6 +70,16 @@ function canonicalPath(raw: string): string {
   }
 }
 
+// The workspace metadata cache may still say "available" immediately after removal.
+// A missing ancestor, a dangling symlink or a permission error is not evidence of removal.
+function checkoutGone(path: string): boolean {
+  try {
+    return !lstatSync(path, { throwIfNoEntry: false }) && statSync(dirname(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function tryNonRecursiveWatch(dirPath: string, onEvent: (filename: string | null) => void): FSWatcher | null {
   try {
     const watcher = watch(dirPath, { recursive: false, persistent: false }, (_event, filename) => {
@@ -100,6 +111,7 @@ export class WorktreeDiscoveryService {
   private readonly hostId: string;
   private readonly resolveWorkspaceDirectory: WorkspaceDirectory;
   private readonly scanner: WorktreeFastScanner;
+  private readonly canAutoArchive: WorktreeDiscoveryServiceOptions["canAutoArchive"];
   private readonly invalidateWorkspaceCache: ((path?: string) => void) | undefined;
   private readonly invalidateTelemetry: ((repoKey?: string | null) => void) | undefined;
   private readonly now: () => number;
@@ -120,6 +132,7 @@ export class WorktreeDiscoveryService {
     this.hostId = options.hostId;
     this.resolveWorkspaceDirectory = options.resolveWorkspaceDirectory;
     this.scanner = options.scanner;
+    this.canAutoArchive = options.canAutoArchive;
     this.invalidateWorkspaceCache = options.invalidateWorkspaceCache;
     this.invalidateTelemetry = options.invalidateTelemetry;
     this.now = options.now ?? Date.now;
@@ -141,7 +154,7 @@ export class WorktreeDiscoveryService {
     this.reconcileWatchers();
     const settings = this.repo.worktreeDiscoverySettings();
     if (settings.mode === "auto") {
-      this.scanAll({ refresh: true, runAutoAdopt: true, emitIfChanged: true });
+      this.scanAll({ refresh: true, runAutoAdopt: true, reconcileRemoved: true, emitIfChanged: true });
     }
   }
 
@@ -233,7 +246,13 @@ export class WorktreeDiscoveryService {
 
   /** Fast, zero-subprocess discovery across one or all eligible non-personal Projects. */
   scanAll(
-    opts: { projectIds?: readonly string[]; refresh?: boolean; runAutoAdopt?: boolean; emitIfChanged?: boolean } = {},
+    opts: {
+      projectIds?: readonly string[];
+      refresh?: boolean;
+      runAutoAdopt?: boolean;
+      reconcileRemoved?: boolean;
+      emitIfChanged?: boolean;
+    } = {},
   ): WorktreeDiscoverySnapshot {
     const t0 = performance.now();
     const settings = this.repo.worktreeDiscoverySettings();
@@ -252,6 +271,7 @@ export class WorktreeDiscoveryService {
       const res = this.scanSingleProject(project, hostWorkspaces, settings, {
         refresh: Boolean(opts.refresh),
         runAutoAdopt: Boolean(opts.runAutoAdopt),
+        reconcileRemoved: opts.reconcileRemoved === true,
       });
       const sig = projectDiscoverySignature(res, settings);
       const prevMeta = this.lastMetaByProject.get(project.id);
@@ -406,7 +426,7 @@ export class WorktreeDiscoveryService {
     project: Project,
     hostWorkspaces: readonly Workspace[],
     settings: HostWorktreeDiscoverySettings,
-    opts: { refresh: boolean; runAutoAdopt: boolean },
+    opts: { refresh: boolean; runAutoAdopt: boolean; reconcileRemoved?: boolean },
   ): ProjectWorktreeDiscovery {
     const t0 = performance.now();
     const ci = process.platform === "win32";
@@ -461,11 +481,27 @@ export class WorktreeDiscoveryService {
 
     const rawDiscovered: DiscoveredWorktree[] = [];
     const seenDiscovered = new Set<string>();
+    const linkedPathsByPrimary = new Map<string, Set<string>>();
     let prunableCount = 0;
 
     for (const [repoKey, info] of repoAnchors) {
       const scan = this.scanRepoFast(repoKey, info.gitCommonDir, info.primaryPath, opts.refresh);
       prunableCount += scan.prunableCount;
+      // Only Host maintenance reconciles removals. A scoped discovery request can
+      // refresh suggestions or adopt new checkouts, but cannot archive a sibling.
+      if (
+        opts.reconcileRemoved &&
+        opts.refresh &&
+        settings.mode === "auto" &&
+        scan.registeredPaths &&
+        info.anchor.primary &&
+        scan.entries.some((entry) => entry.primary && entry.path === info.anchor.path)
+      ) {
+        linkedPathsByPrimary.set(
+          info.anchor.id,
+          new Set(scan.registeredPaths.map((path) => normalizePathComparisonKey(path, ci))),
+        );
+      }
       for (const wt of scan.entries) {
         const key = normalizePathComparisonKey(wt.path, ci);
         if (registeredPathKeys.has(key) || seenDiscovered.has(key)) continue;
@@ -482,6 +518,25 @@ export class WorktreeDiscoveryService {
           sourceWorkspaceName: info.anchor.name,
           suggestedName: suggestWorktreeDisplayName(wt.branch, wt.path),
           updatedAt: wt.updatedAt,
+        });
+      }
+    }
+
+    if (linkedPathsByPrimary.size) {
+      const removed = hostWorkspaces.filter((ws) => {
+        if (ws.archived || ws.primary || !ws.worktree || !ws.originWorkspaceId || ws.projectId !== project.id)
+          return false;
+        const paths = linkedPathsByPrimary.get(ws.originWorkspaceId);
+        return (
+          paths &&
+          !paths.has(normalizePathComparisonKey(ws.path, ci)) &&
+          checkoutGone(ws.path) &&
+          this.canAutoArchive(ws)
+        );
+      });
+      if (removed.length) {
+        this.repo.write(() => {
+          for (const ws of removed) this.repo.saveWorkspace({ ...ws, archived: true });
         });
       }
     }
@@ -668,6 +723,7 @@ export class WorktreeDiscoveryService {
       projectIds: [...affectedProjectIds],
       refresh: true,
       runAutoAdopt: true,
+      reconcileRemoved: true,
       emitIfChanged: true,
     });
   }

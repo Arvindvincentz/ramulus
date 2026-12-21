@@ -1072,8 +1072,6 @@ export function AgentFilesSection({
 
       {mode === "global" ? (
         <>
-          <ProjectSyncSection onChanged={onRefreshNative} />
-
           <div className="lib-subhead lib-files-subhead">
             <div className="lib-inline-title">
               <h2 className="dsec lib-dsec-tight">{t("library.files.globalTitle")}</h2>
@@ -1247,6 +1245,7 @@ export function AgentFilesSection({
               </div>
             </div>
           ) : null}
+          <ProjectSyncSection globalContext onChanged={onRefreshNative} />
         </>
       ) : (
         <>

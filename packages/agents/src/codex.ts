@@ -53,7 +53,7 @@ import { JsonRpcConnection, RpcError, type RpcId } from "./internal/jsonrpc.ts";
 import { mcpConfig, requiredVariable, stageCodexSubagents, stageLibrary, vaultEnvVarName } from "./internal/library.ts";
 import { codexHookArgs, codexHookStates } from "./internal/library-hooks.ts";
 import { formatPromptText } from "./internal/mentions.ts";
-import { clampCanonicalEffort, matchModelOption } from "./internal/model-match.ts";
+import { clampCanonicalEffort, matchModelOption, nativeFastSupport } from "./internal/model-match.ts";
 import { readCodexConfigGateway } from "./internal/native-gateways.ts";
 import { normalizeWorkspacePath } from "./internal/paths.ts";
 import { type ProbeLoginReport, probeCli } from "./internal/probe.ts";
@@ -280,64 +280,26 @@ export function codexWireEffort(effort: string | null | undefined): string | nul
   return canonical;
 }
 
-export function resolveCodexServiceTier(
-  selection: { serviceTier?: string | null | undefined; fast?: boolean | undefined },
-  model: ModelOption | null | undefined,
-): string | null {
-  const tiers = model?.serviceTiers ?? [];
-  const requested = selection.serviceTier?.trim();
-  if (requested) {
-    const exact = tiers.find((tier) => tier.toLowerCase() === requested.toLowerCase());
-    return exact ?? requested;
-  }
-  if (selection.fast !== true) return null;
-  return "fast";
-}
-
 export function resolveCodexSelection(
-  selection: {
-    model: string | null;
-    effort: string | null;
-    serviceTier?: string | null | undefined;
-    fast?: boolean | undefined;
-  },
+  selection: { model: string | null; effort: string | null },
   catalog: readonly ModelOption[],
-): { model: string | null; effort: string | null; serviceTier?: string | null } {
+): { model: string | null; effort: string | null } {
   const matched = selection.model && catalog.length > 0 ? matchModelOption(selection.model, catalog) : null;
   const wireModel = matched ? matched.id : selection.model;
   const rawWireEffort = codexWireEffort(selection.effort);
-  const serviceTier = resolveCodexServiceTier(selection, matched);
-  const tier = serviceTier ? { serviceTier } : {};
   if (!rawWireEffort || !selection.effort) {
-    return { model: wireModel, effort: null, ...tier };
+    return { model: wireModel, effort: null };
   }
   if (matched) {
     if (matched.efforts.length > 0) {
       const clamped = clampCanonicalEffort(selection.effort, matched.efforts);
-      return { model: wireModel, effort: clamped ? codexWireEffort(clamped) : rawWireEffort, ...tier };
+      return { model: wireModel, effort: clamped ? codexWireEffort(clamped) : rawWireEffort };
     }
     if (matched.effortsKnown === true) {
-      return { model: wireModel, effort: null, ...tier };
+      return { model: wireModel, effort: null };
     }
   }
-  return { model: wireModel, effort: rawWireEffort, ...tier };
-}
-
-function serviceTierValues(...sources: unknown[][]): string[] {
-  const values: string[] = [];
-  for (const source of sources) {
-    for (const raw of source) {
-      const value =
-        typeof raw === "string" ? raw.trim() : str(obj(raw).id) || str(obj(raw).value) || str(obj(raw).name);
-      if (value && !values.some((existing) => existing.toLowerCase() === value.toLowerCase())) values.push(value);
-    }
-  }
-  return values;
-}
-
-function isFastServiceTier(raw: unknown): boolean {
-  const value = typeof raw === "string" ? raw : str(obj(raw).id) || str(obj(raw).name);
-  return /^(fast|priority|ultrafast|highspeed|turbo|lightning)$/i.test(value.trim());
+  return { model: wireModel, effort: rawWireEffort };
 }
 
 function toModelOption(entry: JsonObject): ModelOption | null {
@@ -348,25 +310,12 @@ function toModelOption(entry: JsonObject): ModelOption | null {
     .filter(Boolean);
   const rawDefaultEffort = str(entry.defaultReasoningEffort) || null;
   const normalized = normalizeCanonicalEfforts(rawEfforts, rawDefaultEffort);
-  const serviceTierValuesFromEntry = serviceTierValues(
-    arr(entry.serviceTiers),
-    arr(entry.additionalSpeedTiers),
-    arr(entry.supportedServiceTiers),
-  );
-  const hasFastTier = serviceTierValuesFromEntry.some((tier) => isFastServiceTier(tier));
-  const hasKnownTierInfo = serviceTierValuesFromEntry.length > 0;
-  const supportsFast =
-    entry.supportsFast === true || entry.supportsFastMode === true || hasFastTier || normalized.supportsFast
-      ? true
-      : entry.supportsFast === false || entry.supportsFastMode === false || hasKnownTierInfo
-        ? false
-        : undefined;
+  const supportsFast = normalized.supportsFast || nativeFastSupport(entry);
   return {
     id,
     label: str(entry.displayName) || id,
     efforts: normalized.efforts,
     defaultEffort: normalized.efforts.length > 0 ? normalized.defaultEffort : null,
-    ...(serviceTierValuesFromEntry.length > 0 ? { serviceTiers: serviceTierValuesFromEntry } : {}),
     ...(normalized.efforts.length === 0 ? { effortsKnown: true } : {}),
     ...(supportsFast !== undefined ? { supportsFast } : {}),
     isDefault: entry.isDefault === true,
@@ -1465,7 +1414,7 @@ class CodexSession implements AgentSession {
   #lastTurnError: JsonObject | null = null;
   #catalogModels: ModelOption[] | null = null;
   #catalogCache: { get(): ModelOption[] | null; set(models: ModelOption[]): void } | null = null;
-  #serviceTierActive: string | null = null;
+  #serviceTierFastActive = false;
 
   constructor(
     binary: string,
@@ -1477,12 +1426,7 @@ class CodexSession implements AgentSession {
     this.#options = options;
     this.#catalogCache = catalogCache;
     this.#currentMode = options.permissionMode;
-    this.#modelSelection = {
-      model: options.model,
-      effort: options.effort,
-      ...(options.serviceTier !== undefined ? { serviceTier: options.serviceTier } : {}),
-      fast: options.fast,
-    };
+    this.#modelSelection = { model: options.model, effort: options.effort, fast: options.fast };
     this.#env = env;
     this.#agentSocketPath = resolveAgentSocketPath(env);
     this.#proc = new AgentProcess(
@@ -1586,12 +1530,7 @@ class CodexSession implements AgentSession {
         config["hooks.state"] = hookStates;
       }
       const resolvedInitial = resolveCodexSelection(
-        {
-          model: this.#options.model,
-          effort: this.#options.effort,
-          serviceTier: this.#options.serviceTier,
-          fast: this.#options.fast,
-        },
+        { model: this.#options.model, effort: this.#options.effort },
         this.#catalogModels ?? [],
       );
       if (resolvedInitial.effort) config.model_reasoning_effort = resolvedInitial.effort;
@@ -1666,11 +1605,11 @@ class CodexSession implements AgentSession {
         approvalPolicy: mode.approvalPolicy,
         ...(!useSocketProfile ? { sandbox: mode.sandbox } : {}),
         ...(resolvedInitial.model ? { model: resolvedInitial.model } : {}),
-        ...(resolvedInitial.serviceTier ? { serviceTier: resolvedInitial.serviceTier } : {}),
+        ...(this.#options.fast === true ? { serviceTier: "fast" } : {}),
         ...(Object.keys(config).length ? { config } : {}),
         ...(library?.instructions ? { developerInstructions: library.instructions } : {}),
       };
-      this.#serviceTierActive = resolvedInitial.serviceTier ?? null;
+      this.#serviceTierFastActive = this.#options.fast === true;
       // Pipeline `skills/list` in parallel with `thread/start|resume|fork` (it only takes `cwds`, not `threadId`),
       // then emit `commands.updated` right after `setNativeId()` to preserve exact event ordering at zero extra RTT.
       const threadRequest = forkOpts
@@ -1941,7 +1880,8 @@ class CodexSession implements AgentSession {
         await this.#skillsReady;
       }
       const resolvedSelection = resolveCodexSelection(this.#modelSelection, this.#catalogModels ?? []);
-      const serviceTier = resolvedSelection.serviceTier ?? (this.#serviceTierActive ? "default" : undefined);
+      const wantFast = this.#modelSelection.fast === true;
+      const serviceTier = wantFast ? "fast" : this.#serviceTierFastActive ? "default" : undefined;
       const result = await this.#call("turn/start", {
         threadId: this.#threadId,
         input: this.#userInput(input),
@@ -1956,7 +1896,7 @@ class CodexSession implements AgentSession {
               ? { sandboxPolicy: worktreeSandboxPolicy }
               : {}),
       });
-      this.#serviceTierActive = resolvedSelection.serviceTier ?? null;
+      this.#serviceTierFastActive = wantFast;
       if (this.#modeOverride === effectiveMode) this.#modeOverride = null;
       this.#pendingModel = false;
       this.#setTurnId(str(obj(result.turn).id));

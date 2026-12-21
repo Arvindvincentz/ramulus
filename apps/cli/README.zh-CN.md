@@ -69,6 +69,8 @@ Nightly 版本使用独立的 `ramulus-nightly` 命令、`~/.ramulus-nightly` �
 
 ## 连接到其他 Host
 
+`ramulus host capacity` 显示活跃任务数，有任务排队时还会显示排队数。`ramulus host recommend` 显示预估的调度余量。Host 用估算值对候选主机排序，余量为零时仍可派发新任务。脚本可以通过 `--json` 读取数值字段。
+
 Desktop 与操作者 CLI 共用本机 Host 服务持有的已配对连接记录。在 Desktop 中配对好的 Host 会直接出现在 `ramulus host list` 中，可通过别名或 Host ID 配合 `--host` 指定。
 
 1. 在目标 Host 机器上运行 `ramulus host invite`，并恰好指定一个访问范围参数：`--full-access` 表示全部工作区与 Host 文件，`--all-workspaces` 表示当前及未来所有工作区，或重复 `--workspace <id>` 指定具体工作区。为每项允许的操作传入 `--capability`（其中 `register` 能力必须搭配 `--full-access`）。重复 `--dispatch-workspace <id>` 可在授权范围内允许对指定工作区派发委派 Agent（需配合 `run` 能力）。传入 `--relay` 可允许使用该 Host 已配置的 Relay。

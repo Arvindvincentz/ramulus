@@ -37,6 +37,34 @@ it("compares file contents only for collisions and keeps private file contents i
   }
 });
 
+it("distinguishes variants that change the same paths and groups identical copies", () => {
+  const root = mkdtempSync(join(tmpdir(), "skill-copies-"));
+  try {
+    const items: NativeInventoryItem[] = ["codex", "claude", "gemini"].map((executor) => ({
+      kind: "skill",
+      name: "review",
+      executor,
+      path: join(root, executor),
+      summary: "Review",
+      managedByRamulus: false,
+      libraryEntryId: null,
+    }));
+    for (const item of items) {
+      mkdirSync(item.path);
+      writeFileSync(join(item.path, "SKILL.md"), "Review");
+      writeFileSync(join(item.path, "extra.md"), item.executor === "claude" ? "one" : "two");
+    }
+    markNativeSkillVariants(items, [], root);
+    expect(items.map((item) => item.meta?.skillChanges)).toEqual(["extra.md", "extra.md", "extra.md"]);
+    const fingerprints = items.map((item) => item.meta?.fingerprint);
+    expect(fingerprints.every(Boolean)).toBe(true);
+    expect(fingerprints[0]).toBe(fingerprints[2]);
+    expect(fingerprints[0]).not.toBe(fingerprints[1]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("preserves the Library and Agent copies when importing a variant", async () => {
   const root = mkdtempSync(join(tmpdir(), "native-review-"));
   const home = join(root, "home");

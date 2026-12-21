@@ -132,7 +132,7 @@ import { keyboardVisible, useKeyboardValue } from "./keyboard.ts";
 import { SubagentList } from "./SubagentList.tsx";
 import { parseTabKeyMention, useTouchDragLongPress } from "./touch-drag.ts";
 import type { DestDef, TabsDef } from "./types.ts";
-import { useWebUpdateAttention } from "./UpdateNotice.tsx";
+import { useUpdateAttention } from "./UpdateNotice.tsx";
 import { useFullscreenAction } from "./window-actions.ts";
 
 const MORE_DESTS: { id: DestId; desc: MessageKey }[] = [
@@ -1136,7 +1136,7 @@ const MobileDetailTopBar = memo(function MobileDetailTopBar({
   const api = useShell();
   const t = useT();
   const mobileReturnTab = useUi((s) => s.mobileReturnTab);
-  const updateAttention = useWebUpdateAttention();
+  const updateAttention = useUpdateAttention();
   const otherAttention = useHostTree((s) =>
     s.agents.some((a) => !a.archived && a.attention !== null && (!activeKey || activeKey !== agentKey(a.id))),
   );
@@ -3427,7 +3427,7 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
   const moreCloudAcct = useCloudAccountState();
   const moreCloudUser = activeCloudUser(moreCloudAcct);
   const moreCloudDisabled = Boolean(moreCloudAcct.hostStatus && !moreCloudAcct.hostStatus.enabled);
-  const updateAttention = useWebUpdateAttention();
+  const updateAttention = useUpdateAttention();
 
   const activeBackdropMeta = AMBIENT_BACKDROP_META.find((m) => m.id === prefs.backdrop) ?? AMBIENT_BACKDROP_META[0];
   const settingsSummary = [t("set.agents"), t("set.providers"), t("set.voice"), t("set.notifications")].join(" · ");
@@ -3955,7 +3955,7 @@ function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
   const companionSummary = useCompanionSummary(null);
   const agents = useStableAgents();
   const workspaces = useHostTree((s) => s.workspaces);
-  const updateAttention = useWebUpdateAttention();
+  const updateAttention = useUpdateAttention();
   const moreHasAttention = useHostTree((s) =>
     s.runs.some((r) => r.status === "held" || (r.status === "unknown" && r.releasedAt === null)),
   );

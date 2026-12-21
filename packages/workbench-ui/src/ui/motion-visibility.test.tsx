@@ -41,6 +41,31 @@ it("cancels queued reveals on native hide and resumes at the latest text without
   expect(frames).toHaveBeenCalledTimes(1);
 });
 
+it("spreads regular packets across their arrival interval and drains on completion", () => {
+  vi.useFakeTimers();
+  let text = "";
+  let streaming = true;
+  const { result, rerender } = renderHook(() => useSmoothStream(text, streaming));
+  const packet = "字".repeat(16);
+  for (let i = 0; i < 12; i++) {
+    text += packet;
+    rerender();
+    act(() => vi.advanceTimersByTime(260));
+    if (i >= 8) {
+      // Do not sprint to the end of each packet then wait for the next.
+      expect(result.current.length).toBeLessThan(text.length);
+      expect(text.length - result.current.length).toBeLessThan(8);
+    }
+    act(() => vi.advanceTimersByTime(110));
+  }
+  text += packet;
+  rerender();
+  streaming = false;
+  rerender();
+  act(() => vi.advanceTimersByTime(180));
+  expect(result.current).toBe(text);
+});
+
 it("checkpoints ordinary code without interpreting embedded shorter fences as previews", () => {
   const cursor = { source: "", offset: 0 };
   const prefix = `\`\`\`\`ts\n${"```html\n<div />\n```\n".repeat(500)}`;

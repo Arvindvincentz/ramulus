@@ -26,6 +26,7 @@ import {
   acpCatalogEnvironment,
   acpCatalogWithDetails,
   extractThoughtLevelOptions,
+  findFastConfig,
   nativeEffortValue,
   normalizeEffortOptions,
   selectConfig,
@@ -4134,6 +4135,26 @@ rl.on("line", (line) => {
     }
   });
 
+  it("maps native speed aliases to one switch and never uses another Fast alias for off", () => {
+    const speed = (currentValue: string, values: string[]) =>
+      findFastConfig([
+        {
+          id: "service_tier",
+          name: "Speed",
+          type: "select",
+          currentValue,
+          options: values.map((value) => ({ value, name: value })),
+        },
+      ]);
+    const aliases = ["priority", "fast"];
+    const choices = ["standard", ...aliases];
+    expect(speed("standard", choices)).toMatchObject({ isFast: false, fastValue: "fast", standardValue: "standard" });
+    for (const value of aliases) {
+      expect(speed(value, choices)).toMatchObject({ isFast: true, fastValue: value, standardValue: "standard" });
+    }
+    expect(speed("priority", aliases)).toBeUndefined();
+  });
+
   it("maps non-standard thinking locations, dedicated speed configOptions, *-fast thought_level tokens, and sibling thinking/fast models to canonical effort + fast and round-trips to wire values", async () => {
     // 1. OpenCode *-fast in thought_level factors into base efforts + supportsFast & round-trips wire values
     const ocThoughtOpt = {
@@ -4200,6 +4221,7 @@ rl.on("line", (line) => {
             { value: "claude-opus-4-6-thinking-1m", name: "Claude Opus 4.6 Thinking (1M)" },
             { value: "anthropic/claude-opus-5-5", name: "anthropic/Claude Opus 5.5" },
             { value: "anthropic/claude-opus-5-5-fast", name: "anthropic/Claude Opus 5.5 Fast" },
+            { value: "anthropic/claude-opus-5-5-priority", name: "anthropic/Claude Opus 5.5 Priority" },
             { value: "kimi-code/k3.1-pro", name: "K3.1 Pro" },
             { value: "kimi-code/k3.1-pro-highspeed", name: "K3.1 Pro Highspeed 2x Usage Cost" },
             { value: "kimi-code/kimi-for-coding", name: "K2.8 Preview" },

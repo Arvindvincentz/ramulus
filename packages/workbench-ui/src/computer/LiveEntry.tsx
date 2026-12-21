@@ -162,8 +162,20 @@ export function openLiveEntry(api: ShellApi, entry: LiveEntry) {
 
   const eligible = (ws: Workspace) =>
     !ws.archived && !ws.unavailable && ws.role !== "companion" && (!device || workspaceHost(ws.id) === device);
+
+  // Live instructions must be created in the same workspace as their
+  // Computer session. If the requested workspace has gone away, use the
+  // Host's Personal/home workspace so Go Live can still recover in one step.
+  // Do not carry an Agent binding or a workspace-scoped draft across that
+  // boundary. Both belong to the unavailable workspace.
+  const requestedWorkspace = workspaceId ? state.workspaces.find((ws) => ws.id === workspaceId) : undefined;
+  const personalWorkspace = state.workspaces.find((ws) => ws.role === "home" && eligible(ws));
+  const fallbackWorkspace = requestedWorkspace && !eligible(requestedWorkspace) ? personalWorkspace : undefined;
+  const targetWorkspaceId = fallbackWorkspace?.id ?? workspaceId;
+  const targetAgentId = fallbackWorkspace ? undefined : agentId;
+  const targetLiveDraft = fallbackWorkspace ? undefined : liveDraft;
   const choices = state.workspaces
-    .filter((ws) => (!workspaceId || ws.id === workspaceId) && eligible(ws))
+    .filter((ws) => (!targetWorkspaceId || ws.id === targetWorkspaceId) && eligible(ws))
     .map((ws) => {
       const key = workspaceHost(ws.id);
       return { ws, key, scope: key && (key === device ? initialScope : computerSnapshotScope(host, key)) };
@@ -179,9 +191,9 @@ export function openLiveEntry(api: ShellApi, entry: LiveEntry) {
         workspaceHost(id) === key &&
         computerSnapshotScope(host, key) === offered.scope &&
         now.workspaces.some((ws) => ws.id === id && eligible(ws)) &&
-        (!agentId ||
-          now.agents.some((a) => a.id === agentId && !a.archived && !a.nativeSubagent && a.workspaceId === id)) &&
-        (!liveDraft || liveDraft.workspaceId === id)
+        (!targetAgentId ||
+          now.agents.some((a) => a.id === targetAgentId && !a.archived && !a.nativeSubagent && a.workspaceId === id)) &&
+        (!targetLiveDraft || targetLiveDraft.workspaceId === id)
       );
     };
     if (!isCurrent()) return lost();
@@ -190,13 +202,13 @@ export function openLiveEntry(api: ShellApi, entry: LiveEntry) {
       liveSubMode: "act",
       isLiveEntryCurrent: isCurrent,
       hostKey: key,
-      ...(agentId ? { agentId } : {}),
-      ...(liveDraft ? { liveDraft } : {}),
+      ...(targetAgentId ? { agentId: targetAgentId } : {}),
+      ...(targetLiveDraft ? { liveDraft: targetLiveDraft } : {}),
       ...(paneId ? { paneId } : {}),
       onOpened: show,
     });
   };
-  if (workspaceId) return start(workspaceId);
+  if (targetWorkspaceId) return start(targetWorkspaceId);
   if (choices.length === 1 && choices[0]) return start(choices[0].ws.id);
   if (!choices.length) {
     api.overlays.toast(api.t("draft.noWorkspaceBody"), { kind: "err" });

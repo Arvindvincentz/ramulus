@@ -1570,13 +1570,12 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
   });
 
   it("occludes underlying shell panels and suppresses visibility/pointer bleed-through while Settings or Onboarding is open", async () => {
-    const settingsCss = readFileSync(resolve(import.meta.dirname, "../styles/settings.css"), "utf8");
     const shellCss = readFileSync(resolve(import.meta.dirname, "../styles/shell.css"), "utf8");
 
-    expect(settingsCss).toMatch(
+    expect(shellCss).toMatch(
       /\.app\[data-settings="on"\]\s*>\s*:is\([^)]*\.sb[^)]*\)[\s\S]*?opacity:\s*0\s*!important;[\s\S]*?visibility:\s*hidden\s*!important;[\s\S]*?pointer-events:\s*none\s*!important;/,
     );
-    expect(settingsCss).toMatch(
+    expect(shellCss).toMatch(
       /\.app\[data-settings="on"\]\s*>\s*:is\([^)]*\.sb[^)]*\)\s*\*[\s\S]*?visibility:\s*hidden\s*!important;[\s\S]*?pointer-events:\s*none\s*!important;/,
     );
     expect(shellCss).toMatch(

@@ -20,7 +20,14 @@ import { useDeviceEnvironment } from "../shell/environment.ts";
 import { type Overlays, useOverlays } from "../ui/overlays.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { catalogStatus } from "./model/catalog-status.ts";
-import { defaultModel, matchCatalogEffort, modelHasKnownEfforts, modelSupportsFast } from "./model/composer.ts";
+import {
+  defaultModel,
+  matchCatalogEffort,
+  modelHasKnownEfforts,
+  modelSupportsFast,
+  reasoningEffort,
+  reasoningOptions,
+} from "./model/composer.ts";
 import {
   type EffortTier,
   effortCompactLabel,
@@ -39,7 +46,6 @@ export interface ModelChipProps {
   modelId: string | null;
   loading?: boolean;
   effort: string | null;
-  serviceTier?: string | null | undefined;
   effortShortcut?: string | undefined;
   /** Optional extra class name(s) for trigger styling outside the Composer bar. */
   className?: string | undefined;
@@ -62,45 +68,22 @@ export interface ModelChipProps {
         currentModelId: string | null,
         currentEffort: string | null,
         currentFast: boolean,
-        currentServiceTier?: string | null | undefined,
-      ) => { effort: string | null; serviceTier?: string | null | undefined; fast: boolean })
+      ) => { effort: string | null; fast: boolean })
     | undefined;
   /** Pinned model, effort and Fast settings for this executor. */
-  pinnedDefault?:
-    | { model: string | null; effort: string | null; serviceTier?: string | null | undefined; fast: boolean }
-    | null
-    | undefined;
+  pinnedDefault?: { model: string | null; effort: string | null; fast: boolean } | null | undefined;
   /** Pin the active model + effort + Fast as this executor's default. */
-  onPinDefault?:
-    | ((sel: {
-        model: string | null;
-        effort: string | null;
-        serviceTier?: string | null | undefined;
-        fast: boolean;
-      }) => void)
-    | undefined;
+  onPinDefault?: ((sel: { model: string | null; effort: string | null; fast: boolean }) => void) | undefined;
   /** Clear the pinned default for this executor so auto-memory / catalog default resumes. */
   onClearPinnedDefault?: (() => void) | undefined;
-  onPick: (c: {
-    model?: string | null;
-    effort?: string | null;
-    serviceTier?: string | null | undefined;
-    fast?: boolean;
-  }) => void;
+  onPick: (c: { model?: string | null; effort?: string | null; fast?: boolean }) => void;
 }
 
 export function effortLabel(t: ReturnType<typeof useT>, e: string): string {
-  const normalized = e.trim().toLowerCase();
-  const key = `effort.${normalized}` as "effort.medium";
+  const label = reasoningEffort(e);
+  const key = `effort.${label.trim().toLowerCase()}` as "effort.medium";
   const value = t(key);
-  if (value !== key) return value;
-  if (normalized.endsWith("-fast") || normalized.endsWith("_fast")) {
-    const base = normalized.slice(0, -5);
-    const baseKey = `effort.${base}` as "effort.medium";
-    const baseVal = t(baseKey);
-    if (baseVal !== baseKey) return `${baseVal} Fast`;
-  }
-  return e;
+  return value === key ? label : value;
 }
 
 /** 4-bar intensity glyph driven purely by reasoning depth (0..6); visually distinct from Fast lightning. */
@@ -125,7 +108,7 @@ export function modelDisplayName(m: ModelOption | undefined, fallbackId: string 
 
 /** The composer and the read-only session preview share the catalog spelling and intensity color. */
 export function modelEffortBadge(t: ReturnType<typeof useT>, m: ModelOption | undefined, effort: string | null) {
-  const efforts = m?.efforts ?? [];
+  const efforts = reasoningOptions(m)?.efforts ?? [];
   const displayEffort = matchCatalogEffort(efforts, effort) ?? effort;
   const effortIdx = displayEffort ? Math.max(0, efforts.indexOf(displayEffort)) : 0;
   const eff = displayEffort ? effortLabel(t, displayEffort) : "";
@@ -183,13 +166,9 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
   );
   const { label: eff, tier, badge } = modelEffortBadge(t, m, p.effort);
   const fastActive = p.fast !== undefined && modelSupportsFast(p.exec, m) && p.fast;
-  const serviceTierActive =
-    p.serviceTier && p.serviceTier.toLowerCase() !== "standard" && p.serviceTier.toLowerCase() !== "default";
-  const tip = serviceTierActive
-    ? t("model.tipServiceTier", { model: label, tier: p.serviceTier, src: p.exec.name })
-    : eff
-      ? t(fastActive ? "model.tipFast" : "model.tip", { model: label, effort: eff, src: p.exec.name })
-      : t(fastActive ? "model.tipNoEffortFast" : "model.tipNoEffort", { model: label, src: p.exec.name });
+  const tip = eff
+    ? t(fastActive ? "model.tipFast" : "model.tip", { model: label, effort: eff, src: p.exec.name })
+    : t(fastActive ? "model.tipNoEffortFast" : "model.tipNoEffort", { model: label, src: p.exec.name });
 
   const openWith = (opts?: { view?: "browse" | "effort"; query?: string }) => {
     const anchor = btnRef.current;
@@ -215,7 +194,6 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
       className={p.className ? `chip model ${p.className}` : "chip model"}
       data-effort-tier={tier ?? undefined}
       data-fast={fastActive ? "true" : undefined}
-      data-service-tier={serviceTierActive ? p.serviceTier : undefined}
       aria-haspopup="dialog"
       aria-label={tip}
       data-tip={tip}
@@ -228,7 +206,6 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
           <Icon name="bolt" cls="xs" />
         </span>
       ) : null}
-      {serviceTierActive ? <span className="chip-tier">{p.serviceTier}</span> : null}
       {badge}
       <Icon name="down" cls="xs" />
     </button>
@@ -298,8 +275,7 @@ function ModelPopover(p: ModelPopoverProps) {
   };
   const [choice, setModel] = useState(p.modelId);
   const model = choice ?? defaultModel(exec).model;
-  const [effort, setEffort] = useState(p.effort);
-  const [serviceTier, setServiceTier] = useState<string | null>(p.serviceTier ?? null);
+  const [effort, setEffort] = useState(() => p.effort && reasoningEffort(p.effort));
   const [fast, setFast] = useState(Boolean(p.fast));
   const m = exec.readiness.models.find((x) => x.id === model);
   const hasKnownEfforts = modelHasKnownEfforts(m);
@@ -311,14 +287,11 @@ function ModelPopover(p: ModelPopoverProps) {
     dynamic ? model : null,
     needsDynamicFetch,
   );
-  const options = native.data ?? (needsDynamicFetch ? undefined : m);
+  const options = reasoningOptions(native.data ?? (needsDynamicFetch ? undefined : m));
   const effectiveModel = m && options && options !== m ? { ...m, ...options } : m;
   const fastWired = p.fast !== undefined;
   const fastSupported = fastWired && modelSupportsFast(exec, effectiveModel);
   const fastActive = fastSupported && fast;
-  const serviceTiers = effectiveModel?.serviceTiers ?? [];
-  const serviceTierActive =
-    serviceTier && serviceTiers.some((tier) => tier.toLowerCase() === serviceTier.toLowerCase()) ? serviceTier : null;
   const fastTip = fastSupported
     ? fastActive
       ? t("model.fastOn")
@@ -346,8 +319,6 @@ function ModelPopover(p: ModelPopoverProps) {
   effortRef.current = effort;
   const fastRef = useRef(fast);
   fastRef.current = fast;
-  const serviceTierRef = useRef(serviceTier);
-  serviceTierRef.current = serviceTier;
   const fastSupportedRef = useRef(fastSupported);
   fastSupportedRef.current = fastSupported;
   const onPickRef = useRef(p.onPick);
@@ -370,18 +341,11 @@ function ModelPopover(p: ModelPopoverProps) {
     setView(next);
   };
 
-  const emitSelection = (
-    nextModel: string | null,
-    nextEffort: string | null,
-    nextFast: boolean,
-    nextServiceTier: string | null = serviceTierRef.current,
-  ) => {
+  const emitSelection = (nextModel: string | null, nextEffort: string | null, nextFast: boolean) => {
     const includeFast = fastWired && (Boolean(exec.capabilities.fastTier) || Boolean(p.fast) || nextFast);
-    const includeServiceTier = nextServiceTier !== null || serviceTierRef.current !== null;
     onPickRef.current({
       model: nextModel,
       effort: nextEffort,
-      ...(includeServiceTier ? { serviceTier: nextServiceTier } : {}),
       ...(includeFast ? { fast: nextFast } : {}),
     });
   };
@@ -392,12 +356,6 @@ function ModelPopover(p: ModelPopoverProps) {
     setFast(nextFast);
     fastRef.current = nextFast;
     emitSelection(modelRef.current, effortRef.current, nextFast);
-  };
-
-  const chooseServiceTier = (nextTier: string) => {
-    setServiceTier(nextTier || null);
-    serviceTierRef.current = nextTier || null;
-    emitSelection(modelRef.current, effortRef.current, fastSupportedRef.current && fastRef.current, nextTier || null);
   };
 
   const commitEffort = (nextValue: string | null, dir: "up" | "down" | "none", defer = false) => {
@@ -503,20 +461,12 @@ function ModelPopover(p: ModelPopoverProps) {
   const pickModel = (x: ModelOption) => {
     const nextFastSupported = fastWired && modelSupportsFast(exec, x);
     let keep: string | null;
-    let nextServiceTier: string | null;
     let nextFast: boolean;
     const xKnown = modelHasKnownEfforts(x);
     const xNeedsFetch = Boolean(dynamic && !xKnown);
     if (p.resolveTierForModel) {
-      const resolved = p.resolveTierForModel(
-        x,
-        modelRef.current,
-        effortRef.current,
-        fastRef.current,
-        serviceTierRef.current,
-      );
+      const resolved = p.resolveTierForModel(x, modelRef.current, effortRef.current, fastRef.current);
       keep = resolved.effort;
-      nextServiceTier = resolved.serviceTier ?? null;
       nextFast = nextFastSupported && resolved.fast;
     } else {
       keep = xNeedsFetch
@@ -525,20 +475,16 @@ function ModelPopover(p: ModelPopoverProps) {
           : null
         : (matchCatalogEffort(x.efforts, effort) ?? x.defaultEffort ?? x.efforts[0] ?? null);
       nextFast = nextFastSupported && fastRef.current;
-      nextServiceTier =
-        x.serviceTiers?.find((tier) => tier.toLowerCase() === serviceTierRef.current?.toLowerCase()) ?? null;
     }
     setModel(x.id);
     setEffort(keep);
-    setServiceTier(nextServiceTier);
     setFast(nextFast);
     modelRef.current = x.id;
     effortRef.current = keep;
-    serviceTierRef.current = nextServiceTier;
     fastRef.current = nextFast;
     fastSupportedRef.current = nextFastSupported;
     setStepMeta({ seq: 0, dir: "none" });
-    emitSelection(x.id, keep, nextFast, nextServiceTier);
+    emitSelection(x.id, keep, nextFast);
     if (xNeedsFetch || x.efforts.length >= 2) navigate("effort");
     else p.close();
   };
@@ -572,7 +518,7 @@ function ModelPopover(p: ModelPopoverProps) {
       } else if (e.key === "Enter" && rows[focusIdx]) {
         if (e.target instanceof HTMLButtonElement && !e.target.classList.contains("mv-row")) return;
         e.preventDefault();
-        pickModelRef.current(rows[focusIdx] as ModelOption);
+        pickModelRef.current(reasoningOptions(rows[focusIdx] as ModelOption));
       } else if (e.key === "Escape") {
         if (q) {
           e.preventDefault();
@@ -590,7 +536,8 @@ function ModelPopover(p: ModelPopoverProps) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [view, q, setQ, hasEffortView, rows, focusIdx, windowed, virtualizer]);
 
-  const renderRow = (x: ModelOption, idx: number) => {
+  const renderRow = (row: ModelOption, idx: number) => {
+    const x = reasoningOptions(row);
     const checked = x.id === model;
     const highlighted = idx === focusIdx;
     const display = modelDisplayName(x, x.id, t("model.none"));
@@ -651,29 +598,11 @@ function ModelPopover(p: ModelPopoverProps) {
     </span>
   );
 
-  const serviceTierControl =
-    serviceTiers.length > 0 ? (
-      <fieldset className="mv-service-tier" aria-label={t("model.serviceTier")}>
-        {serviceTiers.map((tier) => (
-          <button
-            key={tier}
-            type="button"
-            className="mv-tier-option"
-            aria-pressed={serviceTierActive?.toLowerCase() === tier.toLowerCase()}
-            onClick={() => chooseServiceTier(tier)}
-          >
-            {tier}
-          </button>
-        ))}
-      </fieldset>
-    ) : null;
-
   const currentEffectiveEffort = activeEffort ?? effort ?? null;
   const isCurrentPinned = Boolean(
     p.pinnedDefault &&
       p.pinnedDefault.model === model &&
       (p.pinnedDefault.effort ?? null) === currentEffectiveEffort &&
-      (p.pinnedDefault.serviceTier ?? null) === (serviceTierActive ?? null) &&
       Boolean(p.pinnedDefault.fast) === Boolean(fastActive),
   );
   const canClearPin = isCurrentPinned && !!p.onClearPinnedDefault;
@@ -688,13 +617,7 @@ function ModelPopover(p: ModelPopoverProps) {
         data-tip={pinLabel}
         onClick={() => {
           if (canClearPin) p.onClearPinnedDefault?.();
-          else
-            p.onPinDefault?.({
-              model,
-              effort: currentEffectiveEffort,
-              serviceTier: serviceTierActive ?? null,
-              fast: Boolean(fastActive),
-            });
+          else p.onPinDefault?.({ model, effort: currentEffectiveEffort, fast: Boolean(fastActive) });
           p.close();
         }}
       >
@@ -749,7 +672,6 @@ function ModelPopover(p: ModelPopoverProps) {
           {identity}
         </div>
       )}
-      {serviceTierControl}
       {showFast ? fastButton : null}
       {pinButton}
     </div>

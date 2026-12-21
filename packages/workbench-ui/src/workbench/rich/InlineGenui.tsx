@@ -470,7 +470,9 @@ export const InlineGenui = memo(function InlineGenui({
   const viewStageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [viewStageHeight, setViewStageHeight] = useState<number | null>(null);
   const [viewStageTransitioning, setViewStageTransitioning] = useState(false);
-  const [measuredHeight, setMeasuredHeight] = useState<number>(directive.height ?? initialWarmDoc?.heightHint ?? 240);
+  // A hint only seeds a new frame. Parent projections can supply a fresh
+  // document object on every update long after the frame has measured itself.
+  const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
   const [heightExpanded, setHeightExpanded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -590,7 +592,11 @@ export const InlineGenui = memo(function InlineGenui({
   );
 
   const readFullGenuiImageBlob = useCallback(
-    (ref: ResolvedGenuiImageRef, signal?: AbortSignal, opts?: { allowLarge?: boolean }): Promise<Blob> => {
+    (
+      ref: ResolvedGenuiImageRef,
+      signal?: AbortSignal,
+      opts?: { allowLarge?: boolean; force?: boolean },
+    ): Promise<Blob> => {
       if (ref.assetKey) {
         return fetchGenuiArchivedAsset(ref.assetKey, signal);
       }
@@ -611,7 +617,7 @@ export const InlineGenui = memo(function InlineGenui({
             staleTimeMs: 30_000,
             gcTimeMs: 300_000,
             tags: [`files:${ref.workspaceId}`],
-            ...(opts?.allowLarge ? { force: true } : {}),
+            force: Boolean(opts?.force || (opts?.allowLarge && api.host.resources.peek(fileResKey)?.stale !== false)),
             ...(signal ? { signal } : {}),
           },
         );
@@ -635,8 +641,8 @@ export const InlineGenui = memo(function InlineGenui({
       const maxEdge = isRelayRoute
         ? Math.min(clampGenuiMaxEdge(requestedMaxEdge), 960)
         : clampGenuiMaxEdge(requestedMaxEdge);
-      const warm = opts?.force ? undefined : resolvedImagesRef.current.get(trimmed);
-      if (warm && (ref.isSvg || ref.assetKey || warm.maxEdge >= maxEdge)) {
+      const warm = resolvedImagesRef.current.get(trimmed);
+      if (!opts?.force && warm && (ref.isSvg || ref.assetKey || warm.maxEdge >= maxEdge)) {
         return { url: warm.url, name: ref.name, path: ref.displayPath };
       }
       if (!warm && resolvedImagesRef.current.size >= MAX_GENUI_RPC_IMAGES_PER_FRAME) {
@@ -682,13 +688,16 @@ export const InlineGenui = memo(function InlineGenui({
             throw err;
           }
           // Fall back to direct file preview when thumbnail generation fails or is unavailable on older Hosts.
-          blob = await readFullGenuiImageBlob(ref, undefined, { allowLarge });
+          blob = await readFullGenuiImageBlob(ref, undefined, { allowLarge, force: Boolean(opts?.force) });
         }
       } else {
-        blob = await readFullGenuiImageBlob(ref, undefined, { allowLarge });
+        blob = await readFullGenuiImageBlob(ref, undefined, { allowLarge, force: Boolean(opts?.force) });
       }
       const url = await blobToSafeGenuiDataUrl(blob, inferImageMimeFromPath(ref.path));
-      if (!warm || maxEdge >= warm.maxEdge) {
+      // Different gallery sizes can finish out of order. A late strip
+      // thumbnail should not replace a higher-resolution lightbox preview.
+      const latest = resolvedImagesRef.current.get(trimmed);
+      if (!latest || maxEdge >= latest.maxEdge || opts?.force) {
         resolvedImagesRef.current.set(trimmed, {
           url,
           maxEdge: ref.isSvg || ref.assetKey ? MAX_GENUI_IMAGE_MAX_EDGE : maxEdge,
@@ -1103,7 +1112,6 @@ export const InlineGenui = memo(function InlineGenui({
       );
       setLoading(false);
       setError(null);
-      if (documentOverride.heightHint) setMeasuredHeight(documentOverride.heightHint);
       return;
     }
     const client = api?.host.client;
@@ -1119,7 +1127,6 @@ export const InlineGenui = memo(function InlineGenui({
       setDoc(warm);
       setLoading(false);
       setError(null);
-      if (warm.heightHint && !directive.height) setMeasuredHeight(warm.heightHint);
       return;
     }
 
@@ -1180,10 +1187,6 @@ export const InlineGenui = memo(function InlineGenui({
         setDoc(loaded);
         setLoading(false);
         setError(null);
-        const heightHint = loaded.heightHint;
-        if (heightHint && !directive.height) {
-          setMeasuredHeight((prev) => (prev === 240 ? heightHint : prev));
-        }
       })
       .catch((err) => {
         if (cancelled || controller.signal.aborted) return;
@@ -1195,19 +1198,7 @@ export const InlineGenui = memo(function InlineGenui({
       cancelled = true;
       controller.abort();
     };
-  }, [
-    agentId,
-    api,
-    directive.height,
-    directive.id,
-    documentOverride,
-    ownerHint,
-    companionId,
-    resKey,
-    retrySeq,
-    scope,
-    streaming,
-  ]);
+  }, [agentId, api, directive.id, documentOverride, ownerHint, companionId, resKey, retrySeq, scope, streaming]);
 
   const stabilizedStream = useMemo(() => {
     if (!streaming || !streamingHtml) return null;
@@ -1243,19 +1234,24 @@ export const InlineGenui = memo(function InlineGenui({
     return `${styleBlock}${safe.bodyHtml}`;
   }, [completeness, doc]);
 
-  const effectiveLibs = useMemo(() => {
-    if (doc) return inferGenuiLibs(effectiveDocHtml, doc.libs);
+  const effectiveLibsKey = useMemo(() => {
+    if (doc) return inferGenuiLibs(effectiveDocHtml, doc.libs).join(",");
     if (streaming && (streamingHtml || streamingLibs?.length)) {
-      return inferGenuiLibs(streamingHtml ?? "", streamingLibs);
+      return inferGenuiLibs(streamingHtml ?? "", streamingLibs).join(",");
     }
-    return [];
+    return "";
   }, [doc, effectiveDocHtml, streaming, streamingHtml, streamingLibs]);
-  const effectiveLibsKey = effectiveLibs.join(",");
+  // Only rebuild srcdoc for changes to its content. A refresh must not
+  // serialize a new theme snapshot and restart an already playing video.
+  const effectiveLibs = useMemo(
+    () => (effectiveLibsKey ? (effectiveLibsKey.split(",") as GenuiLib[]) : []),
+    [effectiveLibsKey],
+  );
 
   // Lazy load declared + inferred offline libraries (`chart`, `d3`, `katex`, `marked`, `react`, `three`) — starts in parallel during streaming!
   useEffect(() => {
     if (!doc && !streaming) return;
-    const requested = effectiveLibsKey ? (effectiveLibsKey.split(",") as GenuiLib[]) : [];
+    const requested = effectiveLibs;
     if (requested.length === 0 || requested.every((lib) => typeof libScriptsRef.current[lib] === "string")) {
       setLibsFailed(false);
       setLibsReady(true);
@@ -1279,7 +1275,7 @@ export const InlineGenui = memo(function InlineGenui({
     return () => {
       cancelled = true;
     };
-  }, [doc, effectiveLibsKey, streaming]);
+  }, [doc, effectiveLibs, streaming]);
 
   // Prewarm the lazy Mermaid chunk as soon as either streaming or loaded GenUI HTML references Mermaid.
   useEffect(() => {
@@ -1347,6 +1343,7 @@ export const InlineGenui = memo(function InlineGenui({
       audio: t("genui.kit.audio"),
       video: t("genui.kit.video"),
       loadingMedia: t("genui.kit.loadingMedia"),
+      buffering: t("preview.buffering"),
       open: t("genui.kit.open"),
       mediaUnavailable: t("genui.kit.mediaUnavailable"),
       openMediaWorkbench: t("genui.kit.openMediaWorkbench"),
@@ -1414,7 +1411,7 @@ export const InlineGenui = memo(function InlineGenui({
 
   // Build canonical srcDoc once per loaded document + libs (NEVER rebuilt on theme changes — theme syncs live via postMessage!).
   const srcDoc = useMemo(() => {
-    if (!doc || !readyToRender || useStreamShellAsFinal) return null;
+    if (!readyToRender || useStreamShellAsFinal) return null;
     return buildGenuiSrcDoc(effectiveDocHtml, {
       nonce,
       snapshot: latestSnapshotRef.current,
@@ -1427,7 +1424,6 @@ export const InlineGenui = memo(function InlineGenui({
       mermaidZoomLabel,
     });
   }, [
-    doc,
     effectiveDocHtml,
     effectiveLibs,
     kitLabels,
@@ -1442,7 +1438,7 @@ export const InlineGenui = memo(function InlineGenui({
   ]);
 
   const modalSrcDoc = useMemo(() => {
-    if (!doc || !readyToRender || !fullscreen) return null;
+    if (!readyToRender || !fullscreen) return null;
     return buildGenuiSrcDoc(effectiveDocHtml, {
       nonce: modalNonce,
       snapshot: latestSnapshotRef.current,
@@ -1455,7 +1451,6 @@ export const InlineGenui = memo(function InlineGenui({
       mermaidZoomLabel,
     });
   }, [
-    doc,
     effectiveDocHtml,
     effectiveLibs,
     fullscreen,
@@ -1839,7 +1834,7 @@ export const InlineGenui = memo(function InlineGenui({
                 ? { onReveal: () => api.platform.revealPath?.(localPath) }
                 : {}),
               loadFull: (sig) => readFullGenuiImageBlob(ref, sig, { allowLarge: true }),
-              loadRawFull: (sig) => readFullGenuiImageBlob(ref, sig, { allowLarge: true }),
+              loadRawFull: (sig, retry = false) => readFullGenuiImageBlob(ref, sig, { allowLarge: true, force: retry }),
               ...(loadStreamUrl ? { loadStreamUrl } : {}),
               ...(!isRelay ? { prefetch: (sig) => readFullGenuiImageBlob(ref, sig) } : {}),
               sourcePath: ref.displayPath,
@@ -2324,8 +2319,8 @@ export const InlineGenui = memo(function InlineGenui({
         if (typeof data.height === "number" && Number.isFinite(data.height)) {
           const next = Math.min(EXPANDED_INLINE_MAX_HEIGHT, Math.max(80, Math.ceil(data.height)));
           setMeasuredHeight((prev) => {
-            const candidate = streamingRef.current ? Math.max(prev, next) : next;
-            return Math.abs(prev - candidate) > 2 ? candidate : prev;
+            const candidate = streamingRef.current ? Math.max(prev ?? 0, next) : next;
+            return prev === null || Math.abs(prev - candidate) > 2 ? candidate : prev;
           });
         }
         return;
@@ -2333,7 +2328,7 @@ export const InlineGenui = memo(function InlineGenui({
       if (data.__ramulusGenuiReady && fromInline) {
         if (typeof data.height === "number" && Number.isFinite(data.height)) {
           const next = Math.min(EXPANDED_INLINE_MAX_HEIGHT, Math.max(80, Math.ceil(data.height)));
-          setMeasuredHeight((prev) => (Math.abs(prev - next) > 2 ? next : prev));
+          setMeasuredHeight((prev) => (prev === null || Math.abs(prev - next) > 2 ? next : prev));
         }
         setCanonicalReady(true);
         return;
@@ -2390,8 +2385,8 @@ export const InlineGenui = memo(function InlineGenui({
         if (fromStream && !b.useStreamShellAsFinal && !streamingRef.current && b.canonicalReady) return;
         const next = Math.min(EXPANDED_INLINE_MAX_HEIGHT, Math.max(80, Math.ceil(data.height)));
         setMeasuredHeight((prev) => {
-          const candidate = streamingRef.current ? Math.max(prev, next) : next;
-          return Math.abs(prev - candidate) > 2 ? candidate : prev;
+          const candidate = streamingRef.current ? Math.max(prev ?? 0, next) : next;
+          return prev === null || Math.abs(prev - candidate) > 2 ? candidate : prev;
         });
         return;
       }
@@ -2715,7 +2710,10 @@ export const InlineGenui = memo(function InlineGenui({
   }
 
   const isLiveStreamingChrome = streaming || doubleBufferHolding;
-  const frameHeight = Math.min(measuredHeight, EXPANDED_INLINE_MAX_HEIGHT);
+  const frameHeight = Math.min(
+    measuredHeight ?? directive.height ?? doc?.heightHint ?? 240,
+    EXPANDED_INLINE_MAX_HEIGHT,
+  );
   const canExpandHeight =
     !isLiveStreamingChrome && view === "preview" && frameHeight > DEFAULT_INLINE_MAX_HEIGHT + INLINE_CLIP_HYSTERESIS;
   const clipped = canExpandHeight && !heightExpanded;

@@ -83,6 +83,59 @@ function AboutHarness({
 }
 
 describe("AboutPage official cross-links", () => {
+  it("shows installed and available mobile versions with separate download and website controls", () => {
+    const openUpdate = vi.fn(async () => {});
+    const state = {
+      state: "available" as const,
+      currentVersion: "1.2.3",
+      availableVersion: "1.2.4",
+      checkedAt: Date.now(),
+      channel: "stable" as const,
+      source: "download" as const,
+      releaseSummary: null,
+      deferred: false,
+    };
+    const mobileUpdates = {
+      getState: () => state,
+      subscribe: () => () => {},
+      check: vi.fn(async () => state),
+      openUpdate,
+      openWebsite: vi.fn(),
+      defer: vi.fn(),
+    };
+    render(<AboutHarness locale="zh-CN" platform={{ ...webPlatform(), kind: "mobile", mobileUpdates }} />);
+
+    expect(screen.getByText("v1.2.3")).toBeTruthy();
+    expect(screen.getByText("v1.2.4")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "下载" }));
+    expect(openUpdate).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "官网下载页" }));
+    expect(mobileUpdates.openWebsite).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the official download fallback available when Mobile manifest checking fails", () => {
+    const openUpdate = vi.fn(async () => {});
+    const state = {
+      state: "error" as const,
+      currentVersion: "1.2.3",
+      checkedAt: Date.now(),
+      channel: "stable" as const,
+    };
+    const mobileUpdates = {
+      getState: () => state,
+      subscribe: () => () => {},
+      check: vi.fn(async () => state),
+      openUpdate,
+      openWebsite: vi.fn(),
+      defer: vi.fn(),
+    };
+    render(<AboutHarness locale="zh-CN" platform={{ ...webPlatform(), kind: "mobile", mobileUpdates }} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "官网下载页" }));
+    expect(mobileUpdates.openWebsite).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
+  });
+
   it("distinguishes installed Web notes from a newer waiting release and links to the source range", () => {
     const openExternal = vi.fn();
     const webRelease = {

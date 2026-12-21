@@ -138,6 +138,7 @@ import { canNestedScrollConsumeY } from "./thread-touch.ts";
 import { hasRichUserMarkdown } from "./UserMessageContent.tsx";
 import { useAuthorizedSubmission } from "./use-draft-submission.ts";
 import { useObserveAgent } from "./use-observed-agents.ts";
+import { prefersReducedMotion } from "./use-smooth-stream.ts";
 import {
   type ThreadReadingAnchor,
   threadScrollScale,
@@ -1474,6 +1475,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     readingEntryId,
     pinToLatest,
     jumpToLatest,
+    setTextSelection,
     detachForNavigation,
     beginPrependAnchor,
   } = useThreadScroll({
@@ -1508,12 +1510,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const readTurnIndex = readingTurn?.index;
   useEffect(() => {
     const viewport = scrollRef.current;
-    if (!viewport || hidden || !convReady || !api.host.setConversationSelection) return;
+    if (!viewport || hidden || !convReady) return;
     const doc = viewport.ownerDocument;
     let active = false;
     const update = (next: boolean) => {
       if (active === next) return;
       active = next;
+      setTextSelection(next);
       api.host.setConversationSelection?.(agentId, next);
     };
     const onSelectionChange = () => {
@@ -1532,7 +1535,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       doc.removeEventListener("selectionchange", onSelectionChange);
       update(false);
     };
-  }, [agentId, api.host, convReady, hidden, scrollRef]);
+  }, [agentId, api.host, convReady, hidden, scrollRef, setTextSelection]);
   useEffect(() => {
     if (hidden || scrollRef.current?.closest("[data-pane]")?.getAttribute("data-focus") === "false") return;
     if (!conv?.hasNewer || readingTail) api.host.setConversationReadAnchor?.(agentId, null);
@@ -2583,15 +2586,21 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       const scale = threadScrollScale(scroller, sRect.height);
       const currentTop = scroller.scrollTop;
       const tops = anchors.map((el) => (el.getBoundingClientRect().top - sRect.top) / scale + currentTop);
-      if (action === "prev-turn") {
-        const prev = [...tops].reverse().find((top) => top < currentTop - 16);
-        if (prev !== undefined) scroller.scrollTo({ top: Math.max(0, prev - 12), behavior: "smooth" });
-      } else {
-        const next = tops.find((top) => top > currentTop + 24);
-        if (next !== undefined) scroller.scrollTo({ top: Math.max(0, next - 12), behavior: "smooth" });
+      const target =
+        action === "prev-turn"
+          ? tops.findLast((top) => top < currentTop - 16)
+          : tops.find((top) => top > currentTop + 24);
+      if (target === undefined) return;
+      // Stop the live follow loop before giving the browser a scroll target.
+      // Otherwise the next streamed line can cancel the shortcut mid-glide.
+      const top = Math.max(0, target - 12);
+      if (top >= scroller.scrollHeight - scroller.clientHeight) jumpToLatest();
+      else {
+        detachForNavigation();
+        scroller.scrollTo({ top, behavior: prefersReducedMotion() ? "auto" : "smooth" });
       }
     },
-    [api, closeFind, findOpen, openFind, scrollRef],
+    [api, closeFind, detachForNavigation, findOpen, jumpToLatest, openFind, scrollRef],
   );
 
   const unresolvedRunIdRef = useRef<string | null>(unresolvedRun?.id ?? null);

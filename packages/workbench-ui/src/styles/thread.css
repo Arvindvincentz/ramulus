@@ -4,7 +4,7 @@
   --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-ink: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-spring: cubic-bezier(0.22, 1.25, 0.36, 1);
-  --motion-stream-ink: 380ms;
+  --motion-stream-ink: var(--motion-overlay);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -96,6 +96,15 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--text) 18%, transparent) transparent;
+}
+/* Keep the last preview edge in the scroll range even between the DOM
+   removal and ResizeObserver delivery. This box never sizes the column. */
+.conv .scroll[data-pin="latest"][data-hold-preview]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--thread-preview-floor, 0px);
+  pointer-events: none;
 }
 /* Keep the space left by a transient preview outside the measured column.
    Incoming lines consume it first. A short answer releases the remainder once. */
@@ -370,7 +379,7 @@
   gap: 10px 14px;
   padding: 11px 14px;
   border-radius: var(--radius-card);
-  background: color-mix(in oklab, var(--surface) 88%, var(--inset));
+  background: var(--stage-panel);
   border: 1px solid var(--border);
   box-shadow: var(--elevation-raised);
   transition:
@@ -379,7 +388,7 @@
 }
 .subagent-managed-dock[data-parent-attn="true"] .subagent-managed-card {
   border-color: color-mix(in oklab, var(--status-attention) 34%, var(--border));
-  background: var(--raised);
+  background: var(--stage-card);
 }
 .subagent-managed-copy {
   display: flex;
@@ -871,7 +880,7 @@ a.inline-material.is-entity:active {
   padding: 2px 3px 2px 8px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--text) 3.2%, var(--surface));
+  background: color-mix(in oklab, var(--text) 3.2%, var(--control-fill));
   color: var(--text);
   font-size: var(--text-caption);
   line-height: 1.35;
@@ -879,7 +888,7 @@ a.inline-material.is-entity:active {
 }
 .rm-session-badge.is-active {
   border-color: color-mix(in oklab, var(--brand-accent) 26%, var(--hairline));
-  background: color-mix(in oklab, var(--brand-accent) 6%, var(--surface));
+  background: color-mix(in oklab, var(--brand-accent) 6%, var(--control-fill));
 }
 .rm-session-badge-main {
   display: inline-flex;
@@ -1605,6 +1614,22 @@ button.inline-material:active {
   min-height: 26px;
   margin: 8px 0 -2px 0;
 }
+/* The Host can finish before the last buffered words reach the screen.
+   Reserve the row now, but reveal its actions only at the end of the text. */
+.m.prose:not([data-streaming]) > .md[data-streaming="true"] ~ .turn-foot {
+  visibility: hidden;
+  opacity: 0;
+}
+/* Touch styles normally keep the action buttons visible. Inherit the
+   footer's visibility without multiplying its opacity transition. */
+.m.prose:not([data-streaming]) > .md[data-streaming="true"] ~ .turn-foot .msg-acts {
+  visibility: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .m.prose > .turn-foot {
+    transition: opacity var(--motion-feedback) var(--ease-standard);
+  }
+}
 .turn-foot[data-fresh-foot="true"] {
   animation: turn-foot-in 240ms var(--ease-soft) both;
 }
@@ -1724,7 +1749,7 @@ button.inline-material:active {
   padding: 4px 11px 4px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--text) 4%, var(--surface));
+  background: color-mix(in oklab, var(--text) 4%, var(--stage-panel));
   color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
@@ -1742,7 +1767,7 @@ button.inline-material:active {
 }
 .decided.turn-end-row[data-outcome="fail"] .turn-end-pill {
   border-color: color-mix(in oklab, var(--status-error) 24%, var(--border));
-  background: color-mix(in oklab, var(--status-error) 6%, var(--surface));
+  background: color-mix(in oklab, var(--status-error) 6%, var(--stage-panel));
   color: var(--status-error);
 }
 .decided.turn-end-row[data-outcome="fail"] .turn-end-pill > .i {
@@ -1843,9 +1868,9 @@ button.inline-material:active {
 .prose-a li + li {
   margin-top: 4px;
 }
-.prose-a pre {
+.prose-a pre:not(.rich-code-pre) {
   margin: 10px 0;
-  background: var(--code-surface);
+  background: var(--code-fill);
   border-radius: var(--radius-mark);
   padding: 10px 12px;
   font-family: var(--font-mono);
@@ -1949,36 +1974,24 @@ button.inline-material:active {
   border-bottom-color: var(--border);
 }
 .md-block-enter {
-  animation: md-block-in 340ms var(--ease-soft, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  animation: md-block-in var(--motion-overlay) var(--ease-soft) both;
 }
 @keyframes md-block-in {
   from {
-    opacity: 0;
-    transform: translateY(3px);
+    opacity: 0.55;
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 /* Cursorless soft ink-bloom reveal across newly streamed text slices and inline elements. */
-.stream-ink {
-  animation: stream-ink-in var(--motion-stream-ink, 380ms) var(--ease-ink, cubic-bezier(0.22, 0.61, 0.36, 1)) both;
+.stream-ink,
+.stream-ink-el {
+  animation: stream-ink-in var(--motion-stream-ink, var(--motion-overlay)) var(--ease-ink, var(--ease-standard));
 }
 @keyframes stream-ink-in {
   from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-.stream-ink-el {
-  animation: stream-ink-el-in var(--motion-stream-ink, 380ms) var(--ease-ink, cubic-bezier(0.22, 0.61, 0.36, 1)) both;
-}
-@keyframes stream-ink-el-in {
-  from {
-    opacity: 0;
+    opacity: 0.48;
   }
   to {
     opacity: 1;
@@ -2244,10 +2257,12 @@ button.compact-pill:active {
   }
 }
 
-.m.tight[data-fresh="true"] {
+.m.tight[data-fresh="true"]:not(.turn-group) {
   animation: act-row-in 240ms var(--ease-soft) both;
 }
-.turn-group[data-fresh="true"] {
+/* A second step promotes the already visible first row into a group.
+   Only its heading is new. Keep the existing log at full opacity. */
+.turn-group[data-fresh="true"] > .work-head {
   animation: fold-settle 260ms var(--ease-soft) both;
 }
 @keyframes act-row-in {
@@ -2682,7 +2697,7 @@ button.compact-pill:active {
   margin: 4px 0 8px;
 }
 .tool-in {
-  background: var(--code-surface);
+  background: var(--code-fill);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-mark);
   padding: 8px 10px;
@@ -2697,7 +2712,7 @@ button.compact-pill:active {
   margin: 0;
 }
 .out {
-  background: var(--code-surface);
+  background: var(--code-fill);
   border-radius: var(--radius-mark);
   padding: 10px 12px;
   font: var(--text-caption) / 1.6 var(--font-mono);
@@ -2792,7 +2807,7 @@ button.compact-pill:active {
   margin: 4px 0 10px;
   border-radius: var(--radius-control);
   border: 1px solid color-mix(in oklab, var(--hairline) 88%, transparent);
-  background: color-mix(in oklab, var(--inset) 86%, var(--surface));
+  background: var(--code-fill);
   box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 3.5%, transparent);
   overflow: hidden;
   max-width: 100%;
@@ -2809,7 +2824,7 @@ button.compact-pill:active {
   gap: 6px;
   min-height: 30px;
   padding: 4px 8px 4px 12px;
-  background: color-mix(in oklab, var(--raised) 56%, transparent);
+  background: var(--code-header-fill);
   border-bottom: 1px solid color-mix(in oklab, var(--hairline) 64%, transparent);
   font-size: var(--text-caption);
   color: var(--secondary);
@@ -3010,11 +3025,9 @@ button.compact-pill:active {
   gap: 2px;
 }
 .cm-diffs-sec .inline-diff {
+  background: transparent;
   margin: 4px 0 2px;
   border-radius: var(--radius-nav);
-}
-.cm-code-wrap {
-  background: var(--code-surface);
 }
 .cm-code-pre {
   margin: 0;
@@ -3033,7 +3046,7 @@ button.compact-pill:active {
   justify-content: center;
   padding: 5px 10px;
   border-top: 1px solid color-mix(in oklab, var(--hairline) 72%, transparent);
-  background: color-mix(in oklab, var(--raised) 48%, var(--code-surface));
+  background: var(--code-header-fill);
 }
 .cm-pill-btn {
   display: inline-flex;
@@ -3057,7 +3070,7 @@ button.compact-pill:active {
   }
 }
 .cm-error-sec {
-  background: color-mix(in oklab, var(--status-error) 5%, var(--code-surface));
+  background: color-mix(in oklab, var(--status-error) 5%, transparent);
 }
 .cm-error-sec > .cm-sec-head {
   background: color-mix(in oklab, var(--status-error) 7.5%, transparent);
@@ -3066,7 +3079,6 @@ button.compact-pill:active {
 .cm-out-pre {
   margin: 0;
   padding: 9px 12px;
-  background: var(--code-surface);
   font: var(--text-caption) / 1.58 var(--font-mono);
   color: var(--text);
   white-space: pre-wrap;
@@ -3075,7 +3087,6 @@ button.compact-pill:active {
   overflow: auto;
 }
 .cm-out-pre.is-err {
-  background: transparent;
   color: var(--status-error);
 }
 .cm-artifacts-sec {
@@ -3108,11 +3119,13 @@ button.compact-pill:active {
   max-width: 100%;
   border: 1px solid color-mix(in oklab, var(--hairline) 88%, transparent);
   border-radius: var(--radius-control);
-  background: var(--raised);
+  background: var(--stage-fill);
   box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 3.5%, transparent);
   overflow: hidden;
 }
 .inline-diff-body {
+  display: grid;
+  grid-template-columns: minmax(100%, max-content);
   font: var(--text-code) / 1.6 var(--font-mono);
   overflow-x: auto;
   max-height: 300px;
@@ -3126,14 +3139,14 @@ button.compact-pill:active {
   white-space: pre;
 }
 .idiff-row.is-add {
-  background: var(--diff-added);
+  background: var(--diff-added-fill);
 }
 .idiff-row.is-add .idiff-sg,
 .idiff-row.is-add .idiff-ln {
   color: var(--diff-added-text);
 }
 .idiff-row.is-del {
-  background: var(--diff-removed);
+  background: var(--diff-removed-fill);
 }
 .idiff-row.is-del .idiff-sg,
 .idiff-row.is-del .idiff-ln {
@@ -3146,8 +3159,9 @@ button.compact-pill:active {
 }
 .idiff-ln {
   text-align: right;
+  line-height: 1lh;
   padding-right: 8px;
-  color: color-mix(in oklab, var(--secondary) 60%, transparent);
+  color: var(--text-dim);
   user-select: none;
   font-size: var(--text-micro);
 }
@@ -3168,7 +3182,7 @@ button.compact-pill:active {
   gap: 8px;
   padding: 5px 10px;
   border-top: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--surface) 60%, var(--raised));
+  background: var(--code-header-fill);
   font-size: var(--text-caption);
   color: var(--secondary);
 }
@@ -3366,7 +3380,7 @@ button.compact-pill:active {
 /* questions raised by another 事项 name it first and keep a soft attention tint */
 .card.ask.from {
   border-color: color-mix(in oklab, var(--status-attention) 36%, var(--border));
-  background: color-mix(in oklab, var(--status-attention) 4%, var(--raised));
+  background: color-mix(in oklab, var(--status-attention) 4%, var(--stage-card));
 }
 .card-from {
   display: flex;
@@ -3588,7 +3602,7 @@ button.compact-pill:active {
 }
 .deleg[data-attention="true"] {
   border-color: color-mix(in oklab, var(--status-attention) 28%, var(--border));
-  background: color-mix(in oklab, var(--status-attention) 5%, var(--raised));
+  background: color-mix(in oklab, var(--status-attention) 5%, var(--stage-card));
 }
 .deleg + :not(.deleg) {
   margin-top: 12px;
@@ -4189,8 +4203,10 @@ button.compact-pill:active {
   .todo li.cur .bx-pulse {
     animation: running-dot-pulse 1.8s ease-in-out infinite;
   }
-  .tool-tail > div {
-    animation: tail-line-in 220ms var(--ease-soft) both;
+  /* A burst can replace every line of the preview at once. Keep the
+     retained log readable and accent only its newest line. */
+  .tool-tail > div:last-child {
+    animation: tail-line-in var(--motion-surface) var(--ease-soft) both;
   }
 }
 @keyframes live-agent-float {
@@ -4250,12 +4266,10 @@ button.compact-pill:active {
 }
 @keyframes tail-line-in {
   from {
-    opacity: 0;
-    transform: translateY(3px);
+    opacity: 0.65;
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 .m.user.tight:has(.ghost) {
@@ -4433,6 +4447,11 @@ button.compact-pill:active {
   pointer-events: none;
   z-index: 4;
 }
+/* The touch quote toolbar uses the same bottom edge. Give it sole
+   ownership of the hit area until the user dismisses the selection. */
+.conv .jump-dock:has(+ .sel-handoff-dock) {
+  display: none;
+}
 .jump-target {
   display: flex;
   align-items: center;
@@ -4444,7 +4463,7 @@ button.compact-pill:active {
   border-radius: var(--radius-pill);
   opacity: 0;
   visibility: hidden;
-  transform: translateY(6px) scale(0.94);
+  transform: translateY(6px);
   transition:
     opacity var(--motion-feedback) var(--ease-standard),
     transform var(--motion-surface) var(--ease-expo),
@@ -7897,9 +7916,9 @@ section[data-activity] {
   .m.user[data-fresh="true"] > .bubble,
   .m.user[data-fresh="true"] > .message-materials,
   .m.prose[data-fresh="true"],
-  .m.tight[data-fresh="true"],
+  .m.tight[data-fresh="true"]:not(.turn-group),
   .think-wrap[data-fresh="true"],
-  .turn-group[data-fresh="true"],
+  .turn-group[data-fresh="true"] > .work-head,
   .turn-foot[data-fresh-foot="true"],
   .tool-wrap[data-fresh="true"],
   .tool-diff[data-fresh="true"],
@@ -8108,7 +8127,7 @@ section[data-activity] {
   padding: 3px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--inset);
+  background: var(--stage-inset);
   color: var(--text);
   font: var(--weight-medium) var(--text-caption) / 1.3 var(--font-sans);
   transition:
@@ -8118,7 +8137,7 @@ section[data-activity] {
 }
 .fv-wt-pill.is-cross {
   color: var(--brand-accent);
-  background: color-mix(in oklab, var(--brand-accent) 10%, var(--inset));
+  background: color-mix(in oklab, var(--brand-accent) 10%, var(--stage-inset));
   border-color: color-mix(in oklab, var(--brand-accent) 28%, transparent);
 }
 button.fv-wt-pill {
@@ -8133,7 +8152,7 @@ button.fv-wt-pill:active {
     border-color: color-mix(in oklab, var(--text) 18%, var(--border));
   }
   button.fv-wt-pill.is-cross:hover {
-    background: color-mix(in oklab, var(--brand-accent) 16%, var(--inset));
+    background: color-mix(in oklab, var(--brand-accent) 16%, var(--stage-inset));
   }
 }
 .fv-wt-lbl {
@@ -8195,7 +8214,7 @@ button.fv-wt-pill:active {
   padding: 4px 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--inset);
+  background: var(--stage-inset);
   color: var(--secondary);
   font-size: var(--text-caption);
   cursor: pointer;
@@ -8206,7 +8225,7 @@ button.fv-wt-pill:active {
 }
 .wtdiff-file-chip.is-active {
   color: var(--text);
-  background: color-mix(in oklab, var(--brand-accent) 12%, var(--surface));
+  background: color-mix(in oklab, var(--brand-accent) 12%, var(--stage-panel));
   border-color: color-mix(in oklab, var(--brand-accent) 36%, transparent);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -8227,7 +8246,7 @@ button.fv-wt-pill:active {
   margin: 0 10px 8px;
   padding: 6px 10px;
   border-radius: var(--radius-nav);
-  background: color-mix(in oklab, var(--brand-accent) 9%, var(--inset));
+  background: color-mix(in oklab, var(--brand-accent) 9%, var(--stage-inset));
   border: 1px solid color-mix(in oklab, var(--brand-accent) 24%, transparent);
   color: var(--brand-accent);
   font-size: var(--text-caption);
@@ -10118,43 +10137,6 @@ button.fv-wt-pill:active {
 .model-view[data-view="browse"] .mv-selection {
   margin-top: 6px;
 }
-.mv-service-tier {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  max-width: min(44vw, 260px);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.mv-service-tier::-webkit-scrollbar {
-  display: none;
-}
-.mv-tier-option {
-  flex: none;
-  min-height: var(--mv-target);
-  padding: 4px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  color: var(--muted);
-  background: transparent;
-  font-size: var(--text-meta);
-  white-space: nowrap;
-}
-.mv-tier-option[aria-pressed="true"] {
-  border-color: color-mix(in oklab, var(--accent) 34%, transparent);
-  color: var(--text);
-  background: color-mix(in oklab, var(--accent) 14%, transparent);
-}
-@media (hover: hover) and (pointer: fine) {
-  .mv-tier-option:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
-}
-
 .mv-trigger,
 .mv-selected {
   container: model-identity / inline-size;
@@ -11798,7 +11780,7 @@ button.fork-marker-pill:active {
   padding: 12px 12px 12px 18px;
   border-radius: var(--radius-card);
   border: 1px solid color-mix(in oklab, var(--brand-accent) 24%, var(--border));
-  background: color-mix(in oklab, var(--brand-accent) 4.5%, var(--raised));
+  background: color-mix(in oklab, var(--brand-accent) 4.5%, var(--stage-card));
   box-shadow: var(--elevation-raised);
   container-type: inline-size;
   transition:
@@ -11819,7 +11801,7 @@ button.fork-marker-pill:active {
 }
 .ctx-card[data-status="injected"] {
   border-color: color-mix(in oklab, var(--brand-accent) 15%, var(--border));
-  background: color-mix(in oklab, var(--brand-accent) 3%, var(--raised));
+  background: color-mix(in oklab, var(--brand-accent) 3%, var(--stage-card));
 }
 .ctx-card[data-status="injected"]::before {
   background: color-mix(in oklab, var(--status-accepted) 52%, var(--brand-accent));
@@ -11852,7 +11834,7 @@ button.fork-marker-pill:active {
   height: 34px;
   border-radius: var(--radius-nav);
   border: 1px solid color-mix(in oklab, var(--brand-accent) 24%, var(--hairline));
-  background: color-mix(in oklab, var(--brand-accent) 10%, var(--surface));
+  background: color-mix(in oklab, var(--brand-accent) 10%, var(--stage-inset));
   color: var(--brand-accent);
 }
 .ctx-head-copy {
@@ -11939,7 +11921,7 @@ button.fork-marker-pill:active {
 }
 .ctx-card.is-switch[data-skip="true"] {
   border-color: var(--border);
-  background: color-mix(in oklab, var(--text) 2.5%, var(--raised));
+  background: color-mix(in oklab, var(--text) 2.5%, var(--stage-card));
 }
 .ctx-card.is-switch[data-skip="true"]::before {
   background: color-mix(in oklab, var(--secondary) 40%, transparent);
@@ -12116,7 +12098,7 @@ button.switch-divider-pill:active {
   padding: 2px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--surface) 72%, var(--raised));
+  background: var(--control-fill);
   color: var(--secondary);
   font-size: var(--text-caption);
   line-height: 1.3;
@@ -12148,7 +12130,7 @@ button.switch-divider-pill:active {
   padding: 9px 10px;
   border-radius: var(--radius-control);
   border: 1px solid color-mix(in oklab, var(--brand-accent) 16%, var(--hairline));
-  background: color-mix(in oklab, var(--surface) 64%, var(--raised));
+  background: var(--stage-panel);
 }
 .ctx-pending-controls {
   display: flex;
@@ -12233,7 +12215,7 @@ button.switch-divider-pill:active {
   padding: 2px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--surface) 74%, var(--raised));
+  background: var(--control-fill);
   color: var(--secondary);
   font-size: var(--text-caption);
   transition:
@@ -12303,7 +12285,7 @@ button.switch-divider-pill:active {
   padding: 12px 14px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--surface) 78%, var(--raised));
+  background: var(--stage-inset);
 }
 .ctx-md {
   font-size: var(--text-meta);
@@ -12321,7 +12303,7 @@ button.switch-divider-pill:active {
   padding: 10px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--control-fill);
   color: var(--text);
   font-size: var(--text-caption);
   line-height: 1.55;
@@ -12453,7 +12435,7 @@ button.switch-divider-pill:active {
   padding: 10px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--surface) 76%, var(--raised));
+  background: var(--stage-panel);
   overscroll-behavior: contain;
 }
 .ctx-bundle-panel-foot {
@@ -13375,7 +13357,7 @@ button.switch-divider-pill:active {
   margin-inline-start: 43px;
   padding: 7px 10px;
   border-radius: var(--radius-nav);
-  background: color-mix(in oklab, var(--status-attention) 7%, var(--surface));
+  background: color-mix(in oklab, var(--status-attention) 7%, var(--stage-inset));
   border: 1px solid color-mix(in oklab, var(--status-attention) 18%, transparent);
   font-size: var(--text-caption);
   line-height: 1.5;
@@ -13423,7 +13405,7 @@ button.switch-divider-pill:active {
   padding: 9px 11px;
   border-radius: var(--radius-nav);
   border: 1px solid color-mix(in oklab, var(--hairline) 75%, transparent);
-  background: var(--code-surface);
+  background: var(--code-fill);
   font: var(--text-caption) / 1.5 var(--font-mono);
   color: var(--secondary);
   white-space: pre-wrap;

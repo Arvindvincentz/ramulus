@@ -275,7 +275,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
     };
 
     try {
-      render(
+      const stage = (hidden: boolean) => (
         <I18nProvider i18n={i18n}>
           <HostProvider store={host}>
             <UiContext.Provider value={ui}>
@@ -286,13 +286,14 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
                     stageRenderCount += 1;
                   }}
                 >
-                  <Stage dest={wbDest} />
+                  <Stage dest={wbDest} hidden={hidden} />
                 </Profiler>
               </ShellContext.Provider>
             </UiContext.Provider>
           </HostProvider>
-        </I18nProvider>,
+        </I18nProvider>
       );
+      const { rerender } = render(stage(false));
 
       // Select browser:b1, term:t1, computer:c1 so all three live in p1's keep-alive pool.
       for (const tabKey of ["browser:b1", "term:t1", "computer:c1", "browser:b1"]) {
@@ -325,6 +326,35 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       browserTab.setPointerCapture = captureSpy;
       browserTab.hasPointerCapture = () => true;
       browserTab.releasePointerCapture = releaseSpy;
+
+      // A cancelled sidebar drag can end without a final dragleave or drop.
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData(TAB_DRAG_TYPE, "agent:a1");
+      for (const event of ["dragend", "blur"]) {
+        fireEvent(window, Object.assign(new Event("dragstart"), { dataTransfer }));
+        expect(document.documentElement.classList.contains("stage-drag-active")).toBe(true);
+        const over = new MouseEvent("dragover", { bubbles: true, clientX: 900, clientY: 320 });
+        fireEvent(p1El, Object.assign(over, { dataTransfer }));
+        expect(p1El.querySelector('.drop-zone[data-dir="right"]')).toBeTruthy();
+        act(() => {
+          window.dispatchEvent(new Event(event));
+        });
+        expect(document.querySelector(".drop-zone")).toBeNull();
+        expect(document.documentElement.classList.contains("stage-drag-active")).toBe(false);
+      }
+
+      // Switching workspaces mid-gesture keeps the Stage mounted but ends the drag.
+      fireEvent.pointerDown(browserTab, { pointerId: 6, pointerType: "mouse", button: 0, clientX: 120, clientY: 18 });
+      act(() => {
+        fireEvent.pointerMove(window, { pointerId: 6, pointerType: "mouse", buttons: 1, clientX: 860, clientY: 320 });
+        flushRaf();
+      });
+      expect(document.querySelector(".tab-ghost")).toBeTruthy();
+      rerender(stage(true));
+      rerender(stage(false));
+      expect(document.querySelector(".tab-ghost, .drop-zone")).toBeNull();
+      expect(releaseSpy).toHaveBeenCalledWith(6);
+      expect(panes(api.group().root)).toHaveLength(1);
 
       // Start dragging browser:b1 tab across multiple frames inside the right split zone.
       fireEvent.pointerDown(browserTab, { pointerId: 7, pointerType: "mouse", button: 0, clientX: 120, clientY: 18 });
@@ -398,16 +428,6 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
         api.openTab("agent:a1", { dest: "workbench", split: "right", paneId: "p1" });
       });
       expect(document.querySelectorAll('[data-tab-panel="agent:a1"]')).toHaveLength(2);
-
-      // Verify HTML5 TAB_DRAG_TYPE toggles stage-drag-active cleanly.
-      const fakeDragStart = new Event("dragstart", { bubbles: true }) as DragEvent;
-      Object.defineProperty(fakeDragStart, "dataTransfer", {
-        value: { types: [TAB_DRAG_TYPE] },
-      });
-      window.dispatchEvent(fakeDragStart);
-      expect(document.documentElement.classList.contains("stage-drag-active")).toBe(true);
-      window.dispatchEvent(new Event("dragend"));
-      expect(document.documentElement.classList.contains("stage-drag-active")).toBe(false);
 
       // Verify split Divider coalesces rapid pointermoves into 1 rAF paint and commits final ratio cleanly.
       const splitEl = document.querySelector<HTMLElement>(".split")!;
