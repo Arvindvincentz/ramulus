@@ -323,6 +323,25 @@
   --pane-header-muted: color-mix(in srgb, var(--sidebar) calc(62% - var(--stage-tl-curve) * 38%), transparent);
   --stage-card: color-mix(in srgb, var(--raised) calc(100% - var(--stage-tl-curve) * 46%), transparent);
   --stage-panel: color-mix(in srgb, var(--surface) calc(100% - var(--stage-tl-curve) * 40%), transparent);
+  /* Nested wells already have a card or message underneath. */
+  --stage-inset: color-mix(in srgb, var(--inset) calc(100% - var(--stage-tl-curve) * 76%), transparent);
+  /* Keep additions and deletions identifiable even over a tinted canvas. */
+  --diff-density: max(var(--reading-floor, 0%), calc(100% - var(--stage-tl-curve) * 36%));
+  --diff-added-fill: color-mix(
+    in srgb,
+    color-mix(in oklab, var(--diff-added-text) calc(var(--stage-tl-curve) * 5%), var(--diff-added)) var(--diff-density),
+    transparent
+  );
+  --diff-removed-fill: color-mix(
+    in srgb,
+    color-mix(in oklab, var(--diff-removed-text) calc(var(--stage-tl-curve) * 5%), var(--diff-removed))
+      var(--diff-density),
+    transparent
+  );
+  /* Paint code once. Match the reading tint, including its higher opacity over photos.
+     Header and fold controls share a light wash over that same background. */
+  --code-fill: color-mix(in srgb, var(--code-surface) max(var(--reading-floor, 0%), var(--stage-opacity)), transparent);
+  --code-header-fill: color-mix(in srgb, var(--raised) calc(48% - var(--stage-tl-curve) * 32%), transparent);
   --control-fill: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 32%), transparent);
   /* Steady hardware-friendly blur kernels: avoid rebuilding GPU Gaussian shaders on slider drag.
      --glass-surface modulates opacity and subtle top rim smoothly; 0% collapses blurs to none. */
@@ -3304,7 +3323,7 @@ button.li {
   border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
   font-size: var(--text-caption);
   line-height: 1.5;
-  background: var(--inset);
+  background: var(--stage-inset);
   color: var(--text);
 }
 .notice .i {
@@ -3312,28 +3331,28 @@ button.li {
   color: var(--secondary);
 }
 .notice.err {
-  background: color-mix(in oklab, var(--status-error) 9%, var(--raised));
+  background: color-mix(in oklab, var(--status-error) 9%, var(--stage-card));
   border-color: color-mix(in oklab, var(--status-error) 28%, var(--border));
 }
 .notice.err .i {
   color: var(--status-error);
 }
 .notice.att {
-  background: color-mix(in oklab, var(--status-attention) 10%, var(--raised));
+  background: color-mix(in oklab, var(--status-attention) 10%, var(--stage-card));
   border-color: color-mix(in oklab, var(--status-attention) 30%, var(--border));
 }
 .notice.att .i {
   color: var(--status-attention);
 }
 .notice.info {
-  background: color-mix(in oklab, var(--brand-accent) 8%, var(--raised));
+  background: color-mix(in oklab, var(--brand-accent) 8%, var(--stage-card));
   border-color: color-mix(in oklab, var(--brand-accent) 26%, var(--border));
 }
 .notice.info .i {
   color: var(--brand-accent);
 }
 .notice.ok {
-  background: color-mix(in oklab, var(--status-accepted) 9%, var(--raised));
+  background: color-mix(in oklab, var(--status-accepted) 9%, var(--stage-card));
   border-color: color-mix(in oklab, var(--status-accepted) 28%, var(--border));
 }
 .notice.ok .i {
@@ -7070,7 +7089,7 @@ fieldset {
 .rm-disc.is-card {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--text) 2%, var(--raised));
+  background: color-mix(in oklab, var(--text) 2%, var(--stage-card));
   overflow: hidden;
 }
 .rm-disc.is-card > .rm-disc-sum {

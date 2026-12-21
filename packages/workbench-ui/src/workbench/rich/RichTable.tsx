@@ -102,7 +102,12 @@ export const RichTable = memo(
             <span>{t("rich.table.copyTsv")}</span>
           </button>
         </div>
-        <div className="rich-table-scroll">
+        <div
+          className="rich-table-scroll"
+          onScroll={({ currentTarget }) =>
+            currentTarget.toggleAttribute("data-scrolled-y", currentTarget.scrollTop > 0)
+          }
+        >
           <table>
             <thead>
               <tr>

@@ -167,7 +167,7 @@ function buildSandboxedDoc(
   const stripped = html.replace(/^\uFEFF?\s*<!doctype\b[^>]*>/i, "");
   // Byte-0 CSP <meta> ensures HTML5 parser inserts CSP into <head> before any untrusted markup or comments.
   // Keep default base styles at zero specificity (:where) and zero padding on <html> so 100vh pages never ratchet height.
-  const preamble = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>:root{color-scheme:${scheme};${tokenDecls}}:where(html){margin:0;padding:0;}:where(body){margin:0;padding:12px;box-sizing:border-box;font-family:var(--font-sans);color-scheme:${scheme};background:var(--surface);color:var(--text);}:where(*){box-sizing:border-box;}</style>`;
+  const preamble = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>:root{color-scheme:${scheme};${tokenDecls}}:where(html){margin:0;padding:0;}:where(body){margin:0;padding:12px;box-sizing:border-box;font-family:var(--font-sans);color-scheme:${scheme};background:var(--stage-panel,var(--surface));color:var(--text);}:where(*){box-sizing:border-box;}</style>`;
   return `${preamble}${stripped}${heightBridge}`;
 }
 

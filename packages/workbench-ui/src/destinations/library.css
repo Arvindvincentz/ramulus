@@ -1086,7 +1086,7 @@
   gap: 8px;
   padding: 6px 10px;
   border-radius: var(--radius-nav);
-  background: var(--code-surface);
+  background: var(--code-fill);
   font-size: var(--text-caption);
   min-width: 0;
 }
@@ -2586,7 +2586,7 @@
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-nav);
-  background: var(--code-surface);
+  background: var(--code-fill);
 }
 
 /* ── Revision History Diff Modal ── */
@@ -2718,7 +2718,7 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  background: var(--raised);
+  background: var(--stage-card);
   padding: 12px 14px;
 }
 .lib-rev-preview-head {
@@ -2753,7 +2753,7 @@
   overflow: auto;
   padding: 10px 12px;
   border-radius: var(--radius-nav);
-  background: var(--code-surface);
+  background: var(--code-fill);
   font-size: var(--text-code);
   line-height: 1.55;
   white-space: pre-wrap;
@@ -2766,11 +2766,11 @@
   border-radius: var(--radius-mark);
 }
 .lib-diff-line.is-add {
-  background: var(--diff-added);
+  background: var(--diff-added-fill);
   color: var(--diff-added-text);
 }
 .lib-diff-line.is-del {
-  background: var(--diff-removed);
+  background: var(--diff-removed-fill);
   color: var(--diff-removed-text);
 }
 .lib-diff-sig {

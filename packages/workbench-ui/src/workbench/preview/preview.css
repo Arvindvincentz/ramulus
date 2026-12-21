@@ -192,12 +192,12 @@
   padding: 5px 12px;
   min-height: 38px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--surface) 92%, var(--inset));
+  background: var(--stage-card);
   font-size: var(--text-caption);
 }
 .preview-subbar,
 .preview-md-bar {
-  background: color-mix(in oklab, var(--inset) 58%, var(--surface));
+  background: var(--stage-panel);
   min-height: 34px;
   padding: 4px 12px;
 }
@@ -344,7 +344,7 @@
   padding: 0 8px 0 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--secondary);
   min-width: 148px;
   max-width: min(260px, 60vw);
@@ -379,7 +379,6 @@
   max-width: min(210px, 34vw);
   padding: 0 6px 0 9px;
   gap: 4px;
-  background: color-mix(in oklab, var(--raised) 82%, transparent);
 }
 .preview-search-box.is-inline .ibtn.sm {
   width: 20px;
@@ -428,7 +427,7 @@
 }
 .preview-notice {
   padding: 7px 12px;
-  background: var(--inset);
+  background: var(--stage-panel);
   border-bottom: 1px solid var(--hairline);
 }
 .preview-banner {
@@ -441,7 +440,7 @@
   border-bottom: 1px solid var(--hairline);
 }
 .preview-conflict {
-  background: color-mix(in oklab, var(--status-attention) 12%, var(--surface));
+  background: color-mix(in oklab, var(--status-attention) 12%, var(--stage-panel));
   color: var(--text);
 }
 .preview-conflict > .i {
@@ -449,7 +448,7 @@
   flex: none;
 }
 .preview-error-bar {
-  background: color-mix(in oklab, var(--status-error) 12%, var(--surface));
+  background: color-mix(in oklab, var(--status-error) 12%, var(--stage-panel));
   color: var(--text);
 }
 .preview-error-bar > .i {
@@ -472,7 +471,7 @@
 
 /* CodeMirror custom search & replace panel styled in Ramulus capsule craft */
 .preview-source .cm-panels {
-  background: var(--surface);
+  background: var(--stage-panel);
   border-color: var(--hairline);
   color: var(--text);
 }
@@ -484,7 +483,7 @@
   padding: 8px 12px;
   font-family: var(--font-sans);
   font-size: var(--text-caption);
-  background: color-mix(in oklab, var(--inset) 55%, var(--surface));
+  background: transparent;
   border-bottom: 1px solid var(--hairline);
 }
 .preview-source .cm-panel.cm-search br {
@@ -496,7 +495,7 @@
   padding: 0 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -520,7 +519,7 @@
   padding: 0 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   background-image: none;
   color: var(--text);
   font-size: var(--text-caption);
@@ -590,7 +589,7 @@
   text-align: center;
   border-radius: var(--radius-pill);
   border-color: var(--hairline);
-  background: color-mix(in oklab, var(--surface) 80%, transparent);
+  background: var(--control-fill);
 }
 .editor-goto-float .editor-goto-total {
   font-size: var(--text-micro);
@@ -707,7 +706,7 @@
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--sidebar) 76%, var(--surface));
+  background: var(--stage-panel);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 10px 8px 18px;
@@ -931,7 +930,7 @@
   width: 100%;
   padding: 20px 18px;
   overflow-x: auto;
-  background: var(--surface);
+  background: var(--code-header-fill);
   cursor: zoom-in;
 }
 .doc-mermaid-stage[hidden] {
@@ -955,7 +954,7 @@
   margin: 1.1em 0;
   padding: 12px 16px;
   border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--inset) 44%, transparent);
+  background: var(--code-fill);
   overflow-x: auto;
   text-align: center;
 }
@@ -970,7 +969,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   overflow-x: auto;
-  background: var(--surface);
+  background: var(--stage-panel);
   box-shadow: var(--elevation-raised);
 }
 .doc-table-wrap > table {
@@ -1007,13 +1006,13 @@
   border-bottom: 0;
 }
 .preview-document th {
-  background: color-mix(in oklab, var(--inset) 82%, var(--surface));
+  background: color-mix(in oklab, var(--text) 4%, transparent);
   text-align: start;
   font-weight: 600;
   color: var(--text);
 }
 .preview-document tbody tr:nth-child(even) td {
-  background: color-mix(in oklab, var(--inset) 34%, transparent);
+  background: color-mix(in oklab, var(--text) 2.2%, transparent);
 }
 .preview-document td > p {
   margin: 0;
@@ -1023,7 +1022,7 @@
 .doc-frontmatter-card {
   margin-bottom: 22px;
   border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--inset) 65%, var(--surface));
+  background: var(--stage-panel);
   border: 1px solid var(--hairline);
   overflow: hidden;
 }
@@ -1072,7 +1071,7 @@
   border-radius: var(--radius-control);
   border: 1px solid color-mix(in oklab, var(--alert-tone) 24%, transparent);
   border-left: 3px solid var(--alert-tone);
-  background: color-mix(in oklab, var(--alert-tone) 7%, var(--surface));
+  background: color-mix(in oklab, var(--alert-tone) 7%, var(--stage-panel));
 }
 .preview-document .md-alert[data-alert="tip"] {
   --alert-tone: var(--status-accepted);
@@ -1112,7 +1111,7 @@
   margin: 1.15em 0;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--code-surface);
+  background: var(--code-fill);
   overflow: hidden;
   box-shadow: var(--elevation-raised);
 }
@@ -1123,7 +1122,7 @@
   gap: 8px;
   padding: 5px 8px 5px 14px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--surface) 52%, var(--code-surface));
+  background: var(--code-header-fill);
 }
 .doc-code-meta {
   display: inline-flex;
@@ -1231,7 +1230,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  background: var(--inset);
+  background: var(--stage-panel);
   padding: 0;
 }
 .preview-html-stage[data-framed="true"] {
@@ -1249,7 +1248,7 @@
   max-width: 100%;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--stage-card);
   box-shadow: var(--elevation-overlay);
   overflow: hidden;
 }
@@ -1260,7 +1259,7 @@
   height: 34px;
   padding: 0 14px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 55%, var(--surface));
+  background: var(--stage-panel);
   flex: none;
 }
 .preview-html-dots {
@@ -1324,6 +1323,7 @@
   font-size: var(--text-caption);
   line-height: 1.55;
   outline: none;
+  background: var(--stage-panel);
 }
 .json-virt-canvas {
   position: relative;
@@ -2186,7 +2186,6 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--surface);
   opacity: 0;
   animation: preview-skel-reveal var(--motion-feedback) var(--ease-standard) 140ms both;
 }
@@ -2221,7 +2220,7 @@
   height: 38px;
   padding: 0 12px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--surface) 92%, var(--inset));
+  background: var(--pane-header);
 }
 .preview-skel-spacer {
   flex: 1;
@@ -2276,7 +2275,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: var(--inset);
+  background: var(--stage-inset);
 }
 .preview-skel-media {
   width: min(86%, 560px);
@@ -2297,7 +2296,7 @@
   padding: 28px 24px;
   border-radius: var(--radius-dialog);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: var(--stage-card);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2314,7 +2313,7 @@
   max-height: 520px;
   padding: 32px;
   border-radius: var(--radius-card);
-  background: var(--surface);
+  background: var(--stage-panel);
   border: 1px solid var(--hairline);
   display: flex;
   flex-direction: column;
@@ -2822,7 +2821,7 @@
   gap: 4px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--sidebar) 65%, var(--surface));
+  background: var(--stage-panel);
   overflow-x: auto;
   flex: none;
 }
@@ -2860,7 +2859,7 @@
   min-height: 36px;
   padding: 5px 12px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 50%, var(--surface));
+  background: var(--stage-panel);
   font-size: var(--text-caption);
   flex: none;
 }
@@ -2871,7 +2870,7 @@
   height: 22px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: var(--control-fill);
   border: 1px solid var(--border);
   color: var(--brand-accent);
   font-size: var(--text-micro);
@@ -2894,7 +2893,7 @@
   padding: 0 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -2924,7 +2923,7 @@
   gap: 5px;
 }
 .preview-grid {
-  background: var(--surface);
+  background: var(--stage-panel);
   outline: none;
 }
 .preview-grid table {
@@ -2945,10 +2944,15 @@
 .preview-grid th {
   position: sticky;
   z-index: 1;
-  background: color-mix(in oklab, var(--inset) 68%, var(--surface));
+  background: color-mix(in oklab, var(--text) 4%, transparent);
   color: var(--secondary);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+/* Only the pinned edges need to hide cells passing underneath. */
+.preview-grid[data-scrolled-y] thead th,
+.preview-grid[data-scrolled-x] tr > th:first-child {
+  background: color-mix(in oklab, var(--inset) 68%, var(--surface));
 }
 .preview-grid thead th {
   top: 0;
@@ -3000,8 +3004,8 @@
   text-align: center;
   padding: 6px 6px;
 }
-.preview-grid tbody tr.is-alt td {
-  background: color-mix(in oklab, var(--inset) 34%, transparent);
+.preview-grid :where(tbody tr.is-alt) td {
+  background: color-mix(in oklab, var(--text) 2.2%, transparent);
 }
 .preview-grid tbody tr.preview-grid-spacer > td {
   padding: 0;
@@ -3010,7 +3014,7 @@
   pointer-events: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .preview-grid tbody tr:not(.preview-grid-spacer) td:hover {
+  .preview-grid :where(tbody tr:not(.preview-grid-spacer)) td:hover {
     background: var(--hover);
   }
 }
@@ -3023,7 +3027,7 @@
 }
 .preview-grid td[data-selected="true"] {
   box-shadow: inset 0 0 0 1.5px var(--brand-accent);
-  background: color-mix(in oklab, var(--brand-accent) 9%, var(--surface));
+  background: color-mix(in oklab, var(--brand-accent) 9%, var(--stage-panel));
 }
 .preview-cell-btn {
   display: block;
@@ -3042,7 +3046,7 @@
   width: 100%;
   height: 31px;
   border: 0;
-  background: var(--raised);
+  background: var(--control-fill);
   color: var(--text);
   font: inherit;
   padding: 6px 10px;
@@ -3068,7 +3072,7 @@
   min-height: 30px;
   padding: 0 12px;
   border-top: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 48%, var(--surface));
+  background: var(--stage-panel);
   color: var(--secondary);
   font-size: var(--text-caption);
   overflow: hidden;

@@ -243,13 +243,13 @@
 
 /* diff coloring */
 .diff-add {
-  background: var(--diff-added);
+  background: var(--diff-added-fill);
   color: var(--diff-added-text);
   border-radius: var(--radius-mark);
   padding: 8px 10px;
 }
 .diff-del {
-  background: var(--diff-removed);
+  background: var(--diff-removed-fill);
   color: var(--diff-removed-text);
   border-radius: var(--radius-mark);
   padding: 8px 10px;
@@ -647,11 +647,11 @@
   color: var(--secondary);
 }
 .mth-diff .dl[data-k="+"] {
-  background: var(--diff-added);
+  background: var(--diff-added-fill);
   color: var(--diff-added-text);
 }
 .mth-diff .dl[data-k="-"] {
-  background: var(--diff-removed);
+  background: var(--diff-removed-fill);
   color: var(--diff-removed-text);
   text-decoration: line-through;
   text-decoration-color: color-mix(in oklab, currentColor 55%, transparent);

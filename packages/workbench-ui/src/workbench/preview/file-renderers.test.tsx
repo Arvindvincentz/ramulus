@@ -643,6 +643,15 @@ describe("performance & virtualization regressions", () => {
     expect(initialTrs.length).toBeLessThan(90);
     expect(document.querySelector(".preview-grid-spacer")).toBeTruthy();
 
+    const grid = document.querySelector<HTMLElement>(".preview-grid")!;
+    grid.scrollLeft = 50;
+    fireEvent.scroll(grid);
+    expect(grid.hasAttribute("data-scrolled-x")).toBe(true);
+    expect(grid.hasAttribute("data-scrolled-y")).toBe(false);
+    grid.scrollLeft = 0;
+    fireEvent.scroll(grid);
+    expect(grid.hasAttribute("data-scrolled-x")).toBe(false);
+
     // Select a cell in numeric column B -> bottom status bar displays Count / Sum / Avg / Min / Max.
     const numCell = document.querySelector<HTMLButtonElement>('.preview-grid td[data-number="true"] .preview-cell-btn');
     expect(numCell).toBeTruthy();
@@ -675,21 +684,22 @@ describe("performance & virtualization regressions", () => {
       "diff --git a/src/perf.ts b/src/perf.ts",
       "@@ -1,45 +1,45 @@ export function alpha() {",
       hunkLines,
-      "@@ -100,45 +100,45 @@ export function beta() {",
+      "@@ -100,45 +100,46 @@ export function beta() {",
       hunkLines,
+      `+${"x".repeat(120)}`,
     ].join("\n");
     const parsed = parseUnifiedDiff(patch);
     const onMatchesChange = vi.fn();
     const ui = createUiStore(null);
-    function DiffHarness({ layout }: { layout: "unified" | "split" }) {
+    function DiffHarness({ layout, wrap = false }: { layout: "unified" | "split"; wrap?: boolean }) {
       const scrollEl = useRef<HTMLDivElement>(null);
       return (
-        <div className="change-diff" ref={scrollEl}>
+        <div className="change-diff" ref={scrollEl} data-wrap={wrap || undefined}>
           <VirtualizedDiff
             parsed={parsed}
             path="src/perf.ts"
             layout={layout}
-            wrap={false}
+            wrap={wrap}
             scrollRef={scrollEl}
             searchQuery="newVal1"
             activeMatchIndex={0}
@@ -701,15 +711,17 @@ describe("performance & virtualization regressions", () => {
       );
     }
 
-    const { rerender } = render(
+    const view = (layout: "unified" | "split", wrap = false) => (
       <I18nProvider i18n={i18n}>
         <UiContext.Provider value={ui}>
-          <DiffHarness layout="unified" />
+          <DiffHarness layout={layout} wrap={wrap} />
         </UiContext.Provider>
-      </I18nProvider>,
+      </I18nProvider>
     );
-
-    expect(document.querySelector(".diff-virt-canvas")).toBeTruthy();
+    const { rerender } = render(view("unified"));
+    const lineWidth = () =>
+      document.querySelector<HTMLElement>(".diff-virt-canvas")?.style.getPropertyValue("--diff-line-width");
+    expect(lineWidth()).toBe("120ch");
     expect(document.querySelectorAll(".diff-virt-item").length).toBeLessThan(85);
     await waitFor(() => expect(onMatchesChange).toHaveBeenCalled());
     expect((onMatchesChange.mock.calls.at(-1)?.[0] as number[] | undefined)?.length).toBeGreaterThan(0);
@@ -720,15 +732,14 @@ describe("performance & virtualization regressions", () => {
     fireEvent.click(collapseBtn!);
     expect(document.querySelector(".diff-collapsed-bar")).toBeTruthy();
 
-    // Switch to split layout -> renders .diff-split-row elements.
-    rerender(
-      <I18nProvider i18n={i18n}>
-        <UiContext.Provider value={ui}>
-          <DiffHarness layout="split" />
-        </UiContext.Provider>
-      </I18nProvider>,
-    );
+    // Expand again so the split view stays virtualized. The longest line is
+    // offscreen on the right, and it should only widen unwrapped rows.
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".diff-collapsed-bar")!);
+    rerender(view("split"));
     expect(document.querySelector(".diff-split-row")).toBeTruthy();
+    expect(lineWidth()).toBe("120ch");
+    rerender(view("split", true));
+    expect(lineWidth()).toBe("");
   });
 
   it("parses KaTeX block and inline math while ignoring currency literals in Markdown", () => {
@@ -787,6 +798,18 @@ describe("performance & virtualization regressions", () => {
         expect(el).toBeTruthy();
         return el!;
       });
+
+      const scroller = editorHost.querySelector<HTMLElement>(".cm-scroller")!;
+      expect(scroller.querySelector(".cm-gutters")).toBeTruthy();
+      scroller.scrollTop = 40;
+      fireEvent.scroll(scroller);
+      expect(scroller.hasAttribute("data-scrolled-x")).toBe(false);
+      scroller.scrollLeft = 80;
+      fireEvent.scroll(scroller);
+      expect(scroller.hasAttribute("data-scrolled-x")).toBe(true);
+      scroller.scrollLeft = 0;
+      fireEvent.scroll(scroller);
+      expect(scroller.hasAttribute("data-scrolled-x")).toBe(false);
 
       // Switch back to Preview -> keeps the exact same CodeMirror host DOM mounted (hidden via layout).
       fireEvent.click(screen.getByRole("button", { name: "预览" }));
