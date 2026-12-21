@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  decodePeerRelayDatagram,
   decodePeerRelayPacket,
+  encodePeerRelayDatagramAck,
+  encodePeerRelayDatagramData,
+  encodePeerRelayDatagramHello,
   encodePeerRelayPacket,
   type PeerRelayAdmissionBinding,
   PeerRelayAdmissionTable,
@@ -111,5 +115,18 @@ describe("Peer Relay descriptor contract", () => {
     expect(decoded?.sequence).toBe(packet.sequence);
     expect(decoded?.payload).toEqual(payload);
     expect(decodePeerRelayPacket(encoded.slice(0, 11 + packet.flowId.length))).toBeNull();
+  });
+
+  it("round-trips UDP Peer Relay hello, ack and data datagrams", () => {
+    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(86), transport: "udp" });
+    const hello = decodePeerRelayDatagram(encodePeerRelayDatagramHello("source", descriptor));
+    expect(hello).toMatchObject({ kind: "hello", role: "source", descriptor });
+    const ack = decodePeerRelayDatagram(encodePeerRelayDatagramAck("source", descriptor.bindingToken, true));
+    expect(ack).toEqual({ kind: "ack", role: "source", flowId: descriptor.bindingToken, ready: true });
+    const data = decodePeerRelayDatagram(
+      encodePeerRelayDatagramData("target", descriptor.bindingToken, 7, new Uint8Array([1, 2, 3])),
+    );
+    expect(data).toMatchObject({ kind: "data", role: "target", flowId: descriptor.bindingToken, sequence: 7 });
+    expect(data?.kind === "data" ? [...data.payload] : []).toEqual([1, 2, 3]);
   });
 });

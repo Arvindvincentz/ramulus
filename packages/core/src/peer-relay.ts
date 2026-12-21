@@ -163,6 +163,161 @@ export function decodePeerRelayPacket(bytes: Uint8Array): PeerRelayPacket | null
   return { version: PEER_RELAY_PACKET_VERSION, flowId, sequence: view.getUint32(3, false), payload };
 }
 
+export type PeerRelayDatagramRole = PeerRelayEndpoint;
+
+export interface PeerRelayDatagramHello {
+  kind: "hello";
+  role: PeerRelayDatagramRole;
+  descriptor: PeerRelayDescriptor;
+}
+
+export interface PeerRelayDatagramAck {
+  kind: "ack";
+  role: PeerRelayDatagramRole;
+  flowId: string;
+  ready: boolean;
+}
+
+export interface PeerRelayDatagramData {
+  kind: "data";
+  role: PeerRelayDatagramRole;
+  flowId: string;
+  sequence: number;
+  payload: Uint8Array<ArrayBuffer>;
+}
+
+export type PeerRelayDatagram = PeerRelayDatagramHello | PeerRelayDatagramAck | PeerRelayDatagramData;
+
+const PEER_RELAY_DATAGRAM_MAGIC = new Uint8Array([0x52, 0x50, 0x44, 0x31]); // RPD1
+const PEER_RELAY_DATAGRAM_VERSION = 1;
+const PEER_RELAY_DATAGRAM_HEADER_BYTES = 17;
+const PEER_RELAY_DATAGRAM_MAX_BYTES = 65_507;
+const PEER_RELAY_DATAGRAM_KIND = { hello: 1, ack: 2, data: 3 } as const;
+
+function peerRelayDatagramRoleByte(role: PeerRelayDatagramRole): number {
+  return role === "source" ? 1 : 2;
+}
+
+function peerRelayDatagramRole(value: number): PeerRelayDatagramRole | null {
+  return value === 1 ? "source" : value === 2 ? "target" : null;
+}
+
+function encodePeerRelayDatagram(
+  kind: number,
+  role: PeerRelayDatagramRole,
+  flowId: string,
+  sequence: number,
+  payload: Uint8Array,
+): Uint8Array<ArrayBuffer> {
+  const flowBytes = new TextEncoder().encode(flowId);
+  if (!flowId || flowBytes.byteLength > PEER_RELAY_MAX_FLOW_ID_BYTES) {
+    throw new RangeError("Peer Relay datagram flow ID is out of bounds");
+  }
+  if (!Number.isSafeInteger(sequence) || sequence < 0 || sequence > 0xffff_ffff) {
+    throw new TypeError("Invalid Peer Relay datagram sequence");
+  }
+  const total = PEER_RELAY_DATAGRAM_HEADER_BYTES + flowBytes.byteLength + payload.byteLength;
+  if (total > PEER_RELAY_DATAGRAM_MAX_BYTES) throw new RangeError("Peer Relay datagram is too large");
+  const out = new Uint8Array(total);
+  out.set(PEER_RELAY_DATAGRAM_MAGIC, 0);
+  const view = new DataView(out.buffer);
+  view.setUint8(4, PEER_RELAY_DATAGRAM_VERSION);
+  view.setUint8(5, kind);
+  view.setUint8(6, peerRelayDatagramRoleByte(role));
+  view.setUint16(7, flowBytes.byteLength, false);
+  view.setUint32(9, sequence, false);
+  view.setUint32(13, payload.byteLength, false);
+  out.set(flowBytes, PEER_RELAY_DATAGRAM_HEADER_BYTES);
+  out.set(payload, PEER_RELAY_DATAGRAM_HEADER_BYTES + flowBytes.byteLength);
+  return out;
+}
+
+export function encodePeerRelayDatagramHello(
+  role: PeerRelayDatagramRole,
+  descriptor: PeerRelayDescriptor,
+): Uint8Array<ArrayBuffer> {
+  return encodePeerRelayDatagram(
+    PEER_RELAY_DATAGRAM_KIND.hello,
+    role,
+    descriptor.bindingToken,
+    0,
+    new TextEncoder().encode(JSON.stringify(descriptor)),
+  );
+}
+
+export function encodePeerRelayDatagramAck(
+  role: PeerRelayDatagramRole,
+  flowId: string,
+  ready: boolean,
+): Uint8Array<ArrayBuffer> {
+  return encodePeerRelayDatagram(PEER_RELAY_DATAGRAM_KIND.ack, role, flowId, 0, new Uint8Array([ready ? 1 : 0]));
+}
+
+export function encodePeerRelayDatagramData(
+  role: PeerRelayDatagramRole,
+  flowId: string,
+  sequence: number,
+  payload: Uint8Array<ArrayBuffer>,
+): Uint8Array<ArrayBuffer> {
+  if (payload.byteLength === 0) throw new RangeError("Peer Relay datagram payload is empty");
+  return encodePeerRelayDatagram(PEER_RELAY_DATAGRAM_KIND.data, role, flowId, sequence, payload);
+}
+
+export function decodePeerRelayDatagram(bytes: Uint8Array): PeerRelayDatagram | null {
+  if (bytes.byteLength < PEER_RELAY_DATAGRAM_HEADER_BYTES) return null;
+  for (let index = 0; index < PEER_RELAY_DATAGRAM_MAGIC.byteLength; index++) {
+    if (bytes[index] !== PEER_RELAY_DATAGRAM_MAGIC[index]) return null;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint8(4) !== PEER_RELAY_DATAGRAM_VERSION) return null;
+  const kind = view.getUint8(5);
+  const role = peerRelayDatagramRole(view.getUint8(6));
+  const flowBytes = view.getUint16(7, false);
+  const payloadBytes = view.getUint32(13, false);
+  const payloadOffset = PEER_RELAY_DATAGRAM_HEADER_BYTES + flowBytes;
+  if (
+    !role ||
+    flowBytes === 0 ||
+    flowBytes > PEER_RELAY_MAX_FLOW_ID_BYTES ||
+    payloadOffset > bytes.byteLength ||
+    payloadOffset + payloadBytes !== bytes.byteLength ||
+    bytes.byteLength > PEER_RELAY_DATAGRAM_MAX_BYTES
+  ) {
+    return null;
+  }
+  let flowId: string;
+  try {
+    flowId = new TextDecoder("utf-8", { fatal: true }).decode(
+      bytes.subarray(PEER_RELAY_DATAGRAM_HEADER_BYTES, payloadOffset),
+    );
+  } catch {
+    return null;
+  }
+  const sequence = view.getUint32(9, false);
+  const payload = bytes.slice(payloadOffset) as Uint8Array<ArrayBuffer>;
+  if (kind === PEER_RELAY_DATAGRAM_KIND.hello) {
+    if (sequence !== 0) return null;
+    try {
+      const parsed = PeerRelayDescriptor.safeParse(
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)),
+      );
+      return parsed.success && parsed.data.bindingToken === flowId
+        ? { kind: "hello", role, descriptor: parsed.data }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  if (kind === PEER_RELAY_DATAGRAM_KIND.ack) {
+    if (sequence !== 0 || payload.byteLength !== 1 || (payload[0] !== 0 && payload[0] !== 1)) return null;
+    return { kind: "ack", role, flowId, ready: payload[0] === 1 };
+  }
+  if (kind === PEER_RELAY_DATAGRAM_KIND.data && payload.byteLength > 0) {
+    return { kind: "data", role, flowId, sequence, payload };
+  }
+  return null;
+}
+
 export type PeerRelayPacketSink = (packet: PeerRelayPacket) => void;
 
 interface PeerRelayFlow {

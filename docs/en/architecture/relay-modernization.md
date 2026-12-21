@@ -111,7 +111,7 @@ Tailscale publishes the recipient's home DERP. The sender can dial that region o
 
 ### Select application and media paths independently
 
-Borrow [Tailscale's connection upgrades](https://tailscale.com/docs/reference/connection-types) and fallback after initial reachability. Peer Relay needs an authorized node with a UDP port reachable from both ends. NetBird offers QUIC/UDP 443 and WSS/TCP 443. Compare existing regional WSS for application traffic and reuse WebRTC for the first media pilot. Defer the operational cost of a native UDP relay, device-wide VPN, or multi-party SFU until demand warrants it. [Peer Relay](https://tailscale.com/docs/features/peer-relay) · [NetBird](https://docs.netbird.io/selfhosted/maintenance/scaling/set-up-external-relays)
+Borrow [Tailscale's connection upgrades](https://tailscale.com/docs/reference/connection-types) and fallback after initial reachability. Peer Relay needs an authorized node with a UDP port reachable from both ends. The self-hosted Relay now includes an optional signed UDP Peer Relay listener for pinned static routes, while WSS remains the fallback. NetBird offers QUIC/UDP 443 and WSS/TCP 443. Compare the UDP pilot with existing regional WSS for application traffic and reuse WebRTC for the first media pilot. QUIC, WebTransport, device-wide VPN and multi-party SFU remain separate operational work. [Peer Relay](https://tailscale.com/docs/features/peer-relay) · [NetBird](https://docs.netbird.io/selfhosted/maintenance/scaling/set-up-external-relays)
 
 | Policy | Application and signaling | Media |
 | --- | --- | --- |

@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createSocket, type Socket as UdpSocket } from "node:dgram";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createTlsServer, type ServerOptions } from "node:https";
 import {
@@ -33,6 +34,7 @@ import {
 } from "@ramulus/relay-transport";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { RelayPeerSocketHub, relayWebSocketBinaryChannel } from "./peer-relay.ts";
+import { RelayPeerDatagramHub } from "./peer-relay-dgram.ts";
 import { RelayProvisioning, type RelayProvisioningOptions } from "./provisioning.ts";
 import { PushGateway, type PushGatewayOptions } from "./push-gateway.ts";
 import { createRelayWebShell } from "./web-shell.ts";
@@ -65,6 +67,8 @@ export interface RelayServerOptions {
   hostAuthTimeoutMs?: number;
   pushGateway?: PushGateway | PushGatewayOptions;
   webhookIngress?: WebhookIngress | WebhookIngressOptions;
+  /** Optional native UDP Peer Relay listener. Disabled unless a port is supplied. */
+  peerRelayUdp?: { host?: string; port: number } | null;
 }
 
 interface ConfiguredRoute {
@@ -238,6 +242,13 @@ export function createRelayServer(options: RelayServerOptions = {}) {
     options.webhookIngress instanceof WebhookIngress
       ? options.webhookIngress
       : new WebhookIngress(options.webhookIngress);
+  const peerRelayUdpConfig = options.peerRelayUdp ?? null;
+  if (
+    peerRelayUdpConfig &&
+    (!Number.isInteger(peerRelayUdpConfig.port) || peerRelayUdpConfig.port < 0 || peerRelayUdpConfig.port > 65_535)
+  ) {
+    throw new Error("Invalid Peer Relay UDP port");
+  }
 
   const resolveWebAppUrl = (req: IncomingMessage): string | null => {
     if (explicitWebAppUrl) return explicitWebAppUrl;
@@ -257,6 +268,41 @@ export function createRelayServer(options: RelayServerOptions = {}) {
   const registrations = new Map<string, Registration>();
   let totalDeviceLinks = 0;
   const peerRelayHubs = new Map<string, RelayPeerSocketHub>();
+  const peerRelayUdpSocket: UdpSocket | null = peerRelayUdpConfig ? createSocket("udp4") : null;
+  let peerRelayUdpBound = false;
+  const peerRelayDatagramHub = peerRelayUdpSocket
+    ? new RelayPeerDatagramHub({
+        resolveTargetHostPublicKey: (hostId) => routes.get(hostId)?.hostPublicKey ?? null,
+        send: (bytes, address) => {
+          peerRelayUdpSocket.send(bytes, address.port, address.address);
+        },
+      })
+    : null;
+  const peerRelayUdpAddress = (): { host: string; port: number } | null => {
+    if (!peerRelayUdpSocket) return null;
+    try {
+      const address = peerRelayUdpSocket.address();
+      return typeof address === "string" ? null : { host: address.address, port: address.port };
+    } catch {
+      return peerRelayUdpConfig ? { host: peerRelayUdpConfig.host ?? "0.0.0.0", port: peerRelayUdpConfig.port } : null;
+    }
+  };
+  if (peerRelayUdpSocket) {
+    peerRelayUdpSocket.on("message", (message, remote) => {
+      void peerRelayDatagramHub
+        ?.handleDatagram(message, { address: remote.address, port: remote.port, family: remote.family })
+        .catch(() => {});
+    });
+    peerRelayUdpSocket.on("error", () => {
+      // The HTTP/WebSocket Relay remains available if the optional UDP socket fails.
+    });
+    peerRelayUdpSocket.on("listening", () => {
+      peerRelayUdpBound = true;
+    });
+    peerRelayUdpSocket.on("close", () => {
+      peerRelayUdpBound = false;
+    });
+  }
 
   const getActiveHostSocket = (registrationKey: string): WebSocket | null => {
     const registration = registrations.get(registrationKey);
@@ -286,6 +332,7 @@ export function createRelayServer(options: RelayServerOptions = {}) {
           webAppUrl,
           region: regionLabel,
           tier: "self_hosted",
+          ...(peerRelayUdpSocket ? { peerRelayUdp: peerRelayUdpAddress() } : {}),
         }),
         "utf8",
       );
@@ -318,6 +365,13 @@ export function createRelayServer(options: RelayServerOptions = {}) {
   };
 
   const server = options.tls ? createTlsServer(options.tls, request) : createServer(request);
+  if (peerRelayUdpSocket) {
+    server.once("listening", () => {
+      if (!peerRelayUdpBound) {
+        peerRelayUdpSocket.bind(peerRelayUdpConfig?.port ?? 0, peerRelayUdpConfig?.host ?? "0.0.0.0");
+      }
+    });
+  }
   const sockets = new WebSocketServer({
     noServer: true,
     maxPayload: RELAY_HOST_FRAME_BYTES,
@@ -1004,18 +1058,31 @@ export function createRelayServer(options: RelayServerOptions = {}) {
   return {
     server,
     webhookIngress,
+    peerRelayUdp: peerRelayUdpSocket,
+    peerRelayDatagramHub,
     close(): Promise<void> {
       closing ??= new Promise<void>((resolve, reject) => {
         clearInterval(idleReaper);
         webhookIngress.close();
+        peerRelayDatagramHub?.close();
+        const udpClosed =
+          !peerRelayUdpSocket || !peerRelayUdpBound
+            ? Promise.resolve()
+            : new Promise<void>((done) => {
+                peerRelayUdpSocket.close(() => done());
+              });
         for (const hub of peerRelayHubs.values()) hub.close();
         peerRelayHubs.clear();
         for (const owner of [...registrations.values()]) teardownHostDevices(owner);
         registrations.clear();
         for (const socket of sockets.clients) socket.terminate();
         sockets.close();
-        if (!server.listening) return resolve();
-        server.close((error) => (error ? reject(error) : resolve()));
+        const serverClosed = !server.listening
+          ? Promise.resolve()
+          : new Promise<void>((done, fail) => {
+              server.close((error) => (error ? fail(error) : done()));
+            });
+        void Promise.all([udpClosed, serverClosed]).then(() => resolve(), reject);
       });
       return closing;
     },

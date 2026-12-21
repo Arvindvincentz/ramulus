@@ -1,5 +1,19 @@
-export type { PeerRelayAdmissionBinding, PeerRelayEndpoint, PeerRelayPacket, PeerRelayPacketSink } from "@ramulus/core";
+export type {
+  PeerRelayAdmissionBinding,
+  PeerRelayDatagram,
+  PeerRelayDatagramAck,
+  PeerRelayDatagramData,
+  PeerRelayDatagramHello,
+  PeerRelayDatagramRole,
+  PeerRelayEndpoint,
+  PeerRelayPacket,
+  PeerRelayPacketSink,
+} from "@ramulus/core";
 export {
+  decodePeerRelayDatagram,
+  encodePeerRelayDatagramAck,
+  encodePeerRelayDatagramData,
+  encodePeerRelayDatagramHello,
   PeerRelayAdmissionTable,
   PeerRelayDescriptor,
   PeerRelayPacketForwarder,

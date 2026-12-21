@@ -111,7 +111,7 @@ Tailscale 让接收端公布常驻 DERP，发送端按需接入该区域，回�
 
 ### 分开选择业务和媒体路径
 
-借鉴 [Tailscale 连接升级](https://tailscale.com/docs/reference/connection-types) 的先可达、再升级和故障回退。Peer Relay 要求授权节点和双方可达的 UDP 端口，NetBird 提供 QUIC/UDP 443 和 WSS/TCP 443。Ramulus 先复用区域 WSS 做业务对照，优先让现有 WebRTC 试跑媒体。自建原生 UDP 中继、全设备 VPN 或多人 SFU 的运维成本留到有相应需求再评估。 [Peer Relay](https://tailscale.com/docs/features/peer-relay) · [NetBird](https://docs.netbird.io/selfhosted/maintenance/scaling/set-up-external-relays)
+借鉴 [Tailscale 连接升级](https://tailscale.com/docs/reference/connection-types) 的先可达、再升级和故障回退。Peer Relay 要求授权节点和双方可达的 UDP 端口。自托管 Relay 现在为固定 route 提供可选的签名 UDP Peer Relay listener，WSS 继续作为回退。NetBird 提供 QUIC/UDP 443 和 WSS/TCP 443。先用 UDP 试点和区域 WSS 做业务对照，再让现有 WebRTC 试跑媒体。QUIC、WebTransport、全设备 VPN 和多人 SFU 仍属于独立的运维工作。 [Peer Relay](https://tailscale.com/docs/features/peer-relay) · [NetBird](https://docs.netbird.io/selfhosted/maintenance/scaling/set-up-external-relays)
 
 | 策略 | 业务和信令 | 画面 |
 | --- | --- | --- |
