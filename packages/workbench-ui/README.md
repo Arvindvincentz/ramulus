@@ -36,6 +36,8 @@ The [Web start screen](../../apps/web/README.md) groups installation and account
 
 Nightly Workbench skips automatic general onboarding and offers a one-time choice to start fresh, import preferences once, or—when remote pairing is available—pair an existing Host with a live-data warning. About shows the Nightly build identity and selected Host metadata separately, reports compatibility from the Host’s advertised protocol and features, and keeps the updater on its fixed Nightly channel. The System settings CLI status lists the channel-specific command, including `ramulus-computer-nightly` for Nightly. Desktop About links Nightly users to the Stable installer and Stable/Beta users to the Nightly installer. Legacy Hosts without compatibility metadata remain unknown.
 
+The optional `WorkbenchPlatform.mobileUpdates` adapter supplies the installed version, update status, and actions to **Settings → About** and the shared update notice. The [mobile shell](../../apps/mobile/README.md#mobile-update-checks) selects the destination. Deferring a version clears its navigation dot and leaves it available in Settings.
+
 Only the native iOS shell offers a single device-wide AI sharing choice in the pairing footer. Users can change it under **Settings → My Hosts**. The [mobile shell](../../apps/mobile/README.md) checks the saved choice before dispatch without prompting in conversations.
 
 Choose Goal in **+** or the slash picker to edit just the objective. Click the Goal chip or press Escape to leave the mode and keep the text. Typed commands retain their native arguments and management shortcuts.
