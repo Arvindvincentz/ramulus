@@ -107,7 +107,7 @@ function RequestForm({
   const catalog = useActiveExecutorCatalog(exec, true, { hydrate: true });
   const gates = composerGates(exec, { running: false });
   const config = { ...resolvePreferredModelConfig({ prefs, exec, workspaceId }), ...modelChange };
-  const model = resolveModel(exec, config.model, config.effort, config.serviceTier);
+  const model = resolveModel(exec, config.model, config.effort);
   const fast = config.fast && modelSupportsFast(exec, model.model);
   const localWorkspace = unscopeIdentifier(workspaceId);
   const resolved = resolvePermission({
@@ -173,7 +173,6 @@ function RequestForm({
         executor: exec.id,
         model: model.modelId,
         effort: model.effort,
-        serviceTier: model.serviceTier,
         ...(fast ? { fast: true } : {}),
         permissionMode: resolved.effective,
         parentId: null,
@@ -242,7 +241,6 @@ function RequestForm({
                 workspaceId={workspaceId}
                 modelId={model.modelId}
                 effort={model.effort}
-                serviceTier={model.serviceTier}
                 fast={fast}
                 loading={catalog.loading}
                 onPick={(change) => setModelChange((current) => ({ ...current, ...change }))}
