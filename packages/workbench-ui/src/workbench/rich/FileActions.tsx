@@ -50,13 +50,13 @@ export function fileTransferMenu(source: SaveMediaFileOptions): MenuItem[] {
 export function FileActions({
   source,
   revealPath = source.localPath,
-  download = true,
+  canDownload = true,
   labeled = false,
   tabIndex,
 }: {
   source: SaveMediaFileOptions;
   revealPath?: string | null | undefined;
-  download?: boolean;
+  canDownload?: boolean;
   labeled?: boolean;
   tabIndex?: number;
 }) {
@@ -76,7 +76,7 @@ export function FileActions({
   };
   return (
     <>
-      {download ? (
+      {canDownload ? (
         <button
           type="button"
           className={labeled ? "btn sm primary" : "ibtn sm file-quick-action"}

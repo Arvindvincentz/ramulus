@@ -1989,7 +1989,7 @@ const FileTreeRow = memo(function FileTreeRow({
         ) : null}
         {gitStatus ? <span className={`fs ${gitStatus}`}>{gitStatus}</span> : null}
         <span className="frow-acts">
-          <FileActions source={workspaceFileSource(api, rowWsId, e.path)} download={!dir} tabIndex={-1} />
+          <FileActions source={workspaceFileSource(api, rowWsId, e.path)} canDownload={!dir} tabIndex={-1} />
           {dir && canWrite ? (
             <button
               type="button"

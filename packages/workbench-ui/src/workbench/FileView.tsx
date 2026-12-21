@@ -1551,7 +1551,7 @@ export function FileView({
 
           <div className="fv-slot" ref={headerHost.slotRef} />
           {!noPreview && !unauthorized ? (
-            <FileActions key={targetKey} source={downloadSource} revealPath={localFilePath} download={canDownload} />
+            <FileActions key={targetKey} source={downloadSource} revealPath={localFilePath} canDownload={canDownload} />
           ) : null}
 
           {session?.dirty ? (
@@ -1816,7 +1816,7 @@ export function FileView({
                     key={targetKey}
                     source={downloadSource}
                     revealPath={localFilePath}
-                    download={canDownload}
+                    canDownload={canDownload}
                     labeled
                   />
                 }
