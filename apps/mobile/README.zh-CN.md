@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-基于 Capacitor 8 构建的 Ramulus iOS、iPadOS 与 Android 客户端外壳。
+基于 Capacitor 9 构建的 Ramulus iOS、iPadOS 与 Android 客户端外壳。
 
 以远程 Host 优先模式通过 `createHostDirectoryStore` 挂载 `@ramulus/workbench-ui`，并经由 `WorkbenchPlatform` 及模块化生命周期桥接接入原生 Capacitor 插件。
 
@@ -15,15 +15,15 @@
 - `src/biometrics.ts`：生物识别应用锁（`isBiometricLockEnabled`、`setBiometricLockEnabled`、`probeBiometricCapability`、`verifyBiometricUnlock`、`createBiometricResumeGate`）。将用户开关持久化于 `ramulus.mobile.biometricLock`，安全探测 `NativeBiometric` / `BiometricAuth`，在前台恢复时执行解锁校验，同时绝不锁死缺少生物识别硬件或原生插件的设备。
 - `src/share-intake.ts`：系统入站分享接收（`parseIncomingShareUrl`、`parseSendIntentResult`、`formatIncomingShareText`、`installMobileShareIntake`）。解析来自 iOS Share Extension 的 `ramulus://share#...` URL 与 Android `ACTION_SEND` / `ACTION_SEND_MULTIPLE` Intent，派发 `ramulus:share-intake` 事件并将分享的文本、链接与媒体填入 Workbench 草稿。
 - `src/bootstrap.ts` + `index.html`：通过 `@ramulus/workbench-ui/vite-boot` 与 `@ramulus/web` 共享的首屏枝杈标志与加载失败重载恢复机制。
-- `capacitor.config.ts`：官方 Capacitor 8 `CapacitorConfig` 配置（Stable 使用 `appId: "dev.ramulus.mobile"`，Nightly 构建标志会切换为 `dev.ramulus.mobile.nightly`；`webDir: "dist"`、`SystemBars`、`Keyboard.resize = "none"`、有界原生启动屏回退与 `ios.allowsLinkPreview = false`）。
+- `capacitor.config.ts`：官方 Capacitor 9 `CapacitorConfig` 配置（Stable 使用 `appId: "dev.ramulus.mobile"`，Nightly 构建标志会切换为 `dev.ramulus.mobile.nightly`；`webDir: "dist"`、`SystemBars`、`Keyboard.resize = "none"`、有界原生启动屏回退与 `ios.allowsLinkPreview = false`）。
 - `android/app/src/main/java/dev/ramulus/mobile/RamulusNativeChromePlugin.java`：第一方 Android 原生插件，负责全屏边缘到边缘 `WindowInsets`、帧同步 `WindowInsetsAnimationCompat` 输入法动画追踪（`adjustNothing`）、系统栏与 WebView 画布着色以及 `WebView` 字体缩放/滚动条归一化（`setTextZoom(100)`）。
 - `ios/App/App/RamulusNativeChromePlugin.swift`：第一方 iOS/iPadOS 原生插件（`RamulusBridgeViewController` + `RamulusNativeChrome`），负责 `WKWebView.scrollView` 偏移锁定、携带真实系统时长与 UIKit 弹簧曲线（`easing`）的 `UIKeyboardWillChangeFrameNotification` 重叠高度追踪、实时安全区更新、`UIAccessibility.isReduceTransparencyEnabled` 降低透明度无障碍桥接（`getAccessibilityPreferences` / `accessibilityChanged`，兼容 iOS 15–17.3 WKWebView）以及原生窗口/状态栏着色。
 
-## 原生 Capacitor 8 插件矩阵
+## 原生 Capacitor 9 插件矩阵
 
 二进制导出按 192 KiB 分块流式写入 Filesystem 桥接；关闭系统分享面板后即删除临时文件。在应用启动、恢复或导出完成时，外壳每小时最多检查一次导出缓存，回收超过 24 小时的文件并将旧导出裁剪至 128 MiB 以内，同时保护正在进行的分享并为近期接收方保留至少一小时读取窗口；操作系统自身也会管理缓存目录。
 
-运行时桥接均会安全探测 `Capacitor.Plugins`，确保 Web 预览与 Vitest 单元测试无需原生二进制即可运行。原生 iOS/Android 构建使用 Capacitor `8.6.0`，集成能力如下：
+运行时桥接均会安全探测 `Capacitor.Plugins`，确保 Web 预览与 Vitest 单元测试无需原生二进制即可运行。原生 iOS/Android 构建使用 Capacitor `9.2.0`，集成能力如下：
 
 | 能力 | Capacitor 插件包 | 原生插件键名 |
 | --- | --- | --- |
@@ -41,13 +41,15 @@
 | 屏幕方向锁定 | `@capacitor/screen-orientation` | `ScreenOrientation` |
 | 系统出站分享面板 | `@capacitor/share` | `Share` |
 | 启动屏 | `@capacitor/splash-screen` | `SplashScreen` |
-| 系统栏与状态栏 / 全面屏适配 | Capacitor 8 `SystemBars` + `@capacitor/status-bar` + `RamulusNativeChrome` | `RamulusNativeChrome` / `SystemBars` / `StatusBar` |
+| 系统栏与状态栏 / 全面屏适配 | Capacitor 9 `SystemBars` + `@capacitor/status-bar` + `RamulusNativeChrome` | `RamulusNativeChrome` / `SystemBars` / `StatusBar` |
 | 原生二维码扫描 | `@capacitor/barcode-scanner`（或 `@capacitor-mlkit/barcode-scanning`） | `CapacitorBarcodeScanner` / `BarcodeScanner` |
 | 可选：Keychain / Keystore | 可选社区插件（注册时同步探测） | `SecureStoragePlugin` |
 | 可选：生物识别应用锁 | 可选社区插件（注册时同步探测） | `NativeBiometric` / `BiometricAuth` |
 | 可选：Android `ACTION_SEND` | 可选社区插件（注册时同步探测） | `SendIntent` |
 
 ## 本地开发与 Capacitor 同步
+
+iOS 和 iPadOS 的最低版本为 16。运行 Xcode 前先执行 `pnpm --filter @ramulus/mobile cap:sync`，使 Swift Package Manager 使用当前安装的 Capacitor 源码。Android 构建使用 JDK 21、Gradle 9.8.2 和 SDK 37，最低 API 级别仍为 26。
 
 ```sh
 # 1. 运行单元测试与类型检查
@@ -90,7 +92,7 @@ iOS 系统启动屏、Capacitor Storyboard 与 Android 启动 Drawable 均与 HT
   - `app/src/main/AndroidManifest.xml`：声明 `INTERNET`、`ACCESS_NETWORK_STATE`、`CAMERA`、`RECORD_AUDIO`、`MODIFY_AUDIO_SETTINGS`、`POST_NOTIFICATIONS`、`USE_BIOMETRIC`、`android:windowSoftInputMode="adjustNothing"`、按渠道隔离的 `ramulus://` / `ramulus-nightly://` 深链、正式版专用的 App Links（仅在 `app/src/official/AndroidManifest.xml` 声明 `https://ramulus.app/{pair,invite}`）以及 `ACTION_SEND` / `ACTION_SEND_MULTIPLE` 分享接收。
   - `app/src/main/res/values/styles.xml` 与 `values-night/styles.xml`：与默认浅色（`#FFFFFF`）和深色（`#18191E`）配色背景一致的启动与窗口底色。
   - `app/src/main/res/values-*/strings.xml` 与 `app/src/main/res/xml/locales_config.xml`：通过 `AndroidManifest.xml` 中的 `android:localeConfig="@xml/locales_config"` 声明原生单应用 10 语种支持（`en`、`zh-CN`、`zh-TW`、`ja`、`ko`、`es`、`fr`、`de`、`pt-BR`、`ru`），并与本地化的 iOS `.lproj/InfoPlist.strings`、Android 通知渠道、生物识别弹窗及系统分享导入草稿协同工作。
-  - `app/build.gradle`：配置 `applicationId "dev.ramulus.mobile"`、`minSdk 26`、`targetSdk 36`、Release 构建的 R8 混淆与资源裁剪（及可选 `-PsplitAbi=true`）、按 `google-services.json` 存在与否条件启用 FCM，以及基于环境变量的发布签名与自动未签名回退。Nightly 构建变体使用 `dev.ramulus.mobile.nightly`、`Ramulus Nightly` 和 `ramulus-nightly://`；Stable 仍使用 `dev.ramulus.mobile` 与 `ramulus://`。仅当当前构建变体包含 Firebase 应用资源时，Android 桥接才会暴露推送通知能力。
+  - `app/build.gradle`：配置 `applicationId "dev.ramulus.mobile"`、`minSdk 26`、`targetSdk 37`、Release 构建的 R8 混淆与资源裁剪（及可选 `-PsplitAbi=true`）、按 `google-services.json` 存在与否条件启用 FCM，以及基于环境变量的发布签名与自动未签名回退。Nightly 构建变体使用 `dev.ramulus.mobile.nightly`、`Ramulus Nightly` 和 `ramulus-nightly://`；Stable 仍使用 `dev.ramulus.mobile` 与 `ramulus://`。仅当当前构建变体包含 Firebase 应用资源时，Android 桥接才会暴露推送通知能力。
 
 ## 移动端更新检测
 

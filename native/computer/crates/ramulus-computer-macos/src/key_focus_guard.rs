@@ -118,10 +118,9 @@ fn put_front_window_back(front: i32) -> bool {
 
 fn activate_with_all_windows(front: i32) -> bool {
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
-    unsafe {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(front)
-            .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::NSApplicationActivateAllWindows))
-    }
+
+    NSRunningApplication::runningApplicationWithProcessIdentifier(front)
+        .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows))
 }
 
 /// Whether a normal-level window of `target` sits above `front`'s frontmost

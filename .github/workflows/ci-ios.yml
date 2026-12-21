@@ -46,21 +46,81 @@ jobs:
           path: apps/mobile/dist
           github-token: ${{ github.token }}
           run-id: ${{ inputs.nightly_run }}
+      - name: Check iOS Simulator runtime availability
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          # CoreSimulator can take time to register preinstalled runtimes on a cold runner.
+          runtime_count() {
+            xcrun simctl list runtimes --json 2>"$RUNNER_TEMP/simctl.err" |
+              jq -er '[.runtimes[] | select(.isAvailable and (.identifier | startswith("com.apple.CoreSimulator.SimRuntime.iOS-")))] | length' 2>/dev/null
+          }
+          for attempt in 1 2 3; do
+            if count=$(runtime_count); then
+              echo "Available iOS runtimes: $count"
+              if (( count > 0 )); then exit 0; fi
+            elif (( attempt == 3 )); then
+              echo "::error::CoreSimulator could not list runtimes."
+              exit 1
+            fi
+            if (( attempt < 3 )); then sleep 5; fi
+          done
+          echo "No iOS runtime registered. Installing the platform for the selected Xcode."
+          xcodebuild -downloadPlatform iOS
+          if ! count=$(runtime_count) || (( count == 0 )); then
+            echo "::error::No iOS runtime available after installation."
+            exit 1
+          fi
       - name: Boot Simulator while building the unsigned app
         id: prepare
         shell: bash
         run: |
           set -euo pipefail
-          pnpm --silent accept:mobile boot --platform ios --headless --timeout 6m --json > "$RUNNER_TEMP/boot.json" &
+          boot_simulator() {
+            pnpm --silent accept:mobile boot --platform ios --headless --timeout 6m --json 2>"$RUNNER_TEMP/boot.err"
+          }
+          report_boot_error() {
+            # Only report known stages. Tool errors can contain machine paths and device identifiers.
+            case "$(jq -r '.error // empty' "$RUNNER_TEMP/boot.json" 2>/dev/null)" in
+              *"No available iOS Simulator runtime"*) reason="no available iOS runtime" ;;
+              *"No iPhone simulator device type"*) reason="no iPhone device type" ;;
+              *"simctl list"*) reason="device inventory failed" ;;
+              *"simctl create"*) reason="device creation failed" ;;
+              *"simctl bootstatus"*) reason="device did not finish booting" ;;
+              *) reason="no valid boot result" ;;
+            esac
+            echo "::$1::iOS Simulator preparation failed ($reason)."
+          }
+          boot_status=0
+          boot_simulator > "$RUNNER_TEMP/boot.json" &
           boot_pid=$!
           build_status=0
           pnpm accept:mobile build --platform ios --skip-web-build --out-dir "$RUNNER_TEMP/ios" || build_status=$?
-          wait "$boot_pid"
-          device=$(jq -er 'select(.ok and .platform == "ios") | .deviceId' "$RUNNER_TEMP/boot.json")
-          [[ "$device" =~ ^[0-9A-Fa-f-]{36}$ ]]
+          wait "$boot_pid" || boot_status=$?
+          if (( boot_status != 0 )); then
+            if (( build_status != 0 )); then report_boot_error error; exit "$build_status"; fi
+            report_boot_error warning
+            echo "Retrying Simulator boot once after the build."
+            boot_simulator > "$RUNNER_TEMP/boot.json" || { report_boot_error error; exit 1; }
+          fi
+          if ! device=$(jq -er 'select(.ok == true and .platform == "ios") | .deviceId' "$RUNNER_TEMP/boot.json" 2>/dev/null) ||
+             [[ ! "$device" =~ ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ ]]; then
+            report_boot_error error
+            exit 1
+          fi
           echo "SIMULATOR_UDID=$device" >> "$GITHUB_ENV"
           echo "device=$device" >> "$GITHUB_OUTPUT"
           exit "$build_status"
+      - name: Confirm Simulator readiness before installation
+        timeout-minutes: 6
+        run: |
+          # A retry may reuse a device that CoreSimulator lists as booted during startup.
+          if ! xcrun simctl bootstatus "$SIMULATOR_UDID" -b >"$RUNNER_TEMP/bootstatus.log" 2>&1; then
+            echo "::error::The selected iOS Simulator did not become ready."
+            exit 1
+          fi
       - name: Check unsigned Simulator app and privacy manifests
         run: |
           app="$RUNNER_TEMP/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app"

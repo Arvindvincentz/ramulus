@@ -201,12 +201,17 @@ describe("Dedicated Computer Destination and touch viewer", () => {
           workspaceId: "w-book",
         }),
       );
+      // The toggle is also enabled in preview. The task field collapses after Live starts listening.
       await waitFor(
-        () => expect(screen.getByTestId<HTMLButtonElement>("computer-live-loop-toggle").disabled).toBe(false),
+        () => {
+          const toggle = screen.getByTestId<HTMLButtonElement>("computer-live-loop-toggle");
+          expect(toggle.dataset.running).toBe("true");
+          expect(toggle.disabled).toBe(false);
+          expect(view.container.querySelectorAll(".comp-live-task-field input")).toHaveLength(0);
+          expect(screen.queryByText("选择 Agent")).toBeNull();
+        },
         { timeout: 4000 },
       );
-      expect(view.container.querySelectorAll(".comp-live-task-field input")).toHaveLength(0);
-      expect(screen.queryByText("选择 Agent")).toBeNull();
     } finally {
       view.unmount();
       store.stop();

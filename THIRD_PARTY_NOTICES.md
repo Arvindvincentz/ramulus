@@ -37,7 +37,7 @@ The release installer includes [uv and uvx](https://github.com/astral-sh/uv/tree
 
 These Swift packages use the MIT text below.
 
-- **capacitor-swift-pm 8.6.0** — Copyright (c) 2022-present Drifty Co.
+- **@capacitor/ios 9.2.0** — Copyright (c) 2017-present Drifty Co.
 - **ion-ios-camera 2.0.1** — Copyright (c) 2026 Ionic
 - **ion-ios-filesystem 2.0.1** — Copyright (c) 2025 Ionic
 - **OSBarcodeLib-iOS 3.0.1** — Copyright (c) 2022 OutSystems
@@ -46,8 +46,8 @@ These Swift packages use the MIT text below.
 
 These Android libraries use the MIT text below.
 
-- **[ionbarcode-android 2.1.2](https://github.com/OutSystems/OSBarcodeLib-Android/blob/2.1.2/LICENSE)** — Copyright (c) 2022 OutSystems
-- **[ioncamera-android 1.0.3](https://github.com/ionic-team/ion-android-camera/blob/1.0.3/LICENSE)** — Copyright (c) 2026 Ionic
+- **[ionbarcode-android 2.1.3](https://github.com/OutSystems/OSBarcodeLib-Android/blob/2.1.3/LICENSE)** — Copyright (c) 2022 OutSystems
+- **[ioncamera-android 1.0.5](https://github.com/ionic-team/ion-android-camera/blob/1.0.5/LICENSE)** — Copyright (c) 2026 Ionic
 - **[ionfilesystem-android 2.0.0](https://github.com/ionic-team/ion-android-filesystem/blob/2.0.0/LICENSE)** — Copyright (c) 2025 Ionic
 
 Firebase Messaging 25.0.1 uses [Apache-2.0](LICENSE). Separate SDK terms apply to [ML Kit Barcode Scanning 17.3.0](https://developers.google.com/ml-kit/terms) and [Google Play services base](https://developer.android.com/studio/terms). Consult the Android release dependency report for the resolved versions.

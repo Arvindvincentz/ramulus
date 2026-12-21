@@ -248,6 +248,9 @@ describe("Phase 2 touch CSS guard & hover isolation audit", () => {
     expect(touchCss).toContain(".rsheet-pill");
     expect(touchCss).toContain(".dlg.is-mobile-sheet");
     expect(touchCss).toContain(".dlg.is-mobile-sheet.wiz");
+    expect(touchCss).toMatch(
+      /\.dlg\.is-mobile-sheet \.wiz-done:has\(\.wiz-done-acts\)\s*\{[^}]*padding-bottom:[^;]*var\(--sab-eff\)/,
+    );
     expect(touchCss).toContain(".dlg.is-mobile-sheet.confirm");
     expect(touchCss).toContain(".swipe-row");
     expect(touchCss).toContain(".swipe-row-track");

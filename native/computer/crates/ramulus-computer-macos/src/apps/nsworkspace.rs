@@ -200,7 +200,7 @@ pub(crate) fn open_in_this_process(request: &LaunchRequest) -> Result<i32, Launc
     } else {
         open_urls_with_application_in_this_process(&request.urls, &request.app, &cfg, &request.environment)?
     };
-    Ok(unsafe { running.processIdentifier() })
+    Ok(running.processIdentifier())
 }
 
 fn open_application_in_this_process(
@@ -208,7 +208,7 @@ fn open_application_in_this_process(
     cfg: &OpenConfig,
     environment: &BTreeMap<String, String>,
 ) -> Result<Retained<NSRunningApplication>, LaunchError> {
-    let ws = unsafe { NSWorkspace::sharedWorkspace() };
+    let ws = NSWorkspace::sharedWorkspace();
     let url = resolve_application_url(&ws, app_url)?;
     let reconciliation = Reconciliation::new(cfg);
     let event = application_event(reconciliation.target_already_running(), cfg.creates_new_instance);
@@ -226,9 +226,7 @@ fn open_application_in_this_process(
     tracing::debug!(target: "ramulus_computer_macos::apps::nsworkspace",
         ?app_url, "calling openApplicationAtURL");
 
-    unsafe {
-        ws.openApplicationAtURL_configuration_completionHandler(&url, &config, Some(&block));
-    }
+    ws.openApplicationAtURL_configuration_completionHandler(&url, &config, Some(&block));
 
     let running = wait_for_completion(rx, reconciliation)?;
     if reopening {
@@ -242,11 +240,9 @@ fn open_application_in_this_process(
 /// LaunchServices ignores it), so unhide it here. `unhide` never activates,
 /// which keeps the previous frontmost app on top.
 fn unhide_without_activating(running: &NSRunningApplication) {
-    unsafe {
-        if running.isHidden() && !running.unhide() {
-            tracing::debug!(target: "ramulus_computer_macos::apps::nsworkspace",
+    if running.isHidden() && !running.unhide() {
+        tracing::debug!(target: "ramulus_computer_macos::apps::nsworkspace",
                 "NSRunningApplication.unhide was refused for a reopened app");
-        }
     }
 }
 
@@ -271,13 +267,13 @@ fn open_urls_with_application_in_this_process(
     cfg: &OpenConfig,
     environment: &BTreeMap<String, String>,
 ) -> Result<Retained<NSRunningApplication>, LaunchError> {
-    let ws = unsafe { NSWorkspace::sharedWorkspace() };
+    let ws = NSWorkspace::sharedWorkspace();
     let url = resolve_application_url(&ws, app_url)?;
     let config = build_configuration(cfg, ApplicationEvent::Open, environment);
     let reconciliation = Reconciliation::new(cfg);
 
     let ns_urls: Vec<Retained<NSURL>> = urls.iter().map(|u| file_or_app_url(u)).collect::<Result<_, _>>()?;
-    let ns_array = NSArray::from_vec(ns_urls);
+    let ns_array = NSArray::from_retained_slice(&ns_urls);
 
     let (tx, rx) = std::sync::mpsc::sync_channel::<CompletionResult>(1);
     // NSWorkspace may invoke its completion on another thread; retain atomic
@@ -290,9 +286,7 @@ fn open_urls_with_application_in_this_process(
     tracing::debug!(target: "ramulus_computer_macos::apps::nsworkspace",
         ?app_url, urls_len = urls.len(), "calling openURLs:withApplicationAtURL");
 
-    unsafe {
-        ws.openURLs_withApplicationAtURL_configuration_completionHandler(&ns_array, &url, &config, Some(&block));
-    }
+    ws.openURLs_withApplicationAtURL_configuration_completionHandler(&ns_array, &url, &config, Some(&block));
 
     wait_for_completion(rx, reconciliation)
 }
@@ -309,36 +303,36 @@ fn build_configuration(
     application_event: ApplicationEvent,
     environment: &BTreeMap<String, String>,
 ) -> Retained<NSWorkspaceOpenConfiguration> {
-    let config = unsafe { NSWorkspaceOpenConfiguration::configuration() };
-    unsafe {
-        config.setActivates(false);
-        config.setAddsToRecentItems(false);
-        config.setCreatesNewApplicationInstance(cfg.creates_new_instance);
+    let config = NSWorkspaceOpenConfiguration::configuration();
 
-        if !cfg.arguments.is_empty() {
-            let strs: Vec<Retained<NSString>> = cfg.arguments.iter().map(|a| NSString::from_str(a)).collect();
-            let arr = NSArray::from_vec(strs);
-            config.setArguments(&arr);
-        }
+    config.setActivates(false);
+    config.setAddsToRecentItems(false);
+    config.setCreatesNewApplicationInstance(cfg.creates_new_instance);
 
-        // Always set the environment. LaunchServices merges it over this
-        // process's own environment; it cannot remove a variable. This runs
-        // in the launch helper, whose own environment is this same launch
-        // environment, so the merge adds nothing of the driver's.
-        let entries: Vec<(&String, &String)> = environment.iter().collect();
-        let keys: Vec<Retained<NSString>> = entries.iter().map(|(k, _)| NSString::from_str(k)).collect();
-        let vals: Vec<Retained<NSString>> = entries.iter().map(|(_, v)| NSString::from_str(v)).collect();
-        let key_refs: Vec<&NSString> = keys.iter().map(|s| s.as_ref()).collect();
-        let dict = NSDictionary::from_vec(&key_refs, vals);
-        config.setEnvironment(&dict);
+    if !cfg.arguments.is_empty() {
+        let strs: Vec<Retained<NSString>> = cfg.arguments.iter().map(|a| NSString::from_str(a)).collect();
+        let arr = NSArray::from_retained_slice(&strs);
+        config.setArguments(&arr);
+    }
 
-        if let Some(bid) = &cfg.apple_event_bundle_id {
-            if !bid.is_empty() {
-                let event = apple_event::application_event(bid, application_event.code());
-                config.setAppleEvent(Some(&event));
-            }
+    // Always set the environment. LaunchServices merges it over this
+    // process's own environment; it cannot remove a variable. This runs
+    // in the launch helper, whose own environment is this same launch
+    // environment, so the merge adds nothing of the driver's.
+    let entries: Vec<(&String, &String)> = environment.iter().collect();
+    let keys: Vec<Retained<NSString>> = entries.iter().map(|(k, _)| NSString::from_str(k)).collect();
+    let vals: Vec<Retained<NSString>> = entries.iter().map(|(_, v)| NSString::from_str(v)).collect();
+    let key_refs: Vec<&NSString> = keys.iter().map(|s| s.as_ref()).collect();
+    let dict = NSDictionary::from_retained_objects(&key_refs, &vals);
+    config.setEnvironment(&dict);
+
+    if let Some(bid) = &cfg.apple_event_bundle_id {
+        if !bid.is_empty() {
+            let event = apple_event::application_event(bid, application_event.code());
+            config.setAppleEvent(Some(&event));
         }
     }
+
     config
 }
 
@@ -353,7 +347,7 @@ fn resolve_application_url(ws: &NSWorkspace, app_ref: &str) -> Result<Retained<N
     let looks_like_bundle_id = !app_ref.contains('/') && !app_ref.contains("://") && app_ref.contains('.');
     if looks_like_bundle_id {
         let ns = NSString::from_str(app_ref);
-        if let Some(url) = unsafe { ws.URLForApplicationWithBundleIdentifier(&ns) } {
+        if let Some(url) = ws.URLForApplicationWithBundleIdentifier(&ns) {
             return Ok(url);
         }
         // Fall through to the path/URL parse — caller might have passed
@@ -374,21 +368,20 @@ fn file_or_app_url(s: &str) -> Result<Retained<NSURL>, LaunchError> {
     if s.is_empty() {
         return Err(LaunchError::BadUrl("empty".into()));
     }
-    unsafe {
-        // A path can contain a colon (rare) but is far less likely to
-        // start with `scheme:`. Use a slightly stricter test: must
-        // contain a colon AND not start with `/` AND not start with `~`.
-        let looks_like_url = s.contains(':') && !s.starts_with('/') && !s.starts_with('~');
-        if looks_like_url {
-            let ns = NSString::from_str(s);
-            match NSURL::URLWithString(&ns) {
-                Some(u) => Ok(u),
-                None => Err(LaunchError::BadUrl(s.into())),
-            }
-        } else {
-            let ns = NSString::from_str(s);
-            Ok(NSURL::fileURLWithPath(&ns))
+
+    // A path can contain a colon (rare) but is far less likely to
+    // start with `scheme:`. Use a slightly stricter test: must
+    // contain a colon AND not start with `/` AND not start with `~`.
+    let looks_like_url = s.contains(':') && !s.starts_with('/') && !s.starts_with('~');
+    if looks_like_url {
+        let ns = NSString::from_str(s);
+        match NSURL::URLWithString(&ns) {
+            Some(u) => Ok(u),
+            None => Err(LaunchError::BadUrl(s.into())),
         }
+    } else {
+        let ns = NSString::from_str(s);
+        Ok(NSURL::fileURLWithPath(&ns))
     }
 }
 
@@ -427,17 +420,17 @@ impl Reconciliation {
 
 fn running_pids_for_bundle(bundle_id: &str) -> HashSet<i32> {
     let bundle_id = NSString::from_str(bundle_id);
-    let running = unsafe { NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle_id) };
+    let running = NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle_id);
     let mut pids = HashSet::new();
-    unsafe {
-        for index in 0..running.count() {
-            let app = running.objectAtIndex(index);
-            let pid = app.processIdentifier();
-            if pid > 0 && !app.isTerminated() {
-                pids.insert(pid);
-            }
+
+    for index in 0..running.count() {
+        let app = running.objectAtIndex(index);
+        let pid = app.processIdentifier();
+        if pid > 0 && !app.isTerminated() {
+            pids.insert(pid);
         }
     }
+
     pids
 }
 
@@ -448,7 +441,7 @@ fn running_application_for_bundle(
 ) -> Option<Retained<NSRunningApplication>> {
     let current_pids = running_pids_for_bundle(bundle_id);
     reconciliation_pid(&current_pids, pids_before_request, require_new_pid)
-        .and_then(|pid| unsafe { NSRunningApplication::runningApplicationWithProcessIdentifier(pid) })
+        .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
 }
 
 fn reconciliation_pid(
@@ -604,6 +597,15 @@ mod tests {
     }
 
     #[test]
+    fn native_launch_descriptors_preserve_open_and_reopen_codes() {
+        for code in [K_AE_OPEN_APPLICATION, K_AE_REOPEN_APPLICATION] {
+            let event = super::apple_event::application_event("org.example.LaunchTest", code);
+            assert_eq!(event.eventClass(), super::K_CORE_EVENT_CLASS);
+            assert_eq!(event.eventID(), code);
+        }
+    }
+
+    #[test]
     fn running_existing_app_uses_reopen_event() {
         let event = application_event(true, false);
         assert_eq!(event, ApplicationEvent::Reopen);
@@ -625,36 +627,20 @@ mod tests {
     }
 }
 
-/// Hand-rolled binding for
-/// `-[NSAppleEventDescriptor initWithEventClass:eventID:targetDescriptor:returnID:transactionID:]`
-/// (and the associated application event constructor) — the selector
-/// is not exposed by `objc2-foundation 0.2.2`.
+/// Build the AppleEvent used for open and reopen requests.
 mod apple_event {
     use super::{
         NSAppleEventDescriptor, NSString, Retained, K_ANY_TRANSACTION_ID, K_AUTO_GENERATE_RETURN_ID, K_CORE_EVENT_CLASS,
     };
-    use objc2::msg_send_id;
-    use objc2::rc::Allocated;
-    use objc2::ClassType;
 
-    /// Build an `aevt/oapp` or `aevt/rapp` AppleEvent addressed to `bid`.
     pub fn application_event(bid: &str, event_id: u32) -> Retained<NSAppleEventDescriptor> {
-        let target_string = NSString::from_str(bid);
-        let target: Retained<NSAppleEventDescriptor> =
-            unsafe { NSAppleEventDescriptor::descriptorWithBundleIdentifier(&target_string) };
-
-        unsafe {
-            let alloc: Allocated<NSAppleEventDescriptor> = NSAppleEventDescriptor::alloc();
-            // initWithEventClass:eventID:targetDescriptor:returnID:transactionID:
-            let event: Retained<NSAppleEventDescriptor> = msg_send_id![
-                alloc,
-                initWithEventClass: K_CORE_EVENT_CLASS,
-                eventID: event_id,
-                targetDescriptor: &*target,
-                returnID: K_AUTO_GENERATE_RETURN_ID,
-                transactionID: K_ANY_TRANSACTION_ID,
-            ];
-            event
-        }
+        let target = NSAppleEventDescriptor::descriptorWithBundleIdentifier(&NSString::from_str(bid));
+        NSAppleEventDescriptor::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(
+            K_CORE_EVENT_CLASS,
+            event_id,
+            Some(&target),
+            K_AUTO_GENERATE_RETURN_ID,
+            K_ANY_TRANSACTION_ID,
+        )
     }
 }

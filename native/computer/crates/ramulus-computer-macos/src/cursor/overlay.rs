@@ -175,7 +175,7 @@ fn install_activation_repin_observer() {
     let block = RcBlock::new(move |note: NonNull<NSNotification>| {
         // SAFETY: AppKit lends the notification for the duration of the block.
         let note = unsafe { note.as_ref() };
-        let Some(info) = (unsafe { note.userInfo() }) else {
+        let Some(info) = note.userInfo() else {
             return;
         };
         let app: *mut AnyObject = unsafe { msg_send![&*info, objectForKey: NSWorkspaceApplicationKey] };
@@ -1114,10 +1114,10 @@ unsafe fn create_surface(d: super::display_layout::DisplayGeometry, primary_heig
         // NSWindowStyleMaskBorderless = 0
         // NSBackingStoreBuffered = 2
         let w: *mut AnyObject = msg_send![allocated,
-            initWithContentRect: screen_frame
-            styleMask: 0u64
-            backing: 2u64
-            defer: false
+            initWithContentRect: screen_frame,
+            styleMask: 0u64,
+            backing: 2u64,
+            defer: false,
         ];
         w
     };
@@ -1748,7 +1748,7 @@ fn dispatch_pin_above(win_ptrs: Vec<usize>, target_wid: u64, request: Option<u64
         for win_ptr in win_ptrs {
             let win = win_ptr as *mut objc2::runtime::AnyObject;
             // NSWindowAbove = 1; relativeTo: takes NSInteger (i64 on 64-bit)
-            let _: () = objc2::msg_send![win, orderWindow: 1i64 relativeTo: target_wid as i64];
+            let _: () = objc2::msg_send![win, orderWindow: 1i64, relativeTo: target_wid as i64];
 
             // Tahoe can leave a normal-level transparent window behind an
             // already-frontmost cross-process target even after the relative

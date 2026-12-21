@@ -1387,10 +1387,8 @@ pub fn restore_user_front_and_key(pid: libc::pid_t, preferred_key_wid: Option<u3
             }
         }
     }
-    let appkit_ok = unsafe {
-        objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-            .is_some_and(|app| app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions(0)))
-    };
+    let appkit_ok = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|app| app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions(0)));
     skylight_ok || appkit_ok
 }
 

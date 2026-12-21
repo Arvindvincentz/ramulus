@@ -13,7 +13,7 @@ use anyhow::{anyhow, bail, ensure, Result};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{class, msg_send, msg_send_id, Encode, Encoding};
+use objc2::{class, msg_send, Encode, Encoding};
 use objc2_foundation::{NSDictionary, NSError, NSNumber, NSObject, NSString, NSURL};
 use ramulus_computer_core::video::{VideoCodec, VideoOptions, VideoQuality, VideoStats};
 use screencapturekit::prelude::{CMSampleBuffer, CMSampleBufferExt, CMTime};
@@ -91,7 +91,7 @@ pub(super) struct Writer {
 unsafe impl Send for Writer {}
 
 fn writer_error(writer: &AnyObject) -> anyhow::Error {
-    let err: Option<Retained<NSError>> = unsafe { msg_send_id![writer, error] };
+    let err: Option<Retained<NSError>> = unsafe { msg_send![writer, error] };
     anyhow!("AVAssetWriter failed: {err:?}")
 }
 
@@ -106,39 +106,39 @@ impl Writer {
                 VideoCodec::H264 => AVVideoCodecTypeH264,
                 VideoCodec::Hevc => AVVideoCodecTypeHEVC,
             };
-            let compression = NSDictionary::from_vec(
+            let compression = NSDictionary::from_retained_objects(
                 &[
                     AVVideoAverageBitRateKey,
                     AVVideoExpectedSourceFrameRateKey,
                     AVVideoMaxKeyFrameIntervalKey,
                     AVVideoAllowFrameReorderingKey,
                 ],
-                vec![
+                &[
                     NSNumber::new_u32(bitrate),
                     NSNumber::new_u32(options.fps),
                     NSNumber::new_u32(options.fps * 2),
                     NSNumber::new_bool(false),
                 ],
             );
-            let settings = NSDictionary::<NSString, NSObject>::from_vec(
+            let settings = NSDictionary::<NSString, NSObject>::from_retained_objects(
                 &[
                     AVVideoCodecKey,
                     AVVideoWidthKey,
                     AVVideoHeightKey,
                     AVVideoCompressionPropertiesKey,
                 ],
-                vec![
+                &[
                     Retained::retain((codec as *const NSString).cast_mut().cast::<NSObject>())
                         .expect("AVFoundation codec constant"),
-                    Retained::cast(NSNumber::new_u32(width)),
-                    Retained::cast(NSNumber::new_u32(height)),
-                    Retained::cast(compression),
+                    NSNumber::new_u32(width).into_super().into_super(),
+                    NSNumber::new_u32(height).into_super().into_super(),
+                    compression.into_super(),
                 ],
             );
             let url = NSURL::fileURLWithPath(&path);
             let mut error: *mut NSError = std::ptr::null_mut();
-            let writer: Option<Retained<AnyObject>> = msg_send_id![
-                msg_send_id![class!(AVAssetWriter), alloc],
+            let writer: Option<Retained<AnyObject>> = msg_send![
+                msg_send![class!(AVAssetWriter), alloc],
                 initWithURL: &*url, fileType: AVFileTypeMPEG4, error: &mut error as *mut _
             ];
             let writer = writer.ok_or_else(|| anyhow!("cannot create MP4 writer: {:?}", error.as_ref()))?;
@@ -150,11 +150,11 @@ impl Writer {
                 options.codec,
                 options.fps
             );
-            let input: Retained<AnyObject> = msg_send_id![class!(AVAssetWriterInput),
+            let input: Retained<AnyObject> = msg_send![class!(AVAssetWriterInput),
                 assetWriterInputWithMediaType: AVMediaTypeVideo, outputSettings: &*settings];
             let _: () = msg_send![&*input, setExpectsMediaDataInRealTime: true];
             let _: () = msg_send![&*input, setMediaTimeScale: 60_000i32];
-            let adaptor: Retained<AnyObject> = msg_send_id![class!(AVAssetWriterInputPixelBufferAdaptor),
+            let adaptor: Retained<AnyObject> = msg_send![class!(AVAssetWriterInputPixelBufferAdaptor),
                 assetWriterInputPixelBufferAdaptorWithAssetWriterInput: &*input,
                 sourcePixelBufferAttributes: std::ptr::null::<AnyObject>()];
             let can_add: bool = msg_send![&*writer, canAddInput: &*input];
@@ -373,7 +373,7 @@ mod tests {
         let duration: MediaTime = unsafe {
             let url = NSURL::fileURLWithPath(&path);
             let asset: Retained<AnyObject> =
-                msg_send_id![class!(AVURLAsset), URLAssetWithURL: &*url, options: std::ptr::null::<AnyObject>()];
+                msg_send![class!(AVURLAsset), URLAssetWithURL: &*url, options: std::ptr::null::<AnyObject>()];
             msg_send![&*asset, duration]
         };
         duration.0.as_seconds().unwrap()

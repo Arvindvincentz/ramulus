@@ -166,7 +166,7 @@ Establish `<RAMULUS_HOME>/runtimes/` with a unified `<RAMULUS_HOME>/runtimes/bin
 
 #### C2. Production-ready native Mobile app (`apps/mobile`)
 1. **Native Capacitor Projects & Plugins:**
-   - Install and pin Capacitor 8 core and native plugins (`app`, `camera`, `filesystem`, `haptics`, `keyboard`, `local-notifications`, `network`, `preferences`, `push-notifications`, `share`, `splash-screen`, `status-bar`, barcode scanner, secure storage, biometrics, speech recognition, share target).
+   - Install and pin Capacitor 9 core and native plugins (`app`, `camera`, `filesystem`, `haptics`, `keyboard`, `local-notifications`, `network`, `preferences`, `push-notifications`, `share`, `splash-screen`, `status-bar`, barcode scanner, secure storage, biometrics, speech recognition, share target).
    - Generate and maintain `apps/mobile/ios/` and `apps/mobile/android/` projects with `ramulus://` URL schemes, Universal/App Links, permission usage strings, adaptive icons, and build/signing docs.
    - **Fix bridge fallback bugs:** Update `apps/mobile/src/main.ts`, `HostConnections.tsx`, and `Composer.tsx` so unavailable native plugins cleanly fall back to browser camera (with JS QR decode) and `<input type="file">`.
 2. **APNs / FCM Background Push Notifications (Official Stateless Push Gateway + Self-Hostable):**
