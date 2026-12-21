@@ -3294,6 +3294,63 @@
 }
 
 /* ── First-Class Skill & MCP Market ── */
+.lib-discovery .lib-mkt-search-wrap {
+  margin-top: 10px;
+}
+.lib-discovery .lib-mkt-search-input {
+  align-self: stretch;
+  font-size: max(var(--text-nav), var(--ios-input-min, 0px));
+}
+.lib-discovery-rows {
+  transition: opacity var(--motion-feedback) var(--ease-standard);
+}
+.lib-discovery-rows[aria-busy="true"] {
+  opacity: 0.6;
+}
+.lib-discovery-rows > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+}
+.lib-discovery-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 12px 0;
+  text-align: start;
+  color: var(--text);
+  border-radius: var(--radius-nav);
+}
+.lib-discovery-preview > .ic {
+  color: var(--secondary);
+}
+.lib-discovery-preview strong {
+  font-size: var(--text-nav);
+  font-weight: var(--weight-semibold);
+}
+.lib-discovery-preview .library-entry-copy > small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.lib-discovery-rows .lib-mkt-installed-pill {
+  flex: none;
+}
+.library-rows > li[data-market-reveal] {
+  background: var(--selection);
+  box-shadow: var(--focus-glow);
+}
+@media (pointer: coarse) {
+  .lib-discovery :is(.lib-group-toggle, .lib-mkt-search-bar, .btn) {
+    min-height: 44px;
+  }
+}
 .lib-market-page {
   min-width: 0;
 }
@@ -3952,6 +4009,7 @@
     display: none;
   }
   .lib-collapse-grid,
+  .lib-discovery-rows,
   .lib-chev,
   .library-chip,
   .library-chip .logo,

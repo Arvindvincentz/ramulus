@@ -10567,6 +10567,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.market.install": "Установить",
   "library.market.configure": "Настроить",
   "library.market.fromSource": "Из Git / папки",
+  "library.market.open": "Открыть Маркет",
   "library.market.browseCta": "Открыть Маркет",
   "library.market.searchSkillsPlaceholder": "Поиск на skills.sh или вставьте owner/repo или локальный путь…",
   "library.market.searchMcpPlaceholder": "Поиск в официальном реестре MCP или вставьте URL / npx / JSON…",
@@ -10593,7 +10594,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "library.market.envVarsTitle": "Окружение и учётные данные",
   "library.market.envVarsHint": "Введите имя переменной окружения или vault:'<credentialId>'.",
   "library.market.loadMore": "Загрузить ещё",
-  "library.market.installedToast": "Установлено: {name}",
+  "library.market.installedToast": "В библиотеку добавлено «{name}»",
   "library.market.installedCount":
     "{count, plural, one {Установлен # Skill} few {Установлено # Skill} many {Установлено # Skill} other {Установлено # Skill}}",
   "library.market.alreadyInstalled": "{name} уже установлен",

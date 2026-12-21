@@ -762,7 +762,7 @@ const ResourcePage = memo(function ResourcePage({
   nativeStatus: NativeStatusSummary | null;
   onOpenNativeSync: (initialTab?: "sync" | "conflicts" | "inventory", options?: { includeBuiltins?: boolean }) => void;
   onRefreshNative: () => void;
-  onOpenMarket: (marketKind: "skills" | "mcp") => void;
+  onOpenMarket: (marketKind: "skills" | "mcp", query?: string) => void;
 }) {
   const t = useT();
   const api = useShell();
@@ -1196,6 +1196,60 @@ const ResourcePage = memo(function ResourcePage({
     }
     return byKind;
   }, [all, kind, settings.activeInstructionSetId]);
+
+  const revealId = useUi((s) => s.filter["library:revealEntry"]);
+  useLayoutEffect(() => {
+    if (!revealId || (kind !== "skill" && kind !== "mcp") || currentSection !== (kind === "skill" ? "skills" : "mcp"))
+      return;
+    const entry = items.find((item) => item.id === revealId || rawLibraryId(item.id) === revealId);
+    api.ui.getState().set((state) => {
+      const filter = { ...state.filter };
+      delete filter["library:revealEntry"];
+      return { filter };
+    });
+    if (!entry) {
+      api.overlays.toast(t("library.reader.unavailable"), { kind: "info" });
+      return;
+    }
+
+    clearSearch();
+    setMode(false);
+    if (focused && !matchesAgent(entry, focused, scope.scopeWorkspaceId, settings.nativeSync.sharedAgentsSkillsDir))
+      setIncludeOthers(true);
+    if (entry.disabled || entry.offHere) setTurnedOffExpanded(true);
+    const group = entry.group;
+    if (group)
+      setCollapsedGroups((previous) => {
+        const next = new Set(previous);
+        next.delete(group);
+        return next;
+      });
+
+    // Wait for the row to be revealed and the panel's saved scroll position to be restored.
+    requestAnimationFrame(() => {
+      const row = Array.from(pageRef.current?.querySelectorAll<HTMLElement>("[data-library-entry]") ?? []).find(
+        (el) => el.dataset.libraryEntry === entry.id,
+      );
+      if (!row || row.closest("[inert]")) return;
+      const button = row.querySelector<HTMLButtonElement>(".library-entry");
+      if (!button) return;
+      row.scrollIntoView({ block: "center" });
+      button.focus({ preventScroll: true });
+      row.dataset.marketReveal = "";
+      button.addEventListener("blur", () => delete row.dataset.marketReveal, { once: true });
+    });
+  }, [
+    revealId,
+    currentSection,
+    kind,
+    items,
+    api,
+    t,
+    focused,
+    scope.scopeWorkspaceId,
+    settings.nativeSync.sharedAgentsSkillsDir,
+    clearSearch,
+  ]);
 
   const search = query.trim().toLowerCase();
   const turnedOffOpen = (selectMode && onlySelected) || (search ? turnedOffMatchesOpen : turnedOffExpanded);
@@ -2447,6 +2501,8 @@ const ResourcePage = memo(function ResourcePage({
 
           {!search && !selectMode && (kind === "mcp" || kind === "skill") ? (
             <CategoryDiscovery
+              key={JSON.stringify([scope.scopeWorkspaceId, requestedAgent])}
+              onOpenMarket={onOpenMarket}
               kind={kind === "mcp" ? "mcp" : "skills"}
               nativeStatus={nativeStatus}
               onAfterInstall={onRefreshNative}
@@ -2687,8 +2743,11 @@ export function LibraryPage() {
     [overlays, refreshNativeStatus, t],
   );
 
+  // A search may contain pasted configuration. Only the destination and kind belong in persisted filters.
+  const [marketSearch, setMarketSearch] = useState<string | null>(null);
   const openMarket = useCallback(
-    (marketKind: "skills" | "mcp") => {
+    (marketKind: "skills" | "mcp", query?: string) => {
+      setMarketSearch(query ?? null);
       api.ui.getState().set((s) => ({
         filter: { ...s.filter, "library:sec": "market", "library:marketKind": marketKind },
       }));
@@ -2748,6 +2807,13 @@ export function LibraryPage() {
     scrollContainerRef.current = node?.closest<HTMLElement>(".pane-body") ?? null;
   }, []);
 
+  useLayoutEffect(() => {
+    if (marketSearch === null) return;
+    // Override the kept-alive panel's saved scroll position on an explicit Discover handoff.
+    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+    setMarketSearch(null);
+  }, [marketSearch]);
+
   const targetExecutors = useTargetExecutors(nativeSummary.full);
 
   const libraryOrder = useMemo(() => {
@@ -2801,7 +2867,13 @@ export function LibraryPage() {
               return <CompanionDirectoryPage />;
             }
             if (key === "market") {
-              return <MarketView nativeStatus={nativeSummary} onAfterInstall={refreshNativeStatus} />;
+              return (
+                <MarketView
+                  searchRequest={marketSearch}
+                  nativeStatus={nativeSummary}
+                  onAfterInstall={refreshNativeStatus}
+                />
+              );
             }
             if (key === "routing") {
               return (
@@ -2870,6 +2942,7 @@ export function LibraryPage() {
       instructionsSwitch,
       lead,
       libraryOrder,
+      marketSearch,
       nativeSummary,
       openMarket,
       openNativeSync,
