@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  decodePeerRelayPacket,
+  encodePeerRelayPacket,
   type PeerRelayAdmissionBinding,
   PeerRelayAdmissionTable,
   PeerRelayDescriptor,
@@ -98,5 +100,16 @@ describe("Peer Relay descriptor contract", () => {
     expect(forwarder.forward("flow-1", "target", { version: 1, flowId: "flow-1", sequence: 0, payload })).toBe(true);
     expect(targetPackets[0]?.payload).toBe(payload);
     expect(sourcePackets[0]?.payload).toBe(payload);
+  });
+
+  it("round-trips the opaque packet envelope and rejects malformed payloads", () => {
+    const payload = new Uint8Array([0x00, 0xff, 0x7f]) as Uint8Array<ArrayBuffer>;
+    const packet = { version: 1 as const, flowId: "flow-1", sequence: 7, payload };
+    const encoded = encodePeerRelayPacket(packet);
+    const decoded = decodePeerRelayPacket(encoded);
+    expect(decoded?.flowId).toBe(packet.flowId);
+    expect(decoded?.sequence).toBe(packet.sequence);
+    expect(decoded?.payload).toEqual(payload);
+    expect(decodePeerRelayPacket(encoded.slice(0, 11 + packet.flowId.length))).toBeNull();
   });
 });

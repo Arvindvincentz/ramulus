@@ -116,6 +116,53 @@ export interface PeerRelayPacket {
   payload: Uint8Array<ArrayBuffer>;
 }
 
+const PEER_RELAY_PACKET_VERSION = 1;
+const PEER_RELAY_PACKET_HEADER_BYTES = 11;
+const PEER_RELAY_MAX_FLOW_ID_BYTES = 256;
+
+export function encodePeerRelayPacket(packet: PeerRelayPacket): Uint8Array<ArrayBuffer> {
+  if (
+    packet.version !== PEER_RELAY_PACKET_VERSION ||
+    !Number.isSafeInteger(packet.sequence) ||
+    packet.sequence < 0 ||
+    packet.sequence > 0xffff_ffff
+  ) {
+    throw new TypeError("Invalid Peer Relay packet metadata");
+  }
+  const flowId = new TextEncoder().encode(packet.flowId);
+  if (flowId.byteLength === 0 || flowId.byteLength > PEER_RELAY_MAX_FLOW_ID_BYTES) {
+    throw new RangeError("Peer Relay flow ID is out of bounds");
+  }
+  const out = new Uint8Array(PEER_RELAY_PACKET_HEADER_BYTES + flowId.byteLength + packet.payload.byteLength);
+  const view = new DataView(out.buffer);
+  view.setUint8(0, PEER_RELAY_PACKET_VERSION);
+  view.setUint16(1, flowId.byteLength, false);
+  view.setUint32(3, packet.sequence, false);
+  out.set(flowId, PEER_RELAY_PACKET_HEADER_BYTES);
+  out.set(packet.payload, PEER_RELAY_PACKET_HEADER_BYTES + flowId.byteLength);
+  return out;
+}
+
+export function decodePeerRelayPacket(bytes: Uint8Array): PeerRelayPacket | null {
+  if (bytes.byteLength < PEER_RELAY_PACKET_HEADER_BYTES) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint8(0) !== PEER_RELAY_PACKET_VERSION) return null;
+  const flowBytes = view.getUint16(1, false);
+  const payloadOffset = PEER_RELAY_PACKET_HEADER_BYTES + flowBytes;
+  if (flowBytes === 0 || flowBytes > PEER_RELAY_MAX_FLOW_ID_BYTES || payloadOffset > bytes.byteLength) return null;
+  let flowId: string;
+  try {
+    flowId = new TextDecoder("utf-8", { fatal: true }).decode(
+      bytes.subarray(PEER_RELAY_PACKET_HEADER_BYTES, payloadOffset),
+    );
+  } catch {
+    return null;
+  }
+  const payload = bytes.slice(payloadOffset) as Uint8Array<ArrayBuffer>;
+  if (payload.byteLength === 0) return null;
+  return { version: PEER_RELAY_PACKET_VERSION, flowId, sequence: view.getUint32(3, false), payload };
+}
+
 export type PeerRelayPacketSink = (packet: PeerRelayPacket) => void;
 
 interface PeerRelayFlow {
