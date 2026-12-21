@@ -643,6 +643,15 @@ describe("performance & virtualization regressions", () => {
     expect(initialTrs.length).toBeLessThan(90);
     expect(document.querySelector(".preview-grid-spacer")).toBeTruthy();
 
+    const grid = document.querySelector<HTMLElement>(".preview-grid")!;
+    grid.scrollLeft = 50;
+    fireEvent.scroll(grid);
+    expect(grid.hasAttribute("data-scrolled-x")).toBe(true);
+    expect(grid.hasAttribute("data-scrolled-y")).toBe(false);
+    grid.scrollLeft = 0;
+    fireEvent.scroll(grid);
+    expect(grid.hasAttribute("data-scrolled-x")).toBe(false);
+
     // Select a cell in numeric column B -> bottom status bar displays Count / Sum / Avg / Min / Max.
     const numCell = document.querySelector<HTMLButtonElement>('.preview-grid td[data-number="true"] .preview-cell-btn');
     expect(numCell).toBeTruthy();
@@ -787,6 +796,18 @@ describe("performance & virtualization regressions", () => {
         expect(el).toBeTruthy();
         return el!;
       });
+
+      const scroller = editorHost.querySelector<HTMLElement>(".cm-scroller")!;
+      expect(scroller.querySelector(".cm-gutters")).toBeTruthy();
+      scroller.scrollTop = 40;
+      fireEvent.scroll(scroller);
+      expect(scroller.hasAttribute("data-scrolled-x")).toBe(false);
+      scroller.scrollLeft = 80;
+      fireEvent.scroll(scroller);
+      expect(scroller.hasAttribute("data-scrolled-x")).toBe(true);
+      scroller.scrollLeft = 0;
+      fireEvent.scroll(scroller);
+      expect(scroller.hasAttribute("data-scrolled-x")).toBe(false);
 
       // Switch back to Preview -> keeps the exact same CodeMirror host DOM mounted (hidden via layout).
       fireEvent.click(screen.getByRole("button", { name: "预览" }));

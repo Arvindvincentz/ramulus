@@ -1851,7 +1851,7 @@
 .pair-steps code,
 .pair-card code {
   font: var(--text-caption) var(--font-mono);
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   padding: 2px 7px;
   border-radius: var(--radius-mark);
 }
@@ -2659,7 +2659,7 @@
   gap: 6px;
   padding: 5px 7px 5px 10px;
   border-radius: var(--radius-mark);
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   border: 1px solid color-mix(in oklab, var(--hairline) 80%, transparent);
 }
 .approval-cmd-prompt {
@@ -2771,7 +2771,7 @@ button.approval-path-pill.is-clickable {
   margin: 4px 0 0;
   padding: 8px 10px;
   border-radius: var(--radius-mark);
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   border: 1px solid var(--hairline);
   font: var(--text-caption) / 1.5 var(--font-mono);
   color: var(--secondary);

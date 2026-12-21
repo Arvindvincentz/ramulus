@@ -150,6 +150,8 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const solid = readRamulusVisualSnapshot();
       expect(solid.tokens["--stage-tl"]).toBe("0");
       expect(solid.tokens["--glass-bnav"]).toBe("var(--raised)");
+      expect(solid.tokens["--code-fill"]).toBe("var(--code-surface)");
+      expect(solid.tokens["--control-fill"]).toBe("var(--raised)");
       delete root.dataset.nativeReducedTransparency;
       await waitFor(() =>
         expect(notify).toHaveBeenLastCalledWith(
@@ -160,6 +162,59 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       unsubscribe();
       delete root.dataset.nativeReducedTransparency;
       delete root.dataset.backdropActive;
+    }
+  });
+
+  it("refreshes live frames when a custom palette is edited in place or the backdrop changes", async () => {
+    const root = document.documentElement;
+    const notify = vi.fn();
+    const unsubscribe = subscribeRamulusVisualTheme(notify);
+    const style = document.createElement("style");
+    try {
+      root.dataset.customTheme = "true";
+      root.dataset.customThemeRev = "1";
+      root.dataset.backdrop = "aurora";
+      style.textContent = ":root { --brand-accent: #367456; --source-keyword: #623687; }";
+      document.head.appendChild(style);
+      const first = readRamulusVisualSnapshot();
+      expect(first.chartColors[0]).toBe("#367456");
+      expect(first.tokens["--source-keyword"]).toBe("#623687");
+      await waitFor(() => expect(notify).toHaveBeenCalled());
+      notify.mockClear();
+
+      style.textContent = ":root { --brand-accent: #984265; }";
+      root.dataset.customThemeRev = "2";
+      expect(readRamulusVisualSnapshot().tokens["--chart-1"]).toBe("#984265");
+      await waitFor(() => expect(notify).toHaveBeenCalled());
+      expect(notify.mock.lastCall?.[0].chartColors[0]).toBe("#984265");
+      notify.mockClear();
+
+      root.dataset.backdrop = "custom";
+      await waitFor(() => expect(notify).toHaveBeenCalled());
+    } finally {
+      unsubscribe();
+      style.remove();
+      delete root.dataset.customTheme;
+      delete root.dataset.customThemeRev;
+      delete root.dataset.backdrop;
+    }
+  });
+
+  it("keeps code on the reading stage when only the window chrome is opaque", () => {
+    const root = document.documentElement;
+    try {
+      root.dataset.glass = "off";
+      const stageOnly = readRamulusVisualSnapshot();
+      expect(stageOnly.tokens["--control-fill"]).toBe("var(--raised)");
+      expect(stageOnly.tokens["--code-fill"]).toContain("--stage-tl-curve");
+      delete root.dataset.glass;
+      root.dataset.stageGlass = "off";
+      const chromeOnly = readRamulusVisualSnapshot();
+      expect(chromeOnly.tokens["--code-fill"]).toBe("var(--code-surface)");
+      expect(chromeOnly.tokens["--control-fill"]).toContain("--glass-surface-curve");
+    } finally {
+      delete root.dataset.glass;
+      delete root.dataset.stageGlass;
     }
   });
 
@@ -184,6 +239,11 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(doc).toContain("--glass-lens-bg:");
     expect(doc).toContain("--stage-rim:");
     expect(doc).toContain("--stage-card:");
+    expect(doc).toContain("--control-fill:");
+    expect(doc).toContain("--code-fill:");
+    expect(doc).toMatch(/\.rm-code-card,\.rm-diff-card\s*\{[^}]*background:var\(--rm-code-fill\)/);
+    expect(doc).not.toMatch(/\.rm-code-scroll,\.rm-diff-scroll\s*\{[^}]*background:/);
+    expect(doc).toContain("color:var(--source-keyword,var(--brand-accent))");
     expect(doc).toContain(".rm-card{");
     expect(doc).toContain("background:var(--stage-card,var(--raised));");
     expect(doc).toContain(".rm-glass{");
@@ -2006,6 +2066,12 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const h5Wrap = h5Tbl.closest(".rm-tbl-wrap") as HTMLElement;
       const h5Scroll = h5Tbl.closest(".rm-tbl-scroll") as HTMLElement;
       expect(h5Scroll.classList.contains("is-sticky-y")).toBe(true);
+      h5Scroll.scrollTop = 32;
+      fireEvent.scroll(h5Scroll);
+      expect(h5Scroll.hasAttribute("data-scrolled-y")).toBe(true);
+      h5Scroll.scrollTop = 0;
+      fireEvent.scroll(h5Scroll);
+      expect(h5Scroll.hasAttribute("data-scrolled-y")).toBe(false);
       expect(h5Scroll.style.maxHeight).toBe("280px");
       expect(h5Wrap.classList.contains("is-card-view")).toBe(true);
 

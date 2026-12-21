@@ -1391,7 +1391,7 @@
 }
 
 .hist-tool-out {
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   color: var(--secondary);
 }
 

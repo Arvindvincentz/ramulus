@@ -2454,7 +2454,7 @@
   padding: 8px 10px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--hairline);
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   font-size: var(--text-micro);
   line-height: 1.5;
   white-space: pre-wrap;

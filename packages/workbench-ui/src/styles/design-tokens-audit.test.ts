@@ -32,6 +32,23 @@ function stripCssComments(source: string): string {
 describe("Design System token ratchet audit", () => {
   const cssFiles = collectCssFiles(SRC_ROOT);
 
+  it("paints one reading tint across each code frame and keeps file previews on the same stage", () => {
+    const read = (file: string) => readFileSync(join(SRC_ROOT, file), "utf8");
+    const base = read("styles/base.css");
+    const rich = read("styles/rich.css");
+    const preview = read("workbench/preview/preview.css");
+    const thread = read("styles/thread.css");
+    expect(base).toMatch(/--code-fill:[^;]*var\(--reading-floor,[^;]*var\(--stage-opacity\)/);
+    expect(base).toMatch(/--code-header-fill:[^;]*var\(--stage-tl-curve\)[^;]*transparent/);
+    expect(thread).toMatch(/\.prose-a pre:not\(\.rich-code-pre\)\s*\{[^}]*background: var\(--code-fill/);
+    expect(rich).toMatch(/\.rich-code\s*\{[^}]*background: var\(--code-fill/);
+    expect(rich).toMatch(/\.rich-code-pre\s*\{[^}]*background: transparent/);
+    expect(preview).toMatch(/\.doc-code-frame\s*\{[^}]*background: var\(--code-fill/);
+    expect(preview).toMatch(/\.doc-code-frame pre\s*\{[^}]*background: transparent/);
+    expect(preview).toMatch(/\.preview-json\s*\{[^}]*background: var\(--stage-panel/);
+    expect(preview).toMatch(/\.preview-grid\s*\{[^}]*background: var\(--stage-panel/);
+  });
+
   it("does not introduce new hardcoded non-zero px border-radius declarations outside styles/base.css", () => {
     let count = 0;
     for (const file of cssFiles) {

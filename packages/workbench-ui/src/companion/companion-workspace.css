@@ -216,7 +216,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--hairline);
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: 1.5;
@@ -553,7 +553,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--hairline);
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: 1.55;

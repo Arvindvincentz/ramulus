@@ -1843,9 +1843,9 @@ button.inline-material:active {
 .prose-a li + li {
   margin-top: 4px;
 }
-.prose-a pre {
+.prose-a pre:not(.rich-code-pre) {
   margin: 10px 0;
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   border-radius: var(--radius-mark);
   padding: 10px 12px;
   font-family: var(--font-mono);
@@ -2682,7 +2682,7 @@ button.compact-pill:active {
   margin: 4px 0 8px;
 }
 .tool-in {
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   border: 1px solid var(--hairline);
   border-radius: var(--radius-mark);
   padding: 8px 10px;
@@ -2697,7 +2697,7 @@ button.compact-pill:active {
   margin: 0;
 }
 .out {
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   border-radius: var(--radius-mark);
   padding: 10px 12px;
   font: var(--text-caption) / 1.6 var(--font-mono);
@@ -3014,7 +3014,7 @@ button.compact-pill:active {
   border-radius: var(--radius-nav);
 }
 .cm-code-wrap {
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
 }
 .cm-code-pre {
   margin: 0;
@@ -3033,7 +3033,7 @@ button.compact-pill:active {
   justify-content: center;
   padding: 5px 10px;
   border-top: 1px solid color-mix(in oklab, var(--hairline) 72%, transparent);
-  background: color-mix(in oklab, var(--raised) 48%, var(--code-surface));
+  background: var(--code-header-fill);
 }
 .cm-pill-btn {
   display: inline-flex;
@@ -3057,7 +3057,7 @@ button.compact-pill:active {
   }
 }
 .cm-error-sec {
-  background: color-mix(in oklab, var(--status-error) 5%, var(--code-surface));
+  background: color-mix(in oklab, var(--status-error) 5%, var(--code-fill, var(--code-surface)));
 }
 .cm-error-sec > .cm-sec-head {
   background: color-mix(in oklab, var(--status-error) 7.5%, transparent);
@@ -3066,7 +3066,7 @@ button.compact-pill:active {
 .cm-out-pre {
   margin: 0;
   padding: 9px 12px;
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   font: var(--text-caption) / 1.58 var(--font-mono);
   color: var(--text);
   white-space: pre-wrap;
@@ -13423,7 +13423,7 @@ button.switch-divider-pill:active {
   padding: 9px 11px;
   border-radius: var(--radius-nav);
   border: 1px solid color-mix(in oklab, var(--hairline) 75%, transparent);
-  background: var(--code-surface);
+  background: var(--code-fill, var(--code-surface));
   font: var(--text-caption) / 1.5 var(--font-mono);
   color: var(--secondary);
   white-space: pre-wrap;

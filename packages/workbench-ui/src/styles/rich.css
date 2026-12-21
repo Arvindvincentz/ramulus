@@ -7,7 +7,7 @@
   margin: 12px 0;
   border-radius: var(--radius-control);
   border: 1px solid color-mix(in oklab, var(--hairline) 85%, transparent);
-  background: color-mix(in oklab, var(--inset) 88%, var(--surface));
+  background: var(--stage-panel);
   box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 3.5%, transparent);
   overflow: hidden;
   max-width: 100%;
@@ -25,7 +25,7 @@
   min-height: 36px;
   padding: 5px 10px 5px 14px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--raised) 65%, var(--inset));
+  background: var(--code-header-fill);
   font-size: var(--text-caption);
   color: var(--secondary);
   flex-wrap: wrap;
@@ -81,7 +81,7 @@
 }
 .rich-seg > button[aria-pressed="true"],
 .rich-seg > button.is-active {
-  background: var(--raised);
+  background: var(--control-fill, var(--raised));
   color: var(--text);
   box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 10%, transparent);
 }
@@ -126,6 +126,9 @@
 }
 
 /* ── Code Block (Lezer Syntax Highlighting + Fold + Wrap) ── */
+.rich-code {
+  background: var(--code-fill);
+}
 /* Keep default overscroll-behavior: auto on nested thread containers; Chromium
    blocks parent .scroll chaining on vertical/diagonal trackpad gestures otherwise. */
 .rich-code-body {
@@ -173,7 +176,7 @@
   justify-content: center;
   padding: 6px 12px;
   border-top: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--raised) 50%, var(--inset));
+  background: var(--code-header-fill);
 }
 .rich-fold-btn {
   font-size: var(--text-caption);
@@ -215,13 +218,16 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: color-mix(in oklab, var(--raised) 88%, var(--inset));
+  background: color-mix(in oklab, var(--text) 4%, transparent);
   color: var(--text);
   font-weight: 600;
   text-align: left;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
+}
+.rich-table-scroll[data-scrolled-y] thead th {
+  background: color-mix(in oklab, var(--raised) 88%, var(--inset));
 }
 .rich-table tbody td {
   padding: 8px 12px;
@@ -250,7 +256,7 @@
   border: 0;
   padding: 18px 14px;
   overflow-x: auto;
-  background: var(--surface);
+  background: var(--stage-panel, var(--surface));
   cursor: zoom-in;
   min-height: 100px;
 }
@@ -260,7 +266,7 @@
   display: block;
 }
 .rich-mermaid-err {
-  background: var(--inset);
+  background: var(--stage-panel, var(--inset));
 }
 
 /* ── Sandboxed HTML, React/JSX & Inline SVG Preview ── */
@@ -323,7 +329,7 @@
   display: flex;
   justify-content: center;
   padding: 10px;
-  background: color-mix(in oklab, var(--surface) 60%, var(--inset));
+  background: var(--stage-panel, color-mix(in oklab, var(--surface) 60%, var(--inset)));
   overflow-x: auto;
 }
 .rich-html-frame {
@@ -333,7 +339,7 @@
   max-height: 2800px;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-nav);
-  background: var(--surface);
+  background: var(--stage-panel, var(--surface));
   transition: width var(--motion-surface) var(--ease-standard);
 }
 .rich-svg-stage {
@@ -663,14 +669,14 @@
   padding: 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--raised) 82%, var(--inset));
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
 }
 .genui-shell.is-streaming-live {
   padding: 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--raised) 82%, var(--inset));
+  background: var(--stage-card);
   box-shadow: var(--elevation-raised);
   transition:
     border-color var(--motion-surface) var(--ease-standard),
@@ -827,7 +833,7 @@
   padding: 12px 14px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 80%, var(--surface));
+  background: var(--stage-panel);
 }
 .genui-err-row {
   display: flex;
@@ -981,7 +987,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  background: color-mix(in oklab, var(--raised) 50%, var(--inset));
+  background: var(--code-fill);
 }
 .rich-math-body {
   flex: 1;
@@ -1509,7 +1515,7 @@
   padding: 10px 14px;
   border-radius: var(--radius-control);
   border: 1px dashed var(--border);
-  background: var(--inset);
+  background: var(--stage-panel, var(--inset));
   color: var(--secondary);
   font-size: var(--text-caption);
   max-width: 100%;
@@ -2788,12 +2794,12 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   margin: 6px 0;
   border-radius: var(--radius-nav);
   border: 1px solid color-mix(in oklab, var(--text) 10%, transparent);
-  background: color-mix(in oklab, var(--surface) 76%, var(--surface-user-message));
+  background: color-mix(in srgb, var(--code-fill, var(--surface)) 76%, var(--surface-user-message));
   box-shadow: none;
 }
 :root[data-appearance="dark"] .prose-u .rich-card {
   border-color: color-mix(in oklab, #ffffff 10%, transparent);
-  background: color-mix(in oklab, var(--inset) 74%, var(--surface-user-message));
+  background: color-mix(in srgb, var(--code-fill, var(--inset)) 74%, var(--surface-user-message));
 }
 .prose-u .rich-code.is-compact .rich-card-head {
   min-height: 30px;
@@ -3370,7 +3376,7 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   padding: 10px 12px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 86%, var(--surface));
+  background: var(--code-fill, color-mix(in oklab, var(--inset) 86%, var(--surface)));
 }
 .snippet-panel-edit {
   width: 100%;
@@ -3380,7 +3386,7 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   padding: 10px 12px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--code-fill, var(--surface));
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--text-code);
