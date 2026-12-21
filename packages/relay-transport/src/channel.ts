@@ -565,7 +565,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
     const now0 = Date.now();
     this.drainStalledSince = now0;
     noteSharedSocketProgress(this.socket, this.lastDrainBuffered, now0);
-    const started = now0;
+    let drainedBytes = 0;
     let nextPollMs = this.drainPollMs;
 
     const poll = () => {
@@ -576,6 +576,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
       const before = this.socket.bufferedAmount;
       const sharedProgress = noteSharedSocketProgress(this.socket, before, now);
       if (before < this.lastDrainBuffered) {
+        drainedBytes += this.lastDrainBuffered - before;
         this.drainStalledSince = now;
         nextPollMs = this.drainPollMs;
         this.onActivity?.();
@@ -612,13 +613,16 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
       }
       this.lastDrainBuffered = this.socket.bufferedAmount;
       if (this.writeQueue.length === 0 && this.socket.bufferedAmount <= this.lowWaterMark) {
-        // A fast link can absorb a larger burst between drain polls. On a
-        // sustained backlog, return to short bursts without shrinking credits.
-        const elapsed = Date.now() - started;
-        if (elapsed <= Math.max(20, 4 * this.drainPollMs)) {
+        // Grow after observing real byte progress. A high-RTT path can take
+        // longer than 40 ms to drain a healthy window, so elapsed time alone
+        // must not collapse its write window back to the cold-start value.
+        // Stalls still reset the window below when the drain timeout fires.
+        const growthThreshold = Math.max(
+          16 * 1024,
+          Math.floor(Math.min(this.writeWindow, this.maxWriteBufferLength) / 4),
+        );
+        if (drainedBytes >= growthThreshold) {
           this.writeWindow = Math.min(this.maxWriteBufferLength, this.writeWindow * 2);
-        } else if (elapsed >= Math.max(40, 8 * this.drainPollMs)) {
-          this.writeWindow = INITIAL_WRITE_WINDOW;
         }
         this.writableNeedsDrain = false;
         const waiters = this.drainWaiters.splice(0);
@@ -627,6 +631,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
         return;
       }
       if (Date.now() - this.drainStalledSince >= this.drainTimeoutMs) {
+        this.writeWindow = INITIAL_WRITE_WINDOW;
         this.abort(new Error("Relay output buffer full"));
         return;
       }

@@ -295,7 +295,7 @@ describe("RelayHttpChannel & SocketStream unit behavior", () => {
     }
   });
 
-  it("expands a fast socket window and releases the extra backlog after a slow drain", async () => {
+  it("expands a socket window and retains it after a high-latency drain", async () => {
     vi.useFakeTimers();
     const ac = new AbortController();
     const socket = new FakeWebSocket();
@@ -314,7 +314,9 @@ describe("RelayHttpChannel & SocketStream unit behavior", () => {
       socket.bufferedAmount = 0;
       await vi.advanceTimersByTimeAsync(10);
       expect(stream.send(chunk)).toBe(true);
-      expect(stream.send(chunk)).toBe(false);
+      // A slow but progressing drain must not be mistaken for a congested
+      // link and collapse the write window back to its cold-start size.
+      expect(stream.send(chunk)).toBe(true);
     } finally {
       ac.abort();
       vi.useRealTimers();
