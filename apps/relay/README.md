@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Self-hosted Relay between devices and Hosts. It forwards opaque Noise records over WebSockets with bounded channels and buffering. Host HTTP, credentials and event streams are encrypted end-to-end between the endpoints, so the Relay never sees plaintext requests, tokens, or screen streams.
+Self-hosted Relay between devices and Hosts. It forwards opaque Noise records over WebSockets with bounded per-device writer queues, backpressure and buffering. Host HTTP, credentials and event streams are encrypted end-to-end between the endpoints, so the Relay never sees plaintext requests, tokens, or screen streams.
 
 It also optionally serves the built `@ramulus/web` static bundle in zero-install remote-Host mode (`https://<relay>/invite#<payload>`), letting mobile browsers scan a QR code and connect over E2EE Relay without Tailscale or a native app.
 

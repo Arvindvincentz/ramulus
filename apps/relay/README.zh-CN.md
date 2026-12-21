@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-运行在设备与 Host 之间的自托管中继服务（Relay）。它通过带容量限制的通道与缓冲区，在 WebSocket 上转发不透明的 Noise 加密记录。Host HTTP、凭据与事件流均在两端之间端到端加密，因此 Relay 永远看不到明文请求、令牌或屏幕流。
+运行在设备与 Host 之间的自托管中继服务（Relay）。它通过带容量限制的 per-device 写入队列、背压与缓冲区，在 WebSocket 上转发不透明的 Noise 加密记录。Host HTTP、凭据与事件流均在两端之间端到端加密，因此 Relay 永远看不到明文请求、令牌或屏幕流。
 
 它还可以可选地以零安装远程 Host 模式托管已构建的 `@ramulus/web` 静态资源包（`https://<relay>/invite#<payload>`），让手机浏览器无需 Tailscale 或原生客户端，扫码即可经由端到端加密 Relay 连接 Host。
 
