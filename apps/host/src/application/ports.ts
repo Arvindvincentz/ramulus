@@ -96,6 +96,8 @@ export interface FastWorktreeScanEntry {
 
 export interface FastWorktreeScanResult {
   entries: FastWorktreeScanEntry[];
+  /** All linked paths, including missing checkouts. Null means the inventory is incomplete. */
+  registeredPaths: string[] | null;
   prunableCount: number;
   initializingCount: number;
   dirFingerprint: string | null;
