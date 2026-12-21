@@ -17,7 +17,7 @@ import { Icon } from "../icons.tsx";
 import { useHostPermissionPrefs } from "../model/host-permission-settings.ts";
 import type { ComputerLiveCapsuleSubmission } from "../platform.ts";
 import { useShell } from "../shell/context.ts";
-import { resolveInitialExecutor, resolvePreferredModelConfig } from "../state/composer-memory.ts";
+import { resolvePreferredModelConfig } from "../state/composer-memory.ts";
 import { resolvePermission } from "../state/permissions.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { openAgentPicker } from "../workbench/AgentPicker.tsx";
@@ -25,7 +25,7 @@ import { agentKey, computerKey } from "../workbench/keys.ts";
 import { ModelChip, type ModelChipProps } from "../workbench/ModelPicker.tsx";
 import { useObserveAgent } from "../workbench/use-observed-agents.ts";
 import { openComputerWizard } from "./ComputerWizard.tsx";
-import { hasLiveProvider, liveModelSelected, warmLiveAgent } from "./live-warm.ts";
+import { defaultLiveDraft, hasLiveProvider, liveModelSelected, warmLiveAgent } from "./live-warm.ts";
 
 const LIVE_INPUT_LIMIT = 4000;
 
@@ -167,33 +167,14 @@ export function useLiveTask({
   useEffect(() => {
     if (manualSelection.current || !setup || !enabled || !id || !workspaceId || bound || picked || template) return;
     if (useComputerDestStore.getState().liveDrafts[id]) return;
-    const candidates = (executorCatalog ?? []).filter(
-      (e) => e.capabilities.imageInput === true && (e.readiness.status === "ready" || e.readiness.status === "partial"),
-    );
-    if (candidates.length === 0) return;
-    const prefs = api.ui.getState().prefs.composer;
-    const resolved = resolveInitialExecutor({ prefs, executors: candidates, workspaceId });
-    const exec = resolved.executor;
-    if (!exec) return;
-    const { model, effort, fast } = resolvePreferredModelConfig({ prefs, exec, workspaceId });
-    const permissionMode = resolvePermission({
-      prefs: permissionPrefs,
-      surface: "workbench",
-      workspaceId: unscopeIdentifier(workspaceId),
-      executor: exec,
-    }).effective;
-    useComputerDestStore.getState().setLiveDraft(id, {
+    const liveDraft = defaultLiveDraft({
       workspaceId,
-      executor: exec.id,
-      model,
-      effort,
-      fast,
-      permissionMode,
-      text: "",
-      mentions: [],
-      parentId: null,
-      guidanceScenario: "computer_live",
+      executors: executorCatalog ?? [],
+      prefs: api.ui.getState().prefs.composer,
+      permissionPrefs,
     });
+    if (!liveDraft) return;
+    useComputerDestStore.getState().setLiveDraft(id, liveDraft);
   }, [api, bound, enabled, executorCatalog, id, permissionPrefs, picked, setup, template, workspaceId]);
 
   const [directFor, setDirectFor] = useState<string | null>(null);

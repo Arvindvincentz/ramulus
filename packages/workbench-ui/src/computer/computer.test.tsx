@@ -1414,7 +1414,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
         live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true, voiceBargeIn: false, aiVisionMaxFps: 3 },
       }),
     );
-    expect(start).not.toHaveBeenCalled();
+    expect(start).toHaveBeenCalledOnce();
   });
 
   it("explains the device opt-in and reports a failed share separately from a successful enable", async () => {
