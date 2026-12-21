@@ -6003,6 +6003,7 @@ export function createApp(
     const projected = projectReadItem(rawItem, { compact: false });
     const isLive =
       (projected.kind === "tool_call" && projected.status === "running") ||
+      (projected.kind === "question" && projected.status === "pending") ||
       ((projected.kind === "agent_message" || projected.kind === "reasoning") && projected.streaming);
     c.header("cache-control", isLive ? "no-store" : "private, max-age=300");
     return c.json(projected);
