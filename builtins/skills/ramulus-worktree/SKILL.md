@@ -1,23 +1,24 @@
 ---
 name: ramulus-worktree
 version: "1.0.0"
-description: "Git Worktree topology discovery, atomic create/reconcile, zero-side-effect conflict checks, diffing, merging, and safe cleanup."
+description: "Isolate edits with worktree create. Move this conversation with worktree transfer. Check conflicts."
 domain: worktree
 ---
 
 # Ramulus Worktree & Cross-Worktree Coordination
 
-Each Git Worktree is a first-class Ramulus Workspace sharing a canonical `gitCommonDir` (`repoKey`). Use sibling Worktrees whenever multiple Agents edit code in parallel.
+Use native Git for ordinary work in one checkout. For parallel writes or edits that could overlap unrelated changes, isolate the work in a sibling checkout. Each Git worktree is a Ramulus Workspace sharing a repository key. Check that the workspace is a Git repository and writable before creating or moving work. Keep read-only tasks observational.
 
-## Decision Flow
-1. Choose one read. Use `ramulus workspace locate` for an uncertain local path, `ramulus worktree list` for Git topology or `ramulus worktree ps` for progress when available. Add `--since 1d` to focus on recent Agent activity and new workspaces.
-2. **Transfer & continue in a new worktree (default when moving work off Main)**: `ramulus worktree transfer --new-worktree <feat/...> [--carry-changes copy|move] [--prompt <next>] --json` (creates the worktree, carries conversation context & optional dirty changes, and leaves a clickable transfer card in Main).
-3. In a bound workspace use `ramulus worktree create <branch>` for an independent checkout. To delegate a new isolated task, use `ramulus agent delegate "Fix the tests" --new-worktree fix/tests --json` directly. For an existing worktree pass its workspace ID instead.
+## Choose by intent
+
+1. **Inspect** with one relevant read. Use `ramulus workspace locate` for an uncertain path, `ramulus worktree list` for topology or `ramulus worktree ps` for progress. Reuse an existing checkout assigned to this task.
+2. **Open a worktree** with `ramulus worktree create <branch> --json`. Verify the returned workspace, path and branch. Run further local commands in that path. The current conversation stays in its original workspace.
+3. **Continue this conversation elsewhere** with `ramulus worktree transfer --new-worktree <branch> --json`. Verify the transfer receipt and link the destination. Leave local edits in place unless the user requests `--carry-changes copy|move`. For authorized parallel delegation use `ramulus agent delegate "Fix the tests" --new-worktree fix/tests --json` or target an existing workspace. Give each concurrent writer its own checkout.
 4. Prefer `ramulus worktree create` over raw `git worktree add` so the Host records the creator. For an existing sibling checkout, use `ramulus worktree adopt <path>` if unregistered, then `ramulus worktree link <workspaceId> --agent <agentId>` to show an existing conversation there. `--clear` removes the link. Linking preserves the Agent's working directory and history. Use transfer to run in the target checkout.
 5. Review cross-worktree output without touching any working tree:
    - `ramulus worktree diff <baseWs> <targetWs> --stat --json`
    - `ramulus worktree check-conflicts <sourceWs> --into <targetWs> --json`
-6. Deliver locally via `ramulus worktree sync` / `ramulus worktree merge` (or remotely via `ramulus git push` / `ramulus git pr create --title <t> --json`), and remove via `ramulus worktree remove <workspaceId> [--children cascade|reparent|block] [--keep-branch]`.
+6. Only when authorized, deliver locally via `ramulus worktree sync` / `ramulus worktree merge` (or remotely via `ramulus git push` / `ramulus git pr create --title <t> --json`), and remove via `ramulus worktree remove <workspaceId> [--children cascade|reparent|block] [--keep-branch]`.
 
 ## References
 | Task | Read |

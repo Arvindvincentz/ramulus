@@ -63,6 +63,118 @@ afterEach(() => {
 });
 
 describe("library staging & zero-mutation invariant", () => {
+  it.each(["codex", "claude", "gemini", "opencode", "kilo", "copilot", "qoder", "codebuddy"])(
+    "exposes full native guides and prunes stale entries for %s",
+    async (executor) => {
+      const directory = makeTemp("ramulus-native-");
+      const root = join(directory, "skills");
+      const launch: LibraryLaunch = {
+        directory,
+        skills: [
+          {
+            kind: "skill",
+            source: "builtin",
+            name: "ramulus-browser",
+            description: "Inspect web pages",
+            text: "# Full guide",
+            references: { "workflow.md": "Browser steps" },
+          },
+          {
+            kind: "skill",
+            source: "builtin",
+            name: "ramulus-companion-main",
+            description: "Private",
+            text: "# Private role",
+          },
+        ],
+        instructions: "",
+        guidanceScenario: "companion",
+        servers: [],
+        hooks: [],
+      };
+      const stage = (library: LibraryLaunch) =>
+        stageLibrary(library, join(directory, "instructions.md"), root, { executor });
+      await stage(launch);
+      const guide = join(root, "ramulus-browser");
+      expect(readFileSync(join(guide, "SKILL.md"), "utf8")).toContain("# Full guide");
+      expect(readFileSync(join(guide, "references", "workflow.md"), "utf8")).toBe("Browser steps\n");
+      expect(readdirSync(root).sort()).toEqual(["ramulus-browser", "ramulus-env"]);
+      expect(readFileSync(join(root, "ramulus-env", "SKILL.md"), "utf8")).toMatch(
+        /Chrome.*desktop_bridge.*existing profile.*headless/,
+      );
+      await stage({ ...launch, skills: [] });
+      expect(readdirSync(root)).toEqual([]);
+      await stage(launch);
+      expect(existsSync(join(guide, "SKILL.md"))).toBe(true);
+    },
+  );
+
+  it.each([true, false])("keeps same-name overrides out of sibling caches with user routing %s", async (enabled) => {
+    const parent = join(makeTemp("ramulus-overrides-"), "agents");
+    const builtin = {
+      kind: "skill",
+      source: "builtin",
+      name: "ramulus-worktree",
+      description: "Worktree",
+      text: "# Builtin",
+    } as const;
+    const stage = (id: string, override = false) => {
+      const directory = join(parent, id);
+      const skills: LibraryLaunch["skills"] = override
+        ? [builtin, { ...builtin, text: "# Override", source: "library" }]
+        : [builtin];
+      return stageLibrary(
+        {
+          directory,
+          skills,
+          skillRouter: { enabled, generateSlashStubs: true },
+          servers: [],
+          hooks: [],
+          instructions: "",
+          guidanceScenario: "default",
+        },
+        join(directory, "instructions.md"),
+        join(directory, "skills"),
+        { executor: "codex" },
+      );
+    };
+    await Promise.all([stage("first"), stage("other")]);
+    const path = (id: string, routed = false) =>
+      join(parent, id, "skills", ...(routed ? ["ramulus-skills", ".skills"] : []), builtin.name, "SKILL.md");
+    await stage("first", true);
+    expect(readFileSync(path("first", enabled), "utf8")).toContain("# Override");
+    expect(readFileSync(path("other"), "utf8")).toContain("# Builtin");
+    await stage("first");
+    expect(readFileSync(path("first"), "utf8")).toContain("# Builtin");
+  });
+
+  it("refreshes GenUI discovery, the fallback index and ACP reminders together after a policy change", async () => {
+    const directory = join(makeTemp("ramulus-toggle-"), "agents", "a");
+    const root = join(directory, "skills");
+    for (const enabled of [true, false, true]) {
+      const names = ["ramulus-worktree", ...(enabled ? ["ramulus-genui"] : [])];
+      const launch: LibraryLaunch = {
+        directory,
+        instructions: "",
+        guidanceScenario: "default",
+        servers: [],
+        hooks: [],
+        skills: names.map((name) => ({ kind: "skill", name, description: name, text: "# Guide", source: "builtin" })),
+      };
+      await stageLibrary(launch, join(directory, "instructions.md"), root, { executor: "codex" });
+      expect(readdirSync(root).includes("ramulus-genui")).toBe(enabled);
+      expect(existsSync(join(root, "ramulus-worktree", "SKILL.md"))).toBe(true);
+      for (const context of [
+        readFileSync(join(root, "ramulus-env", "SKILL.md"), "utf8"),
+        formatGenericAcpSkillsManifest(launch, root),
+        buildGenericAcpCompactionReminder(launch, root),
+      ]) {
+        expect(context?.includes("ramulus-genui")).toBe(enabled);
+        expect(context).toContain("ramulus-worktree");
+      }
+    }
+  });
+
   it("stages built-in skills under ramulus-env, writes references & manifest.json, cleans stale skills, and leaves user repo & HOME untouched", async () => {
     const fakeRepo = makeTemp("ramulus-repo-");
     const fakeHome = makeTemp("ramulus-home-");
@@ -134,8 +246,8 @@ describe("library staging & zero-mutation invariant", () => {
       ),
     ).toBe(true);
     expect(existsSync(join(agentLibDir, ".claude", "skills", SYSTEM_SKILL_ROUTER_NAME, "SKILL.md"))).toBe(true);
-    // Built-in skill never creates a top-level skill dir or Claude slash command stub.
-    expect(existsSync(join(agentLibDir, ".claude", "skills", "ramulus-worktree"))).toBe(false);
+    // Claude discovers the full built-in Skill without a command stub.
+    expect(existsSync(join(agentLibDir, ".claude", "skills", "ramulus-worktree", "SKILL.md"))).toBe(true);
     expect(existsSync(join(agentLibDir, ".claude", "commands", "ramulus-worktree.md"))).toBe(false);
     expect(existsSync(join(agentLibDir, ".claude", "skills", "stale-skill", "SKILL.md"))).toBe(true);
     expect(existsSync(join(agentLibDir, ".claude", "agents", "reviewer.md"))).toBe(true);
@@ -349,7 +461,7 @@ describe("library staging & zero-mutation invariant", () => {
     expect(codexRes.userRouter?.routedNames).toEqual(["team-audit"]);
     expect(codexRes.directUserNames).toEqual(["direct-style"]);
     expect(existsSync(join(codexSkills, "team-audit", "agents", "openai.yaml"))).toBe(true);
-    expect(existsSync(join(codexSkills, "ramulus-core"))).toBe(false);
+    expect(readFileSync(join(codexSkills, "ramulus-core", "SKILL.md"), "utf8")).toContain("# Core");
 
     // Turning user skillRouter off cleans ramulus-skills while keeping ramulus-env intact.
     const directRes = await stageLibrary(
@@ -367,7 +479,7 @@ describe("library staging & zero-mutation invariant", () => {
     // Generic ACP manifest renders built-in skills as 1 compact line listing skill names + user router + direct user skill.
     const manifest = formatGenericAcpSkillsManifest(launch, join(dir, "skills"));
     expect(manifest).toContain(
-      `- **${SYSTEM_SKILL_ROUTER_NAME}** (3 built-in Ramulus skills: ramulus-core, ramulus-plans, ramulus-spec): Read \`${join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, "SKILL.md")}\``,
+      `- **${SYSTEM_SKILL_ROUTER_NAME}** (3 built-in Ramulus skills: ramulus-core, ramulus-plans, ramulus-spec): Read \`${join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, "SKILL.md")}\` for routing or its sibling \`.skills/<name>/SKILL.md\` directly.`,
     );
     expect(manifest).toContain(
       `- **${SKILL_ROUTER_NAME}** (1 routed skills): Read \`${join(dir, "skills", SKILL_ROUTER_NAME, "SKILL.md")}\``,
@@ -381,7 +493,7 @@ describe("library staging & zero-mutation invariant", () => {
     expect(reminder).toContain("Ramulus L0: workspace demo (git:main). Use ramulus-env.");
     expect(reminder).not.toContain("Full instructions body.");
     expect(reminder).toContain(
-      `- **${SYSTEM_SKILL_ROUTER_NAME}** (3 built-in Ramulus skills: ramulus-core, ramulus-plans, ramulus-spec): Read \`${join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, "SKILL.md")}\``,
+      `- **${SYSTEM_SKILL_ROUTER_NAME}** (3 built-in Ramulus skills: ramulus-core, ramulus-plans, ramulus-spec): Read \`${join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, "SKILL.md")}\` for routing or its sibling \`.skills/<name>/SKILL.md\` directly.`,
     );
 
     // Compaction reminder falls back to bounded instructions (~350 tokens / <= 1400 chars) when l0Bootstrap is absent.
@@ -1027,6 +1139,13 @@ describe("library staging & zero-mutation invariant", () => {
       skills: [
         {
           kind: "skill",
+          source: "builtin",
+          name: "ramulus-companion-worker",
+          text: "# Private role",
+          description: "Companion worker",
+        },
+        {
+          kind: "skill",
           name: "ramulus-core",
           source: "builtin",
           description: "Ramulus core CLI",
@@ -1050,6 +1169,7 @@ describe("library staging & zero-mutation invariant", () => {
     expect(staged.extraArgs).toEqual([
       `--append-system-prompt=${join(dir, "instructions.md")}`,
       `--skill=${join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME)}`,
+      `--skill=${join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-core")}`,
       `--skill=${join(dir, "skills", "probe-skill")}`,
     ]);
     expect(readFileSync(join(dir, "instructions.md"), "utf8")).toContain("Keep edits focused.");
@@ -1078,6 +1198,7 @@ describe("library staging & zero-mutation invariant", () => {
     expect(routed.extraArgs).toEqual([
       `--append-system-prompt=${join(dir, "instructions.md")}`,
       `--skill=${join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME)}`,
+      `--skill=${join(dir, "skills", SYSTEM_SKILL_ROUTER_NAME, ".skills", "ramulus-core")}`,
       `--skill=${join(dir, "skills", SKILL_ROUTER_NAME)}`,
       `--skill=${join(dir, "skills", "always-on")}`,
     ]);

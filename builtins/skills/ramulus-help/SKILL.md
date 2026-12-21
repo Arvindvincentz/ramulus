@@ -1,7 +1,7 @@
 ---
 name: ramulus-help
 version: "1.0.0"
-description: "Read-only product concept explanations for Ramulus work model, native capabilities, and multi-Host architecture."
+description: "Explain how Ramulus works. Look up product concepts and supported workflows."
 domain: help
 ---
 

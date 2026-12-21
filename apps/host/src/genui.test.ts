@@ -236,6 +236,28 @@ describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Com
     expect(ftsTagBody.hits.some((h) => h.session.agentId === agent1Id)).toBe(false);
   });
 
+  it("withdraws disabled GenUI files and prompts without exposing private role guides to other turns", async () => {
+    const { host } = setupHost();
+    const companion = host.companion.getCompanion(host.snapshot().primaryCompanionId!)!;
+    const settings = host.repo.librarySettings();
+    for (const enabled of [true, false, true]) {
+      const change = await executeCommand(host, {
+        commandId: `skills-${enabled}-${host.repo.librarySettings().builtinSkills.disabled.length}`,
+        type: "library.settings.update",
+        settings: { ...settings, builtinSkills: { enabled: true, disabled: enabled ? [] : ["ramulus-genui"] } },
+      });
+      expect(change.status).toBe("accepted");
+      const sync = host.companion.sync.syncWorkspace(companion, host.companion.getDefaults());
+      expect(sync.skillRoots.length).toBeGreaterThan(0);
+      for (const root of sync.skillRoots) {
+        const has = (name: string) => existsSync(join(companion.workspacePath, root, name, "SKILL.md"));
+        expect(has("ramulus-genui")).toBe(enabled);
+        for (const role of ["main", "worker", "delegate"]) expect(has(`ramulus-companion-${role}`)).toBe(false);
+      }
+      expect(/genui/i.test(readFileSync(join(companion.workspacePath, "AGENTS.md"), "utf8"))).toBe(enabled);
+    }
+  });
+
   it("supports Companion main turn GenUI publishing while blocking Companion delegate tokens and unauthorized DeviceGrants", async () => {
     const { host, app, agentApp, opHeaders } = setupHost();
     const companionsRes = await app.request("/api/companions", { headers: opHeaders });

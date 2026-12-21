@@ -11,6 +11,8 @@ Implements the shared `AgentAdapter` / `AgentSession` contract with zero externa
 
 The retained `ask_user` tool supports individual and whole-request skips. A skipped request returns a non-error tool result. A cancelled turn still follows the normal interruption path.
 
+With a Host adoption snapshot, only an active `ramulus-genui` enables visual prompts and advertises `create_genui`. Standalone callers without a snapshot retain the default behavior.
+
 ## Capabilities
 
 - **Dual-mode assistant, progressive skills, hooks & multimodal attachments (`src/index.ts`, `src/hooks.ts`)**: Auto-detects `"coding"` (Git repositories, auto-loading bounded `AGENTS.md`) vs `"general"` (everyday knowledge work) or honors explicit `StartOptions.assistantMode`. Supports `imageInput: true`, `fileAttachment: true`, `questions: true` (`ask_user`), `nativeSubagents: true` (parallel `spawn_subagent` with read-only scoping and usage rollups), and `skillInjectionMode: "builtin"` (always-on compact L0 Environment Guidance from `library.instructions` plus progressive-disclosure `load_skill` + `references/*.md`, where `source === "builtin"` Ramulus skills always stay in a compact 1-line-per-skill `load_skill` catalog and are never dumped inline into the system prompt, while user Library skills retain inline-when-small / progressive-when-large behavior). Executes operator-approved Workspace Library Hooks (`session-start`, `on-prompt`, `before-tool`, `after-tool`, `turn-end`). Persists lightweight media path references in JSONL and lazily rehydrates recent media for providers.

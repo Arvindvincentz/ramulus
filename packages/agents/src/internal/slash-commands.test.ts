@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   isHiddenInternalCommand,
@@ -94,6 +95,37 @@ describe("slash-commands normalization across all Agent protocols", () => {
         behavior: "insert_chip",
       },
     ]);
+  });
+
+  it("prefers user skills over canonical and linked Codex system paths in both discovery and structured mentions", () => {
+    const library = {
+      directory: resolve("library", "agents", "demo"),
+      skills: [
+        {
+          kind: "skill" as const,
+          name: "ramulus-worktree",
+          source: "builtin" as const,
+          description: "System",
+          text: "# System",
+        },
+      ],
+    };
+    const name = "ramulus-worktree";
+    const user = { name, path: resolve("home", ".codex", "skills", name, "SKILL.md"), description: "Custom" };
+    for (const root of [resolve(library.directory, "skills"), resolve("library", ".system-skill-cache", "hash")]) {
+      const builtin = { name, path: resolve(root, name, "SKILL.md"), description: "System" };
+      for (const skills of [
+        [builtin, user],
+        [user, builtin],
+      ]) {
+        const result = parseCodexSkills({ data: [{ skills }] }, library);
+        expect(result.skillsByName.get(name)?.path).toBe(user.path);
+        expect(result.commands.map((x) => x.nativePath)).toEqual([user.path]);
+        expect(result.discoveredSkills.map((x) => x.nativePath)).toEqual([user.path]);
+      }
+      const disabled = parseCodexSkills({ data: [{ skills: [{ ...user, enabled: false }, builtin] }] }, library);
+      expect(disabled.skillsByName.get(name)?.path).toBe(builtin.path);
+    }
   });
 
   it("parses Codex skills/list with structured skill paths and skips disabled skills", () => {

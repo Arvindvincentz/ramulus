@@ -1,7 +1,7 @@
 ---
 name: ramulus-core
 version: "1.0.0"
-description: "Choose the right Ramulus command, verify an uncertain target, or recover an unconfirmed write."
+description: "Check scope or recover a pending write. Look up the original receipt before retrying."
 domain: core
 ---
 

@@ -301,6 +301,23 @@ describe("Skill Router staging", () => {
       expect(computerMd).toContain("ramulus-computer");
       expect(computerMd).toContain("existing window");
       expect(computerMd).toContain("background input");
+      expect(computerMd).toContain("inspect, act and verify");
+      expect(computerMd).toContain("Check uncertain outcomes before retrying");
+      expect(computerMd).not.toContain("desktop_bridge");
+      expect(computerMd).not.toContain("Go Live");
+      const all = await stageSystemSkillRouter({
+        skills: ["ramulus-browser", "ramulus-computer", "ramulus-computer-live"].map((name) =>
+          makeSkill(name, { source: "builtin" }),
+        ),
+        skillsRoot,
+      });
+      const routes = await readFile(all!.routerSkillPath, "utf8");
+      expect(routes).toMatch(/Chrome.*desktop_bridge.*existing profile.*headless/);
+      expect(routes).toContain("in-page dialogs");
+      expect(routes).toContain("system file picker");
+      expect(routes).toContain("return to the original tab to verify");
+      expect(routes).toContain("only for an explicit “Go Live” request");
+      expect(routes).toContain("failed background input never imply consent");
       expect(computerMd).not.toMatch(/display create|virtual[-_ ]display/i);
     } finally {
       await rm(root, { recursive: true, force: true });

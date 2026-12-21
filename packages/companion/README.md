@@ -4,6 +4,8 @@
 
 Pure Companion domain catalog and helpers shared by the Host and Workbench UI.
 
+The managed `AGENTS.md` block cues Main to use visuals only when GenUI is enabled. The Host supplies the matching role guide privately for each turn.
+
 - **Catalog (`src/catalog.ts`)**: 17 head-only little animal presets across 3 categories (`companion` / `woodland` / `water`), 6–7 multi-zone colorways per species, 14 head-native multi-slot stackable accessories (`head` / `ear` / `eyes` / `charm`), multi-zone custom coat/accent/eye shading derivation, persona presets, escalating pat reactions and Host management domain descriptors.
 - **Share codes (`src/share-code.ts`)**: compact `ramulus-companion:v1:...` parametric appearance encoder/decoder.
 - **Framing (`src/avatar-framing.ts`)** maps circle, rounded square, soft blend and subject isolation (the default) to version-one frames and optional masks. Switching to the subject resets scene zoom and keeps the normalized outline. Share codes preserve preset framing.

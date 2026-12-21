@@ -1,13 +1,15 @@
 ---
 name: ramulus-genui
 version: "1.6.1"
-description: "Charts, diagrams, animation/interaction replays, screenshot comparisons, video, code/diff/table cards, timelines, math, 3D, choices, diagnostics, audits, acceptance, risk & performance findings (fenced `genui` or `::genui`)."
+description: "Show charts, flows and UI comparisons. Use one visual for complex findings. Keep simple replies brief."
 domain: genui
 ---
 
 # Ramulus GenUI (`ramulus-genui`)
 
-## When to use vs. skip
+Before the final reply, decide what the reader needs to see. For a flow, comparison of three or more options, multi-state diagnosis, UI evidence, benchmark or audit, show one focused visual and a short takeaway. Use verified evidence. Keep routine edits, status checks and brief answers in prose. Respect a request for plain text.
+
+## Choose the format
 | Use GenUI | Stay in Markdown |
 | --- | --- |
 | ≥3 options / trade-offs, scorecards | Brief Q&A, 1–3 bullets |

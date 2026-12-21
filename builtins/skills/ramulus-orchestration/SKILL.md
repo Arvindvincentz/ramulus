@@ -1,7 +1,7 @@
 ---
 name: ramulus-orchestration
 version: "1.0.0"
-description: "Context full? Use agent compact or handoff. Delegate tasks, coordinate dependencies, wait or report."
+description: "Delegate, coordinate or hand off work. Compact context, track dependencies and report results."
 domain: orchestration
 ---
 
@@ -10,6 +10,8 @@ domain: orchestration
 Use this workflow when delegation is authorized. Follow the session's Suite roles, worktree policy, approval gates and any Spec planning boundary. A worker with a finished result can go straight to [reporting](references/reporting-and-escalation.md).
 
 ## Continue a session
+
+For a request to move this conversation to a different checkout, use `worktree transfer` in a writable Git workspace. For parallel writes give each writer a separate checkout.
 
 - To compact the current context, run `"$RAMULUS_CLI_BIN" agent compact` (optional `--instructions` describes what to preserve). A queued receipt means compaction runs **after this turn ends**. If asked to keep working, queue one concrete next step with `"$RAMULUS_CLI_BIN" agent send "$RAMULUS_AGENT_ID" --mode queue --text "<next step>"`. Check both receipts, then end this turn without waiting on yourself or doing that step here. Compaction alone does not schedule another turn.
 - When a fresh session is requested or authorized and needed (e.g. compaction is unsupported), run `"$RAMULUS_CLI_BIN" agent handoff --workspace "$RAMULUS_WORKSPACE_ID" --summary "<goal, progress, constraints, files and next action>"` without `--target`. This starts a new Agent without switching tabs. Check the returned Agent and turn IDs, link `[Continue](ramulus://agent/<hostId>/<agentId>)` and leave the work to the successor.

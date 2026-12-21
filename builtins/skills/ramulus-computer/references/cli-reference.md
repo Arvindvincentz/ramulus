@@ -33,7 +33,7 @@ All subcommands route through `@ramulus/client` and honor `--json`, Pinned Agent
     - `ramulus computer session list [--json]`
     - `ramulus computer session open <targetId> [--workspace <id>] [--name <slug>] [--title <label>] [--reuse] [--lifecycle task|workspace] [--quality auto|sharp|smooth|saver] [--isolation background_only|allow_foreground] [--json]`
     - `ramulus computer session update <sessionId> [--name <slug>] [--title <label>] [--workspace <id>] [--json]`
-    - `ramulus computer session attach-browser <sessionId> [--browser <browserSessionId>] [--json]` — Link a CDP Browser session for DOM/Console/Network inspection.
+    - `ramulus computer session attach-browser <sessionId> [--browser <browserSessionId>] [--json]` — Associate a Host Browser session for DOM, console and network inspection. This cannot attach to an arbitrary external Chrome profile.
     - `ramulus computer session close <sessionId> [--json]`
     - Human-only operator commands: `session resume`, `emergency-stop`, `clipboard read|write`, `curtain <displayId> --on|--off`.
 

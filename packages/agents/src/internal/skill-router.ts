@@ -1,13 +1,13 @@
 // Ramulus Skill Routers:
-// - System router (`ramulus-env`): always-on, zero-install router folding all built-in Ramulus skills
-//   under `ramulus-env/.skills/<name>` with ZERO slash/picker stubs (constant O(1) prompt overhead).
+// - System index (ramulus-env) owns the private guide files. Native adapters also expose
+//   enabled general guides individually. Internal Companion guides stay role-scoped.
 // - User router (`ramulus-skills`): opt-in router folding N user Library skills into a single index skill
 //   while optionally generating `disable-model-invocation: true` slash/picker stubs for Claude Code,
 //   Codex, Pi, and DeepSeek Harness.
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readdir, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import type { LibrarySkill } from "@ramulus/core";
+import { basename, dirname, join } from "node:path";
+import { builtinSkillRoutingSteps, type LibrarySkill } from "@ramulus/core";
 
 const MAX_ROUTER_DESC_BYTES = 1024;
 export const SKILL_ROUTER_NAME = "ramulus-skills";
@@ -159,15 +159,25 @@ export async function writeSkillDir(skillDir: string, skill: LibrarySkill): Prom
   ]);
 }
 
+export function resolveSharedSystemSkillCacheRoot(libraryDirectory: string): string | undefined {
+  const parent = dirname(libraryDirectory);
+  if (basename(parent) === "agents") {
+    return join(dirname(parent), ".system-skill-cache");
+  }
+  return undefined;
+}
+
 export interface StageSystemSkillRouterOptions {
   skills: readonly LibrarySkill[];
   skillsRoot: string;
   /**
    * Optional Host-private directory (e.g. `<dataDir>/library/.system-skill-cache`) where the
    * immutable `.skills/` tree is populated once per content digest and symlinked into each
-   * agent's `ramulus-env/.skills`, cutting brand-new Agent cold-start staging from ~60-80 fs writes to 1 symlink.
+   * agent's `ramulus-env/.skills`, so sibling Agents can reuse guide files without rewriting references.
    */
   sharedCacheRoot?: string | undefined;
+  /** Native discovery already lists individual triggers. Keep the fallback description small. */
+  nativeDiscovery?: boolean;
 }
 
 export interface StageSystemSkillRouterResult {
@@ -252,7 +262,8 @@ export async function stageSystemSkillRouter(
     })),
   });
   const digest = hashStageInputs({
-    v: 5,
+    v: 6,
+    nativeDiscovery: options.nativeDiscovery ?? false,
     skillsRoot: options.skillsRoot,
     contentDigest,
     sharedCacheRoot: options.sharedCacheRoot ?? null,
@@ -287,7 +298,9 @@ export async function stageSystemSkillRouter(
     await mkdir(hiddenSkillsRoot, { recursive: true, mode: 0o700 });
   }
 
-  const desc = buildSystemSkillRouterDescription(builtins);
+  const desc = options.nativeDiscovery
+    ? "Find a Ramulus guide when routing is unclear or a native Skill is missing. Load a known Skill directly."
+    : buildSystemSkillRouterDescription(builtins);
   const indexLines = builtins.map((s) => {
     const skillPath = join(hiddenSkillsRoot, s.name, "SKILL.md");
     const summary = s.description.replace(/\s+/g, " ").trim();
@@ -300,29 +313,7 @@ export async function stageSystemSkillRouter(
         : "";
     return `- **${s.name}**: ${summary}\n  Read: \`${skillPath}\`${refLine}`;
   });
-  const hasBrowser = builtins.some((s) => s.name === "ramulus-browser");
-  const hasComputer = builtins.some((s) => s.name === "ramulus-computer");
-  const decisionSteps: string[] = ["1. **Code / files / single-tree git / CLI tests** → use your native tools first."];
-  if (hasBrowser) {
-    decisionSteps.push(
-      `${decisionSteps.length + 1}. **Web pages, local dev servers, DOM \`@eN\` controls, Console/Network/HAR, responsive themes** → **always use \`ramulus-browser\` first** (use \`snapshot\` and \`batch\`; never install Playwright or pixel-click ordinary web pages).`,
-    );
-  }
-  if (builtins.some((s) => s.name === "ramulus-video-studio")) {
-    decisionSteps.push(
-      `${decisionSteps.length + 1}. **Requested video edits, captions, product tutorials or Studio project exports** → read \`ramulus-video-studio\` for \`computer studio\`. Skip Studio for routine tasks, screenshots and raw capture. Never start recording from an edit request.`,
-    );
-  }
-  if (hasComputer) {
-    decisionSteps.push(
-      `${decisionSteps.length + 1}. **Native apps, OS dialogs and screen recording** → use \`ramulus-computer\`. Match an existing window in \`targets\` and prefer background input. Never substitute the primary display or move windows without permission.`,
-    );
-  }
-  if (hasBrowser || hasComputer) {
-    decisionSteps.push(
-      `${decisionSteps.length + 1}. **Logins, 2FA, CAPTCHAs, password prompts, or destructive approvals** → pause and request a human **\`handoff --wait\`**; never bypass security gates.`,
-    );
-  }
+  const decisionSteps = builtinSkillRoutingSteps(builtins);
   const decisionTree = ["## Capability Routing Decision Tree", ...decisionSteps].join("\n");
   await Promise.all([
     ...(linkedShared ? [] : builtins.map((s) => writeSkillDir(join(hiddenSkillsRoot, s.name), s))),

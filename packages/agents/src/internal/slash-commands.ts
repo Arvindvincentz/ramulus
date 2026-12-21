@@ -1,7 +1,9 @@
 // Shared slash-command normalization and parsing across Claude Code, Codex, Pi, and ACP adapters.
-import type { SkillDiscoveryEntry, SlashCommand } from "@ramulus/core";
+import { resolve, sep } from "node:path";
+import type { LibraryLaunch, SkillDiscoveryEntry, SlashCommand } from "@ramulus/core";
 import { arr, obj, str } from "./json.ts";
 import { isPiGoalCommand } from "./pi-goal.ts";
+import { resolveSharedSystemSkillCacheRoot } from "./skill-router.ts";
 
 const HIDDEN_INTERNAL_COMMANDS = new Set(["workflow-launch-exec", "color", "focus", "heapdump"]);
 
@@ -149,45 +151,65 @@ export interface ParsedCodexSkills {
 }
 
 /** Parse `skills/list` response returned by Codex `app-server`. */
-export function parseCodexSkills(rawResponse: unknown): ParsedCodexSkills {
+export function parseCodexSkills(
+  rawResponse: unknown,
+  library?: Pick<LibraryLaunch, "skills" | "directory">,
+): ParsedCodexSkills {
   const commands: SlashCommand[] = [];
   const skillsByName = new Map<string, { name: string; path: string }>();
   const discoveredSkills: SkillDiscoveryEntry[] = [];
   const discoveredByName = new Map<string, SkillDiscoveryEntry>();
-  const data = arr(obj(rawResponse).data);
-  for (const entry of data) {
-    for (const rawSkill of arr(obj(entry).skills)) {
-      const skill = obj(rawSkill);
-      const name = normalizeSlashName(str(skill.name));
-      if (!name) continue;
-      const path = str(skill.path).trim();
-      const scope = str(skill.scope).trim().toLowerCase() || null;
-      const enabled = skill.enabled !== false;
-      recordDiscoveredSkill(discoveredByName, discoveredSkills, {
-        name,
-        nativePath: path || null,
-        scope,
-        enabled,
-      });
-      if (!enabled) continue;
-      if (!path || skillsByName.has(name)) continue;
-      skillsByName.set(name, { name, path });
-      const iface = obj(skill.interface);
-      const displayName = str(iface.displayName).trim() || null;
-      const shortDesc = str(iface.shortDescription).trim() || str(skill.shortDescription).trim();
-      const description = shortDesc || str(skill.description).trim();
-      commands.push({
-        id: `codex:skill:${name}`,
-        name,
-        ...(displayName && displayName !== name ? { displayName } : {}),
-        description,
-        source: "agent_skill",
-        execution: "structured_skill",
-        scope,
-        nativePath: path,
-        behavior: "insert_chip",
-      });
-    }
+  // Codex may return the canonical shared-cache path ahead of a same-name user
+  // guide. Preserve native order among user guides and only defer our built-ins.
+  let data = arr(obj(rawResponse).data)
+    .flatMap((entry) => arr(obj(entry).skills))
+    .map(obj);
+  const builtinNames = new Set(library?.skills.filter((s) => s.source === "builtin").map((s) => s.name));
+  if (library && builtinNames.size) {
+    const cache = resolveSharedSystemSkillCacheRoot(library.directory);
+    const roots = [resolve(library.directory, "skills") + sep, ...(cache ? [resolve(cache) + sep] : [])];
+    const staged = new Set(
+      data.filter(
+        (skill) => builtinNames.has(str(skill.name)) && roots.some((root) => str(skill.path).startsWith(root)),
+      ),
+    );
+    const overrides = new Set(
+      data
+        .filter((skill) => !staged.has(skill) && skill.enabled !== false && str(skill.path).trim())
+        .map((skill) => str(skill.name)),
+    );
+    data = data.filter((skill) => !staged.has(skill) || !overrides.has(str(skill.name)));
+  }
+  for (const skill of data) {
+    const name = normalizeSlashName(str(skill.name));
+    if (!name) continue;
+    const path = str(skill.path).trim();
+    const scope = str(skill.scope).trim().toLowerCase() || null;
+    const enabled = skill.enabled !== false;
+    recordDiscoveredSkill(discoveredByName, discoveredSkills, {
+      name,
+      nativePath: path || null,
+      scope,
+      enabled,
+    });
+    if (!enabled) continue;
+    if (!path || skillsByName.has(name)) continue;
+    skillsByName.set(name, { name, path });
+    const iface = obj(skill.interface);
+    const displayName = str(iface.displayName).trim() || null;
+    const shortDesc = str(iface.shortDescription).trim() || str(skill.shortDescription).trim();
+    const description = shortDesc || str(skill.description).trim();
+    commands.push({
+      id: `codex:skill:${name}`,
+      name,
+      ...(displayName && displayName !== name ? { displayName } : {}),
+      description,
+      source: "agent_skill",
+      execution: "structured_skill",
+      scope,
+      nativePath: path,
+      behavior: "insert_chip",
+    });
   }
   return { commands, skillsByName, discoveredSkills };
 }

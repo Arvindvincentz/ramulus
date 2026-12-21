@@ -244,8 +244,8 @@ describe("Companion v2.0 Security Boundaries & Edge Regression Suite (Host)", ()
 
     // Native skill root symlink escape
     const skillRoot = join(companionADir, ".claude", "skills");
-    rmSync(join(skillRoot, "ramulus-companion-main"), { recursive: true, force: true });
-    symlinkSync(secretSkillDir, join(skillRoot, "ramulus-companion-main"));
+    rmSync(join(skillRoot, "ramulus-genui"), { recursive: true, force: true });
+    symlinkSync(secretSkillDir, join(skillRoot, "ramulus-genui"));
     expect(() =>
       host.companion.sync.syncWorkspace(host.companion.getCompanion(companionA)!, host.companion.getDefaults()),
     ).toThrow(/escape|invalid_path/i);

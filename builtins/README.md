@@ -79,7 +79,7 @@ Every built-in Profile ships with `category`, `whenToUse`, and clickable `starte
 
 ### 14 General `ramulus-env` System Skills
 
-Staged automatically into every Agent's private `<skillsRoot>/ramulus-env/.skills/` directory (constant `O(1)` prompt overhead, zero user-home or repo mutation):
+Enabled general Skills are staged privately under `<skillsRoot>/ramulus-env/.skills/` and exposed individually where native discovery is supported.
 
 - `ramulus-browser` (`browser`): built-in browser inspection, navigation, DOM/console/network reads, and capture
 - `ramulus-computer` (`computer`): background-first window control, AX inspection, batched GUI actions, QuickJS scripts, waits, human handoff, MP4 recording with macOS HiDPI display or window selection up to 120 FPS
@@ -106,7 +106,7 @@ Excluded from non-Companion sessions and mounted strictly by active `CompanionTu
 
 ## Adding a New Ramulus Capability (2-Step Contract)
 
-All general built-in Skills (`builtins/skills/ramulus-*`, excluding Companion-turn-internal `ramulus-companion-{main,worker,delegate}`) are automatically folded into the always-on, zero-install **`ramulus-env` System Skill Router** staged inside Host-private session directories at constant `O(1)` prompt overhead across all 19 built-in executors (+ Custom ACP) — never mutating user homes or repositories.
+Native discovery lists each enabled general Skill. The model can load its full guide and references directly and use `ramulus-env` as a fallback index. Each short description adds context. Same-name user Library Skills take precedence and the optional `ramulus-skills` router stays independent. Built-in guides require no installation or changes to user homes or repositories.
 
 To expose a new Ramulus capability or workflow to Agents:
 

@@ -519,6 +519,112 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(readOnlyRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-main");
   });
 
+  it.each(["default", "browser", "computer"] as const)(
+    "keeps explicit browser targets ahead of the fallback order in %s",
+    (guidanceScenario) => {
+      const base = {
+        workspaceId: "ws",
+        executor: "codex",
+        cliVersion: "dev",
+        libraryEntries: [],
+        guidanceScenario,
+        catalog: new ProfileCatalog(resolveBuiltinsDir({ env: {} })),
+      };
+      const envContext = {
+        isGit: true,
+        browserReady: true,
+        computerReady: true,
+        computerLiveReady: true,
+        workspaceName: "workspace".repeat(15),
+        projectName: "project".repeat(32),
+        hostName: "host".repeat(35),
+        gitBranch: "feat/".repeat(20),
+        siblingWorktreeCount: 12,
+        activeSpecCount: 42,
+        boundBrowserSession: { id: "br-demo", url: "https://example.org/", title: "example" },
+        boundComputerSession: { id: "cs-demo", targetKind: "window", targetLabel: "Demo", mode: "background" as const },
+      };
+      const result = resolveAgentAdoption({ ...base, envContext });
+      const l0 = result.adoption.l0Bootstrap;
+      expect(l0).toMatch(/requested browser.*Chrome.*actual window.*desktop_bridge.*existing profile.*headless/);
+      expect(l0).toContain("ramulus-genui");
+      expect(l0).toContain("inspect, act and verify to completion");
+      const observational = resolveAgentAdoption({ ...base, envContext, readOnly: true }).adoption.l0Bootstrap;
+      expect(observational).not.toContain("inspect, act and verify");
+      expect(observational).toContain("Read-only role");
+      expect(result.summary.l0Tokens).toBeLessThanOrEqual(350);
+      expect(l0).toContain("only for explicit “Go Live”");
+      expect(l0).toContain("OS dialogs");
+      if (guidanceScenario === "browser") {
+        expect(l0).toContain("br-demo");
+        expect(l0).toContain("in-page dialogs");
+        expect(l0).toContain("verify in the same tab");
+      }
+      if (guidanceScenario === "computer") {
+        expect(l0).toContain("cs-demo");
+        expect(l0).toContain("background input first");
+        expect(l0).toContain("Recover stale controls yourself");
+        expect(l0).toContain("Hand off sign-in");
+        const unready = resolveAgentAdoption({ ...base, envContext: { ...envContext, browserReady: false } });
+        expect(unready.adoption.l0Bootstrap).toContain("browser status");
+        const disabled = resolveAgentAdoption({
+          ...base,
+          envContext,
+          builtinSkillsPolicy: { enabled: true, disabled: ["ramulus-browser"] },
+        });
+        expect(disabled.adoption.l0Bootstrap).not.toMatch(/browser status|desktop_bridge|ramulus-browser/);
+        expect(disabled.adoption.l0Bootstrap).toContain("existing profile");
+      }
+      for (const name of ["ramulus-computer", "ramulus-browser"]) {
+        const skill = result.adoption.skills.find((s) => s.name === name)!;
+        expect(skill.text).toMatch(/Use Chrome[\s\S]*desktop_bridge[\s\S]*existing browser profile[\s\S]*headless_cdp/);
+        expect(skill.text).toContain("Never silently substitute");
+      }
+    },
+  );
+
+  it("distinguishes a checkout from conversation transfer and limits read-only Git guidance to inspection", () => {
+    const base = {
+      workspaceId: "ws",
+      executor: "codex",
+      cliVersion: "dev",
+      libraryEntries: [],
+      envContext: { isGit: true },
+    };
+    const prompt = resolveAgentAdoption(base).adoption.l0Bootstrap;
+    expect(prompt).toContain("worktree create");
+    expect(prompt).toContain("worktree transfer");
+    const readOnly = resolveAgentAdoption({ ...base, readOnly: true }).adoption.l0Bootstrap;
+    expect(readOnly).toContain("check-conflicts");
+    expect(readOnly).not.toMatch(/worktree (create|transfer)/);
+    expect(resolveAgentAdoption({ ...base, envContext: { isGit: false } }).adoption.l0Bootstrap).not.toContain(
+      "ramulus-worktree",
+    );
+  });
+
+  it("scopes visual delivery cues and digests to the active policy without mutating cached guides", () => {
+    const base = {
+      workspaceId: "ws",
+      executor: "codex",
+      cliVersion: "dev",
+      libraryEntries: [],
+      catalog: new ProfileCatalog(resolveBuiltinsDir({ env: {} })),
+    };
+    const enabled = resolveAgentAdoption(base).adoption;
+    const off = { ...base, builtinSkillsPolicy: { enabled: true, disabled: ["ramulus-genui"] } };
+    const disabled = resolveAgentAdoption(off).adoption;
+    for (const name of ["ramulus-computer", "ramulus-browser", "ramulus-worktree"]) {
+      const withCue = enabled.skills.find((s) => s.name === name)!;
+      expect(withCue.text).toContain("ramulus-genui");
+      expect(disabled.skills.find((s) => s.name === name)?.digest).not.toBe(withCue.digest);
+    }
+    for (const profileName of [null, "reviewer", "writer", "researcher"]) {
+      const snapshot = resolveAgentAdoption({ ...off, profileName }).adoption;
+      expect(JSON.stringify([snapshot.instructions, snapshot.skills])).not.toMatch(/\bgenui\b/i);
+    }
+    expect(resolveAgentAdoption(base).adoption.skills).toEqual(enabled.skills);
+  });
+
   it("resolves Suite entryProfile, bundled role skills, native subagents, and user override precedence", () => {
     const catalog = new ProfileCatalog();
     const res = resolveAgentAdoption({
@@ -1188,7 +1294,7 @@ describe("portable package security & export/import round-trip", () => {
       scenario: "default",
       envContext: { workspaceName: "demo", browserReady: true, computerReady: true },
     });
-    expect(defaultReadyL0).toContain("**Browser & Computer (live):**");
+    expect(defaultReadyL0).toContain("**Browser & Computer:**");
     expect(defaultReadyL0).toContain('"$RAMULUS_CLI_BIN" browser');
     expect(defaultReadyL0).toContain('"$RAMULUS_CLI_BIN" computer');
     expect(defaultReadyL0).toContain("existing window");
@@ -1201,14 +1307,14 @@ describe("portable package security & export/import round-trip", () => {
       scenario: "default",
       envContext: { workspaceName: "demo", browserReady: true, computerReady: false },
     });
-    expect(browserOnlyL0).toContain("**Browser (live):**");
+    expect(browserOnlyL0).toContain("**Browser:**");
     expect(browserOnlyL0).not.toContain("ramulus-computer");
 
     const copilotBrowserL0 = buildL0Bootstrap({
       scenario: "browser",
       envContext: { workspaceName: "demo", browserReady: true, computerReady: true },
     });
-    expect(copilotBrowserL0).not.toContain("**Browser & Computer (live):**");
+    expect(copilotBrowserL0).not.toContain("**Browser & Computer:**");
     expect(copilotBrowserL0).toContain("human handoff");
     expect(copilotBrowserL0).not.toContain("browser escalate");
 
@@ -1231,7 +1337,7 @@ describe("portable package security & export/import round-trip", () => {
       companionRole: "main",
       envContext: { workspaceName: "demo", browserReady: true, computerReady: true },
     });
-    expect(companionMainReadyL0).toContain("**Browser (live):**");
+    expect(companionMainReadyL0).toContain("**Browser:**");
     expect(companionMainReadyL0).not.toContain("ramulus-computer");
     expect(estimateTokens(companionMainReadyL0)).toBeLessThanOrEqual(700);
 
@@ -1463,6 +1569,27 @@ describe("portable package security & export/import round-trip", () => {
     ]);
   });
 
+  it("never treats a Live scenario label, readiness or a background binding as an active share", () => {
+    const catalog = new ProfileCatalog(resolveBuiltinsDir({ env: {} }));
+    const live = catalog.getSkill("ramulus-computer-live")!;
+    expect(live.description).toContain("Only for explicit “Go Live”");
+    expect(live.entryMarkdown).toContain("Never use Live as a fallback");
+    expect(live.references["live-workflows.md"]).toMatch(/Stay outside Live.*walk me through it.*record this window/);
+    expect(catalog.getSkill("ramulus-computer")!.entryMarkdown).toContain("Start Live only for an explicit “Go Live”");
+    for (const boundComputerSession of [
+      null,
+      { id: "cs-bg", targetKind: "window", targetLabel: "Demo", mode: "background" as const },
+    ]) {
+      const l0 = buildL0Bootstrap({
+        scenario: "computer_live",
+        envContext: { computerLiveReady: true, boundComputerSession },
+      });
+      expect(l0).toContain("only for explicit “Go Live”");
+      expect(l0).toContain("No Live session is bound");
+      expect(l0).not.toMatch(/active live session|partial speech|\[live\]|allows requested actions/i);
+    }
+  });
+
   it("gates ramulus-computer-live by computerLiveReady, covers all 4 dual-mode toggle combinations, and stays <= 350 L0 tokens", () => {
     const catalog = new ProfileCatalog();
     const richEnv = {
@@ -1491,7 +1618,7 @@ describe("portable package security & export/import round-trip", () => {
     expect(bothOn.adoption.l0Bootstrap).toContain("Ready: browser, computer, computer-live");
     expect(bothOn.adoption.l0Bootstrap).toContain("ramulus-computer");
     expect(bothOn.adoption.l0Bootstrap).toContain("ramulus-computer-live");
-    expect(bothOn.adoption.l0Bootstrap).toMatch(/explicitly/i);
+    expect(bothOn.adoption.l0Bootstrap).toContain("only for explicit “Go Live”");
     expect(bothOn.summary.l0Tokens).toBeLessThanOrEqual(350);
 
     // 2. computer ON, computer-live OFF via builtinSkillsPolicy -> only ramulus-computer routed
@@ -1606,6 +1733,7 @@ describe("portable package security & export/import round-trip", () => {
     ]);
     expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("Bound computer cs-live-1 [live] (Xcode)");
     expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("ramulus-computer-live");
+    expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("Verify bound Live session `cs-live-1` is still active");
     expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("`guide` only annotates");
     expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("`act` allows requested actions");
     expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("physical_preempt");
@@ -1650,6 +1778,7 @@ describe("portable package security & export/import round-trip", () => {
     });
     expect(liveOnly).toContain("**Computer Live:**");
     expect(liveOnly).toContain("ramulus-computer-live");
+    expect(liveOnly).toContain("only for explicit “Go Live”");
 
     const companionLive = buildL0Bootstrap({
       scenario: "companion",
