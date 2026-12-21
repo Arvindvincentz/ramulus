@@ -43,6 +43,7 @@ pnpm --filter @ramulus/relay start
 - `GET /v1/info`：能力发现（`protocol`、`provisioning`、`enrollmentKeyRequired`、`webAppAvailable`、`webAppUrl`）。
 - `POST /v1/provision`：基于 Ed25519 签名的无状态 Host 凭据签发。
 - `WS /v1/relay`：`ramulus-relay-v2` 协议的 Noise 加密不透明多路复用 Host / 设备会话（取消 bridge 二次建连，支持客户端发起 `ping` -> `pong` 休眠保活）。
+- `WS /v1/peer-relay`：由 descriptor 绑定的 source/target 不透明 packet bridge。两条腿都需要 Host access token 以及 Host 签发的单次 Peer Relay descriptor。Relay 不构造 Host HTTP，也不解密应用载荷。
 - `GET /push/health`、`POST /push/send`：无状态脱敏 APNs/FCM 推送网关。
 - `POST /hooks/:publicHookId`：面向已连接 Host 桥接的公开 Webhook 入口。
 - `GET /`、`/invite`、`/app`：配置 `RAMULUS_RELAY_WEB_DIST` 后提供的零安装 Web/H5 外壳。

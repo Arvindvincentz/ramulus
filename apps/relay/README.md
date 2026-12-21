@@ -43,6 +43,7 @@ The service defaults to `127.0.0.1:4318`. `RAMULUS_RELAY_HOST` and `RAMULUS_RELA
 - `GET /v1/info`: capabilities discovery (`protocol`, `provisioning`, `enrollmentKeyRequired`, `webAppAvailable`, `webAppUrl`).
 - `POST /v1/provision`: Ed25519-signed stateless Host credential issuance.
 - `WS /v1/relay`: `ramulus-relay-v2` Noise-opaque multiplexed Host/device sessions (zero bridge sockets, client-initiated `ping` -> `pong` keepalive).
+- `WS /v1/peer-relay`: descriptor-bound source/target opaque packet bridge. Both legs require the Host access token and a Host-signed, single-use Peer Relay descriptor. The Relay never constructs Host HTTP or decrypts application payloads.
 - `GET /push/health`, `POST /push/send`: stateless redacted APNs/FCM push gateway.
 - `POST /hooks/:publicHookId`: public webhook ingress bridged to connected Hosts.
 - `GET /`, `/invite`, `/app`: optional zero-install Web/H5 shell when `RAMULUS_RELAY_WEB_DIST` is configured.
