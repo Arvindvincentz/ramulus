@@ -66,6 +66,8 @@ export {
 export { encodePeerRelayBase64Url, verifyPeerRelayDescriptor } from "./peer-relay.ts";
 export type { PeerRelayPacketBridgeOptions, PeerRelayPacketChannelOptions } from "./peer-relay-channel.ts";
 export { PeerRelayPacketBridge, PeerRelayPacketChannel } from "./peer-relay-channel.ts";
+export type { PeerRelayDatagramChannelOptions, PeerRelayDatagramSocket } from "./peer-relay-datagram.ts";
+export { PeerRelayDatagramChannel } from "./peer-relay-datagram.ts";
 export type {
   RelayFetchOptions,
   RelayFetchTelemetry,
