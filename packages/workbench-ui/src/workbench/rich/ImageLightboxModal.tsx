@@ -869,7 +869,7 @@ export function ImageLightboxModal({
         if (e.key === "Escape" && !overlays.hasOverlay()) requestClose();
       }}
     >
-      <div className="img-lb-backdrop" aria-hidden="true" />
+      <button type="button" className="img-lb-backdrop" aria-label={t("media.lightbox.close")} onClick={requestClose} />
 
       <header className="img-lb-header">
         <div className="img-lb-id" title={item.sourcePath ?? item.name} aria-live={isGallery ? "polite" : undefined}>
