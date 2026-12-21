@@ -593,9 +593,7 @@ function DelegateAgentModal({
               {enabledPeers.map((peer) => {
                 const cap = peer.capacity;
                 const desc = cap
-                  ? cap.slots.hostLimit !== null
-                    ? `${t("sb.hostLoadSlots", { active: cap.slots.hostUsed, limit: cap.slots.hostLimit })} · ${cap.platform.os}`
-                    : `${t("sb.hostLoad", { active: cap.slots.hostUsed })} · ${cap.platform.os}`
+                  ? `${t("sb.hostLoad", { active: cap.slots.hostUsed })} · ${cap.platform.os}`
                   : peer.connection === "live"
                     ? t("orch.crossHost.peerOnline")
                     : t("orch.crossHost.peerOffline");
