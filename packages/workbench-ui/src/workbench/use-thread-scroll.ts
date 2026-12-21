@@ -8,6 +8,7 @@ import { ShellContext, useTabHidden } from "../shell/context.ts";
 import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { isSystemShortcut, isTabSwitchShortcut } from "../state/shortcuts.ts";
 import { canNestedScrollConsumeY, observeThreadTouch } from "./thread-touch.ts";
+import { useStreamHidden } from "./use-now.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
 
 const REATTACH_PX = 24;
@@ -30,6 +31,21 @@ const UPWARD_KEYS = new Set(["PageUp", "ArrowUp", "Home"]);
 const DOWNWARD_KEYS = new Set(["PageDown", "ArrowDown", "End"]);
 const EMPTY_FRESH_SET = new Set<string>();
 
+/** Exact critically damped step in CSS pixels and milliseconds. Retargeting
+ * changes the acceleration, not the current speed. Bound elapsed time after
+ * a blocked frame so a delayed commit cannot cause a second jump. */
+export function advanceThreadFollow(gap: number, velocity: number, elapsed: number, viewport: number, jump: boolean) {
+  if (gap <= 1) return { remaining: 0, velocity: 0 };
+  const dt = Math.min(24, Math.max(4, elapsed));
+  const omega = jump ? 0.036 : 0.027;
+  const decay = Math.exp(-omega * dt);
+  const c = omega * gap - velocity;
+  const speedLimit = jump ? Infinity : Math.max(viewport, gap) / 300;
+  const remaining = Math.max((gap + c * dt) * decay, gap - speedLimit * dt);
+  if (remaining <= 1) return { remaining: 0, velocity: 0 };
+  return { remaining, velocity: Math.min(speedLimit, (velocity + omega * c * dt) * decay) };
+}
+
 interface PreviewSpace {
   height: number;
   limit: number;
@@ -44,8 +60,8 @@ function setPreviewSpace(preview: PreviewSpace, scroller: HTMLElement, requested
   else scroller.style.removeProperty("--thread-preview-space");
 }
 
-// A closing log or parallel steps finishing out of order can briefly shorten the
-// thread. Hold at most the visible preview's height, outside the measured column.
+// A preview can disappear a commit before its process group folds. Hold the
+// same reading position through both changes, outside the measured column.
 function updatePreviewSpace(
   preview: PreviewSpace,
   column: HTMLElement,
@@ -53,8 +69,17 @@ function updatePreviewSpace(
   height: number,
   following: boolean,
   reset: boolean,
+  foldingBottom: number,
 ) {
-  if (reset || (!following && !preview.space) || preview.height - height > preview.limit + 1) {
+  const previousHeight = preview.height;
+  if (reset || (!following && !preview.space)) {
+    preview.height = 0;
+  } else if (following && foldingBottom > height) {
+    // Only replace space already scrolled through. A tall group can still
+    // collapse normally once the bounded reserve is full.
+    preview.limit = Math.min(scroller.clientHeight / 2, STREAM_ANCHOR_MAX_PX);
+    preview.height = Math.min(foldingBottom, height + preview.limit);
+  } else if (preview.height - height > preview.limit + 1) {
     preview.height = 0;
   } else if (height >= preview.height) {
     const auto = following && column.querySelector<HTMLElement>(".tool-tail, .think-peek");
@@ -71,12 +96,18 @@ function updatePreviewSpace(
     }
   }
   setPreviewSpace(preview, scroller, Math.min(scroller.clientHeight / 2, preview.height - height));
+  // The guard must obey the same cap as the trailing space, particularly
+  // on short phone viewports with the keyboard open.
+  if (preview.height > height) preview.height = height + preview.space;
+  if (previousHeight !== preview.height) {
+    if (preview.height) scroller.style.setProperty("--thread-preview-floor", `${preview.height}px`);
+    else scroller.style.removeProperty("--thread-preview-floor");
+  }
 }
 
 /**
- * Incremental streaming growth (line wraps, bursts, opening a code block) anchors synchronously
- * before paint so the scrollbar thumb stays locked to the bottom without sawtooth up-down jumping,
- * while sudden tall inserts (cards/media > ~25% viewport) still glide smoothly across frames.
+ * A small correction during layout or initial restoration should finish before paint.
+ * Running turns follow line wraps and incoming blocks on the frame clock instead.
  */
 function computeStreamAnchorPx(clientHeight: number): number {
   if (clientHeight <= 0) return STREAM_ANCHOR_MIN_PX;
@@ -193,6 +224,7 @@ export interface ThreadScrollController {
   readingEntryId: string | null;
   pinToLatest: () => void;
   jumpToLatest: () => void;
+  setTextSelection: (active: boolean) => void;
   /** Detaches auto-follow cleanly before programmatic find or historical-turn navigation. */
   detachForNavigation: () => void;
   /** Captures scroll height/offset before prepending older history; invoke returned cleanup once committed (pass false to abort without settling). */
@@ -237,12 +269,11 @@ export function useThreadScroll({
   const pinnedRef = useRef(initialPinned);
   const showJumpRef = useRef(false);
   const stickyRef = useRef(initialPinned);
+  const selectionPauseRef = useRef(false);
   const restorePendingRef = useRef(true);
   const hadPositiveViewportRef = useRef(false);
   const liveBookmarkRef = useRef<ScrollBookmark>(initialSaved ?? { pinned: initialPinned, scrollTop: 0 });
   const chaseRafRef = useRef<number | null>(null);
-  const chaseLastTsRef = useRef<number | null>(null);
-  const chasePosRef = useRef<number | null>(null);
   const chaseForceGlideRef = useRef(false);
   const pendingKeyboardChaseRef = useRef<{ instant: boolean; forceGlide: boolean } | null>(null);
   const initialSettleUntilRef = useRef(0);
@@ -262,6 +293,14 @@ export function useThreadScroll({
   const disclosureRef = useRef<{ limit: number; until: number } | "paused" | null>(null);
   const previewRef = useRef<PreviewSpace | null>(null);
   const running = pendingSend || windowTurns?.at(-1)?.status === "running";
+  // A completed turn may still have buffered Markdown and its last line
+  // measurement in flight. Keep the follow glide through that settle window.
+  const followUntilRef = useRef(0);
+  useLayoutEffect(() => {
+    if (!ready || tabHidden) followUntilRef.current = 0;
+    else if (running) followUntilRef.current = Infinity;
+    else if (followUntilRef.current === Infinity) followUntilRef.current = Date.now() + INITIAL_SETTLE_MS;
+  }, [ready, running, tabHidden]);
 
   const isCollapsed = useCallback((el: HTMLDivElement | null): boolean => {
     if (!el) return true;
@@ -404,6 +443,7 @@ export function useThreadScroll({
           const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
           if (gap > preview.space + computeJumpThresholds(el.clientHeight).showPx) {
             preview.height = 0;
+            el.style.removeProperty("--thread-preview-floor");
             setPreviewSpace(preview, el, 0);
           }
         }
@@ -449,6 +489,7 @@ export function useThreadScroll({
     }
     if (ready && scrollEl && !pinned) return;
     const preview = previewRef.current;
+    scrollEl?.style.removeProperty("--thread-preview-floor");
     if (ready && scrollEl && preview?.height && !restorePendingRef.current && !prefersReducedMotion()) {
       // Stop may remove the live strip and a preview simultaneously. Include
       // both in one release instead of snapping to the shorter column first.
@@ -471,8 +512,6 @@ export function useThreadScroll({
       cancelAnimationFrame(chaseRafRef.current);
       chaseRafRef.current = null;
     }
-    chaseLastTsRef.current = null;
-    chasePosRef.current = null;
     chaseForceGlideRef.current = false;
     pendingKeyboardChaseRef.current = null;
   }, []);
@@ -515,7 +554,9 @@ export function useThreadScroll({
         top = el.scrollTop;
       }
       const topVal = top > EDGE_PX ? "true" : "false";
-      const botVal = sh - top - ch > EDGE_PX ? "true" : "false";
+      // The few pixels waiting for the next follow frame aren't unread
+      // history. Toggling the mask here would blink the tail on every line.
+      const botVal = !stickyRef.current && sh - top - ch > EDGE_PX ? "true" : "false";
       if (stage.dataset.scrollTop !== topVal) stage.dataset.scrollTop = topVal;
       if (stage.dataset.scrollBottom !== botVal) stage.dataset.scrollBottom = botVal;
     },
@@ -643,14 +684,8 @@ export function useThreadScroll({
       if (!el || prependAnchorRef.current) return;
       if (isKeyboardAnimating()) {
         // Defer scroll writes until GPU keyboard lift/dismiss commits so `.col`'s transform is never disturbed.
-        if (chaseRafRef.current !== null) {
-          cancelAnimationFrame(chaseRafRef.current);
-          chaseRafRef.current = null;
-        }
-        chaseLastTsRef.current = null;
-        chasePosRef.current = null;
-        chaseForceGlideRef.current = false;
         const prevPending = pendingKeyboardChaseRef.current;
+        cancelChase();
         pendingKeyboardChaseRef.current = {
           instant: instant || (prevPending?.instant ?? false),
           forceGlide: forceGlide || (prevPending?.forceGlide ?? false),
@@ -671,7 +706,7 @@ export function useThreadScroll({
       const curTop = el.scrollTop;
       const delta = maxTop - curTop;
 
-      if (instant || prefersReducedMotion() || Math.abs(delta) <= 1 || delta < 0) {
+      if (instant || prefersReducedMotion() || delta <= 1) {
         cancelChase();
         const top = writeScrollTop(el, maxTop, sh, ch);
         recordBookmark(stickyRef.current, top);
@@ -681,89 +716,67 @@ export function useThreadScroll({
 
       if (forceGlide) chaseForceGlideRef.current = true;
       if (chaseRafRef.current !== null) return;
-      chasePosRef.current = curTop;
-
+      // One loop owns each glide. Retain velocity through line wraps, but
+      // discard it on detach, keyboard takeover or a new scroller.
+      let position = curTop;
+      let velocity = 0;
+      let lastTs: number | null = null;
+      // The Selection object is live. A range may appear just before this
+      // frame, while its selectionchange notification is still queued.
+      const selection = el.ownerDocument.getSelection?.();
+      let waitedForSelection = false;
       const step = (now: number) => {
         chaseRafRef.current = null;
-        if (!stickyRef.current || prependAnchorRef.current) {
-          chaseLastTsRef.current = null;
-          chasePosRef.current = null;
-          chaseForceGlideRef.current = false;
+        if (!stickyRef.current || prependAnchorRef.current || tabHiddenRef.current || scrollRef.current !== el) {
+          cancelChase();
           return;
         }
         if (isKeyboardAnimating()) {
-          const prevPending = pendingKeyboardChaseRef.current;
+          const pending = pendingKeyboardChaseRef.current;
           pendingKeyboardChaseRef.current = {
-            instant: prevPending?.instant ?? false,
-            forceGlide: chaseForceGlideRef.current || (prevPending?.forceGlide ?? false),
+            instant: pending?.instant ?? false,
+            forceGlide: chaseForceGlideRef.current || (pending?.forceGlide ?? false),
           };
-          chaseLastTsRef.current = null;
-          chasePosRef.current = null;
           chaseForceGlideRef.current = false;
           return;
         }
-        const curEl = scrollRef.current;
-        if (!curEl || tabHiddenRef.current) {
-          chaseLastTsRef.current = null;
-          chasePosRef.current = null;
-          chaseForceGlideRef.current = false;
-          return;
-        }
-        const curCh = curEl.clientHeight;
+        const curCh = el.clientHeight;
         if (curCh > 0) hadPositiveViewportRef.current = true;
         else if (hadPositiveViewportRef.current) {
-          chaseLastTsRef.current = null;
-          chasePosRef.current = null;
-          chaseForceGlideRef.current = false;
+          cancelChase();
           return;
         }
 
-        const curSh = curEl.scrollHeight;
+        const curSh = el.scrollHeight;
+        if (
+          !waitedForSelection &&
+          !chaseForceGlideRef.current &&
+          selection &&
+          !selection.isCollapsed &&
+          (el.contains(selection.anchorNode) || el.contains(selection.focusNode))
+        ) {
+          waitedForSelection = true;
+          chaseRafRef.current = requestAnimationFrame(step);
+          return;
+        }
         const target = Math.max(0, curSh - curCh);
-        const liveTop = curEl.scrollTop;
-        // Sub-pixel floating accumulator prevents 1px stair-stepping on 1x DPR displays while
-        // resyncing immediately if layout or browser clamping moved scrollTop externally.
-        let curPos = chasePosRef.current ?? liveTop;
-        if (Math.abs(liveTop - curPos) > 2.5) {
-          curPos = liveTop;
+        const liveTop = el.scrollTop;
+        // Preserve subpixel motion unless layout or the virtualizer moved the viewport.
+        if (Math.abs(liveTop - position) > 2.5) {
+          position = liveTop;
+          velocity = 0;
         }
-        const remaining = target - curPos;
-
-        if (remaining <= 1 || remaining < -0.5) {
-          const top = writeScrollTop(curEl, target, curSh, curCh);
-          recordBookmark(true, top);
-          chaseLastTsRef.current = null;
-          chasePosRef.current = null;
-          chaseForceGlideRef.current = false;
-          syncEdges(curSh, curCh, top);
-          return;
-        }
-
-        const dt = chaseLastTsRef.current === null ? 16 : Math.min(40, Math.max(4, now - chaseLastTsRef.current));
-        chaseLastTsRef.current = now;
-        // Frame-rate-independent critically-damped chase (velvety during streaming, brisker on explicit jump).
-        const rate = chaseForceGlideRef.current ? 0.0185 : 0.0135;
-        const alpha = 1 - Math.exp(-dt * rate);
-        // Spread tall live inserts across frames. Initial history uses the instant path
-        // above, and an explicit jump keeps its brisker catch-up rate.
-        const maxStep = (Math.max(curCh, remaining) * dt) / 360;
-        const stepPx = chaseForceGlideRef.current ? remaining * alpha : Math.min(remaining * alpha, maxStep);
-        const nextPos = Math.min(target, curPos + Math.max(0.35, stepPx));
-        chasePosRef.current = nextPos;
-        const top = writeScrollTop(curEl, nextPos, curSh, curCh);
+        const dt = lastTs === null ? 1000 / 120 : now - lastTs;
+        lastTs = now;
+        const motion = advanceThreadFollow(target - position, velocity, dt, curCh, chaseForceGlideRef.current);
+        velocity = motion.velocity;
+        position = target - motion.remaining;
+        const top = writeScrollTop(el, position, curSh, curCh);
         recordBookmark(true, top);
         syncEdges(curSh, curCh, top);
 
-        if (target - nextPos > 1) {
-          chaseRafRef.current = requestAnimationFrame(step);
-        } else {
-          const finalTop = writeScrollTop(curEl, target, curSh, curCh);
-          recordBookmark(true, finalTop);
-          chaseLastTsRef.current = null;
-          chasePosRef.current = null;
-          chaseForceGlideRef.current = false;
-          syncEdges(curSh, curCh, finalTop);
-        }
+        if (motion.remaining > 0) chaseRafRef.current = requestAnimationFrame(step);
+        else chaseForceGlideRef.current = false;
       };
 
       chaseRafRef.current = requestAnimationFrame(step);
@@ -775,6 +788,7 @@ export function useThreadScroll({
   useLayoutEffect(() => {
     const bookmark = initialSaved ?? { pinned: true, scrollTop: 0 };
     liveBookmarkRef.current = bookmark;
+    selectionPauseRef.current = false;
     stickyRef.current = bookmark.pinned;
     updatePinned(bookmark.pinned);
     setReadingEntryId(bookmark.anchor?.entryId ?? null);
@@ -915,10 +929,12 @@ export function useThreadScroll({
       const end = (target ?? top) + ch + Math.min(gap, REATTACH_PX);
       setPreviewSpace(preview, scrollEl, Math.max(remaining, end - height));
       preview.height = preview.space ? height + preview.space : 0;
+      scrollEl.style.removeProperty("--thread-preview-floor");
       return target;
     };
     // Reuse a live collection instead of querying the conversation on every streamed line.
     const closingGroups = colEl?.getElementsByClassName("proc-closing");
+    const autoFolds = colEl?.getElementsByClassName("proc-auto-closing");
     const onResize = (entries?: ResizeObserverEntry[]) => {
       if (tabHiddenRef.current || !readyRef.current) return;
       const ch = scrollEl.clientHeight;
@@ -930,6 +946,7 @@ export function useThreadScroll({
       hadPositiveViewportRef.current = true;
       const preview = previewRef.current;
       const box = preview && entries?.find((entry) => entry.target === colEl)?.borderBoxSize?.[0];
+      const priorSpace = preview?.space ?? 0;
       let readerTop: number | undefined;
       if (preview && colEl && (box || resized)) {
         const reset = !!disclosureRef.current || (stickyRef.current && isKeyboardAnimating());
@@ -945,13 +962,14 @@ export function useThreadScroll({
             box.blockSize,
             stickyRef.current && !scrollbarDraggingRef.current,
             resized || reset,
+            autoFolds?.length ? liveBookmarkRef.current.scrollTop + ch : 0,
           );
         }
       }
       const sh = scrollEl.scrollHeight;
       if (restorePendingRef.current) {
         restorePendingRef.current = false;
-        const pinned = stickyRef.current || sh <= ch + FIT_EPSILON_PX;
+        const pinned = stickyRef.current || (!selectionPauseRef.current && sh <= ch + FIT_EPSILON_PX);
         stickyRef.current = pinned;
         updatePinned(pinned);
         if (pinned) initialSettleUntilRef.current = Date.now() + INITIAL_SETTLE_MS;
@@ -997,6 +1015,12 @@ export function useThreadScroll({
           return;
         }
         const maxTop = Math.max(0, sh - ch);
+        // The browser can clamp scrollTop as soon as the old preview is
+        // removed. Undo just that clamp before paint, without a return glide.
+        if (preview && preview.space > priorSpace && !resized && !chaseForceGlideRef.current) {
+          const before = liveBookmarkRef.current.scrollTop;
+          if (before > scrollEl.scrollTop + 0.5) writeScrollTop(scrollEl, before, sh, ch);
+        }
         // Follow an expanding disclosure only until its trigger reaches the readable top edge.
         // Explicitly opening a long trace then takes the same precedence as scrolling up.
         const opening = disclosureRef.current;
@@ -1016,12 +1040,17 @@ export function useThreadScroll({
         const delta = maxTop - scrollEl.scrollTop;
         // The reply arrives before its tool group has shrunk. Do not scroll up
         // and immediately back if the closing track will absorb that growth.
-        if (delta > 0 && !resized && !opening && chaseRafRef.current === null) {
+        if (delta > 0 && !resized && !opening && !chaseForceGlideRef.current) {
           const closing = closingGroups?.[0];
-          if (closing instanceof HTMLElement && closing.offsetHeight >= delta) return;
+          if (closing instanceof HTMLElement && closing.offsetHeight >= delta) {
+            cancelChase();
+            return;
+          }
         }
-        const settlingInitial = Date.now() < initialSettleUntilRef.current;
+        const now = Date.now();
+        const settlingInitial = now < initialSettleUntilRef.current;
         const incrementalAnchor =
+          (now >= followUntilRef.current || resized || !!opening) &&
           chaseRafRef.current === null &&
           delta > 0 &&
           delta <= Math.max(computeStreamAnchorPx(ch), Math.ceil(preview?.space ?? 0));
@@ -1064,7 +1093,7 @@ export function useThreadScroll({
         // Only auto-resume a disclosure pause when folding brings the tail back into view.
         // A reader who scrolled away has already cleared the pause and keeps their bookmark.
         const resume = disclosureRef.current === "paused" && sh - ch <= scrollEl.scrollTop + 1;
-        if ((fitsNow && overflowedBefore) || resume) {
+        if (!selectionPauseRef.current && ((fitsNow && overflowedBefore) || resume)) {
           disclosureRef.current = null;
           stickyRef.current = true;
           updatePinned(true);
@@ -1141,11 +1170,13 @@ export function useThreadScroll({
     if (!el || tabHidden) return;
 
     const markUpwardIntent = () => {
+      selectionPauseRef.current = false;
       disclosureRef.current = null;
       lastUpwardIntentRef.current = Date.now();
     };
 
     const markDownwardIntent = () => {
+      selectionPauseRef.current = false;
       disclosureRef.current = null;
       restorePendingRef.current = false;
       lastDownwardIntentRef.current = Date.now();
@@ -1174,6 +1205,7 @@ export function useThreadScroll({
       updatePinned(false);
       cancelChase();
       cancelPinRaf();
+      syncEdges(sh, ch, lastScrollTopRef.current);
       syncJumpVisibility(el);
     };
 
@@ -1212,6 +1244,7 @@ export function useThreadScroll({
       const rect = el.getBoundingClientRect();
       const scrollbarZone = Math.max(20, el.offsetWidth - el.clientWidth);
       if (e.clientX >= rect.right - scrollbarZone) {
+        selectionPauseRef.current = false;
         initialSettleUntilRef.current = 0;
         restorePendingRef.current = false;
         disclosureRef.current = null;
@@ -1270,9 +1303,9 @@ export function useThreadScroll({
       const maxTop = Math.max(0, sh - ch);
       // Clamp to [0, maxTop] so macOS elastic rubber-band overscroll never synthesizes fake movement.
       const top = Math.max(0, Math.min(maxTop, el.scrollTop));
-      syncEdges(sh, ch, top);
       const prepend = prependAnchorRef.current;
       if (prepend) {
+        syncEdges(sh, ch, top);
         const nowPrepend = Date.now();
         const virtWriteAt = Number(el.dataset.virtScrollWriteAt || 0);
         const recentProg =
@@ -1316,7 +1349,8 @@ export function useThreadScroll({
       const clampedByShrink = maxTopShrank && top < prevTop - 0.5 && top >= maxTop - 2;
       // A layout read can deliver this scroll before the column observer.
       // Keep its pre-clamp bookmark and distance from the bottom intact.
-      if (clampedByShrink && !stickyRef.current && previewRef.current?.height && !scrollbarDraggingRef.current) return;
+      if (clampedByShrink && previewRef.current?.height && !scrollbarDraggingRef.current && !isKeyboardAnimating())
+        return;
       lastScrollTopRef.current = top;
       lastScrollHeightRef.current = sh;
       lastClientHeightRef.current = ch;
@@ -1361,17 +1395,11 @@ export function useThreadScroll({
         ) {
           return;
         }
-        if (fitsInViewport) {
-          stickyRef.current = true;
-          updatePinned(true);
-        } else if (
-          gap <= REATTACH_PX &&
-          !upwardIntent &&
-          !movedUp &&
-          ((movedDown && !isProgrammatic) || downwardIntent)
-        ) {
-          // Re-attach ONLY when the user intentionally reaches the bottom —
-          // never when starting an upward scroll gesture near bottom or when a turn folds/shrinks above.
+        // A selection drag and a collapsing group can both reach the edge
+        // without an intentional downward scroll.
+        const reachedBottom =
+          gap <= REATTACH_PX && !upwardIntent && !movedUp && ((movedDown && !isProgrammatic) || downwardIntent);
+        if (!selectionPauseRef.current && (fitsInViewport || reachedBottom)) {
           stickyRef.current = true;
           updatePinned(true);
         } else {
@@ -1392,16 +1420,23 @@ export function useThreadScroll({
           stickyRef.current = false;
           updatePinned(false);
         } else if (!userMovedUp && !layoutMoving && (gap > DETACH_PX || contentGrew)) {
-          const incrementalAnchor = gap > 0 && gap <= computeStreamAnchorPx(ch);
+          const incrementalAnchor = now >= followUntilRef.current && gap > 0 && gap <= computeStreamAnchorPx(ch);
           chaseToBottom(incrementalAnchor, false, sh, ch);
         }
       }
 
+      syncEdges(sh, ch, top);
       syncJumpVisibility(el, { knownSh: sh, knownCh: ch, knownTop: top });
-      // A read-back of our own anchor write has already been bookmarked.
+      // A read-back of our own follow or anchor write has already been bookmarked.
       // Recapturing it at a rounded scrollTop accumulates drift across resizes.
       const bookmark = liveBookmarkRef.current;
-      if (!stickyRef.current && isProgrammatic && bookmark.anchor && Math.abs(top - bookmark.scrollTop) <= 0.5) return;
+      if (
+        isProgrammatic &&
+        bookmark.pinned === stickyRef.current &&
+        (bookmark.pinned || bookmark.anchor) &&
+        Math.abs(top - bookmark.scrollTop) <= 0.5
+      )
+        return;
       scheduleScrollBookmark(stickyRef.current, top);
     };
 
@@ -1446,6 +1481,7 @@ export function useThreadScroll({
   ]);
 
   const pinToLatest = useCallback(() => {
+    selectionPauseRef.current = false;
     disclosureRef.current = null;
     clearPrependAnchor();
     lastUpwardIntentRef.current = 0;
@@ -1462,9 +1498,9 @@ export function useThreadScroll({
       const ch = el.clientHeight;
       const sh = el.scrollHeight;
       const delta = Math.max(0, sh - ch) - el.scrollTop;
-      // Anchor short tail sends (e.g. a new user bubble while already at/near bottom) in 1 frame
-      // so the scroll never collides with an active compact-composer or keyboard transition.
-      chaseToBottom(delta <= computeStreamAnchorPx(ch), false, sh, ch);
+      // Join an in-flight send instead of snapping its last few lines on
+      // the second pin (optimistic submission followed by acknowledgement).
+      chaseToBottom(Date.now() >= followUntilRef.current && delta <= computeStreamAnchorPx(ch), false, sh, ch);
     });
   }, [
     cancelJumpShowTimer,
@@ -1478,6 +1514,7 @@ export function useThreadScroll({
   ]);
 
   const jumpToLatest = useCallback(() => {
+    selectionPauseRef.current = false;
     disclosureRef.current = null;
     clearPrependAnchor();
     const el = scrollRef.current;
@@ -1514,7 +1551,51 @@ export function useThreadScroll({
     writeScrollTop,
   ]);
 
+  // A transcript selection owns the viewport even if it began before the
+  // first overflow. Clearing it can rejoin a nearby tail, but must never
+  // fast-forward through a whole reply or undo a manual scroll.
+  const setTextSelection = useCallback(
+    (active: boolean) => {
+      const el = scrollRef.current;
+      if (!active) {
+        if (!selectionPauseRef.current) return;
+        selectionPauseRef.current = false;
+        if (!el || isCollapsed(el) || showJumpRef.current || !readyRef.current) return;
+        const ch = el.clientHeight;
+        const sh = el.scrollHeight;
+        if (sh - ch - el.scrollTop >= computeJumpThresholds(ch).showPx) return;
+        stickyRef.current = true;
+        updatePinned(true);
+        chaseToBottom(false, false, sh, ch);
+        return;
+      }
+      if (!stickyRef.current || !el || isCollapsed(el)) return;
+      selectionPauseRef.current = true;
+      disclosureRef.current = null;
+      initialSettleUntilRef.current = 0;
+      cancelChase();
+      cancelPinRaf();
+      stickyRef.current = false;
+      updatePinned(false);
+      recordBookmark(false, el.scrollTop);
+      syncEdges();
+      syncJumpVisibility(el);
+    },
+    [
+      cancelChase,
+      cancelPinRaf,
+      chaseToBottom,
+      isCollapsed,
+      recordBookmark,
+      scrollRef,
+      syncEdges,
+      syncJumpVisibility,
+      updatePinned,
+    ],
+  );
+
   const detachForNavigation = useCallback(() => {
+    selectionPauseRef.current = false;
     clearPrependAnchor();
     stickyRef.current = false;
     restorePendingRef.current = false;
@@ -1554,6 +1635,7 @@ export function useThreadScroll({
   ]);
 
   const beginPrependAnchor = useCallback(() => {
+    selectionPauseRef.current = false;
     restorePendingRef.current = false;
     const el = scrollRef.current;
     cancelChase();
@@ -1611,6 +1693,7 @@ export function useThreadScroll({
     readingEntryId,
     pinToLatest,
     jumpToLatest,
+    setTextSelection,
     detachForNavigation,
     beginPrependAnchor,
   };
@@ -1636,6 +1719,7 @@ export function useThreadArrivals(
   entryIds: readonly string[],
   isCached = false,
 ): ThreadArrivalState {
+  const hidden = useStreamHidden();
   const [freshEpoch, setFreshEpoch] = useState(0);
   const seenRef = useRef<{
     agentId: string;
@@ -1660,7 +1744,7 @@ export function useThreadArrivals(
   const { freshIds, prependedIds, newlyPrepended } = useMemo(() => {
     void freshEpoch;
     const st = seenRef.current;
-    if (!ready || isCached || st.agentId !== agentId || !st.liveCaptured) {
+    if (!ready || hidden || isCached || st.agentId !== agentId || !st.liveCaptured) {
       return { freshIds: EMPTY_FRESH_SET, prependedIds: EMPTY_FRESH_SET, newlyPrepended: [] as string[] };
     }
     // Locate the first already-known ID so older turns prepended before it are classified as history, not live arrivals.
@@ -1699,7 +1783,7 @@ export function useThreadArrivals(
       for (const id of prepended) nextPrepended.add(id);
     }
     return { freshIds: nextFresh, prependedIds: nextPrepended, newlyPrepended: prepended };
-  }, [agentId, entryIds, freshEpoch, isCached, ready]);
+  }, [agentId, entryIds, freshEpoch, hidden, isCached, ready]);
 
   useEffect(() => {
     const clearExpiryTimer = () => {
@@ -1767,10 +1851,15 @@ export function useThreadArrivals(
       };
     }
     const st = seenRef.current;
-    if (!ready) return;
-    if (isCached) {
-      // Absorb cached snapshot entries into baseline without locking live capture yet.
-      for (const id of entryIds) st.baseline.add(id);
+    if (hidden || !ready || isCached) {
+      // The first visible snapshot may contain an entire background turn.
+      // Retire its old entrance timers and take a new baseline on reveal.
+      clearExpiryTimer();
+      st.liveCaptured = false;
+      st.fresh = new Set();
+      st.prepended = new Set();
+      st.expiresAt.clear();
+      st.prependedExpiresAt.clear();
       return;
     }
     if (!st.liveCaptured) {
@@ -1802,7 +1891,7 @@ export function useThreadArrivals(
       needsSchedule = true;
     }
     if (needsSchedule) scheduleNextExpiry();
-  }, [agentId, entryIds, freshIds, isCached, newlyPrepended, prependedIds, ready]);
+  }, [agentId, entryIds, freshIds, hidden, isCached, newlyPrepended, prependedIds, ready]);
 
   useEffect(
     () => () => {

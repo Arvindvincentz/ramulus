@@ -4,7 +4,7 @@
   --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-ink: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-spring: cubic-bezier(0.22, 1.25, 0.36, 1);
-  --motion-stream-ink: 380ms;
+  --motion-stream-ink: var(--motion-overlay);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -96,6 +96,15 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--text) 18%, transparent) transparent;
+}
+/* Keep the last preview edge in the scroll range even between the DOM
+   removal and ResizeObserver delivery. This box never sizes the column. */
+.conv .scroll[data-pin="latest"][data-hold-preview]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--thread-preview-floor, 0px);
+  pointer-events: none;
 }
 /* Keep the space left by a transient preview outside the measured column.
    Incoming lines consume it first. A short answer releases the remainder once. */
@@ -1605,6 +1614,22 @@ button.inline-material:active {
   min-height: 26px;
   margin: 8px 0 -2px 0;
 }
+/* The Host can finish before the last buffered words reach the screen.
+   Reserve the row now, but reveal its actions only at the end of the text. */
+.m.prose:not([data-streaming]) > .md[data-streaming="true"] ~ .turn-foot {
+  visibility: hidden;
+  opacity: 0;
+}
+/* Touch styles normally keep the action buttons visible. Inherit the
+   footer's visibility without multiplying its opacity transition. */
+.m.prose:not([data-streaming]) > .md[data-streaming="true"] ~ .turn-foot .msg-acts {
+  visibility: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .m.prose > .turn-foot {
+    transition: opacity var(--motion-feedback) var(--ease-standard);
+  }
+}
 .turn-foot[data-fresh-foot="true"] {
   animation: turn-foot-in 240ms var(--ease-soft) both;
 }
@@ -1949,36 +1974,24 @@ button.inline-material:active {
   border-bottom-color: var(--border);
 }
 .md-block-enter {
-  animation: md-block-in 340ms var(--ease-soft, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  animation: md-block-in var(--motion-overlay) var(--ease-soft) both;
 }
 @keyframes md-block-in {
   from {
-    opacity: 0;
-    transform: translateY(3px);
+    opacity: 0.55;
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 /* Cursorless soft ink-bloom reveal across newly streamed text slices and inline elements. */
-.stream-ink {
-  animation: stream-ink-in var(--motion-stream-ink, 380ms) var(--ease-ink, cubic-bezier(0.22, 0.61, 0.36, 1)) both;
+.stream-ink,
+.stream-ink-el {
+  animation: stream-ink-in var(--motion-stream-ink, var(--motion-overlay)) var(--ease-ink, var(--ease-standard));
 }
 @keyframes stream-ink-in {
   from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-.stream-ink-el {
-  animation: stream-ink-el-in var(--motion-stream-ink, 380ms) var(--ease-ink, cubic-bezier(0.22, 0.61, 0.36, 1)) both;
-}
-@keyframes stream-ink-el-in {
-  from {
-    opacity: 0;
+    opacity: 0.48;
   }
   to {
     opacity: 1;
@@ -2244,10 +2257,12 @@ button.compact-pill:active {
   }
 }
 
-.m.tight[data-fresh="true"] {
+.m.tight[data-fresh="true"]:not(.turn-group) {
   animation: act-row-in 240ms var(--ease-soft) both;
 }
-.turn-group[data-fresh="true"] {
+/* A second step promotes the already visible first row into a group.
+   Only its heading is new. Keep the existing log at full opacity. */
+.turn-group[data-fresh="true"] > .work-head {
   animation: fold-settle 260ms var(--ease-soft) both;
 }
 @keyframes act-row-in {
@@ -4189,8 +4204,10 @@ button.compact-pill:active {
   .todo li.cur .bx-pulse {
     animation: running-dot-pulse 1.8s ease-in-out infinite;
   }
-  .tool-tail > div {
-    animation: tail-line-in 220ms var(--ease-soft) both;
+  /* A burst can replace every line of the preview at once. Keep the
+     retained log readable and accent only its newest line. */
+  .tool-tail > div:last-child {
+    animation: tail-line-in var(--motion-surface) var(--ease-soft) both;
   }
 }
 @keyframes live-agent-float {
@@ -4250,12 +4267,10 @@ button.compact-pill:active {
 }
 @keyframes tail-line-in {
   from {
-    opacity: 0;
-    transform: translateY(3px);
+    opacity: 0.65;
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 .m.user.tight:has(.ghost) {
@@ -4433,6 +4448,11 @@ button.compact-pill:active {
   pointer-events: none;
   z-index: 4;
 }
+/* The touch quote toolbar uses the same bottom edge. Give it sole
+   ownership of the hit area until the user dismisses the selection. */
+.conv .jump-dock:has(+ .sel-handoff-dock) {
+  display: none;
+}
 .jump-target {
   display: flex;
   align-items: center;
@@ -4444,7 +4464,7 @@ button.compact-pill:active {
   border-radius: var(--radius-pill);
   opacity: 0;
   visibility: hidden;
-  transform: translateY(6px) scale(0.94);
+  transform: translateY(6px);
   transition:
     opacity var(--motion-feedback) var(--ease-standard),
     transform var(--motion-surface) var(--ease-expo),
@@ -7897,9 +7917,9 @@ section[data-activity] {
   .m.user[data-fresh="true"] > .bubble,
   .m.user[data-fresh="true"] > .message-materials,
   .m.prose[data-fresh="true"],
-  .m.tight[data-fresh="true"],
+  .m.tight[data-fresh="true"]:not(.turn-group),
   .think-wrap[data-fresh="true"],
-  .turn-group[data-fresh="true"],
+  .turn-group[data-fresh="true"] > .work-head,
   .turn-foot[data-fresh-foot="true"],
   .tool-wrap[data-fresh="true"],
   .tool-diff[data-fresh="true"],

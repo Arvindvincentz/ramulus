@@ -3857,7 +3857,7 @@ html.touch-dragging * {
   position: relative;
   contain: style;
 }
-.app[data-right="off"] .rb:not([data-peek], [data-swiping], [data-dock-exiting="true"]) > * {
+.app[data-right-seat="dock"][data-right="off"] .rb:not([data-peek], [data-swiping], [data-dock-exiting="true"]) > * {
   visibility: hidden;
 }
 .rb-tabs {

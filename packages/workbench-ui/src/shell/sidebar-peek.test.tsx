@@ -72,6 +72,33 @@ function moveOffEdge() {
 }
 
 describe("sidebar hover-peek when collapsed", () => {
+  it("keeps idle hover targets out of sheet transitions and allows immediate reopening", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const { app, dispose } = await mountWorkbench(820, 1180);
+    try {
+      expect(app.dataset.tier).toBe("medium-sheet");
+      expect(app.querySelector(leftEdge)).toBeTruthy();
+      for (const side of ["left", "right"]) {
+        const panel = app.querySelector<HTMLElement>(side === "left" ? ".sb" : ".rb")!;
+        const toggle = app.querySelector<HTMLButtonElement>(`.topbar [data-act="toggle-${side}"]`)!;
+        expect(panel.dataset.peek).toBeUndefined();
+        fireEvent.click(toggle);
+        expect(panel.hasAttribute("inert")).toBe(false);
+        fireEvent.click(toggle);
+        expect(panel.hasAttribute("inert")).toBe(true);
+        expect(panel.dataset.peek).toBeUndefined();
+        fireEvent.click(toggle);
+        expect(panel.hasAttribute("inert")).toBe(false);
+        expect(panel.dataset.rightIdle).toBeUndefined();
+        fireEvent.click(toggle);
+      }
+    } finally {
+      setViewport(prevW, prevH);
+      dispose();
+    }
+  });
+
   it("enforces post-collapse cooldown, deliberate edge dwell, smooth exit, and pin-to-dock", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
