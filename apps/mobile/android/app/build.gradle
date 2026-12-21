@@ -1,5 +1,12 @@
 apply plugin: 'com.android.application'
 
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
 def envOrProp = { String envKey, String propKey = envKey ->
   def envVal = System.getenv(envKey)
   if (envVal != null && !envVal.trim().isEmpty()) return envVal.trim()
@@ -31,12 +38,11 @@ if (nightlyBuild) {
 
 android {
   namespace "dev.ramulus.mobile"
-  compileSdk (rootProject.ext.has('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 36)
+  compileSdk = rootProject.ext.compileSdkVersion
 
   defaultConfig {
     applicationId "dev.ramulus.mobile"
-    minSdk (rootProject.ext.has('minSdkVersion') ? rootProject.ext.minSdkVersion : 26)
-    targetSdk (rootProject.ext.has('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 36)
+    minSdk = rootProject.ext.minSdkVersion
     versionCode (envOrProp('ANDROID_VERSION_CODE')?.toInteger() ?: 1)
     versionName (envOrProp('ANDROID_VERSION_NAME') ?: "0.1.0")
     manifestPlaceholders = [appLabel: 'Ramulus', customUrlScheme: 'ramulus']

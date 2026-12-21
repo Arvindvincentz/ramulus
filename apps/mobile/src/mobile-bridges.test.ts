@@ -116,7 +116,7 @@ describe("@ramulus/mobile native bridges", () => {
       await expect(legacyDevice.scanQrCode?.()).resolves.toBe("ramulus://host/h1");
     });
 
-    it("prefers Capacitor 8 chooseFromGallery multi-select / takePhoto and falls back to getPhoto URI/base64", async () => {
+    it("prefers Capacitor 9 chooseFromGallery multi-select / takePhoto and falls back to getPhoto URI/base64", async () => {
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
         async () =>
           new Response(new Uint8Array([137, 80, 78, 71]), {

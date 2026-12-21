@@ -47,7 +47,7 @@
 ### 客户端与国际化
 
 - **Desktop（`apps/desktop`）**：挂载同一共享 Workbench 的 Electron 外壳，内置本机 Host 守护进程、系统托盘/菜单栏、快速入口（Quick Entry）、内嵌 `<webview>` 浏览器控制器与原生更新器。
-- **Mobile（`apps/mobile`）**：基于 Capacitor 8.6.0 的 iOS/Android 应用外壳，集成原生生物识别、推送、系统分享、触感反馈与相机能力，以及 Computer 移动端手势光标与 Browser 远端画布接管。
+- **Mobile（`apps/mobile`）**：基于 Capacitor 9.2.0 的 iOS/Android 应用外壳，集成原生生物识别、推送、系统分享、触感反馈与相机能力，以及 Computer 移动端手势光标与 Browser 远端画布接管。
 - **Web/H5（`apps/web`）**：由 Host 托管的 Vite PWA 构建，支持离线 Service Worker 预缓存（含懒加载语种分块）与浏览器配对。
 - **CLI（`apps/cli`）**：经 `@ramulus/client` 运行的 `ramulus` CLI，支持双语人类终端输出、确定性 `--json` 信封、Pinned Agent Mode 与退出码 `0–6`。
 - **国际化（`@ramulus/i18n`）**：在 Workbench、Desktop、Mobile、Web/H5、Host 边界与 CLI 全端提供 `zh-CN`、`en` 与 `"system"` 自动协商。[国际化架构](../engineering/i18n.md)

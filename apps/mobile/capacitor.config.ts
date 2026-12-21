@@ -1,4 +1,4 @@
-// Capacitor 8 runtime configuration for @ramulus/mobile (iOS / iPadOS / Android).
+// Capacitor 9 runtime configuration for @ramulus/mobile (iOS / iPadOS / Android).
 // Typed directly against official `@capacitor/cli` + installed `@capacitor/*` plugin augmentations
 // so dead keys and schema mismatches fail at compile time.
 import type { CapacitorConfig } from "@capacitor/cli";

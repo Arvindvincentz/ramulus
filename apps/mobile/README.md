@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Capacitor 8 iOS, iPadOS, and Android shell for Ramulus.
+Capacitor 9 iOS, iPadOS, and Android shell for Ramulus.
 
 Mounts `@ramulus/workbench-ui` in remote-Host-first mode over `createHostDirectoryStore`, bridging native Capacitor plugins through `WorkbenchPlatform` and modular lifecycle bridges.
 
@@ -15,15 +15,15 @@ Mounts `@ramulus/workbench-ui` in remote-Host-first mode over `createHostDirecto
 - `src/biometrics.ts`: Biometric App Lock (`isBiometricLockEnabled`, `setBiometricLockEnabled`, `probeBiometricCapability`, `verifyBiometricUnlock`, `createBiometricResumeGate`). Persists opt-in state under `ramulus.mobile.biometricLock`, probes `NativeBiometric` / `BiometricAuth` gracefully, and gates foreground resume without ever locking out devices that lack biometric hardware or a native plugin.
 - `src/share-intake.ts`: Inbound OS share intake (`parseIncomingShareUrl`, `parseSendIntentResult`, `formatIncomingShareText`, `installMobileShareIntake`). Parses `ramulus://share#...` URLs from the iOS Share Extension and Android `ACTION_SEND` / `ACTION_SEND_MULTIPLE` intents, emits `ramulus:share-intake`, and routes shared text, links, and media into the Workbench draft.
 - `src/bootstrap.ts` + `index.html`: First-paint branch emblem and reload recovery shared with `@ramulus/web` via `@ramulus/workbench-ui/vite-boot`.
-- `capacitor.config.ts`: Official Capacitor 8 `CapacitorConfig` (`appId: "dev.ramulus.mobile"` for Stable, Nightly build flag changes it to `dev.ramulus.mobile.nightly`; `webDir: "dist"`, `SystemBars`, `Keyboard.resize = "none"`, bounded native splash fallback, and `ios.allowsLinkPreview = false`).
+- `capacitor.config.ts`: Official Capacitor 9 `CapacitorConfig` (`appId: "dev.ramulus.mobile"` for Stable, Nightly build flag changes it to `dev.ramulus.mobile.nightly`; `webDir: "dist"`, `SystemBars`, `Keyboard.resize = "none"`, bounded native splash fallback, and `ios.allowsLinkPreview = false`).
 - `android/app/src/main/java/dev/ramulus/mobile/RamulusNativeChromePlugin.java`: First-party Android native plugin owning edge-to-edge `WindowInsets`, frame-synced `WindowInsetsAnimationCompat` IME tracking (`adjustNothing`), system bar + WebView canvas tinting, and `WebView` typography/scrollbar normalization (`setTextZoom(100)`).
 - `ios/App/App/RamulusNativeChromePlugin.swift`: First-party iOS/iPadOS native plugin (`RamulusBridgeViewController` + `RamulusNativeChrome`) owning `WKWebView.scrollView` offset lock, `UIKeyboardWillChangeFrameNotification` overlap tracking with real OS duration & UIKit spring curve (`easing`), live safe-area updates, `UIAccessibility.isReduceTransparencyEnabled` accessibility bridging (`getAccessibilityPreferences` / `accessibilityChanged` for iOS 15–17.3 WKWebView), and native window/status-bar chrome tinting.
 
-## Native Capacitor 8 Plugin Matrix
+## Native Capacitor 9 Plugin Matrix
 
 Binary exports stream through the Filesystem bridge in 192 KiB blocks. Dismissing the share sheet removes the temporary file. On startup, resume or export completion, the shell checks its export cache at most once per hour. It reclaims files older than 24 hours and trims older exports toward 128 MiB, protecting ongoing shares and giving recent recipients at least an hour to read their files. The OS also manages its cache directory.
 
-Runtime bridges probe `Capacitor.Plugins` safely so web previews and Vitest runs work without native binaries. Native iOS/Android builds use Capacitor `8.6.0` with:
+Runtime bridges probe `Capacitor.Plugins` safely so web previews and Vitest runs work without native binaries. Native iOS/Android builds use Capacitor `9.2.0` with:
 
 | Capability                          | Capacitor Plugin Package                                                   | Native Plugin Key                                  |
 | ----------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------- |
@@ -41,13 +41,15 @@ Runtime bridges probe `Capacitor.Plugins` safely so web previews and Vitest runs
 | Orientation lock                    | `@capacitor/screen-orientation`                                            | `ScreenOrientation`                                |
 | Outbound OS share sheet             | `@capacitor/share`                                                         | `Share`                                            |
 | Splash screen                       | `@capacitor/splash-screen`                                                 | `SplashScreen`                                     |
-| System & status bars / edge-to-edge | Capacitor 8 `SystemBars` + `@capacitor/status-bar` + `RamulusNativeChrome` | `RamulusNativeChrome` / `SystemBars` / `StatusBar` |
+| System & status bars / edge-to-edge | Capacitor 9 `SystemBars` + `@capacitor/status-bar` + `RamulusNativeChrome` | `RamulusNativeChrome` / `SystemBars` / `StatusBar` |
 | Native QR scanning                  | `@capacitor/barcode-scanner` (or `@capacitor-mlkit/barcode-scanning`)      | `CapacitorBarcodeScanner` / `BarcodeScanner`       |
 | Optional: Keychain / Keystore       | Optional community plugin (probed synchronously if registered)             | `SecureStoragePlugin`                              |
 | Optional: Biometric App Lock        | Optional community plugin (probed synchronously if registered)             | `NativeBiometric` / `BiometricAuth`                |
 | Optional: Android `ACTION_SEND`     | Optional community plugin (probed synchronously if registered)             | `SendIntent`                                       |
 
 ## Local Development & Capacitor Sync
+
+iOS and iPadOS require version 16 or later. Run `pnpm --filter @ramulus/mobile cap:sync` before opening Xcode so Swift Package Manager can resolve the installed Capacitor sources. Android builds use JDK 21, Gradle 9.8.2 and SDK 37. The minimum Android API level remains 26.
 
 ```sh
 # 1. Run unit tests and typecheck
@@ -90,7 +92,7 @@ Native & PWA icons and splash assets are deterministically generated via `pnpm -
   - `app/src/main/AndroidManifest.xml`: Declares `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, `android:windowSoftInputMode="adjustNothing"`, channel-specific `ramulus://` / `ramulus-nightly://` deep links, official App Links (`https://ramulus.app/{pair,invite}` in `app/src/official/AndroidManifest.xml` only), and `ACTION_SEND` / `ACTION_SEND_MULTIPLE` share intake.
   - `app/src/main/res/values/styles.xml` & `values-night/styles.xml`: Match the default Light (`#FFFFFF`) and Dark (`#18191E`) palette surfaces for splash and window background.
   - `app/src/main/res/values-*/strings.xml` & `app/src/main/res/xml/locales_config.xml`: Referenced by `android:localeConfig="@xml/locales_config"` in `AndroidManifest.xml` to declare native per-app 10-locale support (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `ru`), paired with localized iOS `.lproj/InfoPlist.strings`, Android notification channels, biometric prompts, and share-intake drafts in the shell.
-  - `app/build.gradle`: Configures `applicationId "dev.ramulus.mobile"`, `minSdk 26`, `targetSdk 36`, R8 minification & resource shrinking for release builds (plus optional `-PsplitAbi=true`), conditional `google-services.json` FCM activation, and environment-driven release signing with automatic unsigned fallback. The Nightly flavor uses `dev.ramulus.mobile.nightly`, `Ramulus Nightly`, and `ramulus-nightly://`; Stable keeps `dev.ramulus.mobile` and `ramulus://`. The Android bridge exposes push notifications only when the Firebase app resource is present for the build variant.
+  - `app/build.gradle`: Configures `applicationId "dev.ramulus.mobile"`, `minSdk 26`, `targetSdk 37`, R8 minification & resource shrinking for release builds (plus optional `-PsplitAbi=true`), conditional `google-services.json` FCM activation, and environment-driven release signing with automatic unsigned fallback. The Nightly flavor uses `dev.ramulus.mobile.nightly`, `Ramulus Nightly`, and `ramulus-nightly://`; Stable keeps `dev.ramulus.mobile` and `ramulus://`. The Android bridge exposes push notifications only when the Firebase app resource is present for the build variant.
 
 ## Mobile update checks
 

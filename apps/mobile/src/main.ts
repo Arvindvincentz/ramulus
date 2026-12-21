@@ -760,7 +760,7 @@ export async function syncMobileSystemChrome(options: SystemChromeOptions): Prom
     }
   }
 
-  // 2. Capacitor 8 built-in SystemBars updates BOTH status bar and navigation/gesture bar polarity on iOS & Android.
+  // 2. Capacitor 9 built-in SystemBars updates BOTH status bar and navigation/gesture bar polarity on iOS & Android.
   const systemBars = getBridgePlugin("SystemBars");
   if (systemBars) {
     try {

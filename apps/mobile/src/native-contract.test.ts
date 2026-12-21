@@ -23,7 +23,7 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
   const chromePluginPath = resolve(androidRoot, "java/dev/ramulus/mobile/RamulusNativeChromePlugin.java");
   const proguardRules = readFileSync(resolve(mobileRoot, "android/app/proguard-rules.pro"), "utf8");
 
-  it("declares all real Capacitor 8 dependencies in package.json with zero phantom plugins or doomed dynamic imports", () => {
+  it("declares all real Capacitor 9 dependencies in package.json with zero phantom plugins or doomed dynamic imports", () => {
     expect(pkg.capacitor).toBeUndefined();
 
     const requiredDeps = [
@@ -56,6 +56,17 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
     expect(combinedSrc).not.toContain("import(/* @vite-ignore */");
     expect(combinedSrc).not.toContain("capacitor-plugin-safe-area");
     expect(combinedSrc).not.toContain("capacitor-secure-storage-plugin");
+  });
+
+  it("keeps the native platforms aligned with the installed Capacitor runtime", () => {
+    const version = (name: string) =>
+      JSON.parse(readFileSync(resolve(mobileRoot, "node_modules/@capacitor", name, "package.json"), "utf8")).version;
+    const core = version("core");
+    for (const name of ["android", "ios"]) expect(version(name)).toBe(core);
+    expect(version("cli").split(".")[0]).toBe(core.split(".")[0]);
+    const swift = readFileSync(resolve(mobileRoot, "ios/App/CapApp-SPM/Package.swift"), "utf8");
+    expect(swift).toContain('path: "symlinks/capacitor-ios"');
+    expect(swift).not.toContain("capacitor-swift-pm");
   });
 
   it("shares the exact Vite boot script SSOT across apps/web and apps/mobile (zero duplicated inline boot HTML)", () => {
@@ -114,7 +125,7 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
     expect(gated[1]).toContain("--upload-app");
   });
 
-  it("enforces official Capacitor 8 config invariants for SystemBars, Keyboard, SplashScreen, and iOS UX", () => {
+  it("enforces official Capacitor 9 config invariants for SystemBars, Keyboard, SplashScreen, and iOS UX", () => {
     // Omit static backgroundColor so native Light/Dark window & LaunchCanvas styles take effect on cold boot
     // without flashing white in Dark OS before RamulusNativeChrome paints the active palette.
     expect(capacitorConfig.backgroundColor).toBeUndefined();

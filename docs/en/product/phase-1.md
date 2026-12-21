@@ -47,7 +47,7 @@ Phase 1 delivers three pillars across all client surfaces:
 ### Clients and i18n
 
 - **Desktop (`apps/desktop`)**: Electron shell mounting the shared Workbench, local Host supervisor, tray/menu bar, Quick Entry, embedded `<webview>` Browser controller, and native updater.
-- **Mobile (`apps/mobile`)**: Capacitor 8.6.0 iOS/Android shell with native biometric, push, share, haptics, and camera integrations, mobile gesture cursor for Computer, and remote canvas handoff for Browser.
+- **Mobile (`apps/mobile`)**: Capacitor 9.2.0 iOS/Android shell with native biometric, push, share, haptics, and camera integrations, mobile gesture cursor for Computer, and remote canvas handoff for Browser.
 - **Web/H5 (`apps/web`)**: Vite PWA build served by the Host with offline Service Worker precaching (including lazy locale chunks) and browser pairing.
 - **CLI (`apps/cli`)**: `ramulus` CLI over `@ramulus/client` supporting localized human terminal output, deterministic `--json` envelopes, Pinned Agent Mode, and exit codes `0–6`.
 - **Internationalization (`@ramulus/i18n`)**: `zh-CN` and `en` plus `"system"` auto-detection across Workbench, Desktop, Mobile, Web/H5, Host boundaries, and CLI. [Internationalization](../engineering/i18n.md)

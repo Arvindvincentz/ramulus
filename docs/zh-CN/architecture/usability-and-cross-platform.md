@@ -184,7 +184,7 @@ flowchart TB
 
 #### C2. 真正产品化的原生移动端 (`apps/mobile`)
 1. **原生工程与插件全量落地**：
-   - 在 `apps/mobile/package.json` 正式安装并锁定 Capacitor 8 及核心官方/社区稳定插件：`@capacitor/core`、`@capacitor/app`、`@capacitor/camera`、`@capacitor/filesystem`、`@capacitor/haptics`、`@capacitor/keyboard`、`@capacitor/local-notifications`、`@capacitor/network`、`@capacitor/preferences`、`@capacitor/push-notifications`、`@capacitor/share`、`@capacitor/splash-screen`、`@capacitor/status-bar`、原生二维码扫码插件、安全存储（Keychain / Keystore）、生物识别锁插件、原生语音听写插件。
+   - 在 `apps/mobile/package.json` 正式安装并锁定 Capacitor 9 及核心官方/社区稳定插件：`@capacitor/core`、`@capacitor/app`、`@capacitor/camera`、`@capacitor/filesystem`、`@capacitor/haptics`、`@capacitor/keyboard`、`@capacitor/local-notifications`、`@capacitor/network`、`@capacitor/preferences`、`@capacitor/push-notifications`、`@capacitor/share`、`@capacitor/splash-screen`、`@capacitor/status-bar`、原生二维码扫码插件、安全存储（Keychain / Keystore）、生物识别锁插件、原生语音听写插件。
    - 初始化并纳入版本管理的 `apps/mobile/ios/` 与 `apps/mobile/android/` 工程，完整配置 `ramulus://` URL Scheme、Universal Links / App Links、相机/相册/麦克风/推送权限文案、自适应图标与启动屏。
    - **立即修复两处桥接降级 Bug**：重构 `apps/mobile/src/main.ts` 的 `scanQrCode` 与 `pickMedia`，仅在原生插件真正注册可用时走原生路径，否则透明回退至浏览器相机扫码（含纯 JS 解码）与 `<input type="file">`。
 2. **APNs / FCM 后台推送闭环（Agent 移动端核心刚需）**：

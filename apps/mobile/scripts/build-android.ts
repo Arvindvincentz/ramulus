@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Reproducible Android APK builder for @ramulus/mobile.
-// Builds the fresh web bundle with git SHA metadata, syncs official Capacitor 8 Android plugins directly
+// Builds the fresh web bundle with git SHA metadata, syncs official Capacitor 9 Android plugins directly
 // from workspace dependencies, runs Gradle assembleDebug/assembleRelease, and optionally copies the APK
 // to an external output directory (`--out-dir <path>` or `RAMULUS_ANDROID_OUT_DIR`).
 import { execFileSync } from "node:child_process";
@@ -79,11 +79,11 @@ function resolveAndroidSdkHome(): string | undefined {
   return undefined;
 }
 
-function findCachedGradle8(): string | null {
+function findCachedGradle9(): string | null {
   const distsDir = join(homedir(), ".gradle", "wrapper", "dists");
   if (!existsSync(distsDir)) return null;
   const dirs = readdirSync(distsDir)
-    .filter((d) => /^gradle-8\./.test(d))
+    .filter((d) => /^gradle-9\.8\.2-/.test(d))
     .sort()
     .reverse();
   for (const dist of dirs) {
@@ -115,11 +115,11 @@ function resolveGradleCommand(): string {
       .split(/\r?\n/)[0];
     if (found && existsSync(found)) return found;
   } catch {
-    // Fall through to cached Gradle 8 wrapper distribution
+    // Fall through to cached Gradle 9 wrapper distribution
   }
-  const cached = findCachedGradle8();
+  const cached = findCachedGradle9();
   if (cached) return cached;
-  throw new Error("Gradle not found. Install gradle, provide ./gradlew, or set GRADLE_BIN.");
+  throw new Error("Gradle not found. Install Gradle 9.8.2, provide ./gradlew, or set GRADLE_BIN.");
 }
 
 function findBuiltApks(variantDir: string): string[] {
