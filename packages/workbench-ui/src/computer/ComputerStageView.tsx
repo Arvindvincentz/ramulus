@@ -3772,6 +3772,9 @@ export function ComputerStageView({
 
             <ComputerControlCenter
               open={controlCenterOpen && !annotating}
+              canControl={canControl}
+              interactive={interactive}
+              busyRecord={busyRecord}
               targetLabel={session?.target.label ?? t("computer.target")}
               touchMode={touchMode}
               pointerLocked={pointerLocked}
@@ -3791,10 +3794,16 @@ export function ComputerStageView({
                   computerPrefs: { ...s.computerPrefs, clipboardSync: !s.computerPrefs.clipboardSync },
                 }))
               }
-              onOpenKeyboard={() => setKeyboardSheetOpen(true)}
+              onOpenKeyboard={() => {
+                setControlCenterOpen(false);
+                setKeyboardSheetOpen(true);
+              }}
               onOpenAnnotate={() => void handleOpenAnnotate()}
               onToggleRecord={() => void handleToggleRecord()}
-              onToggleCoPilot={() => setCoPilotOpen((open) => !open)}
+              onToggleCoPilot={() => {
+                setControlCenterOpen(false);
+                setCoPilotOpen((open) => !open);
+              }}
               onSetTouchMode={setTouchMode}
               onSetQuality={handleQualityChange}
               onSetScaleMode={(scaleMode) =>
@@ -3816,7 +3825,16 @@ export function ComputerStageView({
               }
             />
 
-            <ComputerTutorialOverlay step={tutorialStep} onStep={setTutorialStep} onClose={dismissHint} />
+            {enableTouchInput &&
+            !isHidden &&
+            !isLiveSession &&
+            !stopped &&
+            !activeHandoffId &&
+            !annotating &&
+            !controlCenterOpen &&
+            !keyboardSheetOpen ? (
+              <ComputerTutorialOverlay step={tutorialStep} onStep={setTutorialStep} onClose={dismissHint} />
+            ) : null}
           </div>
           {liveViewer ? tools : null}
           {liveViewer && !annotating && !sharing && canControl ? (

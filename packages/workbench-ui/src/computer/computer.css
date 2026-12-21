@@ -4423,9 +4423,9 @@ button.comp-hud-stop {
   display: flex;
   justify-content: flex-end;
   background: color-mix(in srgb, #07111b 42%, transparent);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
-  animation: comp-center-in 180ms var(--ease-standard) both;
+  -webkit-backdrop-filter: var(--glass-tip-blur);
+  backdrop-filter: var(--glass-tip-blur);
+  animation: comp-center-in var(--motion-surface) var(--ease-standard) both;
 }
 
 .comp-center-panel {
@@ -4443,6 +4443,14 @@ button.comp-hud-stop {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.comp-center-content {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 12px;
 }
 
 .comp-center-head,
@@ -4538,6 +4546,10 @@ button.comp-hud-stop {
   margin: 0;
 }
 
+.comp-center-segmented:has(> :nth-child(4)) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .comp-center-segmented button {
   min-height: 34px;
   padding: 0 6px;
@@ -4604,8 +4616,9 @@ button.comp-hud-stop {
 }
 
 .comp-center-stop {
+  flex-shrink: 0;
   margin-top: auto;
-  min-height: 42px;
+  min-height: 44px;
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--status-error) 40%, var(--border));
   background: color-mix(in oklab, var(--status-error) 12%, var(--raised));
@@ -4720,8 +4733,8 @@ button.comp-hud-stop {
   place-items: center;
   padding: 24px;
   background: color-mix(in srgb, #07111b 66%, transparent);
-  -webkit-backdrop-filter: blur(10px) saturate(0.8);
-  backdrop-filter: blur(10px) saturate(0.8);
+  -webkit-backdrop-filter: var(--glass-blur-sheet);
+  backdrop-filter: var(--glass-blur-sheet);
 }
 
 .comp-tutorial-card {
@@ -4823,6 +4836,14 @@ button.comp-hud-stop {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .comp-center-layer,
+  .comp-keyboard-layer,
+  .comp-tutorial-glow {
+    animation: none;
+  }
+}
+
 @keyframes comp-center-in {
   from {
     opacity: 0;
@@ -4839,7 +4860,7 @@ button.comp-hud-stop {
 
   .comp-center-panel {
     width: 100%;
-    height: min(82%, 680px);
+    height: min(94%, 740px);
     border-left: 0;
     border-top: 1px solid var(--glass-border);
     border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;

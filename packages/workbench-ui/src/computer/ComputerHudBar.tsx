@@ -615,13 +615,25 @@ export function ComputerHudBar(p: ComputerHudBarProps) {
           </button>
         ) : null}
 
+        {p.onOpenControlCenter ? (
+          <button
+            type="button"
+            className="ibtn sm"
+            aria-haspopup="dialog"
+            aria-label={t("computer.hud.moreControls")}
+            data-tip={t("computer.hud.moreControls")}
+            onClick={p.onOpenControlCenter}
+          >
+            <Icon name="sliders" cls="sm" />
+          </button>
+        ) : null}
         <button
           type="button"
           className="ibtn sm comp-l1-more"
           aria-haspopup="menu"
-          aria-label={t("computer.hud.moreControls")}
-          data-tip={t("computer.hud.moreControls")}
-          onClick={(e) => (p.onOpenControlCenter ? p.onOpenControlCenter() : openControlsMenu(e.currentTarget))}
+          aria-label={t(p.onOpenControlCenter ? "common.more" : "computer.hud.moreControls")}
+          data-tip={t(p.onOpenControlCenter ? "common.more" : "computer.hud.moreControls")}
+          onClick={(e) => openControlsMenu(e.currentTarget)}
         >
           <Icon name="more" cls="sm" />
         </button>

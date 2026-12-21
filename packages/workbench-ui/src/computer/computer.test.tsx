@@ -2152,6 +2152,13 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(toolbar.queryByRole("button", { name: /^(Take Over|Observe)$/ })).toBeNull();
     expect(toolbar.queryByRole("button", { name: "Keyboard & shortcuts" })).toBeNull();
     fireEvent.click(toolbar.getByRole("button", { name: "Controls" }));
+    const controls = within(await screen.findByRole("dialog", { name: "Controls" }));
+    fireEvent.click(controls.getByRole("button", { name: "1:1 Pixels" }));
+    expect(container.querySelector(".comp-canvas-stage")?.getAttribute("data-scale-mode")).toBe("actual");
+    fireEvent.click(controls.getByRole("button", { name: "Fit" }));
+    expect(container.querySelector(".comp-canvas-stage")?.getAttribute("data-scale-mode")).toBe("fit");
+    fireEvent.click(controls.getByRole("button", { name: "Close" }));
+    fireEvent.click(toolbar.getByRole("button", { name: "More actions" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Display scaling" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "1:1 Pixels" }));
     expect(container.querySelector(".comp-canvas-stage")?.getAttribute("data-scale-mode")).toBe("actual");
