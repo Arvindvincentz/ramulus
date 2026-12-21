@@ -6,6 +6,60 @@ import {
   PeerRelayPacketBridge,
   verifyPeerRelayDescriptor,
 } from "@ramulus/relay-transport";
+import type { WebSocket } from "ws";
+
+type RelayEventListener = (event: Event) => void;
+
+export function relayWebSocketBinaryChannel(socket: WebSocket): BinaryChannel {
+  const listeners = new Map<string, Map<RelayEventListener, (...args: unknown[]) => void>>();
+  const addEventListener = (type: string, listener: RelayEventListener) => {
+    const handlers: Map<RelayEventListener, (...args: unknown[]) => void> =
+      listeners.get(type) ?? new Map<RelayEventListener, (...args: unknown[]) => void>();
+    const handler = (...args: unknown[]) => {
+      if (type === "message") {
+        const raw = args[0];
+        if (args[1] !== true) return listener(new MessageEvent("message", { data: String(raw) }));
+        const bytes = Buffer.isBuffer(raw)
+          ? raw
+          : raw instanceof ArrayBuffer
+            ? Buffer.from(raw)
+            : ArrayBuffer.isView(raw)
+              ? Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
+              : Buffer.from(String(raw));
+        return listener(
+          new MessageEvent("message", {
+            data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+          }),
+        );
+      }
+      return listener(new Event(type));
+    };
+    handlers.set(listener, handler);
+    listeners.set(type, handlers);
+    socket.on(type, handler);
+  };
+  const removeEventListener = (type: string, listener: RelayEventListener) => {
+    const handlers = listeners.get(type);
+    const handler = handlers?.get(listener);
+    if (!handlers || !handler) return;
+    socket.off(type, handler);
+    handlers.delete(listener);
+  };
+  return {
+    get readyState() {
+      return socket.readyState;
+    },
+    get bufferedAmount() {
+      return socket.bufferedAmount;
+    },
+    send(bytes) {
+      socket.send(bytes, { binary: true });
+    },
+    addEventListener: addEventListener as BinaryChannel["addEventListener"],
+    removeEventListener: removeEventListener as BinaryChannel["removeEventListener"],
+    close: () => socket.close(),
+  };
+}
 
 /** Server-side admission boundary for pairing two already-authenticated opaque Peer Relay legs. */
 export class RelayPeerBridgeHub {
@@ -86,6 +140,14 @@ export class RelayPeerSocketHub {
     }
     this.bridges.add(bridge);
     return { status: "bridged", bridge };
+  }
+
+  drop(socket: BinaryChannel): void {
+    for (const [flowId, pending] of this.pending) {
+      if (pending.socket !== socket) continue;
+      this.pending.delete(flowId);
+      pending.socket.close();
+    }
   }
 
   close(): void {

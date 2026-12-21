@@ -1,5 +1,6 @@
 export const RELAY_PROTOCOL = "ramulus-relay-v2";
 export const RELAY_PATH = "/v1/relay";
+export const RELAY_PEER_PATH = "/v1/peer-relay";
 export const RELAY_PROVISION_PATH = "/v1/provision";
 export const RELAY_INFO_PATH = "/v1/info";
 export const RELAY_PROVISION_MAX_SKEW_MS = 5 * 60 * 1000;

@@ -7,6 +7,7 @@ import {
   encodeSessionFrame,
   isRelayHostId,
   isRelayToken,
+  PeerRelayDescriptor,
   parseRelayControlMessage,
   RELAY_AUTH_FAILED_CODE,
   RELAY_BUFFER_BYTES,
@@ -20,17 +21,18 @@ import {
   RELAY_IDLE_TIMEOUT_MS,
   RELAY_INFO_PATH,
   RELAY_PATH,
+  RELAY_PEER_PATH,
   RELAY_PING,
   RELAY_PONG,
   RELAY_PROTOCOL,
   RELAY_READY,
   RELAY_SUPERSEDED_CODE,
   RELAY_TOKEN_PROTOCOL,
-  type RelayRole,
   verifyRelayHostAuth,
   verifyRelayHostFastAuth,
 } from "@ramulus/relay-transport";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
+import { RelayPeerSocketHub, relayWebSocketBinaryChannel } from "./peer-relay.ts";
 import { RelayProvisioning, type RelayProvisioningOptions } from "./provisioning.ts";
 import { PushGateway, type PushGatewayOptions } from "./push-gateway.ts";
 import { createRelayWebShell } from "./web-shell.ts";
@@ -250,6 +252,7 @@ export function createRelayServer(options: RelayServerOptions = {}) {
 
   const registrations = new Map<string, Registration>();
   let totalDeviceLinks = 0;
+  const peerRelayHubs = new Map<string, RelayPeerSocketHub>();
 
   const getActiveHostSocket = (registrationKey: string): WebSocket | null => {
     const registration = registrations.get(registrationKey);
@@ -842,10 +845,18 @@ export function createRelayServer(options: RelayServerOptions = {}) {
     }
     const fail = (status: string) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
     if (closing) return fail("503 Service Unavailable");
-    if (url.pathname !== RELAY_PATH) return fail("404 Not Found");
+    const isPeerRelay = url.pathname === RELAY_PEER_PATH;
+    if (!isPeerRelay && url.pathname !== RELAY_PATH) return fail("404 Not Found");
     const hostId = url.searchParams.get("host") ?? "";
     const role = url.searchParams.get("role");
-    if ([...url.searchParams.keys()].length !== 2 || (role !== "host" && role !== "device")) {
+    const endpoint = url.searchParams.get("endpoint");
+    const expectedKeys = isPeerRelay ? ["host", "role", "endpoint"] : ["host", "role"];
+    if (
+      [...url.searchParams.keys()].sort().join("\0") !== expectedKeys.sort().join("\0") ||
+      (isPeerRelay
+        ? role !== "peer" || (endpoint !== "source" && endpoint !== "target")
+        : role !== "host" && role !== "device")
+    ) {
       return fail("400 Bad Request");
     }
     const token = requestToken(request);
@@ -856,14 +867,14 @@ export function createRelayServer(options: RelayServerOptions = {}) {
 
     const staticRoute = routes.get(hostId);
     if (staticRoute) {
-      const expected = role === "device" ? staticRoute.accessToken : staticRoute.registrationToken;
+      const expected = role === "host" ? staticRoute.registrationToken : staticRoute.accessToken;
       if (token.length === expected.length && timingSafeEqual(token, expected)) {
         registrationKey = hostId;
         pinnedPublicKey = staticRoute.hostPublicKey;
       }
     }
     if (!registrationKey && provisioning) {
-      const dynamic = provisioning.verifyToken(hostId, role as RelayRole, token);
+      const dynamic = provisioning.verifyToken(hostId, role === "host" ? "host" : "device", token);
       if (dynamic) {
         registrationKey = dynamic.registrationKey;
         pinnedPublicKey = dynamic.hostPublicKey;
@@ -871,6 +882,63 @@ export function createRelayServer(options: RelayServerOptions = {}) {
     }
     if (!registrationKey) {
       return fail("403 Forbidden");
+    }
+
+    if (isPeerRelay) {
+      if (!pinnedPublicKey) return fail("403 Forbidden");
+      const peerRegistrationKey = registrationKey;
+      const peerHostPublicKey = pinnedPublicKey;
+      sockets.handleUpgrade(request, socket, head, (webSocket) => {
+        webSocket.on("error", () => webSocket.terminate());
+        const channel = relayWebSocketBinaryChannel(webSocket);
+        const hub =
+          peerRelayHubs.get(peerRegistrationKey) ??
+          (() => {
+            const created = new RelayPeerSocketHub(peerHostPublicKey);
+            peerRelayHubs.set(peerRegistrationKey, created);
+            return created;
+          })();
+        const onHello = (raw: RawData, binary: boolean) => {
+          if (binary) {
+            webSocket.close(1008, "Peer Relay hello required");
+            return;
+          }
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(rawDataToString(raw));
+          } catch {
+            webSocket.close(1008, "Invalid Peer Relay hello");
+            return;
+          }
+          if (!parsed || typeof parsed !== "object" || (parsed as { type?: unknown }).type !== "peer-relay.hello") {
+            webSocket.close(1008, "Invalid Peer Relay hello");
+            return;
+          }
+          const hello = parsed as { type: "peer-relay.hello"; endpoint?: unknown; descriptor?: unknown };
+          if (hello.endpoint !== endpoint) {
+            webSocket.close(1008, "Peer Relay endpoint mismatch");
+            return;
+          }
+          const descriptor = PeerRelayDescriptor.safeParse(hello.descriptor);
+          if (!descriptor.success) {
+            webSocket.close(1008, "Invalid Peer Relay descriptor");
+            return;
+          }
+          void hub
+            .acceptHello(channel, { descriptor: descriptor.data, endpoint: endpoint as "source" | "target" })
+            .then((result) => {
+              webSocket.off("message", onHello);
+              if (result.status === "rejected") webSocket.close(1008, "Peer Relay admission rejected");
+            })
+            .catch(() => webSocket.close(1011, "Peer Relay admission failed"));
+        };
+        webSocket.on("message", onHello);
+        webSocket.once("close", () => {
+          webSocket.off("message", onHello);
+          hub.drop(channel);
+        });
+      });
+      return;
     }
 
     const owner = registrations.get(registrationKey);
