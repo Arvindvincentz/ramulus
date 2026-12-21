@@ -40,7 +40,12 @@ import { Icon, type IconName } from "../icons.tsx";
 import { type FileOpenTargetOptions, Markdown } from "../markdown.tsx";
 import { stripMarkdownLine } from "../markdown-extensions.ts";
 import { agentCopyItems } from "../model/entity-copy.ts";
-import { startWorkbenchFrameSampler, workbenchPerfEnd, workbenchPerfStart } from "../perf-instrumentation.ts";
+import {
+  isWorkbenchPerformanceFlagEnabled,
+  startWorkbenchFrameSampler,
+  workbenchPerfEnd,
+  workbenchPerfStart,
+} from "../perf-instrumentation.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
@@ -4195,12 +4200,12 @@ function renderEntry(
 }
 
 type ThreadUnit =
-  | { kind: "single"; key: string; entry: Entry }
-  | { kind: "stack"; key: string; entries: Entry[]; live: boolean };
+  { kind: "single"; key: string; entry: Entry } | { kind: "stack"; key: string; entries: Entry[]; live: boolean };
 
 type ThreadUnitState = {
   entries: readonly Entry[];
   units: ThreadUnit[];
+  renderWeight: number;
 };
 
 // Stream updates usually replace one Entry object. Preserve every unaffected unit so the virtual window
@@ -4334,6 +4339,12 @@ function groupThreadEntriesFull(entries: readonly Entry[], previous: readonly Th
   return units;
 }
 
+function sumThreadRenderWeight(units: readonly ThreadUnit[]): number {
+  let total = 0;
+  for (const unit of units) total += threadRenderWeight(unit);
+  return total;
+}
+
 // One Host update can settle a tool, replace a reply and retire its status
 // row together. Only the shared prefix is safe to keep in both indexes.
 function firstChangedEntry(previous: readonly Entry[], entries: readonly Entry[]): number {
@@ -4345,24 +4356,31 @@ function firstChangedEntry(previous: readonly Entry[], entries: readonly Entry[]
 
 function groupThreadEntries(entries: readonly Entry[], previous: ThreadUnitState): ThreadUnitState {
   if (previous.entries === entries) return previous;
-  if (previous.entries.length === 0) return { entries, units: groupThreadEntriesFull(entries) };
+  if (previous.entries.length === 0) {
+    const units = groupThreadEntriesFull(entries);
+    return { entries, units, renderWeight: sumThreadRenderWeight(units) };
+  }
 
   const changedAt = firstChangedEntry(previous.entries, entries);
   if (changedAt === previous.entries.length && changedAt === entries.length) {
-    return { entries, units: previous.units };
+    return { ...previous, entries };
   }
   // Include the preceding unit when touching a boundary so adjacent
   // reasoning and tool rows can merge into one stack.
   let rebuildUnitIndex = previous.units.length;
   let rebuildStart = previous.entries.length;
-  while (rebuildUnitIndex > 0 && rebuildStart >= changedAt) {
+  // Appending to a single row cannot extend a reasoning or tool stack.
+  const appendAfterSingle = changedAt === previous.entries.length && previous.units.at(-1)?.kind === "single";
+  while (!appendAfterSingle && rebuildUnitIndex > 0 && rebuildStart >= changedAt) {
     const unit = previous.units[--rebuildUnitIndex];
     if (unit) rebuildStart -= threadUnitEntryCount(unit);
   }
-  const rebuilt = groupThreadEntriesFull(entries.slice(rebuildStart), previous.units.slice(rebuildUnitIndex));
+  const previousTail = previous.units.slice(rebuildUnitIndex);
+  const rebuilt = groupThreadEntriesFull(entries.slice(rebuildStart), previousTail);
   return {
     entries,
     units: [...previous.units.slice(0, rebuildUnitIndex), ...rebuilt],
+    renderWeight: previous.renderWeight - sumThreadRenderWeight(previousTail) + sumThreadRenderWeight(rebuilt),
   };
 }
 
@@ -5007,6 +5025,31 @@ export function updateThreadFootState(entries: readonly Entry[], previous: Threa
     };
   }
 
+  let proseChanged = false;
+  for (let i = changedAt; i < previous.entries.length; i++) {
+    if (previous.entries[i]?.k === "prose") {
+      proseChanged = true;
+      break;
+    }
+  }
+  if (!proseChanged) {
+    for (let i = changedAt; i < entries.length; i++) {
+      if (entries[i]?.k === "prose") {
+        proseChanged = true;
+        break;
+      }
+    }
+  }
+  if (!proseChanged) {
+    workbenchPerfEnd("threadFoot", startedAt, { count: entries.length, changed: 0 });
+    return {
+      entries,
+      footTurns: previous.footTurns,
+      footTurnCounts: previous.footTurnCounts,
+      proseCount: previous.proseCount,
+    };
+  }
+
   const footTurns = new Set(previous.footTurns);
   const footTurnCounts = new Map(previous.footTurnCounts);
   let proseCount = previous.proseCount;
@@ -5066,13 +5109,14 @@ export const ThreadView = memo(
     },
     ref,
   ) {
-    const previousUnitsRef = useRef<ThreadUnitState>({ entries: [], units: [] });
-    const units = useMemo(() => {
+    const previousUnitsRef = useRef<ThreadUnitState>({ entries: [], units: [], renderWeight: 0 });
+    const unitState = useMemo(() => {
       const next = groupThreadEntries(entries, previousUnitsRef.current);
       previousUnitsRef.current = next;
-      return next.units;
+      return next;
     }, [entries]);
-    const renderWeight = useMemo(() => units.reduce((sum, unit) => sum + threadRenderWeight(unit), 0), [units]);
+    const units = unitState.units;
+    const renderWeight = unitState.renderWeight;
     const threadEntries = useRef(entries);
     useLayoutEffect(() => {
       threadEntries.current = entries;
@@ -5103,7 +5147,11 @@ export const ThreadView = memo(
       },
       [],
     );
-    useEffect(() => startWorkbenchFrameSampler(), []);
+    const tabHidden = useTabHidden();
+    useEffect(() => {
+      if (tabHidden && isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork")) return;
+      return startWorkbenchFrameSampler();
+    }, [tabHidden]);
 
     // Once enabled, keep positional measurements through paging, finding, and live turn folds.
     // Paginated threads (`hasMore` / `hasNewer`) enter virtualized immediately on first non-empty render

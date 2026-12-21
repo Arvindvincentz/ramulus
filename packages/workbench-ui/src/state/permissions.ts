@@ -8,12 +8,7 @@ import { effectivePermission } from "../workbench/model/composer.ts";
 export type PermissionSurface = "workbench" | "plans" | "import" | "companion";
 
 type PermissionSource =
-  | "explicit"
-  | "workspace_memory"
-  | "global_memory"
-  | "executor_override"
-  | "surface_default"
-  | "global_default";
+  "explicit" | "workspace_memory" | "global_memory" | "executor_override" | "surface_default" | "global_default";
 
 export interface ResolvePermissionInput {
   prefs: PermissionPrefs;

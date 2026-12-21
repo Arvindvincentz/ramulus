@@ -29,14 +29,7 @@ export interface ComputerStageTimingsMs {
 }
 
 export type ComputerLimiterReason =
-  | "none"
-  | "bandwidth"
-  | "encoder"
-  | "decoder"
-  | "display_hz"
-  | "cpu"
-  | "quota"
-  | "idle";
+  "none" | "bandwidth" | "encoder" | "decoder" | "display_hz" | "cpu" | "quota" | "idle";
 
 export interface ComputerStreamTelemetry {
   bufferFrames?: number;

@@ -3,13 +3,7 @@ import type { RouteKind } from "@ramulus/core";
 export type LinkQualityGrade = "excellent" | "good" | "degraded" | "poor";
 export type LowBandwidthMode = "auto" | "on" | "off";
 export type WeakNetReason =
-  | "manual"
-  | "high_rtt"
-  | "high_jitter"
-  | "packet_loss"
-  | "save_data"
-  | "slow_cellular"
-  | "relay_metered";
+  "manual" | "high_rtt" | "high_jitter" | "packet_loss" | "save_data" | "slow_cellular" | "relay_metered";
 
 export interface LinkQualitySummary {
   grade: LinkQualityGrade;

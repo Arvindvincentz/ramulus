@@ -73,10 +73,14 @@ function buildDataset(size: number): { turns: Turn[]; items: Item[] } {
 function benchEntries(size: number) {
   const { turns, items } = buildDataset(size);
   const first = buildEntries(turns, items);
-  const tailAppend = buildEntries(turns, [...items, item(`item-${size}`, turns.at(-1)?.id ?? "turn-0", size)]);
+  const tailAppend = buildEntries(turns, [...items, item(`item-${size}`, turns.at(-1)?.id ?? "turn-0", size)], {
+    changeHint: { kind: "append", itemIndex: size },
+  });
   const tailReplaceItems = items.slice();
   tailReplaceItems[size - 1] = { ...tailReplaceItems[size - 1], text: "benchmark replacement" } as Item;
-  const tailReplace = buildEntries(turns, tailReplaceItems);
+  const tailReplace = buildEntries(turns, tailReplaceItems, {
+    changeHint: { kind: "replace", itemIndex: size - 1 },
+  });
   const removed = buildEntries(turns, items.slice(0, -1));
   const prependTurn = turn("turn-prepend", 0);
   const prependItem = item("item-prepend", prependTurn.id, -1);
@@ -92,7 +96,9 @@ function benchEntries(size: number) {
     const changed = items.slice();
     changed[size - 1] = { ...changed[size - 1], text: "benchmark update" } as Item;
     const updateStart = performance.now();
-    const next = buildEntries(turns, changed);
+    const next = buildEntries(turns, changed, {
+      changeHint: { kind: "replace", itemIndex: size - 1 },
+    });
     updateRuns.push(performance.now() - updateStart);
     changedEntries = next.reduce((count, entry, index) => count + (entry !== first[index] ? 1 : 0), 0);
   }
@@ -167,7 +173,9 @@ function benchStreamingDeltaRate(size: number) {
     if (!last) continue;
     next[next.length - 1] = { ...last, text: `benchmark stream ${i}` } as Item;
     const started = performance.now();
-    buildEntries(turns, next);
+    buildEntries(turns, next, {
+      changeHint: { kind: "stream", itemIndex: next.length - 1 },
+    });
     durations.push(performance.now() - started);
     current = next;
   }

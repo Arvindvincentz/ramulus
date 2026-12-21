@@ -4,16 +4,7 @@ import type { ToolKind } from "@ramulus/core";
 import { Fragment, type ReactNode } from "react";
 
 export type ThreadIconKind =
-  | ToolKind
-  | "code"
-  | "think"
-  | "cluster"
-  | "compact"
-  | "reply"
-  | "work"
-  | "plan"
-  | "sending"
-  | "waiting";
+  ToolKind | "code" | "think" | "cluster" | "compact" | "reply" | "work" | "plan" | "sending" | "waiting";
 
 // Build both forms once. Keep history flat. Only live icons have moving HTML
 // layers, so the SVG drawings can stay rasterized throughout the animation.

@@ -69,8 +69,9 @@ describe("@ramulus/profile built-in catalog", () => {
     }
   });
 
-  it("loads and validates all 17 built-in Skills, 13 standalone built-in Profiles, and 7 paradigm built-in Suites from unified builtins/", () => {
-    const catalog = new ProfileCatalog();
+  it("loads and validates all 17 built-in Skills, 5 standalone built-in Profiles, and 7 paradigm built-in Suites from unified builtins/", () => {
+    // The outer Host may point RAMULUS_BUILTINS_DIR at a packaged release.
+    const catalog = new ProfileCatalog(resolveBuiltinsDir({ env: {} }));
     const skills = catalog.listSkills();
     const suites = catalog.listSuites();
     const standaloneProfiles = catalog.listProfiles().filter((p) => p.source === "builtin");
@@ -117,13 +118,9 @@ describe("@ramulus/profile built-in catalog", () => {
 
     for (const skill of skills) {
       expect(skill.digest).toMatch(/^sha256:[a-f0-9]{64}$/);
-      expect(estimateTokens(skill.entryMarkdown)).toBeLessThanOrEqual(900);
-      for (const ref of Object.values(skill.references)) {
-        expect(estimateTokens(ref)).toBeLessThanOrEqual(1500);
-      }
     }
 
-    // Validate every built-in package directory under root `builtins/` with zero errors and zero warnings.
+    // Use the loader's per-file budget warnings as the catalog gate, including bundled Skills.
     const builtinsDir = catalog.getBuiltinsDir();
     for (const group of ["skills", "profiles", "suites"] as const) {
       const groupDir = join(builtinsDir, group);
@@ -245,6 +242,30 @@ describe("@ramulus/profile built-in catalog", () => {
     expect(crossHost?.orchestration.entryProfile).toBe("coordinator");
     expect(crossHost?.profiles).toEqual([]);
     expect(crossHost?.requiresProfiles).toEqual(["coordinator", "builder", "reviewer"]);
+  });
+
+  it("warns only above the per-file Skill budgets and preserves the full text", () => {
+    const dir = makeTempDir("ramulus-skill-budget-");
+    mkdirSync(join(dir, "references"));
+    const entry = "文".repeat(2000);
+    const reference = "guide".repeat(3040);
+    expect(estimateTokens(entry)).toBe(2400);
+    expect(estimateTokens(reference)).toBe(4000);
+    const writeSkill = (body: string, ref: string) => {
+      writeFileSync(join(dir, "SKILL.md"), renderFrontmatter({ name: "example", description: "Example" }, body));
+      writeFileSync(join(dir, "references", "guide.md"), ref);
+    };
+    writeSkill(entry, reference);
+    expect(validatePackageDirectory(dir)).toMatchObject({ ok: true, issues: [], stats: { entryTokens: 2400 } });
+
+    writeSkill(`${entry}x`, `${reference}y`);
+    const { issues, pkg } = loadSkillDirectory(dir);
+    expect(issues).toEqual([
+      expect.objectContaining({ severity: "warning", code: "l1_token_budget", path: "SKILL.md" }),
+      expect.objectContaining({ severity: "warning", code: "l2_token_budget", path: "references/guide.md" }),
+    ]);
+    expect(pkg?.entryMarkdown).toBe(`${entry}x`);
+    expect(pkg?.references["guide.md"]).toBe(`${reference}y`);
   });
 
   it("resolves builtins directory across RAMULUS_BUILTINS_DIR override, packaged Resources, and monorepo source", () => {
@@ -475,7 +496,7 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
       expect(res.adoption.l0Bootstrap).toContain("Git feat/guidance (worktree, +1 sibling worktree)");
       expect(res.adoption.l0Bootstrap).toContain("3 plans, 2 peer hosts");
       expect(res.summary.l0Tokens).toBeGreaterThan(40);
-      expect(res.summary.l0Tokens).toBeLessThanOrEqual(350);
+      expect(res.summary.l0Tokens).toBeLessThanOrEqual(item.companionRole === "main" ? 700 : 350);
     }
 
     // Read-only mode emits explicit non-mutating cue while still providing ramulus-env discovery.
@@ -588,8 +609,55 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(emptyRes.summary.l0Tokens).toBeLessThanOrEqual(350);
   });
 
+  it("keeps chat delivery, recovery and visual guidance together when Companion Main context is crowded", () => {
+    const l0 = buildL0Bootstrap({
+      scenario: "companion",
+      companionRole: "main",
+      envContext: {
+        hostName: "Development workstation",
+        workspaceName: "Companion workspace for monthly reports",
+        browserReady: true,
+        isGit: true,
+        gitBranch: "feature/monthly-report",
+        siblingWorktreeCount: 12,
+        activeSpecCount: 5,
+        planCount: 8,
+      },
+    });
+    expect(estimateTokens(l0)).toBeLessThanOrEqual(700);
+    expect(l0).toContain('cat "$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-companion-main/SKILL.md"');
+    expect(l0).toContain('"$RAMULUS_CLI_BIN" companion publish --intent answer --text');
+    expect(l0).toContain('"$RAMULUS_CLI_BIN" companion publish --intent progress --text');
+    expect(l0).toContain("as a standalone call");
+    expect(l0).toContain('"$RAMULUS_CLI_BIN" companion chat history --limit 8 --json');
+    expect(l0.indexOf("publish --intent progress")).toBeLessThan(l0.indexOf("companion chat history"));
+    expect(l0).toContain("Latest instructions override history");
+    expect(l0).toContain("Check operand order and signs for every subtotal");
+    expect(l0).toContain("3–5 seconds");
+    expect(l0).toContain('"$RAMULUS_CLI_BIN" companion worker start --title');
+    expect(l0).toContain("Within 60 seconds");
+    expect(l0).toContain("End this turn");
+    expect(l0).toContain("Never use native subagents");
+    expect(l0).toContain("accepted `workerId` receipts");
+    expect(l0).toContain("If blocked, publish the reason and next step immediately");
+    expect(l0).toContain("Never poll, take over or stop other work");
+    expect(l0).toContain("Combine related updates");
+    expect(l0).toContain("Brief updates and handoffs");
+    expect(l0).toContain("complete, self-contained answer");
+    expect(l0).toContain("On wake");
+    expect(l0.indexOf("publish --intent progress")).toBeLessThan(l0.indexOf("companion worker start"));
+    expect(l0).toContain("One lookup");
+    expect(l0).toContain("Publish only the result");
+    expect(l0).toContain("--text-file -");
+    expect(l0).toContain("companion turn silence");
+    expect(l0).toContain("--intent question");
+    expect(l0).toContain("companion publish receipt --id <opId>");
+    expect(l0).toContain("ramulus-browser");
+    expect(l0).toContain("Visual replies (GenUI");
+  });
+
   it("isolates ramulus-companion-main, ramulus-companion-worker, and ramulus-companion-delegate by Companion role and splits runtimeRevision from memoryRevision", () => {
-    const catalog = new ProfileCatalog();
+    const catalog = new ProfileCatalog(resolveBuiltinsDir({ env: {} }));
 
     const mainRes = resolveCompanionAdoption({
       workspaceId: "companion_1",
@@ -609,11 +677,28 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(mainRes.summary.systemRouter).toBe(true);
     expect(mainRes.adoption.l0Bootstrap).toContain("ramulus-companion-main");
     expect(mainSkills).toContain("ramulus-companion-main");
+    const mainGuide = mainRes.adoption.skills.find((s) => s.name === "ramulus-companion-main")?.text;
+    for (const command of [
+      "companion publish --intent progress",
+      "companion publish --intent answer",
+      "companion publish --intent answer --text-file -",
+      "companion publish --intent question",
+      "companion turn silence",
+      "companion publish receipt",
+      "companion worker start",
+      "within 60 seconds",
+      "within 30 seconds",
+      "companion watch add",
+      "companion memory write",
+      "plan create",
+    ]) {
+      expect(mainGuide).toContain(command);
+    }
     expect(mainSkills).toContain("ramulus-core");
     expect(mainSkills).toContain("ramulus-genui");
     expect(mainSkills).not.toContain("ramulus-companion-worker");
     expect(mainSkills).not.toContain("ramulus-companion-delegate");
-    expect(mainRes.summary.l0Tokens).toBeLessThanOrEqual(350);
+    expect(mainRes.summary.l0Tokens).toBeLessThanOrEqual(700);
     expect(mainRes.runtimeRevision).toMatch(/^sha256:[a-f0-9]{64}$/);
     expect(mainRes.memoryRevision).toMatch(/^sha256:[a-f0-9]{64}$/);
 
@@ -643,6 +728,17 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     });
     expect(workerRes.adoption.guidanceScenario).toBe("companion");
     expect(workerRes.adoption.l0Bootstrap).toContain("ramulus-companion-worker");
+    expect(workerRes.adoption.l0Bootstrap).toContain('"$RAMULUS_CLI_BIN" companion turn context --json');
+    expect(workerRes.adoption.l0Bootstrap).toContain("Never delegate or reply to users");
+    expect(workerRes.adoption.l0Bootstrap).toContain("ramulus-env/.skills/ramulus-companion-worker/SKILL.md");
+    expect(workerRes.adoption.l0Bootstrap).toContain("companion worker report --status");
+    expect(workerRes.adoption.l0Bootstrap).toContain("--status partial");
+    expect(workerRes.adoption.l0Bootstrap).toContain("Never report plans");
+    expect(workerRes.adoption.l0Bootstrap).toContain("Report unclear scope as blocked");
+    expect(workerRes.adoption.l0Bootstrap).not.toContain("companion worker start");
+    expect(workerRes.adoption.l0Bootstrap).not.toContain("companion delegate report");
+    expect(workerRes.summary.l0Tokens).toBeLessThanOrEqual(350);
+    expect(workerRes.adoption.l0Bootstrap).not.toContain("companion publish");
     expect(workerRes.adoption.skills.map((s) => s.name)).toContain("ramulus-companion-worker");
     expect(workerRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-main");
     expect(workerRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-delegate");
@@ -657,6 +753,11 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     });
     expect(delegateRes.adoption.guidanceScenario).toBe("companion");
     expect(delegateRes.adoption.l0Bootstrap).toContain("ramulus-companion-delegate");
+    expect(delegateRes.adoption.l0Bootstrap).toContain("companion delegate report --status");
+    expect(delegateRes.adoption.l0Bootstrap).toContain('"$RAMULUS_CLI_BIN" companion turn context --json');
+    expect(delegateRes.adoption.l0Bootstrap).not.toContain("companion worker report");
+    expect(delegateRes.summary.l0Tokens).toBeLessThanOrEqual(350);
+    expect(delegateRes.adoption.l0Bootstrap).not.toContain("companion publish");
     expect(delegateRes.adoption.skills.map((s) => s.name)).toContain("ramulus-companion-delegate");
     expect(delegateRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-main");
     expect(delegateRes.adoption.skills.map((s) => s.name)).not.toContain("ramulus-companion-worker");
@@ -1114,13 +1215,15 @@ describe("portable package security & export/import round-trip", () => {
     const companionL0 = buildL0Bootstrap({ scenario: "companion", companionRole: "main" });
     expect(companionL0).toContain("Visual replies (GenUI");
     expect(companionL0).toContain("ramulus companion publish");
-    expect(companionL0).toContain("$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-companion-main/SKILL.md");
     expect(companionL0).toContain('"$RAMULUS_CLI_BIN" companion publish --intent answer --text');
+    expect(companionL0).toContain("--intent question");
+    expect(companionL0).toContain("companion publish receipt --id <opId>");
+    expect(companionL0).toContain("$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-companion-main/SKILL.md");
     expect(companionL0).toContain("--intent progress");
     expect(companionL0).toContain("UI motion");
     expect(companionL0).toContain("abs paths in `data-rm-img`/`data-src`/`data-rm-video`");
     expect(companionL0).toContain("no fence");
-    expect(estimateTokens(companionL0)).toBeLessThanOrEqual(260);
+    expect(estimateTokens(companionL0)).toBeLessThanOrEqual(700);
 
     // Companion main surfaces Browser when ready (computer remains gated by explicit computerScope); Companion worker omits both.
     const companionMainReadyL0 = buildL0Bootstrap({
@@ -1130,7 +1233,7 @@ describe("portable package security & export/import round-trip", () => {
     });
     expect(companionMainReadyL0).toContain("**Browser (live):**");
     expect(companionMainReadyL0).not.toContain("ramulus-computer");
-    expect(estimateTokens(companionMainReadyL0)).toBeLessThanOrEqual(350);
+    expect(estimateTokens(companionMainReadyL0)).toBeLessThanOrEqual(700);
 
     const companionWorkerReadyL0 = buildL0Bootstrap({
       scenario: "companion",

@@ -34,13 +34,7 @@ import { CompanionTalkCapsule } from "./CompanionTalkCapsule.tsx";
 import { useCompanionBackdrop } from "./companion-backdrop.ts";
 import { deriveStageContextRef } from "./companion-composer-refs.ts";
 import type { CompanionReplyQuote } from "./companion-reply-quote.ts";
-import {
-  companionProgressLabel,
-  findCompanionMessageMatches,
-  updateVisibleStreamMessages,
-  type VisibleStreamMessagesCache,
-} from "./companion-transcript.ts";
-import { companionWorkPose } from "./display-status.ts";
+import { findCompanionMessageMatches } from "./companion-transcript.ts";
 import { companionTalkKey, isBorrowedWorkbenchTabKey } from "./keys.ts";
 import { MobileCompanionHeader } from "./MobileCompanionHeader.tsx";
 
@@ -168,12 +162,8 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     () => (companion ? resolveCompanionPalette(companion.appearance) : null),
     [companion],
   );
-  const visibleMessagesRef = useRef<VisibleStreamMessagesCache | null>(null);
-  const visibleMessages = useMemo(() => {
-    const next = updateVisibleStreamMessages(visibleMessagesRef.current, stream.messages);
-    visibleMessagesRef.current = next;
-    return next.visible;
-  }, [stream.messages]);
+  // The SDK already orders and deduplicates public messages, including progress.
+  const visibleMessages = stream.messages;
 
   const effectivePhase = summaryState.phase;
 
@@ -491,7 +481,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   }
 
   const hostState = connectionForHost(companion.hostId);
-  const replying =
+  const replyPhase =
     hostState.connection === "live" &&
     !isPaused &&
     !isWorkspaceUnavailable &&
@@ -499,7 +489,9 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     effectivePhase &&
     effectivePhase.phase !== "queued" &&
     effectivePhase.phase !== "waiting" &&
-    (!activeMatterId || stream.messages.some((m) => m.turnId === effectivePhase.turnId));
+    (!activeMatterId || stream.messages.some((m) => m.turnId === effectivePhase.turnId))
+      ? effectivePhase.phase
+      : null;
 
   return (
     <section
@@ -721,8 +713,8 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           reload={stream.reload}
           scrollAnchorSeq={stream.scrollAnchorSeq}
           setScrollAnchorSeq={stream.setScrollAnchorSeq}
-          activity={replying ? companionWorkPose(effectivePhase) : activeTurnId ? "pending" : null}
-          progress={replying ? companionProgressLabel(effectivePhase, stream.messages) : ""}
+          activity={replyPhase ?? (activeTurnId ? "pending" : null)}
+          replyTurnId={activeTurnId}
           mobileHeader={mobileHeader}
           outbox={stream.outbox}
           disconnectNoticeVisible={stream.disconnectNoticeVisible}

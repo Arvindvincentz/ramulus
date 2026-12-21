@@ -1602,7 +1602,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const activeWorkerCount =
       this.db
         .stmt<[string], { n: number }>(
-          "SELECT count(*) AS n FROM companion_workers WHERE companion_id = ? AND status IN ('queued', 'running', 'idle')",
+          "SELECT count(*) AS n FROM companion_workers WHERE companion_id = ? AND status IN ('queued', 'running')",
         )
         .get(config.companionId)?.n ?? 0;
     const delegationCounts = this.db
@@ -2185,6 +2185,11 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
   }
 
   saveCompanionWorker(worker: CompanionWorkerSession, opts?: { emit?: boolean }) {
+    const wasActive =
+      opts?.emit !== false &&
+      !!this.db
+        .stmt<[string]>("SELECT 1 FROM companion_workers WHERE worker_id = ? AND status IN ('queued', 'running')")
+        .get(worker.workerId);
     this.db
       .stmt<[string, string, string | null, string, number, string]>(
         `INSERT INTO companion_workers (worker_id, companion_id, matter_id, status, updated_at, data)
@@ -2205,6 +2210,11 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       );
     if (opts?.emit !== false) {
       this.emit({ type: "companion.worker.upserted", worker });
+      // The chat header subscribes to summaries even when the Work panel is closed.
+      if (wasActive !== (worker.status === "queued" || worker.status === "running")) {
+        const companion = this.companionSummary(worker.companionId);
+        if (companion) this.emit({ type: "companion.upserted", companion });
+      }
     }
   }
 

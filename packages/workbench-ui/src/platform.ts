@@ -276,13 +276,7 @@ export type SystemPrivacyPane =
 export type SystemPermissionId = SystemPrivacyPane;
 
 export type SystemPermissionStatus =
-  | "granted"
-  | "not_determined"
-  | "denied"
-  | "restricted"
-  | "check_manually"
-  | "managed_by_os"
-  | "unsupported";
+  "granted" | "not_determined" | "denied" | "restricted" | "check_manually" | "managed_by_os" | "unsupported";
 
 export type AppCodeSignatureKind = "developer_id" | "local_cert" | "ad_hoc" | "unsigned" | "dev_runtime" | "unknown";
 
@@ -590,16 +584,7 @@ export interface BrowserDevToolsOptions {
 }
 
 export type DetectedBrowserBrand =
-  | "chrome"
-  | "chrome-canary"
-  | "chrome-beta"
-  | "arc"
-  | "brave"
-  | "edge"
-  | "dia"
-  | "vivaldi"
-  | "chromium"
-  | "firefox";
+  "chrome" | "chrome-canary" | "chrome-beta" | "arc" | "brave" | "edge" | "dia" | "vivaldi" | "chromium" | "firefox";
 
 export interface DetectedBrowserProfile {
   id: string;

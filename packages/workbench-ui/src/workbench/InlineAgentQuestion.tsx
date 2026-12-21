@@ -37,8 +37,8 @@ export function InlineAgentQuestion({
   const unpairedRemote = isCrossHost && !hasLocalAgent;
   const pendingPreview = useVisibleHostTree((s) => (unpairedRemote ? undefined : s.pendingPreviews?.[agentId]));
   const hasSnapshotPreviewSupport = useVisibleHostTree((s) => s.pendingPreviews !== undefined);
-  const conv = useConversation(unpairedRemote ? null : agentId);
-  useObserveAgent(host, !unpairedRemote && conv ? agentId : null);
+  const conv = useConversation(!unpairedRemote && !hasSnapshotPreviewSupport ? agentId : null);
+  useObserveAgent(host, !unpairedRemote && !hasSnapshotPreviewSupport && conv ? agentId : null);
   const requestedRef = useRef(false);
 
   useEffect(() => {

@@ -154,16 +154,7 @@ export function FileNameCopyButton({
 }
 
 export type PreviewSkeletonKind =
-  | "code"
-  | "document"
-  | "image"
-  | "video"
-  | "audio"
-  | "pdf"
-  | "table"
-  | "json"
-  | "slide"
-  | "generic";
+  "code" | "document" | "image" | "video" | "audio" | "pdf" | "table" | "json" | "slide" | "generic";
 
 const TABLE_SKELETON_ROWS = [
   { id: "head", isHead: true },

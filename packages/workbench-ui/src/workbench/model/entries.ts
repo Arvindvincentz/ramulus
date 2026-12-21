@@ -181,7 +181,17 @@ export function entryKey(e: Entry): string {
   return (e.k === "user" || e.k === "live") && e.reconciledKey ? e.reconciledKey : e.id;
 }
 
+export interface BuildEntriesChangeHint {
+  kind: "stream" | "append" | "replace" | "remove" | "prepend" | "replay" | "refresh";
+  turnId?: string;
+  itemId?: string;
+  itemIndex?: number;
+  itemIds?: readonly string[];
+}
+
 export interface BuildEntriesOptions {
+  /** Ephemeral Client hint used to avoid rescanning the stable history prefix. */
+  changeHint?: BuildEntriesChangeHint;
   /** Optimistic start timestamps captured when the user hit Send, keyed by turnId. */
   turnStartOverrides?: ReadonlyMap<string, number>;
   /** Pending optimistic send shown immediately before the Host turn/user_message arrives. */
@@ -972,7 +982,7 @@ interface TurnIndex {
 // SDK snapshots retain immutable turn rows and earlier items during a delta.
 // Compare the actual history prefix so pagination, corrections, and removals all invalidate it.
 const turnIndices = new WeakMap<readonly Turn[], TurnIndex>();
-function indexTurns(turns: readonly Turn[], items: readonly Item[]) {
+function indexTurns(turns: readonly Turn[], items: readonly Item[], changeHint?: BuildEntriesChangeHint) {
   let index = turnIndices.get(turns);
   if (!index) {
     const ordered = [...turns].sort((a, b) => a.index - b.index);
@@ -987,20 +997,43 @@ function indexTurns(turns: readonly Turn[], items: readonly Item[]) {
   let historySame = index.history.length === tail;
   let changedAt = -1;
   let prefixStable = false;
+  const hintedAppendPrefix = Boolean(
+    changeHint?.kind === "append" &&
+      changeHint.itemIndex !== undefined &&
+      index.history.length < tail &&
+      changeHint.itemIndex >= index.history.length &&
+      changeHint.itemIndex < tail,
+  );
+  const hintedActiveSuffix = Boolean(
+    (changeHint?.kind === "stream" || changeHint?.kind === "append") &&
+      changeHint.itemIndex !== undefined &&
+      changeHint.itemIndex >= tail,
+  );
   if (historySame && index.history !== items) {
-    // Streaming corrections are usually at the tail. Walk backwards so a single
-    // changed item does not rescan the entire long conversation prefix.
-    for (let i = tail - 1; i >= 0; i--) {
-      if (index.history[i] !== items[i]) {
-        changedAt = i;
+    if (hintedActiveSuffix) {
+      // The changed item belongs to the running-turn suffix, which is intentionally
+      // excluded from the indexed history.
+    } else if (changeHint?.itemIndex !== undefined && changeHint.itemIndex < tail) {
+      // Store-provided indexes avoid walking a large stable history prefix for corrections.
+      if (index.history[changeHint.itemIndex] !== items[changeHint.itemIndex]) {
+        changedAt = changeHint.itemIndex;
         historySame = false;
-        break;
+      }
+    } else {
+      // Streaming corrections are usually at the tail. Walk backwards so a single
+      // changed item does not rescan the entire long conversation prefix.
+      for (let i = tail - 1; i >= 0; i--) {
+        if (index.history[i] !== items[i]) {
+          changedAt = i;
+          historySame = false;
+          break;
+        }
       }
     }
   } else if (!historySame && index.history.length > 0 && index.history.length < tail) {
-    // Appends still require a prefix check because a snapshot may contain an
-    // earlier correction and a new item at the same time.
-    prefixStable = index.history.every((it, i) => it === items[i]);
+    // Store append hints identify a stable prefix even when many SSE items were
+    // coalesced into one snapshot. Other changes retain the defensive scan.
+    prefixStable = hintedAppendPrefix || index.history.every((it, i) => it === items[i]);
   }
   if (!historySame) {
     const latestId = index.ordered.at(-1)?.id;
@@ -1011,6 +1044,32 @@ function indexTurns(turns: readonly Turn[], items: readonly Item[]) {
     const preserveCompletedPrefix = Boolean(
       index.prefix && ((changedAt >= latestStart && changedAt >= 0 && index.history.length === tail) || prefixStable),
     );
+    // Tail corrections and appends inside the newest completed turn can reuse every older turn group.
+    // Pagination, removals, and mixed-history corrections fall through to the full rebuild below.
+    const patchLatestTurn = Boolean(
+      latestId && ((changedAt >= latestStart && changedAt >= 0 && index.history.length === tail) || prefixStable),
+    );
+    if (patchLatestTurn && latestId) {
+      const latestItems: Item[] = [];
+      let valid = true;
+      for (let i = latestStart; i < tail; i++) {
+        const item = items[i];
+        if (!item || item.turnId !== latestId) {
+          valid = false;
+          break;
+        }
+        if (item.kind !== "follow_up") latestItems.push(item);
+      }
+      if (valid) {
+        index.history = tail === items.length ? items : items.slice(0, tail);
+        const byTurn = new Map(index.byTurn);
+        if (latestItems.length > 0) byTurn.set(latestId, latestItems);
+        else byTurn.delete(latestId);
+        index.byTurn = byTurn;
+        if (!preserveCompletedPrefix) delete index.prefix;
+        return { index, tail };
+      }
+    }
     index.history = tail === items.length ? items : items.slice(0, tail);
     index.byTurn = new Map();
     index.markers = [];
@@ -1039,7 +1098,7 @@ function sameOverrides<T>(snapshot: ReadonlyMap<string, T> | undefined, value: R
 /** Builds the thread for one conversation. Items are already sorted by turn index and order. */
 export function buildEntries(turns: readonly Turn[], items: readonly Item[], options?: BuildEntriesOptions): Entry[] {
   const startedAt = workbenchPerfStart();
-  const { index, tail } = indexTurns(turns, items);
+  const { index, tail } = indexTurns(turns, items, options?.changeHint);
   const { ordered, byTurn } = index;
   const prefix = index.prefix;
   const reusable =

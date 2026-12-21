@@ -1921,14 +1921,12 @@ const MobileQuickApprovalBar = memo(function MobileQuickApprovalBar({
 }) {
   const api = useShell();
   const t = useT();
-  const tree = useHostTree();
-  const conv = useConversation(agentId);
+  const hasSnapshotPreviewSupport = useHostTree((s) => s.pendingPreviews !== undefined);
+  const preview = useHostTree((s) => s.pendingPreviews?.[agentId]);
+  const conv = useConversation(hasSnapshotPreviewSupport ? null : agentId);
   const queuedAnswers = useOutboxAnswersForAgent(agentId);
   const [busyOptId, setBusyOptId] = useState<string | null>(null);
   const requestedRef = useRef(false);
-
-  const preview = tree.pendingPreviews?.[agentId];
-  const hasSnapshotPreviewSupport = tree.pendingPreviews !== undefined;
 
   useEffect(() => {
     // Only fall back to fetching the conversation when talking to a legacy Host that omitted `pendingPreviews`.
@@ -2090,15 +2088,13 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
 }) {
   const api = useShell();
   const t = useT();
-  const tree = useHostTree();
-  const conv = useConversation(agentId);
+  const hasSnapshotPreviewSupport = useHostTree((s) => s.pendingPreviews !== undefined);
+  const preview = useHostTree((s) => s.pendingPreviews?.[agentId]);
+  const conv = useConversation(hasSnapshotPreviewSupport ? null : agentId);
   const queuedAnswers = useOutboxAnswersForAgent(agentId);
   const [busyChoice, setBusyChoice] = useState<{ label: string | null } | null>(null);
   const connected = useOnlineStatus() && wsConn === "live";
   const requestedRef = useRef(false);
-
-  const preview = tree.pendingPreviews?.[agentId];
-  const hasSnapshotPreviewSupport = tree.pendingPreviews !== undefined;
 
   useEffect(() => {
     if (preview || conv || hasSnapshotPreviewSupport || wsConn !== "live" || requestedRef.current) return;

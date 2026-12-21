@@ -43,7 +43,6 @@ import {
   useCompanionActions,
   useCompanionSummary,
   useCompanionsDirectory,
-  useCompanionTurns,
   useSelectedCompanionConfig,
 } from "./use-companion.ts";
 
@@ -76,7 +75,6 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
   const companionId = companion?.companionId ?? (companionRef ? rawCompanionId(companionRef.companionId) : null);
 
   const { config, loading, error: configError, refresh } = useSelectedCompanionConfig(companionId);
-  useCompanionTurns(companionId);
   const {
     openStudio,
     openFile,

@@ -66,6 +66,7 @@ import {
   type NotificationRecord,
   normalizeBuiltinSkillsPolicy,
   type PeerHostSummary,
+  type PerformanceFlags,
   type Project,
   type ProtocolDecodeAction,
   type ProtocolDecodeIssue,
@@ -79,6 +80,7 @@ import {
   type RouteKind,
   Routes,
   resolveLibraryTarget,
+  resolvePerformanceFlags,
   type Schedule,
   type SlashCommand,
   type Snapshot,
@@ -157,6 +159,18 @@ export interface HostSyncWarning {
   lastSeenAt: number;
 }
 
+export type ConversationChangeKind = "stream" | "append" | "replace" | "remove" | "prepend" | "replay" | "refresh";
+
+/** Ephemeral hint for Workbench derivations. It is kept in a WeakMap and never serialized. */
+export interface ConversationChangeHint {
+  kind: ConversationChangeKind;
+  turnId?: string;
+  itemId?: string;
+  itemIndex?: number;
+  /** Item IDs affected by a coalesced multi-item stream batch. */
+  itemIds?: readonly string[];
+}
+
 export interface ConversationState {
   status: "loading" | "ready" | "error";
   turns: Turn[];
@@ -173,6 +187,19 @@ export interface ConversationState {
 }
 
 const conversationLayouts = new WeakMap<ConversationState, ConversationState>();
+const conversationChangeHints = new WeakMap<ConversationState, ConversationChangeHint>();
+
+/** Returns the last ephemeral change hint associated with a conversation snapshot. */
+export function conversationChangeHint(
+  conversation: ConversationState | undefined,
+): ConversationChangeHint | undefined {
+  return conversation ? conversationChangeHints.get(conversation) : undefined;
+}
+
+function markConversationChange<T extends ConversationState>(conversation: T, hint: ConversationChangeHint): T {
+  conversationChangeHints.set(conversation, hint);
+  return conversation;
+}
 
 /** A stable snapshot for consumers that handle streaming item text separately. */
 export function conversationLayout(conversation: ConversationState): ConversationState {
@@ -324,6 +351,8 @@ export interface StoreChange {
 
 export interface HostStore {
   readonly client: HostClient;
+  /** Resolved performance rollout switches used by this Host projection. */
+  readonly performanceFlags: PerformanceFlags;
   readonly directory?: HostDirectory;
   readonly cache?: ClientCacheStorage;
   readonly resources: ResourceCache;
@@ -486,6 +515,8 @@ export interface HostStoreOptions {
   /** Known paired Host scope available synchronously at boot before IDB hydrates (e.g. Mobile Keychain). */
   initialScope?: CacheScope | null;
   getProfile?: () => StreamProfile;
+  /** Runtime rollout switches for Client projection and SSE publication behavior. */
+  performanceFlags?: Partial<PerformanceFlags>;
   maxRamConversations?: number;
   /** Soft limit for a paged conversation. Active and adjacent turns stay in memory even if larger. */
   maxRamConversationBytes?: number;
@@ -770,13 +801,28 @@ function projectConversation(c: ConversationState, event: ConversationEvent): Co
     const seq = "seq" in event && typeof event.seq === "number" ? Math.max(c.seq ?? 0, event.seq) : c.seq;
     const oldestTurnIndex = c.oldestTurnIndex ?? turns[0]?.index ?? null;
     const newestTurnIndex = turns[turns.length - 1]?.index ?? c.newestTurnIndex ?? null;
-    return { ...c, turns, items, oldestTurnIndex, newestTurnIndex, ...(seq !== undefined ? { seq } : {}) };
+    const hint: ConversationChangeHint = current
+      ? reordered
+        ? { kind: "replay", turnId: event.turn.id }
+        : { kind: "replace", turnId: event.turn.id }
+      : c.turns.length > 0 && turns[0]?.id === event.turn.id
+        ? { kind: "prepend", turnId: event.turn.id }
+        : { kind: "append", turnId: event.turn.id };
+    return markConversationChange(
+      { ...c, turns, items, oldestTurnIndex, newestTurnIndex, ...(seq !== undefined ? { seq } : {}) },
+      hint,
+    );
   }
   if (event.type === "item.removed") {
     const seq = "seq" in event && typeof event.seq === "number" ? Math.max(c.seq ?? 0, event.seq) : c.seq;
+    const removedIndex = c.items.findLastIndex((item) => item.id === event.itemId);
+    const removed = removedIndex >= 0 ? c.items[removedIndex] : undefined;
     const items = c.items.filter((item) => item.id !== event.itemId);
-    if (items.length === c.items.length) return seq !== c.seq ? { ...c, ...(seq !== undefined ? { seq } : {}) } : c;
-    return { ...c, items, ...(seq !== undefined ? { seq } : {}) };
+    if (!removed) return seq !== c.seq ? { ...c, ...(seq !== undefined ? { seq } : {}) } : c;
+    return markConversationChange(
+      { ...c, items, ...(seq !== undefined ? { seq } : {}) },
+      { kind: "remove", itemId: event.itemId, turnId: removed.turnId, itemIndex: removedIndex },
+    );
   }
   if (event.type === "item.upserted") {
     if (c.hasNewer && !c.turns.some((t) => t.id === event.item.turnId)) return c;
@@ -786,7 +832,15 @@ function projectConversation(c: ConversationState, event: ConversationEvent): Co
     if (item === current) return c;
     const items = upsertSortedItem(c.items, c.turns, item, index);
     const seq = "seq" in event && typeof event.seq === "number" ? Math.max(c.seq ?? 0, event.seq) : c.seq;
-    return { ...c, items, ...(seq !== undefined ? { seq } : {}) };
+    const appended = index === -1 && items.at(-1)?.id === item.id;
+    return markConversationChange(
+      { ...c, items, ...(seq !== undefined ? { seq } : {}) },
+      index >= 0
+        ? { kind: "replace", itemId: item.id, turnId: item.turnId, itemIndex: index }
+        : appended
+          ? { kind: "append", itemId: item.id, turnId: item.turnId, itemIndex: items.length - 1 }
+          : { kind: "replay", itemId: item.id, turnId: item.turnId },
+    );
   }
 
   const i = c.items.findLastIndex((item) => item.id === event.itemId);
@@ -796,7 +850,12 @@ function projectConversation(c: ConversationState, event: ConversationEvent): Co
   if (!next) return c;
   const items = c.items.slice();
   items[i] = next;
-  return retainConversationLayout({ ...c, items }, c);
+  return markConversationChange(retainConversationLayout({ ...c, items }, c), {
+    kind: "stream",
+    itemId: event.itemId,
+    turnId: item.turnId,
+    itemIndex: i,
+  });
 }
 
 function replayConversationEvents(
@@ -2582,6 +2641,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const ownsCache = !options.cache;
   const cache = options.cache ?? createClientCacheStorage();
   const resources = createResourceCache();
+  const performanceFlags = resolvePerformanceFlags(options.performanceFlags);
   const maxRamConversations = Math.max(1, options.maxRamConversations ?? DEFAULT_MAX_RAM_CONVERSATIONS);
   const maxRamConversationBytes = Math.max(1, options.maxRamConversationBytes ?? DEFAULT_MAX_RAM_CONVERSATION_BYTES);
   const localLoopback = isLoopbackUrl(client.baseUrl);
@@ -3112,6 +3172,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
    */
   const setBatched = (next: HostState, opts?: PublishOpts) => {
     if (next === state) return;
+    if (!performanceFlags.clientFrameBatching) {
+      set(next, opts);
+      return;
+    }
     state = next;
     mergePendingPublish(opts);
     schedulePendingPublish();
@@ -3339,6 +3403,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         deltas.push(runParts ? { ...runHead, delta: runParts.join("") } : runHead);
       }
       let itemsCopy: Item[] | null = null;
+      let changedItemId: string | null = null;
+      let changedTurnId: string | null = null;
+      let changedIndex = -1;
+      let changedItemIds: string[] | null = null;
       // Most streams update only the last few items. Extend the batch index backwards on demand.
       const idxById = deltas.length > 1 ? new Map<string, number>() : null;
       let unindexed = conv.items.length;
@@ -3367,12 +3435,29 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         if (updatedItem) {
           itemsCopy ??= conv.items.slice();
           itemsCopy[idx] = updatedItem;
+          if (changedItemId !== null && changedItemId !== d.itemId) {
+            changedItemIds ??= [changedItemId];
+            if (!changedItemIds.includes(d.itemId)) changedItemIds.push(d.itemId);
+          }
+          if (changedItemId === null) {
+            changedItemId = d.itemId;
+            changedTurnId = item.turnId;
+            changedIndex = idx;
+          }
         }
       }
       if (desynced) scheduleDesyncResync(agentId);
       if (itemsCopy) {
         nextConvs ??= { ...state.conversations };
-        nextConvs[agentId] = retainConversationLayout({ ...conv, items: itemsCopy }, conv);
+        const nextConversation = retainConversationLayout({ ...conv, items: itemsCopy }, conv);
+        nextConvs[agentId] = changedItemIds
+          ? markConversationChange(nextConversation, { kind: "refresh", itemIds: changedItemIds })
+          : markConversationChange(nextConversation, {
+              kind: "stream",
+              ...(changedItemId ? { itemId: changedItemId } : {}),
+              ...(changedTurnId ? { turnId: changedTurnId } : {}),
+              ...(changedIndex >= 0 ? { itemIndex: changedIndex } : {}),
+            });
         convLastAccess.set(agentId, Date.now());
         touched.push(agentId);
       }
@@ -7814,6 +7899,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
 
   return {
     client,
+    performanceFlags,
     cache,
     resources,
     mediaScheduler,

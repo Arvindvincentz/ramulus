@@ -108,15 +108,7 @@ export function openStudioDialog(api: ShellApi, workspace: string, agentId: stri
 }
 
 type Control =
-  | "workbench"
-  | "restart"
-  | "pause"
-  | "resume"
-  | "stop"
-  | "mark"
-  | "save"
-  | "togglePreview"
-  | "disableCamera";
+  "workbench" | "restart" | "pause" | "resume" | "stop" | "mark" | "save" | "togglePreview" | "disableCamera";
 type Upload = { project: StudioProject; take: string; file: CameraFile; analyze?: StudioRequest | undefined };
 function changed(project: StudioProject, capture?: StudioCapture) {
   window.dispatchEvent(new CustomEvent("ramulus:studio-changed", { detail: { project, capture } }));
