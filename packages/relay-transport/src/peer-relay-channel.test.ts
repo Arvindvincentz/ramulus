@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { PeerRelayPacketChannel } from "./peer-relay-channel.ts";
+import { PeerRelayPacketBridge, PeerRelayPacketChannel } from "./peer-relay-channel.ts";
 
 class MemoryChannel extends EventTarget {
   readyState = 1;
@@ -56,5 +56,29 @@ describe("PeerRelayPacketChannel", () => {
     a.dispatchEvent(new MessageEvent("message", { data: wrong.buffer }));
     expect(onError).toHaveBeenCalledOnce();
     expect(channel.isOpen).toBe(false);
+  });
+
+  it("bridges opaque payloads between two admitted legs", async () => {
+    const source = new MemoryChannel();
+    const sourcePeer = new MemoryChannel();
+    const target = new MemoryChannel();
+    const targetPeer = new MemoryChannel();
+    source.peer = sourcePeer;
+    sourcePeer.peer = source;
+    target.peer = targetPeer;
+    targetPeer.peer = target;
+    const received: Uint8Array[] = [];
+    const targetLeg = new PeerRelayPacketChannel(targetPeer, {
+      flowId: "flow-bridge",
+      onPacket: (packet) => received.push(packet.payload),
+    });
+    const bridge = new PeerRelayPacketBridge(sourcePeer, target, "flow-bridge");
+    const sourceLeg = new PeerRelayPacketChannel(source, { flowId: "flow-bridge" });
+    expect(sourceLeg.send(new Uint8Array([9, 8, 7]) as Uint8Array<ArrayBuffer>)).toBe(true);
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    expect(received.map((payload) => [...payload])).toEqual([[9, 8, 7]]);
+    sourceLeg.close();
+    targetLeg.close();
+    bridge.close();
   });
 });

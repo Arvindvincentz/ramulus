@@ -75,3 +75,30 @@ export class PeerRelayPacketChannel {
     this.close();
   }
 }
+
+/** Connects two admitted Peer Relay legs while keeping each leg's sequence space independent. */
+export class PeerRelayPacketBridge {
+  private readonly left: PeerRelayPacketChannel;
+  private readonly right: PeerRelayPacketChannel;
+  private closed = false;
+
+  constructor(left: BinaryChannel, right: BinaryChannel, flowId: string, onProtocolError?: (error: Error) => void) {
+    this.left = new PeerRelayPacketChannel(left, {
+      flowId,
+      onPacket: (packet) => this.right.send(packet.payload),
+      ...(onProtocolError ? { onProtocolError } : {}),
+    });
+    this.right = new PeerRelayPacketChannel(right, {
+      flowId,
+      onPacket: (packet) => this.left.send(packet.payload),
+      ...(onProtocolError ? { onProtocolError } : {}),
+    });
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.left.close();
+    this.right.close();
+  }
+}
