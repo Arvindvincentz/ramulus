@@ -1606,6 +1606,35 @@ export function createRemoteHostConnection(
   let latencyTimer: ReturnType<typeof setTimeout> | undefined;
   const routeKey = (route: HostRoute) => `${route.kind}\0${route.origin}`;
   const routeObservations = new Map<string, RouteObservation>();
+  const prioritizeRelayRoutesByLatency = (routes: readonly HostRoute[]): HostRoute[] => {
+    const relays = routes.filter((route) => route.kind === "relay");
+    if (relays.length < 2) return [...routes];
+    const now = Date.now();
+    const observedRtt = (route: HostRoute): number | null => {
+      const observation = routeObservations.get(routeKey(route));
+      if (
+        route.kind !== "relay" ||
+        observation?.status !== "reachable" ||
+        typeof observation.rttMs !== "number" ||
+        now - observation.checkedAt >= RELAY_LATENCY_SAMPLE_MAX_AGE_MS
+      ) {
+        return null;
+      }
+      return observation.rttMs;
+    };
+    // Tailscale keeps a measured home DERP per peer. Preserve route kind order,
+    // but use the freshest successful Relay RTT when choosing among Relay edges.
+    const sortedRelays = [...relays].sort((left, right) => {
+      const leftRtt = observedRtt(left);
+      const rightRtt = observedRtt(right);
+      if (leftRtt === null && rightRtt === null) return 0;
+      if (leftRtt === null) return 1;
+      if (rightRtt === null) return -1;
+      return leftRtt - rightRtt;
+    });
+    let relayIndex = 0;
+    return routes.map((route) => (route.kind === "relay" ? sortedRelays[relayIndex++]! : route));
+  };
   let observationsSnapshot: RouteObservation[] = [];
   const listeners = new Set<(handoff: boolean) => void>();
   const viewers = new Set<() => void>();
@@ -2493,7 +2522,10 @@ export function createRemoteHostConnection(
       const rememberedKey = mode === "auto" ? readRememberedRouteKey(binding.hostId, networkType) : null;
       const hintedRoute =
         rememberedKey && available.length > 0 ? pool.find((r) => routeKey(r) === rememberedKey) : undefined;
-      const orderedPool = hintedRoute ? [hintedRoute, ...pool.filter((r) => r !== hintedRoute)] : pool;
+      const latencyOrderedPool = prioritizeRelayRoutesByLatency(pool);
+      const orderedPool = hintedRoute
+        ? [hintedRoute, ...latencyOrderedPool.filter((r) => r !== hintedRoute)]
+        : latencyOrderedPool;
       const attempt = selectRoute(
         orderedPool,
         (route, routeSignal, isOnlyCandidate) =>
