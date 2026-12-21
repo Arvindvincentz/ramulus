@@ -1319,6 +1319,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      // A hidden tab can blur after the visible-only drag effect has detached.
+      if (blurTimerRef.current !== null) clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
     };
   }, []);
   const rehydratingRef = useRef<Set<string>>(new Set());
@@ -3089,11 +3092,11 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             }}
             onBlur={() => {
               foldedCaretLock.disarm();
-              if (mentionInteractingRef.current) return;
+              if (!mountedRef.current || hidden || mentionInteractingRef.current) return;
               if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
               blurTimerRef.current = setTimeout(() => {
                 blurTimerRef.current = null;
-                if (mentionInteractingRef.current) return;
+                if (!mountedRef.current || mentionInteractingRef.current) return;
                 if (mentionPopRef.current?.contains(document.activeElement)) return;
                 setTrigger(null);
               }, 150);
