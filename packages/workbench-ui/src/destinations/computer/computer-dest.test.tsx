@@ -368,11 +368,13 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     fireEvent.click(screen.getByRole("button", { name: /^(沉浸全屏|Immersive fullscreen)$/ }));
     await waitFor(() => expect(container.querySelector('.app[data-computer-immersive="true"]')).toBeTruthy());
 
-    // Open Co-Pilot from the same menu in every pane size.
+    // Opening Co-Pilot dismisses the control center so the drawer is reachable.
     const toolbar = within(container.querySelector<HTMLElement>(".comp-l1-bar")!);
     expect(toolbar.queryByRole("button", { name: /随行|Co-Pilot/ })).toBeNull();
     fireEvent.click(toolbar.getByRole("button", { name: /^(控制栏|Controls)$/ }));
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: /随行|Co-Pilot/ }));
+    const center = await screen.findByRole("dialog", { name: /^(控制栏|Controls)$/ });
+    fireEvent.click(within(center).getByRole("button", { name: /随行|Co-Pilot/ }));
+    expect(center.isConnected).toBe(false);
     await waitFor(() => expect(container.querySelector('.comp-copilot-drawer[data-open="true"]')).toBeTruthy());
 
     store.stop();
