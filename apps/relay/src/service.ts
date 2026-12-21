@@ -33,6 +33,7 @@ import {
   verifyRelayHostFastAuth,
 } from "@ramulus/relay-transport";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
+import { PeerIceHub } from "./peer-ice.ts";
 import { RelayPeerSocketHub, relayWebSocketBinaryChannel } from "./peer-relay.ts";
 import { RelayPeerDatagramHub } from "./peer-relay-dgram.ts";
 import { RelayProvisioning, type RelayProvisioningOptions } from "./provisioning.ts";
@@ -68,7 +69,7 @@ export interface RelayServerOptions {
   pushGateway?: PushGateway | PushGatewayOptions;
   webhookIngress?: WebhookIngress | WebhookIngressOptions;
   /** Optional native UDP Peer Relay listener. Disabled unless a port is supplied. */
-  peerRelayUdp?: { host?: string; port: number } | null;
+  peerRelayUdp?: { host?: string; port: number; webRtc?: boolean } | null;
 }
 
 interface ConfiguredRoute {
@@ -270,25 +271,42 @@ export function createRelayServer(options: RelayServerOptions = {}) {
   const peerRelayHubs = new Map<string, RelayPeerSocketHub>();
   const peerRelayUdpSocket: UdpSocket | null = peerRelayUdpConfig ? createSocket("udp4") : null;
   let peerRelayUdpBound = false;
+  const sendUdp = (bytes: Uint8Array<ArrayBuffer>, address: { address: string; port: number }) => {
+    if (
+      !peerRelayUdpBound ||
+      !peerRelayUdpSocket ||
+      peerRelayUdpSocket.getSendQueueSize() + bytes.length > hardBufferCap
+    )
+      return;
+    peerRelayUdpSocket.send(bytes, address.port, address.address, () => {});
+  };
+  const peerIce = peerRelayUdpSocket && peerRelayUdpConfig?.webRtc ? new PeerIceHub(sendUdp) : null;
   const peerRelayDatagramHub = peerRelayUdpSocket
     ? new RelayPeerDatagramHub({
-        resolveTargetHostPublicKey: (hostId) => routes.get(hostId)?.hostPublicKey ?? null,
-        send: (bytes, address) => {
-          peerRelayUdpSocket.send(bytes, address.port, address.address);
+        resolveTargetHostPublicKey: (hostId, key) => {
+          const pin = routes.get(hostId)?.hostPublicKey;
+          if (pin) return pin;
+          const owner = registrations.get(hostId) ?? registrations.get(`${hostId}:${key}`);
+          return owner && !owner.closed && owner.socket.readyState === WebSocket.OPEN ? owner.publicKey : null;
         },
+        send: sendUdp,
       })
     : null;
   const peerRelayUdpAddress = (): { host: string; port: number } | null => {
-    if (!peerRelayUdpSocket) return null;
-    try {
-      const address = peerRelayUdpSocket.address();
-      return typeof address === "string" ? null : { host: address.address, port: address.port };
-    } catch {
-      return peerRelayUdpConfig ? { host: peerRelayUdpConfig.host ?? "0.0.0.0", port: peerRelayUdpConfig.port } : null;
-    }
+    if (!peerRelayUdpSocket || !peerRelayUdpBound) return null;
+    const address = peerRelayUdpSocket.address();
+    return { host: address.address, port: address.port };
   };
   if (peerRelayUdpSocket) {
     peerRelayUdpSocket.on("message", (message, remote) => {
+      if (message[0] !== 0x52) {
+        try {
+          peerIce?.receive(message, remote);
+        } catch {
+          /* Ignore malformed UDP traffic. */
+        }
+        return;
+      }
       void peerRelayDatagramHub
         ?.handleDatagram(message, { address: remote.address, port: remote.port, family: remote.family })
         .catch(() => {});
@@ -332,7 +350,7 @@ export function createRelayServer(options: RelayServerOptions = {}) {
           webAppUrl,
           region: regionLabel,
           tier: "self_hosted",
-          ...(peerRelayUdpSocket ? { peerRelayUdp: peerRelayUdpAddress() } : {}),
+          ...(peerRelayUdpBound ? { peerRelayUdp: peerRelayUdpAddress() } : {}),
         }),
         "utf8",
       );
@@ -365,13 +383,25 @@ export function createRelayServer(options: RelayServerOptions = {}) {
   };
 
   const server = options.tls ? createTlsServer(options.tls, request) : createServer(request);
-  if (peerRelayUdpSocket) {
+  let udpBinding: Promise<void> | undefined;
+  if (peerRelayUdpSocket && peerRelayUdpConfig) {
     server.once("listening", () => {
-      if (!peerRelayUdpBound) {
-        peerRelayUdpSocket.bind(peerRelayUdpConfig?.port ?? 0, peerRelayUdpConfig?.host ?? "0.0.0.0");
-      }
+      if (closing) return;
+      udpBinding = new Promise<void>((resolve) => {
+        const settled = () => {
+          peerRelayUdpSocket.off("error", settled);
+          peerRelayUdpSocket.off("listening", settled);
+          resolve();
+        };
+        peerRelayUdpSocket.once("error", settled);
+        peerRelayUdpSocket.once("listening", settled);
+        peerRelayUdpSocket.bind(peerRelayUdpConfig.port, peerRelayUdpConfig.host ?? "127.0.0.1");
+      });
     });
   }
+  // Process-local totals for opaque session traffic. Count each valid
+  // payload once at ingress, before queueing or adding the Host session ID.
+  const traffic = { fromDeviceMessages: 0, fromHostMessages: 0, fromDeviceBytes: 0, fromHostBytes: 0 };
   const sockets = new WebSocketServer({
     noServer: true,
     maxPayload: RELAY_HOST_FRAME_BYTES,
@@ -382,6 +412,8 @@ export function createRelayServer(options: RelayServerOptions = {}) {
   // Passive dead-socket reaper: checks lastSeen without emitting unsolicited server pings.
   const reaperIntervalMs = Math.min(30_000, Math.max(50, Math.floor(idleTimeoutMs / 2)));
   const idleReaper = setInterval(() => {
+    peerRelayDatagramHub?.sweep();
+    peerIce?.sweep();
     const cutoff = Date.now() - idleTimeoutMs;
     for (const owner of [...registrations.values()]) {
       if (owner.lastSeen < cutoff) {
@@ -449,6 +481,7 @@ export function createRelayServer(options: RelayServerOptions = {}) {
   function closeDeviceLink(link: DeviceLink, notifyHost: boolean, reason?: string, closeCode?: number) {
     if (link.closed) return;
     link.closed = true;
+    peerIce?.disconnect(link);
     clearBackpressure(link.deviceBp);
     clearBackpressure(link.outboundBp);
     link.outboundQueue.length = 0;
@@ -744,6 +777,8 @@ export function createRelayServer(options: RelayServerOptions = {}) {
             return;
           }
           // Do NOT update `link.lastSeen` on Host->Device traffic so idleReaper still detects half-open dead Devices.
+          traffic.fromHostMessages++;
+          traffic.fromHostBytes += decoded.payload.byteLength;
           forwardToDevice(link, decoded.payload);
           return;
         }
@@ -765,6 +800,11 @@ export function createRelayServer(options: RelayServerOptions = {}) {
         }
         const controlMessage = parseRelayControlMessage(text);
         if (!controlMessage) return;
+        if (controlMessage.type === "peer.ice" || controlMessage.type === "peer.ice.close") {
+          const link = owner.devices.get(controlMessage.sid);
+          if (link && !link.closed && !owner.closed && peerRelayUdpBound) peerIce?.register(link, controlMessage);
+          return;
+        }
         if (controlMessage.type === "session.close") {
           const link = owner.devices.get(controlMessage.sid);
           if (link) closeDeviceLink(link, false, controlMessage.reason ?? "host_closed");
@@ -785,6 +825,9 @@ export function createRelayServer(options: RelayServerOptions = {}) {
       socket.send(
         encodeRelayControlMessage({
           type: "session.meta",
+          ...(peerRelayUdpBound && peerRelayDatagramHub
+            ? { peerRelayUdpKey: peerRelayDatagramHub.publicKey, peerRelayIce: !!peerIce }
+            : {}),
           region: regionLabel,
           tier: "self_hosted",
           quotaState: "ok",
@@ -866,6 +909,8 @@ export function createRelayServer(options: RelayServerOptions = {}) {
     const earlyFrames: Uint8Array[] = [];
 
     const forwardDevicePayload = (payload: Uint8Array) => {
+      traffic.fromDeviceMessages++;
+      traffic.fromDeviceBytes += payload.byteLength;
       const tagged = encodeSessionFrame(sid, payload);
       forwardToPeer(
         () => !owner.closed && !link.closed,
@@ -1016,7 +1061,7 @@ export function createRelayServer(options: RelayServerOptions = {}) {
             return;
           }
           const descriptor = PeerRelayDescriptor.safeParse(hello.descriptor);
-          if (!descriptor.success) {
+          if (!descriptor.success || descriptor.data.targetHostId !== hostId || descriptor.data.transport === "udp") {
             webSocket.close(1008, "Invalid Peer Relay descriptor");
             return;
           }
@@ -1028,7 +1073,7 @@ export function createRelayServer(options: RelayServerOptions = {}) {
             })
             .catch(() => webSocket.close(1011, "Peer Relay admission failed"));
         };
-        webSocket.on("message", onHello);
+        webSocket.once("message", onHello);
         webSocket.once("close", () => {
           webSocket.off("message", onHello);
           hub.drop(channel);
@@ -1057,20 +1102,21 @@ export function createRelayServer(options: RelayServerOptions = {}) {
 
   return {
     server,
+    sessionTraffic: () => ({ ...traffic }),
     webhookIngress,
     peerRelayUdp: peerRelayUdpSocket,
     peerRelayDatagramHub,
+    peerIce,
     close(): Promise<void> {
       closing ??= new Promise<void>((resolve, reject) => {
         clearInterval(idleReaper);
         webhookIngress.close();
         peerRelayDatagramHub?.close();
-        const udpClosed =
-          !peerRelayUdpSocket || !peerRelayUdpBound
-            ? Promise.resolve()
-            : new Promise<void>((done) => {
-                peerRelayUdpSocket.close(() => done());
-              });
+        peerIce?.close();
+        const udpClosed = Promise.resolve(udpBinding).then(() => {
+          if (!peerRelayUdpSocket || !peerRelayUdpBound) return;
+          return new Promise<void>((done) => peerRelayUdpSocket.close(done));
+        });
         for (const hub of peerRelayHubs.values()) hub.close();
         peerRelayHubs.clear();
         for (const owner of [...registrations.values()]) teardownHostDevices(owner);

@@ -1,10 +1,16 @@
 import {
   decodePeerRelayDatagram,
+  encodePeerRelayDatagramAnswer,
   encodePeerRelayDatagramData,
   encodePeerRelayDatagramHello,
   type PeerRelayDatagramRole,
   type PeerRelayDescriptor,
+  PeerRelaySequenceWindow,
+  peerRelayBindPayload,
+  peerRelayChallengePayload,
+  peerRelayClosePayload,
 } from "@ramulus/core";
+import { verifyPeerRelaySignature } from "./peer-relay.ts";
 
 export interface PeerRelayDatagramSocket {
   readonly readyState?: number | string;
@@ -19,6 +25,9 @@ export interface PeerRelayDatagramChannelOptions {
   descriptor: PeerRelayDescriptor;
   role: PeerRelayDatagramRole;
   maxBufferedBytes?: number;
+  /** Sign only the role-specific binding challenge with the existing Noise identity. */
+  sign?: (bytes: Uint8Array<ArrayBuffer>) => Promise<Uint8Array> | Uint8Array;
+  onClose?: () => void;
   onReady?: () => void;
   onPacket?: (payload: Uint8Array<ArrayBuffer>) => void;
   onProtocolError?: (error: Error) => void;
@@ -33,7 +42,7 @@ function eventBytes(event: Event): Uint8Array<ArrayBuffer> | null {
   return null;
 }
 
-/** Client-side ordered opaque UDP/WebTransport Peer Relay adapter. */
+/** Unordered opaque datagrams. The inner transport owns retransmission and ordering. */
 export class PeerRelayDatagramChannel {
   private readonly socket: PeerRelayDatagramSocket;
   private readonly descriptor: PeerRelayDescriptor;
@@ -43,13 +52,21 @@ export class PeerRelayDatagramChannel {
   private readonly onPacketCallback: ((payload: Uint8Array<ArrayBuffer>) => void) | undefined;
   private readonly onProtocolError: ((error: Error) => void) | undefined;
   private nextSequence = 0;
-  private expectedSequence = 0;
+  private readonly received = new PeerRelaySequenceWindow();
+  private readonly sign: PeerRelayDatagramChannelOptions["sign"];
+  private readonly onClosed: PeerRelayDatagramChannelOptions["onClose"];
+  private retryTimer?: ReturnType<typeof setTimeout> | undefined;
+  private expiryTimer?: ReturnType<typeof setTimeout> | undefined;
+  private signing = false;
+  private answered = false;
   private started = false;
   private ready = false;
   private closed = false;
   private readyWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
 
   constructor(socket: PeerRelayDatagramSocket, options: PeerRelayDatagramChannelOptions) {
+    this.sign = options.sign;
+    this.onClosed = options.onClose;
     this.socket = socket;
     this.descriptor = options.descriptor;
     this.role = options.role;
@@ -65,6 +82,7 @@ export class PeerRelayDatagramChannel {
   get isOpen(): boolean {
     return (
       !this.closed &&
+      this.descriptor.expiresAt > Date.now() &&
       (this.socket.readyState === undefined || this.socket.readyState === "open" || this.socket.readyState === 1)
     );
   }
@@ -74,25 +92,39 @@ export class PeerRelayDatagramChannel {
   }
 
   start(): boolean {
-    if (!this.isOpen || this.started) return false;
-    this.started = true;
-    try {
-      this.socket.send(encodePeerRelayDatagramHello(this.role, this.descriptor));
-      return true;
-    } catch (error) {
-      this.fail(error instanceof Error ? error : new Error(String(error)));
+    if (this.started || this.closed) return false;
+    if (!this.isOpen || this.descriptor.transport !== "udp") {
+      this.close();
       return false;
     }
+    this.started = true;
+    this.expiryTimer = setTimeout(() => this.close(), Math.min(0x7fff_ffff, this.descriptor.expiresAt - Date.now()));
+    const hello = encodePeerRelayDatagramHello(this.role, this.descriptor);
+    let delay = 150;
+    const transmit = () => {
+      if (!this.isOpen || this.ready) return;
+      try {
+        this.socket.send(hello);
+        if (!this.ready && this.isOpen) this.retryTimer = setTimeout(transmit, delay);
+        delay = Math.min(1000, delay * 2);
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)));
+      }
+    };
+    transmit();
+    return this.isOpen;
   }
 
   async connect(signal?: AbortSignal, timeoutMs = 5_000): Promise<void> {
-    if (!this.start() && !this.isReady) throw new Error("Peer Relay datagram channel is closed");
-    if (this.isReady) return;
     signal?.throwIfAborted();
+    if (!this.started) this.start();
+    if (!this.isOpen) throw new Error("Peer Relay datagram channel is closed");
+    if (this.isReady) return;
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         cleanup();
         reject(new DOMException("Peer Relay datagram handshake timed out", "TimeoutError"));
+        this.close();
       }, timeoutMs);
       const waiter = {
         resolve: () => {
@@ -107,6 +139,7 @@ export class PeerRelayDatagramChannel {
       const onAbort = () => {
         cleanup();
         reject(signal?.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+        this.close();
       };
       const cleanup = () => {
         clearTimeout(timer);
@@ -121,6 +154,7 @@ export class PeerRelayDatagramChannel {
 
   send(payload: Uint8Array<ArrayBuffer>): boolean {
     if (!this.isReady || payload.byteLength === 0) return false;
+    if (this.nextSequence > 0xffff_ffff || payload.length > 65_507 - 60) return false;
     const wire = encodePeerRelayDatagramData(this.role, this.descriptor.bindingToken, this.nextSequence, payload);
     if ((this.socket.bufferedAmount ?? 0) + wire.byteLength > this.maxBufferedBytes) return false;
     try {
@@ -133,29 +167,53 @@ export class PeerRelayDatagramChannel {
   }
 
   close(): void {
+    this.finish(true);
+  }
+
+  private finish(local: boolean) {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.expiryTimer);
+    clearTimeout(this.retryTimer);
     this.failWaiters(new Error("Peer Relay datagram channel closed"));
     this.socket.removeEventListener("message", this.onMessage);
     this.socket.removeEventListener("close", this.onClose);
     this.socket.removeEventListener("error", this.onError);
-    this.socket.close();
+    if (local) this.socket.close();
+    this.onClosed?.();
   }
 
   private readonly onMessage = (event: Event) => {
     if (this.closed) return;
     const bytes = eventBytes(event);
     const message = bytes ? decodePeerRelayDatagram(bytes) : null;
-    if (!message || message.kind === "hello" || message.flowId !== this.descriptor.bindingToken) {
-      this.fail(new Error("Peer Relay datagram protocol mismatch"));
+    if (
+      !this.started ||
+      !this.isOpen ||
+      !message ||
+      message.kind === "hello" ||
+      message.flowId !== this.descriptor.bindingToken ||
+      message.role !== this.role
+    )
+      return;
+    if (message.kind === "challenge" && !this.ready && !this.signing && this.sign) {
+      this.signing = true;
+      void this.answer(message.challenge, message.signature);
+      return;
+    }
+    if (message.kind === "close") {
+      const sender = this.role === "source" ? "target" : "source";
+      const key = sender === "target" ? this.descriptor.targetHostPublicKey : this.descriptor.sourceDeviceKey;
+      void verifyPeerRelaySignature(key, peerRelayClosePayload(this.descriptor, sender), message.signature).then(
+        (valid) => {
+          if (valid) this.close();
+        },
+      );
       return;
     }
     if (message.kind === "ack") {
-      if (message.role !== this.role) {
-        this.fail(new Error("Peer Relay datagram ack role mismatch"));
-        return;
-      }
-      if (message.ready && !this.ready) {
+      if (message.ready && !this.ready && (!this.sign || this.answered)) {
+        clearTimeout(this.retryTimer);
         this.ready = true;
         this.onReadyCallback?.();
         const waiters = this.readyWaiters.splice(0);
@@ -163,18 +221,34 @@ export class PeerRelayDatagramChannel {
       }
       return;
     }
-    if (message.kind !== "data" || message.role === this.role || message.sequence !== this.expectedSequence) {
-      this.fail(new Error("Peer Relay datagram sequence mismatch"));
-      return;
+    if (this.ready && message.kind === "data" && this.received.accept(message.sequence)) {
+      this.onPacketCallback?.(message.payload);
     }
-    this.expectedSequence++;
-    this.onPacketCallback?.(message.payload);
   };
 
-  private readonly onClose = () => {
-    this.closed = true;
-    this.failWaiters(new Error("Peer Relay datagram channel closed"));
-  };
+  private async answer(challenge: Uint8Array, relaySignature: Uint8Array) {
+    try {
+      if (
+        !(await verifyPeerRelaySignature(
+          this.descriptor.peerRelayPublicKey,
+          peerRelayChallengePayload(this.descriptor, this.role, challenge),
+          relaySignature,
+        ))
+      )
+        return;
+      if (!this.isOpen || this.ready) return;
+      const signature = await this.sign?.(peerRelayBindPayload(this.descriptor, this.role, challenge));
+      if (!signature || !this.isOpen || this.ready) return;
+      this.answered = true;
+      this.socket.send(encodePeerRelayDatagramAnswer(this.role, this.descriptor.bindingToken, signature));
+    } catch {
+      this.fail(new Error("Peer Relay binding failed"));
+    } finally {
+      this.signing = false;
+    }
+  }
+
+  private readonly onClose = () => this.finish(false);
 
   private readonly onError = () => {
     this.fail(new Error("Peer Relay datagram channel error"));

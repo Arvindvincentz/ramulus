@@ -10,6 +10,7 @@ import {
   PeerRelayAdmissionTable,
   PeerRelayDescriptor,
   PeerRelayPacketForwarder,
+  PeerRelaySequenceWindow,
   peerRelayDescriptorPayload,
 } from "./peer-relay.ts";
 
@@ -115,6 +116,15 @@ describe("Peer Relay descriptor contract", () => {
     expect(decoded?.sequence).toBe(packet.sequence);
     expect(decoded?.payload).toEqual(payload);
     expect(decodePeerRelayPacket(encoded.slice(0, 11 + packet.flowId.length))).toBeNull();
+  });
+
+  it("remembers out-of-order sequences in a bounded window without wrapping", () => {
+    const window = new PeerRelaySequenceWindow();
+    for (const n of [0, 1, 3, 2, 256, 4, 258]) expect(window.accept(n)).toBe(true);
+    for (const n of [0, 1, 2, 3, 4, 256, 258, -1, 0.5, 2 ** 32]) expect(window.accept(n)).toBe(false);
+    expect(window.accept(0xffff_ffff)).toBe(true);
+    expect(window.accept(0xffff_ffff)).toBe(false);
+    expect(window.accept(0)).toBe(false);
   });
 
   it("round-trips UDP Peer Relay hello, ack and data datagrams", () => {

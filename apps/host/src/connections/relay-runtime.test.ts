@@ -173,13 +173,35 @@ describe("relay-runtime RAMULUS_RUST_RELAY_MUX canary", () => {
     const env: NodeJS.ProcessEnv = {
       RAMULUS_RELAY_URL: relayUrls[0],
       RAMULUS_RELAY_ADDITIONAL_URLS: relayUrls[1],
+      RAMULUS_RELAY_PEER_UDP_ENDPOINT: "udp://203.0.113.1:4319",
+      RAMULUS_RELAY_PEER_WEBRTC: "1",
       RAMULUS_RELAY_REGISTRATION_TOKEN: registrationToken,
       RAMULUS_RELAY_ACCESS_TOKEN: accessToken,
     };
     try {
-      const connector = await startConfiguredRelay(host, env, () => Response.json({ ok: true }));
+      const connector = await startConfiguredRelay(host, env, (_request, peer) =>
+        Response.json({
+          udp: !!peer?.issuePeerRelay,
+          ice: !!peer?.answerPeerIce,
+        }),
+      );
       expect(connector).not.toBeNull();
       await vi.waitFor(() => expect(connector?.connected).toBe(true));
+      const signals = await Promise.all(
+        startRelayHost.mock.calls.map(async ([options]) => {
+          const result = await options.fetch(
+            new Request("https://host.invalid/api/host/identity"),
+            "a".repeat(43),
+            "b".repeat(43),
+            vi.fn(),
+          );
+          return result.json();
+        }),
+      );
+      expect(signals).toEqual([
+        { udp: true, ice: true },
+        { udp: false, ice: false },
+      ]);
       expect(setRelayRoutes).toHaveBeenCalledWith(
         expect.arrayContaining([
           expect.objectContaining({ origin: relayUrls[0] }),

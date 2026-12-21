@@ -217,6 +217,9 @@ export interface HostAuthChallengeConfig {
   hostId: string;
   /** True when `x-ramulus-host-auth` was sent on upgrade so the Relay may reply `"ready"` without an extra challenge RTT. */
   fastAuthSent?: boolean;
+  /** Install the control reader synchronously. Node can dispatch subsequent
+   * frames from the same TCP read before resolving the opening promise. */
+  onReady?: (socket: WebSocket) => void;
 }
 
 export type RelayUnavailableReason =
@@ -353,7 +356,13 @@ export function openRelaySocket(
         }
         settled = true;
         cleanup();
-        resolve(socket);
+        try {
+          hostAuth?.onReady?.(socket);
+          resolve(socket);
+        } catch (error) {
+          socket.close();
+          reject(error);
+        }
         return;
       }
       if (hostAuth && !challenged && typeof event.data === "string" && event.data.startsWith(RELAY_CHALLENGE_PREFIX)) {
@@ -389,6 +398,8 @@ export interface SocketStreamOptions {
   maxWriteBufferLength?: number;
   /** Optional explicit per-message wire frame cap (e.g. for DTLS-bound DataChannels with larger SCTP maxMessageSize). */
   frameBytes?: number;
+  /** Bound incoming messages separately when the two senders use different chunk sizes. */
+  maxReceiveFrameBytes?: number;
 }
 
 interface DrainWaiter {
@@ -831,6 +842,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
 }
 
 export class SocketStream extends BaseRelayMessageStream {
+  private readonly maxReceiveFrameBytes: number;
   private readonly onTextMessage: ((text: string) => void) | undefined;
 
   constructor(
@@ -840,6 +852,7 @@ export class SocketStream extends BaseRelayMessageStream {
     options: SocketStreamOptions = {},
   ) {
     super(socket, direction, signal, options);
+    this.maxReceiveFrameBytes = options.maxReceiveFrameBytes ?? this.frameBytes;
     this.onTextMessage = options.onTextMessage;
     socket.addEventListener("message", this.receive);
     socket.addEventListener("close", this.disconnected);
@@ -860,7 +873,7 @@ export class SocketStream extends BaseRelayMessageStream {
       this.onTextMessage(data);
       return;
     }
-    if (!(data instanceof ArrayBuffer) || data.byteLength === 0 || data.byteLength > this.frameBytes) {
+    if (!(data instanceof ArrayBuffer) || data.byteLength === 0 || data.byteLength > this.maxReceiveFrameBytes) {
       this.abort(new Error("Invalid Relay data frame"));
       return;
     }

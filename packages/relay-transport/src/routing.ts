@@ -38,6 +38,8 @@ export type RelayOfflinePolicy = "reject_503" | "relay_buffer";
 export type RelayQuotaState = "ok" | "near_limit" | "limited";
 
 export interface RelaySessionMeta {
+  peerRelayUdpKey?: string;
+  peerRelayIce?: boolean;
   region?: string | null;
   tier?: string | null;
   quotaState?: RelayQuotaState | null;
@@ -94,7 +96,29 @@ export interface RelayCtrlSessionMetaMessage extends RelaySessionMeta {
   type: "session.meta";
 }
 
+/** Short-lived ICE parameters for one dedicated peer connection. Never log
+ * this control message. No DTLS keys, application credentials or SDP. */
+export interface PeerIcePair {
+  source: { ufrag: string; pwd: string };
+  target: { ufrag: string; pwd: string };
+}
+export type PeerIceRegistration = (pair: PeerIcePair, lifetime: AbortSignal, onLost: () => void) => void;
+export type RelayCtrlPeerIce =
+  | { type: "peer.ice"; sid: number; id: string; pair: PeerIcePair }
+  | { type: "peer.ice.close"; sid: number; id: string };
+
+function validIceParams(value: unknown): value is PeerIcePair["source"] {
+  return (
+    isPlainRecord(value) &&
+    typeof value.ufrag === "string" &&
+    /^[a-zA-Z0-9+/]{4,256}$/.test(value.ufrag) &&
+    typeof value.pwd === "string" &&
+    /^[a-zA-Z0-9+/]{22,256}$/.test(value.pwd)
+  );
+}
+
 export type RelayCtrlHostToRelayMessage =
+  | RelayCtrlPeerIce
   | RelayCtrlHookSyncMessage
   | RelayCtrlHookResultMessage
   | RelayCtrlSessionCloseMessage;
@@ -203,6 +227,19 @@ export function parseRelayControlMessage(raw: string): RelayCtrlMessage | null {
   }
   if (!isPlainRecord(parsed) || typeof parsed.type !== "string") return null;
 
+  if (parsed.type === "peer.ice" || parsed.type === "peer.ice.close") {
+    if (!isRelaySessionId(parsed.sid) || typeof parsed.id !== "string" || !isRelayToken(parsed.id)) return null;
+    if (parsed.type === "peer.ice.close") return { type: parsed.type, sid: parsed.sid, id: parsed.id };
+    const pair = parsed.pair;
+    if (
+      !isPlainRecord(pair) ||
+      !validIceParams(pair.source) ||
+      !validIceParams(pair.target) ||
+      pair.source.ufrag === pair.target.ufrag
+    )
+      return null;
+    return { type: parsed.type, sid: parsed.sid, id: parsed.id, pair: { source: pair.source, target: pair.target } };
+  }
   if (parsed.type === "session.open") {
     if (!isRelaySessionId(parsed.sid)) return null;
     return { type: "session.open", sid: parsed.sid };
@@ -235,6 +272,10 @@ export function parseRelayControlMessage(raw: string): RelayCtrlMessage | null {
           : undefined;
     return {
       type: "session.meta",
+      ...(parsed.peerRelayIce === true ? { peerRelayIce: true } : {}),
+      ...(typeof parsed.peerRelayUdpKey === "string" && isRelayPublicKey(parsed.peerRelayUdpKey)
+        ? { peerRelayUdpKey: parsed.peerRelayUdpKey }
+        : {}),
       ...(region !== undefined ? { region } : {}),
       ...(tier !== undefined ? { tier } : {}),
       ...(quotaState !== undefined ? { quotaState } : {}),

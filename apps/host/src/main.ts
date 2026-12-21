@@ -1,7 +1,6 @@
 // Entry point: `node apps/host/src/main.ts [--port 4317] [--listen 127.0.0.1]`.
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
@@ -41,6 +40,7 @@ import { type AgentSocketServer, resolveAgentSocketPath, startAgentSocketServer 
 import { agentSoftwareRoot } from "./agents/software.ts";
 import { createHostComputerDaemonManager } from "./computer/daemon-manager.ts";
 import { loadConfig } from "./config.ts";
+import { watchHostNetwork } from "./connections/network-watch.ts";
 import { configuredDirectRoutes, startConfiguredRelay } from "./connections/relay-runtime.ts";
 import { listLanIps } from "./connections/remote-access.ts";
 import type { DevChildMessage, DevParentMessage } from "./dev/protocol.ts";
@@ -647,35 +647,10 @@ host.remoteAccess.setRuntimeHooks({
   },
 });
 
-// Lightweight network-interface + clock-drift watcher so both Desktop and headless/server Hosts
-// detect OS sleep/wake and Wi-Fi/VPN/Ethernet changes in ~3s instead of waiting 70s for keepalive timeout.
-const netFingerprint = (): string => {
-  const ifaces = networkInterfaces();
-  const entries: string[] = [];
-  for (const [name, list] of Object.entries(ifaces)) {
-    for (const addr of list ?? []) {
-      if (addr.internal) continue;
-      entries.push(`${name}:${addr.family}:${addr.address}`);
-    }
-  }
-  entries.sort();
-  return entries.join("|");
-};
-let lastNetFingerprint = netFingerprint();
-let lastNetTickAt = Date.now();
-const NET_WATCH_INTERVAL_MS = 15_000;
-const netWatcherTimer = setInterval(() => {
-  if (closing) return;
-  const now = Date.now();
-  const drifted = now - lastNetTickAt > NET_WATCH_INTERVAL_MS + 10_000;
-  lastNetTickAt = now;
-  const nextFingerprint = netFingerprint();
-  if (drifted || nextFingerprint !== lastNetFingerprint) {
-    lastNetFingerprint = nextFingerprint;
-    host.remoteAccess.refreshRuntimeOnPowerWake();
-  }
-}, NET_WATCH_INTERVAL_MS);
-netWatcherTimer.unref?.();
+const stopNetworkWatch = watchHostNetwork(
+  () => host.peers.hasAutomaticRelayPeer() || host.remoteAccess.hasPathHintSubscribers(),
+  () => host.remoteAccess.refreshRuntimeOnPowerWake(),
+);
 
 // Restore persisted LAN listener & Relay runtimes in the background after local HTTP is mounted.
 if (host.remoteAccess.getConfig().lanEnabled && isPrimaryLoopback) {
@@ -720,7 +695,7 @@ async function shutdown(signal: string, fatal = false) {
   hardWatchdog.unref?.();
   stopSelfHotWatcher?.();
   stopSelfHotWatcher = null;
-  clearInterval(netWatcherTimer);
+  stopNetworkWatch();
   detachUpgrade();
   app = undefined;
   relayApp = undefined;

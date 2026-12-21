@@ -235,6 +235,7 @@ import {
   parseSnapshotResilient,
   QWEN_PCM_TYPE,
   QWEN_TTS_MODEL_ID,
+  RELAY_PATH_HINT,
   RELAY_SPEECH_ACCEPT,
   ReadAnchor,
   Receipt,
@@ -359,10 +360,16 @@ export interface HostClientOptions {
   agentToken?: string | null;
   device?: { token: string; hostId: string; dataEpoch: string };
   fetch?: typeof fetch;
+  /** Report bytes only after the SDK has consumed a complete binary response. */
+  onBinaryRead?: (response: Response, bytes: number, blob?: Blob) => void;
+  /** Optional reader for full attachment and workspace preview responses. */
+  readBinaryBlob?: (response: Response) => Promise<Blob>;
   /** Optional active route kind resolver (enables direct LAN/Tailscale Computer WebRTC & WS for paired Hosts). */
   getRouteKind?: () => RouteKind | null;
   /** Optional resolver for the active Relay route's request budget. */
   isRelayMetered?: () => boolean;
+  /** True only while the receiver is pacing a slow legacy WebSocket download. */
+  pacingLegacyDownloads?: () => boolean;
   /** Optional capability resolver indicating Host supports `POST /api/terminals/:id/stream-duplex`. */
   supportsTerminalDuplex?: () => boolean;
   /** Optional direct origin resolver when the active route is LAN or Tailscale. */
@@ -588,6 +595,8 @@ export interface ObserveOptions {
   onCursorExpired?: (error: HostRequestError) => void;
   /** Invoked on SSE comment heartbeats (e.g. `: ping`) to keep liveness timestamps fresh while idle. */
   onHeartbeat?: () => void;
+  /** Opt into advisory path changes on an authenticated Relay fallback. */
+  onPathHint?: () => void;
   /** Invoked when a non-fatal durable event decode issue is quarantined/skipped without dropping the stream. */
   onDecodeIssues?: (issues: readonly ProtocolDecodeIssue[]) => void;
   /** Request combined snapshot + live SSE in 1 RTT (`GET /api/events?includeSnapshot=1`). */
@@ -2183,13 +2192,23 @@ export function createHostClient(options: HostClientOptions): HostClient {
   // 4-lane priority concurrency limiter for non-streaming HTTP reads (P0 mutations/proof/snapshot never wait;
   // P1 interactive > P2 deferred slices > P3 prefetch; adapts cleanly from 8 down to 2 under weak/poor links).
   let activeReadSlots = 0;
-  const readWaiters: Array<{ priority: 1 | 2 | 3; grant: () => void; cancel: () => void }> = [];
-  const readConcurrencyLimit = () =>
-    computeAdaptiveReadLimit(
-      options.getRouteKind?.(),
-      options.getLinkQuality?.(),
-      options.getLowBandwidthMode?.() ?? "auto",
-    );
+  const readWaiters: Array<{ priority: 1 | 2 | 3; interactive: boolean; grant: () => void; cancel: () => void }> = [];
+  function readLimits() {
+    const route = options.getRouteKind?.();
+    const quality = options.getLinkQuality?.();
+    const mode = options.getLowBandwidthMode?.() ?? "auto";
+    const normal = computeAdaptiveReadLimit(route, quality, mode);
+    // A full legacy sender window delays all replies. Avoid compounding
+    // that wait in the SDK when the receiver is already limiting the pipe.
+    const allowControl =
+      route === "relay" &&
+      normal < 6 &&
+      mode !== "on" &&
+      quality?.lossRate === 0 &&
+      (quality.reason === "high_rtt" || quality.reason === "high_jitter") &&
+      options.pacingLegacyDownloads?.();
+    return { normal, interactive: allowControl ? 6 : normal };
+  }
 
   function classifyRequestPriority(method: string, path: string, headers: Headers): 0 | 1 | 2 | 3 {
     if (
@@ -2216,11 +2235,17 @@ export function createHostClient(options: HostClientOptions): HostClient {
 
   function releaseReadSlot(): void {
     activeReadSlots = Math.max(0, activeReadSlots - 1);
-    while (activeReadSlots < readConcurrencyLimit() && readWaiters.length > 0) {
-      let bestIdx = 0;
-      for (let i = 1; i < readWaiters.length; i++) {
-        if ((readWaiters[i]?.priority ?? 3) < (readWaiters[bestIdx]?.priority ?? 3)) bestIdx = i;
+    if (!readWaiters.length) return;
+    const limits = readLimits();
+    while (activeReadSlots < limits.interactive && readWaiters.length > 0) {
+      let bestIdx = -1;
+      for (let i = 0; i < readWaiters.length; i++) {
+        const waiter = readWaiters[i];
+        if (!waiter || (!waiter.interactive && activeReadSlots >= limits.normal)) continue;
+        if (bestIdx < 0 || waiter.priority < (readWaiters[bestIdx]?.priority ?? 3)) bestIdx = i;
+        if (waiter.priority === 1) break;
       }
+      if (bestIdx < 0) break;
       const next = readWaiters.splice(bestIdx, 1)[0];
       if (next) {
         activeReadSlots++;
@@ -2229,20 +2254,26 @@ export function createHostClient(options: HostClientOptions): HostClient {
     }
   }
 
-  function acquireReadSlotSync(priority: 0 | 1 | 2 | 3): (() => void) | null | "wait" {
+  function acquireReadSlotSync(priority: 0 | 1 | 2 | 3, interactive: boolean): (() => void) | null | "wait" {
     if (priority === 0) return null;
-    if (activeReadSlots < readConcurrencyLimit()) {
+    const limits = readLimits();
+    if (activeReadSlots < (interactive ? limits.interactive : limits.normal)) {
       activeReadSlots++;
       return releaseReadSlot;
     }
     return "wait";
   }
 
-  function waitForReadSlot(priority: 1 | 2 | 3, signal?: AbortSignal | null): Promise<() => void> {
+  function waitForReadSlot(
+    priority: 1 | 2 | 3,
+    interactive: boolean,
+    signal?: AbortSignal | null,
+  ): Promise<() => void> {
     signal?.throwIfAborted();
     return new Promise<() => void>((resolve, reject) => {
       const waiter = {
         priority,
+        interactive,
         grant: () => {
           signal?.removeEventListener("abort", onAbort);
           resolve(releaseReadSlot);
@@ -2345,9 +2376,14 @@ export function createHostClient(options: HostClientOptions): HostClient {
     let res!: Response;
     for (let attempt = 0; ; attempt++) {
       requestInit.signal?.throwIfAborted();
-      const syncSlot = acquireReadSlotSync(priority);
+      const interactive =
+        priority === 1 &&
+        timeoutMs !== BINARY_TRANSFER_TIMEOUT_MS &&
+        !path.startsWith("/api/attachments/") &&
+        !path.includes("/file-preview");
+      const syncSlot = acquireReadSlotSync(priority, interactive);
       const releaseSlot =
-        syncSlot === "wait" ? await waitForReadSlot(priority as 1 | 2 | 3, requestInit.signal) : syncSlot;
+        syncSlot === "wait" ? await waitForReadSlot(priority as 1 | 2 | 3, interactive, requestInit.signal) : syncSlot;
       let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
       let fetchSignal: AbortSignal | null = requestInit.signal ?? null;
       if (effectiveTimeoutMs > 0 && !isStreamingRead) {
@@ -2503,6 +2539,16 @@ export function createHostClient(options: HostClientOptions): HostClient {
     try {
       const result = await body;
       completed = true;
+      if (options.onBinaryRead) {
+        const bytes =
+          result instanceof ArrayBuffer
+            ? result.byteLength
+            : typeof Blob !== "undefined" && result instanceof Blob
+              ? result.size
+              : undefined;
+        if (bytes !== undefined && bytes === Number(res.headers.get("content-length")))
+          options.onBinaryRead(res, bytes, typeof Blob !== "undefined" && result instanceof Blob ? result : undefined);
+      }
       return result;
     } finally {
       if (timing)
@@ -5052,7 +5098,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         cache: "no-store",
         timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
       });
-      return measureBody(res, res.blob());
+      return measureBody(res, options.readBinaryBlob?.(res) ?? res.blob());
     },
     async probeAttachment(attachmentId, signal) {
       try {
@@ -5401,7 +5447,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         void res.body?.cancel().catch(() => {});
         throw new HostRequestError(413, "file_access", "File exceeds the preview size limit");
       }
-      const blob = await measureBody(res, res.blob());
+      const blob = await measureBody(res, options.readBinaryBlob?.(res) ?? res.blob());
       if (blob.size !== Number(length)) {
         throw new HostRequestError(res.status, "invalid_preview", "Incomplete file preview received");
       }
@@ -6026,6 +6072,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     async *observe(since, signal, onOpen, opts) {
       const qs = new URLSearchParams({ since: String(since) });
       if (opts?.streamId) qs.set("streamId", opts.streamId);
+      if (opts?.onPathHint) qs.set("pathHints", "1");
       if (opts?.profile) qs.set("profile", opts.profile);
       if (opts?.focus !== undefined && opts.focus !== null) qs.set("focus", opts.focus.join(","));
       if (opts?.workspaceId) qs.set("workspaceId", opts.workspaceId);
@@ -6059,6 +6106,13 @@ export function createHostClient(options: HostClientOptions): HostClient {
           opts?.readTimeoutMs ??
           (options.getRouteKind?.() === "relay" ? RELAY_SSE_ACTIVITY_TIMEOUT_MS : SSE_ACTIVITY_TIMEOUT_MS),
         ...(opts?.onHeartbeat ? { onHeartbeat: opts.onHeartbeat } : {}),
+        ...(opts?.onPathHint
+          ? {
+              onComment: (line: string) => {
+                if (line === RELAY_PATH_HINT) opts.onPathHint?.();
+              },
+            }
+          : {}),
       })) {
         if (m.id !== null) opts?.onEventId?.(m.id);
         if (m.event === "snapshot" && opts?.onSnapshot) {

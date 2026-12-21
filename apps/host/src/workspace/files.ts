@@ -15,6 +15,7 @@ import {
   type FileEntry,
   type FileRenameResult,
   normalizeRelativePath,
+  resumableBinarySuffix,
   type WorkspaceTree,
 } from "@ramulus/core";
 
@@ -573,6 +574,7 @@ export interface OpenPreviewRangeOptions {
   headOnly?: boolean;
   maxBytesOverride?: number;
   allowAnyFormat?: boolean;
+  wantReprDigest?: boolean;
 }
 
 export type PreviewRangeResult =
@@ -600,6 +602,7 @@ export type PreviewRangeResult =
     }
   | {
       status: 206;
+      reprDigest?: string;
       size: number;
       start: number;
       end: number;
@@ -616,6 +619,30 @@ export async function previewIdentity(fh: Awaited<ReturnType<typeof open>>, maxB
   const version = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
   const etag = `W/"preview-${createHash("sha256").update(version).digest("base64url")}"`;
   return { size: Number(st.size), etag };
+}
+
+/** Use the authorized handle and positional reads. A size bound prevents
+ * unbounded work if another process appends to the file during hashing. */
+async function previewReprDigest(
+  fh: Awaited<ReturnType<typeof open>>,
+  size: number,
+  etag: string,
+  signal: AbortSignal,
+) {
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(64 * 1024);
+  let offset = 0;
+  while (offset < size) {
+    signal.throwIfAborted();
+    const { bytesRead } = await fh.read(chunk, 0, Math.min(chunk.length, size - offset), offset);
+    if (!bytesRead) throw new FileAccessError(409, "Preview changed during transfer");
+    hash.update(chunk.subarray(0, bytesRead));
+    offset += bytesRead;
+  }
+  if ((await previewIdentity(fh, Number.MAX_SAFE_INTEGER)).etag !== etag)
+    throw new FileAccessError(409, "Preview changed during transfer");
+  signal.throwIfAborted();
+  return `sha-256=:${hash.digest("base64")}:`;
 }
 
 export async function openPreviewRange(
@@ -651,10 +678,24 @@ export async function openPreviewRange(
         return { status: 206, size, start, end, length, etag, mime: effectiveMime, body: null };
       }
       signal.throwIfAborted();
+      const reprDigest =
+        options.wantReprDigest && resumableBinarySuffix(size, start, end)
+          ? await previewReprDigest(fh, size, etag, signal)
+          : undefined;
       const stream = fh.createReadStream({ start, end, signal, autoClose: true });
       const body = Readable.toWeb(stream) as ReadableStream<Uint8Array>;
       handoff = true;
-      return { status: 206, size, start, end, length, etag, mime: effectiveMime, body };
+      return {
+        status: 206,
+        size,
+        start,
+        end,
+        length,
+        etag,
+        mime: effectiveMime,
+        body,
+        ...(reprDigest ? { reprDigest } : {}),
+      };
     }
 
     if (options.headOnly || size === 0) {

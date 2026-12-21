@@ -6,6 +6,8 @@ Self-hosted Relay between devices and Hosts. It forwards opaque Noise records ov
 
 It also optionally serves the built `@ramulus/web` static bundle in zero-install remote-Host mode (`https://<relay>/invite#<payload>`), letting mobile browsers scan a QR code and connect over E2EE Relay without Tailscale or a native app.
 
+The local server's `sessionTraffic()` returns a snapshot of binary WebSocket session messages and payload bytes received from Hosts and devices since server creation. Each routed payload is counted once before forwarding, excluding the Host session ID, text control messages and UDP traffic. These aggregate counters do not track individual connections or confirm delivery. They stay in process memory and are not exposed over HTTP.
+
 ## Authentication modes
 
 1. **Stateless auto-provisioning (recommended, zero database)**:
@@ -44,7 +46,8 @@ The service defaults to `127.0.0.1:4318`. `RAMULUS_RELAY_HOST` and `RAMULUS_RELA
 - `POST /v1/provision`: Ed25519-signed stateless Host credential issuance.
 - `WS /v1/relay`: `ramulus-relay-v2` Noise-opaque multiplexed Host/device sessions (zero bridge sockets, client-initiated `ping` -> `pong` keepalive).
 - `WS /v1/peer-relay`: descriptor-bound source/target opaque packet bridge. Both legs require the Host access token and a Host-signed, single-use Peer Relay descriptor. The Relay never constructs Host HTTP or decrypts application payloads.
-- Optional native UDP Peer Relay: set `RAMULUS_RELAY_PEER_UDP_PORT` and optionally `RAMULUS_RELAY_PEER_UDP_HOST`. Set `RAMULUS_RELAY_PEER_UDP_ENDPOINT=udp://<public-host>:<port>` on the Host process so authenticated proof responses advertise the endpoint. It accepts only signed descriptors with `transport: "udp"`, keeps one bounded source/target flow, and leaves WSS available as the fallback.
+- Optional native UDP Peer Relay pilot. Set `RAMULUS_RELAY_PEER_UDP_PORT=4319` on the same Relay process. `RAMULUS_RELAY_PEER_UDP_HOST` defaults to the HTTP listener address. Container deployments must explicitly publish the UDP port. Set the same `RAMULUS_RELAY_PEER_UDP_ENDPOINT=udp://relay.example.org:4319` on both Node Hosts and enable NAT traversal. Pinned static keys and live dynamic registrations are supported. Restarting the Relay rotates its key. Older clients keep using WebSocket.
+- Browser WebRTC on that UDP port is opt-in. Set `RAMULUS_RELAY_PEER_WEBRTC=1` on this Relay and the destination Node Host. On the Host use a numeric IPv4 endpoint, for example `RAMULUS_RELAY_PEER_UDP_ENDPOINT=udp://203.0.113.10:4319` with the example IP replaced by the reachable Relay address. Both transports must reach the same process. The Relay loads `werift` for STUN only when enabled. It receives both temporary ICE credentials over the authenticated Host control socket. Never log these messages. Only a pair of verified return addresses can exchange STUN and DTLS. Limit each device connection to four flows and the process to 1,024. The control session renews a 60-second registration every 40 seconds. Closing the session removes the registration.
 - `GET /push/health`, `POST /push/send`: stateless redacted APNs/FCM push gateway.
 - `POST /hooks/:publicHookId`: public webhook ingress bridged to connected Hosts.
 - `GET /`, `/invite`, `/app`: optional zero-install Web/H5 shell when `RAMULUS_RELAY_WEB_DIST` is configured.

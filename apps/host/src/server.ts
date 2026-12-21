@@ -1,6 +1,6 @@
 // HTTP surface of the Host: commands, reads, SSE observation, terminals, pairing and Web/H5 assets.
 
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { constants, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { access, open, readdir, readFile, realpath, stat } from "node:fs/promises";
@@ -106,8 +106,6 @@ import {
   normalizePersistedHostConnections,
   PackageInitialTargets,
   PeerHostRoutes,
-  PeerRelayDescriptor,
-  PeerRelayTransport,
   PermissionPrefs,
   ProfileImportPreviewRequest,
   ProfileImportRequest,
@@ -118,7 +116,6 @@ import {
   parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
   parseSpecFsWorkspaceId,
-  peerRelayDescriptorPayload,
   presetCompanionDefaultsPatch,
   projectAgentReports,
   projectCompactExecutor,
@@ -130,6 +127,8 @@ import {
   RELAY_FREE_AUTO_PREVIEW_MAX_BYTES,
   RELAY_INITIAL_PROOF,
   RELAY_INITIAL_READ,
+  RELAY_PATH_HINT,
+  RELAY_RESUME_DIGEST_PREFERENCE,
   RELAY_SPEECH_ACCEPT,
   RecentTabEntry,
   RedeemInvite,
@@ -141,6 +140,7 @@ import {
   RuntimeSessionLifecycle,
   requiredDeviceManagementCapability,
   resolveCompanionWorkspaceAccess,
+  resumableBinarySuffix,
   ScheduleForecastInput,
   type SlashCommandsStreamEvent,
   type SoftwareStreamEvent,
@@ -170,7 +170,6 @@ import {
   type WorktreeDiscoveryStreamEvent,
 } from "@ramulus/core";
 import type { MaintenancePort } from "@ramulus/host-service/runtime";
-import { importRelayKey } from "@ramulus/relay-transport";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
@@ -1135,6 +1134,25 @@ export function createApp(
   const mediaStream = new MediaStreamTicketService({
     isGrantActive: (grantId) => Boolean(host.devices.liveGrant(grantId)),
   });
+  // Only the paired WebSocket can supply an on-demand full representation
+  // digest. Direct data channels have no Relay control-session context.
+  const wantsResumeDigest = (c: Context<HostEnv>) =>
+    Boolean(
+      relay &&
+        c.env?.relayPeer &&
+        grantOf(c) &&
+        c.req.method === "GET" &&
+        !c.req.query("variant") &&
+        c.req.header("range") &&
+        c.req.header("want-repr-digest") === RELAY_RESUME_DIGEST_PREFERENCE,
+    );
+  const resumeDenied = (c: Context<HostEnv>) => {
+    const grant = grantOf(c);
+    if (!grant || host.devices.check(c.req.header("authorization") ?? "", true)?.id !== grant.id)
+      return fail(c, 401, "device_unauthorized", "Device authorization changed");
+    if (host.remoteAccess.isFreeRelayTier() || host.remoteAccess.natTraversalSignal.aborted)
+      return fail(c, 403, "forbidden", "Relay resume unavailable");
+  };
   const resolveStudioFile = (c: Context<HostEnv>, root: string, rel: string) => {
     if (rel !== ".ramulus-studio" && !rel.startsWith(".ramulus-studio/")) return { root, rel };
     return new StudioStore(host.config.dataDir, c.req.param("id") ?? "", root).virtualFile(rel) ?? { root, rel };
@@ -2061,11 +2079,16 @@ export function createApp(
           ? {
               relayCapabilities: {
                 muxPing: true,
+                ...(natAllowed && !host.remoteAccess.isFreeRelayTier() ? { unmeteredReprDigest: true } : {}),
                 eventsSnapshot: true,
                 terminalDuplex: true,
                 ...(c.env?.relayPeer?.noiseIk ?? {}),
-                ...(c.env?.relayPeer?.peerRelayUdpEndpoint
-                  ? { peerRelayUdpEndpoint: c.env.relayPeer.peerRelayUdpEndpoint }
+                ...(natAllowed && c.env?.relayPeer?.issuePeerRelay && c.env.relayPeer.peerRelayUdpEndpoint
+                  ? {
+                      peerRelayUdpEndpoint: c.env.relayPeer.peerRelayUdpEndpoint,
+                      peerRelayUdpRtc: true,
+                      ...(c.env.relayPeer.answerPeerIce ? { peerRelayIce: true } : {}),
+                    }
                   : {}),
               },
             }
@@ -2299,48 +2322,41 @@ export function createApp(
     }
     return peer.addIceCandidates(live, peer.key, batch.data);
   });
-  app.post(HostAccessRoutes.peerRelay, limitBody(8 * 1024), async (c) => {
+  app.post(HostAccessRoutes.peerRelay, limitBody(48 * 1024), async (c) => {
     const peer = relay && c.env?.relayPeer;
     const grant = grantOf(c);
-    const authorization = c.req.header("authorization");
-    if (!peer || !grant || !authorization || !peer.peerRelayPrivateKey || !peer.peerRelayPublicKey) {
+    if (
+      !peer ||
+      !grant ||
+      !peer.issuePeerRelay ||
+      !peer.peerRelayUdpEndpoint ||
+      host.remoteAccess.natTraversalSignal.aborted
+    ) {
       return fail(c, 403, "forbidden", "Peer Relay is unavailable on this Host session");
     }
     const input = z
-      .object({ endpoint: z.string().trim().min(1).max(512), transport: z.string().trim().min(1).max(32) })
+      .object({
+        endpoint: z.literal(peer.peerRelayUdpEndpoint),
+        transport: z.enum(["udp", "webrtc"]),
+        offer: DirectOffer.optional(),
+        renew: AccessSecret.optional(),
+      })
+      .strict()
       .safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid Peer Relay descriptor request");
-    const transport = PeerRelayTransport.safeParse(input.data.transport);
-    if (!transport.success || transport.data !== "udp") {
-      return fail(c, 400, "bad_request", "This Host currently issues UDP Peer Relay descriptors only");
-    }
-    let endpoint: URL;
-    try {
-      endpoint = new URL(input.data.endpoint);
-    } catch {
-      return fail(c, 400, "bad_request", "Invalid Peer Relay endpoint");
-    }
-    if (endpoint.protocol !== "udp:") return fail(c, 400, "bad_request", "Peer Relay endpoint must use udp://");
-    const live = host.devices.check(authorization, true);
+    const live = host.devices.check(c.req.header("authorization") ?? "", true);
     if (live?.id !== grant.id) return fail(c, 401, "device_unauthorized", "Device authorization changed");
-    const unsigned = {
-      version: 1 as const,
-      peerRelayId: randomUUID(),
-      peerRelayPublicKey: peer.peerRelayPublicKey,
-      endpoint: endpoint.toString(),
-      transport: "udp" as const,
-      sourceDeviceKey: peer.key,
-      targetHostId: host.hostId,
-      targetHostPublicKey: peer.peerRelayPublicKey,
-      grantId: grant.id,
-      instanceId: host.identity.identity.instanceId,
-      dataEpoch: host.identity.identity.dataEpoch,
-      bindingToken: randomBytes(32).toString("base64url"),
-      expiresAt: Date.now() + 60_000,
-    };
-    const signingKey = importRelayKey(peer.peerRelayPrivateKey);
-    const signature = await signingKey.sign(peerRelayDescriptorPayload(unsigned));
-    return c.json(PeerRelayDescriptor.parse({ ...unsigned, signature: Buffer.from(signature).toString("base64url") }));
+    const { offer, renew } = input.data;
+    if (offer && renew) return fail(c, 400, "bad_request", "Invalid Peer Relay renewal");
+    if (offer && (offer.grantId !== live.id || offer.instanceId !== host.identity.identity.instanceId)) {
+      return fail(c, 409, "session_changed", "Host session changed");
+    }
+    if (input.data.transport === "webrtc") {
+      if (!peer.answerPeerIce || !offer || offer.mode !== "noise" || offer.trickle || offer.clientBinding)
+        return fail(c, 403, "forbidden", "Peer ICE unavailable");
+      return peer.answerPeerIce(live, offer, c.req.raw.signal);
+    }
+    return peer.issuePeerRelay(live, c.req.raw.signal, offer, renew);
   });
   app.post(HostAccessRoutes.rotate, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const grant = grantOf(c);
@@ -6657,6 +6673,7 @@ export function createApp(
     if (!stored || !allowedWorkspace(c, host, stored.workspaceId) || !agentAllowed) {
       return fail(c, 404, "not_found", "Attachment not found");
     }
+    if (relay && grantOf(c)) c.header("x-ramulus-instance-id", host.identity.identity.instanceId);
     const wantsThumb = c.req.query("variant") === "thumb" && stored.thumbPath !== null;
     const variant = wantsThumb ? "thumb" : "full";
     const etag = `"${stored.ref.sha256}-${variant}"`;
@@ -6715,6 +6732,13 @@ export function createApp(
           return c.body(null, 206, headers);
         }
         c.req.raw.signal.throwIfAborted();
+        if (wantsResumeDigest(c) && !wantsThumb && resumableBinarySuffix(size, parsed.start, parsed.end)) {
+          const denied = resumeDenied(c);
+          if (denied) return denied;
+          if (/^[a-f0-9]{64}$/.test(stored.ref.sha256)) {
+            headers["repr-digest"] = `sha-256=:${Buffer.from(stored.ref.sha256, "hex").toString("base64")}:`;
+          }
+        }
         const stream = fh.createReadStream({
           start: parsed.start,
           end: parsed.end,
@@ -7178,6 +7202,7 @@ export function createApp(
   });
 
   app.on(["GET", "HEAD"], "/api/workspaces/:id/file-preview", async (c) => {
+    if (relay && grantOf(c)) c.header("x-ramulus-instance-id", host.identity.identity.instanceId);
     const target = resolveStudioFile(c, fileSystemRoot(c), c.req.query("path") ?? "");
     const root = target.root;
     const rel = target.rel;
@@ -7216,7 +7241,13 @@ export function createApp(
 
     const format = binaryFilePreview(rel);
     const maxBytesOverride = rangeHeader && format ? binaryFileStreamMaxBytes(format.kind) : undefined;
+    const wantReprDigest = wantsResumeDigest(c);
+    if (wantReprDigest) {
+      const denied = resumeDenied(c);
+      if (denied) return denied;
+    }
     const result = await openPreviewRange(root, rel, c.req.raw.signal, {
+      wantReprDigest,
       rangeHeader,
       ifNoneMatch,
       headOnly,
@@ -7238,6 +7269,14 @@ export function createApp(
       });
     }
     if (result.status === 206) {
+      if (result.reprDigest) {
+        const denied = resumeDenied(c);
+        if (denied) {
+          void result.body?.cancel().catch(() => {});
+          return denied;
+        }
+        c.header("repr-digest", result.reprDigest);
+      }
       const headers = {
         "content-type": "application/octet-stream",
         "content-disposition": "attachment",
@@ -8530,6 +8569,16 @@ export function createApp(
         };
 
         const unwatch = grant ? host.devices.watch(grant, abort) : undefined;
+        const unsubscribeHints =
+          relay &&
+          grant &&
+          !ap &&
+          !companionPrincipal &&
+          grant.paths.includes("relay") &&
+          c.req.query("pathHints") === "1" &&
+          !isDirectPeerRequest(c.req.raw)
+            ? host.remoteAccess.watchPathHints(() => push(`${RELAY_PATH_HINT}\n\n`, { droppable: true }))
+            : undefined;
         const unsubscribeCursor =
           ap || companionPrincipal || (grant && !grant.capabilities.includes("read"))
             ? undefined
@@ -8633,6 +8682,7 @@ export function createApp(
           }
           host.push.noteStreamClosed(pushOwnerId);
           unsubscribeCursor?.();
+          unsubscribeHints?.();
           unsubscribe();
           unwatch?.();
         };

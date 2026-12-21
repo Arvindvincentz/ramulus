@@ -181,11 +181,15 @@ export type HostProofDirectCapabilities = z.infer<typeof HostProofDirectCapabili
 
 export const HostProofRelayCapabilities = z.object({
   muxPing: z.boolean().optional(),
+  /** This paired, unmetered Relay session supports SHA-256 on eligible suffixes. */
+  unmeteredReprDigest: z.boolean().optional(),
   eventsSnapshot: z.boolean().optional(),
   terminalDuplex: z.boolean().optional(),
   sseCompress: z.boolean().optional(),
   noiseIkKey: Key.optional(),
   noiseIkSig: Key.optional(),
+  peerRelayIce: z.boolean().optional(),
+  peerRelayUdpRtc: z.boolean().optional(),
   peerRelayUdpEndpoint: z.string().trim().min(1).max(512).optional(),
 });
 export type HostProofRelayCapabilities = z.infer<typeof HostProofRelayCapabilities>;
@@ -213,12 +217,15 @@ export const RELAY_INITIAL_READ = "x-ramulus-initial-read";
 export const RELAY_INITIAL_PROOF = "x-ramulus-initial-proof";
 export const RELAY_PROOF_NONCE = "x-ramulus-proof-nonce";
 export const RELAY_SSE_COMPRESS = "x-ramulus-sse-compress";
+/** Optional SSE comment on a paired Relay event stream. No event ID or address. */
+export const RELAY_PATH_HINT = ": ramulus-path-change";
 
 /** A data channel does not confer permission to switch either viewer or negotiate another peer. */
 export function supportsDirectTransport(path: string): boolean {
   return (
     path !== HostAccessRoutes.directOffer &&
     path !== HostAccessRoutes.directIce &&
+    path !== HostAccessRoutes.peerRelay &&
     !/^\/api\/(?:computer|browser)(?:\/|$)/.test(path)
   );
 }
@@ -234,6 +241,49 @@ const directSdp = z
     const media = lines.filter((line) => line.startsWith("m="));
     return media.length === 1 && /^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel$/.test(media[0] ?? "");
   });
+/** Return only the single data-channel SDP. ICE routing for this transport
+ * is installed locally on both peers and cannot be supplied by a remote offer. */
+export function peerIceSdp(sdp: string, endpoint?: string) {
+  const lines = directSdp
+    .parse(sdp)
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .filter((line) => !/^\s*a\s*=\s*(?:candidate|end-of-candidates|remote-candidates)\b/i.test(line));
+  for (const [i, line] of lines.entries()) {
+    if (/[\r\0]/.test(line)) throw new Error("Malformed Peer Relay SDP");
+    // Only the injected relay candidate may carry a routable address.
+    if (line.startsWith("c=")) lines[i] = "c=IN IP4 0.0.0.0";
+    if (line.startsWith("o=")) lines[i] = line.replace(/ IN IP[46] \S+$/, " IN IP4 0.0.0.0");
+    if (line.startsWith("m=")) lines[i] = line.replace(/^m=application \d+ /, "m=application 9 ");
+  }
+  if (endpoint) {
+    const addr = peerIceAddress(endpoint);
+    if (!addr) throw new Error("Invalid Peer Relay ICE endpoint");
+    lines.push(
+      `a=candidate:1 1 UDP 16777215 ${addr.ip} ${addr.port} typ relay raddr 0.0.0.0 rport 0`,
+      "a=end-of-candidates",
+    );
+  }
+  return [...lines, ""].join("\r\n");
+}
+
+export function peerIceAddress(endpoint: string) {
+  const match = /^udp:\/\/(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/.exec(endpoint);
+  const ip = match?.[1];
+  const port = Number(match?.[2]);
+  if (!ip || !port || port > 65535) return;
+  const octets = parseIpv4Octets(ip);
+  if (
+    !octets ||
+    octets[0] === 0 ||
+    octets[0] >= 224 ||
+    (octets[0] === 169 && octets[1] === 254) ||
+    octets.join(".") !== ip
+  )
+    return;
+  return { ip, port };
+}
+
 export const DirectTransportMode = z.enum(["noise", "dtls-bound"]);
 export type DirectTransportMode = z.infer<typeof DirectTransportMode>;
 
@@ -253,6 +303,8 @@ export const DirectAnswer = z.object({
   mode: DirectTransportMode.optional(),
   sessionId: Id.optional(),
   channelBinding: AccessSecret.optional(),
+  /** Only DTLS-bound channels can opt into larger client-to-Host frames. */
+  maxReceiveFrameBytes: z.number().int().positive().optional(),
 });
 export type DirectAnswer = z.infer<typeof DirectAnswer>;
 

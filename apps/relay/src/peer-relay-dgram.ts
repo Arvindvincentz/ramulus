@@ -1,12 +1,19 @@
+import { createHmac, createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
 import {
   decodePeerRelayDatagram,
   encodePeerRelayDatagramAck,
+  encodePeerRelayDatagramChallenge,
+  encodePeerRelayDatagramClose,
   encodePeerRelayDatagramData,
-  PeerRelayAdmissionTable,
   type PeerRelayDatagramRole,
   type PeerRelayDescriptor,
-  PeerRelayPacketForwarder,
+  PeerRelaySequenceWindow,
+  peerRelayBindPayload,
+  peerRelayChallengePayload,
+  peerRelayClosePayload,
+  unwrapEd25519Spki,
   verifyPeerRelayDescriptor,
+  wrapEd25519Spki,
 } from "@ramulus/relay-transport";
 
 export interface RelayPeerDatagramAddress {
@@ -16,210 +23,230 @@ export interface RelayPeerDatagramAddress {
 }
 
 export interface RelayPeerDatagramHubOptions {
-  resolveTargetHostPublicKey: (hostId: string) => string | null;
+  resolveTargetHostPublicKey: (hostId: string, key: string) => string | null;
   send: (bytes: Uint8Array<ArrayBuffer>, address: RelayPeerDatagramAddress) => void;
-  admissions?: PeerRelayAdmissionTable;
   idleTimeoutMs?: number;
   maxFlows?: number;
 }
 
+type Leg = { address: RelayPeerDatagramAddress; received: PeerRelaySequenceWindow };
 type Flow = {
   descriptor: PeerRelayDescriptor;
-  endpoints: Partial<Record<PeerRelayDatagramRole, RelayPeerDatagramAddress>>;
-  forwarder: PeerRelayPacketForwarder;
-  nextOutgoingSequence: Record<PeerRelayDatagramRole, number>;
-  active: boolean;
+  source?: Leg;
+  target?: Leg;
   lastSeen: number;
 };
 
-function addressKey(address: RelayPeerDatagramAddress): string {
-  return `${address.family ?? ""}|${address.address}|${address.port}`;
+function sameAddress(left: RelayPeerDatagramAddress, right: RelayPeerDatagramAddress): boolean {
+  return left.address === right.address && left.port === right.port && left.family === right.family;
 }
 
-function sameAddress(left: RelayPeerDatagramAddress | undefined, right: RelayPeerDatagramAddress): boolean {
-  return left !== undefined && addressKey(left) === addressKey(right);
-}
-
-function oppositeRole(role: PeerRelayDatagramRole): PeerRelayDatagramRole {
-  return role === "source" ? "target" : "source";
-}
-
-function admissionBinding(descriptor: PeerRelayDescriptor) {
-  return {
-    bindingToken: descriptor.bindingToken,
-    sourceDeviceKey: descriptor.sourceDeviceKey,
-    targetHostId: descriptor.targetHostId,
-    targetHostPublicKey: descriptor.targetHostPublicKey,
-    grantId: descriptor.grantId,
-    instanceId: descriptor.instanceId,
-    dataEpoch: descriptor.dataEpoch,
-    peerRelayId: descriptor.peerRelayId,
-  };
-}
-
-/** Opaque, descriptor-bound UDP Peer Relay forwarding with one endpoint per leg. */
+/** One binding per leg, proved separately by the Noise peers. The relay never terminates DTLS or SCTP. */
 export class RelayPeerDatagramHub {
-  private readonly resolveTargetHostPublicKey: (hostId: string) => string | null;
-  private readonly send: (bytes: Uint8Array<ArrayBuffer>, address: RelayPeerDatagramAddress) => void;
-  private readonly admissions: PeerRelayAdmissionTable;
+  private readonly secret = randomBytes(32);
+  // The Host learns this process key from the authenticated control socket.
+  // A restart invalidates outstanding UDP bindings, including static routes.
+  private readonly identity = generateKeyPairSync("ed25519");
+  readonly publicKey = Buffer.from(
+    unwrapEd25519Spki(this.identity.publicKey.export({ format: "der", type: "spki" })),
+  ).toString("base64url");
+  private readonly options: RelayPeerDatagramHubOptions;
   private readonly idleTimeoutMs: number;
   private readonly maxFlows: number;
   private readonly flows = new Map<string, Flow>();
+  private readonly retired = new Map<string, number>();
+  private closed = false;
+  private nextSweep = 0;
+  private verifying = 0;
+  private forwarded = 0;
+  private controlBudget = 256;
+  private lastRefill = 0;
 
   constructor(options: RelayPeerDatagramHubOptions) {
-    this.resolveTargetHostPublicKey = options.resolveTargetHostPublicKey;
-    this.send = options.send;
-    this.admissions = options.admissions ?? new PeerRelayAdmissionTable();
+    this.options = options;
     this.idleTimeoutMs = Math.max(1_000, options.idleTimeoutMs ?? 180_000);
     this.maxFlows = Math.max(1, options.maxFlows ?? 1_024);
   }
 
   get activeFlowCount(): number {
-    return [...this.flows.values()].filter((flow) => flow.active).length;
+    let active = 0;
+    for (const flow of this.flows.values()) if (flow.source && flow.target) active++;
+    return active;
+  }
+
+  get forwardedPackets() {
+    return this.forwarded;
+  }
+
+  private trusted(descriptor: PeerRelayDescriptor) {
+    const { targetHostId, targetHostPublicKey } = descriptor;
+    return this.options.resolveTargetHostPublicKey(targetHostId, targetHostPublicKey) === targetHostPublicKey;
+  }
+
+  private challenge(descriptor: PeerRelayDescriptor, role: PeerRelayDatagramRole, remote: RelayPeerDatagramAddress) {
+    return createHmac("sha256", this.secret)
+      .update(JSON.stringify([descriptor.signature, role, remote.family, remote.address, remote.port]))
+      .digest();
+  }
+
+  private expired(flow: Flow, now: number) {
+    const idle = flow.source && flow.target ? this.idleTimeoutMs : Math.min(this.idleTimeoutMs, 15_000);
+    return flow.descriptor.expiresAt <= now || now - flow.lastSeen >= idle;
+  }
+
+  private permitControl(now: number) {
+    this.controlBudget = Math.min(256, this.controlBudget + Math.max(0, now - this.lastRefill) * 0.128);
+    this.lastRefill = now;
+    if (this.controlBudget < 1) return false;
+    this.controlBudget--;
+    return true;
   }
 
   async handleDatagram(
     bytes: Uint8Array,
     address: RelayPeerDatagramAddress,
-    now = Date.now(),
-  ): Promise<"rejected" | "waiting" | "ready" | "forwarded"> {
-    this.sweep(now);
-    const message = decodePeerRelayDatagram(bytes);
-    if (!message) return "rejected";
-    if (message.kind === "hello") return this.acceptHello(message.role, message.descriptor, address, now);
-    if (message.kind !== "data") return "rejected";
-
-    const flow = this.flows.get(message.flowId);
-    if (!flow || !flow.active || flow.descriptor.expiresAt <= now) {
-      this.closeFlow(message.flowId);
+    at?: number,
+  ): Promise<"rejected" | "waiting" | "ready" | "forwarded" | "closed"> {
+    const now = at ?? Date.now();
+    if (this.closed || bytes.byteLength > 2048) return "rejected";
+    if (now >= this.nextSweep) this.sweep(now);
+    const msg = decodePeerRelayDatagram(bytes);
+    if (!msg) return "rejected";
+    const { role } = msg;
+    const id = msg.kind === "hello" ? msg.descriptor.bindingToken : msg.flowId;
+    let flow = this.flows.get(id);
+    if (flow && this.expired(flow, now)) {
+      this.closeFlow(id);
       return "rejected";
     }
-    if (!sameAddress(flow.endpoints[message.role], address)) return "rejected";
-    const accepted = flow.forwarder.forward(message.flowId, message.role, {
-      version: 1,
-      flowId: message.flowId,
-      sequence: message.sequence,
-      payload: message.payload,
-    });
-    if (!accepted) {
-      this.closeFlow(message.flowId);
+    if (msg.kind === "data") {
+      const from = flow?.[role];
+      const to = role === "source" ? "target" : "source";
+      const peer = flow?.[to];
+      if (!flow || !from || !peer || !sameAddress(from.address, address) || !from.received.accept(msg.sequence))
+        return "rejected";
+      // Preserve loss and reordering for the inner congestion controller. The
+      // role on the wire identifies the leg on this hop in either direction.
+      this.options.send(encodePeerRelayDatagramData(to, id, msg.sequence, msg.payload), peer.address);
+      flow.lastSeen = now;
+      this.forwarded++;
+      return "forwarded";
+    }
+    if ((msg.kind !== "hello" && msg.kind !== "answer" && msg.kind !== "close") || !this.permitControl(now))
       return "rejected";
-    }
-    flow.lastSeen = now;
-    return "forwarded";
-  }
-
-  sweep(now = Date.now()): void {
-    this.admissions.sweep(now);
-    for (const [flowId, flow] of this.flows) {
-      if (flow.descriptor.expiresAt <= now || now - flow.lastSeen >= this.idleTimeoutMs) this.flows.delete(flowId);
-    }
-  }
-
-  closeFlow(flowId: string): void {
-    this.flows.delete(flowId);
-  }
-
-  close(): void {
-    this.flows.clear();
-  }
-
-  private async acceptHello(
-    role: PeerRelayDatagramRole,
-    descriptor: PeerRelayDescriptor,
-    address: RelayPeerDatagramAddress,
-    now: number,
-  ): Promise<"rejected" | "waiting" | "ready"> {
-    if (descriptor.transport !== "udp" || descriptor.expiresAt <= now) return "rejected";
-    const targetHostPublicKey = this.resolveTargetHostPublicKey(descriptor.targetHostId);
-    if (!targetHostPublicKey || !(await verifyPeerRelayDescriptor(descriptor, targetHostPublicKey, now))) {
-      return "rejected";
-    }
-
-    let flow = this.flows.get(descriptor.bindingToken);
-    if (flow) {
-      if (flow.descriptor.signature !== descriptor.signature) return "rejected";
-      const previous = flow.endpoints[role];
-      if (previous && !sameAddress(previous, address)) return "rejected";
-    } else {
-      if (this.flows.size >= this.maxFlows) return "rejected";
-      if (!this.admissions.admit(descriptor, now)) return "rejected";
-      flow = {
-        descriptor,
-        endpoints: {},
-        forwarder: new PeerRelayPacketForwarder(),
-        nextOutgoingSequence: { source: 0, target: 0 },
-        active: false,
-        lastSeen: now,
-      };
-      this.flows.set(descriptor.bindingToken, flow);
-    }
-
-    if (!flow) return "rejected";
-    const currentFlow = flow;
-    currentFlow.endpoints[role] = address;
-    currentFlow.lastSeen = now;
-    const otherRole = oppositeRole(role);
-    if (!currentFlow.endpoints[otherRole]) {
-      this.sendAck(role, descriptor.bindingToken, address, false);
+    if (msg.kind === "hello") {
+      const d = msg.descriptor;
+      if (
+        d.transport !== "udp" ||
+        d.peerRelayPublicKey !== this.publicKey ||
+        d.expiresAt <= now ||
+        d.expiresAt - now > 120_000 ||
+        d.sourceDeviceKey === d.targetHostPublicKey ||
+        !this.trusted(d) ||
+        this.retired.has(id)
+      )
+        return "rejected";
+      if (!flow) {
+        if (this.verifying >= 64 || this.flows.size >= this.maxFlows) return "rejected";
+        this.verifying++;
+        try {
+          if (!(await verifyPeerRelayDescriptor(d, d.targetHostPublicKey, now))) return "rejected";
+        } finally {
+          this.verifying--;
+        }
+        if (this.closed || !this.trusted(d) || this.retired.has(id) || d.expiresAt <= (at ?? Date.now()))
+          return "rejected";
+        flow = this.flows.get(id);
+        if (!flow) {
+          if (!this.hasCapacity(d)) return "rejected";
+          flow = { descriptor: d, lastSeen: now };
+          this.flows.set(id, flow);
+        }
+      }
+      if (flow.descriptor.signature !== d.signature) return "rejected";
+      const bound = flow[role];
+      if (bound) {
+        if (!sameAddress(bound.address, address)) return "rejected";
+        const ready = !!(flow.source && flow.target);
+        this.options.send(encodePeerRelayDatagramAck(role, id, ready), address);
+        return ready ? "ready" : "waiting";
+      }
+      const challenge = this.challenge(d, role, address);
+      const signature = sign(null, peerRelayChallengePayload(d, role, challenge), this.identity.privateKey);
+      this.options.send(encodePeerRelayDatagramChallenge(role, id, challenge, signature), address);
       return "waiting";
     }
-    if (!currentFlow.active) {
-      if (!this.admissions.consume(admissionBinding(descriptor), now)) {
-        this.closeFlow(descriptor.bindingToken);
+    if (!flow || !this.trusted(flow.descriptor)) return "rejected";
+    const other = flow[role === "source" ? "target" : "source"];
+    if (other && sameAddress(other.address, address)) return "rejected";
+    const d = flow.descriptor;
+    const raw = role === "source" ? d.sourceDeviceKey : d.targetHostPublicKey;
+    const key = createPublicKey({
+      key: Buffer.from(wrapEd25519Spki(Buffer.from(raw, "base64url"))),
+      format: "der",
+      type: "spki",
+    });
+    if (msg.kind === "close") {
+      const from = flow[role];
+      if (
+        !from ||
+        !sameAddress(from.address, address) ||
+        !verify(null, peerRelayClosePayload(d, role), key, msg.signature)
+      )
         return "rejected";
-      }
-      if (!currentFlow.forwarder.open(descriptor.bindingToken, descriptor, now)) {
-        this.closeFlow(descriptor.bindingToken);
-        return "rejected";
-      }
-      // The forwarder's source sink receives packets travelling target -> source,
-      // while its target sink receives packets travelling source -> target.
-      currentFlow.forwarder.attach(descriptor.bindingToken, "source", (packet) =>
-        this.forward(currentFlow, "target", packet.payload),
-      );
-      currentFlow.forwarder.attach(descriptor.bindingToken, "target", (packet) =>
-        this.forward(currentFlow, "source", packet.payload),
-      );
-      currentFlow.active = true;
+      this.closeFlow(id);
+      if (other)
+        this.options.send(
+          encodePeerRelayDatagramClose(role === "source" ? "target" : "source", id, msg.signature),
+          other.address,
+        );
+      return "closed";
     }
-    const sourceEndpoint = currentFlow.endpoints.source;
-    const targetEndpoint = currentFlow.endpoints.target;
-    if (!sourceEndpoint || !targetEndpoint) {
-      this.closeFlow(descriptor.bindingToken);
+    if (flow[role]) return "rejected";
+    if (!verify(null, peerRelayBindPayload(d, role, this.challenge(d, role, address)), key, msg.signature))
       return "rejected";
+    flow[role] = { address, received: new PeerRelaySequenceWindow() };
+    flow.lastSeen = now;
+    if (!flow.source || !flow.target) {
+      this.options.send(encodePeerRelayDatagramAck(role, id, false), address);
+      return "waiting";
     }
-    this.sendAck("source", descriptor.bindingToken, sourceEndpoint, true);
-    this.sendAck("target", descriptor.bindingToken, targetEndpoint, true);
+    this.options.send(encodePeerRelayDatagramAck("source", id, true), flow.source.address);
+    this.options.send(encodePeerRelayDatagramAck("target", id, true), flow.target.address);
     return "ready";
   }
 
-  private forward(flow: Flow, from: PeerRelayDatagramRole, payload: Uint8Array<ArrayBuffer>): void {
-    const to = oppositeRole(from);
-    const address = flow.endpoints[to];
-    if (!address) {
-      this.closeFlow(flow.descriptor.bindingToken);
-      return;
+  private hasCapacity(d: PeerRelayDescriptor) {
+    if (this.flows.size >= this.maxFlows || this.flows.size + this.retired.size >= 4 * this.maxFlows) return false;
+    let host = 0;
+    let device = 0;
+    for (const { descriptor } of this.flows.values()) {
+      if (descriptor.targetHostPublicKey !== d.targetHostPublicKey) continue;
+      if (++host >= 32) return false;
+      if ((descriptor.grantId === d.grantId || descriptor.sourceDeviceKey === d.sourceDeviceKey) && ++device >= 4)
+        return false;
     }
-    const sequence = flow.nextOutgoingSequence[to] ?? 0;
-    flow.nextOutgoingSequence[to] = sequence + 1;
-    try {
-      this.send(encodePeerRelayDatagramData(to, flow.descriptor.bindingToken, sequence, payload), address);
-    } catch {
-      this.closeFlow(flow.descriptor.bindingToken);
-    }
+    return true;
   }
 
-  private sendAck(
-    role: PeerRelayDatagramRole,
-    flowId: string,
-    address: RelayPeerDatagramAddress,
-    ready: boolean,
-  ): void {
-    try {
-      this.send(encodePeerRelayDatagramAck(role, flowId, ready), address);
-    } catch {
-      this.closeFlow(flowId);
+  sweep(now = Date.now()): void {
+    this.nextSweep = now + 1000;
+    for (const [id, flow] of this.flows) {
+      if (this.expired(flow, now) || !this.trusted(flow.descriptor)) this.closeFlow(id);
     }
+    for (const [id, until] of this.retired) if (until <= now) this.retired.delete(id);
+  }
+
+  closeFlow(id: string): void {
+    const flow = this.flows.get(id);
+    if (!flow) return;
+    this.flows.delete(id);
+    this.retired.set(id, flow.descriptor.expiresAt);
+  }
+
+  close(): void {
+    this.closed = true;
+    this.flows.clear();
+    this.retired.clear();
   }
 }

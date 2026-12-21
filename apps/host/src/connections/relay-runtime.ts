@@ -13,6 +13,7 @@ import {
 import type { DaemonMediaRelayStatusNotify } from "../computer/ipc-client.ts";
 import type { HostInstance } from "../host.ts";
 import { createDirectSessions, type RelayPeer } from "./direct.ts";
+import { configuredPeerUdpEndpoint } from "./peer-udp.ts";
 import { loadOrCreateRelayKey } from "./relay-key.ts";
 
 export function isRustRelayMuxEnabled(host: HostInstance, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -132,7 +133,7 @@ export async function startConfiguredRelay(
     accessToken,
   });
   if (route.kind !== "relay") throw new Error("Expected a Relay route");
-  const peerRelayUdpEndpoint = env.RAMULUS_RELAY_PEER_UDP_ENDPOINT?.trim() || undefined;
+  const peerRelayUdpEndpoint = configuredPeerUdpEndpoint(env.RAMULUS_RELAY_PEER_UDP_ENDPOINT);
   const additionalRoutes = additionalRelayUrls.map((origin) => {
     const extra = HostRoute.parse({
       kind: "relay",
@@ -157,11 +158,14 @@ export async function startConfiguredRelay(
   const listHooks = () => host.companion.listPublicHooks?.() ?? [];
   let lastNotifiedConnected: boolean | null = null;
   let lastNotifiedEdge: string | null = null;
-  const direct = createDirectSessions(host, privateKey, fetch, noiseIk, {
+  const direct = createDirectSessions(
+    host,
     privateKey,
-    publicKey: route.hostPublicKey,
-    ...(peerRelayUdpEndpoint ? { udpEndpoint: peerRelayUdpEndpoint } : {}),
-  });
+    fetch,
+    noiseIk,
+    peerRelayUdpEndpoint,
+    env.RAMULUS_RELAY_PEER_WEBRTC === "1",
+  );
   // Canary Rust RelayMux (`RAMULUS_RUST_RELAY_MUX=1`): offloads Noise XX + 9-byte RelayMux
   // + 4-tier pre-encryption priority scheduling + zero-UDS-copy media streaming into `ramulus-computer`,
   // while routing loopback traffic through an ephemeral `relayApp`-backed HTTP bridge so Relay auth,
@@ -378,6 +382,7 @@ export async function startConfiguredRelay(
     registrationToken,
     privateKey,
     fetch: direct.fetch,
+    allowSmallUploadCredits: () => host.remoteAccess?.isFreeRelayTier?.() === false,
     publicHooks: listHooks(),
     getEntitlementsJwt: () => host.cloudAccount?.getEntitlementsJwt() ?? null,
     onStateChange: (snapshot) => {
@@ -447,7 +452,10 @@ export async function startConfiguredRelay(
       hostId: host.hostId,
       registrationToken,
       privateKey,
-      fetch: direct.fetch,
+      // The configured UDP endpoint belongs to the primary registration.
+      // A second region has its own process identity and ICE table.
+      fetch: (request, peerKey) => direct.fetch(request, peerKey),
+      allowSmallUploadCredits: () => host.remoteAccess?.isFreeRelayTier?.() === false,
       publicHooks: [],
       getEntitlementsJwt: () => host.cloudAccount?.getEntitlementsJwt() ?? null,
       onStateChange: (snapshot) => {

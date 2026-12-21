@@ -35,4 +35,13 @@ export async function verifyPeerRelayDescriptor(
   }
 }
 
+export async function verifyPeerRelaySignature(publicKey: string, payload: Uint8Array, signature: Uint8Array) {
+  try {
+    const key = publicKeyFromRaw(decodeBase64Url(publicKey, 32));
+    return key.type === "Ed25519" && (await key.verify(payload, signature));
+  } catch {
+    return false;
+  }
+}
+
 export { encodeBase64Url as encodePeerRelayBase64Url };

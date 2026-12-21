@@ -21,6 +21,8 @@ export interface ReadSseOptions {
   readTimeoutMs?: number;
   /** Invoked when an SSE comment line (e.g. `: ping` or `: connected`) is received. */
   onHeartbeat?: () => void;
+  /** Raw comment including the leading colon. Never advances the event cursor. */
+  onComment?: (line: string) => void;
 }
 
 /** Parses an SSE byte stream. Yields one message per blank-line-terminated block. */
@@ -113,6 +115,7 @@ export async function* readSse(
           data = [];
         } else if (line.charCodeAt(0) === 58 /* ':' */) {
           options?.onHeartbeat?.();
+          options?.onComment?.(line);
         } else {
           const colon = line.indexOf(":");
           const field = colon === -1 ? line : line.slice(0, colon);

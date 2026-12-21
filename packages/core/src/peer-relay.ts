@@ -186,13 +186,25 @@ export interface PeerRelayDatagramData {
   payload: Uint8Array<ArrayBuffer>;
 }
 
-export type PeerRelayDatagram = PeerRelayDatagramHello | PeerRelayDatagramAck | PeerRelayDatagramData;
+export type PeerRelayDatagram =
+  | PeerRelayDatagramHello
+  | PeerRelayDatagramAck
+  | PeerRelayDatagramData
+  | {
+      kind: "challenge";
+      role: PeerRelayEndpoint;
+      flowId: string;
+      challenge: Uint8Array<ArrayBuffer>;
+      signature: Uint8Array<ArrayBuffer>;
+    }
+  | { kind: "close"; role: PeerRelayEndpoint; flowId: string; signature: Uint8Array<ArrayBuffer> }
+  | { kind: "answer"; role: PeerRelayEndpoint; flowId: string; signature: Uint8Array<ArrayBuffer> };
 
 const PEER_RELAY_DATAGRAM_MAGIC = new Uint8Array([0x52, 0x50, 0x44, 0x31]); // RPD1
 const PEER_RELAY_DATAGRAM_VERSION = 1;
 const PEER_RELAY_DATAGRAM_HEADER_BYTES = 17;
 const PEER_RELAY_DATAGRAM_MAX_BYTES = 65_507;
-const PEER_RELAY_DATAGRAM_KIND = { hello: 1, ack: 2, data: 3 } as const;
+const PEER_RELAY_DATAGRAM_KIND = { hello: 1, ack: 2, data: 3, challenge: 4, answer: 5, close: 6 } as const;
 
 function peerRelayDatagramRoleByte(role: PeerRelayDatagramRole): number {
   return role === "source" ? 1 : 2;
@@ -245,6 +257,72 @@ export function encodePeerRelayDatagramHello(
   );
 }
 
+export function peerRelayChallengePayload(
+  descriptor: PeerRelayDescriptor,
+  role: PeerRelayEndpoint,
+  challenge: Uint8Array,
+) {
+  return new TextEncoder().encode(
+    JSON.stringify(["ramulus-peer-relay-challenge-v1", descriptor.signature, role, [...challenge]]),
+  );
+}
+
+export function encodePeerRelayDatagramChallenge(
+  role: PeerRelayEndpoint,
+  flowId: string,
+  challenge: Uint8Array,
+  signature: Uint8Array,
+) {
+  if (challenge.byteLength !== 32 || signature.byteLength !== 64) throw new RangeError("Invalid Peer Relay challenge");
+  const payload = new Uint8Array(96);
+  payload.set(challenge);
+  payload.set(signature, 32);
+  return encodePeerRelayDatagram(PEER_RELAY_DATAGRAM_KIND.challenge, role, flowId, 0, payload);
+}
+
+export function encodePeerRelayDatagramAnswer(role: PeerRelayEndpoint, flowId: string, signature: Uint8Array) {
+  if (signature.byteLength !== 64) throw new RangeError("Invalid Peer Relay answer");
+  return encodePeerRelayDatagram(PEER_RELAY_DATAGRAM_KIND.answer, role, flowId, 0, signature);
+}
+
+export function peerRelayClosePayload(descriptor: PeerRelayDescriptor, sender: PeerRelayEndpoint) {
+  return new TextEncoder().encode(JSON.stringify(["ramulus-peer-relay-close-v1", descriptor.signature, sender]));
+}
+
+export function encodePeerRelayDatagramClose(role: PeerRelayEndpoint, flowId: string, signature: Uint8Array) {
+  if (signature.byteLength !== 64) throw new RangeError("Invalid Peer Relay close signature");
+  return encodePeerRelayDatagram(PEER_RELAY_DATAGRAM_KIND.close, role, flowId, 0, signature);
+}
+
+export function peerRelayBindPayload(descriptor: PeerRelayDescriptor, role: PeerRelayEndpoint, challenge: Uint8Array) {
+  return new TextEncoder().encode(
+    JSON.stringify(["ramulus-peer-relay-bind-v1", descriptor.signature, role, [...challenge]]),
+  );
+}
+
+/** Datagram delivery is unordered. Reject duplicates within a fixed-size sequence window.
+ * A sender must open another flow before its uint32 sequence would wrap. */
+export class PeerRelaySequenceWindow {
+  private highest = -1;
+  private readonly seen = new Float64Array(256);
+
+  accept(sequence: number): boolean {
+    if (
+      !Number.isInteger(sequence) ||
+      sequence < 0 ||
+      sequence > 0xffff_ffff ||
+      sequence <= this.highest - this.seen.length
+    )
+      return false;
+    const slot = sequence % this.seen.length;
+    // Store an offset of one to distinguish sequence zero from an unused slot.
+    if (this.seen[slot] === sequence + 1) return false;
+    this.seen[slot] = sequence + 1;
+    this.highest = Math.max(this.highest, sequence);
+    return true;
+  }
+}
+
 export function encodePeerRelayDatagramAck(
   role: PeerRelayDatagramRole,
   flowId: string,
@@ -294,7 +372,16 @@ export function decodePeerRelayDatagram(bytes: Uint8Array): PeerRelayDatagram | 
     return null;
   }
   const sequence = view.getUint32(9, false);
-  const payload = bytes.slice(payloadOffset) as Uint8Array<ArrayBuffer>;
+  const payload = new Uint8Array(bytes.subarray(payloadOffset));
+  if (kind === PEER_RELAY_DATAGRAM_KIND.challenge && sequence === 0 && payloadBytes === 96) {
+    return { kind: "challenge", role, flowId, challenge: payload.subarray(0, 32), signature: payload.subarray(32) };
+  }
+  if (kind === PEER_RELAY_DATAGRAM_KIND.close && sequence === 0 && payloadBytes === 64) {
+    return { kind: "close", role, flowId, signature: payload };
+  }
+  if (kind === PEER_RELAY_DATAGRAM_KIND.answer && sequence === 0 && payloadBytes === 64) {
+    return { kind: "answer", role, flowId, signature: payload };
+  }
   if (kind === PEER_RELAY_DATAGRAM_KIND.hello) {
     if (sequence !== 0) return null;
     try {

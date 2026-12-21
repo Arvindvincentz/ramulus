@@ -42,10 +42,22 @@ import type {
   SchedulingCandidate,
   SchedulingRecommendation,
 } from "@ramulus/core";
-import { closeRelayFetch, createRelayFetch, generateRelayKey, relayPublicKey } from "@ramulus/relay-transport";
+import {
+  closeRelayFetch,
+  createRelayFetch,
+  generateRelayKey,
+  getRelayFetchTelemetry,
+  getRelayResponseTime,
+  pingRelayHost,
+  probeRelayFetch,
+  relayPublicKey,
+  suspendRelayFetch,
+  waitForRelayFetchIdle,
+} from "@ramulus/relay-transport";
 import type { Executors } from "../application/agents/executors.ts";
 import { CommandError } from "../application/command-error.ts";
 import type { CommandStore } from "../application/ports.ts";
+import { configuredPeerUdpEndpoint, createNativeDirectRtc, dialPeerUdp } from "./peer-udp.ts";
 
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
@@ -89,6 +101,36 @@ interface ActivePeerRuntime {
   status: PeerHostSummary["connection"];
 }
 
+/** Preserve the last applied cursor while replacing just the event stream.
+ * An ordinary disconnect still goes through the manager's snapshot recovery. */
+export async function* observePeerEvents(
+  connection: ActivePeerRuntime["connection"],
+  since: number,
+  signal: AbortSignal,
+  options: ObserveOptions,
+) {
+  while (!signal.aborted) {
+    const path = new AbortController();
+    const unsubscribe = connection.subscribe((handoff) => {
+      if (handoff) path.abort();
+    });
+    try {
+      const lifetime = AbortSignal.any([path.signal, signal]);
+      for await (const event of connection.client.observe(since, lifetime, undefined, options)) {
+        if (lifetime.aborted) break;
+        yield event;
+        if ("seq" in event && typeof event.seq === "number") since = Math.max(since, event.seq);
+      }
+      if (!path.signal.aborted) return;
+    } catch (err) {
+      if (!path.signal.aborted) throw err;
+    } finally {
+      unsubscribe();
+      path.abort();
+    }
+  }
+}
+
 function grantAllowsDispatch(grant: DeviceGrant): boolean {
   return grant.capabilities.includes("dispatch");
 }
@@ -130,6 +172,7 @@ export interface PeerHostManagerOptions {
   now?: () => number;
   capacityRefreshMs?: number;
   routeFetch?: RouteFetch;
+  traversal?: { endpoint?: string | undefined; policy: () => AbortSignal };
 }
 
 async function loadOrCreatePeerRelayKey(peersDir: string): Promise<string> {
@@ -160,7 +203,10 @@ async function loadOrCreatePeerRelayKey(peersDir: string): Promise<string> {
   return privateKey;
 }
 
-function createMemoizedPeerRouteFetch(peersDir: string): RouteFetch {
+export function createMemoizedPeerRouteFetch(
+  peersDir: string,
+  traversal?: PeerHostManagerOptions["traversal"],
+): RouteFetch {
   let keyPromise: Promise<string> | null = null;
   const getPrivateKey = () => {
     keyPromise ??= loadOrCreatePeerRelayKey(peersDir).catch((err) => {
@@ -170,9 +216,12 @@ function createMemoizedPeerRouteFetch(peersDir: string): RouteFetch {
     return keyPromise;
   };
   const directFetch = globalThis.fetch.bind(globalThis);
-  const relayFetches = new Map<string, { adapter: typeof fetch; getInner: () => Promise<typeof fetch> | null }>();
+  const relayFetches = new Map<
+    string,
+    { adapter: typeof fetch; getInner: () => Promise<typeof fetch> | null; current: () => typeof fetch | undefined }
+  >();
 
-  return (route, hostId) => {
+  const fetchRoute: RouteFetch = (route, hostId) => {
     if (route.kind !== "relay") return directFetch;
     const cacheKey = `${hostId}\0${route.origin}\0${route.hostPublicKey}\0${route.accessToken}`;
     const cached = relayFetches.get(cacheKey);
@@ -182,6 +231,7 @@ function createMemoizedPeerRouteFetch(peersDir: string): RouteFetch {
       return cached.adapter;
     }
     let resolved: Promise<typeof fetch> | null = null;
+    let current: typeof fetch | undefined;
     const adapter: typeof fetch = async (input, init) => {
       resolved ??= getPrivateKey()
         .then((privateKey) =>
@@ -197,10 +247,10 @@ function createMemoizedPeerRouteFetch(peersDir: string): RouteFetch {
           resolved = null;
           throw err;
         });
-      const fn = await resolved;
-      return fn(input, init);
+      current = await resolved;
+      return current(input, init);
     };
-    relayFetches.set(cacheKey, { adapter, getInner: () => resolved });
+    relayFetches.set(cacheKey, { adapter, getInner: () => resolved, current: () => current });
     if (relayFetches.size > MAX_MEMOIZED_RELAY_FETCHES) {
       const oldest = relayFetches.keys().next().value;
       if (oldest !== undefined) {
@@ -212,6 +262,50 @@ function createMemoizedPeerRouteFetch(peersDir: string): RouteFetch {
     }
     return adapter;
   };
+  fetchRoute.relayResponseTime = getRelayResponseTime;
+  fetchRoute.relaySession = (route, hostId) => {
+    const send = relayFetches
+      .get(`${hostId}\0${route.origin}\0${route.hostPublicKey}\0${route.accessToken}`)
+      ?.current();
+    if (!send) return;
+    return {
+      connected: () => getRelayFetchTelemetry(send)?.connected === true,
+      pacingLegacyDownloads: () => getRelayFetchTelemetry(send)?.pacingLegacyDownloads === true,
+      probe: (ms) => probeRelayFetch(send, ms),
+      ping: (ms) => pingRelayHost(send, ms),
+      idle: () => waitForRelayFetchIdle(send),
+      suspend: (ms) => suspendRelayFetch(send, ms),
+    };
+  };
+  if (traversal) {
+    fetchRoute.nativeDirect = {
+      policy: traversal.policy,
+      create(route, hostId) {
+        traversal.policy().throwIfAborted();
+        const send = relayFetches
+          .get(`${hostId}\0${route.origin}\0${route.hostPublicKey}\0${route.accessToken}`)
+          ?.current();
+        if (!send) throw new Error("Missing authenticated Relay adapter");
+        return createNativeDirectRtc(send);
+      },
+    };
+  }
+  const endpoint = configuredPeerUdpEndpoint(traversal?.endpoint);
+  if (endpoint && traversal) {
+    fetchRoute.peerRelay = {
+      endpoint,
+      async open(route, input) {
+        const policy = traversal.policy();
+        const signal = AbortSignal.any([policy, input.signal]);
+        signal.throwIfAborted();
+        const cacheKey = `${input.hostId}\0${route.origin}\0${route.hostPublicKey}\0${route.accessToken}`;
+        const inner = relayFetches.get(cacheKey)?.getInner();
+        if (!inner || input.endpoint !== endpoint) throw new Error("Missing active Relay adapter");
+        return dialPeerUdp({ ...input, signal }, await inner, await getPrivateKey());
+      },
+    };
+  }
+  return fetchRoute;
 }
 
 export class PeerHostManager {
@@ -261,7 +355,7 @@ export class PeerHostManager {
       this.onRemoteCompanionCatalogChanged = options.onRemoteCompanionCatalogChanged;
     this.now = options.now ?? Date.now;
     this.capacityRefreshMs = Math.max(50, options.capacityRefreshMs ?? DEFAULT_CAPACITY_REFRESH_MS);
-    this.routeFetch = options.routeFetch ?? createMemoizedPeerRouteFetch(this.peersDir);
+    this.routeFetch = options.routeFetch ?? createMemoizedPeerRouteFetch(this.peersDir, options.traversal);
   }
 
   /** Restores saved Peer bindings from `<dataDir>/peers/` (0o600 credentials stay outside SQLite snapshots). */
@@ -399,6 +493,7 @@ export class PeerHostManager {
 
   private startObservingPeer(peer: ActivePeerRuntime): void {
     peer.abort?.abort();
+    peer.connection.start();
     const controller = new AbortController();
     peer.abort = controller;
     const { signal } = controller;
@@ -473,7 +568,7 @@ export class PeerHostManager {
             focus: [],
             profile: "constrained",
           };
-          for await (const ev of peer.connection.client.observe(snap.seq, signal, undefined, observeOpts)) {
+          for await (const ev of observePeerEvents(peer.connection, snap.seq, signal, observeOpts)) {
             if (signal.aborted) return;
             if (ev.type === "agent.upserted") {
               this.onRemoteAssignmentEvent?.(peer.binding.hostId, ev.agent.id, ev.agent.state, ev.agent.attention);
@@ -596,6 +691,24 @@ export class PeerHostManager {
     return this.mountPeer(stored, true);
   }
 
+  hasAutomaticRelayPeer() {
+    for (const peer of this.peers.values()) {
+      if (peer.enabled && peer.binding.mode === "auto" && peer.connection.path() === "relay") return true;
+    }
+    return false;
+  }
+  notifyNetworkChange() {
+    for (const peer of this.peers.values()) {
+      if (peer.enabled) peer.connection.notifyNetworkChange();
+    }
+  }
+
+  setNatTraversal(enabled: boolean) {
+    for (const peer of this.peers.values()) {
+      peer.connection.setNatTraversal(enabled && peer.binding.allowNatTraversal !== false);
+    }
+  }
+
   setEnabled(hostId: string, enabled: boolean): PeerHostSummary {
     if (this.paired.has(hostId)) {
       throw new CommandError("invalid", "Change this Host's connection in the paired Hosts settings");
@@ -611,6 +724,7 @@ export class PeerHostManager {
       this.startObservingPeer(peer);
     } else {
       peer.abort?.abort();
+      peer.connection.stop();
       peer.status = "disabled";
     }
     return this.persistSummary(peer);

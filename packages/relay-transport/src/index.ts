@@ -12,12 +12,19 @@ export type {
 export {
   decodePeerRelayDatagram,
   encodePeerRelayDatagramAck,
+  encodePeerRelayDatagramAnswer,
+  encodePeerRelayDatagramChallenge,
+  encodePeerRelayDatagramClose,
   encodePeerRelayDatagramData,
   encodePeerRelayDatagramHello,
   PeerRelayAdmissionTable,
   PeerRelayDescriptor,
   PeerRelayPacketForwarder,
+  PeerRelaySequenceWindow,
   PeerRelayTransport,
+  peerRelayBindPayload,
+  peerRelayChallengePayload,
+  peerRelayClosePayload,
   peerRelayDescriptorPayload,
 } from "@ramulus/core";
 export type {
@@ -91,13 +98,18 @@ export {
   setRelayNoiseIkKey,
   startRelayHost,
   suspendRelayFetch,
+  waitForDirectMuxIdle,
+  waitForRelayFetchIdle,
 } from "./relay.ts";
 export type {
+  PeerIcePair,
+  PeerIceRegistration,
   RelayCtrlHookDeliverMessage,
   RelayCtrlHookResultMessage,
   RelayCtrlHookSyncMessage,
   RelayCtrlHostToRelayMessage,
   RelayCtrlMessage,
+  RelayCtrlPeerIce,
   RelayCtrlRelayToHostMessage,
   RelayCtrlSessionCloseMessage,
   RelayCtrlSessionMetaMessage,

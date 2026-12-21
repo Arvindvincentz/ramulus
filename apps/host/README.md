@@ -2,13 +2,31 @@
 
 [简体中文](README.zh-CN.md)
 
+On authenticated, unmetered Relay sessions with traversal enabled, a suffix GET for an eligible attachment or workspace preview can request `Want-Repr-Digest: sha-256=10`. The Host returns the complete file's [RFC 9530 representation digest](https://www.rfc-editor.org/rfc/rfc9530#section-3). Attachments use their stored hash. Workspace previews read the authorized file handle in 64 KiB chunks on demand and recheck its metadata and the grant before sending the response. Ordinary reads incur no extra file scan.
+
+A Node Host can advertise smaller upload credit batches in its authenticated WebSocket identity reply. For each file stream that requests them, the Host samples Relay metering when opening the request body. Metered links, unavailable policy and older clients retain ordinary credits. File size limits, authorization, revocation and storage validation still apply.
+
+In automatic mode an enabled Node Peer Host can also initiate a direct WebRTC application channel after authenticating over Relay. The same **Allow direct connections through NAT** setting controls incoming and outgoing discovery. The per-binding preference and destination must also allow it. No UDP Relay listener is required for Direct. Disabling traversal tears down the data channels and keeps WebSocket available. Ordinary Direct uses the configured STUN list, which can disclose public addresses to the STUN services and paired peer.
+
+The Host notifies enabled peer connections on wake or an interface address change. At each sample it schedules the next check in 3 seconds if any automatic peer uses a Relay route or the Host has eligible path hint subscribers, otherwise in 15 seconds. A failed interface lookup preserves the previous sample. The SDK coalesces notifications and keeps healthy channels and submitted writes in place.
+
+When traversal is enabled, the destination Host can also signal a wake or interface change via a droppable SSE comment to paired Relay fallback streams requesting `pathHints=1`. The Host emits at most one hint per five seconds. It sends no address and stores no event. Closing the stream or revoking the grant removes the subscription.
+
+For automatic peer connections, the native adapter reports active receiver pacing on a legacy WebSocket download to the client scheduler. This checks only an already open connection and sends no probe.
+
+For the self-hosted Node Peer Relay pilot, set `RAMULUS_RELAY_PEER_UDP_ENDPOINT=udp://relay.example.org:4319` on both Hosts. The destination accepts `POST /api/host/session/peer-relay` only from a live paired Noise session with traversal enabled and the configured endpoint. It uses the UDP key from that Relay’s control socket. Authorization and metering remain on the Relay path. A grant change or disabling traversal closes the path. See the [Relay setup](../relay/README.md#endpoints).
+
+For browser Peer Relay, enable `RAMULUS_RELAY_PEER_WEBRTC=1` on the destination Node Host and the same Relay. Use a numeric IPv4 UDP endpoint. Only the paired WebSocket can negotiate the dedicated Noise channel. The Host registers its temporary ICE credentials and the browser’s with that Relay. It filters remote candidates to the configured endpoint. Direct DTLS binding waits for the data channel to open and advertises a 64 KiB receive limit.
+
+The primary Relay and `RAMULUS_RELAY_ADDITIONAL_URLS` can serve the same Host. The current configuration uses a shared credential pair across those registrations, so use only endpoints under the same administrative trust. Only the primary advertises the configured UDP and browser ICE endpoint. Peer connections compare verified regional routes while enabled. Disabling a peer stops discovery.
+
 Browser publishes droppable `browser-cursor` SSE frames to viewers with read access to the session's workspace. Only successful Agent actions with a known point produce frames. The Host excludes selectors, keys and form values. Computer sends cursor presentation separately from input over the native control socket and retires it on loss of control.
 
 For [native questions](../../docs/en/architecture/native-capabilities.md#questions), the Host validates each answer and masks secret fields in conversation history. A non-blocking prompt raises a notification while the Agent keeps its running state. A message reply steers the active turn or enters the interactive scheduler after completion. Late admission, the question update and the original answer receipt commit together.
 
 The Host checks `skipPolicy` before consuming a request. Skipping a message closes only that item and its notification in the original session. It never steers or schedules work. A partial message reply quotes only the answered questions. Native RPC skips go through the same single-use relay as answers. The Host rejects a skip once delivery is in progress.
 
-The local operator can turn off **Allow direct connections through NAT** in Remote access. It defaults to on, including for existing settings without a saved choice. Only paired devices on an authenticated Relay session can request a WebRTC application channel. Candidate exchange uses Cloudflare STUN and can reveal IP addresses to the peer. The Host pins the signaling peer’s Noise key and checks the original device grant on each request. Turning the setting off, changing a grant or rotating a token closes the affected channels. This setting leaves Computer video and managed TURN permissions unchanged.
+The local operator can turn off **Allow direct connections through NAT** in Remote access. It defaults to on, including for existing settings without a saved choice. Only paired devices on an authenticated Relay session can request a WebRTC application channel. Candidate exchange uses the shared STUN list and can reveal IP addresses to the peer. The Host pins the signaling peer’s Noise key and checks the original device grant on each request. Turning the setting off, changing a grant or rotating a token closes the affected channels. This setting leaves Computer video and managed TURN permissions unchanged.
 
 A paired device can combine its first snapshot or event subscription with Relay identity verification. The Host requires an authenticated Relay Noise peer, the matching Host ID and data epoch and a live device credential. The original read handlers enforce scope, validators and cursor recovery. Writes remain separate.
 

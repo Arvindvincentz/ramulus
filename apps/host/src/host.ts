@@ -901,6 +901,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     isProRelayEntitled: () => cloudAccountRef?.isProRelayEntitled() ?? false,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
     ...(options.remoteAccess ?? {}),
+    onNatTraversalChanged: (enabled) => peers.setNatTraversal(enabled),
+    onPeerNetworkChange: () => peers.notifyNetworkChange(),
     onRoutesChanged: (routes) => {
       dynamicDirectRoutes = [...routes];
       cloudAccountRef?.notifyRoutesChanged();
@@ -1781,6 +1783,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   });
   let orchestrationRef: OrchestrationService | null = null;
   const peers = new PeerHostManager({
+    traversal: { endpoint: env.RAMULUS_RELAY_PEER_UDP_ENDPOINT, policy: () => remoteAccess.natTraversalSignal },
     repo,
     executors,
     hostId,

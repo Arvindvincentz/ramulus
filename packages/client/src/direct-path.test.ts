@@ -107,83 +107,87 @@ describe("automatic direct path", () => {
     expect(iceBodies[1]?.receivedCandidates).toEqual(["candidate:2 1 udp 1 203.0.113.5 41000 typ srflx"]);
   });
 
-  it("retries a late ICE candidate after a transient signaling failure", async () => {
-    vi.useFakeTimers();
-    vi.spyOn(Math, "random").mockReturnValue(0);
-    const dc = Object.assign(new EventTarget(), { readyState: "open" });
-    let peer!: EventTarget & { iceGatheringState: string };
-    const addIceCandidateSpy = vi.fn(async () => {});
-    vi.stubGlobal(
-      "RTCPeerConnection",
-      class extends EventTarget {
-        iceGatheringState = "gathering";
-        iceConnectionState = "new";
-        localDescription = { type: "offer", sdp };
-        constructor() {
-          super();
-          peer = this as EventTarget & { iceGatheringState: string };
-        }
-        createOffer = () => this.localDescription;
-        setLocalDescription = vi.fn(async () => {});
-        setRemoteDescription = vi.fn(async () => {});
-        addIceCandidate = addIceCandidateSpy;
-        createDataChannel = () => dc;
-        close = vi.fn();
-      },
-    );
+  it.each([false, true])(
+    "retries a late ICE candidate after a transient failure with remote end %s",
+    async (remoteEnd) => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const dc = Object.assign(new EventTarget(), { readyState: "open" });
+      let peer!: EventTarget & { iceGatheringState: string };
+      const addIceCandidateSpy = vi.fn(async () => {});
+      vi.stubGlobal(
+        "RTCPeerConnection",
+        class extends EventTarget {
+          iceGatheringState = "gathering";
+          iceConnectionState = "new";
+          localDescription = { type: "offer", sdp };
+          constructor() {
+            super();
+            peer = this as EventTarget & { iceGatheringState: string };
+          }
+          createOffer = () => this.localDescription;
+          setLocalDescription = vi.fn(async () => {});
+          setRemoteDescription = vi.fn(async () => {});
+          addIceCandidate = addIceCandidateSpy;
+          createDataChannel = () => dc;
+          close = vi.fn();
+        },
+      );
 
-    const late = "candidate:9 1 udp 1 203.0.113.9 41009 typ srflx";
-    const iceBodies: Array<{ candidates: string[]; endOfCandidates?: boolean }> = [];
-    let failedCandidateBatch = false;
-    const relay = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const pathname = new URL(String(input)).pathname;
-      if (pathname === HostAccessRoutes.directOffer) {
-        return Response.json({ type: "answer", sdp, sessionId: "ds-retry" });
-      }
-      if (pathname === HostAccessRoutes.directIce) {
-        const body = JSON.parse(String(init?.body)) as (typeof iceBodies)[number];
-        iceBodies.push(body);
-        if (body.candidates.includes(late) && !failedCandidateBatch) {
-          failedCandidateBatch = true;
-          return new Response(null, { status: 503 });
+      const late = "candidate:9 1 udp 1 203.0.113.9 41009 typ srflx";
+      const iceBodies: Array<{ candidates: string[]; endOfCandidates?: boolean }> = [];
+      let failedCandidateBatch = false;
+      const relay = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const pathname = new URL(String(input)).pathname;
+        if (pathname === HostAccessRoutes.directOffer) {
+          return Response.json({ type: "answer", sdp, sessionId: "ds-retry" });
         }
-        return Response.json({
-          candidates: [],
-          endOfCandidates: false,
-        });
-      }
-      return Response.json({ type: "answer", sdp });
-    });
-    const path = createDirectPath({
-      relay,
-      verify: vi.fn(async () => 20),
-      changed: vi.fn(),
-      relayLatency: () => 100,
-      confirmFallback: vi.fn(async () => 100),
-      grantId: "grant",
-      instanceId: "instance",
-      origin: "https://host.invalid",
-      headers: {},
-      capabilities: { trickleIce: true },
-    });
-    cleanup.push(path.close);
+        if (pathname === HostAccessRoutes.directIce) {
+          const body = JSON.parse(String(init?.body)) as (typeof iceBodies)[number];
+          iceBodies.push(body);
+          if (body.candidates.includes(late) && !failedCandidateBatch) {
+            failedCandidateBatch = true;
+            return new Response(null, { status: 503 });
+          }
+          return Response.json({
+            candidates: [],
+            endOfCandidates: remoteEnd,
+          });
+        }
+        return Response.json({ type: "answer", sdp });
+      });
+      const path = createDirectPath({
+        relay,
+        verify: vi.fn(async () => 20),
+        changed: vi.fn(),
+        relayLatency: () => 100,
+        confirmFallback: vi.fn(async () => 100),
+        grantId: "grant",
+        instanceId: "instance",
+        origin: "https://host.invalid",
+        headers: {},
+        capabilities: { trickleIce: true },
+      });
+      cleanup.push(path.close);
 
-    path.foreground(true);
-    await vi.advanceTimersByTimeAsync(900);
-    peer.iceGatheringState = "complete";
-    peer.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: { candidate: late } }));
-    await vi.advanceTimersByTimeAsync(2_000);
-    const firstCandidateBatch = iceBodies.findIndex((body) => body.candidates.includes(late));
-    expect(firstCandidateBatch).toBeGreaterThanOrEqual(0);
-    const candidateBatches = iceBodies.filter((body) => body.candidates.includes(late));
-    expect(candidateBatches).toHaveLength(2);
-    expect(candidateBatches[1]?.candidates).toEqual([late]);
-    const retryIndex = iceBodies.findIndex(
-      (body, index) => index > firstCandidateBatch && body.candidates.includes(late),
-    );
-    expect(retryIndex).toBeGreaterThan(firstCandidateBatch);
-    expect(iceBodies.slice(retryIndex + 1).every((body) => !body.endOfCandidates)).toBe(true);
-  });
+      path.foreground(true);
+      await vi.advanceTimersByTimeAsync(900);
+      peer.iceGatheringState = "complete";
+      peer.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: { candidate: late } }));
+      await vi.advanceTimersByTimeAsync(2_000);
+      const firstCandidateBatch = iceBodies.findIndex((body) => body.candidates.includes(late));
+      expect(firstCandidateBatch).toBeGreaterThanOrEqual(0);
+      const candidateBatches = iceBodies.filter((body) => body.candidates.includes(late));
+      expect(candidateBatches).toHaveLength(2);
+      expect(candidateBatches[1]?.candidates).toEqual([late]);
+      const retryIndex = iceBodies.findIndex(
+        (body, index) => index > firstCandidateBatch && body.candidates.includes(late),
+      );
+      expect(retryIndex).toBeGreaterThan(firstCandidateBatch);
+      expect(iceBodies.slice(retryIndex + 1).every((body) => !body.endOfCandidates)).toBe(true);
+      if (remoteEnd) expect(iceBodies).toHaveLength(3);
+    },
+  );
 
   it("postpones checks during live output and stops checking a quiet stream after a short burst", async () => {
     const { path, verify, confirmFallback } = setup();
@@ -451,6 +455,60 @@ describe("automatic direct path", () => {
     expect(peerCreated).toHaveBeenCalledTimes(3);
     expect(path.state).toBe("active");
   });
+
+  it("replaces an unfinished gather on roam without letting its late response win", async () => {
+    const { path, relay, peerCreated, peerClosed, verify } = setup();
+    let resolve!: (res: Response) => void;
+    relay.mockImplementationOnce(
+      () =>
+        new Promise<Response>((done) => {
+          resolve = done;
+        }),
+    );
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(path.state).toBe("checking");
+    path.roamReset();
+    await vi.advanceTimersByTimeAsync(510);
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+    expect(peerClosed).toHaveBeenCalledOnce();
+    expect(path.state).toBe("active");
+    const active = path.active;
+    resolve(Response.json({ type: "answer", sdp }));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(path.active).toBe(active);
+    expect(verify).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["healthy", "failed"] as const)(
+    "checks a live channel on network change and bounds recovery (%s)",
+    async (state) => {
+      const { path, verify, peerClosed, peerCreated } = setup();
+      path.foreground(true);
+      await vi.advanceTimersByTimeAsync(500);
+      const original = path.active;
+      if (state === "failed") verify.mockRejectedValueOnce(new Error("Relay channel disconnected"));
+      path.roamReset();
+      await vi.advanceTimersByTimeAsync(149);
+      expect(peerCreated).toHaveBeenCalledOnce();
+      if (state === "healthy") {
+        expect(path.active).toBe(original);
+        expect(peerClosed).not.toHaveBeenCalled();
+        path.fail(path.active!);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(peerCreated).toHaveBeenCalledOnce();
+      } else {
+        expect(peerClosed).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(351);
+        expect(path.state).toBe("active");
+        expect(peerCreated).toHaveBeenCalledTimes(2);
+        verify.mockRejectedValueOnce(new Error("Relay channel disconnected"));
+        path.roamReset();
+        await vi.advanceTimersByTimeAsync(14999);
+        expect(peerCreated).toHaveBeenCalledTimes(2);
+      }
+    },
+  );
 
   it("Tailscale netcheck parks confirmed symmetric NAT retries for 10 min and wakes immediately on roamReset", async () => {
     vi.useFakeTimers();
