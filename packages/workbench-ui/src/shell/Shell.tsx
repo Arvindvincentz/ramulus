@@ -164,6 +164,14 @@ import {
   useWindowTrafficLights,
 } from "./window-actions.ts";
 
+function paintMobileBack(app: HTMLElement, distance: number, width: number, zoom: number) {
+  const progress = Math.max(0, Math.min(1, distance / width));
+  // The leading edge follows the finger. The list travels less and slows as it comes into focus.
+  app.style.setProperty("--swipe-back-x", `${(progress * width) / zoom}px`);
+  app.style.setProperty("--swipe-back-depth", String((1 - progress) ** 1.28));
+  app.style.setProperty("--swipe-back-shadow-opacity", String(Math.min(1, progress / 0.08) * (1 - progress)));
+}
+
 export interface ShellProps {
   synthetic?: boolean;
   settings?: ReactNode;
@@ -687,8 +695,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   }, [destId, shouldMountRightNow]);
   const [swipingBack, setSwipingBack] = useState(false);
   const removeTouchMove = useRef<(() => void) | null>(null);
-  const swipeCommitRafRef = useRef<number | null>(null);
-  const swipeCommitPendingRef = useRef(false);
+  const swipeSettle = useRef<{ animation: Animation; enteringHub: boolean } | null>(null);
   const swipeHint = useRef<HTMLDivElement>(null);
   const swipeRef = useRef<{
     kind: SwipeKind | null;
@@ -714,11 +721,8 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
       cancelAnimationFrame(swipeMoveRafRef.current);
       swipeMoveRafRef.current = null;
     }
-    if (swipeCommitRafRef.current !== null) {
-      cancelAnimationFrame(swipeCommitRafRef.current);
-      swipeCommitRafRef.current = null;
-    }
-    swipeCommitPendingRef.current = false;
+    swipeSettle.current?.animation.cancel();
+    swipeSettle.current = null;
     removeTouchMove.current?.();
     removeTouchMove.current = null;
     setPreviewInspector(false);
@@ -726,8 +730,9 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     const appEl = root.current;
     if (appEl) {
       appEl.classList.remove("is-swiping-back");
+      delete appEl.dataset.swipeSettle;
       appEl.style.removeProperty("--swipe-back-x");
-      appEl.style.removeProperty("--swipe-back-hub-x");
+      appEl.style.removeProperty("--swipe-back-depth");
       appEl.style.removeProperty("--swipe-back-shadow-opacity");
       for (const selector of [".sb", ".rb", ".drawer-scrim", ".set-veil"]) {
         const panel = appEl.querySelector<HTMLElement>(selector);
@@ -742,14 +747,6 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     setSwipingBack(false);
   }, [root]);
 
-  // Clear committed swipe-back transform right after the committed mobileView/dest transition renders,
-  // eliminating the 1-frame snap-back flash before Hub mounts.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset committed swipe-back visuals after mobileView, destId, or settingsOpen transitions commit
-  useLayoutEffect(() => {
-    if (!swipeCommitPendingRef.current) return;
-    resetSwipeVisuals();
-  }, [mobileView, destId, settingsOpen, resetSwipeVisuals]);
-
   // Smooth GPU push-in when drilling from Mobile / Web H5 Hub into a Detail surface (symmetric with swipe-back).
   useLayoutEffect(() => {
     const wasCovered = prevMobileCoversStageRef.current;
@@ -761,7 +758,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
 
   useLayoutEffect(() => {
     const cancel = () => {
-      if (!swipeRef.current && !swipeCommitPendingRef.current) return;
+      if (!swipeRef.current && !swipeSettle.current) return;
       swipeRef.current = null;
       resetSwipeVisuals();
     };
@@ -776,7 +773,12 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: cancel when the owning view changes
   useLayoutEffect(() => {
-    if (!swipeRef.current) return;
+    // A successful release changes the route immediately. Any further navigation interrupts it.
+    if (swipeSettle.current?.enteringHub && mobileCoversStage) {
+      swipeSettle.current.enteringHub = false;
+      return;
+    }
+    if (!swipeRef.current && !swipeSettle.current) return;
     swipeRef.current = null;
     resetSwipeVisuals();
   }, [
@@ -784,6 +786,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     key,
     mobileTab,
     mobileView,
+    mobileCoversStage,
     seats.tier,
     settingsOpen,
     rightOn,
@@ -1146,6 +1149,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     time: number,
     target: EventTarget | null,
   ) => {
+    if (swipeSettle.current) resetSwipeVisuals();
     if (swipeRef.current) return;
     if (palette || cheatsheet || onboardingOpen || api.overlays.hasOverlay()) return;
     if (isTouchDragging() || !(target instanceof Element)) return;
@@ -1239,6 +1243,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
         d.locked = true;
         if (!d.reducedMotion && d.kind === "open-right" && seats.right === "sheet") setPreviewInspector(true);
         if (!d.reducedMotion && d.kind === "mobile-back") {
+          cancelStageMotion(stageRef.current);
           root.current?.classList.add("is-swiping-back");
           setSwipingBack(true);
         }
@@ -1289,21 +1294,11 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     if (d.kind === "mobile-back") {
       const vw = Math.max(1, typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 390);
       const clampedDx = Math.max(0, Math.min(vw, dx));
-      const progress = clampedDx / vw;
-      const hubX = (-24 * (1 - progress)).toFixed(2);
-      const shadowOpacity = Math.max(0, Math.min(1, progress < 0.08 ? progress / 0.08 : 1 - progress * 0.65));
-      const applyBackFrame = () => {
-        swipeMoveRafRef.current = null;
-        if (swipeRef.current !== d) return;
-        appEl.style.setProperty("--swipe-back-x", `${Math.round(clampedDx)}px`);
-        appEl.style.setProperty("--swipe-back-hub-x", `${hubX}%`);
-        appEl.style.setProperty("--swipe-back-shadow-opacity", shadowOpacity.toFixed(3));
-      };
-      if (typeof requestAnimationFrame === "function") {
-        if (swipeMoveRafRef.current !== null) cancelAnimationFrame(swipeMoveRafRef.current);
-        swipeMoveRafRef.current = requestAnimationFrame(applyBackFrame);
-      } else {
-        applyBackFrame();
+      if (swipeMoveRafRef.current === null) {
+        swipeMoveRafRef.current = requestAnimationFrame(() => {
+          swipeMoveRafRef.current = null;
+          if (swipeRef.current === d) paintMobileBack(appEl, d.lastX - d.startX, vw, cssZoom);
+        });
       }
       const crossedNow = clampedDx >= vw * 0.36 || (d.vx > 0.45 && clampedDx > 48);
       if (crossedNow && !d.crossed) {
@@ -1406,28 +1401,40 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     }
 
     if (d.kind === "mobile-back") {
-      if (dx >= vw * 0.36 || (d.vx > 0.45 && dx > 48)) {
-        if (!d.crossed) triggerHaptic(api.platform, api.ui, "light");
-        // Keep stage translated out until React commits the Hub transition (no 1-frame snap-back flash).
-        const appEl = root.current;
-        if (appEl) {
-          appEl.style.setProperty("--swipe-back-x", `${Math.round(vw)}px`);
-          appEl.style.setProperty("--swipe-back-hub-x", "0%");
-          appEl.style.setProperty("--swipe-back-shadow-opacity", "0");
-        }
-        const navigated = api.goBackMobile();
-        if (!navigated) {
-          resetSwipeVisuals();
-          return;
-        }
-        swipeCommitPendingRef.current = true;
-        swipeCommitRafRef.current = requestAnimationFrame(() => {
-          swipeCommitRafRef.current = null;
-          if (swipeCommitPendingRef.current) resetSwipeVisuals();
-        });
-      } else {
+      const shouldCommit = dx >= vw * 0.36 || (d.vx > 0.45 && dx > 48);
+      if (shouldCommit && !d.crossed) triggerHaptic(api.platform, api.ui, "light");
+      const app = root.current;
+      const stage = stageRef.current;
+      if (d.reducedMotion || !app || !stage || !app.querySelector(":scope > .mob-hub")) {
         resetSwipeVisuals();
+        if (shouldCommit) api.goBackMobile();
+        return;
       }
+
+      removeTouchMove.current?.();
+      removeTouchMove.current = null;
+      // Flush the last move even when release arrives before the next animation frame.
+      paintMobileBack(app, dx, vw, cssZoom);
+      void getComputedStyle(stage).translate;
+      app.dataset.swipeSettle = shouldCommit ? "commit" : "return";
+      paintMobileBack(app, shouldCommit ? vw : 0, vw, cssZoom);
+      const animation = stage
+        .getAnimations?.()
+        .find((a) => "transitionProperty" in a && a.transitionProperty === "translate");
+      if (shouldCommit && !api.goBackMobile()) {
+        resetSwipeVisuals();
+        return;
+      }
+      // Nested back actions (e.g. Plan → overview) keep using the Stage.
+      if (!animation || (shouldCommit && ui.getState().mobileView !== "hub")) {
+        resetSwipeVisuals();
+        return;
+      }
+      swipeSettle.current = { animation, enteringHub: shouldCommit };
+      const finish = () => {
+        if (swipeSettle.current?.animation === animation) resetSwipeVisuals();
+      };
+      void animation.finished.then(finish, finish);
       return;
     }
 
