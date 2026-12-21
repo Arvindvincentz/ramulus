@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { RelayHostStateSnapshot } from "@ramulus/relay-transport";
 import * as relayTransport from "@ramulus/relay-transport";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonMediaRelayStatusNotify } from "../computer/ipc-client.ts";
@@ -140,14 +141,19 @@ describe("relay-runtime RAMULUS_RUST_RELAY_MUX canary", () => {
     const accessToken = "a".repeat(43);
     const relayUrls = ["wss://relay-one.example.com", "wss://relay-two.example.com"];
     const setRelayRoutes = vi.fn();
-    const startRelayHost = vi.spyOn(relayTransport, "startRelayHost").mockImplementation(() => ({
-      connected: true,
-      state: "connected",
-      lastError: null,
-      syncPublicHooks: vi.fn(),
-      probeNow: vi.fn(async () => true),
-      close: vi.fn(async () => {}),
-    }));
+    const relayStatuses: Array<(snapshot: RelayHostStateSnapshot) => void> = [];
+    const startRelayHost = vi.spyOn(relayTransport, "startRelayHost").mockImplementation((options) => {
+      relayStatuses.push(options.onStateChange ?? (() => {}));
+      const primary = relayStatuses.length === 1;
+      return {
+        connected: !primary,
+        state: primary ? "error" : "connected",
+        lastError: primary ? "primary unavailable" : null,
+        syncPublicHooks: vi.fn(),
+        probeNow: vi.fn(async () => !primary),
+        close: vi.fn(async () => {}),
+      };
+    });
     const host = {
       hostId,
       config: { dataDir: dir, port: 4317 },
@@ -179,6 +185,19 @@ describe("relay-runtime RAMULUS_RUST_RELAY_MUX canary", () => {
           expect.objectContaining({ origin: relayUrls[0] }),
           expect.objectContaining({ origin: relayUrls[1] }),
         ]),
+      );
+      relayStatuses[1]?.({
+        state: "connected",
+        connected: true,
+        error: null,
+        edgeRegion: "secondary",
+        edgeRttMs: 12,
+        tier: "self_hosted",
+        quotaState: "ok",
+        webAppUrl: null,
+      });
+      expect(host.remoteAccess.setRelayStatus).toHaveBeenCalledWith(
+        expect.objectContaining({ connected: true, edgeRegion: "secondary" }),
       );
       await connector?.close();
     } finally {
