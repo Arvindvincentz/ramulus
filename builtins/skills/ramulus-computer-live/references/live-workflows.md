@@ -1,12 +1,12 @@
 # Ramulus Computer Live Workflows
 
 ## 1. Dual-Mode Routing Decision
-Choose the lightest mode that fits the user's request:
+Availability alone never activates Live.
 - **Use `ramulus-computer` (`background`) by default** for unattended GUI automation, repeatable QA flows, QuickJS `script` / `batch` execution, background window checks, and MP4 recordings.
-- **Use `ramulus-computer-live` (`live`) only when**:
-  1. The user explicitly asks for live screen/voice co-presence, real-time walkthroughs, or on-screen visual pointers/highlights; or
-  2. The session is already launched in the `computer_live` scenario with a live-mode bound Computer session.
-- **Keep web/DOM tasks in `ramulus-browser`**: never drive an entire desktop just to inspect a webpage or dev server.
+- **Start Live** only for explicit intent such as “Go Live with this window” or “start Ramulus Live mode”. Check Host readiness and the selected target first.
+- **Continue Live** only for a verified active Live session bound to this task. A scenario label, a ready driver or another open share is insufficient. Respect pauses and human takeover.
+- **Stay outside Live** for “walk me through it”, “highlight the button”, “show updates in real time”, “record this window” or “do it for me”. Use the ordinary tools within scope. Failed background input never authorizes a mode change.
+- **Web tasks outside Live** — honor the requested browser or tab. Otherwise use the built-in Desktop Browser, then the user’s existing browser profile, then headless if suitable. Keep Live on its shared target.
 
 ## 2. Check the shared target and permissions
 Read the existing session’s `liveSubMode`. A confirmed Workbench share can already allow actions. For guidance requests or a `guide` session, use only explanations and annotations. When an operator's instruction includes a protected image and frame anchor, use that image directly. Request another frame only when the target changes or the evidence is stale.

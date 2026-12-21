@@ -12,6 +12,7 @@ import {
   engineCapabilities,
   formatAttachmentsForEngine,
   formatMentionsForEngine,
+  inspectBuiltInSystemPrompt,
   resolveAssistantMode,
   shouldUseProgressiveSkills,
 } from "./index.ts";
@@ -866,6 +867,29 @@ describe("@ramulus/engine Wave 2 generalization", () => {
     });
   });
 
+  it.each(["coding", "general"] as const)(
+    "keeps visual prompts and tools aligned with adopted Skills in %s mode",
+    (assistantMode) => {
+      const opts = { cwd: tmpdir(), assistantMode };
+      const visual = {
+        kind: "skill",
+        name: "ramulus-genui",
+        description: "Visual replies",
+        source: "builtin",
+        text: "# Render a chart",
+      } as const;
+      const enabled = inspectBuiltInSystemPrompt({ ...opts, library: { skills: [visual] } });
+      expect(enabled.toolNames).toContain("create_genui");
+      expect(enabled.basePromptText).toContain("call create_genui");
+      expect(enabled.skillCatalogText).toContain("ramulus-genui");
+      expect(enabled.skillCatalogText).not.toContain(visual.text);
+      const off = inspectBuiltInSystemPrompt({ ...opts, library: { skills: [] } });
+      expect(off.toolNames).not.toContain("create_genui");
+      expect(off.basePromptText).not.toContain("create_genui");
+      expect(inspectBuiltInSystemPrompt(opts).toolNames).toContain("create_genui");
+    },
+  );
+
   it("always includes L0 instructions and renders built-in skills progressively without pushing small user skills out of inline mode", async () => {
     const workspace = await mkdtemp(join(tmpdir(), "ramulus-engine-skills-ws-"));
     const dataDir = await mkdtemp(join(tmpdir(), "ramulus-engine-skills-data-"));
@@ -1080,6 +1104,8 @@ describe("@ramulus/engine Wave 2 generalization", () => {
 
     const toolNames = (capturedRequests[0]?.tools ?? []).map((t) => t.function?.name);
     expect(toolNames).toContain("load_skill");
+    expect(toolNames).not.toContain("create_genui");
+    expect(systemContent).not.toMatch(/\bgenui\b|create_genui/i);
     const finalText = events
       .filter((e): e is Extract<AgentEvent, { type: "text.done" }> => e.type === "text.done")
       .map((e) => e.text)
@@ -1087,6 +1113,7 @@ describe("@ramulus/engine Wave 2 generalization", () => {
     expect(finalText).toContain("# Ramulus Environment Skills Index (`ramulus-env`)");
     expect(finalText).not.toContain("ramulus-browser");
     expect(finalText).not.toContain("ramulus-computer");
+    expect(finalText).not.toMatch(/\bgenui\b|create_genui/i);
     expect(finalText).toContain("SECRET_BUILTIN_CORE_BODY_NEVER_INLINED");
     expect(finalText).toContain("Available references: exit-codes.md");
   });

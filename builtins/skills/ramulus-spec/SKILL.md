@@ -1,7 +1,7 @@
 ---
 name: ramulus-spec
 version: "2.0.0"
-description: "Inspect, draft, revise under Planning Boundary, validate, verify, and track Ramulus Specs."
+description: "Draft, review or track a Spec. Observe the planning boundary until approval."
 domain: spec
 ---
 

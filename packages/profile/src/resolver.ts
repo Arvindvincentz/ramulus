@@ -1,5 +1,5 @@
 // Guidance-First Adoption Resolver assembling scenario-tailored L0 Environment Guidance,
-// zero-install built-in Ramulus Skills (for `ramulus-env`), self-contained Profile & Suite packages,
+// native built-in Ramulus Skills and their fallback index, self-contained Profile & Suite packages,
 // and Workspace Library entries into an immutable snapshot.
 import { createHash } from "node:crypto";
 import {
@@ -7,6 +7,7 @@ import {
   type AgentAdoptionSummary,
   adoptLibrary,
   type BuiltinSkillsPolicy,
+  browserTargetGuidance,
   type CompanionTurnRole,
   type CompanionWorkspaceGrant,
   type ContentDigest,
@@ -403,78 +404,84 @@ function formatEnvContextLine(
   return parts.length > 0 ? `- Env: ${parts.join(" · ")}.` : null;
 }
 
+const liveOptIn =
+  "Start `ramulus-computer-live` only for explicit “Go Live” or Live mode by name. “Show me the button in real time”, demos and recording never start Live.";
+const actionGuidance = "For actions, inspect, act and verify to completion.";
+
 function scenarioGuidanceLine(
   scenario: GuidanceScenario,
   companionRole?: CompanionTurnRole | null,
   usesSpecSkill?: boolean,
   envContext?: RamulusEnvContext | null,
+  readOnly = false,
   capabilities: { hasAnyGeneralBuiltin: boolean; hasBuiltin: (name: string) => boolean } = {
     hasAnyGeneralBuiltin: true,
     hasBuiltin: () => true,
   },
 ): string | null {
+  const action = readOnly ? "Observe only." : `${actionGuidance} Recover stale controls yourself.`;
+  const liveReminder =
+    capabilities.hasBuiltin("ramulus-computer-live") && envContext?.computerLiveReady ? `\n- ${liveOptIn}` : "";
   switch (scenario) {
-    case "default":
-      if (!capabilities.hasAnyGeneralBuiltin) {
-        return "- Use native tools first for routine edits, search, and single-tree git.";
-      }
-      return (
-        '- Use native tools first for edits, search and single-tree git. See `"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`.' +
-        (capabilities.hasBuiltin("ramulus-worktree") ? " Prefer `ramulus worktree create` or `worktree transfer`." : "")
-      );
+    case "default": {
+      const native = "- Use native tools first for edits, search and single-tree Git.";
+      if (!capabilities.hasAnyGeneralBuiltin) return native;
+      const discovery =
+        ' Load Skills directly. Fallback: `"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`.';
+      return native + discovery;
+    }
     case "spec":
-      if (!capabilities.hasBuiltin("ramulus-spec")) {
-        return "- Spec session: honor any active Planning Boundary (`allowCodeWrite=false`) before editing code.";
-      }
-      return '- Spec session: prioritize `ramulus-spec` via `ramulus-env` (`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`); honor any active Planning Boundary (`allowCodeWrite=false`) before editing code.';
+      return `- Spec session: ${capabilities.hasBuiltin("ramulus-spec") ? "load `ramulus-spec` directly. " : ""}Honor any active Planning Boundary (\`allowCodeWrite=false\`) before editing code.`;
     case "orchestration": {
-      const hasSpec = Boolean(usesSpecSkill && capabilities.hasBuiltin("ramulus-spec"));
-      const hasOrch = capabilities.hasBuiltin("ramulus-orchestration");
-      const hasWorktree = capabilities.hasBuiltin("ramulus-worktree");
-      if (usesSpecSkill) {
-        if (hasSpec && hasOrch && hasWorktree) {
-          return '- Spec-driven orchestration: coordinate via `ramulus-spec`, `ramulus-orchestration`, and `ramulus-worktree` in `ramulus-env` (`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`); honor Planning Boundary before approval, use sibling worktrees for parallel writes, and update verified tasks via `ramulus spec task check`.';
-        }
-        const active = [
-          ...(hasSpec ? ["`ramulus-spec`"] : []),
-          ...(hasOrch ? ["`ramulus-orchestration`"] : []),
-          ...(hasWorktree ? ["`ramulus-worktree`"] : []),
-        ];
-        return active.length > 0
-          ? `- Spec-driven orchestration: coordinate via ${active.join(", ")} in \`ramulus-env\` (\`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"\` or \`load_skill\`); honor Planning Boundary before approval.`
-          : "- Spec-driven orchestration: honor Planning Boundary before approval.";
+      const guides = [
+        usesSpecSkill && capabilities.hasBuiltin("ramulus-spec") && "`ramulus-spec`",
+        capabilities.hasBuiltin("ramulus-orchestration") && "`ramulus-orchestration`",
+      ].filter(Boolean);
+      const lines = [
+        usesSpecSkill
+          ? "- Spec-driven orchestration: honor Planning Boundary before approval."
+          : "- Orchestration session.",
+      ];
+      if (guides.length) lines.push(`Load ${guides.join(" and ")} directly.`);
+      if (capabilities.hasBuiltin("ramulus-worktree") && envContext?.isGit !== false && !readOnly) {
+        lines.push("Use `ramulus-worktree` to isolate parallel writes in sibling worktrees.");
       }
-      if (hasOrch && hasWorktree) {
-        return '- Orchestration session: coordinate via `ramulus-orchestration` and `ramulus-worktree` in `ramulus-env` (`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`); use sibling worktrees for parallel writes and submit findings via `ramulus agent report`.';
-      }
-      const active = [...(hasOrch ? ["`ramulus-orchestration`"] : []), ...(hasWorktree ? ["`ramulus-worktree`"] : [])];
-      return active.length > 0
-        ? `- Orchestration session: coordinate via ${active.join(", ")} in \`ramulus-env\` (\`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"\` or \`load_skill\`).`
-        : null;
+      if (usesSpecSkill && capabilities.hasBuiltin("ramulus-spec") && !readOnly)
+        lines.push("Update verified tasks via `ramulus spec task check`.");
+      return lines.join(" ");
     }
     case "browser": {
       if (!capabilities.hasBuiltin("ramulus-browser")) return null;
       const bound = envContext?.boundBrowserSession?.id;
       const hasComputer = capabilities.hasBuiltin("ramulus-computer");
-      const session = bound ? `Use the bound session \`${bound}\`` : "Use a task-scoped session";
-      const dialogs = hasComputer ? " For native dialogs, inspect the exact window with `ramulus-computer`." : "";
-      return `- Browser Co-Pilot: ${session} with \`ramulus-browser\` (snapshot/batch/console/network). Keep sign-in and CAPTCHA in human handoff.${dialogs}`;
+      const session = bound ? `Keep bound session \`${bound}\` for matching work.` : "Reuse the matching task session.";
+      const dialogs = hasComputer
+        ? " OS dialogs → background `ramulus-computer`, then verify in the same tab. No automatic foreground fallback."
+        : "";
+      return `- Browser Co-Pilot: ${browserTargetGuidance(true, hasComputer)} ${session} ${action} Keep forms and in-page dialogs here. Use snapshot/batch/console/network and human handoff for sign-in.${dialogs}${liveReminder}`;
     }
     case "computer": {
       if (!capabilities.hasBuiltin("ramulus-computer")) return null;
       const bound = envContext?.boundComputerSession?.id;
-      const hasBrowser = capabilities.hasBuiltin("ramulus-browser");
-      const target = bound ? `Stay on the bound session \`${bound}\`` : "Choose an existing window from `targets`";
-      const web = hasBrowser ? " Prefer `ramulus-browser` for web pages." : "";
-      return `- Computer Co-Pilot: ${target} with \`ramulus-computer\`. Inspect first, use background input, and request human handoff for sign-in. Never substitute the primary display.${web}`;
+      const target = bound
+        ? `keep bound session \`${bound}\` for matching work`
+        : "verify an existing window in `targets`";
+      const browser = capabilities.hasBuiltin("ramulus-browser");
+      const check =
+        browser && envContext?.browserReady === false ? " Check `ramulus browser status` once if needed." : "";
+      return `- Computer Co-Pilot: ${browserTargetGuidance(browser, true)}${check} Apps/OS dialogs and pointing out buttons → \`ramulus-computer\` (background input first), ${target}. ${action} Recheck tab after dialogs. Hand off sign-in. No automatic foreground fallback or display substitution.${liveReminder}`;
     }
     case "computer_live": {
       if (!capabilities.hasBuiltin("ramulus-computer-live") || !envContext?.computerLiveReady) return null;
-      const bound = envContext?.boundComputerSession?.id;
+      const bound = envContext.boundComputerSession;
+      if (!bound?.id || bound.mode !== "live") {
+        return `- ${liveOptIn} No Live session is bound. Never join another session or switch modes on your own.`;
+      }
       const hasComputer = capabilities.hasBuiltin("ramulus-computer");
-      const target = bound ? `Stay on live session \`${bound}\`` : "Use the active live session";
-      const handoff = hasComputer ? " Hand off long/unattended tasks to `ramulus-computer`." : "";
-      return `- Computer Live: ${target} with \`ramulus-computer-live\`. Move from partial speech and fresh frames when intent is clear, ask only for ambiguity or risk, and respect session permissions (\`guide\` only annotates, \`act\` allows requested actions). Yield immediately on \`physical_preempt\`/\`stale_frame_nack\`.${handoff}`;
+      const handoff = hasComputer
+        ? " Hand off long/unattended tasks to `ramulus-computer` only with operator approval."
+        : "";
+      return `- Computer Live: Verify bound Live session \`${bound.id}\` is still active before continuing with \`ramulus-computer-live\`. Never restart a stopped session. Use fresh frames, yield on takeover and respect session permissions (\`guide\` only annotates, \`act\` allows requested actions). Yield immediately on \`physical_preempt\`/\`stale_frame_nack\`.${handoff}`;
     }
     case "companion": {
       const companionSkill = companionRole ? COMPANION_SKILL_BY_ROLE[companionRole] : "ramulus-companion-*";
@@ -526,16 +533,18 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const hasAnyBuiltin = enabledBuiltinSet ? enabledBuiltinSet.size > 0 : true;
 
   const heading = "## Ramulus Environment";
-  const envLine = formatEnvContextLine(options.envContext, {
+  const readyOptions = {
     allowBrowserReady: hasBuiltin("ramulus-browser"),
     allowComputerReady: hasBuiltin("ramulus-computer"),
     allowComputerLiveReady: hasBuiltin("ramulus-computer-live"),
-  });
+  };
+  const envLine = formatEnvContextLine(options.envContext, readyOptions);
   const guidance = scenarioGuidanceLine(
     options.scenario,
     options.companionRole,
     options.usesSpecSkill,
     options.envContext,
+    options.isReadOnly,
     { hasAnyGeneralBuiltin, hasBuiltin },
   );
   // A Studio ID is a Host resource; searching the filesystem can pick unrelated footage.
@@ -544,13 +553,21 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     options.scenario !== "spec" &&
     options.scenario !== "companion" &&
     options.scenario !== "orchestration"
-      ? '- Video edits only → `"$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-video-studio/SKILL.md"`. For Studio vs-* use `"$RAMULUS_CLI_BIN" computer studio` get first. No raw FFmpeg, uploads or capture.'
+      ? "- Video edits only → `ramulus-video-studio`. vs-* → `computer studio` get. No FFmpeg, uploads or capture."
       : null;
   const sessionHint =
     options.scenario === "default" && !options.isReadOnly && enabledBuiltinSet?.has("ramulus-orchestration")
-      ? "- Asked to compact or start fresh? Run `agent compact` or `agent handoff` now."
+      ? "- Compact or start fresh → `agent compact` or `agent handoff`."
       : null;
-  const scenarioLine = [guidance, sessionHint, studioHint].filter(Boolean).join("\n");
+  const worktreeHint =
+    hasBuiltin("ramulus-worktree") &&
+    options.envContext?.isGit &&
+    (options.scenario === "default" || options.scenario === "browser" || options.scenario === "computer")
+      ? options.isReadOnly
+        ? "- Inspect worktrees with `ramulus-worktree` (list, diff, check-conflicts)."
+        : "- Parallel → `ramulus-worktree`. Checkout → `worktree create`. Move chat → `worktree transfer`."
+      : null;
+  const scenarioLine = [guidance, worktreeHint, sessionHint, studioHint].filter(Boolean).join("\n");
   const readOnlyLine = options.isReadOnly
     ? "- Read-only role: inspect, analyze, and report without mutating repository files or Host state."
     : null;
@@ -588,31 +605,19 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
         : isOrchestrationWorker && hasBuiltin("ramulus-orchestration")
           ? "- Report once via a final `ramulus-report` JSON block or `agent report`. Include evidence and any outstanding decisions."
           : null;
-  const genuiDelivery =
-    options.scenario === "companion" && options.companionRole == null
-      ? "in `ramulus companion publish --intent answer --text` (or `genui publish` then send the ref)"
-      : "(or `create_genui`/`genui publish`)";
-  const fullGenuiLine = !hasGenui
-    ? null
-    : options.scenario === "companion" && options.companionRole === "main"
-      ? "- **Visual replies (GenUI)** — send fenced `genui` in `ramulus companion publish --intent answer --text` for charts, flows, comparisons, audits and diagnostics. Shots for style, replay for UI motion. Use `.rm-card`, `data-rm-ic`, abs paths in `data-rm-img`/`data-src`/`data-rm-video`. Send `genui publish` refs on a bare line, no fence. Skip brief prose."
-      : isOrchestrationWorker
-        ? "- **Visual replies (GenUI):** Use one `genui` surface when visual evidence is useful, including charts, comparisons, flows, UI showcases, diagnostics, root-cause analysis, audits, acceptance summaries, risk or performance findings, and multi-state reports. Refs: no fence. Skip brief reports."
-        : isOrchestrationCoordinator
-          ? "- **Visual replies (GenUI):** Use fenced `genui` blocks (`ramulus-genui`) for user-facing charts, comparisons, media showcases, diagnostics, audits, acceptance summaries, risk or performance findings, and multi-state reports. Refs: no fence."
-          : '- **Visual replies (GenUI, live)** Fenced `genui title="..." kind=<k> [libs=...]` ' +
-            genuiDelivery +
-            ". Prefer `genui` over ASCII art for charts, flows, >=3 options, diagnostics, audits, risk/performance, and multi-state findings. Add replay for UI motion/complex flows and shots (`data-rm-showcase`) for style changes. Use `.rm-card`, `data-rm-ic` and abs paths in `data-rm-img`/`data-src`/`data-rm-video`. Refs: bare line, no fence. Skip brief prose.";
-  const conciseGenuiLine = !hasGenui
-    ? null
-    : isOrchestrationWorker
-      ? "- **Visual replies (GenUI):** Use one `genui` surface for visual evidence such as charts, comparisons, flows, diagnostics, audits, acceptance, risk/performance, or multi-state findings. Refs: no fence. Skip brief reports."
-      : isOrchestrationCoordinator
-        ? "- **Visual replies (GenUI):** Use `genui` (`ramulus-genui`) for visual summaries, diagnostics, audits, acceptance, risk/performance, or multi-state findings. Refs: no fence."
-        : "- **Visual replies (GenUI):** For charts, flows, timelines, 3+ options, UI changes, complex interactions, multi-finding diagnosis, root-cause, audits, acceptance, risk/performance, or multi-state findings, emit one `genui` surface. Refs: no fence.";
-  const minimalGenuiLine = hasGenui
-    ? "- **Visual replies (GenUI):** Use a fenced `genui` surface for diagnostics, comparisons, flows, UI changes, or multi-state findings. Refs: no fence."
-    : null;
+  const visualCue =
+    !hasGenui || (options.scenario === "companion" && options.companionRole && options.companionRole !== "main")
+      ? null
+      : options.scenario === "companion"
+        ? "- **Visual replies (GenUI)** — before publishing charts, flows, comparisons or UI evidence, use `ramulus-genui` in `ramulus companion publish --intent answer --text`. For UI motion use replay and abs paths in `data-rm-img`/`data-src`/`data-rm-video`. Send refs on a bare line, no fence. Skip brief replies."
+        : isOrchestrationWorker
+          ? "- **Visual replies (GenUI)** — use `ramulus-genui` for visual evidence in complex reports. Keep brief reports in prose. Refs on a bare line, no fence."
+          : "- **Visual replies (GenUI)** — use `ramulus-genui` once for charts, flows, timelines, 3+ options, UI changes, complex interactions or diagnostics. Skip simple replies. Bare refs, no fence.";
+  const fullGenuiLine =
+    !visualCue || options.scenario === "companion" || options.scenario === "orchestration"
+      ? visualCue
+      : visualCue +
+        " Prefer `genui` over ASCII art for audits, risk/performance and multi-state findings. Use replay for UI motion/complex flows, shots for style changes, `.rm-card` and abs paths in `data-rm-img`/`data-src`/`data-rm-video`.";
   const emitAutomationRouting =
     options.scenario !== "browser" &&
     options.scenario !== "computer" &&
@@ -633,38 +638,29 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
       options.scenario !== "companion" &&
       options.envContext?.computerLiveReady,
   );
-  const fullAutomationLine =
-    browserReady && computerReady && computerLiveReady
-      ? '- **Browser & Computer (live):** Web/DOM → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); background GUI/recording defaults to `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window); live co-presence/guide → `ramulus-computer-live` only when the user explicitly requests live collaboration.'
-      : browserReady && computerReady
-        ? '- **Browser & Computer (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first). Prefer these over external browser/GUI tools.'
-        : browserReady && computerLiveReady
-          ? '- **Browser & Computer Live:** Web/DOM → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); live co-presence/guide → `ramulus-computer-live` only when the user explicitly requests live collaboration.'
-          : computerReady && computerLiveReady
-            ? '- **Computer (live):** Background GUI/recording defaults to `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window); live co-presence/guide → `ramulus-computer-live` only when the user explicitly requests live collaboration.'
-            : browserReady
-              ? '- **Browser (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`) over external browser tools.'
-              : computerReady
-                ? '- **Computer (live):** Native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first) over external GUI tools.'
-                : computerLiveReady
-                  ? '- **Computer Live:** Live co-presence/guide → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer-live`) only when the user explicitly requests live collaboration.'
-                  : null;
-  const conciseAutomationLine =
-    browserReady && computerReady && computerLiveReady
-      ? "- **Browser & Computer:** Web → `ramulus browser`; background GUI/recording → `ramulus computer` (`ramulus-computer`, default); live co-presence/guide → `ramulus-computer-live` only if explicitly requested."
-      : browserReady && computerReady
-        ? "- **Browser & Computer:** Web/DOM → `ramulus browser` (`ramulus-browser`); native GUI or recording → `ramulus computer` (`ramulus-computer`, existing window, background first)."
-        : browserReady && computerLiveReady
-          ? "- **Browser & Computer Live:** Web → `ramulus browser`; live co-presence/guide → `ramulus-computer-live` only if explicitly requested."
-          : computerReady && computerLiveReady
-            ? "- **Computer:** Background GUI/recording → `ramulus computer` (`ramulus-computer`, default); live co-presence/guide → `ramulus-computer-live` only if explicitly requested."
-            : browserReady
-              ? "- **Browser:** Web/DOM/console → `ramulus browser` (`ramulus-browser`)."
-              : computerReady
-                ? "- **Computer:** Native GUI or recording → `ramulus computer` (`ramulus-computer`, existing window, background first)."
-                : computerLiveReady
-                  ? "- **Computer Live:** Live co-presence/guide → `ramulus-computer-live` only if explicitly requested."
-                  : null;
+  const automationLine = (compact: boolean) => {
+    const routes: string[] = [];
+    if (browserReady || computerReady) {
+      routes.push(browserTargetGuidance(hasBuiltin("ramulus-browser"), computerReady));
+      if (hasBuiltin("ramulus-browser") && options.envContext?.browserReady === false)
+        routes.push("Check `ramulus browser status` once if needed.");
+      if (!compact && browserReady) routes.push('Web/DOM → `"$RAMULUS_CLI_BIN" browser`.');
+    }
+    if (computerReady)
+      routes.push(
+        compact
+          ? "Apps/OS dialogs → background Computer. No automatic foreground fallback."
+          : 'User browser, native dialogs or requested recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first). No automatic foreground fallback.',
+      );
+    if ((computerReady || browserReady) && !options.isReadOnly && options.scenario !== "companion") {
+      routes.push(actionGuidance);
+    }
+    if (!routes.length) return computerLiveReady ? `- **Computer Live:** ${liveOptIn}` : null;
+    const label = browserReady ? (computerReady ? "Browser & Computer" : "Browser") : "Computer";
+    return `- **${label}:** ${routes.join(" ")}${computerLiveReady ? `\n- ${liveOptIn}` : ""}`;
+  };
+  const fullAutomationLine = automationLine(false);
+  const conciseAutomationLine = automationLine(true);
   const customSkills = (options.skills ?? []).filter((s) => s.source !== "builtin");
   const customSkillsLine = customSkills.length
     ? `- Additional skills: ${customSkills.map((s) => `\`${s.name}\``).join(", ")}`
@@ -674,7 +670,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     options.scenario === "companion" && options.companionRole === "main" && hasBuiltin("ramulus-companion-main")
       ? "- Skip help for known flags. On exit 6, check `companion publish receipt --id <opId>` before retrying."
       : hasAnyBuiltin
-        ? '- CLI `"$RAMULUS_CLI_BIN"` · `<command> --help` · summaries `--json --output-version 2`. Exit 6: check `receipt get <command-id> --json` before retrying.'
+        ? '- CLI `"$RAMULUS_CLI_BIN"` · `--help` · `--json --output-version 2`. Exit 6 → `receipt get <command-id> --json` before retry.'
         : null;
 
   const assemble = (...lines: Array<string | null | undefined>) => {
@@ -682,115 +678,73 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     return body.length > 0 ? [heading, ...body].join("\n") : "";
   };
 
-  const preferredGenui = studioHint && options.scenario === "default" ? conciseGenuiLine : fullGenuiLine;
-  const full = assemble(
-    envLine,
-    scenarioLine,
-    orchFastPathLine,
-    fullAutomationLine,
-    preferredGenui,
-    refsLine,
-    readOnlyLine,
-    profileLine,
-    rosterLine,
-    fullDelegationLine,
-    customSkillsLine,
-    cliLine,
+  // Drop optional detail before losing the task, its permissions or the answer format.
+  const preferredGenui = studioHint && options.scenario === "default" ? visualCue : fullGenuiLine;
+  const verbose = [envLine, scenarioLine, orchFastPathLine, fullAutomationLine, preferredGenui];
+  const role = [readOnlyLine, profileLine, rosterLine];
+  const compactRoutes = [conciseOrchFastPathLine, conciseAutomationLine, visualCue];
+  const compact = [scenarioLine, ...compactRoutes];
+  const compactEnv = formatEnvContextLine(
+    {
+      workspaceName: options.envContext?.workspaceName,
+      isGit: options.envContext?.isGit,
+      gitBranch: options.envContext?.gitBranch,
+      isWorktree: options.envContext?.isWorktree,
+      siblingWorktreeCount: options.envContext?.siblingWorktreeCount,
+      browserReady: options.envContext?.browserReady,
+      computerReady: options.envContext?.computerReady,
+      computerLiveReady: options.envContext?.computerLiveReady,
+    },
+    readyOptions,
   );
-  if (estimateTokens(full) <= tokenBudget) return full;
+  const variants = [
+    [...verbose, refsLine, ...role, fullDelegationLine, customSkillsLine],
+    [...verbose, refsLine, ...role, fullDelegationLine],
+    [...verbose, ...role, fullDelegationLine],
+    [envLine, scenarioLine, orchFastPathLine, fullAutomationLine, visualCue, ...role, fullDelegationLine],
+    [envLine, ...compact, ...role, fullDelegationLine],
+    [envLine, ...compact, refsLine, ...role, conciseDelegationLine],
+    [envLine, ...compact, readOnlyLine, profileLine, conciseDelegationLine],
+    [compactEnv, ...compact, readOnlyLine, conciseDelegationLine],
+    [compactEnv, guidance, worktreeHint, studioHint, ...compactRoutes, readOnlyLine, conciseDelegationLine],
+    [compactEnv, guidance, worktreeHint, ...compactRoutes, readOnlyLine, conciseDelegationLine],
+    [...compact, readOnlyLine, conciseDelegationLine],
+    [guidance, worktreeHint, ...compactRoutes, readOnlyLine],
+    [guidance, conciseOrchFastPathLine, visualCue, readOnlyLine],
+  ];
+  for (const lines of variants) {
+    const prompt = assemble(...lines, cliLine);
+    if (estimateTokens(prompt) <= tokenBudget) return prompt;
+  }
+  return assemble(guidance, conciseOrchFastPathLine, readOnlyLine, cliLine);
+}
 
-  const withoutCustom = assemble(
-    envLine,
-    scenarioLine,
-    orchFastPathLine,
-    fullAutomationLine,
-    fullGenuiLine,
-    refsLine,
-    readOnlyLine,
-    profileLine,
-    rosterLine,
-    fullDelegationLine,
-    cliLine,
-  );
-  if (estimateTokens(withoutCustom) <= tokenBudget) return withoutCustom;
+// Add cross-skill delivery cues to the effective snapshot only. Portable packages
+// remain self-contained and a disabled or shadowed guide cannot be recommended.
+const visualEvidence: Readonly<Record<string, string>> = {
+  "ramulus-browser":
+    "Compare verified screenshots with data-rm-showcase and absolute screenshotPath values. Use a replay for complex interactions when available.",
+  "ramulus-computer":
+    "Show verified UI changes with data-rm-showcase and requested recordings with data-rm-video. Use absolute media paths.",
+  "ramulus-worktree": "Diagram branch relationships or compare multiple worktrees and conflicts when useful.",
+  "ramulus-orchestration": "Show dependencies, parallel progress or a comparison of worker results.",
+  "ramulus-spec": "Show architecture, a flow or design trade-offs.",
+  "ramulus-plans": "Show a schedule timeline, run trends or failure patterns.",
+  "ramulus-companion-main":
+    "Send the visual in the published answer. Put a published reference on its own line outside fences.",
+};
 
-  const withoutRefs = assemble(
-    envLine,
-    scenarioLine,
-    orchFastPathLine,
-    fullAutomationLine,
-    fullGenuiLine,
-    readOnlyLine,
-    profileLine,
-    rosterLine,
-    fullDelegationLine,
-    cliLine,
-  );
-  if (estimateTokens(withoutRefs) <= tokenBudget) return withoutRefs;
-
-  const withConciseFastPath = assemble(
-    envLine,
-    scenarioLine,
-    conciseOrchFastPathLine,
-    conciseAutomationLine,
-    conciseGenuiLine,
-    readOnlyLine,
-    profileLine,
-    rosterLine,
-    fullDelegationLine,
-    cliLine,
-  );
-  if (estimateTokens(withConciseFastPath) <= tokenBudget) return withConciseFastPath;
-
-  const withConcise = assemble(
-    envLine,
-    scenarioLine,
-    conciseOrchFastPathLine,
-    conciseAutomationLine,
-    conciseGenuiLine,
-    refsLine,
-    readOnlyLine,
-    profileLine,
-    rosterLine,
-    conciseDelegationLine,
-    cliLine,
-  );
-  if (estimateTokens(withConcise) <= tokenBudget) return withConcise;
-
-  const withoutRoster = assemble(
-    envLine,
-    scenarioLine,
-    conciseOrchFastPathLine,
-    conciseAutomationLine,
-    conciseGenuiLine,
-    readOnlyLine,
-    profileLine,
-    conciseDelegationLine,
-    cliLine,
-  );
-  if (estimateTokens(withoutRoster) <= tokenBudget) return withoutRoster;
-
-  const withoutEnv = assemble(
-    scenarioLine,
-    conciseOrchFastPathLine,
-    conciseAutomationLine,
-    conciseGenuiLine,
-    readOnlyLine,
-    conciseDelegationLine,
-    cliLine,
-  );
-  if (estimateTokens(withoutEnv) <= tokenBudget) return withoutEnv;
-
-  const compactGenui = assemble(scenarioLine, conciseGenuiLine, readOnlyLine, cliLine);
-  if (estimateTokens(compactGenui) <= tokenBudget) return compactGenui;
-
-  const minimalGenui = assemble(minimalGenuiLine);
-  if (minimalGenuiLine && estimateTokens(minimalGenui) <= tokenBudget) return minimalGenui;
-
-  const withoutGenui = assemble(scenarioLine, conciseAutomationLine, readOnlyLine, conciseDelegationLine, cliLine);
-  if (estimateTokens(withoutGenui) <= tokenBudget) return withoutGenui;
-
-  return assemble(scenarioLine, readOnlyLine, cliLine);
+function addVisualGuidance(skills: LibrarySkill[]) {
+  if (!skills.some((s) => s.source === "builtin" && s.name === "ramulus-genui")) return;
+  for (const skill of skills) {
+    if (skill.source !== "builtin" || !Object.hasOwn(visualEvidence, skill.name)) continue;
+    const cue = `For complex results use \`ramulus-genui\` before replying. ${visualEvidence[skill.name]} Skip brief confirmations.`;
+    skill.text = `${skill.text.trimEnd()}\n\n${cue}`;
+    skill.digest = cachedDigest(skill.digest ? `visual:${skill.digest}:${cue}` : null, undefined, () => ({
+      "SKILL.md": skill.text,
+      ...Object.fromEntries(Object.entries(skill.references ?? {}).map(([name, text]) => [`references/${name}`, text])),
+    }));
+  }
 }
 
 export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdoption {
@@ -845,13 +799,14 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
   const activeCompanionRole: CompanionTurnRole | null = input.companionRole ?? null;
   const scenario: GuidanceScenario =
     input.guidanceScenario ?? (activeCompanionRole ? "companion" : suite || profile ? "orchestration" : "default");
-  const isReadOnly = !activeCompanionRole && Boolean(input.readOnly);
+  const isReadOnly = !activeCompanionRole && (Boolean(input.readOnly) || profile?.access === "read-only");
 
   const skills: LibrarySkill[] = [];
   const seenSkills = new Set<string>();
   const addSkill = (s: LibrarySkill) => {
-    if (seenSkills.has(s.name)) return;
-    seenSkills.add(s.name);
+    const key = s.name.toLowerCase();
+    if (seenSkills.has(key)) return;
+    seenSkills.add(key);
     skills.push(s);
   };
 
@@ -917,6 +872,8 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
     }
     addSkill(skillToLibrarySkill(builtin));
   }
+
+  if (!activeCompanionRole || activeCompanionRole === "main") addVisualGuidance(skills);
 
   // Merge MCP servers (Workspace Library + Profile bundledMcp + Profile optionalLibraryMcp).
   const servers: { name: string; server: LibraryMcp }[] = [...base.servers];

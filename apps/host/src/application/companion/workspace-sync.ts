@@ -39,6 +39,7 @@ import {
   type FileContent,
   type FileEntry,
   type HostCompanionDefaults,
+  isBuiltinSkillEnabled,
   normalizeRelativePath,
   type SkillDiscoveryEntry,
   type SkillPackage,
@@ -257,7 +258,7 @@ export function companionFileVersion(bytes: Uint8Array): string {
 }
 
 export class CompanionWorkspaceSyncService {
-  private readonly repo: Pick<CommandStore, "library" | "libraryEntryRevision">;
+  private readonly repo: Pick<CommandStore, "library" | "libraryEntryRevision" | "librarySettings">;
   private readonly dataDir: string;
   private readonly profileCatalog: ProfileCatalog;
   private readonly executors: Pick<Executors, "list" | "info">;
@@ -270,7 +271,7 @@ export class CompanionWorkspaceSyncService {
   private readonly skillConflictsByCompanion = new Map<string, SkillConflictEntry[]>();
 
   constructor(options: {
-    repo: Pick<CommandStore, "library" | "libraryEntryRevision">;
+    repo: Pick<CommandStore, "library" | "libraryEntryRevision" | "librarySettings">;
     dataDir: string;
     profileCatalog: ProfileCatalog;
     executors: Pick<Executors, "list" | "info">;
@@ -581,6 +582,7 @@ export class CompanionWorkspaceSyncService {
     const managedBody = renderManagedAgentsSection({
       companionName: companion.persona.name,
       slug: companion.slug,
+      genuiEnabled: isBuiltinSkillEnabled("ramulus-genui", this.repo.librarySettings().builtinSkills),
     });
     const mergedAgents = upsertManagedAgentsBlock(existingAgents, managedBody);
     if (!mergedAgents.ok) {

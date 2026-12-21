@@ -35,12 +35,12 @@ order: 3
 
 要让某条资源仅供一个账号配置使用，只勾选该账号配置。父 Agent 上已有的分配仍会生效。Host 在该配置的新会话中私下暂存额外资源。启动前可使用**生效预览**查看预计配置。
 
-## 零安装 `ramulus-env` 与用户 `ramulus-skills` 双路由隔离
+## 原生 Skill 发现与备用索引
 
-在 Ramulus 内启动的每个 Agent 默认通过两套严格隔离的机制获得环境感知：
+Ramulus 自动提供简短的工作区引导和内置技能。
 
-1. **L0 环境引导 + 常驻 `ramulus-env` 系统技能路由器** — 注入一段紧凑的环境头（默认上限 350 个估算 token，Companion 主会话上限 700 个），并将全部内置 Ramulus 能力技能（`ramulus-browser`、`ramulus-computer`、`ramulus-worktree`、`ramulus-orchestration`、`ramulus-spec`、`ramulus-plans`、`ramulus-history`、`ramulus-genui` 等）折叠进单一顶层索引技能 `ramulus-env`，保持 `O(1)` 恒定提示词开销且不污染 `/` 命令面板。
-2. **可选用户 `ramulus-skills` 路由器** — 与内置技能彻底分桶，确保内置能力绝不会挤占用户自定义技能的描述额度（例如 Codex 的 1024 字节描述限制）。
+1. 支持原生发现的执行器逐项展示启用的通用 Skill。模型按任务直接读取完整指南和引用，`ramulus-env` 提供备用索引。每项简短描述都会占用上下文。用户 Library 的同名 Skill 优先，可选的 `ramulus-skills` 路由独立运行。
+2. `BuiltinSkillsPolicy` 决定全局及会话启用范围，专用入口保留必需的领域 Skill，Live 还需 `ComputerSettings.live.enabled`。Companion 仅挂载当前角色的私有指南。仅当 `ramulus-genui` 生效时，才为图表、流程、多方案比较和界面证据提示使用一次可视化。简单回复保持简短。
 
 ## 编写自包含 Skill
 

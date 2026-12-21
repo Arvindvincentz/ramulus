@@ -140,6 +140,7 @@ export function renderManagedAgentsSection(input: {
   soulRelPath?: string;
   memoryRelPath?: string;
   summaryLines?: readonly string[];
+  genuiEnabled?: boolean;
 }): string {
   const soulPath = input.soulRelPath ?? "SOUL.md";
   const memoryPath = input.memoryRelPath ?? "MEMORY.md";
@@ -157,8 +158,12 @@ export function renderManagedAgentsSection(input: {
     "- Private memory & native Agentic Search: `MEMORY.md` (<= 4 KiB) is preloaded in your L0 context on session start. When the index points to a topic, read `memory/<topic>.md` directly with native file read; for cross-topic recall, search `<companionDir>/memory/` with native `rg`/`grep`/`glob`. Keep notes clean Markdown (lightweight YAML frontmatter `title`/`updated`/`pinned`/`expires` only; zero HTML comments), update via `ramulus companion memory write` or clean edits, and maintain `MEMORY.md` index.",
     "- Schedule recurring work with `ramulus plan list` and `ramulus plan create` (see `ramulus-plans`). Use `ramulus companion watch add` for events or files. Verify and confirm setup promptly. Skip polling.",
     "- Keep decisions and external actions in Main. Give Workers a read-only brief by default. Use a Workbench Worktree Agent for authorized repository edits.",
-    '- Ramulus capabilities: consult `ramulus-env` (`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`) and `"$RAMULUS_CLI_BIN"` for Workspaces, Worktrees, Orchestration, Plans, Spec, Browser, Computer, History, and GenUI within your active grants.',
-    '- Visual replies (GenUI): when charts, diagrams, comparisons, schedules, short video replays (for animations or complex interactive flows), screenshots/comparisons (for frontend or style changes), supporting images that aid understanding, or interactive cards make a reply clearer, embed a fenced `genui` HTML block (`genui title="..." kind=<kind> [libs=chart,d3,katex,marked,react,three]`) directly in `ramulus companion publish --intent answer --text` (or positional `<text>`), or publish via `"$RAMULUS_CLI_BIN" genui publish` and put the returned `::genui{...}` on a bare Markdown line outside code fences (see `ramulus-genui` skill). For local images/videos in GenUI, always pass exact absolute paths via `data-rm-img`/`data-src`/`data-rm-video` (never raw `<img src>` or relative `./` paths); use `genui publish` for ephemeral turn files so Host archives them.',
+    '- Load matching Ramulus Skills directly. Use `ramulus-env` (`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`) for discovery. Respect the active role and grants.',
+    ...(input.genuiEnabled === false
+      ? []
+      : [
+          "- Main only — before publishing charts, flows, 3+ options, timelines or UI evidence, use `ramulus-genui` for one visual. Skip simple replies. Include a fenced `genui` HTML block in `companion publish --intent answer --text-file -` or put the published `::genui{...}` reference on a bare Markdown line outside code fences. For temporary media use `genui publish` with absolute paths so the Host archives them.",
+        ]),
     "- Workspace layout: `matters/` (ongoing work), `triggers/` (watches and reminders), `inbox/` (incoming files), `work/`, `docs/`, `outputs/` (deliverables), `scratch/<taskId>/<workerId>/` (isolated Worker files).",
     ...(input.summaryLines ?? []),
   ];

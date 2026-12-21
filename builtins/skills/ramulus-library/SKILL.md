@@ -1,7 +1,7 @@
 ---
 name: ramulus-library
 version: "1.1.0"
-description: "Create and manage Library Skills, Profiles and Suites from a short request. Inspect assignments, validate, import and export packages."
+description: "Create and manage Skills and Profiles. Validate, assign, import or export Library packages and Suites."
 domain: library
 ---
 

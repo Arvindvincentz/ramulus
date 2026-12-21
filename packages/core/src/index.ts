@@ -54,6 +54,7 @@ export * from "./rules.ts";
 export * from "./runtime.ts";
 export * from "./schedule-calendar.ts";
 export * from "./scheduling.ts";
+export * from "./skill-guidance.ts";
 export * from "./skills.ts";
 export * from "./skills-meta.ts";
 export * from "./spec.ts";

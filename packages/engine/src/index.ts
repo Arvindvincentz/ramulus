@@ -13,6 +13,7 @@ import {
   type AgentSession,
   type AssistantMode,
   type AuthMethodDescriptor,
+  builtinSkillRoutingSteps,
   classifyAgentFailure,
   classifyApprovalRisk,
   type ExecutorAuthInfo,
@@ -356,46 +357,38 @@ export function shouldUseProgressiveSkills(
   return totalChars > MAX_INLINE_SKILL_CHARS;
 }
 
-function buildBaseSystemPromptText(cwd: string, mode: "coding" | "general"): string {
+type SkillSelection = Pick<NonNullable<StartOptions["library"]>, "skills"> | undefined;
+
+// Standalone engine callers without a Host snapshot retain the original defaults.
+function hasVisualGuide(library: SkillSelection): boolean {
+  return (
+    !library ||
+    library.skills.some((s) => s.name === "ramulus-genui" && s.source === "builtin" && !s.disableModelInvocation)
+  );
+}
+
+function builtinTools(library: SkillSelection) {
+  return BUILTIN_TOOL_DEFINITIONS.filter((t) => t.name !== "create_genui" || hasVisualGuide(library));
+}
+
+function buildBaseSystemPromptText(cwd: string, mode: "coding" | "general", library: SkillSelection): string {
+  const visual = hasVisualGuide(library);
   const parts =
     mode === "general"
       ? [
           `You are Ramulus, a warm, capable everyday knowledge-work and creative assistant operating inside workspace: ${cwd}.`,
-          "Help the user analyze attached PDF, Word, Excel, PowerPoint, CSV, and text files (using read_attachment_section for deep reads), research up-to-date facts with web_search and fetch_url, run Python scripts via run_python to clean data, plot charts, or produce PDF/Word/PowerPoint/Excel deliverables, inspect charts or images with read_image, generate images with generate_image, present interactive visual explanations, charts, comparisons, diagrams, or mini-tools natively inline with create_genui (ramulus-genui), ask clarifying questions with ask_user when genuinely ambiguous, and read or edit workspace files cleanly.",
-          'Whenever a visual genuinely improves clarity (numeric trends/charts, >=3-option comparisons, timelines, diagrams, short video replays for animations or complex interactive flows, screenshots/comparisons for frontend or style changes, supporting images when visuals aid understanding, or interactive calculators/pickers), call create_genui and embed its returned `::genui{id="..." title="..."}` line on a bare Markdown line outside code fences (or emit a quick fenced `genui` block for small zero-tool cards) rather than ASCII art or raw HTML fences. For local images/videos/audio in GenUI, always pass exact absolute paths via `data-rm-img` / `data-src` / `data-rm-video` (never raw `<img src>` / `<video src>` or relative `./` paths). Skip GenUI for simple prose, 1-3 bullets, or routine confirmations, and never repeat the card content verbatim in prose.',
+          "Help the user analyze attached PDF, Word, Excel, PowerPoint, CSV, and text files (using read_attachment_section for deep reads), research up-to-date facts with web_search and fetch_url, run Python scripts via run_python to clean data, plot charts, or produce PDF/Word/PowerPoint/Excel deliverables, inspect charts or images with read_image, generate images with generate_image, ask clarifying questions with ask_user when genuinely ambiguous, and read or edit workspace files cleanly.",
+          visual &&
+            'Whenever a visual genuinely improves clarity (numeric trends/charts, >=3-option comparisons, timelines, diagrams, short video replays for animations or complex interactive flows, screenshots/comparisons for frontend or style changes, supporting images when visuals aid understanding, or interactive calculators/pickers), call create_genui and embed its returned `::genui{id="..." title="..."}` line on a bare Markdown line outside code fences (or emit a quick fenced `genui` block for small zero-tool cards) rather than ASCII art or raw HTML fences. For local images/videos/audio in GenUI, always pass exact absolute paths via `data-rm-img` / `data-src` / `data-rm-video` (never raw `<img src>` / `<video src>` or relative `./` paths). Skip GenUI for simple prose, 1-3 bullets, or routine confirmations, and never repeat the card content verbatim in prose.',
           "Respond clearly and helpfully in the user's language, verify created files and key results before presenting them, and keep outputs well-structured and easy to act on.",
         ]
       : [
           `You are Ramulus built-in coding agent operating inside workspace: ${cwd}.`,
-          "Use the available tools carefully (including glob_files, grep_search, read_file, read_image, edit_file, write_file, delete_file, move_file, run_command, run_python, web_search, fetch_url, create_genui for interactive inline charts/diagrams/visual explanations, and ask_user when requirements are ambiguous), verify changes thoroughly, and be concise and accurate.",
-          'Whenever an architecture/data-flow diagram, benchmark chart, >=3-option trade-off matrix, state machine, timeline, short video replay (`data-rm-video`) for animations, complex interactions, or dynamic UI flows, screenshot/before-after showcase (`data-rm-showcase`/`data-rm-compare`) for frontend or styling changes, supporting images that aid understanding, or interactive explainer genuinely clarifies the answer, call create_genui and embed its returned `::genui{id="..." title="..."}` line on a bare Markdown line outside code fences (or emit a concise fenced `genui` block with declarative data-rm-* primitives) rather than raw HTML fences or ASCII diagrams. For local images/videos/audio in GenUI, always pass exact absolute paths via `data-rm-img` / `data-src` / `data-rm-video` (never raw `<img src>` / `<video src>`, `file://`, or relative `./` paths); for workspace files/data use `data-rm-code`/`data-rm-diff`/`ramulus.readFile`/`ramulus.readJson` instead of `fetch("./...")` or `<a href="./...">`. Skip GenUI for brief Q&A, short code snippets, or routine edit summaries, and keep prose complementary without duplicating the card.',
+          "Use the available tools carefully (including glob_files, grep_search, read_file, read_image, edit_file, write_file, delete_file, move_file, run_command, run_python, web_search, fetch_url, and ask_user when requirements are ambiguous), verify changes thoroughly, and be concise and accurate.",
+          visual &&
+            'Whenever an architecture/data-flow diagram, benchmark chart, >=3-option trade-off matrix, state machine, timeline, short video replay (`data-rm-video`) for animations, complex interactions, or dynamic UI flows, screenshot/before-after showcase (`data-rm-showcase`/`data-rm-compare`) for frontend or styling changes, supporting images that aid understanding, or interactive explainer genuinely clarifies the answer, call create_genui and embed its returned `::genui{id="..." title="..."}` line on a bare Markdown line outside code fences (or emit a concise fenced `genui` block with declarative data-rm-* primitives) rather than raw HTML fences or ASCII diagrams. For local images/videos/audio in GenUI, always pass exact absolute paths via `data-rm-img` / `data-src` / `data-rm-video` (never raw `<img src>` / `<video src>`, `file://`, or relative `./` paths); for workspace files/data use `data-rm-code`/`data-rm-diff`/`ramulus.readFile`/`ramulus.readJson` instead of `fetch("./...")` or `<a href="./...">`. Skip GenUI for brief Q&A, short code snippets, or routine edit summaries, and keep prose complementary without duplicating the card.',
         ];
-  return parts.join("\n\n");
-}
-
-function buildEngineCapabilityRoutingLines(builtinSkills: readonly { name: string }[]): string[] {
-  const hasBrowser = builtinSkills.some((s) => s.name === "ramulus-browser");
-  const hasComputer = builtinSkills.some((s) => s.name === "ramulus-computer");
-  const lines = [
-    "Capability routing:",
-    "1. Code, files, single-tree git, and CLI tests → use your native tools first.",
-  ];
-  if (hasBrowser) {
-    lines.push(
-      `${lines.length}. Web pages, local dev servers, DOM \`@eN\` controls, Console/Network/HAR, and responsive themes → always use \`ramulus-browser\` (\`ramulus browser\`) first.`,
-    );
-  }
-  if (hasComputer) {
-    lines.push(
-      `${lines.length}. Native desktop apps, OS dialogs and screen recording → use \`ramulus-computer\` (\`ramulus computer\`). Match the existing window, prefer background input and never substitute the primary display.`,
-    );
-  }
-  if (hasBrowser || hasComputer) {
-    lines.push(
-      `${lines.length}. Logins, 2FA, CAPTCHAs, password prompts, or destructive approvals → pause and request a human \`handoff --wait\`; never bypass security gates.`,
-    );
-  }
-  return lines;
+  return parts.filter(Boolean).join("\n\n");
 }
 
 function buildSkillPromptParts(
@@ -410,7 +403,8 @@ function buildSkillPromptParts(
   if (builtinSkills.length > 0) {
     const envLines: string[] = [
       "## Ramulus Environment Skills (call `load_skill` on demand)",
-      ...buildEngineCapabilityRoutingLines(builtinSkills),
+      "Capability routing:",
+      ...builtinSkillRoutingSteps(builtinSkills),
     ];
     for (const skill of builtinSkills) {
       const refKeys = Object.keys(skill.references ?? {});
@@ -478,7 +472,7 @@ export function inspectBuiltInSystemPrompt(input: {
     cwd: input.cwd,
     ...(input.assistantMode ? { assistantMode: input.assistantMode } : {}),
   });
-  const basePromptText = buildBaseSystemPromptText(input.cwd, mode);
+  const basePromptText = buildBaseSystemPromptText(input.cwd, mode, input.library);
   const skillParts = buildSkillPromptParts(input.library);
   const skillCatalogText = skillParts.length > 0 ? skillParts.join("\n\n") : null;
   const subagentRolesText = input.library?.subagents?.length
@@ -487,7 +481,7 @@ export function inspectBuiltInSystemPrompt(input: {
         .join("\n")}`
     : null;
 
-  const tools: EngineToolDefinition[] = [...BUILTIN_TOOL_DEFINITIONS];
+  const tools = builtinTools(input.library);
   if (input.hasDirectComputer) {
     tools.push(COMPUTER_ACTION_TOOL_DEFINITION);
   }
@@ -524,7 +518,7 @@ export function buildSystemPrompt(
   },
 ): string {
   const mode = resolveAssistantMode(options);
-  const parts: string[] = [buildBaseSystemPromptText(options.cwd, mode)];
+  const parts: string[] = [buildBaseSystemPromptText(options.cwd, mode, options.library)];
 
   if (options.library?.instructions?.trim()) {
     parts.push(options.library.instructions.trim());
@@ -1740,7 +1734,7 @@ class EngineSession implements AgentSession {
         const lines = [
           "# Ramulus Environment Skills Index (`ramulus-env`)",
           "",
-          ...buildEngineCapabilityRoutingLines(builtins),
+          ...builtinSkillRoutingSteps(builtins),
           "",
           "Use `load_skill` for the matching guide. Reuse guidance already read. Request a named `reference` only when its condition applies. Keep required checks and approvals.",
           ...builtins.map((s) => {
@@ -1800,7 +1794,7 @@ class EngineSession implements AgentSession {
   }
 
   #buildToolDefinitions(mcpToolDefs: EngineToolDefinition[]): EngineToolDefinition[] {
-    const tools: EngineToolDefinition[] = [...BUILTIN_TOOL_DEFINITIONS];
+    const tools = builtinTools(this.#options.library);
     if (hasDirectComputerContext(this.#env, this.#directComputerTransport)) {
       tools.push(COMPUTER_ACTION_TOOL_DEFINITION);
     }
@@ -2525,8 +2519,8 @@ class EngineSession implements AgentSession {
         ? mcpToolDefs.filter((t) => [...allowedMcpPrefixes].some((prefix) => t.name.startsWith(prefix)))
         : mcpToolDefs;
     const baseBuiltins = readOnlyInferred
-      ? BUILTIN_TOOL_DEFINITIONS.filter((t) => isToolReadOnly(t.name))
-      : BUILTIN_TOOL_DEFINITIONS.filter((t) => t.name !== "ask_user" && t.name !== "spawn_subagent");
+      ? builtinTools(this.#options.library).filter((t) => isToolReadOnly(t.name))
+      : builtinTools(this.#options.library).filter((t) => t.name !== "ask_user" && t.name !== "spawn_subagent");
     const childTools: EngineToolDefinition[] = [
       ...baseBuiltins,
       ...(hasDirectComputerContext(this.#env, this.#directComputerTransport) ? [COMPUTER_ACTION_TOOL_DEFINITION] : []),

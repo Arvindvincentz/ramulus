@@ -35,12 +35,12 @@ Choose **Compare local copy** to inspect the files that differ when a local Skil
 
 To restrict an item to one launch profile, assign it only to that profile. Parent Agent assignments still apply. The Host stages additional resources privately for new sessions of the selected profile. Use **Effective preview** to check the expected configuration before starting a new session.
 
-## Zero-Install `ramulus-env` vs User `ramulus-skills`
+## Native Skill discovery and fallback
 
-Every Agent launched inside Ramulus is automatically environment-aware through two strictly separated staging mechanisms:
+Ramulus supplies a short workspace introduction and built-in Skills automatically.
 
-1. **L0 Environment Guidance + Always-on `ramulus-env` System Skill Router** — Injects a compact header (up to 350 estimated tokens, or 700 for Companion Main) with live workspace/repo facts and folds all built-in Ramulus capability Skills (`ramulus-browser`, `ramulus-computer`, `ramulus-worktree`, `ramulus-orchestration`, `ramulus-spec`, `ramulus-plans`, `ramulus-history`, `ramulus-genui`, etc.) behind one top-level `ramulus-env` index Skill (`O(1)` prompt overhead, zero `/` command picker clutter).
-2. **Optional User `ramulus-skills` Router** — Keeps your personal and team Skills cleanly partitioned from built-ins so Ramulus capabilities never crowd out your custom Skills (for example inside Codex's 1024-byte description budget).
+1. Native discovery lists each enabled general Skill. The model can load its full guide and references directly and use `ramulus-env` as a fallback index. Each short description adds context. Same-name user Library Skills take precedence and the optional `ramulus-skills` router stays independent.
+2. `BuiltinSkillsPolicy` selects the global and session defaults. Dedicated surfaces retain their required domain Skill and Live also requires `ComputerSettings.live.enabled`. Companion stages only the active role’s private guide. Only an active `ramulus-genui` prompts the model to include one visual for charts, flows, multi-option comparisons or UI evidence. Simple replies stay brief.
 
 ## Authoring Self-Contained Skills
 

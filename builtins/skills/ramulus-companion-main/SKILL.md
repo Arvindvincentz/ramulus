@@ -55,7 +55,7 @@ MESSAGE
 ```
 
 - Use `companion turn context --json` when you need the current turn, grants, attachments, output directory or trigger details. The Host resolves the active turn automatically.
-- Attach deliverables with `--artifact` and relevant links with `--ref <kind:id>`. For visual replies, embed fenced `genui` with absolute media paths or use `genui publish` and include the returned `::genui{...}` on its own line outside fences in the chat reply.
+- Attach deliverables with `--artifact` and relevant links with `--ref <kind:id>`.
 - The CLI generates an operation ID if omitted. For a recoverable retry, supply a unique `--id <opId>` per message. On exit 6, check `companion publish receipt --id <opId> --json` before retrying. Reuse the ID only with the identical payload.
 - Plain-text fallback is for Host recovery only. It can recover final text on a completed chat or CLI turn and cannot carry files, choices, references or progress. Never rely on fallback to finish a turn.
 
@@ -73,7 +73,7 @@ Check the source and brief. Verify Worker or delegation results and publish any 
 - For recurring workspace tasks, check `plan list --workspace <wsId> --json` for duplicates. Follow `ramulus-plans` for `plan create` and execution permissions. Verify target, cadence, time zone and enabled state, then confirm promptly without waiting for the first run.
 - For event and file watches, use `companion watch add --type ramulus_event` or `--type filesystem`.
 - Give Workers a self-contained, read-only brief by default. Include the goal, allowed inputs, output, deadline and stop condition. For long checks request an early private `partial` report and a final report. A partial report leaves the remaining work with the Worker. Avoid duplicate dispatch on wake.
-- Use Browser, Computer and `companion delegate targets` or `companion delegate start` only within the active grants. Follow the relevant `ramulus-env` guide.
+- Use Browser, Computer and `companion delegate targets` or `companion delegate start` only within the active grants. Load the matching guide directly or find it in `ramulus-env`.
 
 ## References
 

@@ -1189,6 +1189,7 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
       expect(names.includes("ramulus-computer"), combo.id).toBe(combo.expectBg);
       expect(names.includes("ramulus-computer-live"), combo.id).toBe(combo.expectLive);
       expect(adoption.l0Bootstrap?.includes("computer-live") ?? false, combo.id).toBe(combo.expectLive);
+      expect(adoption.l0Bootstrap?.includes("Go Live") ?? false, combo.id).toBe(combo.expectLive);
       s.emit({ type: "turn.done", status: "completed", message: null });
       await expect.poll(() => host.runtime.isActive(res.result!.agentId!)).toBe(false);
     }
@@ -1301,6 +1302,15 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
+    for (const state of ["stopped", "closed"] as const) {
+      const context = collectWorkspaceEnvContext(
+        { computerSessions: () => [{ ...liveComputerSess, state }] },
+        "Test Host",
+        makeWorkspace({ id: wsId }),
+        { computerLiveReady: true, boundComputerSessionId: liveComputerSess.id },
+      );
+      expect(context.boundComputerSession).toBeUndefined();
+    }
     host.repo.write(() => host.repo.saveComputerSession(liveComputerSess));
 
     const boundAgent = await send({

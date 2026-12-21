@@ -11,6 +11,7 @@ import {
   type ExecutorId,
   estimateTokens,
   type HostCompanionDefaults,
+  isBuiltinSkillEnabled,
   type LibraryEntry,
   type LibraryInstruction,
   type LibraryMcp,
@@ -109,7 +110,7 @@ export interface CompanionLibraryAdoption {
  * global Library entries, and built-in Companion skills.
  */
 export function resolveCompanionLibraryAdoption(input: {
-  repo: Pick<CommandStore, "library" | "libraryEntryRevision">;
+  repo: Pick<CommandStore, "library" | "libraryEntryRevision" | "librarySettings">;
   builtins: ProfileCatalog;
   defaults: HostCompanionDefaults;
   companion: CompanionInstanceConfig;
@@ -128,13 +129,10 @@ export function resolveCompanionLibraryAdoption(input: {
   const skillsMap = new Map<string, CompanionLibraryAdoption["skills"][number]>();
   const servers: CompanionLibraryAdoption["servers"] = [];
 
-  for (const builtinName of [
-    "ramulus-companion-main",
-    "ramulus-companion-worker",
-    "ramulus-companion-delegate",
-    "ramulus-genui",
-  ]) {
-    const pkg = builtins.getSkill(builtinName);
+  // The workspace is shared across Companion roles. Each private turn receives
+  // only its own role guide from resolveCompanionAdoption.
+  if (isBuiltinSkillEnabled("ramulus-genui", repo.librarySettings().builtinSkills)) {
+    const pkg = builtins.getSkill("ramulus-genui");
     if (pkg) {
       skillsMap.set(pkg.name, { entryId: null, pkg, source: "builtin", revision: null });
     }

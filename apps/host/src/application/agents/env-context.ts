@@ -114,7 +114,9 @@ export function collectWorkspaceEnvContext(
     ? (allBrowsers.find((b) => b.id === options.boundBrowserSessionId) ?? null)
     : null;
   const boundComputer = options?.boundComputerSessionId
-    ? (allComputers.find((c) => c.id === options.boundComputerSessionId) ?? null)
+    ? (allComputers.find(
+        (c) => c.id === options.boundComputerSessionId && c.state !== "closed" && c.state !== "stopped",
+      ) ?? null)
     : null;
 
   const resolvedComputerLiveReady =

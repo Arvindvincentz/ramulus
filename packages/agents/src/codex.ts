@@ -1652,7 +1652,7 @@ class CodexSession implements AgentSession {
       }
       this.#skillsReady = skillsRequest.then((skillsResponse) => {
         if (!skillsResponse || this.#core.closing || this.#proc.hasExited) return;
-        const { commands, skillsByName, discoveredSkills } = parseCodexSkills(skillsResponse);
+        const { commands, skillsByName, discoveredSkills } = parseCodexSkills(skillsResponse, library);
         this.#skillsByName = skillsByName;
         this.#discoveredSkills = discoveredSkills;
         this.#core.emit({ type: "commands.updated", commands });
@@ -1790,7 +1790,7 @@ class CodexSession implements AgentSession {
   async #fetchSkills(emitCommands: boolean): Promise<SkillDiscoveryEntry[]> {
     if (!this.#threadId || this.#proc.hasExited) return [...this.#discoveredSkills];
     const response = await this.#rpc.request("skills/list", { cwds: [this.#options.cwd] }, 10_000);
-    const { commands, skillsByName, discoveredSkills } = parseCodexSkills(response);
+    const { commands, skillsByName, discoveredSkills } = parseCodexSkills(response, this.#options.library);
     this.#skillsByName = skillsByName;
     this.#discoveredSkills = discoveredSkills;
     if (emitCommands) {
@@ -4307,7 +4307,7 @@ export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
           await rpc.request("skills/extraRoots/set", { extraRoots: [skills] }, 8_000).catch(() => {});
         }
         const response = await rpc.request("skills/list", { cwds: [cwd] }, 10_000);
-        return parseCodexSkills(response).commands;
+        return parseCodexSkills(response, opts?.library).commands;
       } finally {
         opts?.signal?.removeEventListener("abort", onAbort);
         await proc.terminate(1_000);

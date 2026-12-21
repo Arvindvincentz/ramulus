@@ -1,18 +1,20 @@
 ---
 name: ramulus-computer-live
 version: "1.0.0"
-description: "Live voice/screen co-presence and desktop guide annotations. Use only when requested or in a computer_live session; default to ramulus-computer for background automation."
+description: "Only for explicit “Go Live” requests or an active Live share bound to this task."
 domain: computer
 ---
 
 # Ramulus Computer Live (Co-Presence & Desktop Guide)
 
-Use `ramulus-computer-live` **only** when the user explicitly asks for live voice/screen co-presence or on-screen desktop guide annotations, or inside a bound `computer_live` session. Default to `ramulus-computer` for background GUI automation, QA, batch/QuickJS scripts, and MP4 recording.
+Start a Live share **only** when the user explicitly requests “Go Live” or asks to start Ramulus Live mode for real-time screen or voice collaboration. Continue an existing share only after verifying its session ID, live mode, active state and shared target match this task. Never join an unrelated share, restart a stopped run or infer consent from availability.
+
+Walkthroughs, pointers, fast updates, recording and hands-on help alone do not request Live. Use Browser for page work and background Computer for native apps, user browser windows and OS dialogs. Honor the requested browser or profile. Otherwise prefer the built-in Desktop Browser, then the user’s existing profile, then headless when suitable. Never use Live as a fallback.
 
 > Live mode is opt-in (`ComputerSettings.live.enabled === true`) and governed by Host authority. Skills grant zero permissions; never escalate into foreground control without explicit session mode and user intent.
 
 ## Dual-Mode Rules
-1. **Verify Readiness & Boundary**: Check `ramulus computer status --json` and `ramulus computer session list --json` (and `ramulus help computer --json` for available live subcommands). If Live mode is disabled or the task is unattended automation, stay on `ramulus-computer` (`background` mode).
+1. **Verify Readiness & Boundary**: Check `ramulus computer status --json` and `ramulus computer session list --json` (and `ramulus help computer --json` for available live subcommands). If requested Live mode is unavailable, report the blocker. Only the operator can enable it.
 2. **Follow the current session permissions.** Workbench shares can already be authorized for Act. In Guide, give concise guidance and annotations only. In Act, perform only the operations the user requests on the shared target. Never promote yourself, switch targets or clear a takeover. The Host owns click confirmation and the approval ring.
 3. **Anchor Every Step to Live Frames**: Ground coordinates in normalized `0..1` space with `observedFrameSeq` and `expectedGeometryEpoch`, and prefer compact `observeAfter` (`ax_diff`, `frame`, or `both`) instead of blind delays.
 4. **Yield Immediately on Safety Signals**: Stop acting and clear active overlays immediately on `physical_preempt` (user moved mouse/typed), `stale_frame_nack`, `voice.barge_in`, or `emergency_stop` (`CommandOrControl+Shift+.` / double-Esc). Never probe privacy blackout zones, blocklisted apps, or password fields.

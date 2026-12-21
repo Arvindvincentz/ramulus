@@ -342,10 +342,36 @@ describe("mergeSlashCommands", () => {
       guidanceScenario: "default",
     };
     const codexExec = makeExec("codex", { compact: true, permissionModes: ["auto"] });
+    const custom = mergeSlashCommands({
+      executor: "codex",
+      execInfo: codexExec,
+      adoption,
+      nativeCommands: [
+        {
+          id: "codex:skill:ramulus-core",
+          name: "ramulus-core",
+          description: "Personal override",
+          nativePath: "/profile/skills/ramulus-core/SKILL.md",
+          source: "agent_skill",
+          execution: "structured_skill",
+          behavior: "insert_chip",
+        },
+      ],
+    });
+    expect(custom.find((cmd) => cmd.name === "ramulus-core")?.description).toBe("Personal override");
     const merged = mergeSlashCommands({
       executor: "codex",
       execInfo: codexExec,
       nativeCommands: [
+        {
+          id: "codex:skill:ramulus-core",
+          name: "ramulus-core",
+          description: "Ramulus core",
+          nativePath: "/staged/skills/ramulus-core/SKILL.md",
+          source: "agent_skill",
+          execution: "structured_skill",
+          behavior: "insert_chip",
+        },
         {
           id: "codex:skill:ramulus-env",
           name: "ramulus-env",
