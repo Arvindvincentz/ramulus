@@ -383,6 +383,10 @@ class StreamCreditGate {
     this.maxWindowBytes = Math.max(this.windowBytes, maxWindowBytes);
   }
 
+  get currentWindowBytes(): number {
+    return this.windowBytes;
+  }
+
   get bytesInFlight(): number {
     return this.inFlight;
   }
@@ -462,6 +466,10 @@ export interface RelayMuxStats {
   readonly open: boolean;
   readonly activeClientStreams: number;
   readonly activeHostStreams: number;
+  /** Largest adaptive outbound credit window currently active on a client stream. */
+  readonly activeClientWindowBytes: number;
+  /** Largest adaptive outbound credit window currently active on a Host stream. */
+  readonly activeHostWindowBytes: number;
   readonly isolatedChannelOverflows: number;
   readonly isolatedChannelResets: number;
 }
@@ -714,10 +722,20 @@ export class RelayMux {
   }
 
   getStats(): RelayMuxStats {
+    let activeClientWindowBytes = 0;
+    for (const entry of this.clientStreams.values()) {
+      activeClientWindowBytes = Math.max(activeClientWindowBytes, entry.sendCredits.currentWindowBytes);
+    }
+    let activeHostWindowBytes = 0;
+    for (const entry of this.hostStreams.values()) {
+      activeHostWindowBytes = Math.max(activeHostWindowBytes, entry.sendCredits.currentWindowBytes);
+    }
     return {
       open: this.isOpen,
       activeClientStreams: this.clientStreams.size,
       activeHostStreams: this.hostStreams.size,
+      activeClientWindowBytes,
+      activeHostWindowBytes,
       isolatedChannelOverflows: this.isolatedChannelOverflows,
       isolatedChannelResets: this.isolatedChannelResets,
     };
