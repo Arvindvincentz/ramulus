@@ -375,10 +375,12 @@ class StreamCreditGate {
   private inFlight = 0;
   private closedError: Error | null = null;
   private waiters: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
-  private readonly windowBytes: number;
+  private windowBytes: number;
+  private readonly maxWindowBytes: number;
 
-  constructor(windowBytes = BODY_WINDOW_BYTES) {
-    this.windowBytes = Math.max(1024, Math.min(BODY_WINDOW_BYTES, windowBytes));
+  constructor(windowBytes = BODY_WINDOW_BYTES, maxWindowBytes = windowBytes) {
+    this.windowBytes = Math.max(1024, Math.min(maxWindowBytes, windowBytes));
+    this.maxWindowBytes = Math.max(this.windowBytes, maxWindowBytes);
   }
 
   get bytesInFlight(): number {
@@ -393,7 +395,15 @@ class StreamCreditGate {
     if (credit <= 0 || credit > this.inFlight) {
       throw new Error("Invalid Relay HTTP flow credit");
     }
+    const wasBlocked = this.waiters.length > 0;
     this.inFlight -= credit;
+    // A full window followed by consumer credit proves that the receiver is
+    // actively draining the stream. Grow once toward its bounded receive
+    // buffer so long-RTT transfers do not remain pinned to the cold 512 KiB
+    // window. The cap preserves per-stream memory isolation.
+    if (wasBlocked && this.windowBytes < this.maxWindowBytes) {
+      this.windowBytes = Math.min(this.maxWindowBytes, this.windowBytes * 2);
+    }
     const ready = this.waiters.splice(0);
     for (const w of ready) w.resolve();
   }
@@ -1023,7 +1033,7 @@ export class RelayMux {
       tier: 1,
       controller,
       activity,
-      sendCredits: new StreamCreditGate(this.maxStreamBufferBytes),
+      sendCredits: new StreamCreditGate(BODY_WINDOW_BYTES, this.maxStreamBufferBytes),
       bodyQueue: null,
       headResolved: false,
       resolveHead,
@@ -1078,7 +1088,7 @@ export class RelayMux {
       tier: streamTier,
       controller,
       activity,
-      sendCredits: new StreamCreditGate(this.maxStreamBufferBytes),
+      sendCredits: new StreamCreditGate(BODY_WINDOW_BYTES, this.maxStreamBufferBytes),
       bodyQueue: null,
       headResolved: false,
       resolveHead,
@@ -1551,7 +1561,7 @@ export class RelayMux {
       tier: classifyPathTier(url.pathname + url.search, reqHeaders),
       controller,
       activity,
-      sendCredits: new StreamCreditGate(this.maxStreamBufferBytes),
+      sendCredits: new StreamCreditGate(BODY_WINDOW_BYTES, this.maxStreamBufferBytes),
       reqBodyQueue,
       reqBodyClosed: !needsBody,
       task: null,
