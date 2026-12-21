@@ -2007,6 +2007,11 @@
   min-height: 100%;
 }
 
+/* Completion actions live inside the body, outside the inset-aware wizard footer. */
+.dlg.is-mobile-sheet .wiz-done:has(.wiz-done-acts) {
+  padding-bottom: max(24px, calc(12px + var(--sab-eff)));
+}
+
 .dlg.is-mobile-sheet .wiz-body {
   padding-bottom: 12px;
 }
