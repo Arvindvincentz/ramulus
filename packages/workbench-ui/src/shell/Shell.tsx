@@ -389,7 +389,8 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   );
   const [rightSheetExiting, setRightSheetExiting] = useState(false);
   const prevRightSheetVisibleRef = useRef(seats.right === "sheet" && showRightContent);
-  useEffect(() => {
+  // Keep the inspector painted from the first frame of its slide out.
+  useLayoutEffect(() => {
     const sheetVisible = seats.right === "sheet" && showRightContent;
     const wasSheetVisible = prevRightSheetVisibleRef.current;
     prevRightSheetVisibleRef.current = sheetVisible;
@@ -399,8 +400,23 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     }
     if (!wasSheetVisible) return;
     setRightSheetExiting(true);
-    const timer = setTimeout(() => setRightSheetExiting(false), 210);
-    return () => clearTimeout(timer);
+    // Let the actual CSS slide retire the content, even on a busy frame.
+    // A reversal cancels this wait before the next sheet takes ownership.
+    let cancelled = false;
+    const frame = requestAnimationFrame(() => {
+      const slide = inspectorRef.current
+        ?.getAnimations?.()
+        .find((animation) => "transitionProperty" in animation && animation.transitionProperty === "transform");
+      const finish = () => {
+        if (!cancelled) setRightSheetExiting(false);
+      };
+      if (slide) void slide.finished.then(finish, finish);
+      else finish();
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
   }, [seats.right, showRightContent]);
   const lights = useWindowTrafficLights(api.platform.window);
   const displayFullscreen = useDisplayFullscreen(api.platform.window?.fullscreen);
@@ -475,6 +491,11 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const rightPeek = canPeekRight && rightPeekCtl.peek;
   const renderLeftPeek = !leftShown && leftPeekCtl.peekRendered;
   const renderRightPeek = !rightOn && rightPeekCtl.peekRendered;
+  // An idle hover target must not replace a sheet's closed position or
+  // disable its transition. Live peeks still own their full retract glide.
+  const useLeftPeekFrame = canPeekLeft && !leftDockExiting && (seats.left === "dock" || renderLeftPeek);
+  const useRightPeekFrame =
+    canPeekRight && !previewInspector && !rightDockExiting && (seats.right === "dock" || renderRightPeek);
   const leftInteractive = leftShown || leftPeek;
   const rightInteractive = rightOn || rightPeek;
   const leftIdle = seats.left === "dock" && !leftOn && !leftPeek && !renderLeftPeek && !leftDockExiting;
@@ -1744,7 +1765,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
                 tabIndex={-1}
                 id="destination-sidebar"
                 className="sb"
-                data-peek={canPeekLeft && !leftDockExiting ? (leftPeek ? "open" : "closed") : undefined}
+                data-peek={useLeftPeekFrame ? (leftPeek ? "open" : "closed") : undefined}
                 data-peek-live={canPeekLeft && !leftDockExiting && renderLeftPeek ? "true" : undefined}
                 data-dock-exiting={leftDockExiting ? "true" : undefined}
                 data-left-idle={leftIdle ? "true" : undefined}
@@ -1923,9 +1944,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               id="right-sidebar"
               className="rb"
               tabIndex={-1}
-              data-peek={
-                canPeekRight && !previewInspector && !rightDockExiting ? (rightPeek ? "open" : "closed") : undefined
-              }
+              data-peek={useRightPeekFrame ? (rightPeek ? "open" : "closed") : undefined}
               data-peek-live={
                 canPeekRight && !previewInspector && !rightDockExiting && renderRightPeek ? "true" : undefined
               }

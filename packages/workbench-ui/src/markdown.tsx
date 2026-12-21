@@ -90,7 +90,7 @@ import {
   resolveWorkspaceHref,
   type WorkspacePathCandidate,
 } from "./workbench/rich/workspace-href.ts";
-import { prefersReducedMotion, useSmoothStream } from "./workbench/use-smooth-stream.ts";
+import { useSmoothStreamFrame } from "./workbench/use-smooth-stream.ts";
 
 function fnv1aHex(input: string): string {
   let hash = 0x811c9dc5;
@@ -151,7 +151,7 @@ type MarkdownLinks = TokensList["links"];
 const EMPTY_LINKS: MarkdownLinks = Object.create(null);
 
 const MAX_LIVE_INK_SPANS = 48;
-const INK_SETTLE_FALLBACK_MS = 460;
+const INK_SETTLE_FALLBACK_MS = 320;
 const ALERT_RE = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n|$)/i;
 const ALERT_LABELS: Record<string, string> = {
   note: "Note",
@@ -1893,7 +1893,9 @@ function compactTextRun(parent: Node, run: Node[], forceSettled = false): Node[]
     // Selection queries can force layout. Only inspect it when this run has
     // a span to compact, before changing the first node in the run.
     selActive ??= hasActiveSelectionIn(parent);
-    if (selActive && inkCount <= MAX_LIVE_INK_SPANS * 2) {
+    // Even when a long paragraph exceeds the normal ink budget, never
+    // detach a node holding a native selection endpoint.
+    if (selActive && (inkCount <= MAX_LIVE_INK_SPANS || hasActiveSelectionIn(node))) {
       i++;
       continue;
     }
@@ -1953,11 +1955,42 @@ function syncAttributes(target: Element, source: Element) {
   }
 }
 
+// Compare the sanitized output, never the raw Markdown. For a literal
+// paragraph append we can keep the entire formatted prefix and any selection
+// intact without parsing a second HTML tree or walking all its descendants.
+export function appendParagraphText(host: HTMLElement, previous: string, html: string, animate: boolean): boolean {
+  const end = "</p>\n";
+  if (html.length <= previous.length || !previous.endsWith(end) || !html.endsWith(end)) return false;
+  const prefix = previous.slice(0, -end.length);
+  if (!html.startsWith(prefix)) return false;
+  const delta = html.slice(prefix.length, -end.length);
+  if (/[<&\r]/.test(delta)) return false;
+  const paragraph = host.firstElementChild;
+  if (host.childElementCount !== 1 || paragraph?.tagName !== "P") return false;
+
+  const run: Node[] = [];
+  for (let node = paragraph.lastChild; node && isTextOrInk(node); node = node.previousSibling) run.push(node);
+  if (run.length) compactTextRun(paragraph, run.reverse());
+  appendTextSlice(paragraph, paragraph.lastChild, delta, animate);
+  return true;
+}
+
+function appendTextSlice(parent: Node, last: Node | null, delta: string, animate: boolean) {
+  const doc = parent.ownerDocument ?? document;
+  if (animate && /\S/.test(delta)) parent.insertBefore(createInkSpan(doc, delta), last?.nextSibling ?? null);
+  else if (last?.nodeType === 3) (last as Text).appendData(delta);
+  else parent.insertBefore(doc.createTextNode(delta), last?.nextSibling ?? null);
+}
+
 /**
  * Reconciles `targetParent` to match sanitized `sourceParent` while keeping existing DOM nodes alive
  * and wrapping newly appended trailing text slices in `.stream-ink` for soft ink-dissolve motion.
  */
-export function morphStreamingTree(targetParent: Node, sourceParent: Node, animateInk: boolean): void {
+export function morphStreamingTree(targetParent: Node, sourceParent: Node, animate: boolean): void {
+  // A parser correction can split a single text run into several siblings
+  // (e.g. closing a link after a prefix). From that point their slot indices
+  // no longer identify new content. Resume ink on the next append.
+  let animateInk = animate;
   const doc = targetParent.ownerDocument ?? document;
   const sourceChildren = Array.from(sourceParent.childNodes);
 
@@ -1993,12 +2026,8 @@ export function morphStreamingTree(targetParent: Node, sourceParent: Node, anima
         slot.nodes = compacted;
         const prevText = compacted.map((n) => n.textContent ?? "").join("");
         if (nextText !== prevText) {
-          if (animateInk && nextText.startsWith(prevText) && nextText.length > prevText.length) {
-            const delta = nextText.slice(prevText.length);
-            const last = compacted[compacted.length - 1] as Node;
-            const nodeToInsert = /\S/.test(delta) ? createInkSpan(doc, delta) : doc.createTextNode(delta);
-            targetParent.insertBefore(nodeToInsert, last.nextSibling);
-            compacted.push(nodeToInsert);
+          if (nextText.startsWith(prevText)) {
+            appendTextSlice(targetParent, compacted.at(-1) ?? null, nextText.slice(prevText.length), animateInk);
           } else if (animateInk && !/\S/.test(prevText) && /\S/.test(nextText)) {
             const fresh = createInkSpan(doc, nextText);
             targetParent.insertBefore(fresh, compacted[0] ?? null);
@@ -2022,6 +2051,7 @@ export function morphStreamingTree(targetParent: Node, sourceParent: Node, anima
             targetParent.insertBefore(trailingNl, nodeToInsert.nextSibling);
             compacted.push(nodeToInsert, trailingNl);
           } else {
+            animateInk = false;
             const fresh = doc.createTextNode(nextText);
             targetParent.insertBefore(fresh, compacted[0] ?? null);
             for (const old of compacted) targetParent.removeChild(old);
@@ -2032,6 +2062,7 @@ export function morphStreamingTree(targetParent: Node, sourceParent: Node, anima
         continue;
       }
 
+      if (slot) animateInk = false;
       const fresh = animateInk && /\S/.test(nextText) ? createInkSpan(doc, nextText) : doc.createTextNode(nextText);
       if (slot) {
         targetParent.replaceChild(fresh, slot.node);
@@ -2046,23 +2077,15 @@ export function morphStreamingTree(targetParent: Node, sourceParent: Node, anima
       const srcEl = src as Element;
       if (slot?.kind === "el" && slot.node.tagName === srcEl.tagName) {
         syncAttributes(slot.node, srcEl);
-        morphStreamingTree(slot.node, srcEl, animateInk);
+        // An inline element already fading in must not fade its children a second time.
+        morphStreamingTree(slot.node, srcEl, animateInk && !slot.node.classList.contains("stream-ink-el"));
         slotIdx++;
         continue;
       }
 
       const imported = doc.importNode(srcEl, true);
-      const prevSlotText =
-        slot?.kind === "text"
-          ? slot.nodes.map((n) => n.textContent ?? "").join("")
-          : slot?.kind === "el"
-            ? (slot.node.textContent ?? "")
-            : "";
-      const nextElText = imported.textContent ?? "";
-      // Fade in genuinely new inline/list elements, but keep already-visible text steady when
-      // retroactive inline formatting wraps it (e.g. `<code>` upgraded to `<a class="md-file-ref">`).
-      const wrapsExistingText = prevSlotText.length > 0 && nextElText.startsWith(prevSlotText);
-      if (animateInk && imported.nodeType === 1 && !wrapsExistingText) {
+      if (slot) animateInk = false;
+      if (animateInk) {
         markInkElement(imported as Element);
       }
       if (slot) {
@@ -2116,6 +2139,7 @@ const UnifiedHtmlBlock = memo(
     linksKey,
     enter,
     isLiveTail,
+    instant,
     katexReady,
     allowFileLinks,
     knownFiles,
@@ -2128,6 +2152,7 @@ const UnifiedHtmlBlock = memo(
     linksKey: string;
     enter: boolean;
     isLiveTail: boolean;
+    instant: boolean;
     katexReady: boolean;
     allowFileLinks: boolean;
     knownFiles?: ReadonlySet<string> | null | undefined;
@@ -2142,7 +2167,8 @@ const UnifiedHtmlBlock = memo(
       wasLiveTailRef.current = true;
       needsInkFlattenRef.current = true;
     }
-    const enterOnce = useRef(enter).current;
+    const enterOnce = useRef(enter);
+    if (instant) enterOnce.current = false;
 
     // Include `katexReady` in deps so inline math smoothly morphs from fallback to KaTeX once loaded.
     const html = useMemo(() => {
@@ -2163,26 +2189,33 @@ const UnifiedHtmlBlock = memo(
     useLayoutEffect(() => {
       const host = hostRef.current;
       if (!host) return;
+      if (instant && needsInkFlattenRef.current) {
+        // The shell pauses CSS animations on hidden surfaces. Retire the
+        // interrupted ink in place, including text covered by a selection.
+        for (const span of host.querySelectorAll<HTMLElement>(".stream-ink")) {
+          span.dataset.settled = "1";
+          span.style.animation = "none";
+        }
+        for (const el of host.querySelectorAll(".stream-ink-el")) el.classList.remove("stream-ink-el");
+      }
       if (prevHtmlRef.current === html) {
         if (!isLiveTail) wasLiveTailRef.current = false;
         return;
       }
-      const reduced = prefersReducedMotion();
       // Keep animated ink morphing ONLY while live or on the immediate `isLiveTail: true -> false` handoff.
       // Subsequent post-stream hydration (`knownFiles` / `entityIndex` / KaTeX) morphs silently (`animateInk = false`)
       // to preserve DOM stability and active text selection without blinking settled prose out to opacity: 0.
-      const animateInk = !reduced && (isLiveTail || wasLiveTailRef.current);
+      const animateInk = !instant && (isLiveTail || wasLiveTailRef.current);
       if (!isLiveTail) wasLiveTailRef.current = false;
       if (prevHtmlRef.current === null) {
         host.innerHTML = html;
-        prevHtmlRef.current = html;
-        return;
+      } else if (!appendParagraphText(host, prevHtmlRef.current, html, animateInk)) {
+        const tpl = host.ownerDocument.createElement("template");
+        tpl.innerHTML = html;
+        morphStreamingTree(host, tpl.content, animateInk);
       }
-      const tpl = host.ownerDocument.createElement("template");
-      tpl.innerHTML = html;
-      morphStreamingTree(host, tpl.content, animateInk);
       prevHtmlRef.current = html;
-    }, [html, isLiveTail]);
+    }, [html, instant, isLiveTail]);
 
     useEffect(() => {
       if (isLiveTail || !needsInkFlattenRef.current || !html) return;
@@ -2197,7 +2230,7 @@ const UnifiedHtmlBlock = memo(
       return () => clearTimeout(timer);
     }, [html, isLiveTail]);
 
-    const cls = `md-block${isLiveTail ? " md-tail" : ""}${enterOnce ? " md-block-enter" : ""}`;
+    const cls = `md-block${isLiveTail ? " md-tail" : ""}${enterOnce.current ? " md-block-enter" : ""}`;
     const isHeading = token.type === "heading" && (token as Tokens.Heading).depth <= 4;
     return <div ref={hostRef} className={cls} data-heading={isHeading ? "true" : undefined} />;
   },
@@ -2205,6 +2238,7 @@ const UnifiedHtmlBlock = memo(
     prev.raw === next.raw &&
     prev.linksKey === next.linksKey &&
     prev.isLiveTail === next.isLiveTail &&
+    prev.instant === next.instant &&
     prev.katexReady === next.katexReady &&
     prev.allowFileLinks === next.allowFileLinks &&
     prev.knownFiles === next.knownFiles &&
@@ -2374,6 +2408,7 @@ function StableMdBlock({ enter, children }: { enter: boolean; children: ReactNod
 }
 
 interface BlockOptions {
+  instant: boolean;
   fileCtx: InlineFileContext | undefined;
   entityIndex: RamulusEntityIndex | null | undefined;
   agentId: string | undefined;
@@ -2772,6 +2807,7 @@ const MarkdownBlock = memo(
         linksKey={linksKey}
         enter={enter}
         isLiveTail={isBlockStreaming}
+        instant={options.instant}
         katexReady={blockHasInlineMath ? katexReady : false}
         allowFileLinks={allowFileLinks}
         knownFiles={knownFiles}
@@ -2834,15 +2870,16 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
 
 function StreamingMarkdownShell(props: MarkdownProps) {
   const streaming = Boolean(props.streaming);
-  const smoothed = useSmoothStream(props.text, streaming);
+  const { text: smoothed, instant } = useSmoothStreamFrame(props.text, streaming);
   // Treat the short post-stream smooth-reveal drain as still streaming so fences/Mermaid/HTML/Math/Images
   // never flash broken half-typed markup or churn iframes/fetches while draining.
   const effectiveStreaming = streaming || smoothed !== props.text;
-  return <MarkdownBody {...props} text={smoothed} streaming={effectiveStreaming} />;
+  return <MarkdownBody {...props} text={smoothed} streaming={effectiveStreaming} instant={instant} />;
 }
 
 const MarkdownBody = memo(function MarkdownBody({
   text: smoothed,
+  instant = false,
   streaming: effectiveStreaming = false,
   cls = "",
   animateInitial = false,
@@ -2862,7 +2899,7 @@ const MarkdownBody = memo(function MarkdownBody({
   onFillComposer,
   onSendComposer,
   onCopy,
-}: MarkdownProps) {
+}: MarkdownProps & { instant?: boolean }) {
   const lightbox = useImageLightbox();
   const shellApi = useContext(ShellContext);
   const t = useOptionalT();
@@ -2917,7 +2954,6 @@ const MarkdownBody = memo(function MarkdownBody({
       workbenchPerfEnd("markdownRender", startedAt, { count: smoothed.length, changed: 0 });
       return result;
     }
-    if (!effectiveStreaming) prefix.current = { source: "", blocks: [] };
     let visibleText: string;
     let syntheticFenceClosed = false;
     if (!effectiveStreaming) {
@@ -2934,11 +2970,10 @@ const MarkdownBody = memo(function MarkdownBody({
         syntheticFenceClosed = res.syntheticFenceClosed;
       }
     }
-    const parsed = lexMarkdownBlocks(
-      visibleText,
-      effectiveStreaming ? prefix.current : undefined,
-      renderVisualizations,
-    );
+    // On completion the settled prefix has already been lexed. The lexer
+    // validates the source and reference definitions before reusing it.
+    const checkpoint = effectiveStreaming || prefix.current.source ? prefix.current : undefined;
+    const parsed = lexMarkdownBlocks(visibleText, checkpoint, renderVisualizations);
     const result = { ...parsed, settled: prefix.current.blocks, tailFenceSyntheticallyClosed: syntheticFenceClosed };
     workbenchPerfEnd("markdownRender", startedAt, { count: smoothed.length, changed: result.blocks.length });
     return result;
@@ -3138,6 +3173,7 @@ const MarkdownBody = memo(function MarkdownBody({
 
   const options = useMemo<BlockOptions>(
     () => ({
+      instant,
       fileCtx,
       entityIndex,
       agentId,
@@ -3154,6 +3190,7 @@ const MarkdownBody = memo(function MarkdownBody({
       openImageFile,
     }),
     [
+      instant,
       fileCtx,
       entityIndex,
       agentId,
@@ -3204,7 +3241,7 @@ const MarkdownBody = memo(function MarkdownBody({
           linksKey={linksKey}
           isBlockStreaming={live}
           fenceClosed={blockFenceClosed}
-          enter={effectiveStreaming && index >= settledCountRef.current}
+          enter={!options.instant && effectiveStreaming && index >= settledCountRef.current}
           options={options}
         />
       );
