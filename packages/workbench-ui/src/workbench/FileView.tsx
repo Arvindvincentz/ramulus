@@ -110,15 +110,10 @@ import { parseMarkdownDocument, toggleMarkdownTask } from "./preview/markdown-do
 import { playbackSource } from "./preview/media-playback.ts";
 import { buildSelectionTargetMenuItems } from "./preview/SelectionHandoffBar.tsx";
 import type { SourceSelection } from "./preview/SourcePreview.tsx";
+import { FileActions, fileTransferMenu, workspaceFileSource } from "./rich/FileActions.tsx";
 import { type LightboxImageItem, useImageLightbox } from "./rich/ImageLightbox.tsx";
 import { warmPreviewImageBlob } from "./rich/image-decode-cache.ts";
-import {
-  canCopyFileNatively,
-  canSaveAsNatively,
-  copyMediaFile,
-  resolveLocalWorkspaceFilePath,
-  saveMediaFile,
-} from "./rich/media-actions.ts";
+import { resolveLocalWorkspaceFilePath, saveMediaFile } from "./rich/media-actions.ts";
 import { mediaUrlPool } from "./rich/media-pool.ts";
 import { prepareSvgTextBlob } from "./rich/svg-utils.ts";
 import { splitColonLocation } from "./rich/workspace-href.ts";
@@ -829,8 +824,9 @@ export function FileView({
   const name = path.split("/").at(-1) ?? path;
   const dir = path.slice(0, -name.length);
   const fullPath = absoluteFilePath(ws, rootPath, path) ?? path;
-  const localFilePath = useMemo(() => resolveLocalWorkspaceFilePath(host, ws, path), [host, path, ws]);
-  const reveal = host.isLocalWorkspace?.(ws) === false ? undefined : api.platform.revealPath;
+  const original = workspaceFileSource(api, ws, path);
+  const localFilePath = original.localPath;
+  const reveal = localFilePath ? api.platform.revealPath : undefined;
   const tabKey = fileKey(ws, path);
   const nameCopy = useCopyFeedback(tabKey);
   const reloadFeedback = useReloadFeedback(tabKey, {
@@ -1100,65 +1096,32 @@ export function FileView({
     [activeText, svg],
   );
 
-  const loadWorkspaceDownloadUrl = useCallback(async (): Promise<string | null> => {
-    if (read?.kind === "stream") return read.url;
-    if (typeof host.client.createFileStreamTicket === "function") {
-      const ticket = await host.client.createFileStreamTicket(ws, path, { download: true }).catch(() => null);
-      if (ticket?.url) return ticket.url;
-    }
-    return null;
-  }, [host.client, path, read, ws]);
-
-  const downloadFile = (mode: SaveClientFileMode = "downloads") => {
-    if (session?.dirty) {
-      void saveMediaFile({
+  // Only an editable draft or a complete offline snapshot can substitute for original bytes.
+  // Never serialize a truncated text preview or the displayed frame of a neighboring image.
+  const useDraft = session && !session.truncated && (session.dirty || session.snapshot || disconnected);
+  const downloadSource = useDraft
+    ? {
         filename: name,
         mimeType: format?.mime ?? "text/plain;charset=utf-8",
-        mode,
         text: session.draftText,
         platform: api.platform,
         overlays: api.overlays,
         t,
-      });
-      return;
-    }
-    void saveMediaFile({
-      filename: name,
-      mimeType:
-        read?.kind === "stream" ? read.mime : (format?.mime ?? (session ? "text/plain;charset=utf-8" : undefined)),
-      mode,
-      localPath: localFilePath,
-      url: read?.kind === "stream" ? read.url : null,
-      loadStreamUrl: loadWorkspaceDownloadUrl,
-      blob: read?.kind === "binary" ? read.content : null,
-      text: session ? session.draftText : undefined,
-      loadBlob:
-        read?.kind === "range" || read?.kind === "playback"
-          ? () => host.client.readFilePreview(ws, path, undefined, undefined, { allowLarge: true })
-          : undefined,
-      platform: api.platform,
-      overlays: api.overlays,
-      t,
-    });
+      }
+    : { ...original, mimeType: format?.mime, blob: read?.kind === "binary" ? read.content : null };
+  const downloadFile = (mode: SaveClientFileMode = "downloads") => {
+    void saveMediaFile({ ...downloadSource, mode });
   };
-
-  const copyFileToClipboard = () => {
-    void copyMediaFile({
-      filename: name,
-      mimeType: read?.kind === "stream" ? read.mime : format?.mime,
-      localPath: session?.dirty ? null : localFilePath,
-      loadStreamUrl: session?.dirty ? undefined : loadWorkspaceDownloadUrl,
-      blob: read?.kind === "binary" ? read.content : null,
-      text: session?.dirty ? session.draftText : undefined,
-      loadBlob:
-        !session && read?.kind !== "binary"
-          ? () => host.client.readFilePreview(ws, path, undefined, undefined, { allowLarge: true })
-          : undefined,
-      platform: api.platform,
-      overlays: api.overlays,
-      t,
-    });
-  };
+  const noPreview = read?.kind === "text" && activeText === null;
+  const canDownload =
+    !unauthorized &&
+    Boolean(
+      useDraft ||
+        read?.kind === "binary" ||
+        (read &&
+          (read.kind !== "error" || read.tooLarge || read.relayLargeMedia || format) &&
+          (!disconnected || localFilePath)),
+    );
 
   // Debounce live text only when a secondary live view (Split Markdown/HTML/SVG or large JSON validation) consumes it.
   const needsLiveDebounce =
@@ -1408,33 +1371,7 @@ export function FileView({
         run: () => reveal(fullPath),
       });
     }
-    if (
-      session ||
-      read?.kind === "binary" ||
-      read?.kind === "stream" ||
-      read?.kind === "range" ||
-      read?.kind === "playback"
-    ) {
-      if (canCopyFileNatively(api.platform)) {
-        items.push({
-          label: t("media.copyFile"),
-          icon: "copy",
-          run: copyFileToClipboard,
-        });
-      }
-      items.push({
-        label: t("preview.download"),
-        icon: "download",
-        run: () => downloadFile("downloads"),
-      });
-      if (canSaveAsNatively(api.platform)) {
-        items.push({
-          label: t("media.saveAs"),
-          icon: "download",
-          run: () => downloadFile("save-as"),
-        });
-      }
-    }
+    if (canDownload) items.push(...fileTransferMenu(downloadSource));
     if (session && canWrite && !session.truncated) {
       items.push(
         { sep: true },
@@ -1613,6 +1550,9 @@ export function FileView({
           ) : null}
 
           <div className="fv-slot" ref={headerHost.slotRef} />
+          {!noPreview && !unauthorized ? (
+            <FileActions key={targetKey} source={downloadSource} revealPath={localFilePath} download={canDownload} />
+          ) : null}
 
           {session?.dirty ? (
             <button
@@ -1775,6 +1715,7 @@ export function FileView({
                 key={attempt}
                 blob={directImagePreview.blob}
                 rawBlob={svg ? rawSvgBlob : directImagePreview.blob}
+                onDownload={downloadFile}
                 localPath={session?.dirty ? null : localFilePath}
                 onReveal={reveal ? () => reveal(fullPath) : undefined}
                 mime={directImagePreview.mime}
@@ -1865,6 +1806,21 @@ export function FileView({
                   ) : undefined
                 }
               />
+            ) : read.kind === "text" && noPreview ? (
+              <PreviewStatus
+                tone="info"
+                title={name}
+                error={formatSize(read.content.size)}
+                extraActions={
+                  <FileActions
+                    key={targetKey}
+                    source={downloadSource}
+                    revealPath={localFilePath}
+                    download={canDownload}
+                    labeled
+                  />
+                }
+              />
             ) : read.kind === "text" ? (
               <TextSurface
                 file={read.content}
@@ -1901,6 +1857,8 @@ export function FileView({
                 onChange={handleDraftChange}
                 onChangeSync={handleDraftSync}
                 onSave={handleSaveShortcut}
+                localPath={localFilePath}
+                onDownload={downloadFile}
                 fullPath={fullPath}
                 sourceBranch={workspace?.branch ?? null}
                 canSendSelection={canGiveToAgent}
@@ -1980,6 +1938,7 @@ export function FileView({
                 key={attempt}
                 blob={read.content}
                 rawBlob={read.content}
+                onDownload={downloadFile}
                 recoverPlayback={recoverPlayback}
                 localPath={localFilePath}
                 onReveal={reveal ? () => reveal(fullPath) : undefined}
@@ -2038,6 +1997,8 @@ function TextSurface({
   onChange,
   onChangeSync,
   onSave,
+  localPath,
+  onDownload,
   fullPath,
   sourceBranch,
   canSendSelection,
@@ -2080,6 +2041,8 @@ function TextSurface({
   onChange: (next: string) => void;
   onChangeSync: (next: string) => void;
   onSave: () => void;
+  localPath?: string | null | undefined;
+  onDownload: (mode: SaveClientFileMode) => void;
   fullPath?: string | undefined;
   sourceBranch?: string | null | undefined;
   canSendSelection: boolean;
@@ -2230,7 +2193,8 @@ function TextSurface({
         key={`${ws}:${path}:${svgRetrySeq}`}
         blob={liveSvgBlob}
         rawBlob={activeText !== null ? new Blob([activeText], { type: "image/svg+xml;charset=utf-8" }) : liveSvgBlob}
-        localPath={!dirty ? fullPath : null}
+        localPath={!dirty ? localPath : null}
+        onDownload={onDownload}
         mime="image/svg+xml"
         kind="image"
         name={name}

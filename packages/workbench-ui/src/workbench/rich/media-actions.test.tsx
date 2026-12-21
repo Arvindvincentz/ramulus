@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, type T } from "../../i18n.tsx";
 import type { CopyClientImageInput, WorkbenchPlatform } from "../../platform.ts";
+import { saveClientDownload } from "../../platform-io.ts";
 import { OverlayProvider } from "../../ui/overlays.tsx";
 import {
   ImageLightboxProvider,
@@ -109,6 +110,61 @@ describe("media-actions & ImageLightbox native save/copy pipeline", () => {
     expect(opts.action?.label).toBe(i18n.t("media.revealInFolder"));
     opts.action?.run();
     expect(revealPath).toHaveBeenCalledWith("/Users/tester/Downloads/hero (1).png");
+  });
+
+  it("pipes a large ticketless download to disk and aborts the destination on read failure", async () => {
+    const part = new Uint8Array(4 * 1024 * 1024);
+    const size = 132 * part.length;
+    let written = 0;
+    const close = vi.fn();
+    const abort = vi.fn();
+    const createWritable = async () =>
+      new WritableStream<Uint8Array>({
+        write(chunk) {
+          written += chunk.length;
+        },
+        close,
+        abort,
+      });
+    const picker = vi.fn(async () => ({ name: "release.zip", createWritable }));
+    vi.stubGlobal("showSaveFilePicker", picker);
+    try {
+      let read = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (read === size) return controller.close();
+          controller.enqueue(part);
+          read += part.length;
+        },
+      });
+      await expect(saveClientDownload("release.zip", { size, body }, undefined)).resolves.toEqual({
+        saved: true,
+        filename: "release.zip",
+      });
+      expect(picker).toHaveBeenCalledWith({ suggestedName: "release.zip" });
+      expect(written).toBe(size);
+      expect(close).toHaveBeenCalledOnce();
+      const failure = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error("file changed"));
+        },
+      });
+      await expect(saveClientDownload("release.zip", { size, body: failure }, undefined)).rejects.toThrow(
+        "file changed",
+      );
+      expect(close).toHaveBeenCalledOnce();
+      expect(abort).toHaveBeenCalledOnce();
+      const cancel = vi.fn();
+      const pending = new ReadableStream<Uint8Array>({ cancel }, { highWaterMark: 0 });
+      picker.mockRejectedValueOnce(new DOMException("dismissed", "AbortError"));
+      await expect(saveClientDownload("release.zip", { size, body: pending }, undefined)).resolves.toEqual({
+        saved: false,
+        canceled: true,
+      });
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("stays silent when Save As dialog is canceled on Desktop", async () => {

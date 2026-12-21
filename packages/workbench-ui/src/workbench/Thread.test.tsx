@@ -3226,6 +3226,9 @@ describe("Conversation stream surface", () => {
     fireEvent.click(saveAsItem);
     await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1));
     expect(saveFile.mock.calls[0]?.[0]).toMatchObject({ filename: "requirements.txt", mode: "save-as" });
+    fireEvent.click(screen.getByRole("button", { name: translate(i18n, "preview.download") }));
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2));
+    expect(saveFile.mock.calls[1]?.[0]).toMatchObject({ filename: "requirements.txt", mode: "downloads" });
 
     store.stop();
     client.dispose();

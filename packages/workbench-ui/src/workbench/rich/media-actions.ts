@@ -9,7 +9,7 @@ import type {
   SaveClientFileResult,
   WorkbenchPlatform,
 } from "../../platform.ts";
-import { copyClientText, saveClientFileDetailed } from "../../platform-io.ts";
+import { copyClientText, saveClientDownload, saveClientFileDetailed } from "../../platform-io.ts";
 import { copyImageBlobToClipboard, transcodeImageBlobToPng } from "./image-clipboard.ts";
 import { isLocalMediaHost } from "./image-policy.ts";
 
@@ -308,6 +308,7 @@ export function resolveLocalWorkspaceFilePath(
 }
 
 export interface SaveMediaFileOptions {
+  openDownload?: (() => Promise<{ size: number; body: ReadableStream<Uint8Array> }>) | undefined;
   filename: string;
   mimeType?: string | null | undefined;
   mode?: SaveClientFileMode | undefined;
@@ -367,6 +368,15 @@ export async function saveMediaFile(opts: SaveMediaFileOptions): Promise<SaveCli
           platform,
         );
       }
+    }
+
+    if (!result && !opts.blob && opts.text === undefined && opts.openDownload) {
+      result = await saveClientDownload(
+        resolvedFilename,
+        await opts.openDownload(),
+        includeMode ? mode : undefined,
+        platform,
+      );
     }
 
     // 3. Raw Blob (already in memory or loaded on demand).
@@ -442,8 +452,9 @@ export async function saveMediaFile(opts: SaveMediaFileOptions): Promise<SaveCli
       });
     }
     return result;
-  } catch {
-    overlays?.toast(t("media.downloadFailed"), { kind: "err" });
+  } catch (error) {
+    const unavailable = error instanceof Error && error.name === "NotSupportedError";
+    overlays?.toast(t(unavailable ? "export.downloadUnavailable" : "media.downloadFailed"), { kind: "err" });
     return { saved: false };
   }
 }

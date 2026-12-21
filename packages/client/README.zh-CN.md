@@ -56,6 +56,10 @@ Host 目录在工作区树、Agent 详情和会话读取中，为当前会话、
 
 `HostClient` 与 `HostDirectory` 暴露了 `createFileStreamTicket`、`createAttachmentStreamTicket`、`probeFilePreview`、`probeAttachment`、`readFilePreviewRange`、`readAttachmentRange`、`companion.artifactRange`、`readFileThumbnail`（支持 ETag `304` 复用）、`HostStore.isLocalResource` 与 `HostStore.routeKindForResource`，使视频、音频和 PDF 查看器可以直接通过 HTTP Range `206` 流式读取，而无需将大体积 Blob 缓冲进 32 MiB 的 `ResourceCache`（经由 Relay 时 PDF 也可按需进行 Range `206` 分片流式加载，旧版 Host 平滑回退为 Blob 读取）；本地回环 Host 直接提供原始无损的 Workspace/附件图片，远程 Host 则按需获取适配 DPR 的缩略图。
 
+没有直连流票据时，`openFileDownload` 读取一次元数据，返回原件大小和可读流。每次按需请求最多 4 MiB。SDK 校验文件版本、字节范围和长度后才返回该段数据。取消读取会中止进行中的请求。复制到剪贴板等需要完整缓冲原件的操作可向 `readFilePreview` 传入 `{ download: true }`，上限为 100 MiB。旧版 Host 可能需要直连票据才能下载压缩包。
+
+下载 GenUI 归档音视频时，`createGenuiAssetDownloadTicket` 请求直连下载票据。通过 Relay 或连接旧版 Host 时，`openGenuiAssetDownload` 分段读取原件。两种方式均通过卡片所属的 Host 访问资源。
+
 `agent.commands.updated` 事件仅更新对应会话或草稿。命令缓存按 Host、工作区、执行器和 Agent 标识区分。原生线程、执行器或认证变化后，原目录失效。并发读取复用同一请求。冷启动探测的时限为 60 秒，支持取消。
 
 实时存储将最新的 Agent 报告与显式任务指派引用维持为投影视图。查询历史交接请使用 `listReports({ reportId })`，历史筛选可使用报告列表过滤参数，或通过 `snapshot(signal, { reports: "all" })` 在同一 Host 序列号上读取全部可见历史。默认快照与完整快照使用各自独立的条件缓存条目。实时存储会在收到引用旧报告的新交接时，结合当前已授权的 Host 快照进行对账。

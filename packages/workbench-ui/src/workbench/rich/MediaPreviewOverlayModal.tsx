@@ -12,6 +12,7 @@ import { type MenuItem, useOptionalOverlays } from "../../ui/overlays.tsx";
 import { PreviewStatus } from "../preview/Controls.tsx";
 import { PreviewHeaderProvider, usePreviewHeaderHost } from "../preview/header-slot.tsx";
 import { MediaPreview, PdfPreview } from "../preview/lazy-previews.ts";
+import { FileActions } from "./FileActions.tsx";
 import { readRamulusVisualSnapshot } from "./genui-kit.ts";
 import { formatImageBytes } from "./image-format.ts";
 import type { LoadedMediaPreviewSource, MediaPreviewRequest } from "./MediaPreviewOverlay.tsx";
@@ -173,22 +174,26 @@ export function MediaPreviewOverlayModal({
   const original = useMemo(
     () => ({
       filename: resolveDownloadFilename({
-        fileName: request.title,
+        fileName: request.fileName ?? request.title,
         sourcePath: request.sourcePath,
         mime: loaded?.mime ?? request.mime,
         fallbackBase: request.kind,
       }),
       mimeType: loaded?.mime ?? request.mime,
+      localPath: request.localPath,
       blob: loaded?.kind === "blob" ? loaded.blob : null,
       loadStreamUrl: request.loadOriginalUrl ?? (loaded?.kind === "stream" ? async () => loaded.url : undefined),
       loadBlob: request.loadOriginalBlob,
+      openDownload: request.openDownload,
       platform: effectivePlatform,
       overlays: overlays ?? undefined,
       t,
     }),
     [request, loaded, effectivePlatform, overlays, t],
   );
-  const hasOriginal = Boolean(original.blob || original.loadStreamUrl || original.loadBlob);
+  const hasOriginal = Boolean(
+    original.localPath || original.blob || original.loadStreamUrl || original.loadBlob || original.openDownload,
+  );
   const handleDownload = useCallback(
     (mode: SaveClientFileMode = "downloads") => {
       if (!hasOriginal) return request.onDownload?.();
@@ -217,7 +222,9 @@ export function MediaPreviewOverlayModal({
   const subtitleText = subtitleParts.join(" · ");
 
   const canDownload = Boolean(request.onDownload || hasOriginal);
-  const showMore = headerHost.hasMenuItems || canDownload;
+  const showMore =
+    headerHost.hasMenuItems ||
+    (canDownload && (!hasOriginal || canCopyFileNatively(effectivePlatform) || canSaveAsNatively(effectivePlatform)));
 
   const openMoreMenu = () => {
     if (!moreRef.current || !overlays) return;
@@ -277,6 +284,9 @@ export function MediaPreviewOverlayModal({
             </div>
             <span className="preview-tools-spacer" />
             <div className="fv-slot" ref={headerHost.slotRef} />
+            {hasOriginal ? (
+              <FileActions source={original} revealPath={request.revealPath ?? request.localPath} />
+            ) : null}
             {request.onOpenFile ? (
               <button
                 type="button"
@@ -355,6 +365,7 @@ export function MediaPreviewOverlayModal({
                     streamUrl={loaded.kind === "stream" ? loaded.url : undefined}
                     streamSize={loaded.kind === "blob" ? loaded.blob.size : (loaded.size ?? request.size ?? undefined)}
                     playback={loaded.kind === "playback" ? loaded.playback : undefined}
+                    onDownload={canDownload ? handleDownload : undefined}
                     initialMuted={request.initialMuted}
                     initialVolume={request.initialVolume}
                     mime={loaded.mime ?? request.mime ?? undefined}

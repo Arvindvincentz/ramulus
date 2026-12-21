@@ -6,6 +6,8 @@ Desktop ships license and copyright notices in `Resources/legal/` (`resources/le
 
 Native media and attachment I/O (`src/main/file-io.ts`) exposes trusted-renderer-only `saveFile`, `copyFile`, `copyImage`, and `revealPath` bridges: saving defaults to atomic deduplicated writes into OS Downloads (with an actionable Reveal toast) and supports **Save as…** via native dialogs, copying local files and attachments writes OS file pasteboard references (`text/uri-list` → macOS `NSFilenamesPboardType` / Windows `CF_HDROP`) plus composite PNG bitmaps for images, local workspace files bypass HTTP/renderer memory via verified `realpath` containment, remote direct Hosts stream strictly from allowlisted `/media-stream/` tickets, and **Reveal in file manager** works for registered local workspace files, Companion workspace files, and session-saved downloads while blocking symlink escapes and untrusted paths.
 
+Local file copies and signed download streams accept up to 4 GiB. A stream can run longer than two minutes while data continues to arrive. The app removes the temporary file if the transfer stalls for two minutes, returns a partial response or ends before the declared length. Inline IPC payloads remain limited to 100 MiB.
+
 The embedded browser keeps a weak reference to the selected node in the owned guest's isolated world. The capture dock reads live bounds there, and the Desktop clipboard bridge writes captured text directly from the trusted Workbench renderer without transferring focus.
 
 Ramulus Desktop runs on Electron.

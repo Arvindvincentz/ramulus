@@ -2493,6 +2493,18 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(post.mock.calls.at(-1)![0].blob).toBe(blob);
       expect(copy).not.toHaveBeenCalled();
       expect(open).toHaveBeenCalledTimes(1);
+      const download = vi.fn(async () => ({ url: `https://example.test/media-stream/${"x".repeat(43)}` }));
+      Object.defineProperty(client, "createFileStreamTicket", { value: download });
+      const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      rpc("downloadMedia", { path }, "bad-nonce");
+      rpc("downloadMedia", { path: "other.mp4" });
+      expect(download).not.toHaveBeenCalled();
+      rpc("downloadMedia", { path });
+      rpc("downloadMedia", { path });
+      await waitFor(() => expect(click).toHaveBeenCalledOnce());
+      expect(download).toHaveBeenCalledExactlyOnceWith("w-main", path, { download: true });
+      expect(click.mock.instances[0]).toMatchObject({ download: "long.mp4" });
+      expect(JSON.stringify(post.mock.calls)).not.toContain("https://example.test/media-stream");
     } finally {
       view.dispose();
       vi.unstubAllGlobals();
@@ -2586,6 +2598,24 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       document.querySelector<HTMLButtonElement>(".is-expand")!.click();
       const payload = send.mock.calls.at(-1)![0].payload;
       expect(payload).toMatchObject({ playbackRate: 1.5, loop: true });
+      const download = stage.querySelector<HTMLButtonElement>(".rm-media-hud > .is-download")!;
+      expect(download.closest(".rm-media-tools")).toBeNull();
+      fireEvent.click(download, { altKey: true });
+      const rpc = send.mock.calls.at(-1)![0];
+      expect(rpc).toMatchObject({
+        method: "downloadMedia",
+        payload: { path: "data:video/mp4;base64,AAAA", title: "Clip", saveAs: true },
+      });
+      expect(download.disabled).toBe(true);
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: window.parent,
+          data: { __ramulusGenuiRpcResult: true, nonce: "compact-video", callId: rpc.callId, ok: false },
+        }),
+      );
+      await waitFor(() => expect(download.disabled).toBe(false));
+      expect(video.playbackRate).toBe(1.5);
+      expect(video.loop).toBe(true);
       const state = { currentTime: 12.5, playbackRate: 1.25, loop: false, muted: true, volume: 0.6 };
       const restore = (playbackId: number) =>
         window.dispatchEvent(
@@ -2729,6 +2759,16 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       await waitFor(() => expect(document.querySelector("video.preview-video-el")).toBeTruthy());
       expect(streamSpy).toHaveBeenCalledWith("w-main", "demos/flow.mp4", expect.anything());
       expect(document.querySelector(".att-preview-title")?.textContent).toBe("Permissions flow");
+      let savedName = "";
+      const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        savedName = this.download;
+      });
+      fireEvent.click(screen.getByRole("button", { name: "下载" }));
+      await waitFor(() => expect(save).toHaveBeenCalledOnce());
+      expect(savedName).toBe("flow.mp4");
+      expect(streamSpy).toHaveBeenLastCalledWith("w-main", "demos/flow.mp4", { download: true });
       expect(document.querySelector(".att-preview-sub")?.textContent).toContain("1440×900 · 30fps");
       expect(document.querySelector('button[aria-label="静音"]')).toBeNull();
       expect(document.querySelector(".preview-hud-pill")?.textContent).toBe("1.5×");
@@ -2773,6 +2813,31 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeTruthy());
       await waitFor(() => expect(getAssetSpy).toHaveBeenCalledWith("gen_media_hud", assetKey, expect.anything()));
       expect(screen.queryByRole("button", { name: "打开文件" })).toBeNull();
+      const archivedDownload = vi.fn(async () => ({ url: `https://example.test/media-stream/${"a".repeat(43)}` }));
+      Object.defineProperty(client, "createGenuiAssetDownloadTicket", { value: archivedDownload });
+      const rpc = (method: string, callId: string) =>
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: iframe!.contentWindow,
+            data: {
+              __ramulusGenuiRpc: true,
+              nonce,
+              callId,
+              method,
+              payload: { path: `genui-asset:${assetKey}`, title: "Archived Replay" },
+            },
+          }),
+        );
+      rpc("loadMedia", "archived-media");
+      rpc("downloadMedia", "save-archived-media");
+      await waitFor(() => expect(savedName).toBe("Archived Replay.mp4"));
+      expect(archivedDownload).toHaveBeenCalledWith(
+        "gen_media_hud",
+        assetKey,
+        "Archived Replay.mp4",
+        expect.objectContaining({ agentId: "a-1" }),
+      );
+      expect(streamSpy).toHaveBeenCalledTimes(2);
     } finally {
       view.dispose();
     }

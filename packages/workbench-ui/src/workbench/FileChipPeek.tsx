@@ -1,14 +1,16 @@
 // Workspace `@file:line` inline chip HoverCard peek.
 // Isolated from `HoverPeeks.tsx` so `markdown.tsx` can import it with zero circular dependencies.
 import type { FileContent } from "@ramulus/core";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { useHostStore } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { FileIcon, Icon } from "../icons.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
+import { ShellContext } from "../shell/context.ts";
 import { HoverCardCopyBtn, type HoverCardRenderContext, HoverCardShell } from "../ui/HoverCard.tsx";
 import { writeClipboardText } from "./actions.tsx";
 import { FILE_RESOURCE_STALE_MS } from "./model/file-preload.ts";
+import { FileActions, workspaceFileSource } from "./rich/FileActions.tsx";
 import { formatImageBytes } from "./rich/image-format.ts";
 
 const FILE_PEEK_RADIUS_LINES = 10;
@@ -30,6 +32,7 @@ export const FileChipHoverPeek = memo(function FileChipHoverPeek({
   ctx: HoverCardRenderContext;
 }) {
   const host = useHostStore();
+  const api = useContext(ShellContext);
   const t = useT();
   const baseName = path.split(/[\\/]/).at(-1) ?? path;
   const resource = useHostResource<FileContent>(
@@ -87,7 +90,12 @@ export const FileChipHoverPeek = memo(function FileChipHoverPeek({
       subtitle={<span className="mono">{path}</span>}
       badge={locLabel && slice?.targetStart !== null ? <span className="hcard-badge num">{locLabel}</span> : undefined}
       actions={
-        <HoverCardCopyBtn text={fullRef} label={t("hover.copyPath")} onCopy={(txt) => void writeClipboardText(txt)} />
+        <>
+          {api && workspaceId && resource.data ? (
+            <FileActions source={workspaceFileSource(api, workspaceId, path)} />
+          ) : null}
+          <HoverCardCopyBtn text={fullRef} label={t("hover.copyPath")} onCopy={(txt) => void writeClipboardText(txt)} />
+        </>
       }
       footer={
         <>

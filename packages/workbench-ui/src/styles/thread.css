@@ -1230,6 +1230,16 @@ button.inline-material:active {
 .message-images {
   width: 100%;
 }
+.message-attachment {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  gap: 2px;
+}
+.message-attachment .inline-material {
+  min-width: 0;
+}
 .message-material {
   display: inline-flex;
   align-items: center;

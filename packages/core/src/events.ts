@@ -805,6 +805,8 @@ export const Routes = {
   genui: (genuiId: string) => `/api/genui/${encodeURIComponent(genuiId)}`,
   genuiAsset: (genuiId: string, assetKey: string) =>
     `/api/genui/${encodeURIComponent(genuiId)}/assets/${encodeURIComponent(assetKey)}`,
+  genuiAssetDownloadTicket: (genuiId: string, assetKey: string) =>
+    `/api/genui/${encodeURIComponent(genuiId)}/assets/${encodeURIComponent(assetKey)}/download-ticket`,
   githubAvatar: (owner: string) => `/api/avatars/github/${encodeURIComponent(owner)}`,
   agentContext: (agentId: string) => `/api/agents/${encodeURIComponent(agentId)}/context`,
   agentContextDetail: (agentId: string) => `/api/agents/${encodeURIComponent(agentId)}/context-detail`,

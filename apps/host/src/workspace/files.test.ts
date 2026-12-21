@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { getRequestListener } from "@hono/node-server";
+import { createHostClient } from "@ramulus/client";
 import {
   type AttachmentRef,
   binaryFileStreamMaxBytes,
@@ -836,6 +837,29 @@ describe("HTTP Range 206, thumbnails, and signed media streaming", () => {
     expect(wsStreamDl.headers.get("content-disposition")).toContain('filename="readme.txt"');
     expect(wsStreamDl.headers.get("content-type")).toBe("application/octet-stream");
     expect(await wsStreamDl.text()).toBe("workspace download body");
+
+    // Authenticated fallback when a direct ticket cannot be used (e.g. Relay).
+    const archive = Buffer.from([80, 75, 3, 4, 0, 255]);
+    writeFileSync(join(wsDir, "打包.zip"), archive);
+    const archiveUrl = `${baseUrl}${Routes.filePreview(wsId)}?path=${encodeURIComponent("打包.zip")}`;
+    expect((await fetch(archiveUrl, { headers: opHeaders })).status).toBe(400);
+    const download = await fetch(`${archiveUrl}&download=1`, { headers: opHeaders });
+    expect(download.status).toBe(200);
+    expect(download.headers.get("content-type")).toBe("application/octet-stream");
+    expect(download.headers.get("content-disposition")).toContain(encodeURIComponent("打包.zip"));
+    expect(download.headers.get("content-security-policy")).toContain("sandbox");
+    expect(Buffer.from(await download.arrayBuffer())).toEqual(archive);
+    const client = createHostClient({ baseUrl, token: host.token });
+    const original = await client.openFileDownload!(wsId, "打包.zip");
+    expect(original.size).toBe(archive.byteLength);
+    expect(Buffer.from(await new Response(original.body).arrayBuffer())).toEqual(archive);
+    const changed = await client.openFileDownload!(wsId, "打包.zip");
+    writeFileSync(join(wsDir, "打包.zip"), Buffer.from([0]));
+    await expect(changed.body.getReader().read()).rejects.toThrow();
+    const escaped = await fetch(`${baseUrl}${Routes.filePreview(wsId)}?path=../secret&download=1`, {
+      headers: opHeaders,
+    });
+    expect(escaped.ok).toBe(false);
 
     // 5. Device grant revocation immediately revokes media tickets minted by that device.
     const invRes = await fetch(`${baseUrl}${HostAccessRoutes.invitations}`, {

@@ -786,6 +786,8 @@ export interface WorkbenchHaptics {
 export type SaveClientFileMode = "downloads" | "save-as";
 
 export interface SaveClientFileInput {
+  /** Authenticated original supplied in bounded parts when the device cannot fetch a direct URL. */
+  stream?: ReadableStream<Uint8Array>;
   filename: string;
   mimeType?: string;
   blob?: Blob;

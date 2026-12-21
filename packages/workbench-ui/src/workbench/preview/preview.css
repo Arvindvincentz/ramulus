@@ -3330,6 +3330,24 @@
     max-width: 168px;
   }
 }
+/* File actions stay reachable when PDF, image or editor controls need more room. */
+:is(.fv-head, .att-preview-head) > .fv-slot {
+  flex-shrink: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fv-slot > * {
+  flex-shrink: 0;
+}
+.att-preview-head > .ibtn {
+  flex: none;
+}
+@media (pointer: coarse) {
+  .ibtn.file-quick-action {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 @container pane (max-width: 560px) {
   .file-preview .fv-head {
     gap: 5px;

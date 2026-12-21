@@ -134,6 +134,7 @@ function attachmentPreviewKind(att: AttachmentRef): "video" | "audio" | "pdf" | 
 
 import { formatQuestionAnswerValue } from "./model/question-format.ts";
 import { hasAnsiCodes, parseAnsiSegments, stripAnsiCodes } from "./rich/ansi.ts";
+import { FileActions } from "./rich/FileActions.tsx";
 import { ImageGallery, type InlineImageSource } from "./rich/InlineImage.tsx";
 import { formatImageBytes } from "./rich/image-format.ts";
 import { buildAttachmentMediaPreviewRequest, useMediaPreview } from "./rich/MediaPreviewOverlay.tsx";
@@ -968,11 +969,22 @@ function UserBubble({
                     const loadBlob =
                       typeof readAtt === "function" ? () => readAtt(att.id, { variant: "full" }) : undefined;
                     const canReadAtt = Boolean(loadStreamUrl || loadBlob || localPath);
+                    const source = {
+                      filename: downloadName,
+                      mimeType: att.mime,
+                      localPath: loadBlob || loadStreamUrl ? null : localPath,
+                      loadStreamUrl,
+                      loadBlob,
+                      platform: api.platform,
+                      overlays: api.overlays,
+                      t,
+                    };
                     const isTextAtt = isTextLikeAttachment(att.mime, downloadName);
                     const openMediaAttachment = () => {
                       const req = mediaPreview
                         ? buildAttachmentMediaPreviewRequest(att, api.host.client, {
                             platform: api.platform,
+                            revealPath: localPath,
                             onOpenFile: actions.openFile,
                             onDownloadError: (err) => api.overlays.toast(formatUserError(err, t), { kind: "err" }),
                           })
@@ -1012,17 +1024,7 @@ function UserBubble({
                           items.push({
                             label: t("media.copyFile"),
                             icon: "copy",
-                            run: () =>
-                              void copyMediaFile({
-                                filename: downloadName,
-                                mimeType: att.mime,
-                                localPath,
-                                loadStreamUrl,
-                                loadBlob,
-                                platform: api.platform,
-                                overlays: api.overlays,
-                                t,
-                              }),
+                            run: () => void copyMediaFile(source),
                           });
                         }
                         if (isTextAtt && loadBlob) {
@@ -1041,35 +1043,13 @@ function UserBubble({
                         items.push({
                           label: t("media.downloadAttachment"),
                           icon: "download",
-                          run: () =>
-                            void saveMediaFile({
-                              filename: downloadName,
-                              mimeType: att.mime,
-                              mode: "downloads",
-                              localPath,
-                              loadStreamUrl,
-                              loadBlob,
-                              platform: api.platform,
-                              overlays: api.overlays,
-                              t,
-                            }),
+                          run: () => void saveMediaFile(source),
                         });
                         if (canSaveAsNatively(api.platform)) {
                           items.push({
                             label: t("media.saveAs"),
                             icon: "download",
-                            run: () =>
-                              void saveMediaFile({
-                                filename: downloadName,
-                                mimeType: att.mime,
-                                mode: "save-as",
-                                localPath,
-                                loadStreamUrl,
-                                loadBlob,
-                                platform: api.platform,
-                                overlays: api.overlays,
-                                t,
-                              }),
+                            run: () => void saveMediaFile({ ...source, mode: "save-as" }),
                           });
                         }
                       }
@@ -1092,51 +1072,55 @@ function UserBubble({
                       return items;
                     };
                     return (
-                      <button
-                        key={att.id}
-                        type="button"
-                        className={`inline-material ${att.selector ? "is-pin" : mediaKind ? `is-media is-${mediaKind}` : "is-file"}`}
-                        title={
-                          att.selector
-                            ? `${att.name} (${att.selector})`
-                            : mediaKind
-                              ? `${t("media.previewAttachment")}: ${att.name}`
-                              : (att.sourcePath ?? `${att.name}${att.size ? ` · ${formatImageBytes(att.size)}` : ""}`)
-                        }
-                        onClick={(ev) => {
-                          if (att.selector && actions.focusPin) actions.focusPin(att);
-                          else if (mediaKind) {
-                            openMediaAttachment();
-                          } else if (att.sourcePath) actions.openFile(att.sourcePath, att.lineStart ?? undefined);
-                          else {
-                            const items = buildAttachmentMenu();
-                            if (items.length > 0) {
-                              api.overlays.menu(ev.currentTarget, items, { align: "start" });
-                            }
+                      <span className="message-attachment" key={att.id}>
+                        <button
+                          type="button"
+                          className={`inline-material ${att.selector ? "is-pin" : mediaKind ? `is-media is-${mediaKind}` : "is-file"}`}
+                          title={
+                            att.selector
+                              ? `${att.name} (${att.selector})`
+                              : mediaKind
+                                ? `${t("media.previewAttachment")}: ${att.name}`
+                                : (att.sourcePath ?? `${att.name}${att.size ? ` · ${formatImageBytes(att.size)}` : ""}`)
                           }
-                        }}
-                        onContextMenu={(ev) => {
-                          const items = buildAttachmentMenu();
-                          if (items.length === 0) return;
-                          ev.preventDefault();
-                          ev.stopPropagation();
-                          api.overlays.menu(ev.currentTarget, items, { point: { x: ev.clientX, y: ev.clientY } });
-                        }}
-                      >
-                        <Icon name={iconName} />
-                        <span className="ell">
-                          {att.name}
-                          {att.lineStart != null
-                            ? att.lineEnd != null && att.lineEnd !== att.lineStart
-                              ? `:${att.lineStart}-${att.lineEnd}`
-                              : `:${att.lineStart}`
-                            : att.lineCount
-                              ? ` · ${att.lineCount}L`
-                              : mediaKind || (!att.sourcePath && att.size > 0)
-                                ? ` · ${formatImageBytes(att.size)}`
-                                : ""}
-                        </span>
-                      </button>
+                          onClick={(ev) => {
+                            if (att.selector && actions.focusPin) actions.focusPin(att);
+                            else if (mediaKind) {
+                              openMediaAttachment();
+                            } else if (att.sourcePath) actions.openFile(att.sourcePath, att.lineStart ?? undefined);
+                            else {
+                              const items = buildAttachmentMenu();
+                              if (items.length > 0) {
+                                api.overlays.menu(ev.currentTarget, items, { align: "start" });
+                              }
+                            }
+                          }}
+                          onContextMenu={(ev) => {
+                            const items = buildAttachmentMenu();
+                            if (items.length === 0) return;
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                            api.overlays.menu(ev.currentTarget, items, { point: { x: ev.clientX, y: ev.clientY } });
+                          }}
+                        >
+                          <Icon name={iconName} />
+                          <span className="ell">
+                            {att.name}
+                            {att.lineStart != null
+                              ? att.lineEnd != null && att.lineEnd !== att.lineStart
+                                ? `:${att.lineStart}-${att.lineEnd}`
+                                : `:${att.lineStart}`
+                              : att.lineCount
+                                ? ` · ${att.lineCount}L`
+                                : mediaKind || (!att.sourcePath && att.size > 0)
+                                  ? ` · ${formatImageBytes(att.size)}`
+                                  : ""}
+                          </span>
+                        </button>
+                        {canReadAtt && !att.selector && att.kind !== "snippet" ? (
+                          <FileActions source={source} revealPath={localPath} />
+                        ) : null}
+                      </span>
                     );
                   })}
                 </div>

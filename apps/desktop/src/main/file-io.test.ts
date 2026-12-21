@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -8,6 +8,7 @@ import {
   allocateUniqueFilePath,
   createDesktopFileIoController,
   isAuthorizedMediaStreamUrl,
+  MAX_STREAM_SAVE_BYTES,
   sanitizeDownloadFilename,
 } from "./file-io.ts";
 
@@ -147,6 +148,36 @@ describe("Desktop native file-io controller", () => {
     expect(isAuthorizedMediaStreamUrl(`http://169.254.169.254/media-stream/${ticket}`, origins)).toBeNull();
     expect(isAuthorizedMediaStreamUrl("http://127.0.0.1:4317/api/snapshot", origins)).toBeNull();
     expect(isAuthorizedMediaStreamUrl("file:///etc/passwd", origins)).toBeNull();
+  });
+
+  it("copies a local video above the IPC limit and rejects files above the stream limit", async () => {
+    const f = await setupFixture();
+    const localPath = join(f.workspace, "clip.mp4");
+    await writeFile(localPath, "video");
+    const size = 513 * 1024 * 1024;
+    await truncate(localPath, size);
+    const input = { filename: "clip.mp4", localPath };
+    const saved = await f.controller.saveFile(f.win, input);
+    expect((await stat(saved.path!)).size).toBe(size);
+    expect(f.fetchImpl).not.toHaveBeenCalled();
+    await truncate(localPath, MAX_STREAM_SAVE_BYTES + 1);
+    await expect(f.controller.saveFile(f.win, input)).rejects.toThrow("File exceeds size limit");
+  });
+
+  it("does not publish a partial, oversized or truncated download", async () => {
+    const f = await setupFixture();
+    const input = { filename: "clip.mp4", url: `http://127.0.0.1:4317/media-stream/${"B".repeat(43)}` };
+    for (const [status, length] of [
+      [206, 4],
+      [200, MAX_STREAM_SAVE_BYTES + 1],
+      [200, 20],
+    ] as const) {
+      f.fetchImpl.mockResolvedValueOnce(
+        new Response("part", { status, headers: { "content-length": String(length) } }),
+      );
+      await expect(f.controller.saveFile(f.win, input)).rejects.toThrow();
+      expect(await readdir(f.downloads)).toEqual([]);
+    }
   });
 
   it("saves directly to Downloads with deduplication, Save As dialog, local fast-copy, and stream URL", async () => {

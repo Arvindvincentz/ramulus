@@ -23,6 +23,8 @@ Mounts `@ramulus/workbench-ui` in remote-Host-first mode over `createHostDirecto
 
 Binary exports stream through the Filesystem bridge in 192 KiB blocks. Dismissing the share sheet removes the temporary file. On startup, resume or export completion, the shell checks its export cache at most once per hour. It reclaims files older than 24 hours and trims older exports toward 128 MiB, protecting ongoing shares and giving recent recipients at least an hour to read their files. The OS also manages its cache directory.
 
+Each export has a private temporary directory so the share sheet shows the original filename and concurrent exports with the same name stay separate. Workspace downloads can supply a readable stream when the device cannot reach a signed URL. The Filesystem bridge consumes it in the same 192 KiB blocks as direct downloads. An interrupted read removes the partial export before the share sheet opens.
+
 Runtime bridges probe `Capacitor.Plugins` safely so web previews and Vitest runs work without native binaries. Native iOS/Android builds use Capacitor `9.2.0` with:
 
 | Capability                          | Capacitor Plugin Package                                                   | Native Plugin Key                                  |

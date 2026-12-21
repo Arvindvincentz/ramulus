@@ -42,6 +42,10 @@ Host 在处理跳过操作前检查 `skipPolicy`。跳过消息问题只关闭�
 
 工作区文件预览（`GET/HEAD /api/workspaces/:id/file-preview`）、已上传附件（`GET/HEAD /api/attachments/:id`）、Companion 产物（`GET/HEAD /api/companions/:companionId/artifacts/:artifactId`）以及短期签名媒体流票据（`POST /api/workspaces/:id/file-preview/ticket`、`POST /api/attachments/:id/stream-ticket`、`GET/HEAD /media-stream/:ticket`，支持 `?download=1` 附带 RFC 5987 `Content-Disposition` 文件名）均支持符合 RFC 9110 的单区间 HTTP `206 Partial Content` 流式传输，并实时校验授权撤销与路径包含边界。工作区图片预览同时提供有界 LRU 缓存缩略图（`?variant=thumb&maxEdge=1280`，上限 `2560px`），底层通过 `sips`/`ffmpeg` 配合文件头尺寸探测、长图/宽图纵横比保护、PNG/透明通道无损保留、不透明照片高质量 JPEG（`q=88`）压缩，以及对 `<= 512 KiB` 或尺寸已在上限内的图片自动原图直出。
 
+经过身份验证的 `GET/HEAD /api/workspaces/:id/file-preview?path=…&download=1` 请求可以读取压缩包等原始文件，沿用下载票据的路径和权限检查。Host 将下载上限设为 4 GiB，忽略缩略图参数，并以沙箱附件形式返回文件。普通预览仍使用原有的格式白名单和大小限制。
+
+客户端可通过 `POST /api/genui/:id/assets/:assetKey/download-ticket` 请求下载音视频原件。Host 校验卡片的访问权限及其对资源的引用，要求建议文件名保留归档扩展名，并签发绑定设备授权、仅用于下载的流票据。
+
 离线语音模型通过 Host 托管的 Sherpa-ONNX / whisper.cpp 运行时，为输入框本地听写（`POST /api/voice/transcribe`）与已上传音频附件提供离线转写。
 
 X-ASR 通过需鉴权的 `/api/voice/preview` 接口按顺序接收 16 kHz 单声道 PCM16 增量音频。每条流按设备授权与录音隔离，限制存活时间、队列和音频长度。另一个进程可用 Qwen3-ASR 或 Fun-ASR Nano 分句定稿。托管桥接模块通过进程间通信传入词表提示，命令行回退在识别后统一拼写。离线合成支持指定读音。请求压缩播放时，主机可用支持 MP3 的本地 FFmpeg 在内存中压缩音频，缺少编码器时仍返回 WAV。

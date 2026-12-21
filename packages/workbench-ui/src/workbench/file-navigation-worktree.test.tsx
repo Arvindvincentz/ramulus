@@ -383,6 +383,69 @@ describe("FileView, DocumentPreview, Thread & WorktreeDiffView cross-worktree in
     return { client, store, ui, api, i18n, openTab, replaceKey, confirm, toast, menu };
   }
 
+  it.each([true, false])(
+    "saves binary files without a preview, and only reveals a local source (local = %s)",
+    async (local) => {
+      const path = "dist/output.tar.gz";
+      const ctx = makeTestShell({
+        readFile: async () => ({ path, text: null, size: 123, truncated: false, version: "v1" }),
+      });
+      const saveFile = vi.fn(async () => ({ saved: true }));
+      const ticket = vi.fn(async () => null);
+      const raw = new Blob([new Uint8Array([0, 255, 1])]);
+      const readFilePreview = vi.fn(async () => raw);
+      Object.assign(ctx.api.platform, { kind: "desktop", device: { saveFile } });
+      Object.assign(ctx.store, { isLocalResource: () => local, isLocalWorkspace: () => local });
+      Object.assign(ctx.client, { createFileStreamTicket: ticket, readFilePreview });
+      ctx.store.start();
+      try {
+        await waitFor(() => expect(ctx.store.getState().connection).toBe("live"));
+        const ws = ctx.store.getState().workspaces[0]!;
+        render(
+          <I18nProvider i18n={ctx.i18n}>
+            <UiContext.Provider value={ctx.ui}>
+              <HostProvider store={ctx.store}>
+                <ShellContext.Provider value={ctx.api}>
+                  <FileView ws={ws.id} path={path} />
+                </ShellContext.Provider>
+              </HostProvider>
+            </UiContext.Provider>
+          </I18nProvider>,
+        );
+        const download = await screen.findByRole("button", { name: ctx.i18n.t("preview.download") });
+        expect(ticket).not.toHaveBeenCalled();
+        expect(readFilePreview).not.toHaveBeenCalled();
+        fireEvent.click(download, { altKey: true });
+        await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1));
+        const reveal = screen.queryByRole("button", { name: /在文件管理器中显示|在访达中显示/ });
+        const localPath = `${ws.path}/${path}`;
+        if (local) {
+          expect(ticket).not.toHaveBeenCalled();
+          expect(readFilePreview).not.toHaveBeenCalled();
+          fireEvent.click(reveal!);
+          expect(ctx.api.platform.revealPath).toHaveBeenCalledWith(localPath);
+        } else {
+          expect(reveal).toBeNull();
+          expect(ticket).toHaveBeenCalledWith(ws.id, path, { download: true });
+          expect(readFilePreview).toHaveBeenCalledWith(ws.id, path, undefined, undefined, {
+            allowLarge: true,
+            download: true,
+          });
+        }
+        expect(saveFile).toHaveBeenCalledWith(
+          expect.objectContaining({
+            filename: "output.tar.gz",
+            mode: "save-as",
+            ...(local ? { localPath } : { blob: raw }),
+          }),
+        );
+      } finally {
+        ctx.store.stop();
+        ctx.client.dispose();
+      }
+    },
+  );
+
   it("auto-heals a stale FileView tab with embedded `:line` suffix (e.g. `index.ts:181`) on 404", async () => {
     const readFile = vi.fn(async (_ws: string, p: string): Promise<FileContent> => {
       if (p === "packages/engine/src/index.ts:181") {

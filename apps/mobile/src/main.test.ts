@@ -778,7 +778,7 @@ describe("@ramulus/mobile", () => {
 
       appendFile.mockRejectedValueOnce(new Error("write failed"));
       await expect(save({ filename: "partial", blob })).rejects.toThrow("write failed");
-      expect(deleteFile).toHaveBeenCalledWith(expect.objectContaining({ path: expect.stringMatching(/-partial$/) }));
+      expect(deleteFile).toHaveBeenCalledWith(expect.objectContaining({ path: expect.stringMatching(/\/partial$/) }));
       expect(share).toHaveBeenCalledTimes(2);
       share.mockRejectedValueOnce(new Error("Share canceled"));
       await expect(save({ filename: "cancelled", blob: new Blob([]) })).rejects.toMatchObject({ name: "AbortError" });

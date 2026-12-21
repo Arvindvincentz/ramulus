@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+Workspace downloads support up to 4 GiB when writing to disk. The 100 MiB buffer limit applies to whole-file transfers through Desktop IPC. Each preview format keeps its own size limit.
+
+`Routes.genuiAssetDownloadTicket` addresses the original media of one GenUI surface and asset key. It uses the same download limit and ticket shape as workspace files.
+
 `HostProofRelayCapabilities.unmeteredReprDigest` is an optional signal for a paired, unmetered Relay session. On an eligible suffix GET, `RELAY_RESUME_DIGEST_PREFERENCE` requests the SHA-256 `Repr-Digest` of the complete representation. The bounds apply to the whole file (1–5 MiB). A prefix must have arrived and more than one quarter must remain.
 
 `HostProofRelayCapabilities.peerRelayUdpRtc` advertises the native UDP pilot on a verified session. The `RPD1` datagram role identifies the local leg on each hop. Each direction has its own 256-packet duplicate window. A gap leaves the binding intact and the inner transport handles recovery. The Relay and each endpoint sign distinct challenges. A signed close retires a binding until expiry.
