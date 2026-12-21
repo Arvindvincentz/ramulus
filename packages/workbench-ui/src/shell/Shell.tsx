@@ -59,7 +59,7 @@ import {
 import { popSystemChromeOverride, pushSystemChromeOverride, transitionThemePrefs } from "../theme-transition.ts";
 import { DisplayZoomControl } from "../ui/DisplayZoomControl.tsx";
 import { ErrorBoundary } from "../ui/errors.tsx";
-import { deferredSurface } from "../ui/lazy-chunk.tsx";
+import { deferredSurface, recoverableLazy } from "../ui/lazy-chunk.tsx";
 import { StageScaleControl } from "../ui/StageScaleControl.tsx";
 import { TranslucencySlider } from "../ui/TranslucencySlider.tsx";
 import { usePresence } from "../ui/use-presence.ts";
@@ -128,8 +128,9 @@ import { Stage } from "./Stage.tsx";
 import { UpdateNotice, useWebUpdateAttention } from "./UpdateNotice.tsx";
 import { useWebLinks } from "./use-web-links.ts";
 
-const LazyPalette = deferredSurface(() => import("./Palette.tsx").then((m) => ({ default: m.Palette })));
-const LazyShortcutCheatsheet = deferredSurface(() =>
+// The overlay slots below already supply their own Suspense fallback.
+const LazyPalette = recoverableLazy(() => import("./Palette.tsx").then((m) => ({ default: m.Palette })));
+const LazyShortcutCheatsheet = recoverableLazy(() =>
   import("./ShortcutCheatsheet.tsx").then((m) => ({ default: m.ShortcutCheatsheet })),
 );
 const LazyCompanionAvatar = deferredSurface(

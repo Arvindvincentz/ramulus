@@ -31,6 +31,15 @@ describe("Settings layout, spacing & visual craft invariants", () => {
     expect(settingsCss).toMatch(/\.set-page-actions:empty\s*\{\s*display:\s*none;\s*\}/);
   });
 
+  it("reserves the Settings navigation column before the lazy stylesheet arrives", () => {
+    const shell = readSrc("styles/shell.css");
+    expect(shell).toMatch(/\.app\[data-settings="on"\]\[data-left-seat="dock"\]\s*\{[^}]*--sbw:\s*var\(--setnav\)/);
+    expect(shell).toMatch(
+      /\.app\[data-left-seat="dock"\] \.set-veil\s*\{[^}]*grid-template-columns:\s*var\(--setnav\)/,
+    );
+    expect(shell).toMatch(/\.set-nav\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*2;/);
+  });
+
   it("centers lazy Settings loading inside the available page surface", () => {
     expect(settingsCss).toMatch(
       /\.set-page\s*\{[\s\S]*?box-sizing:\s*border-box;[\s\S]*?min-height:\s*100%;[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;/,
