@@ -16,6 +16,8 @@ const HARD_NAT_PARK_MS = 600_000;
 const CHECK_MS = 15_000;
 const DIRECT_AUTH_REVALIDATE_MS = 5 * 60_000;
 const OPEN_MS = 15_000;
+const DIRECT_DISCO_CONFIRM_DELAY_MS = 100;
+const DIRECT_PROOF_CONFIRM_DELAY_MS = 350;
 const GATHER_TRICKLE_CAP_MS = 450;
 const GATHER_LEGACY_CAP_MS = 1_100;
 const SRFLX_GRACE_MS = 100;
@@ -643,25 +645,27 @@ export function createDirectPath(options: Options) {
       signal.throwIfAborted();
       const first = await options.verify(send, signal);
       signal.throwIfAborted();
-      await waitFor(signal, 350);
+      await waitFor(signal, discoPing ? DIRECT_DISCO_CONFIRM_DELAY_MS : DIRECT_PROOF_CONFIRM_DELAY_MS);
       signal.throwIfAborted();
-      const second = await options.verify(send, signal);
+      // Tailscale's Disco path uses a lightweight authenticated ping after the
+      // first proof. Keep the full second proof for older direct transports.
+      const second = discoPing ? await discoPing(3_500) : null;
+      const secondRtt = second ?? (await options.verify(send, signal));
       signal.throwIfAborted();
       const reference = options.relayLatency();
       // Require consistent improvement across two spaced proofs so jittery NAT paths never flap.
-      if (reference !== null && Math.max(first, second) > Math.max(15, reference * 0.95)) {
+      if (reference !== null && Math.max(first, secondRtt) > Math.max(15, reference * 0.95)) {
         disconnect("slower", "slower_than_relay");
         return;
       }
       await options.beforePromotion?.(signal);
       signal.throwIfAborted();
-      const avgRtt = Math.round((first + second) / 2);
       const now = Date.now();
       promotedLink = {
         send,
-        rttMs: avgRtt,
-        srttMs: avgRtt,
-        jitterMs: Math.round(Math.abs(second - first) / 2),
+        rttMs: Math.round((first + secondRtt) / 2),
+        srttMs: Math.round((first + secondRtt) / 2),
+        jitterMs: Math.round(Math.abs(secondRtt - first) / 2),
         checkedAt: now,
         lastAuthAt: now,
         transportMode,
