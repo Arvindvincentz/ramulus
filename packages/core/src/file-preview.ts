@@ -32,6 +32,11 @@ const formats: Record<string, readonly [BinaryPreviewKind, string]> = {
   pptx: ["pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
 };
 
+/** Maximum original workspace file size for explicit downloads, independent of preview limits. */
+export const MAX_WORKSPACE_DOWNLOAD_BYTES = 4 * 1024 * 1024 * 1024;
+/** Full in-memory downloads must also fit the Desktop IPC boundary. */
+export const MAX_BUFFERED_DOWNLOAD_BYTES = 100 * 1024 * 1024;
+
 const maxMiB: Record<BinaryPreviewKind, number> = {
   image: 32,
   audio: 64,
@@ -43,7 +48,7 @@ const maxMiB: Record<BinaryPreviewKind, number> = {
 };
 
 const streamMaxBytes: Record<BinaryPreviewKind, number> = {
-  video: 4 * 1024 * 1024 * 1024,
+  video: MAX_WORKSPACE_DOWNLOAD_BYTES,
   audio: 512 * 1024 * 1024,
   pdf: 256 * 1024 * 1024,
   image: 64 * 1024 * 1024,

@@ -25,6 +25,7 @@ export function buildAttachmentMediaPreviewRequest(
   client: HostClient,
   opts?: {
     platform?: WorkbenchPlatform | undefined;
+    revealPath?: string | null;
     onOpenFile?: ((path: string) => void) | undefined;
     onDownloadError?: ((err: unknown) => void) | undefined;
   },
@@ -44,6 +45,7 @@ export function buildAttachmentMediaPreviewRequest(
     mime: attachment.mime,
     size: attachment.size,
     sourcePath: attachment.sourcePath ?? null,
+    revealPath: opts?.revealPath,
     readPdfRange,
     loadOriginalUrl: client.createAttachmentStreamTicket
       ? async () => (await client.createAttachmentStreamTicket?.(attachment.id, { download: true }))?.url ?? null
@@ -119,6 +121,10 @@ export interface MediaPreviewRequest {
   mime?: string | null | undefined;
   size?: number | null | undefined;
   sourcePath?: string | null | undefined;
+  /** Verified local workspace source. Attachments reveal their source but save the attached snapshot. */
+  localPath?: string | null | undefined;
+  revealPath?: string | null | undefined;
+  fileName?: string | undefined;
   /** Pre-resolved direct stream URL (HTTP Range 206) or Blob. */
   streamUrl?: string | null | undefined;
   blob?: Blob | null | undefined;
@@ -131,6 +137,7 @@ export interface MediaPreviewRequest {
         signal: AbortSignal,
       ) => Promise<{ bytes: Uint8Array; totalSize: number }>)
     | undefined;
+  openDownload?: (() => Promise<{ size: number; body: ReadableStream<Uint8Array> }>) | undefined;
   loadOriginalUrl?: (() => Promise<string | null>) | undefined;
   loadOriginalBlob?: (() => Promise<Blob | null>) | undefined;
   /** Optional playback handoff options for video/audio. */

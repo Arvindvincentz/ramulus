@@ -17,7 +17,7 @@ import {
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import type { SaveClientFileMode, WorkbenchPlatform } from "../../platform.ts";
-import { triggerHaptic } from "../../shell/environment.ts";
+import { triggerHaptic, useDeviceEnvironment } from "../../shell/environment.ts";
 import { resolveShortcutEvent } from "../../state/shortcuts.ts";
 import { UiContext } from "../../state/ui-store.ts";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
@@ -98,6 +98,8 @@ export function ImageLightboxModal({
 }) {
   const t = useT();
   const overlays = useOverlays();
+  const { os } = useDeviceEnvironment();
+  const revealLabel = t(os === "macos" ? "sysPerm.drag.revealFinder" : "ws.reveal");
   const ui = useContext(UiContext);
   const item = items[index] ?? items[0];
   const [zoom, setZoom] = useState<PreviewZoom>("fit");
@@ -819,7 +821,7 @@ export function ImageLightboxModal({
     }
     if (revealHandler) {
       menuItems.push({
-        label: t("ws.reveal"),
+        label: revealLabel,
         icon: "folder",
         run: () => revealHandler(),
       });
@@ -943,11 +945,11 @@ export function ImageLightboxModal({
               <button
                 type="button"
                 className="img-lb-btn"
-                aria-label={t("ws.reveal")}
-                data-tip={t("ws.reveal")}
+                aria-label={revealLabel}
+                data-tip={revealLabel}
                 onClick={() => revealHandler()}
               >
-                <Icon name="folder" cls="sm" />
+                <Icon name="revealFolder" cls="sm" />
               </button>
             ) : null}
             <CopyActionButton

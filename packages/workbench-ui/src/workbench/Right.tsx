@@ -97,13 +97,7 @@ import { fileMentionToken } from "./model/mentions.ts";
 import { collectAgentRuntimeSessions } from "./model/runtime-sessions.ts";
 import { useProjectWorktreeDiscovery, useWorktreeFamilyTelemetry } from "./model/worktree-telemetry.ts";
 import { PERM_ICON } from "./PermPicker.tsx";
-import {
-  canCopyFileNatively,
-  canSaveAsNatively,
-  copyMediaFile,
-  resolveLocalWorkspaceFilePath,
-  saveMediaFile,
-} from "./rich/media-actions.ts";
+import { FileActions, fileTransferMenu, workspaceFileSource } from "./rich/FileActions.tsx";
 import { SessionsPanel } from "./SessionsPanel.tsx";
 
 const DIR_PAGE_SIZE = 150;
@@ -1279,75 +1273,7 @@ export const FilesPanel = memo(function FilesPanel({
         );
       }
       items.push(...fileCopyItems(api, { kind: "file", workspaceId: wsId, path: entry.path }, wsPath, isDir));
-      if (!isDir) {
-        const fileName = entry.path.split("/").pop() || entry.path;
-        const localFilePath = resolveLocalWorkspaceFilePath(host, wsId, entry.path);
-        const createTicket = host.client.createFileStreamTicket;
-        const loadStreamUrl =
-          typeof createTicket === "function"
-            ? () =>
-                createTicket(wsId, entry.path, { download: true })
-                  .then((ticket) => ticket?.url ?? null)
-                  .catch(() => null)
-            : undefined;
-        const loadBlob = async (): Promise<Blob | null> => {
-          try {
-            return await host.client.readFilePreview(wsId, entry.path, undefined, undefined, { allowLarge: true });
-          } catch {
-            const content = await host.client.readFile(wsId, entry.path);
-            if (content.text !== null) return new Blob([content.text], { type: "text/plain;charset=utf-8" });
-            return null;
-          }
-        };
-        if (canCopyFileNatively(api.platform)) {
-          items.push({
-            label: t("media.copyFile"),
-            icon: "copy",
-            run: () =>
-              void copyMediaFile({
-                filename: fileName,
-                localPath: localFilePath,
-                loadStreamUrl,
-                loadBlob,
-                platform: api.platform,
-                overlays: api.overlays,
-                t,
-              }),
-          });
-        }
-        items.push({
-          label: t("preview.download"),
-          icon: "download",
-          run: () =>
-            void saveMediaFile({
-              filename: fileName,
-              mode: "downloads",
-              localPath: localFilePath,
-              loadStreamUrl,
-              loadBlob,
-              platform: api.platform,
-              overlays: api.overlays,
-              t,
-            }),
-        });
-        if (canSaveAsNatively(api.platform)) {
-          items.push({
-            label: t("media.saveAs"),
-            icon: "download",
-            run: () =>
-              void saveMediaFile({
-                filename: fileName,
-                mode: "save-as",
-                localPath: localFilePath,
-                loadStreamUrl,
-                loadBlob,
-                platform: api.platform,
-                overlays: api.overlays,
-                t,
-              }),
-          });
-        }
-      }
+      if (!isDir) items.push(...fileTransferMenu(workspaceFileSource(api, wsId, entry.path)));
       if (reveal && fullPath) {
         items.push({ label: t("ws.reveal"), icon: "revealFolder", run: () => reveal(fullPath) });
       }
@@ -1369,7 +1295,6 @@ export const FilesPanel = memo(function FilesPanel({
       canWrite,
       confirmDelete,
       duplicateFile,
-      host,
       openFileTab,
       onSendToChat,
       promptCreate,
@@ -2009,6 +1934,7 @@ const FileTreeRow = memo(function FileTreeRow({
         onOpenMenu(e, ev.currentTarget, { x: ev.clientX, y: ev.clientY });
       }}
       onKeyDown={(ev) => {
+        if ((ev.target as Element).closest(".frow-acts")) return;
         if (
           ev.key === "Enter" ||
           ev.key === " " ||
@@ -2063,6 +1989,7 @@ const FileTreeRow = memo(function FileTreeRow({
         ) : null}
         {gitStatus ? <span className={`fs ${gitStatus}`}>{gitStatus}</span> : null}
         <span className="frow-acts">
+          <FileActions source={workspaceFileSource(api, rowWsId, e.path)} canDownload={!dir} tabIndex={-1} />
           {dir && canWrite ? (
             <button
               type="button"

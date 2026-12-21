@@ -182,6 +182,8 @@ import {
   type LocalTtsModelId,
   LocalTtsModelStatus,
   LocalVoiceStatus,
+  MAX_BUFFERED_DOWNLOAD_BYTES,
+  MAX_WORKSPACE_DOWNLOAD_BYTES,
   MarketMcpItem,
   MarketMcpPage,
   MarketPluginItem,
@@ -548,6 +550,13 @@ export type VoiceTranscribeInput =
       language?: string;
       audioBlob?: undefined;
     };
+
+export interface GenuiReadOptions {
+  agentId?: string | null;
+  companionId?: string | null;
+  resourceId?: string | null;
+  signal?: AbortSignal;
+}
 
 export interface ResolvedMediaStream {
   url: string;
@@ -1640,25 +1649,19 @@ export interface HostClient {
     companionId: string,
     options?: { limit?: number; signal?: AbortSignal },
   ): Promise<GenuiSurfaceMeta[]>;
-  getGenui?(
-    genuiId: string,
-    options?: {
-      agentId?: string | null;
-      companionId?: string | null;
-      resourceId?: string | null;
-      signal?: AbortSignal;
-    },
-  ): Promise<GenuiSurfaceDocument>;
-  getGenuiAsset?(
+  getGenui?(genuiId: string, options?: GenuiReadOptions): Promise<GenuiSurfaceDocument>;
+  getGenuiAsset?(genuiId: string, assetKey: string, options?: GenuiReadOptions): Promise<Blob>;
+  createGenuiAssetDownloadTicket?(
     genuiId: string,
     assetKey: string,
-    options?: {
-      agentId?: string | null;
-      companionId?: string | null;
-      resourceId?: string | null;
-      signal?: AbortSignal;
-    },
-  ): Promise<Blob>;
+    filename: string,
+    options?: GenuiReadOptions,
+  ): Promise<ResolvedMediaStream | null>;
+  openGenuiAssetDownload?(
+    genuiId: string,
+    assetKey: string,
+    options?: GenuiReadOptions,
+  ): Promise<{ size: number; body: ReadableStream<Uint8Array> }>;
   openGenuiAssetPlayback?(
     genuiId: string,
     assetKey: string,
@@ -1714,8 +1717,14 @@ export interface HostClient {
     path: string,
     signal?: AbortSignal,
     previous?: Blob,
-    opts?: { allowLarge?: boolean },
+    opts?: { allowLarge?: boolean; download?: boolean },
   ): Promise<Blob>;
+  /** Authenticated, bounded reads for original files when a direct download ticket is unavailable. */
+  openFileDownload?(
+    workspaceId: string,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ size: number; body: ReadableStream<Uint8Array> }>;
   openFilePlayback?(
     workspaceId: string,
     path: string,
@@ -2857,6 +2866,111 @@ export function createHostClient(options: HostClientOptions): HostClient {
             },
     },
   );
+  async function requestMediaTicket(
+    route: string,
+    body: { download?: boolean; filename?: string; path?: string },
+    signal?: AbortSignal,
+  ) {
+    const routeKind = options.getRouteKind?.();
+    if (routeKind === "relay") return null;
+    const rawDirect = options.getDirectBaseUrl?.();
+    const direct = rawDirect ? stripSlashes(rawDirect) : undefined;
+    const origin =
+      direct ||
+      base ||
+      (typeof globalThis.location?.origin === "string" && /^https?:\/\//i.test(globalThis.location.origin)
+        ? globalThis.location.origin
+        : "");
+    if (!origin || !/^https?:\/\//i.test(origin) || isVirtualHostOrigin(origin)) return null;
+    try {
+      const ticket = await json(MediaStreamTicket, route, {
+        method: "POST",
+        body: JSON.stringify(body),
+        signal: signal ?? null,
+      });
+      const url = /^https?:\/\//i.test(ticket.path)
+        ? ticket.path
+        : `${origin}${ticket.path.startsWith("/") ? ticket.path : `/${ticket.path}`}`;
+      return {
+        url,
+        size: ticket.size,
+        mime: ticket.mime,
+        etag: ticket.etag,
+        expiresAt: ticket.expiresAt,
+      };
+    } catch (err) {
+      if (
+        err instanceof HostRequestError &&
+        (err.status === 404 || err.status === 405 || (body.download && err.status === 400))
+      ) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async function openOriginalDownload(url: string, signal?: AbortSignal, media = false) {
+    const head = await request(url, { method: "HEAD", signal: signal ?? null, cache: "no-store" });
+    const mime = head.headers.get("content-type");
+    const length = head.headers.get("content-length");
+    const etag = head.headers.get("etag");
+    if (
+      head.status !== 200 ||
+      !etag ||
+      !length ||
+      !/^\d+$/.test(length) ||
+      Number(length) > MAX_WORKSPACE_DOWNLOAD_BYTES ||
+      (media ? !mime || !/^(audio|video)\//.test(mime) : mime !== "application/octet-stream")
+    ) {
+      throw new HostRequestError(400, "invalid_preview", "Invalid file download metadata");
+    }
+    const size = Number(length);
+    const abort = new AbortController();
+    const readSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
+    let offset = 0;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          if (offset === size) return controller.close();
+          const end = Math.min(offset + 4 * 1024 * 1024, size) - 1;
+          const res = await request(url, {
+            signal: readSignal,
+            timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
+            headers: { range: `bytes=${offset}-${end}` },
+          });
+          const count = end - offset + 1;
+          if (
+            res.status !== 206 ||
+            res.headers.get("etag") !== etag ||
+            res.headers.get("content-type") !== mime ||
+            res.headers.get("content-length") !== String(count) ||
+            res.headers.get("content-range") !== `bytes ${offset}-${end}/${size}`
+          ) {
+            await res.body?.cancel().catch(() => {});
+            throw new HostRequestError(409, "file_changed", "Invalid range or file changed during download");
+          }
+          const data = await measureBody(res, res.arrayBuffer());
+          if (data.byteLength !== count) throw new HostRequestError(502, "invalid_preview", "Incomplete download");
+          offset += count;
+          controller.enqueue(new Uint8Array(data));
+          if (offset === size) controller.close();
+        },
+        cancel() {
+          abort.abort();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { size, body };
+  }
+
+  function genuiReadUrl(route: string, opts?: GenuiReadOptions) {
+    const params = new URLSearchParams();
+    if (opts?.agentId) params.set("agentId", opts.agentId);
+    if (opts?.companionId) params.set("companionId", opts.companionId);
+    return params.size ? `${route}?${params}` : route;
+  }
+
   const operatorAvailable = !options.agentToken && (options.token || options.getToken) && isLoopbackOrigin(base);
   const browserStepUpCapable = !options.agentToken && !options.device && !options.token && !options.getToken;
   const adminAvailable = Boolean(!options.agentToken && (operatorAvailable || options.device || browserStepUpCapable));
@@ -5150,46 +5264,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
       return { bytes, totalSize, etag: res.headers.get("etag") };
     },
     async createAttachmentStreamTicket(attachmentId, signalOrOptions) {
-      const routeKind = options.getRouteKind?.();
-      if (routeKind === "relay") return null;
-      const rawDirect = options.getDirectBaseUrl?.();
-      const direct = rawDirect ? stripSlashes(rawDirect) : undefined;
-      const origin =
-        direct ||
-        base ||
-        (typeof globalThis.location?.origin === "string" && /^https?:\/\//i.test(globalThis.location.origin)
-          ? globalThis.location.origin
-          : "");
-      if (!origin || !/^https?:\/\//i.test(origin) || isVirtualHostOrigin(origin)) return null;
-      const opts =
-        signalOrOptions instanceof AbortSignal
-          ? { signal: signalOrOptions, download: false }
-          : { signal: signalOrOptions?.signal, download: signalOrOptions?.download === true };
-      try {
-        const ticket = await json(MediaStreamTicket, Routes.attachmentStreamTicket(attachmentId), {
-          method: "POST",
-          body: opts.download ? JSON.stringify({ download: true }) : "{}",
-          signal: opts.signal ?? null,
-        });
-        const url = /^https?:\/\//i.test(ticket.path)
-          ? ticket.path
-          : `${origin}${ticket.path.startsWith("/") ? ticket.path : `/${ticket.path}`}`;
-        return {
-          url,
-          size: ticket.size,
-          mime: ticket.mime,
-          etag: ticket.etag,
-          expiresAt: ticket.expiresAt,
-        };
-      } catch (err) {
-        if (
-          err instanceof HostRequestError &&
-          (err.status === 404 || err.status === 405 || (opts.download && err.status === 400))
-        ) {
-          return null;
-        }
-        throw err;
-      }
+      const opts = signalOrOptions instanceof AbortSignal ? { signal: signalOrOptions } : signalOrOptions;
+      return requestMediaTicket(
+        Routes.attachmentStreamTicket(attachmentId),
+        opts?.download ? { download: true } : {},
+        opts?.signal,
+      );
     },
     async publishAgentGenui(agentId, input, signal) {
       return json(GenuiSurfaceMeta, Routes.agentGenui(agentId), {
@@ -5224,20 +5304,22 @@ export function createHostClient(options: HostClientOptions): HostClient {
       return res.items;
     },
     async getGenui(genuiId, opts) {
-      const params = new URLSearchParams();
-      if (opts?.agentId) params.set("agentId", opts.agentId);
-      if (opts?.companionId) params.set("companionId", opts.companionId);
-      const qs = params.size > 0 ? `?${params.toString()}` : "";
-      return jsonConditional(GenuiSurfaceDocument, `${Routes.genui(genuiId)}${qs}`, {
+      return jsonConditional(GenuiSurfaceDocument, genuiReadUrl(Routes.genui(genuiId), opts), {
         signal: opts?.signal ?? null,
       });
     },
+    async createGenuiAssetDownloadTicket(genuiId, assetKey, filename, opts) {
+      return requestMediaTicket(
+        genuiReadUrl(Routes.genuiAssetDownloadTicket(genuiId, assetKey), opts),
+        { filename },
+        opts?.signal,
+      );
+    },
+    async openGenuiAssetDownload(genuiId, assetKey, opts) {
+      return openOriginalDownload(genuiReadUrl(Routes.genuiAsset(genuiId, assetKey), opts), opts?.signal, true);
+    },
     async getGenuiAsset(genuiId, assetKey, opts) {
-      const params = new URLSearchParams();
-      if (opts?.agentId) params.set("agentId", opts.agentId);
-      if (opts?.companionId) params.set("companionId", opts.companionId);
-      const qs = params.size > 0 ? `?${params.toString()}` : "";
-      const res = await request(`${Routes.genuiAsset(genuiId, assetKey)}${qs}`, {
+      const res = await request(genuiReadUrl(Routes.genuiAsset(genuiId, assetKey), opts), {
         signal: opts?.signal ?? null,
         redirect: "error",
         cache: "no-store",
@@ -5418,11 +5500,17 @@ export function createHostClient(options: HostClientOptions): HostClient {
       return deleted;
     },
     async readFilePreview(ws, path, signal, previous, opts) {
-      const format = binaryFilePreview(path);
+      const format = opts?.download
+        ? { mime: "application/octet-stream", maxBytes: MAX_BUFFERED_DOWNLOAD_BYTES }
+        : binaryFilePreview(path);
       if (!format) {
         throw new HostRequestError(400, "invalid_preview", "No dedicated preview is available for this file format");
       }
-      const url = Routes.filePreview(ws) + q(path) + (opts?.allowLarge ? "&allowLarge=1" : "");
+      const url =
+        Routes.filePreview(ws) +
+        q(path) +
+        (opts?.download ? "&download=1" : "") +
+        (opts?.allowLarge ? "&allowLarge=1" : "");
       const cache = previewEtags;
       const cached = previous && cache.get(previous);
       const read = (etag?: string) =>
@@ -5438,7 +5526,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
       }
       const responseCache = previewEtags;
       const length = res.headers.get("content-length");
-      if (res.headers.get("content-type") !== "application/octet-stream" || length === null || !/^\d+$/.test(length)) {
+      if (
+        res.status !== 200 ||
+        res.headers.get("content-type") !== "application/octet-stream" ||
+        length === null ||
+        !/^\d+$/.test(length)
+      ) {
         void res.body?.cancel().catch(() => {});
         throw new HostRequestError(res.status, "invalid_preview", "Host did not return valid preview content");
       }
@@ -5454,6 +5547,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
       const etag = res.headers.get("etag");
       if (etag) responseCache.set(preview, { url, etag });
       return preview;
+    },
+    async openFileDownload(ws, path, signal) {
+      const url = `${Routes.filePreview(ws)}${q(path)}&download=1&allowLarge=1`;
+      return openOriginalDownload(url, signal);
     },
     async openFilePlayback(ws, path, { largeOnly, allowLarge, signal }) {
       const url = Routes.filePlayback(ws) + q(path) + (allowLarge ? "&allowLarge=1" : "");
@@ -5534,46 +5631,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
       }
     },
     async createFileStreamTicket(ws, path, signalOrOptions) {
-      const routeKind = options.getRouteKind?.();
-      if (routeKind === "relay") return null;
-      const rawDirect = options.getDirectBaseUrl?.();
-      const direct = rawDirect ? stripSlashes(rawDirect) : undefined;
-      const origin =
-        direct ||
-        base ||
-        (typeof globalThis.location?.origin === "string" && /^https?:\/\//i.test(globalThis.location.origin)
-          ? globalThis.location.origin
-          : "");
-      if (!origin || !/^https?:\/\//i.test(origin) || isVirtualHostOrigin(origin)) return null;
-      const opts =
-        signalOrOptions instanceof AbortSignal
-          ? { signal: signalOrOptions, download: false }
-          : { signal: signalOrOptions?.signal, download: signalOrOptions?.download === true };
-      try {
-        const ticket = await json(MediaStreamTicket, Routes.filePreviewTicket(ws), {
-          method: "POST",
-          body: JSON.stringify(opts.download ? { path, download: true } : { path }),
-          signal: opts.signal ?? null,
-        });
-        const url = /^https?:\/\//i.test(ticket.path)
-          ? ticket.path
-          : `${origin}${ticket.path.startsWith("/") ? ticket.path : `/${ticket.path}`}`;
-        return {
-          url,
-          size: ticket.size,
-          mime: ticket.mime,
-          etag: ticket.etag,
-          expiresAt: ticket.expiresAt,
-        };
-      } catch (err) {
-        if (
-          err instanceof HostRequestError &&
-          (err.status === 404 || err.status === 405 || (opts.download && err.status === 400))
-        ) {
-          return null;
-        }
-        throw err;
-      }
+      const opts = signalOrOptions instanceof AbortSignal ? { signal: signalOrOptions } : signalOrOptions;
+      return requestMediaTicket(
+        Routes.filePreviewTicket(ws),
+        opts?.download ? { path, download: true } : { path },
+        opts?.signal,
+      );
     },
     async readFilePreviewRange(ws, path, range, signal) {
       const format = binaryFilePreview(path);

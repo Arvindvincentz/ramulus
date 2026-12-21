@@ -22,6 +22,7 @@ export type CapacitorFilesystemPlugin = Partial<FilesystemPlugin> & {
   }): Promise<{ uri?: string } | null | undefined>;
   appendFile?(options: { path: string; data: string; directory: string; encoding?: string }): Promise<void>;
   deleteFile?(options: { path: string; directory: string }): Promise<void>;
+  rmdir?(options: { path: string; directory: string; recursive?: boolean }): Promise<void>;
   readdir?(options: { path: string; directory: string }): Promise<ReaddirResult>;
   getUri?(options: { path: string; directory?: string }): Promise<{ uri?: string } | null | undefined>;
 };
@@ -39,6 +40,7 @@ const EXPORT_DIRECTORY = "ramulus-exports";
 const HOUR_MS = 60 * 60 * 1000;
 const EXPORT_RETENTION_MS = 24 * HOUR_MS;
 const EXPORT_CACHE_BYTES = 128 * 1024 * 1024;
+const ownedFolder = /^export-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const ownedFilename = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}-[^/\\]+$/i;
 type CacheState = { leases: Map<string, number>; lastScan?: number; running?: Promise<void> };
 const caches = new WeakMap<CapacitorFilesystemPlugin, CacheState>();
@@ -65,24 +67,37 @@ export function maintainNativeExportCache(fs: CapacitorFilesystemPlugin | null):
   const deleteFile = fs.deleteFile.bind(fs);
   state.running = (async () => {
     const listing = await readdir({ path: EXPORT_DIRECTORY, directory: "CACHE" });
-    const files = listing.files.filter(
-      (file) =>
-        file.type === "file" &&
-        ownedFilename.test(file.name) &&
-        Number.isFinite(file.mtime) &&
-        file.mtime > 0 &&
-        Number.isFinite(file.size) &&
-        file.size >= 0,
+    const files: { name: string; mtime: number; size: number; folder?: string }[] = [];
+    for (const entry of listing.files) {
+      // Older exports had a UUID prefix on the file itself. Keep reclaiming those too.
+      if (entry.type === "file" && ownedFilename.test(entry.name)) {
+        files.push(entry);
+      } else if (entry.type === "directory" && ownedFolder.test(entry.name)) {
+        const path = `${EXPORT_DIRECTORY}/${entry.name}`;
+        const children = await readdir({ path, directory: "CACHE" }).catch(() => null);
+        if (!children) continue;
+        if (!children.files.length && now - entry.mtime >= HOUR_MS) {
+          await fs.rmdir?.({ path, directory: "CACHE", recursive: false }).catch(() => {});
+        }
+        for (const child of children.files) {
+          if (child.type !== "file" || !child.name || sanitizeExportFilename(child.name) !== child.name) continue;
+          files.push({ ...child, name: `${entry.name}/${child.name}`, folder: path });
+        }
+      }
+    }
+    const validFiles = files.filter(
+      (file) => Number.isFinite(file.mtime) && file.mtime > 0 && Number.isFinite(file.size) && file.size >= 0,
     );
-    files.sort((a, b) => a.mtime - b.mtime);
-    let total = files.reduce((sum, file) => sum + file.size, 0);
-    for (const file of files) {
+    validFiles.sort((a, b) => a.mtime - b.mtime);
+    let total = validFiles.reduce((sum, file) => sum + file.size, 0);
+    for (const file of validFiles) {
       const age = now - file.mtime;
       if (age < EXPORT_RETENTION_MS && total <= EXPORT_CACHE_BYTES) break;
       if (age < HOUR_MS || state.leases.has(file.name)) continue;
       try {
         await deleteFile({ path: `${EXPORT_DIRECTORY}/${file.name}`, directory: "CACHE" });
         total -= file.size;
+        if (file.folder) await fs.rmdir?.({ path: file.folder, directory: "CACHE", recursive: false }).catch(() => {});
       } catch {
         // The OS may have reclaimed the file independently.
       }
@@ -103,14 +118,16 @@ async function* exportChunks(input: SaveClientFileInput): AsyncGenerator<Uint8Ar
     }
     return;
   }
-  if (!input.url) throw new Error("Missing export source");
-  const response = await fetch(input.url);
-  if (!response.ok) throw new Error(`Unable to fetch export (HTTP ${response.status})`);
-  const reader = response.body?.getReader();
-  if (!reader) {
+  let stream = input.stream;
+  if (!stream) {
+    if (!input.url) throw new Error("Missing export source");
+    const response = await fetch(input.url);
+    if (!response.ok) throw new Error(`Unable to fetch export (HTTP ${response.status})`);
     if (response.status === 204 || response.headers.get("content-length") === "0") return;
-    throw new Error("Export response is missing a readable body");
+    if (!response.body) throw new Error("Export response is missing a readable body");
+    stream = response.body;
   }
+  const reader = stream.getReader();
   try {
     // Fetch can deliver very small chunks. Combine them into one bounded native append.
     const block = new Uint8Array(EXPORT_CHUNK_BYTES);
@@ -189,10 +206,12 @@ export async function saveFileNatively(
   fs: CapacitorFilesystemPlugin | null,
   share: CapacitorSharePlugin | null,
 ): Promise<boolean> {
-  if (!fs?.writeFile || !share?.share || (input.text === undefined && !input.blob && !input.url)) return false;
+  if (!fs?.writeFile || !share?.share || (input.text === undefined && !input.blob && !input.url && !input.stream))
+    return false;
 
   const safeName = sanitizeExportFilename(input.filename);
-  const name = `${crypto.randomUUID()}-${safeName}`;
+  const folder = `export-${crypto.randomUUID()}`;
+  const name = `${folder}/${safeName}`;
   const relPath = `${EXPORT_DIRECTORY}/${name}`;
   const leases = fs.readdir && fs.deleteFile ? getCacheState(fs).leases : undefined;
   leases?.set(name, Infinity);
@@ -235,6 +254,7 @@ export async function saveFileNatively(
     } else {
       leases?.delete(name);
       await fs.deleteFile?.({ path: relPath, directory: "CACHE" }).catch(() => {});
+      await fs.rmdir?.({ path: `${EXPORT_DIRECTORY}/${folder}`, directory: "CACHE", recursive: false }).catch(() => {});
     }
     void maintainNativeExportCache(fs);
   }

@@ -32,6 +32,7 @@ import { openWebLink } from "../model/web-links.ts";
 import { playbackSource } from "../preview/media-playback.ts";
 import { usePageHidden, useWindowInactive } from "../use-now.ts";
 import { CodeBlock } from "./CodeBlock.tsx";
+import { workspaceFileSource } from "./FileActions.tsx";
 import {
   buildGenuiSrcDoc,
   buildGenuiStreamingShellDoc,
@@ -54,8 +55,10 @@ import { prewarmMermaid, renderMermaidSvgForGenui } from "./InlineMermaid.tsx";
 import { type LoadedMediaPreviewSource, useMediaPreview, type VideoPlaybackState } from "./MediaPreviewOverlay.tsx";
 import {
   copyMediaImage,
+  decodeDataUrlToBlob,
   resolveDownloadFilename,
   resolveLocalWorkspaceFilePath,
+  type SaveMediaFileOptions,
   saveMediaFile,
 } from "./media-actions.ts";
 import { useSandboxedFrameSrc } from "./use-sandbox-frame.ts";
@@ -103,8 +106,6 @@ const DEFAULT_GENUI_IMAGE_MAX_EDGE = 960;
 const MIN_GENUI_IMAGE_MAX_EDGE = 240;
 const MAX_GENUI_IMAGE_MAX_EDGE = 1600;
 const GENUI_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp|ico|svg)$/i;
-const GENUI_VIDEO_EXT_RE = /\.(?:mp4|webm|mov|m4v|ogv)$/i;
-const GENUI_AUDIO_EXT_RE = /\.(?:mp3|wav|ogg|m4a|aac|flac|opus|weba)$/i;
 const GENUI_ASSET_PREFIX = "genui-asset:";
 const GENUI_ASSET_KEY_RE = /^[a-f0-9]{64}\.[a-z0-9]{2,6}$/i;
 
@@ -129,6 +130,20 @@ function inferMediaMimeAndKind(filePath: string): { mime: string; kind: "video" 
   if (lower.endsWith(".flac")) return { mime: "audio/flac", kind: "audio" };
   if (lower.endsWith(".weba")) return { mime: "audio/webm", kind: "audio" };
   return null;
+}
+
+/** An archive has a content key, not a user-facing filename. Keep the original container extension. */
+function mediaFilename(title: string, ext: string, fallback: string) {
+  const label =
+    !title || title.startsWith("genui-asset:") || title.startsWith("data:") || GENUI_ASSET_KEY_RE.test(title)
+      ? fallback
+      : title;
+  const stem = label
+    .replace(/[\\/?:*<>|"#]/g, "-")
+    .trim()
+    .slice(0, 120);
+  const base = inferMediaMimeAndKind(stem) ? stem.slice(0, stem.lastIndexOf(".")) : stem;
+  return resolveDownloadFilename({ fileName: `${base || "media"}.${ext}` });
 }
 
 function formatByteSize(bytes: number): string {
@@ -708,6 +723,93 @@ export const InlineGenui = memo(function InlineGenui({
     [api, fetchGenuiArchivedAsset, isResourceRelayRoute, readFullGenuiImageBlob, resolveGenuiImageRef],
   );
 
+  const resolveMediaFile = useCallback(
+    (raw: string) => {
+      if (
+        !raw ||
+        raw.length > 1024 ||
+        /[\r\n\0]/.test(raw) ||
+        /^(?:https?|data|blob|javascript|vbscript|genui-asset):/i.test(raw)
+      )
+        return null;
+      const resolved = resolveFileTarget({
+        href: raw,
+        activeWorkspaceId: workspaceId,
+        activeWorkspacePath: workspacePath,
+        workspaces,
+      });
+      if (resolved.kind !== "workspace" && resolved.kind !== "external-local") return null;
+      const displayPath = resolved.kind === "workspace" ? resolved.path : resolved.absPath;
+      const inferred = inferMediaMimeAndKind(displayPath);
+      if (!inferred) return null;
+      const target = resolved.kind === "workspace" ? resolved : hostFsLocation(resolved.absPath, hostScope);
+      if (!target) return null;
+      return {
+        targetWsId: target.workspaceId,
+        targetPath: target.path,
+        displayPath,
+        fileName: displayPath.split(/[\\/]/).pop() || displayPath,
+        crossWs: resolved.kind === "external-local" || Boolean(resolved.crossWorkspace),
+        inferred,
+      };
+    },
+    [hostScope, workspaceId, workspacePath, workspaces],
+  );
+
+  const archivedMediaSource = useCallback(
+    (assetKey: string, title: string): SaveMediaFileOptions | null => {
+      const media = inferMediaMimeAndKind(assetKey);
+      if (!media || !api) return null;
+      const filename = mediaFilename(title, assetKey.slice(assetKey.lastIndexOf(".") + 1), doc?.title || media.kind);
+      const id = doc?.id ?? directive.id;
+      const owner = { agentId: agentId ?? null, companionId: companionId ?? null, resourceId: ownerHint };
+      const { createGenuiAssetDownloadTicket, openGenuiAssetDownload } = api.host.client;
+      return {
+        filename,
+        mimeType: media.mime,
+        platform: api.platform,
+        overlays: api.overlays,
+        t,
+        loadStreamUrl: createGenuiAssetDownloadTicket
+          ? async () => (await createGenuiAssetDownloadTicket(id, assetKey, filename, owner))?.url ?? null
+          : undefined,
+        openDownload: openGenuiAssetDownload ? () => openGenuiAssetDownload(id, assetKey, owner) : undefined,
+        loadBlob: () => fetchGenuiArchivedAsset(assetKey),
+      };
+    },
+    [api, doc?.id, doc?.title, directive.id, agentId, companionId, ownerHint, t, fetchGenuiArchivedAsset],
+  );
+
+  const downloadMedia = useCallback(
+    async (path: string, title: string, saveAs: boolean) => {
+      if (!api) return false;
+      let source: SaveMediaFileOptions | null = null;
+      const key = parseGenuiAssetKey(path);
+      if (key) source = archivedMediaSource(key, title);
+      else if (/^data:(?:video|audio)\//i.test(path)) {
+        if (path.length > 36_000_000) return false;
+        const blob = decodeDataUrlToBlob(path);
+        if (!blob?.size) return false;
+        const ext = resolveDownloadFilename({ mime: blob.type, fallbackBase: "media" }).split(".").at(-1);
+        if (!ext || !inferMediaMimeAndKind(`media.${ext}`)) return false;
+        source = {
+          filename: mediaFilename(title, ext, doc?.title || "media"),
+          blob,
+          platform: api.platform,
+          overlays: api.overlays,
+          t,
+        };
+      } else {
+        const file = resolveMediaFile(path);
+        if (file) source = workspaceFileSource(api, file.targetWsId, file.targetPath);
+      }
+      if (!source) return false;
+      const result = await saveMediaFile({ ...source, mode: saveAs ? "save-as" : "downloads" });
+      return result.saved || Boolean(result.canceled);
+    },
+    [api, archivedMediaSource, resolveMediaFile, doc?.title, t],
+  );
+
   const loadGenuiMedia = useCallback(
     async (rawPath: string, opts: { allowLarge: boolean; segmented: boolean; signal: AbortSignal }) => {
       const trimmed = rawPath.trim();
@@ -755,40 +857,12 @@ export const InlineGenui = memo(function InlineGenui({
         }
         blob = await fetchGenuiArchivedAsset(assetKey, opts.signal);
       } else {
-        if (/^(?:https?|data|blob|javascript|vbscript):/i.test(trimmed)) {
-          throw new Error("External media URLs are blocked");
-        }
-        const resolved = resolveFileTarget({
-          href: trimmed,
-          activeWorkspaceId: workspaceId,
-          activeWorkspacePath: workspacePath,
-          workspaces,
-        });
-        let targetWsId: string;
-        let targetPath: string;
-        if (
-          resolved.kind === "workspace" &&
-          (GENUI_VIDEO_EXT_RE.test(resolved.path) || GENUI_AUDIO_EXT_RE.test(resolved.path))
-        ) {
-          targetWsId = resolved.workspaceId;
-          targetPath = resolved.path;
-          displayPath = resolved.path;
-          name = resolved.path.split("/").pop() || resolved.path;
-          inferred = inferMediaMimeAndKind(resolved.path);
-        } else if (
-          resolved.kind === "external-local" &&
-          (GENUI_VIDEO_EXT_RE.test(resolved.absPath) || GENUI_AUDIO_EXT_RE.test(resolved.absPath))
-        ) {
-          const hostFs = hostFsLocation(resolved.absPath, hostScope);
-          if (!hostFs) throw new Error("Media path not accessible");
-          targetWsId = hostFs.workspaceId;
-          targetPath = hostFs.path;
-          displayPath = resolved.absPath;
-          name = resolved.absPath.split(/[\\/]/).pop() || resolved.absPath;
-          inferred = inferMediaMimeAndKind(resolved.absPath);
-        } else {
-          throw new Error("Unsupported or inaccessible media path");
-        }
+        const file = resolveMediaFile(trimmed);
+        if (!file) throw new Error("Unsupported or inaccessible media path");
+        const { targetWsId, targetPath } = file;
+        displayPath = file.displayPath;
+        name = file.fileName;
+        inferred = file.inferred;
         resourceScopeId = targetWsId;
         const client = api?.host.client;
         if (!client?.readFilePreview) throw new Error("Host media preview unavailable");
@@ -877,12 +951,9 @@ export const InlineGenui = memo(function InlineGenui({
       directive.id,
       doc?.id,
       fetchGenuiArchivedAsset,
-      hostScope,
       isResourceRelayRoute,
       ownerHint,
-      workspaceId,
-      workspacePath,
-      workspaces,
+      resolveMediaFile,
     ],
   );
 
@@ -1329,6 +1400,8 @@ export const InlineGenui = memo(function InlineGenui({
       wipe: t("genui.kit.wipe"),
       copyImage: t("media.lightbox.copy"),
       downloadImage: t("media.lightbox.download"),
+      downloadMedia: t("preview.download"),
+      downloading: t("browser.downloading"),
       sideBySide: t("genui.kit.sideBySide"),
       zoom: t("genui.kit.zoom"),
       dragCompare: t("genui.kit.dragCompare"),
@@ -1937,7 +2010,6 @@ export const InlineGenui = memo(function InlineGenui({
               return;
             }
           }
-          const requestedKind: "video" | "audio" = payload.kind === "audio" ? "audio" : "video";
           const initialTime =
             typeof payload.currentTime === "number" && Number.isFinite(payload.currentTime) && payload.currentTime > 0
               ? payload.currentTime
@@ -2020,7 +2092,10 @@ export const InlineGenui = memo(function InlineGenui({
             const inferred = inferMediaMimeAndKind(assetKey);
             if (!inferred || !mediaPreview) return;
             const title =
-              typeof payload.title === "string" && payload.title.trim() ? payload.title.trim().slice(0, 120) : assetKey;
+              typeof payload.title === "string" && payload.title.trim()
+                ? payload.title.trim().slice(0, 120)
+                : doc?.title || inferred.kind;
+            const original = archivedMediaSource(assetKey, title);
             haptics?.impact("light");
             mediaPreview.open({
               id: `genui-media-asset:${doc?.id ?? frameId}:${assetKey}:${stamp}`,
@@ -2028,6 +2103,10 @@ export const InlineGenui = memo(function InlineGenui({
               title,
               subtitle,
               mime: inferred.mime,
+              fileName: original?.filename,
+              loadOriginalUrl: original?.loadStreamUrl,
+              loadOriginalBlob: original?.loadBlob,
+              openDownload: original?.openDownload,
               load: async () => {
                 const blob = await fetchGenuiArchivedAsset(assetKey);
                 return { kind: "blob", blob, mime: blob.type || inferred.mime };
@@ -2037,46 +2116,9 @@ export const InlineGenui = memo(function InlineGenui({
             return;
           }
 
-          if (/^(?:https?|data|blob|javascript|vbscript|file):/i.test(primaryInput)) return;
-          const resolved = resolveFileTarget({
-            href: primaryInput,
-            activeWorkspaceId: workspaceId,
-            activeWorkspacePath: workspacePath,
-            workspaces,
-          });
-          let targetWsId: string;
-          let targetPath: string;
-          let displayPath: string;
-          let fileName: string;
-          let crossWs = false;
-          if (
-            resolved.kind === "workspace" &&
-            (GENUI_VIDEO_EXT_RE.test(resolved.path) || GENUI_AUDIO_EXT_RE.test(resolved.path))
-          ) {
-            targetWsId = resolved.workspaceId;
-            targetPath = resolved.path;
-            displayPath = resolved.path;
-            fileName = resolved.path.split("/").pop() || resolved.path;
-            crossWs = Boolean(resolved.crossWorkspace);
-          } else if (
-            resolved.kind === "external-local" &&
-            (GENUI_VIDEO_EXT_RE.test(resolved.absPath) || GENUI_AUDIO_EXT_RE.test(resolved.absPath))
-          ) {
-            const hostFs = hostFsLocation(resolved.absPath, hostScope);
-            if (!hostFs) return;
-            targetWsId = hostFs.workspaceId;
-            targetPath = hostFs.path;
-            displayPath = resolved.absPath;
-            fileName = resolved.absPath.split(/[\\/]/).pop() || resolved.absPath;
-            crossWs = true;
-          } else {
-            return;
-          }
-
-          const inferred = inferMediaMimeAndKind(fileName) ?? {
-            kind: requestedKind,
-            mime: requestedKind === "audio" ? "audio/mpeg" : "video/mp4",
-          };
+          const file = resolveMediaFile(primaryInput);
+          if (!file) return;
+          const { targetWsId, targetPath, displayPath, fileName, crossWs, inferred } = file;
           const openTargetFile = onOpenFile
             ? () => onOpenFile(targetPath, undefined, crossWs ? { workspaceId: targetWsId } : undefined)
             : undefined;
@@ -2086,6 +2128,7 @@ export const InlineGenui = memo(function InlineGenui({
           }
 
           const client = api?.host.client;
+          const original = api ? workspaceFileSource(api, targetWsId, targetPath) : null;
           const title =
             typeof payload.title === "string" && payload.title.trim() ? payload.title.trim().slice(0, 120) : fileName;
           haptics?.impact("light");
@@ -2096,6 +2139,11 @@ export const InlineGenui = memo(function InlineGenui({
             subtitle,
             mime: inferred.mime,
             sourcePath: displayPath,
+            fileName,
+            localPath: original?.localPath,
+            loadOriginalUrl: original?.loadStreamUrl,
+            loadOriginalBlob: original?.loadBlob,
+            openDownload: original?.openDownload,
             onOpenFile: openTargetFile,
             load: async (signal: AbortSignal): Promise<LoadedMediaPreviewSource> => {
               if (typeof client?.createFileStreamTicket === "function") {
@@ -2204,6 +2252,8 @@ export const InlineGenui = memo(function InlineGenui({
       api,
       doc,
       fetchGenuiArchivedAsset,
+      archivedMediaSource,
+      resolveMediaFile,
       frameId,
       hostScope,
       isResourceRelayRoute,
@@ -2238,6 +2288,7 @@ export const InlineGenui = memo(function InlineGenui({
     canonicalReady,
     flushStreamPatchNow,
     handleBridgeAction,
+    downloadMedia,
     loadGenuiImageDataUrl,
     loadGenuiMedia,
     readWorkspaceDiffForGenui,
@@ -2251,6 +2302,7 @@ export const InlineGenui = memo(function InlineGenui({
     canonicalReady,
     flushStreamPatchNow,
     handleBridgeAction,
+    downloadMedia,
     loadGenuiImageDataUrl,
     loadGenuiMedia,
     readWorkspaceDiffForGenui,
@@ -2270,6 +2322,8 @@ export const InlineGenui = memo(function InlineGenui({
       string,
       { source: Window; playback: FilePlayback; pending: Map<number, AbortController> }
     >();
+    const mediaRequests = new WeakMap<Window, Set<string>>();
+    const downloads = new Set<string>();
     const onMessage = (ev: MessageEvent) => {
       const fromInline = Boolean(iframeRef.current && ev.source === iframeRef.current.contentWindow);
       const fromStream = Boolean(streamIframeRef.current && ev.source === streamIframeRef.current.contentWindow);
@@ -2471,11 +2525,42 @@ export const InlineGenui = memo(function InlineGenui({
             });
           return;
         }
+        if (data.method === "downloadMedia") {
+          const path = typeof data.payload?.path === "string" ? data.payload.path.trim() : "";
+          const embedded = /^data:(?:video|audio)\//i.test(path);
+          const key = embedded ? expectedNonce : `${expectedNonce}:${path}`;
+          // Only a user gesture on this frame can save media. Never expose a signed URL or a saved path.
+          if (
+            streamingRef.current ||
+            navigator.userActivation?.isActive === false ||
+            downloads.has(key) ||
+            !sourceWin ||
+            (!embedded && !mediaRequests.get(sourceWin)?.has(path))
+          ) {
+            reply({ ok: false });
+            return;
+          }
+          downloads.add(key);
+          const title = typeof data.payload?.title === "string" ? data.payload.title.slice(0, 120) : "";
+          void b
+            .downloadMedia(path, title, data.payload?.saveAs === true)
+            .then(
+              (ok) => reply({ ok }),
+              () => reply({ ok: false }),
+            )
+            .finally(() => downloads.delete(key));
+          return;
+        }
         if (data.method === "loadMedia") {
           const rawPath = typeof data.payload?.path === "string" ? data.payload.path.trim() : "";
           if (!rawPath || rawPath.length > 1024) {
             reply({ ok: false, error: "Invalid media path" });
             return;
+          }
+          if (sourceWin) {
+            const requested = mediaRequests.get(sourceWin) ?? new Set<string>();
+            if (requested.size < MAX_GENUI_RPC_MEDIA_PER_FRAME) requested.add(rawPath);
+            mediaRequests.set(sourceWin, requested);
           }
           void b
             .loadGenuiMedia(rawPath, {

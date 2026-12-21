@@ -3,6 +3,7 @@
 // Electron shell on Desktop) and falls back cleanly to standard Web APIs on browsers.
 // No other source file in `@ramulus/workbench-ui` should call `window.open`, `<a download>`,
 // or `navigator.clipboard.writeText/readText` directly.
+import { MAX_BUFFERED_DOWNLOAD_BYTES } from "@ramulus/core";
 import type { SaveClientFileInput, SaveClientFileResult, WorkbenchPlatform } from "./platform.ts";
 
 let activePlatform: WorkbenchPlatform | null = null;
@@ -172,6 +173,42 @@ function triggerBrowserAnchorDownload(input: SaveClientFileInput): boolean {
   }
 }
 
+/** Large transfers never take the Blob/IPC path. The selected destination commits only on a clean close. */
+export async function saveClientDownload(
+  filename: string,
+  download: { size: number; body: ReadableStream<Uint8Array> },
+  mode: SaveClientFileInput["mode"],
+  platform?: Partial<Pick<WorkbenchPlatform, "kind" | "device">> | null,
+): Promise<SaveClientFileResult> {
+  const { size, body } = download;
+  const resolved = resolvePlatform(platform);
+  try {
+    if (resolved?.kind === "mobile" && resolved.device?.saveFile) {
+      return await saveClientFileDetailed({ filename, stream: body }, resolved);
+    }
+    if (size <= MAX_BUFFERED_DOWNLOAD_BYTES) {
+      const blob = await new Response(body).blob();
+      if (blob.size !== size) throw new Error("Incomplete download");
+      return await saveClientFileDetailed({ filename, blob, ...(mode ? { mode } : {}) }, resolved);
+    }
+    const browser = window as Window & {
+      showSaveFilePicker?: (opts: { suggestedName: string }) => Promise<FileSystemFileHandle>;
+    };
+    if (!browser.showSaveFilePicker) throw new DOMException("Streaming save unavailable", "NotSupportedError");
+    let handle: FileSystemFileHandle;
+    try {
+      handle = await browser.showSaveFilePicker({ suggestedName: filename });
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return { saved: false, canceled: true };
+      throw error;
+    }
+    await body.pipeTo(await handle.createWritable());
+    return { saved: true, filename: handle.name };
+  } finally {
+    if (!body.locked) await body.cancel().catch(() => {});
+  }
+}
+
 /**
  * Exports or saves a file with structured outcome metadata (saved path, deduplicated filename, cancellation).
  * Uses `platform.device.saveFile` on native shells (Desktop Downloads / Save As; Mobile Filesystem + Share)
@@ -191,14 +228,14 @@ export async function saveClientFileDetailed(
         if (raw.canceled) return { saved: false, canceled: true };
         if (raw.saved) return raw;
       }
-      if (resolved.kind === "desktop") {
+      if (resolved.kind === "desktop" || input.stream) {
         return { saved: false };
       }
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
         return { saved: false, canceled: true };
       }
-      if (resolved.kind === "desktop") {
+      if (resolved.kind === "desktop" || input.stream) {
         throw error;
       }
       // Fall through to browser download fallback on non-desktop runtimes

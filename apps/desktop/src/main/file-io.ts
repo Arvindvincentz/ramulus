@@ -8,6 +8,7 @@ import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
+import { MAX_BUFFERED_DOWNLOAD_BYTES, MAX_WORKSPACE_DOWNLOAD_BYTES } from "@ramulus/core";
 import type { SaveClientFileMode, SaveClientFileResult } from "@ramulus/workbench-ui";
 import {
   type BrowserWindow,
@@ -18,10 +19,10 @@ import {
   shell as electronShell,
 } from "electron";
 
-export const MAX_IPC_SAVE_BYTES = 100 * 1024 * 1024;
-export const MAX_STREAM_SAVE_BYTES = 512 * 1024 * 1024;
+export const MAX_IPC_SAVE_BYTES = MAX_BUFFERED_DOWNLOAD_BYTES;
+export const MAX_STREAM_SAVE_BYTES = MAX_WORKSPACE_DOWNLOAD_BYTES;
 export const MAX_CLIPBOARD_FILE_BYTES = 100 * 1024 * 1024;
-const STREAM_FETCH_TIMEOUT_MS = 120_000;
+const STREAM_IDLE_TIMEOUT_MS = 120_000;
 const CLIPBOARD_STAGE_DIR = "clipboard-stage";
 const CLIPBOARD_STAGE_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const CLIPBOARD_STAGE_MAX_ENTRIES = 40;
@@ -288,19 +289,27 @@ export function createDesktopFileIoController(deps: DesktopFileIoDeps) {
       parsed.searchParams.set("download", "1");
     }
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), STREAM_FETCH_TIMEOUT_MS);
+    const timer = setTimeout(() => ac.abort(), STREAM_IDLE_TIMEOUT_MS);
     try {
       const res = await fetchImpl(parsed.toString(), {
         method: "GET",
         redirect: "error",
         signal: ac.signal,
       });
-      if (!res.ok || !res.body) {
+      const length = res.headers.get("content-length");
+      if (
+        res.status !== 200 ||
+        !res.body ||
+        (length !== null && (!/^\d+$/.test(length) || Number(length) > maxBytes))
+      ) {
+        await res.body?.cancel().catch(() => {});
         throw new Error(`Download failed (${res.status})`);
       }
       let total = 0;
       const limiter = new Transform({
         transform(chunk: Buffer, _enc, cb) {
+          // Slow links can take much longer than the idle deadline to finish a large download.
+          timer.refresh();
           total += chunk.byteLength;
           if (total > maxBytes) {
             cb(new Error("Downloaded file exceeds size limit"));
@@ -311,6 +320,7 @@ export function createDesktopFileIoController(deps: DesktopFileIoDeps) {
       });
       const nodeReadable = Readable.fromWeb(res.body as import("node:stream/web").ReadableStream<Uint8Array>);
       await pipeline(nodeReadable, limiter, createWriteStream(destFile, { mode: 0o644 }));
+      if (length !== null && total !== Number(length)) throw new Error("Incomplete download");
     } finally {
       clearTimeout(timer);
     }
@@ -336,6 +346,7 @@ export function createDesktopFileIoController(deps: DesktopFileIoDeps) {
         const st = await stat(authorized);
         if (st.size > maxBytes) throw new Error("File exceeds size limit");
         await copyFile(authorized, destFile);
+        if ((await stat(destFile)).size !== st.size) throw new Error("File changed during download");
         return;
       }
       // Fall through if caller also passed url/bytes/text (e.g. remote host or stale path).
@@ -347,13 +358,14 @@ export function createDesktopFileIoController(deps: DesktopFileIoDeps) {
       await streamUrlToFile(source.url, destFile, maxBytes);
       return;
     }
-    const bytes = toUint8Array(source.bytes, maxBytes);
+    const ipcLimit = Math.min(maxBytes, MAX_IPC_SAVE_BYTES);
+    const bytes = toUint8Array(source.bytes, ipcLimit);
     if (bytes) {
       await writeFile(destFile, bytes);
       return;
     }
     if (typeof source.text === "string") {
-      if (Buffer.byteLength(source.text, "utf8") > maxBytes) {
+      if (Buffer.byteLength(source.text, "utf8") > ipcLimit) {
         throw new Error("Text payload exceeds size limit");
       }
       await writeFile(destFile, source.text, "utf8");
@@ -473,8 +485,7 @@ export function createDesktopFileIoController(deps: DesktopFileIoDeps) {
 
     const tmpPath = `${destPath}.ramulus-${randomUUID().slice(0, 8)}.part`;
     try {
-      const maxBytes = input.url ? MAX_STREAM_SAVE_BYTES : MAX_IPC_SAVE_BYTES;
-      await writeSourceToFile(input, tmpPath, maxBytes);
+      await writeSourceToFile(input, tmpPath, MAX_STREAM_SAVE_BYTES);
       await rename(tmpPath, destPath);
     } catch (err) {
       await unlink(tmpPath).catch(() => {});

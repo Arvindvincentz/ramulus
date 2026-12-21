@@ -128,6 +128,7 @@ import {
   type CompanionClient,
   type CompanionDelegationTarget,
   type ContextBundleQueryOptions,
+  type GenuiReadOptions,
   type HistoryClient,
   type HistorySearchQuery,
   type HistorySessionsQuery,
@@ -5170,6 +5171,20 @@ export function createHostDirectoryStore(
     return info ? { ...info, id: executor } : null;
   }
 
+  function genuiRoute(genuiId: string, opts?: GenuiReadOptions) {
+    const { entry } = route(opts?.agentId || opts?.companionId || opts?.resourceId || genuiId);
+    const unscope = (raw: string) => (raw.includes("~") ? resolve(raw).value : raw);
+    return {
+      client: entry.store.client,
+      id: unscope(genuiId),
+      owner: {
+        ...(opts?.agentId ? { agentId: unscope(opts.agentId) } : {}),
+        ...(opts?.companionId ? { companionId: unscope(opts.companionId) } : {}),
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      },
+    };
+  }
+
   const client: HostClient = {
     ...baseLocalClient,
     getRouteKind: () => {
@@ -8377,54 +8392,37 @@ export function createHostDirectoryStore(
       return entry.store.client.listCompanionGenui(value, opts);
     },
     async getGenui(genuiId, opts) {
-      const hint = opts?.agentId || opts?.companionId || opts?.resourceId || genuiId;
-      const { entry } = route(hint);
-      if (!entry.store.client.getGenui) {
-        throw new HostRequestError(404, "genui_unavailable", "GenUI is unavailable on this Host");
-      }
-      const unscope = (raw: string) => (raw.includes("~") ? resolve(raw).value : raw);
-      const rawGenuiId = unscope(genuiId);
-      const rawAgentId = opts?.agentId ? unscope(opts.agentId) : undefined;
-      const rawCompanionId = opts?.companionId ? unscope(opts.companionId) : undefined;
-      return entry.store.client.getGenui(rawGenuiId, {
-        ...(rawAgentId ? { agentId: rawAgentId } : {}),
-        ...(rawCompanionId ? { companionId: rawCompanionId } : {}),
-        ...(opts?.signal ? { signal: opts.signal } : {}),
-      });
+      const { client, id, owner } = genuiRoute(genuiId, opts);
+      if (!client.getGenui) throw new HostRequestError(404, "genui_unavailable", "GenUI is unavailable on this Host");
+      return client.getGenui(id, owner);
     },
     async getGenuiAsset(genuiId, assetKey, opts) {
-      const hint = opts?.agentId || opts?.companionId || opts?.resourceId || genuiId;
-      const { entry } = route(hint);
-      if (!entry.store.client.getGenuiAsset) {
+      const { client, id, owner } = genuiRoute(genuiId, opts);
+      if (!client.getGenuiAsset)
         throw new HostRequestError(404, "genui_unavailable", "GenUI asset reads are unavailable on this Host");
-      }
-      const unscope = (raw: string) => (raw.includes("~") ? resolve(raw).value : raw);
-      const rawGenuiId = unscope(genuiId);
-      const rawAgentId = opts?.agentId ? unscope(opts.agentId) : undefined;
-      const rawCompanionId = opts?.companionId ? unscope(opts.companionId) : undefined;
-      return entry.store.client.getGenuiAsset(rawGenuiId, assetKey, {
-        ...(rawAgentId ? { agentId: rawAgentId } : {}),
-        ...(rawCompanionId ? { companionId: rawCompanionId } : {}),
-        ...(opts?.signal ? { signal: opts.signal } : {}),
-      });
+      return client.getGenuiAsset(id, assetKey, owner);
+    },
+    async createGenuiAssetDownloadTicket(genuiId, assetKey, filename, opts) {
+      const { client, id, owner } = genuiRoute(genuiId, opts);
+      return client.createGenuiAssetDownloadTicket?.(id, assetKey, filename, owner) ?? null;
+    },
+    async openGenuiAssetDownload(genuiId, assetKey, opts) {
+      const { client, id, owner } = genuiRoute(genuiId, opts);
+      if (!client.openGenuiAssetDownload)
+        throw new HostRequestError(404, "genui_unavailable", "GenUI asset downloads are unavailable on this Host");
+      return client.openGenuiAssetDownload(id, assetKey, owner);
     },
     async openGenuiAssetPlayback(genuiId, assetKey, opts) {
-      const hint = opts?.agentId || opts?.companionId || opts?.resourceId || genuiId;
-      const { entry } = route(hint);
-      if (!entry.store.client.openGenuiAssetPlayback) return null;
-      if (!opts) return null;
-      const unscope = (raw: string) => (raw.includes("~") ? resolve(raw).value : raw);
-      const rawGenuiId = unscope(genuiId);
-      const rawAgentId = opts?.agentId ? unscope(opts.agentId) : undefined;
-      const rawCompanionId = opts?.companionId ? unscope(opts.companionId) : undefined;
-      return entry.store.client.openGenuiAssetPlayback(rawGenuiId, assetKey, {
-        largeOnly: opts.largeOnly,
-        allowLarge: opts.allowLarge,
-        ...(rawAgentId ? { agentId: rawAgentId } : {}),
-        ...(rawCompanionId ? { companionId: rawCompanionId } : {}),
-        ...(opts?.resourceId ? { resourceId: opts.resourceId } : {}),
-        signal: opts?.signal ?? new AbortController().signal,
-      });
+      const { client, id, owner } = genuiRoute(genuiId, opts);
+      return (
+        client.openGenuiAssetPlayback?.(id, assetKey, {
+          ...owner,
+          largeOnly: opts.largeOnly,
+          allowLarge: opts.allowLarge,
+          signal: opts.signal,
+          ...(opts.resourceId ? { resourceId: opts.resourceId } : {}),
+        }) ?? null
+      );
     },
     async listFiles(id, path, signal) {
       const { entry, value } = route(id);
@@ -8494,6 +8492,12 @@ export function createHostDirectoryStore(
     async readFilePreview(id, path, signal, previous, opts) {
       const { entry, value } = route(id);
       return entry.store.client.readFilePreview(value, path, signal, previous, opts);
+    },
+    async openFileDownload(id, path, signal) {
+      const { entry, value } = route(id);
+      const open = entry.store.client.openFileDownload;
+      if (!open) throw new HostRequestError(404, "download_unavailable", "File download is unavailable");
+      return open(value, path, signal);
     },
     async openFilePlayback(id, path, options) {
       const { entry, value } = route(id);

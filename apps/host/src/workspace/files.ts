@@ -14,6 +14,7 @@ import {
   type FileCreateResult,
   type FileEntry,
   type FileRenameResult,
+  MAX_WORKSPACE_DOWNLOAD_BYTES,
   normalizeRelativePath,
   resumableBinarySuffix,
   type WorkspaceTree,
@@ -565,8 +566,6 @@ export function previewEtagMatches(ifNoneMatch: string | null | undefined, etag:
   const target = etag.replace(/^W\//i, "");
   return trimmed.split(",").some((tag) => tag.trim().replace(/^W\//i, "") === target);
 }
-
-export const MAX_WORKSPACE_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 
 export interface OpenPreviewRangeOptions {
   rangeHeader?: string | null;

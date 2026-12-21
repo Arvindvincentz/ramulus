@@ -39,6 +39,27 @@ it("requests only the first playback part before a seek and pins the file versio
   expect(String(fetch.mock.calls[2]?.[0])).toContain("path=video%20%26%201.mov&allowLarge=1&part=25&etag=v%2F1");
 });
 
+it("downloads archived media by its owner, using the original ranges on Relay", async () => {
+  const assetKey = `${"a".repeat(64)}.webm`;
+  const headers = { "content-type": "video/webm", "content-length": "3", etag: "asset-v1" };
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response(null, { headers }))
+    .mockResolvedValueOnce(
+      new Response(new Uint8Array([5, 6, 7]), { status: 206, headers: { ...headers, "content-range": "bytes 0-2/3" } }),
+    );
+  const relay = createHostClient({ baseUrl: "http://host", fetch, getRouteKind: () => "relay" });
+  const opts = { agentId: "fork-2" };
+  expect(await relay.createGenuiAssetDownloadTicket!("gen-1", assetKey, "Movie.webm", opts)).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+  const original = await relay.openGenuiAssetDownload!("gen-1", assetKey, opts);
+  expect(new Uint8Array(await new Response(original.body).arrayBuffer())).toEqual(new Uint8Array([5, 6, 7]));
+  expect(fetch.mock.calls.map((call) => String(call[0]))).toEqual(
+    Array(2).fill(`http://host/api/genui/gen-1/assets/${assetKey}?agentId=fork-2`),
+  );
+  expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get("range")).toBe("bytes=0-2");
+});
+
 it("opens segmented playback for an archived GenUI video asset", async () => {
   const fetch = vi
     .fn<typeof globalThis.fetch>()
@@ -520,6 +541,53 @@ describe("getToken caching, 401 refresh retry, and workspaceTree ETag", () => {
     expect(d2).toEqual(d1);
     expect(ifNoneMatches.get("GET /api/workspaces/w1/diff?path=a.ts&area=unstaged")).toEqual([null, '"diff-1"']);
     expect(client.observedRttMs?.()).toBeGreaterThanOrEqual(0);
+  });
+
+  it("pulls large downloads one bounded range at a time and refuses to combine file versions", async () => {
+    const block = 4 * 1024 * 1024;
+    const size = block * 250;
+    const headers = { "content-type": "application/octet-stream", "content-length": String(size), etag: "v1" };
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_, init) => {
+      if (init?.method === "HEAD") return new Response(null, { headers });
+      const range = new Headers(init?.headers).get("range");
+      const first = range === `bytes=0-${block - 1}`;
+      return new Response(new Uint8Array(block), {
+        status: 206,
+        headers: {
+          ...headers,
+          "content-length": String(block),
+          "content-range": `bytes ${range?.slice(6)}/${size}`,
+          etag: first ? "v1" : "v2",
+        },
+      });
+    });
+    const download = await clientFor(fetch).openFileDownload!("ws", "project.zip");
+    expect(download.size).toBe(size);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const reader = download.body.getReader();
+    expect((await reader.read()).value?.byteLength).toBe(block);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await expect(reader.read()).rejects.toMatchObject({ code: "file_changed" });
+    expect(new Headers(fetch.mock.calls[2]?.[1]?.headers).get("range")).toBe(`bytes=${block}-${2 * block - 1}`);
+  });
+
+  it("requests original archive bytes only for explicit downloads and rejects partial results", async () => {
+    const bytes = new Uint8Array([80, 75, 0, 255]);
+    const headers = { "content-type": "application/octet-stream", "content-length": "4" };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(bytes, { headers }))
+      .mockResolvedValueOnce(new Response(bytes, { headers, status: 206 }))
+      .mockResolvedValueOnce(new Response(bytes.slice(0, 3), { headers }));
+    const client = clientFor(fetch);
+    await expect(client.readFilePreview("w1", "a&b.zip")).rejects.toMatchObject({ code: "invalid_preview" });
+    expect(fetch).not.toHaveBeenCalled();
+    const download = () =>
+      client.readFilePreview("w1", "a&b.zip", undefined, undefined, { download: true, allowLarge: true });
+    expect(new Uint8Array(await (await download()).arrayBuffer())).toEqual(bytes);
+    expect(String(fetch.mock.calls[0]?.[0])).toContain("file-preview?path=a%26b.zip&download=1&allowLarge=1");
+    await expect(download()).rejects.toMatchObject({ code: "invalid_preview" });
+    await expect(download()).rejects.toMatchObject({ code: "invalid_preview" });
   });
 
   it("reuses a validated file preview on 304 and replaces it when the file changes", async () => {

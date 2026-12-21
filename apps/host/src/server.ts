@@ -96,6 +96,7 @@ import {
   LibrarySyncKind,
   LibraryTarget,
   type LocalVoiceStatus,
+  MAX_WORKSPACE_DOWNLOAD_BYTES,
   McpMarketView,
   type McpOAuthStreamEvent,
   NativeImportItemSpec,
@@ -258,7 +259,6 @@ import {
   FileAccessError,
   listDir,
   MAX_TEXT_BYTES,
-  MAX_WORKSPACE_DOWNLOAD_BYTES,
   openPreviewRange,
   readImageThumbnail,
   readText,
@@ -7035,6 +7035,39 @@ export function createApp(
     });
   });
 
+  app.post("/api/genui/:id/assets/:assetKey/download-ticket", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const id = c.req.param("id");
+    const meta = host.genui.getMeta(id);
+    if (!meta) return fail(c, 404, "not_found", "GenUI surface not found");
+    const denied = authorizeGenuiRead(c, meta);
+    if (denied) return denied;
+    const asset = host.genui.getAsset(id, c.req.param("assetKey"), meta);
+    if (!asset || !/^(video|audio)\//.test(asset.mime)) return fail(c, 404, "not_found", "GenUI media not found");
+    if (asset.size > MAX_WORKSPACE_DOWNLOAD_BYTES) return fail(c, 413, "file_access", "File exceeds download limit");
+    // The suggested name cannot change the archived format or select a different source.
+    const input = z.object({ filename: z.string().min(1).max(180) }).safeParse(await c.req.json().catch(() => null));
+    if (
+      !input.success ||
+      /[/\\\r\n\0]/.test(input.data.filename) ||
+      extname(input.data.filename).toLowerCase() !== extname(asset.filePath)
+    ) {
+      return fail(c, 400, "bad_request", "Invalid media filename");
+    }
+    const ticket = mediaStream.issueWorkspaceTicket({
+      root: dirname(asset.filePath),
+      rel: basename(asset.filePath),
+      filename: input.data.filename,
+      mime: asset.mime,
+      maxBytes: MAX_WORKSPACE_DOWNLOAD_BYTES,
+      size: asset.size,
+      etag: asset.etag,
+      grantId: grantOf(c)?.id ?? null,
+      forceDownload: true,
+    });
+    c.header("cache-control", "no-store");
+    return c.json(ticket);
+  });
+
   app.on(["GET", "HEAD"], "/api/genui/:id/assets/:assetKey", async (c) => {
     const id = c.req.param("id");
     const assetKey = c.req.param("assetKey");
@@ -7212,7 +7245,8 @@ export function createApp(
     const headOnly = c.req.method === "HEAD";
     const freeRelay = relay && !isDirectPeerRequest(c.req.raw) && host.remoteAccess.isFreeRelayTier();
 
-    if (c.req.query("variant") === "thumb") {
+    const download = c.req.query("download") === "1";
+    if (!download && c.req.query("variant") === "thumb") {
       const rawEdge = Number(c.req.query("maxEdge"));
       const requestedEdge = Number.isFinite(rawEdge) && rawEdge > 0 ? rawEdge : 1280;
       const maxEdge = freeRelay ? Math.min(requestedEdge, RELAY_FREE_THUMB_MAX_EDGE) : requestedEdge;
@@ -7241,7 +7275,12 @@ export function createApp(
     }
 
     const format = binaryFilePreview(rel);
-    const maxBytesOverride = rangeHeader && format ? binaryFileStreamMaxBytes(format.kind) : undefined;
+    const maxBytesOverride = download
+      ? MAX_WORKSPACE_DOWNLOAD_BYTES
+      : rangeHeader && format
+        ? binaryFileStreamMaxBytes(format.kind)
+        : undefined;
+    const disposition = download ? attachmentDispositionHeader(rel.split("/").at(-1)) : "attachment";
     const wantReprDigest = wantsResumeDigest(c);
     if (wantReprDigest) {
       const denied = resumeDenied(c);
@@ -7252,6 +7291,7 @@ export function createApp(
       rangeHeader,
       ifNoneMatch,
       headOnly,
+      allowAnyFormat: download,
       ...(maxBytesOverride !== undefined ? { maxBytesOverride } : {}),
     });
     if (result.status === 304) {
@@ -7269,6 +7309,7 @@ export function createApp(
         "cache-control": "no-store",
       });
     }
+    if (download) c.header("content-security-policy", "sandbox; default-src 'none'");
     if (result.status === 206) {
       if (result.reprDigest) {
         const denied = resumeDenied(c);
@@ -7280,7 +7321,7 @@ export function createApp(
       }
       const headers = {
         "content-type": "application/octet-stream",
-        "content-disposition": "attachment",
+        "content-disposition": disposition,
         "content-length": String(result.length),
         "content-range": `bytes ${result.start}-${result.end}/${result.size}`,
         "accept-ranges": "bytes",
@@ -7313,7 +7354,7 @@ export function createApp(
     }
     const headers = {
       "content-type": "application/octet-stream",
-      "content-disposition": "attachment",
+      "content-disposition": disposition,
       "content-length": String(result.length),
       "accept-ranges": "bytes",
       "x-ramulus-mime": result.mime,

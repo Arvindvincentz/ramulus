@@ -1956,7 +1956,7 @@ export default function MediaPreview({
                 setMuted(next === 0);
               }}
             />
-            {compact ? (
+            {compact && !hasHost ? (
               <button
                 type="button"
                 className="ibtn sm"

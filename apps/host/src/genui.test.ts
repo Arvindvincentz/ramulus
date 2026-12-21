@@ -501,6 +501,23 @@ describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Com
     });
     expect(asset304.status).toBe(304);
 
+    const download = (surface: string, key: string, filename = "演示.mp4") =>
+      app.request(`/api/genui/${surface}/assets/${key}/download-ticket`, {
+        method: "POST",
+        headers: opHeaders,
+        body: JSON.stringify({ filename }),
+      });
+    expect((await download(otherMeta.id, mp4Key)).status).toBe(404);
+    expect((await download(bundledMeta.id, pngKey)).status).toBe(404);
+    expect((await download(bundledMeta.id, mp4Key, "bad.html")).status).toBe(400);
+    const original = await download(bundledMeta.id, mp4Key);
+    expect(original.status).toBe(200);
+    const { path: ticketPath } = (await original.json()) as { path: string };
+    const saved = await app.request(ticketPath);
+    expect(saved.headers.get("content-disposition")).toContain(encodeURIComponent("演示.mp4"));
+    expect(saved.headers.get("content-type")).toBe("application/octet-stream");
+    expect(Buffer.from(await saved.arrayBuffer())).toEqual(mp4Bytes);
+
     // HTTP Range 206 support for archived MP4 video playback
     const rangeGet = await app.request(`/api/genui/${bundledMeta.id}/assets/${mp4Key}`, {
       headers: { ...opHeaders, range: "bytes=0-9" },

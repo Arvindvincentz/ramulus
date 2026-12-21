@@ -2,6 +2,10 @@
 
 [English](README.md)
 
+工作区文件流式写入磁盘时，下载上限为 4 GiB。通过桌面端 IPC 一次性传输整个文件时，缓冲上限为 100 MiB。各格式的预览上限保持不变。
+
+`Routes.genuiAssetDownloadTicket` 通过 GenUI 卡片和资源键定位音视频原件，沿用工作区文件的下载上限和票据结构。
+
 `HostProofRelayCapabilities.unmeteredReprDigest` 用于声明已配对的非计量 Relay 会话的可选能力。符合条件的区间 GET 使用 `RELAY_RESUME_DIGEST_PREFERENCE` 请求完整内容的 SHA-256 `Repr-Digest`。大小限制按整个文件计算（1 至 5 MiB），需要已收到部分内容且剩余超过四分之一。
 
 `HostProofRelayCapabilities.peerRelayUdpRtc` 在已验证的会话中声明原生 UDP 试点能力。`RPD1` 数据报的角色字段标识当前这一跳的端点。每个方向用独立的 256 包窗口去重。丢包时保留绑定，由内层传输协议负责恢复。Relay 和两端分别签署不同的挑战消息。关闭签名通过验证后，该绑定在到期前不能复用。
