@@ -1,3 +1,4 @@
+import type { PeerRelayEndpoint } from "@ramulus/relay-transport";
 import {
   type BinaryChannel,
   PeerRelayAdmissionTable,
@@ -38,5 +39,59 @@ export class RelayPeerBridgeHub {
     );
     if (!admitted) return null;
     return new PeerRelayPacketBridge(source, target, descriptor.bindingToken);
+  }
+}
+
+export interface RelayPeerHello {
+  descriptor: PeerRelayDescriptor;
+  endpoint: PeerRelayEndpoint;
+}
+
+export type RelayPeerHelloResult =
+  | { status: "waiting" }
+  | { status: "bridged"; bridge: PeerRelayPacketBridge }
+  | { status: "rejected" };
+
+/** Pairs source/target socket legs before handing the opaque bridge to an upgrade adapter. */
+export class RelayPeerSocketHub {
+  private readonly bridgeHub: RelayPeerBridgeHub;
+  private readonly pending = new Map<string, { hello: RelayPeerHello; socket: BinaryChannel }>();
+  private readonly bridges = new Set<PeerRelayPacketBridge>();
+
+  constructor(targetHostPublicKey: string, admissions?: PeerRelayAdmissionTable) {
+    this.bridgeHub = new RelayPeerBridgeHub(targetHostPublicKey, admissions);
+  }
+
+  async acceptHello(socket: BinaryChannel, hello: RelayPeerHello, now = Date.now()): Promise<RelayPeerHelloResult> {
+    const flowId = hello.descriptor.bindingToken;
+    const previous = this.pending.get(flowId);
+    if (!previous) {
+      this.pending.set(flowId, { hello, socket });
+      return { status: "waiting" };
+    }
+    if (previous.hello.endpoint === hello.endpoint || previous.hello.descriptor.bindingToken !== flowId) {
+      previous.socket.close();
+      this.pending.delete(flowId);
+      socket.close();
+      return { status: "rejected" };
+    }
+    this.pending.delete(flowId);
+    const source = previous.hello.endpoint === "source" ? previous.socket : socket;
+    const target = previous.hello.endpoint === "target" ? previous.socket : socket;
+    const bridge = await this.bridgeHub.acceptPair(hello.descriptor, source, target, now);
+    if (!bridge) {
+      previous.socket.close();
+      socket.close();
+      return { status: "rejected" };
+    }
+    this.bridges.add(bridge);
+    return { status: "bridged", bridge };
+  }
+
+  close(): void {
+    for (const pending of this.pending.values()) pending.socket.close();
+    this.pending.clear();
+    for (const bridge of this.bridges) bridge.close();
+    this.bridges.clear();
   }
 }

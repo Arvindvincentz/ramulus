@@ -8,7 +8,7 @@ import {
   peerRelayDescriptorPayload,
 } from "@ramulus/relay-transport";
 import { describe, expect, it } from "vitest";
-import { RelayPeerBridgeHub } from "./peer-relay.ts";
+import { RelayPeerBridgeHub, RelayPeerSocketHub } from "./peer-relay.ts";
 
 class MemoryChannel extends EventTarget {
   readyState = 1;
@@ -81,5 +81,37 @@ describe("RelayPeerBridgeHub", () => {
     sourceChannel.close();
     bridge?.close();
     expect(await hub.acceptPair(descriptor, sourceRelay, targetRelay)).toBeNull();
+  });
+
+  it("pairs source and target hellos before exposing the opaque bridge", async () => {
+    const host = await generateRelayKey();
+    const relayKey = await generateRelayKey();
+    const sourceKey = await generateRelayKey();
+    const unsigned = {
+      version: 1 as const,
+      peerRelayId: "peer-relay-hello",
+      peerRelayPublicKey: relayKey.publicKey,
+      endpoint: "quic://relay.example.test:443",
+      transport: "quic" as const,
+      sourceDeviceKey: sourceKey.publicKey,
+      targetHostId: "host-hello",
+      targetHostPublicKey: host.publicKey,
+      grantId: "grant-hello",
+      instanceId: "instance-hello",
+      dataEpoch: "epoch-hello",
+      bindingToken: randomBytes(32).toString("base64url").slice(0, 43),
+      expiresAt: Date.now() + 60_000,
+    };
+    const signature = await importRelayKey(host.privateKey).sign(peerRelayDescriptorPayload(unsigned));
+    const descriptor = PeerRelayDescriptor.parse({ ...unsigned, signature: encode(signature) });
+    const admissions = new PeerRelayAdmissionTable();
+    expect(admissions.admit(descriptor)).toBe(true);
+    const source = new MemoryChannel();
+    const target = new MemoryChannel();
+    const hub = new RelayPeerSocketHub(host.publicKey, admissions);
+    expect(await hub.acceptHello(source, { descriptor, endpoint: "source" })).toEqual({ status: "waiting" });
+    const result = await hub.acceptHello(target, { descriptor, endpoint: "target" });
+    expect(result.status).toBe("bridged");
+    hub.close();
   });
 });
