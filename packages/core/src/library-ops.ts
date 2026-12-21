@@ -13,6 +13,7 @@ export const CapabilitySlotBinding = z.object({
   executor: ExecutorId.nullable().default(null),
   model: z.string().trim().min(1).max(160).nullable().default(null),
   effort: z.string().trim().min(1).max(64).nullable().default(null),
+  serviceTier: z.string().trim().min(1).max(64).nullable().optional(),
   fallback: z.enum(["inherit", "any-ready"]).default("inherit"),
 });
 export type CapabilitySlotBinding = z.infer<typeof CapabilitySlotBinding>;

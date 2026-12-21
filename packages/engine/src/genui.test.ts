@@ -84,9 +84,11 @@ describe("ramulus-genui Engine create_genui tool", () => {
     });
 
     expect(generalPrompt).toContain("call create_genui and embed its returned");
+    expect(generalPrompt).toContain("bare Markdown line outside code fences");
     expect(generalPrompt).toContain("short video replays");
     expect(generalPrompt).toContain("exact absolute paths via `data-rm-img`");
     expect(codingPrompt).toContain("call create_genui and embed its returned");
+    expect(codingPrompt).toContain("bare Markdown line outside code fences");
     expect(codingPrompt).toContain("architecture/data-flow diagram");
     expect(codingPrompt).toContain("short video replay (`data-rm-video`)");
     expect(codingPrompt).toContain("supporting images that aid understanding");

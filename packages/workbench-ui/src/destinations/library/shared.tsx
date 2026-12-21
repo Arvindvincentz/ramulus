@@ -55,6 +55,15 @@ export const SECTIONS = [
     group: "assets",
   },
   {
+    id: "companions",
+    icon: "companion",
+    titleKey: "library.section.companions",
+    shortTitleKey: "library.section.short.companions",
+    leadKey: "library.lead.companions",
+    kind: null,
+    group: "assets",
+  },
+  {
     id: "instructions",
     icon: "type",
     titleKey: "library.section.instructions",

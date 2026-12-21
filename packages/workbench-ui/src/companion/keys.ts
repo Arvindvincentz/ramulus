@@ -4,7 +4,7 @@
 // - companion-matters:<companionId>      (Matters Panorama)
 // - companion-triggers:<companionId>     (Triggers & Notification Rules)
 // - companion-memory:<companionId>       (Private Memory Studio)
-// - companion-market:<companionId>       (Companion-specific capability market)
+// - companion-market:<companionId>       (legacy alias for the capability view)
 // - companion-capabilities:<companionId> (Per-Companion Skills, MCP & Connectors)
 // - companion-settings:<companionId>     (Per-Companion & Host Defaults Settings)
 // - companion-studio:<companionId>       (Interactive Look & Color Studio)
@@ -22,7 +22,6 @@ export const companionTalkKey = (companionId: string) => `companion-talk:${compa
 const companionMattersKey = (companionId: string) => `companion-matters:${companionId}`;
 const companionTriggersKey = (companionId: string) => `companion-triggers:${companionId}`;
 const companionMemoryKey = (companionId: string) => `companion-memory:${companionId}`;
-const companionMarketKey = (companionId: string) => `companion-market:${companionId}`;
 const companionCapabilitiesKey = (companionId: string) => `companion-capabilities:${companionId}`;
 const companionSettingsKey = (companionId: string) => `companion-settings:${companionId}`;
 const companionStudioKey = (companionId: string) => `companion-studio:${companionId}`;
@@ -118,7 +117,7 @@ function companionTabKeyForView(companionId: string, view: CompanionViewId): str
     case "workspace":
       return companionMemoryKey(companionId);
     case "market":
-      return companionMarketKey(companionId);
+      return companionCapabilitiesKey(companionId);
     case "capabilities":
       return companionCapabilitiesKey(companionId);
     case "settings":
@@ -136,7 +135,7 @@ export function companionViewOfTabKey(key: string | null): CompanionViewId {
     case "companion-memory":
       return "workspace";
     case "companion-market":
-      return "market";
+      return "capabilities";
     case "companion-capabilities":
       return "capabilities";
     case "companion-settings":
@@ -176,7 +175,7 @@ export function openCompanionViewTab(
 
   const key = view === "studio" ? companionStudioKey(companionId) : companionTabKeyForView(companionId, view);
   api.ui.getState().set(() => ({
-    companionView: view === "studio" ? "settings" : view,
+    companionView: view === "studio" || view === "market" ? "capabilities" : view,
   }));
   api.openTab(key, {
     dest: "companion",

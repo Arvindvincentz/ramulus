@@ -488,6 +488,36 @@ describe("ramulus-genui Host storage, routes, auth boundaries, Fork lineage, Com
     expect(rangeGet.headers.get("content-range")).toBe(`bytes 0-9/${mp4Bytes.byteLength}`);
     expect(await rangeGet.text()).toBe("0123456789");
 
+    // Video archival has no arbitrary 25 MiB ceiling. The archived asset remains
+    // range-readable after the source file is removed.
+    const largeClipPath = join(host.config.dataDir, "large-clip.mp4");
+    const largeClipBytes = Buffer.alloc(25 * 1024 * 1024 + 1, 0x5a);
+    writeFileSync(largeClipPath, largeClipBytes);
+    const largeRes = await app.request(`/api/agents/${agentId}/genui`, {
+      method: "POST",
+      headers: { ...opHeaders, "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "Large Archived Video",
+        kind: "report",
+        html: `<div data-rm-video="${largeClipPath}"></div>`,
+      }),
+    });
+    expect(largeRes.status).toBe(201);
+    const largeMeta = (await largeRes.json()) as { id: string; bundledAssets?: number };
+    expect(largeMeta.bundledAssets).toBe(1);
+    rmSync(largeClipPath, { force: true });
+    const largeDoc = (await (await app.request(`/api/genui/${largeMeta.id}`, { headers: opHeaders })).json()) as {
+      html: string;
+    };
+    const largeKey = /genui-asset:([a-f0-9]{64}\.mp4)/i.exec(largeDoc.html)?.[1] ?? "";
+    expect(largeKey).toMatch(/^[a-f0-9]{64}\.mp4$/);
+    const largeRange = await app.request(`/api/genui/${largeMeta.id}/assets/${largeKey}`, {
+      headers: { ...opHeaders, range: "bytes=0-15" },
+    });
+    expect(largeRange.status).toBe(206);
+    expect(largeRange.headers.get("content-range")).toBe(`bytes 0-15/${largeClipBytes.byteLength}`);
+    expect((await largeRange.arrayBuffer()).byteLength).toBe(16);
+
     // Cross-surface asset isolation: another surface cannot read pngKey even with valid operator auth
     const crossAsset = await app.request(`/api/genui/${otherMeta.id}/assets/${pngKey}`, { headers: opHeaders });
     expect(crossAsset.status).toBe(404);

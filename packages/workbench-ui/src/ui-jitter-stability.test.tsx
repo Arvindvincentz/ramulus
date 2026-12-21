@@ -87,8 +87,10 @@ describe("Markdown & streaming stability", () => {
     expect(container.querySelectorAll(".stream-ink, .stream-ink-el")).toHaveLength(0);
   });
 
-  it("uses zero-reflow inset shadow for .md-file-ref code, wrap on streaming headings, and stable rich-seg weights", () => {
+  it("keeps .md-file-ref pills in the prose flow, wraps long paths, and stabilizes rich-seg weights", () => {
     const rich = read("styles/rich.css");
+    expect(rich).toMatch(/\.md\s+\.md-file-ref\s+code\s*\{[^}]*display:\s*inline;/);
+    expect(rich).toMatch(/\.md\s+\.md-file-ref\s+code\s*\{[^}]*overflow-wrap:\s*anywhere;/);
     expect(rich).toMatch(/\.md\s+\.md-file-ref\s+code\s*\{[^}]*box-shadow:\s*inset\s+0\s+0\s+0\s+1px/);
     expect(rich).not.toMatch(/\.md\s+\.md-file-ref\s+code\s*\{[^}]*border:\s*1px/);
     expect(rich).toMatch(/\.rich-seg\s*>\s*button\s*\{[^}]*font-weight:\s*500;/);

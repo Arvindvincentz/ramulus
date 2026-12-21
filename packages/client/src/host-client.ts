@@ -1651,6 +1651,18 @@ export interface HostClient {
       signal?: AbortSignal;
     },
   ): Promise<Blob>;
+  openGenuiAssetPlayback?(
+    genuiId: string,
+    assetKey: string,
+    options: {
+      agentId?: string | null;
+      companionId?: string | null;
+      resourceId?: string | null;
+      largeOnly: boolean;
+      allowLarge: boolean;
+      signal: AbortSignal;
+    },
+  ): Promise<FilePlayback | null>;
   updateEventFocus?(
     streamId: string,
     agentIds: readonly string[] | null,
@@ -5187,6 +5199,62 @@ export function createHostClient(options: HostClientOptions): HostClient {
         timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
       });
       return measureBody(res, res.blob());
+    },
+    async openGenuiAssetPlayback(genuiId, assetKey, opts) {
+      const params = new URLSearchParams({ playback: "1" });
+      if (opts?.agentId) params.set("agentId", opts.agentId);
+      if (opts?.companionId) params.set("companionId", opts.companionId);
+      if (opts?.largeOnly) params.set("largeOnly", "1");
+      if (opts?.allowLarge) params.set("allowLarge", "1");
+      const url = `${Routes.genuiAsset(genuiId, assetKey)}?${params.toString()}`;
+      try {
+        const response = await request(url, {
+          signal: opts.signal,
+          cache: "no-store",
+        });
+        if (response.status === 204) return null;
+        if (!(response.headers.get("content-type") ?? "").toLowerCase().includes("application/json")) return null;
+        const info = MediaPlaybackInfo.parse(await response.json());
+        const readPart = async (index: number, partSignal: AbortSignal) => {
+          if (!Number.isInteger(index) || index < 0 || index >= Math.ceil(info.duration / info.partSeconds)) {
+            throw new RangeError("Invalid media part");
+          }
+          const part = await request(`${url}&part=${index}&etag=${encodeURIComponent(info.etag)}`, {
+            signal: partSignal,
+            cache: "no-store",
+            timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
+          });
+          const length = Number(part.headers.get("content-length"));
+          if (
+            part.headers.get("content-type") !== "application/octet-stream" ||
+            !Number.isSafeInteger(length) ||
+            length <= 0 ||
+            length > MEDIA_PART_MAX_BYTES
+          ) {
+            void part.body?.cancel().catch(() => {});
+            throw new HostRequestError(400, "invalid_preview", "Invalid media part");
+          }
+          const bytes = await measureBody(part, part.arrayBuffer());
+          if (bytes.byteLength !== length) throw new HostRequestError(400, "invalid_preview", "Incomplete media part");
+          return bytes;
+        };
+        let first: ArrayBuffer | undefined = await readPart(0, opts.signal);
+        return {
+          ...info,
+          async readPart(index: number, partSignal: AbortSignal) {
+            partSignal.throwIfAborted();
+            if (index !== 0 || !first) return readPart(index, partSignal);
+            const bytes = first;
+            first = undefined;
+            return bytes;
+          },
+        };
+      } catch (err) {
+        if (err instanceof HostRequestError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+          return null;
+        }
+        throw err;
+      }
     },
     async updateEventFocus(streamId, agentIds, profile, signal, workspaceId, deltaWindowMs) {
       const response = await request(Routes.eventsFocus, {

@@ -1721,6 +1721,10 @@ export function ComputerStageView({
 
   const voice = realtimeAudio ? audio : localVoice;
   useEffect(() => {
+    // Standard Live receives a rolling recognizer preview before the final
+    // phrase. Admit a debounced, multi-word preview so the Agent can prepare
+    // early while the final transcript remains authoritative.
+    if (!realtimeAudio) task.previewVoice(canUseLiveMic ? localVoice.interimText : "");
     task.continueVoice(canUseLiveMic && voice.phase === "listening");
   });
   const activeVoice = imePillOpen ? imeVoice : voice;
@@ -1982,7 +1986,12 @@ export function ComputerStageView({
             ? localVoice.error?.message || t("computer.liveBar.state.error")
             : null;
   const liveSpeech = voice.interimText || (canUseLiveMic && localCaption?.sessionId === sessionId && localCaption.text);
-  const liveTranscriptSnippet = (liveSpeech || task.reply || (!task.progressLabel && liveLoop?.lastTranscript) || "")
+  const liveTranscriptSnippet = (
+    liveSpeech ||
+    task.reply ||
+    (!task.progressLabel && (liveLoop?.lastAssistantText || liveLoop?.lastTranscript)) ||
+    ""
+  )
     .split("\n")
     .map(stripMarkdownLine)
     .filter(Boolean)

@@ -189,6 +189,18 @@ type ThumbnailCapableClient = {
     assetKey: string,
     opts?: { agentId?: string | null; companionId?: string | null; resourceId?: string | null; signal?: AbortSignal },
   ) => Promise<Blob>;
+  openGenuiAssetPlayback?: (
+    genuiId: string,
+    assetKey: string,
+    opts: {
+      agentId?: string | null;
+      companionId?: string | null;
+      resourceId?: string | null;
+      largeOnly: boolean;
+      allowLarge: boolean;
+      signal: AbortSignal;
+    },
+  ) => Promise<FilePlayback | null>;
 };
 
 function inferImageMimeFromPath(filePath: string): string {
@@ -453,6 +465,11 @@ export const InlineGenui = memo(function InlineGenui({
   const [libsFailed, setLibsFailed] = useState(false);
   const [view, setView] = useState<"preview" | "source">("preview");
   const [viewEverSource, setViewEverSource] = useState(false);
+  const viewStageRef = useRef<HTMLDivElement>(null);
+  const viewStageHeightRef = useRef<number | null>(null);
+  const viewStageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [viewStageHeight, setViewStageHeight] = useState<number | null>(null);
+  const [viewStageTransitioning, setViewStageTransitioning] = useState(false);
   const [measuredHeight, setMeasuredHeight] = useState<number>(directive.height ?? initialWarmDoc?.heightHint ?? 240);
   const [heightExpanded, setHeightExpanded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -704,6 +721,29 @@ export const InlineGenui = memo(function InlineGenui({
 
       if (assetKey) {
         if (!inferred) throw new Error("Unsupported media format");
+        const client = api?.host.client as ThumbnailCapableClient | undefined;
+        const segmented = opts.segmented && !!client?.openGenuiAssetPlayback && !!playbackSource(inferred.kind);
+        if (segmented && client?.openGenuiAssetPlayback) {
+          const playback = await client
+            .openGenuiAssetPlayback(doc?.id ?? directive.id, assetKey, {
+              agentId: agentId ?? null,
+              companionId: companionId ?? null,
+              resourceId: ownerHint,
+              largeOnly: false,
+              allowLarge,
+              signal: opts.signal,
+            })
+            .catch((err: unknown) => {
+              if (err instanceof HostRequestError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+                return null;
+              }
+              throw err;
+            });
+          if (playback && playbackSource(inferred.kind, playback.hasAudio)) {
+            loadedMediaKeysRef.current.add(trimmed);
+            return { playback, name, path: displayPath, mime: inferred.mime, kind: inferred.kind, size: playback.size };
+          }
+        }
         blob = await fetchGenuiArchivedAsset(assetKey, opts.signal);
       } else {
         if (/^(?:https?|data|blob|javascript|vbscript):/i.test(trimmed)) {
@@ -821,7 +861,20 @@ export const InlineGenui = memo(function InlineGenui({
         size: blob.size,
       };
     },
-    [api, fetchGenuiArchivedAsset, hostScope, isResourceRelayRoute, ownerHint, workspaceId, workspacePath, workspaces],
+    [
+      api,
+      agentId,
+      companionId,
+      directive.id,
+      doc?.id,
+      fetchGenuiArchivedAsset,
+      hostScope,
+      isResourceRelayRoute,
+      ownerHint,
+      workspaceId,
+      workspacePath,
+      workspaces,
+    ],
   );
 
   const readWorkspaceFileForGenui = useCallback(
@@ -984,10 +1037,55 @@ export const InlineGenui = memo(function InlineGenui({
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (hoverLeaveTimerRef.current) clearTimeout(hoverLeaveTimerRef.current);
       if (streamPatchTimerRef.current) clearTimeout(streamPatchTimerRef.current);
+      if (viewStageTimerRef.current) clearTimeout(viewStageTimerRef.current);
       if (activeGenuiHoverClear === clearHoverSelfRef.current) activeGenuiHoverClear = null;
     },
     [],
   );
+
+  // Keep Preview and Source in one layout slot. The measured height is only pinned for the
+  // short hand-off so a tall source listing or a compact preview never teleports the thread.
+  const transitionView = useCallback(
+    (next: "preview" | "source") => {
+      if (next === view) return;
+      const currentHeight = viewStageRef.current?.getBoundingClientRect().height;
+      if (currentHeight && Number.isFinite(currentHeight)) {
+        viewStageHeightRef.current = currentHeight;
+        setViewStageHeight(currentHeight);
+        setViewStageTransitioning(true);
+      } else {
+        setViewStageHeight(null);
+        setViewStageTransitioning(false);
+      }
+      if (viewStageTimerRef.current) clearTimeout(viewStageTimerRef.current);
+      setViewEverSource(true);
+      setView(next);
+    },
+    [view],
+  );
+
+  useLayoutEffect(() => {
+    const stage = viewStageRef.current;
+    if (!stage || viewStageHeightRef.current === null || (view !== "preview" && view !== "source")) return;
+    const active = stage.querySelector<HTMLElement>('[data-genui-view-active="true"]');
+    if (!active) return;
+
+    const from = viewStageHeightRef.current;
+    viewStageHeightRef.current = null;
+    const settle = () => {
+      const next = Math.max(1, Math.ceil(active.getBoundingClientRect().height));
+      setViewStageHeight(next);
+      viewStageTimerRef.current = setTimeout(() => {
+        viewStageTimerRef.current = null;
+        setViewStageHeight(null);
+        setViewStageTransitioning(false);
+      }, 220);
+    };
+
+    setViewStageHeight(from);
+    const raf = requestAnimationFrame(settle);
+    return () => cancelAnimationFrame(raf);
+  }, [view]);
 
   // Fetch GenUI document via Client SDK with ResourceCache dedup + offline IndexedDB fallback.
   useEffect(() => {
@@ -1212,10 +1310,9 @@ export const InlineGenui = memo(function InlineGenui({
     !streaming && doc && view === "preview" && streamShellPainted && !docNeedsCanonicalSwap && !viewEverSource,
   );
   const keepStreamShellMounted = Boolean(
-    view === "preview" &&
-      ((streaming && streamShellEverActivated) ||
-        useStreamShellAsFinal ||
-        (!streaming && streamShellPainted && docNeedsCanonicalSwap && !canonicalReady)),
+    (streaming && streamShellEverActivated) ||
+      useStreamShellAsFinal ||
+      (!streaming && streamShellPainted && docNeedsCanonicalSwap && !canonicalReady),
   );
   const doubleBufferHolding = Boolean(
     !streaming && doc && view === "preview" && docNeedsCanonicalSwap && streamShellPainted && !canonicalReady,
@@ -1317,7 +1414,7 @@ export const InlineGenui = memo(function InlineGenui({
 
   // Build canonical srcDoc once per loaded document + libs (NEVER rebuilt on theme changes — theme syncs live via postMessage!).
   const srcDoc = useMemo(() => {
-    if (!doc || !readyToRender || view !== "preview" || useStreamShellAsFinal) return null;
+    if (!doc || !readyToRender || useStreamShellAsFinal) return null;
     return buildGenuiSrcDoc(effectiveDocHtml, {
       nonce,
       snapshot: latestSnapshotRef.current,
@@ -1342,7 +1439,6 @@ export const InlineGenui = memo(function InlineGenui({
     runtimeErrorTemplate,
     surfaceStateKey,
     useStreamShellAsFinal,
-    view,
   ]);
 
   const modalSrcDoc = useMemo(() => {
@@ -2708,8 +2804,7 @@ export const InlineGenui = memo(function InlineGenui({
               data-tip={t(view === "source" ? "genui.preview" : "genui.source")}
               onClick={() => {
                 api?.platform.haptics?.selection?.();
-                setViewEverSource(true);
-                setView((v) => (v === "preview" ? "source" : "preview"));
+                transitionView(view === "preview" ? "source" : "preview");
               }}
             >
               <Icon name="code" cls="xs" />
@@ -2742,152 +2837,171 @@ export const InlineGenui = memo(function InlineGenui({
         </div>
       ) : null}
 
-      {view === "source" && doc ? (
-        <div className="genui-source-wrap">
-          <CodeBlock code={doc.html} lang="html" onCopy={onCopy} />
-        </div>
-      ) : (keepStreamShellMounted && (streamFrameSource.src || streamFrameSource.srcDoc)) ||
-        (srcDoc && (frameSource.src || frameSource.srcDoc)) ? (
-        <>
-          <div
-            className={`genui-frame-wrap${clipped ? " is-clipped" : ""}`}
-            style={clipped ? { maxHeight: `${DEFAULT_INLINE_MAX_HEIGHT}px` } : undefined}
-          >
-            {keepStreamShellMounted && (streamFrameSource.src || streamFrameSource.srcDoc) ? (
-              <iframe
-                key="stream-shell"
-                ref={streamIframeRef}
-                className={`genui-frame${isLiveStreamingChrome ? " is-streaming-frame" : ""}`}
-                title={title}
-                /* SECURITY INVARIANT: NEVER grant allow-same-origin, allow-top-navigation, or allow-popups */
-                sandbox="allow-scripts allow-forms"
-                allow="fullscreen"
-                allowFullScreen
-                referrerPolicy="no-referrer"
-                src={streamFrameSource.src}
-                srcDoc={streamFrameSource.srcDoc}
-                style={{ height: `${frameHeight}px` }}
-                onLoad={() => {
-                  postRamulusThemeToFrame(streamIframeRef.current, streamNonce, latestSnapshotRef.current);
-                  syncMotion();
-                  flushStreamPatchNow();
-                }}
-              />
-            ) : null}
-            {srcDoc && (frameSource.src || frameSource.srcDoc) ? (
-              <iframe
-                key="canonical-frame"
-                ref={iframeRef}
-                className={`genui-frame${doubleBufferStaging ? " is-double-buffer-staging" : ""}`}
-                title={title}
-                /* SECURITY INVARIANT: NEVER grant allow-same-origin, allow-top-navigation, or allow-popups */
-                sandbox="allow-scripts allow-forms"
-                allow="fullscreen"
-                allowFullScreen
-                referrerPolicy="no-referrer"
-                src={frameSource.src}
-                srcDoc={frameSource.srcDoc}
-                style={{ height: `${frameHeight}px` }}
-                aria-hidden={doubleBufferStaging ? "true" : undefined}
-                onLoad={() => {
-                  postRamulusThemeToFrame(iframeRef.current, nonce, latestSnapshotRef.current);
-                  syncMotion();
-                }}
-              />
-            ) : null}
-          </div>
-          {canExpandHeight ? (
-            <div className={`genui-foot${!heightExpanded ? " is-overlay" : ""}`}>
-              <button
-                type="button"
-                className="btn xs genui-expand-btn"
-                onClick={() => {
-                  api?.platform.haptics?.selection?.();
-                  setHeightExpanded((v) => !v);
-                }}
+      <div
+        ref={viewStageRef}
+        className={`genui-view-stage${viewStageTransitioning ? " is-transitioning" : ""}`}
+        style={viewStageHeight !== null ? { height: `${viewStageHeight}px` } : undefined}
+      >
+        <div
+          className={`genui-view-surface genui-preview-surface${view === "preview" ? " is-active" : " is-inactive"}`}
+          data-genui-view-active={view === "preview" ? "true" : undefined}
+          aria-hidden={view !== "preview"}
+        >
+          {(keepStreamShellMounted && (streamFrameSource.src || streamFrameSource.srcDoc)) ||
+          (srcDoc && (frameSource.src || frameSource.srcDoc)) ? (
+            <>
+              <div
+                className={`genui-frame-wrap${clipped ? " is-clipped" : ""}`}
+                style={clipped ? { maxHeight: `${DEFAULT_INLINE_MAX_HEIGHT}px` } : undefined}
               >
-                {t(heightExpanded ? "genui.collapseHeight" : "genui.expandHeight")}
-              </button>
-            </div>
-          ) : null}
-          {!isLiveStreamingChrome && runtimeError ? (
-            <div className="genui-fix-bar" role="status">
-              <span className="genui-fix-msg" title={runtimeError}>
-                <Icon name="info" cls="xs" />
-                <span>{t("genui.runtimeError", { message: runtimeError })}</span>
-              </span>
-              <div className="genui-fix-acts">
-                <button
-                  type="button"
-                  className="btn xs ghost"
-                  onClick={() => {
-                    api?.platform.haptics?.selection?.();
-                    setViewEverSource(true);
-                    setView("source");
-                  }}
-                >
-                  <Icon name="code" cls="xs" />
-                  <span>{t("genui.source")}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn xs primary"
-                  onClick={() => triggerAgentAssist(t("genui.fixPrompt", { title, error: runtimeError }))}
-                >
-                  <Icon name="spark" cls="xs" />
-                  <span>{t("genui.fixWithAgent")}</span>
-                </button>
+                {keepStreamShellMounted && (streamFrameSource.src || streamFrameSource.srcDoc) ? (
+                  <iframe
+                    key="stream-shell"
+                    ref={streamIframeRef}
+                    className={`genui-frame${isLiveStreamingChrome ? " is-streaming-frame" : ""}`}
+                    title={title}
+                    /* SECURITY INVARIANT: NEVER grant allow-same-origin, allow-top-navigation, or allow-popups */
+                    sandbox="allow-scripts allow-forms"
+                    allow="fullscreen"
+                    allowFullScreen
+                    referrerPolicy="no-referrer"
+                    src={streamFrameSource.src}
+                    srcDoc={streamFrameSource.srcDoc}
+                    style={{ height: `${frameHeight}px` }}
+                    onLoad={() => {
+                      postRamulusThemeToFrame(streamIframeRef.current, streamNonce, latestSnapshotRef.current);
+                      syncMotion();
+                      flushStreamPatchNow();
+                    }}
+                  />
+                ) : null}
+                {srcDoc && (frameSource.src || frameSource.srcDoc) ? (
+                  <iframe
+                    key="canonical-frame"
+                    ref={iframeRef}
+                    className={`genui-frame${doubleBufferStaging ? " is-double-buffer-staging" : ""}`}
+                    title={title}
+                    /* SECURITY INVARIANT: NEVER grant allow-same-origin, allow-top-navigation, or allow-popups */
+                    sandbox="allow-scripts allow-forms"
+                    allow="fullscreen"
+                    allowFullScreen
+                    referrerPolicy="no-referrer"
+                    src={frameSource.src}
+                    srcDoc={frameSource.srcDoc}
+                    style={{ height: `${frameHeight}px` }}
+                    aria-hidden={doubleBufferStaging ? "true" : undefined}
+                    onLoad={() => {
+                      postRamulusThemeToFrame(iframeRef.current, nonce, latestSnapshotRef.current);
+                      syncMotion();
+                    }}
+                  />
+                ) : null}
+              </div>
+              {canExpandHeight ? (
+                <div className={`genui-foot${!heightExpanded ? " is-overlay" : ""}`}>
+                  <button
+                    type="button"
+                    className="btn xs genui-expand-btn"
+                    onClick={() => {
+                      api?.platform.haptics?.selection?.();
+                      setHeightExpanded((v) => !v);
+                    }}
+                  >
+                    {t(heightExpanded ? "genui.collapseHeight" : "genui.expandHeight")}
+                  </button>
+                </div>
+              ) : null}
+              {!isLiveStreamingChrome && runtimeError ? (
+                <div className="genui-fix-bar" role="status">
+                  <span className="genui-fix-msg" title={runtimeError}>
+                    <Icon name="info" cls="xs" />
+                    <span>{t("genui.runtimeError", { message: runtimeError })}</span>
+                  </span>
+                  <div className="genui-fix-acts">
+                    <button
+                      type="button"
+                      className="btn xs ghost"
+                      onClick={() => {
+                        api?.platform.haptics?.selection?.();
+                        transitionView("source");
+                      }}
+                    >
+                      <Icon name="code" cls="xs" />
+                      <span>{t("genui.source")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn xs primary"
+                      onClick={() => triggerAgentAssist(t("genui.fixPrompt", { title, error: runtimeError }))}
+                    >
+                      <Icon name="spark" cls="xs" />
+                      <span>{t("genui.fixWithAgent")}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : showIncompleteBar ? (
+                <div className="genui-fix-bar is-warn" role="status" data-genui-incomplete="true">
+                  <span className="genui-fix-msg" title={incompleteDetail}>
+                    <Icon name="info" cls="xs" />
+                    <span>
+                      {completeness && !completeness.complete
+                        ? t("genui.streamInterrupted")
+                        : t("genui.incompleteAudit")}
+                    </span>
+                  </span>
+                  <div className="genui-fix-acts">
+                    <button
+                      type="button"
+                      className="btn xs ghost"
+                      onClick={() => {
+                        api?.platform.haptics?.selection?.();
+                        transitionView("source");
+                      }}
+                    >
+                      <Icon name="code" cls="xs" />
+                      <span>{t("genui.source")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn xs primary"
+                      onClick={() =>
+                        triggerAgentAssist(
+                          t("genui.completePrompt", {
+                            title,
+                            reason: incompleteDetail || t("genui.streamInterrupted"),
+                          }),
+                        )
+                      }
+                    >
+                      <Icon name="spark" cls="xs" />
+                      <span>{t("genui.completeWithAgent")}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          ) : srcDoc || keepStreamShellMounted ? (
+            <div className="genui-frame-wrap is-pending" style={{ minHeight: `${displayHeight}px` }} aria-busy="true">
+              <div className="genui-skel-bars" aria-hidden="true" style={{ padding: "18px 20px" }}>
+                <span style={{ width: "68%" }} />
+                <span style={{ width: "92%" }} />
+                <span style={{ width: "54%" }} />
               </div>
             </div>
-          ) : showIncompleteBar ? (
-            <div className="genui-fix-bar is-warn" role="status" data-genui-incomplete="true">
-              <span className="genui-fix-msg" title={incompleteDetail}>
-                <Icon name="info" cls="xs" />
-                <span>
-                  {completeness && !completeness.complete ? t("genui.streamInterrupted") : t("genui.incompleteAudit")}
-                </span>
-              </span>
-              <div className="genui-fix-acts">
-                <button
-                  type="button"
-                  className="btn xs ghost"
-                  onClick={() => {
-                    api?.platform.haptics?.selection?.();
-                    setViewEverSource(true);
-                    setView("source");
-                  }}
-                >
-                  <Icon name="code" cls="xs" />
-                  <span>{t("genui.source")}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn xs primary"
-                  onClick={() =>
-                    triggerAgentAssist(
-                      t("genui.completePrompt", {
-                        title,
-                        reason: incompleteDetail || t("genui.streamInterrupted"),
-                      }),
-                    )
-                  }
-                >
-                  <Icon name="spark" cls="xs" />
-                  <span>{t("genui.completeWithAgent")}</span>
-                </button>
-              </div>
-            </div>
           ) : null}
-        </>
-      ) : srcDoc || keepStreamShellMounted ? (
-        <div className="genui-frame-wrap is-pending" style={{ minHeight: `${displayHeight}px` }} aria-busy="true">
-          <div className="genui-skel-bars" aria-hidden="true" style={{ padding: "18px 20px" }}>
-            <span style={{ width: "68%" }} />
-            <span style={{ width: "92%" }} />
-            <span style={{ width: "54%" }} />
-          </div>
         </div>
-      ) : null}
+        {doc && viewEverSource ? (
+          <div
+            className={`genui-view-surface genui-source-surface${view === "source" ? " is-active" : " is-inactive"}`}
+            data-genui-view-active={view === "source" ? "true" : undefined}
+            aria-hidden={view !== "source"}
+          >
+            <div className="genui-source-wrap">
+              <CodeBlock code={doc.html} lang="html" onCopy={onCopy} />
+            </div>
+          </div>
+        ) : null}
+      </div>
 
       {/* Full-viewport Ramulus Glass Studio Modal */}
       {fullscreen && doc && modalSrcDoc && typeof document !== "undefined"

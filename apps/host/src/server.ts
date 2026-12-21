@@ -6,7 +6,7 @@ import { constants, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { access, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import type { Server as HttpServer, IncomingMessage } from "node:http";
 import { homedir } from "node:os";
-import { dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { type Duplex, Readable } from "node:stream";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { brotliCompress, gzip, constants as zlibConstants } from "node:zlib";
@@ -6970,6 +6970,34 @@ export function createApp(
 
     const asset = host.genui.getAsset(id, assetKey, meta);
     if (!asset) return fail(c, 404, "not_found", "GenUI asset not found");
+
+    if (c.req.query("playback") === "1") {
+      const kind = asset.mime.startsWith("video/") ? "video" : asset.mime.startsWith("audio/") ? "audio" : null;
+      if (!kind) return fail(c, 400, "invalid_stream_mime", "GenUI asset does not support segmented playback");
+      const query = c.req.query();
+      const index = Number(query.part);
+      if (query.part !== undefined && (!query.etag || !Number.isInteger(index) || index < 0 || index >= 27000)) {
+        return fail(c, 400, "bad_request", "Invalid media part");
+      }
+      const freeRelay = relay && !isDirectPeerRequest(c.req.raw) && host.remoteAccess.isFreeRelayTier();
+      const result = await readMediaPlayback(dirname(asset.filePath), basename(asset.filePath), {
+        env: host.runtimeManager.resolveEnv(),
+        signal: c.req.raw.signal,
+        requireConfirmation: Boolean(freeRelay) && query.allowLarge !== "1",
+        autoLimit: RELAY_FREE_AUTO_PREVIEW_MAX_BYTES,
+        largeOnly: query.largeOnly === "1",
+        part: query.part !== undefined && query.etag ? { index, etag: query.etag } : undefined,
+      });
+      c.header("cache-control", "no-store");
+      if (!result) return c.body(null, 204);
+      if (!(result instanceof Uint8Array)) return c.json(result);
+      return c.body(new Uint8Array(result), 200, {
+        "content-type": "application/octet-stream",
+        "content-length": String(result.byteLength),
+        "x-content-type-options": "nosniff",
+      });
+    }
+
     if (etagMatches(c.req.header("if-none-match"), asset.etag)) {
       return c.body(null, 304, {
         etag: asset.etag,

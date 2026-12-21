@@ -19,6 +19,7 @@ export interface ResolvedCompanionExecution {
   executor: ExecutorId;
   model: string | null;
   effort: string | null;
+  serviceTier: string | null;
   fast: boolean;
   permissionMode: PermissionMode;
 }
@@ -57,9 +58,11 @@ export class CompanionDefaultsService {
       ...(patch.mainExecutor !== undefined ? { mainExecutor: patch.mainExecutor } : {}),
       ...(patch.mainModel !== undefined ? { mainModel: patch.mainModel } : {}),
       ...(patch.mainEffort !== undefined ? { mainEffort: patch.mainEffort } : {}),
+      ...(patch.mainServiceTier !== undefined ? { mainServiceTier: patch.mainServiceTier } : {}),
       ...(patch.workerExecutor !== undefined ? { workerExecutor: patch.workerExecutor } : {}),
       ...(patch.workerModel !== undefined ? { workerModel: patch.workerModel } : {}),
       ...(patch.workerEffort !== undefined ? { workerEffort: patch.workerEffort } : {}),
+      ...(patch.workerServiceTier !== undefined ? { workerServiceTier: patch.workerServiceTier } : {}),
       ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
       ...(patch.defaultWorkspacePolicy !== undefined ? { defaultWorkspacePolicy: patch.defaultWorkspacePolicy } : {}),
       quietHours: patch.quietHours
@@ -122,6 +125,7 @@ export function resolveCompanionExecution(input: {
     executor?: ExecutorId | null;
     model?: string | null;
     effort?: string | null;
+    serviceTier?: string | null;
   };
 }): ResolvedCompanionExecution {
   const { defaults, companion, role, executors, override } = input;
@@ -137,10 +141,13 @@ export function resolveCompanionExecution(input: {
       if (execChanged) {
         resolved.model = override.model ?? null;
         resolved.effort = override.effort ?? null;
+        resolved.serviceTier = override.serviceTier ?? null;
       }
     }
     if (override.model !== undefined && override.model !== null) resolved.model = override.model;
     if (override.effort !== undefined && override.effort !== null) resolved.effort = override.effort;
+    if (override.serviceTier !== undefined && override.serviceTier !== null)
+      resolved.serviceTier = override.serviceTier;
   }
 
   // Ignore stale disconnected built-in executor settings and fall back to the first external executor.
@@ -158,6 +165,7 @@ export function resolveCompanionExecution(input: {
     executor: finalExecutor,
     model: fellBack ? null : resolved.model,
     effort: fellBack ? null : resolved.effort,
+    serviceTier: fellBack ? null : resolved.serviceTier,
     fast: fellBack ? false : resolved.fast,
     permissionMode,
   };

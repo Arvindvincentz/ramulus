@@ -2784,6 +2784,14 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           targetExecutorId === src.executor
             ? src.effort
             : (targetExec.readiness.models.find((m) => m.id === nextModel)?.defaultEffort ?? null);
+        const nextServiceTier =
+          targetExecutorId === src.executor && nextModel === src.model
+            ? src.serviceTier
+            : targetExecutorId === src.executor && src.serviceTier
+              ? (targetExec.readiness.models
+                  .find((m) => m.id === nextModel)
+                  ?.serviceTiers?.find((tier) => tier.toLowerCase() === src.serviceTier?.toLowerCase()) ?? null)
+              : null;
         const nextPerm = permissionModeAvailable(targetExec.capabilities, src.permissionMode)
           ? src.permissionMode
           : (targetExec.capabilities.permissionModes[0] ?? "ask");
@@ -2803,6 +2811,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             executor: targetExec.id,
             model: nextModel,
             effort: nextEffort,
+            serviceTier: nextServiceTier,
             permissionMode: nextPerm,
             parentId: src.parentId,
             forkOf: src.id,
@@ -2890,6 +2899,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           executor: targetExec.id,
           model: nextModel,
           effort: nextEffort,
+          serviceTier: nextServiceTier,
           permissionMode: nextPerm,
           parentId: src.parentId,
           forkOf: src.id,
@@ -3650,6 +3660,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           ...(switchingExecutor ? { executor: targetExec.id } : {}),
           model: cmd.model,
           effort: cmd.effort,
+          serviceTier: cmd.serviceTier,
           permissionMode: cmd.permissionMode,
           ...(cmd.fast !== undefined ? { fast: cmd.fast } : {}),
           ...(cmd.authBindingOverride !== undefined ? { authBindingOverride: cmd.authBindingOverride } : {}),
@@ -3731,6 +3742,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             executor: staged.fromExecutor,
             model: staged.fromModel,
             effort: staged.fromEffort,
+            serviceTier: staged.fromServiceTier ?? null,
             permissionMode: staged.fromPermissionMode,
             authBindingOverride: staged.fromAuthBindingOverride ?? null,
             nativeRef: staged.fromNativeRef,
@@ -3761,6 +3773,9 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
               fromExecutor: existingPending.fromExecutor,
               fromModel: existingPending.fromModel,
               fromEffort: existingPending.fromEffort,
+              ...(existingPending.fromServiceTier !== undefined
+                ? { fromServiceTier: existingPending.fromServiceTier }
+                : {}),
               ...(existingPending.fromFast !== undefined ? { fromFast: existingPending.fromFast } : {}),
               fromPermissionMode: existingPending.fromPermissionMode,
               fromAuthBindingOverride: existingPending.fromAuthBindingOverride ?? null,
@@ -3773,6 +3788,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
               fromExecutor: a.executor,
               fromModel: a.model,
               fromEffort: a.effort,
+              ...(a.serviceTier !== undefined ? { fromServiceTier: a.serviceTier } : {}),
               ...(a.fast !== undefined ? { fromFast: a.fast } : {}),
               fromPermissionMode: a.permissionMode,
               fromAuthBindingOverride: a.authBindingOverride ?? null,
@@ -3861,6 +3877,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           executor: targetExec.id,
           model: cmd.model ?? targetExec.readiness.models[0]?.id ?? null,
           effort: cmd.effort ?? null,
+          serviceTier: cmd.serviceTier ?? null,
           permissionMode: nextPerm,
           authBindingOverride: null,
           nativeRef: resumeTargetRef,
@@ -3887,9 +3904,11 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           ...(patch.mainExecutor !== undefined ? { mainExecutor: patch.mainExecutor } : {}),
           ...(patch.mainModel !== undefined ? { mainModel: patch.mainModel } : {}),
           ...(patch.mainEffort !== undefined ? { mainEffort: patch.mainEffort } : {}),
+          ...(patch.mainServiceTier !== undefined ? { mainServiceTier: patch.mainServiceTier } : {}),
           ...(patch.workerExecutor !== undefined ? { workerExecutor: patch.workerExecutor } : {}),
           ...(patch.workerModel !== undefined ? { workerModel: patch.workerModel } : {}),
           ...(patch.workerEffort !== undefined ? { workerEffort: patch.workerEffort } : {}),
+          ...(patch.workerServiceTier !== undefined ? { workerServiceTier: patch.workerServiceTier } : {}),
           ...(patch.permissionMode !== undefined ? { permissionMode: patch.permissionMode } : {}),
           ...(patch.defaultWorkspacePolicy !== undefined
             ? { defaultWorkspacePolicy: patch.defaultWorkspacePolicy }

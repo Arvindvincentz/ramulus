@@ -60,6 +60,8 @@ import { DirectViewerRate } from "./viewer-rate.ts";
 
 const STREAM_TICKET_TTL_MS = 30_000;
 const MAX_STREAM_TICKETS = 512;
+const MAX_DIRECT_TICKET_ACTORS = 512;
+const TICKET_PRUNE_INTERVAL_MS = 5_000;
 const WS_AUTH_DEADLINE_MS = 2_000;
 const WEBRTC_HANDSHAKE_TIMEOUT_MS = 10_000;
 const COMPUTER_WS_PROTOCOL = "ramulus-computer-v2";
@@ -313,6 +315,7 @@ export class MediaBroker {
   });
   private readonly actorIndexMap = new Map<string, number>();
   private readonly lastCursorByLease = new WeakMap<{ actorId: string; label: string }, AnnouncedAgentCursor>();
+  private readonly ticketPruneTimer: NodeJS.Timeout;
   private readonly unsubscribeRepo: (() => void) | null = null;
   private nextActorIndex = 1;
   private closed = false;
@@ -598,16 +601,17 @@ export class MediaBroker {
 
   private findDirectActor(sessionId: string, actorId: string, deviceGrantId: string | null): ComputerActor | null {
     const now = this.now();
+    this.pruneExpiredTickets(now);
     for (const [key, item] of this.directTicketActors) {
-      if (item.expiresAt <= now) {
-        this.directTicketActors.delete(key);
-        continue;
-      }
       if (
         item.sessionId === sessionId &&
         item.actor.actorId === actorId &&
         (item.actor.deviceGrant?.id ?? null) === deviceGrantId
       ) {
+        // Direct media tickets are single-use. Consume the Host-side actor
+        // binding before returning it so duplicate native connection events
+        // cannot authorize a second peer with the same bearer ticket.
+        this.directTicketActors.delete(key);
         if (deviceGrantId) {
           const live = this.devices.liveGrant(deviceGrantId);
           if (!live) return null;
@@ -638,6 +642,43 @@ export class MediaBroker {
     const raw = process.env.RAMULUS_RUST_DIRECT_WS?.trim().toLowerCase();
     if (raw === "0" || raw === "false") return false;
     return Boolean(hello?.capabilities?.media?.directWs);
+  }
+
+  private pruneExpiredTickets(now = this.now()): void {
+    for (const [hash, entry] of this.tickets) {
+      if (entry.expiresAt <= now) this.tickets.delete(hash);
+    }
+    for (const [id, entry] of this.directTickets) {
+      if (entry.expiresAt <= now) this.directTickets.delete(id);
+    }
+    for (const [hash, entry] of this.directTicketActors) {
+      if (entry.expiresAt > now) continue;
+      this.directTicketActors.delete(hash);
+      if (!this.closed && this.ipc.isConnected()) {
+        void this.ipc.mediaTicketRevoke({ ticketHash: hash }, AbortSignal.timeout(1_500)).catch(() => {});
+      }
+    }
+  }
+
+  private reserveDirectTicketActor(
+    hash: string,
+    entry: {
+      sessionId: string;
+      actor: ComputerActor;
+      expiresAt: number;
+      registering?: Promise<unknown>;
+    },
+  ): void {
+    this.pruneExpiredTickets();
+    while (this.directTicketActors.size >= MAX_DIRECT_TICKET_ACTORS) {
+      const oldest = this.directTicketActors.keys().next().value;
+      if (!oldest) break;
+      this.directTicketActors.delete(oldest);
+      if (this.ipc.isConnected()) {
+        void this.ipc.mediaTicketRevoke({ ticketHash: oldest }, AbortSignal.timeout(1_500)).catch(() => {});
+      }
+    }
+    this.directTicketActors.set(hash, entry);
   }
 
   async configureDirectMedia(scope: {
@@ -720,6 +761,8 @@ export class MediaBroker {
     this.devices = options.devices;
     this.allowedOrigins = options.allowedOrigins ?? (() => []);
     this.now = options.now ?? Date.now;
+    this.ticketPruneTimer = setInterval(() => this.pruneExpiredTickets(), TICKET_PRUNE_INTERVAL_MS);
+    this.ticketPruneTimer.unref?.();
     this.httpKeepaliveIntervalMs = Math.max(10, options.httpKeepaliveIntervalMs ?? DEFAULT_HTTP_KEEPALIVE_MS);
     this.httpPoseIntervalMs = Math.max(1, options.httpPoseIntervalMs ?? DEFAULT_HTTP_POSE_INTERVAL_MS);
     this.abrStepDownCooldownMs = Math.max(0, options.abrStepDownCooldownMs ?? DEFAULT_ABR_STEP_DOWN_COOLDOWN_MS);
@@ -889,9 +932,7 @@ export class MediaBroker {
     this.coordinator.assertSessionViewable(session, actor);
 
     const now = this.now();
-    for (const [hash, entry] of this.tickets) {
-      if (entry.expiresAt <= now) this.tickets.delete(hash);
-    }
+    this.pruneExpiredTickets(now);
     while (this.tickets.size >= MAX_STREAM_TICKETS) {
       const oldest = this.tickets.keys().next().value;
       if (!oldest) break;
@@ -960,7 +1001,7 @@ export class MediaBroker {
         },
         opts?.signal,
       );
-      this.directTicketActors.set(hash, { sessionId, actor, expiresAt: base.expiresAt + 5_000, registering });
+      this.reserveDirectTicketActor(hash, { sessionId, actor, expiresAt: base.expiresAt + 5_000, registering });
       const reg = await registering;
       const entry = this.directTicketActors.get(hash);
       if (!entry || !this.tickets.has(hash))
@@ -1464,6 +1505,7 @@ export class MediaBroker {
     this.coordinator.assertSessionViewable(session, actor);
     const grantId = this.directMediaGrant(sessionId, actor, managed);
     const now = this.now();
+    this.pruneExpiredTickets(now);
     for (const [id, ticket] of this.directTickets) {
       if (ticket.expiresAt <= now) this.directTickets.delete(id);
     }
@@ -2535,6 +2577,7 @@ export class MediaBroker {
   async shutdown(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    clearInterval(this.ticketPruneTimer);
     this.ipc.off("cursor.pose", this.onCursorPose);
     this.ipc.off("stream.stats", this.onStreamStats);
     this.ipc.off("media.rtc.state", this.onRustRtcState);

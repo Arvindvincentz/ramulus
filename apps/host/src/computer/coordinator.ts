@@ -2,7 +2,17 @@
 // with human preemption, disconnect & input_unknown revocation, Agent safety fence + auto-handoff,
 // emergency stop, and durable SQLite persistence + audit logging.
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -400,6 +410,8 @@ const TARGETS_CACHE_TTL_MS = 800;
 const PERMISSIONS_CACHE_TTL_MS = 2_000;
 const DEFAULT_COMPUTER_TASK_IDLE_CLOSE_MS = 30 * 60_000;
 const DEFAULT_COMPUTER_UNOWNED_TASK_IDLE_CLOSE_MS = 15 * 60_000;
+const MAX_COMPUTER_STREAM_FPS = 120;
+const MIN_COMPUTER_STREAM_BITRATE_BPS = 100_000;
 
 function matchElementText(item: unknown, needle: string): boolean {
   if (!needle) return true;
@@ -1298,7 +1310,9 @@ export class ComputerCoordinator {
           capabilities: {
             pointerShape: hello.capabilities.pointerShape,
             ...(hello.capabilities.studioRecording && { studioRecording: true }),
+            ...(hello.capabilities.studioApplicationAudio && { studioApplicationAudio: true }),
             ...(hello.capabilities.studioCursorEvents && { studioCursorEvents: true }),
+            ...(hello.capabilities.protectedRecording && { protectedRecording: true }),
             backgroundInput: hello.capabilities.backgroundInput,
             ...(hello.capabilities.targetedRecording !== undefined
               ? { targetedRecording: hello.capabilities.targetedRecording }
@@ -1313,6 +1327,9 @@ export class ComputerCoordinator {
               ? { globalKillSwitch: hello.capabilities.globalKillSwitch }
               : {}),
             ...(hello.capabilities.aiVisionTap !== undefined ? { aiVisionTap: hello.capabilities.aiVisionTap } : {}),
+            ...(hello.capabilities.scopedVisionFrames !== undefined
+              ? { scopedVisionFrames: hello.capabilities.scopedVisionFrames }
+              : {}),
             ...(hello.capabilities.axPruneV2 !== undefined ? { axPruneV2: hello.capabilities.axPruneV2 } : {}),
             ...(hello.capabilities.media ? { media: hello.capabilities.media } : {}),
           },
@@ -2236,16 +2253,31 @@ export class ComputerCoordinator {
           stream.rate = computerStreamRate(qualityPreset, this.getSettings());
         } else {
           const { maxFps, maxBitrateBps } = params;
-          if (maxFps !== undefined) stream.rate.maxFps = maxFps;
-          if (maxBitrateBps !== undefined) stream.rate.maxBitrateBps = maxBitrateBps;
+          const policyMaxBitrateBps = Math.round(this.getSettings().advanced.maxBitrateMbps * 1_000_000);
+          if (maxFps !== undefined) {
+            stream.rate.maxFps = Math.min(maxFps, MAX_COMPUTER_STREAM_FPS);
+          }
+          if (maxBitrateBps !== undefined) {
+            stream.rate.maxBitrateBps = Math.max(
+              MIN_COMPUTER_STREAM_BITRATE_BPS,
+              Math.min(maxBitrateBps, policyMaxBitrateBps),
+            );
+          }
         }
+        const safeParams = {
+          ...params,
+          ...(params.maxFps !== undefined ? { maxFps: stream.rate.maxFps } : {}),
+          ...(params.maxBitrateBps !== undefined ? { maxBitrateBps: stream.rate.maxBitrateBps } : {}),
+          ...(params.maxWidth !== undefined ? { maxWidth: Math.min(params.maxWidth, 4096) } : {}),
+          ...(params.maxHeight !== undefined ? { maxHeight: Math.min(params.maxHeight, 4096) } : {}),
+        };
         await this.reconfigureSessionStream(
           sessionId,
           stream,
           {
             ...(qualityPreset !== undefined
               ? computerCaptureSize(session.target.bounds, qualityPreset, session.target.pixelScale)
-              : params),
+              : safeParams),
             ...(roi && roi.nw > 0 && roi.nh > 0 ? { roi: [roi.nx, roi.ny, roi.nw, roi.nh] } : {}),
           },
           signal,
@@ -4517,7 +4549,16 @@ export class ComputerCoordinator {
     this.assertHumanOnly(actor, "Remote file transfer requires a human operator");
     const session = this.getSession(sessionId, actor);
     this.assertCanControl(session, actor);
-    const buf = Buffer.from(input.dataBase64, "base64");
+    const encoded = input.dataBase64.trim();
+    if (
+      encoded.length === 0 ||
+      encoded.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) ||
+      Buffer.from(encoded, "base64").toString("base64") !== encoded
+    ) {
+      throw new ComputerError(400, "invalid_file_encoding", "Transferred file data must be canonical Base64");
+    }
+    const buf = Buffer.from(encoded, "base64");
     if (buf.byteLength === 0 || buf.byteLength > 24 * 1024 * 1024) {
       throw new ComputerError(400, "invalid_file_size", "Transferred file must be between 1 byte and 24 MiB");
     }
@@ -4527,7 +4568,8 @@ export class ComputerCoordinator {
         .slice(0, 120) || "transfer.bin";
     const ws = session.workspaceId ? this.repo.workspace(session.workspaceId) : null;
     const baseDir = ws?.path ? join(ws.path, ".ramulus-transfers") : join(homedir(), "Downloads", "Ramulus Transfers");
-    mkdirSync(baseDir, { recursive: true });
+    mkdirSync(baseDir, { recursive: true, mode: 0o700 });
+    chmodSync(baseDir, 0o700);
     let dest = join(baseDir, cleanName);
     if (existsSync(dest)) {
       const dot = cleanName.lastIndexOf(".");
@@ -4535,7 +4577,18 @@ export class ComputerCoordinator {
       const ext = dot > 0 ? cleanName.slice(dot) : "";
       dest = join(baseDir, `${stem}-${Date.now().toString(36)}${ext}`);
     }
-    writeFileSync(dest, buf);
+    const temporary = `${dest}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, buf, { flag: "wx", mode: 0o600 });
+      renameSync(temporary, dest);
+    } catch (error) {
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // Preserve the original write error.
+      }
+      throw error;
+    }
     let copiedToClipboard = false;
     if (input.copyToClipboard !== false && this.ipc.isConnected()) {
       try {

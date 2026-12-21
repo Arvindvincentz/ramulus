@@ -271,12 +271,12 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
             ),
           );
         }
-        const { executor, model, effort } = spec;
+        const { executor, model, effort, serviceTier } = spec;
         return saveOutcome(
           updateHostDefaults(
             role === "main"
-              ? { mainExecutor: executor, mainModel: model, mainEffort: effort }
-              : { workerExecutor: executor, workerModel: model, workerEffort: effort },
+              ? { mainExecutor: executor, mainModel: model, mainEffort: effort, mainServiceTier: serviceTier }
+              : { workerExecutor: executor, workerModel: model, workerEffort: effort, workerServiceTier: serviceTier },
             companion.hostId,
           ),
         );

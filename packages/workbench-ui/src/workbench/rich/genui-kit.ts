@@ -1589,9 +1589,10 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-stage.is-empty{
   display:grid;place-items:center;min-height:160px;background:color-mix(in oklab,var(--inset) 85%,var(--surface));
 }
-.rm-media-stage:focus-visible{box-shadow:0 0 0 2px color-mix(in oklab,var(--focus) 55%,transparent);}
+.rm-media-stage:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in oklab,var(--focus) 55%,transparent);}
+.rm-media-stage:focus:not(:focus-visible){box-shadow:none;}
 .rm-media-stage > video{
-  display:block;width:100%;max-height:var(--rm-media-max-height,480px);background:#111214;object-fit:contain;cursor:pointer;
+  display:block;width:100%;max-height:var(--rm-media-max-height,480px);background:#111214;object-fit:contain;cursor:pointer;outline:none;
 }
 .rm-media-card .rm-media-stage{border:0;background:transparent;overflow:visible;}
 .rm-media-card .rm-media-stage.is-empty + .rm-media-bar .rm-media-ctrls{display:none;}
@@ -1618,7 +1619,8 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-hud.is-playing .rm-media-scrub:not(:hover,:focus-visible,.is-scrubbing) .rm-media-scrub-thumb{
   transform:translate(-50%,-50%) scale(0);transition-delay:var(--motion-surface);
 }
-.rm-media-hud .rm-media-scrub:focus-visible{box-shadow:var(--focus-glow);border-radius:var(--radius-pill);}
+.rm-media-hud .rm-media-scrub:focus-visible{box-shadow:inset 0 -2px 0 color-mix(in oklab,var(--focus) 72%,transparent);border-radius:var(--radius-pill);}
+.rm-media-hud .rm-media-scrub:focus:not(:focus-visible){box-shadow:none;}
 .rm-media-scrub{
   position:relative;height:18px;display:flex;align-items:center;cursor:pointer;
   touch-action:none;user-select:none;outline:none;flex:1 1 auto;min-width:60px;
@@ -1663,7 +1665,8 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-hud-btn[hidden]{display:none;}
 .rm-media-hud-btn:active{transform:scale(var(--press-scale-icon));}
 .rm-media-hud-btn.is-prev svg{transform:rotate(180deg);}
-.rm-media-hud-btn:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in oklab,var(--focus) 65%,transparent);}
+.rm-media-hud-btn:focus-visible{outline:none;box-shadow:inset 0 0 0 2px color-mix(in oklab,var(--focus) 65%,transparent);}
+.rm-media-hud-btn:focus:not(:focus-visible){outline:none;box-shadow:none;}
 .rm-media-time{
   margin-left:4px;font-size:11px;font-weight:500;font-variant-numeric:tabular-nums;
   color:var(--secondary);white-space:nowrap;
@@ -3179,7 +3182,7 @@ function buildGenuiBridgeScript(
           ev.stopPropagation();
           if (!img.isConnected) return;
           clearImageFallback(img);
-          img.src = LOADING_IMG_PLACEHOLDER;
+          img.removeAttribute("src");
           img.setAttribute("data-rm-img-state", "loading");
           loadImageViaHost(rawPath, { maxEdge: maxEdge || 960, allowLarge: isRelayGate, force: true }).then(function(res) {
             if (!img.isConnected) return;
@@ -3225,8 +3228,6 @@ function buildGenuiBridgeScript(
     }
   }
 
-  var LOADING_IMG_PLACEHOLDER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-
   function hydrateLocalImages(rootEl) {
     var scope = rootEl || document;
     if (!scope || !scope.querySelectorAll) return;
@@ -3249,10 +3250,9 @@ function buildGenuiBridgeScript(
           applyImageUrl(img, anyWarm.url, rawPath, false, maxEdge);
           img.setAttribute("data-rm-img-state", "upgrading");
         } else {
-          if (!img.getAttribute("src")) {
-            // Avoid Chromium's broken-image icon + alt text overlap while the Host RPC shimmer is in flight.
-            img.src = LOADING_IMG_PLACEHOLDER;
-          }
+          // Keep the element src-less while the Host RPC is in flight. The loading state is
+          // rendered by CSS, so a transparent 1×1 GIF can never flash as a fake cover image.
+          if (img.getAttribute("src")) img.removeAttribute("src");
           img.setAttribute("data-rm-img-state", "loading");
         }
         loadImageViaHost(rawPath, { maxEdge: maxEdge }).then(function(res) {
@@ -4078,6 +4078,28 @@ function buildGenuiBridgeScript(
     media.src = url;
   }
 
+  // A video without an explicit data-poster should still open on a real frame. The
+  // first decoded frame is cheap to capture at a bounded edge and avoids a generic
+  // placeholder while keeping the original media source seekable.
+  function captureVideoPoster(video) {
+    if (!video || video.poster || !video.videoWidth || !video.videoHeight) return;
+    try {
+      var maxEdge = 960;
+      var scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+      var width = Math.max(1, Math.round(video.videoWidth * scale));
+      var height = Math.max(1, Math.round(video.videoHeight * scale));
+      var canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      var ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, width, height);
+      video.poster = canvas.toDataURL("image/jpeg", 0.82);
+    } catch (_) {
+      // Some managed playback implementations do not expose a drawable frame.
+    }
+  }
+
   function mountRamulusScrubber(opts) {
     var media = opts.media;
     var isAudio = Boolean(opts.isAudio);
@@ -4484,7 +4506,11 @@ function buildGenuiBridgeScript(
     });
 
     video.addEventListener("loadedmetadata", function() { probeAudio(); syncTime(); scheduleMeasure(); });
-    video.addEventListener("loadeddata", function() { probeAudio(); syncTime(); });
+    video.addEventListener("loadeddata", function() {
+      if (!posterPath) captureVideoPoster(video);
+      probeAudio();
+      syncTime();
+    });
     video.addEventListener("seeking", function() { stage.classList.remove("is-cover"); });
     video.addEventListener("progress", syncTime);
     video.addEventListener("timeupdate", function() { probeAudio(); syncTime(); });
@@ -4762,22 +4788,21 @@ function buildGenuiBridgeScript(
           stEl.textContent = lbl("loadingMedia", "Loading media…");
           stage.appendChild(stEl);
           scheduleMeasure();
-          loadMediaViaHost(rawPath, { allowLarge: allowLarge, force: force, segmented: !isAudio }).then(function(res) {
+          loadMediaViaHost(rawPath, { allowLarge: allowLarge, force: force, segmented: !isAudio }).then(async function(res) {
             if (!el.isConnected) return;
-            stage.innerHTML = "";
             var media = document.createElement(isAudio ? "audio" : "video");
-            media.preload = "metadata";
+            media.preload = !isAudio && !posterPath ? "auto" : "metadata";
             media.playbackRate = activeRate;
             if (loop) media.loop = true;
             if (!isAudio) {
               media.playsInline = true;
               if (muted) media.muted = true;
               if (posterPath) {
-                loadImageViaHost(posterPath, { maxEdge: 960 }).then(function(imgRes) {
-                  if (media.isConnected && imgRes && imgRes.url) media.poster = imgRes.url;
-                }).catch(function() {});
+                const poster = await loadImageViaHost(posterPath, { maxEdge: 960 }).catch(() => null);
+                if (poster?.url) media.poster = poster.url;
               }
             }
+            stage.innerHTML = "";
             mediaElRef = media;
             attachVideoSource(media, rawPath, res, function(err) {
               if (mediaElRef === media) showMediaError(err);

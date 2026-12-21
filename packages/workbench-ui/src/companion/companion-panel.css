@@ -149,14 +149,6 @@
   container: companion-summary / inline-size;
 }
 
-.companion-capability-summary-hero {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.companion-capability-summary-hero-copy,
 .companion-capability-summary-card-head {
   display: flex;
   align-items: center;
@@ -164,7 +156,6 @@
   min-width: 0;
 }
 
-.companion-capability-summary-hero-copy > div,
 .companion-capability-summary-card-head > div {
   display: flex;
   flex-direction: column;
@@ -172,13 +163,11 @@
   min-width: 0;
 }
 
-.companion-capability-summary-hero-copy b,
 .companion-capability-summary-card-head b {
   color: var(--text);
   font-size: var(--text-nav);
 }
 
-.companion-capability-summary-hero-copy p,
 .companion-capability-summary-card p {
   margin: 0;
   color: var(--secondary);
@@ -231,31 +220,7 @@
   background: color-mix(in oklab, var(--text) 7%, var(--surface));
 }
 
-.companion-capability-summary-metrics {
-  display: flex;
-  gap: 12px;
-  color: var(--secondary);
-  font-size: var(--text-micro);
-}
-
-.companion-capability-summary-metrics span {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-}
-
-.companion-capability-summary-metrics b {
-  color: var(--text);
-  font-size: var(--text-nav);
-}
-
 @container companion-summary (max-width: 560px) {
-  .companion-capability-summary-hero {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .companion-capability-summary-hero > .btn,
   .companion-capability-summary-card > .btn {
     justify-content: center;
     width: 100%;
@@ -263,21 +228,6 @@
 
   .companion-capability-summary-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .companion-capability-summary-metrics {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-    width: 100%;
-  }
-
-  .companion-capability-summary-metrics span {
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    min-width: 0;
-    text-align: center;
   }
 }
 

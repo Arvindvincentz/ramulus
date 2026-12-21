@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -2381,6 +2381,39 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       body: JSON.stringify({ text: "hijack" }),
     });
     expect(viewWrite.status).toBe(403);
+  });
+
+  it("rejects non-canonical upload data and stores accepted files with private permissions", async () => {
+    const daemon = await startFakeDaemon();
+    const h = await startHostServer(daemon);
+    const humanActor = { kind: "local-operator" as const, actorId: "local-operator" };
+    const { workspace } = createAgentSession(h.host);
+    const session = await h.host.computer.openSession(
+      { targetId: SAMPLE_TARGET.id, workspaceId: workspace.id },
+      humanActor,
+    );
+    const headers = { authorization: `Bearer ${h.host.token}`, "content-type": "application/json" };
+    const invalid = await fetch(`${h.origin}/api/computer/sessions/${session.id}/files`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "bad.txt", dataBase64: "not-base64" }),
+    });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ error: { code: "invalid_file_encoding" } });
+
+    const accepted = await fetch(`${h.origin}/api/computer/sessions/${session.id}/files`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "good.txt",
+        dataBase64: Buffer.from("hello").toString("base64"),
+        copyToClipboard: false,
+      }),
+    });
+    expect(accepted.status).toBe(201);
+    const record = (await accepted.json()) as { path: string };
+    expect(statSync(record.path).mode & 0o777).toBe(0o600);
+    rmSync(record.path, { force: true });
   });
 
   it("maps disconnected daemon errors in /targets to 503 and recovers cleanly via POST /reconnect", async () => {

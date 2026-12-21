@@ -28,6 +28,11 @@ import { openComputerWizard } from "./ComputerWizard.tsx";
 import { defaultLiveDraft, hasLiveProvider, liveModelSelected, warmLiveAgent } from "./live-warm.ts";
 
 const LIVE_INPUT_LIMIT = 4000;
+// A short rolling phrase is useful context, while a one-word preview creates
+// noisy turns and makes a later correction look like a separate task.
+const LIVE_VOICE_PREVIEW_MIN_CHARS = 18;
+const LIVE_VOICE_PREVIEW_MIN_WORDS = 3;
+const LIVE_VOICE_PREVIEW_DELAY_MS = 420;
 
 type Delivery = ComputerLiveCapsuleSubmission["status"];
 type Draft = { text: string; source: "field" | "voice" | "capsule" };
@@ -130,6 +135,12 @@ export function useLiveTask({
   const onsets = useRef(new Set<Promise<unknown>>());
   const [interrupting, setInterrupting] = useState(false);
   const speaking = useRef(false);
+  const voicePreview = useRef<{
+    sent: string;
+    pending: string;
+    timer: ReturnType<typeof setTimeout> | null;
+    attempts: number;
+  }>({ sent: "", pending: "", timer: null, attempts: 0 });
   // A create receipt and the Agent projection travel independently. Keep
   // listening during that gap, but do not submit to an unverified recipient.
   const [voiceCreate, setVoiceCreate] = useState<{ workspaceId: string; agentId?: string } | null>(null);
@@ -256,6 +267,8 @@ export function useLiveTask({
     voiceChain.current = null;
     pending.current = null;
     retry.current = null;
+    if (voicePreview.current.timer) clearTimeout(voicePreview.current.timer);
+    voicePreview.current = { sent: "", pending: "", timer: null, attempts: 0 };
     setAccepted(null);
     inbox.current = [];
     setDrafts([]);
@@ -295,11 +308,12 @@ export function useLiveTask({
     source: Draft["source"],
     submissionId?: string,
     nextVoice?: Draft,
+    provisional = false,
   ): Promise<Delivery> => {
     const instruction = raw.trim();
     if (!instruction || !run || !id || current.current.run !== run || current.current.id !== id || !active)
       return "rejected";
-    if (source === "voice") speaking.current = false;
+    if (source === "voice" && !provisional) speaking.current = false;
     const original = retry.current;
     // Usually the onset was acknowledged long before transcription. On a
     // slow link the final must not overtake that stop and get blocked by it.
@@ -311,9 +325,9 @@ export function useLiveTask({
       waitingOnSpeech ||
       (!ready && !(original?.command && api.host.recoverReceipt)) ||
       pending.current ||
-      (source === "voice" && (original || error || (inbox.current.length && !nextVoice)))
+      (!provisional && source === "voice" && (original || error || (inbox.current.length && !nextVoice)))
     ) {
-      if (source === "voice") {
+      if (source === "voice" && !provisional) {
         replaceDrafts([...inbox.current.filter((item) => item.text.trim()), { text: instruction, source }]);
         setOpen(true);
       }
@@ -424,7 +438,7 @@ export function useLiveTask({
         if (!valid() || next.liveRunId !== run || next.sessionId !== id) return unknown();
         onStatus(next);
       }
-      if (inbox.current[0] === draft) advance("accepted");
+      if (!provisional && inbox.current[0] === draft) advance("accepted");
       return "accepted";
     } catch (err) {
       if (
@@ -443,8 +457,75 @@ export function useLiveTask({
     }
   };
 
+  /**
+   * Admit a rolling voice phrase before the recognizer emits a final segment.
+   * This remains separate from the visible draft queue. The eventual final
+   * transcript still uses the normal correction path, so the preview can be
+   * replaced without replaying it as a second independent task.
+   */
+  function previewVoice(raw: string) {
+    const phrase = raw.trim();
+    const state = voicePreview.current;
+    if (
+      !phrase ||
+      phrase.length > LIVE_INPUT_LIMIT ||
+      !standard ||
+      !active ||
+      !ready ||
+      retry.current ||
+      error ||
+      voiceBacklogFull
+    ) {
+      if (!phrase || phrase.length > LIVE_INPUT_LIMIT) {
+        state.pending = "";
+        state.attempts = 0;
+        if (state.timer) {
+          clearTimeout(state.timer);
+          state.timer = null;
+        }
+      }
+      return;
+    }
+    const words = phrase.split(/\s+/u).filter(Boolean).length;
+    if (phrase.length < LIVE_VOICE_PREVIEW_MIN_CHARS || words < LIVE_VOICE_PREVIEW_MIN_WORDS) {
+      if (state.pending && phrase.length + 4 < state.pending.length) {
+        state.pending = "";
+        if (state.timer) {
+          clearTimeout(state.timer);
+          state.timer = null;
+        }
+      }
+      return;
+    }
+    if (state.sent && (phrase === state.sent || phrase.length < state.sent.length + 6)) return;
+    if (phrase === state.pending && state.timer) return;
+    state.pending = phrase;
+    if (state.timer) clearTimeout(state.timer);
+    state.attempts = 0;
+    const flush = () => {
+      state.timer = null;
+      const next = state.pending;
+      if (!next || next === state.sent || !active || !ready || retry.current || error || voiceBacklogFull) return;
+      if (pending.current || busy || onsets.current.size) {
+        if (state.attempts++ < 12) state.timer = setTimeout(flush, 120);
+        return;
+      }
+      state.sent = next;
+      state.pending = "";
+      void submit(next, "voice", undefined, { text: next, source: "voice" }, true);
+    };
+    state.timer = setTimeout(flush, LIVE_VOICE_PREVIEW_DELAY_MS);
+  }
+
   function beginSpeech() {
     if (!standard || !active || !run || !id || current.current.run !== run || current.current.id !== id) return;
+    voicePreview.current.sent = "";
+    voicePreview.current.pending = "";
+    voicePreview.current.attempts = 0;
+    if (voicePreview.current.timer) {
+      clearTimeout(voicePreview.current.timer);
+      voicePreview.current.timer = null;
+    }
     speaking.current = true;
     const pendingCommandId = pending.current ?? retry.current?.commandId;
     const onset = computer.triggerBargeIn?.(id, "vad_speech_onset", undefined, {
@@ -462,6 +543,15 @@ export function useLiveTask({
   }
 
   function continueVoice(listening: boolean) {
+    if (!listening) {
+      voicePreview.current.pending = "";
+      voicePreview.current.sent = "";
+      voicePreview.current.attempts = 0;
+      if (voicePreview.current.timer) {
+        clearTimeout(voicePreview.current.timer);
+        voicePreview.current.timer = null;
+      }
+    }
     if (listening && ready && standard && open === null && !inbox.current.length && !error) {
       setOpen(false);
     }
@@ -563,7 +653,7 @@ export function useLiveTask({
     }
     const create = (exec: ExecutorInfo) => {
       const prefs = api.ui.getState().prefs.composer;
-      const { model, effort, fast } = resolvePreferredModelConfig({ prefs, exec, workspaceId });
+      const { model, effort, serviceTier, fast } = resolvePreferredModelConfig({ prefs, exec, workspaceId });
       const permissionMode = resolvePermission({
         prefs: permissionPrefs,
         surface: "workbench",
@@ -576,6 +666,7 @@ export function useLiveTask({
           executor: exec.id,
           model: exec.capabilities.modelCatalog ? null : model,
           effort,
+          serviceTier,
           fast,
           permissionMode,
           text: "",
@@ -724,6 +815,9 @@ export function useLiveTask({
                 align="end"
                 modelId={agent ? agent.model : (template?.model ?? null)}
                 effort={agent ? agent.effort : (template?.effort ?? null)}
+                {...(agent || template?.serviceTier !== undefined
+                  ? { serviceTier: agent ? agent.serviceTier : (template?.serviceTier ?? null) }
+                  : {})}
                 fast={Boolean(agent ? agent.fast : template?.fast)}
                 onPick={pickModel}
               />
@@ -907,6 +1001,7 @@ export function useLiveTask({
     awaitingVoiceAgent,
     voiceBacklogFull,
     continueVoice,
+    previewVoice,
     openTask,
     progressLabel,
     agentId: bound,

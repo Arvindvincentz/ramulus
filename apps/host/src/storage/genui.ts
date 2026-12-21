@@ -130,7 +130,6 @@ export interface GenuiAssetInfo {
 const MAX_GENUI_PER_OWNER = 200;
 const MAX_GENUI_ASSETS_PER_SURFACE = 16;
 const MAX_GENUI_IMAGE_ASSET_BYTES = 10 * 1024 * 1024;
-const MAX_GENUI_MEDIA_ASSET_BYTES = 25 * 1024 * 1024;
 const GENUI_ASSET_PREFIX = "genui-asset:";
 const GENUI_ASSET_KEY_RE = /^([a-f0-9]{64})\.([a-z0-9]{2,6})$/;
 const GENUI_ASSET_ATTR_RE =
@@ -143,7 +142,10 @@ const GENUI_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".av
 const GENUI_VIDEO_EXTS = new Set([".mp4", ".m4v", ".webm", ".mov", ".ogv"]);
 const GENUI_AUDIO_EXTS = new Set([".mp3", ".wav", ".ogg", ".opus", ".m4a", ".aac", ".flac", ".weba"]);
 
-const GENUI_ASSET_EXT_SPEC: Record<string, { mime: string; maxBytes: number }> = {
+// Images keep a bounded archive size because the inline image bridge materializes a data URL.
+// Video/audio assets are content-addressed and streamed by range, so they intentionally have
+// no arbitrary low archival ceiling. Playback and relay policies still protect transport paths.
+const GENUI_ASSET_EXT_SPEC: Record<string, { mime: string; maxBytes?: number }> = {
   ".png": { mime: "image/png", maxBytes: MAX_GENUI_IMAGE_ASSET_BYTES },
   ".jpg": { mime: "image/jpeg", maxBytes: MAX_GENUI_IMAGE_ASSET_BYTES },
   ".jpeg": { mime: "image/jpeg", maxBytes: MAX_GENUI_IMAGE_ASSET_BYTES },
@@ -153,19 +155,19 @@ const GENUI_ASSET_EXT_SPEC: Record<string, { mime: string; maxBytes: number }> =
   ".bmp": { mime: "image/bmp", maxBytes: MAX_GENUI_IMAGE_ASSET_BYTES },
   ".ico": { mime: "image/x-icon", maxBytes: MAX_GENUI_IMAGE_ASSET_BYTES },
   ".svg": { mime: "image/svg+xml", maxBytes: MAX_GENUI_IMAGE_ASSET_BYTES },
-  ".mp4": { mime: "video/mp4", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".m4v": { mime: "video/mp4", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".webm": { mime: "video/webm", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".mov": { mime: "video/quicktime", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".ogv": { mime: "video/ogg", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".mp3": { mime: "audio/mpeg", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".wav": { mime: "audio/wav", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".ogg": { mime: "audio/ogg", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".opus": { mime: "audio/ogg", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".m4a": { mime: "audio/mp4", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".aac": { mime: "audio/aac", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".flac": { mime: "audio/flac", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
-  ".weba": { mime: "audio/webm", maxBytes: MAX_GENUI_MEDIA_ASSET_BYTES },
+  ".mp4": { mime: "video/mp4" },
+  ".m4v": { mime: "video/mp4" },
+  ".webm": { mime: "video/webm" },
+  ".mov": { mime: "video/quicktime" },
+  ".ogv": { mime: "video/ogg" },
+  ".mp3": { mime: "audio/mpeg" },
+  ".wav": { mime: "audio/wav" },
+  ".ogg": { mime: "audio/ogg" },
+  ".opus": { mime: "audio/ogg" },
+  ".m4a": { mime: "audio/mp4" },
+  ".aac": { mime: "audio/aac" },
+  ".flac": { mime: "audio/flac" },
+  ".weba": { mime: "audio/webm" },
 };
 
 export function isAllowedGenuiAssetExt(filePath: string): boolean {
@@ -269,7 +271,7 @@ export class GenuiStore {
       try {
         realPath = realpathSync(resolved);
         const st = statSync(realPath);
-        if (!st.isFile() || st.size <= 0 || st.size > spec.maxBytes) {
+        if (!st.isFile() || st.size <= 0 || (spec.maxBytes !== undefined && st.size > spec.maxBytes)) {
           unarchivedRefs.add(rawVal);
           return null;
         }
@@ -287,7 +289,10 @@ export class GenuiStore {
       let bytes: Buffer;
       try {
         bytes = readFileSync(realPath);
-        if (bytes.byteLength === 0 || bytes.byteLength > effectiveSpec.maxBytes) {
+        if (
+          bytes.byteLength === 0 ||
+          (effectiveSpec.maxBytes !== undefined && bytes.byteLength > effectiveSpec.maxBytes)
+        ) {
           unarchivedRefs.add(rawVal);
           return null;
         }

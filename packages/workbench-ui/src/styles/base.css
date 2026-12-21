@@ -330,6 +330,8 @@
   --glass-blur-sheet: blur(24px) saturate(1.28);
   --glass-veil-blur: none;
   --glass-tip-blur: blur(14px) saturate(1.24);
+  --glass-live-blur: blur(22px) saturate(1.45);
+  --glass-whisper-blur: blur(12px);
   --glass-rim: var(--glass-light);
   --glass-rim-bottom: transparent;
   --glass-edge-glow: transparent;
@@ -553,6 +555,8 @@
   --glass-blur: none !important;
   --glass-blur-sheet: none !important;
   --glass-tip-blur: none !important;
+  --glass-live-blur: none !important;
+  --glass-whisper-blur: none !important;
   --glass-pop: var(--raised) !important;
   --glass-sheet: var(--sidebar) !important;
   --glass-dialog: var(--raised) !important;
@@ -798,6 +802,8 @@
   --glass-blur-sheet: none;
   --glass-veil-blur: none;
   --glass-tip-blur: none;
+  --glass-live-blur: none;
+  --glass-whisper-blur: none;
   --glass-chrome: var(--sidebar);
   --glass-sheet: var(--sidebar);
   --glass-pop: var(--raised);
@@ -847,6 +853,8 @@
   --glass-blur-sheet: none !important;
   --glass-veil-blur: none !important;
   --glass-tip-blur: none !important;
+  --glass-live-blur: none !important;
+  --glass-whisper-blur: none !important;
   --glass-chrome: var(--sidebar) !important;
   --glass-sheet: var(--sidebar) !important;
   --glass-pop: var(--raised) !important;
@@ -885,6 +893,8 @@
     --glass-blur-sheet: none !important;
     --glass-veil-blur: none !important;
     --glass-tip-blur: none !important;
+    --glass-live-blur: none !important;
+    --glass-whisper-blur: none !important;
     --glass-chrome: var(--sidebar) !important;
     --glass-sheet: var(--sidebar) !important;
     --glass-pop: var(--raised) !important;
@@ -979,6 +989,8 @@ html[data-tier="mobile"] {
   --glass-blur: none;
   --glass-blur-sheet: none;
   --glass-tip-blur: none;
+  --glass-live-blur: none;
+  --glass-whisper-blur: none;
   --glass-sheet: var(--sidebar);
   --glass-pop: var(--raised);
   --glass-dialog: var(--raised);
@@ -1256,6 +1268,7 @@ html[data-backdrop-active="true"][data-tier="mobile"]:not([data-backdrop="custom
   inset: calc(-1 * var(--photo-bleed));
   z-index: 0;
   pointer-events: none;
+  contain: layout style;
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -6824,6 +6837,8 @@ fieldset {
   --glass-blur-sheet: none !important;
   --glass-veil-blur: none !important;
   --glass-tip-blur: none !important;
+  --glass-live-blur: none !important;
+  --glass-whisper-blur: none !important;
 }
 :root[data-theme-transition="radial"] *,
 :root[data-theme-transition="radial"] *::before,

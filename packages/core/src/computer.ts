@@ -1534,6 +1534,36 @@ export type ComputerSettings = z.infer<typeof ComputerSettings>;
 
 export const DEFAULT_COMPUTER_SETTINGS: ComputerSettings = ComputerSettings.parse({});
 
+/** Native Computer capabilities exposed by Host status and persisted client snapshots. */
+export const ComputerMediaCapabilities = z.object({
+  rustWebrtc: z.boolean().optional(),
+  hevcWebrtc: z.boolean().optional(),
+  opusAudio: z.boolean().optional(),
+  directWs: z.boolean().optional(),
+  browserMedia: z.boolean().optional(),
+  inputFastPath: z.boolean().optional(),
+  relayMux: z.boolean().optional(),
+});
+export type ComputerMediaCapabilities = z.infer<typeof ComputerMediaCapabilities>;
+
+export const ComputerCapabilities = z.object({
+  targetedRecording: z.boolean().optional(),
+  studioRecording: z.boolean().optional(),
+  studioApplicationAudio: z.boolean().optional(),
+  studioCursorEvents: z.boolean().optional(),
+  protectedRecording: z.boolean().optional(),
+  pointerShape: z.boolean(),
+  backgroundInput: z.boolean(),
+  blackoutZones: z.boolean().optional(),
+  liveAnnotations: z.boolean().optional(),
+  globalKillSwitch: z.boolean().optional(),
+  aiVisionTap: z.boolean().optional(),
+  scopedVisionFrames: z.boolean().optional(),
+  axPruneV2: z.boolean().optional(),
+  media: ComputerMediaCapabilities.optional(),
+});
+export type ComputerCapabilities = z.infer<typeof ComputerCapabilities>;
+
 // ── E. Audit Events, Stream Packet Framing & Routes ────────────────────────────
 
 export const ComputerAuditEvent = z.object({

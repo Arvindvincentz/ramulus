@@ -39,6 +39,30 @@ it("requests only the first playback part before a seek and pins the file versio
   expect(String(fetch.mock.calls[2]?.[0])).toContain("path=video%20%26%201.mov&allowLarge=1&part=25&etag=v%2F1");
 });
 
+it("opens segmented playback for an archived GenUI video asset", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ size: 300_000_000, duration: 123, partSeconds: 3.2, etag: "asset-v1", hasAudio: false }),
+    )
+    .mockResolvedValueOnce(
+      new Response(new Uint8Array([7, 8]), {
+        headers: { "content-type": "application/octet-stream", "content-length": "2" },
+      }),
+    );
+  const signal = new AbortController().signal;
+  const playback = await clientFor(fetch).openGenuiAssetPlayback!("gen-1", `${"a".repeat(64)}.mp4`, {
+    signal,
+    largeOnly: false,
+    allowLarge: true,
+    companionId: "comp-1",
+  });
+  expect(new Uint8Array(await playback!.readPart(0, signal))).toEqual(new Uint8Array([7, 8]));
+  expect(String(fetch.mock.calls[0]?.[0])).toContain("playback=1");
+  expect(String(fetch.mock.calls[0]?.[0])).toContain("companionId=comp-1");
+  expect(String(fetch.mock.calls[1]?.[0])).toContain("part=0&etag=asset-v1");
+});
+
 it.each([204, 404, 405, 403, 413])("only falls back for unavailable playback (%i)", async (status) => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(new Response(null, { status }));
   const result = clientFor(fetch).openFilePlayback!("ws", "video.mov", {

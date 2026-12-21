@@ -749,6 +749,7 @@ export class SpecService {
             executor,
             model: cmd.model ?? null,
             effort: cmd.effort ?? null,
+            ...(cmd.serviceTier ? { serviceTier: cmd.serviceTier } : {}),
             permissionMode: readOnlyMode,
             scopeFence: {
               kind: "spec",
@@ -850,6 +851,7 @@ export class SpecService {
             executor,
             model: cmd.model ?? null,
             effort: cmd.effort ?? null,
+            ...(cmd.serviceTier ? { serviceTier: cmd.serviceTier } : {}),
             permissionMode: cmd.permissionMode ?? "ask",
             scopeFence: {
               kind: "spec",

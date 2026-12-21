@@ -8,8 +8,12 @@ import "../workbench/new-agent-orchestration.css";
 import "../styles/pages.css";
 import { newCommandId } from "@ramulus/client";
 import {
+  type CompanionInstanceConfig,
+  type CompanionSummary,
   type ComposioStatus,
   type ExecutorId,
+  type HostCompanionDefaults,
+  isCompanionLibraryEntryEnabled,
   type LibraryEntry,
   type LibraryExecutor,
   type LibraryKind,
@@ -20,6 +24,9 @@ import {
   type SkillUpdateReport,
 } from "@ramulus/core";
 import { type ChangeEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
+import { openCompanionViewTab } from "../companion/keys.ts";
+import { useCompanionsDirectory } from "../companion/use-companion.ts";
 import { useEnsureDeferredSnapshot, useHostStore, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { ExecLogo, Icon, type IconName } from "../icons.tsx";
@@ -115,6 +122,7 @@ export function LibraryBody() {
   useEnsureDeferredSnapshot(true);
   const api = useShell();
   const t = useT();
+  const { allCompanions } = useCompanionsDirectory();
   const current = useLibrarySection();
   const counts = useLibrarySectionCounts();
   return (
@@ -125,8 +133,8 @@ export function LibraryBody() {
           <Section key={group.id} title={t(group.label)}>
             {items.map((section) => {
               const detail = counts[section.id];
-              const count = detail ? detail.total : null;
-              const tip = formatSectionCountTip(detail, t);
+              const count = section.id === "companions" ? allCompanions.length : detail ? detail.total : null;
+              const tip = section.id === "companions" ? undefined : formatSectionCountTip(detail, t);
               return (
                 <StaticRow
                   key={section.id}
@@ -218,7 +226,11 @@ function LibraryMobileToolbar({ counts }: { counts: LibrarySectionCounts }) {
   };
   const strip = useActiveStrip(current.id);
   const hideScope =
-    current.id === "market" || current.id === "connectors" || current.id === "suites" || current.id === "plugins";
+    current.id === "market" ||
+    current.id === "connectors" ||
+    current.id === "companions" ||
+    current.id === "suites" ||
+    current.id === "plugins";
   const trailing = hideScope ? null : (
     <button
       type="button"
@@ -2446,6 +2458,143 @@ const ResourcePage = memo(function ResourcePage({
   );
 });
 
+function CompanionDirectoryCard({
+  companion,
+  hostName,
+  library,
+  defaults,
+  config,
+  onOpen,
+}: {
+  companion: CompanionSummary;
+  hostName: string;
+  library: readonly LibraryEntry[];
+  defaults: HostCompanionDefaults | null;
+  config: CompanionInstanceConfig | null | undefined;
+  onOpen: () => void;
+}) {
+  const t = useT();
+  const available = useMemo(
+    () =>
+      library.filter(
+        (entry) =>
+          !entry.disabled && !entry.offHere && (entry.resource.kind === "skill" || entry.resource.kind === "mcp"),
+      ),
+    [library],
+  );
+  const ownBindings = config?.libraryBindings ?? [];
+  const sharedBindings = defaults?.libraryBindings ?? [];
+  const enabled = available.filter((entry) =>
+    isCompanionLibraryEntryEnabled(sharedBindings, ownBindings, entry.id),
+  ).length;
+
+  return (
+    <article className="lib-companion-card" data-companion-id={companion.companionId}>
+      <button type="button" className="lib-companion-card-main" onClick={onOpen}>
+        <span className="lib-companion-avatar">
+          <CompanionAvatar appearance={companion.appearance} companionId={companion.companionId} size={54} />
+        </span>
+        <span className="lib-companion-card-copy">
+          <span className="lib-companion-card-name-row">
+            <strong>{companion.name}</strong>
+            {companion.isPrimary ? <span className="tag">{t("companion.primary.badge")}</span> : null}
+          </span>
+          <span className="lib-companion-card-host">
+            <Icon name="work" cls="xs" />
+            <span>{hostName}</span>
+          </span>
+          <span className="lib-companion-card-meta">
+            <Icon name="link" cls="xs" />
+            <span>
+              {enabled} / {available.length} {t("companion.view.capabilities")}
+            </span>
+          </span>
+        </span>
+        <Icon name="chev" cls="sm" />
+      </button>
+      <button type="button" className="btn sm ghost lib-companion-card-action" onClick={onOpen}>
+        <Icon name="sliders" cls="xs" />
+        <span>{t("companion.view.capabilities")}</span>
+      </button>
+    </article>
+  );
+}
+
+function CompanionDirectoryPage() {
+  const api = useShell();
+  const t = useT();
+  const { allCompanions, hostSources, hostDefaults } = useCompanionsDirectory();
+  const library = useHostTree((state) => state.library);
+  const companionConfigs = useHostTree((state) => state.companionConfigs ?? {});
+
+  const hostNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const source of hostSources) {
+      const id = source.host?.id ?? source.key;
+      names.set(id, source.alias ?? source.name ?? source.host?.name ?? source.key);
+    }
+    return names;
+  }, [hostSources]);
+
+  const openCompanion = useCallback(
+    (companionId: string) => {
+      openCompanionViewTab(api, "capabilities", { companionId });
+    },
+    [api],
+  );
+  const openLibrary = useCallback(() => {
+    api.go("library");
+    api.ui.getState().set((state) => ({
+      filter: { ...state.filter, "library:sec": "companions" },
+    }));
+  }, [api]);
+
+  return (
+    <section className="doc library-page lib-companions-page" data-library-section="companions">
+      <div className="head-row">
+        <div className="lib-head-title-group">
+          <h1>{t("library.section.companions")}</h1>
+        </div>
+      </div>
+      <p className="lead">{t("library.lead.companions")}</p>
+
+      <nav className="lib-companions-path" aria-label={t("library.section.companions")}>
+        <button type="button" className="lib-companions-path-step lib-companions-path-link" onClick={openLibrary}>
+          <Icon name="folder" cls="xs" />
+          <span>{t("rail.library")}</span>
+        </button>
+        <Icon name="chev" cls="xs" />
+        <span className="lib-companions-path-step is-current">
+          <Icon name="companion" cls="xs" />
+          <span>{t("library.section.companions")}</span>
+        </span>
+      </nav>
+
+      {allCompanions.length === 0 ? (
+        <div className="lib-companions-empty">
+          <Icon name="companion" cls="lg" />
+          <strong>{t("companion.empty.title")}</strong>
+          <span>{t("companion.create.title")}</span>
+        </div>
+      ) : (
+        <div className="lib-companions-list">
+          {allCompanions.map((companion) => (
+            <CompanionDirectoryCard
+              key={`${companion.hostId}:${companion.companionId}`}
+              companion={companion}
+              hostName={hostNames.get(companion.hostId) ?? t("companion.host.local")}
+              library={library}
+              defaults={hostDefaults}
+              config={companionConfigs[companion.companionId]}
+              onOpen={() => openCompanion(companion.companionId)}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function LibraryPage() {
   useEnsureDeferredSnapshot(true);
   const api = useShell();
@@ -2647,6 +2796,9 @@ export function LibraryPage() {
                   />
                 </section>
               );
+            }
+            if (key === "companions") {
+              return <CompanionDirectoryPage />;
             }
             if (key === "market") {
               return <MarketView nativeStatus={nativeSummary} onAfterInstall={refreshNativeStatus} />;
