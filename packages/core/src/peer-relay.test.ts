@@ -3,6 +3,7 @@ import {
   type PeerRelayAdmissionBinding,
   PeerRelayAdmissionTable,
   PeerRelayDescriptor,
+  PeerRelayPacketForwarder,
   peerRelayDescriptorPayload,
 } from "./peer-relay.ts";
 
@@ -80,5 +81,22 @@ describe("Peer Relay descriptor contract", () => {
         2_001,
       ),
     ).toBeNull();
+  });
+
+  it("forwards ordered opaque packets in both directions without inspecting payloads", () => {
+    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43) });
+    const forwarder = new PeerRelayPacketForwarder();
+    const sourcePackets: Array<{ payload: Uint8Array<ArrayBuffer> }> = [];
+    const targetPackets: Array<{ payload: Uint8Array<ArrayBuffer> }> = [];
+    expect(forwarder.open("flow-1", descriptor, 1_000)).toBe(true);
+    expect(forwarder.attach("flow-1", "source", (packet) => sourcePackets.push(packet))).toBe(true);
+    expect(forwarder.attach("flow-1", "target", (packet) => targetPackets.push(packet))).toBe(true);
+
+    const payload = new Uint8Array([0xff, 0x00, 0x7f]) as Uint8Array<ArrayBuffer>;
+    expect(forwarder.forward("flow-1", "source", { version: 1, flowId: "flow-1", sequence: 0, payload })).toBe(true);
+    expect(forwarder.forward("flow-1", "source", { version: 1, flowId: "flow-1", sequence: 2, payload })).toBe(false);
+    expect(forwarder.forward("flow-1", "target", { version: 1, flowId: "flow-1", sequence: 0, payload })).toBe(true);
+    expect(targetPackets[0]?.payload).toBe(payload);
+    expect(sourcePackets[0]?.payload).toBe(payload);
   });
 });

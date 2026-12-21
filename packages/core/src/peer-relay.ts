@@ -3,6 +3,7 @@ import { AccessSecret } from "./host-access.ts";
 import { Id } from "./model.ts";
 
 const Key = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+type RelayId = z.infer<typeof Id>;
 
 export const PeerRelayTransport = z.enum(["udp", "quic", "webrtc", "webtransport"]);
 export type PeerRelayTransport = z.infer<typeof PeerRelayTransport>;
@@ -102,5 +103,68 @@ export class PeerRelayAdmissionTable {
     for (const [bindingToken, entry] of this.entries) {
       if (entry.consumed || entry.descriptor.expiresAt <= now) this.entries.delete(bindingToken);
     }
+  }
+}
+
+export type PeerRelayEndpoint = "source" | "target";
+
+export interface PeerRelayPacket {
+  version: 1;
+  flowId: RelayId;
+  sequence: number;
+  payload: Uint8Array<ArrayBuffer>;
+}
+
+export type PeerRelayPacketSink = (packet: PeerRelayPacket) => void;
+
+interface PeerRelayFlow {
+  descriptor: PeerRelayDescriptor;
+  sourceSink: PeerRelayPacketSink | null;
+  targetSink: PeerRelayPacketSink | null;
+  nextSourceSequence: number;
+  nextTargetSequence: number;
+}
+
+/** Ordered opaque packet forwarding fixture for future UDP/QUIC/WebTransport relays. */
+export class PeerRelayPacketForwarder {
+  private readonly flows = new Map<string, PeerRelayFlow>();
+
+  open(flowId: RelayId, descriptor: PeerRelayDescriptor, now = Date.now()): boolean {
+    if (descriptor.expiresAt <= now || this.flows.has(flowId)) return false;
+    this.flows.set(flowId, {
+      descriptor,
+      sourceSink: null,
+      targetSink: null,
+      nextSourceSequence: 0,
+      nextTargetSequence: 0,
+    });
+    return true;
+  }
+
+  attach(flowId: RelayId, endpoint: PeerRelayEndpoint, sink: PeerRelayPacketSink): boolean {
+    const flow = this.flows.get(flowId);
+    if (!flow) return false;
+    if (endpoint === "source") flow.sourceSink = sink;
+    else flow.targetSink = sink;
+    return true;
+  }
+
+  forward(flowId: RelayId, endpoint: PeerRelayEndpoint, packet: PeerRelayPacket): boolean {
+    const flow = this.flows.get(flowId);
+    if (!flow || packet.version !== 1 || packet.flowId !== flowId || !Number.isSafeInteger(packet.sequence)) {
+      return false;
+    }
+    const expected = endpoint === "source" ? flow.nextSourceSequence : flow.nextTargetSequence;
+    if (packet.sequence !== expected) return false;
+    const sink = endpoint === "source" ? flow.targetSink : flow.sourceSink;
+    if (!sink) return false;
+    if (endpoint === "source") flow.nextSourceSequence++;
+    else flow.nextTargetSequence++;
+    sink(packet);
+    return true;
+  }
+
+  close(flowId: RelayId): void {
+    this.flows.delete(flowId);
   }
 }
