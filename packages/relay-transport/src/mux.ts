@@ -1,19 +1,47 @@
 import type { MessageStream, StreamCloseEvent, StreamMessageEvent } from "@libp2p/interface";
+import { DeliveryRate, DuplexPacer, decodeCredit, encodeCredit } from "./delivery-rate.ts";
+import { type DownloadConsumer, LegacyDownloadCredits } from "./legacy-download.ts";
+import { UploadPacer } from "./upload-pacer.ts";
 
 // 58 KiB payload + 9B mux header + 18B Noise overhead (2B len + 16B ChaCha20-Poly1305 tag)
 // = 59,419 B, safely fitting inside one Noise record (max 65,537 B) and one Relay WS frame (65,542 B).
 const MUX_HEADER_BYTES = 9;
 const MAX_MUX_PAYLOAD_BYTES = 58 * 1024;
 const BULK_CONCURRENT_SLICE_BYTES = 24 * 1024;
+const UPLOAD_CONCURRENT_SLICE_BYTES = 48 * 1024;
 const INLINE_MAX_BODY_BYTES = 54 * 1024;
 const BODY_WINDOW_BYTES = 512 * 1024;
 const CREDIT_THRESHOLD_BYTES = 128 * 1024;
+// One negotiated download per session may grow beyond the legacy 1 MiB cap.
+const DOWNLOAD_WINDOW_BYTES = 2 * 1024 * 1024;
+// A smaller credit batch lets concurrent transfers share one flight.
+// Both peers must agree before a sender may use a smaller window.
+const SMALL_CREDIT_BYTES = 32 * 1024;
+const MIN_TRANSFER_SHARE = SMALL_CREDIT_BYTES + MAX_MUX_PAYLOAD_BYTES;
+function isUpload(method: string, path: string, headers: Headers) {
+  if (method !== "POST" && method !== "PUT" && method !== "PATCH") return false;
+  if (path.includes("/stream-duplex") || headers.get("x-ramulus-duplex") === "1") return false;
+  const mime = headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mime === "multipart/form-data" || mime === "application/octet-stream") return true;
+  // Older SDKs also submit attachments as JSON with base64-encoded bytes.
+  return /^\/api\/(?:workspaces|companions)\/[^/]+\/attachments(?:\?|$)/.test(path);
+}
+function isDownload(method: string, path: string) {
+  if (method !== "GET") return false;
+  const pathname = path.split("?", 1)[0] ?? "";
+  return /^\/api\/(?:workspaces\/[^/]+\/file-preview|attachments\/[^/]+)$/.test(pathname);
+}
 const MAX_REQUEST_BYTES = 72 * 1024 * 1024;
 const MAX_CONCURRENT_STREAMS = 128;
 const DEFAULT_IO_TIMEOUT_MS = 45_000;
 const INLINE_PEEK_DELAY_MS = 2;
 const INTERACTIVE_FRAME_BYTES = 4 * 1024;
 const MAX_INTERACTIVE_BURST = 8;
+// DERP keeps a small bufio writer per connection so several control and
+// interactive records share one TLS/WebSocket write.  Do the same before the
+// Noise carrier is asked to encrypt a record.  Keeping this below the 16 KiB
+// writer used by DERP also bounds the extra latency introduced by coalescing.
+const NOISE_WRITE_BATCH_BYTES = 16 * 1024;
 
 type MuxPriorityTier = 0 | 1 | 2 | 3;
 
@@ -371,14 +399,229 @@ function createStreamActivityTimer(timeoutMs: number, onTimeout: () => void): Ac
   };
 }
 
+/** Estimate how many bytes the receiver can consume in one feedback
+ * interval. Use a train of credits rather than a single short burst.
+ * No additional probes, no growth until the receiver consumes data. */
+class TransferWindow {
+  private feedbackMs: number | undefined;
+  private readonly samples: { at: number; credit: number }[] = [];
+  private readonly estimates: number[] = [];
+  private target = BODY_WINDOW_BYTES;
+  private remaining = 0;
+  private legacyUploadUntil = 0;
+  private compressed = false;
+
+  constructor(initialFeedbackMs?: number) {
+    this.feedbackMs = initialFeedbackMs;
+  }
+
+  legacyUpload() {
+    const now = performance.now();
+    if (now >= this.legacyUploadUntil) this.compressed = false;
+    this.legacyUploadUntil = now + 1000;
+  }
+
+  acknowledge(
+    bytes: number,
+    current: number,
+    utilized: boolean,
+    streams: number,
+    firstSentAt: number | undefined,
+    pacer: UploadPacer | undefined,
+  ) {
+    const now = performance.now();
+    if (utilized) this.remaining = current;
+    // Use the sender timestamp of the stream that actually returned a
+    // grant. An earlier unread response may have been idle for seconds.
+    if (firstSentAt !== undefined)
+      this.feedbackMs = Math.min(this.feedbackMs ?? Infinity, Math.max(1, now - firstSentAt));
+    this.samples.push({ at: now, credit: bytes });
+    if (this.samples.length <= 2) return current;
+    const previous = this.samples.shift();
+    const prior = this.samples[0];
+    if (previous && prior) {
+      // A cold upload's first grant may sit behind siblings on the same
+      // socket. Do not size future flights for that initial backlog.
+      const feedback = Math.min(this.feedbackMs ?? 1, (pacer?.idleRtt ?? Infinity) * 1.25);
+      const span = Math.max(1, now - previous.at);
+      // A legacy client may return a whole train of download grants
+      // behind a large upload. Do not multiply a queued RTT by that burst.
+      if (now < this.legacyUploadUntil && feedback > 250) {
+        if (span <= 10) this.compressed = true;
+        if (this.compressed) return Math.min(current, 320 * 1024);
+      }
+      const estimate = Math.ceil(((prior.credit + bytes) * feedback) / span) + MAX_MUX_PAYLOAD_BYTES;
+      if (this.estimates.length === 8) this.estimates.shift();
+      this.estimates.push(estimate);
+      const ceiling = DOWNLOAD_WINDOW_BYTES + Math.min(3, streams - 1) * BODY_WINDOW_BYTES * 2;
+      // Grants from different consumers can arrive together when the last
+      // slices line up. An isolated burst is not the session's steady rate.
+      const ordered = streams > 1 ? [...this.estimates].sort((a, b) => a - b) : undefined;
+      const rate = ordered?.[Math.floor(ordered.length / 2)] ?? Math.max(...this.estimates);
+      this.target = Math.max(2 * CREDIT_THRESHOLD_BYTES, Math.min(ceiling, rate));
+      // A cold group with a legacy Host can fit just one grant per
+      // upload. Three promptly returned grants can already establish a
+      // fast uplink before we run out of the first flight.
+      if (
+        pacer &&
+        streams > 1 &&
+        this.estimates.length === 1 &&
+        span <= Math.min(12, feedback / 8) &&
+        rate > current * 4
+      ) {
+        this.remaining = 0;
+        return Math.min(this.target, current * Math.min(8, streams * 2), Math.floor(rate * 0.75));
+      }
+    }
+    // A shared cold start should not cost one extra RTT per competing
+    // download. Grow faster only when consecutive rate estimates agree.
+    if (streams > 1 && this.remaining && this.estimates.length >= 2) {
+      const confirmed = Math.min(this.estimates.at(-1) ?? 0, this.estimates.at(-2) ?? 0);
+      if (confirmed > 2 * current) {
+        this.remaining = 0;
+        return Math.min(this.target, current * Math.min(8, 2 * streams), Math.floor(confirmed * 0.75));
+      }
+    }
+    const increment = Math.min(this.remaining, bytes, CREDIT_THRESHOLD_BYTES);
+    this.remaining -= increment;
+    return Math.min(this.target, current + increment);
+  }
+}
+
+/** Divide a connection's feedback window among bodies that have actually
+ * started sending. Each stream has its own credit balance and enough room
+ * to earn a grant even when every other consumer has stopped reading. */
+class TransferGroup {
+  readonly pacer: UploadPacer | undefined;
+  private paired = new DuplexPacer();
+  private overlap = false;
+  private opening = true;
+  private readonly openingDownloads: (() => number) | undefined;
+  private readonly received: DeliveryRate;
+  private reference = Infinity;
+  private referenceUntil = 0;
+  legacyUpload() {
+    if (this.active) this.estimator.legacyUpload();
+  }
+  setReference(ms: unknown) {
+    if (typeof ms === "number" && Number.isInteger(ms) && ms > 0 && ms <= 1000) {
+      this.reference = ms;
+      this.referenceUntil = performance.now() + 60_000;
+    }
+  }
+  wait(bytes: number, signal: AbortSignal) {
+    return this.paired.active ? this.paired.wait(bytes, signal) : this.pacer?.wait(bytes, signal);
+  }
+  constructor(received: DeliveryRate, options: { pacer?: UploadPacer | undefined; openingDownloads?: () => number }) {
+    this.received = received;
+    this.openingDownloads = options.openingDownloads;
+    this.pacer = options.pacer;
+  }
+  get active() {
+    return this.members.size > 0;
+  }
+  private readonly members = new Set<StreamCreditGate>();
+  private estimator = new TransferWindow();
+  private budget = BODY_WINDOW_BYTES;
+  private warmUntil = 0;
+
+  initialWindow() {
+    return this.members.size || performance.now() >= this.warmUntil ? BODY_WINDOW_BYTES : this.budget;
+  }
+  join(gate: StreamCreditGate) {
+    if (this.members.has(gate)) return;
+    if (!this.members.size) {
+      this.estimator = new TransferWindow();
+      this.paired = new DuplexPacer();
+      this.overlap = false;
+      this.opening = true;
+      this.pacer?.start();
+      this.budget = this.initialWindow();
+    }
+    this.members.add(gate);
+    this.distribute();
+  }
+  private distribute() {
+    // Pending GETs can start producing at different times. Reserve their
+    // shares only until the first grant. A stalled handler cannot keep
+    // reducing the active producers' windows.
+    const streams =
+      this.opening && this.openingDownloads ? Math.max(this.members.size, this.openingDownloads()) : this.members.size;
+    const share = Math.floor(this.budget / streams);
+    // Exactly one negotiated stream can accept more than 1 MiB. Give
+    // it capacity that is above the other streams' receive limits.
+    const extra = this.budget - (streams - 1) * BODY_WINDOW_BYTES * 2;
+    for (const member of this.members) member.resize(Math.max(share, extra));
+  }
+  acknowledge(
+    bytes: number,
+    utilized: boolean,
+    firstSentAt: number | undefined,
+    deliveryRate?: number,
+    mark?: TransferMark,
+  ) {
+    const reference = this.pacer?.idleRtt ?? (performance.now() < this.referenceUntil ? this.reference : Infinity);
+    if (this.overlap && deliveryRate === undefined) {
+      // The first grant of each stream may have been used by the
+      // duplex controller. Seed the ordinary estimator from this record
+      // instead of treating the missing first sample as a 1 ms RTT.
+      const seed = Math.min(reference * 1.2, mark ? Math.max(1, performance.now() - mark.at) : Infinity);
+      this.estimator = new TransferWindow(Number.isFinite(seed) ? seed : undefined);
+    }
+    this.overlap = deliveryRate !== undefined;
+    const next =
+      deliveryRate !== undefined
+        ? this.paired.feedback(deliveryRate, mark, reference, this.received.rate)
+        : this.estimator.acknowledge(bytes, this.budget, utilized, this.members.size, firstSentAt, this.pacer);
+    const opening = this.opening;
+    this.opening = false;
+    if (!opening && next === this.budget) return;
+    this.budget = next;
+    this.distribute();
+  }
+  leave(gate: StreamCreditGate, completed: boolean) {
+    if (!this.members.delete(gate)) return;
+    if (this.members.size) this.distribute();
+    else {
+      this.budget = Math.min(BODY_WINDOW_BYTES, Math.max(320 * 1024, this.budget));
+      this.warmUntil = completed ? performance.now() + 30_000 : 0;
+    }
+  }
+}
+
+type TransferMark = { offset: number; at: number; bytes: number };
+
 class StreamCreditGate {
   private inFlight = 0;
   private closedError: Error | null = null;
   private waiters: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
-  private readonly windowBytes: number;
+  private windowBytes: number;
+  private readonly maxWindowBytes: number;
 
-  constructor(windowBytes = BODY_WINDOW_BYTES) {
-    this.windowBytes = Math.max(1024, Math.min(BODY_WINDOW_BYTES, windowBytes));
+  /** Undefined before sending, null once the first grant has arrived. */
+  private firstSentAt: number | null | undefined;
+  private group: TransferGroup | undefined;
+  // One timestamp per 32 KiB at most, bounded by this stream’s receive ceiling.
+  private marks: TransferMark[] | undefined;
+  private minShare = CREDIT_THRESHOLD_BYTES + MAX_MUX_PAYLOAD_BYTES;
+  private assignedShare: number | undefined;
+
+  constructor(windowBytes = BODY_WINDOW_BYTES, maxWindowBytes = windowBytes, group?: TransferGroup) {
+    this.group = group;
+    this.windowBytes = Math.max(1024, Math.min(maxWindowBytes, windowBytes));
+    this.maxWindowBytes = Math.max(this.windowBytes, maxWindowBytes);
+  }
+
+  allowSmallCredits() {
+    if (this.minShare === MIN_TRANSFER_SHARE) return;
+    this.minShare = MIN_TRANSFER_SHARE;
+    // An upload negotiates its threshold after joining. Even when the
+    // group's estimate stays flat, release the old floor on this stream.
+    if (this.assignedShare !== undefined) this.resize(this.assignedShare);
+  }
+
+  get currentWindowBytes(): number {
+    return this.windowBytes;
   }
 
   get bytesInFlight(): number {
@@ -386,29 +629,106 @@ class StreamCreditGate {
   }
 
   addInFlight(bytes: number): void {
+    if (this.group && this.firstSentAt === undefined) this.firstSentAt = performance.now();
     this.inFlight += bytes;
+    if (this.group) {
+      this.marks ??= [];
+      if (this.inFlight - (this.marks.at(-1)?.offset ?? 0) >= SMALL_CREDIT_BYTES)
+        this.marks.push({ offset: this.inFlight, at: performance.now(), bytes });
+    }
   }
 
-  grantCredit(credit: number): void {
-    if (credit <= 0 || credit > this.inFlight) {
-      throw new Error("Invalid Relay HTTP flow credit");
-    }
-    this.inFlight -= credit;
+  resize(share: number) {
+    this.assignedShare = share;
+    const prior = this.windowBytes;
+    this.windowBytes = Math.min(Math.max(this.minShare, share), this.maxWindowBytes);
+    if (this.windowBytes > prior) this.unblock();
+  }
+
+  private unblock() {
     const ready = this.waiters.splice(0);
     for (const w of ready) w.resolve();
   }
 
-  fail(error: Error): void {
+  grantCredit(credit: number, requestSmall = false, deliveryRate?: number): void {
+    if (credit <= 0 || credit > this.inFlight) {
+      throw new Error("Invalid Relay HTTP flow credit");
+    }
+    if (requestSmall && credit >= SMALL_CREDIT_BYTES && credit < MIN_TRANSFER_SHARE) this.allowSmallCredits();
+    const wasBlocked = this.waiters.length > 0;
+    const windowWasUtilized = this.inFlight + credit >= this.windowBytes;
+    this.inFlight -= credit;
+    let last: TransferMark | undefined;
+    if (this.marks) {
+      while (this.marks[0] && this.marks[0].offset <= credit) last = this.marks.shift();
+      for (const mark of this.marks) mark.offset -= credit;
+      if (last && deliveryRate === undefined) this.group?.pacer?.grant(credit, last.at, last.bytes);
+    }
+    // The group apportions a target. Outstanding bytes and returned
+    // credits always belong to this stream alone.
+    if (this.group) {
+      this.group.acknowledge(
+        credit,
+        wasBlocked || windowWasUtilized,
+        this.firstSentAt ?? undefined,
+        deliveryRate,
+        last,
+      );
+      this.firstSentAt = null;
+    } else if ((wasBlocked || windowWasUtilized) && this.windowBytes < this.maxWindowBytes) {
+      this.windowBytes = Math.min(this.maxWindowBytes, this.windowBytes * 2);
+    }
+    this.unblock();
+  }
+
+  uploadSent() {
+    this.group?.leave(this, true);
+    this.group = undefined;
+    this.marks = undefined;
+  }
+
+  close(error: Error, completed = false): void {
     if (this.closedError) return;
     this.closedError = error;
+    this.group?.leave(this, completed);
     const list = this.waiters.splice(0);
     for (const w of list) w.reject(error);
   }
 
+  private fits(chunkBytes: number) {
+    const next = this.inFlight + chunkBytes;
+    if (next <= this.windowBytes) return true;
+    // A fractional final record can otherwise waste nearly a full
+    // record per upload every RTT. After the first grant, allow up to
+    // a third of a record above the estimate, never past the receive cap.
+    return (
+      !!this.group?.pacer &&
+      this.firstSentAt === null &&
+      this.windowBytes > this.minShare &&
+      this.windowBytes >= 2 * chunkBytes &&
+      (next - this.windowBytes) * 3 <= chunkBytes &&
+      next <= this.maxWindowBytes
+    );
+  }
+
   async waitForWindow(chunkBytes: number, signal: AbortSignal): Promise<void> {
-    while (this.inFlight + chunkBytes > this.windowBytes) {
+    if (this.closedError) throw this.closedError;
+    this.group?.join(this);
+    while (true) {
       signal.throwIfAborted();
       if (this.closedError) throw this.closedError;
+      // Only a producer with credit may reserve a slot on the shared
+      // schedule. If its share shrinks while the timer runs, wait for
+      // credit again and schedule against the current rate.
+      if (this.fits(chunkBytes)) {
+        const delay = this.group?.wait(chunkBytes, signal);
+        if (!delay) return;
+        await delay;
+        signal.throwIfAborted();
+        if (this.closedError) throw this.closedError;
+        if (this.fits(chunkBytes)) return;
+        continue;
+      }
       await new Promise<void>((resolve, reject) => {
         const onAbort = () => {
           const idx = this.waiters.indexOf(entry);
@@ -452,8 +772,16 @@ export interface RelayMuxStats {
   readonly open: boolean;
   readonly activeClientStreams: number;
   readonly activeHostStreams: number;
+  /** Largest adaptive outbound credit window currently active on a client stream. */
+  readonly activeClientWindowBytes: number;
+  /** Largest adaptive outbound credit window currently active on a Host stream. */
+  readonly activeHostWindowBytes: number;
   readonly isolatedChannelOverflows: number;
   readonly isolatedChannelResets: number;
+  /** Number of transport writes that carried more than one mux record. */
+  readonly coalescedWriteBatches: number;
+  /** Total mux records carried by coalesced transport writes. */
+  readonly coalescedWriteRecords: number;
 }
 
 class AsyncChunkQueue {
@@ -468,11 +796,16 @@ class AsyncChunkQueue {
   private readonly maxBufferBytes: number;
   private readonly creditThresholdBytes: number;
 
-  constructor(onCreditNeeded: (bytes: number) => void, onActivity: () => void, maxBufferBytes = BODY_WINDOW_BYTES * 2) {
+  constructor(
+    onCreditNeeded: (bytes: number) => void,
+    onActivity: () => void,
+    maxBufferBytes = BODY_WINDOW_BYTES * 2,
+    threshold = CREDIT_THRESHOLD_BYTES,
+  ) {
     this.onCreditNeeded = onCreditNeeded;
     this.onActivity = onActivity;
     this.maxBufferBytes = Math.max(1024, maxBufferBytes);
-    this.creditThresholdBytes = Math.min(CREDIT_THRESHOLD_BYTES, Math.max(256, Math.floor(this.maxBufferBytes / 4)));
+    this.creditThresholdBytes = Math.min(threshold, Math.max(256, Math.floor(this.maxBufferBytes / 4)));
   }
 
   pushData(chunk: Uint8Array<ArrayBuffer>, overflowError?: Error): boolean {
@@ -565,6 +898,13 @@ export interface RelayMuxOptions {
   ioTimeoutMs?: number;
   /** Per-virtual-channel receive buffer ceiling before isolating/resetting only that stream (default 1 MiB). */
   maxStreamBufferBytes?: number;
+  /** Negotiate a bounded adaptive response window for bulk WebSocket GETs.
+   * Explicit stream limits always take precedence. */
+  adaptiveDownloads?: boolean;
+  /** Pace streaming file requests using the Host's ordinary byte grants. */
+  adaptiveUploads?: boolean;
+  /** Host policy sampled once for a new upload. Unknown means ordinary credits. */
+  allowSmallUploadCredits?: () => boolean;
   onActivity?: () => void;
   /** Called when the last outgoing request completes or is cancelled. */
   onClientIdle?: () => void;
@@ -582,6 +922,7 @@ export interface PreparedEarlyMuxRequest {
 }
 
 interface PendingWrite {
+  streamId: number;
   wire: Uint8Array<ArrayBuffer>;
   tier: MuxPriorityTier;
   signal: AbortSignal | undefined;
@@ -590,7 +931,16 @@ interface PendingWrite {
 }
 
 interface ClientStreamEntry {
+  requestedAt?: number;
+  controlAt?: number;
+  waitingForAdmission?: boolean;
+  requestSmallCredits?: boolean;
+  uploadStop?: AbortController;
+  downloadConsumer?: DownloadConsumer | undefined;
   streamId: number;
+  largeDownload?: boolean;
+  sharedDownload?: boolean;
+  reportRate?: boolean;
   method: string;
   tier: MuxPriorityTier;
   controller: AbortController;
@@ -604,7 +954,13 @@ interface ClientStreamEntry {
 }
 
 interface HostStreamEntry {
+  ordinaryDownloadCredits?: boolean;
+  legacyUpload?: boolean;
+  acceptRate?: boolean;
   streamId: number;
+  largeDownload?: boolean;
+  sharedDownload?: boolean;
+  reportRate?: boolean;
   tier: MuxPriorityTier;
   controller: AbortController;
   activity: ActivityTimer;
@@ -647,6 +1003,16 @@ export class RelayMux {
   private readonly stream: MessageStream;
   private readonly ioTimeoutMs: number;
   private readonly maxStreamBufferBytes: number;
+  private readonly adaptiveDownloads: boolean;
+  private readonly adaptiveUploads: boolean;
+  private readonly allowSmallUploadCredits: (() => boolean) | undefined;
+  private peerUploadCredits = false;
+  private uploads: TransferGroup | undefined;
+  private readonly uploadPacer: UploadPacer | undefined;
+  private downloads: TransferGroup | undefined;
+  private readonly received = new DeliveryRate();
+  private receiveCredits: LegacyDownloadCredits | undefined;
+  private senderPaces = false;
   private readonly onActivity: (() => void) | undefined;
   private readonly onClientIdle: (() => void) | undefined;
   private readonly onStreamTimeout: (() => void) | undefined;
@@ -657,6 +1023,8 @@ export class RelayMux {
   private nextClientStreamId = 1;
   private isolatedChannelOverflows = 0;
   private isolatedChannelResets = 0;
+  private coalescedWriteBatches = 0;
+  private coalescedWriteRecords = 0;
   private readonly clientStreams = new Map<number, ClientStreamEntry>();
   private readonly hostStreams = new Map<number, HostStreamEntry>();
   private hostHandler: ((request: Request) => Promise<Response> | Response) | null = null;
@@ -684,6 +1052,11 @@ export class RelayMux {
     this.stream = stream;
     this.ioTimeoutMs = options.ioTimeoutMs ?? DEFAULT_IO_TIMEOUT_MS;
     this.maxStreamBufferBytes = options.maxStreamBufferBytes ?? BODY_WINDOW_BYTES * 2;
+    this.allowSmallUploadCredits =
+      options.maxStreamBufferBytes === undefined ? options.allowSmallUploadCredits : undefined;
+    this.adaptiveUploads = options.adaptiveUploads === true && options.maxStreamBufferBytes === undefined;
+    if (this.adaptiveUploads) this.uploadPacer = new UploadPacer();
+    this.adaptiveDownloads = options.adaptiveDownloads === true && options.maxStreamBufferBytes === undefined;
     this.onActivity = options.onActivity;
     this.onClientIdle = options.onClientIdle;
     this.onStreamTimeout = options.onStreamTimeout;
@@ -699,17 +1072,33 @@ export class RelayMux {
     return !this.closed && this.stream.status === "open";
   }
 
+  get pacingLegacyDownloads() {
+    return this.receiveCredits?.pacing === true;
+  }
+
   get activeStreamCount(): number {
     return this.clientStreams.size + this.hostStreams.size;
   }
 
   getStats(): RelayMuxStats {
+    let activeClientWindowBytes = 0;
+    for (const entry of this.clientStreams.values()) {
+      activeClientWindowBytes = Math.max(activeClientWindowBytes, entry.sendCredits.currentWindowBytes);
+    }
+    let activeHostWindowBytes = 0;
+    for (const entry of this.hostStreams.values()) {
+      activeHostWindowBytes = Math.max(activeHostWindowBytes, entry.sendCredits.currentWindowBytes);
+    }
     return {
       open: this.isOpen,
       activeClientStreams: this.clientStreams.size,
       activeHostStreams: this.hostStreams.size,
+      activeClientWindowBytes,
+      activeHostWindowBytes,
       isolatedChannelOverflows: this.isolatedChannelOverflows,
       isolatedChannelResets: this.isolatedChannelResets,
+      coalescedWriteBatches: this.coalescedWriteBatches,
+      coalescedWriteRecords: this.coalescedWriteRecords,
     };
   }
 
@@ -775,7 +1164,7 @@ export class RelayMux {
           ? 1
           : 3);
     return new Promise<void>((resolve, reject) => {
-      const pending: PendingWrite = { wire, tier: resolvedTier, signal, resolve, reject };
+      const pending: PendingWrite = { streamId, wire, tier: resolvedTier, signal, resolve, reject };
       if (resolvedTier === 0) {
         this.controlWrites.push(pending);
       } else {
@@ -829,6 +1218,46 @@ export class RelayMux {
     return pending;
   }
 
+  private requeueWrite(pending: PendingWrite): void {
+    if (pending.tier === 0) {
+      this.controlWrites.unshift(pending);
+      return;
+    }
+    const queue = this.writes.get(pending.streamId);
+    if (queue) queue.unshift(pending);
+    else this.writes.set(pending.streamId, [pending]);
+  }
+
+  /**
+   * Take a bounded batch of already scheduled mux records.  This is deliberately
+   * performed after priority selection, so a control frame still preempts a
+   * queued bulk frame and each stream keeps its existing fair-rotation rules.
+   */
+  private nextWriteBatch(first: PendingWrite): PendingWrite[] {
+    if (first.wire.byteLength >= NOISE_WRITE_BATCH_BYTES || this.controlWrites.length > 0) return [first];
+    const batch = [first];
+    let bytes = first.wire.byteLength;
+    while (bytes < NOISE_WRITE_BATCH_BYTES && this.controlWrites.length === 0) {
+      // Keep the existing eight-record interactive burst bound even when the
+      // records fit in one coalesced write. Otherwise batching could silently
+      // turn the fairness budget into an unbounded byte-sized burst.
+      if (this.highTierBurst >= MAX_INTERACTIVE_BURST && this.writes.size > 0) break;
+      const next = this.nextWrite();
+      if (!next) break;
+      if (next.signal?.aborted) {
+        next.reject(next.signal.reason);
+        continue;
+      }
+      if (bytes + next.wire.byteLength > NOISE_WRITE_BATCH_BYTES) {
+        this.requeueWrite(next);
+        break;
+      }
+      batch.push(next);
+      bytes += next.wire.byteLength;
+    }
+    return batch;
+  }
+
   /** On-demand end-to-end ping through the Relay directly to the Host `RelayMux` (zero idle DO wakeups). */
   ping(timeoutMs = 3_000): Promise<number> {
     if (this.closed || this.stream.status !== "open") {
@@ -870,24 +1299,39 @@ export class RelayMux {
   private async flushWrites(): Promise<void> {
     try {
       while (true) {
-        const pending = this.nextWrite();
-        if (!pending) return;
-        if (pending.signal?.aborted) {
-          pending.reject(pending.signal.reason);
+        const first = this.nextWrite();
+        if (!first) return;
+        if (first.signal?.aborted) {
+          first.reject(first.signal.reason);
           continue;
         }
+        const batch = this.nextWriteBatch(first);
+        if (batch.length > 1) {
+          this.coalescedWriteBatches++;
+          this.coalescedWriteRecords += batch.length;
+        }
+        const wire = (() => {
+          if (batch.length === 1) return batch[0]?.wire ?? new Uint8Array(0);
+          const combined = new Uint8Array(batch.reduce((total, pending) => total + pending.wire.byteLength, 0));
+          let offset = 0;
+          for (const pending of batch) {
+            combined.set(pending.wire, offset);
+            offset += pending.wire.byteLength;
+          }
+          return combined;
+        })();
         try {
           if (!this.isOpen) throw this.closeError ?? new Error("Relay channel closed");
           this.onActivity?.();
-          if (!this.stream.send(pending.wire)) {
+          if (!this.stream.send(wire)) {
             // Drain belongs to the shared transport. A cancelled stream
             // cannot release backpressure on behalf of its siblings.
             await this.stream.onDrain();
             this.onActivity?.();
           }
-          pending.resolve();
+          for (const pending of batch) pending.resolve();
         } catch (error) {
-          pending.reject(error);
+          for (const pending of batch) pending.reject(error);
         }
       }
     } finally {
@@ -901,10 +1345,9 @@ export class RelayMux {
     void this.sendFrame(streamId, MUX_FRAME.reset, payload).catch(() => {});
   }
 
-  private sendCreditBestEffort(streamId: number, bytes: number): void {
+  private sendCreditBestEffort(streamId: number, bytes: number, withRate = false): void {
     if (this.closed || this.stream.status !== "open") return;
-    const payload = new Uint8Array(4);
-    new DataView(payload.buffer).setUint32(0, bytes >>> 0, false);
+    const payload = encodeCredit(bytes, withRate ? this.received.rate : undefined);
     void this.sendFrame(streamId, MUX_FRAME.credit, payload).catch(() => {});
   }
 
@@ -1023,7 +1466,7 @@ export class RelayMux {
       tier: 1,
       controller,
       activity,
-      sendCredits: new StreamCreditGate(this.maxStreamBufferBytes),
+      sendCredits: new StreamCreditGate(BODY_WINDOW_BYTES, this.maxStreamBufferBytes),
       bodyQueue: null,
       headResolved: false,
       resolveHead,
@@ -1037,7 +1480,7 @@ export class RelayMux {
     return responsePromise;
   }
 
-  request(req: Request): Promise<Response> {
+  request(req: Request, onAdmitted?: () => void): Promise<Response> {
     if (this.closed || this.stream.status !== "open") {
       return Promise.reject(this.closeError ?? new Error("Relay channel closed"));
     }
@@ -1071,14 +1514,25 @@ export class RelayMux {
       this.failClientStream(entry, new DOMException("Relay HTTP channel timed out", "TimeoutError"), true);
     });
 
-    const streamTier = classifyPathTier(path, req.headers);
+    const upload = this.adaptiveUploads && req.body !== null && isUpload(req.method, path, req.headers);
+    if (upload) this.uploads ??= new TransferGroup(this.received, { pacer: this.uploadPacer });
+    const group = upload ? this.uploads : undefined;
+    const streamTier = upload ? 3 : classifyPathTier(path, req.headers);
+    const sharedDownload = this.adaptiveDownloads && req.body === null && isDownload(req.method, path);
+    const largeDownload = sharedDownload && !Array.from(this.clientStreams.values()).some((s) => s.largeDownload);
     const entry: ClientStreamEntry = {
       streamId,
+      largeDownload,
+      sharedDownload,
       method: req.method.toUpperCase(),
       tier: streamTier,
+      ...(upload ? { uploadStop: new AbortController(), requestSmallCredits: this.peerUploadCredits } : {}),
+      ...(this.uploadPacer && !upload && !sharedDownload && !this.uploads?.active
+        ? { controlAt: performance.now() }
+        : {}),
       controller,
       activity,
-      sendCredits: new StreamCreditGate(this.maxStreamBufferBytes),
+      sendCredits: new StreamCreditGate(group?.initialWindow() ?? BODY_WINDOW_BYTES, this.maxStreamBufferBytes, group),
       bodyQueue: null,
       headResolved: false,
       resolveHead,
@@ -1098,7 +1552,7 @@ export class RelayMux {
       wireHeaders.push(["accept-encoding", acceptEnc]);
     }
 
-    void this.writeClientRequest(entry, req, path, wireHeaders)
+    void this.writeClientRequest(entry, req, path, wireHeaders, onAdmitted)
       .then(() => {
         // Long-running Host operations (e.g. git clone) are bounded by the caller's AbortSignal
         // and the outer Relay WebSocket keepalive rather than the 45s header-wait inactivity timer.
@@ -1121,14 +1575,61 @@ export class RelayMux {
     req: Request,
     path: string,
     wireHeaders: [string, string][],
+    onAdmitted?: () => void,
   ): Promise<void> {
-    const signal = entry.controller.signal;
+    // A terminal error response can arrive while the source is still
+    // waiting for its next chunk. Cancel only that outgoing body.
+    const signal = entry.uploadStop
+      ? AbortSignal.any([entry.uploadStop.signal, entry.controller.signal])
+      : entry.controller.signal;
     if (req.body === null) {
+      if (
+        entry.sharedDownload &&
+        !this.senderPaces &&
+        !req.headers.has("range") &&
+        !req.headers.has("if-none-match") &&
+        !new URL(req.url).searchParams.has("variant")
+      ) {
+        this.receiveCredits ??= new LegacyDownloadCredits();
+        entry.waitingForAdmission = true;
+        const waiting = this.receiveCredits.before(entry.streamId);
+        if (waiting) {
+          await waiting;
+          signal.throwIfAborted();
+          onAdmitted?.();
+        }
+        // Avoid mixing an older per-file adaptive window with client-side
+        // pacing. Let concurrent requests from this turn join first.
+        if (entry.largeDownload && !this.senderPaces) {
+          await Promise.resolve();
+          signal.throwIfAborted();
+          if (this.receiveCredits.competing) entry.largeDownload = false;
+        }
+        entry.waitingForAdmission = false;
+        entry.requestedAt = performance.now();
+      }
       entry.activity.touch();
       await this.sendFrame(
         entry.streamId,
         MUX_FRAME.head,
-        encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders, fin: true })),
+        encoder.encode(
+          JSON.stringify({
+            method: req.method,
+            path,
+            headers: wireHeaders,
+            fin: true,
+            ...(entry.sharedDownload
+              ? {
+                  responseCredit: SMALL_CREDIT_BYTES,
+                  rateCredit: true,
+                  ...(this.uploadPacer && this.uploadPacer.idleRtt <= 1000
+                    ? { idleRttMs: Math.max(1, Math.round(this.uploadPacer.idleRtt)) }
+                    : {}),
+                }
+              : {}),
+            ...(entry.largeDownload ? { responseWindow: DOWNLOAD_WINDOW_BYTES } : {}),
+          }),
+        ),
         signal,
       );
       return;
@@ -1140,19 +1641,23 @@ export class RelayMux {
     type ChunkRead = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
     let pendingRead: Promise<ChunkRead> | null = null;
     let transferred = 0;
+    const startBody = () => {
+      entry.activity.touch();
+      const head = {
+        method: req.method,
+        path,
+        headers: wireHeaders,
+        ...(entry.uploadStop ? { rateCredit: true } : {}),
+        ...(entry.requestSmallCredits ? { requestCredit: SMALL_CREDIT_BYTES } : {}),
+      };
+      return this.sendFrame(entry.streamId, MUX_FRAME.head, encoder.encode(JSON.stringify(head)), signal, 1);
+    };
     const isDuplex = path.includes("/stream-duplex") || req.headers.get("x-ramulus-duplex") === "1";
     const reqContentLen = Number(req.headers.get("content-length") ?? "");
     const tooLargeForInline = Number.isFinite(reqContentLen) && reqContentLen > INLINE_MAX_BODY_BYTES;
     try {
       if (isDuplex || tooLargeForInline) {
-        entry.activity.touch();
-        await this.sendFrame(
-          entry.streamId,
-          MUX_FRAME.head,
-          encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
-          signal,
-          1,
-        );
+        await startBody();
       } else {
         // Opportunistic inline pack: if the entire request body is available immediately and <= 54 KiB,
         // send HEAD + body + FIN in 1 single WS/Noise frame (saves 2 frames on every small POST/PUT!).
@@ -1185,14 +1690,7 @@ export class RelayMux {
               }
             }
             // Streaming / multi-chunk upload: send HEAD, then firstChunk, then continue from secondRead.
-            entry.activity.touch();
-            await this.sendFrame(
-              entry.streamId,
-              MUX_FRAME.head,
-              encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
-              signal,
-              1,
-            );
+            await startBody();
             transferred += firstChunk.byteLength;
             if (transferred > MAX_REQUEST_BYTES) throw new Error("Relay HTTP request exceeds its body limit");
             await this.writeDataChunk(
@@ -1205,14 +1703,7 @@ export class RelayMux {
             );
             pendingRead = secondRace.ready ? Promise.resolve(secondRace.value) : secondRead;
           } else {
-            entry.activity.touch();
-            await this.sendFrame(
-              entry.streamId,
-              MUX_FRAME.head,
-              encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
-              signal,
-              1,
-            );
+            await startBody();
             if (firstChunk && firstChunk.byteLength > 0) {
               transferred += firstChunk.byteLength;
               if (transferred > MAX_REQUEST_BYTES) throw new Error("Relay HTTP request exceeds its body limit");
@@ -1228,14 +1719,7 @@ export class RelayMux {
           }
         } else {
           // Slow streaming body (e.g. drip upload): emit HEAD immediately and keep pending firstRead!
-          entry.activity.touch();
-          await this.sendFrame(
-            entry.streamId,
-            MUX_FRAME.head,
-            encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
-            signal,
-            1,
-          );
+          await startBody();
           pendingRead = firstRead;
         }
       }
@@ -1254,6 +1738,7 @@ export class RelayMux {
       signal.throwIfAborted();
       entry.activity.touch();
       await this.sendFrame(entry.streamId, MUX_FRAME.end, undefined, signal, entry.tier);
+      if (entry.uploadStop) entry.sendCredits.uploadSent();
     } finally {
       signal.removeEventListener("abort", cancelReader);
       void reader.cancel().catch(() => {});
@@ -1269,12 +1754,17 @@ export class RelayMux {
     signal: AbortSignal,
     tier: MuxPriorityTier = 3,
   ): Promise<void> {
-    // Adaptive bulk slicing: slice P3 bulk at 24 KiB when interactive/media streams compete
-    // (cuts HoL latency by ~2.4x) while keeping 58 KiB when solo to preserve Cloudflare DO 20:1 quotas.
-    const maxSlice =
-      tier === 3 && this.hasConcurrentHigherPriorityPeers(streamId)
-        ? BULK_CONCURRENT_SLICE_BYTES
-        : MAX_MUX_PAYLOAD_BYTES;
+    // Paced uploads can yield after a larger record while keeping the
+    // server's normal credit batch within three full upload records.
+    const competing = tier === 3 && this.hasConcurrentHigherPriorityPeers(streamId);
+    let maxSlice = MAX_MUX_PAYLOAD_BYTES;
+    if (competing) {
+      if (this.clientStreams.get(streamId)?.uploadStop) maxSlice = UPLOAD_CONCURRENT_SLICE_BYTES;
+      // Four records make one ordinary grant. A 64 KiB file chunk then
+      // fits two records without increasing the credit frequency.
+      else if (this.hostStreams.get(streamId)?.ordinaryDownloadCredits) maxSlice = CREDIT_THRESHOLD_BYTES / 4;
+      else maxSlice = BULK_CONCURRENT_SLICE_BYTES;
+    }
     for (let offset = 0; offset < chunk.byteLength; offset += maxSlice) {
       signal.throwIfAborted();
       const slice = chunk.subarray(offset, offset + maxSlice);
@@ -1289,13 +1779,17 @@ export class RelayMux {
     entry.activity.touch();
 
     if (type === MUX_FRAME.credit) {
-      if (payload.byteLength !== 4) {
+      const grant = decodeCredit(payload, !!entry.uploadStop);
+      if (!grant) {
         this.failClientStream(entry, new Error("Invalid Relay HTTP acknowledgement"), true);
         return;
       }
-      const credit = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, false);
+
       try {
-        entry.sendCredits.grantCredit(credit);
+        // A previously advertised Host can still decline an individual
+        // request (e.g. a plan change). Keep the legacy floor until a
+        // validated grant confirms the smaller threshold on this stream.
+        entry.sendCredits.grantCredit(grant.bytes, entry.requestSmallCredits, grant.rate);
       } catch (err) {
         this.failClientStream(entry, err instanceof Error ? err : new Error(String(err)), true);
       }
@@ -1347,7 +1841,19 @@ export class RelayMux {
         return;
       }
 
+      if (entry.controlAt !== undefined && !this.uploads?.active && status >= 200 && status < 300)
+        this.uploadPacer?.sample(performance.now() - entry.controlAt);
+      if (head.uploadCredit === SMALL_CREDIT_BYTES) this.peerUploadCredits = true;
+      if (
+        head.sharedDownloads === true ||
+        head.responseCredit === SMALL_CREDIT_BYTES ||
+        head.responseCredit === CREDIT_THRESHOLD_BYTES
+      ) {
+        this.senderPaces = true;
+        this.receiveCredits?.allowAll();
+      }
       entry.headResolved = true;
+      if (status >= 400) entry.uploadStop?.abort(new Error("Relay upload rejected"));
       const bodyless = entry.method === "HEAD" || status === 204 || status === 205 || status === 304;
       const encoding = responseHeaders.get("content-encoding")?.trim().toLowerCase();
       const decompressKind: "gzip" | "br" | "deflate-raw" | null =
@@ -1404,10 +1910,33 @@ export class RelayMux {
         responseHeaders.delete("content-length");
       }
 
+      entry.reportRate = !!entry.sharedDownload && head.rateCredit === true;
+      const sendCredit = (grant: number) =>
+        this.sendCreditBestEffort(entry.streamId, grant, entry.reportRate && this.uploads?.active);
+      const bytes = Number(responseHeaders.get("content-length"));
+      if (
+        entry.sharedDownload &&
+        entry.requestedAt !== undefined &&
+        head.responseCredit === undefined &&
+        status === 200 &&
+        Number.isSafeInteger(bytes) &&
+        bytes >= 1024 * 1024 &&
+        !responseHeaders.has("content-encoding") &&
+        !decompressKind &&
+        !isLongLivedStreamResponse(responseHeaders)
+      ) {
+        this.receiveCredits ??= new LegacyDownloadCredits();
+        entry.downloadConsumer = this.receiveCredits.open(bytes, performance.now() - entry.requestedAt, sendCredit);
+      }
+      if (entry.requestedAt !== undefined && !entry.downloadConsumer) this.receiveCredits?.allowAll();
+      this.receiveCredits?.release(entry.streamId);
       const queue = new AsyncChunkQueue(
-        (grant) => this.sendCreditBestEffort(entry.streamId, grant),
+        entry.downloadConsumer?.consumed ?? sendCredit,
         () => entry.activity.touch(),
-        this.maxStreamBufferBytes,
+        entry.largeDownload ? DOWNLOAD_WINDOW_BYTES : this.maxStreamBufferBytes,
+        entry.sharedDownload && head.responseCredit === SMALL_CREDIT_BYTES
+          ? SMALL_CREDIT_BYTES
+          : CREDIT_THRESHOLD_BYTES,
       );
       entry.bodyQueue = queue;
 
@@ -1447,6 +1976,8 @@ export class RelayMux {
 
     if (type === MUX_FRAME.data && payload.byteLength > 0) {
       const overflowErr = new RelayChannelOverflowError(entry.streamId);
+      if (entry.reportRate) this.received.record(payload.byteLength);
+      entry.downloadConsumer?.received(payload.byteLength);
       if (!entry.bodyQueue?.pushData(payload, overflowErr)) {
         this.isolatedChannelOverflows += 1;
         this.failClientStream(entry, overflowErr, true);
@@ -1467,17 +1998,23 @@ export class RelayMux {
 
   private completeClientStream(entry: ClientStreamEntry): void {
     if (!this.clientStreams.delete(entry.streamId)) return;
+    if (entry.requestedAt !== undefined && !entry.downloadConsumer) this.receiveCredits?.allowAll();
+    entry.downloadConsumer?.close();
+    this.receiveCredits?.release(entry.streamId);
     entry.activity.clear();
     entry.cleanupListeners();
-    entry.sendCredits.fail(new Error("Relay stream finished"));
+    entry.uploadStop?.abort(new Error("Relay upload response completed"));
+    entry.sendCredits.close(new Error("Relay stream finished"));
     if (!this.closed && this.clientStreams.size === 0) this.onClientIdle?.();
   }
 
   private failClientStream(entry: ClientStreamEntry, error: Error, notifyPeer: boolean): void {
     const removed = this.clientStreams.delete(entry.streamId);
+    entry.downloadConsumer?.close();
+    this.receiveCredits?.release(entry.streamId);
     entry.activity.clear();
     entry.cleanupListeners();
-    entry.sendCredits.fail(error);
+    entry.sendCredits.close(error);
     entry.bodyQueue?.fail(error);
     if (!entry.controller.signal.aborted) {
       entry.controller.abort(error);
@@ -1486,7 +2023,7 @@ export class RelayMux {
       entry.headResolved = true;
       entry.rejectHead(error);
     }
-    if (notifyPeer && removed) {
+    if (notifyPeer && removed && !entry.waitingForAdmission) {
       this.isolatedChannelResets += 1;
       this.sendResetBestEffort(entry.streamId, error.message);
     }
@@ -1494,6 +2031,24 @@ export class RelayMux {
   }
 
   // ── Host Side ────────────────────────────────────────────────────────────────
+
+  // Include negotiated GETs whose handlers are still opening files.
+  // Otherwise a burst of ordinary upload grants can inflate the first
+  // window before the peer sees any rate feedback.
+  private negotiatedDownloads() {
+    if (!this.downloads) return 0;
+    let count = 0;
+    for (const stream of this.hostStreams.values()) if (stream.acceptRate) count++;
+    return count;
+  }
+
+  private smallUploadCreditsAllowed() {
+    try {
+      return this.allowSmallUploadCredits?.() === true;
+    } catch {
+      return false;
+    }
+  }
 
   private startHostStream(streamId: number, type: number, payload: Uint8Array<ArrayBuffer>): void {
     if (this.closed || !this.hostHandler) return;
@@ -1538,20 +2093,51 @@ export class RelayMux {
     });
 
     const needsBody = type === MUX_FRAME.head && fin !== true;
+    const upload = needsBody && isUpload(method, path, reqHeaders);
+    const smallUpload = upload && head.requestCredit === SMALL_CREDIT_BYTES && this.smallUploadCreditsAllowed();
+    const reportUpload = upload && this.adaptiveDownloads && head.rateCredit === true;
     const reqBodyQueue = needsBody
       ? new AsyncChunkQueue(
-          (grant) => this.sendCreditBestEffort(streamId, grant),
+          (grant) =>
+            this.sendCreditBestEffort(
+              streamId,
+              grant,
+              reportUpload && (this.downloads?.active || this.negotiatedDownloads() > 0),
+            ),
           () => activity.touch(),
           this.maxStreamBufferBytes,
+          smallUpload ? SMALL_CREDIT_BYTES : CREDIT_THRESHOLD_BYTES,
         )
       : null;
 
+    const eligible = this.adaptiveDownloads && type === MUX_FRAME.head && fin === true && isDownload(method, path);
+    const sharedDownload = eligible && head.responseCredit === SMALL_CREDIT_BYTES;
+    const largeDownload =
+      eligible &&
+      head.responseWindow === DOWNLOAD_WINDOW_BYTES &&
+      !Array.from(this.hostStreams.values()).some((s) => s.largeDownload);
+    // A Host can pace existing clients using their ordinary 128 KiB
+    // grants. A larger receive ceiling or smaller credit batch needs a
+    // separate, explicit offer from that particular request.
+    if (eligible)
+      this.downloads ??= new TransferGroup(this.received, { openingDownloads: () => this.negotiatedDownloads() });
+    const group = eligible ? this.downloads : undefined;
+    if (head.rateCredit === true) group?.setReference(head.idleRttMs);
     const entry: HostStreamEntry = {
       streamId,
+      largeDownload,
+      sharedDownload,
+      reportRate: reportUpload,
+      legacyUpload: upload && !reportUpload,
+      acceptRate: eligible && head.rateCredit === true,
       tier: classifyPathTier(url.pathname + url.search, reqHeaders),
       controller,
       activity,
-      sendCredits: new StreamCreditGate(this.maxStreamBufferBytes),
+      sendCredits: new StreamCreditGate(
+        group?.initialWindow() ?? BODY_WINDOW_BYTES,
+        largeDownload ? DOWNLOAD_WINDOW_BYTES : this.maxStreamBufferBytes,
+        group,
+      ),
       reqBodyQueue,
       reqBodyClosed: !needsBody,
       task: null,
@@ -1573,13 +2159,14 @@ export class RelayMux {
     entry.activity.touch();
 
     if (type === MUX_FRAME.credit) {
-      if (payload.byteLength !== 4) {
+      const grant = decodeCredit(payload, entry.acceptRate === true);
+      if (!grant) {
         this.abortHostStream(entry, new Error("Invalid Relay HTTP acknowledgement"), true);
         return;
       }
-      const credit = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, false);
+
       try {
-        entry.sendCredits.grantCredit(credit);
+        entry.sendCredits.grantCredit(grant.bytes, false, grant.rate);
       } catch (err) {
         this.abortHostStream(entry, err instanceof Error ? err : new Error(String(err)), true);
       }
@@ -1594,6 +2181,12 @@ export class RelayMux {
 
     if (type === MUX_FRAME.data && payload.byteLength > 0) {
       if (entry.reqBodyClosed) return;
+      // A long propagation delay can also bunch credits. Require recent
+      // evidence of a slow reverse transfer before limiting legacy traffic.
+      if (entry.reportRate || (entry.legacyUpload && this.downloads?.active)) {
+        this.received.record(payload.byteLength);
+        if (entry.legacyUpload && this.received.rate > 0 && this.received.rate <= 4096) this.downloads?.legacyUpload();
+      }
       const overflowErr = new RelayChannelOverflowError(entry.streamId);
       if (!entry.reqBodyQueue || !entry.reqBodyQueue.pushData(payload, overflowErr)) {
         this.isolatedChannelOverflows += 1;
@@ -1693,7 +2286,17 @@ export class RelayMux {
     signal.throwIfAborted();
 
     const wireHeaders = [...safeHeaders(response.headers)];
+    // Keep the usual grant frequency on metered and unknown routes.
+    const smallCredits = entry.sharedDownload && response.headers.get("x-ramulus-relay-metered") === "0";
+    if (smallCredits) entry.sendCredits.allowSmallCredits();
+    else if (entry.sharedDownload) entry.ordinaryDownloadCredits = true;
     const baseHead = {
+      ...(this.allowSmallUploadCredits && url.pathname === "/api/host/identity"
+        ? { uploadCredit: SMALL_CREDIT_BYTES }
+        : {}),
+      ...(this.adaptiveDownloads && url.pathname === "/api/host/identity" ? { sharedDownloads: true } : {}),
+      ...(entry.acceptRate ? { rateCredit: true } : {}),
+      ...(entry.sharedDownload ? { responseCredit: smallCredits ? SMALL_CREDIT_BYTES : CREDIT_THRESHOLD_BYTES } : {}),
       status: response.status,
       statusText: response.statusText,
       headers: wireHeaders,
@@ -1812,13 +2415,13 @@ export class RelayMux {
   private cleanupHostStream(entry: HostStreamEntry): void {
     this.hostStreams.delete(entry.streamId);
     entry.activity.clear();
-    entry.sendCredits.fail(new Error("Relay stream finished"));
+    entry.sendCredits.close(new Error("Relay stream finished"), true);
   }
 
   private abortHostStream(entry: HostStreamEntry, error: Error, notifyPeer: boolean): void {
     const removed = this.hostStreams.delete(entry.streamId);
     entry.activity.clear();
-    entry.sendCredits.fail(error);
+    entry.sendCredits.close(error);
     entry.reqBodyQueue?.fail(error);
     if (!entry.controller.signal.aborted) {
       entry.controller.abort(error);

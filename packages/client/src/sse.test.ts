@@ -53,6 +53,7 @@ describe("readSse", () => {
 
   it("invokes onHeartbeat on SSE comment lines without yielding data messages", async () => {
     const onHeartbeat = vi.fn();
+    const onComment = vi.fn();
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode(": connected\n\n: ping\n\nevent: host\ndata: {}\n\n: ping\n\n"));
@@ -60,8 +61,9 @@ describe("readSse", () => {
       },
     });
     const messages = [];
-    for await (const msg of readSse(body, undefined, { onHeartbeat })) messages.push(msg);
+    for await (const msg of readSse(body, undefined, { onHeartbeat, onComment })) messages.push(msg);
     expect(messages).toEqual([{ event: "host", data: "{}", id: null }]);
     expect(onHeartbeat).toHaveBeenCalledTimes(3);
+    expect(onComment.mock.calls).toEqual([[": connected"], [": ping"], [": ping"]]);
   });
 });

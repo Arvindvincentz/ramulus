@@ -13,6 +13,7 @@ import {
 import type { DaemonMediaRelayStatusNotify } from "../computer/ipc-client.ts";
 import type { HostInstance } from "../host.ts";
 import { createDirectSessions, type RelayPeer } from "./direct.ts";
+import { configuredPeerUdpEndpoint } from "./peer-udp.ts";
 import { loadOrCreateRelayKey } from "./relay-key.ts";
 
 export function isRustRelayMuxEnabled(host: HostInstance, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -86,6 +87,14 @@ export async function startConfiguredRelay(
   fetch: (request: Request, peer?: RelayPeer) => Response | Promise<Response>,
 ) {
   const envUrl = env.RAMULUS_RELAY_URL?.trim();
+  const additionalRelayUrls = [
+    ...new Set(
+      (env.RAMULUS_RELAY_ADDITIONAL_URLS ?? "")
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ),
+  ];
   const envRegistration = env.RAMULUS_RELAY_REGISTRATION_TOKEN?.trim();
   const envAccess = env.RAMULUS_RELAY_ACCESS_TOKEN?.trim();
 
@@ -124,6 +133,18 @@ export async function startConfiguredRelay(
     accessToken,
   });
   if (route.kind !== "relay") throw new Error("Expected a Relay route");
+  const peerRelayUdpEndpoint = configuredPeerUdpEndpoint(env.RAMULUS_RELAY_PEER_UDP_ENDPOINT);
+  const additionalRoutes = additionalRelayUrls.map((origin) => {
+    const extra = HostRoute.parse({
+      kind: "relay",
+      origin,
+      hostPublicKey: route.hostPublicKey,
+      accessToken,
+    });
+    if (extra.kind !== "relay") throw new Error("Expected a Relay route");
+    return extra;
+  });
+  const relayRoutes = [route, ...additionalRoutes.filter((candidate) => candidate.origin !== route.origin)];
   let disposed = false;
   const infoAbort = new AbortController();
   let discoveredWebAppUrl: string | null = env.RAMULUS_RELAY_WEB_APP_URL?.trim() || null;
@@ -137,12 +158,19 @@ export async function startConfiguredRelay(
   const listHooks = () => host.companion.listPublicHooks?.() ?? [];
   let lastNotifiedConnected: boolean | null = null;
   let lastNotifiedEdge: string | null = null;
-  const direct = createDirectSessions(host, privateKey, fetch, noiseIk);
+  const direct = createDirectSessions(
+    host,
+    privateKey,
+    fetch,
+    noiseIk,
+    peerRelayUdpEndpoint,
+    env.RAMULUS_RELAY_PEER_WEBRTC === "1",
+  );
   // Canary Rust RelayMux (`RAMULUS_RUST_RELAY_MUX=1`): offloads Noise XX + 9-byte RelayMux
   // + 4-tier pre-encryption priority scheduling + zero-UDS-copy media streaming into `ramulus-computer`,
   // while routing loopback traffic through an ephemeral `relayApp`-backed HTTP bridge so Relay auth,
   // compression, NAT traversal (`directOffer`/`directIce`), and verified `relayPeer` context remain intact!
-  if (isRustRelayMuxEnabled(host, env) && host.config.port > 0) {
+  if (isRustRelayMuxEnabled(host, env) && host.config.port > 0 && relayRoutes.length === 1) {
     const ipc = host.computer.ipc;
     const relayBridge = createServer((req: IncomingMessage, res: ServerResponse) => {
       const method = req.method ?? "GET";
@@ -343,7 +371,8 @@ export async function startConfiguredRelay(
         ]);
       },
     };
-    host.setRelayRoute(route);
+    if (host.setRelayRoutes) host.setRelayRoutes(relayRoutes);
+    else host.setRelayRoute(route);
     return rustConnector;
   }
 
@@ -353,6 +382,7 @@ export async function startConfiguredRelay(
     registrationToken,
     privateKey,
     fetch: direct.fetch,
+    allowSmallUploadCredits: () => host.remoteAccess?.isFreeRelayTier?.() === false,
     publicHooks: listHooks(),
     getEntitlementsJwt: () => host.cloudAccount?.getEntitlementsJwt() ?? null,
     onStateChange: (snapshot) => {
@@ -416,6 +446,38 @@ export async function startConfiguredRelay(
       return { status: res.status, ...(body !== undefined ? { body } : {}) };
     },
   });
+  const secondaryConnectors = relayRoutes.slice(1).map((secondaryRoute) =>
+    startRelayHost({
+      relayUrl: secondaryRoute.origin,
+      hostId: host.hostId,
+      registrationToken,
+      privateKey,
+      // The configured UDP endpoint belongs to the primary registration.
+      // A second region has its own process identity and ICE table.
+      fetch: (request, peerKey) => direct.fetch(request, peerKey),
+      allowSmallUploadCredits: () => host.remoteAccess?.isFreeRelayTier?.() === false,
+      publicHooks: [],
+      getEntitlementsJwt: () => host.cloudAccount?.getEntitlementsJwt() ?? null,
+      onStateChange: (snapshot) => {
+        if (connector.connected || disposed) return;
+        if (snapshot.webAppUrl && !discoveredWebAppUrl) discoveredWebAppUrl = snapshot.webAppUrl;
+        host.remoteAccess?.setRelayStatus({
+          state: snapshot.state === "closed" ? "error" : snapshot.state,
+          connected: snapshot.connected,
+          error: snapshot.error,
+          hostPublicKey: route.hostPublicKey,
+          ...(discoveredWebAppUrl ? { webAppUrl: discoveredWebAppUrl } : {}),
+          ...(snapshot.edgeRegion !== undefined ? { edgeRegion: snapshot.edgeRegion } : {}),
+          ...(snapshot.edgeRttMs !== undefined ? { edgeRttMs: snapshot.edgeRttMs } : {}),
+          ...(snapshot.tier !== undefined ? { tier: snapshot.tier } : {}),
+          ...(snapshot.quotaState !== undefined ? { quotaState: snapshot.quotaState } : {}),
+          ...(snapshot.quotaResetAt !== undefined ? { quotaResetAt: snapshot.quotaResetAt } : {}),
+        });
+        if (snapshot.connected) host.cloudAccount?.notifyRoutesChanged();
+      },
+    }),
+  );
+  const allConnectors = [connector, ...secondaryConnectors];
   connector.syncPublicHooks(listHooks());
   const unsub = host.repo.subscribe((ev) => {
     if (
@@ -429,28 +491,35 @@ export async function startConfiguredRelay(
   const origClose = connector.close.bind(connector);
   const wrappedConnector = {
     get connected() {
-      return connector.connected;
+      return allConnectors.some((candidate) => candidate.connected);
     },
     get state() {
-      return connector.state;
+      return connector.connected
+        ? connector.state
+        : allConnectors.some((candidate) => candidate.state === "connecting")
+          ? "connecting"
+          : connector.state;
     },
     get lastError() {
-      return connector.lastError;
+      return connector.lastError ?? secondaryConnectors.find((candidate) => candidate.lastError)?.lastError ?? null;
     },
     route,
     syncPublicHooks(hooks: Parameters<typeof connector.syncPublicHooks>[0]) {
       connector.syncPublicHooks(hooks);
     },
     probeNow(timeoutMs = 3_000) {
-      return connector.probeNow(timeoutMs);
+      return Promise.all(allConnectors.map((candidate) => candidate.probeNow(timeoutMs))).then((results) =>
+        results.some(Boolean),
+      );
     },
     async close() {
       disposed = true;
       infoAbort.abort();
       unsub();
-      await Promise.all([origClose(), direct.close()]);
+      await Promise.all([origClose(), ...secondaryConnectors.map((candidate) => candidate.close()), direct.close()]);
     },
   };
-  host.setRelayRoute(route);
+  if (host.setRelayRoutes) host.setRelayRoutes(relayRoutes);
+  else host.setRelayRoute(route);
   return wrappedConnector;
 }

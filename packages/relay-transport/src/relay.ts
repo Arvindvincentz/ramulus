@@ -18,6 +18,7 @@ import {
   decodeSessionFrame,
   encodeRelayControlMessage,
   isRelayToken,
+  type PeerIceRegistration,
   parseRelayControlMessage,
   RELAY_AUTH_FAILED_CODE,
   RELAY_CTRL_PREFIX,
@@ -29,6 +30,7 @@ import {
   RELAY_PONG,
   RELAY_PONG_TIMEOUT_MS,
   RELAY_QUOTA_EXCEEDED_CODE,
+  RELAY_READY,
   RELAY_SUPERSEDED_CODE,
   type RelayCtrlHookDeliverMessage,
   type RelayCtrlHookResultMessage,
@@ -79,10 +81,12 @@ export interface RelayFetchTelemetry {
   edgeRttMs: number | null;
   lastPongAt: number | null;
   activeStreams: number;
+  pacingLegacyDownloads?: boolean;
 }
 
 interface RelayFetchControl {
   telemetry(): RelayFetchTelemetry;
+  waitForIdle(): Promise<void> | undefined;
   prepare(signal: AbortSignal): Promise<void>;
   probe(timeoutMs: number): Promise<number>;
   pingHost(timeoutMs: number): Promise<number>;
@@ -99,11 +103,64 @@ interface RelayFetchControl {
 }
 
 const relayFetchRegistry = new WeakMap<typeof fetch, RelayFetchControl>();
-const directMuxRegistry = new WeakMap<typeof fetch, RelayMux>();
+interface MuxEntry {
+  mux: RelayMux;
+  idle?: { done: Promise<void>; resolve: () => void } | undefined;
+}
+const directMuxRegistry = new WeakMap<typeof fetch, MuxEntry>();
+
+/** Called after routing new traffic elsewhere. Resolve at wire EOF or close,
+ * including response bodies that outlive their original fetch promise. */
+export function waitForDirectMuxIdle(send: typeof fetch): Promise<void> | undefined {
+  return waitForIdle(directMuxRegistry.get(send));
+}
+
+/** Wait for all existing response bodies before retiring a regional WebSocket. */
+export function waitForRelayFetchIdle(send: typeof fetch): Promise<void> | undefined {
+  return relayFetchRegistry.get(send)?.waitForIdle();
+}
+function resolveIdle(entry: MuxEntry | undefined) {
+  if (!entry?.idle) return;
+  entry.idle.resolve();
+  entry.idle = undefined;
+}
+function waitForIdle(entry: MuxEntry | null | undefined) {
+  if (!entry?.mux.isOpen || !entry.mux.activeStreamCount) return;
+  if (!entry.idle) {
+    let resolve!: () => void;
+    const done = new Promise<void>((finish) => {
+      resolve = finish;
+    });
+    entry.idle = { done, resolve };
+  }
+  return entry.idle.done;
+}
+
+function directAdapter(
+  stream: ConstructorParameters<typeof RelayMux>[0],
+  ioTimeoutMs: number,
+  onClose: () => void,
+): typeof fetch {
+  let entry: MuxEntry | undefined;
+  const idle = () => resolveIdle(entry);
+  const mux = new RelayMux(stream, {
+    ioTimeoutMs,
+    onClientIdle: idle,
+    onClose: () => {
+      idle();
+      onClose();
+    },
+  });
+  const send: typeof fetch = (input, init) => mux.request(new Request(input, init));
+  entry = { mux };
+  directMuxRegistry.set(send, entry);
+  return send;
+}
 const relayResponseTimes = new WeakMap<Response, number>();
 
 /** From submitting to the authenticated mux to receiving Host headers.
- * Includes queuing at both ends, excludes WebSocket and Noise setup. */
+ * Includes wire queues at both ends. Excludes setup and time spent waiting
+ * for admission before an older Host can be sent a second large request. */
 export function getRelayResponseTime(response: Response): number | undefined {
   return relayResponseTimes.get(response);
 }
@@ -139,7 +196,7 @@ export async function pingRelayHost(fetchImpl: typeof fetch, timeoutMs = 3_000):
  * `fetchImpl` is not a registered Direct mux fetch (e.g., mocked test transports).
  */
 export async function pingDirectMuxFetch(fetchImpl: typeof fetch, timeoutMs = 2_500): Promise<number | null> {
-  const mux = directMuxRegistry.get(fetchImpl);
+  const mux = directMuxRegistry.get(fetchImpl)?.mux;
   if (!mux || !mux.isOpen) return null;
   return mux.ping(timeoutMs);
 }
@@ -227,9 +284,8 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
   const configuredKey = options.privateKey === undefined ? null : importRelayKey(options.privateKey);
   let generatedKey: Promise<Ed25519PrivateKey> | undefined;
 
-  interface DeviceSession {
+  interface DeviceSession extends MuxEntry {
     socket: WebSocket;
-    mux: RelayMux;
     stop: AbortController;
     pingTimer: ReturnType<typeof setInterval> | null;
     pongTimer: ReturnType<typeof setTimeout> | null;
@@ -246,6 +302,10 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
   let connecting: { promise: Promise<DeviceSession>; stop: AbortController; waiters: number } | null = null;
   let verifiedNoiseIkPub: Uint8Array<ArrayBuffer> | null = null;
   let noiseIkRejected = false;
+  // Cached Host IK advertisements are verified asynchronously. Keep that work in
+  // the session lifecycle so a caller that starts the first fetch immediately
+  // cannot accidentally lose the early GET and fall back to a full RTT.
+  let noiseIkReady: Promise<boolean> | null = null;
 
   function clearIdleTimer(session: DeviceSession): void {
     if (session.idleTimer !== null) {
@@ -294,6 +354,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
   function disposeSession(session: DeviceSession, reason?: unknown): void {
     if (session.disposed) return;
     session.disposed = true;
+    resolveIdle(session);
     if (activeSession === session) activeSession = null;
     clearIdleTimer(session);
     stopKeepalive(session);
@@ -351,16 +412,23 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
     stop: AbortController,
     earlyReq?: PreparedEarlyMuxRequest,
   ): Promise<{ session: DeviceSession; earlyResponse?: Promise<Response> }> {
+    if (noiseIkReady) await noiseIkReady;
     generatedKey ??= configuredKey ? Promise.resolve(configuredKey) : generateKeyPair("Ed25519");
     const key = await generatedKey;
     stop.signal.throwIfAborted();
     const opening = AbortSignal.any([stop.signal, AbortSignal.timeout(connectTimeoutMs)]);
-    const socket = await openRelaySocket(endpoint, accessToken, opening);
+    const socket = await openRelaySocket(endpoint, accessToken, opening, undefined, undefined, {
+      // The current Relay buffers a bounded number of early frames while it
+      // opens the Host sid. Start cached-IK GETs on WebSocket open so the
+      // ready control frame cannot add another startup delay.
+      startImmediately: Boolean(earlyReq),
+    });
 
     let sessionRef: DeviceSession | null = null;
     const onTextMessage = (text: string) => {
       const s = sessionRef;
       if (!s || s.disposed) return;
+      if (text === RELAY_READY) return;
       if (text === RELAY_PONG) {
         if (s.pongTimer !== null) {
           clearTimeout(s.pongTimer);
@@ -408,9 +476,14 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
       );
       stop.signal.throwIfAborted();
       const mux = new RelayMux(stream, {
+        adaptiveDownloads: true,
+        adaptiveUploads: true,
         ioTimeoutMs: inactivityTimeoutMs,
         onClientIdle: () => {
-          if (sessionRef) scheduleIdleClose(sessionRef);
+          if (sessionRef) {
+            resolveIdle(sessionRef);
+            scheduleIdleClose(sessionRef);
+          }
         },
         onStreamTimeout: () => {
           if (sessionRef && !sessionRef.disposed) {
@@ -542,15 +615,21 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
   const relayFetch: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     request.signal.throwIfAborted();
+    if (!activeSession && !connecting && noiseIkReady) await noiseIkReady;
     const canEarly =
       !activeSession && !connecting && verifiedNoiseIkPub && !noiseIkRejected
         ? prepareEarlyMuxGetRequest(request)
         : null;
     const { session, earlyResponse } = await ensureSession(request.signal, canEarly ?? undefined);
     clearIdleTimer(session);
-    const start = nowMs();
+    let start = nowMs();
     try {
-      const response = await (earlyResponse ?? session.mux.request(request));
+      // Deliberately staggering downloads must not feed back as path RTT.
+      // The caller's original timeout and end-to-end timing remain intact.
+      const response = await (earlyResponse ??
+        session.mux.request(request, () => {
+          start = nowMs();
+        }));
       relayResponseTimes.set(response, Math.max(0, Math.round(nowMs() - start)));
       return response;
     } finally {
@@ -559,6 +638,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
   };
 
   relayFetchRegistry.set(relayFetch, {
+    waitForIdle: () => waitForIdle(activeSession),
     async prepare(signal) {
       const { session } = await ensureSession(signal);
       scheduleIdleClose(session);
@@ -599,11 +679,16 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
       return session.mux.ping(timeoutMs);
     },
     async setNoiseIkKey(noiseIkKey, noiseIkSig) {
-      const verified = await verifyNoiseIkAdvertisement(hostPublicKey, hostId, noiseIkKey, noiseIkSig);
-      if (!verified) return false;
-      verifiedNoiseIkPub = verified;
-      noiseIkRejected = false;
-      return true;
+      const ready = verifyNoiseIkAdvertisement(hostPublicKey, hostId, noiseIkKey, noiseIkSig)
+        .then((verified) => {
+          if (!verified) return false;
+          verifiedNoiseIkPub = verified;
+          noiseIkRejected = false;
+          return true;
+        })
+        .catch(() => false);
+      noiseIkReady = ready;
+      return await ready;
     },
     suspend(graceMs) {
       const session = activeSession;
@@ -636,10 +721,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
         AbortSignal.any([lifetime, AbortSignal.timeout(connectTimeoutMs)]),
         hostPublicKey,
       );
-      const mux = new RelayMux(stream, { ioTimeoutMs: inactivityTimeoutMs, onClose });
-      const directFetch: typeof fetch = (input, init) => mux.request(new Request(input, init));
-      directMuxRegistry.set(directFetch, mux);
-      return directFetch;
+      return directAdapter(stream, inactivityTimeoutMs, onClose);
     },
     async directBound(channel, lifetime, onClose, binding) {
       lifetime.throwIfAborted();
@@ -650,10 +732,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
         expectedRemoteBinding: binding.expectedRemoteBinding,
         signal: AbortSignal.any([lifetime, AbortSignal.timeout(connectTimeoutMs)]),
       });
-      const mux = new RelayMux(stream, { ioTimeoutMs: inactivityTimeoutMs, onClose });
-      const directFetch: typeof fetch = (input, init) => mux.request(new Request(input, init));
-      directMuxRegistry.set(directFetch, mux);
-      return directFetch;
+      return directAdapter(stream, inactivityTimeoutMs, onClose);
     },
     telemetry() {
       const s = activeSession;
@@ -662,6 +741,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
         edgeRttMs: s && !s.disposed ? s.edgeRttMs : null,
         lastPongAt: s && !s.disposed ? s.lastPongAt : null,
         activeStreams: s && !s.disposed ? s.mux.activeStreamCount : 0,
+        ...(s && !s.disposed && s.mux.pacingLegacyDownloads ? { pacingLegacyDownloads: true } : {}),
       };
     },
     close() {
@@ -689,12 +769,19 @@ export interface RelayHostStateSnapshot {
 }
 
 export interface RelayHostOptions {
+  /** Check current metering before offering more frequent upload credits. */
+  allowSmallUploadCredits?: () => boolean;
   relayUrl: string;
   hostId: string;
   registrationToken: string;
   privateKey: string;
   /** Handle on the remote-device HTTP boundary. The peer is the authenticated Noise device key. */
-  fetch(request: Request, peerPublicKey: string): Promise<Response> | Response;
+  fetch(
+    request: Request,
+    peerPublicKey: string,
+    peerRelayUdpKey?: string,
+    registerIce?: PeerIceRegistration,
+  ): Promise<Response> | Response;
   /** Initial public webhook registrations synced whenever the Host control WebSocket connects. */
   publicHooks?: RelayPublicHookRegistration[];
   /** Handle Relay-forwarded public webhook deliveries received on the Host control WebSocket. */
@@ -949,6 +1036,8 @@ export function startRelayHost(options: RelayHostOptions): RelayHostConnector {
         mux: RelayMux | null;
       }
       const sessions = new Map<number, ActiveDeviceSession>();
+      let peerRelayUdpKey: string | undefined;
+      let iceSupported = false;
 
       const notifySessionClosed = (sid: number, reason?: string) => {
         if (socket.readyState !== WebSocket.OPEN) return;
@@ -993,6 +1082,10 @@ export function startRelayHost(options: RelayHostOptions): RelayHostConnector {
               return;
             }
             const mux = new RelayMux(stream, {
+              adaptiveDownloads: true,
+              ...(options.allowSmallUploadCredits
+                ? { allowSmallUploadCredits: () => tier !== "free" && options.allowSmallUploadCredits?.() === true }
+                : {}),
               ioTimeoutMs: inactivityTimeoutMs,
               onClose: () => {
                 sessions.delete(sid);
@@ -1000,7 +1093,49 @@ export function startRelayHost(options: RelayHostOptions): RelayHostConnector {
               },
             });
             entry.mux = mux;
-            mux.serve((request) => options.fetch(request, peerPublicKey));
+            const registerIce: PeerIceRegistration = (pair, lifetime, onLost) => {
+              const alive = AbortSignal.any([lifetime, sessionStop.signal]);
+              alive.throwIfAborted();
+              const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (v) =>
+                v.toString(16).padStart(2, "0"),
+              ).join("");
+              const refresh = () => {
+                if (!finished && !alive.aborted && socket.readyState === WebSocket.OPEN)
+                  socket.send(encodeRelayControlMessage({ type: "peer.ice", sid, id, pair }));
+              };
+              refresh();
+              const timer = setInterval(() => {
+                try {
+                  refresh();
+                } catch {
+                  clearInterval(timer);
+                  onLost();
+                }
+              }, 40_000);
+              unrefTimer(timer);
+              alive.addEventListener(
+                "abort",
+                () => {
+                  clearInterval(timer);
+                  if (sessionStop.signal.aborted) onLost();
+                  if (!finished && socket.readyState === WebSocket.OPEN) {
+                    try {
+                      socket.send(encodeRelayControlMessage({ type: "peer.ice.close", sid, id }));
+                    } catch {
+                      /* expires at Relay */
+                    }
+                  }
+                },
+                { once: true },
+              );
+            };
+            mux.serve((request) => {
+              if (iceSupported && peerRelayUdpKey)
+                return options.fetch(request, peerPublicKey, peerRelayUdpKey, registerIce);
+              return peerRelayUdpKey
+                ? options.fetch(request, peerPublicKey, peerRelayUdpKey)
+                : options.fetch(request, peerPublicKey);
+            });
             await new Promise<void>((done) => {
               if (!mux.isOpen) {
                 done();
@@ -1187,6 +1322,8 @@ export function startRelayHost(options: RelayHostOptions): RelayHostConnector {
             return;
           }
           if (control.type === "session.meta") {
+            if (control.peerRelayUdpKey) peerRelayUdpKey = control.peerRelayUdpKey;
+            if (control.peerRelayIce) iceSupported = true;
             let changed = false;
             if (control.region !== undefined && control.region !== edgeRegion) {
               edgeRegion = control.region;
@@ -1266,7 +1403,8 @@ export function startRelayHost(options: RelayHostOptions): RelayHostConnector {
           [RELAY_HOST_AUTH_HEADER]: fastAuthHeader,
           ...(entitlementsJwt ? { "x-ramulus-entitlements": entitlementsJwt } : {}),
         };
-        const socket = await openRelaySocket(
+        let reading: ReturnType<typeof listen> | undefined;
+        await openRelaySocket(
           endpoint,
           options.registrationToken,
           opening,
@@ -1274,12 +1412,16 @@ export function startRelayHost(options: RelayHostOptions): RelayHostConnector {
             key,
             hostId: options.hostId,
             fastAuthSent: true,
+            onReady(socket) {
+              connectedAt = Date.now();
+              updateState("connected", null);
+              reading = listen(socket);
+            },
           },
           extraHeaders,
         );
-        connectedAt = Date.now();
-        updateState("connected", null);
-        const { reason, quotaLimited, superseded } = await listen(socket);
+        if (!reading) throw new Error("Missing Relay control reader");
+        const { reason, quotaLimited, superseded } = await reading;
         const livedMs = Date.now() - connectedAt;
         if (superseded) {
           supersededStreak++;

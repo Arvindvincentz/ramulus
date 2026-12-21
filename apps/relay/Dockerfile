@@ -22,6 +22,7 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.28.1 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
+COPY packages/core ./packages/core
 COPY packages/relay-transport ./packages/relay-transport
 COPY apps/relay ./apps/relay
 COPY --from=builder /app/apps/web/dist ./apps/web/dist

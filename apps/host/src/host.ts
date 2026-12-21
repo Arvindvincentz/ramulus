@@ -250,6 +250,7 @@ export interface HostInstance {
   setBoundPort(port: number): void;
   setAgentSocketPath(path: string | null): void;
   setRelayRoute(route: Extract<HostRoute, { kind: "relay" }> | null): void;
+  setRelayRoutes?(routes: readonly Extract<HostRoute, { kind: "relay" }>[]): void;
   resolveWorkspaceDirectory: WorkspaceDirectory;
   closeWorkspaceTerminals: (workspaceId: string) => void;
   closeWorkspaceRuntimeSessions: (
@@ -870,7 +871,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
 
   const initialDirectRoutes = [...(options.routes ?? [])];
   let dynamicDirectRoutes: HostRoute[] = [];
-  let relayRoute: Extract<HostRoute, { kind: "relay" }> | null = null;
+  let relayRoutes: Extract<HostRoute, { kind: "relay" }>[] = [];
   const effectiveDirectRoutes = (): HostRoute[] => {
     const dynamicKinds = new Set(dynamicDirectRoutes.map((route) => route.kind));
     const merged: HostRoute[] = [];
@@ -900,6 +901,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     isProRelayEntitled: () => cloudAccountRef?.isProRelayEntitled() ?? false,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
     ...(options.remoteAccess ?? {}),
+    onNatTraversalChanged: (enabled) => peers.setNatTraversal(enabled),
+    onPeerNetworkChange: () => peers.notifyNetworkChange(),
     onRoutesChanged: (routes) => {
       dynamicDirectRoutes = [...routes];
       cloudAccountRef?.notifyRoutesChanged();
@@ -908,7 +911,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   dynamicDirectRoutes = remoteAccess.effectiveDirectRoutes();
   const effectiveAllRoutes = (): HostRoute[] => {
     const direct = effectiveDirectRoutes();
-    return relayRoute ? [...direct, relayRoute] : direct;
+    return relayRoutes.length ? [...direct, ...relayRoutes] : direct;
   };
   const devices = new DeviceAccess(db, identity.identity, config.hostName, effectiveAllRoutes);
   const cloudAccount = new CloudAccountService({
@@ -1781,6 +1784,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   });
   let orchestrationRef: OrchestrationService | null = null;
   const peers = new PeerHostManager({
+    traversal: { endpoint: env.RAMULUS_RELAY_PEER_UDP_ENDPOINT, policy: () => remoteAccess.natTraversalSignal },
     repo,
     executors,
     hostId,
@@ -2762,7 +2766,11 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       agentSocketPath = path?.trim() || null;
     },
     setRelayRoute: (route) => {
-      relayRoute = route;
+      relayRoutes = route ? [route] : [];
+      cloudAccount.notifyRoutesChanged();
+    },
+    setRelayRoutes: (routes) => {
+      relayRoutes = [...routes];
       cloudAccount.notifyRoutesChanged();
     },
     resolveWorkspaceDirectory,

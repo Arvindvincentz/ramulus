@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createPublicKey, randomBytes, verify } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,16 +16,19 @@ import {
   HostPermissionSettings,
   HostProof,
   hostProofPayload,
+  PeerRelayDescriptor,
   RELAY_INITIAL_PROOF,
   RELAY_INITIAL_READ,
+  RELAY_PATH_HINT,
   type RedeemInvite,
   Routes,
 } from "@ramulus/core";
 import { connectMaintenance } from "@ramulus/host-service/runtime";
-import { RelayHttpChannel, SocketStream } from "@ramulus/relay-transport";
+import { generateRelayKey, RelayHttpChannel, SocketStream, verifyPeerRelayDescriptor } from "@ramulus/relay-transport";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "./application/commands.ts";
 import type { HostConfig } from "./config.ts";
+import { createDirectSessions } from "./connections/direct.ts";
 import { createHost } from "./host.ts";
 import { createApp } from "./server.ts";
 import { createControlledAdapter, fullCaps } from "./testing/controlled-adapter.ts";
@@ -140,6 +143,48 @@ function verifyProofSignature(proof: HostProof): boolean {
 }
 
 describe("Host weak-network HTTP & SSE optimizations", () => {
+  it("sends only opted-in Relay subscribers an address-free path hint and releases it on revocation", async () => {
+    const { host, relayApp, app, wsId } = await setupHost({ relayRoute: true });
+    const device = await redeemDevice(host, [wsId], { relay: true });
+    const since = host.repo.lastSeq();
+    const open = async (local: boolean, optIn: boolean) => {
+      const response = await (local ? app : relayApp).request(
+        `${Routes.events}?since=${since}${optIn ? "&pathHints=1" : ""}`,
+        { headers: device.headers, signal: AbortSignal.timeout(3000) },
+      );
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      cleanups.push(() => reader.cancel().catch(() => {}));
+      const next = async () => new TextDecoder().decode((await reader.read()).value);
+      expect(await next()).toContain(": connected");
+      return next;
+    };
+    await open(true, true);
+    await open(false, false);
+    expect(host.remoteAccess.hasPathHintSubscribers()).toBe(false);
+    const next = await open(false, true);
+    expect(host.remoteAccess.hasPathHintSubscribers()).toBe(true);
+    for (let i = 0; i < 3; i++) host.remoteAccess.refreshRuntimeOnPowerWake();
+    expect(await next()).toBe(`${RELAY_PATH_HINT}\n\n`);
+    expect(host.repo.lastSeq()).toBe(since);
+    host.devices.revoke(device.grant.id);
+    await vi.waitFor(() => expect(host.remoteAccess.hasPathHintSubscribers()).toBe(false));
+  });
+
+  it("suppresses network hints while traversal is disabled and coalesces wake bursts", async () => {
+    const { host } = await setupHost({ relayRoute: true });
+    const hint = vi.fn();
+    const off = host.remoteAccess.watchPathHints(hint);
+    await host.remoteAccess.update({ allowNatTraversal: false });
+    host.remoteAccess.refreshRuntimeOnPowerWake();
+    expect(hint).not.toHaveBeenCalled();
+    await host.remoteAccess.update({ allowNatTraversal: true });
+    for (let i = 0; i < 3; i++) host.remoteAccess.refreshRuntimeOnPowerWake();
+    expect(hint).toHaveBeenCalledOnce();
+    off();
+    expect(host.remoteAccess.hasPathHintSubscribers()).toBe(false);
+  });
+
   it("combines a paired Relay proof with scoped snapshot, validator or event cursor without bypassing auth", async () => {
     const { host, relayApp, app, wsId, cmd, repoDir } = await setupHost({ relayRoute: true });
     const hiddenDir = join(repoDir, "other");
@@ -273,6 +318,107 @@ describe("Host weak-network HTTP & SSE optimizations", () => {
     host.devices.revoke(device.grant.id);
     expect((await send()).status).toBe(401);
     expect(peer.answer).toHaveBeenCalledOnce();
+  });
+
+  it("limits browser ICE setup to the advertised endpoint on a live paired session", async () => {
+    const { host, relayApp, wsId } = await setupHost({ relayRoute: true });
+    const device = await redeemDevice(host, [wsId], { relay: true });
+    const endpoint = "udp://203.0.113.2:4319";
+    const answerPeerIce = vi.fn(async () => new Response(null, { status: 204 }));
+    const peer = {
+      key: randomBytes(32).toString("base64url"),
+      peerRelayUdpEndpoint: endpoint,
+      answer: vi.fn(),
+      addIceCandidates: vi.fn(),
+      issuePeerRelay: vi.fn(),
+    };
+    const send = (patch: Record<string, unknown> = {}, enabled = true, target = endpoint) =>
+      relayApp.request(
+        HostAccessRoutes.peerRelay,
+        {
+          method: "POST",
+          headers: { ...device.headers, "content-type": "application/json" },
+          body: JSON.stringify({
+            endpoint: target,
+            transport: "webrtc",
+            offer: {
+              type: "offer",
+              mode: "noise",
+              sdp: "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+              instanceId: host.identity.identity.instanceId,
+              grantId: device.grant.id,
+              ...patch,
+            },
+          }),
+        },
+        { relayPeer: enabled ? { ...peer, answerPeerIce } : peer },
+      );
+    expect((await send({}, false)).status).toBe(403);
+    expect((await send({}, true, "udp://203.0.113.3:4319")).status).toBe(400);
+    expect((await send({ grantId: "different" })).status).toBe(409);
+    expect((await send({ instanceId: "previous" })).status).toBe(409);
+    expect((await send({ mode: "dtls-bound" })).status).toBe(403);
+    expect((await send({ trickle: true })).status).toBe(403);
+    expect((await send()).status).toBe(204);
+    await host.remoteAccess.update({ allowNatTraversal: false });
+    expect((await send()).status).toBe(403);
+    host.devices.revoke(device.grant.id);
+    expect((await send()).status).toBe(401);
+    expect(answerPeerIce).toHaveBeenCalledOnce();
+    expect(peer.issuePeerRelay).not.toHaveBeenCalled();
+  });
+
+  it("issues a short-lived signed UDP Peer Relay descriptor for the authenticated Relay peer", async () => {
+    const { host, relayApp, wsId } = await setupHost({ relayRoute: true });
+    const device = await redeemDevice(host, [wsId], { relay: true });
+    const relayKey = await generateRelayKey();
+    const key = randomBytes(32).toString("base64url");
+    const udpKey = (await generateRelayKey()).publicKey;
+    const endpoint = "udp://127.0.0.1:41641";
+    const sessions = createDirectSessions(
+      host,
+      relayKey.privateKey,
+      (req, relayPeer) => relayApp.fetch(req, { relayPeer }),
+      undefined,
+      endpoint,
+    );
+    cleanups.push(() => sessions.close());
+    const request = (target = endpoint, headers = device.headers) =>
+      new Request(`https://ramulus.invalid${HostAccessRoutes.peerRelay}`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ endpoint: target, transport: "udp" }),
+      });
+    const proof = await sessions.fetch(
+      new Request(`https://ramulus.invalid${HostAccessRoutes.proof}?nonce=${randomBytes(32).toString("base64url")}`, {
+        headers: device.headers,
+      }),
+      key,
+      udpKey,
+    );
+    expect((await proof.json()).relayCapabilities.peerRelayUdpEndpoint).toBe(endpoint);
+    expect((await sessions.fetch(request("udp://127.0.0.1:12345"), key, udpKey)).status).toBe(400);
+    expect((await relayApp.fetch(request())).status).toBe(403);
+    expect((await sessions.fetch(request(), key)).status).toBe(403);
+    const response = await sessions.fetch(request(), key, udpKey);
+    expect(response.status).toBe(200);
+    const descriptor = PeerRelayDescriptor.parse(await response.json());
+    expect(descriptor).toMatchObject({
+      transport: "udp",
+      endpoint: "udp://127.0.0.1:41641",
+      sourceDeviceKey: key,
+      peerRelayPublicKey: udpKey,
+      targetHostId: host.hostId,
+      targetHostPublicKey: relayKey.publicKey,
+      grantId: device.grant.id,
+      instanceId: host.identity.identity.instanceId,
+      dataEpoch: host.identity.identity.dataEpoch,
+    });
+    expect(await verifyPeerRelayDescriptor(descriptor, relayKey.publicKey)).toBe(true);
+    await host.remoteAccess.update({ allowNatTraversal: false });
+    expect((await sessions.fetch(request(), key, udpKey)).status).toBe(403);
+    host.devices.revoke(device.grant.id);
+    expect((await sessions.fetch(request(), key, udpKey)).status).toBe(401);
   });
 
   it("requires both the relay path and explicit maintenance authority on a full-scope device", async () => {
@@ -677,6 +823,77 @@ describe("Host weak-network HTTP & SSE optimizations", () => {
     expect(snap3.status).toBe(200);
     expect(snap3.headers.get("etag")).not.toBe(snapEtag);
     expect(snapSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns the whole representation digest only on eligible authenticated Relay suffixes", async () => {
+    const { repoDir, wsId, host, relayApp } = await setupHost({ relayRoute: true });
+    const bytes = randomBytes(1024 * 1024);
+    writeFileSync(join(repoDir, "resume.png"), bytes);
+    const image = `${Routes.filePreview(wsId)}?path=resume.png`;
+    const stored = await host.attachments.createAsync(wsId, {
+      kind: "file",
+      name: "example.bin",
+      mime: "application/octet-stream",
+      bytes,
+    });
+    const attachment = Routes.attachment(stored.id);
+    const digest = `sha-256=:${createHash("sha256").update(bytes).digest("base64")}:`;
+    const device = await redeemDevice(host, [wsId], { relay: true });
+    const relayPeer = { key: randomBytes(32).toString("base64url"), answer: vi.fn(), addIceCandidates: vi.fn() };
+    const probe = async () => {
+      const res = await relayApp.request(
+        `${HostAccessRoutes.proof}?nonce=${randomBytes(32).toString("base64url")}`,
+        { headers: device.headers },
+        { relayPeer },
+      );
+      return HostProof.parse(await res.json());
+    };
+    const get = (path: string, range: string | undefined, want = true, paired = true) =>
+      relayApp.request(
+        path,
+        {
+          headers: {
+            ...device.headers,
+            ...(range ? { range } : {}),
+            ...(want ? { "want-repr-digest": "sha-256=10" } : {}),
+          },
+        },
+        paired ? { relayPeer } : {},
+      );
+    const tier = vi.spyOn(host.remoteAccess, "isFreeRelayTier").mockReturnValue(false);
+    expect((await probe()).relayCapabilities?.unmeteredReprDigest).toBe(true);
+    try {
+      for (const path of [image, attachment]) {
+        const range = `bytes=65536-${bytes.length - 1}`;
+        const partial = await get(path, range);
+        expect(partial.status).toBe(206);
+        expect(partial.headers.get("x-ramulus-instance-id")).toBe(host.identity.identity.instanceId);
+        expect(partial.headers.get("repr-digest")).toBe(digest);
+        expect(Buffer.from(await partial.arrayBuffer()).equals(bytes.subarray(65536))).toBe(true);
+        for (const reply of [
+          await get(path, undefined),
+          await get(path, range, false),
+          await get(path, range, true, false),
+          await get(path, "bytes=10-88"),
+          await get(path, "bytes=-64"),
+        ]) {
+          expect(reply.headers.get("repr-digest")).toBeNull();
+          await reply.body?.cancel();
+        }
+        tier.mockReturnValue(true);
+        expect((await probe()).relayCapabilities?.unmeteredReprDigest).toBeUndefined();
+        const metered = await get(path, range);
+        expect(metered.status).toBe(403);
+        expect(metered.headers.get("repr-digest")).toBeNull();
+        tier.mockReturnValue(false);
+      }
+      await host.remoteAccess.update({ allowNatTraversal: false });
+      expect((await get(image, "bytes=65536-")).status).toBe(403);
+      host.devices.revoke(device.grant.id);
+      expect((await get(attachment, "bytes=65536-")).status).toBe(401);
+    } finally {
+      tier.mockRestore();
+    }
   });
 
   it("delivers HostClient.readFilePreview() intact over RelayHttpChannel", async () => {

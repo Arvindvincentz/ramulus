@@ -298,6 +298,51 @@ describe("Wave 3 Relay connection stability & scheduling guarantees", () => {
     await Promise.allSettled([...reads, cmd]);
   });
 
+  it.each(["paced", "stopped", "loss", "manual", "slow_cellular", "save_data", "lan"] as const)(
+    "reserves control reads only during a paced, loss-free Relay download (%s)",
+    async (scenario) => {
+      const calls: string[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const client = createHostClient({
+        baseUrl: "https://host.invalid",
+        retryDelaysMs: [],
+        getRouteKind: () => (scenario === "lan" ? "lan" : "relay"),
+        pacingLegacyDownloads: () => scenario !== "stopped",
+        getLowBandwidthMode: () => (scenario === "manual" ? "on" : "auto"),
+        getLinkQuality: () => ({
+          grade: "poor",
+          constrained: true,
+          srttMs: 520,
+          jitterMs: 180,
+          reason: scenario === "slow_cellular" || scenario === "save_data" ? scenario : "high_jitter",
+          lastSyncedAt: null,
+          lossRate: scenario === "loss" ? 0.25 : 0,
+        }),
+        fetch: async (input) => {
+          calls.push(new URL(String(input)).pathname);
+          await gate;
+          return Response.json([]);
+        },
+      });
+      const background = [client.snapshotDeferred?.(), client.snapshotDeferred?.()];
+      const preview = client.readFilePreview("w", "image.png");
+      const reads = Array.from({ length: 5 }, (_, n) => client.listFiles("w", String(n)));
+      const all = Promise.allSettled([...background, preview, ...reads]);
+      try {
+        expect(calls).toHaveLength(scenario === "paced" ? 6 : 2);
+        expect(calls).not.toContain(Routes.filePreview("w"));
+      } finally {
+        release();
+        await all;
+      }
+      expect(calls).toHaveLength(8);
+      expect(calls).toContain(Routes.filePreview("w"));
+    },
+  );
+
   it("Tailscale netcheck classifyNatCandidates distinguishes easy NAT, symmetric NAT, UDP blocked and unknown", () => {
     // Consistent reflexive port across two STUN servers -> easy (Endpoint-Independent Mapping)
     expect(
@@ -329,6 +374,45 @@ describe("Wave 3 Relay connection stability & scheduling guarantees", () => {
 
     // Empty candidate list -> unknown (never false-flags mocked or aborted tests)
     expect(classifyNatCandidates([], true)).toBe("unknown");
+  });
+
+  it("does not infer a hard NAT from unrelated interfaces or hidden related endpoints", () => {
+    const first = "candidate:1 1 udp 1 203.0.113.1 41000 typ srflx";
+    const second = "candidate:2 1 udp 1 203.0.113.2 41002 typ srflx";
+    for (const missing of [
+      "",
+      " raddr 0.0.0.0 rport 0",
+      " raddr :: rport 0",
+      " raddr 0.0.0.0 rport 5001",
+      " raddr :: rport 5001",
+      " raddr 10.0.0.2 rport 99999",
+    ]) {
+      expect(classifyNatCandidates([first + missing, second + missing], true)).toBe("unknown");
+    }
+    expect(
+      classifyNatCandidates([`${first} raddr 10.0.0.1 rport 5001`, `${second} raddr 10.0.0.2 rport 5001`], true),
+    ).toBe("easy");
+    expect(
+      classifyNatCandidates([`${first} raddr 10.0.0.1 rport 5001`, `${second} raddr 10.0.0.1 rport 5011`], true),
+    ).toBe("easy");
+    expect(
+      classifyNatCandidates(
+        [`${first} raddr 10.0.0.1 rport 5001`, `${second.replace("2 1 udp", "2 2 udp")} raddr 10.0.0.1 rport 5001`],
+        true,
+      ),
+    ).toBe("easy");
+    const wildcard = [first, second.replace("candidate:2", "candidate:1")].map(
+      (line) => `${line} raddr 0.0.0.0 rport 50283`,
+    );
+    expect(classifyNatCandidates(wildcard, true)).toBe("hard_symmetric");
+    expect(
+      classifyNatCandidates(
+        wildcard.map((line) => line.replace("50283", "9")),
+        true,
+      ),
+    ).toBe("unknown");
+    expect(classifyNatCandidates(["candidate:1 1 tcp 1 192.168.0.2 9 typ host tcptype active"], true)).toBe("unknown");
+    expect(classifyNatCandidates(["candidate:1 1 udp 1 192.168.0.2 0 typ host"], true)).toBe("unknown");
   });
 
   it("RFC 6298 link quality tracker computes SRTT, jitter, loss rate, hysteresis and adaptive concurrency/timeouts", () => {

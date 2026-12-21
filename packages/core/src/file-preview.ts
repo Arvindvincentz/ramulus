@@ -76,6 +76,21 @@ export const MediaStreamTicket = z.object({
 export type MediaStreamTicket = z.infer<typeof MediaStreamTicket>;
 
 export const RELAY_FREE_AUTO_PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
+/** Optional RFC 9530 representation digest on an authorized Relay suffix.
+ * The entire object must be eligible, not just the requested range. */
+export const RELAY_RESUME_DIGEST_PREFERENCE = "sha-256=10";
+export function resumableBinarySize(bytes: number): boolean {
+  return Number.isSafeInteger(bytes) && bytes >= 1024 * 1024 && bytes <= RELAY_FREE_AUTO_PREVIEW_MAX_BYTES;
+}
+export function resumableBinarySuffix(size: number, start: number, end: number): boolean {
+  return (
+    resumableBinarySize(size) &&
+    Number.isSafeInteger(start) &&
+    start > 0 &&
+    start < Math.ceil((3 * size) / 4) &&
+    end === size - 1
+  );
+}
 export const MEDIA_PART_SECONDS = 3.2;
 export const MEDIA_PART_MAX_BYTES = 2 * 1024 * 1024;
 export const MediaPlaybackInfo = z.object({
