@@ -20,7 +20,9 @@ fn main() {
     #[cfg(target_os = "windows")]
     {
         if std::path::Path::new("ramulus-computer.rc").exists() {
-            embed_resource::compile("ramulus-computer.rc", embed_resource::NONE);
+            embed_resource::compile("ramulus-computer.rc", embed_resource::NONE)
+                .manifest_required()
+                .expect("failed to embed ramulus-computer.rc");
         }
     }
 
