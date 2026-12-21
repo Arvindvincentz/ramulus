@@ -740,6 +740,8 @@ async function verifyProof(payload: unknown, nonce: string, binding: BoundIdenti
 
 const ROUTE_HINT_STORAGE_PREFIX = "ramulus.route.hint.v1:";
 const ROUTE_HINT_TTL_MS = 24 * 60 * 60 * 1000;
+const RELAY_RTT_HINT_STORAGE_PREFIX = "ramulus.route.rtt.v1:";
+const RELAY_RTT_HINT_TTL_MS = 6 * 60 * 60 * 1000;
 
 function readRememberedRouteKey(hostId: string, netType: string): string | null {
   try {
@@ -764,6 +766,56 @@ function writeRememberedRouteKey(hostId: string, netType: string, key: string): 
     const ls = (globalThis as { localStorage?: Storage }).localStorage;
     if (!ls) return;
     ls.setItem(`${ROUTE_HINT_STORAGE_PREFIX}${hostId}:${netType}`, JSON.stringify({ key, at: Date.now() }));
+  } catch {
+    /* private mode / quota / non-browser */
+  }
+}
+
+function readRememberedRelayRttHints(hostId: string, netType: string): Map<string, number> {
+  const hints = new Map<string, number>();
+  try {
+    const ls = (globalThis as { localStorage?: Storage }).localStorage;
+    if (!ls) return hints;
+    const storageKey = `${RELAY_RTT_HINT_STORAGE_PREFIX}${hostId}:${netType}`;
+    const raw = ls.getItem(storageKey);
+    if (!raw) return hints;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return hints;
+    const now = Date.now();
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const key = "key" in item && typeof item.key === "string" ? item.key : "";
+      const rttMs = "rttMs" in item && typeof item.rttMs === "number" ? item.rttMs : Number.NaN;
+      const at = "at" in item && typeof item.at === "number" ? item.at : Number.NaN;
+      if (
+        !key ||
+        !Number.isFinite(rttMs) ||
+        rttMs <= 0 ||
+        rttMs > 60_000 ||
+        !Number.isFinite(at) ||
+        now - at > RELAY_RTT_HINT_TTL_MS
+      ) {
+        continue;
+      }
+      hints.set(key, Math.round(rttMs));
+    }
+  } catch {
+    /* private mode / malformed storage */
+  }
+  return hints;
+}
+
+function writeRememberedRelayRttHint(hostId: string, netType: string, key: string, rttMs: number): void {
+  if (!Number.isFinite(rttMs) || rttMs <= 0 || rttMs > 60_000) return;
+  try {
+    const ls = (globalThis as { localStorage?: Storage }).localStorage;
+    if (!ls) return;
+    const hints = readRememberedRelayRttHints(hostId, netType);
+    hints.set(key, Math.round(rttMs));
+    const entries = [...hints]
+      .slice(-8)
+      .map(([hintKey, hintRttMs]) => ({ key: hintKey, rttMs: hintRttMs, at: Date.now() }));
+    ls.setItem(`${RELAY_RTT_HINT_STORAGE_PREFIX}${hostId}:${netType}`, JSON.stringify(entries));
   } catch {
     /* private mode / quota / non-browser */
   }
@@ -1636,6 +1688,7 @@ export function createRemoteHostConnection(
     const relays = routes.filter((route) => route.kind === "relay");
     if (relays.length < 2) return [...routes];
     const now = Date.now();
+    const rememberedRtts = readRememberedRelayRttHints(binding.hostId, networkType);
     const observedRtt = (route: HostRoute): number | null => {
       const observation = routeObservations.get(routeKey(route));
       if (
@@ -1644,7 +1697,7 @@ export function createRemoteHostConnection(
         typeof observation.rttMs !== "number" ||
         now - observation.checkedAt >= RELAY_LATENCY_SAMPLE_MAX_AGE_MS
       ) {
-        return null;
+        return rememberedRtts.get(routeKey(route)) ?? null;
       }
       return observation.rttMs;
     };
@@ -1783,6 +1836,9 @@ export function createRemoteHostConnection(
       rttMs: ms,
       checkedAt: observed.at,
     });
+    if (current.route.kind === "relay") {
+      writeRememberedRelayRttHint(binding.hostId, networkType, routeKey(current.route), observed.ms);
+    }
     rebuildObservationsSnapshot();
     if (changed) publish();
     scheduleLatencyRefresh(latencyRefreshInterval(current.route, ms), false);
@@ -2228,6 +2284,9 @@ export function createRemoteHostConnection(
       const prevObs = routeObservations.get(key);
       const prevLatencyMs = current?.latency?.ms;
       routeObservations.set(key, { kind: route.kind, checkedAt, ...row });
+      if (route.kind === "relay" && row.status === "reachable" && row.rttMs != null) {
+        writeRememberedRelayRttHint(binding.hostId, networkType, key, row.rttMs);
+      }
       if (row.status !== "reachable" && preferredCandidate?.route === route) preferredCandidate = null;
       if (current && row.rttMs != null && online()) {
         const prior = current.latency;

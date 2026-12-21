@@ -2212,6 +2212,51 @@ describe("parseHostInviteInput, parseHostInvitation & encodeHostInvitationDeepLi
     }
   });
 
+  it("uses a fresh persisted Relay RTT hint to order same-rank Relay edges", async () => {
+    const relayA: HostRoute = {
+      kind: "relay",
+      origin: "wss://relay-a.example.invalid",
+      hostPublicKey: "A".repeat(43),
+      accessToken: "R".repeat(43),
+    };
+    const relayB: HostRoute = {
+      kind: "relay",
+      origin: "wss://relay-b.example.invalid",
+      hostPublicKey: "B".repeat(43),
+      accessToken: "S".repeat(43),
+    };
+    const { binding, signProof } = await makeKeyAndBinding([relayA, relayB], "auto");
+    const store = new Map<string, string>([
+      [
+        `ramulus.route.rtt.v1:${binding.hostId}:wifi`,
+        JSON.stringify([
+          { key: `relay\0${relayA.origin}`, rttMs: 180, at: Date.now() },
+          { key: `relay\0${relayB.origin}`, rttMs: 24, at: Date.now() },
+        ]),
+      ],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    });
+    const probeOrder: string[] = [];
+    const fetchRoute: RouteFetch = (route) => async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === HostAccessRoutes.proof) {
+        probeOrder.push(route.origin);
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+      }
+      return Response.json([]);
+    };
+    const conn = createRemoteHostConnection(binding, fetchRoute);
+    cleanup.push(() => conn.stop());
+    conn.setNetworkType("wifi");
+    await conn.client.listFiles("w1", "");
+    expect(probeOrder[0]).toBe(relayB.origin);
+    conn.stop();
+  });
+
   it("rechecks better direct routes after a healthy Relay latency refresh", async () => {
     const { binding, signProof } = await makeKeyAndBinding([ROUTES[0], ROUTES[2]]);
     let lanUp = false;
