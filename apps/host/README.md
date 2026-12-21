@@ -179,6 +179,8 @@ The session list selects authorized keys and computes facet counts in SQLite. It
 
 ## Agent access, Worktrees, Orchestration and Peer Hosts
 
+In automatic discovery mode, the Host checks for externally removed worktrees at startup and when the repository watcher fires. It archives an empty workspace only when the primary checkout is available, a complete Git inventory no longer lists the path, and the checkout is missing under an accessible parent directory. This includes custom paths and detached checkouts. The Host skips active work, open sessions, dependent worktrees and unresolved operations. Archiving preserves files, branches and history. If you recreate a checkout at the same path, use `worktree.adopt` to restore its registration.
+
 With discovery enabled, the Host recognizes explicit absolute paths and branches in successful `git worktree add -b` commands from top-level Agents. It considers up to 128 recent records within seven days. The matching store holds only paths, branches, repository, Agent and item IDs, timestamps and processing state. The Host verifies repository identity and the `.git` file creation time whether registration or the tool result arrives first. Existing creators, manual links and conflicting evidence prevent automatic linking. For older checkouts or unrecognized commands, use `worktree.linkAgent` to set a link or pass `agentId: null` to clear it.
 
 Browser login handoffs survive navigation in the original session. Agents cannot acquire an input lease while the person is in control. See [Passkey sign-in](../../docs/en/architecture/browser.md#passkey-sign-in).
