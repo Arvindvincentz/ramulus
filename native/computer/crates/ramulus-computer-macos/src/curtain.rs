@@ -16,7 +16,7 @@ use std::sync::{mpsc, Mutex};
 use core_graphics::display::{CGDisplayBounds, CGMainDisplayID};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
-use objc2::{class, msg_send, msg_send_id};
+use objc2::{class, msg_send};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 struct CurtainHandle(Retained<AnyObject>);
@@ -106,15 +106,15 @@ pub fn set_curtain(display_id: u32, active: bool) -> (bool, bool) {
     let created = run_on_main_sync(move || -> Option<CurtainHandle> {
         unsafe {
             // NSWindowStyleMaskBorderless = 0, NSBackingStoreBuffered = 2
-            let win: Option<Retained<AnyObject>> = msg_send_id![
-                msg_send_id![class!(NSWindow), alloc],
+            let win: Option<Retained<AnyObject>> = msg_send![
+                msg_send![class!(NSWindow), alloc],
                 initWithContentRect: rect,
                 styleMask: 0usize,
                 backing: 2usize,
                 defer: Bool::NO
             ];
             let win = win?;
-            let bg: Retained<AnyObject> = msg_send_id![
+            let bg: Retained<AnyObject> = msg_send![
                 class!(NSColor),
                 colorWithRed: 0.07f64,
                 green: 0.075f64,
@@ -142,10 +142,10 @@ pub fn set_curtain(display_id: u32, active: bool) -> (bool, bool) {
                     NSSize::new(label_w, label_h),
                 );
                 let tf: Option<Retained<AnyObject>> =
-                    msg_send_id![msg_send_id![class!(NSTextField), alloc], initWithFrame: label_rect];
+                    msg_send![msg_send![class!(NSTextField), alloc], initWithFrame: label_rect];
                 if let Some(tf) = tf {
                     let msg = NSString::from_str("Ramulus Privacy Shield Active\nRemote session in progress");
-                    let fg: Retained<AnyObject> = msg_send_id![
+                    let fg: Retained<AnyObject> = msg_send![
                         class!(NSColor),
                         colorWithWhite: 0.82f64,
                         alpha: 0.85f64

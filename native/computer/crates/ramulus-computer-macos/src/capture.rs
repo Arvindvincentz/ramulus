@@ -1510,7 +1510,7 @@ mod tests {
             let actual = resize_vision_frame(frame, edge).unwrap();
             assert_eq!((actual.width, actual.height), (expected.width, expected.height));
             assert_eq!(actual.rgba.len(), expected.rgba.len());
-            for pixel in actual.rgba.chunks_exact(4) {
+            for pixel in actual.rgba.as_chunks::<4>().0 {
                 assert!(pixel.iter().zip(color).all(|(&v, c)| v.abs_diff(c) <= 1), "{pixel:?}");
             }
         }
@@ -1523,7 +1523,7 @@ mod tests {
             height: 101,
             rgba: vec![255; 201 * 101 * 4],
         };
-        for (i, p) in frame.rgba.chunks_exact_mut(4).enumerate() {
+        for (i, p) in frame.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (i % 201, i / 201);
             if x < 90 && y < 40 {
                 p.copy_from_slice(&[255, 0, 32, 255]);

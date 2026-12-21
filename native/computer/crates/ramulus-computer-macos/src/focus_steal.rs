@@ -505,20 +505,20 @@ fn install_observer(dispatcher: &Arc<Dispatcher>) {
     use objc2_foundation::NSNotification;
     use std::ptr::NonNull;
 
-    let ws = unsafe { NSWorkspace::sharedWorkspace() };
-    let center = unsafe { ws.notificationCenter() };
+    let ws = NSWorkspace::sharedWorkspace();
+    let center = ws.notificationCenter();
 
     // Fresh background NSOperationQueue. Critical: with `nil` queue,
     // AppKit delivers synchronously on the posting thread (typically main);
     // with `mainQueue`, the block requires a running main run loop. A
     // fresh queue runs the block on a private background thread no matter
     // what run loop the binary has up.
-    let queue = unsafe { NSOperationQueue::new() };
+    let queue = NSOperationQueue::new();
     // setMaxConcurrentOperationCount: 1 means activations are processed
     // serially — they're cheap so contention isn't a worry, but serial
     // processing keeps the restore order deterministic if two come in
     // back to back.
-    unsafe { queue.setMaxConcurrentOperationCount(1) };
+    queue.setMaxConcurrentOperationCount(1);
 
     let dispatcher_clone = Arc::clone(dispatcher);
     let block = RcBlock::new(move |note_ptr: NonNull<NSNotification>| {

@@ -135,9 +135,9 @@ impl SCRecordingOutputDelegate for FinishDelegate {
 /// SCRecordingOutput used by the default-display trajectory recorder.
 pub fn supports_targeted_recording() -> bool {
     use objc2::{runtime::AnyClass, sel};
-    AnyClass::get("SCContentFilter")
+    AnyClass::get(c"SCContentFilter")
         .is_some_and(|filter| filter.responds_to(sel!(contentRect)) && filter.responds_to(sel!(pointPixelScale)))
-        && AnyClass::get("SCStreamConfiguration").is_some_and(|config| config.responds_to(sel!(setCaptureResolution:)))
+        && AnyClass::get(c"SCStreamConfiguration").is_some_and(|config| config.responds_to(sel!(setCaptureResolution:)))
 }
 
 /// A single ScreenCaptureKit stream supplies the media timebase for both
@@ -145,7 +145,7 @@ pub fn supports_targeted_recording() -> bool {
 pub fn supports_studio_recording() -> bool {
     use objc2::{runtime::AnyClass, sel};
     supports_targeted_recording()
-        && AnyClass::get("SCStreamConfiguration").is_some_and(|config| config.responds_to(sel!(setCaptureMicrophone:)))
+        && AnyClass::get(c"SCStreamConfiguration").is_some_and(|config| config.responds_to(sel!(setCaptureMicrophone:)))
 }
 
 pub struct SckitVideoBackendFactory;
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn targeted_recording_is_available_on_systems_with_native_recording_output() {
-        if objc2::runtime::AnyClass::get("SCRecordingOutput").is_some() {
+        if objc2::runtime::AnyClass::get(c"SCRecordingOutput").is_some() {
             assert!(supports_targeted_recording());
         }
     }

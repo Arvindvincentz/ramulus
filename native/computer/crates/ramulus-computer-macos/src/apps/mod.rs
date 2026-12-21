@@ -318,50 +318,49 @@ fn enumerate_running_apps() -> (Vec<AppInfo>, RunningAppStates) {
 
     let mut standalone = Vec::new();
     let mut states = std::collections::HashMap::new();
-    unsafe {
-        let workspace = NSWorkspace::sharedWorkspace();
-        let running = workspace.runningApplications();
-        for index in 0..running.count() {
-            let app = running.objectAtIndex(index);
-            if app.isTerminated() {
-                continue;
-            }
-            let pid = app.processIdentifier();
-            if pid <= 0 {
-                continue;
-            }
-            let bundle_id = app.bundleIdentifier().map(|value| value.to_string());
-            let launch_path = app.bundleURL().and_then(|url| url.path()).map(|path| path.to_string());
-            if let Some(bid) = bundle_id.as_deref() {
-                if !bid.is_empty() {
-                    states.entry(bid.to_owned()).or_insert_with(Vec::new).push((
-                        pid,
-                        app.isActive(),
-                        launch_path.clone(),
-                    ));
-                }
-            }
-            if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
-                continue;
-            }
-            let Some(name) = app.localizedName().map(|value| value.to_string()) else {
-                continue;
-            };
-            if name.is_empty() {
-                continue;
-            }
-            standalone.push(AppInfo {
-                name,
-                pid,
-                bundle_id,
-                running: true,
-                active: app.isActive(),
-                launch_path,
-                kind: Some("desktop".to_owned()),
-                last_used: None,
-            });
+
+    let workspace = NSWorkspace::sharedWorkspace();
+    let running = workspace.runningApplications();
+    for index in 0..running.count() {
+        let app = running.objectAtIndex(index);
+        if app.isTerminated() {
+            continue;
         }
+        let pid = app.processIdentifier();
+        if pid <= 0 {
+            continue;
+        }
+        let bundle_id = app.bundleIdentifier().map(|value| value.to_string());
+        let launch_path = app.bundleURL().and_then(|url| url.path()).map(|path| path.to_string());
+        if let Some(bid) = bundle_id.as_deref() {
+            if !bid.is_empty() {
+                states
+                    .entry(bid.to_owned())
+                    .or_insert_with(Vec::new)
+                    .push((pid, app.isActive(), launch_path.clone()));
+            }
+        }
+        if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+            continue;
+        }
+        let Some(name) = app.localizedName().map(|value| value.to_string()) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        standalone.push(AppInfo {
+            name,
+            pid,
+            bundle_id,
+            running: true,
+            active: app.isActive(),
+            launch_path,
+            kind: Some("desktop".to_owned()),
+            last_used: None,
+        });
     }
+
     (standalone, states)
 }
 
@@ -520,10 +519,10 @@ fn select_finder_folders(urls: &[String]) -> anyhow::Result<()> {
     use objc2_app_kit::NSWorkspace;
     use objc2_foundation::NSString;
 
-    let workspace = unsafe { NSWorkspace::sharedWorkspace() };
+    let workspace = NSWorkspace::sharedWorkspace();
     for folder in urls {
         let folder = NSString::from_str(folder);
-        if !unsafe { workspace.selectFile_inFileViewerRootedAtPath(None, &folder) } {
+        if !workspace.selectFile_inFileViewerRootedAtPath(None, &folder) {
             anyhow::bail!("Finder refused to open folder: {folder}");
         }
     }
@@ -605,17 +604,16 @@ impl AppLocator {
 pub(crate) fn resolve_bundle_id_to_locator(bundle_id: &str) -> Option<AppLocator> {
     use objc2_app_kit::NSWorkspace;
     use objc2_foundation::NSString;
-    unsafe {
-        let ws = NSWorkspace::sharedWorkspace();
-        let ns = NSString::from_str(bundle_id);
-        // We only care about presence here — the live NSURL is
-        // re-fetched inside `nsworkspace::resolve_application_url`
-        // when the launch actually fires. Returning the bundle id
-        // (not a flattened `url.path()`) preserves the alias/cryptex
-        // metadata Safari needs to relaunch from `/System/Cryptexes/App/...`.
-        let _url = ws.URLForApplicationWithBundleIdentifier(&ns)?;
-        Some(AppLocator::BundleId(bundle_id.to_owned()))
-    }
+
+    let ws = NSWorkspace::sharedWorkspace();
+    let ns = NSString::from_str(bundle_id);
+    // We only care about presence here — the live NSURL is
+    // re-fetched inside `nsworkspace::resolve_application_url`
+    // when the launch actually fires. Returning the bundle id
+    // (not a flattened `url.path()`) preserves the alias/cryptex
+    // metadata Safari needs to relaunch from `/System/Cryptexes/App/...`.
+    let _url = ws.URLForApplicationWithBundleIdentifier(&ns)?;
+    Some(AppLocator::BundleId(bundle_id.to_owned()))
 }
 
 /// The folders installed apps live in, system first so /Applications wins
@@ -1026,21 +1024,19 @@ pub fn reactivate_app(pid: i32) -> bool {
 /// the AX path when the target window belongs to a terminal emulator.
 pub fn bundle_id_for_pid(pid: i32) -> Option<String> {
     use objc2_app_kit::NSRunningApplication;
-    unsafe {
-        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
-        let ns = app.bundleIdentifier()?;
-        Some(ns.to_string())
-    }
+
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+    let ns = app.bundleIdentifier()?;
+    Some(ns.to_string())
 }
 
 /// The `.app` bundle path of the running process `pid`, if it has one.
 pub fn bundle_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
     use objc2_app_kit::NSRunningApplication;
-    unsafe {
-        let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
-        let path = app.bundleURL()?.path()?;
-        Some(std::path::PathBuf::from(path.to_string()))
-    }
+
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+    let path = app.bundleURL()?.path()?;
+    Some(std::path::PathBuf::from(path.to_string()))
 }
 
 /// Return the localized application name for a running process by PID: the

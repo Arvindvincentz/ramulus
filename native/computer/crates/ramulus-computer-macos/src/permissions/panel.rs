@@ -149,7 +149,7 @@ pub fn pump_run_loop_briefly(seconds: f64) {
             return;
         }
         let default_mode = ns_string("NSDefaultRunLoopMode");
-        let _: bool = msg_send![run_loop, runMode: default_mode beforeDate: date];
+        let _: bool = msg_send![run_loop, runMode: default_mode, beforeDate: date];
     }
 }
 
@@ -363,10 +363,10 @@ unsafe fn run_window(machine: GuideMachine, hooks: PanelHooks) -> Option<PanelOu
     let window: *mut AnyObject = {
         let allocated: *mut AnyObject = msg_send![class!(NSPanel), alloc];
         msg_send![allocated,
-            initWithContentRect: content_rect
-            styleMask: style_mask
-            backing: 2u64
-            defer: false
+            initWithContentRect: content_rect,
+            styleMask: style_mask,
+            backing: 2u64,
+            defer: false,
         ]
     };
     if window.is_null() {
@@ -468,8 +468,8 @@ unsafe fn run_window(machine: GuideMachine, hooks: PanelHooks) -> Option<PanelOu
     if !check_img.is_null() {
         let config: *mut AnyObject = msg_send![
             class!(NSImageSymbolConfiguration),
-            configurationWithPointSize: 48.0_f64
-            weight: 0.0_f64
+            configurationWithPointSize: 48.0_f64,
+            weight: 0.0_f64,
         ];
         let sized: *mut AnyObject = if config.is_null() {
             check_img
@@ -615,14 +615,14 @@ unsafe fn schedule_tick(target: *mut AnyObject) -> *mut AnyObject {
     // `runModalForWindow:` runs the loop in NSModalPanelRunLoopMode, which a
     // default-scheduled timer never fires in, so add it to that mode.
     let timer: *mut AnyObject = msg_send![class!(NSTimer),
-        timerWithTimeInterval: TICK.as_secs_f64()
-        target: target
-        selector: objc2::sel!(pollTick:)
-        userInfo: std::ptr::null::<AnyObject>()
-        repeats: true
+        timerWithTimeInterval: TICK.as_secs_f64(),
+        target: target,
+        selector: objc2::sel!(pollTick:),
+        userInfo: std::ptr::null::<AnyObject>(),
+        repeats: true,
     ];
     let run_loop: *mut AnyObject = msg_send![class!(NSRunLoop), currentRunLoop];
-    let _: () = msg_send![run_loop, addTimer: timer forMode: ns_string("NSModalPanelRunLoopMode")];
+    let _: () = msg_send![run_loop, addTimer: timer, forMode: ns_string("NSModalPanelRunLoopMode")];
     timer
 }
 
@@ -721,18 +721,18 @@ fn stop_modal() {
         let _: () = msg_send![app, stopModal];
         // NSEventTypeApplicationDefined = 15.
         let event: *mut AnyObject = msg_send![class!(NSEvent),
-            otherEventWithType: 15u64
-            location: NSPoint { x: 0.0, y: 0.0 }
-            modifierFlags: 0u64
-            timestamp: 0.0_f64
-            windowNumber: 0i64
-            context: std::ptr::null::<AnyObject>()
-            subtype: 0i16
-            data1: 0i64
-            data2: 0i64
+            otherEventWithType: 15u64,
+            location: NSPoint { x: 0.0, y: 0.0 },
+            modifierFlags: 0u64,
+            timestamp: 0.0_f64,
+            windowNumber: 0i64,
+            context: std::ptr::null::<AnyObject>(),
+            subtype: 0i16,
+            data1: 0i64,
+            data2: 0i64,
         ];
         if !event.is_null() {
-            let _: () = msg_send![app, postEvent: event atStart: true];
+            let _: () = msg_send![app, postEvent: event, atStart: true];
         }
     }
 }
@@ -751,7 +751,7 @@ fn target_class() -> &'static objc2::runtime::AnyClass {
 
     static CLASS: OnceLock<&'static objc2::runtime::AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
-        let mut builder = ClassBuilder::new("CuaDriverPermissionGuideTarget", class!(NSObject))
+        let mut builder = ClassBuilder::new(c"CuaDriverPermissionGuideTarget", class!(NSObject))
             .expect("CuaDriverPermissionGuideTarget already registered");
         unsafe {
             builder.add_method(objc2::sel!(openSettings:), on_open_settings as extern "C" fn(_, _, _));
@@ -887,8 +887,8 @@ fn tile_class() -> &'static objc2::runtime::AnyClass {
     static CLASS: OnceLock<&'static objc2::runtime::AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| {
         let mut builder =
-            ClassBuilder::new("CuaDriverDragTile", class!(NSView)).expect("CuaDriverDragTile already registered");
-        if let Some(protocol) = objc2::runtime::AnyProtocol::get("NSDraggingSource") {
+            ClassBuilder::new(c"CuaDriverDragTile", class!(NSView)).expect("CuaDriverDragTile already registered");
+        if let Some(protocol) = objc2::runtime::AnyProtocol::get(c"NSDraggingSource") {
             builder.add_protocol(protocol);
         }
         unsafe {
@@ -972,12 +972,12 @@ extern "C" fn tile_mouse_down(this: *mut AnyObject, _cmd: Sel, event: *mut AnyOb
             },
         };
         let icon = app_icon(Some(&bundle));
-        let _: () = msg_send![item, setDraggingFrame: drag_frame contents: icon];
+        let _: () = msg_send![item, setDraggingFrame: drag_frame, contents: icon];
         let items: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: item];
         let _: *mut AnyObject = msg_send![this,
-            beginDraggingSessionWithItems: items
-            event: event
-            source: this
+            beginDraggingSessionWithItems: items,
+            event: event,
+            source: this,
         ];
     }
 }
@@ -1002,8 +1002,8 @@ unsafe fn ns_string(text: &str) -> *mut AnyObject {
 
 unsafe fn symbol(name: &str) -> *mut AnyObject {
     msg_send![class!(NSImage),
-        imageWithSystemSymbolName: ns_string(name)
-        accessibilityDescription: std::ptr::null::<AnyObject>()
+        imageWithSystemSymbolName: ns_string(name),
+        accessibilityDescription: std::ptr::null::<AnyObject>(),
     ]
 }
 
