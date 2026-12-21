@@ -20,6 +20,7 @@ export interface RelayPeerDatagramHubOptions {
   send: (bytes: Uint8Array<ArrayBuffer>, address: RelayPeerDatagramAddress) => void;
   admissions?: PeerRelayAdmissionTable;
   idleTimeoutMs?: number;
+  maxFlows?: number;
 }
 
 type Flow = {
@@ -62,6 +63,7 @@ export class RelayPeerDatagramHub {
   private readonly send: (bytes: Uint8Array<ArrayBuffer>, address: RelayPeerDatagramAddress) => void;
   private readonly admissions: PeerRelayAdmissionTable;
   private readonly idleTimeoutMs: number;
+  private readonly maxFlows: number;
   private readonly flows = new Map<string, Flow>();
 
   constructor(options: RelayPeerDatagramHubOptions) {
@@ -69,6 +71,7 @@ export class RelayPeerDatagramHub {
     this.send = options.send;
     this.admissions = options.admissions ?? new PeerRelayAdmissionTable();
     this.idleTimeoutMs = Math.max(1_000, options.idleTimeoutMs ?? 180_000);
+    this.maxFlows = Math.max(1, options.maxFlows ?? 1_024);
   }
 
   get activeFlowCount(): number {
@@ -139,6 +142,7 @@ export class RelayPeerDatagramHub {
       const previous = flow.endpoints[role];
       if (previous && !sameAddress(previous, address)) return "rejected";
     } else {
+      if (this.flows.size >= this.maxFlows) return "rejected";
       if (!this.admissions.admit(descriptor, now)) return "rejected";
       flow = {
         descriptor,
