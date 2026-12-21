@@ -12,12 +12,7 @@ import type { EventLoopDelaySnapshot } from "./event-loop.ts";
 import type { MemoryPressureSnapshot } from "./memory-pressure.ts";
 
 export type ResourceProcessGroupName =
-  | "host"
-  | "pty-holder"
-  | "agent-holder"
-  | "computer-daemon"
-  | "terminals"
-  | "agents";
+  "host" | "pty-holder" | "agent-holder" | "computer-daemon" | "terminals" | "agents";
 
 export interface ProcessIdentityRef {
   readonly pid: number;

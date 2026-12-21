@@ -94,9 +94,7 @@ export interface RelayCtrlSessionMetaMessage extends RelaySessionMeta {
 }
 
 export type RelayCtrlHostToRelayMessage =
-  | RelayCtrlHookSyncMessage
-  | RelayCtrlHookResultMessage
-  | RelayCtrlSessionCloseMessage;
+  RelayCtrlHookSyncMessage | RelayCtrlHookResultMessage | RelayCtrlSessionCloseMessage;
 
 export type RelayCtrlRelayToHostMessage =
   | RelayCtrlHookDeliverMessage

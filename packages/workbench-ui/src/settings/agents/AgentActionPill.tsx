@@ -35,15 +35,7 @@ export function freshManagedVersion(
 }
 
 export type PillVisualState =
-  | "probing"
-  | "working"
-  | "done"
-  | "queued"
-  | "get"
-  | "update"
-  | "sign_in"
-  | "open"
-  | "retry";
+  "probing" | "working" | "done" | "queued" | "get" | "update" | "sign_in" | "open" | "retry";
 
 export function AgentActionPill({
   executor,

@@ -73,17 +73,7 @@ interface ExtractedPayload {
 }
 
 type DetectedFormat =
-  | "pdf"
-  | "docx"
-  | "xlsx"
-  | "pptx"
-  | "csv"
-  | "tsv"
-  | "html"
-  | "text"
-  | "zip"
-  | "audio"
-  | "unsupported";
+  "pdf" | "docx" | "xlsx" | "pptx" | "csv" | "tsv" | "html" | "text" | "zip" | "audio" | "unsupported";
 
 const TEXT_EXTENSIONS = new Set([
   "txt",

@@ -73,9 +73,7 @@ interface RegisteredHook {
 }
 
 type DeliveryOutcome =
-  | { kind: "result"; status: number; body?: unknown }
-  | { kind: "timeout" }
-  | { kind: "disconnected" };
+  { kind: "result"; status: number; body?: unknown } | { kind: "timeout" } | { kind: "disconnected" };
 
 interface PendingDelivery {
   deliveryId: string;

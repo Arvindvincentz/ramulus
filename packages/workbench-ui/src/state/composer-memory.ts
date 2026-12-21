@@ -73,11 +73,7 @@ export interface ComposerMemoryPrefs {
 }
 
 type ExecutorResolutionSource =
-  | "explicit"
-  | "workspace_memory"
-  | "global_default"
-  | "global_memory"
-  | "catalog_default";
+  "explicit" | "workspace_memory" | "global_default" | "global_memory" | "catalog_default";
 
 type ModelResolutionSource = "workspace_memory" | "executor_default" | "executor_memory" | "catalog_default";
 

@@ -402,8 +402,7 @@ export class FileConflictError extends HostRequestError {
 }
 
 export type TerminalStreamMessage =
-  | { type: "data"; data: string; cursor?: number }
-  | { type: "exit"; exitCode: number | null };
+  { type: "data"; data: string; cursor?: number } | { type: "exit"; exitCode: number | null };
 
 export interface TerminalCreateOptions {
   cols: number;

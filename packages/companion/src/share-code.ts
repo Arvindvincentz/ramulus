@@ -81,8 +81,7 @@ export function encodeCompanionShareCode(appearance: CompanionAppearance): strin
 }
 
 export type DecodeCompanionShareCodeResult =
-  | { ok: true; patch: Partial<CompanionAppearance> }
-  | { ok: false; error: string };
+  { ok: true; patch: Partial<CompanionAppearance> } | { ok: false; error: string };
 
 /** Decodes and validates a `ramulus-companion:v1:...` share code into a clean `CompanionAppearance` patch. */
 export function decodeCompanionShareCode(raw: string): DecodeCompanionShareCodeResult {

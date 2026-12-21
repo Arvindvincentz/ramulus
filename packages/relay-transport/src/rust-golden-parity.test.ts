@@ -2,10 +2,10 @@
 // between Rust `ramulus-relay-core` (Noise XX + 9B RelayMux + 4B sid + Ed25519 auth)
 // and TypeScript `@ramulus/relay-transport` / `@libp2p/noise`.
 
-import { publicKeyFromRaw } from "@libp2p/crypto/keys";
 import type { MessageStream, MessageStreamEvents } from "@libp2p/interface";
 import { StreamMessageEvent, TypedEventEmitter } from "@libp2p/interface";
 import { pureJsCrypto } from "@libp2p/noise";
+import { peerIdFromPublicKey } from "@libp2p/peer-id";
 import { describe, expect, it } from "vitest";
 import { importRelayKey, relayPublicKey, signRelayHostChallenge, verifyRelayHostAuth } from "./channel.ts";
 import { RelayMux } from "./mux.ts";
@@ -152,9 +152,10 @@ describe("ramulus-relay-core <-> @ramulus/relay-transport golden parity", () => 
     expect(toHex(jsMsgAList.subarray())).toBe(RUST_GOLDEN.msgAHex);
 
     const hostPayloadBytes = initXx.readMessageB(new Uint8ArrayListCtor(fromHex(RUST_GOLDEN.msgBHex))).subarray();
-    const expectedHostPub = publicKeyFromRaw(hostKey.publicKey.raw);
-    const decodedHostPayload = await decodeHandshakePayload(hostPayloadBytes, initXx.rs, expectedHostPub);
-    expect(decodedHostPayload.identityKey.byteLength).toBe(36);
+    const expectedHost = peerIdFromPublicKey(hostKey.publicKey);
+    const decodedHostPayload = await decodeHandshakePayload(hostPayloadBytes, initXx.rs, expectedHost);
+    expect(decodedHostPayload.remotePeer.equals(expectedHost)).toBe(true);
+    expect(decodedHostPayload.payload.identityKey.byteLength).toBe(36);
 
     const devPayload = await createHandshakePayload(devKey, initStatic.publicKey);
     const jsMsgC = initXx.writeMessageC(devPayload).subarray();
