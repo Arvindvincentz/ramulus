@@ -1,5 +1,5 @@
 import type { MessageStream, StreamMessageEvent } from "@libp2p/interface";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RelayChannelOverflowError, RelayMux } from "./mux.ts";
 
 /** In-memory bidirectional libp2p MessageStream pair for deterministic single-link mux tests. */
@@ -152,6 +152,46 @@ describe("RelayMux per-channel overflow isolation", () => {
       const buf = new Uint8Array(await res.arrayBuffer());
       expect(buf.byteLength).toBe(64 * 1024);
       expect(clientMux.getStats().isolatedChannelOverflows).toBe(0);
+    } finally {
+      await clientMux.close();
+      await hostMux.close();
+    }
+  });
+
+  it("grows an active stream credit window after the consumer drains a full cold window", async () => {
+    const [clientStream, hostStream] = createLinkedStreams();
+    const clientMux = new RelayMux(clientStream, { maxStreamBufferBytes: 1024 * 1024 });
+    const hostMux = new RelayMux(hostStream, { maxStreamBufferBytes: 1024 * 1024 });
+    let producer!: ReadableStreamDefaultController<Uint8Array>;
+    hostMux.serve(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              producer = controller;
+            },
+          }),
+          { headers: { "x-ramulus-stream": "1" } },
+        ),
+    );
+
+    try {
+      const response = await clientMux.request(new Request("https://ramulus-relay.invalid/api/adaptive"));
+      const reader = response.body!.getReader();
+      const readCount = 20;
+      for (let i = 0; i < readCount; i++) producer.enqueue(new Uint8Array(64 * 1024));
+      // Let the producer fill the cold window before the consumer begins to
+      // read. The first returned credit should then trigger bounded growth.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const reading = (async () => {
+        for (let i = 0; i < readCount; i++) {
+          const next = await reader.read();
+          expect(next.done).toBe(false);
+        }
+      })();
+      await reading;
+      await vi.waitFor(() => expect(hostMux.getStats().activeHostWindowBytes).toBe(1024 * 1024));
+      await reader.cancel();
     } finally {
       await clientMux.close();
       await hostMux.close();

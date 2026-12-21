@@ -400,12 +400,13 @@ class StreamCreditGate {
       throw new Error("Invalid Relay HTTP flow credit");
     }
     const wasBlocked = this.waiters.length > 0;
+    const windowWasUtilized = this.inFlight + credit >= this.windowBytes;
     this.inFlight -= credit;
     // A full window followed by consumer credit proves that the receiver is
     // actively draining the stream. Grow once toward its bounded receive
     // buffer so long-RTT transfers do not remain pinned to the cold 512 KiB
     // window. The cap preserves per-stream memory isolation.
-    if (wasBlocked && this.windowBytes < this.maxWindowBytes) {
+    if ((wasBlocked || windowWasUtilized) && this.windowBytes < this.maxWindowBytes) {
       this.windowBytes = Math.min(this.maxWindowBytes, this.windowBytes * 2);
     }
     const ready = this.waiters.splice(0);
