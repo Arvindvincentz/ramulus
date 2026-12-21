@@ -179,6 +179,33 @@ describe("RelayHttpChannel & SocketStream unit behavior", () => {
     await hostMux.close();
   });
 
+  it("coalesces queued interactive mux records into one bounded Noise write", async () => {
+    const ac = new AbortController();
+    const { wsA, wsB, clientStream, hostStream } = createConnectedPair(ac.signal);
+    const clientMux = new RelayMux(clientStream);
+    const hostMux = new RelayMux(hostStream);
+    hostMux.serve(() => new Response("ok"));
+
+    const requests = Array.from({ length: 24 }, (_, index) =>
+      clientMux.request(new Request(`https://ramulus.invalid/api/interactive/${index}`)),
+    );
+    const responses = await Promise.all(requests);
+    expect(await Promise.all(responses.map((response) => response.text()))).toEqual(Array(24).fill("ok"));
+
+    // Every request and response is a small mux record. The scheduler should
+    // carry several records in one <=16 KiB Noise write instead of emitting
+    // one transport write per HTTP operation.
+    expect(wsA.sent.length).toBeLessThan(24);
+    expect(wsB.sent.length).toBeLessThan(24);
+    expect(Math.max(...wsA.sent.map((frame) => frame.byteLength))).toBeLessThanOrEqual(16 * 1024);
+    expect(Math.max(...wsB.sent.map((frame) => frame.byteLength))).toBeLessThanOrEqual(16 * 1024);
+    expect(clientMux.getStats().coalescedWriteBatches).toBeGreaterThan(0);
+    expect(hostMux.getStats().coalescedWriteBatches).toBeGreaterThan(0);
+
+    await clientMux.close();
+    await hostMux.close();
+  });
+
   it("prioritizes small writes after a drain and gives queued bulk streams bounded turns", async () => {
     vi.useFakeTimers();
     const ac = new AbortController();
@@ -214,7 +241,7 @@ describe("RelayHttpChannel & SocketStream unit behavior", () => {
       expect(received.slice(1, 9)).toEqual(inputs.slice(0, 8).map((_, i) => `/api/key-${i}`));
       expect(received[9]).toBe("/api/a");
       expect(received[18]).toBe("/api/b");
-      expect(wsA.sent).toHaveLength(23);
+      expect(wsA.sent.length).toBeLessThan(23);
       expect(wsA.sent.every((frame) => frame[4] === MUX_FRAME.inline)).toBe(true);
     } finally {
       ac.abort();

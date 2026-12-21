@@ -14,6 +14,11 @@ const DEFAULT_IO_TIMEOUT_MS = 45_000;
 const INLINE_PEEK_DELAY_MS = 2;
 const INTERACTIVE_FRAME_BYTES = 4 * 1024;
 const MAX_INTERACTIVE_BURST = 8;
+// DERP keeps a small bufio writer per connection so several control and
+// interactive records share one TLS/WebSocket write.  Do the same before the
+// Noise carrier is asked to encrypt a record.  Keeping this below the 16 KiB
+// writer used by DERP also bounds the extra latency introduced by coalescing.
+const NOISE_WRITE_BATCH_BYTES = 16 * 1024;
 
 type MuxPriorityTier = 0 | 1 | 2 | 3;
 
@@ -473,6 +478,10 @@ export interface RelayMuxStats {
   readonly activeHostWindowBytes: number;
   readonly isolatedChannelOverflows: number;
   readonly isolatedChannelResets: number;
+  /** Number of transport writes that carried more than one mux record. */
+  readonly coalescedWriteBatches: number;
+  /** Total mux records carried by coalesced transport writes. */
+  readonly coalescedWriteRecords: number;
 }
 
 class AsyncChunkQueue {
@@ -601,6 +610,7 @@ export interface PreparedEarlyMuxRequest {
 }
 
 interface PendingWrite {
+  streamId: number;
   wire: Uint8Array<ArrayBuffer>;
   tier: MuxPriorityTier;
   signal: AbortSignal | undefined;
@@ -676,6 +686,8 @@ export class RelayMux {
   private nextClientStreamId = 1;
   private isolatedChannelOverflows = 0;
   private isolatedChannelResets = 0;
+  private coalescedWriteBatches = 0;
+  private coalescedWriteRecords = 0;
   private readonly clientStreams = new Map<number, ClientStreamEntry>();
   private readonly hostStreams = new Map<number, HostStreamEntry>();
   private hostHandler: ((request: Request) => Promise<Response> | Response) | null = null;
@@ -739,6 +751,8 @@ export class RelayMux {
       activeHostWindowBytes,
       isolatedChannelOverflows: this.isolatedChannelOverflows,
       isolatedChannelResets: this.isolatedChannelResets,
+      coalescedWriteBatches: this.coalescedWriteBatches,
+      coalescedWriteRecords: this.coalescedWriteRecords,
     };
   }
 
@@ -804,7 +818,7 @@ export class RelayMux {
           ? 1
           : 3);
     return new Promise<void>((resolve, reject) => {
-      const pending: PendingWrite = { wire, tier: resolvedTier, signal, resolve, reject };
+      const pending: PendingWrite = { streamId, wire, tier: resolvedTier, signal, resolve, reject };
       if (resolvedTier === 0) {
         this.controlWrites.push(pending);
       } else {
@@ -858,6 +872,46 @@ export class RelayMux {
     return pending;
   }
 
+  private requeueWrite(pending: PendingWrite): void {
+    if (pending.tier === 0) {
+      this.controlWrites.unshift(pending);
+      return;
+    }
+    const queue = this.writes.get(pending.streamId);
+    if (queue) queue.unshift(pending);
+    else this.writes.set(pending.streamId, [pending]);
+  }
+
+  /**
+   * Take a bounded batch of already scheduled mux records.  This is deliberately
+   * performed after priority selection, so a control frame still preempts a
+   * queued bulk frame and each stream keeps its existing fair-rotation rules.
+   */
+  private nextWriteBatch(first: PendingWrite): PendingWrite[] {
+    if (first.wire.byteLength >= NOISE_WRITE_BATCH_BYTES || this.controlWrites.length > 0) return [first];
+    const batch = [first];
+    let bytes = first.wire.byteLength;
+    while (bytes < NOISE_WRITE_BATCH_BYTES && this.controlWrites.length === 0) {
+      // Keep the existing eight-record interactive burst bound even when the
+      // records fit in one coalesced write. Otherwise batching could silently
+      // turn the fairness budget into an unbounded byte-sized burst.
+      if (this.highTierBurst >= MAX_INTERACTIVE_BURST && this.writes.size > 0) break;
+      const next = this.nextWrite();
+      if (!next) break;
+      if (next.signal?.aborted) {
+        next.reject(next.signal.reason);
+        continue;
+      }
+      if (bytes + next.wire.byteLength > NOISE_WRITE_BATCH_BYTES) {
+        this.requeueWrite(next);
+        break;
+      }
+      batch.push(next);
+      bytes += next.wire.byteLength;
+    }
+    return batch;
+  }
+
   /** On-demand end-to-end ping through the Relay directly to the Host `RelayMux` (zero idle DO wakeups). */
   ping(timeoutMs = 3_000): Promise<number> {
     if (this.closed || this.stream.status !== "open") {
@@ -899,24 +953,39 @@ export class RelayMux {
   private async flushWrites(): Promise<void> {
     try {
       while (true) {
-        const pending = this.nextWrite();
-        if (!pending) return;
-        if (pending.signal?.aborted) {
-          pending.reject(pending.signal.reason);
+        const first = this.nextWrite();
+        if (!first) return;
+        if (first.signal?.aborted) {
+          first.reject(first.signal.reason);
           continue;
         }
+        const batch = this.nextWriteBatch(first);
+        if (batch.length > 1) {
+          this.coalescedWriteBatches++;
+          this.coalescedWriteRecords += batch.length;
+        }
+        const wire = (() => {
+          if (batch.length === 1) return batch[0]?.wire ?? new Uint8Array(0);
+          const combined = new Uint8Array(batch.reduce((total, pending) => total + pending.wire.byteLength, 0));
+          let offset = 0;
+          for (const pending of batch) {
+            combined.set(pending.wire, offset);
+            offset += pending.wire.byteLength;
+          }
+          return combined;
+        })();
         try {
           if (!this.isOpen) throw this.closeError ?? new Error("Relay channel closed");
           this.onActivity?.();
-          if (!this.stream.send(pending.wire)) {
+          if (!this.stream.send(wire)) {
             // Drain belongs to the shared transport. A cancelled stream
             // cannot release backpressure on behalf of its siblings.
             await this.stream.onDrain();
             this.onActivity?.();
           }
-          pending.resolve();
+          for (const pending of batch) pending.resolve();
         } catch (error) {
-          pending.reject(error);
+          for (const pending of batch) pending.reject(error);
         }
       }
     } finally {
