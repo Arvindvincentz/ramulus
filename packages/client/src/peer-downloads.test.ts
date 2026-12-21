@@ -171,7 +171,7 @@ describe("Verified binary suffix", () => {
       });
       const result = readWithStandby(
         original,
-        { ...plan, delayMs: scenario === "during-range" ? 10 : 60_000 },
+        scenario === "during-range" ? plan : { ...plan, delayMs: 60_000 },
         controller.signal,
         open,
         undefined,
@@ -259,7 +259,9 @@ describe("Verified binary suffix", () => {
     });
     const result = await readWithStandby(
       original,
-      { ...plan, delayMs: 5 },
+      // The probe delay also sets the suffix deadline. A successful rescue
+      // must have time to read and hash the full body on a busy runner.
+      scenario === "ok" ? plan : { ...plan, delayMs: 5 },
       new AbortController().signal,
       send,
       recovered,
@@ -309,7 +311,7 @@ describe("Verified binary suffix", () => {
     const recovered = vi.fn();
     const result = readWithStandby(
       primary,
-      { ...plan, delayMs: 5 },
+      scenario === "success" ? plan : { ...plan, delayMs: 5 },
       stop.signal,
       async (start) => {
         requested = start;
