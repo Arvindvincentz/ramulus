@@ -41,7 +41,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 zune-core = "=0.5.4"
 postcard = { version = "1", features = ["alloc"] }
 sha2 = "0.10"
-libloading = "0.8"
+libloading = "0.9"
 zstd = "0.13"
 chacha20poly1305 = { version = "0.11", features = ["rand_core", "zeroize"] }
 hkdf = "0.12"
