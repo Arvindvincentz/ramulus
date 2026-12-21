@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n.tsx";
 import type { ShellApi } from "../../shell/api.ts";
 import { ShellContext, TabVisibilityContext } from "../../shell/context.ts";
+import { MediaPreviewOverlayModal } from "../rich/MediaPreviewOverlayModal.tsx";
 import MediaPreview from "./MediaPreview.tsx";
 import OfficePreview from "./OfficePreview.tsx";
 import type { OfficeWorkerRequest, OfficeWorkerResponse } from "./office.ts";
@@ -46,6 +47,56 @@ it.each([2, 3, 4])("only asks the Host for compatible playback after a decode fa
     ),
   ).toBeTruthy();
   expect(recover).toHaveBeenCalledTimes(code === 4 ? 1 : 0);
+});
+
+it("keeps the same player through request wrapper changes and short buffering gaps", async () => {
+  let resolveTicket!: (value: { kind: "stream"; url: string }) => void;
+  const ticket = new Promise<{ kind: "stream"; url: string }>((resolve) => {
+    resolveTicket = resolve;
+  });
+  const read = vi.fn(() => ticket);
+  const view = (title: string) => (
+    <I18nProvider i18n={i18n}>
+      <MediaPreviewOverlayModal
+        request={{ id: "same", kind: "video", title, hasAudioHint: false, load: () => read() }}
+        onClose={() => {}}
+      />
+    </I18nProvider>
+  );
+  const { container, rerender, findByLabelText } = render(view("Opening"));
+  expect(container.querySelector(".preview-video-status-pill")).toBeTruthy();
+  expect(container.querySelector(".preview-skel-bar")).toBeNull();
+  rerender(view("Reading"));
+  resolveTicket({ kind: "stream", url: "/media-stream/one" });
+  const video = (await findByLabelText("Reading", { selector: "video" })) as HTMLVideoElement;
+  expect(read).toHaveBeenCalledTimes(1);
+  Object.defineProperty(video, "readyState", { value: 2, configurable: true });
+  Object.defineProperty(video, "paused", { value: false, configurable: true });
+  fireEvent.loadedData(video);
+  video.currentTime = 12;
+  rerender(view("Playing"));
+  expect(container.querySelector("video")).toBe(video);
+  expect(video.currentTime).toBe(12);
+  expect(read).toHaveBeenCalledTimes(1);
+  vi.useFakeTimers();
+  const status = () => container.querySelector(".preview-video-status-pill");
+  fireEvent.waiting(video);
+  act(() => {
+    vi.advanceTimersByTime(100);
+  });
+  fireEvent.canPlay(video);
+  act(() => {
+    vi.advanceTimersByTime(350);
+  });
+  expect(status()).toBeNull();
+  fireEvent.waiting(video);
+  act(() => {
+    vi.advanceTimersByTime(350);
+  });
+  expect(status()?.textContent).toBe(i18n.t("preview.buffering"));
+  fireEvent.playing(video);
+  expect(status()).toBeNull();
+  expect(container.querySelector("video")).toBe(video);
 });
 
 it("recovers a video when the browser silently decodes only its audio track", () => {

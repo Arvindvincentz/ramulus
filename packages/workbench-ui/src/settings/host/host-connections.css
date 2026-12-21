@@ -2400,7 +2400,7 @@
   gap: 8px;
   padding: 6px 8px 6px 12px;
   border-radius: var(--radius-nav);
-  background: var(--code-surface);
+  background: var(--code-fill);
   border: 1px solid var(--hairline, var(--border));
 }
 
@@ -2567,7 +2567,7 @@
 
 .host-shortcode-meta code {
   color: var(--text);
-  background: var(--code-surface);
+  background: var(--code-fill);
   padding: 2px 7px;
   border-radius: var(--radius-mark);
 }

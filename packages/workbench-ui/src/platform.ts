@@ -515,6 +515,33 @@ export interface WebUpdates {
   apply(canReload: () => boolean): void;
 }
 
+export type MobileUpdateChannel = "stable" | "beta" | "nightly";
+
+/** Native update destinations stay inside the mobile shell. */
+export type MobileUpdateStatus = {
+  currentVersion: string;
+  checkedAt?: number;
+  channel: MobileUpdateChannel;
+} & (
+  | { state: "idle" | "checking" | "current" | "error" }
+  | {
+      state: "available";
+      availableVersion: string;
+      source: "store" | "download";
+      releaseSummary: string | null;
+      deferred: boolean;
+    }
+);
+
+export interface MobileUpdates {
+  getState(): MobileUpdateStatus;
+  subscribe(onChange: () => void): () => void;
+  check(): Promise<MobileUpdateStatus>;
+  defer(): void;
+  openWebsite(): void;
+  openUpdate(): Promise<void>;
+}
+
 export interface WindowHints {
   /** The OS draws macOS-style traffic lights inside the title bar in windowed mode. */
   trafficLights?: boolean;
@@ -1040,6 +1067,8 @@ export interface WorkbenchPlatform {
   /** Identity of the currently loaded document, even while another worker is waiting. */
   webRelease?: HostedWebRelease;
   webUpdates?: WebUpdates;
+  /** Native Mobile release check with store/download/website fallback. */
+  mobileUpdates?: MobileUpdates;
   /** Optional interactive browser preview mode (used on `ramulus.app` so visitors without a local Host can explore first). */
   demoMode?: {
     active: boolean;

@@ -164,10 +164,7 @@ const DiffRowView = memo(function DiffRowView({
   if (item.kind === "hunk") {
     const { range, context } = splitHunkHeader(item.hunk.header);
     return (
-      <div
-        className={`diff-hunk-head${item.collapsed ? " is-collapsed" : ""}`}
-        data-first-hunk={item.hunk.index === 0 ? "true" : undefined}
-      >
+      <div className="diff-hunk-head" data-first-hunk={item.hunk.index === 0 ? "true" : undefined}>
         <button
           type="button"
           className="diff-hunk-toggle"
@@ -433,6 +430,7 @@ export const VirtualizedDiff = forwardRef<
         for (let i = 0; i < splitRows.length; i++) {
           const row = splitRows[i];
           if (!row) continue;
+          maxChars = Math.max(maxChars, row.left?.text.length ?? 0, row.right?.text.length ?? 0);
           out.push({
             kind: "split",
             key: `s:${hunk.index}:${i}`,
@@ -563,18 +561,9 @@ export const VirtualizedDiff = forwardRef<
   }, [firstVisibleIdx, onActiveHunkChange, rows, shouldVirtualize]);
 
   const langKey = path.split(".").pop()?.toLowerCase() ?? "";
-  const canvasMinWidth =
-    !wrap && layout === "unified" && maxLineChars > 60
-      ? `max(100%, calc(${Math.min(maxLineChars, 260)}ch + 132px))`
-      : undefined;
-
   if (!shouldVirtualize) {
     return (
-      <div
-        className="diff-hunks diff-flat-list"
-        data-layout={layout}
-        style={canvasMinWidth ? { minWidth: canvasMinWidth } : undefined}
-      >
+      <div className="diff-hunks diff-flat-list" data-layout={layout}>
         {rows.map((item, idx) => (
           <div
             key={item.key}
@@ -604,6 +593,8 @@ export const VirtualizedDiff = forwardRef<
     );
   }
 
+  // Absolutely positioned rows cannot size the canvas. Include offscreen lines
+  // in the estimate and let the pane's container queries size the columns.
   return (
     <div
       className="diff-hunks diff-virt-canvas"
@@ -611,7 +602,7 @@ export const VirtualizedDiff = forwardRef<
       style={
         {
           height: virtualizer.getTotalSize(),
-          ...(canvasMinWidth ? { minWidth: canvasMinWidth } : {}),
+          "--diff-line-width": wrap ? undefined : `${Math.min(maxLineChars, 260)}ch`,
         } as CSSProperties
       }
     >

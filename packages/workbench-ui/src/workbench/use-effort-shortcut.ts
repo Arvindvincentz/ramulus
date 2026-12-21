@@ -6,14 +6,14 @@ import { useShell, useTabHidden } from "../shell/context.ts";
 import { useDeviceEnvironment } from "../shell/environment.ts";
 import { isMacPlatform } from "../state/shortcuts.ts";
 import { useShortcutChord } from "../state/ui-store.ts";
-import { matchCatalogEffort, modelHasKnownEfforts, type resolveModel } from "./model/composer.ts";
+import { matchCatalogEffort, modelHasKnownEfforts, reasoningOptions, type resolveModel } from "./model/composer.ts";
 import { useModelEffortOptions } from "./use-model-effort-options.ts";
 
 export function useEffortShortcut(
   target: string,
   workspaceId: string,
   executor: ExecutorInfo | null | undefined,
-  selection: Pick<ReturnType<typeof resolveModel>, "model" | "modelId" | "effort">,
+  selection: ReturnType<typeof resolveModel>,
   apply: (effort: string) => Promise<unknown>,
 ) {
   const { overlays } = useShell();
@@ -24,7 +24,7 @@ export function useEffortShortcut(
   const { model, modelId, effort } = selection;
   const dynamic = !!workspaceId && executor?.capabilities.modelEffortOptions;
   const native = useModelEffortOptions(workspaceId, dynamic ? executor.id : undefined, modelId, false);
-  const options = modelHasKnownEfforts(model) ? model : native.data;
+  const options = reasoningOptions(modelHasKnownEfforts(model) ? model : native.data);
   const enabled = !hidden && !!executor && (options ? options.efforts.length > 1 : !!native.key);
   const pending = useRef<{ steps: number; scope: string } | null>(null);
   const latest = useRef({ effort, apply });
@@ -48,7 +48,7 @@ export function useEffortShortcut(
     const request = { steps: 1, scope };
     pending.current = request;
     try {
-      const tiers = options ?? (await native.load());
+      const tiers = options ?? reasoningOptions(await native.load());
       if (!tiers || pending.current !== request || latest.current.effort !== effort) return;
       const { efforts, defaultEffort } = tiers;
       if (efforts.length < 2) return;

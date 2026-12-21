@@ -1,26 +1,9 @@
 /* Settings overlay. Colors only via palette vars. */
-/* Settings rides over the current destination as a shell page (desktop app.tsx): the rail stays, the
-   settings nav takes the sidebar column, the section doc sits in the stage's pane card, right rail off.
-   The veil is an abspos grid child spanning columns 2→end; its top-left cell stays transparent so
-   the shell's brand header shows through. */
-.app {
-  position: relative;
-}
 .set-veil {
-  position: absolute;
-  inset: 0;
-  grid-column: 2 / -1;
-  grid-row: 1 / -1;
-  z-index: var(--z-settings, 40);
-  display: grid;
-  --setnav: 244px;
   /* Tint the group once. Keep labels legible and avoid a blur layer per row. */
   --settings-card: var(--glass-composer);
   --settings-label: var(--draft-label, var(--secondary));
   --settings-edge: inset 0 1px 0 var(--stage-rim), var(--elevation-raised);
-  grid-template-columns: var(--setnav) minmax(0, 1fr);
-  grid-template-rows: calc(var(--chrome-header-h, 44px) + var(--sat-eff)) minmax(0, 1fr);
-  pointer-events: none;
   animation: fade var(--motion-surface) var(--ease-standard);
 }
 /* Prevent occluded/background tabs from pausing the one-shot entrance fade at opacity 0. */
@@ -31,16 +14,6 @@
 }
 .set-veil > * {
   pointer-events: auto;
-}
-/* The category column matches --setnav so while Settings shows, the docked tree column yields to it cleanly. */
-.app[data-settings="on"][data-left-seat="dock"] {
-  --sbw: 244px;
-}
-.app[data-tier="medium-dock"] .set-veil {
-  --setnav: 228px;
-}
-.app[data-settings="on"][data-left-seat="dock"][data-tier="medium-dock"] {
-  --sbw: 228px;
 }
 .set-hd {
   grid-column: 2;
@@ -84,15 +57,6 @@
   .set-hd [data-act="set-close"]:hover {
     color: var(--text);
   }
-}
-.set-nav {
-  grid-column: 1;
-  grid-row: 2;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  background: transparent;
 }
 .set-nav-top {
   padding: 2px 8px 6px;
@@ -376,12 +340,6 @@
   border-color: var(--chrome-selection-border);
   box-shadow: var(--chrome-selection-shadow);
 }
-.app[data-settings="on"] .hd-left [data-act="toggle-left"] {
-  visibility: hidden;
-}
-.app[data-settings="on"][data-rail="off"] .hd-left [data-act="toggle-left"] {
-  display: none;
-}
 /* beside the rail the OS window controls reach past it into the veil's header: start the header
    after them. A compact veil covers the whole window and owns that corner. */
 .app[data-compact="false"][data-lights="on"] .set-veil[data-seat="push"] .set-hd {
@@ -390,20 +348,6 @@
 .app[data-compact="true"] .set-veil {
   grid-column: 1 / -1;
   grid-template-rows: calc(46px + var(--sat)) minmax(0, 1fr);
-}
-/* Settings takes the stage over .app's live translucent chrome; hide underlying panels without unmounting them.
-   Pair opacity: 0 with descendant visibility/pointer-events suppression so descendants that explicitly declare
-   visibility: visible or pointer-events: auto (such as coarse-pointer .hov row actions) cannot bleed through. */
-.app[data-settings="on"] > :is(.topbar, .sb, .stage, .rb, .hd-right, .resizer, .drawer-scrim),
-.app[data-settings="on"][data-compact="true"] > :is(.rail, .mob-top, .mob-hub, .mob-substrip, .mob-bnav-wrap) {
-  opacity: 0 !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-.app[data-settings="on"] > :is(.topbar, .sb, .stage, .rb, .hd-right, .resizer, .drawer-scrim) *,
-.app[data-settings="on"][data-compact="true"] > :is(.rail, .mob-top, .mob-hub, .mob-substrip, .mob-bnav-wrap) * {
-  visibility: hidden !important;
-  pointer-events: none !important;
 }
 .set-main {
   flex: 1;
@@ -1899,9 +1843,6 @@ button.set-row.hit:focus-visible {
   container-name: setveil;
 }
 .set-veil[data-seat="push"] {
-  & {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .set-nav {
     display: none;
   }

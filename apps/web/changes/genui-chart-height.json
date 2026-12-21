@@ -1,0 +1,5 @@
+{
+  "level": "quiet",
+  "en": "Charts in replies keep a stable height when they share a card with a heading or controls.",
+  "zh-CN": "修复了回复中的图表与标题或控件共用卡片时，图表不断变高的问题。"
+}

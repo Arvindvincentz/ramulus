@@ -16,8 +16,8 @@ export interface LightboxImageItem {
   previewUrl?: string | null;
   /** Async P0 full-resolution loader for display (may normalize SVG for <img>). */
   loadFull?: ((signal: AbortSignal) => Promise<Blob>) | undefined;
-  /** Async P0 full-resolution loader returning unmodified original bytes for download/file-copy. */
-  loadRawFull?: ((signal: AbortSignal) => Promise<Blob>) | undefined;
+  /** Load original bytes for display and download. Retry bypasses a failed cached original. */
+  loadRawFull?: ((signal: AbortSignal, retry?: boolean) => Promise<Blob>) | undefined;
   /** Optional signed `/media-stream/` download URL loader for zero-heap streaming saves. */
   loadStreamUrl?: (() => Promise<string | null>) | undefined;
   /** Optional low-priority P2 prefetch for adjacent Lightbox slides (returning a Blob also warms pool + pre-decode). */

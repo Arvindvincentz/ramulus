@@ -504,6 +504,105 @@ describe("PreviewPager & ImageLightbox hold-repeat and gesture integration", () 
     expect(document.querySelector(".img-lightbox")).toBeTruthy();
   });
 
+  it("keeps backdrop taps inside the lightbox instead of forwarding them to the page below", async () => {
+    const underlayClick = vi.fn();
+    const item: LightboxImageItem = {
+      id: "backdrop-hit-test",
+      name: "backdrop-hit-test.png",
+      previewUrl: "data:image/png;base64,a",
+    };
+
+    function Launcher() {
+      const lightbox = useImageLightbox();
+      return (
+        <>
+          <button type="button" data-testid="underlay-image" onClick={underlayClick}>
+            underlay image
+          </button>
+          <button type="button" onClick={() => lightbox?.open([item], 0)}>
+            Open backdrop test
+          </button>
+        </>
+      );
+    }
+
+    render(
+      <I18nProvider i18n={createI18n("en")}>
+        <OverlayProvider>
+          <ImageLightboxProvider>
+            <Launcher />
+          </ImageLightboxProvider>
+        </OverlayProvider>
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open backdrop test" }));
+    const backdrop = await waitFor(() => {
+      const element = document.querySelector<HTMLButtonElement>(".img-lb-backdrop");
+      expect(element).not.toBeNull();
+      return element!;
+    });
+
+    fireEvent.click(backdrop);
+    expect(underlayClick).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.querySelector(".img-lightbox")).toBeNull());
+  });
+
+  it("keeps the thumbnail and retries when the original fails to decode", async () => {
+    const decode = vi
+      .spyOn(HTMLImageElement.prototype, "decode")
+      .mockRejectedValueOnce(new Error("Corrupt original"))
+      .mockResolvedValue(undefined);
+    const loadFull = vi.fn(async () => new Blob(["pixels"], { type: "image/png" }));
+    function Launcher() {
+      const lightbox = useImageLightbox();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            lightbox?.open([{ id: "corrupt-full", name: "phone.png", previewUrl: "blob:thumb", loadFull }])
+          }
+        >
+          Gallery
+        </button>
+      );
+    }
+    try {
+      render(
+        <I18nProvider i18n={createI18n("en")}>
+          <OverlayProvider>
+            <ImageLightboxProvider>
+              <Launcher />
+            </ImageLightboxProvider>
+          </OverlayProvider>
+        </I18nProvider>,
+      );
+      const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+      fireEvent.click(screen.getByText("Gallery"));
+      const stage = document.querySelector<HTMLElement>(".img-lb-body .preview-image")!;
+      const tap = () => {
+        fireEvent.pointerDown(stage, { pointerId: 1, button: 0, clientX: 10, clientY: 10 });
+        fireEvent.pointerUp(stage, { pointerId: 1, button: 0, clientX: 10, clientY: 10 });
+      };
+      tap();
+      await waitFor(() => expect(document.querySelector(".img-lb-retry-btn")).toBeTruthy());
+      const src = () => document.querySelector(".preview-image-mat img")?.getAttribute("src");
+      expect(src()).toBe("blob:thumb");
+      expect(document.querySelector(".img-lightbox.is-closing")).toBeNull();
+      fireEvent.click(document.querySelector(".img-lb-retry-btn")!);
+      await waitFor(() => expect(document.querySelector(".img-lb-retry-btn")).toBeNull());
+      await waitFor(() => expect(src()).not.toBe("blob:thumb"));
+      expect(loadFull).toHaveBeenCalledTimes(2);
+      now.mockReturnValue(1500);
+      fireEvent.pointerDown(stage, { pointerId: 2, button: 0, clientX: 80, clientY: 80 });
+      fireEvent.pointerUp(stage, { pointerId: 2, button: 0, clientX: 80, clientY: 80 });
+      await waitFor(() => expect(document.querySelector(".img-lightbox")).toBeNull());
+      now.mockRestore();
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
   it("ImageLightbox releases distant slides while keeping the current slide and neighbors available", async () => {
     mediaUrlPool.purgeScope("lightbox");
     let seq = 0;

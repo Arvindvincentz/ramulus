@@ -28,7 +28,7 @@ export function registerHostCommands(registry: CommandRegistry): void {
   registry.register({
     family: "host",
     subcommand: "capacity",
-    summary: "Show Host slot utilization, executor capacity, and platform tags",
+    summary: "Show Host activity, executor readiness, and platform tags",
     handler: async ({ parsed, env }) => {
       const target = await resolveSingleTarget(parsed, env);
       try {
@@ -44,17 +44,8 @@ export function registerHostCommands(registry: CommandRegistry): void {
           data: cap,
           hostId: cap.hostId,
           renderText: () => {
-            const slots =
-              cap.slots.hostLimit !== null
-                ? `slots ${cap.slots.hostUsed}/${cap.slots.hostLimit}`
-                : `active ${cap.slots.hostUsed}`;
-            const queue =
-              cap.slots.queueLimit !== null
-                ? ` · queue ${cap.slots.queueUsed}/${cap.slots.queueLimit}`
-                : cap.slots.queueUsed > 0
-                  ? ` · queue ${cap.slots.queueUsed}`
-                  : "";
-            return `Host ${cap.hostId} (${cap.platform.os}/${cap.platform.arch}) · ${slots}${queue}`;
+            const queue = cap.slots.queueUsed > 0 ? ` · queue ${cap.slots.queueUsed}` : "";
+            return `Host ${cap.hostId} (${cap.platform.os}/${cap.platform.arch}) · active ${cap.slots.hostUsed}${queue}`;
           },
         };
       } finally {
@@ -91,7 +82,7 @@ export function registerHostCommands(registry: CommandRegistry): void {
         return {
           data: rec,
           renderText: () =>
-            `Recommended: ${rec.hostName} (${rec.hostId}) score=${rec.score}${rec.availableHostSlots !== null ? ` slots=${rec.availableHostSlots}` : ""} reasons=[${rec.reasons.join("; ")}]`,
+            `Recommended: ${rec.hostName} (${rec.hostId}) score=${rec.score}${rec.availableHostSlots !== null ? ` headroom=${rec.availableHostSlots}` : ""} reasons=[${rec.reasons.join("; ")}]`,
         };
       } finally {
         target.close();

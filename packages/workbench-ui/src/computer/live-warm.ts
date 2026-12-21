@@ -1,5 +1,18 @@
 import type { ComputerClient, HostStore } from "@ramulus/client";
-import type { ComputerLiveRunnerStatus, ComputerSession } from "@ramulus/core";
+import type {
+  CommandInput,
+  ComputerLiveRunnerStatus,
+  ComputerSession,
+  ExecutorInfo,
+  PermissionPrefs,
+} from "@ramulus/core";
+import { unscopeIdentifier } from "@ramulus/core";
+import {
+  type ComposerMemoryPrefs,
+  resolveInitialExecutor,
+  resolvePreferredModelConfig,
+} from "../state/composer-memory.ts";
+import { resolvePermission } from "../state/permissions.ts";
 
 /** Before media starts an explicitly configured realtime route can supply
  * its own model. Never read keys or infer availability from a previous run. */
@@ -25,6 +38,51 @@ export function liveModelSelected(
   model: string | null | undefined,
 ) {
   return !!exec?.capabilities.imageInput && (!exec.capabilities.modelCatalog || !!model?.trim());
+}
+
+/** Resolve the default Standard Live recipient without creating an Agent yet. */
+export function defaultLiveDraft(input: {
+  workspaceId: string;
+  executors: readonly ExecutorInfo[];
+  prefs: ComposerMemoryPrefs;
+  permissionPrefs: PermissionPrefs;
+}): CommandInput<"agent.create"> | null {
+  const candidates = input.executors.filter(
+    (exec) =>
+      exec.capabilities.imageInput === true &&
+      (exec.readiness.status === "ready" || exec.readiness.status === "partial"),
+  );
+  if (candidates.length === 0) return null;
+  const resolved = resolveInitialExecutor({
+    prefs: input.prefs,
+    executors: candidates,
+    workspaceId: input.workspaceId,
+  });
+  const exec = resolved.executor;
+  if (!exec) return null;
+  const { model, effort, fast } = resolvePreferredModelConfig({
+    prefs: input.prefs,
+    exec,
+    workspaceId: input.workspaceId,
+  });
+  const permissionMode = resolvePermission({
+    prefs: input.permissionPrefs,
+    surface: "workbench",
+    workspaceId: unscopeIdentifier(input.workspaceId),
+    executor: exec,
+  }).effective;
+  return {
+    workspaceId: input.workspaceId,
+    executor: exec.id,
+    model,
+    effort,
+    fast,
+    permissionMode,
+    text: "",
+    mentions: [],
+    parentId: null,
+    guidanceScenario: "computer_live",
+  };
 }
 
 /** Only explicit starts and input focus trigger this hint. The store owns

@@ -150,6 +150,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const solid = readRamulusVisualSnapshot();
       expect(solid.tokens["--stage-tl"]).toBe("0");
       expect(solid.tokens["--glass-bnav"]).toBe("var(--raised)");
+      expect(solid.tokens["--code-fill"]).toBe("var(--code-surface)");
+      expect(solid.tokens["--stage-inset"]).toBe("var(--inset)");
+      expect(solid.tokens["--control-fill"]).toBe("var(--raised)");
       delete root.dataset.nativeReducedTransparency;
       await waitFor(() =>
         expect(notify).toHaveBeenLastCalledWith(
@@ -160,6 +163,61 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       unsubscribe();
       delete root.dataset.nativeReducedTransparency;
       delete root.dataset.backdropActive;
+    }
+  });
+
+  it("refreshes live frames when a custom palette is edited in place or the backdrop changes", async () => {
+    const root = document.documentElement;
+    const notify = vi.fn();
+    const unsubscribe = subscribeRamulusVisualTheme(notify);
+    const style = document.createElement("style");
+    try {
+      root.dataset.customTheme = "true";
+      root.dataset.customThemeRev = "1";
+      root.dataset.backdrop = "aurora";
+      style.textContent = ":root { --brand-accent: #367456; --source-keyword: #623687; }";
+      document.head.appendChild(style);
+      const first = readRamulusVisualSnapshot();
+      expect(first.chartColors[0]).toBe("#367456");
+      expect(first.tokens["--source-keyword"]).toBe("#623687");
+      await waitFor(() => expect(notify).toHaveBeenCalled());
+      notify.mockClear();
+
+      style.textContent = ":root { --brand-accent: #984265; }";
+      root.dataset.customThemeRev = "2";
+      expect(readRamulusVisualSnapshot().tokens["--chart-1"]).toBe("#984265");
+      await waitFor(() => expect(notify).toHaveBeenCalled());
+      expect(notify.mock.lastCall?.[0].chartColors[0]).toBe("#984265");
+      notify.mockClear();
+
+      root.dataset.backdrop = "custom";
+      await waitFor(() => expect(notify).toHaveBeenCalled());
+    } finally {
+      unsubscribe();
+      style.remove();
+      delete root.dataset.customTheme;
+      delete root.dataset.customThemeRev;
+      delete root.dataset.backdrop;
+    }
+  });
+
+  it("keeps code on the reading stage when only the window chrome is opaque", () => {
+    const root = document.documentElement;
+    try {
+      root.dataset.glass = "off";
+      const stageOnly = readRamulusVisualSnapshot();
+      expect(stageOnly.tokens["--control-fill"]).toBe("var(--raised)");
+      expect(stageOnly.tokens["--code-fill"]).toContain("--stage-tl-curve");
+      expect(stageOnly.tokens["--stage-inset"]).toContain("--stage-tl-curve");
+      delete root.dataset.glass;
+      root.dataset.stageGlass = "off";
+      const chromeOnly = readRamulusVisualSnapshot();
+      expect(chromeOnly.tokens["--code-fill"]).toBe("var(--code-surface)");
+      expect(chromeOnly.tokens["--stage-inset"]).toBe("var(--inset)");
+      expect(chromeOnly.tokens["--control-fill"]).toContain("--glass-surface-curve");
+    } finally {
+      delete root.dataset.glass;
+      delete root.dataset.stageGlass;
     }
   });
 
@@ -184,6 +242,13 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(doc).toContain("--glass-lens-bg:");
     expect(doc).toContain("--stage-rim:");
     expect(doc).toContain("--stage-card:");
+    expect(doc).toContain("--stage-inset:");
+    expect(doc).toMatch(/:where\(\.rm-card\)\s*\{[^}]*--rm-block-fill:var\(--stage-inset/);
+    expect(doc).toContain("--control-fill:");
+    expect(doc).toContain("--code-fill:");
+    expect(doc).toMatch(/\.rm-code-card,\.rm-diff-card\s*\{[^}]*background:var\(--rm-code-fill\)/);
+    expect(doc).not.toMatch(/\.rm-code-scroll,\.rm-diff-scroll\s*\{[^}]*background:/);
+    expect(doc).toContain("color:var(--source-keyword,var(--brand-accent))");
     expect(doc).toContain(".rm-card{");
     expect(doc).toContain("background:var(--stage-card,var(--raised));");
     expect(doc).toContain(".rm-glass{");
@@ -2006,6 +2071,12 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const h5Wrap = h5Tbl.closest(".rm-tbl-wrap") as HTMLElement;
       const h5Scroll = h5Tbl.closest(".rm-tbl-scroll") as HTMLElement;
       expect(h5Scroll.classList.contains("is-sticky-y")).toBe(true);
+      h5Scroll.scrollTop = 32;
+      fireEvent.scroll(h5Scroll);
+      expect(h5Scroll.hasAttribute("data-scrolled-y")).toBe(true);
+      h5Scroll.scrollTop = 0;
+      fireEvent.scroll(h5Scroll);
+      expect(h5Scroll.hasAttribute("data-scrolled-y")).toBe(false);
       expect(h5Scroll.style.maxHeight).toBe("280px");
       expect(h5Wrap.classList.contains("is-card-view")).toBe(true);
 
@@ -2129,7 +2200,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
           workspaceId="w-main"
           workspacePath="/Users/dev/ramulus"
           workspaces={[{ id: "w-main", path: "/Users/dev/ramulus", name: `ws-${rev}` }]}
-          documentOverride={docOverride}
+          documentOverride={{ ...docOverride, libs: [...docOverride.libs] }}
         />
       );
     }
@@ -2174,6 +2245,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       );
       expect(resolvers).toHaveLength(2);
 
+      const initialSrc = iframe!.getAttribute("srcdoc");
       // 2. Before either fetch settles, __ramulusGenuiReady flips canonicalReady (false -> true) AND workspaces updates.
       await act(async () => {
         window.dispatchEvent(
@@ -2184,6 +2256,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
         );
         bumpWorkspaces();
       });
+
+      expect(iframe!.style.height).toBe("420px");
+      expect(iframe!.getAttribute("srcdoc")).toBe(initialSrc);
 
       // 3. Now resolve both in-flight fetches — BOTH RPC replies must still reach the iframe without being dropped.
       await act(async () => {
@@ -2424,6 +2499,38 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     }
   });
 
+  it("waits for each image to load and keeps failed siblings independently recoverable", async () => {
+    const html =
+      '<div class="rm-card"><img data-rm-img="data:image/png;base64,AAAA" alt="A"><img data-rm-img="data:image/png;base64,BBBB" alt="B"></div>';
+    const srcDoc = buildGenuiSrcDoc(html, {
+      nonce: "image-states",
+      snapshot: readRamulusVisualSnapshot(),
+    });
+    const bridge = srcDoc.match(/<script>([\s\S]*?)<\/script>/i)![1]!;
+    const prevHtml = document.body.innerHTML;
+    try {
+      document.body.innerHTML = html;
+      // happy-dom loads data URLs synchronously. Deliver load/error explicitly.
+      const assign = vi.fn();
+      const [first, second] = Array.from(document.querySelectorAll("img"));
+      for (const img of [first!, second!]) Object.defineProperty(img, "src", { set: assign });
+      new Function(bridge)();
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+      expect(first!.dataset.rmImgState).toBe("loading");
+      expect(second!.dataset.rmImgState).toBe("loading");
+      first!.dispatchEvent(new Event("error"));
+      second!.dispatchEvent(new Event("error"));
+      expect(document.querySelectorAll(".rm-img-fallback")).toHaveLength(2);
+      first!.dispatchEvent(new Event("load"));
+      expect(first!.dataset.rmImgState).toBe("ready");
+      expect(second!.dataset.rmImgState).toBe("error");
+      expect(document.querySelectorAll(".rm-img-fallback")).toHaveLength(1);
+      expect(second!.nextElementSibling?.className).toBe("rm-img-fallback");
+    } finally {
+      document.body.innerHTML = prevHtml;
+    }
+  });
+
   it("keeps compact video actions in sync with the player across phone and tablet layouts", async () => {
     const html = '<div class="rm-card"><div data-rm-video="data:video/mp4;base64,AAAA" data-title="Clip"></div></div>';
     const srcDoc = buildGenuiSrcDoc(html, {
@@ -2440,6 +2547,16 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const video = document.querySelector("video")!;
       const stage = video.closest(".rm-media-stage")!;
       expect(stage.classList.contains("is-cover")).toBe(true);
+      const wait = stage.querySelector<HTMLElement>(".rm-video-wait")!;
+      expect(wait.hidden).toBe(false);
+      video.dispatchEvent(new Event("canplay"));
+      expect(wait.hidden).toBe(true);
+      Object.defineProperty(video, "paused", { value: false, configurable: true });
+      video.dispatchEvent(new Event("waiting"));
+      expect(wait.hidden).toBe(false);
+      video.dispatchEvent(new Event("playing"));
+      expect(wait.hidden).toBe(true);
+      Object.defineProperty(video, "paused", { value: true, configurable: true });
       video.dispatchEvent(new Event("seeking"));
       video.dispatchEvent(new Event("pause"));
       expect(stage.classList.contains("is-cover")).toBe(false);
@@ -2451,6 +2568,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(more.getAttribute("aria-expanded")).toBe("false");
       speed.click();
       expect(speed.getAttribute("aria-expanded")).toBe("true");
+      expect(stage.contains(fast)).toBe(true);
       more.click();
       expect(speed.getAttribute("aria-expanded")).toBe("false");
       expect(more.getAttribute("aria-expanded")).toBe("true");

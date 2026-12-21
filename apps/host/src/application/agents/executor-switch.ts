@@ -40,7 +40,6 @@ export interface SwitchExecutorRequest {
   executor?: ExecutorId | undefined;
   model?: string | null | undefined;
   effort?: string | null | undefined;
-  serviceTier?: string | null | undefined;
   fast?: boolean | undefined;
   permissionMode?: PermissionMode | undefined;
   contextPreset?: ContextCarryPreset | undefined;
@@ -76,19 +75,12 @@ function syncDelegatedAssignmentOnSwitch(repo: CommandStore, next: Agent, nowTs:
   if (!next.assignmentId) return;
   const asgn = repo.assignment(next.assignmentId);
   if (!asgn) return;
-  if (
-    asgn.executor === next.executor &&
-    asgn.model === next.model &&
-    asgn.effort === next.effort &&
-    asgn.serviceTier === next.serviceTier
-  )
-    return;
+  if (asgn.executor === next.executor && asgn.model === next.model && asgn.effort === next.effort) return;
   repo.saveAssignment({
     ...asgn,
     executor: next.executor,
     model: next.model,
     effort: next.effort,
-    serviceTier: next.serviceTier,
     updatedAt: nowTs,
   });
   const parentId = asgn.fromAgent.agentId;
@@ -100,7 +92,6 @@ function syncDelegatedAssignmentOnSwitch(repo: CommandStore, next: Agent, nowTs:
         executor: next.executor,
         model: next.model,
         effort: next.effort,
-        serviceTier: next.serviceTier,
       });
     }
   }
@@ -378,7 +369,6 @@ export function executeAgentSwitchExecutor(
             ? canonicalizeModelForExecutor(executors, staged.fromExecutor, req.model)
             : staged.fromModel,
         effort: req.effort !== undefined ? req.effort : staged.fromEffort,
-        serviceTier: req.serviceTier !== undefined ? req.serviceTier : (staged.fromServiceTier ?? null),
         permissionMode: nextPerm,
         authBindingOverride: staged.fromAuthBindingOverride ?? null,
         poolLease: staged.fromPoolLease ?? null,
@@ -474,12 +464,10 @@ export function executeAgentSwitchExecutor(
         ...latest,
         model: req.model !== undefined ? canonicalizeModelForExecutor(executors, a.executor, req.model) : latest.model,
         effort: req.effort !== undefined ? req.effort : latest.effort,
-        serviceTier: req.serviceTier !== undefined ? req.serviceTier : latest.serviceTier,
         permissionMode: nextPerm,
         ...(updatedPending !== undefined ? { pendingExecutorSwitch: updatedPending } : {}),
         updatedAt: nowTs,
       };
-      if (req.serviceTier !== undefined) next.serviceTier = req.serviceTier;
       if (req.fast !== undefined) next.fast = req.fast;
       repo.saveAgent(next);
       syncDelegatedAssignmentOnSwitch(repo, next, nowTs);
@@ -512,7 +500,6 @@ export function executeAgentSwitchExecutor(
   // Resolve target model/effort/fast when caller omits any of them (e.g. CLI or unhydrated UI picker).
   let nextModel = req.model;
   let nextEffort = req.effort;
-  let nextServiceTier = req.serviceTier;
   let nextFast = req.fast;
   if (nextModel === undefined || nextEffort === undefined || nextFast === undefined) {
     const lookupCatalog = deps.libraryCatalog ?? deps.profileCatalog;
@@ -521,7 +508,6 @@ export function executeAgentSwitchExecutor(
       requestedExecutor: targetExecutor,
       ...(nextModel !== undefined ? { requestedModel: nextModel } : {}),
       ...(nextEffort !== undefined ? { requestedEffort: nextEffort } : {}),
-      ...(nextServiceTier !== undefined ? { requestedServiceTier: nextServiceTier } : {}),
       ...(nextFast !== undefined ? { requestedFast: nextFast } : {}),
       suiteName: a.suite ?? null,
       profile: activeProfile,
@@ -532,7 +518,6 @@ export function executeAgentSwitchExecutor(
     });
     if (nextModel === undefined) nextModel = resolved.model;
     if (nextEffort === undefined) nextEffort = resolved.effort;
-    if (nextServiceTier === undefined) nextServiceTier = resolved.serviceTier;
     if (nextFast === undefined && resolved.fast !== undefined) nextFast = resolved.fast;
   }
   if (nextModel !== undefined) {
@@ -553,7 +538,6 @@ export function executeAgentSwitchExecutor(
         executor: targetExecutor,
         model: nextModel ?? null,
         effort: nextEffort ?? null,
-        serviceTier: nextServiceTier ?? null,
         permissionMode: nextPerm,
         authBindingOverride: null,
         poolLease: null,
@@ -582,7 +566,6 @@ export function executeAgentSwitchExecutor(
         fromExecutor: existingPending.fromExecutor,
         fromModel: existingPending.fromModel,
         fromEffort: existingPending.fromEffort,
-        ...(existingPending.fromServiceTier !== undefined ? { fromServiceTier: existingPending.fromServiceTier } : {}),
         ...(existingPending.fromFast !== undefined ? { fromFast: existingPending.fromFast } : {}),
         fromPermissionMode: existingPending.fromPermissionMode,
         fromAuthBindingOverride: existingPending.fromAuthBindingOverride ?? null,
@@ -597,7 +580,6 @@ export function executeAgentSwitchExecutor(
         fromExecutor: a.executor,
         fromModel: a.model,
         fromEffort: a.effort,
-        ...(a.serviceTier !== undefined ? { fromServiceTier: a.serviceTier } : {}),
         ...(a.fast !== undefined ? { fromFast: a.fast } : {}),
         fromPermissionMode: a.permissionMode,
         fromAuthBindingOverride: a.authBindingOverride ?? null,
@@ -778,7 +760,6 @@ export function executeAgentSwitchExecutor(
       executor: targetExecutor,
       model: nextModel ?? null,
       effort: nextEffort ?? null,
-      serviceTier: nextServiceTier ?? null,
       permissionMode: nextPerm,
       authBindingOverride: null,
       poolLease: null,

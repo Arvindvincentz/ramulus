@@ -29,10 +29,10 @@ import { useShallow } from "zustand/react/shallow";
 import { formatUserError } from "../errors.ts";
 import { sourceDisplayName, useConnectionOverview } from "../host/use-connection-state.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
-import { runCommand, useHostTree } from "../host.tsx";
+import { runCommand, useHostTree, useVisibleHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { AgentMark, ExecLogo, Icon, Kbd } from "../icons.tsx";
-import { useStableAgents } from "../model/agent-projection.ts";
+import { createStableAgentSelector } from "../model/agent-projection.ts";
 import { agentMatchesNativeSession } from "../model/native-sessions.ts";
 import {
   type AgentIndex,
@@ -49,7 +49,7 @@ import {
   workspaceSignals,
   workspacesOf,
 } from "../model/tree.ts";
-import { useShell } from "../shell/context.ts";
+import { useShell, useTabHidden } from "../shell/context.ts";
 import { type AncestorGuide, buildRowRails } from "../shell/rails.ts";
 import {
   FlipList,
@@ -134,7 +134,8 @@ import { prefersReducedMotion } from "./use-smooth-stream.ts";
 const SIDEBAR_DRAG_TYPE = "application/x-ramulus-sidebar-item";
 
 function useSidebarAgents(): readonly Agent[] {
-  return useStableAgents();
+  const select = useMemo(createStableAgentSelector, []);
+  return useVisibleHostTree(select);
 }
 
 function WaitingForProjects() {
@@ -438,12 +439,38 @@ function subtreeHasActive(
 }
 
 export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
+  const agents = useSidebarAgents();
+  const hidden = useTabHidden();
+  // A turn can change the conversation and every aggregate badge together.
+  // Let React paint the message first. Keep navigation, edits and attention
+  // changes synchronous, including the first snapshot after a hidden tab.
+  const deferred = useDeferredValue(hidden ? null : agents);
+  const sameRows =
+    deferred &&
+    deferred !== agents &&
+    deferred.length === agents.length &&
+    agents.every((agent, index) => {
+      const old = deferred[index];
+      return (
+        old === agent ||
+        (old?.id === agent.id &&
+          old.workspaceId === agent.workspaceId &&
+          old.parentId === agent.parentId &&
+          old.title === agent.title &&
+          old.archived === agent.archived &&
+          old.pinned === agent.pinned &&
+          old.attention === agent.attention)
+      );
+    });
+  return <WorkspaceTree agents={sameRows ? deferred : agents} />;
+});
+
+const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly Agent[] }) {
   const api = useShell();
   const t = useT();
   const locale = useLocale();
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
-  const agents = useSidebarAgents();
   const terminals = useHostTree((s) => s.terminals);
   const browserSessions = useHostTree((s) => s.browserSessions);
   const computerSessions = useHostTree((s) => s.computerSessions);

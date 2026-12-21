@@ -139,6 +139,8 @@ Codex 手动与自动压缩均从 `thread/tokenUsage/updated` 读取重新计算
 
 当 Host 事件队列达到高水位线时，原生适配器会暂停 stdout 或 ACP 输入流，并在队列排空后恢复。Codex 在子代理没有实时事件时会使用分页子回合读取，并在同一父会话的所有子代理之间共享两个读取槽位。Antigravity（`agy`）异步启动 `invoke_subagent` 且不会通过 ACP 流式推送子步骤；`AgySubagentTracker`（`src/internal/agy-subagents.ts`）通过父会话的 `transcript_full.jsonl` / `transcript.jsonl` 将父级 `invoke_subagent` 启动关联到子 `conversationId`，并增量追踪每个子对话记录（推理、工具调用、差异、计划、嵌套子代理、后台任务以及发回父级的 `send_message` 报告），同时具备有界的回合结束前排空与清理机制。
 
+原生目录同时返回 `priority` 和 `fast` 时，适配器只提供一个 `supportsFast` 标志。仅由适配器把 `fast` 转为原生请求格式。运行中的 Codex 会话关闭加速时，会发送一次 `default`。
+
 - Codex 使用 `commandActions`（`read`、`search`、`listFiles`）与严格保守的只读 Shell 分类器对 `commandExecution` 归类，使纯文件读取、目录列举和搜索以 `read`/`search` 和规范化路径位置呈现，而非笼统归为 `execute`；联网活动按完成条目定型（`openPage` → `fetch`，搜索/页内查找 → `search`）；同时原生映射 `serviceTiers` / `additionalSpeedTiers`、`item/plan/delta`、`agentMessage.questions`、`imageGeneration`、`item/mcpToolCall/progress`、`item/fileChange/outputDelta`、`item/reasoning/summaryPartAdded`、`model/rerouted` 与 `applyNetworkPolicyAmendment`。
 - ACP 会话声明 `plan`（`plan_update`/`plan_removed`）、`elicitation`（会话级与请求级）与 `subagents`；按服务端能力透传 `sessionCapabilities.systemPrompt`、`additionalDirectories`、`session/close`、`promptCapabilities.embeddedContext`（`resource` 块）与 `mcpCapabilities`；在 `tool_call_update` 中流式转发增量 `outputDelta` 与细化的 `toolKind`/`locations`；并在 `current_mode_update`/`config_option_update` 时向 Host 发出 `session.mode`/`session.model` 同步事件。
 - **单会话单进程。** 每个会话独占一个长生命周期 CLI 进程（五种协议都在单一连接上承载多轮对话）。对于 Claude Code，这能在多轮之间保持原生会话、提示词缓存和会话级权限规则处于热态；若按回合重启进程，每次都需重新加载会话并丢失“本次会话允许”的授权。

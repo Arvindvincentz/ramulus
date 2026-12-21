@@ -64,6 +64,7 @@ import {
   type WorkbenchPlatform,
 } from "./platform.ts";
 import { registerActivePlatform } from "./platform-io.ts";
+import { SettingsPending } from "./settings/SettingsPending.tsx";
 import { createShellApi, DRAFT_PREFIX, draftKey, observeArchivedAgentTabs, type ShellApi } from "./shell/api.ts";
 import { resolveDisplayScale, ShellContext, setActiveCssZoom, syncViewportNow, useFormTier } from "./shell/context.ts";
 import { buildDeviceEnvironment, DeviceEnvironmentContext, useInputModality } from "./shell/environment.ts";
@@ -149,7 +150,10 @@ const NightlyFirstRun = deferredSurface(() =>
 );
 const PairingScreen = deferredSurface(() => import("./connection.tsx").then((m) => ({ default: m.PairingScreen })));
 const PairRoute = deferredSurface(() => import("./connection.tsx").then((m) => ({ default: m.PairRoute })));
-const Settings = deferredSurface(() => import("./settings/Settings.tsx").then((m) => ({ default: m.Settings })));
+const Settings = deferredSurface(
+  () => import("./settings/Settings.tsx").then((m) => ({ default: m.Settings })),
+  <SettingsPending />,
+);
 
 /** Preloads lazy Onboarding surface (used for smooth first-run entry and synchronous test setup). */
 export const preloadOnboarding = (): Promise<void> => Onboarding.preload();

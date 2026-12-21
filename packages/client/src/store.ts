@@ -56,6 +56,7 @@ import {
   type HostPermissionSettings,
   type HostWorktreeDiscoverySettings,
   type Item,
+  type ItemOf,
   isAllBuiltinSkillsEnabled,
   type LibraryEntry,
   type LibrarySettings,
@@ -73,6 +74,7 @@ import {
   projectAgentPendingPreview,
   projectAgentReports,
   projectCompactExecutor,
+  projectQuestionAnswer,
   type Receipt,
   type RouteKind,
   Routes,
@@ -1459,9 +1461,13 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
     case "item.upserted": {
       const next = updateConversation(s, e.item.agentId, e);
       if (e.item.kind === "permission_request" || e.item.kind === "question") {
+        // A conversation read or command receipt may already have settled this prompt.
+        // A stale replay must not offer it again in the mobile inbox.
         const preview = projectAgentPendingPreview(e.item);
         const curPreviews = next.pendingPreviews ?? {};
         if (preview) {
+          const current = next.conversations[e.item.agentId]?.items.findLast((it) => it.id === e.item.id);
+          if (current?.kind === e.item.kind && current.status !== "pending") return next;
           return { ...next, pendingPreviews: { ...curPreviews, [e.item.agentId]: preview } };
         }
         if (curPreviews[e.item.agentId]?.requestId === e.item.requestId) {
@@ -1705,6 +1711,7 @@ export const RELAY_STALE_IDLE_MS = 125_000;
 const RECONNECT_STABLE_MS = 200;
 const CONVERSATION_CACHE_WAIT_MS = 32;
 const STALLED_TAIL_READ_MS = 5_000;
+const QUESTION_RECHECK_MS = 1_500;
 const FRESH_STREAM_OPEN_GRACE_MS = 5_000;
 const RECHECK_WAIT_TIMEOUT_MS = 6_500;
 const DELTA_DESYNC_RESYNC_MS = 250;
@@ -7504,6 +7511,71 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     });
   }
 
+  function trackQuestionAnswer({ agentId, requestId, answer }: CommandInput<"agent.answer">) {
+    if (answer.kind !== "question") return null;
+    const scope = currentScope();
+    const original = state.conversations[agentId]?.items.findLast(
+      (it) => it.kind === "question" && it.requestId === requestId && it.status === "pending",
+    );
+    if (!scope || original?.kind !== "question") return null;
+    const resolved = projectQuestionAnswer(original, answer.answers);
+    const controller = new AbortController();
+
+    // Match the item as well as the native request ID, which can be reused by a later session.
+    const pending = () => {
+      const active = currentScope();
+      if (controller.signal.aborted || disposed || state.connection === "unauthorized") return;
+      if (!active || cacheScopeKey(active) !== cacheScopeKey(scope)) return;
+      const conv = state.conversations[agentId];
+      if (conv?.status !== "ready") return;
+      const index = conv.items.findLastIndex((item) => item.id === original.id);
+      const current = conv.items[index];
+      if (current?.kind === "question" && current.requestId === requestId && current.status === "pending")
+        return { conv, index };
+    };
+    const settle = (item: ItemOf<"question">) => {
+      const match = pending();
+      if (!match) return;
+      // Keep both cursors intact. The Host's terminal event still wins when it arrives.
+      const { conv, index } = match;
+      const items = conv.items.slice();
+      items[index] = item;
+      const preview = state.pendingPreviews?.[agentId];
+      const clearPreview = preview?.kind === "question" && preview.requestId === requestId;
+      set(
+        {
+          ...state,
+          conversations: { ...state.conversations, [agentId]: { ...conv, items } },
+          ...(clearPreview ? { pendingPreviews: omitKey(state.pendingPreviews, agentId) } : {}),
+        },
+        { treeChanged: clearPreview, convIds: [agentId] },
+      );
+    };
+
+    // If both the POST response and SSE stall, check just this item once. Never replay the write
+    // or infer that this command succeeded from an answer that could have come from another device.
+    const timer = setTimeout(async () => {
+      if (!client.conversationItem || state.connection !== "live" || !pending()) return;
+      const item = await client.conversationItem(agentId, original.id, controller.signal).catch(() => null);
+      if (
+        item?.kind === "question" &&
+        item.id === original.id &&
+        item.agentId === agentId &&
+        item.requestId === requestId &&
+        item.status !== "pending"
+      ) {
+        settle(item);
+      }
+    }, QUESTION_RECHECK_MS);
+    return {
+      accept: () => settle(resolved),
+      dispose() {
+        clearTimeout(timer);
+        controller.abort();
+      },
+    };
+  }
+
   async function reconcileNotRunningAgent(agentId: string): Promise<void> {
     if (disposed || state.connection === "unauthorized") return;
     try {
@@ -8321,6 +8393,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     },
     async command(type, input, commandId) {
       const cid = commandId ?? newCommandId();
+      const question =
+        type === "agent.answer" ? trackQuestionAnswer(input as unknown as CommandInput<"agent.answer">) : null;
       const unreadAgent =
         type === "agent.markRead" && "agentId" in input
           ? state.agents.find((a) => a.unread && a.id === input.agentId)
@@ -8344,6 +8418,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       const releaseInteractive = enterInteractiveTraffic();
       try {
         const receipt = await client.command(type, input, cid);
+        if (receipt.status === "accepted") question?.accept();
         if (
           unreadAgent &&
           receipt.status === "accepted" &&
@@ -8445,6 +8520,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         }
         throw err;
       } finally {
+        question?.dispose();
         releaseInteractive();
       }
     },

@@ -308,13 +308,9 @@
   min-width: 0;
   border-radius: var(--radius-mark);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 76%, var(--surface));
+  background: var(--stage-inset);
   overflow: hidden;
   flex: none;
-}
-
-:root[data-appearance="dark"] .hcard-sec {
-  background: color-mix(in oklab, var(--inset) 64%, var(--surface));
 }
 
 .hcard-sec-head {
@@ -324,7 +320,7 @@
   min-height: 26px;
   padding: 3px 8px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 54%, transparent);
+  background: var(--code-header-fill);
   font-size: var(--text-micro);
   color: var(--secondary);
 }
@@ -423,7 +419,7 @@
 .hcard-command {
   flex-direction: row;
   align-items: flex-start;
-  background: color-mix(in oklab, var(--brand-accent) 5%, var(--surface));
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--stage-inset));
 }
 .hcard-command > .ibtn {
   flex: none;
@@ -628,6 +624,7 @@ button.hcard-step {
   margin: 0;
   border: 0;
   border-radius: 0;
+  background: transparent;
 }
 
 .hcard-diff .inline-diff-body {

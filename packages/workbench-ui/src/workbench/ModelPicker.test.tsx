@@ -73,7 +73,6 @@ function Harness({
   locale = "zh-CN",
   modelId = "gemini-4-hydrogen",
   effort = "medium",
-  serviceTier,
   fast,
   pinnedDefault,
   onPinDefault,
@@ -85,7 +84,6 @@ function Harness({
   locale?: "en" | "zh-CN";
   modelId?: string | null;
   effort?: string | null;
-  serviceTier?: string | null;
   fast?: boolean;
   pinnedDefault?: ModelChipProps["pinnedDefault"];
   onPinDefault?: ModelChipProps["onPinDefault"];
@@ -113,7 +111,6 @@ function Harness({
           workspaceId="ws-1"
           modelId={modelId}
           effort={effort}
-          {...(serviceTier !== undefined ? { serviceTier } : {})}
           {...(fast !== undefined ? { fast } : {})}
           pinnedDefault={pinnedDefault}
           onPinDefault={onPinDefault}
@@ -470,29 +467,32 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(nextFastBtn.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("selects native service tiers with buttons and emits the selected tier", () => {
+  it("keeps speed out of the reasoning label for legacy combined effort tokens", () => {
+    const exec = { ...CODEX_EXEC, capabilities: { ...CODEX_EXEC.capabilities, fastTier: true } };
+    render(<Harness exec={exec} locale="en" modelId="uncached" effort="high-priority" fast />);
+    const trigger = screen.getByRole("button", { name: /uncached/ });
+    expect(trigger.querySelector(".ef-txt")?.textContent).toBe("High");
+    expect(trigger.querySelectorAll('svg[data-ic="bolt"]')).toHaveLength(1);
+  });
+
+  it("only shows the lightning toggle when an older Host still advertises speed aliases", () => {
     const onPick = vi.fn();
-    const tierExec: ExecutorInfo = {
+    const cached = { ...CODEX_EXEC.readiness.models[0]!, supportsFast: true, serviceTiers: ["priority", "fast"] };
+    const exec = {
       ...CODEX_EXEC,
-      readiness: {
-        ...CODEX_EXEC.readiness,
-        models: [{ ...CODEX_EXEC.readiness.models[0]!, serviceTiers: ["standard", "priority"] }],
-      },
+      capabilities: { ...CODEX_EXEC.capabilities, fastTier: true },
+      readiness: { ...CODEX_EXEC.readiness, models: [cached] },
     };
-    render(<Harness exec={tierExec} locale="en" serviceTier="standard" onPick={onPick} />);
+    render(<Harness exec={exec} locale="en" fast={false} onPick={onPick} />);
     fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
-
-    expect(screen.queryByRole("combobox")).toBeNull();
-    const tiers = screen.getByRole("group", { name: "Service tier" });
-    expect(tiers.querySelectorAll("button")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "standard" }).getAttribute("aria-pressed")).toBe("true");
-
-    fireEvent.click(screen.getByRole("button", { name: "priority" }));
-    expect(onPick).toHaveBeenLastCalledWith({
-      model: "gemini-4-hydrogen",
-      effort: "medium",
-      serviceTier: "priority",
-    });
+    expect(screen.queryByRole("button", { name: /^(priority|fast)$/i })).toBeNull();
+    const bolt = screen.getByRole("button", { name: "Fast tier" });
+    fireEvent.click(bolt);
+    fireEvent.click(bolt);
+    expect(onPick.mock.calls).toEqual([
+      [{ model: cached.id, effort: "medium", fast: true }],
+      [{ model: cached.id, effort: "medium", fast: false }],
+    ]);
   });
 
   it("keeps Fast and pin as named icon buttons while reset changes only the reasoning level", () => {
@@ -527,7 +527,7 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(onPinDefault).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "High" }));
     fireEvent.click(pin);
-    const saved = { model: "gemini-4-hydrogen", effort: "high", serviceTier: null, fast: true };
+    const saved = { model: "gemini-4-hydrogen", effort: "high", fast: true };
     expect(onPinDefault).toHaveBeenCalledWith(saved);
     rerender(<Harness {...props} fast effort="high" locale="en" pinnedDefault={saved} />);
     fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
@@ -633,7 +633,7 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(modelEffortOptions).toHaveBeenCalledTimes(2);
     unmount();
 
-    // Prewarmed dynamic model renders immediately with zero live modelEffortOptions RPCs!
+    // Older catalogs may include speed variants alongside their base effort.
     modelEffortOptions.mockClear();
     render(
       <Harness
@@ -645,7 +645,9 @@ describe("<ModelChip> & ModelPopover", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /Prewarmed Model/ }));
     expect(screen.getByRole("button", { name: "默认" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "高 Fast" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "高" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "高 Fast" })).toBeNull();
+    expect(document.querySelectorAll(".effort-dots i")).toHaveLength(3);
     expect(modelEffortOptions).not.toHaveBeenCalled();
   });
 
