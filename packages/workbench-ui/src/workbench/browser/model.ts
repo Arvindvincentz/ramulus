@@ -303,7 +303,8 @@ export function parseBookmarksHtml(html: string, now = Date.now()): BrowserBookm
 /** An empty filter means all sites to Desktop. Reject incomplete scoped requests before submission. */
 export function parseImportDomains(input: string): string[] | undefined {
   const domains = new Set<string>();
-  for (const item of input.split(/[,，\s]+/u)) {
+  // Accept both ASCII and fullwidth commas without normalizing the domains themselves.
+  for (const item of input.split(/[,\uFF0C\s]+/u)) {
     if (!item) continue;
     const url = URL.parse(EXPLICIT_SCHEME_RE.test(item) ? item : `https://${item}`);
     if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
