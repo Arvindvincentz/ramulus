@@ -15,6 +15,8 @@ import {
   isPrivateOrLocalHostname,
   isTailscaleIpv4Hostname,
   normalizeShortInviteCode,
+  PeerRelayDescriptor,
+  type PeerRelayTransport,
   type PendingRedemption,
   parseCloudHostRoutes,
   QWEN_PCM_TYPE,
@@ -2952,6 +2954,24 @@ export function createRemoteHostConnection(
       observedRttMs,
       async prepareRoute() {
         await ensureActiveRoute();
+      },
+      async createPeerRelayDescriptor(
+        endpoint: string,
+        transport: PeerRelayTransport = "udp",
+      ): Promise<PeerRelayDescriptor> {
+        await ensureActiveRoute();
+        const response = await routed(`${VIRTUAL_ORIGIN}${HostAccessRoutes.peerRelay}`, {
+          method: "POST",
+          headers: {
+            ...deviceHeaders(binding),
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ endpoint, transport }),
+        });
+        if (!response.ok) {
+          throw new HostRequestError(response.status, "peer_relay_unavailable", "Peer Relay descriptor was rejected");
+        }
+        return PeerRelayDescriptor.parse(await response.json());
       },
       async snapshot(...args: Parameters<typeof baseClient.snapshot>) {
         const snapshot = await baseClient.snapshot(...args);
