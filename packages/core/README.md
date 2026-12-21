@@ -20,6 +20,8 @@ Library previews carry optional entry IDs and revisions. Native delivery status 
 
 The optional `QuestionMode` on `question.requested` and conversation questions distinguishes blocking native requests (the default), `non_blocking` requests and `message` replies. The latter carry a Host-bound `replyTo` native reference. All three use the same human-only `agent.answer` command.
 
+`projectQuestionAnswer` builds the question history shared by the Host and Client. It masks secret values and preserves skipped fields. The Host validates answers before saving them. The Client can use the same projection after a successful command receipt.
+
 `skipPolicy` on a question or blocking preview advertises whole-request skipping (`request`) or whole and per-question skipping (`individual`). Omission preserves the original behavior. A question answer with `answers: null` explicitly skips the request. An empty map still submits an empty form. In a partial answer, `[]` marks an explicitly skipped ID. History uses `status: "cancelled"` with `skipped: true` for a user skip and keeps partial skips in the answer map.
 
 `RemoteAccessStatus.relaySetupPending` permits first-use enrollment only when explicitly true. `RelayProvisionInput.onlyIfPending` asks the Host to reject stale enrollment. `RemoteAccessConfigUpdate.declineRelaySetup` records a refusal without modifying any active route. Older Hosts omit the status flag and retain manual setup.

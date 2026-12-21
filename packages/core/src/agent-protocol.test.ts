@@ -2,9 +2,34 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { AgentEvent, RequestAnswer } from "./agent-protocol.ts";
 import { AgentPendingPreview, projectAgentPendingPreview } from "./events.ts";
-import { Item } from "./items.ts";
+import { Item, type ItemOf, projectQuestionAnswer } from "./items.ts";
 
 describe("native question compatibility", () => {
+  it("snapshots only offered fields and keeps secret values out of the answer history", () => {
+    const field = { id: "key", prompt: "Key?", header: null, options: [], multiSelect: false, allowOther: true };
+    const item = {
+      kind: "question",
+      id: "i1",
+      agentId: "a1",
+      turnId: "t1",
+      requestId: "q1",
+      order: 1,
+      createdAt: 1,
+      status: "pending",
+      answers: null,
+      replyPending: true,
+      questions: [{ ...field, fieldKind: "secret" }, field, { ...field, id: "label" }, { ...field, id: "extra" }],
+    } satisfies ItemOf<"question">;
+    const answers = { key: ["private"], label: ["Preview"], extra: [], unknown: ["discard"] };
+    const history = projectQuestionAnswer(item, answers);
+    answers.label.push("Later edit");
+    expect(history.answers).toEqual({ key: ["••••••"], label: ["Preview"], extra: [] });
+    expect(history.replyPending).toBeUndefined();
+    expect(answers.key).toEqual(["private"]);
+    expect(projectQuestionAnswer(item, {})).toMatchObject({ status: "answered", answers: {} });
+    expect(projectQuestionAnswer(item, null)).toMatchObject({ status: "cancelled", skipped: true, answers: null });
+  });
+
   it("keeps skips distinct from empty form submissions across the wire", () => {
     const legacy = z.object({ kind: z.literal("question"), answers: z.record(z.string(), z.array(z.string())) });
     const skip = { kind: "question", answers: null };

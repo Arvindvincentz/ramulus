@@ -288,14 +288,37 @@ describe("QuestionDock", () => {
     expect(skip.getAttribute("aria-description")).toBe("Skip all");
     fireEvent.click(skip);
     fireEvent.click(skip);
-    expect(skip.disabled).toBe(true);
+    expect(screen.getByRole("status").textContent).toContain("Sending");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(onAnswer).toHaveBeenCalledTimes(1);
     expect(onAnswer).toHaveBeenCalledWith(item, null);
     await act(async () => reject(new Error("Unavailable")));
-    expect(notes.value).toBe("private draft");
-    expect(skip.disabled).toBe(false);
-    await act(async () => fireEvent.click(skip));
+    expect((screen.getByRole("textbox", { name: "Notes?" }) as HTMLInputElement).value).toBe("private draft");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
     expect(onAnswer).toHaveBeenCalledTimes(2);
+  });
+
+  it("folds a slow submission into one status and restores the last draft after a rejection", async () => {
+    const item = makeQuestionItem([choice, input]);
+    item.mode = "message";
+    let finish!: (error: string | null) => void;
+    const onAnswer = vi.fn(
+      () =>
+        new Promise<string | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderDock({ item, onAnswer }, "en");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Notes?" }), { target: { value: "Robin" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("status").textContent).toContain("Sending");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith(item, { target: ["Staging"], notes: ["Robin"] });
+    await act(async () => finish("Please try again"));
+    expect(screen.getByRole("alert").textContent).toContain("Please try again");
+    expect((screen.getByRole("textbox", { name: "Notes?" }) as HTMLInputElement).value).toBe("Robin");
   });
 
   it("disables skipping as soon as the browser goes offline, before the Host connection changes", () => {
@@ -344,12 +367,13 @@ describe("QuestionDock", () => {
     );
     const view = render(dock(item, true));
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    for (const live of [false, true]) {
-      view.rerender(dock({ ...item, skipPolicy: "request", replyPending: live }, live));
-      const skip = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
-      expect(skip.disabled).toBe(true);
-      fireEvent.click(skip);
-    }
+    view.rerender(dock({ ...item, skipPolicy: "request" }, false));
+    const skip = screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    expect(skip.disabled).toBe(true);
+    fireEvent.click(skip);
+    view.rerender(dock({ ...item, skipPolicy: "request", replyPending: true }, true));
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Sending");
     expect(onAnswer).not.toHaveBeenCalled();
   });
 

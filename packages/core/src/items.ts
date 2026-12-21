@@ -346,6 +346,23 @@ export type Item = z.infer<typeof Item>;
 export type ItemKind = Item["kind"];
 export type ItemOf<K extends ItemKind> = Extract<Item, { kind: K }>;
 
+/** Build the same masked history on the Host and on clients that receive the receipt before the event. */
+export function projectQuestionAnswer(
+  item: ItemOf<"question">,
+  answers: ItemOf<"question">["answers"],
+): ItemOf<"question"> {
+  const { replyPending: _, ...question } = item;
+  if (answers === null) return { ...question, status: "cancelled", skipped: true, answers: null };
+  const stored = new Map<string, string[]>();
+  for (const { id, fieldKind } of item.questions) {
+    if (!Object.hasOwn(answers, id)) continue;
+    const values = answers[id] ?? [];
+    if (fieldKind === "secret" && values.length) stored.set(id, ["••••••"]);
+    else if (!stored.has(id)) stored.set(id, [...values]);
+  }
+  return { ...question, status: "answered", answers: Object.fromEntries(stored) };
+}
+
 export function pendingFollowUps(items: readonly Item[]): ItemOf<"follow_up">[] {
   return items
     .filter((item): item is ItemOf<"follow_up"> => item.kind === "follow_up" && item.status === "pending")
