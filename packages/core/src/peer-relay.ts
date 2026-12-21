@@ -49,3 +49,58 @@ export function peerRelayDescriptorPayload(
     ]),
   );
 }
+
+export type PeerRelayAdmissionBinding = Pick<
+  PeerRelayDescriptor,
+  | "bindingToken"
+  | "sourceDeviceKey"
+  | "targetHostId"
+  | "targetHostPublicKey"
+  | "grantId"
+  | "instanceId"
+  | "dataEpoch"
+  | "peerRelayId"
+>;
+
+/** In-memory single-use admission state for a Peer Relay binding. */
+export class PeerRelayAdmissionTable {
+  private readonly entries = new Map<string, { descriptor: PeerRelayDescriptor; consumed: boolean }>();
+
+  admit(descriptor: PeerRelayDescriptor, now = Date.now()): boolean {
+    if (descriptor.expiresAt <= now) return false;
+    this.entries.set(descriptor.bindingToken, { descriptor, consumed: false });
+    return true;
+  }
+
+  consume(binding: PeerRelayAdmissionBinding, now = Date.now()): PeerRelayDescriptor | null {
+    const entry = this.entries.get(binding.bindingToken);
+    if (!entry || entry.consumed || entry.descriptor.expiresAt <= now) {
+      this.entries.delete(binding.bindingToken);
+      return null;
+    }
+    const descriptor = entry.descriptor;
+    if (
+      descriptor.sourceDeviceKey !== binding.sourceDeviceKey ||
+      descriptor.targetHostId !== binding.targetHostId ||
+      descriptor.targetHostPublicKey !== binding.targetHostPublicKey ||
+      descriptor.grantId !== binding.grantId ||
+      descriptor.instanceId !== binding.instanceId ||
+      descriptor.dataEpoch !== binding.dataEpoch ||
+      descriptor.peerRelayId !== binding.peerRelayId
+    ) {
+      return null;
+    }
+    entry.consumed = true;
+    return descriptor;
+  }
+
+  revoke(bindingToken: string): void {
+    this.entries.delete(bindingToken);
+  }
+
+  sweep(now = Date.now()): void {
+    for (const [bindingToken, entry] of this.entries) {
+      if (entry.consumed || entry.descriptor.expiresAt <= now) this.entries.delete(bindingToken);
+    }
+  }
+}

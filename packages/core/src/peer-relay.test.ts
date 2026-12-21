@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { PeerRelayDescriptor, peerRelayDescriptorPayload } from "./peer-relay.ts";
+import {
+  type PeerRelayAdmissionBinding,
+  PeerRelayAdmissionTable,
+  PeerRelayDescriptor,
+  peerRelayDescriptorPayload,
+} from "./peer-relay.ts";
 
 const base = {
   version: 1 as const,
@@ -34,5 +39,46 @@ describe("Peer Relay descriptor contract", () => {
   it("rejects missing binding fields and unsupported transports", () => {
     expect(() => PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43), grantId: "" })).toThrow();
     expect(() => PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43), transport: "tcp" })).toThrow();
+  });
+
+  it("consumes a matching binding once and preserves it after a mismatched attempt", () => {
+    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43) });
+    const table = new PeerRelayAdmissionTable();
+    expect(table.admit(descriptor, 1_000)).toBe(true);
+    const binding: PeerRelayAdmissionBinding = {
+      bindingToken: descriptor.bindingToken,
+      sourceDeviceKey: descriptor.sourceDeviceKey,
+      targetHostId: descriptor.targetHostId,
+      targetHostPublicKey: descriptor.targetHostPublicKey,
+      grantId: descriptor.grantId,
+      instanceId: descriptor.instanceId,
+      dataEpoch: descriptor.dataEpoch,
+      peerRelayId: descriptor.peerRelayId,
+    };
+    expect(table.consume({ ...binding, grantId: "wrong-grant" }, 1_100)).toBeNull();
+    expect(table.consume(binding, 1_100)?.bindingToken).toBe(descriptor.bindingToken);
+    expect(table.consume(binding, 1_100)).toBeNull();
+  });
+
+  it("rejects expired admissions and removes them during sweep", () => {
+    const descriptor = PeerRelayDescriptor.parse({ ...base, signature: "S".repeat(43), expiresAt: 2_000 });
+    const table = new PeerRelayAdmissionTable();
+    expect(table.admit(descriptor, 1_000)).toBe(true);
+    table.sweep(2_000);
+    expect(
+      table.consume(
+        {
+          bindingToken: descriptor.bindingToken,
+          sourceDeviceKey: descriptor.sourceDeviceKey,
+          targetHostId: descriptor.targetHostId,
+          targetHostPublicKey: descriptor.targetHostPublicKey,
+          grantId: descriptor.grantId,
+          instanceId: descriptor.instanceId,
+          dataEpoch: descriptor.dataEpoch,
+          peerRelayId: descriptor.peerRelayId,
+        },
+        2_001,
+      ),
+    ).toBeNull();
   });
 });
