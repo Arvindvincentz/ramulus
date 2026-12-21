@@ -866,7 +866,9 @@ export class PeerHostManager {
       if (availHost === 0) score -= 50;
       if (availExec === 0) score -= 50;
       reasons.push(
-        cap.slots.hostLimit !== null ? `slots ${availHost}/${cap.slots.hostLimit}` : `active ${cap.slots.hostUsed}`,
+        cap.slots.hostLimit !== null
+          ? `activity ${cap.slots.hostUsed}, reference ${cap.slots.hostLimit}`
+          : `active ${cap.slots.hostUsed}`,
       );
       if (local) {
         score += 10;

@@ -222,6 +222,14 @@ export function InYourAgentsSection({
                             +{group.aliases.length}
                           </span>
                         ) : null}
+                        {group.occurrences.length > 1 ? (
+                          <span
+                            className="orch-pill is-muted lib-inline-pill"
+                            title={group.sources.map(sourceLabel).join(", ")}
+                          >
+                            ×{group.occurrences.length}
+                          </span>
+                        ) : null}
                       </strong>
                       {group.isLegacy ? (
                         <small className="lib-legacy-hint">{t("library.nativeSync.legacyHint")}</small>

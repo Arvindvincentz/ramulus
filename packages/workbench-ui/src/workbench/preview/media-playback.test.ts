@@ -56,6 +56,71 @@ it("prefetches two parts, aborts stale seeks, and stops every in-flight read on 
   expect(fail).not.toHaveBeenCalled();
 });
 
+it("moves the append window in either direction without crossing its previous limits", async () => {
+  const media = Object.assign(new EventTarget(), { paused: true, currentTime: 0 });
+  let start = 0;
+  let end = Infinity;
+  let appended = false;
+  const buffer = Object.assign(new EventTarget(), {
+    buffered: {
+      get length() {
+        return appended ? 1 : 0;
+      },
+      start: () => start,
+      end: () => end,
+    },
+    appendBuffer: vi.fn(() => {
+      appended = true;
+      buffer.dispatchEvent(new Event("updateend"));
+    }),
+    remove: () => {
+      appended = false;
+      buffer.dispatchEvent(new Event("updateend"));
+    },
+  });
+  Object.defineProperties(buffer, {
+    appendWindowStart: {
+      set(value: number) {
+        if (value >= end) throw new TypeError();
+        start = value;
+      },
+    },
+    appendWindowEnd: {
+      set(value: number) {
+        if (value <= start) throw new TypeError();
+        end = value;
+      },
+    },
+  });
+  const source = Object.assign(new EventTarget(), { readyState: "open", addSourceBuffer: () => buffer });
+  const fail = vi.fn();
+  const stop = attachMediaParts(
+    media as unknown as HTMLMediaElement,
+    source as unknown as MediaSource,
+    "video/mp4",
+    {
+      size: 50000000,
+      etag: "v1",
+      duration: 60,
+      partSeconds: 3.2,
+      hasAudio: false,
+      readPart: async () => new ArrayBuffer(4),
+    },
+    fail,
+  );
+  await Promise.resolve();
+  for (const time of [38.4, 6.4]) {
+    media.currentTime = time + 0.1;
+    media.dispatchEvent(new Event("seeking"));
+    await Promise.resolve();
+    expect(fail).not.toHaveBeenCalled();
+    expect(start).toBeCloseTo(time - 0.001);
+    expect(end).toBeCloseTo(time + 3.201);
+  }
+  expect(buffer.appendBuffer).toHaveBeenCalledTimes(3);
+  stop();
+});
+
 it("reuses a recent part cache when a seek returns to a discarded buffer range", async () => {
   const media = Object.assign(new EventTarget(), { paused: true, currentTime: 0 });
   const ranges: [number, number][] = [];

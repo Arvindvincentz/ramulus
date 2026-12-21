@@ -3181,16 +3181,10 @@ export function HostConnections({
       const res = await peerApi.test(hostId);
       if (res.ok) {
         const cap = res.capacity;
-        const toastMsg =
-          cap && cap.slots.hostLimit !== null
-            ? t("peers.testOk", {
-                ms: res.latencyMs,
-                free: Math.max(0, cap.slots.hostLimit - cap.slots.hostUsed),
-              })
-            : t("peers.testOkActive", {
-                ms: res.latencyMs,
-                active: cap?.slots.hostUsed ?? 0,
-              });
+        const toastMsg = t("peers.testOkActive", {
+          ms: res.latencyMs,
+          active: cap?.slots.hostUsed ?? 0,
+        });
         api.overlays.toast(toastMsg, { kind: "ok" });
       } else {
         api.overlays.toast(t("peers.testFail", { error: res.error ?? "offline" }), { kind: "err" });
@@ -3424,12 +3418,8 @@ export function HostConnections({
               const online = peer.enabled && peer.connection === "live";
               const tone = !peer.enabled ? "" : online ? "ok" : "att";
               const dot = !peer.enabled ? "offline" : online ? "live" : "reconnecting";
-              const slotSub = peer.capacity
-                ? `${
-                    peer.capacity.slots.hostLimit !== null
-                      ? `${peer.capacity.slots.hostUsed}/${peer.capacity.slots.hostLimit} slots`
-                      : t("plans.capacityActive", { used: peer.capacity.slots.hostUsed })
-                  } · ${peer.capacity.platform.os}/${peer.capacity.platform.arch}`
+              const activitySub = peer.capacity
+                ? `${t("plans.capacityActive", { used: peer.capacity.slots.hostUsed })} · ${peer.capacity.platform.os}/${peer.capacity.platform.arch}`
                 : (peer.error ?? peer.activeRoute ?? peer.paths.join(", "));
               return (
                 <article key={`peer:${peer.hostId}`} className="host-fleet-card" data-conn={dot}>
@@ -3449,9 +3439,9 @@ export function HostConnections({
                       {peer.alias && peer.alias !== peer.name ? (
                         <span className="host-fleet-orig ell">{peer.name}</span>
                       ) : null}
-                      {slotSub ? (
+                      {activitySub ? (
                         <span className="host-fleet-meta">
-                          <span className="host-fleet-ws ell">{slotSub}</span>
+                          <span className="host-fleet-ws ell">{activitySub}</span>
                         </span>
                       ) : null}
                     </span>
@@ -6071,18 +6061,14 @@ export function PeerHostsSection() {
         list.map((peer) => {
           const online = peer.enabled && peer.connection === "live";
           const tone = !peer.enabled ? "" : online ? "ok" : "att";
-          const slotSub = peer.capacity
-            ? `${
-                peer.capacity.slots.hostLimit !== null
-                  ? `${peer.capacity.slots.hostUsed}/${peer.capacity.slots.hostLimit} slots`
-                  : t("plans.capacityActive", { used: peer.capacity.slots.hostUsed })
-              } · ${peer.capacity.platform.os}/${peer.capacity.platform.arch}`
+          const activitySub = peer.capacity
+            ? `${t("plans.capacityActive", { used: peer.capacity.slots.hostUsed })} · ${peer.capacity.platform.os}/${peer.capacity.platform.arch}`
             : (peer.error ?? peer.activeRoute ?? peer.paths.join(", "));
           return (
             <Row
               key={peer.hostId}
               title={peer.name}
-              sub={[peer.alias, peer.activeRoute, slotSub].filter(Boolean).join(" · ")}
+              sub={[peer.alias, peer.activeRoute, activitySub].filter(Boolean).join(" · ")}
             >
               <div className="host-action-row">
                 <span className={`set-status ${tone}`}>
@@ -6098,16 +6084,10 @@ export function PeerHostsSection() {
                       const res = await peerApi.test(peer.hostId);
                       if (res.ok) {
                         const cap = res.capacity;
-                        const toastMsg =
-                          cap && cap.slots.hostLimit !== null
-                            ? t("peers.testOk", {
-                                ms: res.latencyMs,
-                                free: Math.max(0, cap.slots.hostLimit - cap.slots.hostUsed),
-                              })
-                            : t("peers.testOkActive", {
-                                ms: res.latencyMs,
-                                active: cap?.slots.hostUsed ?? 0,
-                              });
+                        const toastMsg = t("peers.testOkActive", {
+                          ms: res.latencyMs,
+                          active: cap?.slots.hostUsed ?? 0,
+                        });
                         api.overlays.toast(toastMsg, { kind: "ok" });
                       } else {
                         api.overlays.toast(t("peers.testFail", { error: res.error ?? "offline" }), { kind: "err" });

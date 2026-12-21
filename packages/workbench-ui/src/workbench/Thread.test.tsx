@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
-import { lexMarkdownBlocks, Markdown, morphStreamingTree, renderMarkdown } from "../markdown.tsx";
+import { appendParagraphText, lexMarkdownBlocks, Markdown, morphStreamingTree, renderMarkdown } from "../markdown.tsx";
 import { WorkspaceFileLookupContext } from "../model/workspace-files.ts";
 import { webPlatform } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
@@ -35,7 +35,7 @@ import {
 } from "./Thread.tsx";
 import { ThreadIcon } from "./ThreadIcons.tsx";
 import { LIVE_IDLE_GRACE_MS, LIVE_MIN_DWELL_MS, settleDelay } from "./use-settled-activity.ts";
-import { snapCodePointEnd } from "./use-smooth-stream.ts";
+import { snapCodePointEnd, snapWordBoundary } from "./use-smooth-stream.ts";
 
 afterEach(() => {
   cleanup();
@@ -260,6 +260,7 @@ describe("streaming markdown and morphing", () => {
     morphStreamingTree(host, step2.content, true);
     expect(host.firstElementChild).toBe(pNode);
     expect(host.querySelector("code")?.textContent).toBe("world");
+    expect(host.querySelector(".stream-ink-el, .stream-ink")).toBeNull();
     expect(host.textContent).toBe("Hello world!");
 
     // Brand-new trailing inline element receives .stream-ink-el and clears it on animationend;
@@ -329,6 +330,44 @@ describe("streaming markdown and morphing", () => {
     expect(container.textContent?.trim()).toBe("远端 main 与本地同步完成。");
   });
 
+  it("appends literal prose without rebuilding the formatted prefix and falls back for markup", () => {
+    // Use the browser's serialized markup. DOMPurify under happy-dom
+    // strips the outer paragraph from a single-block fragment.
+    const host = document.createElement("div");
+    const before = "<p><strong>Results</strong> are</p>\n";
+    const next = "<p><strong>Results</strong> are available</p>\n";
+    host.innerHTML = before;
+    const strong = host.querySelector("strong");
+    const text = strong?.nextSibling;
+    expect(appendParagraphText(host, before, next, true)).toBe(true);
+    expect(host.querySelector("strong")).toBe(strong);
+    expect(strong?.nextSibling).toBe(text);
+    expect(host.querySelector(".stream-ink")?.textContent).toBe(" available");
+    for (const suffix of [" &amp; ready", " <code>ready</code>", "</p>\n<p>Next"]) {
+      expect(appendParagraphText(host, next, next.replace("</p>", `${suffix}</p>`), true)).toBe(false);
+    }
+    expect(appendParagraphText(host, next, before, true)).toBe(false);
+    expect(host.textContent?.trim()).toBe("Results are available");
+  });
+
+  it("does not stack ink fades inside an arriving inline element", () => {
+    const host = document.createElement("div");
+    const step = document.createElement("template");
+    host.innerHTML = "<p>Check </p>";
+    step.innerHTML = "<p>Check <strong>first</strong></p>";
+    morphStreamingTree(host, step.content, true);
+    const strong = host.querySelector("strong");
+    expect(strong?.classList.contains("stream-ink-el")).toBe(true);
+    step.innerHTML = "<p>Check <strong>first result</strong></p>";
+    morphStreamingTree(host, step.content, true);
+    expect(strong?.textContent).toBe("first result");
+    expect(strong?.querySelector(".stream-ink")).toBeNull();
+    strong?.dispatchEvent(new Event("animationend"));
+    step.innerHTML = "<p>Check <strong>first result again</strong></p>";
+    morphStreamingTree(host, step.content, true);
+    expect(strong?.querySelector(".stream-ink")?.textContent).toBe(" again");
+  });
+
   it("only checks selection when compacting ink and preserves selected text during appends", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -352,6 +391,14 @@ describe("streaming markdown and morphing", () => {
       expect(host.contains(ink)).toBe(true);
       expect(selection.toString()).toBe(" line");
       expect(host.textContent).toBe("First line continues");
+      // A selection may outlive several complete windows of ink spans.
+      for (let i = 0; i < 110; i++) {
+        step.innerHTML = `<p>First line continues${"字".repeat(i + 1)}</p>`;
+        morphStreamingTree(host, step.content, true);
+      }
+      expect(host.contains(ink)).toBe(true);
+      expect(selection.toString()).toBe(" line");
+      expect(host.querySelectorAll(".stream-ink").length).toBeLessThan(60);
     } finally {
       selection.removeAllRanges();
       host.remove();
@@ -364,6 +411,15 @@ describe("streaming markdown and morphing", () => {
     expect(snapCodePointEnd(s, 2)).toBe(3);
     expect(snapCodePointEnd(s, 1)).toBe(1);
     expect(snapCodePointEnd(s, 4)).toBe(4);
+  });
+
+  it("reveals buffered emoji and combining marks as one grapheme", () => {
+    for (const cluster of ["👩🏽‍💻", "🇸🇬", "e\u0301", "✈️", "👨‍👩‍👧‍👦"]) {
+      const text = `看${cluster}完成`;
+      for (let n = 1; n <= cluster.length; n++) {
+        expect(snapWordBoundary(text, n + 1)).toBe(cluster.length + 1);
+      }
+    }
   });
 
   it("latches md-block-enter on newly streamed rich blocks across consecutive deltas without mid-flight abort", () => {
@@ -484,6 +540,22 @@ describe("entries helpers and Collapsible", () => {
     expect(streamed.proseCount).toBe(1);
     expect(streamed.footTurns.has(turn.id)).toBe(true);
 
+    const optimisticSend = {
+      commandId: "cmd-live-foot",
+      agentId: "a-foot",
+      text: "live",
+      mentions: [],
+      startedAt: 1,
+    };
+    const liveState = updateThreadFootState(buildEntries([], [], { optimisticSend }), empty);
+    const changedLive = updateThreadFootState(
+      buildEntries([], [], { optimisticSend: { ...optimisticSend, text: "live update" } }),
+      liveState,
+    );
+    expect(changedLive.proseCount).toBe(0);
+    expect(changedLive.footTurns).toBe(liveState.footTurns);
+    expect(changedLive.footTurnCounts).toBe(liveState.footTurnCounts);
+
     const prependedTurn = {
       id: "t-foot-prepended",
       agentId: "a-foot",
@@ -506,6 +578,17 @@ describe("entries helpers and Collapsible", () => {
     );
     expect(prepended.proseCount).toBe(2);
     expect(prepended.footTurns.has(prependedTurn.id)).toBe(true);
+    expect(prepended.footTurnCounts.get(turn.id)).toBe(1);
+
+    // A single snapshot can change more than the last answer. Retiring
+    // two footers together must leave neither branch action on the user row.
+    const bothRunning = updateThreadFootState(
+      prepended.entries.map((e) => (e.k === "prose" ? { ...e, foot: null } : e)),
+      prepended,
+    );
+    expect(bothRunning.footTurns.size).toBe(0);
+    expect(bothRunning.footTurnCounts.size).toBe(0);
+    expect(bothRunning.proseCount).toBe(2);
 
     const cleared = updateThreadFootState([], prepended);
     expect(cleared.proseCount).toBe(0);
@@ -1243,6 +1326,8 @@ describe("Conversation stream surface", () => {
 
     const mark1 = container.querySelector(".live-mark");
     const halo1 = container.querySelector(".live-halo");
+    const activity = container.querySelector(".live-activity");
+    const iconSlot = container.querySelector(".live-ti-swap");
     expect(mark1).toBeTruthy();
     expect(halo1).toBeTruthy();
     expect(container.querySelector(".live-cadence")).toBeNull();
@@ -1276,6 +1361,8 @@ describe("Conversation stream surface", () => {
       // Outer orbital mark and breathing halo stay mounted in place while inner icon transitions smoothly.
       expect(container.querySelector(".live-mark")).toBe(mark1);
       expect(container.querySelector(".live-halo")).toBe(halo1);
+      expect(container.querySelector(".live-activity")).toBe(activity);
+      expect(container.querySelector(".live-ti-swap")).toBe(iconSlot);
       expect(container.querySelector(".live-ti-swap .ti-read")).toBeTruthy();
       expect(toolRow?.querySelectorAll(".ti-read.is-live > .ti-layer > svg")).toHaveLength(4);
       expect(toolRow?.querySelectorAll(".shine")).toHaveLength(1);

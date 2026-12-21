@@ -420,7 +420,7 @@ function useCompanionEffectiveRuntimeLabel(companion: CompanionSummary): string 
     const exec = effective.executor
       ? findExecutorByRawKey(executors, effective.executor)
       : defaultCompanionExecutor(executors);
-    const model = resolveModel(exec, effective.model, effective.effort, effective.serviceTier);
+    const model = resolveModel(exec, effective.model, effective.effort);
     const execLabel = exec?.name ?? effective.executor ?? "";
     const modelOpt = exec?.readiness.models.find((m) => m.id === model.modelId);
     const modelLabel = modelOpt?.label ?? model.modelId ?? "";
@@ -703,7 +703,7 @@ function ActivityOverview({
   const { setView, openPanel, peekRun, openFile } = useCompanionActions();
   const { hostGroups } = useCompanionsDirectory();
   const { turns, activeTurn, cancelTurn } = turnState;
-  const { workers, stopWorker, archiveWorker } = useCompanionWorkers(companion.companionId);
+  const { activeWorkers: liveWorkers, stopWorker } = useCompanionWorkers(companion.companionId);
   const { delegations, targets, replyDelegation, cancelDelegation } = delegationState;
   const { runs: memoryRuns, resolveMemoryConflict } = useCompanionMemory(companion.companionId);
   const { permissions, answerPermission } = useCompanionPermissions(companion.companionId);
@@ -716,7 +716,6 @@ function ActivityOverview({
   const liveDelegations = delegations.filter(
     (d) => d.status === "pending_delivery" || d.status === "accepted" || d.status === "running",
   );
-  const liveWorkers = workers.filter((w) => w.status === "running" || w.status === "queued" || w.status === "idle");
   const pendingMemConflicts = useMemo(
     () =>
       memoryRuns
@@ -916,33 +915,18 @@ function ActivityOverview({
                           <Icon name="diagram" cls="xs" />
                         </button>
                       ) : null}
-                      {w.status === "running" || w.status === "queued" ? (
-                        <button
-                          type="button"
-                          className="ibtn sm"
-                          aria-label={t("companion.worker.stop")}
-                          data-tip={t("companion.worker.stop")}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void stopWorker(w.workerId);
-                          }}
-                        >
-                          <Icon name="stop" cls="xs" />
-                        </button>
-                      ) : w.status === "idle" ? (
-                        <button
-                          type="button"
-                          className="ibtn sm"
-                          aria-label={t("companion.worker.archive")}
-                          data-tip={t("companion.worker.archive")}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void archiveWorker(w.workerId);
-                          }}
-                        >
-                          <Icon name="archive" cls="xs" />
-                        </button>
-                      ) : null}
+                      <button
+                        type="button"
+                        className="ibtn sm"
+                        aria-label={t("companion.worker.stop")}
+                        data-tip={t("companion.worker.stop")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void stopWorker(w.workerId);
+                        }}
+                      >
+                        <Icon name="stop" cls="xs" />
+                      </button>
                     </>
                   }
                 />

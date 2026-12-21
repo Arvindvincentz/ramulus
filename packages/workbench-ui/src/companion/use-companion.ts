@@ -56,6 +56,7 @@ import { formatUserError } from "../errors.ts";
 import { type HostDotState, sourceDotState } from "../host/use-connection-state.ts";
 import { type CommandOutcome, runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
+import { isWorkbenchPerformanceFlagEnabled } from "../perf-instrumentation.ts";
 
 function companionLocalMsg(key: MessageKey): string {
   const loc = resolveLocalePreference(typeof document !== "undefined" ? document.documentElement.lang : undefined);
@@ -922,17 +923,25 @@ function subscribeCompanionOrNoop(
   hostStore: ReturnType<typeof useHostStore>,
   companionId: string | null | undefined,
   l: () => void,
+  enabled = true,
 ) {
-  if (!companionId) return NOOP_COMPANION_UNSUB;
+  if (!enabled || !companionId) return NOOP_COMPANION_UNSUB;
   return hostStore.subscribeCompanion ? hostStore.subscribeCompanion(companionId, l, false) : hostStore.subscribe(l);
 }
 
 /** Narrow local draft subscription for CompanionComposer so typing never re-renders CompanionTalkView or CompanionStream. */
 export function useCompanionDraft(companionId: string | null | undefined, enabled = true): CompanionLocalDraft | null {
   const hostStore = useHostStore();
+  const tabHidden = useTabHidden();
   const subscribe = useCallback(
-    (l: () => void) => (enabled ? subscribeCompanionOrNoop(hostStore, companionId, l) : NOOP_COMPANION_UNSUB),
-    [enabled, hostStore, companionId],
+    (l: () => void) =>
+      subscribeCompanionOrNoop(
+        hostStore,
+        companionId,
+        l,
+        enabled && (!tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork")),
+      ),
+    [enabled, hostStore, companionId, tabHidden],
   );
   const read = useCallback(
     () => (enabled && companionId ? (hostStore.getState().companionDrafts?.[companionId] ?? null) : null),
@@ -953,11 +962,18 @@ function isUnansweredQuestion(m: CompanionPublicMessage): boolean {
  */
 export function useCompanionPendingQuestions(companionId: string | null | undefined) {
   const hostStore = useHostStore();
+  const tabHidden = useTabHidden();
   const prevRef = useRef<readonly CompanionPublicMessage[]>(EMPTY_PENDING_QUESTIONS);
 
   const subscribe = useCallback(
-    (l: () => void) => subscribeCompanionOrNoop(hostStore, companionId, l),
-    [hostStore, companionId],
+    (l: () => void) =>
+      subscribeCompanionOrNoop(
+        hostStore,
+        companionId,
+        l,
+        !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+      ),
+    [hostStore, companionId, tabHidden],
   );
   const read = useCallback((): readonly CompanionPublicMessage[] => {
     if (!companionId) return EMPTY_PENDING_QUESTIONS;
@@ -1023,7 +1039,16 @@ export function useCompanionMatters(companionId: string | null | undefined) {
   const companionPanelTab = useUi((s) => s.rtab.companion ?? "activity");
   const rightOpen = useUi((s) => s.right);
   const matters = useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () => (companionId ? (hostStore.getState().companionMatters?.[companionId] ?? EMPTY_MATTERS) : EMPTY_MATTERS),
       [hostStore, companionId],
@@ -1142,7 +1167,16 @@ export function useCompanionWorkers(companionId: string | null | undefined) {
   const hostStore = useHostStore();
   const tabHidden = useTabHidden();
   const workers = useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () => (companionId ? (hostStore.getState().companionWorkers?.[companionId] ?? EMPTY_WORKERS) : EMPTY_WORKERS),
       [hostStore, companionId],
@@ -1232,7 +1266,16 @@ export function useCompanionDelegations(companionId: string | null | undefined) 
   const hostStore = useHostStore();
   const tabHidden = useTabHidden();
   const delegations = useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () =>
         companionId
@@ -1352,7 +1395,16 @@ export function useCompanionTurns(companionId: string | null | undefined, limit 
   const hostStore = useHostStore();
   const tabHidden = useTabHidden();
   const turns = useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () => (companionId ? (hostStore.getState().companionTurns?.[companionId] ?? EMPTY_TURNS) : EMPTY_TURNS),
       [hostStore, companionId],
@@ -1399,7 +1451,16 @@ export function useCompanionPermissions(companionId: string | null | undefined) 
   const hostStore = useHostStore();
   const tabHidden = useTabHidden();
   const permissions = useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () =>
         companionId
@@ -1449,7 +1510,16 @@ export function useCompanionArtifacts(companionId: string | null | undefined) {
   const [loading, setLoading] = useState(false);
 
   const artifacts = useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () =>
         companionId ? (hostStore.getState().companionArtifacts?.[companionId] ?? EMPTY_ARTIFACTS) : EMPTY_ARTIFACTS,
@@ -1483,8 +1553,18 @@ export function useCompanionArtifacts(companionId: string | null | undefined) {
 /** Live SSE trace entries streamed for a running Companion turn. */
 export function useCompanionLiveTrace(companionId: string | null | undefined, turnId: string | null | undefined) {
   const hostStore = useHostStore();
+  const tabHidden = useTabHidden();
   return useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () => (turnId ? (hostStore.getState().companionLiveTraces?.[turnId] ?? EMPTY_LIVE_TRACE) : EMPTY_LIVE_TRACE),
       [hostStore, turnId],
@@ -1559,9 +1639,19 @@ export function useCompanionTurnTrace(
 export function useCompanionMemory(companionId: string | null | undefined, options?: { tier?: CompanionMemoryTier }) {
   const hostStore = useHostStore();
   const tier = options?.tier;
+  const tabHidden = useTabHidden();
 
   const memoryRuns = useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () =>
         companionId
@@ -1579,7 +1669,16 @@ export function useCompanionMemory(companionId: string | null | undefined, optio
   );
 
   const cachedHot = useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () => (companionId ? (hostStore.getState().companionHotMemory?.[companionId] ?? null) : null),
       [hostStore, companionId],
@@ -1590,7 +1689,6 @@ export function useCompanionMemory(companionId: string | null | undefined, optio
     ),
   );
 
-  const tabHidden = useTabHidden();
   const [overview, setOverview] = useState<CompanionMemoryOverview | null>(cachedHot?.overview ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1795,8 +1893,14 @@ export function useCompanionTriggers(companionId: string | null | undefined) {
   const hostStore = useHostStore();
   const tabHidden = useTabHidden();
   const subscribe = useCallback(
-    (l: () => void) => subscribeCompanionOrNoop(hostStore, companionId, l),
-    [hostStore, companionId],
+    (l: () => void) =>
+      subscribeCompanionOrNoop(
+        hostStore,
+        companionId,
+        l,
+        !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+      ),
+    [hostStore, companionId, tabHidden],
   );
 
   const triggers = useSyncExternalStore(
@@ -1967,8 +2071,18 @@ export function useCompanionTriggers(companionId: string | null | undefined) {
 /** Notification rules (`CompanionNotificationRule`) and delivery receipts (`CompanionNotificationDelivery`). */
 export function useCompanionNotifications(companionId: string | null | undefined) {
   const hostStore = useHostStore();
+  const tabHidden = useTabHidden();
   const deliveries = useSyncExternalStore(
-    useCallback((l) => subscribeCompanionOrNoop(hostStore, companionId, l), [hostStore, companionId]),
+    useCallback(
+      (l) =>
+        subscribeCompanionOrNoop(
+          hostStore,
+          companionId,
+          l,
+          !tabHidden || !isWorkbenchPerformanceFlagEnabled("inactivePaneDerivedWork"),
+        ),
+      [hostStore, companionId, tabHidden],
+    ),
     useCallback(
       () =>
         companionId

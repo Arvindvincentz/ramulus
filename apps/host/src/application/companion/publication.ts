@@ -76,7 +76,8 @@ function safeArtifactFilename(name: string): string {
 }
 
 export interface PublicationCallbacks {
-  onWorkerReported?: (worker: CompanionWorkerSession) => void;
+  onWorkerReported?: (worker: CompanionWorkerSession, status: CommandOf<"companion.worker.report">["status"]) => void;
+  hasWorkerFollowUp?: (workerId: string) => boolean;
   onChoiceAnswered?: (companionId: string, text: string, matterId: string | null) => Promise<void> | void;
   onMessagePublished?: (message: CompanionPublicMessage) => Promise<void> | void;
 }
@@ -270,9 +271,7 @@ export class CompanionPublicationService {
 
       const turn = this.repo.companionTurn(turnId);
       seq = this.repo.nextCompanionMessageSeq(companionId);
-      const workersCount = this.repo
-        .companionWorkers(companionId)
-        .filter((w) => w.status === "running" || w.status === "queued" || w.status === "idle").length;
+      const workersCount = this.repo.runningCompanionWorkers(companionId).length;
       const delegationsCount = this.repo
         .companionDelegations(companionId)
         .filter((d) => ["pending_delivery", "accepted", "running", "needs_input"].includes(d.status)).length;
@@ -327,6 +326,7 @@ export class CompanionPublicationService {
         this.repo.saveCompanionTurn({
           ...turn,
           publicDelivery: "published",
+          silenceReason: null,
         });
       }
       this.repo.saveCompanionPublishOp({
@@ -384,23 +384,23 @@ export class CompanionPublicationService {
       }
       return {
         turnId,
-        publicDelivery: "silenced",
+        publicDelivery: existingOp.data.publicDelivery === "published" ? "published" : "silenced",
         opId: cmd.opId,
         deduplicated: "true",
       };
     }
 
     const ts = this.now();
+    let publicDelivery = "silenced";
     this.repo.write(() => {
       const turn = this.repo.companionTurn(turnId);
       if (!turn || turn.companionId !== companionId) {
         throw new CommandError("not_found", `Companion turn not found: ${turnId}`);
       }
-      this.repo.saveCompanionTurn({
-        ...turn,
-        publicDelivery: "silenced",
-        silenceReason: cmd.reason,
-      });
+      // Some runtimes explicitly close a wake after publishing its result.
+      // A later silence cannot retract that already delivered message.
+      if (turn.publicDelivery === "published") publicDelivery = "published";
+      else this.repo.saveCompanionTurn({ ...turn, publicDelivery: "silenced", silenceReason: cmd.reason });
       this.repo.saveCompanionPublishOp({
         companionId,
         opId: cmd.opId,
@@ -409,7 +409,7 @@ export class CompanionPublicationService {
         createdAt: ts,
         data: {
           turnId,
-          publicDelivery: "silenced",
+          publicDelivery,
           reason: cmd.reason,
         },
       });
@@ -417,7 +417,7 @@ export class CompanionPublicationService {
 
     return {
       turnId,
-      publicDelivery: "silenced",
+      publicDelivery,
       opId: cmd.opId,
     };
   }
@@ -630,6 +630,11 @@ export class CompanionPublicationService {
       throw new CommandError("not_found", `Companion worker not found: ${cmd.workerId}`);
     }
 
+    // The native turn can still be closing after its last report. A late
+    // checkpoint must not reactivate a finished Worker without a slot.
+    if (worker.status !== "running") {
+      throw new CommandError("invalid_state", `Worker is ${worker.status}`);
+    }
     const verifiedArtifacts: string[] = [];
     for (const rel of cmd.artifacts ?? []) {
       const checked = assertCompanionPathContained(companion.workspacePath, rel);
@@ -637,7 +642,14 @@ export class CompanionPublicationService {
     }
 
     const ts = this.now();
-    const nextStatus: CompanionWorkerSession["status"] = cmd.status === "failed" ? "failed" : "idle";
+    const nextStatus: CompanionWorkerSession["status"] =
+      cmd.status === "partial"
+        ? "running"
+        : this.callbacks.hasWorkerFollowUp?.(worker.workerId)
+          ? "queued"
+          : cmd.status === "failed"
+            ? "failed"
+            : "idle";
     const updated: CompanionWorkerSession = {
       ...worker,
       status: nextStatus,
@@ -645,13 +657,13 @@ export class CompanionPublicationService {
       reportSummary: cmd.summary,
       reportArtifacts: verifiedArtifacts,
       updatedAt: ts,
-      endedAt: cmd.status === "failed" ? ts : worker.endedAt,
+      endedAt: nextStatus === "failed" ? ts : worker.endedAt,
     };
 
     this.repo.write(() => {
       this.repo.saveCompanionWorker(updated);
     });
-    this.callbacks.onWorkerReported?.(updated);
+    this.callbacks.onWorkerReported?.(updated, cmd.status);
     return updated;
   }
 }

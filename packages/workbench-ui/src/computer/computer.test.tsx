@@ -1414,7 +1414,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
         live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true, voiceBargeIn: false, aiVisionMaxFps: 3 },
       }),
     );
-    expect(start).not.toHaveBeenCalled();
+    expect(start).toHaveBeenCalledOnce();
   });
 
   it("explains the device opt-in and reports a failed share separately from a successful enable", async () => {
@@ -2152,6 +2152,13 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(toolbar.queryByRole("button", { name: /^(Take Over|Observe)$/ })).toBeNull();
     expect(toolbar.queryByRole("button", { name: "Keyboard & shortcuts" })).toBeNull();
     fireEvent.click(toolbar.getByRole("button", { name: "Controls" }));
+    const controls = within(await screen.findByRole("dialog", { name: "Controls" }));
+    fireEvent.click(controls.getByRole("button", { name: "1:1 Pixels" }));
+    expect(container.querySelector(".comp-canvas-stage")?.getAttribute("data-scale-mode")).toBe("actual");
+    fireEvent.click(controls.getByRole("button", { name: "Fit" }));
+    expect(container.querySelector(".comp-canvas-stage")?.getAttribute("data-scale-mode")).toBe("fit");
+    fireEvent.click(controls.getByRole("button", { name: "Close" }));
+    fireEvent.click(toolbar.getByRole("button", { name: "More actions" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Display scaling" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "1:1 Pixels" }));
     expect(container.querySelector(".comp-canvas-stage")?.getAttribute("data-scale-mode")).toBe("actual");
@@ -2736,6 +2743,63 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       Object.defineProperty(window, "innerHeight", { value: origHeight, configurable: true });
       window.dispatchEvent(new Event("resize"));
     }
+  });
+
+  it("keeps remote cursor prediction out of the native fine-pointer path", () => {
+    const ref = createRef<GestureCursorHandle>();
+    const { container } = render(
+      <I18nProvider i18n={testI18n}>
+        <GestureCursorEngine
+          ref={ref}
+          interactive
+          geometryEpoch={1}
+          touchMode="touchpad"
+          isRemoteHost
+          rttMs={120}
+          mobileSettings={DEFAULT_COMPUTER_SETTINGS.mobile}
+          cursorSettings={DEFAULT_COMPUTER_SETTINGS.cursor}
+          shortcutsToRemote
+          stickyModifiers={[]}
+          dragLocked={false}
+          showMicroHint={false}
+          zoom={1}
+          panX={0}
+          panY={0}
+          frameWidth={800}
+          frameHeight={600}
+          onZoomPanChange={() => {}}
+          onSendAction={() => {}}
+          onHitTest={() => {}}
+          onEmergencyStop={() => {}}
+          onDismissHint={() => {}}
+          onCycleTouchMode={() => {}}
+          onToggleDock={() => {}}
+          onConsumeLatchedModifiers={() => {}}
+        />
+      </I18nProvider>,
+    );
+    const surface = container.querySelector(".comp-gesture-surface") as HTMLElement;
+    vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 800, height: 600 }),
+    );
+
+    fireEvent.pointerMove(surface, { pointerId: 1, pointerType: "mouse", clientX: 400, clientY: 300 });
+    act(() => {
+      ref.current?.pushPose({
+        type: "cursor.pose",
+        actorId: "human-op",
+        actorKind: "human",
+        nx: 0.52,
+        ny: 0.48,
+        rotationRad: 0,
+        action: "move",
+        seq: 1,
+      });
+    });
+
+    expect(container.querySelector<HTMLElement>(".comp-pred-cursor")?.dataset.active).toBe("false");
+    expect(container.querySelector(".comp-local-cursor")).toBeNull();
+    expect(surface.style.cursor).not.toBe("none");
   });
 
   it("renders pixel-accurate macOS control cursor and multi-agent macOS-silhouette Agent cursors with real names while ignoring human poses", async () => {
@@ -3654,37 +3718,16 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     await waitFor(() => expect(drawImage).toHaveBeenCalled());
     const launch = await screen.findByTestId<HTMLButtonElement>("computer-live-loop-toggle");
     const start = vi.spyOn(computer, "startLiveLoop");
-    expect(launch.disabled).toBe(true);
-    fireEvent.click(launch);
-    expect(start).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("computer-live-mic")).toBeNull();
-    const setup = await screen.findByTestId("live-setup");
-    const sendCommand = host.command.bind(host);
-    const command = vi.spyOn(host, "command");
-    fireEvent.click(within(setup).getByRole("button", { name: "Choose an Agent" }));
-    fireEvent.click(await screen.findByText("New Agent"));
-    const codex = await waitFor(() => {
-      const row = [...document.querySelectorAll<HTMLButtonElement>(".ap-row")].find((e) =>
-        e.textContent?.includes("Codex"),
-      );
-      expect(row).toBeTruthy();
-      return row!;
-    });
-    fireEvent.click(codex);
-    expect(launch.disabled).toBe(true);
-    fireEvent.click(await within(setup).findByRole("button", { name: /Model ·/ }));
-    const alternate = await waitFor(() => {
-      const opt = document.querySelector<HTMLButtonElement>('.mv-row[aria-checked="false"]');
-      expect(opt).toBeTruthy();
-      return opt!;
-    });
-    const label = alternate.querySelector("b")?.textContent;
-    fireEvent.click(alternate);
+    // A fresh Live session now seeds a new-agent draft from the default
+    // executor/model, so the primary action is available without opening the
+    // Agent picker first.
     await waitFor(() => expect(launch.disabled).toBe(false));
     fireEvent.click(launch);
     const task = await screen.findByTestId("computer-live-task", {}, { timeout: 5000 });
     expect(start).toHaveBeenCalledOnce();
     expect(document.querySelector(".comp-stage-top-stack")).toBeNull();
+    const sendCommand = host.command.bind(host);
+    const command = vi.spyOn(host, "command");
     if (stream) {
       const mic = await screen.findByTestId("computer-live-mic");
       fireEvent.click(mic);
@@ -3720,7 +3763,6 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
     fireEvent.change(field, { target: { value: "Read the chart" } });
     expect(field.value).toBe("Read the chart");
     expect(command).not.toHaveBeenCalled();
-    expect(task.querySelector(".chip.model .mn")?.textContent).toBe(label);
     const send = within(task).getByRole<HTMLButtonElement>("button", { name: "Send" });
     await waitFor(() => expect(send.disabled).toBe(false));
     fireEvent.click(send);
@@ -3752,9 +3794,10 @@ describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
             const data = await snapshot(...args);
             return {
               ...data,
-              executors: data.executors.map((e) =>
-                e.id === "codex" ? { ...e, capabilities: { ...e.capabilities, imageInput: false } } : e,
-              ),
+              executors: data.executors.map((e) => ({
+                ...e,
+                capabilities: { ...e.capabilities, imageInput: false },
+              })),
             };
           };
         }}

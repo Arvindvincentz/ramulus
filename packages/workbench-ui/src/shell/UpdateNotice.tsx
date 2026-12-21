@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } fro
 import { createPortal } from "react-dom";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import type { DesktopUpdateStatus, HostedWebRelease, WebUpdateStatus } from "../platform.ts";
+import type { DesktopUpdateStatus, HostedWebRelease, MobileUpdateStatus, WebUpdateStatus } from "../platform.ts";
 import { openExternalUrl } from "../platform-io.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { hasAnyDirtyFileSession, useAnyDirtyFileSession } from "../workbench/model/file-sessions.ts";
@@ -16,6 +16,10 @@ const noAttention = () => false;
 
 export function hasWebUpdateAttention(web: WebUpdateStatus | null | undefined): boolean {
   return Boolean(web?.release && web.release.hosted?.level !== "quiet" && !web.deferred);
+}
+
+export function hasMobileUpdateAttention(mobile: MobileUpdateStatus | null | undefined): boolean {
+  return mobile?.state === "available" && !mobile.deferred;
 }
 
 function formatSize(value: number, locale: Locale, rate = false) {
@@ -39,13 +43,24 @@ export function useWebUpdate() {
   return useSyncExternalStore(updates?.subscribe ?? noSubscription, updates?.getState ?? noStatus, noStatus);
 }
 
-export function useWebUpdateAttention() {
-  const updates = useShell().platform.webUpdates;
-  return useSyncExternalStore(
-    updates?.subscribe ?? noSubscription,
-    updates ? () => hasWebUpdateAttention(updates.getState()) : noAttention,
+export function useUpdateAttention() {
+  const { webUpdates, mobileUpdates } = useShell().platform;
+  const web = useSyncExternalStore(
+    webUpdates?.subscribe ?? noSubscription,
+    webUpdates ? () => hasWebUpdateAttention(webUpdates.getState()) : noAttention,
     noAttention,
   );
+  const mobile = useSyncExternalStore(
+    mobileUpdates?.subscribe ?? noSubscription,
+    mobileUpdates ? () => hasMobileUpdateAttention(mobileUpdates.getState()) : noAttention,
+    noAttention,
+  );
+  return web || mobile;
+}
+
+export function useMobileUpdate() {
+  const updates = useShell().platform.mobileUpdates;
+  return useSyncExternalStore(updates?.subscribe ?? noSubscription, updates?.getState ?? noStatus, noStatus);
 }
 
 export function ReleaseNotes({
@@ -105,6 +120,7 @@ export function UpdateNotice({
   const api = useShell();
   const t = useT();
   const web = useWebUpdate();
+  const mobile = useMobileUpdate();
   const hosted = web?.release?.hosted;
   const language = useLocale();
   const locale = language.startsWith("zh") ? "zh-CN" : "en";
@@ -167,19 +183,31 @@ export function UpdateNotice({
   const progress = Math.max(0, Math.min(100, Math.round(desktop?.progressPercent || 0)));
   const ready =
     (desktop?.state === "downloaded" || offered || downloading) && (settings || desktop.shouldNotify !== false);
-  const visible = ready || failedInstall || Boolean(web?.release && (settings || hasWebUpdateAttention(web)));
+  const mobileReady = mobile?.state === "available" && (settings || !mobile.deferred);
+  const visible =
+    ready || failedInstall || mobileReady || Boolean(web?.release && (settings || hasWebUpdateAttention(web)));
   const version = (
     web?.release?.version ||
     desktop?.availableVersion ||
+    (mobileReady ? mobile.availableVersion : "") ||
     (failedInstall ? upgradeAttempt?.target.version : "") ||
     ""
   ).replace(/^v/i, "");
   const important = web?.release?.important || desktop?.urgency === "important";
-  const summary = hosted?.notes[0]?.[locale] || web?.release?.summary || desktop?.releaseSummary;
+  const summary =
+    hosted?.notes[0]?.[locale] ||
+    web?.release?.summary ||
+    desktop?.releaseSummary ||
+    (mobileReady ? mobile.releaseSummary : null);
   const busy = installing || downloading || web?.state === "applying";
   const failed = installFailed || web?.state === "applyFailed" || desktop?.downloadFailed || failedInstall;
   const canDefer =
-    !failedInstall && (web ? !web.deferred && hosted?.level !== "quiet" : desktop?.shouldNotify !== false);
+    !failedInstall &&
+    (mobileReady
+      ? !mobile.deferred
+      : web
+        ? !web.deferred && hosted?.level !== "quiet"
+        : desktop?.shouldNotify !== false);
   const downloadTitle = verifying
     ? t("maintenance.verifying")
     : retrying
@@ -195,25 +223,28 @@ export function UpdateNotice({
           ? downloadTitle
           : important
             ? t("updater.important")
-            : offered
+            : mobileReady || offered
               ? t("updater.newVersion")
               : t("updater.ready");
   const label = downloading && !desktop.downloadPhase ? t("updater.downloading", { percent: progress }) : title;
   const releaseKey = desktop ? `${desktop.channel}:${version}:${desktop.urgency}` : null;
-  const release = web?.release ?? (ready ? releaseKey : null);
+  const release = web?.release ?? (mobileReady ? mobile.availableVersion : ready ? releaseKey : null);
   const collapsed = release && release === minimized;
-  const deferredHere = settings && !web && deferredRelease === releaseKey && !canDefer;
-  const warnDirty = dirty && !offered && !downloading;
-  const phase = failed ? "failed" : downloading ? "downloading" : offered ? "available" : "ready";
+  const deferredHere =
+    settings && !web && (mobileReady ? mobile.deferred : deferredRelease === releaseKey && !canDefer);
+  const warnDirty = dirty && !offered && !downloading && !mobileReady;
+  const phase = failed ? "failed" : downloading ? "downloading" : offered || mobileReady ? "available" : "ready";
   const size = desktop?.downloadBytes ? formatSize(desktop.downloadBytes, language) : null;
   const transfer = downloading ? desktop.transfer : null;
-  const effect = web
-    ? t("updater.webEffect")
-    : desktop?.installOnQuit
-      ? t("updater.onQuit")
-      : offered || downloading
-        ? t("updater.downloadHint")
-        : t("updater.desktopEffect");
+  const effect = mobileReady
+    ? t("updater.mobileEffect")
+    : web
+      ? t("updater.webEffect")
+      : desktop?.installOnQuit
+        ? t("updater.onQuit")
+        : offered || downloading
+          ? t("updater.downloadHint")
+          : t("updater.desktopEffect");
 
   // A routine reminder can shrink, but never disappear while it is being read, acted on, or hidden behind the keyboard.
   useEffect(() => {
@@ -262,7 +293,8 @@ export function UpdateNotice({
   }
 
   const later = async () => {
-    if (web) api.platform.webUpdates?.defer();
+    if (mobileReady) api.platform.mobileUpdates?.defer();
+    else if (web) api.platform.webUpdates?.defer();
     else if (updater) {
       try {
         const next = await updater.dismiss?.();
@@ -300,6 +332,17 @@ export function UpdateNotice({
       }
       return;
     }
+    if (mobileReady) {
+      setInstalling(true);
+      try {
+        await api.platform.mobileUpdates?.openUpdate();
+      } catch {
+        api.overlays.toast(t("updater.errorGeneric"), { kind: "err" });
+      } finally {
+        setInstalling(false);
+      }
+      return;
+    }
     if (hasAnyDirtyFileSession()) return;
     if (web) {
       api.platform.webUpdates?.apply(() => !hasAnyDirtyFileSession());
@@ -330,7 +373,17 @@ export function UpdateNotice({
               <span className="spin" />
             ) : (
               <Icon
-                name={failed ? "info" : downloading ? "download" : offered ? "arrowUp" : web ? "sparkles" : "check"}
+                name={
+                  failed
+                    ? "info"
+                    : downloading
+                      ? "download"
+                      : offered || mobileReady
+                        ? "arrowUp"
+                        : web
+                          ? "sparkles"
+                          : "check"
+                }
               />
             )}
           </span>
@@ -404,13 +457,19 @@ export function UpdateNotice({
         ) : null}
       </div>
       <div className="update-actions">
-        <ReleaseNotes
-          version={version}
-          hosted={hosted}
-          nightly={desktop?.channel === "nightly" || web?.release?.channel === "nightly"}
-          currentSha={upgradeAttempt?.source.sha || api.platform.buildSha}
-          targetSha={web?.release?.revision || desktop?.availableBuildSha || upgradeAttempt?.target.sha}
-        />
+        {mobileReady ? (
+          <button type="button" className="release-notes" onClick={api.platform.mobileUpdates?.openWebsite}>
+            {t("updater.openDownload")} <Icon name="externalLink" cls="xs" />
+          </button>
+        ) : (
+          <ReleaseNotes
+            version={version}
+            hosted={hosted}
+            nightly={desktop?.channel === "nightly" || web?.release?.channel === "nightly"}
+            currentSha={upgradeAttempt?.source.sha || api.platform.buildSha}
+            targetSha={web?.release?.revision || desktop?.availableBuildSha || upgradeAttempt?.target.sha}
+          />
+        )}
         {verifying ? (
           <span className="update-percent num">{size}</span>
         ) : downloading ? (
@@ -437,29 +496,33 @@ export function UpdateNotice({
             <button
               type="button"
               className="btn primary"
-              disabled={busy || (needsRecheck ? !updater : offered ? !updater?.download : dirty)}
+              disabled={busy || (needsRecheck ? !updater : offered ? !updater?.download : !mobileReady && dirty)}
               aria-busy={busy || undefined}
               onClick={apply}
             >
               {busy ? (
                 <span className="spin" aria-hidden="true" />
               ) : (
-                <Icon name={offered && !needsRecheck ? "download" : "reload"} cls="xs" />
+                <Icon name={mobileReady ? "externalLink" : offered && !needsRecheck ? "download" : "reload"} cls="xs" />
               )}
               {t(
-                busy
-                  ? "updater.applying"
-                  : needsRecheck
-                    ? "updater.check"
-                    : savedLabel
-                      ? "updater.resumeDownload"
-                      : failed
-                        ? "common.retry"
-                        : offered
-                          ? "common.download"
-                          : web
-                            ? "updater.refresh"
-                            : "updater.restartToUpdate",
+                mobileReady
+                  ? mobile.source === "store"
+                    ? "updater.viewUpdate"
+                    : "common.download"
+                  : busy
+                    ? "updater.applying"
+                    : needsRecheck
+                      ? "updater.check"
+                      : savedLabel
+                        ? "updater.resumeDownload"
+                        : failed
+                          ? "common.retry"
+                          : offered
+                            ? "common.download"
+                            : web
+                              ? "updater.refresh"
+                              : "updater.restartToUpdate",
               )}
               {offered && !needsRecheck && !savedLabel && size ? <span className="update-size num">{size}</span> : null}
             </button>

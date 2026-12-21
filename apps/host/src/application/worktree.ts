@@ -779,10 +779,30 @@ export class WorktreeService {
     return ids;
   }
 
+  /** Discovery only retires empty registrations. Never interrupt work or resolve a pending operation. */
+  canAutoArchive(ws: Workspace): boolean {
+    if (
+      this.activeChildWorktreesOf(ws.id).length ||
+      this.repo.agentsByWorkspace(ws.id).length ||
+      this.repo.browserSessions().some((session) => session.workspaceId === ws.id) ||
+      this.repo.computerSessions().some((session) => session.workspaceId === ws.id && session.state !== "closed")
+    ) {
+      return false;
+    }
+    try {
+      this.assertNotFenced(ws.path);
+      this.assertCanRemoveWorktree(ws);
+      return true;
+    } catch (error) {
+      if (error instanceof CommandError) return false;
+      throw error;
+    }
+  }
+
   /** Enforces full archive/removal blockers (agents, live runs, schedules, open requests, pending assignments). */
   private assertCanRemoveWorktree(ws: Workspace): void {
     const blocker = getWorkspaceArchiveBlocker(ws, {
-      agents: this.repo.agents(),
+      agents: this.repo.agentsByWorkspace(ws.id),
       runs: this.liveRuns(),
       schedules: this.schedules(),
       isRuntimeActive: (agentId) => this.isAgentActive(agentId),

@@ -4,6 +4,7 @@
 import {
   CommandOutcomeUnknownError,
   type ConversationState,
+  conversationChangeHint,
   conversationLayout,
   type HostState,
   type HostStore,
@@ -159,15 +160,86 @@ export function useConversation(agentId: string | null | undefined, layoutOnly =
   return useConversationSnapshot(store, agentId, select, useTabHidden());
 }
 
+/** Selects one conversation item while ignoring unrelated item deltas. */
+export function useConversationItem(
+  agentId: string | null | undefined,
+  itemId: string | null | undefined,
+): Item | undefined {
+  const store = useHostStore();
+  const selectedRef = useRef<{
+    itemId: string | null | undefined;
+    item: Item | undefined;
+    initialized: boolean;
+  }>({
+    itemId,
+    item: undefined,
+    initialized: false,
+  });
+  const select = useCallback(
+    (conversation: ConversationState | undefined) => {
+      if (selectedRef.current.itemId !== itemId) {
+        selectedRef.current = { itemId, item: undefined, initialized: false };
+      }
+      if (!itemId) {
+        selectedRef.current = { itemId, item: undefined, initialized: true };
+        return undefined;
+      }
+      if (!conversation) {
+        selectedRef.current = { itemId, item: undefined, initialized: false };
+        return undefined;
+      }
+      const hint = conversationChangeHint(conversation);
+      if (hint?.itemIds && !hint.itemIds.includes(itemId) && selectedRef.current.initialized) {
+        return selectedRef.current.item;
+      }
+      if (hint?.itemId && hint.itemId !== itemId && selectedRef.current.initialized) {
+        return selectedRef.current.item;
+      }
+      let next: Item | undefined;
+      if (hint?.itemId === itemId && hint.itemIndex !== undefined && hint.itemIndex >= 0) {
+        const indexed = conversation.items[hint.itemIndex];
+        next = indexed?.id === itemId ? indexed : undefined;
+      }
+      if (!next) next = conversation.items.findLast((candidate) => candidate.id === itemId);
+      selectedRef.current.item = next;
+      selectedRef.current.initialized = true;
+      return next;
+    },
+    [itemId],
+  );
+  return useConversationSnapshot(store, agentId, select, useTabHidden());
+}
+
+function selectStreamingItem<T extends Item | undefined>(
+  conversation: ConversationState | undefined,
+  item: T,
+  active: boolean,
+): T {
+  if (!item || !active) return item;
+  const findLive = () => {
+    const live = conversation?.items.findLast((candidate) => candidate.id === item.id);
+    return live?.kind === item.kind ? (live as T) : item;
+  };
+  const hint = conversationChangeHint(conversation);
+  if (hint?.itemIds && !hint.itemIds.includes(item.id)) return item;
+  if (hint?.itemId) {
+    if (hint.itemId !== item.id) return item;
+    if (hint.itemIndex !== undefined && hint.itemIndex >= 0) {
+      const indexed = conversation?.items[hint.itemIndex];
+      if (indexed?.id === item.id && indexed.kind === item.kind) return indexed as T;
+      // An upsert can reorder the item after the Store records its pre-update index.
+      return findLive();
+    }
+    return findLive();
+  }
+  return findLive();
+}
+
 /** Subscribe a live row to its own text or output without invalidating the thread layout. */
 export function useStreamingItem<T extends Item | undefined>(item: T, active: boolean): T {
   const store = useContext(HostContext);
   const select = useCallback(
-    (conversation: ConversationState | undefined) => {
-      if (!item || !active) return item;
-      const live = conversation?.items.findLast((candidate) => candidate.id === item.id);
-      return live?.kind === item.kind ? (live as T) : item;
-    },
+    (conversation: ConversationState | undefined) => selectStreamingItem(conversation, item, active),
     [active, item],
   );
   return useConversationSnapshot(store, active ? item?.agentId : undefined, select, useStreamHidden(active && !!item));

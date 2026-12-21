@@ -1319,6 +1319,7 @@ export class NativeSyncService {
                 meta: {
                   bytes: String(Buffer.byteLength(raw, "utf8")),
                   hasRamulusBlock: String(parsed.hasBlock),
+                  fingerprint: sha256Hex(raw.replaceAll("\r\n", "\n")),
                 },
               });
             }
@@ -1511,6 +1512,7 @@ export class NativeSyncService {
                 summary: desc,
                 managedByRamulus: appliedMap.has(recordId(spec.executor, "profile", name)),
                 libraryEntryId: lookupLibraryEntryId("profile", name),
+                meta: { fingerprint: sha256Hex(raw.replaceAll("\r\n", "\n")) },
               });
             }
           } catch {

@@ -96,8 +96,24 @@ export function advancePastActiveVisualFence(text: string, cur: number, cursor?:
   return cur;
 }
 
+let graphemes: Intl.Segmenter | undefined;
+
+// Avoid showing half a flag or rebuilding an emoji as each modifier arrives.
+// Most boundaries (including ordinary CJK prose) need no segmentation.
+function snapGraphemeEnd(text: string, end: number): number {
+  if (end >= text.length || typeof Intl.Segmenter !== "function") return end;
+  if (
+    text[end - 1] !== "\u200d" &&
+    !/^[\p{M}\p{Emoji_Modifier}\p{Regional_Indicator}\u200d]/u.test(text.slice(end, end + 2))
+  )
+    return end;
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const segment = graphemes.segment(text).containing(end - 1);
+  return segment ? segment.index + segment.segment.length : end;
+}
+
 /**
- * Snap reveal boundary to avoid splitting surrogate pairs, short ASCII words, or stalling on
+ * Snap reveal boundary to avoid splitting graphemes, short ASCII words, or stalling on
  * bare inline Markdown opener/closer delimiters (`*`, `**`, `~`, `~~`, `` ` ``) when content is buffered.
  */
 export function snapWordBoundary(text: string, index: number): number {
@@ -140,7 +156,7 @@ export function snapWordBoundary(text: string, index: number): number {
     }
   }
 
-  return safe;
+  return snapGraphemeEnd(text, safe);
 }
 
 const PREFIX_WINDOW = 32;
@@ -176,8 +192,9 @@ const DEFAULT_ARRIVAL_CPS = 72;
 const VELOCITY_TAU_MS = 95;
 // Keep the normal reading cadence for small deltas. For a large buffered burst,
 // consume the excess over a short time window instead of queuing seconds of animation.
-const BURST_CATCHUP_MS = 90;
+const BURST_CATCHUP_MS = 140;
 const NORMAL_BACKLOG_CHARS = 80;
+const READING_BUFFER_MS = 360;
 // Let a foreground 120 Hz display advance on every frame, including on touch devices.
 const MIN_STEP_INTERVAL_MS = 8;
 const MAX_OVERSHOOT_DEBT = 2.5;
@@ -209,9 +226,13 @@ export function computeSmoothStreamCps(opts: {
     if (drainRemainingMs <= 16) return Math.max(STREAM_MAX_CPS, backlog * 60);
     return Math.max(STREAM_MIN_CPS, (backlog * 1000) / drainRemainingMs);
   }
-  const raw = Math.max(STREAM_MIN_CPS, arrivalCps * 0.88 + backlog * 1.65);
-  const span = STREAM_MAX_CPS - STREAM_MIN_CPS;
-  const readingCps = STREAM_MIN_CPS + span * Math.tanh((raw - STREAM_MIN_CPS) / 260);
+  // A normal packet is already accounted for by the measured arrival rate.
+  // Accelerating for each one drains the buffer too early, then leaves a
+  // visible pause before the next packet. Only catch up when lag builds.
+  const readingCps = Math.min(
+    STREAM_MAX_CPS,
+    Math.max(STREAM_MIN_CPS, arrivalCps, (backlog * 1000) / READING_BUFFER_MS),
+  );
   return Math.max(readingCps, ((backlog - NORMAL_BACKLOG_CHARS) * 1000) / BURST_CATCHUP_MS);
 }
 
@@ -226,7 +247,7 @@ export function computeSmoothStreamCps(opts: {
  * - Runs one stable RAF loop started on demand and cancelled only on catch-up, reset, or unmount
  *   so rapid SSE deltas never starve animation frames.
  */
-export function useSmoothStream(text: string, streaming: boolean): string {
+export function useSmoothStreamFrame(text: string, streaming: boolean) {
   const [shownLen, setShownLen] = useState(() => text.length);
   const shownRef = useRef(shownLen);
   const targetTextRef = useRef(text);
@@ -326,7 +347,9 @@ export function useSmoothStream(text: string, streaming: boolean): string {
       return;
     }
 
-    const dt = lastTsRef.current === null ? 16 : Math.min(48, Math.max(4, now - lastTsRef.current));
+    // A blocked main thread should not pay back several missed frames of
+    // rendering work in the first frame that can paint again.
+    const dt = lastTsRef.current === null ? 16 : Math.min(24, now - lastTsRef.current);
     lastTsRef.current = now;
 
     const backlog = target.length - cur;
@@ -380,6 +403,11 @@ export function useSmoothStream(text: string, streaming: boolean): string {
     if (streaming && isAppend && text.length > prevLen) {
       const deltaChars = text.length - prevLen;
       const deltaMs = lastArrivalTsRef.current === null ? 250 : now - lastArrivalTsRef.current;
+      // Catch-up speed belongs to the old backlog. Do not dump the next
+      // packet in one frame after the buffer has drained.
+      if (shownRef.current >= prevLen && velocityCpsRef.current !== null) {
+        velocityCpsRef.current = Math.min(STREAM_MAX_CPS, velocityCpsRef.current);
+      }
       arrivalCpsRef.current = updateArrivalRateEwma(arrivalCpsRef.current, deltaChars, deltaMs);
       lastArrivalTsRef.current = now;
       drainEndAtRef.current = null;
@@ -446,6 +474,13 @@ export function useSmoothStream(text: string, streaming: boolean): string {
   }, [cancelRaf, isAppend, reduced, streaming, text, tick]);
 
   const settling = !streaming && !reduced && isAppend && (wasStreamingRef.current || drainEndAtRef.current !== null);
-  if (reduced || !isAppend || (!streaming && !settling) || shownLen >= text.length) return text;
-  return text.slice(0, snapCodePointEnd(text, shownLen));
+  // The Markdown renderer must also bypass block and inline fades when the
+  // pacer catches up after a hidden tab, or replaces an earlier snapshot.
+  const instant = reduced || !isAppend;
+  const complete = instant || (!streaming && !settling) || shownLen >= text.length;
+  return { text: complete ? text : text.slice(0, snapCodePointEnd(text, shownLen)), instant };
+}
+
+export function useSmoothStream(text: string, streaming: boolean): string {
+  return useSmoothStreamFrame(text, streaming).text;
 }

@@ -908,26 +908,32 @@ export const Stage = memo(function Stage({
   useEffect(() => {
     if (hidden || dest.Single) return;
     const endHtmlDrag = () => {
+      // The last dragover can be followed by cancellation or a workspace
+      // switch without a dragleave. Other gestures share the same hint.
+      if (!htmlDragSnapshotRef.current) return;
       document.documentElement.classList.remove("stage-drag-active");
       htmlDragSnapshotRef.current = null;
+      setHint(null);
     };
     const onWindowDragStart = (e: DragEvent) => {
       if (!e.dataTransfer?.types?.includes(TAB_DRAG_TYPE)) return;
-      document.documentElement.classList.add("stage-drag-active");
       htmlDragSnapshotRef.current = captureDragPaneSnapshots(grpRef.current);
+      document.documentElement.classList.add("stage-drag-active");
     };
     window.addEventListener("dragstart", onWindowDragStart);
-    window.addEventListener("dragend", endHtmlDrag);
+    window.addEventListener("dragend", endHtmlDrag, true);
     window.addEventListener("drop", endHtmlDrag);
     window.addEventListener("blur", endHtmlDrag);
+    window.addEventListener("pointerdown", endHtmlDrag, true);
     return () => {
       endHtmlDrag();
       window.removeEventListener("dragstart", onWindowDragStart);
-      window.removeEventListener("dragend", endHtmlDrag);
+      window.removeEventListener("dragend", endHtmlDrag, true);
       window.removeEventListener("drop", endHtmlDrag);
       window.removeEventListener("blur", endHtmlDrag);
+      window.removeEventListener("pointerdown", endHtmlDrag, true);
     };
-  }, [dest.Single, hidden]);
+  }, [dest.Single, hidden, setHint]);
 
   useEffect(() => {
     if (hidden || !api.platform.desktop?.windows || dest.Single) return;
@@ -1007,9 +1013,13 @@ export const Stage = memo(function Stage({
       cancelMoveRaf();
       releaseDragCapture(d);
       drag.current = null;
+      // Hit-test while embedded views are still shielded, before changing
+      // the root drag styles would force a document-wide style update.
+      const element =
+        d.moving && !cancel && release ? document.elementFromPoint(release.clientX, release.clientY) : null;
+      const h = d.moving && !cancel && pendingPos ? resolveDragPos(pendingPos.x, pendingPos.y).hint : hintRef.current;
       document.documentElement.classList.remove("tab-dragging");
       setGhostMeta(null);
-      const h = d.moving && !cancel && pendingPos ? resolveDragPos(pendingPos.x, pendingPos.y).hint : hintRef.current;
       if (d.moving) previewTabMention(null);
       dragSnapshotRef.current = null;
       setHint(null);
@@ -1022,7 +1032,6 @@ export const Stage = memo(function Stage({
           point: { x: release.screenX, y: release.screenY },
         });
       } else if (d.moving && !cancel) {
-        const element = release && document.elementFromPoint(release.clientX, release.clientY);
         if (element?.closest("textarea,input,[contenteditable=true],.composer")) {
           if (!release?.shiftKey) dropTabMention(element, d.key, api.host.getState());
         } else if (h) land(d.key, d.from, h);
@@ -1058,8 +1067,8 @@ export const Stage = memo(function Stage({
       if (!d.moving) {
         if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4) return;
         d.moving = true;
-        document.documentElement.classList.add("tab-dragging");
         dragSnapshotRef.current = captureDragPaneSnapshots(grpRef.current);
+        document.documentElement.classList.add("tab-dragging");
         if (d.sourceEl && !d.captured) {
           try {
             d.sourceEl.setPointerCapture?.(d.id);
@@ -1122,14 +1131,8 @@ export const Stage = memo(function Stage({
     addEventListener("keydown", onKey, true);
     addEventListener("click", onClick, true);
     return () => {
-      cancelMoveRaf();
-      const active = drag.current;
-      if (active) {
-        releaseDragCapture(active);
-        if (active.moving) document.documentElement.classList.remove("tab-dragging");
-        drag.current = null;
-      }
-      dragSnapshotRef.current = null;
+      // A hidden Stage stays mounted. Clear its ghost and drop target too.
+      if (drag.current) finishPointerDrag(drag.current, true);
       removeEventListener("pointerdown", beginGesture, true);
       removeEventListener("pointermove", move, true);
       removeEventListener("pointerup", onUp, true);
@@ -1544,10 +1547,11 @@ export const Stage = memo(function Stage({
       style={grpStyle}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes(TAB_DRAG_TYPE)) return;
+        htmlDragSnapshotRef.current ??= captureDragPaneSnapshots(grpRef.current);
         document.documentElement.classList.add("stage-drag-active");
         const snaps = htmlDragSnapshotRef.current;
         const h =
-          snaps && snaps.length > 0
+          snaps.length > 0
             ? resolveDropFromSnapshot(snaps, e.clientX, e.clientY, splitCapRef.current).hint
             : resolveDrop(e.target as Element, e.clientX, e.clientY, splitCapRef.current, grpRef.current);
         if (h) {
@@ -2319,7 +2323,6 @@ const Pane = memo(function Pane(p: {
       tabOffsetsRef.current = new Map();
       return;
     }
-    headerHeightRef.current = strip.parentElement?.offsetHeight ?? headerHeightRef.current;
     if (tabOffsetsRef.current.size === 0 && typeof requestAnimationFrame === "function") {
       const rafId = requestAnimationFrame(() => {
         if (!paneHiddenRef.current && stripRef.current) {
@@ -2329,6 +2332,7 @@ const Pane = memo(function Pane(p: {
       });
       return () => cancelAnimationFrame(rafId);
     }
+    headerHeightRef.current = strip.parentElement?.offsetHeight ?? headerHeightRef.current;
     tabOffsetsRef.current = animateTabStripFlip(strip, tabOffsetsRef.current, replacedTo);
   }, [pane.id, paneHidden, replacedTo, tabOrderSig, tabRows, tier]);
 

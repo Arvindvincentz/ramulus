@@ -102,17 +102,8 @@ export function useCompanionPhase(companionId: string | null | undefined) {
   const turn = useCompanionSlice(companionId, (s) => {
     if (!companionId) return null;
     const turns = s.companionTurns?.[companionId] ?? EMPTY_TURNS;
-    const active = foregroundCompanionTurn(turns);
-    if (active?.status !== "running") return active;
-    const current = s.companionPhases?.[companionId];
-    if (current?.turnId === active.turnId && current.phase === "waiting") return active;
-    // Publishing can precede turn.done. A newly queued prompt must not bring
-    // back the previous answer's activity while the adapter is winding down.
-    const messages = s.companionConversations?.[companionId]?.messages;
-    const last = messages?.findLast((m) => m.turnId === active.turnId);
-    return last?.role === "companion" && last.intent === "answer"
-      ? foregroundCompanionTurn(turns, active.turnId)
-      : active;
+    const waiting = s.companionPhases?.[companionId]?.phase === "waiting";
+    return foregroundCompanionTurn(turns, waiting ? undefined : s.companionConversations?.[companionId]?.messages);
   });
   const phase = useCompanionSlice(companionId, (s) =>
     companionId ? (s.companionPhases?.[companionId] ?? null) : null,

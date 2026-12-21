@@ -154,16 +154,7 @@ export function FileNameCopyButton({
 }
 
 export type PreviewSkeletonKind =
-  | "code"
-  | "document"
-  | "image"
-  | "video"
-  | "audio"
-  | "pdf"
-  | "table"
-  | "json"
-  | "slide"
-  | "generic";
+  "code" | "document" | "image" | "video" | "audio" | "pdf" | "table" | "json" | "slide" | "generic";
 
 const TABLE_SKELETON_ROWS = [
   { id: "head", isHead: true },
@@ -190,8 +181,38 @@ const CODE_SKELETON_LINES = [
 ] as const;
 
 /** Content-shaped Ramulus breathing skeleton for file previews, avoiding abrupt blank-to-content jumps. */
+export function VideoLoadingStatus() {
+  const t = useT();
+  return (
+    <div className="preview-video-status-pill is-loading" role="status">
+      <span className="spin" aria-hidden="true" />
+      <span>{t("genui.kit.loadingMedia")}</span>
+    </div>
+  );
+}
+
 function PreviewSkeleton({ kind = "generic" }: { kind?: PreviewSkeletonKind }) {
   const t = useT();
+  if (kind === "video") {
+    // Reserve the actual picture and transport slots while the ticket,
+    // decoder or lazy player chunk is still pending.
+    return (
+      <div className="preview-body" data-media-kind="video" aria-busy="true">
+        <div className="preview-scroll preview-media preview-media-video">
+          <div className="preview-video-shell" data-ready="false">
+            <div className="preview-video-el" aria-hidden="true" />
+            <VideoLoadingStatus />
+            <div className="preview-video-hud" aria-hidden="true">
+              <div className="preview-scrub">
+                <div className="preview-scrub-rail" />
+              </div>
+              <div className="preview-video-controls" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (kind === "generic") {
     return (
       <div className="empty-note preview-status" role="status">
@@ -207,11 +228,11 @@ function PreviewSkeleton({ kind = "generic" }: { kind?: PreviewSkeletonKind }) {
         <span className="preview-skel-spacer" />
         <span className="preview-skel-pill is-w-xs" />
       </div>
-      {kind === "image" || kind === "video" ? (
+      {kind === "image" ? (
         <div className="preview-skel-stage" aria-hidden="true">
-          <div className={`preview-skel-media${kind === "video" ? " is-video" : ""}`}>
+          <div className="preview-skel-media">
             <span className="preview-skel-glyph">
-              <Icon name={kind === "video" ? "film" : "poster"} />
+              <Icon name="poster" />
             </span>
           </div>
         </div>

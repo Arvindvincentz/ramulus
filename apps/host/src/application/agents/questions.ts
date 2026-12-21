@@ -1,4 +1,4 @@
-import type { Agent, ItemOf, RequestAnswer } from "@ramulus/core";
+import { type Agent, type ItemOf, projectQuestionAnswer, type RequestAnswer } from "@ramulus/core";
 import { CommandError } from "../command-error.ts";
 import type { AgentRuntimeStore } from "../ports.ts";
 
@@ -9,12 +9,11 @@ export function resolveQuestion(item: Question, answer: RequestAnswer): Question
   if (answer.kind !== "question") throw new CommandError("invalid", "Answer type mismatch");
   if (answer.answers === null) {
     if (!item.skipPolicy) throw new CommandError("invalid", "This prompt cannot be skipped");
-    return { ...item, status: "cancelled", skipped: true, answers: null };
+    return projectQuestionAnswer(item, null);
   }
   const ids = Object.keys(answer.answers);
   const offered = new Set(item.questions.map((question) => question.id));
   if (ids.some((id) => !offered.has(id))) throw new CommandError("invalid", "Unknown question ID");
-  const stored = { ...answer.answers };
   let skipped = 0;
   for (const question of item.questions) {
     const provided = Object.hasOwn(answer.answers, question.id);
@@ -40,10 +39,9 @@ export function resolveQuestion(item: Question, answer: RequestAnswer): Question
       )
         throw new CommandError("invalid", "Option was not offered by the Agent");
     }
-    if (question.fieldKind === "secret" && values.length) stored[question.id] = ["••••••"];
   }
   if (skipped && skipped === ids.length) throw new CommandError("invalid", "Skip the entire request explicitly");
-  return { ...item, status: "answered", answers: stored };
+  return projectQuestionAnswer(item, answer.answers);
 }
 
 export function sameQuestionSession(agent: Agent, question: Question): boolean {

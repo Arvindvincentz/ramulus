@@ -263,8 +263,8 @@ function DelegationInlineApproval({
   const pendingPreview = useVisibleHostTree((s) => (isUnpairedRemote ? undefined : s.pendingPreviews?.[childId]));
   const hasSnapshotPreviewSupport = useVisibleHostTree((s) => s.pendingPreviews !== undefined);
   const wsConn = useVisibleHostTree((s) => s.connection);
-  const conv = useConversation(isUnpairedRemote ? null : childId);
-  useObserveAgent(host, !isUnpairedRemote && conv ? childId : null);
+  const conv = useConversation(!isUnpairedRemote && !hasSnapshotPreviewSupport ? childId : null);
+  useObserveAgent(host, !isUnpairedRemote && !hasSnapshotPreviewSupport && conv ? childId : null);
   const [busyOpt, setBusyOpt] = useState<string | null>(null);
   const requestedRef = useRef(false);
 
@@ -1682,7 +1682,7 @@ function SubagentElapsed({
   liveUpdatedAt: number | null;
   running: boolean;
 }) {
-  const conv = useConversation(childId);
+  const conv = useConversation(childId, true);
   const lastTurn = conv?.turns.at(-1);
   const startedAt = lastTurn?.startedAt ?? createdAt;
   const endedAt = running

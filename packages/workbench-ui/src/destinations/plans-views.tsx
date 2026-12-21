@@ -791,7 +791,6 @@ function Overview() {
       name: string;
       online: boolean;
       used: number | null;
-      limit: number | null;
       queued: number | null;
       platform: string | null;
     }> = [];
@@ -801,7 +800,6 @@ function Overview() {
         name: currentHost.name,
         online: localConnection === "live",
         used: localCap?.slots.hostUsed ?? null,
-        limit: localCap?.slots.hostLimit ?? null,
         queued: localCap?.slots.queueUsed ?? null,
         platform: localCap ? `${localCap.platform.os}/${localCap.platform.arch}` : null,
       });
@@ -812,7 +810,6 @@ function Overview() {
         name: peer.name,
         online: peer.enabled && peer.connection === "live",
         used: peer.capacity?.slots.hostUsed ?? null,
-        limit: peer.capacity?.slots.hostLimit ?? null,
         queued: peer.capacity?.slots.queueUsed ?? null,
         platform: peer.capacity ? `${peer.capacity.platform.os}/${peer.capacity.platform.arch}` : peer.activeRoute,
       });
@@ -936,11 +933,7 @@ function Overview() {
     const formatHostSub = (c: (typeof hostCards)[number]) => {
       const parts: string[] = [];
       if (c.used !== null) {
-        parts.push(
-          c.limit !== null
-            ? t("plans.capacitySlots", { used: c.used, limit: c.limit })
-            : t("plans.capacityActive", { used: c.used }),
-        );
+        parts.push(t("plans.capacityActive", { used: c.used }));
       }
       if (c.queued) parts.push(t("plans.capacityQueued", { n: c.queued }));
       if (!c.online) parts.push(t("conn.deviceOffline"));
@@ -1080,11 +1073,7 @@ function Overview() {
                 />
                 <span className="ell">{activeHostCard ? activeHostCard.name : t("plans.filterHostAll")}</span>
                 {activeHostCard && activeHostCard.used !== null ? (
-                  <span className="num dim">
-                    {activeHostCard.limit !== null
-                      ? t("plans.capacitySlots", { used: activeHostCard.used, limit: activeHostCard.limit })
-                      : t("plans.capacityActive", { used: activeHostCard.used })}
-                  </span>
+                  <span className="num dim">{t("plans.capacityActive", { used: activeHostCard.used })}</span>
                 ) : null}
                 <Icon name="down" cls="xs" />
               </button>

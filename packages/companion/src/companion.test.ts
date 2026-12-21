@@ -112,6 +112,16 @@ describe("@ramulus/companion workspace files, managed AGENTS.md block & collisio
     expect(inserted.content).toContain("ramulus plan create");
     expect(inserted.content).toContain("ramulus companion watch add");
     expect(inserted.content).not.toContain("companion trigger upsert");
+    expect(inserted.content).toContain('"$RAMULUS_CLI_BIN" companion publish --intent answer --text');
+    expect(inserted.content).toContain("--intent progress");
+    expect(inserted.content).toContain("--intent question");
+    expect(inserted.content).toContain("companion turn silence --reason");
+    expect(inserted.content).toContain("Host recovery only");
+    expect(inserted.content).toContain("read first and publish once");
+    expect(inserted.content).toContain("Reply within seconds");
+    expect(inserted.content).toContain("companion worker start --title");
+    expect(inserted.content).toContain("within 60 seconds");
+    expect(inserted.content).toContain("Do not wait or poll");
     expect(inserted.content).toContain("fenced `genui` HTML block");
     expect(inserted.content).toContain("bare Markdown line outside code fences");
 

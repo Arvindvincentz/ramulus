@@ -234,6 +234,15 @@ export function useLibrarySettings(): LibrarySettings {
   return useHostTree((state) => state.librarySettings ?? DEFAULT_LIBRARY_SETTINGS);
 }
 
+export function useLibraryViewMode(): ["item" | "agent", (mode: "item" | "agent") => void] {
+  const api = useShell();
+  const mode = useUi((state) => (state.filter["library:view"] === "agent" ? "agent" : "item"));
+  const setMode = (next: "item" | "agent") => {
+    api.ui.getState().set((state) => ({ filter: { ...state.filter, "library:view": next } }));
+  };
+  return [mode, setMode];
+}
+
 /**
  * Two-tier scope state:
  * - `"global"` => workspaceId = null (Global default)
@@ -884,6 +893,7 @@ export function LibraryTopChrome({
   agentControls,
   showScope = true,
   showScopeGlobal = true,
+  showViewSwitch = false,
   nativeStatus,
   unmanagedCount,
   onOpenBringIn,
@@ -903,6 +913,7 @@ export function LibraryTopChrome({
   agentControls?: React.ReactNode;
   showScope?: boolean;
   showScopeGlobal?: boolean;
+  showViewSwitch?: boolean;
   nativeStatus?: NativeStatusSummary | null;
   unmanagedCount?: number | undefined;
   onOpenBringIn?: (() => void) | undefined;
@@ -919,6 +930,7 @@ export function LibraryTopChrome({
   const overlays = useOverlays();
   const scope = useLibraryScope();
   const isMobile = useFormTier() === "mobile";
+  const [viewMode, setViewMode] = useLibraryViewMode();
   const searchInput = useRef<HTMLInputElement>(null);
   const clearQuery = () => {
     if (onClearSearch) onClearSearch();
@@ -1070,6 +1082,17 @@ export function LibraryTopChrome({
           </button>
         ) : null}
         {agentControls}
+        {showViewSwitch ? (
+          <LibrarySegmentedTabs
+            value={viewMode}
+            onChange={(next) => setViewMode(next as "item" | "agent")}
+            ariaLabel={t("library.viewModeAria")}
+            options={[
+              { value: "item", label: t("library.view.byItem") },
+              { value: "agent", label: t("library.view.byAgent") },
+            ]}
+          />
+        ) : null}
         {!selectMode && unmanagedCount && unmanagedCount > 0 && onOpenBringIn ? (
           <button
             type="button"

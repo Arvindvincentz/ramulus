@@ -404,7 +404,6 @@ export function AgentsPage({
             executor: targetExec.id,
             model: preferred.model,
             effort: preferred.effort,
-            serviceTier: preferred.serviceTier,
             fast: preferred.fast,
             executorTouched: true,
           },

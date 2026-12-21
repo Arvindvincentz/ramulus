@@ -26,7 +26,7 @@ tiny-skia = { version = "0.11", default-features = false, features = ["std"] }
 clipboard-rs = { version = "0.3.5", features = ["wayland"] }
 ramulus-computer-core = { path = "../ramulus-computer-core", features = ["keyring"] }
 # X11 background input + window enumeration + MIT-SHM + XDamage capture
-x11rb = { version = "0.13", features = ["xinput", "randr", "xfixes", "composite", "shape", "xtest", "shm", "res", "damage"] }
+x11rb = { version = "0.14", features = ["xinput", "randr", "xfixes", "composite", "shape", "xtest", "shm", "res", "damage"] }
 x11 = { version = "2.21", features = ["xlib", "xinput", "xtest"] }
 base64 = { workspace = true }
 # Map X server-returned MIT-SHM CreateSegment FDs (no SysV shmget/shmat).

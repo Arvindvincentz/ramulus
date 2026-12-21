@@ -30,14 +30,12 @@ interface ProfileExecutionDefaults {
   executor?: ExecutorId | null | undefined;
   model?: string | null | undefined;
   effort?: string | null | undefined;
-  serviceTier?: string | null | undefined;
   preferHeterogeneousFrom?: readonly string[] | null | undefined;
 }
 
 interface ComposerMemoryExecutorEntry {
   model?: string | null | undefined;
   effort?: string | null | undefined;
-  serviceTier?: string | null | undefined;
   fast?: boolean | undefined;
 }
 
@@ -57,15 +55,11 @@ export interface ComposerMemorySnapshot {
 }
 
 export interface ResolveInheritedExecutionInput {
-  parent?:
-    | Pick<Agent, "executor" | "model" | "effort" | "serviceTier" | "fast" | "authBindingOverride" | "profile">
-    | null
-    | undefined;
+  parent?: Pick<Agent, "executor" | "model" | "effort" | "fast" | "authBindingOverride" | "profile"> | null | undefined;
   requestedExecutor?: ExecutorId | null | undefined;
   fallbackExecutor?: ExecutorId | null | undefined;
   requestedModel?: string | null | undefined;
   requestedEffort?: string | null | undefined;
-  requestedServiceTier?: string | null | undefined;
   requestedFast?: boolean | undefined;
   requestedAuthBindingOverride?: Agent["authBindingOverride"] | undefined;
   profile?: ProfileExecutionDefaults | null | undefined;
@@ -88,7 +82,6 @@ export interface ResolvedExecutionSettings {
   executor: ExecutorId;
   model: string | null;
   effort: string | null;
-  serviceTier: string | null | undefined;
   fast: boolean | undefined;
   authBindingOverride: Agent["authBindingOverride"] | undefined;
 }
@@ -97,7 +90,6 @@ export interface ResolvedExecutionWithRouting<TExecutor extends ExecutorId | nul
   executor: TExecutor;
   model: string | null;
   effort: string | null;
-  serviceTier: string | null | undefined;
   fast: boolean | undefined;
   authBindingOverride: Agent["authBindingOverride"] | undefined;
   routingSource: RoutingSource;
@@ -295,12 +287,7 @@ function resolveComposerMemoryForExecutor(
   workspaceId: string | null | undefined,
   executor: ExecutorId,
   executors: Executors,
-): {
-  model: string | null;
-  effort: string | null;
-  serviceTier: string | null | undefined;
-  fast: boolean | undefined;
-} | null {
+): { model: string | null; effort: string | null; fast: boolean | undefined } | null {
   if (!composerMemory) return null;
   const rawExec = rawExecutorId(executor);
   if (!rawExec) return null;
@@ -325,9 +312,8 @@ function resolveComposerMemoryForExecutor(
     if (!cand) continue;
     const model = cleanOptionalText(cand.model);
     const effort = cleanOptionalText(cand.effort);
-    const serviceTier = cleanOptionalText(cand.serviceTier);
     const fast = typeof cand.fast === "boolean" ? cand.fast : undefined;
-    if (!model && !effort && !serviceTier && fast === undefined) continue;
+    if (!model && !effort && fast === undefined) continue;
 
     if (models.length > 0 && model) {
       const matched = findCatalogModel(models, model);
@@ -337,15 +323,11 @@ function resolveComposerMemoryForExecutor(
         (matched.efforts.length === 0 || matched.efforts.includes(effort) || info?.capabilities?.modelEffortOptions)
           ? effort
           : null;
-      const validServiceTier =
-        serviceTier && matched.serviceTiers?.length
-          ? (matched.serviceTiers.find((tier) => tier.toLowerCase() === serviceTier.toLowerCase()) ?? null)
-          : serviceTier;
       const validFast = fast !== undefined && executorAllowsFast && matched.supportsFast !== false ? fast : undefined;
-      return { model: matched.id, effort: validEffort, serviceTier: validServiceTier, fast: validFast };
+      return { model: matched.id, effort: validEffort, fast: validFast };
     }
     const validFast = fast !== undefined && executorAllowsFast ? fast : undefined;
-    return { model, effort, serviceTier, fast: validFast };
+    return { model, effort, fast: validFast };
   }
   return null;
 }
@@ -412,7 +394,6 @@ export function resolveExecutionWithRouting(
     fallbackExecutor,
     requestedModel,
     requestedEffort,
-    requestedServiceTier,
     requestedFast,
     requestedAuthBindingOverride,
     suiteName,
@@ -437,10 +418,8 @@ export function resolveExecutionWithRouting(
 
   let overrideModel: string | null = null;
   let overrideEffort: string | null = null;
-  let overrideServiceTier: string | null = null;
   let slotModel: string | null = null;
   let slotEffort: string | null = null;
-  let slotServiceTier: string | null = null;
 
   // Level 1: explicit
   const explicitExec = cleanOptionalText(requestedExecutor);
@@ -461,7 +440,6 @@ export function resolveExecutionWithRouting(
     if (canKeepOverrideTier) {
       overrideModel = cleanOptionalText(override.model);
       overrideEffort = cleanOptionalText(override.effort);
-      overrideServiceTier = cleanOptionalText(override.serviceTier);
     }
     if (!executor && override.executor != null) {
       const check = checkExecutorUsable(override.executor, executors, isRemote, peerCapacity);
@@ -473,7 +451,6 @@ export function resolveExecutionWithRouting(
         degradedReason = check.reason;
         overrideModel = null;
         overrideEffort = null;
-        overrideServiceTier = null;
         if (override.fallback === "any-ready") {
           const alt = listUsableExecutorIds(executors, { isRemote, peerCapacity })[0] ?? null;
           if (alt) {
@@ -511,7 +488,6 @@ export function resolveExecutionWithRouting(
         executor = slot.executor;
         slotModel = cleanOptionalText(slot.model);
         slotEffort = cleanOptionalText(slot.effort);
-        slotServiceTier = cleanOptionalText(slot.serviceTier);
         routingSource = "capability-slot";
         routingReason = `Capability slot (${effectiveArchetype})`;
       } else {
@@ -522,7 +498,6 @@ export function resolveExecutionWithRouting(
             executor = alt;
             slotModel = null;
             slotEffort = null;
-            slotServiceTier = null;
             routingSource = "degraded-fallback";
             routingReason = `Fallback to ${alt} (${degradedReason})`;
           }
@@ -597,7 +572,6 @@ export function resolveExecutionWithRouting(
           executor: null,
           model: null,
           effort: null,
-          serviceTier: null,
           fast: undefined,
           authBindingOverride: undefined,
           routingSource: "degraded-fallback",
@@ -618,7 +592,6 @@ export function resolveExecutionWithRouting(
   const sameExecutor = Boolean(parent && executor === parent.executor);
   const parentModel = cleanOptionalText(parent?.model);
   const parentEffort = cleanOptionalText(parent?.effort);
-  const parentServiceTier = cleanOptionalText(parent?.serviceTier);
 
   // Never leak model/effort-only suiteOverrides (override.executor == null) across incompatible providers.
   if (
@@ -628,7 +601,6 @@ export function resolveExecutionWithRouting(
   ) {
     overrideModel = null;
     overrideEffort = null;
-    overrideServiceTier = null;
   }
 
   const profileModelAllowed = profile?.executor == null || profile.executor === executor;
@@ -664,10 +636,10 @@ export function resolveExecutionWithRouting(
   if (
     routingSource === "inherited" &&
     override?.executor == null &&
-    (overrideModel !== null || overrideEffort !== null || overrideServiceTier !== null)
+    (overrideModel !== null || overrideEffort !== null)
   ) {
     routingSource = "suite-override";
-    routingReason = `${routingReason}; Suite override model/effort/service tier`;
+    routingReason = `${routingReason}; Suite override model/effort`;
   }
 
   const explicitEffort = cleanOptionalText(requestedEffort);
@@ -679,13 +651,6 @@ export function resolveExecutionWithRouting(
     (sameExecutor
       ? resolveInheritedEffort(executors, executor, model, matchesParentModel ? model : parentModel, parentEffort)
       : resolveRememberedEffort(executors, executor, model, remembered));
-
-  const serviceTier =
-    cleanOptionalText(requestedServiceTier) ??
-    overrideServiceTier ??
-    slotServiceTier ??
-    cleanOptionalText(profile?.serviceTier) ??
-    (sameExecutor && matchesParentModel ? parentServiceTier : (remembered?.serviceTier ?? null));
 
   const fast =
     requestedFast !== undefined
@@ -707,7 +672,6 @@ export function resolveExecutionWithRouting(
     executor,
     model,
     effort,
-    serviceTier,
     fast,
     authBindingOverride,
     routingSource,
@@ -723,7 +687,6 @@ export function resolveInheritedExecution(input: ResolveInheritedExecutionInput)
     executor: res.executor,
     model: res.model,
     effort: res.effort,
-    serviceTier: res.serviceTier,
     fast: res.fast,
     authBindingOverride: res.authBindingOverride,
   };
@@ -833,7 +796,6 @@ export function resolveSuitePreview(input: ResolveSuitePreviewInput): SuitePrevi
             executor: parentExecutor,
             model: null,
             effort: null,
-            serviceTier: null,
             fast: undefined,
             authBindingOverride: undefined,
             profile: null,
@@ -844,7 +806,6 @@ export function resolveSuitePreview(input: ResolveSuitePreviewInput): SuitePrevi
             executor: entryResolved.executor,
             model: entryResolved.model,
             effort: entryResolved.effort,
-            serviceTier: entryResolved.serviceTier,
             fast: entryResolved.fast,
             authBindingOverride: undefined,
             profile: entryProfileObj?.name ?? entrySlug,
@@ -854,7 +815,6 @@ export function resolveSuitePreview(input: ResolveSuitePreviewInput): SuitePrevi
               executor: parentExecutor,
               model: null,
               effort: null,
-              serviceTier: null,
               fast: undefined,
               authBindingOverride: undefined,
               profile: entryProfileObj?.name ?? entrySlug,

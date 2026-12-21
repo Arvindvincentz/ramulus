@@ -312,6 +312,13 @@ describe("Step 6 rich rendering primitives", () => {
     );
     expect(container.querySelector(".md-alert.is-warning")).not.toBeNull();
     expect(container.querySelector(".rich-table table thead th")).not.toBeNull();
+    const scroll = container.querySelector<HTMLElement>(".rich-table-scroll")!;
+    scroll.scrollTop = 25;
+    fireEvent.scroll(scroll);
+    expect(scroll.hasAttribute("data-scrolled-y")).toBe(true);
+    scroll.scrollTop = 0;
+    fireEvent.scroll(scroll);
+    expect(scroll.hasAttribute("data-scrolled-y")).toBe(false);
     const table = container.querySelector(".rich-table table");
     expect(table?.textContent).toContain("联系人");
     expect(table?.querySelector('a[href="mailto:hello@example.org"]')).not.toBeNull();
@@ -489,6 +496,9 @@ describe("Step 6 rich rendering primitives", () => {
       expect(readFilePreview).toHaveBeenCalledTimes(1);
       expect(container.querySelector(".inline-img-broken")).not.toBeNull();
       expect(container.querySelector(".inline-img-tile")).toBeNull();
+      const failedSlot = container.querySelector<HTMLElement>(".inline-img-broken")!;
+      expect(failedSlot.classList.contains("inline-img-frame")).toBe(true);
+      expect(failedSlot.style.aspectRatio).toBe("4 / 3");
 
       // Clicking Retry recovers cleanly with normalized SVG blob URL.
       fireEvent.click(screen.getByRole("button", { name: "重试" }));
@@ -499,6 +509,7 @@ describe("Step 6 rich rendering primitives", () => {
       });
       expect(readFilePreview).toHaveBeenCalledTimes(2);
       expect(img.getAttribute("src")).toBe("blob:mock-recovered-svg");
+      expect(img.parentElement?.style.aspectRatio).toBe(failedSlot.style.aspectRatio);
     } finally {
       globalThis.IntersectionObserver = origIO;
       URL.createObjectURL = origCreateObjectURL;

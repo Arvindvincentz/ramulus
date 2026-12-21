@@ -798,8 +798,7 @@ function eventToKey(e: KeyEventLike, mac: boolean): string | null {
 }
 
 export type CaptureResult =
-  | { ok: true; chord: string }
-  | { ok: false; reason: "modifier-only" | "cancel" | "needs-modifier" | "unsupported" };
+  { ok: true; chord: string } | { ok: false; reason: "modifier-only" | "cancel" | "needs-modifier" | "unsupported" };
 
 /** Captures a keyboard event into a canonical chord during shortcut recording. */
 export function captureShortcutEvent(e: KeyEventLike, mac = isMacPlatform()): CaptureResult {

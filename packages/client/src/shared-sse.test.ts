@@ -2,6 +2,7 @@ import type { HostEvent } from "@ramulus/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   createSharedSseSession,
+  SharedSseCatchupError,
   type SharedSseChannel,
   type SharedSseEnvironment,
   type SharedSseLockManager,
@@ -172,6 +173,78 @@ describe("createSharedSseSession (multi-tab shared SSE)", () => {
       scopedStreamKey("directory:local", { ...local, grantId: "grant-b" }),
     ];
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("bounds a slow Follower queue and requests snapshot recovery after overflow", async () => {
+    const env = createMockSharedSseBus();
+    const leaderAbort = new AbortController();
+    const followerAbort = new AbortController();
+    let pushDirect: ((event: HostEvent) => void) | null = null;
+
+    const openDirect = (
+      _since: number,
+      signal: AbortSignal,
+      onOpen?: (meta?: { instanceId: string | null }) => void,
+    ) => {
+      const buffered: HostEvent[] = [];
+      let wake: (() => void) | null = null;
+      pushDirect = (event) => {
+        buffered.push(event);
+        wake?.();
+        wake = null;
+      };
+      return (async function* () {
+        onOpen?.({ instanceId: "slow-follower-test" });
+        while (!signal.aborted) {
+          const event = buffered.shift();
+          if (event) {
+            yield event;
+            continue;
+          }
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+            signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+        }
+      })();
+    };
+
+    const leader = createSharedSseSession<HostEvent>({
+      key: "slow-follower",
+      since: 0,
+      signal: leaderAbort.signal,
+      initialFocus: null,
+      openDirect,
+      env,
+    })!;
+    const leaderTask = (async () => {
+      for await (const _event of leader.stream) {
+        // Keep the Leader draining its direct stream so the Follower is the only slow consumer.
+      }
+    })();
+    await vi.waitFor(() => expect(pushDirect).toBeTypeOf("function"));
+
+    const follower = createSharedSseSession<HostEvent>({
+      key: "slow-follower",
+      since: 0,
+      signal: followerAbort.signal,
+      initialFocus: null,
+      openDirect,
+      env,
+    })!;
+    const iterator = follower.stream[Symbol.asyncIterator]();
+    const firstEvent = iterator.next();
+    await vi.waitFor(() => expect(follower.role()).toBe("follower"));
+    pushDirect!({ seq: 1, type: "host.cursor" });
+    await expect(firstEvent).resolves.toMatchObject({ value: { seq: 1 } });
+
+    for (let seq = 2; seq <= 300; seq++) pushDirect!({ seq, type: "host.cursor" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await expect(iterator.next()).rejects.toBeInstanceOf(SharedSseCatchupError);
+
+    followerAbort.abort();
+    leaderAbort.abort();
+    await leaderTask;
   });
 
   it("elects 1 Leader, fans out events/heartbeats, unions focus lists, and seamlessly fails over on Leader close", async () => {

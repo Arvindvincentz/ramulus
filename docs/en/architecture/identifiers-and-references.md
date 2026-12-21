@@ -107,7 +107,7 @@ Raw text (Agent reply / Companion message / History transcript / Spec / Context 
 
 Per Ramulus's guidance-first architecture ([Skill + CLI architecture](skill-cli-system.md)):
 
-- Keep L0 Environment Guidance compact (`<= 350` tokens): mention standard Markdown `[Title](ramulus://...)` links in one concise line.
+- Keep L0 Environment Guidance compact (350 estimated tokens by default, 700 for Companion Main): mention standard Markdown `[Title](ramulus://...)` links in one concise line.
 - Document the complete canonical `ramulus://` link grammar, session key rules, and anti-fabrication discipline in `builtins/skills/ramulus-core/references/identifiers-and-links.md`, cross-linked from `ramulus-core`, `ramulus-orchestration`, `ramulus-history`, and `ramulus-companion-main`.
 - Agents are taught to emit `[Descriptive Title](ramulus://agent/<id>)` (or the matching resource URI) when referencing Ramulus objects in user-facing replies, while the renderer remains broadly compatible with raw IDs, `@mentions`, `native:` keys, and `artifact:` links.
 

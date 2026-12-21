@@ -26,6 +26,8 @@
 
 ## Frontmatter 往返、校验与 `unknown_profile_ref` 警告
 
+Agent 按需读取 Skill 正文和参考文件。Skill 正文超过 2,400 个估算 token，或单个参考文件超过 4,000 个估算 token 时，校验器会发出警告。启用的 Profile 和 Suite 正文会直接进入会话指令，各自的建议上限仍为 900 个 token。入口文件的 YAML 前置元数据不计入正文。警告会保留全文，内置包须通过零警告校验。
+
 - **确定性 YAML 子集（`src/frontmatter.ts`）：** `parseFrontmatter`、`parseYaml` 与 `renderFrontmatter` 在不引入外部 YAML 依赖的前提下解析并序列化标量、数组以及嵌套对象数组（例如 `starters: [{ label, prompt }]`）。
 - **规范摘要往返（`src/loader.ts`）：** `canonicalProfileFiles` 在有定义或非空时写出 `archetype`、`executor`、`model`、`effort`、`preferHeterogeneousFrom`、`requiredHostTags`、`category`（非默认值时）、`whenToUse` 与 `starters`，`canonicalSuiteFiles` 写出 `category`、`whenToUse`、`starters`、`requiresProfiles` 与 `requiresSkills`，使 `exportProfilePackage` / `exportSuitePackage` → `validatePackageDirectory` → `loadProfileDirectory` / `loadSuiteDirectory` 往返后的 `sha256` `digest` 完全一致。
 - **Library 转换（`src/resolver.ts`）：** `libraryProfileToPackage` 与 `librarySuiteToPackage` 完整保留所有 Profile 路由字段（`archetype`、`executor`、`model`、`effort`、`preferHeterogeneousFrom`、`requiredHostTags`）及 Suite 元数据（`category ?? "delivery"`、`whenToUse`、`starters`、`requiresProfiles`、`requiresSkills`）。
@@ -49,7 +51,7 @@
 
 ## 引导优先采纳、L0 团队摘要与 `ramulus-env`
 
-`resolveAgentAdoption()` 组装一段精简且按场景定制的 **L0 环境引导**头部（`buildL0Bootstrap()`，通过 `estimateTokens` 严格封顶于 `<= 350` tokens，按 `GuidanceScenario` —— `default`、`spec`、`orchestration`、`browser`、`computer` 或 `companion` —— 以及零 I/O 的实时 `RamulusEnvContext` Workspace/仓库/资产事实参数化），并按 `builtinSkillsPolicy`（并保留浏览器、桌面操控和 Spec 专用流程所需的 Skill）将已启用的通用内置 Ramulus Skill 挂载到 `adoption.skills` 中，交由 Host 私有目录内的 `ramulus-env` 系统 Skill 路由器零安装自动暂存（绝不改动用户主目录或用户仓库）。关闭任意内置 Skill 会同时从 `adoption.skills` 与对应的 L0 主动引导行中移除（全部关闭时完全省略 `ramulus-env`）。
+`resolveAgentAdoption()` 组装一段精简且按场景定制的 **L0 环境引导**头部（`buildL0Bootstrap()`，通过 `estimateTokens` 估算，默认上限 350 个 token，Companion 主会话上限 700 个 token，按 `GuidanceScenario` —— `default`、`spec`、`orchestration`、`browser`、`computer` 或 `companion` —— 以及零 I/O 的实时 `RamulusEnvContext` Workspace/仓库/资产事实参数化），并按 `builtinSkillsPolicy`（并保留浏览器、桌面操控和 Spec 专用流程所需的 Skill）将已启用的通用内置 Ramulus Skill 挂载到 `adoption.skills` 中，交由 Host 私有目录内的 `ramulus-env` 系统 Skill 路由器零安装自动暂存（绝不改动用户主目录或用户仓库）。关闭任意内置 Skill 会同时从 `adoption.skills` 与对应的 L0 主动引导行中移除（全部关闭时完全省略 `ramulus-env`）。
 
 当激活了某个 Suite 时，`ResolveAdoptionInput.resolvedRosterSummary`（`{ role, archetype?, executor }[]`）会让 `buildL0Bootstrap()` 追加：
 
@@ -57,7 +59,9 @@
 - 一条委派指令，引导 Agent 在调用 `"$RAMULUS_CLI_BIN" assignment apply` 或 `agent delegate` 时传入 `--profile <role>` 并省略 `--executor`/`--model`/`--effort`，从而交由 Host 能力路由与用户默认值决定子任务派发；
 - 对于声明了 `requiresSkills: [ramulus-spec]` 的 Suite（如 `spec-driven`），L0 编排引导还会强调 `ramulus-spec`、人工审批前的 Planning Boundary 以及 `ramulus spec task check`。
 
-确定性裁剪链（`withoutCustom` → `withConciseDelegation` → `withoutRoster` → `withoutEnv` → 最小形态）保证即便面对大型角色阵容也能始终满足 `l0Tokens <= 350`。仅用于 Companion 回合内部的 `ramulus-companion-{main,worker,delegate}` Skill 会从非 Companion 会话中排除，并按 `companionRole` 严格互斥。用户的 Workspace Library、Profile 与 Suite Skill 会以覆盖优先级合并在内置 Skill 之前；`summary` 会上报 `guidanceScenario` 与 `systemRouter`。
+Companion 主会话的 L0 指示把首次回复目标设为 3–5 秒。超过一次快速查询的工作，主会话先发布简短进度，随即异步派发给 Companion Worker，逐一核对已接受的 Worker ID 后结束当前对话轮次。若派发受阻，主会话说明原因和下一步，不轮询或中断其他任务。Worker 争取在 30 秒内回报初步证据，主会话争取在第一分钟内给出已核实的发现或具体阻碍。这些是行为目标，实际耗时取决于执行器和可用名额。
+
+确定性裁剪链（`withoutCustom` → `withConciseDelegation` → `withoutRoster` → `withoutEnv` → 最小形态）让大型角色阵容的提示也保持在对应场景的预算内。仅用于 Companion 回合内部的 `ramulus-companion-{main,worker,delegate}` Skill 会从非 Companion 会话中排除，并按 `companionRole` 严格互斥。用户的 Workspace Library、Profile 与 Suite Skill 会以覆盖优先级合并在内置 Skill 之前；`summary` 会上报 `guidanceScenario` 与 `systemRouter`。
 
 - 入口：`src/index.ts`（以及 `@ramulus/profile/topics` → `src/topics.ts`）
 - Workspace 依赖：`@ramulus/core`

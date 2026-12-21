@@ -107,10 +107,7 @@ interface CachedSessionMetaEntry {
 }
 
 type ParsedSessionLine =
-  | StoredSessionHeader
-  | StoredCompactionRecord
-  | StoredSessionInfoRecord
-  | { type: "msg"; message: EngineMessage };
+  StoredSessionHeader | StoredCompactionRecord | StoredSessionInfoRecord | { type: "msg"; message: EngineMessage };
 
 interface TurnBuilder {
   turnIndex: number;

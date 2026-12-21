@@ -9,6 +9,7 @@ import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
 import { type T, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { useHostPermissionPrefs } from "../model/host-permission-settings.ts";
 import type { SystemPermissionDragTarget, SystemPrivacyPane } from "../platform.ts";
 import { Seg } from "../settings/controls.tsx";
 import { PermissionGuideLiveStrip, useNativePermissionGuide } from "../settings/PermissionGuideBanner.tsx";
@@ -28,7 +29,7 @@ import { computerKey } from "../workbench/keys.ts";
 import { computerReadError, getComputerClientForHost } from "./host-helpers.ts";
 import { useLivePickerFocus } from "./live-entry.ts";
 import { liveStartOptions } from "./live-notes.ts";
-import { hasLiveProvider, liveModelSelected, warmLiveAgent } from "./live-warm.ts";
+import { defaultLiveDraft, hasLiveProvider, liveModelSelected, warmLiveAgent } from "./live-warm.ts";
 
 export interface ComputerWizardProps {
   close(): void;
@@ -192,6 +193,7 @@ export function ComputerWizard({
     [api.host, requestedHostKey, workspaceId],
   );
   const computer = useMemo(() => getComputerClientForHost(api.host, hostKey), [api.host, hostKey]);
+  const permissionPrefs = useHostPermissionPrefs(workspaceId);
   const effectiveHostKey = useMemo(() => {
     if (hostKey) return hostKey;
     const sources = api.host.getState().hostSources ?? [];
@@ -625,6 +627,16 @@ export function ComputerWizard({
           }
         }
       }
+      const currentHost = api.host.getState();
+      const effectiveLiveDraft =
+        liveSubMode && !agentId && !liveDraft && resolvedWorkspaceId
+          ? defaultLiveDraft({
+              workspaceId: resolvedWorkspaceId,
+              executors: api.host.executorsForWorkspace?.(resolvedWorkspaceId) ?? currentHost.executors,
+              prefs: api.ui.getState().prefs.composer,
+              permissionPrefs,
+            })
+          : liveDraft;
       const session = await computer.openSession(selection.id, {
         ...(hostKey ? { hostKey } : {}),
         workspaceId: resolvedWorkspaceId,
@@ -632,21 +644,25 @@ export function ComputerWizard({
         ...(liveSubMode ? { mode: "live", liveSubMode } : {}),
       });
       if (liveSubMode && !stillCurrent()) return;
-      if (liveSubMode && liveDraft && session.workspaceId === liveDraft.workspaceId && !session.agentId) {
-        useComputerDestStore.getState().setLiveDraft(session.id, liveDraft);
+      if (
+        liveSubMode &&
+        effectiveLiveDraft &&
+        session.workspaceId === effectiveLiveDraft.workspaceId &&
+        !session.agentId
+      ) {
+        useComputerDestStore.getState().setLiveDraft(session.id, effectiveLiveDraft);
       }
       close();
       if (onOpened) onOpened(session);
       else api.openTab(computerKey(session.id), { dest: "workbench", ...(paneId ? { paneId } : { beside: true }) });
       if (liveSubMode) {
-        const host = api.host.getState();
-        const agent = host.agents.find(
+        const agent = currentHost.agents.find(
           (a) => a.id === session.agentId && a.workspaceId === session.workspaceId && !a.archived && !a.nativeSubagent,
         );
-        const recipient = agent ?? (!session.agentId ? liveDraft : undefined);
+        const recipient = agent ?? (!session.agentId ? effectiveLiveDraft : undefined);
         const executors = session.workspaceId
-          ? (api.host.executorsForWorkspace?.(session.workspaceId) ?? host.executors)
-          : host.executors;
+          ? (api.host.executorsForWorkspace?.(session.workspaceId) ?? currentHost.executors)
+          : currentHost.executors;
         const executor = executors.find((item) => item.id === recipient?.executor);
         // Leave the viewer in preview when no model has been selected.
         if (!liveModelSelected(executor, recipient?.model) && !(allowDirect && (await hasLiveProvider(computer))))

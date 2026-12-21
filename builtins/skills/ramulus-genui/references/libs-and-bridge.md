@@ -4,6 +4,7 @@
 Declare only needed libraries (`--libs chart,katex` or `libs: ["chart", "d3"]`). Loaded lazily from the local bundle (`connect-src 'none'`).
 
 ### 1. `libs: ["chart"]` — Chart.js v4 + Ramulus Theme & Annotations
+- Give each responsive chart its own container, e.g. `<div style="position:relative;height:240px"><canvas id="c"></canvas></div>`. Keep titles and controls outside it. When the canvas shares its parent with other content, `ramulus.chart` uses its inline pixel height or numeric `height` attribute (default 240px, bounded to 120–640px). Fixed-size and aspect-ratio charts retain their own sizing.
 - Injects `window.Chart` with Ramulus typography, rounded bars, hairline grids, and Liquid Glass tooltips.
 - `window.ramulus.chart(canvasOrId, config)`: auto-assigns `--chart-1..6`, updates live on palette/theme switches, and supports `plugins.ramulusAnnotations`:
   ```js

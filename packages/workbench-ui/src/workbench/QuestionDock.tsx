@@ -116,14 +116,13 @@ function QuestionRequest({
   const [direction, setDirection] = useState<"fwd" | "back">();
   const [drafts, setDrafts] = useState(() => new Map<string, Draft>());
   const [secretRevealed, setSecretRevealed] = useState(false);
-  const [pending, setPending] = useState<"cancel" | "submit" | { choice: string } | null>(null);
+  const [sending, setSending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const autoAdvance = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLInputElement>(null);
   const focusNext = useRef<number | null>(null);
-  const busy = pending !== null;
-  const disabled = busy || !canAnswer;
+  const disabled = sending || !canAnswer;
   const question = questions[index];
 
   const cancelAdvance = useCallback(() => {
@@ -156,6 +155,18 @@ function QuestionRequest({
 
   if (!active || !question) return null;
   const q = question;
+  // Keep the drafts mounted until the Host confirms. A rejected answer restores this same step.
+  if (sending || (item.replyPending && !err)) {
+    return (
+      <div className="qdock" data-variant={variant} data-collapsed="true" role="status">
+        <div className="qdock-top">
+          <span className="spin" aria-hidden="true" />
+          <span className="qdock-prompt ell">{q.prompt}</span>
+          <span className="qdock-position">{t("outbox.statusSending")}</span>
+        </div>
+      </div>
+    );
+  }
   const draft = drafts.get(q.id) ?? newDraft(q, isMessage);
   const values = valuesFor(q, draft);
   const instant = !multiple && q.required !== false && !q.multiSelect && !(isMessage && q.options.length);
@@ -181,7 +192,7 @@ function QuestionRequest({
 
   function goTo(next: number, focus: boolean) {
     cancelAdvance();
-    if (busy || !questions[next]) return;
+    if (!questions[next]) return;
     // Commit only this visited step. Never send an answer while moving between questions.
     setDrafts((prev) => (prev.has(q.id) ? prev : new Map(prev).set(q.id, draft)));
     setDirection(next > index ? "fwd" : "back");
@@ -198,17 +209,18 @@ function QuestionRequest({
     else focusNext.current = byKeyboard ? index : null;
   }
 
-  async function submit(answers: Record<string, string[]> | null, source: NonNullable<typeof pending> = "submit") {
+  async function submit(answers: Record<string, string[]> | null) {
     if (disabled) return;
     cancelAdvance();
-    setPending(source);
+    setSending(true);
+    setSecretRevealed(false);
     setErr(null);
     try {
       setErr(await onAnswer(item, answers));
     } catch (caught) {
       setErr(formatUserError(caught, t));
     } finally {
-      setPending(null);
+      setSending(false);
     }
   }
 
@@ -224,7 +236,7 @@ function QuestionRequest({
   function selectOption(option: string, byKeyboard: boolean) {
     if (disabled || skipped) return;
     if (instant) {
-      void submit({ [q.id]: [option] }, { choice: option });
+      void submit({ [q.id]: [option] });
       return;
     }
     const picked = draft.picked;
@@ -336,19 +348,17 @@ function QuestionRequest({
           type="button"
           className={`qdock-inline-send${textSelected ? " is-ready" : ""}`}
           disabled={disabled || !textSelected}
-          aria-busy={pending === "submit" || undefined}
           aria-label={t("question.answer")}
           onClick={() => void submit({ [q.id]: [draft.text.trim()] })}
         >
-          {pending === "submit" ? <span className="spin" /> : <Icon name="up" cls="xs" />}
+          <Icon name="up" cls="xs" />
         </button>
       ) : null}
     </div>
   );
 
   const options = q.options.map((option, i) => {
-    const sending = typeof pending === "object" && pending?.choice === option.label;
-    const selected = draft.picked.includes(option.label) || sending;
+    const selected = draft.picked.includes(option.label);
     const presented = parseOptionPresentation(q, option, t);
     const focus = !textSelected && (draft.picked.length ? draft.picked[0] === option.label : i === 0);
     return (
@@ -358,7 +368,6 @@ function QuestionRequest({
         type="button"
         role={q.multiSelect ? "checkbox" : "radio"}
         aria-checked={selected}
-        aria-busy={sending || undefined}
         aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
         data-selected={selected || undefined}
         data-instant={instant || undefined}
@@ -379,7 +388,6 @@ function QuestionRequest({
             <span className="qdock-opt-desc">{presented.description}</span>
           ) : null}
         </span>
-        {sending ? <span className="spin" /> : null}
       </button>
     );
   });
@@ -411,7 +419,6 @@ function QuestionRequest({
             aria-expanded={!collapsed}
             aria-label={collapseLabel}
             data-tip={collapseLabel}
-            disabled={busy}
             onClick={toggleCollapse}
           >
             <Icon name="down" cls="xs" />
@@ -438,11 +445,10 @@ function QuestionRequest({
             data-tip={closeLabel}
             aria-label={closeLabel}
             aria-description={multiple ? t("question.skipAll") : t("question.skip")}
-            aria-busy={pending === "cancel" || undefined}
             disabled={disabled}
-            onClick={() => void submit(null, "cancel")}
+            onClick={() => void submit(null)}
           >
-            {pending === "cancel" ? <span className="spin" /> : <Icon name="x" cls="sm" />}
+            <Icon name="x" cls="sm" />
           </button>
         ) : null}
       </div>
@@ -506,7 +512,6 @@ function QuestionRequest({
             <button
               type="button"
               className="qdock-back"
-              disabled={busy}
               aria-label={t("question.prev")}
               onClick={(event) => goTo(index - 1, event.detail === 0)}
             >
@@ -533,15 +538,11 @@ function QuestionRequest({
               aria-label={label}
               aria-description={allSkipped ? t("question.skipAll") : undefined}
               aria-keyshortcuts="Control+Enter Meta+Enter"
-              aria-busy={pending === "submit" || undefined}
               disabled={disabled || !canProceed}
               onClick={(event) => proceed(event.detail === 0)}
             >
-              {pending === "submit" ? <span className="spin" /> : null}
               <span>{label}</span>
-              {canProceed && !busy && !allSkipped ? (
-                <kbd className="qdock-kbd">{isMacPlatform() ? "⌘↵" : "Ctrl↵"}</kbd>
-              ) : null}
+              {canProceed && !allSkipped ? <kbd className="qdock-kbd">{isMacPlatform() ? "⌘↵" : "Ctrl↵"}</kbd> : null}
             </button>
           </div>
         </div>

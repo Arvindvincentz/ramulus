@@ -1,6 +1,6 @@
 ---
 title: Présentation de Ramulus
-description: Environnement de travail local-first pour connecter, orchestrer et gérer nativement au moins 21 Agents de codage IA externes sur Desktop, Web, Mobile et CLI.
+description: "Ramulus est un environnement de développement libre pour gérer les agents de programmation, les espaces de travail et les arbres Git sur plusieurs appareils."
 section: getting-started
 order: 1
 ---
@@ -9,17 +9,20 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus** a été pensé dès le premier jour pour relier **tous vos appareils**—téléphone, tablette, ordinateur, serveurs cloud auto-hébergés, plusieurs Hosts et futures machines hébergées—avec **Codex, Claude Code, Antigravity, Pi, Oh My Pi (omp) et au moins 21 Agents externes** grâce à **une UI multi-appareils unifiée** et **une logique Host unique**.
+**Ramulus** exécute les agents et les terminaux sur votre ordinateur. Les applications de bureau, iOS, Android et Web partagent les projets et les conversations. Toutes permettent d’exécuter des commandes, de gérer des fichiers, de consulter les différences Git et d’autoriser des actions.
 
 Vous pouvez [lancer une PWA locale avec npm](getting-started/quickstart.md#npm), associer un ordinateur depuis [ramulus.app](https://ramulus.app) ou télécharger l’application de bureau. Les projets et les Agents s’exécutent sur l’ordinateur connecté.
 
-## Pourquoi Ramulus
+## Fonctionnalités
 
-- **Intégration native et peu intrusive des Agents** — Adaptateurs de première classe pour **21 Agents externes intégrés** (Codex, Claude Code, Antigravity, Pi, OpenCode, Gemini CLI, Grok Build, GitHub Copilot CLI, Kiro, Kimi Code, CodeBuddy, Hermes Agent, Cline, Oh My Pi, Goose, Devin, Qoder et DeepSeek Harness), plus les **Agents Custom ACP** et l'**ACP Registry** officiel. Ramulus ne modifie jamais `~/.claude`, `~/.codex` ni vos dépôts, sauf si vous activez explicitement Native Sync.
-- **Une seule autorité Host, quatre surfaces clientes** — Chaque client — Electron Desktop, Capacitor iOS/Android Mobile, Vite PWA Web/H5 et le CLI `ramulus` — communique avec le **Host** via le même SDK typé `@ramulus/client` en HTTP et Server-Sent Events (SSE).
-- **Une véritable orchestration, pas de simples onglets de chat** — Organisez votre travail selon `Project → Workspace / Worktree → Agent`, lancez des Agents enfants récursifs et des DAG, visualisez les dépendances dans le Coordination Graph, effectuez des forks natifs ou avec transfert de contexte, et planifiez des exécutions autonomes dans Plans.
-- **Surfaces d'exécution intégrées** — Inspectez et automatisez des applications web avec **Ramulus Browser** (snapshots `@eN`, Co-Pilot, reprise de contrôle depuis le canevas mobile) et pilotez les fenêtres natives et les écrans existants grâce au pilote Rust **Ramulus Computer** sous licence MIT.
-- **Local-first et privé par défaut** — Votre code, vos transcriptions, votre base SQLite (`host.db`) et votre `SecretVault` adossé au trousseau du système restent sur votre machine. L'accès distant fonctionne en LAN, via Tailscale ou par un Relay auto-hébergé chiffré de bout en bout par le protocole Noise, où le serveur relais ne voit jamais le trafic en clair.
+- **Orchestration** — Un agent peut déléguer une tâche à un autre espace de travail, puis le destinataire peut la subdiviser. Le graphe d’orchestration ordonne les tâches selon leurs dépendances. Les branches indépendantes peuvent s’exécuter en parallèle.
+- **Arborescence** — La barre latérale gauche regroupe les espaces et arbres de travail Git par projet. Chaque agent donne accès à ses sous-agents, ses sessions de navigation et ses terminaux.
+- **Affichage fractionné** — La conversation, les modifications et les résultats des tests peuvent rester visibles ensemble. Sur téléphone, les deux volets sont empilés en portrait et juxtaposés en paysage si la largeur le permet.
+- **Intégrations natives** — Ramulus prend en charge au moins 21 agents, dont Codex, Claude Code et Gemini CLI, via leurs propres interfaces en ligne de commande et protocoles. Les comptes et procédures d’approbation restent les mêmes.
+- **Extensions** — Par défaut, les compétences intégrées se chargent depuis des répertoires privés propres à chaque session. La bibliothèque permet d’attribuer des compétences, des serveurs MCP et des instructions par agent et par espace de travail.
+- **Synchronisation native** — Activée par défaut, elle écrit les éléments gérés dans les fichiers de configuration des outils. Les attributions sont consultables à l’avance. Il est possible de vérifier les conflits, de restaurer une sauvegarde ou de désactiver la synchronisation.
+- **Navigateur et Computer Use** — Les agents peuvent vérifier des pages Web et manipuler les fenêtres autorisées. L’utilisateur peut reprendre la main.
+- **Interface générative (GenUI)** — Des cartes interactives isolées dans la conversation affichent des graphiques, des tableaux comparatifs et des formulaires.
 
 ## Choisissez votre parcours
 
@@ -34,6 +37,6 @@ Vous pouvez [lancer une PWA locale avec npm](getting-started/quickstart.md#npm),
 | Consulter les options CLI, les codes de sortie et le Pinned Agent Mode | [Référence CLI](reference/cli.md) |
 | Examiner les lignes rouges d'autorisation et les garanties de chiffrement | [Sécurité, autorisations et confidentialité](reference/security-and-privacy.md) |
 
-## Open Core et état du projet
+## Code source ouvert et auto-hébergement
 
-Ramulus Core est open source sur [GitHub (`ramulus-ai/ramulus`)](https://github.com/ramulus-ai/ramulus) sous licence **Apache License 2.0** (le pilote natif multiplateforme sous `native/computer/` étant un fork de [`trycua/cua`](https://github.com/trycua/cua) sous licence **MIT**). Ouvrez le Workbench Web/H5 sans installation à tout moment sur [ramulus.app](https://ramulus.app), ou rejoignez la liste d'attente sur [ramulus.dev](https://ramulus.dev/fr/#waitlist) pour les installateurs signés et **Ramulus Cloud** (Relay E2EE multi-région managé, notifications push mobiles sans configuration, synchronisation E2EE multi-appareils et Hosts sandbox hébergés).
+Tout le code de Ramulus est disponible sur [GitHub](https://github.com/ramulus-ai/ramulus). Le Host, les clients et le relais sont sous licence Apache 2.0. Le pilote natif, dérivé de [Cua](https://github.com/trycua/cua), conserve la licence MIT. Reliez plusieurs machines par réseau local, Tailscale ou un relais auto-hébergé chiffré de bout en bout.

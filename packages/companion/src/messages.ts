@@ -1,7 +1,7 @@
 import type { CompanionPublicMessage } from "@ramulus/core";
 
-/** Plain public progress belongs to the live activity label. A request for
- * input, a handoff, a file or an urgent notice still needs a durable chat row. */
+/** Ordinary milestones can update the activity label without completing delivery.
+ * All published messages remain in the conversation. */
 export function isCompanionProgressUpdate(message: CompanionPublicMessage): boolean {
   return (
     message.role === "companion" &&

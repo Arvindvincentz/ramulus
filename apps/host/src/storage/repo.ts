@@ -1310,11 +1310,9 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const mainExecutor = raw.mainExecutor ?? null;
     const mainModel = raw.mainModel ?? null;
     const mainEffort = raw.mainEffort ?? null;
-    const mainServiceTier = raw.mainServiceTier ?? null;
     const workerExecutor = raw.workerExecutor ?? null;
     const workerModel = raw.workerModel ?? null;
     const workerEffort = raw.workerEffort ?? null;
-    const workerServiceTier = raw.workerServiceTier ?? null;
     const permissionMode = raw.permissionMode ?? "full";
     const defaultWorkspacePolicy = raw.defaultWorkspacePolicy ?? "all_workspaces";
     const rawQuietHours = raw.quietHours && typeof raw.quietHours === "object" ? raw.quietHours : null;
@@ -1368,11 +1366,9 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       mainExecutor === raw.mainExecutor &&
       mainModel === raw.mainModel &&
       mainEffort === raw.mainEffort &&
-      mainServiceTier === raw.mainServiceTier &&
       workerExecutor === raw.workerExecutor &&
       workerModel === raw.workerModel &&
       workerEffort === raw.workerEffort &&
-      workerServiceTier === raw.workerServiceTier &&
       permissionMode === raw.permissionMode &&
       defaultWorkspacePolicy === raw.defaultWorkspacePolicy &&
       quietHours === raw.quietHours &&
@@ -1397,11 +1393,9 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       mainExecutor,
       mainModel,
       mainEffort,
-      mainServiceTier,
       workerExecutor,
       workerModel,
       workerEffort,
-      workerServiceTier,
       permissionMode,
       defaultWorkspacePolicy,
       quietHours,
@@ -1427,10 +1421,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       (spec.mode === "inherit" || spec.mode === "override") &&
       (spec.executor === null || typeof spec.executor === "string") &&
       (spec.model === null || typeof spec.model === "string") &&
-      (spec.effort === null || typeof spec.effort === "string") &&
-      (spec.serviceTier === undefined ||
-        spec.serviceTier === null ||
-        (typeof spec.serviceTier === "string" && spec.serviceTier.trim().length > 0))
+      (spec.effort === null || typeof spec.effort === "string")
     ) {
       return spec;
     }
@@ -1439,9 +1430,6 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       executor: typeof spec?.executor === "string" ? spec.executor : null,
       model: typeof spec?.model === "string" ? spec.model : null,
       effort: typeof spec?.effort === "string" ? spec.effort : null,
-      ...(typeof spec?.serviceTier === "string" && spec.serviceTier.trim()
-        ? { serviceTier: spec.serviceTier.trim() }
-        : {}),
       ...(typeof spec?.fast === "boolean" ? { fast: spec.fast } : {}),
     };
   }
@@ -1614,7 +1602,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const activeWorkerCount =
       this.db
         .stmt<[string], { n: number }>(
-          "SELECT count(*) AS n FROM companion_workers WHERE companion_id = ? AND status IN ('queued', 'running', 'idle')",
+          "SELECT count(*) AS n FROM companion_workers WHERE companion_id = ? AND status IN ('queued', 'running')",
         )
         .get(config.companionId)?.n ?? 0;
     const delegationCounts = this.db
@@ -2197,6 +2185,11 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
   }
 
   saveCompanionWorker(worker: CompanionWorkerSession, opts?: { emit?: boolean }) {
+    const wasActive =
+      opts?.emit !== false &&
+      !!this.db
+        .stmt<[string]>("SELECT 1 FROM companion_workers WHERE worker_id = ? AND status IN ('queued', 'running')")
+        .get(worker.workerId);
     this.db
       .stmt<[string, string, string | null, string, number, string]>(
         `INSERT INTO companion_workers (worker_id, companion_id, matter_id, status, updated_at, data)
@@ -2217,6 +2210,11 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       );
     if (opts?.emit !== false) {
       this.emit({ type: "companion.worker.upserted", worker });
+      // The chat header subscribes to summaries even when the Work panel is closed.
+      if (wasActive !== (worker.status === "queued" || worker.status === "running")) {
+        const companion = this.companionSummary(worker.companionId);
+        if (companion) this.emit({ type: "companion.upserted", companion });
+      }
     }
   }
 

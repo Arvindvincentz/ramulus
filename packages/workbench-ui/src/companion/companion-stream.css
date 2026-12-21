@@ -534,19 +534,35 @@
   margin-block: 10px 4px;
 }
 
+.companion-reply-status[data-continuing="true"] {
+  margin-block-start: 0;
+}
+
 .companion-typing-bubble {
   display: flex;
   align-items: center;
-  gap: 10px;
   min-width: 0;
-  max-width: 56ch;
+  max-width: 100%;
+  gap: 8px;
   padding: 10px 15px;
-  border-radius: var(--radius-message);
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--companion-reply-bg) var(--message-density), transparent);
+}
+
+.companion-typing-label {
+  max-inline-size: 10em;
   color: var(--secondary);
   font-size: var(--text-nav);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-page-hidden="true"]) .companion-typing-bubble {
+    animation: companion-msg-arrive var(--motion-surface) var(--ease-expo);
+  }
+  .companion-typing-label {
+    animation: fade var(--motion-feedback) var(--ease-standard);
+  }
 }
 
 .companion-reply-status .companion-stream-dots {
@@ -842,9 +858,9 @@
   contain: layout style;
 }
 
-/* Virtual rows are independently positioned and measured. Contain their layout
-   so a streaming row or rich artifact cannot invalidate its siblings. */
+/* Keep hover and focus actions above adjacent rows during reflow. */
 .companion-vrow {
+  position: relative;
   contain: layout style;
 }
 
@@ -1183,7 +1199,7 @@
   padding: 0.06em 0.52em;
   border-radius: var(--radius-pill);
   color: var(--companion-user-ink);
-  background: color-mix(in oklab, var(--raised) 64%, var(--companion-user-bg));
+  background: color-mix(in oklab, var(--glass-composer) 64%, var(--companion-user-bg));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--companion-user-border) 82%, transparent);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -1219,7 +1235,7 @@
 
 .companion-msg-user-bubble .inline-material {
   color: var(--companion-user-ink);
-  background: color-mix(in oklab, var(--raised) 62%, var(--companion-user-bg));
+  background: color-mix(in oklab, var(--glass-composer) 62%, var(--companion-user-bg));
   border-color: color-mix(in oklab, var(--companion-user-border) 72%, transparent);
 }
 
@@ -1227,7 +1243,7 @@
 .companion-msg-user-bubble .prose-u .rich-card,
 .companion-msg-user-bubble .prose-u .md-alert {
   color: var(--text);
-  background: var(--surface);
+  background: var(--stage-panel);
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
 }
 
@@ -1304,6 +1320,21 @@
   border: 1px solid var(--hairline);
 }
 
+.companion-msg-bubble[data-intent="progress"] .md p {
+  text-wrap: pretty;
+}
+
+.companion-msg-body[data-progress-preview]:not(:has(a, button, input, summary, img, pre, table, [tabindex])) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.companion-msg-bubble > .user-fold-btn {
+  align-self: flex-start;
+}
+
 .companion-msg-bubble[data-group-prev="true"],
 .companion-msg-bubble[data-has-quote="true"] {
   border-top-left-radius: var(--radius-mark);
@@ -1314,7 +1345,7 @@
 }
 
 .companion-msg-bubble[data-intent="alert"][data-urgency="urgent"] {
-  background: color-mix(in oklab, var(--status-error) 7%, var(--raised));
+  background: color-mix(in oklab, var(--status-error) 7%, var(--stage-card));
   border-color: color-mix(in oklab, var(--status-error) 34%, transparent);
   box-shadow: var(--elevation-raised);
 }
@@ -2454,7 +2485,7 @@
   padding: 8px 10px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--hairline);
-  background: var(--code-surface);
+  background: var(--code-fill);
   font-size: var(--text-micro);
   line-height: 1.5;
   white-space: pre-wrap;
@@ -2750,6 +2781,9 @@
     }
     .companion-vrow[data-group-next="true"] {
       padding-bottom: 0;
+    }
+    .companion-reply-status[data-continuing="true"] {
+      margin-block-start: 4px;
     }
   }
 }

@@ -5,7 +5,7 @@ import {
   type HostSourceSummary,
   type HostStore,
 } from "@ramulus/client";
-import type { Schedule, WorkRun } from "@ramulus/core";
+import type { HostCapacitySnapshot, Schedule, WorkRun } from "@ramulus/core";
 import { createI18n, translate } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -51,6 +51,7 @@ async function mountPlans(
     locale?: "zh-CN" | "en";
     remoteCapabilities?: HostSourceSummary["capabilities"] | null;
     extraRuns?: WorkRun[];
+    slots?: HostCapacitySnapshot["slots"];
     scheduleOverrides?: Partial<Schedule>;
     empty?: boolean;
     commandOverride?: HostClient["command"];
@@ -72,6 +73,7 @@ async function mountPlans(
       if (opts.empty) return { ...snap, schedules: [], runs: [] };
       return {
         ...snap,
+        ...(opts.slots ? { capacity: { ...(await fixture.capacity!()), slots: opts.slots } } : {}),
         ...(opts.scheduleOverrides
           ? { schedules: (snap.schedules ?? []).map((schedule) => ({ ...schedule, ...opts.scheduleOverrides })) }
           : {}),
@@ -143,6 +145,15 @@ async function mountPlans(
 }
 
 describe("Plans Workbench queue & RunDetail unknown-run controls", () => {
+  it("shows actual Host activity even above the scheduling estimate", async () => {
+    await mountPlans({ slots: { hostUsed: 11, hostLimit: 10, queueUsed: 2, queueLimit: 32 } });
+    const filter = screen.getByRole("button", { name: "Host activity" });
+    fireEvent.click(filter);
+    fireEvent.click(await screen.findByText("11 active · 2 queued"));
+    await waitFor(() => expect(filter.textContent).toContain("11 active"));
+    expect(filter.textContent).not.toContain("/10");
+  });
+
   it("offers a single compact action in an empty overview and opens the existing editor", async () => {
     await mountPlans({ empty: true });
     expect(screen.getByText(translate(createI18n("en"), "plans.none"))).toBeTruthy();

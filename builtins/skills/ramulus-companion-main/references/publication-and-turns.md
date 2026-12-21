@@ -20,8 +20,8 @@ ramulus companion publish \
   [--choice "<label>"] \
   "<markdown message>"
 ```
-- Generate a unique `--id <opId>` per distinct publication (reuse the exact same `--id` and payload only when verifying/replaying an unknown outcome).
-- On exit code `6` (`outcome_unknown`), inspect `ramulus companion publish receipt --id <opId> --json` before retrying. On exit code `4` (`409 command_conflict`), never reuse an `--id` for a different message.
+- The CLI generates an ID when omitted. Supply a unique `--id <opId>` (8–128 characters) per publication to know the ID even if the response is lost.
+- On exit code `6` (`outcome_unknown`), inspect `ramulus companion publish receipt --id <opId> --json` before retrying. If only the command ID is known, check `ramulus receipt get <command-id> --json`. Reuse an operation ID only for an identical payload. Exit code `5` (`409 command_conflict`) indicates a conflict.
 - Reference attached files in Markdown with `[Report](artifact:report.pdf)`. Validate artifact existence and MIME type before publishing.
 - Reference Agents, Worktrees, Matters, Designs, Specs, Plans, or Sessions inline in Markdown with `[Title](ramulus://<kind>/<id>)` (in addition to `--ref <kind:id>` when appropriate; see `ramulus-core` `references/identifiers-and-links.md`).
 

@@ -276,13 +276,7 @@ export type SystemPrivacyPane =
 export type SystemPermissionId = SystemPrivacyPane;
 
 export type SystemPermissionStatus =
-  | "granted"
-  | "not_determined"
-  | "denied"
-  | "restricted"
-  | "check_manually"
-  | "managed_by_os"
-  | "unsupported";
+  "granted" | "not_determined" | "denied" | "restricted" | "check_manually" | "managed_by_os" | "unsupported";
 
 export type AppCodeSignatureKind = "developer_id" | "local_cert" | "ad_hoc" | "unsigned" | "dev_runtime" | "unknown";
 
@@ -515,6 +509,33 @@ export interface WebUpdates {
   apply(canReload: () => boolean): void;
 }
 
+export type MobileUpdateChannel = "stable" | "beta" | "nightly";
+
+/** Native update destinations stay inside the mobile shell. */
+export type MobileUpdateStatus = {
+  currentVersion: string;
+  checkedAt?: number;
+  channel: MobileUpdateChannel;
+} & (
+  | { state: "idle" | "checking" | "current" | "error" }
+  | {
+      state: "available";
+      availableVersion: string;
+      source: "store" | "download";
+      releaseSummary: string | null;
+      deferred: boolean;
+    }
+);
+
+export interface MobileUpdates {
+  getState(): MobileUpdateStatus;
+  subscribe(onChange: () => void): () => void;
+  check(): Promise<MobileUpdateStatus>;
+  defer(): void;
+  openWebsite(): void;
+  openUpdate(): Promise<void>;
+}
+
 export interface WindowHints {
   /** The OS draws macOS-style traffic lights inside the title bar in windowed mode. */
   trafficLights?: boolean;
@@ -563,16 +584,7 @@ export interface BrowserDevToolsOptions {
 }
 
 export type DetectedBrowserBrand =
-  | "chrome"
-  | "chrome-canary"
-  | "chrome-beta"
-  | "arc"
-  | "brave"
-  | "edge"
-  | "dia"
-  | "vivaldi"
-  | "chromium"
-  | "firefox";
+  "chrome" | "chrome-canary" | "chrome-beta" | "arc" | "brave" | "edge" | "dia" | "vivaldi" | "chromium" | "firefox";
 
 export interface DetectedBrowserProfile {
   id: string;
@@ -1040,6 +1052,8 @@ export interface WorkbenchPlatform {
   /** Identity of the currently loaded document, even while another worker is waiting. */
   webRelease?: HostedWebRelease;
   webUpdates?: WebUpdates;
+  /** Native Mobile release check with store/download/website fallback. */
+  mobileUpdates?: MobileUpdates;
   /** Optional interactive browser preview mode (used on `ramulus.app` so visitors without a local Host can explore first). */
   demoMode?: {
     active: boolean;

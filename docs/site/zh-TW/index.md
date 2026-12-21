@@ -1,6 +1,6 @@
 ---
 title: Ramulus 簡介
-description: 本機優先的 AI Agent 協同工作台：原生連接、編排並管理 21+ 外部程式開發 Agent，跨桌面版、Web/H5、行動版與 CLI 統一協作。
+description: "Ramulus 是以本機為優先的開源開發工作台，支援跨裝置分割畫面、管理工作區與協調多個 Agent。"
 section: getting-started
 order: 1
 ---
@@ -9,17 +9,20 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus** 從第一天起的目標，就是像「枝杈（ramulus）」一樣**把你的全部裝置與所有程式開發 Agent 連成一體**——無論是你的**手機、平板、電腦、自有雲端主機、多台 Host，還是後續規劃中的官方託管機器**，皆透過**一套統一的多端適配 UI** 與**一套權威 Host 邏輯**流暢協作。
+**Ramulus** 在自己的電腦上執行 Agent 和終端機。桌面版、iOS、Android 和網頁版共享專案與對話，都能執行指令、存取檔案、檢視 Git 差異及核准操作。
 
 可以[用 npm 啟動本機 PWA](getting-started/quickstart.md#npm)，也可以先開啟 [ramulus.app](https://ramulus.app) 連接電腦，或下載桌面版。專案和 Agent 都在你連接的電腦上執行。
 
-## 為什麼選擇 Ramulus
+## 工作台功能
 
-- **原生、低侵入的外部 Agent 整合** — 內建 **21 個主流外部 Agent 的一等公民轉接器**（Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI、Grok Build、GitHub Copilot CLI、Kiro、Kimi Code、CodeBuddy、Hermes Agent、Cline、Oh My Pi、Goose、Devin、Qoder 與 DeepSeek Harness），並支援 **Custom ACP Agents** 與官方 **ACP Registry**。除非你明確啟用 Native Sync，否則 Ramulus 絕不會改動 `~/.claude`、`~/.codex` 或你的程式碼儲存庫。
-- **單一 Host 權威，四端統一介面** — Electron 桌面版、Capacitor iOS/Android 行動版、Vite PWA Web/H5 與 `ramulus` CLI 全部透過同一套強型別 `@ramulus/client` SDK，經由 HTTP 與 Server-Sent Events（SSE）與 **Host** 通訊。
-- **真正的多 Agent 編排，而不只是聊天分頁** — 以 `Project → Workspace / Worktree → Agent` 組織工作，支援遞迴派生子 Agent 與 DAG 任務相依圖、透過 Coordination Graph 視覺化相依拓樸、原生或攜帶上下文分岔（Fork）對話，以及使用 Plans 排程無人值守的自動化執行。
-- **內建瀏覽器與原生桌面執行介面** — 透過 **Ramulus Browser**（`@eN` 快照、Co-Pilot、行動版畫布接管）檢視並自動化操作 Web 應用程式；透過 MIT 授權的 Rust 原生驅動程式 **Ramulus Computer** 操作現有視窗和顯示器。
-- **預設本機優先與隱私保護** — 你的程式碼、對話紀錄、SQLite 資料庫（`host.db`）以及由作業系統鑰匙圈保護的 `SecretVault` 全部留在你自己的機器上。遠端存取支援區域網路（LAN）、Tailscale 或自架的 Noise 端到端加密 Relay，中繼伺服器永遠看不到任何明文流量。
+- **任務編排**　Agent 可跨工作區逐層委派任務。編排圖譜依相依關係排程，獨立分支可平行執行。
+- **專案樹**　左側欄依專案列出工作區與 Git 工作樹。展開 Agent 可查看子 Agent、瀏覽器工作階段與終端機。
+- **分割畫面**　對話、程式碼差異和測試輸出可同時顯示。手機直向時兩個窗格上下排列，橫向且寬度足夠時左右並排。
+- **原生整合**　透過原生 CLI 和通訊協定整合 Codex、Claude Code、Gemini CLI 等至少 21 款 Agent，沿用既有帳號和核准流程。
+- **擴充功能範圍**　內建技能預設從工作階段的私有目錄載入。資源庫中的技能、MCP 伺服器和指示可依工作區和 Agent 指派。
+- **原生同步**　預設開啟，會將受管理的項目寫入原生設定檔。支援預覽指派結果、檢查衝突、還原備份與關閉同步。
+- **瀏覽器與 Computer Use**　Agent 可檢查網頁、操作獲授權的桌面視窗。使用者可以隨時接手。
+- **生成式介面（GenUI）**　對話中的沙箱卡片支援互動式圖表、比較表和表單。
 
 ## 選擇你的起點
 
@@ -34,6 +37,6 @@ order: 1
 | 查閱 CLI 參數、結束代碼與 Pinned Agent Mode | [CLI 參考手冊與自動化契約](reference/cli.md) |
 | 檢視權限紅線與加密安全保證 | [安全、權限與隱私架構](reference/security-and-privacy.md) |
 
-## Open Core 與專案現況
+## 開放原始碼與自行部署
 
-Ramulus Core 已於 [GitHub（`ramulus-ai/ramulus`）](https://github.com/ramulus-ai/ramulus) 採用 **Apache License 2.0** 授權開源（跨平台原生驅動程式 `native/computer/` 基於 [`trycua/cua`](https://github.com/trycua/cua) 獨立 Fork 並維持 **MIT** 授權）。你可以隨時開啟免安裝 Web/H5 網頁工作台 [ramulus.app](https://ramulus.app)，或前往 [ramulus.dev](https://ramulus.dev/zh-TW/#waitlist) 加入候補名單，搶先體驗簽署版安裝檔與 **Ramulus Cloud**（託管多區域端到端加密 Relay、零設定行動推播、跨裝置端到端加密同步與雲端託管沙盒 Host）。
+Ramulus 整套系統的原始碼都公開在 [GitHub](https://github.com/ramulus-ai/ramulus)。Host、用戶端和中繼服務採用 Apache 2.0 授權，原生電腦操作驅動程式從 [Cua](https://github.com/trycua/cua) 分支而來，沿用 MIT 授權。你可以透過區域網路、Tailscale 或自架的端對端加密中繼服務連接多台電腦。

@@ -1135,21 +1135,17 @@ button.mob-title-btn:active {
   background: var(--surface);
   display: flex;
   flex-direction: column;
-  animation: mob-hub-in var(--motion-surface) var(--ease-standard);
-}
-:root:is([data-backdrop-active="true"], [data-native-translucency]) .mob-hub {
-  background: transparent;
-}
-
-@keyframes mob-hub-in {
-  from {
+  transition:
+    transform var(--motion-surface) var(--ease-standard),
+    opacity var(--motion-surface) var(--ease-standard);
+  /* A Hub already revealed by a swipe must not replay its entrance on release. */
+  @starting-style {
     opacity: 0.7;
     transform: translateX(-8px);
   }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+}
+:root:is([data-backdrop-active="true"], [data-native-translucency]) .mob-hub {
+  background: transparent;
 }
 
 .mob-hub-scroll {
@@ -4535,23 +4531,23 @@ button.mob-title-btn:active {
   --ios-input-min: calc(16px / min(1, var(--css-zoom, 1)));
 
   :is(
-      input:not(
-        [type="checkbox"],
-        [type="radio"],
-        [type="range"],
-        [type="color"],
-        [type="file"],
-        [type="button"],
-        [type="submit"],
-        [type="reset"]
-      ),
-      textarea,
-      select,
-      .composer-editor,
-      .cm-content,
-      .comp-ime-bridge,
-      [contenteditable="true"]
-    ) {
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"],
+      [type="file"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"]
+    ),
+    textarea,
+    select,
+    .composer-editor,
+    .cm-content,
+    .comp-ime-bridge,
+    [contenteditable="true"]
+  ) {
     font-size: max(var(--ios-input-min), 1em);
   }
 
@@ -4576,25 +4572,25 @@ button.mob-title-btn:active {
     font-size: var(--text-nav);
   }
   :is(
-      .input,
-      .input-wrap input,
-      .lib-search-input,
-      .pal-search-wrap input,
-      .ap-search input,
-      .op-search input,
-      .tpk-search input
-    ) {
+    .input,
+    .input-wrap input,
+    .lib-search-input,
+    .pal-search-wrap input,
+    .ap-search input,
+    .op-search input,
+    .tpk-search input
+  ) {
     font-size: max(var(--text-control), var(--ios-input-min));
   }
   :is(
-      .input,
-      .input-wrap input,
-      .lib-search-input,
-      .pal-search-wrap input,
-      .ap-search input,
-      .op-search input,
-      .tpk-search input
-    )::placeholder {
+    .input,
+    .input-wrap input,
+    .lib-search-input,
+    .pal-search-wrap input,
+    .ap-search input,
+    .op-search input,
+    .tpk-search input
+  )::placeholder {
     font-size: var(--text-control);
   }
   :is(.input.sm, .ccommit-input, .conv-findbar-input, .term-find > input, .wbb-omnibox-input)::placeholder {

@@ -38,6 +38,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { composerOf, useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
+import { deferredSurface } from "../ui/lazy-chunk.tsx";
 import { type MenuItem, useOverlays } from "../ui/overlays.tsx";
 import { useLongPress } from "../ui/use-long-press.ts";
 import { WizardToggleList, WizardToggleRow } from "../ui/Wizard.tsx";
@@ -46,6 +47,7 @@ import { Section, StaticRow } from "./common.tsx";
 import { AgentAssignments, AgentFilterButton, FilteredTarget, matchesAgent } from "./library/AgentAssignments.tsx";
 import { aggregateNativeInventory } from "./library/aggregate.ts";
 import { BulkReview, BulkSelection, SelectGroup } from "./library/BulkSelection.tsx";
+import { ByAgentView } from "./library/ByAgentView.tsx";
 import { useUnmanagedNativeSummary } from "./library/bring-in.ts";
 import { type AssignmentAction, groupedRows, portableLibraryItem, selectRange } from "./library/bulk.ts";
 import { CapabilityRoutingPage } from "./library/CapabilityRoutingPage.tsx";
@@ -98,6 +100,7 @@ import {
   useLibraryScope,
   useLibrarySection,
   useLibrarySettings,
+  useLibraryViewMode,
   useRawLibrarySectionId,
   useTargetExecutors,
 } from "./library/shared.tsx";
@@ -105,6 +108,8 @@ import { GroupTargets, useLibraryEntries, useLibraryOwner, useTargetCatalog } fr
 import { rawLibraryId, targetEligibility } from "./library/target-catalog.ts";
 import { hookEventLabel } from "./library-hooks.tsx";
 import { useActiveStrip } from "./use-active-strip.ts";
+
+const AuthorWithAgent = deferredSurface(() => import("./library/AuthorWithAgent.tsx"));
 
 function formatSectionCountTip(
   detail: LibrarySectionCountDetail | null | undefined,
@@ -762,7 +767,7 @@ const ResourcePage = memo(function ResourcePage({
   nativeStatus: NativeStatusSummary | null;
   onOpenNativeSync: (initialTab?: "sync" | "conflicts" | "inventory", options?: { includeBuiltins?: boolean }) => void;
   onRefreshNative: () => void;
-  onOpenMarket: (marketKind: "skills" | "mcp") => void;
+  onOpenMarket: (marketKind: "skills" | "mcp", query?: string) => void;
 }) {
   const t = useT();
   const api = useShell();
@@ -771,6 +776,7 @@ const ResourcePage = memo(function ResourcePage({
   const workspaces = useHostTree((state) => state.workspaces);
   const settings = useLibrarySettings();
   const scope = useLibraryScope();
+  const [viewMode, setViewMode] = useLibraryViewMode();
   const all = useLibraryEntries(scope.scopeWorkspaceId);
   const { owner, primary } = useLibraryOwner(scope.scopeWorkspaceId);
   const requestedAgent = useUi((state) => state.filter["library:agentFilter"] ?? "");
@@ -1196,6 +1202,60 @@ const ResourcePage = memo(function ResourcePage({
     }
     return byKind;
   }, [all, kind, settings.activeInstructionSetId]);
+
+  const revealId = useUi((s) => s.filter["library:revealEntry"]);
+  useLayoutEffect(() => {
+    if (!revealId || (kind !== "skill" && kind !== "mcp") || currentSection !== (kind === "skill" ? "skills" : "mcp"))
+      return;
+    const entry = items.find((item) => item.id === revealId || rawLibraryId(item.id) === revealId);
+    api.ui.getState().set((state) => {
+      const filter = { ...state.filter };
+      delete filter["library:revealEntry"];
+      return { filter };
+    });
+    if (!entry) {
+      api.overlays.toast(t("library.reader.unavailable"), { kind: "info" });
+      return;
+    }
+
+    clearSearch();
+    setMode(false);
+    if (focused && !matchesAgent(entry, focused, scope.scopeWorkspaceId, settings.nativeSync.sharedAgentsSkillsDir))
+      setIncludeOthers(true);
+    if (entry.disabled || entry.offHere) setTurnedOffExpanded(true);
+    const group = entry.group;
+    if (group)
+      setCollapsedGroups((previous) => {
+        const next = new Set(previous);
+        next.delete(group);
+        return next;
+      });
+
+    // Wait for the row to be revealed and the panel's saved scroll position to be restored.
+    requestAnimationFrame(() => {
+      const row = Array.from(pageRef.current?.querySelectorAll<HTMLElement>("[data-library-entry]") ?? []).find(
+        (el) => el.dataset.libraryEntry === entry.id,
+      );
+      if (!row || row.closest("[inert]")) return;
+      const button = row.querySelector<HTMLButtonElement>(".library-entry");
+      if (!button) return;
+      row.scrollIntoView({ block: "center" });
+      button.focus({ preventScroll: true });
+      row.dataset.marketReveal = "";
+      button.addEventListener("blur", () => delete row.dataset.marketReveal, { once: true });
+    });
+  }, [
+    revealId,
+    currentSection,
+    kind,
+    items,
+    api,
+    t,
+    focused,
+    scope.scopeWorkspaceId,
+    settings.nativeSync.sharedAgentsSkillsDir,
+    clearSearch,
+  ]);
 
   const search = query.trim().toLowerCase();
   const turnedOffOpen = (selectMode && onlySelected) || (search ? turnedOffMatchesOpen : turnedOffExpanded);
@@ -1777,6 +1837,7 @@ const ResourcePage = memo(function ResourcePage({
   };
 
   const isGalleryKind = kind === "suite" || kind === "profile";
+  const byAgent = viewMode === "agent" && !isGalleryKind && !selectMode;
   const headerPrimaryCount = focused
     ? shown.length
     : isGalleryKind
@@ -1870,6 +1931,22 @@ const ResourcePage = memo(function ResourcePage({
                 <span>{t("library.section.market")}</span>
               </button>
             ) : null}
+            {kind === "skill" || kind === "profile" || kind === "suite" ? (
+              <button
+                type="button"
+                className="btn sm lib-author-trigger"
+                aria-haspopup="dialog"
+                onClick={() =>
+                  overlays.dialog((close) => <AuthorWithAgent kind={kind} close={close} />, {
+                    title: t("library.author.create"),
+                    cls: "wiz",
+                  })
+                }
+              >
+                <Icon name="sparkles" cls="xs" />
+                {t("library.author.create")}
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn primary lib-add-item"
@@ -1911,7 +1988,7 @@ const ResourcePage = memo(function ResourcePage({
         onToggleSearchAll={() => setSearchAll((v) => !v)}
         showScope={supportsAssignment}
         agentControls={
-          supportsAssignment ? (
+          !byAgent && supportsAssignment ? (
             <>
               <AgentFilterButton
                 catalog={targetCatalog}
@@ -1951,7 +2028,10 @@ const ResourcePage = memo(function ResourcePage({
           ) : null
         }
         nativeStatus={nativeStatus}
-        unmanagedCount={kind === "suite" || focused || !scope.isGlobal ? 0 : unmanagedSummary.totalActionable}
+        showViewSwitch={supportsAssignment && !isGalleryKind && !selectMode}
+        unmanagedCount={
+          !byAgent && kind !== "suite" && !focused && scope.isGlobal ? unmanagedSummary.totalActionable : 0
+        }
         onOpenBringIn={kind === "suite" ? undefined : () => onOpenNativeSync("inventory")}
         onOpenNativeSync={supportsAssignment ? () => onOpenNativeSync("sync") : undefined}
         onOpenBackups={kind === "suite" ? undefined : () => onOpenNativeSync("conflicts")}
@@ -1959,7 +2039,7 @@ const ResourcePage = memo(function ResourcePage({
         onImportBundle={() => bundleInputRef.current?.click()}
         selectMode={selectMode}
         onToggleSelectMode={
-          shown.length > 0 || selectMode
+          !byAgent && (shown.length > 0 || selectMode)
             ? () => {
                 setSelectMode(!selectMode);
                 resetSelection(new Set());
@@ -1969,7 +2049,7 @@ const ResourcePage = memo(function ResourcePage({
         extraMenuItems={extraMenuItems}
       />
 
-      {focused ? (
+      {focused && !byAgent ? (
         <div className="lib-ac-context">
           <button
             type="button"
@@ -2159,7 +2239,15 @@ const ResourcePage = memo(function ResourcePage({
           }}
         />
       ) : null}
-      {gallery && kind === "suite" ? (
+      {byAgent ? (
+        <ByAgentView
+          nativeStatus={nativeStatus}
+          query={query}
+          onEditEntry={(entry) => openEditor(entry)}
+          onSwitchToItems={() => setViewMode("item")}
+          onChanged={onRefreshNative}
+        />
+      ) : gallery && kind === "suite" ? (
         <>
           <LibraryError mutation={mutation} />
           <SuiteGallery
@@ -2198,6 +2286,7 @@ const ResourcePage = memo(function ResourcePage({
           {!selectMode ? discovery : null}
           {!selectMode && !search ? (
             <ProjectSyncSection
+              globalContext={scope.isGlobal}
               filterKind="profile"
               focusWorkspaceId={scope.scopeWorkspaceId}
               onChanged={onRefreshNative}
@@ -2215,10 +2304,6 @@ const ResourcePage = memo(function ResourcePage({
           ) : null}
 
           <LibraryError mutation={mutation} />
-
-          {kind === "skill" && !focused && !selectMode ? (
-            <BuiltinSkillsSection catalog={builtinCatalog} onOpenNativeSync={onOpenNativeSync} />
-          ) : null}
 
           {checks.round ? (
             <CheckSummary
@@ -2432,10 +2517,15 @@ const ResourcePage = memo(function ResourcePage({
             </section>
           ) : null}
 
+          {kind === "skill" && !focused && !selectMode ? (
+            <BuiltinSkillsSection catalog={builtinCatalog} onOpenNativeSync={onOpenNativeSync} />
+          ) : null}
+
           {!search &&
           !selectMode &&
           (kind === "skill" || kind === "mcp" || kind === "hook" || kind === "instruction" || kind === "profile") ? (
             <ProjectSyncSection
+              globalContext={scope.isGlobal}
               focusWorkspaceId={scope.scopeWorkspaceId}
               filterKind={kind}
               agentId={focused?.id}
@@ -2447,6 +2537,8 @@ const ResourcePage = memo(function ResourcePage({
 
           {!search && !selectMode && (kind === "mcp" || kind === "skill") ? (
             <CategoryDiscovery
+              key={JSON.stringify([scope.scopeWorkspaceId, requestedAgent])}
+              onOpenMarket={onOpenMarket}
               kind={kind === "mcp" ? "mcp" : "skills"}
               nativeStatus={nativeStatus}
               onAfterInstall={onRefreshNative}
@@ -2687,8 +2779,11 @@ export function LibraryPage() {
     [overlays, refreshNativeStatus, t],
   );
 
+  // A search may contain pasted configuration. Only the destination and kind belong in persisted filters.
+  const [marketSearch, setMarketSearch] = useState<string | null>(null);
   const openMarket = useCallback(
-    (marketKind: "skills" | "mcp") => {
+    (marketKind: "skills" | "mcp", query?: string) => {
+      setMarketSearch(query ?? null);
       api.ui.getState().set((s) => ({
         filter: { ...s.filter, "library:sec": "market", "library:marketKind": marketKind },
       }));
@@ -2748,6 +2843,13 @@ export function LibraryPage() {
     scrollContainerRef.current = node?.closest<HTMLElement>(".pane-body") ?? null;
   }, []);
 
+  useLayoutEffect(() => {
+    if (marketSearch === null) return;
+    // Override the kept-alive panel's saved scroll position on an explicit Discover handoff.
+    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+    setMarketSearch(null);
+  }, [marketSearch]);
+
   const targetExecutors = useTargetExecutors(nativeSummary.full);
 
   const libraryOrder = useMemo(() => {
@@ -2801,7 +2903,13 @@ export function LibraryPage() {
               return <CompanionDirectoryPage />;
             }
             if (key === "market") {
-              return <MarketView nativeStatus={nativeSummary} onAfterInstall={refreshNativeStatus} />;
+              return (
+                <MarketView
+                  searchRequest={marketSearch}
+                  nativeStatus={nativeSummary}
+                  onAfterInstall={refreshNativeStatus}
+                />
+              );
             }
             if (key === "routing") {
               return (
@@ -2870,6 +2978,7 @@ export function LibraryPage() {
       instructionsSwitch,
       lead,
       libraryOrder,
+      marketSearch,
       nativeSummary,
       openMarket,
       openNativeSync,

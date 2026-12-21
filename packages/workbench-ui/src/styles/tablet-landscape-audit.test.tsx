@@ -369,7 +369,7 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     // 3. Settings header spacer must not steal flex: 1 from Settings breadcrumb, and medium-dock narrows sidebar
     const setSpacerBlock = /\.set-hd-spacer\s*\{[^}]*\}/.exec(settingsCss)?.[0] ?? "";
     expect(setSpacerBlock).not.toContain("flex: 1;");
-    expect(settingsCss).toContain('.app[data-tier="medium-dock"] .set-veil');
+    expect(shellCss).toMatch(/\.app\[data-tier="medium-dock"\]\s*\{[^}]*--setnav:\s*228px;/);
     expect(settingsCss).not.toContain("var(--sab) + var(--kb-inset");
 
     // 4. ModelPicker & PermPicker must stay flex-column scroll containers (never hard-clipping bottom controls)

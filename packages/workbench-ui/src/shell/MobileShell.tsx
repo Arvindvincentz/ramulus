@@ -132,7 +132,7 @@ import { keyboardVisible, useKeyboardValue } from "./keyboard.ts";
 import { SubagentList } from "./SubagentList.tsx";
 import { parseTabKeyMention, useTouchDragLongPress } from "./touch-drag.ts";
 import type { DestDef, TabsDef } from "./types.ts";
-import { useWebUpdateAttention } from "./UpdateNotice.tsx";
+import { useUpdateAttention } from "./UpdateNotice.tsx";
 import { useFullscreenAction } from "./window-actions.ts";
 
 const MORE_DESTS: { id: DestId; desc: MessageKey }[] = [
@@ -1136,7 +1136,7 @@ const MobileDetailTopBar = memo(function MobileDetailTopBar({
   const api = useShell();
   const t = useT();
   const mobileReturnTab = useUi((s) => s.mobileReturnTab);
-  const updateAttention = useWebUpdateAttention();
+  const updateAttention = useUpdateAttention();
   const otherAttention = useHostTree((s) =>
     s.agents.some((a) => !a.archived && a.attention !== null && (!activeKey || activeKey !== agentKey(a.id))),
   );
@@ -1921,14 +1921,12 @@ const MobileQuickApprovalBar = memo(function MobileQuickApprovalBar({
 }) {
   const api = useShell();
   const t = useT();
-  const tree = useHostTree();
-  const conv = useConversation(agentId);
+  const hasSnapshotPreviewSupport = useHostTree((s) => s.pendingPreviews !== undefined);
+  const preview = useHostTree((s) => s.pendingPreviews?.[agentId]);
+  const conv = useConversation(hasSnapshotPreviewSupport ? null : agentId);
   const queuedAnswers = useOutboxAnswersForAgent(agentId);
   const [busyOptId, setBusyOptId] = useState<string | null>(null);
   const requestedRef = useRef(false);
-
-  const preview = tree.pendingPreviews?.[agentId];
-  const hasSnapshotPreviewSupport = tree.pendingPreviews !== undefined;
 
   useEffect(() => {
     // Only fall back to fetching the conversation when talking to a legacy Host that omitted `pendingPreviews`.
@@ -2090,15 +2088,13 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
 }) {
   const api = useShell();
   const t = useT();
-  const tree = useHostTree();
-  const conv = useConversation(agentId);
+  const hasSnapshotPreviewSupport = useHostTree((s) => s.pendingPreviews !== undefined);
+  const preview = useHostTree((s) => s.pendingPreviews?.[agentId]);
+  const conv = useConversation(hasSnapshotPreviewSupport ? null : agentId);
   const queuedAnswers = useOutboxAnswersForAgent(agentId);
   const [busyChoice, setBusyChoice] = useState<{ label: string | null } | null>(null);
   const connected = useOnlineStatus() && wsConn === "live";
   const requestedRef = useRef(false);
-
-  const preview = tree.pendingPreviews?.[agentId];
-  const hasSnapshotPreviewSupport = tree.pendingPreviews !== undefined;
 
   useEffect(() => {
     if (preview || conv || hasSnapshotPreviewSupport || wsConn !== "live" || requestedRef.current) return;
@@ -3431,7 +3427,7 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
   const moreCloudAcct = useCloudAccountState();
   const moreCloudUser = activeCloudUser(moreCloudAcct);
   const moreCloudDisabled = Boolean(moreCloudAcct.hostStatus && !moreCloudAcct.hostStatus.enabled);
-  const updateAttention = useWebUpdateAttention();
+  const updateAttention = useUpdateAttention();
 
   const activeBackdropMeta = AMBIENT_BACKDROP_META.find((m) => m.id === prefs.backdrop) ?? AMBIENT_BACKDROP_META[0];
   const settingsSummary = [t("set.agents"), t("set.providers"), t("set.voice"), t("set.notifications")].join(" · ");
@@ -3959,7 +3955,7 @@ function MobileNavActions({ selectedTab }: { selectedTab: MobileTabId }) {
   const companionSummary = useCompanionSummary(null);
   const agents = useStableAgents();
   const workspaces = useHostTree((s) => s.workspaces);
-  const updateAttention = useWebUpdateAttention();
+  const updateAttention = useUpdateAttention();
   const moreHasAttention = useHostTree((s) =>
     s.runs.some((r) => r.status === "held" || (r.status === "unknown" && r.releasedAt === null)),
   );
