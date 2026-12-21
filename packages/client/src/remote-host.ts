@@ -784,6 +784,10 @@ async function selectRoute<T>(
   signal?: AbortSignal | null,
   onCellular = false,
   preferredRouteKey: string | null = null,
+  options?: {
+    score?: (route: HostRoute, result: T) => number | null | undefined;
+    sameRankRelayGraceMs?: number;
+  },
 ): Promise<{ route: HostRoute; result: T }> {
   signal?.throwIfAborted();
   if (candidates.length === 0) throw new Error("Unable to reach any authorized route for this Host");
@@ -819,7 +823,7 @@ async function selectRoute<T>(
     const states: ("scheduled" | "running" | "failed" | "succeeded")[] = candidates.map(() => "scheduled");
     const controllers: (AbortController | null)[] = candidates.map(() => null);
     const timers: (ReturnType<typeof setTimeout> | null)[] = candidates.map(() => null);
-    let best: { index: number; route: HostRoute; result: T } | null = null;
+    let best: { index: number; route: HostRoute; result: T; score: number | null } | null = null;
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
     let lastCause: unknown;
     let settled = false;
@@ -870,17 +874,32 @@ async function selectRoute<T>(
       return false;
     };
 
+    const hasSameRankRelayPending = ({ index, route }: { index: number; route: HostRoute }): boolean => {
+      if (!options?.sameRankRelayGraceMs || route.kind !== "relay") return false;
+      const rank = effectiveRank(route);
+      return candidates.some(
+        (candidate, candidateIndex) =>
+          candidateIndex !== index &&
+          candidate.kind === "relay" &&
+          effectiveRank(candidate) === rank &&
+          (states[candidateIndex] === "scheduled" || states[candidateIndex] === "running"),
+      );
+    };
+
     const maybeSettleBest = () => {
       if (!best || settled) return;
-      if (!hasHigherPending(best)) {
+      if (!hasHigherPending(best) && !hasSameRankRelayPending(best)) {
         finishResolve(best);
         return;
       }
       if (graceTimer === null) {
-        graceTimer = setTimeout(() => {
-          graceTimer = null;
-          if (best) finishResolve(best);
-        }, ROUTE_GRACE_MS);
+        graceTimer = setTimeout(
+          () => {
+            graceTimer = null;
+            if (best) finishResolve(best);
+          },
+          hasHigherPending(best) ? ROUTE_GRACE_MS : (options?.sameRankRelayGraceMs ?? ROUTE_GRACE_MS),
+        );
       }
     };
 
@@ -920,8 +939,15 @@ async function selectRoute<T>(
           (result) => {
             if (settled) return;
             states[i] = "succeeded";
-            if (!best || effectiveRank(route) < effectiveRank(best.route)) {
-              best = { index: i, route, result };
+            const score = options?.score?.(route, result);
+            const rank = effectiveRank(route);
+            const bestRank = best ? effectiveRank(best.route) : Infinity;
+            if (
+              !best ||
+              rank < bestRank ||
+              (rank === bestRank && score != null && (best.score == null || score < best.score))
+            ) {
+              best = { index: i, route, result, score: score ?? null };
             }
             maybeSettleBest();
           },
@@ -1633,7 +1659,10 @@ export function createRemoteHostConnection(
       return leftRtt - rightRtt;
     });
     let relayIndex = 0;
-    return routes.map((route) => (route.kind === "relay" ? sortedRelays[relayIndex++]! : route));
+    return routes.map((route) => {
+      if (route.kind !== "relay") return route;
+      return sortedRelays[relayIndex++] ?? route;
+    });
   };
   let observationsSnapshot: RouteObservation[] = [];
   const listeners = new Set<(handoff: boolean) => void>();
@@ -2547,6 +2576,10 @@ export function createRemoteHostConnection(
         probe,
         onCellular,
         hintedRoute ? rememberedKey : null,
+        {
+          sameRankRelayGraceMs: ROUTE_GRACE_MS,
+          score: (route) => routeObservations.get(routeKey(route))?.rttMs ?? null,
+        },
       )
         .then(({ route, result: proof }) => {
           probe.throwIfAborted();

@@ -1274,6 +1274,30 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
     expect(conn.path()).toBe("tailscale");
   });
 
+  it("selects the faster same-rank Relay edge during the initial probe grace window", async () => {
+    const slowRelay = { ...ROUTES[2], origin: "wss://relay-slow.example.invalid" };
+    const fastRelay = { ...ROUTES[2], origin: "wss://relay-fast.example.invalid" };
+    const { binding, signProof } = await makeKeyAndBinding([slowRelay, fastRelay]);
+    const identityOrigins: string[] = [];
+    const dataOrigins: string[] = [];
+    const conn = createRemoteHostConnection(binding, (route) => async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/host/identity") {
+        identityOrigins.push(route.origin);
+        await new Promise((resolve) => setTimeout(resolve, route.origin === slowRelay.origin ? 50 : 10));
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+      }
+      dataOrigins.push(route.origin);
+      return Response.json([]);
+    });
+    cleanup.push(() => conn.stop());
+
+    await conn.client.listFiles("w1", "");
+
+    expect(identityOrigins).toEqual(expect.arrayContaining([slowRelay.origin, fastRelay.origin]));
+    expect(dataOrigins).toEqual([fastRelay.origin]);
+  });
+
   it.each(["confirm", "failed", "network", "hidden", "locked", "writing"] as const)(
     "bounds the automatic second direct proof on Relay (%s)",
     async (scenario) => {
