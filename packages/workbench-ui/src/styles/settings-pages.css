@@ -193,7 +193,7 @@
   margin-top: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-nav);
-  background: var(--code-fill, var(--code-surface));
+  background: var(--code-fill);
   font-size: var(--text-caption);
 }
 .cli-box code {
@@ -209,7 +209,7 @@
   margin-top: 8px;
   padding: 4px 4px 4px 12px;
   border-radius: var(--radius-nav);
-  background: var(--code-fill, var(--code-surface));
+  background: var(--code-fill);
 }
 .cmd-line code {
   flex: 1;
@@ -322,7 +322,7 @@
 .tools code {
   padding: 2px 6px;
   border-radius: 5px;
-  background: var(--code-fill, var(--code-surface));
+  background: var(--code-fill);
   font-size: var(--text-caption);
   color: var(--text);
 }
@@ -2102,7 +2102,7 @@
   font-size: var(--text-caption);
   padding: 1px 6px;
   border-radius: var(--radius-mark);
-  background: var(--code-fill, var(--code-surface));
+  background: var(--code-fill);
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -2412,7 +2412,7 @@
   padding: 13px 15px;
   border-radius: var(--radius-nav);
   border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
-  background: color-mix(in oklab, var(--text) 3%, var(--surface));
+  background: color-mix(in oklab, var(--text) 3%, var(--stage-panel));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2420,15 +2420,15 @@
 .sys-cli-banner[data-tone="ready"],
 .sys-cli-banner[data-tone="ok"] {
   border-color: color-mix(in oklab, var(--status-accepted) 22%, var(--border));
-  background: color-mix(in oklab, var(--status-accepted) 7%, var(--surface));
+  background: color-mix(in oklab, var(--status-accepted) 7%, var(--stage-panel));
 }
 .sys-cli-banner[data-tone="att"] {
   border-color: color-mix(in oklab, var(--status-attention) 26%, var(--border));
-  background: color-mix(in oklab, var(--status-attention) 8%, var(--surface));
+  background: color-mix(in oklab, var(--status-attention) 8%, var(--stage-panel));
 }
 .sys-cli-banner[data-tone="err"] {
   border-color: color-mix(in oklab, var(--status-error) 26%, var(--border));
-  background: color-mix(in oklab, var(--status-error) 7%, var(--surface));
+  background: color-mix(in oklab, var(--status-error) 7%, var(--stage-panel));
 }
 .sys-cli-banner-top {
   display: flex;
@@ -2482,7 +2482,7 @@
 }
 .sys-cli-banner-cmd .cmd-line {
   margin-top: 0;
-  background: color-mix(in oklab, var(--surface) 78%, var(--code-fill, var(--code-surface)));
+  background: var(--stage-inset);
   border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
 }
 .sys-cli-banner-fb {
@@ -5893,7 +5893,7 @@
   display: block;
   padding: 7px 12px;
   border-radius: var(--radius-nav);
-  background: var(--code-fill, var(--code-surface));
+  background: var(--code-fill);
   font-size: var(--text-caption);
   color: var(--text);
 }

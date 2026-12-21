@@ -151,6 +151,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(solid.tokens["--stage-tl"]).toBe("0");
       expect(solid.tokens["--glass-bnav"]).toBe("var(--raised)");
       expect(solid.tokens["--code-fill"]).toBe("var(--code-surface)");
+      expect(solid.tokens["--stage-inset"]).toBe("var(--inset)");
       expect(solid.tokens["--control-fill"]).toBe("var(--raised)");
       delete root.dataset.nativeReducedTransparency;
       await waitFor(() =>
@@ -207,10 +208,12 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const stageOnly = readRamulusVisualSnapshot();
       expect(stageOnly.tokens["--control-fill"]).toBe("var(--raised)");
       expect(stageOnly.tokens["--code-fill"]).toContain("--stage-tl-curve");
+      expect(stageOnly.tokens["--stage-inset"]).toContain("--stage-tl-curve");
       delete root.dataset.glass;
       root.dataset.stageGlass = "off";
       const chromeOnly = readRamulusVisualSnapshot();
       expect(chromeOnly.tokens["--code-fill"]).toBe("var(--code-surface)");
+      expect(chromeOnly.tokens["--stage-inset"]).toBe("var(--inset)");
       expect(chromeOnly.tokens["--control-fill"]).toContain("--glass-surface-curve");
     } finally {
       delete root.dataset.glass;
@@ -239,6 +242,8 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(doc).toContain("--glass-lens-bg:");
     expect(doc).toContain("--stage-rim:");
     expect(doc).toContain("--stage-card:");
+    expect(doc).toContain("--stage-inset:");
+    expect(doc).toMatch(/:where\(\.rm-card\)\s*\{[^}]*--rm-block-fill:var\(--stage-inset/);
     expect(doc).toContain("--control-fill:");
     expect(doc).toContain("--code-fill:");
     expect(doc).toMatch(/\.rm-code-card,\.rm-diff-card\s*\{[^}]*background:var\(--rm-code-fill\)/);

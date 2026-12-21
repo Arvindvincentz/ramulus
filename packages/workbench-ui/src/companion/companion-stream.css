@@ -1183,7 +1183,7 @@
   padding: 0.06em 0.52em;
   border-radius: var(--radius-pill);
   color: var(--companion-user-ink);
-  background: color-mix(in oklab, var(--raised) 64%, var(--companion-user-bg));
+  background: color-mix(in oklab, var(--glass-composer) 64%, var(--companion-user-bg));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--companion-user-border) 82%, transparent);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -1219,7 +1219,7 @@
 
 .companion-msg-user-bubble .inline-material {
   color: var(--companion-user-ink);
-  background: color-mix(in oklab, var(--raised) 62%, var(--companion-user-bg));
+  background: color-mix(in oklab, var(--glass-composer) 62%, var(--companion-user-bg));
   border-color: color-mix(in oklab, var(--companion-user-border) 72%, transparent);
 }
 
@@ -1227,7 +1227,7 @@
 .companion-msg-user-bubble .prose-u .rich-card,
 .companion-msg-user-bubble .prose-u .md-alert {
   color: var(--text);
-  background: var(--surface);
+  background: var(--stage-panel);
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
 }
 
@@ -1314,7 +1314,7 @@
 }
 
 .companion-msg-bubble[data-intent="alert"][data-urgency="urgent"] {
-  background: color-mix(in oklab, var(--status-error) 7%, var(--raised));
+  background: color-mix(in oklab, var(--status-error) 7%, var(--stage-card));
   border-color: color-mix(in oklab, var(--status-error) 34%, transparent);
   box-shadow: var(--elevation-raised);
 }
@@ -2454,7 +2454,7 @@
   padding: 8px 10px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--hairline);
-  background: var(--code-fill, var(--code-surface));
+  background: var(--code-fill);
   font-size: var(--text-micro);
   line-height: 1.5;
   white-space: pre-wrap;

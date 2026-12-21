@@ -83,7 +83,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--hairline);
-  background: var(--code-fill, var(--code-surface));
+  background: var(--code-fill);
   font: var(--text-caption) / 1.55 var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
