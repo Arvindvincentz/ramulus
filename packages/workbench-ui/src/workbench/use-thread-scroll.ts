@@ -5,7 +5,6 @@
 import type { Turn } from "@ramulus/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ShellContext, useTabHidden } from "../shell/context.ts";
-import { getKeyboardState } from "../shell/keyboard.ts";
 import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { isSystemShortcut, isTabSwitchShortcut } from "../state/shortcuts.ts";
 import { canNestedScrollConsumeY, observeThreadTouch } from "./thread-touch.ts";
@@ -924,8 +923,10 @@ export function useThreadScroll({
       if (tabHiddenRef.current || !readyRef.current) return;
       const ch = scrollEl.clientHeight;
       if (ch <= 0) return;
-      const resized = lastClientWidthRef.current !== scrollEl.clientWidth || ch !== lastClientHeightRef.current;
-      lastClientWidthRef.current = scrollEl.clientWidth;
+      const prevWidth = lastClientWidthRef.current;
+      const width = scrollEl.clientWidth;
+      const resized = prevWidth !== width || ch !== lastClientHeightRef.current;
+      lastClientWidthRef.current = width;
       hadPositiveViewportRef.current = true;
       const preview = previewRef.current;
       const box = preview && entries?.find((entry) => entry.target === colEl)?.borderBoxSize?.[0];
@@ -1024,10 +1025,10 @@ export function useThreadScroll({
           chaseRafRef.current === null &&
           delta > 0 &&
           delta <= Math.max(computeStreamAnchorPx(ch), Math.ceil(preview?.space ?? 0));
-        const kbWriteAt = Number(scrollEl.dataset.kbScrollWriteAt || 0);
-        const keyboardResize =
-          prevCh > 0 && ch !== prevCh && (getKeyboardState().phase !== "closed" || Date.now() - kbWriteAt <= 160);
-        chaseToBottom(settlingInitial || incrementalAnchor || keyboardResize, false, sh, ch);
+        // Rewrapping existing messages during a split can move the tail by
+        // several screens. Keep it pinned before paint, even mid-glide.
+        const reflow = (prevWidth > 0 && width !== prevWidth) || (prevCh > 0 && ch !== prevCh);
+        chaseToBottom(reflow || settlingInitial || incrementalAnchor, false, sh, ch);
         syncJumpVisibility(scrollEl);
       } else {
         const bookmark = liveBookmarkRef.current;

@@ -754,6 +754,28 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     return { column, scroller, metrics, resize, view, rerender, controller: () => ctrl };
   }
 
+  it("keeps the latest reply in view through a split reflow and leaves a detached reader alone", () => {
+    vi.useFakeTimers();
+    const { metrics, resize, scroller, controller } = renderPreviewThread();
+    vi.advanceTimersByTime(1000);
+    // Rewrapping existing messages adds several screens without a single new message.
+    metrics.set({ clientWidth: 390, scrollHeight: 3680 });
+    resize(3680);
+    expect(metrics.getTop()).toBe(3240);
+    expect(controller().pinned).toBe(true);
+    metrics.set({ clientHeight: 260 });
+    resize(3680);
+    expect(metrics.getTop()).toBe(3420);
+
+    fireEvent.wheel(scroller, { deltaY: -100 });
+    metrics.set({ scrollTop: 2800 });
+    fireEvent.scroll(scroller);
+    metrics.set({ clientWidth: 320, scrollHeight: 4300 });
+    resize(4300);
+    expect(metrics.getTop()).toBe(2800);
+    expect(controller().pinned).toBe(false);
+  });
+
   it("lets a closing tool group absorb a new reply without bouncing a pinned conversation", () => {
     const { column, metrics, resize, controller } = renderPreviewThread();
     const track = document.createElement("div");
@@ -1761,7 +1783,14 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
         </ShellContext.Provider>
       </I18nProvider>
     );
+    const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
     const { rerender } = render(view(10), { container: scroller });
+    // A split can mount a whole window of rows during one commit. Let the
+    // observer measure them together after the pane has its final width.
+    expect(rects.mock.contexts.some((el) => el instanceof HTMLElement && el.classList.contains("thread-vrow"))).toBe(
+      false,
+    );
+    rects.mockRestore();
     scroller.scrollTop = 200;
     fireEvent.scroll(scroller);
 

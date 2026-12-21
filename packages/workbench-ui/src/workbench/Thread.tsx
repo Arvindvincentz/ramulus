@@ -4732,6 +4732,10 @@ const VirtualizedThreadUnits = forwardRef<
           const key = instance.options.getItemKey(idx);
           const cached = instance.itemSizeCache.get(key);
           if (cached !== undefined) return cached;
+          // During a split, React attaches each row between Markdown DOM
+          // writes. Wait for the observer's batch at the final pane width
+          // instead of forcing a full layout for every row in the commit.
+          if (typeof ResizeObserver !== "undefined") return instance.options.estimateSize(idx);
         }
         const rectH = el.getBoundingClientRect().height / zoom;
         rawHeight = rectH > 0 ? rectH : (el as HTMLElement).offsetHeight;
