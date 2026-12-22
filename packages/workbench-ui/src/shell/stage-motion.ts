@@ -150,7 +150,9 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 function hasEmbeddedSurface(paneEl: HTMLElement): boolean {
-  return Boolean(paneEl.querySelector("webview, iframe, .wbb-webview, .wbb-dt-webview"));
+  return Boolean(
+    paneEl.querySelector('webview, iframe, .wbb-webview, .wbb-dt-webview, .pane-body[data-key^="browser:"]'),
+  );
 }
 
 /**

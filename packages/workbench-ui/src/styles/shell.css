@@ -2802,6 +2802,7 @@ img.wm {
 }
 .grp-panes {
   position: relative;
+  anchor-scope: all;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -3526,6 +3527,14 @@ img.wm {
   display: flex;
   flex-direction: column;
   overflow: clip;
+}
+.pane-body.native-browser-body {
+  position: absolute;
+  top: anchor(top);
+  left: anchor(left);
+  width: anchor-size(width);
+  height: anchor-size(height);
+  border-radius: 0 0 calc(var(--radius-menu) - 1px) calc(var(--radius-menu) - 1px);
 }
 /* Keep-alive tab panels preserve Blink layout & computed-style caches via
    content-visibility: hidden instead of display: none teardown on tab switch. */

@@ -25,6 +25,7 @@ import {
 } from "./audio-wav.ts";
 import { type IncrementalDictation, startIncrementalDictation } from "./incremental-dictation.ts";
 import { startLiveDictation } from "./live-dictation.ts";
+import { useStreamHidden } from "./use-now.ts";
 import { stopSpeechIfActive } from "./voice-player.ts";
 import {
   invalidateCachedVoiceStatus,
@@ -582,8 +583,9 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   }, [meter]);
 
   // Pre-warm Host voice status so clicking Mic starts synchronously inside user activation (critical for Safari/iOS/remote).
+  const hidden = useStreamHidden(prewarm && !disabled && !streaming);
   useEffect(() => {
-    if (!prewarm || disabled) return;
+    if (!prewarm || disabled || hidden) return;
     const scope = { hostStore, workspaceId, hostId, hostKey };
     if (!streaming || !computerSessionId) {
       prewarmVoiceHosts(scope);
@@ -605,7 +607,18 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     return () => {
       retired = true;
     };
-  }, [disabled, hostId, hostKey, hostStore, prewarm, workspaceId, streaming, computerSessionId, api.platform.kind]);
+  }, [
+    disabled,
+    hidden,
+    hostId,
+    hostKey,
+    hostStore,
+    prewarm,
+    workspaceId,
+    streaming,
+    computerSessionId,
+    api.platform.kind,
+  ]);
 
   // Clean up on unmount.
   useEffect(() => {

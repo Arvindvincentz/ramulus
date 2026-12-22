@@ -5215,7 +5215,7 @@ export function updateThreadFootState(entries: readonly Entry[], previous: Threa
 /** Renders entries, stacking adjacent think/tools rows as one connected activity timeline. */
 function VoiceConfigPrimer({ hasProse }: { hasProse: boolean }) {
   const { host } = useShell();
-  const hidden = useTabHidden();
+  const hidden = useStreamHidden(hasProse);
   useEffect(() => {
     if (!hidden && hasProse) void primeVoiceConfig(host?.client);
   }, [hasProse, hidden, host?.client]);

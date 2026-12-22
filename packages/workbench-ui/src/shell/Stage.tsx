@@ -83,13 +83,9 @@ import {
 } from "./touch-drag.ts";
 import type { DestDef } from "./types.ts";
 
-const LazyRemoteStartSurface = deferredSurface(() =>
+export const LazyRemoteStartSurface = deferredSurface(() =>
   import("../host/RemoteStartSurface.tsx").then((m) => ({ default: m.RemoteStartSurface })),
 );
-
-export function preloadRemoteStartSurface(): Promise<unknown> {
-  return LazyRemoteStartSurface.preload();
-}
 
 type Hint = {
   pane: string;
@@ -483,7 +479,7 @@ function resolveFlatPaneSlots(
 
   // Priority 2: when a mounted browser tab moves across panes (drag-to-split, move, or merge)
   // and its source pane did not retain another mounted browser tab, let the destination pane
-  // inherit the source pane's DOM slot so the live `<webview>` never moves in the DOM.
+  // inherit the source pane's DOM slot. Native guests have their own stationary layer.
   const prioritizedEdges = [...movedBrowserEdges].sort((a, b) => Number(b.isActive) - Number(a.isActive));
   for (const edge of prioritizedEdges) {
     if (!currentPaneIds.has(edge.toPaneId) || paneToSlot.has(edge.toPaneId)) continue;
@@ -802,7 +798,7 @@ export const Stage = memo(function Stage({
         target.closest('[inert], [data-act="merge-panes"], [data-act="mob-close-split"]')
       )
         return;
-      const pane = target.closest<HTMLElement>(".pane[data-pane]");
+      const pane = target.closest<HTMLElement>("[data-pane]");
       const id = pane?.dataset.pane;
       if (!id || pane.dataset.mobileFolded || !root.contains(pane)) return;
       const state = api.ui.getState();
@@ -1191,9 +1187,8 @@ export const Stage = memo(function Stage({
   const Render = tabsDef?.Render;
 
   // Stage-level persistent tab host pool:
-  // Reconciles mounted tabs across all panes so dragging a Browser (`<webview>`), Terminal (`xterm`),
-  // Computer (`WebCodecs`), or File/Conversation tab into a split or another pane moves its live DOM
-  // via `moveBefore` without unmounting React state or destroying/reloading the underlying session.
+  // Match portals across panes before attaching their hosts. Native browser hosts stay
+  // in the flat layer because even a state-preserving DOM move recreates an Electron guest.
   const desiredTabs: Array<{
     paneId: string;
     tabKey: string;
@@ -1377,6 +1372,8 @@ export const Stage = memo(function Stage({
   const paneHostLists = new Map<string, HTMLDivElement[]>();
   const paneHostSigs = new Map<string, string[]>();
   const activeEntries: ActiveTabRenderEntry[] = [];
+  const nativeBrowsers: ActiveTabRenderEntry[] = [];
+  const paneBrowsers: ActiveTabRenderEntry[] = [];
 
   for (let i = 0; i < desiredTabs.length; i++) {
     const req = desiredTabs[i];
@@ -1409,6 +1406,13 @@ export const Stage = memo(function Stage({
     });
     liveHostSet.add(entry.hostEl);
     activeEntries.push(entry);
+    if (flatPanes && entry.tabKey.startsWith("browser:")) {
+      if (api.platform.browser?.nativeWebview) {
+        nativeBrowsers.push(entry);
+        continue;
+      }
+      paneBrowsers.push(entry);
+    }
     const list = paneHostLists.get(entry.paneId);
     if (list) list.push(entry.hostEl);
     else paneHostLists.set(entry.paneId, [entry.hostEl]);
@@ -1458,8 +1462,7 @@ export const Stage = memo(function Stage({
     const committedTabs = committedTabPanesRef.current;
     const samePaneBrowserPanes = new Set<string>();
     const movedBrowserEdges: MovedBrowserEdge[] = [];
-    for (const entry of activeEntries) {
-      if (!entry.tabKey.startsWith("browser:")) continue;
+    for (const entry of paneBrowsers) {
       const prevPaneId = committedTabs.get(entry.instanceId);
       if (!prevPaneId) continue;
       if (prevPaneId === entry.paneId) {
@@ -1606,6 +1609,7 @@ export const Stage = memo(function Stage({
                 <div key={slotId} className="pane-host" data-pane-host={pane.id} style={hostStyle}>
                   <Pane
                     pane={pane}
+                    browserAnchor={nativeBrowsers.length ? `--browser-${slotId}` : undefined}
                     foldedTabs={fitted.folded.get(pane.id)}
                     focused={group.focus === pane.id}
                     multi={allPanes.length > 1}
@@ -1627,6 +1631,26 @@ export const Stage = memo(function Stage({
                 </div>
               );
             })}
+            {/* Electron destroys a guest even on moveBefore. Keep both the parent and
+                sibling order fixed and let CSS follow the current pane's content box. */}
+            {nativeBrowsers
+              .sort((a, b) => a.instanceId.localeCompare(b.instanceId))
+              .map(({ instanceId, paneId, hostEl, isActive, tabHidden }) => (
+                <div
+                  key={instanceId}
+                  className="pane-body flex native-browser-body"
+                  data-pane={paneId}
+                  data-focus={String(group.focus === paneId)}
+                  inert={tabHidden}
+                  style={{
+                    positionAnchor: `--browser-${flatSlots.paneToSlot.get(paneId)}`,
+                    visibility: isActive && !tabHidden ? undefined : "hidden",
+                  }}
+                  ref={(body) => {
+                    if (body && hostEl.parentNode !== body) body.appendChild(hostEl);
+                  }}
+                />
+              ))}
           </div>
           <div className="grp-layout">
             <NodeView
@@ -2213,6 +2237,7 @@ const TabPanelContent = memo(function TabPanelContent({
 
 const Pane = memo(function Pane(p: {
   pane: PaneNode;
+  browserAnchor?: string | undefined;
   foldedTabs: PaneNode[] | undefined;
   focused: boolean;
   multi: boolean;
@@ -2313,7 +2338,7 @@ const Pane = memo(function Pane(p: {
     }
     // Append-only attachment: inactive `[data-tab-panel]` siblings are `position: absolute; inset: 0`,
     // so DOM sibling order has zero visual effect while skipping already-attached hosts guarantees
-    // reordering tabs never triggers same-parent `moveBefore` reloads on Electron `<webview>` guests.
+    // reordering tabs never triggers unnecessary same-parent DOM moves.
     for (const hostEl of desired) {
       if (hostEl.parentNode === body) continue;
       attachPreservingState(body, hostEl, null);
@@ -2665,7 +2690,7 @@ const Pane = memo(function Pane(p: {
         ref={attachPaneBody}
         className={`pane-body${!key || tabs?.bodyFlex?.(key) ? " flex" : ""}`}
         data-key={key}
-        style={mobileFolded ? { display: "none" } : undefined}
+        style={{ anchorName: p.browserAnchor, display: mobileFolded ? "none" : undefined }}
       >
         {key && Render ? null : pane.keepEmpty ? (
           <SplitPaneStart dest={dest} paneId={pane.id} focused={focused && !paneHidden} />

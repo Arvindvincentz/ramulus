@@ -768,6 +768,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   useExecutorInventory(
     !hidden && (!!p.newDraft || exec?.readiness.status === "needs-login" || exec?.readiness.status === "not-installed"),
     execId ?? executors[0]?.id,
+    undefined,
+    exec?.readiness.status === "ready",
   );
   const catalog = useActiveExecutorCatalog(exec, !hidden, {
     hydrate: true,
