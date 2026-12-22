@@ -14,7 +14,8 @@
   "packageManager": "pnpm@10.28.1",
   "pnpm": {
     "overrides": {
-      "electron-updater>semver": "7.8.6"
+      "electron-updater>semver": "7.8.6",
+      "plist@3": "5.2.2"
     }
   },
   "engines": {

@@ -16,8 +16,9 @@ import {
 const SGT = "Asia/Singapore";
 const slots = ["03:23", "11:23", "19:23"];
 const interval = 8 * 3_600_000;
-// Deadlines are 08:00, 16:00 and midnight SGT respectively.
+// Keep the original punctuality metric independent of the missing-result alert.
 const grace = (4 * 60 + 37) * 60_000;
+const watchdogDelay = interval + 90 * 60_000;
 const STATUS_DAYS = 14;
 
 function sgtDate(value) {
@@ -91,7 +92,20 @@ function packageStatus(regressionRun, attempt, buildRunEvidence) {
       jobs.some((job) => job.name === verifyName || job.name === distributeName || job.name === publicCheckName),
     )
     .sort((a, b) => Date.parse(b.run.created_at ?? "") - Date.parse(a.run.created_at ?? ""));
-  if (matches.length === 0) return { label: "not started", durationMs: null, finishedAt: null };
+  if (matches.length === 0) {
+    // Qualification can fail before any receipt jobs are named. It still
+    // produced a delivery failure, never proof of a verified build.
+    const title = `Nightly Build regression ${regressionRun.id}.${attempt}`;
+    const automatic = buildRunEvidence.runs.find(
+      ({ run }) => run.event === "workflow_run" && run.display_title === title,
+    );
+    if (automatic?.run.status === "completed" && ["failure", "cancelled"].includes(automatic.run.conclusion)) {
+      return { label: "packaging failed", durationMs: null, finishedAt: automatic.run.updated_at };
+    }
+    if (automatic?.run.status === "completed")
+      return { label: "missing verification evidence", durationMs: null, finishedAt: null };
+    return { label: automatic ? "packaging in progress" : "not started", durationMs: null, finishedAt: null };
+  }
   const { run, jobs } = matches[0];
   const verify = findJob(jobs, verifyName);
   const distribute = findJob(jobs, distributeName);
@@ -193,18 +207,17 @@ function regressionState(run, jobs) {
   return { label: "regression evidence incomplete", full: false, auditOnly: false };
 }
 
-function clearByDeadline(day, run, regression, packaging, now) {
-  if (!run) return now < deadlineAt(day) ? "pending" : "no";
-  const deadline = deadlineAt(day);
-  const runKnown = Date.parse(run.updated_at ?? "") <= deadline;
+function resultTime(run, regression, packaging) {
+  if (!run) return null;
+  const finished = Date.parse(run.updated_at ?? "");
   if (
     regression.auditOnly ||
     regression.label === "regression failed" ||
     regression.label === "regression incomplete"
   ) {
-    return runKnown ? "yes" : now < deadline ? "pending" : "no";
+    return finished;
   }
-  if (!regression.full) return now < deadline ? "pending" : "no";
+  if (!regression.full) return null;
   const packageTerminal = [
     "download available",
     "verified, internal only",
@@ -212,8 +225,32 @@ function clearByDeadline(day, run, regression, packaging, now) {
     "public check failed",
     "skipped",
   ].includes(packaging.label);
-  const packageKnown = packageTerminal && Date.parse(packaging.finishedAt ?? "") <= deadline;
-  return runKnown && packageKnown ? "yes" : now < deadline ? "pending" : "no";
+  return packageTerminal ? Math.max(finished, Date.parse(packaging.finishedAt ?? "")) : null;
+}
+
+export function scheduledSlot(run) {
+  return slotFor(Date.parse(run.created_at ?? run.run_started_at));
+}
+
+function scheduledRunsBySlot(nightlyRuns) {
+  const bySlot = new Map();
+  for (const run of nightlyRuns ?? []) {
+    if (run?.event !== "schedule" || run?.head_branch !== "main") continue;
+    const day = scheduledSlot(run);
+    const current = bySlot.get(day);
+    if (!current || Date.parse(run.created_at ?? "") > Date.parse(current.created_at ?? "")) bySlot.set(day, run);
+  }
+  return bySlot;
+}
+
+function slotEvidence(run, nightlyJobsByRun, buildRunEvidence) {
+  const attempt = Number(run?.run_attempt ?? 0);
+  const jobs = run ? (nightlyJobsByRun.get(`${run.id}.${attempt}`) ?? []) : [];
+  const regression = regressionState(run, jobs);
+  const packaging = regression?.full
+    ? packageStatus(run, attempt, buildRunEvidence)
+    : { label: "—", durationMs: null, finishedAt: null };
+  return { regression, packaging, finishedAt: resultTime(run, regression, packaging) };
 }
 
 export function buildNightlyStatusReport({
@@ -224,13 +261,7 @@ export function buildNightlyStatusReport({
   lastWorkingSha,
   now = Date.now(),
 }) {
-  const bySlot = new Map();
-  for (const run of nightlyRuns ?? []) {
-    if (run?.event !== "schedule" || run?.head_branch !== "main") continue;
-    const day = slotFor(Date.parse(run.created_at ?? run.run_started_at));
-    const current = bySlot.get(day);
-    if (!current || Date.parse(run.created_at ?? "") > Date.parse(current.created_at ?? "")) bySlot.set(day, run);
-  }
+  const bySlot = scheduledRunsBySlot(nightlyRuns);
 
   const rows = [];
   const delays = [];
@@ -238,12 +269,7 @@ export function buildNightlyStatusReport({
   const packagingTimes = [];
   for (const day of dates.flatMap((date) => slots.map((time) => `${date} ${time}`))) {
     const run = bySlot.get(day) ?? null;
-    const attempt = Number(run?.run_attempt ?? 0);
-    const jobs = run ? (nightlyJobsByRun.get(`${run.id}.${attempt}`) ?? []) : [];
-    const regression = regressionState(run, jobs);
-    const packaging = regression?.full
-      ? packageStatus(run, attempt, buildRunEvidence)
-      : { label: "—", durationMs: null, finishedAt: null };
+    const { regression, packaging, finishedAt } = slotEvidence(run, nightlyJobsByRun, buildRunEvidence);
     const delay = run ? elapsedMs(new Date(scheduledAt(day)).toISOString(), run.run_started_at) : null;
     const regressionMs = run ? elapsedMs(run.run_started_at, run.updated_at) : null;
     if (delay !== null) delays.push(delay);
@@ -252,14 +278,13 @@ export function buildNightlyStatusReport({
     rows.push({
       day,
       sha: run?.head_sha?.slice(0, 12) ?? "—",
-      regression: regression?.label ?? (now < deadlineAt(day) ? "pending" : "missed"),
+      regression: regression?.label ?? (now < scheduledAt(day) + interval ? "pending" : "missed"),
       packaging: packaging.label,
       delay: formatDuration(delay),
       regressionTime: formatDuration(regressionMs),
       packagingTime: formatDuration(packaging.durationMs),
-      byDeadline: run
-        ? clearByDeadline(day, run, regression, packaging, now)
-        : clearByDeadline(day, null, null, packaging, now),
+      byDeadline:
+        finishedAt !== null && finishedAt <= deadlineAt(day) ? "yes" : now < deadlineAt(day) ? "pending" : "no",
     });
   }
 
@@ -282,19 +307,19 @@ export function buildNightlyStatusReport({
   ].join("\n");
 }
 
-export function nightlyDeadlineStatus(report, now = Date.now()) {
-  const day = slotFor(now - grace);
-  if (/Status evidence unavailable/.test(report)) throw new Error("Nightly status evidence unavailable at deadline");
-  const row = String(report)
-    .split("\n")
-    .find((line) => line.startsWith(`| ${day} |`));
-  if (!row) throw new Error(`Missing Nightly status row for ${day}`);
-  const columns = row.split("|").map((column) => column.trim());
-  const status = columns[8];
-  if (status !== "yes" && status !== "no" && status !== "pending") {
-    throw new Error(`Unknown Nightly deadline evidence for ${day}`);
-  }
-  return { day, state: status === "yes" ? "clear" : status === "no" ? "missed" : "pending", row };
+export function nightlyDeadlineStatus({ nightlyRuns, nightlyJobsByRun, buildRunEvidence }, now = Date.now()) {
+  const day = slotFor(now - watchdogDelay);
+  if (!Array.isArray(nightlyRuns) || !buildRunEvidence?.available)
+    throw new Error("Nightly status evidence unavailable");
+  const run = scheduledRunsBySlot(nightlyRuns).get(day);
+  if (!run) return { day, state: "missed", reason: "no scheduled run" };
+  const { regression, packaging, finishedAt } = slotEvidence(run, nightlyJobsByRun, buildRunEvidence);
+  const reason = regression.full ? packaging.label : regression.label;
+  // Failure is a known outcome. Its own workflow alert owns the diagnosis.
+  if (Number.isFinite(finishedAt)) return { day, state: "clear", reason, run };
+  if (["regression pending", "not started", "packaging in progress", "public check in progress"].includes(reason))
+    return { day, state: "missed", reason, run };
+  throw new Error(`Incomplete Nightly evidence for ${day}: ${reason}`);
 }
 
 export function collectNightlyEvidence(api, { now = Date.now() } = {}) {

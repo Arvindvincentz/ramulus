@@ -25,7 +25,7 @@ flowchart TD
 
 Check every eight hours at **03:23, 11:23 and 19:23 SGT**. GitHub Actions uses the UTC expression `23 3,11,19 * * *`. Pin the upstream revision for each run and keep UTC timestamps in build records.
 
-[GitHub Actions schedules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) can slip or be missed. Track scheduling delay, regression, packaging and public checks separately for each slot over 14 days. Check the three results at 08:00, 16:00 and midnight the following day in Singapore.
+[GitHub Actions schedules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) can slip or be missed. The 14-day report tracks scheduling delay, regression, packaging and public checks separately. It measures punctuality at 08:00, 16:00 and midnight the following day in Singapore. The [watchdog](nightly-recovery.md#scheduled-checks) checks for missing results at 12:53, 20:53 and 04:53 the following day.
 
 ### How often to run the full matrix
 

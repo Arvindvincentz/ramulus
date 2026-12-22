@@ -25,7 +25,7 @@ flowchart TD
 
 每 8 小时检查一次，新加坡时间为 **03:23、11:23、19:23**。GitHub Actions 使用 UTC 表达式 `23 3,11,19 * * *`。每轮以上游触发时的提交为准，构建记录使用 UTC。
 
-[GitHub Actions 定时任务](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)可能延迟或漏跑。按计划时段分别跟踪最近 14 天的调度延迟、回归耗时、打包耗时和公网检查。各轮分别在新加坡时间 08:00、16:00 和次日 00:00 检查结果。
+[GitHub Actions 定时任务](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)可能延迟或漏跑。最近 14 天的报告按时段分别跟踪调度延迟、回归耗时、打包耗时和公网检查，以新加坡时间 08:00、16:00 和次日 00:00 统计是否准时。[监控任务](nightly-recovery.md#定时检查)分别在 12:53、20:53 和次日 04:53 检查是否缺少结果。
 
 ### 完整回归每天跑几次
 

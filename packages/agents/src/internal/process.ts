@@ -104,14 +104,21 @@ async function readManagedBinaryCached(managedRoot: string, id: ManagedNpmExecut
     }
     managedBinaryCache.delete(cacheKey);
   }
-  const existing = managedBinaryInFlight.get(cacheKey);
+  // An atomic replacement can finish while a previous selection is being read.
+  // Only readers of the same pointer may share that pending lookup.
+  const flightKey = `${cacheKey}\0${pointerStat.sig}`;
+  const existing = managedBinaryInFlight.get(flightKey);
   if (existing) return existing;
   const pending = readManagedBinary(managedRoot, id)
     .then(async (found) => {
       if (epoch === binaryCacheEpoch && !pointerStat.isSymlink) {
         const afterPointer = await statSignature(pointerPath);
         const entryStat = found ? await statSignature(found.path) : null;
-        if (afterPointer && !afterPointer.isSymlink && (!found || (entryStat && !entryStat.isSymlink))) {
+        if (
+          afterPointer?.sig === pointerStat.sig &&
+          !afterPointer.isSymlink &&
+          (!found || (entryStat && !entryStat.isSymlink))
+        ) {
           if (managedBinaryCache.size >= MAX_BINARY_CACHE_ENTRIES) {
             const oldest = managedBinaryCache.keys().next();
             if (!oldest.done) managedBinaryCache.delete(oldest.value);
@@ -126,9 +133,9 @@ async function readManagedBinaryCached(managedRoot: string, id: ManagedNpmExecut
       return found;
     })
     .finally(() => {
-      if (managedBinaryInFlight.get(cacheKey) === pending) managedBinaryInFlight.delete(cacheKey);
+      if (managedBinaryInFlight.get(flightKey) === pending) managedBinaryInFlight.delete(flightKey);
     });
-  managedBinaryInFlight.set(cacheKey, pending);
+  managedBinaryInFlight.set(flightKey, pending);
   return pending;
 }
 

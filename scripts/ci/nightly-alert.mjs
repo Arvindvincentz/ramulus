@@ -1,7 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { appendFileSync } from "node:fs";
 import { classifyFailedJobs } from "./nightly-gate.mjs";
 import {
   buildAttemptEvidence,
@@ -17,7 +15,12 @@ import {
   qualifyNightlyRegression,
   validateFullNightlyJobs,
 } from "./nightly-qualify.mjs";
-import { buildNightlyStatusReport, collectNightlyEvidence, nightlyDeadlineStatus } from "./nightly-status.mjs";
+import {
+  buildNightlyStatusReport,
+  collectNightlyEvidence,
+  nightlyDeadlineStatus,
+  scheduledSlot,
+} from "./nightly-status.mjs";
 
 const ISSUE_TITLE = "Nightly CI failed";
 const BUILD_ISSUE_TITLE = "Nightly delivery failed";
@@ -114,37 +117,35 @@ function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function runGh(args, token, execFile = execFileSync) {
-  return execFile("gh", args, {
+function runGh(args, token, input) {
+  return execFileSync("gh", args, {
+    input,
+    maxBuffer: 16 * 1024 * 1024,
     encoding: "utf8",
     timeout: 30_000,
     env: { ...process.env, GH_TOKEN: token },
   });
 }
 
-function createBodyFile(body) {
-  const directory = mkdtempSync(join(tmpdir(), "ramulus-nightly-alert-"));
-  const path = join(directory, "body.md");
-  writeFileSync(path, body, "utf8");
-  return { path, cleanup: () => rmSync(directory, { recursive: true, force: true }) };
-}
-
 function renderFailureBody(run, jobs, qualification = null, decision = null) {
   const { infraCapacity, codeFailures } = classifyFailedJobs(jobs);
+  const workflow = workflowPathMatches(run.path, NIGHTLY_BUILD_WORKFLOW_PATH) ? "Nightly Build" : "Nightly CI";
   const lines = [
-    `Nightly CI (${run.event}) finished with **${run.conclusion ?? "unknown"}** on \`${run.head_sha ?? "unknown"}\`.`,
+    `${workflow} (${run.event}) finished with **${run.conclusion ?? "unknown"}** on \`${run.head_sha ?? "unknown"}\`.`,
     "",
     `- Run: ${run.html_url ?? "unavailable"}`,
     `- Attempt: ${run.run_attempt ?? "unknown"}`,
     ...(qualification?.regression_id
-      ? [`- Qualified regression: ${qualification.regression_id}.${qualification.attempt} · \`${qualification.sha}\``]
+      ? [
+          `- Source regression: ${qualification.regression_id}.${qualification.attempt} · \`${qualification.sha || "unknown"}\``,
+        ]
       : []),
     ...(decision?.reason ? [`- Evidence decision: ${decision.reason}`] : []),
     "",
   ];
   if (infraCapacity.length && !codeFailures.length) {
     lines.push(
-      "> **Diagnosis:** Every executed code job passed; Nightly failed because a GitHub-hosted runner was not acquired. Re-running failed jobs is safe.",
+      "> A GitHub-hosted runner was unavailable. Review the failed attempt and any distribution receipts before retrying.",
       "",
     );
   }
@@ -152,7 +153,11 @@ function renderFailureBody(run, jobs, qualification = null, decision = null) {
     lines.push(
       "### Failed checks",
       "",
-      ...codeFailures.map((job) => `- ${job.name} (${job.conclusion}): ${job.url}`),
+      ...codeFailures.map((job) => {
+        const steps = jobs.find((item) => item.html_url === job.url)?.steps ?? [];
+        const failed = steps.filter((step) => step.conclusion === "failure").map((step) => step.name);
+        return `- [${job.name}](${job.url}) (${job.conclusion})${failed.length ? ` · ${failed.join(", ")}` : ""}`;
+      }),
       "",
     );
   }
@@ -169,62 +174,80 @@ function renderFailureBody(run, jobs, qualification = null, decision = null) {
   return lines.join("\n");
 }
 
-function updateFailureIssue(repo, token, body, title = ISSUE_TITLE) {
-  runGh(
-    [
-      "label",
-      "create",
-      ISSUE_LABEL,
-      "--repo",
-      repo,
-      "--color",
-      "d93f0b",
-      "--description",
-      "Automated alert for nightly CI failures",
-      "--force",
-    ],
-    token,
-  );
-  const open = JSON.parse(
-    runGh(
-      ["issue", "list", "--repo", repo, "--state", "open", "--label", ISSUE_LABEL, "--json", "number,title"],
-      token,
-    ),
-  );
-  const existing = open.find((issue) => issue.title === title);
-  const bodyFile = createBodyFile(body);
-  try {
-    if (existing) {
-      runGh(["issue", "comment", String(existing.number), "--repo", repo, "--body-file", bodyFile.path], token);
-    } else {
-      runGh(
-        ["issue", "create", "--repo", repo, "--title", title, "--label", ISSUE_LABEL, "--body-file", bodyFile.path],
-        token,
-      );
+const actionsBot = "github-actions[bot]";
+
+function trackingIssue(repo, title, gh) {
+  const path = `repos/${repo}/issues`;
+  let closed;
+  for (let page = 1; ; page++) {
+    const issues = JSON.parse(gh(["api", `${path}?state=all&labels=${ISSUE_LABEL}&per_page=100&page=${page}`]));
+    if (!Array.isArray(issues)) throw new Error("Missing Nightly issue list");
+    for (const issue of issues) {
+      if (issue.pull_request || issue.title !== title || issue.user?.login !== actionsBot) continue;
+      if (issue.state === "open") return issue;
+      // The API lists newest first. Never reach past a manual closure to reopen an older issue.
+      if (issue.state === "closed") closed ??= issue;
     }
-  } finally {
-    bodyFile.cleanup();
+    if (issues.length < 100) return closed;
   }
 }
 
-function resolveFailureIssue(repo, token, run, reason, title = ISSUE_TITLE) {
-  const open = JSON.parse(
-    runGh(
-      ["issue", "list", "--repo", repo, "--state", "open", "--label", ISSUE_LABEL, "--json", "number,title"],
-      token,
-    ),
-  );
-  const existing = open.find((issue) => issue.title === title);
-  if (!existing) return;
-  const bodyFile = createBodyFile(
-    `Nightly CI recovered on \`${run.head_sha}\` (attempt ${run.run_attempt}; ${reason}): ${run.html_url}`,
-  );
-  try {
-    runGh(["issue", "comment", String(existing.number), "--repo", repo, "--body-file", bodyFile.path], token);
-    runGh(["issue", "close", String(existing.number), "--repo", repo, "--reason", "completed"], token);
-  } finally {
-    bodyFile.cleanup();
+// Queue order can differ from source order. Persist the last handled run (or
+// scheduled slot) with the diagnosis so delayed events cannot undo a recovery.
+function issueOrder(run) {
+  const created = new Date(run.created_at).toISOString();
+  return `${created}/${String(run.id).padStart(16, "0")}/${String(run.run_attempt).padStart(9, "0")}`;
+}
+
+export function syncNightlyIssue({ repo, title, run, slot, failure, recovery }, gh) {
+  const order = slot ?? issueOrder(run);
+  const issue = trackingIssue(repo, title, gh);
+  const closing = Boolean(recovery);
+  if (closing && issue?.state !== "open") return;
+  const previous = issue?.body ?? "";
+  const marker = /^<!-- nightly-alert ([^\n]+) -->\n/;
+  const last =
+    previous.match(marker)?.[1] ??
+    (slot &&
+      previous.match(
+        /^Nightly did not produce a completed scheduled result by the deadline for (\d{4}-\d\d-\d\d \d\d:\d\d)\./,
+      )?.[1]);
+  if (last && (order < last || (order === last && !closing))) return;
+
+  let target = issue;
+  if (issue?.state === "closed") {
+    // The list endpoint can omit closed_by. Verify who closed the exact issue.
+    const detail = JSON.parse(gh(["api", `repos/${repo}/issues/${issue.number}`]));
+    if (detail.state !== "closed" || detail.title !== title || detail.user?.login !== actionsBot)
+      throw new Error("Nightly tracker changed during reconciliation");
+    if (!slot && Date.parse(run?.updated_at) <= Date.parse(detail.closed_at)) return;
+    if (detail.closed_by?.login !== actionsBot || detail.state_reason !== "completed" || detail.locked) target = null;
   }
+  const description = closing ? `${recovery}\n\n${previous.replace(marker, "")}` : failure;
+  const body = `<!-- nightly-alert ${order} -->\n${description}`;
+  if (target) {
+    const change = { body };
+    if (closing) Object.assign(change, { state: "closed", state_reason: "completed" });
+    else if (target.state === "closed") Object.assign(change, { state: "open", state_reason: "reopened" });
+    gh(["api", "--method", "PATCH", `repos/${repo}/issues/${target.number}`, "--input", "-"], JSON.stringify(change));
+    return;
+  }
+  gh([
+    "label",
+    "create",
+    ISSUE_LABEL,
+    "--repo",
+    repo,
+    "--color",
+    "d93f0b",
+    "--description",
+    "Automated alert for nightly CI failures",
+    "--force",
+  ]);
+  gh(
+    ["api", "--method", "POST", `repos/${repo}/issues`, "--input", "-"],
+    JSON.stringify({ title, body, labels: [ISSUE_LABEL] }),
+  );
 }
 
 // Only known pre-signing work is safe to replay unattended. An unknown failure can include
@@ -395,65 +418,65 @@ export function runNightlyAlert({
   event = "workflow_run",
   now = Date.now(),
   rerunFailedJobs = null,
-  status,
   collectEvidence = collectNightlyEvidence,
-  recordFailure = (body, title = ISSUE_TITLE) => updateFailureIssue(repo, process.env.GH_TOKEN, body, title),
-  recordRecovery = (run, reason, title = ISSUE_TITLE) =>
-    resolveFailureIssue(repo, process.env.GH_TOKEN, run, reason, title),
+  gh = (args, input) => runGh(args, process.env.GH_TOKEN, input),
+  recordFailure = (failure, title, run, slot) => syncNightlyIssue({ repo, title, run, slot, failure }, gh),
+  recordRecovery = (run, reason, title, slot) =>
+    syncNightlyIssue(
+      {
+        repo,
+        title,
+        run,
+        slot,
+        recovery: slot
+          ? `Scheduled result received for ${slot} SGT (${run.conclusion}): ${run.html_url}`
+          : `Recovered on attempt ${run.run_attempt} (${reason}): ${run.html_url}`,
+      },
+      gh,
+    ),
 }) {
   if (repo !== NIGHTLY_REPOSITORY) throw new Error("Untrusted Nightly alert repository");
-  const history = status ? null : collectEvidence(api, { now });
-  const summary = [status ? status(api) : buildNightlyStatusReport(history)];
-
+  // Workflow notifications only need their own attempt. Keep the 14-day history
+  // scan off the critical path of failures and safe retries.
+  const summary = [];
   if (event === "schedule") {
-    const deadline = nightlyDeadlineStatus(summary[0], now);
+    const history = collectEvidence(api, { now });
+    const deadline = nightlyDeadlineStatus(history, now);
+    const report = buildNightlyStatusReport(history);
     summary.push(
-      `### Scheduled Nightly deadline\n\n- Date: \`${deadline.day}\`\n- Status: \`${deadline.state}\`\n${deadline.row ? `- Evidence: ${deadline.row}\n` : ""}`,
+      report,
+      `### Scheduled Nightly result\n\n- Slot: ${deadline.day} SGT\n- Status: ${deadline.state} (${deadline.reason})`,
     );
     if (deadline.state === "missed") {
       const body = [
-        `Nightly did not produce a completed scheduled result by the deadline for ${deadline.day}.`,
+        `Nightly has no completed result for ${deadline.day} SGT after the full slot and 90 minutes of grace.`,
         "",
-        "The 14-day evidence table is attached below. Check the Nightly run, qualification, packaging, and public-check jobs before taking manual action.",
+        `Last observation: ${deadline.reason}.`,
+        ...(deadline.run ? [`Run: ${deadline.run.html_url}`] : []),
         "",
-        summary[0],
+        report,
       ].join("\n");
-      recordFailure(body, MISSED_ISSUE_TITLE);
+      recordFailure(body, MISSED_ISSUE_TITLE, deadline.run, deadline.day);
       summary.push("The scheduled deadline was missed. Updated the tracking issue.");
-    } else if (deadline.state === "clear") {
-      const latestSha = api("commits/main")?.sha || "unknown";
-      recordRecovery(
-        {
-          head_sha: latestSha,
-          run_attempt: "scheduled",
-          html_url: `https://github.com/${repo}/actions/workflows/nightly.yml`,
-        },
-        "the scheduled evidence check passed",
-        MISSED_ISSUE_TITLE,
-      );
-      summary.push("The scheduled check found a known Nightly result.");
     } else {
-      throw new Error("Nightly deadline check lacks a terminal result");
+      recordRecovery(deadline.run, "scheduled result received", MISSED_ISSUE_TITLE, deadline.day);
     }
-    if (history) {
-      const mainSha = api("commits/main")?.sha;
-      if (!/^[0-9a-f]{40}$/.test(mainSha)) throw new Error("Missing main revision for scheduled recovery");
-      const candidate = scheduledRecoveryTarget(history, mainSha);
-      if (candidate)
-        summary.push(
-          runNightlyAlert({
-            api,
-            repo,
-            currentRunId: candidate.id,
-            currentAttempt: candidate.run_attempt,
-            now,
-            rerunFailedJobs,
-            recordFailure,
-            recordRecovery,
-            status: () => "Rechecking the previous failed delivery.",
-          }),
-        );
-    }
+    const mainSha = api("commits/main")?.sha;
+    if (!/^[0-9a-f]{40}$/.test(mainSha)) throw new Error("Missing main revision for scheduled recovery");
+    const candidate = scheduledRecoveryTarget(history, mainSha);
+    if (candidate)
+      summary.push(
+        runNightlyAlert({
+          api,
+          repo,
+          currentRunId: candidate.id,
+          currentAttempt: candidate.run_attempt,
+          now,
+          rerunFailedJobs,
+          recordFailure,
+          recordRecovery,
+        }),
+      );
     return summary.join("\n");
   }
 
@@ -531,15 +554,22 @@ export function runNightlyAlert({
     if (selected) {
       if (
         current.event === "workflow_run" &&
-        current.conclusion === "success" &&
+        ["success", "skipped"].includes(current.conclusion) &&
         jobs.length &&
-        jobs.every((job) => job.conclusion === "skipped")
+        jobs.every((job) => job.status === "completed" && job.conclusion === "skipped")
       ) {
         const source = api(`actions/runs/${selected.regressionId}/attempts/${selected.attempt}`);
         if (
           source?.workflow_id === nightlyWorkflow.id &&
+          String(source.id) === selected.regressionId &&
+          source.run_attempt === selected.attempt &&
+          workflowPathMatches(source.path, nightlyWorkflow.path) &&
           source.repository?.full_name === repo &&
-          (source.event === "workflow_dispatch" || source.conclusion !== "success")
+          source.head_repository?.full_name === repo &&
+          source.head_branch === "main" &&
+          source.status === "completed" &&
+          (source.event === "workflow_dispatch" ||
+            (source.event === "schedule" && ["failure", "cancelled", "timed_out"].includes(source.conclusion)))
         )
           return [...summary, "No automatic packaging was requested for this regression."].join("\n");
       }
@@ -561,60 +591,64 @@ export function runNightlyAlert({
 
   const decision = decideNightlyAlert({ workflowPath, run: current, jobs: evidence ?? jobs, qualification });
   summary.push(`### Recovery alert decision\n\n- Action: \`${decision.action}\`\n- Reason: \`${decision.reason}\`\n`);
+  let retried = false;
   if (decision.action === "failure") {
-    recordFailure(renderFailureBody(current, jobs, qualification, decision), issueTitle);
+    try {
+      const retryRegression =
+        !packaging &&
+        retryableRegression(current, jobs) &&
+        latest.status === "completed" &&
+        latest.conclusion === "failure" &&
+        api("commits/main")?.sha === current.head_sha;
+      let retryBuild = false;
+      if (packaging && qualification?.eligible) {
+        const mainSha = api("commits/main")?.sha;
+        if (!/^[0-9a-f]{40}$/.test(mainSha))
+          throw new Error("Unable to verify the current main SHA before Nightly recovery");
+        retryBuild = canAutomaticallyRetryNightlyBuild({
+          run: current,
+          jobs,
+          previousAttemptJobs: evidence.slice(jobs.length),
+          qualification,
+          mainSha,
+        });
+      }
+      if (retryRegression || retryBuild) {
+        if (!rerunFailedJobs) throw new Error("Automatic Nightly recovery is unavailable");
+        rerunFailedJobs(currentRunId);
+        retried = true;
+        summary.push(
+          retryRegression
+            ? "Retried failed regression infrastructure jobs once at the unchanged main revision."
+            : `Started bounded recovery attempt ${Number(currentAttempt) + 1}/${MAX_AUTOMATIC_RECOVERY_ATTEMPTS} for ${qualification.regression_id}.${qualification.attempt} at the unchanged main SHA. GitHub reruns failed jobs only; a successful distribution job is preserved.`,
+        );
+      }
+    } finally {
+      // A successful retry request gets its own completion event. A rejected or
+      // uncertain request must leave the original failure visible.
+      if (!retried) recordFailure(renderFailureBody(current, jobs, qualification, decision), issueTitle, current);
+    }
   }
 
-  if (
-    !packaging &&
-    decision.action === "failure" &&
-    retryableRegression(current, jobs) &&
-    latest.status === "completed" &&
-    latest.conclusion === "failure" &&
-    api("commits/main")?.sha === current.head_sha
-  ) {
-    if (!rerunFailedJobs) throw new Error("Automatic Nightly recovery is unavailable");
-    rerunFailedJobs(currentRunId);
-    summary.push("Retried failed regression infrastructure jobs once at the unchanged main revision.");
-  }
-
-  if (workflowPath === NIGHTLY_BUILD_WORKFLOW_PATH && decision.action === "failure" && qualification?.eligible) {
-    const main = api("commits/main");
-    if (typeof main?.sha !== "string" || !/^[0-9a-f]{40}$/.test(main.sha)) {
-      throw new Error("Unable to verify the current main SHA before Nightly recovery");
-    }
-    const mainSha = main.sha;
-    const previousAttemptJobs = evidence.slice(jobs.length);
-    if (
-      canAutomaticallyRetryNightlyBuild({
-        run: current,
-        jobs,
-        previousAttemptJobs,
-        qualification,
-        mainSha,
-      })
-    ) {
-      if (!rerunFailedJobs) throw new Error("Automatic Nightly recovery is unavailable");
-      rerunFailedJobs(currentRunId);
-      summary.push(
-        `Started bounded recovery attempt ${Number(currentAttempt) + 1}/${MAX_AUTOMATIC_RECOVERY_ATTEMPTS} for ${qualification.regression_id}.${qualification.attempt} at the unchanged main SHA. GitHub reruns failed jobs only; a successful distribution job is preserved.`,
-      );
-    } else {
-      summary.push(
-        "Automatic recovery was not started: the source was superseded, retry limit was reached, or failed evidence was unsafe to replay.",
-      );
-    }
+  // Close a missing-result tracker when the late result arrives. A full
+  // regression still needs its build, and manual work never fills a slot.
+  const scheduledSource = packaging ? qualification?.run : current;
+  const terminal = ["failure", "cancelled", "timed_out"].includes(current.conclusion);
+  const resultReceived = packaging
+    ? current.event === "workflow_run" && qualification?.eligible && (terminal || decision.action !== "failure")
+    : terminal || qualification?.expectedAuditOnly;
+  if (!retried && scheduledSource?.event === "schedule" && resultReceived) {
+    recordRecovery(current, "scheduled result received", MISSED_ISSUE_TITLE, scheduledSlot(scheduledSource));
   }
 
   if (decision.action === "resolve") {
     const scheduled = api(
       `actions/workflows/${nightlyWorkflow.id}/runs?event=schedule&status=completed&branch=main&per_page=1`,
     ).workflow_runs?.[0];
-    if (scheduled?.conclusion && scheduled.conclusion !== "success") {
-      summary.push("Kept the alert open because a newer scheduled Nightly failed.");
+    if (scheduled?.conclusion !== "success" || scheduled.head_sha !== qualification.sha) {
+      summary.push("Kept the alert open because the latest scheduled result does not confirm this revision.");
     } else {
-      if (!packaging || (current.event === "workflow_run" && scheduled?.head_sha === qualification.sha))
-        recordRecovery(qualification.run, decision.reason, issueTitle);
+      if (!packaging || current.event === "workflow_run") recordRecovery(current, decision.reason, issueTitle);
     }
   }
   return summary.join("\n");

@@ -30,7 +30,7 @@ import {
 } from "./release-nightly.mjs";
 import { alreadyVerified, buildSequence, requireTrustedRun } from "./release-nightly-cli.mjs";
 import { githubStore } from "./release-nightly-github.mjs";
-import { checkPublicNightly } from "./release-nightly-probe.mjs";
+import { checkPublicNightly, probePublicNightly } from "./release-nightly-probe.mjs";
 import { fingerprint, json, localStore, sha256 } from "./release-nightly-store.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
@@ -87,6 +87,38 @@ async function createRemoteWeb(inputs, info) {
   await mkdir(join(root, "legal"), { recursive: true });
   for (const file of [...webRequired, asset.slice(1)]) await writeFile(join(root, file), data[file] ?? `data:${file}`);
 }
+
+test("public probe waits for an older index but never accepts a stale or mismatched receipt", async (t) => {
+  const { build, get, bucket } = await fixture(t);
+  const first = await build(1, { hostedWeb: true });
+  await first.publish();
+  const previous = await (await get(`${nightlyOrigin}manifest.json`)).text();
+  const next = await (await build(2, { hostedWeb: true })).publish();
+  const waits = [];
+  const wait = (ms) => waits.push(ms);
+  let manifestReads = 0;
+  const transport = (url, init) => {
+    if (url === `${nightlyOrigin}manifest.json` && ++manifestReads <= 5) return new Response(previous);
+    if (new URL(url).origin === hostedNightlyOrigin)
+      return webWorker.fetch(new Request(url, init), { NIGHTLY_STORE: bucket });
+    return get(url, init);
+  };
+  await probePublicNightly(next, transport, wait);
+  assert.equal(manifestReads, 7);
+  assert.equal(waits.length, 5);
+  waits.length = 0;
+  await assert.rejects(
+    probePublicNightly(next, () => new Response(previous), wait),
+    /still points/,
+  );
+  assert.equal(
+    waits.reduce((n, ms) => n + ms, 0),
+    180_000,
+  );
+  waits.length = 0;
+  await assert.rejects(probePublicNightly({ ...next, digest: "0".repeat(64) }, transport, wait), /no longer matches/);
+  assert.equal(waits.length, 4);
+});
 
 test("Nightly shares a verified pointer for hosted Web, downloads and rollback", async (t) => {
   const { build, root, store, get, bucket } = await fixture(t);

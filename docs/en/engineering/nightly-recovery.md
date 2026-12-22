@@ -14,13 +14,19 @@ Nightly keeps three evidence stages separate:
 
 `Nightly` starts at 03:23, 11:23 and 19:23 Singapore time. It runs the full matrix when `main` advances or when build history confirms a missing packaging trigger. Otherwise unchanged source needs only dependency audits. The audit-only marker makes that intentional scope visible to qualification and alerts. A missing marker, unexpected job, absent shard or unknown result is incomplete evidence and raises an alert.
 
-`Nightly CI Alert` listens for completed Nightly and Nightly Build runs. It also has an independent 08:00, 16:00 and 00:00 SGT schedule. The watchdog checks the corresponding slot (the previous evening at midnight) and opens or updates **Nightly deadline missed** if no known result was recorded by that time. It closes that issue only after a later deadline check finds a clear result. Status API errors and unknown evidence fail the watchdog job.
+`Nightly CI Alert` handles completed Nightly and Nightly Build runs immediately. When an automatic build skips all jobs, it checks the exact upstream attempt. A manual regression or a failed scheduled regression does not request automatic packaging. Unexpected skips still need investigation.
+
+The watchdog checks the latest elapsed eight-hour slot after another 90 minutes for late starts to finish. Checks are scheduled for 12:53, 20:53 and 04:53 the following day in Singapore. The report assigns each scheduled run to the slot containing its creation time and keeps the original 08:00, 16:00 and midnight punctuality targets. A late result counts as a result even when it failed. The watchdog opens **Nightly deadline missed** for absent runs, missing packaging triggers or unfinished work. It closes that issue when a later check finds a known outcome. Unavailable history or unrecognized evidence fails the watchdog job.
+
+When a late result arrives for the same or a later slot, it closes the missing-result issue immediately. A failed regression or delivery still has its own alert. A successful full regression waits for its automatic build result. Manual runs cannot clear a missing slot.
+
+Issue updates run in sequence. Each category reuses its GitHub Actions issue. Recovery records the result and closes the issue in one update. A recurrence can reopen it only if GitHub Actions closed it as completed and it remains unlocked. A newer failure gets a fresh issue after a manual closure. The issue body records the last run and attempt or scheduled slot so repeated or delayed events cannot overwrite a newer diagnosis. A confirmed retry request defers notification until the next result. If the retry request fails, the original failure is reported immediately.
 
 ## Automatic recovery
 
 The alert workflow retries failed jobs once on the first failed scheduled regression at the current `main` revision when every cause is a known setup or artifact transfer step, or a job cancelled before a runner was assigned. A failed gate check must have a matching upstream failure. A cancelled run, failed test, failed audit or unknown failure needs review. The next attempt still needs complete qualification evidence.
 
-The 14-day report separates successful, failed and incomplete automatic Desktop, Host and Android packaging jobs by target. It excludes skipped jobs and manual builds. A platform build alone does not prove public availability.
+The 14-day report separates successful, failed and incomplete automatic Desktop, Host and Android packaging jobs by target. It excludes skipped jobs and manual builds. A platform build alone does not prove public availability. When the public endpoint still serves a valid older manifest, the read-only probe allows up to three minutes of backoff. The exact version, commit, manifest digest and all download and Web checks must still pass.
 
 A failed Nightly Build may be retried automatically up to three total run attempts. Recovery requires all of the following:
 

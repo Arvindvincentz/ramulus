@@ -1,9 +1,9 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { binaryOverrideVar, findAgentBinary, resolveAgentLaunch } from "./internal/process.ts";
-import { publishManagedBinary } from "./managed-binary.ts";
+import * as managedBinary from "./managed-binary.ts";
 
 describe.skipIf(process.platform === "win32")("managed agent selection", () => {
   let root: string;
@@ -12,7 +12,8 @@ describe.skipIf(process.platform === "win32")("managed agent selection", () => {
   let external: string;
 
   const find = (options = env) => findAgentBinary("codex", "codex", options, root);
-  const publish = (version: string, binary: string) => publishManagedBinary(root, "codex", version, binary);
+  const publish = (version: string, binary: string) =>
+    managedBinary.publishManagedBinary(root, "codex", version, binary);
 
   async function stage() {
     const binary = join(await mkdtemp(join(directory, "version-")), "codex");
@@ -95,6 +96,27 @@ describe.skipIf(process.platform === "win32")("managed agent selection", () => {
     });
   });
 
+  it("isolates pending and cached reads across an atomic selection change", async () => {
+    const first = await stage();
+    const second = await stage();
+    await publish("1.2.3", first);
+    const read = managedBinary.readManagedBinary;
+    const latest = { path: second, source: "managed", version: "1.2.4" };
+    const spy = vi.spyOn(managedBinary, "readManagedBinary").mockImplementationOnce(async (...args) => {
+      const selected = await read(...args);
+      // Finish the replacement and look it up while the first read is still in flight.
+      await publish("1.2.4", second);
+      expect(await find()).toEqual(latest);
+      return selected;
+    });
+    try {
+      expect(await find()).toMatchObject({ path: first, version: "1.2.3" });
+      expect(await find()).toEqual(latest);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("rejects invalid publications while preserving the current selection", async () => {
     const active = await stage();
     await publish("1.2.3", active);
@@ -108,7 +130,7 @@ describe.skipIf(process.platform === "win32")("managed agent selection", () => {
     await expect(publish("1.2.4", external)).rejects.toThrow("entry path");
     await expect(publish("1.2.4", noExecute)).rejects.toMatchObject({ code: "EACCES" });
     await expect(publish("../wrong", active)).rejects.toThrow("version");
-    await expect(publishManagedBinary(root, "../codex", "1.2.4", active)).rejects.toThrow("ID");
+    await expect(managedBinary.publishManagedBinary(root, "../codex", "1.2.4", active)).rejects.toThrow("ID");
     expect(await find()).toEqual({ path: active, source: "managed", version: "1.2.3" });
   });
 

@@ -1,9 +1,17 @@
 // Check the public read paths independently from publisher credentials.
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { feeds, nightlyOrigin, validateFeed, validateManifest } from "../infra/releases-worker/nightly.mjs";
+import {
+  feeds,
+  nightlyOrigin,
+  nightlyParts,
+  validateFeed,
+  validateManifest,
+} from "../infra/releases-worker/nightly.mjs";
 import { hostedNightlyOrigin } from "../infra/releases-worker/nightly-web-assets.mjs";
 import { sha256 } from "./release-nightly-store.mjs";
+
+class OlderPublicManifest extends Error {}
 
 export async function checkPublicNightly({ version, sha, digest }, fetchImpl = fetch) {
   const get = async (url, range) => {
@@ -19,6 +27,10 @@ export async function checkPublicNightly({ version, sha, digest }, fetchImpl = f
   const current = async () => {
     const body = await (await get(`${nightlyOrigin}manifest.json`)).text();
     const manifest = validateManifest(JSON.parse(body));
+    // The Nightly sequence increases across release lines. GitHub's public
+    // index can still serve the previous pointer after a successful switch.
+    if (nightlyParts(manifest.version)[3] < nightlyParts(version)[3])
+      throw new OlderPublicManifest(`Public Nightly manifest still points to ${manifest.version}, expected ${version}`);
     if (manifest.version !== version || manifest.sha !== sha || sha256(body) !== digest)
       throw Error("Public Nightly manifest no longer matches the authorized release");
     return manifest;
@@ -66,16 +78,21 @@ export async function checkPublicNightly({ version, sha, digest }, fetchImpl = f
   await current();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [version, sha, digest] = process.argv.slice(2);
+export async function probePublicNightly(receipt, fetchImpl = fetch, wait = delay) {
   for (let attempt = 1; ; attempt++) {
     try {
-      await checkPublicNightly({ version, sha, digest });
-      console.log(`Public Nightly downloads, feeds and hosted Web verified for ${version} (${sha})`);
-      break;
+      await checkPublicNightly(receipt, fetchImpl);
+      return;
     } catch (error) {
-      if (attempt >= 5) throw error;
-      await delay(5000 * attempt);
+      // Allow up to three minutes of backoff only for a valid older manifest.
+      if (attempt >= (error instanceof OlderPublicManifest ? 9 : 5)) throw error;
+      await wait(5000 * attempt);
     }
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [version, sha, digest] = process.argv.slice(2);
+  await probePublicNightly({ version, sha, digest });
+  console.log(`Public Nightly downloads, feeds and hosted Web verified for ${version} (${sha})`);
 }

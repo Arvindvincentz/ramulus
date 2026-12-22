@@ -7,6 +7,7 @@ import {
   MAX_AUTOMATIC_RECOVERY_ATTEMPTS,
   retryableRegression,
   runNightlyAlert,
+  syncNightlyIssue,
 } from "./nightly-alert.mjs";
 import { yieldToRelease } from "./nightly-capacity.mjs";
 import { selectNightlyPlan } from "./nightly-plan.mjs";
@@ -297,18 +298,31 @@ test("an audit-only morning recovers the previous failed public check using the 
     },
   };
   const retries = [];
+  const alerts = [];
   const options = {
     api,
     repo,
     event: "schedule",
-    now,
+    now: watchdog,
     collectEvidence: () => history,
-    recordFailure: () => {},
+    recordFailure: (...args) => alerts.push(args),
     recordRecovery: () => {},
     rerunFailedJobs: (id) => retries.push(id),
   };
   assert.match(runNightlyAlert(options), /bounded recovery attempt 3\/3/);
   assert.deepEqual(retries, [5555]);
+  assert.equal(alerts.length, 0);
+  assert.throws(
+    () =>
+      runNightlyAlert({
+        ...options,
+        rerunFailedJobs: () => {
+          throw Error("retry unavailable");
+        },
+      }),
+    /retry unavailable/,
+  );
+  assert.equal(alerts.at(-1)[1], "Nightly delivery failed");
   assert.deepEqual(buildAttemptEvidence(api, delivery).evidence, [
     { ...checked, conclusion: "failure" },
     verified,
@@ -338,21 +352,57 @@ test("an audit-only morning recovers the previous failed public check using the 
   assert.deepEqual(retries, [5555]);
 });
 
-test("the 08:00 SGT deadline check distinguishes missed, clear, pending, and unavailable evidence", () => {
-  const deadline = Date.parse("2026-12-20T00:00:00Z");
-  const report = (state) =>
-    [
-      "### Nightly operating status · 14 days · Asia/Singapore",
-      "",
-      "| SGT start | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by deadline |",
-      "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
-      `| 2026-12-20 03:23 | \`${sha.slice(0, 12)}\` | regression passed | download available | 1m | 10m | 7m | ${state} |`,
-    ].join("\n");
-  assert.equal(nightlyDeadlineStatus(report("yes"), deadline).state, "clear");
-  assert.equal(nightlyDeadlineStatus(report("no"), deadline).state, "missed");
-  assert.equal(nightlyDeadlineStatus(report("pending"), deadline).state, "pending");
-  assert.throws(() => nightlyDeadlineStatus("Status evidence unavailable", deadline), /unavailable/);
-  assert.throws(() => nightlyDeadlineStatus(report("unknown"), deadline), /Unknown/);
+const watchdog = Date.parse("2026-12-20T04:53:00Z");
+const historyFor = (...nightlyRuns) => ({
+  dates: ["2026-12-19", "2026-12-20"],
+  nightlyRuns,
+  nightlyJobsByRun: new Map(nightlyRuns.map((run) => [`${run.id}.${run.run_attempt}`, passingJobs()])),
+  buildRunEvidence: { available: true, runs: [] },
+  now: watchdog,
+});
+
+test("late completed regressions keep the missed timing metric without a second failure issue", () => {
+  // Seven hours of scheduler delay, then an 18-minute failed run, as in #351.
+  const late = makeRun({
+    created_at: "2026-12-20T02:23:00Z",
+    run_started_at: "2026-12-20T02:23:00Z",
+    updated_at: "2026-12-20T02:41:00Z",
+    conclusion: "failure",
+  });
+  const history = historyFor(late);
+  assert.match(buildNightlyStatusReport(history), /regression failed .*7h 00m .*18m .*no/);
+  assert.equal(nightlyDeadlineStatus(history, watchdog).state, "clear");
+  assert.equal(nightlyDeadlineStatus(history, watchdog - 1).day, "2026-12-19 19:23");
+  assert.equal(nightlyDeadlineStatus(history, watchdog + 6 * 3600000).day, "2026-12-20 03:23");
+  assert.equal(
+    nightlyDeadlineStatus(historyFor({ ...late, status: "in_progress", conclusion: null }), watchdog).state,
+    "missed",
+  );
+  assert.equal(nightlyDeadlineStatus(historyFor({ ...late, event: "workflow_dispatch" }), watchdog).state, "missed");
+  assert.throws(
+    () => nightlyDeadlineStatus({ ...history, buildRunEvidence: { available: false } }, watchdog),
+    /unavailable/,
+  );
+  assert.throws(
+    () => nightlyDeadlineStatus({ ...historyFor(makeRun()), nightlyJobsByRun: new Map() }, watchdog),
+    /Incomplete/,
+  );
+});
+
+test("a missing build trigger stays actionable but a known delivery failure has its own alert", () => {
+  const history = historyFor(makeRun());
+  assert.equal(nightlyDeadlineStatus(history, watchdog).state, "missed");
+  const run = makeRun({
+    event: "workflow_run",
+    display_title: "Nightly Build regression 1234.2",
+    conclusion: "failure",
+  });
+  history.buildRunEvidence.runs.push({ run, jobs: [] });
+  assert.equal(nightlyDeadlineStatus(history, watchdog).state, "clear");
+  run.conclusion = "success";
+  assert.throws(() => nightlyDeadlineStatus(history, watchdog), /missing verification/);
+  run.display_title = "Nightly Build regression 1234.1";
+  assert.equal(nightlyDeadlineStatus(history, watchdog).state, "missed");
 });
 
 test("only scheduled runs with an explicit independent iOS receipt qualify without inline iOS", () => {
@@ -437,8 +487,8 @@ test("one infrastructure retry is scoped to the latest failed scheduled main reg
       currentRunId: regressionId,
       currentAttempt: 1,
       api: (path) => (path === "commits/main" ? { sha: head } : base(path)),
-      status: () => "status",
       recordFailure: () => {},
+      recordRecovery: () => {},
       rerunFailedJobs: (id) => retries.push(id),
     });
   check("b".repeat(40));
@@ -474,44 +524,31 @@ test("qualification matrix matches the Nightly YAML matrices and job names", () 
   assert.equal(validateFullNightlyJobs(passingJobs()), null);
 });
 
-test("the 08:00 SGT watchdog opens an issue for a missed result and closes it after recovery", () => {
-  const deadline = Date.parse("2026-12-20T00:00:00Z");
-  const status = (state) =>
-    [
-      "### Nightly operating status · 14 days · Asia/Singapore",
-      "| SGT start | Source SHA | Regression | Packaging | Start delay | Regression time | Packaging time | Clear by deadline |",
-      "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
-      `| 2026-12-20 03:23 | \`${sha.slice(0, 12)}\` | regression passed | download available | 1m | 10m | 7m | ${state} |`,
-    ].join("\n");
+test("the watchdog tracks an absent slot and resolves only with a known scheduled result", () => {
   const failures = [];
   const recoveries = [];
-  const api = (path) => {
-    if (path === "commits/main") return { sha };
-    throw new Error(`Unexpected API request: ${path}`);
-  };
-  const missed = runNightlyAlert({
-    api,
-    repo,
-    event: "schedule",
-    now: deadline,
-    status: () => status("no"),
-    recordFailure: (body, title) => failures.push({ body, title }),
-    recordRecovery: (...args) => recoveries.push(args),
-  });
-  assert.match(missed, /deadline was missed/);
+  const check = (history) =>
+    runNightlyAlert({
+      api: (path) => {
+        assert.equal(path, "commits/main");
+        return { sha };
+      },
+      repo,
+      event: "schedule",
+      now: watchdog,
+      collectEvidence: () => history,
+      recordFailure: (body, title) => failures.push({ body, title }),
+      recordRecovery: (...args) => recoveries.push(args),
+    });
+  assert.match(check(historyFor()), /deadline was missed/);
   assert.equal(failures[0].title, "Nightly deadline missed");
+  assert.match(failures[0].body, /no scheduled run/);
   assert.equal(recoveries.length, 0);
-
-  runNightlyAlert({
-    api,
-    repo,
-    event: "schedule",
-    now: deadline,
-    status: () => status("yes"),
-    recordFailure: (body, title) => failures.push({ body, title }),
-    recordRecovery: (...args) => recoveries.push(args),
-  });
+  const recovered = makeRun({ conclusion: "failure" });
+  check(historyFor(recovered));
+  assert.equal(failures.length, 1);
   assert.equal(recoveries.length, 1);
+  assert.equal(recoveries[0][0], recovered);
   assert.equal(recoveries[0][2], "Nightly deadline missed");
 });
 
@@ -1019,7 +1056,6 @@ test("alert entry point ignores stale attempts and unselected manual checks with
     currentRunId: regressionId,
     currentAttempt: attempt,
     now,
-    status: () => "operating status",
   };
   assert.match(runNightlyAlert(options), /non-scheduled-run/);
   assert.match(runNightlyAlert({ ...options, currentAttempt: 1 }), /superseded/);
@@ -1027,6 +1063,265 @@ test("alert entry point ignores stale attempts and unselected manual checks with
     () => runNightlyAlert({ ...options, api: qualifyingApi({ run: { ...run, head_repository: null } }) }),
     /evidence is incomplete/,
   );
+});
+
+test("a delayed success cannot resolve the issue for a different scheduled revision", () => {
+  const base = qualifyingApi();
+  const recovered = [];
+  for (const latest of [null, makeRun({ head_sha: "b".repeat(40) }), makeRun({ conclusion: "failure" }), makeRun()]) {
+    runNightlyAlert({
+      repo,
+      now,
+      currentRunId: regressionId,
+      currentAttempt: attempt,
+      api: (path) =>
+        path.includes("event=schedule&status=completed") ? { workflow_runs: latest ? [latest] : [] } : base(path),
+      recordRecovery: () => recovered.push(latest),
+      recordFailure: () => assert.fail("successful regression"),
+    });
+  }
+  assert.deepEqual(recovered, [makeRun()]);
+});
+
+test("an expected all-skipped automatic build never duplicates the upstream alert", () => {
+  const skipped = [{ name: "qualify", status: "completed", conclusion: "skipped" }];
+  function notify(source, changes = {}, jobs = skipped) {
+    const build = makeRun({
+      id: 5555,
+      run_attempt: 1,
+      event: "workflow_run",
+      workflow_id: buildWorkflow.id,
+      path: buildWorkflow.path,
+      display_title: "Nightly Build regression 1234.2",
+      conclusion: "skipped",
+      ...changes,
+    });
+    const base = qualifyingApi({ run: source, buildJobs: new Map([["5555.1", jobs]]) });
+    const failures = [];
+    const output = runNightlyAlert({
+      repo,
+      now,
+      currentRunId: build.id,
+      currentAttempt: 1,
+      api(path) {
+        if (path === "actions/runs/5555" || path === "actions/runs/5555/attempts/1") return build;
+        if (path === "commits/main") return { sha };
+        return base(path);
+      },
+      recordFailure: (_, title) => failures.push(title),
+      recordRecovery: () => assert.fail("cannot recover on skipped work"),
+      rerunFailedJobs: () => assert.fail("cannot retry skipped work"),
+    });
+    if (!failures.length) assert.match(output, /No automatic packaging/);
+    return failures;
+  }
+  const failed = makeRun({ conclusion: "failure" });
+  for (const conclusion of ["success", "skipped"]) {
+    for (const source of [failed, makeRun({ conclusion: "cancelled" }), makeRun({ event: "workflow_dispatch" })]) {
+      assert.deepEqual(notify(source, { conclusion }), []);
+    }
+  }
+  const alert = ["Nightly delivery failed"];
+  assert.deepEqual(notify(makeRun()), alert);
+  assert.deepEqual(notify(failed, { event: "workflow_dispatch" }), alert);
+  assert.deepEqual(notify(failed, { conclusion: "failure" }), alert);
+  assert.deepEqual(notify(failed, {}, []), alert);
+  assert.deepEqual(
+    notify(failed, {}, [...skipped, { name: "plan", status: "completed", conclusion: "failure" }]),
+    alert,
+  );
+  for (const bad of [
+    { id: 1235 },
+    { run_attempt: 1 },
+    { head_repository: null },
+    { head_branch: "other" },
+    { status: "in_progress" },
+    { conclusion: null },
+  ])
+    assert.deepEqual(notify({ ...failed, ...bad }), alert);
+});
+
+function issueFixture(initial = []) {
+  const issues = [...initial];
+  const writes = [];
+  const user = { login: "github-actions[bot]" };
+  const path = `repos/${repo}/issues`;
+  const gh = (args, input) => {
+    if (args[0] === "label") return;
+    assert.equal(args[0], "api");
+    if (args[1].startsWith(`${path}?state=all&labels=ci-nightly&per_page=100&page=`)) {
+      const offset = (Number(args[1].split("=").at(-1)) - 1) * 100;
+      return JSON.stringify(issues.slice(offset, offset + 100).map(({ closed_by, ...issue }) => issue));
+    }
+    if (args[1].startsWith(`${path}/`)) return JSON.stringify(issues.find((i) => args[1] === `${path}/${i.number}`));
+    assert.deepEqual(args.slice(-2), ["--input", "-"]);
+    const data = JSON.parse(input);
+    if (args[2] === "POST") {
+      assert.equal(args[3], path);
+      assert.deepEqual(data.labels, ["ci-nightly"]);
+      issues.unshift({ ...data, number: issues.length + 1, user, state: "open" });
+      writes.push("create");
+      return;
+    }
+    assert.equal(args[2], "PATCH");
+    const target = issues.find((i) => args[3] === `${path}/${i.number}`);
+    assert.equal(target.user.login, user.login);
+    Object.assign(target, data);
+    if (data.state === "closed") target.closed_by = user;
+    writes.push(data.state_reason ?? "edit");
+  };
+  return { gh, issues, writes };
+}
+
+test("one bot tracker survives failures, recovery, redelivery and a later recurrence", () => {
+  const title = "Nightly CI failed";
+  const user = { login: "github-actions[bot]" };
+  const { gh, issues, writes } = issueFixture([
+    { number: 1, title, user: { login: "maintainer" }, state: "open" },
+    { number: 2, title, user, pull_request: {}, state: "open" },
+    { number: 3, title: "Nightly delivery failed", user, state: "open" },
+  ]);
+  const fail = (id) => syncNightlyIssue({ repo, title, run: makeRun({ id }), failure: `failure ${id}` }, gh);
+  const recover = (id) => syncNightlyIssue({ repo, title, run: makeRun({ id }), recovery: `recovered ${id}` }, gh);
+  fail(10);
+  fail(10);
+  fail(11);
+  recover(10);
+  fail(10);
+  assert.match(issues[0].body, /failure 11/);
+  recover(12);
+  recover(12);
+  fail(11);
+  assert.equal(issues[0].state, "closed");
+  assert.match(issues[0].body, /recovered 12\n\nfailure 11/);
+  fail(13);
+  assert.deepEqual(writes, ["create", "edit", "completed", "reopened"]);
+  assert.equal(issues.length, 4);
+  assert.equal(issues[0].state, "open");
+  assert.match(issues[0].body, /failure 13/);
+});
+
+test("manual closures, locks and duplicate dispositions cannot be reopened by the alert", () => {
+  const title = "Nightly delivery failed";
+  const user = { login: "github-actions[bot]" };
+  for (const change of [
+    { closed_by: { login: "maintainer" } },
+    { locked: true },
+    { state_reason: "duplicate" },
+    { closed_by: null },
+  ]) {
+    const original = {
+      number: 1,
+      title,
+      user,
+      state: "closed",
+      closed_by: user,
+      state_reason: "completed",
+      closed_at: "2026-12-19T23:00:00Z",
+      ...change,
+    };
+    const { gh, writes } = issueFixture([original]);
+    syncNightlyIssue({ repo, title, run: makeRun({ updated_at: original.closed_at }), failure: "old" }, gh);
+    syncNightlyIssue({ repo, title, run: makeRun(), failure: "new" }, gh);
+    assert.deepEqual(writes, ["create"]);
+    assert.equal(original.state, "closed");
+  }
+});
+
+test("a tracker beyond the first page wins over a closed match, including double-digit retry attempts", () => {
+  const title = "Nightly CI failed";
+  const user = { login: "github-actions[bot]" };
+  const closed = Array.from({ length: 100 }, (_, i) => ({ number: i + 2, title, user, state: "closed" }));
+  const open = { number: 1, title, user, state: "open" };
+  const { gh, writes } = issueFixture([...closed, open]);
+  for (const run_attempt of [9, 10, 9]) {
+    syncNightlyIssue({ repo, title, run: makeRun({ run_attempt }), failure: `attempt ${run_attempt}` }, gh);
+  }
+  assert.deepEqual(writes, ["edit", "edit"]);
+  assert.match(open.body, /attempt 10/);
+});
+
+test("late completion closes only the matching or an older deadline and keeps the real failure visible", () => {
+  const title = "Nightly deadline missed";
+  const issue = {
+    number: 1,
+    title,
+    user: { login: "github-actions[bot]" },
+    state: "open",
+    body: "Nightly did not produce a completed scheduled result by the deadline for 2026-12-20 03:23.",
+  };
+  const { gh, writes, issues } = issueFixture([issue]);
+  const notify = (run, jobs) =>
+    runNightlyAlert({
+      repo,
+      now,
+      gh,
+      api: qualifyingApi({ run, jobs }),
+      currentRunId: run.id,
+      currentAttempt: run.run_attempt,
+    });
+  notify(makeRun({ event: "workflow_dispatch" }));
+  notify(makeRun());
+  assert.equal(issue.state, "open", "a full regression still needs its build");
+  const failure = {
+    name: "Test host (1/3)",
+    conclusion: "failure",
+    status: "completed",
+    html_url: "https://github.com/ramulus-ai/ramulus/actions/runs/1234/job/42",
+    steps: [
+      { name: "Run package tests", conclusion: "failure" },
+      { name: "Upload report", conclusion: "success" },
+    ],
+  };
+  notify(makeRun({ conclusion: "failure", created_at: "2026-12-19T15:00:00Z" }), [failure]);
+  assert.equal(issue.state, "open", "delayed notification from the previous slot");
+  notify(makeRun({ conclusion: "failure" }), [failure]);
+  assert.equal(issue.state, "closed");
+  assert.equal(issues[0].title, "Nightly CI failed");
+  assert.equal(issues[0].state, "open");
+  assert.match(issues[0].body, /Run package tests/);
+  assert.doesNotMatch(issues[0].body, /Upload report/);
+  assert.deepEqual(writes, ["create", "edit", "completed"]);
+});
+
+test("a build crossing a slot boundary clears only the upstream slot and links to its own delivery run", () => {
+  const run = makeRun({
+    id: 5555,
+    run_attempt: 1,
+    created_at: "2026-12-20T04:00:00Z",
+    updated_at: "2026-12-20T04:30:00Z",
+    path: buildWorkflow.path,
+    workflow_id: buildWorkflow.id,
+    event: "workflow_run",
+    display_title: "Nightly Build regression 1234.2",
+    html_url: "https://github.com/ramulus-ai/ramulus/actions/runs/5555",
+  });
+  const jobs = ["Verify", "Distribute", "Check"].map((prefix) => ({
+    name: `${prefix} Nightly 1234.2 ${sha}`,
+    status: "completed",
+    conclusion: "success",
+  }));
+  const base = qualifyingApi({ buildJobs: new Map([["5555.1", jobs]]) });
+  const recovered = [];
+  const notify = () =>
+    runNightlyAlert({
+      repo,
+      now: watchdog,
+      currentRunId: run.id,
+      currentAttempt: 1,
+      api: (path) => (["actions/runs/5555", "actions/runs/5555/attempts/1"].includes(path) ? run : base(path)),
+      recordFailure: () => assert.fail("verified delivery"),
+      recordRecovery: (result, _, title, slot) => recovered.push([result.id, title, slot]),
+    });
+  notify();
+  assert.deepEqual(recovered, [
+    [5555, "Nightly deadline missed", "2026-12-20 03:23"],
+    [5555, "Nightly delivery failed", undefined],
+  ]);
+  recovered.length = 0;
+  run.event = "workflow_dispatch";
+  notify();
+  assert.deepEqual(recovered, []);
 });
 
 test("status separates a verified rehearsal with skipped distribution from the last real download", () => {
@@ -1062,7 +1357,7 @@ test("status separates a verified rehearsal with skipped distribution from the l
   assert.ok(live.includes(sha));
 });
 
-test("each eight-hour slot has its own evidence, including the SGT midnight deadline", () => {
+test("each eight-hour slot has its own evidence across SGT midnight", () => {
   const day = "2026-12-20";
   const scheduled = ["2026-12-19T19:23:00Z", "2026-12-20T11:25:00Z"].map((created_at, i) =>
     makeRun({
@@ -1074,14 +1369,16 @@ test("each eight-hour slot has its own evidence, including the SGT midnight dead
       head_sha: String(i + 1).repeat(40),
     }),
   );
-  const midnight = Date.parse("2026-12-20T16:00:00Z");
+  const nextMorning = Date.parse("2026-12-20T20:53:00Z");
   const report = buildNightlyStatusReport({
     dates: [day, "2026-12-21"],
     nightlyRuns: scheduled,
     nightlyJobsByRun: new Map(),
-    now: midnight,
+    now: nextMorning,
   });
-  const results = [16, 8, 0].map((hours) => nightlyDeadlineStatus(report, midnight - hours * 3600000));
+  const results = [16, 8, 0].map((hours) =>
+    nightlyDeadlineStatus(historyFor(...scheduled), nextMorning - hours * 3600000),
+  );
   assert.deepEqual(
     results.map((r) => [r.day, r.state]),
     [
@@ -1090,7 +1387,7 @@ test("each eight-hour slot has its own evidence, including the SGT midnight dead
       [`${day} 19:23`, "clear"],
     ],
   );
-  assert.match(results[0].row, /111111111111/);
-  assert.match(results[2].row, /222222222222/);
-  assert.match(results[2].row, /2m/);
+  assert.equal(results[0].run, scheduled[0]);
+  assert.equal(results[2].run, scheduled[1]);
+  assert.match(report, /222222222222.*2m/);
 });

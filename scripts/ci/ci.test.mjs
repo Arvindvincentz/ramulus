@@ -781,7 +781,8 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   // Nightly alert tracks completed Nightly and Nightly Build runs, and checks out only trusted main.
   const alert = read("ci-nightly-alert");
   assert.match(alert, /workflows: \["Nightly", "Nightly Build"\]/);
-  assert.match(alert, /schedule:\s+- cron: "0 0,8,16 \* \* \*"/);
+  assert.match(alert, /- cron: "53 4,12,20 \* \* \*"/);
+  assert.match(alert, /concurrency:\s+group: nightly-ci-alert\s+queue: max/);
   assert.match(alert, /actions: write/);
   assert.match(
     alert,

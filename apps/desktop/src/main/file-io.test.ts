@@ -150,7 +150,10 @@ describe("Desktop native file-io controller", () => {
     expect(isAuthorizedMediaStreamUrl("file:///etc/passwd", origins)).toBeNull();
   });
 
-  it("copies a local video above the IPC limit and rejects files above the stream limit", async () => {
+  // Hosted macOS runners can materialize every byte of the sparse file during copy.
+  it("copies a local video above the former 512 MiB limit and rejects files above the stream limit", {
+    timeout: 30_000,
+  }, async () => {
     const f = await setupFixture();
     const localPath = join(f.workspace, "clip.mp4");
     await writeFile(localPath, "video");
@@ -162,6 +165,7 @@ describe("Desktop native file-io controller", () => {
     expect(f.fetchImpl).not.toHaveBeenCalled();
     await truncate(localPath, MAX_STREAM_SAVE_BYTES + 1);
     await expect(f.controller.saveFile(f.win, input)).rejects.toThrow("File exceeds size limit");
+    expect(await readdir(f.downloads)).toEqual(["clip.mp4"]);
   });
 
   it("does not publish a partial, oversized or truncated download", async () => {
