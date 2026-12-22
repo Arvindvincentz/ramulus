@@ -288,7 +288,15 @@ describe("BrowserView end-to-end interactions", () => {
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     const adapter = makeMockAdapter();
 
-    render(<Workbench store={store} platform={{ ...webPlatform(), browser: adapter }} storageKey={null} synthetic />);
+    const openExternal = vi.fn();
+    render(
+      <Workbench
+        store={store}
+        platform={{ ...webPlatform(), browser: adapter, openExternal }}
+        storageKey={null}
+        synthetic
+      />,
+    );
     await waitFor(() => expect(store.getState().connection).toBe("live"));
 
     // Open a new Browser tab via the pane "+" menu
@@ -301,11 +309,17 @@ describe("BrowserView end-to-end interactions", () => {
     expect(screen.getByRole("button", { name: /127\.0\.0\.1:5173/ }).textContent).toContain("Ramulus Workbench");
     expect(screen.getByRole("button", { name: "导入浏览器数据" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "选择浏览器" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "在默认浏览器中打开" })).toBeNull();
 
     // Navigate via clicking the workspace server row
     fireEvent.click(screen.getByRole("button", { name: /127\.0\.0\.1:5173/ }));
     const omnibox = screen.getByRole("combobox", { name: "搜索或输入网址" }) as HTMLInputElement;
     await waitFor(() => expect(omnibox.value).toBe("http://127.0.0.1:5173"), { timeout: 5000 });
+
+    fireEvent.click(screen.getByRole("button", { name: "在默认浏览器中打开" }));
+    expect(openExternal).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "在外部浏览器打开" }));
+    await waitFor(() => expect(openExternal).toHaveBeenCalledExactlyOnceWith(omnibox.value));
 
     // Toggle Grab capture dock from toolbar button
     const grabToggle = screen.getByRole("button", { name: "抓取页面元素" });

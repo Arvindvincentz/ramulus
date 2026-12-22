@@ -149,6 +149,9 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
   };
 
   const showFavicon = !!p.url && !!p.favicon && failedFavicon !== p.favicon && !editing;
+  const externalLabel = t(
+    p.webFallback ? (env.runtime === "browser" ? "links.newTab" : "browser.openSystem") : "browser.openExternal",
+  );
   const captureActive = p.captureMode !== "off";
 
   return (
@@ -428,20 +431,20 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
             {Math.round(p.zoom * 100)}%
           </button>
         ) : null}
-        {p.webFallback ? (
-          p.url && p.onOpenExternal ? (
-            <button
-              type="button"
-              className="ibtn wbb-nav-btn"
-              aria-label={t(env.runtime === "browser" ? "links.newTab" : "browser.openSystem")}
-              data-tip={t(env.runtime === "browser" ? "links.newTab" : "browser.openSystem")}
-              data-kbd={isVirtualKb ? undefined : externalKbd}
-              onClick={p.onOpenExternal}
-            >
-              <Icon name="externalLink" cls="sm" />
-            </button>
-          ) : null
-        ) : (
+        {p.url && p.onOpenExternal ? (
+          <button
+            type="button"
+            className="ibtn wbb-nav-btn"
+            data-wbb-act={p.webFallback ? undefined : "open-external"}
+            aria-label={externalLabel}
+            data-tip={externalLabel}
+            data-kbd={isVirtualKb ? undefined : externalKbd}
+            onClick={p.onOpenExternal}
+          >
+            <Icon name="externalLink" cls="sm" />
+          </button>
+        ) : null}
+        {!p.webFallback ? (
           <button
             type="button"
             className={`wbb-inspect-btn${captureActive ? " is-active" : ""}`}
@@ -454,7 +457,7 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
           >
             <Icon name="inspect" cls="sm" />
           </button>
-        )}
+        ) : null}
         {p.onToggleDevTools ? (
           <button
             type="button"
