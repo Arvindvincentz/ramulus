@@ -14,7 +14,6 @@ import {
   type FileEntry,
   formatNativeSessionUri,
 } from "@ramulus/core";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   type CSSProperties,
   memo,
@@ -22,7 +21,6 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -71,6 +69,7 @@ import {
 import { SessionIdBadge } from "./EntityIdChip.tsx";
 import { HostChip, useWorkspaceHostSource } from "./HostChip.tsx";
 import { InspectorLoading } from "./InspectorLoading.tsx";
+import { InspectorTreeRows } from "./InspectorTreeRows.tsx";
 import { agentKey, contextKey, fileKey, graphKey, keyArg, keyType, termKey, wsAndRest, wtDiffKey } from "./keys.ts";
 import { attentionKey, stateKey, useAgentLabel } from "./labels.ts";
 import { ChangesPanel } from "./lazy-surfaces.ts";
@@ -99,10 +98,10 @@ import { useProjectWorktreeDiscovery, useWorktreeFamilyTelemetry } from "./model
 import { PERM_ICON } from "./PermPicker.tsx";
 import { FileActions, fileTransferMenu, workspaceFileSource } from "./rich/FileActions.tsx";
 import { SessionsPanel } from "./SessionsPanel.tsx";
+import { useSidebarScroll } from "./use-sidebar-scroll.ts";
 
 const DIR_PAGE_SIZE = 150;
 const MAX_PENDING_FILE_PATHS = 256;
-const LIST_VIRTUALIZE_THRESHOLD = 60;
 const MAX_VISUAL_DEPTH = 7;
 const VISUAL_GUIDE_LEVELS = [1, 2, 3, 4, 5, 6, 7] as const;
 const REVEAL_REVALIDATE_DELAY_MS = 180;
@@ -599,6 +598,14 @@ type FlatFileTreeItem =
   | { kind: "refreshError"; key: string; path: string; depth: number; message: string }
   | { kind: "showMore"; key: string; path: string; depth: number; hiddenCount: number };
 
+function treeItemKey(item: FlatFileTreeItem) {
+  return `${item.kind}:${item.key}`;
+}
+
+function searchItemKey(file: FileEntry) {
+  return file.path;
+}
+
 function flattenFileTree(
   path: string,
   depth: number,
@@ -937,9 +944,6 @@ export const FilesPanel = memo(function FilesPanel({
       setDirLimits({});
       setMenuRowPath(null);
       setRecheckingHost(false);
-      savedScrollTopRef.current = 0;
-      lastTotalSizeRef.current = 0;
-      if (scrollRef.current) scrollRef.current.scrollTop = 0;
     }
     for (const ctrl of controllersRef.current.values()) ctrl.abort();
     controllersRef.current.clear();
@@ -1361,48 +1365,8 @@ export const FilesPanel = memo(function FilesPanel({
     return out;
   }, [activeFilePath, dirLimits, dirPrefix, dirs, needle, open]);
 
-  const density = useUi((s) => s.prefs.typography.density);
-  const baseRowHeight = density === "compact" ? 29 : density === "comfortable" ? 37 : 33;
-  const rowHeight = pullEnabled ? Math.max(baseRowHeight, 46) : baseRowHeight;
-  const shouldVirtualizeSearch = Boolean(needle) && searchMatches.length > LIST_VIRTUALIZE_THRESHOLD;
-  const shouldVirtualizeTree = !needle && flatTreeItems.length > LIST_VIRTUALIZE_THRESHOLD;
-  const shouldVirtualize = shouldVirtualizeSearch || shouldVirtualizeTree;
-  const listVirtualizer = useVirtualizer({
-    count: shouldVirtualizeSearch ? searchMatches.length : shouldVirtualizeTree ? flatTreeItems.length : 0,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    overscan: 12,
-    enabled: shouldVirtualize && visible,
-  });
-  const savedScrollTopRef = useRef(0);
-  const lastTotalSizeRef = useRef(0);
-  const prevVisibleRef = useRef(visible);
-  const liveTotalSize = listVirtualizer.getTotalSize();
-  if (visible && liveTotalSize > 0) lastTotalSizeRef.current = liveTotalSize;
-  const virtualTotalSize = visible ? liveTotalSize || lastTotalSizeRef.current : lastTotalSizeRef.current;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-bind scroll listener if PullToRefresh toggles its wrapper element
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !visible) return;
-    const onScroll = () => {
-      savedScrollTopRef.current = el.scrollTop;
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, [visible, pullEnabled]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure virtualized rows synchronously before paint on reveal or density change
-  useLayoutEffect(() => {
-    const wasVisible = prevVisibleRef.current;
-    prevVisibleRef.current = visible;
-    if (shouldVirtualize && visible) {
-      listVirtualizer.measure();
-      if (!wasVisible && scrollRef.current && savedScrollTopRef.current > 0) {
-        scrollRef.current.scrollTop = savedScrollTopRef.current;
-      }
-    }
-  }, [listVirtualizer, rowHeight, shouldVirtualize, visible]);
+  const hasCachedTree = Object.values(dirs).some((d) => d.status === "ready");
+  const savedTop = useSidebarScroll(scrollRef, wsId, "files", needle, visible && (!unavailable || hasCachedTree));
 
   const visibleTreeCount = useMemo(
     () => (needle ? searchMatches.length : countVisibleEntries("", dirs, open, dirPrefix)),
@@ -1413,7 +1377,6 @@ export const FilesPanel = memo(function FilesPanel({
   const firstEntryPath = needle ? (searchMatches[0]?.path ?? null) : (rootEntries?.[0]?.path ?? null);
   const focusTargetPath = activeFilePath ?? firstEntryPath;
 
-  const hasCachedTree = Object.values(dirs).some((d) => d.status === "ready");
   if (unavailable && !hasCachedTree)
     return (
       <EmptyState
@@ -1651,66 +1614,33 @@ export const FilesPanel = memo(function FilesPanel({
 
           {needle ? (
             searchMatches.length > 0 ? (
-              shouldVirtualizeSearch ? (
-                <div className="ftree-virt" style={{ height: virtualTotalSize, position: "relative" }}>
-                  {listVirtualizer.getVirtualItems().map((vRow) => {
-                    const file = searchMatches[vRow.index];
-                    if (!file) return null;
-                    const folder = file.path.slice(0, -file.name.length).replace(/\/$/, "");
-                    return (
-                      <div
-                        key={file.path}
-                        data-index={vRow.index}
-                        ref={listVirtualizer.measureElement}
-                        className="ftree-virt-item"
-                        style={{ transform: `translateY(${vRow.start}px)` }}
-                      >
-                        <FileTreeRow
-                          entry={file}
-                          depth={0}
-                          expanded={false}
-                          tabIndex={file.path === focusTargetPath ? 0 : -1}
-                          selected={activeFilePath === file.path}
-                          menuOpen={menuRowPath === file.path}
-                          tabKey={fileKey(wsId, file.path)}
-                          needle={needle}
-                          folder={folder}
-                          isDirty={dirtyPaths.has(file.path)}
-                          gitStatus={gitStatusByPath.get(file.path)}
-                          canWrite={canWrite}
-                          onActivate={handleActivateEntry}
-                          onCreateFile={handleCreateInDir}
-                          onOpenMenu={handleOpenMenu}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                searchMatches.map((file) => {
-                  const folder = file.path.slice(0, -file.name.length).replace(/\/$/, "");
-                  return (
-                    <FileTreeRow
-                      key={file.path}
-                      entry={file}
-                      depth={0}
-                      expanded={false}
-                      tabIndex={file.path === focusTargetPath ? 0 : -1}
-                      selected={activeFilePath === file.path}
-                      menuOpen={menuRowPath === file.path}
-                      tabKey={fileKey(wsId, file.path)}
-                      needle={needle}
-                      folder={folder}
-                      isDirty={dirtyPaths.has(file.path)}
-                      gitStatus={gitStatusByPath.get(file.path)}
-                      canWrite={canWrite}
-                      onActivate={handleActivateEntry}
-                      onCreateFile={handleCreateInDir}
-                      onOpenMenu={handleOpenMenu}
-                    />
-                  );
-                })
-              )
+              <InspectorTreeRows
+                key={`search:${wsId}:${needle}`}
+                savedTop={savedTop}
+                scrollRef={scrollRef}
+                visible={visible}
+                items={searchMatches}
+                itemKey={searchItemKey}
+                renderItem={(file) => (
+                  <FileTreeRow
+                    entry={file}
+                    depth={0}
+                    expanded={false}
+                    tabIndex={file.path === focusTargetPath ? 0 : -1}
+                    selected={activeFilePath === file.path}
+                    menuOpen={menuRowPath === file.path}
+                    tabKey={fileKey(wsId, file.path)}
+                    needle={needle}
+                    folder={parentDirOf(file.path)}
+                    isDirty={dirtyPaths.has(file.path)}
+                    gitStatus={gitStatusByPath.get(file.path)}
+                    canWrite={canWrite}
+                    onActivate={handleActivateEntry}
+                    onCreateFile={handleCreateInDir}
+                    onOpenMenu={handleOpenMenu}
+                  />
+                )}
+              />
             ) : search.error ? (
               <EmptyState
                 surface="rail"
@@ -1741,27 +1671,15 @@ export const FilesPanel = memo(function FilesPanel({
               <InspectorLoading label={t(search.live ? "palette.loadingFiles" : "conn.reconnecting")} />
             )
           ) : hasTreeContent ? (
-            shouldVirtualizeTree ? (
-              <div className="ftree-virt" style={{ height: virtualTotalSize, position: "relative" }}>
-                {listVirtualizer.getVirtualItems().map((vRow) => {
-                  const item = flatTreeItems[vRow.index];
-                  if (!item) return null;
-                  return (
-                    <div
-                      key={item.key}
-                      data-index={vRow.index}
-                      ref={listVirtualizer.measureElement}
-                      className="ftree-virt-item"
-                      style={{ transform: `translateY(${vRow.start}px)` }}
-                    >
-                      {renderFlatTreeItem(item)}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              flatTreeItems.map(renderFlatTreeItem)
-            )
+            <InspectorTreeRows
+              key={wsId}
+              savedTop={savedTop}
+              scrollRef={scrollRef}
+              visible={visible}
+              items={flatTreeItems}
+              itemKey={treeItemKey}
+              renderItem={renderFlatTreeItem}
+            />
           ) : rootState?.status === "ready" ? (
             <EmptyState
               surface="rail"

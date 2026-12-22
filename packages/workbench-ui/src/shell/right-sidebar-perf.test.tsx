@@ -20,7 +20,7 @@ import { FilesPanel } from "../workbench/Right.tsx";
 import { ImageLightboxProvider } from "../workbench/rich/ImageLightbox.tsx";
 import { useCompactComposer } from "../workbench/use-compact-composer.ts";
 import { createShellApi, type ShellApi } from "./api.ts";
-import { ShellContext } from "./context.ts";
+import { FormTierContext, ShellContext } from "./context.ts";
 import { beginShellResize, isShellResizing, subscribeShellResizing } from "./resize-phase.ts";
 import { SIDEBAR_DOCK_EXIT_MS } from "./stage-motion.ts";
 import { PEEK_RIGHT_OPEN_DELAY_MS } from "./use-sidebar-peek.ts";
@@ -303,39 +303,79 @@ describe("right sidebar warm keep-alive, peek hot-path, and CSS guardrails", () 
 });
 
 describe("FilesPanel and ChangesPanel virtualization & silent-refresh stability", () => {
-  it("virtualizes large FilesPanel trees above 60 rows to keep DOM nodes bounded", async () => {
+  beforeEach(() => {
+    // happy-dom has no layout. Zero-height measurements would collapse the
+    // virtual rows above the viewport and trigger spurious scroll corrections.
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ftree-virt-item") ? 33 : 0;
+    });
+  });
+
+  it.each(["wide", "mobile"] as const)("keeps the Files scroll position across 60 rows on %s", async (tier) => {
     const client = createFixtureClient({ latencyMs: 0, script: false });
+    const folders: FileEntry[] = Array.from({ length: 45 }, (_, i) => ({
+      name: `folder-${i}`,
+      path: `folder-${i}`,
+      kind: "dir",
+      size: null,
+    }));
     const entries: FileEntry[] = Array.from({ length: 120 }, (_, i) => ({
       name: `file-${String(i).padStart(3, "0")}.ts`,
-      path: `file-${String(i).padStart(3, "0")}.ts`,
+      path: `folder-30/file-${String(i).padStart(3, "0")}.ts`,
       kind: "file",
       size: 512,
     }));
-    vi.spyOn(client, "listFiles").mockResolvedValue(entries);
+    vi.spyOn(client, "listFiles").mockImplementation(async (_ws, path) => (path ? entries : folders));
 
     try {
-      render(
+      const { findByRole } = render(
         <PanelHarness client={client}>
-          <FilesPanel
-            wsId="w-main"
-            wsPath="/repo"
-            archived={false}
-            unavailable={null}
-            activeFilePath={null}
-            overlay={false}
-            visible
-          />
+          <FormTierContext.Provider value={tier}>
+            <FilesPanel
+              wsId="w-main"
+              wsPath="/repo"
+              archived={false}
+              unavailable={null}
+              activeFilePath={null}
+              overlay={false}
+              visible
+            />
+          </FormTierContext.Provider>
         </PanelHarness>,
       );
 
+      const folder = await findByRole("treeitem", { name: "folder-30" });
+      const scroller = folder.closest<HTMLElement>(".ftree")!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 600 });
+      expect(scroller.querySelector(".ftree-virt")).toBeNull();
+      scroller.scrollTop = 600;
+      fireEvent.scroll(scroller);
+      // The last wheel movement can precede the browser's next scroll event.
+      scroller.scrollTop = 632;
+      folder.focus();
+      fireEvent.keyDown(folder, { key: "ArrowRight" });
       const virt = await waitFor(() => {
         const el = document.querySelector<HTMLElement>(".ftree-virt");
         if (!el) throw new Error("expected virtualized .ftree-virt container");
         return el;
       });
-      // Total virtual height represents all 120 rows, while mounted DOM stays far below 120.
-      expect(Number.parseFloat(virt.style.height)).toBeGreaterThanOrEqual(120 * 29);
+      expect(scroller.scrollTop).toBe(632);
+      expect(document.activeElement).toBe(folder);
+      // A narrow window with a fine pointer still uses standard 33px rows.
+      expect(Number.parseFloat(virt.style.height)).toBe((folders.length + entries.length) * 33);
       expect(document.querySelectorAll(".rb-wb .row.frow, .fpanel .row.frow").length).toBeLessThan(60);
+      fireEvent.keyDown(folder, { key: "ArrowLeft" });
+      expect(scroller.querySelector(".ftree-virt")).toBeNull();
+      expect(document.activeElement).toBe(folder);
+      expect(scroller.scrollTop).toBe(632);
+      fireEvent.scroll(scroller);
+
+      const search = document.querySelector<HTMLInputElement>(".fsearch input")!;
+      fireEvent.change(search, { target: { value: "unmatched-file-name" } });
+      await waitFor(() => expect(scroller.scrollTop).toBe(0));
+      fireEvent.scroll(scroller);
+      fireEvent.keyDown(search, { key: "Escape" });
+      await waitFor(() => expect(scroller.scrollTop).toBe(632));
     } finally {
       client.dispose();
     }
@@ -350,7 +390,10 @@ describe("FilesPanel and ChangesPanel virtualization & silent-refresh stability"
       additions: 3,
       deletions: 1,
     }));
-    const changesSpy = vi.spyOn(client, "workspaceChanges").mockResolvedValue({ branch: "main", files: manyFiles });
+    const changesSpy = vi
+      .spyOn(client, "workspaceChanges")
+      .mockResolvedValueOnce({ branch: "main", files: manyFiles.slice(1, 46) })
+      .mockResolvedValue({ branch: "main", files: manyFiles });
 
     let storeRef: ReturnType<typeof createHostStore> | null = null;
     let renderCount = 0;
@@ -401,7 +444,18 @@ describe("FilesPanel and ChangesPanel virtualization & silent-refresh stability"
         if (!el) throw new Error("expected unified changes list");
         return el;
       });
+      const scroller = list.closest<HTMLElement>(".ctree")!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 600 });
+      expect(list.querySelector(".ftree-virt")).toBeNull();
+      scroller.scrollTop = 450;
+      fireEvent.scroll(scroller);
+      act(() => {
+        storeRef?.loadWorkspaceChanges("w-main", { force: true, silent: true });
+      });
       await waitFor(() => expect(list.querySelector(".ftree-virt")).toBeTruthy());
+      // The refresh enabled virtualization and added one row above the viewport.
+      expect(scroller.scrollTop).toBe(483);
+      fireEvent.scroll(scroller);
       expect(list.querySelectorAll(".row.frow").length).toBeLessThan(60);
 
       // Wait for initial load to settle, then trigger a silent no-op refresh with identical payload.
@@ -414,6 +468,31 @@ describe("FilesPanel and ChangesPanel virtualization & silent-refresh stability"
       await waitFor(() => expect(changesSpy.mock.calls.length).toBeGreaterThan(callsBefore));
       await waitFor(() => expect(storeRef?.getState().changesByWorkspace["w-main"]?.refreshing).toBe(false));
       expect(renderCount).toBe(countBefore);
+
+      const tabs = document.querySelectorAll<HTMLButtonElement>(".cseg button");
+      fireEvent.click(tabs[1]!);
+      expect(scroller.scrollTop).toBe(0);
+      fireEvent.scroll(scroller);
+      fireEvent.click(tabs[0]!);
+      expect(scroller.scrollTop).toBe(483);
+
+      // A background insertion above the viewport must not displace the file being read.
+      changesSpy.mockResolvedValue({
+        branch: "main",
+        files: [{ ...manyFiles[0]!, path: "src/added.ts" }, ...manyFiles],
+      });
+      act(() => {
+        storeRef?.loadWorkspaceChanges("w-main", { force: true, silent: true });
+      });
+      await waitFor(() => expect(scroller.scrollTop).toBe(516));
+      fireEvent.scroll(scroller);
+
+      // Renaming it to sort after the viewport leaves the row count unchanged.
+      changesSpy.mockResolvedValue({ branch: "main", files: [...manyFiles, { ...manyFiles[0]!, path: "src/z.ts" }] });
+      act(() => {
+        storeRef?.loadWorkspaceChanges("w-main", { force: true, silent: true });
+      });
+      await waitFor(() => expect(scroller.scrollTop).toBe(483));
     } finally {
       client.dispose();
     }

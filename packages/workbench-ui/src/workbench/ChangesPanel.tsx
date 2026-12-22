@@ -13,7 +13,6 @@ import type {
   WorkspaceCommitFile,
   WorkspaceCommits,
 } from "@ramulus/core";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   type CSSProperties,
   memo,
@@ -46,6 +45,7 @@ import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import { openAgentDraftWithContext, writeClipboardText } from "./actions.tsx";
 import { ChangeFileHoverPeek, CommitHoverPeek } from "./HoverPeeks.tsx";
 import { InspectorLoading } from "./InspectorLoading.tsx";
+import { InspectorTreeRows } from "./InspectorTreeRows.tsx";
 import { commitDiffKey, diffKey, diffTarget, fileKey } from "./keys.ts";
 import {
   HOVER_PREFETCH_DELAY_MS,
@@ -56,6 +56,7 @@ import {
 import { notifyWorkspaceFilesChanged } from "./model/file-sessions.ts";
 import { fileMentionToken } from "./model/mentions.ts";
 import { fileTransferMenu, workspaceFileSource } from "./rich/FileActions.tsx";
+import { useSidebarScroll } from "./use-sidebar-scroll.ts";
 
 const panelTabs = ["changes", "commits"] as const;
 type PanelTab = (typeof panelTabs)[number];
@@ -64,7 +65,6 @@ const noFiles: ChangedFile[] = [];
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 const MAX_VISUAL_DEPTH = 6;
 const VISUAL_GUIDE_LEVELS = [1, 2, 3, 4, 5, 6] as const;
-const CHANGES_VIRTUALIZE_THRESHOLD = 60;
 const FOCUS_THROTTLE_MS = 1_500;
 const POLL_ACTIVE_MS = 5_000;
 const POLL_IDLE_MS = 15_000;
@@ -399,9 +399,6 @@ export const ChangesPanel = memo(function ChangesPanel({
     s.agents.some((a) => a.workspaceId === ws && !a.archived && (a.state === "running" || a.state === "waiting")),
   );
   const activeTab: PanelTab = useUi((s) => s.changeTab[ws] ?? "changes");
-  const density = useUi((s) => s.prefs.typography.density);
-  const baseRowHeight = density === "compact" ? 29 : density === "comfortable" ? 37 : 33;
-  const rowHeight = pullEnabled ? Math.max(baseRowHeight, 46) : baseRowHeight;
   const commitDraftKey = `commit:${ws}`;
   const commitDraft = useUi((s) => s.drafts[commitDraftKey] ?? "");
   const folderPrefix = `changes:${ws}:`;
@@ -451,7 +448,6 @@ export const ChangesPanel = memo(function ChangesPanel({
     setBusyKeys(new Set());
     setCommitting(false);
     setCommitError(null);
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [ws]);
 
   const canWrite =
@@ -607,12 +603,7 @@ export const ChangesPanel = memo(function ChangesPanel({
     return () => clearInterval(timer);
   }, [activeTab, committing, hasActiveAgent, host, live, visible, workspace.unavailable, ws]);
 
-  // Scroll selected row into view smoothly.
-  useEffect(() => {
-    if (activeKey && visible) {
-      tree.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [activeKey, visible]);
+  const savedTop = useSidebarScroll(scrollRef, ws, activeTab, activeTab === "changes" ? needle : commitNeedle, visible);
 
   // Auto-resize commit textarea before paint up to 4 lines (skip forced reflow on empty mount).
   useLayoutEffect(() => {
@@ -1265,9 +1256,10 @@ export const ChangesPanel = memo(function ChangesPanel({
               }}
             >
               <ChangeTreeList
+                key={`${ws}:${needle}`}
+                savedTop={savedTop}
                 items={flatItems}
                 scrollRef={scrollRef}
-                rowHeight={rowHeight}
                 visible={visible}
                 needle={needle}
                 selectedPath={activeWorkingPath}
@@ -1507,10 +1499,14 @@ const ChangeDirRow = memo(function ChangeDirRow({
   );
 });
 
+function changeItemKey(item: FlatChangeItem) {
+  return item.kind === "file" ? item.file.path : item.key;
+}
+
 const ChangeTreeList = memo(function ChangeTreeList({
+  savedTop,
   items,
   scrollRef,
-  rowHeight,
   visible,
   needle,
   selectedPath,
@@ -1529,8 +1525,8 @@ const ChangeTreeList = memo(function ChangeTreeList({
   onOpenMenu,
 }: {
   items: readonly FlatChangeItem[];
+  savedTop: number;
   scrollRef: RefObject<HTMLDivElement | null>;
-  rowHeight: number;
   visible: boolean;
   needle: string;
   selectedPath: string | null;
@@ -1548,82 +1544,6 @@ const ChangeTreeList = memo(function ChangeTreeList({
   onDiscardFile: (file: UnifiedChangeFile, rowKey: string) => Promise<void>;
   onOpenMenu: (file: UnifiedChangeFile, rowKey: string, anchor: HTMLElement, point?: { x: number; y: number }) => void;
 }) {
-  const listRef = useRef<HTMLDivElement>(null);
-  const [scrollMargin, setScrollMargin] = useState(0);
-  const shouldVirtualize = items.length > CHANGES_VIRTUALIZE_THRESHOLD;
-  const activeVirtualize = shouldVirtualize && visible;
-
-  useLayoutEffect(() => {
-    if (!activeVirtualize) return;
-    const list = listRef.current;
-    const scroller = scrollRef.current;
-    if (!list || !scroller) return;
-    const measure = () => {
-      const next = Math.max(
-        0,
-        Math.round(list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop),
-      );
-      setScrollMargin((prev) => (Math.abs(prev - next) > 1 ? next : prev));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(scroller);
-    if (list.parentElement) ro.observe(list.parentElement);
-    return () => ro.disconnect();
-  }, [activeVirtualize, scrollRef]);
-
-  const virtualizer = useVirtualizer({
-    count: shouldVirtualize ? items.length : 0,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    overscan: 12,
-    scrollMargin,
-    enabled: activeVirtualize,
-  });
-  const savedScrollTopRef = useRef(0);
-  const lastTotalSizeRef = useRef(0);
-  const prevVisibleRef = useRef(visible);
-  const liveTotalSize = virtualizer.getTotalSize();
-  if (visible && liveTotalSize > 0) lastTotalSizeRef.current = liveTotalSize;
-  const virtualTotalSize = visible ? liveTotalSize || lastTotalSizeRef.current : lastTotalSizeRef.current;
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !visible) return;
-    const onScroll = () => {
-      savedScrollTopRef.current = el.scrollTop;
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, [scrollRef, visible]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure virtualized rows synchronously before paint on reveal or density change
-  useLayoutEffect(() => {
-    const wasVisible = prevVisibleRef.current;
-    prevVisibleRef.current = visible;
-    if (activeVirtualize) {
-      virtualizer.measure();
-      if (!wasVisible && scrollRef.current && savedScrollTopRef.current > 0) {
-        scrollRef.current.scrollTop = savedScrollTopRef.current;
-      }
-    }
-  }, [activeVirtualize, rowHeight, scrollRef, virtualizer, visible]);
-
-  const lastScrolledPathRef = useRef<string | null>(null);
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
-  useEffect(() => {
-    if (!activeVirtualize || !selectedPath) {
-      lastScrolledPathRef.current = selectedPath;
-      return;
-    }
-    if (lastScrolledPathRef.current === selectedPath) return;
-    lastScrolledPathRef.current = selectedPath;
-    const idx = itemsRef.current.findIndex((item) => item.kind === "file" && item.file.path === selectedPath);
-    if (idx >= 0) virtualizer.scrollToIndex(idx, { align: "auto" });
-  }, [activeVirtualize, selectedPath, virtualizer]);
-
   const renderItem = (item: FlatChangeItem) => {
     if (item.kind === "directory") {
       return (
@@ -1670,28 +1590,16 @@ const ChangeTreeList = memo(function ChangeTreeList({
     );
   };
 
-  if (!shouldVirtualize) {
-    return <>{items.map(renderItem)}</>;
-  }
-
   return (
-    <div ref={listRef} className="ftree-virt" style={{ height: virtualTotalSize, position: "relative" }}>
-      {virtualizer.getVirtualItems().map((vRow) => {
-        const item = items[vRow.index];
-        if (!item) return null;
-        return (
-          <div
-            key={item.kind === "file" ? item.file.path : item.key}
-            data-index={vRow.index}
-            ref={virtualizer.measureElement}
-            className="ftree-virt-item"
-            style={{ transform: `translateY(${vRow.start - scrollMargin}px)` }}
-          >
-            {renderItem(item)}
-          </div>
-        );
-      })}
-    </div>
+    <InspectorTreeRows
+      savedTop={savedTop}
+      scrollRef={scrollRef}
+      visible={visible}
+      items={items}
+      itemKey={changeItemKey}
+      renderItem={renderItem}
+      revealPath={selectedPath}
+    />
   );
 });
 

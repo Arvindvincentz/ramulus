@@ -487,10 +487,18 @@ export const VirtualizedDiff = forwardRef<
   }, [matchIndices, needle, onSearchMatchesChange]);
 
   const tabHidden = useTabHidden();
-  const shouldVirtualize = rows.length > VIRTUALIZE_THRESHOLD;
+  // Keep one layout for the patch. Folding a hunk must not change the
+  // rounding and padding of every row above its header.
+  const shouldVirtualize = useMemo(
+    () => parsed.hunks.reduce((count, hunk) => count + 1 + hunk.lines.length, 0) > VIRTUALIZE_THRESHOLD,
+    [parsed.hunks],
+  );
   const virtualizer = useVirtualizer({
     count: shouldVirtualize ? rows.length : 0,
-    getScrollElement: () => scrollRef.current,
+    // Detach observers in hidden tabs without discarding the measured heights
+    // of wrapped lines or clamping the existing scroller to an empty canvas.
+    getScrollElement: () => (tabHidden ? null : scrollRef.current),
+    initialOffset: () => scrollRef.current?.scrollTop ?? 0,
     estimateSize: (index) => {
       const item = rows[index];
       if (!item) return estimatedLineHeight;
@@ -503,7 +511,7 @@ export const VirtualizedDiff = forwardRef<
     overscan: 18,
     initialRect: DEFAULT_VIRTUAL_RECT,
     observeElementRect: observeNonZeroElementRect,
-    enabled: shouldVirtualize && !tabHidden,
+    enabled: shouldVirtualize,
   });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure virtualizer when wrap, layout, or line height changes
@@ -541,7 +549,7 @@ export const VirtualizedDiff = forwardRef<
   useImperativeHandle(ref, () => ({ scrollToHunk, scrollToRow }), [scrollToHunk, scrollToRow]);
 
   // Passively keep active hunk indicator synced from the virtualizer's top visible item.
-  const virtualItems = shouldVirtualize ? virtualizer.getVirtualItems() : [];
+  const virtualItems = shouldVirtualize && !tabHidden ? virtualizer.getVirtualItems() : [];
   const firstVisibleIdx = virtualItems[0]?.index ?? -1;
   const lastReportedHunkRef = useRef(-1);
   useEffect(() => {

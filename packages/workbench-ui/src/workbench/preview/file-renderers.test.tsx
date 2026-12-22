@@ -586,6 +586,56 @@ describe("performance & virtualization regressions", () => {
     expect(jump).toHaveBeenCalledWith(3);
   });
 
+  it("keeps a nested JSON branch in place when expanding into a virtual tree", () => {
+    const config = { ...Array.from({ length: 38 }, (_, i) => i), nested: Array.from({ length: 45 }, (_, i) => i) };
+    render(
+      <I18nProvider i18n={createI18n("en")}>
+        <ShellContext.Provider value={createMinimalShellApi()}>
+          <JsonPreview text={JSON.stringify({ config })} />
+        </ShellContext.Provider>
+      </I18nProvider>,
+    );
+    const list = screen.getByRole("tree");
+    expect(list.querySelector(".json-virt-canvas")).toBeNull();
+    list.scrollTop = 640;
+    const toggle = screen.getByRole("button", { name: /nested:/ });
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(list.querySelector(".json-virt-canvas")).toBeTruthy();
+    expect(list.scrollTop).toBe(640);
+    expect(document.activeElement).toBe(toggle);
+    fireEvent.keyDown(toggle, { key: "ArrowLeft" });
+    expect(list.querySelector(".json-virt-canvas")).toBeNull();
+    expect(list.scrollTop).toBe(640);
+  });
+
+  it("keeps both grid offsets when a sheet grows beyond the row and column thresholds", () => {
+    const shell = createMinimalShellApi();
+    const grid = (size: number) => (
+      <I18nProvider i18n={createI18n("en")}>
+        <ShellContext.Provider value={shell}>
+          <TablePreview
+            sheets={[
+              {
+                name: "Data",
+                rows: Array.from({ length: size }, () => Array<string>(size).fill("a")),
+                columns: size,
+                limited: false,
+              },
+            ]}
+          />
+        </ShellContext.Provider>
+      </I18nProvider>
+    );
+    const { rerender } = render(grid(24));
+    const list = document.querySelector<HTMLElement>(".preview-grid")!;
+    list.scrollTop = 175;
+    list.scrollLeft = 375;
+    rerender(grid(65));
+    expect(list.scrollTop).toBe(175);
+    expect(list.scrollLeft).toBe(375);
+  });
+
   it("virtualizes large JSON trees (>100 nodes), updates match counts, and populates JSONPath inspector", async () => {
     const i18n = createI18n("en");
     const shell = createMinimalShellApi();
@@ -671,7 +721,9 @@ describe("performance & virtualization regressions", () => {
     await waitFor(() => expect(document.querySelectorAll(".preview-grid tbody tr").length).toBeGreaterThan(5));
   });
 
-  it("virtualizes multi-hunk diffs, collapses hunks, supports split layout, and highlights search matches", async () => {
+  it("virtualizes multi-hunk diffs, collapses hunks, supports split layout, and highlights search matches", async ({
+    onTestFinished,
+  }) => {
     const i18n = createI18n("en");
     const hunkLines = Array.from({ length: 45 }, (_, i) =>
       i % 5 === 0
@@ -691,6 +743,16 @@ describe("performance & virtualization regressions", () => {
     const parsed = parseUnifiedDiff(patch);
     const onMatchesChange = vi.fn();
     const ui = createUiStore(null);
+    const { fontSize, lineHeight } = ui.getState().prefs.editor;
+    // Give remounted diff rows the same metrics as their first render in happy-dom.
+    const metrics = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList.contains("is-hunk")) return 48;
+      if (this.classList.contains("is-collapsed")) return 30;
+      return this.classList.contains("diff-virt-item") ? Math.max(20, Math.round(fontSize * lineHeight)) : 0;
+    });
+    onTestFinished(() => metrics.mockRestore());
     function DiffHarness({ layout, wrap = false }: { layout: "unified" | "split"; wrap?: boolean }) {
       const scrollEl = useRef<HTMLDivElement>(null);
       return (
@@ -711,10 +773,12 @@ describe("performance & virtualization regressions", () => {
       );
     }
 
-    const view = (layout: "unified" | "split", wrap = false) => (
+    const view = (layout: "unified" | "split", wrap = false, hidden = false) => (
       <I18nProvider i18n={i18n}>
         <UiContext.Provider value={ui}>
-          <DiffHarness layout={layout} wrap={wrap} />
+          <TabVisibilityContext.Provider value={hidden}>
+            <DiffHarness layout={layout} wrap={wrap} />
+          </TabVisibilityContext.Provider>
         </UiContext.Provider>
       </I18nProvider>
     );
@@ -731,10 +795,22 @@ describe("performance & virtualization regressions", () => {
     expect(collapseBtn).toBeTruthy();
     fireEvent.click(collapseBtn!);
     expect(document.querySelector(".diff-collapsed-bar")).toBeTruthy();
+    expect(document.querySelector(".diff-virt-canvas")).toBeTruthy();
+    const scroller = document.querySelector<HTMLElement>(".change-diff")!;
+    scroller.scrollTop = 120;
+    fireEvent.scroll(scroller);
 
     // Expand again so the split view stays virtualized. The longest line is
     // offscreen on the right, and it should only widen unwrapped rows.
     fireEvent.click(document.querySelector<HTMLButtonElement>(".diff-collapsed-bar")!);
+    expect(scroller.scrollTop).toBe(120);
+    const canvas = document.querySelector<HTMLElement>(".diff-virt-canvas")!;
+    const height = canvas.style.height;
+    rerender(view("unified", false, true));
+    expect(canvas.style.height).toBe(height);
+    expect(canvas.childElementCount).toBe(0);
+    rerender(view("unified"));
+    expect(scroller.scrollTop).toBe(120);
     rerender(view("split"));
     expect(document.querySelector(".diff-split-row")).toBeTruthy();
     expect(lineWidth()).toBe("120ch");

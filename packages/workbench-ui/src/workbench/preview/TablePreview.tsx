@@ -493,6 +493,7 @@ function SheetGrid({
     horizontal: true,
     count: shouldVirtualizeCols ? sheet.columns : 0,
     getScrollElement: () => scrollRef.current,
+    initialOffset: () => scrollRef.current?.scrollLeft ?? 0,
     estimateSize: (index) => colWidths[index] ?? 130,
     overscan: 6,
     paddingStart: ROW_NUM_COL_WIDTH,
@@ -562,6 +563,7 @@ function SheetGrid({
   const virtualizer = useVirtualizer({
     count: shouldVirtualize ? indexedRows.length : 0,
     getScrollElement: () => scrollRef.current,
+    initialOffset: () => scrollRef.current?.scrollTop ?? 0,
     estimateSize: () => TABLE_ROW_HEIGHT,
     getItemKey: (index) => indexedRows[index]?.origRow ?? index,
     overscan: 16,

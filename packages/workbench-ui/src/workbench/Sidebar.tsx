@@ -129,6 +129,7 @@ import {
 import { useWorktreeDiscovery } from "./model/worktree-telemetry.ts";
 import { AgentExcerpt, AgentModel, PreviewStat, SidebarPreviewRow } from "./SidebarPreviewRow.tsx";
 import { useSettledRecentTimestamps } from "./use-settled-recent.ts";
+import { useSidebarScroll } from "./use-sidebar-scroll.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
 
 const SIDEBAR_DRAG_TYPE = "application/x-ramulus-sidebar-item";
@@ -771,6 +772,11 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
     [projects, sidebarOrder.projects],
   );
   const filtering = Boolean(q || status !== "all");
+  const scrollRef = useRef<HTMLElement | null>(null);
+  const attachHeader = useCallback((node: HTMLDivElement | null) => {
+    scrollRef.current = node?.closest<HTMLElement>(".sbb") ?? null;
+  }, []);
+  useSidebarScroll(scrollRef, "workbench", status, q, !useTabHidden());
   const hasCustomOrder = useMemo(() => hasCustomSidebarOrder(sidebarOrder), [sidebarOrder]);
 
   const setDropTarget = useCallback((next: SidebarDropTarget | null) => {
@@ -960,7 +966,7 @@ const WorkspaceTree = memo(function WorkspaceTree({ agents }: { agents: readonly
   const foldLabel = t(folds ? "wb.restoreTree" : "wb.foldTree");
 
   const head = (
-    <div className="sh sb-proj-head">
+    <div ref={attachHeader} className="sh sb-proj-head">
       <span className="t">{t("wb.projects")}</span>
       <button
         type="button"

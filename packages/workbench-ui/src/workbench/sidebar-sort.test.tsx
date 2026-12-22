@@ -180,7 +180,9 @@ function renderSidebar(
       <ShellContext.Provider value={api}>
         <div id="destination-sidebar">
           <WorkbenchSidebarTop />
-          <WorkbenchSidebarBody />
+          <div className="sbb">
+            <WorkbenchSidebarBody />
+          </div>
         </div>
       </ShellContext.Provider>
     );
@@ -218,6 +220,18 @@ afterEach(() => {
 });
 
 describe("Workbench sidebar connectors", () => {
+  it("returns to the unfiltered project list position after a short search", () => {
+    const { container, ui } = renderSidebar([makeAgent({ id: "a", title: "Review" })]);
+    const list = container.querySelector<HTMLElement>(".sbb")!;
+    list.scrollTop = 360;
+    fireEvent.scroll(list);
+    act(() => ui.getState().set(() => ({ filter: { workbench: "Review" } })));
+    expect(list.scrollTop).toBe(0);
+    fireEvent.scroll(list);
+    act(() => ui.getState().set(() => ({ filter: { workbench: "" } })));
+    expect(list.scrollTop).toBe(360);
+  });
+
   it("continues the last visible column through deep agents and stops at the leaf", () => {
     const agents = Array.from({ length: 6 }, (_, i) =>
       makeAgent({ id: `child-${i}`, title: `Child ${i}`, parentId: i ? `child-${i - 1}` : null }),
