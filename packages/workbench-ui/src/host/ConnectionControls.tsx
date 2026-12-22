@@ -958,7 +958,20 @@ function ConnectionPopover({ close }: { close: () => void }) {
                     />
                   </>
                 ) : (
-                  <small>{row.capacityMeta ? `${row.subtitle} · ${row.capacityMeta}` : row.subtitle}</small>
+                  <small>
+                    {!row.local &&
+                    row.enabled &&
+                    row.path &&
+                    (row.status === "reconnecting" || row.status === "connecting") ? (
+                      <>
+                        <span className="host-chip-route" data-route={row.path}>
+                          {t(routeLabelKey(row.path))}
+                        </span>{" "}
+                        ·{" "}
+                      </>
+                    ) : null}
+                    {row.capacityMeta ? `${row.subtitle} · ${row.capacityMeta}` : row.subtitle}
+                  </small>
                 )}
                 {remoteCard && !liveRemote && row.source?.lastSyncedAt ? (
                   <span className="conn-last-active">

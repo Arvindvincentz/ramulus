@@ -2296,7 +2296,7 @@ export function createRemoteHostConnection(
     cur.direct?.checkActive();
     if (backgroundIdle || globalThis.document?.visibilityState === "hidden") return;
     if (isPrivateLanRoute(cur.route)) {
-      if (!cur.latency) checkLanFallback(cur, "roam");
+      if (!cur.latency) void checkLanFallback(cur, "roam");
       return;
     }
     // Check the existing WebSocket independently of the data channel.
