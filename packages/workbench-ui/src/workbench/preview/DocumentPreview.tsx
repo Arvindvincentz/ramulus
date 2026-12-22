@@ -42,6 +42,7 @@ import { renderKatexSync, renderKatexToHtml } from "../rich/InlineMath.tsx";
 import { renderMermaidSvgForGenui } from "../rich/InlineMermaid.tsx";
 import { isUrlDecoded, markUrlDecoded } from "../rich/image-decode-cache.ts";
 import {
+  adjacentImagePrefetch,
   desiredWorkspaceThumbEdge,
   isLocalMediaHost,
   isSaveDataEnabled,
@@ -965,7 +966,6 @@ export default function DocumentPreview({
       const imgTags = ["files", `files:${targetWs}`];
       const imgName = img.alt || rel.split("/").pop() || rel;
 
-      const isRelay = (host.routeKindForResource?.(targetWs) ?? host.client.getRouteKind?.()) === "relay";
       const readRawWorkspaceImg = (sig: AbortSignal, allowLarge: boolean): Promise<Blob> => {
         const previewOpts = allowLarge ? { allowLarge: true } : undefined;
         return host.resources
@@ -1011,7 +1011,7 @@ export default function DocumentPreview({
         loadFull: (sig) => readFullWorkspaceImg(sig, true),
         loadRawFull: (sig) => readRawWorkspaceImg(sig, true),
         ...(loadStreamUrl ? { loadStreamUrl } : {}),
-        ...(!isRelay ? { prefetch: (sig) => readFullWorkspaceImg(sig, false) } : {}),
+        prefetch: adjacentImagePrefetch(api, targetWs, (sig) => readFullWorkspaceImg(sig, false)),
         onLocate: () =>
           openWorkspaceFileLink(api, {
             href: rawSrc,

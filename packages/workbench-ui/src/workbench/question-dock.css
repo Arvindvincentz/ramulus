@@ -662,6 +662,49 @@
   }
 }
 
+/* Short landscape panes need room for the message prompting the choice.
+   Let descriptions wrap below the label when a row is too narrow. */
+@media (max-height: 768px) {
+  .qdock[data-variant="dock"] .qdock-stage {
+    max-height: min(37dvh, 240px);
+  }
+  @container qdock (min-width: 420px) {
+    .qdock[data-variant="dock"] .qdock-opt {
+      min-height: 44px;
+      align-items: center;
+      padding-block: 6px;
+    }
+    .qdock-opts:not([data-paired]) .qdock-opt-body {
+      flex-flow: row wrap;
+      align-items: baseline;
+      column-gap: 10px;
+    }
+    .qdock-opts:not([data-paired]) .qdock-opt-desc {
+      flex: 1 1 160px;
+    }
+  }
+  @container qdock (min-width: 600px) {
+    .qdock-opts[data-trio] {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      .qdock-opt {
+        align-items: flex-start;
+        padding: 10px 12px;
+        gap: 8px;
+      }
+      .qdock-opt-body {
+        flex-direction: column;
+        gap: 4px;
+      }
+      .qdock-opt-desc {
+        flex: none;
+      }
+      .qdock-other {
+        grid-column: 1 / -1;
+      }
+    }
+  }
+}
 @container qdock (max-width: 420px) {
   .qdock-kbd {
     display: none;

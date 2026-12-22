@@ -1,6 +1,45 @@
 import { expect, it, vi } from "vitest";
 import { attachMediaParts } from "./media-playback.ts";
 
+it("ends playback again if trimming the history reopens a fully buffered tail", () => {
+  const media = Object.assign(new EventTarget(), { paused: false, currentTime: 6.5 });
+  let start = 0;
+  const buffer = Object.assign(new EventTarget(), {
+    buffered: { length: 1, start: () => start, end: () => 15 },
+    remove: vi.fn((_from: number, to: number) => {
+      start = to;
+      source.readyState = "open";
+      buffer.dispatchEvent(new Event("updateend"));
+    }),
+  });
+  const source = Object.assign(new EventTarget(), {
+    readyState: "open",
+    addSourceBuffer: () => buffer,
+    endOfStream: vi.fn(() => {
+      source.readyState = "ended";
+    }),
+  });
+  const fail = vi.fn();
+  const readPart = vi.fn(async () => new ArrayBuffer(1));
+  const stop = attachMediaParts(
+    media as unknown as HTMLMediaElement,
+    source as unknown as MediaSource,
+    "video/mp4",
+    { size: 50000000, etag: "v1", duration: 15, partSeconds: 3.2, hasAudio: false, readPart },
+    fail,
+  );
+  expect(source.readyState).toBe("ended");
+  media.currentTime = 9.7;
+  media.dispatchEvent(new Event("timeupdate"));
+  expect(buffer.remove).toHaveBeenCalledExactlyOnceWith(0, 3.2);
+  expect(source.readyState).toBe("ended");
+  media.dispatchEvent(new Event("timeupdate"));
+  expect(source.endOfStream).toHaveBeenCalledTimes(2);
+  expect(fail).not.toHaveBeenCalled();
+  expect(readPart).not.toHaveBeenCalled();
+  stop();
+});
+
 it("prefetches two parts, aborts stale seeks, and stops every in-flight read on unmount", async () => {
   const media = Object.assign(new EventTarget(), { paused: true, currentTime: 0 });
   const ranges: [number, number][] = [];

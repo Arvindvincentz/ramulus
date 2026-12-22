@@ -10451,7 +10451,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "orch.inline.approve": "Approuver",
   "orch.inline.deny": "Refuser",
   "orch.inline.answer": "Répondre",
-  "orch.inline.workerNeedsAttention": "{count} sous-agent nécessite votre attention",
+  "orch.inline.workerNeedsAttention":
+    "{count, plural, one {# sous-agent nécessite votre attention} other {# sous-agents nécessitent votre attention}}",
   "orch.inline.transfers": "Transferts et forks",
   "orch.inline.transferredFrom": "Transféré depuis {title}",
   "palette.wt.transfer": "Transférer la conversation vers un Worktree…",

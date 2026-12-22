@@ -38,6 +38,7 @@ import {
   type CompositeProject,
   type ComputerSession,
   type ComputerSettings,
+  type Conversation,
   type CrossAgentQuestion,
   changeLibraryTarget,
   companionMessagePreview,
@@ -788,6 +789,40 @@ function mergeItem(current: Item | undefined, next: Item): Item {
     return current;
   }
   return next;
+}
+
+function mergeConversationDelta(base: ConversationState, patch: Conversation) {
+  // On resume a quiet thread often has only a cursor advance or a single updated reply.
+  // Keep the paged history in place unless the Host actually changed its ordering.
+  let turns = base.turns;
+  let orderStable = !patch.turns.length;
+  const turn = patch.turns[0];
+  if (patch.turns.length === 1 && turn) {
+    const index = turns.findLastIndex((t) => t.id === turn.id);
+    orderStable = turns[index]?.index === turn.index;
+    turns = upsertSortedTurn(turns, turn, index).turns;
+  } else if (patch.turns.length) {
+    const byId = new Map(turns.map((turn) => [turn.id, turn]));
+    for (const turn of patch.turns) byId.set(turn.id, turn);
+    turns = [...byId.values()].sort((a, b) => a.index - b.index);
+  }
+  if (!patch.removedItemIds?.length && patch.items.length <= 1 && orderStable) {
+    const incoming = patch.items[0];
+    if (!incoming) return { turns, items: base.items };
+    const index = base.items.findLastIndex((item) => item.id === incoming.id);
+    const merged = mergeItem(base.items[index], incoming);
+    const items = merged === base.items[index] ? base.items : upsertSortedItem(base.items, turns, merged, index);
+    return { turns, items };
+  }
+  const removed = new Set(patch.removedItemIds);
+  const byId = new Map<string, Item>();
+  for (const item of base.items) {
+    if (!removed.has(item.id)) byId.set(item.id, item);
+  }
+  for (const item of patch.items) {
+    if (!removed.has(item.id)) byId.set(item.id, mergeItem(byId.get(item.id), item));
+  }
+  return { turns, items: sortItems([...byId.values()], turns) };
 }
 
 function projectConversation(c: ConversationState, event: ConversationEvent): ConversationState {
@@ -4656,7 +4691,18 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         : event.type === "item.upserted"
           ? event.item.agentId
           : event.agentId;
-    if (event.type !== "item.delta") discardOlderPrefetch(agentId);
+    const page = prefetchedOlder.get(agentId);
+    if (page && event.type !== "item.delta") {
+      // beforeTurn is exclusive. Live updates in the loaded tail cannot change that page.
+      // Unknown items and removals have no reliable rank, so invalidate conservatively.
+      const index =
+        event.type === "turn.upserted"
+          ? event.turn.index
+          : event.type === "item.upserted"
+            ? state.conversations[agentId]?.turns.findLast((turn) => turn.id === event.item.turnId)?.index
+            : undefined;
+      if (index === undefined || index < page.before) discardOlderPrefetch(agentId);
+    }
     for (const read of [loading.get(agentId), loadingOlder.get(agentId), loadingNewer.get(agentId)]) {
       if (!read) continue;
       if (event.type === "turn.upserted") {
@@ -6554,13 +6600,14 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           resolveProfile();
           hydratedAgent = conv.agent;
           cur = state.conversations[agentId];
+          // A foreground refresh can finish while the reader is still paging in either direction.
+          const paging = { loadingOlder: loadingOlder.has(agentId), loadingNewer: loadingNewer.has(agentId) };
           if (conv.unchanged && cur?.status === "ready") {
             next = {
               ...(forceTail ? conversationTail(cur) : cur),
               cached: false,
               error: null,
-              loadingOlder: false,
-              loadingNewer: false,
+              ...paging,
               hasNewer: cur.hasNewer ?? false,
               newestTurnIndex: cur.newestTurnIndex ?? cur.turns[cur.turns.length - 1]?.index ?? null,
               ...(conv.seq !== undefined ? { seq: conv.seq } : {}),
@@ -6568,28 +6615,16 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             next = replayConversationEvents(next, updates, conv.seq);
           } else if (conv.incremental && cur?.status === "ready" && !cur.hasNewer) {
             const baseCur = forceTail ? conversationTail(cur) : cur;
-            const turnById = new Map(baseCur.turns.map((t) => [t.id, t]));
-            for (const t of conv.turns) turnById.set(t.id, t);
-            const mergedTurns = [...turnById.values()].sort((a, b) => a.index - b.index);
-            const removedSet = new Set(conv.removedItemIds ?? []);
-            const itemById = new Map<string, Item>();
-            for (const existingItem of baseCur.items) {
-              if (!removedSet.has(existingItem.id)) itemById.set(existingItem.id, existingItem);
-            }
-            for (const incomingItem of conv.items) {
-              if (removedSet.has(incomingItem.id)) continue;
-              itemById.set(incomingItem.id, mergeItem(itemById.get(incomingItem.id), incomingItem));
-            }
+            const { turns: mergedTurns, items } = mergeConversationDelta(baseCur, conv);
             next = {
               status: "ready",
               turns: mergedTurns,
-              items: sortItems([...itemById.values()], mergedTurns),
+              items,
               hasMore: baseCur.hasMore ?? false,
               oldestTurnIndex: baseCur.oldestTurnIndex ?? mergedTurns[0]?.index ?? null,
               hasNewer: false,
               newestTurnIndex: mergedTurns.at(-1)?.index ?? baseCur.newestTurnIndex ?? null,
-              loadingOlder: false,
-              loadingNewer: false,
+              ...paging,
               seq: conv.seq ?? state.seq,
               cached: false,
               error: null,
@@ -6630,7 +6665,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                   const freshItemIds = new Set(conv.items.map((i) => i.id));
                   const olderItems = cur.items.filter((i) => olderTurnIds.has(i.turnId) && !freshItemIds.has(i.id));
                   mergedTurns = [...olderTurns, ...freshTurns];
-                  mergedItems = [...olderItems, ...conv.items];
+                  mergedItems = [...olderItems, ...mergedItems];
                   hasMore = cur.hasMore ?? false;
                   oldestTurnIndex = cur.oldestTurnIndex ?? mergedTurns[0]?.index ?? null;
                 }
@@ -6645,8 +6680,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               oldestTurnIndex,
               hasNewer,
               newestTurnIndex,
-              loadingOlder: false,
-              loadingNewer: false,
+              ...paging,
               seq: conv.seq ?? state.seq,
               cached: false,
               error: null,
@@ -6691,7 +6725,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           }
           next =
             latest?.status === "ready"
-              ? { ...latest, error: describe(err), loadingOlder: false, loadingNewer: false }
+              ? { ...latest, error: describe(err) }
               : { status: "error", turns: [], items: [], error: describe(err) };
         } finally {
           releaseInteractive?.();

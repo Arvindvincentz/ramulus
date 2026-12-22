@@ -5,7 +5,13 @@ import { Glyph } from "../icons.tsx";
 import { TabVisibilityContext } from "../shell/context.ts";
 import { setWindowInactive } from "../workbench/use-now.ts";
 import { useSettledActivity } from "../workbench/use-settled-activity.ts";
-import { advancePastActiveVisualFence, useSmoothStream } from "../workbench/use-smooth-stream.ts";
+import {
+  advancePastActiveVisualFence,
+  computeSmoothStreamCps,
+  updateArrivalRateEwma,
+  useSmoothStream,
+  useSmoothStreamFrame,
+} from "../workbench/use-smooth-stream.ts";
 
 afterEach(() => {
   cleanup();
@@ -39,6 +45,85 @@ it("cancels queued reveals on native hide and resumes at the latest text without
   rerender();
   expect(result.current.length).toBeLessThan(text.length);
   expect(frames).toHaveBeenCalledTimes(1);
+});
+
+it("reveals the first grapheme of a new packet immediately without replaying existing text", () => {
+  vi.useFakeTimers();
+  const text = "👩🏽‍💻开始核对文档里的中英文引用。";
+  const fresh = renderHook(() => useSmoothStreamFrame(text, true, true));
+  const restored = renderHook(() => useSmoothStreamFrame(text, true));
+  expect(fresh.result.current.text).toBe("👩🏽‍💻");
+  expect(restored.result.current.text).toBe(text);
+  act(() => vi.advanceTimersByTime(80));
+  expect(fresh.result.current.text.length).toBeGreaterThan("👩🏽‍💻".length);
+  expect(fresh.result.current.text.length).toBeLessThan(text.length);
+  act(() => vi.advanceTimersByTime(650));
+  expect(fresh.result.current.text).toBe(text);
+});
+
+it("keeps a fresh visual fence on the fast path without skipping its trailing prose", () => {
+  const visual = "```genui\n<div>Preview</div>\n```\n";
+  const { result } = renderHook(() => useSmoothStreamFrame(`${visual}后面的正文`, true, true));
+  expect(result.current.text).toBe(visual);
+});
+
+it("keeps the same arrival rate across packet splits and eases the last few glyphs", () => {
+  const whole = updateArrivalRateEwma(40, 12, 100);
+  const split = updateArrivalRateEwma(updateArrivalRateEwma(40, 6, 50), 6, 50);
+  expect(split).toBeCloseTo(whole, 5);
+  const cps = (backlog: number) => computeSmoothStreamCps({ arrivalCps: 60, backlog, draining: false });
+  expect(cps(1)).toBeLessThan(cps(5));
+  expect(cps(5)).toBeLessThan(cps(12));
+  expect(cps(12)).toBe(60);
+});
+
+it.each([60, 120])("keeps a 700ms delivery cadence flowing at %i Hz without accumulating lag", (hz) => {
+  let now = 1000;
+  let next: FrameRequestCallback | null = null;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+    next = cb;
+    return 1;
+  });
+  vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {
+    next = null;
+  });
+  let text = "";
+  let live = true;
+  const { result, rerender } = renderHook(() => useSmoothStream(text, live));
+  const step = () => {
+    now += 1000 / hz;
+    const tick: FrameRequestCallback | null = next;
+    next = null;
+    if (tick) act(() => tick(now));
+  };
+  for (let i = 0; i < 7; i++) {
+    text += "字".repeat(32);
+    rerender();
+    if (i === 0) expect(result.current).toBe("字");
+    for (let frame = 0; frame < hz * 0.7; frame++) {
+      step();
+      if (i >= 3 && frame === hz * 0.6 - 1) {
+        expect(result.current.length).toBeLessThan(text.length);
+      }
+    }
+    expect(text.length - result.current.length).toBeLessThanOrEqual(2);
+  }
+  text += "最后一批".repeat(6);
+  rerender();
+  live = false;
+  rerender();
+  for (let frame = 0; frame < hz * 0.18; frame++) step();
+  expect(result.current).toBe(text);
+});
+
+it("does not stretch first packets, fast deliveries, large catch-ups or outages", () => {
+  const speed = (deliveryGapMs: number, backlog = 32) =>
+    computeSmoothStreamCps({ deliveryGapMs, backlog, arrivalCps: 45, draining: false });
+  expect(speed(160)).toBe(speed(0));
+  expect(speed(700)).toBeLessThan(speed(0));
+  expect(speed(2500)).toBe(speed(0));
+  expect(speed(700, 900)).toBe(speed(0, 900));
 });
 
 it("spreads regular packets across their arrival interval and drains on completion", () => {

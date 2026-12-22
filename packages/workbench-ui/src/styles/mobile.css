@@ -497,7 +497,15 @@
   scroll-padding-top: calc(var(--mob-top-total) + 8px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] .conv-worker-strip.is-mobile {
-  top: calc(var(--mob-top-total) + 8px);
+  margin-top: calc(var(--mob-top-total) + 4px);
+}
+.app[data-tier="mobile"][data-mob-top-floating="true"] .conv .conv-worker-strip + .scroll {
+  scroll-padding-top: 0;
+  -webkit-mask-image: var(--thread-mask, none);
+  mask-image: var(--thread-mask, none);
+}
+.app[data-tier="mobile"][data-mob-top-floating="true"] .conv .conv-worker-strip + .scroll .col {
+  padding-top: 12px;
 }
 .app[data-tier="mobile"] :is(.conv, .mob-create-stage) .col {
   padding-inline: calc(12px + var(--sal)) calc(12px + var(--sar));
@@ -4635,6 +4643,18 @@ button.mob-title-btn:active {
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-bottom: 10px;
+}
+/* Keep the line above a question visible even on a landscape phone. */
+@media (max-height: 500px) {
+  .app[data-tier="mobile"] .conv .qdock[data-variant="dock"]:not([data-collapsed]) {
+    max-height: clamp(116px, 32dvh, 160px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .app[data-tier="mobile"] .conv .qdock[data-variant="dock"] .qdock-stage {
+    flex: none;
+    overflow: visible;
+  }
 }
 
 /* Keyboard-aware composer dock: single-pass layout commit paired with GPU-composited translate3d glide

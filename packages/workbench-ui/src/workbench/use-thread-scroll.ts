@@ -5,6 +5,7 @@
 import type { Turn } from "@ramulus/core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ShellContext, useTabHidden } from "../shell/context.ts";
+import { lastThreadScrollWrite, markThreadScrollWrite } from "../shell/dock-thread.ts";
 import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { isSystemShortcut, isTabSwitchShortcut } from "../state/shortcuts.ts";
 import { canNestedScrollConsumeY, observeThreadTouch } from "./thread-touch.ts";
@@ -17,6 +18,9 @@ const FIT_EPSILON_PX = 4;
 const EDGE_PX = 8;
 const STREAM_ANCHOR_MIN_PX = 88;
 const STREAM_ANCHOR_MAX_PX = 240;
+const FOLLOW_FRAME_PX = 12;
+// Includes the leading and paragraph gap of a new line at larger text sizes.
+const MAX_LINE_GROWTH_PX = 52;
 const USER_SCROLL_INTENT_MS = 450;
 const PROGRAMMATIC_SCROLL_WINDOW_MS = 120;
 const INITIAL_SETTLE_MS = 340;
@@ -30,6 +34,60 @@ const VIRTUAL_PREPEND_SETTLE_FRAMES = 2;
 const UPWARD_KEYS = new Set(["PageUp", "ArrowUp", "Home"]);
 const DOWNWARD_KEYS = new Set(["PageDown", "ArrowDown", "End"]);
 const EMPTY_FRESH_SET = new Set<string>();
+
+// Only observe the natural height of the current Markdown body. The outer
+// row can then make room for each new line without bouncing the status below
+// it. Never measure on a text delta or constrain a settled history row.
+export function followReplyLines(row: HTMLDivElement | null) {
+  const body = row?.firstElementChild;
+  const scroller = row?.closest<HTMLElement>(".scroll");
+  if (!row || !body || !scroller || typeof ResizeObserver === "undefined" || prefersReducedMotion()) return;
+  let width = 0;
+  let height = 0;
+  let frame: number | undefined;
+  const reset = () => {
+    row.style.removeProperty("--reply-height");
+    delete row.dataset.lineWrap;
+  };
+  const observer = new ResizeObserver(([entry]) => {
+    if (!entry) return;
+    const next = entry.contentRect;
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    // Updating the parent inside the observer would resize the thread
+    // during the same delivery. Coalesce bursts before the next paint.
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      // Apply only the latest measurement. A large insert, rich block or
+      // width change should use the ordinary follow path without clipping.
+      const growth = next.height - height;
+      const wrap = width === next.width && height > 0 && growth > 0 && growth <= MAX_LINE_GROWTH_PX;
+      width = next.width;
+      height = next.height;
+      const prose = body.lastElementChild?.hasAttribute("data-flow-text");
+      if (!height || !prose || scroller.dataset.pin !== "latest" || isKeyboardAnimating()) {
+        reset();
+        return;
+      }
+      const state = wrap && row.dataset.lineWrap ? "glide" : "ready";
+      if (row.dataset.lineWrap !== state) row.dataset.lineWrap = state;
+      row.style.setProperty("--reply-height", `${height}px`);
+    });
+  });
+  observer.observe(body);
+  return () => {
+    observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    reset();
+  };
+}
+
+// A resize can deliver the virtualizer's scroll event after another message
+// arrives, well outside the usual write window. Match the next event only,
+// using the browser's clamped offset rather than an estimated row height.
+const virtualCorrections = new WeakMap<HTMLElement, number>();
+export function rememberVirtualCorrection(scroller: HTMLElement) {
+  virtualCorrections.set(scroller, scroller.scrollTop);
+}
 
 /** Exact critically damped step in CSS pixels and milliseconds. Retargeting
  * changes the acceleration, not the current speed. Bound elapsed time after
@@ -60,6 +118,15 @@ function setPreviewSpace(preview: PreviewSpace, scroller: HTMLElement, requested
   else scroller.style.removeProperty("--thread-preview-space");
 }
 
+function releasePreviewSpace(preview: PreviewSpace, scroller: HTMLElement) {
+  preview.height = 0;
+  // The trailing box uses the sheet transition only on release. Incoming
+  // lines consume their share immediately, without a competing animation.
+  delete scroller.dataset.holdPreview;
+  scroller.style.removeProperty("--thread-preview-floor");
+  setPreviewSpace(preview, scroller, 0);
+}
+
 // A preview can disappear a commit before its process group folds. Hold the
 // same reading position through both changes, outside the measured column.
 function updatePreviewSpace(
@@ -75,10 +142,17 @@ function updatePreviewSpace(
   if (reset || (!following && !preview.space)) {
     preview.height = 0;
   } else if (following && foldingBottom > height) {
-    // Only replace space already scrolled through. A tall group can still
-    // collapse normally once the bounded reserve is full.
-    preview.limit = Math.min(scroller.clientHeight / 2, STREAM_ANCHOR_MAX_PX);
-    preview.height = Math.min(foldingBottom, height + preview.limit);
+    // The group already shrinks gradually. Only carry space from an actual
+    // preview. A second inset would snap away as soon as the column fits.
+    preview.limit = preview.space;
+    preview.height = preview.space ? Math.min(foldingBottom, height + preview.space) : 0;
+  } else if (
+    preview.height > height &&
+    column.querySelector('.tail-collapse[data-open="false"], .peek-collapse[data-open="false"]')
+  ) {
+    // The outgoing track itself holds the space. Reserving it again would
+    // lift the status row away from the composer before the reply arrives.
+    preview.height = 0;
   } else if (preview.height - height > preview.limit + 1) {
     preview.height = 0;
   } else if (height >= preview.height) {
@@ -87,7 +161,12 @@ function updatePreviewSpace(
     const closing = auto
       ? column.querySelector<HTMLElement>(':is(.tool-out-collapse, .act-collapse)[data-open="false"]')
       : null;
-    if (auto && !closing?.offsetHeight && !auto.querySelector('[aria-expanded="true"]')) {
+    if (
+      auto &&
+      !closing?.offsetHeight &&
+      !auto.closest('[data-open="false"]') &&
+      !auto.querySelector('[aria-expanded="true"]')
+    ) {
       preview.height = height;
       // Include the preview's own margins, but never retain an entire expanded panel.
       preview.limit = auto.parentElement?.offsetHeight ?? auto.offsetHeight;
@@ -95,6 +174,7 @@ function updatePreviewSpace(
       preview.height = 0;
     }
   }
+  if (preview.height && !scroller.dataset.holdPreview) scroller.dataset.holdPreview = "true";
   setPreviewSpace(preview, scroller, Math.min(scroller.clientHeight / 2, preview.height - height));
   // The guard must obey the same cap as the trailing space, particularly
   // on short phone viewports with the keyboard open.
@@ -269,6 +349,7 @@ export function useThreadScroll({
   const pinnedRef = useRef(initialPinned);
   const showJumpRef = useRef(false);
   const stickyRef = useRef(initialPinned);
+  const promptRiseRef = useRef<Animation | null>(null);
   const selectionPauseRef = useRef(false);
   const restorePendingRef = useRef(true);
   const hadPositiveViewportRef = useRef(false);
@@ -283,7 +364,7 @@ export function useThreadScroll({
   const prependAnchorRef = useRef<PrependAnchor | null>(null);
   const lastUpwardIntentRef = useRef(0);
   const lastDownwardIntentRef = useRef(0);
-  const programmaticWriteAtRef = useRef(0);
+  const navigationAtRef = useRef(0);
   const lastScrollTopRef = useRef(0);
   const lastScrollHeightRef = useRef(0);
   const lastClientHeightRef = useRef(0);
@@ -292,6 +373,7 @@ export function useThreadScroll({
   const scrollbarDraggingRef = useRef(false);
   const disclosureRef = useRef<{ limit: number; until: number } | "paused" | null>(null);
   const previewRef = useRef<PreviewSpace | null>(null);
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const running = pendingSend || windowTurns?.at(-1)?.status === "running";
   // A completed turn may still have buffered Markdown and its last line
   // measurement in flight. Keep the follow glide through that settle window.
@@ -314,6 +396,7 @@ export function useThreadScroll({
 
   const updatePinned = useCallback((next: boolean) => {
     if (pinnedRef.current === next) return;
+    if (!next) promptRiseRef.current?.cancel();
     pinnedRef.current = next;
     setPinned(next);
   }, []);
@@ -460,9 +543,7 @@ export function useThreadScroll({
       const maxTop = Math.max(0, sh - ch);
       const clamped = Math.max(0, Math.min(maxTop, nextTop));
       if (Math.abs(el.scrollTop - clamped) > 0.5) {
-        const now = Date.now();
-        programmaticWriteAtRef.current = now;
-        el.dataset.threadScrollWriteAt = String(now);
+        markThreadScrollWrite(el);
         el.scrollTop = clamped;
       }
       // Record the browser's actual clamped offset so fractional-DPR bottom clamping never makes
@@ -475,6 +556,55 @@ export function useThreadScroll({
     },
     [],
   );
+
+  const cancelPreviewRelease = useCallback(() => {
+    if (previewTimerRef.current !== null) clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = null;
+  }, []);
+
+  const schedulePreviewRelease = useCallback(() => {
+    if (!previewRef.current?.space || previewTimerRef.current !== null) return;
+    const release = () => {
+      previewTimerRef.current = null;
+      const el = scrollRef.current;
+      const preview = previewRef.current;
+      if (!preview?.space || !el || isCollapsed(el) || !readyRef.current) return;
+      if (selectionPauseRef.current || disclosureRef.current || prependAnchorRef.current) return;
+      if (scrollbarDraggingRef.current || isKeyboardAnimating() || isComposerMorphing()) {
+        previewTimerRef.current = setTimeout(release, USER_SCROLL_INTENT_MS);
+        return;
+      }
+      if (!stickyRef.current) {
+        // Don't move a reader while content is arriving. Once settled, only
+        // rejoin if the entire distance below them is artificial padding.
+        if (followUntilRef.current === Infinity) return;
+        const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+        if (gap < preview.space) {
+          if (gap >= computeJumpThresholds(el.clientHeight).showPx) return;
+          stickyRef.current = true;
+          updatePinned(true);
+        }
+      }
+      releasePreviewSpace(preview, el);
+      syncJumpVisibility(el);
+    };
+    previewTimerRef.current = setTimeout(release, stickyRef.current ? INITIAL_SETTLE_MS : USER_SCROLL_INTENT_MS);
+  }, [isCollapsed, scrollRef, syncJumpVisibility, updatePinned]);
+
+  useLayoutEffect(() => {
+    if (!ready || !scrollEl || tabHidden) return;
+    // Keep the final near-tail correction out of a wheel or touch gesture.
+    const afterScroll = () => {
+      cancelPreviewRelease();
+      schedulePreviewRelease();
+    };
+    if (!running && !pinned && previewRef.current) scrollEl.addEventListener("scroll", afterScroll, { passive: true });
+    schedulePreviewRelease();
+    return () => {
+      scrollEl.removeEventListener("scroll", afterScroll);
+      cancelPreviewRelease();
+    };
+  }, [cancelPreviewRelease, pinned, ready, running, schedulePreviewRelease, scrollEl, tabHidden]);
 
   useLayoutEffect(() => {
     // A keep-alive tab must retain its scroll range until the reading anchor
@@ -500,11 +630,8 @@ export function useThreadScroll({
         writeScrollTop(scrollEl, top);
       }
     }
+    if (scrollEl && preview) releasePreviewSpace(preview, scrollEl);
     previewRef.current = null;
-    if (scrollEl) {
-      delete scrollEl.dataset.holdPreview;
-      scrollEl.style.removeProperty("--thread-preview-space");
-    }
   }, [ready, running, pinned, scrollEl, tabHidden, writeScrollTop]);
 
   const cancelChase = useCallback(() => {
@@ -797,7 +924,7 @@ export function useThreadScroll({
     initialSettleUntilRef.current = 0;
     lastUpwardIntentRef.current = 0;
     lastDownwardIntentRef.current = 0;
-    programmaticWriteAtRef.current = 0;
+    navigationAtRef.current = 0;
     scrollbarDraggingRef.current = false;
     lastScrollHeightRef.current = 0;
     lastClientHeightRef.current = 0;
@@ -935,6 +1062,10 @@ export function useThreadScroll({
     // Reuse a live collection instead of querying the conversation on every streamed line.
     const closingGroups = colEl?.getElementsByClassName("proc-closing");
     const autoFolds = colEl?.getElementsByClassName("proc-auto-closing");
+    const toolPreviews = colEl?.getElementsByClassName("tool-tail");
+    const thoughtPreviews = colEl?.getElementsByClassName("think-peek");
+    let columnHeight = 0;
+    const liftedPrompts = new WeakSet<Element>();
     const onResize = (entries?: ResizeObserverEntry[]) => {
       if (tabHiddenRef.current || !readyRef.current) return;
       const ch = scrollEl.clientHeight;
@@ -945,10 +1076,54 @@ export function useThreadScroll({
       lastClientWidthRef.current = width;
       hadPositiveViewportRef.current = true;
       const preview = previewRef.current;
-      const box = preview && entries?.find((entry) => entry.target === colEl)?.borderBoxSize?.[0];
+      const box = entries?.find((entry) => entry.target === colEl)?.borderBoxSize?.[0];
+      // When content still fits, the auto margin above a short thread
+      // absorbs a send in one layout pass. Ease only that part of the move.
+      // Translate the viewport so we never extend its actual scroll range.
+      const growth = box ? box.blockSize - columnHeight : 0;
+      const lift = box ? Math.min(ch, box.blockSize) - columnHeight : 0;
+      if (box) columnHeight = box.blockSize;
+      if (resized || !stickyRef.current || isKeyboardAnimating()) promptRiseRef.current?.cancel();
+      else if (
+        lift > FOLLOW_FRAME_PX &&
+        growth <= ch / 2 &&
+        colEl &&
+        scrollEl.dataset.alignTail &&
+        !restorePendingRef.current &&
+        !isComposerMorphing()
+      ) {
+        const tail = colEl.lastElementChild;
+        const prompt = tail?.classList.contains("live") ? tail.previousElementSibling : tail;
+        if (
+          prompt?.previousElementSibling &&
+          !liftedPrompts.has(prompt) &&
+          prompt.matches(".m.user[data-fresh], .m.user[data-optimistic]") &&
+          typeof scrollEl.animate === "function" &&
+          !prefersReducedMotion()
+        ) {
+          liftedPrompts.add(prompt);
+          const style = getComputedStyle(scrollEl);
+          const duration = Number.parseFloat(style.getPropertyValue("--motion-sheet"));
+          if (duration > 0) {
+            promptRiseRef.current?.cancel();
+            promptRiseRef.current = scrollEl.animate([{ translate: `0 ${lift}px` }, { translate: "0 0" }], {
+              duration,
+              easing: style.getPropertyValue("--ease-standard").trim() || "ease",
+            });
+          }
+        }
+      }
       const priorSpace = preview?.space ?? 0;
       let readerTop: number | undefined;
-      if (preview && colEl && (box || resized)) {
+      // Most observed resizes are line wraps or tool entrances. A preview
+      // can only acquire space while its content is mounted. Keep handling
+      // any outstanding reserve through a close, detach or keyboard resize.
+      if (
+        preview &&
+        colEl &&
+        (box || resized) &&
+        (preview.height || preview.space || toolPreviews?.length || thoughtPreviews?.length)
+      ) {
         const reset = !!disclosureRef.current || (stickyRef.current && isKeyboardAnimating());
         if (!reset && !stickyRef.current && !scrollbarDraggingRef.current && preview.height > 0) {
           // A wider shell can resize the scroller without changing the reading column.
@@ -962,9 +1137,11 @@ export function useThreadScroll({
             box.blockSize,
             stickyRef.current && !scrollbarDraggingRef.current,
             resized || reset,
-            autoFolds?.length ? liveBookmarkRef.current.scrollTop + ch : 0,
+            autoFolds?.length && liveBookmarkRef.current.scrollTop > 0 ? liveBookmarkRef.current.scrollTop + ch : 0,
           );
         }
+        if (preview.space) schedulePreviewRelease();
+        else cancelPreviewRelease();
       }
       const sh = scrollEl.scrollHeight;
       if (restorePendingRef.current) {
@@ -1049,11 +1226,17 @@ export function useThreadScroll({
         }
         const now = Date.now();
         const settlingInitial = now < initialSettleUntilRef.current;
+        // Entrances and live line wraps already interpolate the layout. If
+        // a slow frame spans several increments, don't start a second glide.
         const incrementalAnchor =
-          (now >= followUntilRef.current || resized || !!opening) &&
           chaseRafRef.current === null &&
           delta > 0 &&
-          delta <= Math.max(computeStreamAnchorPx(ch), Math.ceil(preview?.space ?? 0));
+          delta <= Math.max(computeStreamAnchorPx(ch), Math.ceil(preview?.space ?? 0)) &&
+          (now >= followUntilRef.current ||
+            resized ||
+            !!opening ||
+            delta <= FOLLOW_FRAME_PX ||
+            (delta <= MAX_LINE_GROWTH_PX && !!colEl?.querySelector('[data-line-wrap="glide"]')));
         // Rewrapping existing messages during a split can move the tail by
         // several screens. Keep it pinned before paint, even mid-glide.
         const reflow = (prevWidth > 0 && width !== prevWidth) || (prevCh > 0 && ch !== prevCh);
@@ -1111,6 +1294,7 @@ export function useThreadScroll({
       }
     };
     const stopKeyboardAnim = subscribeKeyboardAnimating((animating) => {
+      if (animating) promptRiseRef.current?.cancel();
       if (animating || tabHiddenRef.current || !readyRef.current || !stickyRef.current) return;
       const pending = pendingKeyboardChaseRef.current;
       pendingKeyboardChaseRef.current = null;
@@ -1133,6 +1317,8 @@ export function useThreadScroll({
     }
     return () => {
       stopKeyboardAnim();
+      promptRiseRef.current?.cancel();
+      promptRiseRef.current = null;
       clearSettlingPaintGate();
       if (resizeFrame !== null) {
         cancelAnimationFrame(resizeFrame);
@@ -1148,10 +1334,12 @@ export function useThreadScroll({
     cancelChase,
     cancelJumpShowTimer,
     cancelPinRaf,
+    cancelPreviewRelease,
     chaseToBottom,
     colEl,
     ready,
     recordBookmark,
+    schedulePreviewRelease,
     scrollEl,
     syncEdges,
     syncJumpVisibility,
@@ -1303,14 +1491,16 @@ export function useThreadScroll({
       const maxTop = Math.max(0, sh - ch);
       // Clamp to [0, maxTop] so macOS elastic rubber-band overscroll never synthesizes fake movement.
       const top = Math.max(0, Math.min(maxTop, el.scrollTop));
+      const virtualTop = virtualCorrections.get(el);
+      if (virtualTop !== undefined) virtualCorrections.delete(el);
       const prepend = prependAnchorRef.current;
       if (prepend) {
         syncEdges(sh, ch, top);
         const nowPrepend = Date.now();
-        const virtWriteAt = Number(el.dataset.virtScrollWriteAt || 0);
+        const threadWriteAt = lastThreadScrollWrite(el);
         const recentProg =
-          nowPrepend - programmaticWriteAtRef.current <= PROGRAMMATIC_SCROLL_WINDOW_MS ||
-          (virtWriteAt > 0 && nowPrepend - virtWriteAt <= PROGRAMMATIC_SCROLL_WINDOW_MS);
+          nowPrepend - navigationAtRef.current <= PROGRAMMATIC_SCROLL_WINDOW_MS ||
+          (threadWriteAt > 0 && nowPrepend - threadWriteAt <= PROGRAMMATIC_SCROLL_WINDOW_MS);
         lastScrollTopRef.current = top;
         lastScrollHeightRef.current = sh;
         lastClientHeightRef.current = ch;
@@ -1360,11 +1550,12 @@ export function useThreadScroll({
       const fitsInViewport = ch > 0 && maxTop <= FIT_EPSILON_PX;
       const contentGrew = sh > prevSh + 1;
       const kbWriteAt = Number(el.dataset.kbScrollWriteAt || 0);
-      const virtWriteAt = Number(el.dataset.virtScrollWriteAt || 0);
+      const threadWriteAt = lastThreadScrollWrite(el);
       const isProgrammatic =
-        now - programmaticWriteAtRef.current <= PROGRAMMATIC_SCROLL_WINDOW_MS ||
+        (virtualTop !== undefined && Math.abs(top - virtualTop) <= 0.5) ||
+        now - navigationAtRef.current <= PROGRAMMATIC_SCROLL_WINDOW_MS ||
         (kbWriteAt > 0 && now - kbWriteAt <= PROGRAMMATIC_SCROLL_WINDOW_MS) ||
-        (virtWriteAt > 0 && now - virtWriteAt <= PROGRAMMATIC_SCROLL_WINDOW_MS);
+        (threadWriteAt > 0 && now - threadWriteAt <= PROGRAMMATIC_SCROLL_WINDOW_MS);
 
       if (scrollbarDraggingRef.current) {
         if (movedUp) {
@@ -1602,7 +1793,7 @@ export function useThreadScroll({
     initialSettleUntilRef.current = 0;
     lastUpwardIntentRef.current = Date.now();
     lastDownwardIntentRef.current = 0;
-    programmaticWriteAtRef.current = Date.now();
+    navigationAtRef.current = Date.now();
     cancelChase();
     cancelPinRaf();
     updatePinned(false);

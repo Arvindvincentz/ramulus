@@ -28,6 +28,7 @@ import {
 import { workbenchDest } from "../index.tsx";
 import {
   buildGenuiSrcDoc,
+  buildGenuiStreamingShellDoc,
   buildStandaloneGenuiExportHtml,
   GENUI_OFFLINE_CSP,
   inferGenuiLibs,
@@ -2396,21 +2397,33 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
 
       // 3. Large Relay video checks HEAD probe FIRST (never pulls 9 MB before confirmation), then succeeds on allowLarge=true.
       const previewCallsBeforeVideo = previewSpy.mock.calls.length;
-      sendRpc("vid-1", "loadMedia", { path: "videos/big.mp4" });
+      vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
+      const open = vi.fn(async () => null);
+      Object.defineProperty(client, "openFilePlayback", { value: open, configurable: true });
+      sendRpc("vid-1", "loadMedia", { path: "videos/big.mp4", segmented: true });
       await waitFor(() => expect(replies.find((r) => r.callId === "vid-1")).toBeTruthy());
       expect(replies.find((r) => r.callId === "vid-1")?.ok).toBe(false);
       expect(replies.find((r) => r.callId === "vid-1")?.code).toBe("relay_large_media");
       expect(probeSpy).toHaveBeenCalledWith("w-main", "videos/big.mp4", expect.anything());
       expect(previewSpy.mock.calls.length).toBe(previewCallsBeforeVideo);
 
-      sendRpc("vid-2", "loadMedia", { path: "videos/big.mp4", allowLarge: true });
+      expect(open).not.toHaveBeenCalled();
+      const probes = probeSpy.mock.calls.length;
+      sendRpc("vid-2", "loadMedia", { path: "videos/big.mp4", allowLarge: true, segmented: true });
       await waitFor(() => expect(replies.find((r) => r.callId === "vid-2")).toBeTruthy());
       expect(replies.find((r) => r.callId === "vid-2")?.ok).toBe(true);
+      expect(probeSpy).toHaveBeenCalledTimes(probes);
+      expect(open).toHaveBeenCalledWith(
+        "w-main",
+        "videos/big.mp4",
+        expect.objectContaining({ allowLarge: true, largeOnly: true }),
+      );
       expect(previewSpy).toHaveBeenCalledWith("w-main", "videos/big.mp4", expect.anything(), undefined, {
         allowLarge: true,
       });
     } finally {
       view.dispose();
+      vi.unstubAllGlobals();
     }
   });
 
@@ -2488,6 +2501,12 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       rpc("mediaPart", { path, player: 1, index: 7 });
       expect(readPart.mock.calls[1]![1].aborted).toBe(true);
       expect(readPart.mock.calls[2]![1].aborted).toBe(false);
+      rpc("cancelMediaPart", { path, player: 2 }, "bad-nonce");
+      rpc("cancelMediaPart", { path: "other.mp4", player: 2 });
+      expect(readPart.mock.calls[2]![1].aborted).toBe(false);
+      rpc("cancelMediaPart", { path, player: 2 });
+      expect(readPart.mock.calls[2]![1].aborted).toBe(true);
+      expect(readPart.mock.calls[3]![1].aborted).toBe(false);
       rpc("loadMedia", { path, segmented: false });
       await waitFor(() => expect(post.mock.calls.at(-1)?.[0]).toMatchObject({ ok: true, size }));
       expect(post.mock.calls.at(-1)![0].blob).toBe(blob);
@@ -2508,6 +2527,71 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     } finally {
       view.dispose();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps concurrent video reads independent and cancels only obsolete parts on seek", async () => {
+    const html = '<div data-rm-video="demo.mp4"></div>';
+    const nonce = "part-window";
+    const doc = buildGenuiSrcDoc(html, { nonce, snapshot: readRamulusVisualSnapshot() });
+    const prevHtml = document.body.innerHTML;
+    const requests: { callId: string; method: string; payload: { player: number; index: number } }[] = [];
+    const send = vi.spyOn(window.parent, "postMessage").mockImplementation((msg) => {
+      if (msg.__ramulusGenuiRpc && msg.nonce === nonce) requests.push(msg);
+    });
+    class Source extends EventTarget {
+      static isTypeSupported = () => true;
+      readyState = "open";
+      addSourceBuffer() {
+        return Object.assign(new EventTarget(), { buffered: { length: 0 } });
+      }
+    }
+    vi.stubGlobal("MediaSource", Source);
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static override createObjectURL() {
+          return "blob:demo";
+        }
+      },
+    );
+    try {
+      document.body.innerHTML = html;
+      new Function(doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)();
+      await waitFor(() => expect(requests[0]?.method).toBe("loadMedia"));
+      const video = document.querySelector("video")!;
+      const reply = (callId: string, payload: object) =>
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source: window.parent,
+            data: { __ramulusGenuiRpcResult: true, nonce, callId, ...payload },
+          }),
+        );
+      reply(requests[0]!.callId, {
+        ok: true,
+        parts: { duration: 45, partSeconds: 3.2, hasAudio: false, mime: "video/mp4" },
+      });
+      await waitFor(() => expect(requests[1]?.method).toBe("mediaPart"));
+      Object.defineProperty(video, "paused", { value: false });
+      video.dispatchEvent(new Event("play"));
+      const reads = () => requests.filter((r) => r.method === "mediaPart").map((r) => r.payload);
+      const [first, next] = reads();
+      expect(reads().map((r) => r.index)).toEqual([0, 1]);
+      expect(first?.player).not.toBe(next?.player);
+      Object.defineProperty(video, "currentTime", { value: 15 });
+      video.dispatchEvent(new Event("seeking"));
+      expect(requests.filter((r) => r.method === "cancelMediaPart").map((r) => r.payload.player)).toEqual([
+        first?.player,
+        next?.player,
+      ]);
+      expect(reads().map((r) => r.index)).toEqual([0, 1, 4, 5]);
+      reply(requests[1]!.callId, { ok: false });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(requests.filter((r) => r.method === "loadMedia")).toHaveLength(1);
+    } finally {
+      send.mockRestore();
+      vi.unstubAllGlobals();
+      document.body.innerHTML = prevHtml;
     }
   });
 
@@ -2543,6 +2627,94 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     }
   });
 
+  it("bounds standalone images and showcases only inside conversation frames", () => {
+    const opts = { nonce: "image-size", snapshot: readRamulusVisualSnapshot() };
+    const markup = '<img data-rm-img="cover.png">';
+    const rule = ".rm-sc-stage{max-height:320px;}";
+    expect(buildGenuiSrcDoc(markup, { ...opts, inline: true })).toContain(rule);
+    expect(buildGenuiStreamingShellDoc({ ...opts, inline: true })).toContain(rule);
+    expect(buildGenuiSrcDoc(markup, opts)).not.toContain(rule);
+  });
+
+  function interceptPoster() {
+    let poster: HTMLImageElement;
+    vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(function (this: HTMLImageElement) {
+      poster = this;
+    });
+    return () => poster;
+  }
+
+  it("shows the decoded poster before the clip arrives and replaces a failed load on retry", async () => {
+    const html = '<div data-rm-video="demo.mp4" data-poster="cover.png"></div>';
+    const nonce = "early-poster";
+    const doc = buildGenuiSrcDoc(html, { nonce, snapshot: readRamulusVisualSnapshot() });
+    const prevHtml = document.body.innerHTML;
+    const requests: { callId: string; method: string }[] = [];
+    const send = vi.spyOn(window.parent, "postMessage").mockImplementation((msg) => {
+      if (msg.__ramulusGenuiRpc && msg.nonce === nonce) requests.push(msg);
+    });
+    const reply = (index: number, payload: object) => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: window.parent,
+          data: { __ramulusGenuiRpcResult: true, nonce, callId: requests[index]!.callId, ...payload },
+        }),
+      );
+    };
+    const poster = interceptPoster();
+    try {
+      document.body.innerHTML = html;
+      new Function(doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)();
+      await waitFor(() => expect(requests.map((r) => r.method)).toEqual(["loadImage", "loadMedia"]));
+      const video = document.querySelector("video")!;
+      const stage = video.closest(".rm-media-stage")!;
+      const url = "data:image/png;base64,AAAA";
+      reply(0, { ok: true, url });
+      await waitFor(() => expect(poster()?.onload).toBeTruthy());
+      expect(video.poster).toBeFalsy();
+      poster().dispatchEvent(new Event("load"));
+      expect(video.poster).toBe(url);
+      expect(video.hasAttribute("src")).toBe(false);
+      expect(stage.classList.contains("is-awaiting-frame")).toBe(false);
+      expect(stage.getAttribute("aria-busy")).toBe("true");
+      reply(1, { ok: false });
+      await waitFor(() => expect(stage.querySelector(".rm-media-status.is-error")).toBeTruthy());
+      stage.querySelector<HTMLButtonElement>(".is-error button:not(.is-primary)")!.click();
+      await waitFor(() => expect(requests[2]?.method).toBe("loadMedia"));
+      expect(stage.querySelector("video")).not.toBe(video);
+      reply(2, { ok: false });
+      await waitFor(() => expect(stage.getAttribute("aria-busy")).toBe("false"));
+    } finally {
+      send.mockRestore();
+      document.body.innerHTML = prevHtml;
+    }
+  });
+
+  it.each(["div", "video"])("keeps the first frame with a failed or late poster on %s", async (tag) => {
+    const html = `<${tag} data-rm-video="data:video/mp4;base64,AAAA" data-poster="data:image/png;base64,AAAA"></${tag}>`;
+    const doc = buildGenuiSrcDoc(html, { nonce: "late-cover", snapshot: readRamulusVisualSnapshot() });
+    const prevHtml = document.body.innerHTML;
+    const poster = interceptPoster();
+    try {
+      document.body.innerHTML = html;
+      new Function(doc.match(/<script>([\s\S]*?)<\/script>/i)![1]!)();
+      await waitFor(() => expect(document.querySelector("video + .rm-media-hud")).toBeTruthy());
+      const video = document.querySelector("video")!;
+      const wait = document.querySelector<HTMLElement>(".rm-video-wait")!;
+      video.dispatchEvent(new Event("loadedmetadata"));
+      expect(wait.hidden).toBe(false);
+      poster().dispatchEvent(new Event("error"));
+      expect(video.preload).toBe("auto");
+      video.dispatchEvent(new Event("loadeddata"));
+      expect(wait.hidden).toBe(true);
+      Object.defineProperty(video, "paused", { value: false, configurable: true });
+      poster().dispatchEvent(new Event("load"));
+      expect(video.poster).toBeFalsy();
+    } finally {
+      document.body.innerHTML = prevHtml;
+    }
+  });
+
   it("keeps compact video actions in sync with the player across phone and tablet layouts", async () => {
     const html = '<div class="rm-card"><div data-rm-video="data:video/mp4;base64,AAAA" data-title="Clip"></div></div>';
     const srcDoc = buildGenuiSrcDoc(html, {
@@ -2559,6 +2731,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       const video = document.querySelector("video")!;
       const stage = video.closest(".rm-media-stage")!;
       expect(stage.classList.contains("is-cover")).toBe(true);
+      Object.defineProperty(video, "duration", { value: 17.999999, configurable: true });
+      video.dispatchEvent(new Event("timeupdate"));
+      expect(stage.querySelector<HTMLElement>(".rm-media-clock")?.dataset.duration).toBe("0:18");
       const wait = stage.querySelector<HTMLElement>(".rm-video-wait")!;
       expect(wait.hidden).toBe(false);
       video.dispatchEvent(new Event("canplay"));

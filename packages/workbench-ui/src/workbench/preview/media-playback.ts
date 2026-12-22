@@ -70,7 +70,6 @@ export function attachMediaParts(
   const cacheLimit = 4;
   let buffer: SourceBuffer | undefined;
   let stopped = false;
-  let ended = false;
   const pending = new Map<number, AbortController>();
   const ready = new Map<number, ArrayBuffer>();
   const cache = new Map<number, ArrayBuffer>();
@@ -152,9 +151,10 @@ export function attachMediaParts(
           }
         }
         if (firstMissing < 0) {
-          if (!ended && end === last && contains(ranges, probeTime(last)) && pending.size === 0 && ready.size === 0) {
-            ended = true;
-            if (source.readyState === "open") source.endOfStream();
+          // Evicting old ranges can reopen a previously ended MediaSource. Use
+          // its current state so playback still finishes after the last trim.
+          if (source.readyState === "open" && end === last && pending.size === 0 && ready.size === 0) {
+            source.endOfStream();
           }
           continue;
         }
@@ -174,7 +174,6 @@ export function attachMediaParts(
             buffer.appendWindowStart = 0;
             buffer.appendWindowEnd = start + partSeconds + 0.001;
             buffer.appendWindowStart = Math.max(0, start - 0.001);
-            ended = false;
             buffer.appendBuffer(next);
           } catch {
             decodeError();
