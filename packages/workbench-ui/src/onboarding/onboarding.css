@@ -545,6 +545,27 @@
   line-height: 1.16;
 }
 
+.ob-welcome-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+
+.ob-welcome-account .btn {
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  white-space: normal;
+}
+
+.ob-welcome-account b {
+  font-size: var(--text-nav);
+  color: var(--text);
+}
+
 .ob-ai-card {
   margin-top: 22px;
   padding: 15px 16px;
@@ -586,14 +607,37 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: clamp(156px, 32vh, 264px);
+  overflow-y: auto;
+  scroll-padding-block: 18px;
+  border-radius: var(--radius-control);
+  mask-image: linear-gradient(
+    transparent,
+    black var(--fade-top, 0px),
+    black calc(100% - var(--fade-bottom, 0px)),
+    transparent
+  );
 }
 
-.ob-ai-disc-list {
-  padding-top: 8px;
-  border-top: 1px dashed var(--hairline);
+.ob-ai-list > ul {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: inherit;
+  margin: 0;
+  padding: 0;
+}
+
+.ob-ai-list[data-fade-top="true"] {
+  --fade-top: 18px;
+}
+
+.ob-ai-list[data-fade-bottom="true"] {
+  --fade-bottom: 18px;
 }
 
 .ob-ai-row {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -662,15 +706,7 @@
   line-height: 1.48;
 }
 
-.ob-ai-acts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-top: 2px;
-}
-
-/* Mobile-first Welcome Overview Card (replaces desktop API-key panel before pairing a Host) */
+/* Unpaired phones and tablets introduce the Host before showing its Agents. */
 .ob-mobile-welcome-card {
   margin-top: 20px;
   padding: 15px 16px;
@@ -3573,6 +3609,7 @@
     background: var(--mob-canvas-bg, var(--surface));
   }
 
+  .ob-welcome-account .btn,
   .ob-foot .btn {
     min-height: 44px;
   }
@@ -3937,6 +3974,7 @@
 @media (pointer: coarse) {
   .ob-seg > button,
   .ob-rail-chip,
+  .ob-welcome-account .btn,
   .ob-foot .btn {
     min-height: 44px;
   }
@@ -3974,6 +4012,7 @@
 :root[data-pointer="coarse"] {
   .ob-seg > button,
   .ob-rail-chip,
+  .ob-welcome-account .btn,
   .ob-foot .btn {
     min-height: 44px;
   }
@@ -4379,16 +4418,6 @@
 
   .ob-routing-slot:last-child:nth-child(odd) {
     grid-column: 1 / -1;
-  }
-
-  .ob-ready-cloud-acts {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 7px;
-  }
-
-  .ob-ready-cloud-acts:has(> :only-child) {
-    display: flex;
   }
 
   .ob-ready-cloud-acts > .btn {
