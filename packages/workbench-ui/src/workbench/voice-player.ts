@@ -7,6 +7,7 @@ import { QWEN_TTS_MODEL_ID, type VoiceConfig, type VoiceSynthesizeRequest } from
 import { useSyncExternalStore } from "react";
 import { playQwenStream } from "./qwen-playback.ts";
 import { stripMarkdownForSpeech } from "./rich-copy.ts";
+import { readVoiceStatus } from "./voice-status.ts";
 
 export interface ActiveSpeechState {
   id: string | null;
@@ -224,11 +225,14 @@ export function primeVoiceConfig(client: VoiceClientSlice | null | undefined): P
   if (cached && Date.now() - cached.fetchedAt < VOICE_CONFIG_TTL_MS) return;
   const pending = pendingVoiceConfigs.get(client);
   if (pending) return pending;
-  const read = client
-    .getVoiceStatus()
-    .then((status) => {
-      if (status?.config && voiceConfigCache.get(client) === cached) {
-        voiceConfigCache.set(client, { config: status.config, fetchedAt: Date.now() });
+  const read = readVoiceStatus(client, VOICE_CONFIG_TTL_MS)
+    .then((entry) => {
+      if (
+        entry?.status.config &&
+        voiceConfigCache.get(client) === cached &&
+        (!cached || entry.fetchedAt > cached.fetchedAt)
+      ) {
+        voiceConfigCache.set(client, { config: entry.status.config, fetchedAt: entry.fetchedAt });
         emitVoiceConfigChanged();
       }
     })

@@ -5,62 +5,23 @@
 import type { HostClient, HostSourceSummary, HostStore } from "@ramulus/client";
 import type { LocalSttModelStatus, LocalVoiceStatus, VoiceSttProvider } from "@ramulus/core";
 
+import { peekVoiceStatus, readVoiceStatus } from "./voice-status.ts";
+
+export { invalidateCachedVoiceStatus, notifyVoiceStatusUpdated } from "./voice-status.ts";
+
 const VOICE_STATUS_TTL_MS = 20_000;
-const STATUS_PROBE_TIMEOUT_MS = 5_000;
-
-interface CachedVoiceStatus {
-  status: LocalVoiceStatus;
-  fetchedAt: number;
-}
-
-const statusCache = new WeakMap<object, CachedVoiceStatus>();
-const inFlightReads = new WeakMap<object, Promise<LocalVoiceStatus | null>>();
 
 export function peekCachedVoiceStatus(client: HostClient | null | undefined): LocalVoiceStatus | null {
-  if (!client) return null;
-  const hit = statusCache.get(client);
-  if (!hit) return null;
-  if (Date.now() - hit.fetchedAt > VOICE_STATUS_TTL_MS) return null;
-  return hit.status;
-}
-
-export function notifyVoiceStatusUpdated(client: HostClient | null | undefined, status: LocalVoiceStatus): void {
-  if (!client) return;
-  statusCache.set(client, { status, fetchedAt: Date.now() });
-}
-
-export function invalidateCachedVoiceStatus(client: HostClient | null | undefined): void {
-  if (!client) return;
-  statusCache.delete(client);
+  return client ? (peekVoiceStatus(client, VOICE_STATUS_TTL_MS)?.status ?? null) : null;
 }
 
 export async function primeHostVoiceStatus(
   client: HostClient | null | undefined,
   options?: { force?: boolean; timeoutMs?: number },
 ): Promise<LocalVoiceStatus | null> {
-  if (!client || typeof client.getVoiceStatus !== "function") return null;
-  if (!options?.force) {
-    const cached = peekCachedVoiceStatus(client);
-    if (cached) return cached;
-  }
-  const existing = inFlightReads.get(client);
-  if (existing) return existing;
-
-  const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), options?.timeoutMs ?? STATUS_PROBE_TIMEOUT_MS);
-  const promise = client
-    .getVoiceStatus(ctrl.signal)
-    .then((status) => {
-      if (status) statusCache.set(client, { status, fetchedAt: Date.now() });
-      return status ?? null;
-    })
-    .catch(() => statusCache.get(client)?.status ?? null)
-    .finally(() => {
-      clearTimeout(timeout);
-      if (inFlightReads.get(client) === promise) inFlightReads.delete(client);
-    });
-  inFlightReads.set(client, promise);
-  return promise;
+  if (!client) return null;
+  const entry = await readVoiceStatus(client, options?.force ? 0 : VOICE_STATUS_TTL_MS, options?.timeoutMs);
+  return entry?.status ?? null;
 }
 
 export interface HostSttReadiness {

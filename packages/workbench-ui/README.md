@@ -84,6 +84,8 @@ Use the download button in the file header, Files row, file link preview or atta
 
 Companion settings use the Workbench Agent and model pickers for the main conversation and new matters. Both roles show their effective executor, model and reasoning effort. Companion-specific selections can return to inheritance, and the Host-shared tab edits the owning Host’s defaults.
 
+Dictation and read-aloud share pending voice status reads on the same Host client. They keep their respective 20-second and 15-second freshness limits. A settings update supersedes older reads.
+
 Agent and Companion composers support local-first voice dictation via 16 kHz mono PCM16 WAV capture (`workbench/audio-wav.ts`, with `MediaRecorder` fallback) transcribed offline on the Host (`POST /api/voice/transcribe`), plus optional browser `SpeechRecognition` fallback on Web/H5 controlled by `VoiceConfig.sttProvider` in Settings › Voice.
 
 With a compatible direct Host, recording starts immediately and the selected Host receives audio during dictation. The composer previews the current phrase, retains completed phrases at pauses and inserts the transcript once on Done. Cancel discards the preview. If incremental recognition fails, the complete WAV remains available for transcription and retry. Relay and older Hosts keep the single upload on Done. Read-aloud starts with a shorter chunk and prefetches the next one during playback.
@@ -271,6 +273,8 @@ Orchestration, Git Worktrees, and multi-Host surfaces live under `workbench/`, `
 - **Host activity and Peer Hosts**. The [Plans filter](src/destinations/plans-views.tsx) shows active and queued counts for each Host. [Host settings](src/settings/host/HostConnections.tsx) supports guided pairing, connectivity tests, enabling, disabling and removing Peer Hosts.
 
 The Hook approval dialog shows the Workspace, executor and exact execution settings before the row switch turns on. The Workbench disables switches for unsupported events. Changes to execution settings clear approval, and revocation takes effect before the next turn.
+
+For ready executors, returning to a new draft can reuse the Host client's installation check for 30 seconds. Opening the Agent picker, returning focus to the window, reconnecting, or recovering a missing installation or login still requests a check.
 
 The visible composer checks the selected Agent when switching or reconnecting. The model menu and Agent details also check on open. The visible composer primes the selected model list before the menu opens and rechecks it at the Host’s expiry time. Dynamic effort lookups normally become stale after 24 hours. The client keeps the previous result available for up to seven days of inactive cache retention. It can show the last confirmed list during a native check. Manual refresh also requests fresh reasoning tiers for the selected model on Agents with dynamic effort discovery. An empty catalog offers the native default and a retry when the Agent is usable. Choosing the native default changes only the current draft or conversation and preserves the saved model and effort. The open composer Agent menu follows workspace inventory changes without clearing its search.
 

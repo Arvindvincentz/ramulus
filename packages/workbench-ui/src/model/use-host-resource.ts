@@ -192,7 +192,16 @@ export function useHostResource<T>(
 
     const runFetch = (signal: AbortSignal): Promise<T> => {
       ranFetcher = true;
-      const rawPromise = fetcherRef.current(signal);
+      const fetcher = fetcherRef.current;
+      // A cold reader can disappear during the same commit (including StrictMode
+      // effect replay). Check the shared flight, since another pane may still need it.
+      const rawPromise =
+        isManual || hadData
+          ? fetcher(signal)
+          : Promise.resolve().then(() => {
+              signal.throwIfAborted();
+              return fetcher(signal);
+            });
       // Settle manual refresh promises before ResourceCache writes & notifies `cacheSnap` subscribers
       // (which otherwise trigger effect cleanup before the outer `readPromise.then` callback runs).
       const promise = isManual

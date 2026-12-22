@@ -685,12 +685,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   const { data: hostProfiles } = useHostResource(
     host,
     hidden || !listProfiles ? null : profileKey,
-    async (signal) => {
-      // Let a same-commit unmount or tab switch cancel the read before dispatch.
-      await Promise.resolve();
-      signal.throwIfAborted();
-      return listProfiles?.(signal) ?? [];
-    },
+    (signal) => listProfiles?.(signal) ?? Promise.resolve([]),
     { staleTimeMs: 20_000 },
   );
   useEffect(() => {

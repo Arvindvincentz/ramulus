@@ -4,7 +4,7 @@
 import { loadCatalog } from "@ramulus/i18n/runtime";
 import { preloadCompanionDestination } from "./destinations/companion.tsx";
 import { preloadMobileShell } from "./shell/lazy-mobile-shell.tsx";
-import { preloadRemoteStartSurface } from "./shell/Stage.tsx";
+import { LazyRemoteStartSurface } from "./shell/Stage.tsx";
 import { preloadEmptyArt } from "./ui/EmptyState.tsx";
 import { preloadQuestionDock } from "./workbench/Composer.tsx";
 import { preloadComposerEditor } from "./workbench/LazyComposerEditor.tsx";
@@ -16,7 +16,7 @@ await Promise.all([
   loadCatalog("zh-CN"),
   loadCatalog("en"),
   preloadMobileShell(),
-  preloadRemoteStartSurface(),
+  LazyRemoteStartSurface.preload(),
   preloadCompanionDestination(),
   preloadComposerEditor(),
   preloadEmptyArt(),

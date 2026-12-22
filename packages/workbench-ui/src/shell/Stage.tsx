@@ -82,13 +82,9 @@ import {
 } from "./touch-drag.ts";
 import type { DestDef } from "./types.ts";
 
-const LazyRemoteStartSurface = deferredSurface(() =>
+export const LazyRemoteStartSurface = deferredSurface(() =>
   import("../host/RemoteStartSurface.tsx").then((m) => ({ default: m.RemoteStartSurface })),
 );
-
-export function preloadRemoteStartSurface(): Promise<unknown> {
-  return LazyRemoteStartSurface.preload();
-}
 
 type Hint = {
   pane: string;

@@ -11,7 +11,7 @@ import { buildDeviceEnvironment, DeviceEnvironmentContext } from "../shell/envir
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { ModelChip, type ModelChipProps } from "./ModelPicker.tsx";
 import { useEffortShortcut } from "./use-effort-shortcut.ts";
-import { useActiveExecutorCatalog } from "./use-executor-catalog.ts";
+import { useActiveExecutorCatalog, useExecutorInventory } from "./use-executor-catalog.ts";
 import { useModelEffortOptions } from "./use-model-effort-options.ts";
 
 afterEach(() => cleanup());
@@ -134,6 +134,63 @@ function Harness({
 }
 
 describe("model cache expiry", () => {
+  it("shares passive inventory checks while preserving focus, picker, reconnect, retry and expiry checks", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const check = vi.fn(async () => {});
+    const store = createHostStore(client);
+    let connected = true;
+    const live = {
+      ...store,
+      client: { ...client, checkExecutorChanges: check },
+      getState: () => ({ ...store.getState(), connection: connected ? ("live" as const) : ("reconnecting" as const) }),
+    };
+    vi.useFakeTimers();
+    try {
+      const hook = renderHook(
+        ({ visible, passive }) => {
+          useExecutorInventory(visible, "codex", undefined, passive);
+          useExecutorInventory(visible, "claude", undefined, passive);
+        },
+        {
+          initialProps: { visible: true, passive: true },
+          wrapper: ({ children }) => <HostProvider store={live}>{children}</HostProvider>,
+        },
+      );
+      const show = async (visible: boolean, passive = true) => {
+        hook.rerender({ visible, passive });
+        await Promise.resolve();
+      };
+      await show(false);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await show(true);
+      expect(check).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event("focus"));
+      await show(false);
+      expect(check).toHaveBeenCalledTimes(2);
+      await show(true, false);
+      expect(check).toHaveBeenCalledTimes(3);
+      connected = false;
+      await show(true);
+      connected = true;
+      await show(true);
+      expect(check).toHaveBeenCalledTimes(4);
+      await show(false);
+      await vi.advanceTimersByTimeAsync(31_000);
+      window.dispatchEvent(new Event("focus"));
+      expect(check).toHaveBeenCalledTimes(4);
+      check.mockRejectedValueOnce(new Error("offline"));
+      await show(true);
+      await show(false);
+      await show(true);
+      expect(check).toHaveBeenCalledTimes(6);
+      hook.unmount();
+    } finally {
+      vi.useRealTimers();
+      store.dispose?.();
+      client.dispose();
+    }
+  });
+
   it("rechecks only the visible selection at its deadline without polling", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client);

@@ -1,4 +1,9 @@
-import { type BrowserVideoPlayback, createHostDirectoryStore, createHostStore } from "@ramulus/client";
+import {
+  type BrowserVideoPlayback,
+  createHostDirectoryStore,
+  createHostStore,
+  HostRequestError,
+} from "@ramulus/client";
 import { type BrowserCursorEvent, BrowserSession, buildBrowserActScript } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -1589,6 +1594,7 @@ describe("BrowserView end-to-end interactions", () => {
           browser: {
             connectStream: (_sid: string, cbs: NonNullable<typeof latestCbs>) => {
               connectCount += 1;
+              if (connectCount === 4) throw new HostRequestError(404, "host_resource_missing", "Host is restoring");
               latestCbs = cbs;
               return {
                 sendInput: async (action: unknown) => {
@@ -1740,9 +1746,8 @@ describe("BrowserView end-to-end interactions", () => {
         vi.advanceTimersByTime(1650);
       });
       expect(connectCount).toBe(4);
-      act(() => {
-        latestCbs?.onClose?.();
-      });
+      expect(canvas.dataset.ready).toBe("true");
+      // A synchronous directory miss retains the frame and schedules its own retry.
       act(() => {
         vi.advanceTimersByTime(3250);
       });

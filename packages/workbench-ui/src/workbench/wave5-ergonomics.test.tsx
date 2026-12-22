@@ -16,7 +16,7 @@ import { Workbench } from "../Workbench.tsx";
 import { createWorkbenchActions } from "./actions.tsx";
 import { downsampleTo16k, encodeWavPcm16 } from "./audio-wav.ts";
 import { Composer } from "./Composer.tsx";
-import { Conversation, deriveTurnBranches, recordTurn1Sibling } from "./Conversation.tsx";
+import { Conversation } from "./Conversation.tsx";
 import {
   copyRichMarkdown,
   exportConversation,
@@ -31,6 +31,7 @@ import {
 import { workbenchDest } from "./index.tsx";
 import { agentKey } from "./keys.ts";
 import { buildEntries } from "./model/entries.ts";
+import { deriveTurnBranches, recordTurn1Sibling } from "./model/turn-branches.ts";
 import {
   buildReactSandboxDoc,
   compileReactArtifact,
