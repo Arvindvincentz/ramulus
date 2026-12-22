@@ -2820,7 +2820,7 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     },
   );
 
-  it("fits the decoded picture and commits the final seek even before the next frame", async () => {
+  it("fits the decoded picture, previews the timeline and seeks only on release", async () => {
     const html = '<div data-rm-video="data:video/mp4;base64,AAAA"></div>';
     const doc = buildGenuiSrcDoc(html, { nonce: "video-fit", snapshot: readRamulusVisualSnapshot() });
     const prevHtml = document.body.innerHTML;
@@ -2847,11 +2847,12 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 200, 44));
       const point = (clientX: number) => ({ pointerId: 1, pointerType: "touch", button: 0, clientX });
       fireEvent.pointerDown(rail, point(30));
-      expect(video.currentTime).toBe(10);
+      expect(rail.getAttribute("aria-valuenow")).toBe("10");
+      expect(video.currentTime).toBe(0);
       fireEvent.pointerMove(rail, point(70));
       fireEvent.pointerMove(rail, point(130));
-      expect(video.currentTime).toBe(10);
-      await waitFor(() => expect(video.currentTime).toBe(60));
+      await waitFor(() => expect(rail.getAttribute("aria-valuenow")).toBe("60"));
+      expect(video.currentTime).toBe(0);
       fireEvent.pointerMove(rail, point(170));
       fireEvent.pointerUp(rail, point(200));
       expect(video.currentTime).toBe(95);
@@ -2884,9 +2885,9 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       video.dispatchEvent(new Event("timeupdate"));
       expect(stage.querySelector<HTMLElement>(".rm-media-clock")?.dataset.duration).toBe("0:18");
       const wait = stage.querySelector<HTMLElement>(".rm-video-wait")!;
-      // happy-dom emits canplay synchronously when the source is attached.
-      // The player now subscribes before that assignment.
-      expect(wait.hidden).toBe(true);
+      // A synchronous canplay from the test DOM has no decoded frame yet.
+      expect(wait.hidden).toBe(false);
+      Object.defineProperty(video, "readyState", { value: 3, configurable: true });
       video.dispatchEvent(new Event("canplay"));
       expect(wait.hidden).toBe(true);
       Object.defineProperty(video, "paused", { value: false, configurable: true });

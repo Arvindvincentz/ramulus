@@ -55,6 +55,8 @@ const CHART_PALETTES: Record<string, { light: readonly string[]; dark: readonly 
 
 const MIRRORED_CSS_VARS = [
   // The fullscreen player lives in an isolated frame and cannot inherit shell insets.
+  "--sat",
+  "--sab",
   "--sat-eff",
   "--sar",
   "--sab-eff",
@@ -1937,7 +1939,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
   --hover:rgba(255,255,255,.15);--hairline:rgba(255,255,255,.22);
   --brand-accent:color-mix(in oklab,var(--focus) 45%,white);
   grid-area:1/1;align-self:end;width:100%;z-index:2;
-  padding:0 max(14px,var(--sar,0px)) max(16px,var(--sab-eff,0px)) max(14px,var(--sal,0px));
+  padding:0 max(14px,var(--sar,0px)) max(16px,var(--sab-eff,var(--sab,0px))) max(14px,var(--sal,0px));
   background:linear-gradient(transparent,rgba(0,0,0,.8) 45%);
   text-shadow:0 1px 3px rgba(0,0,0,.4);
   transition:opacity var(--motion-surface) var(--ease-standard),transform var(--motion-surface) var(--ease-standard);
@@ -1961,7 +1963,7 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-video-heading{display:none;}
 .rm-media-stage.is-fullscreen .rm-video-heading{
   display:flex;grid-area:1/1;align-self:start;align-items:center;gap:6px;width:100%;z-index:1;
-  padding:max(16px,var(--sat-eff,0px)) max(18px,var(--sar,0px)) 28px max(10px,var(--sal,0px));
+  padding:max(16px,var(--sat-eff,var(--sat,0px))) max(18px,var(--sar,0px)) 28px max(10px,var(--sal,0px));
   background:linear-gradient(rgba(0,0,0,.72),transparent);color:white;
   font-size:var(--text-body);font-weight:var(--weight-semibold);text-shadow:0 1px 3px rgba(0,0,0,.55);
   transition:opacity var(--motion-surface) var(--ease-standard);
@@ -4754,7 +4756,7 @@ function buildGenuiBridgeScript(
     video.addEventListener("waiting", function() {
       if (!video.paused && !stage.classList.contains("is-awaiting-frame") && !scrubber.isScrubbing()) setPending(lbl("buffering", "Buffering…"));
     });
-    video.addEventListener("canplay", ready);
+    video.addEventListener("canplay", function() { if (video.readyState >= 2) ready(); });
     video.addEventListener("playing", ready);
     video.addEventListener("pause", function() { if (!stage.classList.contains("is-awaiting-frame")) ready(); });
     video.addEventListener("ended", ready);
