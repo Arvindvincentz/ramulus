@@ -413,7 +413,21 @@ export function dropKey(
     tabs.splice(at, 0, key);
     return { group: { ...withPane(g, to.id, (p) => ({ ...p, tabs, act: at })), focus: to.id } };
   }
-  return { group: moveTab(g, key, from.id, to.id, target.before, fill) };
+  const moved = moveTab(g, key, from.id, to.id, target.before, fill);
+  // Dropping the last tab onto its populated sibling joins the pair. An explicit
+  // tab close, or moving into an empty reservation, still keeps the split.
+  if (
+    from.keepEmpty &&
+    from.id !== to.id &&
+    from.tabs.length === 1 &&
+    to.tabs.length &&
+    g.root.kind === "split" &&
+    g.root.a.kind === "pane" &&
+    g.root.b.kind === "pane"
+  ) {
+    return { group: closePane(moved, from.id).group };
+  }
+  return { group: moved };
 }
 
 /** Closes a whole group. Agents keep running; the caller records the closed keys. */

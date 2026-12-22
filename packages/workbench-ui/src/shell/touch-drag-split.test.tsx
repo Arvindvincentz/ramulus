@@ -349,7 +349,7 @@ describe("Touch drag, foldable/tablet 4-way split & mobile top/bottom split", ()
     },
   );
 
-  it("supports phone (390×844) dragging from Inspector sheet into top/bottom split, swap, and drag-to-edge close", async () => {
+  it("supports phone (390×844) dragging from Inspector sheet into top/bottom split, swap, and drag-to-edge merge", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -416,7 +416,9 @@ describe("Touch drag, foldable/tablet 4-way split & mobile top/bottom split", ()
         expect(swappedBars[0]).toContain("README.md");
       });
 
-      // Drag the mobile pill divider to top edge (<12%) -> shows snap-close pill and closes top pane on release
+      // Releasing at the top edge moves the file into the other pane and keeps its live panel.
+      const file = document.querySelector('.stage [data-tab-panel$=":README.md"]');
+      expect(file).toBeTruthy();
       const splitEl = document.querySelector<HTMLElement>(".split.is-mobile-pair");
       const divider = document.querySelector<HTMLElement>(".divider.is-mobile-pair");
       expect(splitEl).toBeTruthy();
@@ -435,6 +437,11 @@ describe("Touch drag, foldable/tablet 4-way split & mobile top/bottom split", ()
       await waitFor(() => {
         expect(document.querySelector(".stage .grp[data-mobile-pair]")).toBeNull();
         expect(document.querySelectorAll(".stage .pane.is-mobile-pair").length).toBe(0);
+        expect(file?.isConnected).toBe(true);
+        expect(file?.getAttribute("data-inactive")).toBe("true");
+        expect(
+          file?.closest(".pane-body")?.querySelector('[data-tab-panel^="agent:"]:not([data-inactive])'),
+        ).toBeTruthy();
       });
     } finally {
       setViewport(prevW, prevH);

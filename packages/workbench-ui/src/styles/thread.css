@@ -97,6 +97,12 @@
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--text) 18%, transparent) transparent;
 }
+/* The two spacers belong to the scroller's pseudo-elements. Stop their
+   changing heights from invalidating every message when a split folds. */
+.conv .scroll > .col {
+  --thread-preview-space: initial;
+  --thread-preview-floor: initial;
+}
 /* Keep the last preview edge in the scroll range even between the DOM
    removal and ResizeObserver delivery. This box never sizes the column. */
 .conv .scroll[data-pin="latest"][data-hold-preview]::before {
