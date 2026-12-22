@@ -4779,6 +4779,8 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "pair.wait": "正在以一次性配對碼換取工作階段。",
   "pair.failed": "配對失敗",
   "pair.retryHint": "每個配對碼僅能使用一次且很快就會過期。請在 Host 上重新執行 ramulus host pair。",
+  "keys.group.agentDrafts": "依類型新增 Agent",
+  "keys.agentUnavailable": "此工作區無法使用 {name}，請檢查主機的 Agent 設定。",
   "keys.group.tabs": "分頁與視窗群組",
   "keys.group.layout": "版面與面板",
   "keys.group.commands": "指令與工作區",

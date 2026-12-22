@@ -40,7 +40,9 @@ import {
 } from "../shell/api.ts";
 import { currentFormTier, currentStageSplitCapability, getShellFormTier } from "../shell/context.ts";
 import { buildDeviceEnvironment, getInputModality } from "../shell/environment.ts";
+import { findExecutorByRawKey, resolvePreferredModelConfig } from "../state/composer-memory.ts";
 import { type DraftMaterial, revokeDraftMaterialUrls } from "../state/draft-store.ts";
+import { NATIVE_EXECUTOR_NAMES } from "../state/executor-names.ts";
 import { allKeys, findPane, focusedPane, panes } from "../state/layout.ts";
 import { primaryChord } from "../state/shortcuts.ts";
 import { composerOf, defaultBrowserTab, newId } from "../state/ui-store.ts";
@@ -198,6 +200,49 @@ export function createWorkbenchActions(api: ShellApi): WorkbenchActions {
       // to a different split pane or clone another pane's draft key into an empty split pane.
       const paneNewTabs = targetPane ? targetPane.tabs.filter(matchesTargetDraft) : [];
       const groupNewTabs = existingGroup ? allKeys(existingGroup).filter(matchesTargetDraft) : [];
+
+      if (opts?.executor) {
+        const exec = findExecutorByRawKey(
+          api.host.executorsForWorkspace?.(target) ?? hostState.executors,
+          opts.executor,
+        );
+        if (!exec) {
+          api.overlays.toast(t("keys.agentUnavailable", { name: NATIVE_EXECUTOR_NAMES[opts.executor] }), {
+            kind: "err",
+          });
+          return;
+        }
+        // Never retarget another draft or restore an unrelated stashed prompt into this one.
+        const existing = paneNewTabs.find((key) => uiState.comp[key]?.executor === exec.id && !isNonEmptyNewDraft(key));
+        if (existing) {
+          api.openTab(existing, openOpts);
+          focusOpenedDraft(existing);
+          return;
+        }
+        const key = draftKey(target);
+        const { model, effort, fast } = resolvePreferredModelConfig({
+          prefs: uiState.prefs.composer,
+          exec,
+          workspaceId: target,
+        });
+        uiState.set((s) => ({
+          comp: {
+            ...s.comp,
+            [key]: {
+              ...composerOf(s, key),
+              workspaceId: target,
+              executor: exec.id,
+              executorTouched: true,
+              model,
+              effort,
+              fast,
+            },
+          },
+        }));
+        api.openTab(key, openOpts);
+        focusOpenedDraft(key);
+        return;
+      }
 
       // Already focused on an empty New Agent draft in the target pane -> focus composer instead of spawning clutter.
       // When switching from another workspace or destination (`!stayInMountedGroup`), always commit `openTab` so `ws`/`dest` actually switch.

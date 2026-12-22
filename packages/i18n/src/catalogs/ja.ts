@@ -4969,6 +4969,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "pair.failed": "ペアリングに失敗しました",
   "pair.retryHint":
     "ペアリングコードは 1 回限りで有効期限が短いため、Host で ramulus host pair をもう一度実行してください。",
+  "keys.group.agentDrafts": "種類を指定して Agent を作成",
+  "keys.agentUnavailable": "このワークスペースでは {name} を使用できません。ホストの Agent 設定を確認してください。",
   "keys.group.tabs": "タブとウィンドウグループ",
   "keys.group.layout": "レイアウトとパネル",
   "keys.group.commands": "コマンドとワークスペース",

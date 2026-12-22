@@ -5034,6 +5034,9 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "pair.failed": "Não foi possível concluir o pareamento",
   "pair.retryHint":
     "O código de pareamento funciona uma única vez e expira rápido. Execute ramulus host pair novamente no Host.",
+  "keys.group.agentDrafts": "Novo Agente por ambiente de execução",
+  "keys.agentUnavailable":
+    "{name} não está disponível neste espaço de trabalho. Verifique as configurações de Agentes do host.",
   "keys.group.tabs": "Abas e grupos de janelas",
   "keys.group.layout": "Layout e painéis",
   "keys.group.commands": "Comandos e espaços de trabalho",

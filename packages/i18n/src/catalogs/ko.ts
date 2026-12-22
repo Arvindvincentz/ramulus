@@ -4916,6 +4916,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "pair.failed": "페어링에 실패했습니다",
   "pair.retryHint":
     "페어링 코드는 한 번만 사용할 수 있으며 빠르게 만료됩니다. Host에서 ramulus host pair를 다시 실행하세요.",
+  "keys.group.agentDrafts": "유형별 새 Agent",
+  "keys.agentUnavailable": "이 워크스페이스에서 {name}을(를) 사용할 수 없습니다. 호스트의 Agent 설정을 확인하세요.",
   "keys.group.tabs": "탭 및 창 그룹",
   "keys.group.layout": "레이아웃 및 패널",
   "keys.group.commands": "명령 및 워크스페이스",

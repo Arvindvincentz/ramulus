@@ -219,6 +219,25 @@ describe("shortcuts model", () => {
     }
   });
 
+  it.each([true, false])("separates Agent, terminal and browser creation across presets (mac %s)", (mac) => {
+    const key = { key: "t", code: "KeyT", metaKey: mac, ctrlKey: !mac, altKey: false, shiftKey: false };
+    const browser = { ...key, key: mac ? "†" : "t", altKey: true };
+    expect(resolveShortcutEvent(key, null, mac)).toBe("new-agent");
+    expect(resolveShortcutEvent({ ...key, shiftKey: true }, null, mac)).toBe("new-terminal");
+    expect(resolveShortcutEvent(browser, null, mac)).toBe("new-browser");
+    const web = applyShortcutPreset(defaultShortcutPrefs(), "web-safe");
+    expect(resolveShortcutEvent(browser, web, mac)).toBe("new-agent");
+    expect(resolveShortcutEvent({ ...browser, key: "/", code: "Slash" }, web, mac)).toBe("new-browser");
+    const legacy = { ...web.bindings };
+    delete legacy["new-browser"];
+    expect(sanitizeShortcutPrefs({ bindings: legacy }, mac)).toEqual(web);
+    expect(sanitizeShortcutPrefs({ bindings: { ...legacy, "new-browser": [] } }, mac).bindings["new-browser"]).toEqual(
+      [],
+    );
+    const custom = sanitizeShortcutPrefs({ bindings: { "quick-open": ["⌥⌘T"] } }, mac);
+    expect(resolveShortcutEvent(browser, custom, mac)).toBe("quick-open");
+  });
+
   it("keeps Web-Safe tab keys inside the page and respects existing customizations", () => {
     const web = applyShortcutPreset(defaultShortcutPrefs(), "web-safe");
     const mods = { metaKey: true, ctrlKey: false, altKey: true, shiftKey: false };

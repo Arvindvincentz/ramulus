@@ -4814,6 +4814,8 @@ export const zhCN = {
   "pair.retryHint": "配对码只能使用一次，并会很快过期。请在 Host 上重新运行 ramulus host pair。",
 
   // shortcuts
+  "keys.group.agentDrafts": "按类型新建 Agent",
+  "keys.agentUnavailable": "此工作区无法使用 {name}，请检查主机的 Agent 设置。",
   "keys.group.tabs": "标签页与窗组",
   "keys.group.layout": "布局与面板",
   "keys.group.commands": "命令与工作区",

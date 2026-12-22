@@ -3,9 +3,11 @@
 // Pure model (no React or DOM tree dependency) shared by Shell, Settings, Panes, Terminal and <Kbd>.
 import type { MessageKey } from "@ramulus/i18n";
 import type { T } from "../i18n.tsx";
+import { NATIVE_EXECUTOR_NAMES, type NativeExecutor } from "./executor-names.ts";
 import type { DestId } from "./ui-store.ts";
 
-type ShortcutGroupId = "tabs" | "layout" | "commands" | "conversation" | "view" | "navigation" | "pane";
+type ShortcutGroupId =
+  "agent-drafts" | "tabs" | "layout" | "commands" | "conversation" | "view" | "navigation" | "pane";
 export type ShortcutScope = "global" | "tabs" | "conversation" | "editor" | "browser" | "terminal" | "computer";
 export type TerminalShortcutPolicy = "app" | "term";
 export type ShortcutPresetId = "ramulus" | "web-safe" | "vscode";
@@ -13,6 +15,7 @@ export type ShortcutPresetId = "ramulus" | "web-safe" | "vscode";
 export type ShortcutId =
   // Tabs & window groups
   | "new-agent"
+  | `new-agent-${NativeExecutor}`
   | "new-window"
   | "new-terminal"
   | "new-browser"
@@ -96,6 +99,7 @@ export interface ShortcutDef {
   /** Destination navigated to by `go-*` shortcuts; its label formats `keys.goDest`. */
   dest?: DestId;
   destLabel?: MessageKey;
+  executor?: NativeExecutor;
 }
 
 export interface ShortcutGroupDef {
@@ -127,6 +131,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroupDef[] = [
   { id: "view", label: "keys.group.view" },
   { id: "navigation", label: "keys.group.navigation" },
   { id: "pane", label: "keys.group.pane" },
+  { id: "agent-drafts", label: "keys.group.agentDrafts" },
 ];
 
 export const SHORTCUT_SCOPE_LABEL: Readonly<Record<ShortcutScope, MessageKey>> = {
@@ -139,12 +144,21 @@ export const SHORTCUT_SCOPE_LABEL: Readonly<Record<ShortcutScope, MessageKey>> =
   computer: "keys.scope.computer",
 };
 
+const agentDraftShortcuts = (Object.keys(NATIVE_EXECUTOR_NAMES) as NativeExecutor[]).map<ShortcutDef>((executor) => ({
+  id: `new-agent-${executor}`,
+  group: "agent-drafts",
+  scope: "tabs",
+  label: "keys.newAgent",
+  executor,
+  defaults: [],
+}));
+
 export const SHORTCUTS: readonly ShortcutDef[] = [
   // Tabs & window groups
   { id: "new-agent", group: "tabs", scope: "tabs", label: "keys.newAgent", defaults: ["⌘T"] },
   { id: "new-window", group: "tabs", scope: "global", label: "window.new", defaults: ["⌘N"] },
   { id: "new-terminal", group: "tabs", scope: "tabs", label: "keys.newTerminal", defaults: ["⇧⌘T"] },
-  { id: "new-browser", group: "tabs", scope: "tabs", label: "keys.newBrowser", defaults: ["⌥⌘/"] },
+  { id: "new-browser", group: "tabs", scope: "tabs", label: "keys.newBrowser", defaults: ["⌥⌘T"] },
   { id: "close-tab", group: "tabs", scope: "tabs", label: "keys.closeTab", defaults: ["⌘W"] },
   {
     id: "close-group",
@@ -343,6 +357,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
     label: "keys.computerEmergencyStop",
     defaults: ["⇧⌘."],
   },
+  ...agentDraftShortcuts,
 ];
 
 export const SHORTCUT_BY_ID: Readonly<Record<ShortcutId, ShortcutDef>> = Object.fromEntries(
@@ -372,6 +387,7 @@ export const SHORTCUT_PRESETS: readonly ShortcutPresetDef[] = [
     description: "keys.preset.webSafeDesc",
     bindings: {
       "new-agent": ["⌥⌘T"],
+      "new-browser": ["⌥⌘/"],
       "new-terminal": ["⌥⇧⌘T"],
       "close-tab": ["⌥⌘W"],
       "close-group": ["⌥⇧⌘W"],
@@ -421,6 +437,8 @@ export const TERMINAL_ALLOWLIST_CANDIDATES: readonly ShortcutId[] = [
   "quick-open",
   "search-history",
   "new-agent",
+  "new-browser",
+  ...agentDraftShortcuts.map((def) => def.id),
   "new-terminal",
   "close-tab",
   "close-group",
@@ -455,6 +473,7 @@ export function scopesOverlap(a: ShortcutScope, b: ShortcutScope): boolean {
 }
 
 export function shortcutLabel(def: ShortcutDef, t: T): string {
+  if (def.executor) return `${t(def.label)} · ${NATIVE_EXECUTOR_NAMES[def.executor]}`;
   return def.destLabel ? t("keys.goDest", { name: t(def.destLabel) }) : t(def.label);
 }
 
@@ -913,6 +932,10 @@ export function sanitizeShortcutPrefs(raw: unknown, mac = isMacPlatform()): Shor
       }
       if (!sameChords(cleaned, defaultChords(def.id, mac))) bindings[def.id] = cleaned;
     }
+  }
+  // Older Web-Safe presets stored only the Agent override. Keep their browser key reachable.
+  if (obj.bindings?.["new-browser"] === undefined && bindings["new-agent"]?.includes("⌥⌘T")) {
+    bindings["new-browser"] = ["⌥⌘/"];
   }
   let terminalAllowIds: ShortcutId[] | undefined;
   if (Array.isArray(obj.terminalAllowIds)) {

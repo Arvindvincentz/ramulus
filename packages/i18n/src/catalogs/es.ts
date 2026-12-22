@@ -5063,6 +5063,9 @@ export const es: Record<keyof typeof zhCN, string> = {
   "pair.failed": "No se pudo completar el emparejamiento",
   "pair.retryHint":
     "Un código de emparejamiento solo funciona una vez y caduca rápido. Vuelve a ejecutar ramulus host pair en el Host.",
+  "keys.group.agentDrafts": "Nuevo agente por entorno de ejecución",
+  "keys.agentUnavailable":
+    "{name} no está disponible en este espacio de trabajo. Revisa la configuración de agentes del host.",
   "keys.group.tabs": "Pestañas y grupos de ventanas",
   "keys.group.layout": "Diseño y paneles",
   "keys.group.commands": "Comandos y espacios de trabajo",

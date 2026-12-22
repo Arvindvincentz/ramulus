@@ -24,6 +24,7 @@ import { useT } from "../../i18n.tsx";
 import { ExecLogo, Icon, type IconName } from "../../icons.tsx";
 import { copyClientText } from "../../platform-io.ts";
 import { useFormTier, useShell } from "../../shell/context.ts";
+import { NATIVE_EXECUTOR_NAMES } from "../../state/executor-names.ts";
 import { useUi } from "../../state/ui-store.ts";
 import { usePanelVisible } from "../../ui/KeepAlivePanels.tsx";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
@@ -180,30 +181,7 @@ export type NativeStatusSummary = {
 };
 
 export const ALL_LIBRARY_EXECUTORS = EXECUTOR_DISPLAY_ORDER;
-export const EXECUTOR_NAMES: Record<string, string> = {
-  ramulus: "Ramulus",
-  codex: "Codex",
-  claude: "Claude Code",
-  opencode: "OpenCode",
-  gemini: "Gemini CLI",
-  pi: "Pi",
-  copilot: "GitHub Copilot",
-  kiro: "Kiro",
-  kimi: "Kimi Code",
-  codebuddy: "CodeBuddy",
-  hermes: "Hermes Agent",
-  cline: "Cline",
-  grok: "Grok Build",
-  qoder: "Qoder",
-  goose: "Goose",
-  omp: "Oh My Pi",
-  "deepseek-harness": "DeepSeek Harness",
-  kilo: "Kilo",
-  "factory-droid": "Factory Droid",
-  "minimax-code": "MiniMax Code",
-  devin: "Devin",
-  agy: "Antigravity",
-};
+export const EXECUTOR_NAMES: Record<string, string> = { ramulus: "Ramulus", ...NATIVE_EXECUTOR_NAMES };
 
 export type LibraryMutationCommand = CommandOf<
   | "library.add"

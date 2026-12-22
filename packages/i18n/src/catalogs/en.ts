@@ -4954,6 +4954,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "pair.failed": "Pairing did not succeed",
   "pair.retryHint": "A pairing code works once and expires quickly. Run ramulus host pair on the Host again.",
 
+  "keys.group.agentDrafts": "New Agent by runtime",
+  "keys.agentUnavailable": "{name} is unavailable in this workspace. Check the Host’s Agent settings.",
   "keys.group.tabs": "Tabs & window groups",
   "keys.group.layout": "Layout & panels",
   "keys.group.commands": "Commands & workspaces",

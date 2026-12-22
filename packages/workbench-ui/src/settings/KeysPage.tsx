@@ -413,6 +413,7 @@ export function KeysPage() {
                 const def = SHORTCUT_BY_ID[id];
                 const enabled = terminalAllowIds.has(id);
                 const chord = effectiveChords(id, shortcuts)[0];
+                if (def.executor && !chord && !enabled) return null;
                 return (
                   <button
                     key={id}
