@@ -10,6 +10,7 @@ import {
 } from "../companion/keys.ts";
 import { runCommand } from "../host.tsx";
 import type { T } from "../i18n.tsx";
+import { isVirtualFileRoot } from "../model/file-reference.ts";
 import type { WorkbenchPlatform } from "../platform.ts";
 import type { SettingPageId } from "../settings/registry.ts";
 import { preloadSettingsPage } from "../settings/SettingsPages.tsx";
@@ -780,7 +781,8 @@ export function createShellApi(o: {
           allowBeside ||
           manualTarget ||
           Boolean(besideOpt && ws && ws === focusedWorkspace));
-      const nextWs = ws && ws !== current.ws && !keepCurrentGroup ? ws : current.ws;
+      // Keep the file's virtual root in its tab key, never in the workspace selection.
+      const nextWs = ws && !keepCurrentGroup && !isVirtualFileRoot(ws) ? ws : current.ws;
       const sameMountedStage =
         current.dest === dest &&
         (dest !== "workbench" || nextWs === current.ws) &&
@@ -870,7 +872,7 @@ export function createShellApi(o: {
                     : null,
               }
             : {}),
-          ...(ws && ws !== s.ws && !keepCurrentGroup ? { ws, inspectedWorktreeId: null } : {}),
+          ...(nextWs !== s.ws ? { ws: nextWs, inspectedWorktreeId: null } : {}),
           ...(matchedCompanion
             ? {
                 selectedCompanionRef: {

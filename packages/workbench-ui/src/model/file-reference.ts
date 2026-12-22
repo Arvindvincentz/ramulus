@@ -4,7 +4,9 @@ import {
   extractHostIdFromScopeKey,
   formatRamulusUri,
   hostFsAbsolutePath,
+  isCompanionFsWorkspaceId,
   isHostFsWorkspaceId,
+  isSpecFsWorkspaceId,
   parseCompanionFsWorkspaceId,
   parseSpecFsWorkspaceId,
   type RamulusUriTarget,
@@ -15,6 +17,11 @@ import {
 } from "@ramulus/core";
 
 export type FileTarget = Extract<RamulusUriTarget, { kind: "file" | "diff" }>;
+
+/** These IDs route file requests but do not identify workspaces in the Host snapshot. */
+export function isVirtualFileRoot(id: string | null): boolean {
+  return isHostFsWorkspaceId(id) || isCompanionFsWorkspaceId(id) || isSpecFsWorkspaceId(id);
+}
 
 export function resolveReferenceWorkspace(state: HostState, workspaceId: string, hostId?: string): string | undefined {
   const matches = (id: string, owner?: string) =>

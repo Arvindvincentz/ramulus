@@ -555,6 +555,60 @@ describe("Workbench default split opening (openMode)", () => {
     }
   });
 
+  it.each(["cold", "live"])("keeps a phone HTML preview open across workspace updates (%s start)", async (start) => {
+    setViewport(390, 844);
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const read = vi.spyOn(client, "readFile").mockResolvedValue({
+      path: "reports/trail.html",
+      text: "<p>Trail report</p>",
+      size: 19,
+      truncated: false,
+      version: "v1",
+    });
+    try {
+      const detail = { url: "ramulus://file/hostfs_root/reports/trail.html" };
+      const pending = start === "cold" ? [detail] : [];
+      const platform = { ...webPlatform(), consumePendingDeepLinks: () => pending.splice(0) };
+      render(<Workbench store={store} platform={platform} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      if (start === "live") fireEvent(window, new CustomEvent("ramulus:deep-link", { detail }));
+      const frame = await screen.findByTitle("reports/trail.html");
+      expect(read).toHaveBeenCalledWith("hostfs_root", "reports/trail.html", expect.anything());
+
+      await act(async () => {
+        await store.command("workspace.rename", { workspaceId: "w-main", name: "Renamed" });
+      });
+      await waitFor(() => expect(store.getState().workspaces.find((w) => w.id === "w-main")?.name).toBe("Renamed"));
+      expect(document.querySelector(".mob-title-btn")?.textContent).toContain("trail.html");
+      expect(document.querySelector(".preview-html-frame")).toBe(frame);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it.each(["hostfs_root:report.html", "peer~hostfs_c:chart.png", "specfs_demo:notes.md", "companionfs_demo:data.csv"])(
+    "keeps the virtual file address %s in the current tab group",
+    (address) => {
+      setViewport(390, 844);
+      const { api, ui, client } = makeTestApi();
+      try {
+        const file = `file:${address}`;
+        api.openTab(file, { dest: "workbench", beside: { paneId: "p1" } });
+        expect(ui.getState().ws).toBe("ws-1");
+        expect(api.activeKey()).toBe(file);
+        expect(panes(api.group().root)[0]?.tabs).toEqual(["agent:a1", file]);
+        api.closeTab(file);
+        expect(api.activeKey()).toBe("agent:a1");
+        api.openTab("file:ws-2:report.html", { dest: "workbench", beside: true });
+        expect(ui.getState().ws).toBe("ws-2");
+      } finally {
+        client.dispose();
+      }
+    },
+  );
+
   it("exposes Workbench opening setting in Settings › General (desktop/tablet), wires search, and hides it on phone", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });
