@@ -1187,6 +1187,10 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "plan.collapse": "계획 접기",
   "approval.request": "승인 요청: {title}",
   "approval.native": "이 옵션은 Agent 자체의 권한 요청에서 제공된 것이며, 선택한 내용은 변경 없이 그대로 전달됩니다.",
+  "approval.autopilotScope":
+    "{host}의 모든 프로젝트에서 지원되는 기존 에이전트 {count}개에 전체 액세스를 허용하고 조건에 맞는 대기 중인 요청을 즉시 승인합니다.",
+  "approval.autopilotPartial": "호스트 기본값을 저장했습니다. 채팅 {count}개의 전환을 확인하지 못했습니다.",
+  "approval.autopilotChanged": "권한이나 채팅이 변경되었습니다. 확인 후 다시 시도하세요.",
   "approval.upgradeFull": "전체 허용 및 계속",
   "approval.upgradeAuto": "자동 판단 및 계속",
   "approval.upgradeDone": "{mode}(으)로 전환하고 승인했습니다. 자동으로 계속 진행합니다.",
@@ -1787,6 +1791,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "perm.memoryClearedToast": "이 워크스페이스에 기억된 권한을 지웠어요",
   "perm.appliedNow": "권한이 즉시 적용되었어요: {label}",
   "perm.appliedAutoApproved": "‘{label}’(으)로 전환하고 대기 중인 요청 {count}건을 승인했어요",
+  "perm.approvedBeforeSwitch": "요청 {count}건을 승인했습니다. 다음 턴부터 에이전트가 ‘{label}’ 모드를 사용합니다.",
   "perm.appliedNextTurn": "‘{label}’(으)로 저장되었어요. 현재 턴이 끝난 후 적용돼요",
   "model.label": "모델",
   "model.none": "모델 없음",

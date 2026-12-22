@@ -3,6 +3,7 @@ import {
   defaultPermissionPrefs,
   type HostPermissionSettings,
   markFullAccessConfirmed,
+  type PermissionMode,
   type PermissionPrefs,
   type PermissionPresetId,
   shouldConfirmFullAccess,
@@ -101,6 +102,26 @@ export function rememberHostPermission(
     api.overlays.toast(t("set.perm.saveFailed", { message: formatUserError(error, t) }), { kind: "err" });
     return false;
   });
+}
+
+export function notifyPermissionChange(
+  api: ShellApi,
+  t: T,
+  mode: PermissionMode,
+  outcome: { permissionEffect?: "applied" | "deferred_to_next_turn"; autoApprovedCount?: number },
+) {
+  const label = t(`perm.${mode}`);
+  const count = outcome.autoApprovedCount ?? 0;
+  if (outcome.permissionEffect === "deferred_to_next_turn") {
+    api.overlays.toast(
+      count > 0 ? t("perm.approvedBeforeSwitch", { label, count }) : t("perm.appliedNextTurn", { label }),
+      { kind: "info" },
+    );
+  } else {
+    api.overlays.toast(count > 0 ? t("perm.appliedAutoApproved", { label, count }) : t("perm.appliedNow", { label }), {
+      kind: "ok",
+    });
+  }
 }
 
 export async function confirmHostFullAccess(api: ShellApi, t: T, hostKey: HostKey, scope: string) {

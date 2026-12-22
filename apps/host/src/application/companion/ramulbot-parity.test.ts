@@ -177,6 +177,39 @@ describe("Companion Mode Ramulbot parity & experience overhaul (Host E2E)", () =
     );
   });
 
+  it("leaves native user confirmations pending even when Full access covers tool requests", async () => {
+    const { adapter, app, operatorHeaders, cmd } = await setup("manual-input");
+    const created = await cmd("companion.create", { name: "Kuro", isPrimary: true });
+    const companionId = String(created.result?.companionId);
+    await cmd("companion.configure", { companionId, patch: { permissionMode: "full" } });
+    const sent = await cmd("companion.send", { companionId, text: "Check the connection" });
+    const session = await adapter.waitForSend(1, 1);
+    for (const id of ["login", "tool"]) {
+      session.emit({
+        type: "permission.requested",
+        requestId: id,
+        title: id,
+        detail: null,
+        toolCallId: null,
+        options: [
+          { id: "accept", kind: "allow_once", label: "Accept", requiresUserInput: id === "login" },
+          { id: "deny", kind: "reject_once", label: "Deny" },
+        ],
+      });
+    }
+    await waitFor(() => session.answers.some((a) => a.requestId === "tool"));
+    expect(session.answers.some((a) => a.requestId === "login")).toBe(false);
+    const pending = await app.request(CompanionRoutes.companionPermissions(companionId), { headers: operatorHeaders });
+    expect(await pending.json()).toMatchObject([{ requestId: "login" }]);
+    await cmd("companion.permission.answer", {
+      companionId,
+      turnId: sent.result?.turnId,
+      requestId: "login",
+      decision: "deny",
+    });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+  });
+
   it("handles native permission.requested -> human companion.permission.answer (rejecting Companion tokens) and non-deadlocking question.requested", async () => {
     const { adapter, host, app, agentApp, operatorHeaders, cmd } = await setup("permissions");
     const created = await cmd("companion.create", { name: "Kuro", isPrimary: true });

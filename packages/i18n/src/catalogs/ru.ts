@@ -1224,6 +1224,11 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "approval.request": "Требуется подтверждение: {title}",
   "approval.native":
     "Эти варианты получены из собственного запроса разрешений Агента; ваш выбор будет передан ему без изменений.",
+  "approval.autopilotScope":
+    "Предоставить полный доступ в проектах на {host} для {count, plural, one {# существующего агента} few {# существующих агентов} many {# существующих агентов} other {# существующего агента}} и сразу одобрить подходящие запросы.",
+  "approval.autopilotPartial":
+    "Настройки хоста сохранены. Не удалось подтвердить изменение для {count, plural, one {# чата} few {# чатов} many {# чатов} other {# чата}}.",
+  "approval.autopilotChanged": "Разрешения или чаты изменились. Проверьте их и повторите попытку.",
   "approval.upgradeFull": "Полный доступ и продолжить",
   "approval.upgradeAuto": "Решать автоматически и продолжить",
   "approval.upgradeDone": "Включён режим «{mode}», действие разрешено — продолжаем автоматически.",
@@ -1836,6 +1841,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "perm.appliedNow": "Разрешения обновлены сразу: {label}",
   "perm.appliedAutoApproved":
     "Включён режим «{label}»: {count, plural, one {одобрен # ожидающий запрос} few {одобрено # ожидающих запроса} many {одобрено # ожидающих запросов} other {одобрено # ожидающего запроса}}",
+  "perm.approvedBeforeSwitch":
+    "{count, plural, one {Одобрен # запрос} few {Одобрено # запроса} many {Одобрено # запросов} other {Одобрено # запроса}}. Со следующего хода агент перейдёт в режим «{label}».",
   "perm.appliedNextTurn": "Сохранено как «{label}»; вступит в силу после текущего шага",
   "model.label": "Модель",
   "model.none": "Нет модели",

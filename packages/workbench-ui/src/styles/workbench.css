@@ -3022,6 +3022,25 @@ button.approval-path-pill.is-clickable {
     color: var(--status-error);
   }
 }
+.approval-acts .approval-mode {
+  margin-inline-start: auto;
+  max-width: 100%;
+  min-height: var(--approval-hit, var(--ctl-h-sm));
+  height: auto;
+  white-space: normal;
+  flex-wrap: wrap;
+  border-color: color-mix(in oklab, var(--brand-accent) 32%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--control-fill));
+}
+.approval-mode-scope {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border);
+  font-weight: var(--weight-regular);
+  color: var(--secondary);
+}
+.approval-mode + .approval-more-btn {
+  margin-inline-start: 0;
+}
 .approval-more-btn {
   margin-inline-start: auto;
   color: var(--secondary);
@@ -3031,6 +3050,13 @@ button.approval-path-pill.is-clickable {
   margin-inline-start: 43px;
 }
 @container (max-width: 460px) {
+  .approval-acts:has(.approval-mode) .btn {
+    padding-inline: 9px;
+  }
+  .approval-acts .approval-mode {
+    flex: 1 1 calc(100% - 52px);
+    margin-inline-start: 0;
+  }
   .approval-caution,
   .approval-meta,
   .approval-tech,
@@ -3046,10 +3072,21 @@ button.approval-path-pill.is-clickable {
     min-height: 36px;
     padding: 4px 12px;
   }
-  .approval-acts .btn,
   .err-recovery-bar .btn {
     min-height: 40px;
   }
+  .approval-acts {
+    --approval-hit: 44px;
+  }
+}
+:root[data-tier="mobile"] .approval-acts {
+  --approval-hit: 44px;
+}
+.approval-acts :where(.btn, .approval-more-btn) {
+  min-height: var(--approval-hit, 0px);
+}
+.approval-acts .approval-more-btn {
+  min-width: var(--approval-hit, 0px);
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-voice-status.voice-dock,

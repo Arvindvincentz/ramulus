@@ -446,8 +446,15 @@ export const PermissionOption = z.object({
   id: z.string(),
   label: z.string(),
   kind: PermissionOptionKind,
+  /** A native confirmation (e.g. completing an MCP login) that only a person can give. */
+  requiresUserInput: z.boolean().optional(),
 });
 export type PermissionOption = z.infer<typeof PermissionOption>;
+
+/** A mode change covers one-off tool grants only, never durable rules or native user input. */
+export function automaticApprovalOption(options: readonly PermissionOption[]): PermissionOption | undefined {
+  return options.find((option) => option.kind === "allow_once" && !option.requiresUserInput);
+}
 
 export const QuestionSpec = z.object({
   id: z.string(),

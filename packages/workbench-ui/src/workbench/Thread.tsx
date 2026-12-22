@@ -5,6 +5,7 @@
 import {
   type Agent,
   type AttachmentRef,
+  automaticApprovalOption,
   type ContextCarryPreset,
   classifyApprovalRisk,
   type FileDiff,
@@ -189,7 +190,7 @@ export interface ThreadActions {
   openDiff: (path: string, workspaceId?: string) => void;
   workspaces?: readonly WorkspacePathCandidate[] | null | undefined;
   answerPermission: (item: ItemOf<"permission_request">, optionId: string) => void;
-  /** Target higher mode for 1-click "Full access & continue" right on a pending approval card. */
+  /** Host-wide Full autopilot or a conversation-level Auto fallback. */
   upgradeApprovalTarget?: "full" | "auto" | null | undefined;
   upgradeAndApprovePermission?: ((item: ItemOf<"permission_request">, mode: "full" | "auto") => void) | undefined;
   canAnswer?: boolean;
@@ -2467,18 +2468,20 @@ function Approval({
     }
   }
 
-  if (upgradeTarget && actions.upgradeAndApprovePermission && canAnswer) {
+  if (upgradeTarget && actions.upgradeAndApprovePermission && canAnswer && automaticApprovalOption(item.options)) {
     const upgradeId = `__upgrade_${upgradeTarget}`;
-    const upgradeLabel = t(upgradeTarget === "full" ? "approval.upgradeFull" : "approval.upgradeAuto");
-    const upgradeHint = t(upgradeTarget === "full" ? "approval.optHint.upgradeFull" : "approval.optHint.upgradeAuto");
+    const upgradeLabel = t(upgradeTarget === "full" ? "set.perm.preset.unrestricted" : "approval.upgradeAuto");
+    const upgradeHint = t(
+      upgradeTarget === "full" ? "set.perm.preset.unrestrictedDesc" : "approval.optHint.upgradeAuto",
+    );
     const upgradeIcon: IconName = upgradeTarget === "full" ? "unlock" : "checks";
     const runUpgrade = () => {
       if (busy) return;
       setPickedOptionId(upgradeId);
       actions.upgradeAndApprovePermission?.(item, upgradeTarget);
     };
-    // Guardrail: never expose 1-click "Full access & continue" right beside Approve on a high-risk operation.
-    if (isHighRisk) {
+    // Full autopilot always confirms the Host-wide scope.
+    if (isHighRisk && upgradeTarget !== "full") {
       overflowActions.push({
         label: upgradeLabel,
         sub: upgradeHint,
@@ -2491,6 +2494,7 @@ function Approval({
         id: upgradeId,
         label: upgradeLabel,
         hint: upgradeHint,
+        scopeLabel: upgradeTarget === "full" ? t("set.perm.projectScopeAll") : undefined,
         icon: upgradeIcon,
         variant: "default",
         busy: busy && pickedOptionId === upgradeId,

@@ -288,6 +288,8 @@ The model picker can refresh the selected executor on its owning Host without cl
 
 The picker and Agents settings show the last confirmation time while the Host rechecks an older catalog or retains it after a failed, empty or shorter result. The user can still search that list. The composer uses current readiness for sending.
 
+On an Agent approval card, **Full autopilot · All projects** asks a Host administrator to confirm the number of existing Agents that will switch to Full access. It applies the Host preset for new Agents, Plans and Companion, then updates the selected Agent and other eligible conversations on the same Host. Eligible pending actions can run immediately. Archived conversations, native subagents, fenced Agents and unsupported executors stay unchanged. The Workbench reports partial failures. Use Settings to change future defaults and the composer to change an individual Agent.
+
 The composer uses each Host's executor catalog for model search and the available effort controls. Permission mode changes on an existing Agent apply immediately to the live session (and auto-approve newly covered pending approval prompts; native launch-flag switches take effect immediately on idle sessions or after an in-flight turn completes), while model and effort changes apply to the next turn. The Agents settings page can refresh the catalog and show the executor's authentication status.
 
 The lightning button in the model picker toggles Fast mode independently of reasoning effort. The composer shows the lightning icon when Fast mode is on. The `/fast` command changes the same setting.

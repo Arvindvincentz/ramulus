@@ -39,6 +39,7 @@ import {
   type AuthSessionEvent,
   type AuthSessionView,
   type AutoResumeSettings,
+  automaticApprovalOption,
   type BackupExportRequest,
   type BackupExportResult,
   type BackupRestoreRequest,
@@ -3679,8 +3680,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         if (cmd.permissionMode === "full") {
           for (const req of pendingIn(a.id)) {
             if (req.kind !== "permission_request") continue;
-            const allowOpt =
-              req.options.find((o) => o.kind === "allow_once") ?? req.options.find((o) => o.kind === "allow_always");
+            const allowOpt = automaticApprovalOption(req.options);
             if (!allowOpt) continue;
             putItem({
               ...req,

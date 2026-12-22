@@ -34,6 +34,8 @@ Library 预览可携带条目 ID 与修订号。原生交付状态可包含已�
 
 `EXECUTOR_DISPLAY_ORDER` 包含 `kilo`、`factory-droid` 和 `minimax-code`。`AgentCapabilities.readOnlyEnforcement` 描述适配器如何约束只读任务，缺失时视为未知。`AuthSessionView.requiresLogin` 表示保存网关后仍需登录原生账号。自定义 ACP 可选择启用 `isolateHome`。可选字段 `HostCredential.gatewayAuth` 区分匿名目录、网关密钥和 Agent 密钥，不暴露密钥内容。旧记录可以缺少这些字段。
 
+适配器可以为完成登录等需要本人确认的操作设置 `PermissionOption.requiresUserInput`。`automaticApprovalOption` 只选择未标记为需要本人确认的 `allow_once` 选项。旧版选项缺少该字段时仍可读取。
+
 `question.requested` 和会话问题通过可选的 `QuestionMode` 区分阻塞式原生请求（默认）、`non_blocking` 非阻塞请求和 `message` 消息回复。消息回复由 Host 通过 `replyTo` 绑定原生会话。三者共用仅限人工操作的 `agent.answer` 命令。
 
 `projectQuestionAnswer` 为 Host 和客户端生成一致的问题记录，遮盖敏感值并保留跳过的字段。Host 在保存前校验答案，客户端收到成功回执后即可使用同一投影。

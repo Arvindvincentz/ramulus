@@ -1170,6 +1170,10 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "plan.collapse": "收合計畫",
   "approval.request": "請求核准：{title}",
   "approval.native": "這些選項來自 Agent 自身的權限請求；你的選擇將會原封不動交還給它。",
+  "approval.autopilotScope":
+    "將為「{host}」所有專案中支援此模式的 {count} 個現有 Agent 開啟完整存取權，並立即核准符合條件的待審操作。",
+  "approval.autopilotPartial": "已儲存全域預設權限，無法確認 {count} 個對話是否已切換。",
+  "approval.autopilotChanged": "權限或對話已變更，請重新檢查後再試。",
   "approval.upgradeFull": "授予完整權限並繼續",
   "approval.upgradeAuto": "自動判斷並繼續",
   "approval.upgradeDone": "已切換為「{mode}」並核准，系統將自動繼續執行。",
@@ -1767,6 +1771,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "perm.memoryClearedToast": "已清除此工作區記住的權限設定",
   "perm.appliedNow": "權限已立即更新：{label}",
   "perm.appliedAutoApproved": "已切換至「{label}」，並立即核准 {count} 項待處理請求",
+  "perm.approvedBeforeSwitch": "已允許 {count} 項操作。Agent 將從下一輪開始使用「{label}」。",
   "perm.appliedNextTurn": "已儲存為「{label}」，將於目前回合結束後生效",
   "model.label": "模型",
   "model.none": "無模型",

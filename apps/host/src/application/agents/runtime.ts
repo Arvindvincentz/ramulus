@@ -2,7 +2,7 @@
 //
 // Turn contract with adapters: a turn ends with `turn.done`, or with an `error` event (the turn
 // then fails; `transport_lost` makes it `unknown`, because the Agent may still have acted).
-// Permission requests and questions wait for the user; nothing is answered automatically.
+// Only a user-selected mode upgrade can cover pending tool approvals. Questions always wait for the user.
 import { existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { totalmem } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,6 +18,7 @@ import {
   type AttachmentRef,
   type AttentionKind,
   type AutoResumeState,
+  automaticApprovalOption,
   type CarriedContextBundle,
   type CommandOf,
   type ComputerLiveStandardStage,
@@ -269,6 +270,8 @@ interface ActiveSubagent {
 }
 
 interface PendingRequest {
+  /** Keep a residual grant out of snapshots, events and attention until the adapter settles. */
+  automatic?: ItemOf<"permission_request">;
   itemId: string;
   targetAgentId: string;
   kind: "approval" | "question";
@@ -2676,7 +2679,7 @@ export class AgentRuntime {
             if (r.requests.size > 0) {
               const affectedTargets = new Set<string>();
               for (const [reqId, pending] of [...r.requests.entries()]) {
-                const cur = this.item(pending.targetAgentId, pending.itemId);
+                const cur = this.requestItem(pending);
                 if (cur && (cur.kind === "permission_request" || cur.kind === "question") && cur.status === "pending") {
                   this.saveItem({ ...cur, status: "expired" });
                 }
@@ -5047,7 +5050,7 @@ export class AgentRuntime {
     const session = r.session;
     if (!pending || !session || pending.answering)
       throw new RuntimeError("request_closed", "This request has already been handled or closed");
-    const item = this.item(pending.targetAgentId, pending.itemId);
+    const item = this.requestItem(pending);
     if ((item?.kind !== "permission_request" && item?.kind !== "question") || item.status !== "pending")
       throw new RuntimeError("request_closed", "This request has closed and can no longer be answered");
     let resolved: Item;
@@ -5099,19 +5102,26 @@ export class AgentRuntime {
     });
   }
 
-  private pickAutoApproveOption(item: ItemOf<"permission_request">): string | null {
-    const opt =
-      item.options.find((o) => o.kind === "allow_once") ?? item.options.find((o) => o.kind === "allow_always");
-    return opt?.id ?? null;
+  private requestItem(pending: PendingRequest) {
+    return pending.automatic ?? this.item(pending.targetAgentId, pending.itemId);
+  }
+
+  private canAutoApprove(session: AgentSession, requestId: string, mode: PermissionMode): boolean {
+    try {
+      return session.shouldAutoApprovePending?.(requestId, mode) ?? mode === "full";
+    } catch {
+      // An adapter that cannot evaluate its rules must leave the prompt with the operator.
+      return false;
+    }
   }
 
   private async autoApproveRequest(agentId: string, requestId: string): Promise<boolean> {
     const run = this.runs.get(agentId);
     const pending = run?.requests.get(requestId);
     if (!run || !pending || pending.kind !== "approval" || pending.answering) return false;
-    const item = this.item(pending.targetAgentId, pending.itemId);
+    const item = this.requestItem(pending);
     if (!item || item.kind !== "permission_request" || item.status !== "pending") return false;
-    const optionId = this.pickAutoApproveOption(item);
+    const optionId = automaticApprovalOption(item.options)?.id;
     if (!optionId) return false;
     try {
       await this.answer(agentId, requestId, { kind: "permission", optionId });
@@ -5131,11 +5141,9 @@ export class AgentRuntime {
     if (!run || run.session !== session || run.requests.size === 0) return 0;
     let approved = 0;
     for (const [requestId, pending] of [...run.requests.entries()]) {
+      if (run.session !== session || this.agent(agentId).permissionMode !== mode) break;
       if (pending.kind !== "approval" || pending.answering) continue;
-      const eligible = session.shouldAutoApprovePending
-        ? session.shouldAutoApprovePending(requestId, mode)
-        : mode === "full";
-      if (!eligible) continue;
+      if (!this.canAutoApprove(session, requestId, mode)) continue;
       if (await this.autoApproveRequest(agentId, requestId)) approved += 1;
     }
     return approved;
@@ -5439,16 +5447,13 @@ export class AgentRuntime {
     t = this.run(agentId).turn,
   ): Item {
     if (!t) throw new RuntimeError("no_turn", "No active turn in progress");
-    const item = {
-      ...body,
-      id: newId("i"),
-      agentId,
-      turnId: t.turn.id,
-      order: t.order++,
-      createdAt: this.now(),
-    } as unknown as Item; // body is ItemOf<K> minus the envelope added here
+    const item = { ...body, ...this.itemIdentity(agentId, t) } as unknown as Item;
     this.saveItem(item);
     return item;
+  }
+
+  private itemIdentity(agentId: string, t: ActiveTurn) {
+    return { id: newId("i"), agentId, turnId: t.turn.id, order: t.order++, createdAt: this.now() };
   }
 
   private growInline(item: Item, field: "text" | "output", delta: string): void {
@@ -5916,6 +5921,7 @@ export class AgentRuntime {
     }
 
     if (sub.turn) {
+      this.expireAutomaticRequests(ownerAgentId, sub.childAgentId);
       const childTurn = sub.turn;
       const turnItems = this.repo.itemsForTurns(sub.childAgentId, [childTurn.turn.id], false);
       let hasAssistantMessage = sub.producedMessage;
@@ -7048,7 +7054,14 @@ export class AgentRuntime {
         if (r.requests.has(ev.requestId)) return;
         const reqTarget = this.resolveRequestTarget(agentId, ev.subagentId);
         if (!reqTarget) return;
-        let shouldAutoApprove = false;
+        const automatic =
+          t &&
+          !t.stopping &&
+          r.autoApproveTurnId === t.turn.id &&
+          this.agent(agentId).permissionMode === "full" &&
+          r.session &&
+          automaticApprovalOption(ev.options) &&
+          this.canAutoApprove(r.session, ev.requestId, "full");
         this.repo.write(() => {
           const toolResolved = ev.toolCallId ? this.resolveToolTarget(agentId, ev.toolCallId, ev.subagentId) : null;
           const toolItem = toolResolved ? this.item(toolResolved.targetAgentId, toolResolved.itemId) : null;
@@ -7073,6 +7086,18 @@ export class AgentRuntime {
             decision: null,
             decidedAt: null,
           };
+          if (automatic && reqTarget.targetTurn) {
+            const item = { ...body, ...this.itemIdentity(reqTarget.targetAgentId, reqTarget.targetTurn) };
+            r.requests.set(ev.requestId, {
+              itemId: item.id,
+              targetAgentId: item.agentId,
+              kind: "approval",
+              answering: false,
+              blocking: false,
+              automatic: item,
+            });
+            return;
+          }
           const item = reqTarget.targetTurn
             ? this.addItem(reqTarget.targetAgentId, body, reqTarget.targetTurn)
             : reqTarget.fallbackTurnId
@@ -7085,12 +7110,9 @@ export class AgentRuntime {
             kind: "approval",
             answering: false,
           });
-          shouldAutoApprove = Boolean(
-            t && r.autoApproveTurnId === t.turn.id && this.agent(agentId).permissionMode === "full",
-          );
           this.refreshAttention(agentId, undefined, reqTarget.targetAgentId);
         });
-        if (shouldAutoApprove) {
+        if (automatic && reqTarget.targetTurn) {
           void this.autoApproveRequest(agentId, ev.requestId);
         }
         return;
@@ -7133,7 +7155,7 @@ export class AgentRuntime {
         const p = r.requests.get(ev.requestId);
         if (!p) return;
         this.repo.write(() => {
-          const cur = this.item(p.targetAgentId, p.itemId);
+          const cur = this.requestItem(p);
           if (cur && (cur.kind === "permission_request" || cur.kind === "question"))
             this.saveItem({ ...cur, status: "cancelled" });
           this.refreshAttention(agentId, ev.requestId, p.targetAgentId);
@@ -7344,6 +7366,14 @@ export class AgentRuntime {
     this.executors.markNeedsLoginAndRefresh(ag.executor, message);
   }
 
+  private expireAutomaticRequests(ownerAgentId: string, targetAgentId: string) {
+    for (const pending of this.run(ownerAgentId).requests.values()) {
+      if (pending.targetAgentId === targetAgentId && pending.automatic) {
+        this.saveItem({ ...pending.automatic, status: "expired" });
+      }
+    }
+  }
+
   private refreshAttention(agentId: string, closedRequestId?: string, targetAgentId: string = agentId) {
     const r = this.run(agentId);
     const kinds = [...r.requests]
@@ -7380,6 +7410,7 @@ export class AgentRuntime {
     // Finalize projected native subagents before closing the parent turn's own items.
     // Keep background subagents alive when the parent turn completed normally.
     this.finalizeOpenSubagents(agentId, status === "completed" ? "completed" : "interrupted", status !== "completed");
+    this.expireAutomaticRequests(agentId, agentId);
     // Persist everything still streaming, then close open requests.
     for (const item of [...this.live.values()]) {
       if (item.agentId !== agentId) continue;

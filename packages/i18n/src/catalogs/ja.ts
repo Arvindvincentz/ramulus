@@ -1196,6 +1196,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "plan.collapse": "プランを隠す",
   "approval.request": "承認リクエスト: {title}",
   "approval.native": "これらの選択肢は Agent 自身の権限リクエストによるもので、選択内容はそのまま Agent に返されます。",
+  "approval.autopilotScope":
+    "{host} の全プロジェクトで、対応する既存のエージェント {count} 件にフルアクセスを許可し、対象となる保留中のリクエストを直ちに承認します。",
+  "approval.autopilotPartial": "ホストの既定値を保存しました。{count} 件のチャットで切り替えを確認できませんでした。",
+  "approval.autopilotChanged": "権限またはチャットが変更されました。確認してから再試行してください。",
   "approval.upgradeFull": "すべて許可して続行",
   "approval.upgradeAuto": "自動判断して続行",
   "approval.upgradeDone": "「{mode}」に切り替えて承認しました — 自動的に続行します。",
@@ -1799,6 +1803,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "perm.memoryClearedToast": "このワークスペースに記憶された権限をクリアしました",
   "perm.appliedNow": "権限を今すぐ更新しました：{label}",
   "perm.appliedAutoApproved": "「{label}」に切り替え、承認待ちのリクエスト {count} 件を承認しました",
+  "perm.approvedBeforeSwitch":
+    "{count} 件のリクエストを承認しました。エージェントは次のターンから「{label}」を使用します。",
   "perm.appliedNextTurn": "「{label}」として保存しました。現在のターン終了後に反映されます",
   "model.label": "モデル",
   "model.none": "モデルなし",
