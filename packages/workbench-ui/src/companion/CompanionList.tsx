@@ -589,7 +589,7 @@ function CompanionRow({
             motion={active && status.tone === "working" ? "hero" : "calm"}
             appearance={companion.appearance}
             state={status.pose}
-            size={inbox ? 56 : 34}
+            size={inbox ? 56 : 38}
           />
           {inbox ? <CompanionBadge companion={companion} /> : null}
         </span>
@@ -974,6 +974,7 @@ export function CompanionList({ inbox = false }: { inbox?: boolean }) {
     >
       {showSearch ? (
         <SidebarFilter
+          cls={inbox ? "" : "lead"}
           label={t(inbox ? "companion.inbox.search" : "companion.list.filterPlaceholder")}
           value={query}
           onChange={setQuery}

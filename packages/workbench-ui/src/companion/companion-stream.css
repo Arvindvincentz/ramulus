@@ -4,7 +4,9 @@
 
 /* ── 1. Talk Stage, Matter Context Banner & Reconnect Notices ─────────────── */
 .companion-talk-stage {
-  --companion-col-width: var(--reading-width, 780px);
+  --companion-measure: var(--reading-width, 780px);
+  --companion-col-width: var(--companion-measure);
+  --companion-bubble-width: min(80%, 560px);
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -13,6 +15,23 @@
   height: 100%;
   position: relative;
   isolation: isolate;
+}
+
+/* The stream can reserve two scrollbar gutters while the dock has none.
+   Measure both against the same pane, including in a narrow desktop split. */
+.app:not([data-tier="mobile"]) .companion-talk-stage {
+  --companion-gutter: clamp(16px, 5cqi - 14px, 28px);
+  --companion-col-width: min(var(--companion-measure), 100cqi - 2 * var(--companion-gutter));
+}
+
+/* Keep the standard chat a little tighter than a document. Other reading
+   widths retain their configured limit, including the full-width option. */
+:root[data-reading-width="standard"] .app:not([data-tier="mobile"]) .companion-talk-stage {
+  --companion-measure: 768px;
+}
+
+:root:is([data-reading-width="wide"], [data-reading-width="full"]) .companion-talk-stage {
+  --companion-bubble-width: min(85%, 760px);
 }
 
 .companion-talk-stage > :not(.companion-backdrop-layer):not(.companion-stage-drop-overlay) {
@@ -67,8 +86,8 @@
   justify-content: space-between;
   gap: 10px;
   margin: 12px auto 0;
-  max-width: min(var(--companion-col-width), calc(100% - 56px));
-  width: calc(100% - 56px);
+  max-width: var(--companion-col-width);
+  width: calc(100% - 2 * var(--companion-gutter, 28px));
   padding: 9px 14px;
   border-radius: var(--radius-control);
   border: 1px solid color-mix(in oklab, var(--status-attention) 34%, var(--border));
@@ -313,7 +332,7 @@
   overflow-x: hidden;
   overflow-anchor: none;
   overscroll-behavior: contain;
-  padding: 20px 28px 36px;
+  padding-block: 12px 28px;
 }
 @media (hover: hover) and (pointer: fine) {
   .companion-stream-scroll {
@@ -326,11 +345,15 @@
   flex-direction: column;
 }
 
-.companion-stream-inner {
+.companion-stream-inner,
+.dock.companion-composer-dock > .dock-in {
   width: 100%;
   min-width: 0;
   max-width: var(--companion-col-width);
   margin: 0 auto;
+}
+
+.companion-stream-inner {
   position: relative;
 }
 
@@ -447,18 +470,18 @@
   align-self: center;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   max-width: calc(100% - 32px);
-  min-height: 32px;
-  margin: 8px 0 0;
-  padding: 1px 6px 1px 3px;
+  min-height: 40px;
+  margin: 12px 0 0;
+  padding: 3px 9px 3px 4px;
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-pill);
   background: var(--glass-sheen-pop), var(--glass-pill-bg);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   color: var(--text);
-  font-size: var(--text-caption);
+  font-size: var(--text-nav);
   font-weight: var(--weight-medium);
   cursor: pointer;
   transition:
@@ -745,7 +768,7 @@
 
 .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-stream-scroll.is-empty {
   overflow: visible;
-  padding: 24px 28px 18px;
+  padding-block: 24px 18px;
 }
 
 .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-empty-chat {
@@ -755,16 +778,12 @@
 .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] > .dock.companion-composer-dock {
   margin-top: 0;
   margin-bottom: auto;
-  padding: 8px 28px clamp(28px, 8dvh, 80px);
-}
-
-.app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] > .dock.companion-composer-dock > .dock-in {
-  max-width: var(--companion-col-width);
+  padding-block: 8px clamp(28px, 8dvh, 80px);
 }
 
 @media (max-height: 560px) {
   .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-stream-scroll.is-empty {
-    padding: 12px 24px 10px;
+    padding-block: 12px 10px;
   }
   .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-empty-chat {
     gap: 10px;
@@ -777,8 +796,12 @@
 /* ── 3. Date Dividers & Ramulbot-Inspired Companion Chat Bubbles ──────────── */
 .companion-vrow,
 .companion-outbox-entry {
-  padding: 10px 0;
+  padding: 8px 0;
   width: 100%;
+}
+
+:where(:root[data-tier="mobile"]) :is(.companion-vrow, .companion-outbox-entry) {
+  padding-block: 10px;
 }
 
 .companion-vrow:focus-within {
@@ -791,8 +814,8 @@
   }
 }
 
-.companion-vrow.is-date {
-  padding: 20px 0 10px;
+:root[data-tier="mobile"] .companion-vrow.is-date {
+  padding-top: 20px;
 }
 
 .companion-vrow[data-group-prev="true"] {
@@ -866,6 +889,7 @@
 /* A background task belongs to the message that launched it. */
 .companion-worker-card {
   --worker-size: 32px;
+  max-width: var(--companion-bubble-width);
   display: flex;
   align-items: center;
   width: fit-content;
@@ -1081,10 +1105,8 @@ div.companion-worker-card .companion-worker-name {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
   flex: 0 1 auto;
   min-width: 0;
-  padding-bottom: 4px;
   opacity: 0;
   transform: translateX(-3px);
   pointer-events: none;
@@ -1097,6 +1119,18 @@ div.companion-worker-card .companion-worker-name {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+
+/* Short replies leave room for a single line of actions. Let the activity
+   link wrap beside longer replies without pushing the bubble off its edge. */
+@container pane (width > 540px) {
+  .companion-msg-row.is-companion:not([data-has-genui]) > .companion-msg-side-meta {
+    flex: 1 1 0;
+    min-width: min-content;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 0 8px;
+  }
 }
 
 .companion-msg-icon-btn {
@@ -1263,9 +1297,24 @@ div.companion-worker-card .companion-worker-name {
   opacity: 0.85;
 }
 
-/* User bubble: airy, sunlit colorway/theme wash with crisp concentric rim and harmonized ink */
+/* Center one line in 36px at the default type size. Keep at least 5px of
+   space above and below larger text, including the reply's 1px border. */
+:root:not([data-tier="mobile"]) :is(.companion-msg-user-bubble, .companion-msg-bubble) {
+  font-size: var(--text-body);
+  line-height: var(--leading-prose);
+  padding: calc(max(5px, 18px - 0.5lh) - var(--bubble-rim, 0px)) calc(12px - var(--bubble-rim, 0px));
+}
+
+:root:not([data-tier="mobile"]) .companion-msg-bubble {
+  --bubble-rim: 1px;
+}
+
+:root:not([data-tier="mobile"]) .companion-msg-body {
+  line-height: inherit;
+}
+
 .companion-msg-user-bubble {
-  max-width: min(68%, 520px);
+  max-width: var(--companion-bubble-width);
   min-width: 0;
   padding: 9px 15px;
   border-radius: var(--radius-message);
@@ -1418,14 +1467,10 @@ div.companion-worker-card .companion-worker-name {
   height: 11px;
 }
 
-/* Task capsules shrink to their content within the same measure as a reply. */
-.companion-msg-bubble,
-.companion-worker-card {
-  max-width: min(72%, 580px);
-}
-
+/* Companion bubble: clean, borderless soft-surface pebble matching Ramulbot rhythm in Ramulus tones */
 .companion-msg-bubble {
-  padding: 11px 16px;
+  max-width: var(--companion-bubble-width);
+  padding: 10px 14px;
   border-radius: var(--radius-message);
   background: color-mix(in srgb, var(--companion-reply-bg) var(--message-density), transparent);
   color: var(--text);
@@ -1483,8 +1528,18 @@ div.companion-worker-card .companion-worker-name {
   gap: 6px;
   padding-left: 6px;
   font-size: var(--text-micro);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   color: var(--draft-label, var(--secondary));
+}
+
+:root:not([data-tier="mobile"]) .companion-msg-overline {
+  padding-left: 12px;
+  font-size: var(--text-caption);
+}
+
+/* Separate a new source from the preceding bubble in a group. */
+:root:not([data-tier="mobile"]) .companion-vrow[data-group-prev="true"] .companion-msg-overline {
+  margin-top: 6px;
 }
 
 .companion-msg-overline > span + span::before {
@@ -1860,7 +1915,7 @@ div.companion-worker-card .companion-worker-name {
 .companion-outbox-recovery {
   --tone: var(--status-attention);
   align-self: flex-end;
-  max-width: min(68%, 520px);
+  max-width: var(--companion-bubble-width);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1969,7 +2024,7 @@ div.companion-worker-card .companion-worker-name {
 }
 
 .app:not([data-tier="mobile"]) .dock.companion-composer-dock {
-  padding: 8px 28px 20px;
+  padding-inline: 0;
 }
 
 /* Tuck the floating composer capsule directly over the bottom alpha-dissolve zone of active
@@ -1977,7 +2032,7 @@ div.companion-worker-card .companion-worker-name {
    either a ghostly fade gap above it or hard-clipped text lines hitting its border. */
 .app:not([data-tier="mobile"]) .companion-talk-stage:not([data-empty="true"]) > .dock.companion-composer-dock {
   margin-top: -12px;
-  padding: 0 28px 20px;
+  padding-top: 0;
   pointer-events: none;
 }
 
@@ -1996,11 +2051,7 @@ div.companion-worker-card .companion-worker-name {
   pointer-events: auto;
 }
 
-/* Keep the composer aligned with the conversation stream. */
 .dock.companion-composer-dock > .dock-in {
-  width: 100%;
-  max-width: var(--companion-col-width);
-  margin: 0 auto;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -2010,13 +2061,9 @@ div.companion-worker-card .companion-worker-name {
   width: 100%;
 }
 
-/* Desktop & Tablet Companion floating capsule: generous reading-column width at rest
-   (aligned flush with the conversation stream axis and balanced in the empty sanctuary),
-   sculpted with a crisp hairline rim, luminous top highlight, and whisper-tight neutral elevation
-   (no muddy edge fog), smoothly blooming into the full composer on focus, attachments, quote, or voice. */
+/* The desktop capsule fills the dock at rest and as it expands for longer drafts. */
 .composer.companion-composer[data-companion-capsule="true"] {
-  --companion-capsule-ctl: 32px;
-  --companion-capsule-max-w: 840px;
+  --companion-capsule-ctl: 36px;
   --companion-capsule-shadow: 0 1px 2px rgb(15 20 30 / 0.045), 0 4px 12px -5px rgb(15 20 30 / 0.08);
   --companion-capsule-shadow-hover: 0 1px 3px rgb(15 20 30 / 0.06), 0 6px 16px -5px rgb(15 20 30 / 0.11);
   --companion-capsule-shadow-expanded: 0 1px 2px rgb(15 20 30 / 0.05), 0 8px 20px -10px rgb(15 20 30 / 0.095);
@@ -2076,13 +2123,19 @@ div.companion-worker-card .companion-worker-name {
 }
 
 .composer.companion-composer .companion-model-chip {
-  max-width: 12ch;
   min-width: 0;
   padding-inline: 7px 6px;
 }
 
+/* Bound the name alone so the effort mark and chevron do not consume its budget. */
 .composer.companion-composer .companion-model-chip .mn {
-  max-width: 12ch;
+  max-width: clamp(12ch, 22cqi, 22ch);
+}
+
+@container composer (max-width: 520px) {
+  .composer.companion-composer .cbar[data-mobile="true"] .companion-model-chip .mn {
+    max-width: 10ch;
+  }
 }
 
 .composer.companion-composer .companion-model-chip .ef {
@@ -2138,18 +2191,25 @@ div.companion-worker-card .companion-worker-name {
 }
 
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) {
-  /* Share the stream column's exact inline edges. The capsule's surface still
-     supplies its own rim, so an extra inset here would make the composer drift
-     away from the conversation text on both sides. */
-  width: 100%;
-  max-width: var(--companion-capsule-max-w);
   display: grid;
+  grid-template-areas: "add editor actions";
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 6px;
   padding: 5px 6px;
   border-radius: var(--radius-pill);
   cursor: text;
+}
+
+/* In a narrow desktop split, leave a full line for typing. Keep the same
+   editor and buttons mounted as the pane resizes or a longer draft unfolds. */
+@container pane (max-width: 520px) {
+  .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) {
+    grid-template-areas: "editor editor" "add actions";
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 6px 10px 8px;
+    border-radius: var(--radius-composer);
+  }
 }
 
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) > .composer-surface {
@@ -2182,8 +2242,7 @@ div.companion-worker-card .companion-worker-name {
 
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])
   > .composer-editor-wrap {
-  grid-column: 2;
-  grid-row: 1;
+  grid-area: editor;
   height: var(--companion-capsule-ctl);
   min-height: 0;
   max-height: var(--companion-capsule-ctl);
@@ -2233,14 +2292,12 @@ div.companion-worker-card .companion-worker-name {
 }
 
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) > .cbar > .l {
-  grid-column: 1;
-  grid-row: 1;
+  grid-area: add;
   margin-left: 0;
 }
 
 .composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"]) > .cbar > .r {
-  grid-column: 3;
-  grid-row: 1;
+  grid-area: actions;
   margin: 0;
   gap: 5px;
 }
@@ -2355,13 +2412,6 @@ div.companion-worker-card .companion-worker-name {
   }
 }
 
-@container composer (max-width: 520px) {
-  .composer.companion-composer .companion-model-chip,
-  .composer.companion-composer .companion-model-chip .mn {
-    max-width: 10ch;
-  }
-}
-
 /* ── 7b. Quote Reply Chips, Composer Quote Bar & Capability Warning ───────── */
 .companion-vrow.is-highlighted .companion-msg-bubble {
   box-shadow:
@@ -2385,7 +2435,7 @@ div.companion-worker-card .companion-worker-name {
   display: flex;
   align-items: stretch;
   gap: 8px;
-  max-width: min(68%, 500px);
+  max-width: var(--companion-bubble-width);
   padding: 7px 12px 7px 9px;
   border-radius: var(--radius-control);
   border: 1px solid color-mix(in srgb, var(--hairline) 85%, transparent);
@@ -2410,7 +2460,6 @@ div.companion-worker-card .companion-worker-name {
 }
 
 .companion-msg-quote-chip.is-companion {
-  max-width: min(72%, 560px);
   border-bottom-left-radius: var(--radius-mark);
 }
 
@@ -2718,34 +2767,17 @@ div.companion-worker-card .companion-worker-name {
 }
 
 /* ── 8. Responsive Tiers, Reduced Transparency & Motion Safety ────────────── */
-/* Compact panes (dual-sidebar desktop / tablet): tighten horizontal gutters while keeping side controls beside bubbles */
+/* Compact panes (dual-sidebar desktop / tablet): trim the dock and auxiliary cards. */
 @container pane (max-width: 680px) {
-  .companion-stream-scroll {
-    padding: 18px 16px 34px;
-  }
   .app:not([data-tier="mobile"]) .dock.companion-composer-dock {
-    padding: 6px 16px 14px;
-  }
-  .app:not([data-tier="mobile"]) .companion-talk-stage:not([data-empty="true"]) > .dock.companion-composer-dock {
-    padding: 0 16px 14px;
+    padding-bottom: 14px;
   }
   .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] .companion-stream-scroll.is-empty {
-    padding: 18px 16px 14px;
+    padding-block: 18px 14px;
   }
   .app:not([data-tier="mobile"]) .companion-talk-stage[data-empty="true"] > .dock.companion-composer-dock {
-    padding: 4px 16px clamp(20px, 6dvh, 56px);
+    padding-block: 4px clamp(20px, 6dvh, 56px);
   }
-  .dock.companion-composer-dock > .dock-in {
-    max-width: 100%;
-  }
-  .companion-msg-user-bubble,
-  .companion-msg-quote-chip.is-user,
-  .companion-outbox-recovery {
-    max-width: 66%;
-  }
-  .companion-worker-card,
-  .companion-msg-bubble,
-  .companion-msg-quote-chip.is-companion,
   .companion-choice-row,
   .companion-artifacts-grid,
   .companion-refs-row,
@@ -3234,7 +3266,7 @@ div.companion-worker-card .companion-worker-name {
 
 @media (pointer: coarse) {
   .composer.companion-composer[data-companion-capsule="true"] {
-    --companion-capsule-ctl: 36px;
+    --companion-capsule-ctl: 44px;
   }
   .companion-choice-pill,
   .companion-ref-pill,
@@ -3244,7 +3276,7 @@ div.companion-worker-card .companion-worker-name {
 }
 
 :root[data-pointer="coarse"] .composer.companion-composer[data-companion-capsule="true"] {
-  --companion-capsule-ctl: 36px;
+  --companion-capsule-ctl: 44px;
 }
 
 :root[data-pointer="coarse"] .companion-choice-pill,
