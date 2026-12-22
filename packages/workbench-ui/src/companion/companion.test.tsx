@@ -511,7 +511,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     const capsule = await screen.findByRole("button", { name: /Ramulus/ });
     expect(capsule.getAttribute("aria-haspopup")).toBe("menu");
     expect(capsule.textContent).toContain("Ramulus");
-    expect(capsule.querySelector(".companion-avatar")?.getAttribute("style")).toContain("--pw: 26px");
+    expect(capsule.querySelector(".companion-avatar")?.getAttribute("style")).toContain("--pw: 32px");
     fireEvent.click(capsule.querySelector(".companion-avatar")!);
     const find = await screen.findByRole("menuitem", { name: "搜索对话" });
     expect(screen.queryByRole("menuitem", { name: /查看进度/ })).toBeNull();
@@ -706,6 +706,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     expect(rowCount()).toBe(1);
     const name = shelf.querySelectorAll(".companion-pin-name")[1]!.textContent;
     const search = screen.getByRole("textbox", { name: "搜索伙伴" });
+    expect(search.closest(".sb-filter.lead")).toBeNull();
     fireEvent.change(search, { target: { value: name } });
     expect(screen.queryByRole("list", { name: "已置顶" })).toBeNull();
     expect(rowCount()).toBe(1);
@@ -867,6 +868,9 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     );
 
     await waitFor(() => expect(ctx.host.getState().companions.length).toBeGreaterThanOrEqual(3));
+
+    const filter = await screen.findByRole("textbox", { name: "筛选 Companion…" });
+    expect(filter.closest(".sb-filter.lead")).toBeTruthy();
 
     // Sidebar list should not render the redundant bottom `+ 创建新 Companion` button (header `+` and Host section `+` already exist).
     expect(document.querySelector(".companion-list-add-btn")).toBeNull();
