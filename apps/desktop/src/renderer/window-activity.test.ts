@@ -1,7 +1,35 @@
-import { describe, expect, it, vi } from "vitest";
-import { connectDesktopActivityLifecycle, createDesktopActivityLifecycle } from "./window-activity.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  connectDesktopActivityLifecycle,
+  createDesktopActivityLifecycle,
+  WINDOW_HIDE_GRACE_MS,
+} from "./window-activity.ts";
 
 describe("desktop window activity lifecycle", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("pauses visual work immediately but keeps observation across quick window switches", () => {
+    const suspend = vi.fn();
+    const resume = vi.fn();
+    const onWindowInactive = vi.fn();
+    const activity = createDesktopActivityLifecycle({ suspend, resume, onWindowInactive });
+    for (let i = 0; i < 3; i++) {
+      activity.setWindowInactive(true);
+      expect(onWindowInactive).toHaveBeenLastCalledWith(true);
+      vi.advanceTimersByTime(WINDOW_HIDE_GRACE_MS - 1);
+      activity.setWindowInactive(false);
+      expect(onWindowInactive).toHaveBeenLastCalledWith(false);
+    }
+    vi.advanceTimersByTime(WINDOW_HIDE_GRACE_MS);
+    expect(suspend).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+  });
+
   it("suspends hidden windows and resumes their observation stream when shown", () => {
     const suspend = vi.fn();
     const resume = vi.fn(() => true);
@@ -9,7 +37,10 @@ describe("desktop window activity lifecycle", () => {
     const activity = createDesktopActivityLifecycle({ suspend, resume, onWindowInactive });
 
     activity.setWindowInactive(true);
+    vi.advanceTimersByTime(WINDOW_HIDE_GRACE_MS - 1);
     activity.setWindowInactive(true);
+    expect(suspend).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
     expect(suspend).toHaveBeenCalledOnce();
     expect(resume).not.toHaveBeenCalled();
     expect(onWindowInactive).toHaveBeenLastCalledWith(true);
@@ -26,6 +57,8 @@ describe("desktop window activity lifecycle", () => {
 
     activity.setWindowInactive(true);
     activity.setPowerSuspended(true);
+    expect(suspend).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(WINDOW_HIDE_GRACE_MS);
     activity.setWindowInactive(false);
     expect(suspend).toHaveBeenCalledOnce();
     expect(resume).not.toHaveBeenCalled();
@@ -40,6 +73,7 @@ describe("desktop window activity lifecycle", () => {
     const activity = createDesktopActivityLifecycle({ suspend, resume });
 
     activity.setWindowInactive(true);
+    vi.advanceTimersByTime(WINDOW_HIDE_GRACE_MS);
     activity.setPowerSuspended(true);
     activity.setPowerSuspended(false);
     expect(suspend).toHaveBeenCalledOnce();
@@ -55,7 +89,10 @@ describe("desktop window activity lifecycle", () => {
     const onWindowInactive = vi.fn();
     const activity = createDesktopActivityLifecycle({ suspend, resume, onWindowInactive });
 
+    activity.setWindowInactive(true);
     activity.dispose();
+    vi.advanceTimersByTime(WINDOW_HIDE_GRACE_MS);
+    onWindowInactive.mockClear();
     activity.setWindowInactive(true);
     activity.setPowerSuspended(true);
 

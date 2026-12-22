@@ -609,6 +609,33 @@ describe("useAgentNotifications foreground routing, coalescing & host.alert quie
     ctx.unmount();
   });
 
+  it.each([true, false])("does not report intentional suspension as a Host outage (directory %s)", (directory) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+    const ctx = mountNotificationHarness({ platformKind: "mobile", sound: false });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const update = (connection: HostState["connection"]) => {
+      const silentReconnectGrace = connection !== "unauthorized";
+      const source = { key: "h-1", name: "Host", connection, enabled: true, silentReconnectGrace, error: null };
+      act(() => {
+        ctx.mockHost.update({
+          connection,
+          silentReconnectGrace,
+          connectionError: null,
+          hostSources: directory ? ([source] as NonNullable<HostState["hostSources"]>) : [],
+        });
+      });
+    };
+    update("reconnecting");
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(ctx.notify).not.toHaveBeenCalled();
+    update("connecting");
+    update("unauthorized");
+    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ priority: "urgent", hostId: "h-1" }));
+  });
+
   it("keeps foreground non-urgent host.alert suppressed while still alerting on urgent unauthorized transitions", () => {
     vi.useFakeTimers();
     vi.setSystemTime(100_000);

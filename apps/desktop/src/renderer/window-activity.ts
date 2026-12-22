@@ -1,3 +1,6 @@
+// Keep the event cursor and shared stream intact across brief hide/show cycles.
+export const WINDOW_HIDE_GRACE_MS = 5_000;
+
 /** Coordinates native window visibility with the Renderer Host observation lifecycle.
  *
  * Hidden Electron windows keep their DOM and React state, but do not need to
@@ -21,8 +24,11 @@ export function createDesktopActivityLifecycle(input: {
   let powerSuspended = false;
   let observationSuspended = false;
   let disposed = false;
+  let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
   const reconcile = (): boolean => {
+    clearTimeout(hideTimer);
+    hideTimer = undefined;
     if (disposed) return false;
     const shouldSuspend = windowInactive || powerSuspended;
     if (shouldSuspend) {
@@ -43,6 +49,10 @@ export function createDesktopActivityLifecycle(input: {
       input.onWindowInactive?.(inactive);
       if (windowInactive === inactive) return;
       windowInactive = inactive;
+      if (inactive && !powerSuspended && !observationSuspended) {
+        hideTimer = setTimeout(reconcile, WINDOW_HIDE_GRACE_MS);
+        return;
+      }
       reconcile();
     },
     setPowerSuspended(suspended) {
@@ -52,6 +62,7 @@ export function createDesktopActivityLifecycle(input: {
     },
     dispose() {
       disposed = true;
+      clearTimeout(hideTimer);
     },
   };
 }

@@ -73,6 +73,8 @@ An installed build must provide the Node-compatible Host entry through `RAMULUS_
 
 The packaged CLI keeps its `cli/main.mjs` entry together with its `cli/chunks/` modules under Desktop resources. The Host-managed shim points to the entry.
 
+Hiding or minimizing a window pauses its animations immediately. Desktop keeps the Host event stream open for five seconds so a quick return can reuse it. A longer absence suspends the stream until the window returns. System sleep suspends it immediately.
+
 ## Multiple windows
 
 Use **File → New Window** (`⌘N` on macOS, `Ctrl+N` on Windows and Linux) for another workbench. Right-click a project or workspace to open it directly. Each window has its own navigation, splits, zoom and drafts. Theme, language, shortcuts and browser profiles follow the desktop profile. Use the Window menu or command palette to switch windows, find an open tab, close the current window or reopen a closed one.

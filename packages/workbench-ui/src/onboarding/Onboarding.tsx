@@ -1276,12 +1276,7 @@ function WelcomeAccount() {
         </>
       ) : (
         <>
-          <button
-            type="button"
-            className="btn primary"
-            aria-haspopup="dialog"
-            onClick={() => openCloudSignInDialog(api)}
-          >
+          <button type="button" className="btn" aria-haspopup="dialog" onClick={() => openCloudSignInDialog(api)}>
             <Icon name="user" cls="sm" />
             <span>{t("cloudAccount.signInCta")}</span>
           </button>

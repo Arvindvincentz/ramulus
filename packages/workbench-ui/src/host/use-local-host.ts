@@ -169,13 +169,16 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
   const api = useShell();
   const t = useT();
   const manager = api.platform.localHost;
-  const enabled = Boolean(manager) && (options?.enabled ?? true);
-
-  const localLive = useHostTree((s) => {
-    if (!manager) return true;
+  const localState = useHostTree((s) => {
+    if (!manager) return "live";
     const local = s.hostSources?.find((source) => source.local);
-    return (local ? local.connection : s.connection) === "live";
+    const source = local ?? s;
+    if (source.connection === "live") return "live";
+    const error = local ? local.error : s.connectionError;
+    return source.silentReconnectGrace && !error ? "paused" : "down";
   });
+  const localLive = localState === "live";
+  const enabled = Boolean(manager) && localState !== "paused" && (options?.enabled ?? true);
 
   const subscribe = useCallback(
     (listener: () => void) => {
@@ -218,7 +221,9 @@ export function useLocalHostControl(options?: { enabled?: boolean }): LocalHostC
     }
   }, [localLive, manager]);
 
-  const status = shared.status;
+  // A paused renderer has no evidence of a service failure. A cached failure
+  // from a previous launch must not appear while the event stream reopens.
+  const status = localState === "paused" ? null : shared.status;
   const diagnostics = status?.diagnostics ?? null;
   const loadingStatus = enabled && !status && shared.statusLoading;
   const starting = shared.starting || status?.state === "starting";

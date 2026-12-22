@@ -2984,6 +2984,17 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     if (disposed || state.connection !== "reconnecting") return;
     set({ ...state, silentReconnectGrace: false, disconnectNoticeVisible: true }, { treeChanged: true });
   });
+  // The OS can drop a socket before the shell's background suspend timer runs.
+  // Keep retrying, but count a new outage from the first visible attempt.
+  let deferredDisconnect = false;
+  function markDisconnected(): boolean {
+    if (globalThis.document?.visibilityState === "hidden" && graceTracker.disconnectedSince() === null) {
+      deferredDisconnect = true;
+      return true;
+    }
+    deferredDisconnect = false;
+    return graceTracker.markDisconnected();
+  }
 
   let lowBandwidthMode: LowBandwidthMode = "auto";
   const resolveProfile = (): StreamProfile => {
@@ -4421,6 +4432,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           return;
         }
         if (globalThis.document.visibilityState !== "visible") return;
+        if (deferredDisconnect) markDisconnected();
         flushPendingPublish();
         if (deltaBuffer.length > 0) {
           deltaFlushCancel?.();
@@ -4585,6 +4597,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     abort = null;
     resetStream();
     lastSseEventId = null;
+    deferredDisconnect = false;
     graceTracker.dispose();
     optimisticOverlays.clear();
     dirtyConversations.clear();
@@ -5816,6 +5829,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             activeStreamId = activeSharedSse?.role() === "follower" ? null : streamId;
             lastSentFocusKey = openedFocusKey;
             syncFocus();
+            deferredDisconnect = false;
             graceTracker.markConnected();
             const needsPostReconnectRefresh = state.connection === "reconnecting" || resumedWithoutSnapshot;
             resumedWithoutSnapshot = false;
@@ -5852,7 +5866,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             }
             // A proxy can accept an SSE request and close it without delivering any
             // data. Do not clear sustained-outage grace or backoff for that response.
-            if (graceTracker.disconnectedSince() === null) confirmOpen();
+            if (!deferredDisconnect && graceTracker.disconnectedSince() === null) confirmOpen();
             else if (pendingOpen === null) {
               pendingOpen = setTimeout(confirmOpen, RECONNECT_STABLE_MS);
               streamAttempt.signal.addEventListener(
@@ -6303,7 +6317,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         if (resyncImmediately || wakeStreamImmediately) continue;
         clearChangesReloadTimers();
         const changesByWorkspace = cancelChangesReads();
-        const withinGrace = graceTracker.markDisconnected();
+        const withinGrace = markDisconnected();
         set({
           ...state,
           connection: "reconnecting",
@@ -6344,8 +6358,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           }
         }
         const changesByWorkspace = cancelChangesReads();
-        const withinGrace = graceTracker.markDisconnected();
         const protocolFatal = err instanceof HostProtocolDecodeError;
+        const withinGrace = protocolFatal ? graceTracker.markDisconnected() : markDisconnected();
         set({
           ...state,
           connection: "reconnecting",
@@ -7557,7 +7571,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     abort?.abort();
     abort = null;
     resetStream();
-    graceTracker.dispose();
+    if (!preserveCache) {
+      deferredDisconnect = false;
+      graceTracker.dispose();
+    }
     optimisticOverlays.clear();
     clearAllDesyncTimers();
     clearChangesReloadTimers();
@@ -7618,6 +7635,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const controller = new AbortController();
     abort = controller;
     attachConnectionMonitors();
+    if (deferredDisconnect) markDisconnected();
     if (startOptions?.resumeFromSeq) {
       if (state.connection !== "connecting" && !state.connectionError) {
         set({

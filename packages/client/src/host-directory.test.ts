@@ -73,6 +73,31 @@ it("preserves scoped Companion message prefixes across incremental tail projecti
   expect(secondProjected?.messages[1]?.companionId).toContain("c1");
 });
 
+it("keeps local workspace availability stable during a silent Host reconnect", async () => {
+  const { tree } = source("local-reconnect").cached;
+  const client = createHostClient({
+    baseUrl: "http://127.0.0.1",
+    fetch: async () => new Response(null, { status: 404 }),
+  });
+  client.snapshot = async () => ({ ...tree, library: [], seq: 1 });
+  client.observe = async function* (_since, signal, open) {
+    open?.();
+    await new Promise<void>((done) => signal.addEventListener("abort", () => done(), { once: true }));
+  };
+  const store = createHostDirectoryStore(client, () => fetch);
+  cleanup.push(() => store.dispose?.());
+  store.start();
+  await vi.waitFor(() => expect(store.getState().connection).toBe("live"));
+  const workspace = store.getState().workspaces[0];
+  expect(workspace?.unavailable).toBeNull();
+  store.directory.suspend?.();
+  expect(store.getState().connection).toBe("reconnecting");
+  expect(store.getState().workspaces[0]).toBe(workspace);
+  store.directory.resume?.();
+  await vi.waitFor(() => expect(store.getState().connection).toBe("live"));
+  expect(store.getState().workspaces[0]).toBe(workspace);
+});
+
 it("reports the local Host probe latency separately from slow application responses", async () => {
   const local = source("local-latency-host");
   let now = 0;

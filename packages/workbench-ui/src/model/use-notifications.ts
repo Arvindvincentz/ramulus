@@ -294,6 +294,7 @@ export function useAgentNotifications(
   const hostSources = useHostTree((s) => s.hostSources);
   const host = useHostTree((s) => s.host);
   const connection = useHostTree((s) => s.connection);
+  const silentPause = useHostTree((s) => Boolean(s.silentReconnectGrace && !s.connectionError));
   const localePref = useUi((s) => s.prefs.locale);
   const locale = useResolvedLocale(localePref);
   const notifPrefs = useUi((s) => s.prefs.notifications);
@@ -589,11 +590,18 @@ export function useAgentNotifications(
   }, []);
 
   useEffect(() => {
-    const entries: { key: string; name: string; status: string }[] =
+    const entries =
       hostSources && hostSources.length > 0
-        ? hostSources.filter((s) => s.enabled).map((s) => ({ key: s.key, name: s.name || s.key, status: s.connection }))
+        ? hostSources
+            .filter((s) => s.enabled)
+            .map((s) => ({
+              key: s.key,
+              name: s.name || s.key,
+              status: s.connection,
+              silentPause: s.silentReconnectGrace && !s.error,
+            }))
         : host
-          ? [{ key: host.id, name: host.name || "Ramulus", status: connection }]
+          ? [{ key: host.id, name: host.name || "Ramulus", status: connection, silentPause }]
           : [];
 
     const prev = prevHostConnRef.current;
@@ -664,6 +672,13 @@ export function useAgentNotifications(
       if (!notifPrefs.enabled || !notifPrefs.onHostAlert) continue;
       if (oldStatus !== "live") continue;
 
+      // A deliberate pause is not an outage. Keep watching for the actual
+      // result of resume, including a rejected grant on the first attempt.
+      if (entry.silentPause && entry.status !== "unauthorized") {
+        next.set(entry.key, oldStatus);
+        continue;
+      }
+
       if (entry.status === "unauthorized") {
         const pending = timers.get(entry.key);
         if (pending) {
@@ -686,5 +701,5 @@ export function useAgentNotifications(
         timers.set(entry.key, timer);
       }
     }
-  }, [connection, host, hostSources, notifPrefs, platform, t]);
+  }, [connection, host, hostSources, notifPrefs, platform, silentPause, t]);
 }

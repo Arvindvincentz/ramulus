@@ -24,6 +24,7 @@ import { useShell } from "../shell/context.ts";
 import { activeKey as groupActiveKey } from "../state/layout.ts";
 import { useOutboxTotalCount } from "../state/outbox-store.ts";
 import { useUi } from "../state/ui-store.ts";
+import { usePageHidden, useWindowInactive } from "../workbench/use-now.ts";
 import { type LocalHostControlView, useLocalHostControl } from "./use-local-host.ts";
 
 export const ACTIVE_RETRY_WINDOW_MS = 15_000;
@@ -272,25 +273,17 @@ function useConnectionTracker(
     () => getTracker(store, sourceKey).snapshot,
   );
 
+  const pageHidden = usePageHidden();
+  const windowInactive = useWindowInactive();
   useEffect(() => {
-    // An intentionally suspended stream spends no time retrying. Start its
-    // retry window on return and leave an existing outage's timer untouched.
-    if (tryingKind && globalThis.document?.visibilityState === "hidden") {
-      const state = store.getState();
-      const silentReconnectGrace = displaySource
-        ? Boolean(displaySource.silentReconnectGrace)
-        : Boolean(state.silentReconnectGrace);
-      const sourceError = displaySource ? displaySource.error : state.connectionError;
-      if (silentReconnectGrace && !sourceError) {
-        const onShow = () => {
-          if (document.visibilityState === "visible") syncTrackerDegraded(store, sourceKey, tryingKind);
-        };
-        document.addEventListener("visibilitychange", onShow);
-        return () => document.removeEventListener("visibilitychange", onShow);
-      }
+    // Native hide and document visibility can arrive in either order. Keep
+    // existing outage timers running, but start a new one only on return.
+    if (tryingKind && (pageHidden || windowInactive)) {
+      const source = displaySource ?? store.getState();
+      if (source.silentReconnectGrace) return;
     }
     syncTrackerDegraded(store, sourceKey, tryingKind);
-  }, [displaySource, sourceKey, store, tryingKind]);
+  }, [displaySource, sourceKey, store, tryingKind, pageHidden, windowInactive]);
 
   return snapshot;
 }

@@ -14,6 +14,7 @@ import * as platformIO from "../platform-io.ts";
 import * as settingsPages from "../settings/SettingsPages.tsx";
 import { outboxStore } from "../state/outbox-store.ts";
 import { Workbench } from "../Workbench.tsx";
+import { setWindowInactive } from "../workbench/use-now.ts";
 import {
   ACTIVE_RETRY_WINDOW_MS,
   buildConnectionGuidance,
@@ -575,7 +576,7 @@ describe("Mobile & Tablet connection guidance UI", () => {
     }
   });
 
-  it("counts retry time from the visible return after a deliberate background suspension", async () => {
+  it.each([null, "Disconnected from Host"])("starts retry time on return (%s)", async (error) => {
     vi.useFakeTimers();
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const prevW = window.innerWidth;
@@ -584,7 +585,7 @@ describe("Mobile & Tablet connection guidance UI", () => {
     const base = createHostStore(client);
     const store = wrapStoreState(base, () => ({
       connection: "reconnecting",
-      connectionError: null,
+      connectionError: error,
       silentReconnectGrace: true,
     }));
     try {
@@ -986,6 +987,42 @@ describe("Mobile & Tablet connection guidance UI", () => {
       vi.useRealTimers();
       setViewport(prevW, prevH);
       baseStore.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps a hidden Desktop window quiet even before the document visibility event", async () => {
+    vi.useFakeTimers();
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const base = createHostStore(client);
+    const store = wrapStoreState(base, () => ({
+      connection: "reconnecting",
+      connectionError: null,
+      silentReconnectGrace: true,
+    }));
+    const status = vi.fn();
+    const platform: WorkbenchPlatform = {
+      ...webPlatform(),
+      kind: "desktop",
+      localHost: { status, review: vi.fn(), apply: vi.fn(), operation: vi.fn() },
+    };
+    try {
+      setWindowInactive(true);
+      render(<Workbench store={store} platform={platform} storageKey={null} autoOnboard={false} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ACTIVE_RETRY_WINDOW_MS + 100);
+      });
+      expect(status).not.toHaveBeenCalled();
+      act(() => setWindowInactive(false));
+      expect(document.querySelector(".local-host-banner, .conn-tag")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ACTIVE_RETRY_WINDOW_MS);
+      });
+      expect(document.querySelector<HTMLElement>(".conn-tag")?.dataset.phase).toBe("unreachable");
+    } finally {
+      setWindowInactive(false);
+      vi.useRealTimers();
+      base.stop();
       client.dispose();
     }
   });

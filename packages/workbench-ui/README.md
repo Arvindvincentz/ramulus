@@ -32,7 +32,7 @@ The account page uses the connected device’s routes when cloud discovery lags.
 
 The connection indicator allows five seconds for an automatic retry. An inconclusive local observation gets a second check before recovery actions appear. A sustained outage reaches the retry prompt after 15 seconds. Confirmed conflicts and authorization failures remain actionable immediately.
 
-After a deliberate background suspension, the connection indicator starts its retry window when the page becomes visible. A connection failure that began before suspension keeps its original timer.
+If the stream closes while the page is hidden, the connection indicator starts its retry window when the page becomes visible. A connection failure that began before the page was hidden keeps its original timer. Deliberate background suspension does not trigger a Host offline notification.
 
 The Web shell shows `HostMaintenanceCard` in the selected Host’s details and on a paired same-origin service page. The review defaults to waiting for idle. The tab stores only the pending ID under the source reference and asks the same service for its receipt after reconnection. The operator can grant or remove maintenance under **Device pairing**. [Permissions and recovery](../../docs/en/architecture/host-continuity.md#web-host-maintenance)
 

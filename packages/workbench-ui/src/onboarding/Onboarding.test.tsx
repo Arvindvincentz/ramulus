@@ -115,6 +115,7 @@ describe("streamlined full-window onboarding", () => {
       const welcome = within(dialog);
       const accountButton = welcome.getByRole("button", { name: "登录 Ramulus 账号" });
       expect(accountButton.getAttribute("aria-haspopup")).toBe("dialog");
+      expect(accountButton.classList.contains("primary")).toBe(false);
       expect(welcome.queryByRole("button", { name: "配置 API Key" })).toBeNull();
       expect(welcome.queryByRole("button", { name: "管理执行器" })).toBeNull();
 

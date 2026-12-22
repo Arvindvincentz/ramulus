@@ -1360,9 +1360,10 @@ export function createHostDirectoryStore(
     const oldProjection = projections.get(entry);
     const previous = oldProjection?.source === source ? oldProjection : undefined;
     const ready = entry.enabled && raw.connection === "live";
-    // Remote connection state is projected separately. A blip does not change the workspace's own availability.
+    // Keep a warm workspace stable while its local stream recovers. Remote
+    // connectivity is always projected separately from workspace availability.
     const workspaceUnavailable =
-      ready || (entry.binding && entry.enabled)
+      ready || (entry.enabled && (entry.binding || raw.silentReconnectGrace))
         ? null
         : (raw.connectionError ?? (entry.enabled ? "Connecting to Host" : "Disconnected from Host"));
     if (previous && previous.state === raw && previous.enabled === entry.enabled) return previous.projected;

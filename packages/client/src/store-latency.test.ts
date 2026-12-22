@@ -691,6 +691,43 @@ it("preserves the active Companion on transient refresh failure and revalidates 
   expect(store.getCompanionConversation!("new")?.status).toBe("error");
 });
 
+it.each(["eof", "error", "suspend", "resume hidden", "already down"])(
+  "starts disconnect feedback on return only for a new background outage (%s)",
+  async (scenario) => {
+    const drop = deferred<void>();
+    let opens = 0;
+    const { store, doc } = await start({
+      async *observe(_since, _signal, open) {
+        opens++;
+        open?.();
+        await drop.promise;
+        if (scenario === "error") throw new TypeError("Failed to fetch");
+        yield* [];
+      },
+    });
+    const hide = () => {
+      doc.visibilityState = "hidden";
+      doc.dispatchEvent(new Event("visibilitychange"));
+    };
+    if (scenario !== "already down") hide();
+    drop.resolve();
+    await advance(100);
+    if (scenario === "already down") hide();
+    await advance(20_000);
+    expect(store.getState().disconnectNoticeVisible).toBe(scenario === "already down");
+    expect(opens).toBeLessThan(12);
+    if (scenario === "suspend" || scenario === "resume hidden") store.suspend?.();
+    if (scenario === "resume hidden") store.resume?.();
+    doc.visibilityState = "visible";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    if (scenario === "suspend") store.resume?.();
+    await advance(SILENT_RECONNECT_GRACE_MS - 1);
+    expect(store.getState().disconnectNoticeVisible).toBe(scenario === "already down");
+    await advance(1);
+    expect(store.getState()).toMatchObject({ connection: "reconnecting", disconnectNoticeVisible: true });
+  },
+);
+
 it("backs off and shows a single continuous outage when every stream ends immediately", async () => {
   let opens = 0;
   const { store } = await start({
