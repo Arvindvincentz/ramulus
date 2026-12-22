@@ -392,6 +392,10 @@ function QuestionRequest({
     );
   });
   const shortPair = q.options.length === 2 && q.options.every((o) => !o.description && o.label.length <= 12);
+  const shortTrio =
+    variant === "dock" &&
+    q.options.length === 3 &&
+    q.options.every((o) => o.label.length <= 32 && (o.description?.length ?? 0) <= 48);
   const paired =
     q.options.length === 2 &&
     q.options.every((o) => o.label.length <= 32) &&
@@ -499,6 +503,7 @@ function QuestionRequest({
               aria-label={q.prompt}
               data-compact={shortPair || undefined}
               data-paired={paired || undefined}
+              data-trio={shortTrio || undefined}
             >
               {options}
               {q.allowOther ? field : null}

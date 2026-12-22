@@ -52,6 +52,7 @@ import { type GenuiStatePatch, patchGenuiSurfaceState, readGenuiSurfaceState } f
 import { type LightboxImageItem, useImageLightbox } from "./ImageLightbox.tsx";
 import { sanitizeUntrustedSvg } from "./InlineHtmlCard.tsx";
 import { prewarmMermaid, renderMermaidSvgForGenui } from "./InlineMermaid.tsx";
+import { adjacentImagePrefetch } from "./image-policy.ts";
 import { type LoadedMediaPreviewSource, useMediaPreview, type VideoPlaybackState } from "./MediaPreviewOverlay.tsx";
 import {
   copyMediaImage,
@@ -869,9 +870,12 @@ export const InlineGenui = memo(function InlineGenui({
         const isRelayRoute = isResourceRelayRoute(targetWsId);
         const segmented =
           opts.segmented && inferred?.kind === "video" && client.openFilePlayback && playbackSource("video");
-        if ((isRelayRoute && !allowLarge) || segmented) {
+        let size: number | undefined;
+        // A confirmed relay retry can go straight to largeOnly playback. Direct
+        // routes still probe for the higher native-resolution cutoff.
+        if (isRelayRoute ? !allowLarge : segmented) {
           // A HEAD above the original Blob preview limit can return 413 even when streaming is available.
-          const size = await client.probeFilePreview?.(targetWsId, targetPath, opts.signal).then(
+          size = await client.probeFilePreview?.(targetWsId, targetPath, opts.signal).then(
             (info) => info?.size,
             (err: unknown) => (err instanceof HostRequestError && err.status === 413 ? Infinity : undefined),
           );
@@ -879,25 +883,25 @@ export const InlineGenui = memo(function InlineGenui({
           if (isRelayRoute && !allowLarge && size !== undefined && size > RELAY_FREE_AUTO_PREVIEW_MAX_BYTES) {
             throw new HostRequestError(413, "relay_large_media", "Large media requires confirmation over Relay");
           }
-          if (
-            segmented &&
-            client.openFilePlayback &&
-            (size === undefined || size > (isRelayRoute ? RELAY_FREE_AUTO_PREVIEW_MAX_BYTES : GENUI_STREAM_THRESHOLD))
-          ) {
-            const playback = await client
-              .openFilePlayback(targetWsId, targetPath, {
-                signal: opts.signal,
-                largeOnly: true,
-                allowLarge,
-              })
-              .catch((err: unknown) => {
-                if (err instanceof HostRequestError && err.status === 503) return null;
-                throw err;
-              });
-            if (playback && playbackSource("video", playback.hasAudio)) {
-              loadedMediaKeysRef.current.add(trimmed);
-              return { playback, name, path: displayPath, mime: "video/mp4", kind: "video", size: playback.size };
-            }
+        }
+        if (
+          segmented &&
+          client.openFilePlayback &&
+          (size === undefined || size > (isRelayRoute ? RELAY_FREE_AUTO_PREVIEW_MAX_BYTES : GENUI_STREAM_THRESHOLD))
+        ) {
+          const playback = await client
+            .openFilePlayback(targetWsId, targetPath, {
+              signal: opts.signal,
+              largeOnly: true,
+              allowLarge,
+            })
+            .catch((err: unknown) => {
+              if (err instanceof HostRequestError && err.status === 503) return null;
+              throw err;
+            });
+          if (playback && playbackSource("video", playback.hasAudio)) {
+            loadedMediaKeysRef.current.add(trimmed);
+            return { playback, name, path: displayPath, mime: "video/mp4", kind: "video", size: playback.size };
           }
         }
         const mediaResKey = `filePreview:${targetWsId}:${targetPath}`;
@@ -1472,6 +1476,7 @@ export const InlineGenui = memo(function InlineGenui({
     if (!keepStreamShellMounted) return null;
     const cfg = streamShellConfigRef.current;
     return buildGenuiStreamingShellDoc({
+      inline: true,
       nonce: streamNonce,
       snapshot: latestSnapshotRef.current,
       initialState: readGenuiSurfaceState(cfg.surfaceStateKey),
@@ -1486,6 +1491,7 @@ export const InlineGenui = memo(function InlineGenui({
   const srcDoc = useMemo(() => {
     if (!readyToRender || useStreamShellAsFinal) return null;
     return buildGenuiSrcDoc(effectiveDocHtml, {
+      inline: true,
       nonce,
       snapshot: latestSnapshotRef.current,
       initialState: readGenuiSurfaceState(surfaceStateKey),
@@ -1885,7 +1891,6 @@ export const InlineGenui = memo(function InlineGenui({
             const warmPreview =
               resolvedImagesRef.current.get(rawPath.trim())?.url ??
               (previewSrc.toLowerCase().startsWith("data:image/") ? previewSrc : null);
-            const isRelay = isResourceRelayRoute(ref.workspaceId);
             const localPath = !ref.assetKey
               ? resolveLocalWorkspaceFilePath(api?.host, ref.workspaceId, ref.path)
               : null;
@@ -1909,7 +1914,7 @@ export const InlineGenui = memo(function InlineGenui({
               loadFull: (sig) => readFullGenuiImageBlob(ref, sig, { allowLarge: true }),
               loadRawFull: (sig, retry = false) => readFullGenuiImageBlob(ref, sig, { allowLarge: true, force: retry }),
               ...(loadStreamUrl ? { loadStreamUrl } : {}),
-              ...(!isRelay ? { prefetch: (sig) => readFullGenuiImageBlob(ref, sig) } : {}),
+              prefetch: adjacentImagePrefetch(api, ref.workspaceId, (sig) => readFullGenuiImageBlob(ref, sig)),
               sourcePath: ref.displayPath,
               ...(!ref.assetKey && onOpenFile
                 ? {
@@ -2256,7 +2261,6 @@ export const InlineGenui = memo(function InlineGenui({
       resolveMediaFile,
       frameId,
       hostScope,
-      isResourceRelayRoute,
       lightbox,
       mediaPreview,
       onCopy,
@@ -2491,16 +2495,22 @@ export const InlineGenui = memo(function InlineGenui({
             );
           return;
         }
-        if (data.method === "mediaPart") {
+        if (data.method === "mediaPart" || data.method === "cancelMediaPart") {
           const path = data.payload?.path;
           const index = data.payload?.index;
           const player = data.payload?.player;
           const reader = typeof path === "string" ? readers.get(`${expectedNonce}:${path}`) : undefined;
+          if (!reader || sourceWin !== reader.source || typeof player !== "number" || !Number.isSafeInteger(player)) {
+            reply({ ok: false, error: "Invalid media part" });
+            return;
+          }
+          if (data.method === "cancelMediaPart") {
+            reader.pending.get(player)?.abort();
+            reader.pending.delete(player);
+            reply({ ok: true });
+            return;
+          }
           if (
-            !reader ||
-            sourceWin !== reader.source ||
-            typeof player !== "number" ||
-            !Number.isSafeInteger(player) ||
             (!reader.pending.has(player) && reader.pending.size >= MAX_GENUI_RPC_MEDIA_PER_FRAME) ||
             typeof index !== "number" ||
             !Number.isInteger(index) ||
@@ -2510,7 +2520,7 @@ export const InlineGenui = memo(function InlineGenui({
             reply({ ok: false, error: "Invalid media part" });
             return;
           }
-          // Only supersede a seek from this element. Other players can share the same file.
+          // Reusing a slot supersedes only that read. Other reads can share the file.
           reader.pending.get(player)?.abort();
           const ac = new AbortController();
           reader.pending.set(player, ac);

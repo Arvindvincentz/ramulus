@@ -1,0 +1,5 @@
+{
+  "level": "quiet",
+  "en": "Images take up less room in conversations. Video cards show the cover while the clip loads and use the first frame if the cover is unavailable.",
+  "zh-CN": "对话中的图片预览更紧凑。视频加载时优先显示封面，封面不可用时显示首帧。"
+}

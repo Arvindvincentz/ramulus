@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { markThreadScrollWrite } from "./dock-thread.ts";
 import { dispatchNativeKeyboardEvent, getKeyboardState, type KeyboardState, keyboardLayoutHeight } from "./keyboard.ts";
 import {
   buildContactScrollKeyframes,
@@ -1928,19 +1929,18 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
       expect(col.style.transform).not.toBe("");
 
       // Programmatic thread-scroll and virtualizer writes must NOT cancel the active GPU transform.
-      scroller.dataset.threadScrollWriteAt = String(Date.now());
+      markThreadScrollWrite(scroller);
       scroller.dispatchEvent(new Event("scroll"));
       expect(col.style.transform).not.toBe("");
 
-      scroller.dataset.virtScrollWriteAt = String(Date.now());
+      markThreadScrollWrite(scroller, Date.now() - 50);
       scroller.dispatchEvent(new Event("scroll"));
       expect(col.style.transform).not.toBe("");
 
       // A drag can change pin state inside the write window, or even before
       // its first scroll event is delivered to the keyboard controller.
       if (signal === "scroll") {
-        delete scroller.dataset.threadScrollWriteAt;
-        delete scroller.dataset.virtScrollWriteAt;
+        markThreadScrollWrite(scroller, Date.now() - 150);
         delete scroller.dataset.kbScrollWriteAt;
       } else {
         scroller.dataset.pin = "reading";

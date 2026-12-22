@@ -1068,7 +1068,11 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     agent?.state === "running" ||
     agent?.state === "waiting" ||
     Boolean(agent && latestTurn?.status === "running" && latestTurn.startedAt > agent.updatedAt);
-  const liveTurnId = live && hostRunning && !conv?.cached && latestTurn?.status === "running" ? latestTurn.id : null;
+  // Keep the status row in flow during a transport retry. A cached or
+  // historical window alone cannot establish a currently running turn.
+  const reconnecting = connection === "reconnecting";
+  const liveTurnId =
+    (live || reconnecting) && hostRunning && !conv?.cached && latestTurn?.status === "running" ? latestTurn.id : null;
   const agentRef = useRef(agent);
   agentRef.current = agent;
   const hostRunningRef = useRef(hostRunning);
@@ -3699,6 +3703,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const meta: ThreadMeta = useMemo(
     () => ({
       unresolvedTurnId: unresolvedRun?.turnId ?? null,
+      reconnecting,
       checkingTurn,
       restorableTurnId,
       recoveredAuthTurns,
@@ -3725,6 +3730,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       hasPendingNativeFork,
       nativeTasks,
       pendingApprovalCount,
+      reconnecting,
       recoveredAuthTurns,
       reqErr,
       restorableTurnId,
@@ -5088,9 +5094,100 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         ) : (
           readNotice
         )}
+        {attentionWorkers.length > 0
+          ? (() => {
+              const safeIdx =
+                ((workerCursor % attentionWorkers.length) + attentionWorkers.length) % attentionWorkers.length;
+              const activeWorker = attentionWorkers[safeIdx];
+              if (!activeWorker) return null;
+              const activeAssignmentId = activeWorker.assignmentId;
+              const activeWorkerAgentId = activeWorker.agentId;
+              const gateBusy = Boolean(activeAssignmentId && approvingGateId === activeAssignmentId);
+              return (
+                <div className={`conv-worker-strip${mobile ? " is-mobile" : ""}`} role="status" aria-live="polite">
+                  <span className="conv-worker-strip-dot" aria-hidden="true" />
+                  <span className="conv-worker-strip-copy ell">
+                    <strong>{t("orch.inline.workerNeedsAttention", { count: attentionWorkers.length })}</strong>
+                    <span>
+                      {" "}
+                      · {activeWorker.title}: {activeWorker.summary}
+                    </span>
+                  </span>
+                  <div className="conv-worker-strip-acts">
+                    {attentionWorkers.length > 1 ? (
+                      <span className="conv-worker-strip-cycle">
+                        <button
+                          type="button"
+                          className="conv-stepper-btn"
+                          aria-label={t("orch.inline.prevWorker")}
+                          onClick={() =>
+                            setWorkerCursor((c) => (c - 1 + attentionWorkers.length) % attentionWorkers.length)
+                          }
+                        >
+                          <Icon name="back" cls="xs" />
+                        </button>
+                        <span className="conv-stepper-pos num">
+                          {safeIdx + 1}/{attentionWorkers.length}
+                        </span>
+                        <button
+                          type="button"
+                          className="conv-stepper-btn"
+                          aria-label={t("orch.inline.nextWorker")}
+                          onClick={() => setWorkerCursor((c) => (c + 1) % attentionWorkers.length)}
+                        >
+                          <Icon name="fwd" cls="xs" />
+                        </button>
+                      </span>
+                    ) : null}
+                    {activeWorker.isGate && activeAssignmentId ? (
+                      <button
+                        type="button"
+                        className="btn xs primary"
+                        disabled={gateBusy || !live}
+                        aria-busy={gateBusy || undefined}
+                        onClick={() => {
+                          if (gateBusy) return;
+                          setApprovingGateId(activeAssignmentId);
+                          void runCommand(api.host, "assignment.approve", {
+                            assignmentId: activeAssignmentId,
+                          })
+                            .then((r) => {
+                              if (r.error) api.overlays.toast(r.error, { kind: "err" });
+                              else api.overlays.toast(t("orch.gateApproved"), { kind: "ok" });
+                            })
+                            .finally(() => {
+                              setApprovingGateId((cur) => (cur === activeAssignmentId ? null : cur));
+                            });
+                        }}
+                      >
+                        {gateBusy ? <span className="spin" /> : <Icon name="check" cls="xs" />}
+                        <span>{t("orch.approveGate")}</span>
+                      </button>
+                    ) : null}
+                    {activeWorkerAgentId ? (
+                      <button
+                        type="button"
+                        className="btn xs"
+                        onClick={() =>
+                          api.openTab(agentKey(activeWorkerAgentId), {
+                            dest: linkedDestination(api),
+                            ...(mobile ? {} : { beside: { paneId, force: true } }),
+                          })
+                        }
+                      >
+                        <span>{t(mobile ? "orch.openAgent" : "orch.inline.openBeside")}</span>
+                        <Icon name="arrowR" cls="xs" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })()
+          : null}
         <div
           className="scroll"
           ref={scrollRef}
+          data-align-tail={(convReady && entries.length > 0 && !conv?.hasNewer && !conv?.hasMore) || undefined}
           data-auto-scroll={(pinned && !conv?.hasNewer) || undefined}
           data-pin={pinned && !conv?.hasNewer ? "latest" : "reading"}
         >
@@ -5166,96 +5263,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                 </div>
               </div>
             ) : null}
-            {attentionWorkers.length > 0
-              ? (() => {
-                  const safeIdx =
-                    ((workerCursor % attentionWorkers.length) + attentionWorkers.length) % attentionWorkers.length;
-                  const activeWorker = attentionWorkers[safeIdx];
-                  if (!activeWorker) return null;
-                  const activeAssignmentId = activeWorker.assignmentId;
-                  const activeWorkerAgentId = activeWorker.agentId;
-                  const gateBusy = Boolean(activeAssignmentId && approvingGateId === activeAssignmentId);
-                  return (
-                    <div className={`conv-worker-strip${mobile ? " is-mobile" : ""}`} role="status" aria-live="polite">
-                      <span className="conv-worker-strip-dot" aria-hidden="true" />
-                      <span className="conv-worker-strip-copy ell">
-                        <strong>{t("orch.inline.workerNeedsAttention", { count: attentionWorkers.length })}</strong>
-                        <span>
-                          {" "}
-                          · {activeWorker.title}: {activeWorker.summary}
-                        </span>
-                      </span>
-                      <div className="conv-worker-strip-acts">
-                        {attentionWorkers.length > 1 ? (
-                          <span className="conv-worker-strip-cycle">
-                            <button
-                              type="button"
-                              className="conv-stepper-btn"
-                              aria-label={t("orch.inline.prevWorker")}
-                              onClick={() =>
-                                setWorkerCursor((c) => (c - 1 + attentionWorkers.length) % attentionWorkers.length)
-                              }
-                            >
-                              <Icon name="back" cls="xs" />
-                            </button>
-                            <span className="conv-stepper-pos num">
-                              {safeIdx + 1}/{attentionWorkers.length}
-                            </span>
-                            <button
-                              type="button"
-                              className="conv-stepper-btn"
-                              aria-label={t("orch.inline.nextWorker")}
-                              onClick={() => setWorkerCursor((c) => (c + 1) % attentionWorkers.length)}
-                            >
-                              <Icon name="fwd" cls="xs" />
-                            </button>
-                          </span>
-                        ) : null}
-                        {activeWorker.isGate && activeAssignmentId ? (
-                          <button
-                            type="button"
-                            className="btn xs primary"
-                            disabled={gateBusy || !live}
-                            aria-busy={gateBusy || undefined}
-                            onClick={() => {
-                              if (gateBusy) return;
-                              setApprovingGateId(activeAssignmentId);
-                              void runCommand(api.host, "assignment.approve", {
-                                assignmentId: activeAssignmentId,
-                              })
-                                .then((r) => {
-                                  if (r.error) api.overlays.toast(r.error, { kind: "err" });
-                                  else api.overlays.toast(t("orch.gateApproved"), { kind: "ok" });
-                                })
-                                .finally(() => {
-                                  setApprovingGateId((cur) => (cur === activeAssignmentId ? null : cur));
-                                });
-                            }}
-                          >
-                            {gateBusy ? <span className="spin" /> : <Icon name="check" cls="xs" />}
-                            <span>{t("orch.approveGate")}</span>
-                          </button>
-                        ) : null}
-                        {activeWorkerAgentId ? (
-                          <button
-                            type="button"
-                            className="btn xs"
-                            onClick={() =>
-                              api.openTab(agentKey(activeWorkerAgentId), {
-                                dest: linkedDestination(api),
-                                ...(mobile ? {} : { beside: { paneId, force: true } }),
-                              })
-                            }
-                          >
-                            <span>{t(mobile ? "orch.openAgent" : "orch.inline.openBeside")}</span>
-                            <Icon name="arrowR" cls="xs" />
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })()
-              : null}
             {showThreadHost ||
             parent ||
             isNativeSubagent ||

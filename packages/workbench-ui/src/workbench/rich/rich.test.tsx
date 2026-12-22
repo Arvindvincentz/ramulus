@@ -1584,6 +1584,7 @@ describe("Step 6 rich rendering primitives", () => {
       );
       const tile = container.querySelector<HTMLButtonElement>(".inline-img-tile")!;
       expect(tile.style.maxWidth).toBe("min(180px, 100%)");
+      expect(tile.style.getPropertyValue("--image-ratio")).toBe("1.5");
     } finally {
       globalThis.IntersectionObserver = origIO;
       URL.createObjectURL = origCreateObjectURL;

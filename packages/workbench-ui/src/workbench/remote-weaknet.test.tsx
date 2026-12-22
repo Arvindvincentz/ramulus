@@ -22,9 +22,11 @@ import { buildEntries } from "./model/entries.ts";
 import { notifyWorkspaceFilesChanged } from "./model/file-sessions.ts";
 import { FilesPanel } from "./Right.tsx";
 import { ImageLightboxProvider, type LightboxImageItem, useImageLightbox } from "./rich/ImageLightbox.tsx";
-import { InlineImage } from "./rich/InlineImage.tsx";
+import { ImageGallery, InlineImage } from "./rich/InlineImage.tsx";
+import { adjacentImagePrefetch } from "./rich/image-policy.ts";
 import { type ThreadActions, type ThreadMeta, ThreadView } from "./Thread.tsx";
 import { useAuthorizedSubmission, useDraftSubmission } from "./use-draft-submission.ts";
+import { LIVE_MIN_DWELL_MS } from "./use-settled-activity.ts";
 import {
   computeSmoothStreamCps,
   STREAM_MAX_CPS,
@@ -299,6 +301,42 @@ describe("Pillar 3 — Thread touch actions, error retry & double-submit guards"
       ...overrides,
     };
   }
+
+  it("keeps the same status row through a short drop and a sustained reconnect", () => {
+    vi.useFakeTimers();
+    const entries = buildEntries([makeTurn({ id: "running", status: "running", endedAt: null })], []);
+    const actions = makeActions();
+    let setReconnecting!: (active: boolean) => void;
+    const freshIds = new Set<string>();
+    function Status() {
+      const [reconnecting, update] = useState(false);
+      setReconnecting = update;
+      return (
+        <ThreadView entries={entries} actions={actions} meta={{ ...emptyMeta, reconnecting }} freshIds={freshIds} />
+      );
+    }
+    const { container } = render(
+      <Harness>
+        <Status />
+      </Harness>,
+    );
+    const row = container.querySelector(".live")!;
+    const priorLabel = row.getAttribute("aria-label");
+    act(() => setReconnecting(true));
+    act(() => vi.advanceTimersByTime(LIVE_MIN_DWELL_MS - 1));
+    expect(row.getAttribute("aria-label")).toBe(priorLabel);
+    act(() => setReconnecting(false));
+    act(() => vi.advanceTimersByTime(100));
+    expect(row.getAttribute("aria-label")).toBe(priorLabel);
+    act(() => setReconnecting(true));
+    act(() => vi.advanceTimersByTime(LIVE_MIN_DWELL_MS));
+    expect(container.querySelector(".live")).toBe(row);
+    expect(row.getAttribute("aria-label")).toBe(translate(testI18n, "conn.reconnecting"));
+    expect(row.querySelector(".el")).toBeNull();
+    act(() => setReconnecting(false));
+    expect(row.getAttribute("aria-label")).toBe(priorLabel);
+    expect(container.querySelector(".live")).toBe(row);
+  });
 
   it("toggles UserBubble data-acts='open' on tap/click for touch accessibility while ignoring inner action buttons", () => {
     const turns = [makeTurn({ id: "t-1" })];
@@ -1053,6 +1091,100 @@ describe("Pillar 4 — Smooth streaming pacer & InlineImage / ImageLightbox", ()
     expect(lqipEl?.style.backgroundImage).toContain(lqip);
     const frame2 = c2.querySelector<HTMLElement>(".inline-img-frame");
     expect(frame2?.style.aspectRatio).toBe("1200 / 800");
+  });
+
+  it("rechecks the resource owner's link and manual data saver before warming each neighbor", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const host = createHostStore(client);
+    const ui = createUiStore(null);
+    let constrained = true;
+    host.isLocalResource = () => false;
+    host.routeKindForResource = (id) => (id === "other" ? "relay" : "tailscale");
+    client.getLinkQuality = () => ({
+      grade: constrained ? "poor" : "good",
+      constrained,
+      srttMs: 170,
+      jitterMs: 30,
+      lossRate: 0,
+      lastSyncedAt: null,
+    });
+    const load = vi.fn(async () => new Blob(["original"]));
+    const { signal } = new AbortController();
+    const warm = adjacentImagePrefetch({ host, ui }, "current", load);
+    try {
+      await warm(signal);
+      expect(load).not.toHaveBeenCalled();
+      constrained = false;
+      await warm(signal);
+      expect(load).toHaveBeenCalledTimes(1);
+      await adjacentImagePrefetch({ host, ui }, "other", load)(signal);
+      ui.getState().set((s) => ({ prefs: { ...s.prefs, lowBandwidthMode: "on" } }));
+      await warm(signal);
+      expect(load).toHaveBeenCalledTimes(1);
+    } finally {
+      host.dispose?.();
+      client.dispose();
+    }
+  });
+
+  it("reserves Relay reads for the selected gallery image and rechecks the route on navigation", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const originals: string[] = [];
+    const image = new Blob(["image"], { type: "image/png" });
+    let route: "lan" | "relay" = "relay";
+    client.readAttachment = async (id, opts) => {
+      if (opts?.variant === "full") originals.push(id);
+      return image;
+    };
+    client.readFilePreview = async (_ws, path, _signal, _previous, opts) => {
+      originals.push(`${path}:${opts?.allowLarge === true ? "explicit" : "preview"}`);
+      return image;
+    };
+    client.readFileThumbnail = async () => image;
+    const attachment = (id: string): AttachmentRef => ({
+      id,
+      name: id,
+      kind: "image",
+      size: 1024,
+      mime: "image/png",
+      sha256: "a".repeat(64),
+    });
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined);
+    try {
+      const { container } = render(
+        <Harness
+          client={client}
+          onReady={({ store }) => {
+            store.routeKindForResource = () => route;
+            store.isLocalResource = () => false;
+          }}
+        >
+          <ImageGallery
+            sources={[
+              { kind: "attachment", ref: attachment("focus.png") },
+              { kind: "workspace", workspaceId: "w", path: "next.png" },
+              { kind: "workspace", workspaceId: "w", path: "later.png" },
+              { kind: "attachment", ref: attachment("previous.png") },
+            ]}
+          />
+        </Harness>,
+      );
+      fireEvent.click(container.querySelector<HTMLButtonElement>(".inline-img-tile")!);
+      await waitFor(() => expect(originals).toContain("focus.png"));
+      expect(originals).toEqual(["focus.png"]);
+      route = "lan";
+      fireEvent.keyDown(window, { key: "ArrowRight" });
+      await waitFor(() => expect(originals).toContain("later.png:preview"));
+      expect(originals).toContain("next.png:explicit");
+      route = "relay";
+      fireEvent.keyDown(window, { key: "ArrowRight" });
+      await waitFor(() => expect(document.querySelector(".img-lb-count")?.textContent).toContain("3 / 4"));
+      expect(originals).not.toContain("previous.png");
+      fireEvent.keyDown(window, { key: "ArrowRight" });
+      await waitFor(() => expect(originals).toContain("previous.png"));
+    } finally {
+      client.dispose();
+    }
   });
 
   it("ImageLightbox surfaces loadFull errors with Retry pill and prefetches adjacent slides", async () => {

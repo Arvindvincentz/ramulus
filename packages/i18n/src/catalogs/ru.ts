@@ -10145,7 +10145,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "orch.inline.approve": "Одобрить",
   "orch.inline.deny": "Отклонить",
   "orch.inline.answer": "Ответить",
-  "orch.inline.workerNeedsAttention": "Требуют внимания: {count}",
+  "orch.inline.workerNeedsAttention":
+    "{count, plural, one {# подзадача требует внимания} few {# подзадачи требуют внимания} many {# подзадач требуют внимания} other {# подзадачи требуют внимания}}",
   "orch.inline.transfers": "Передачи и ответвления",
   "orch.inline.transferredFrom": "Передано из {title}",
   "palette.wt.transfer": "Перенести диалог в Worktree…",

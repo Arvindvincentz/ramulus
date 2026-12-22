@@ -10304,7 +10304,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "orch.inline.approve": "Aprovar",
   "orch.inline.deny": "Negar",
   "orch.inline.answer": "Responder",
-  "orch.inline.workerNeedsAttention": "{count} worker precisa de atenção",
+  "orch.inline.workerNeedsAttention":
+    "{count, plural, one {# worker precisa de atenção} other {# workers precisam de atenção}}",
   "orch.inline.transfers": "Transferências e forks",
   "orch.inline.transferredFrom": "Transferido de {title}",
   "palette.wt.transfer": "Transferir conversa para Worktree…",

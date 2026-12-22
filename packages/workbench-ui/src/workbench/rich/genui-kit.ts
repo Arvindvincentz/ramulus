@@ -1670,6 +1670,12 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 .rm-media-stage > video{
   display:block;width:100%;max-height:var(--rm-media-max-height,480px);background:#111214;object-fit:contain;cursor:pointer;outline:none;
 }
+.rm-media-stage.is-direct:not(:is(:fullscreen, :-webkit-full-screen)){
+  display:grid;grid-template-columns:minmax(0,1fr);
+}
+.rm-media-stage.is-direct > video{grid-area:1/1;}
+.rm-media-stage.is-direct > .is-error{grid-area:1/1;place-self:center;z-index:1;}
+.rm-media-stage.is-direct > video[data-rm-media-state="loading"]{aspect-ratio:16/9;pointer-events:none;}
 .rm-media-card .rm-media-stage{border:0;background:transparent;overflow:visible;}
 .rm-media-card .rm-media-stage.is-empty .rm-row{justify-content:center;flex-wrap:wrap;}
 .rm-media-card .rm-media-stage > video{
@@ -1694,7 +1700,28 @@ img[data-rm-img][data-rm-img-state="error"]{display:none;}
 }
 .rm-media-card .rm-media-stage.is-empty::before{
   content:"";grid-area:1/1;width:100%;
-  background:#111214;border-radius:var(--radius-control);
+  background:var(--rm-block-fill);border-radius:var(--radius-control);
+}
+.rm-media-card .rm-media-stage.is-empty > video{pointer-events:none;}
+.rm-media-stage:is(.is-empty,.is-cover) > video[poster]{background:var(--inset);}
+.rm-media-stage.is-empty:not(.is-awaiting-frame) > .rm-video-wait{
+  grid-area:2/1;align-self:end;gap:6px;background:transparent;color:var(--secondary);
+}
+.rm-media-stage:not(.is-awaiting-frame) .rm-video-placeholder{display:none;}
+.rm-media-stage.is-awaiting-frame > video{
+  background:radial-gradient(ellipse at 50% 38%,color-mix(in oklab,var(--brand-accent) 9%,var(--surface)),var(--inset));
+}
+.rm-media-stage.is-awaiting-frame .rm-video-wait{
+  flex-direction:column;gap:12px;color:var(--secondary);background:transparent;
+}
+.rm-media-stage.is-awaiting-frame .rm-video-wait::before{display:none;}
+.rm-video-wait .rm-video-placeholder{
+  display:grid;place-items:center;width:52px;aspect-ratio:1;border-radius:var(--radius-round);
+  color:var(--brand-accent);background:var(--stage-card);border:1px solid var(--hairline);
+  box-shadow:var(--elevation-raised);padding-left:2px;
+}
+@media(prefers-reduced-motion:no-preference){
+  .rm-video-placeholder .rm-ic{animation:rmPulse var(--motion-activity) var(--ease-standard) infinite;}
 }
 .rm-media-card .rm-media-stage.is-empty::after{
   content:"";grid-area:2/1;width:calc(100% - 20px);align-self:start;margin-top:calc(var(--rm-seek-height)/2);
@@ -4132,7 +4159,8 @@ function buildGenuiBridgeScript(
 
   function formatMediaClock(sec) {
     if (!isFinite(sec) || sec < 0) return "0:00";
-    var total = Math.floor(sec);
+    // A final MediaSource timestamp can be microseconds short of a whole second.
+    var total = Math.floor(Math.round(sec * 1000) / 1000);
     var h = Math.floor(total / 3600);
     var m = Math.floor((total % 3600) / 60);
     var s = total % 60;
@@ -4191,7 +4219,6 @@ function buildGenuiBridgeScript(
       media.src = original.url;
     }
     if (!res.parts) { useOriginal(res); return; }
-    var player = ++playbackSequence;
     var recovering = false;
     function recover() {
       if (recovering || !media.isConnected) return;
@@ -4221,12 +4248,57 @@ function buildGenuiBridgeScript(
     var url = URL.createObjectURL(source);
     var stop = attachVideoParts(media, source, res.parts.mime, {
       duration: res.parts.duration, partSeconds: res.parts.partSeconds,
-      readPart: function(index) {
-        return rpcCall("mediaPart", { path: rawPath, player: player, index: index }).then(function(reply) { return reply.buffer; });
+      readPart: function(index, signal) {
+        // The playback window reads ahead concurrently. Give each read its own
+        // slot so prefetching the next part never supersedes the current one.
+        var slot = ++playbackSequence;
+        function cancel() {
+          rpcCall("cancelMediaPart", { path: rawPath, player: slot }).catch(function() {});
+        }
+        signal.addEventListener("abort", cancel, { once: true });
+        return rpcCall("mediaPart", { path: rawPath, player: slot, index: index })
+          .then(function(reply) { return reply.buffer; })
+          .finally(function() { signal.removeEventListener("abort", cancel); });
       },
     }, recover);
     source.addEventListener("sourceclose", function() { stop(); URL.revokeObjectURL(url); }, { once: true });
     media.src = url;
+  }
+
+  // Fetch the cover independently of the clip. A broken image (including a
+  // successful request with invalid bytes) must still allow a first frame.
+  function prepareVideoPoster(video, path) {
+    if (!path || video.poster) return;
+    loadImageViaHost(path, { maxEdge: 960 }).then(function(poster) {
+      if (!video.isConnected) return;
+      var image = new Image();
+      image.onload = function() {
+        if (!video.isConnected || !video.paused || video.currentTime || video.readyState >= 2) return;
+        video.poster = poster.url;
+        var stage = video.closest(".rm-media-stage.is-awaiting-frame");
+        if (stage) {
+          stage.classList.remove("is-awaiting-frame");
+          var wait = stage.querySelector(".rm-video-wait");
+          if (wait && !stage.classList.contains("is-empty")) {
+            wait.hidden = true;
+            stage.setAttribute("aria-busy", "false");
+          }
+        }
+      };
+      image.src = poster.url;
+    }).catch(function() { /* Optional cover. Preload the first frame instead. */ });
+  }
+
+  function showVideoPlaceholder(stage, wait) {
+    stage.classList.add("is-awaiting-frame");
+    wait.hidden = false;
+    wait.setAttribute("role", "status");
+    wait.textContent = lbl("loadingMedia", "Loading media…");
+    var mark = document.createElement("span");
+    mark.className = "rm-video-placeholder";
+    mark.setAttribute("aria-hidden", "true");
+    mark.innerHTML = renderIconSvg("play", { size: 22 });
+    wait.prepend(mark);
   }
 
   // A video without an explicit data-poster should still open on a real frame. The
@@ -4458,15 +4530,20 @@ function buildGenuiBridgeScript(
       if (label && wait.textContent !== label) wait.textContent = label;
       stage.setAttribute("aria-busy", label ? "true" : "false");
     }
-    function ready() { setPending(""); }
-    setPending(video.readyState < 1 && !video.poster ? lbl("loadingMedia", "Loading media…") : "");
+    function ready() {
+      stage.classList.remove("is-awaiting-frame");
+      setPending("");
+    }
+    if (video.readyState < 2 && !video.poster) {
+      if (!opts.loadingStatus) showVideoPlaceholder(stage, wait);
+      stage.setAttribute("aria-busy", "true");
+    } else ready();
     video.addEventListener("waiting", function() {
-      if (!video.paused && !scrubber.isScrubbing()) setPending(lbl("buffering", "Buffering…"));
+      if (!video.paused && !stage.classList.contains("is-awaiting-frame") && !scrubber.isScrubbing()) setPending(lbl("buffering", "Buffering…"));
     });
-    video.addEventListener("loadedmetadata", function() { if (video.paused) ready(); });
     video.addEventListener("canplay", ready);
     video.addEventListener("playing", ready);
-    video.addEventListener("pause", ready);
+    video.addEventListener("pause", function() { if (!stage.classList.contains("is-awaiting-frame")) ready(); });
     video.addEventListener("ended", ready);
     var scrubber = mountRamulusScrubber({ media: video, isAudio: false });
     var playBtn = document.createElement("button");
@@ -4567,7 +4644,7 @@ function buildGenuiBridgeScript(
       if (durSpan.textContent !== durationText) {
         durSpan.textContent = durationText;
         clock.dataset.duration = durationText;
-        clock.classList.toggle("has-hours", video.duration >= 3600);
+        clock.classList.toggle("has-hours", durationText.split(":").length === 3);
       }
       if (!scrubber.isScrubbing()) scrubber.sync();
     }
@@ -4711,7 +4788,8 @@ function buildGenuiBridgeScript(
 
     video.addEventListener("loadedmetadata", function() { probeAudio(); syncTime(); scheduleMeasure(); });
     video.addEventListener("loadeddata", function() {
-      if (!posterPath) captureVideoPoster(video);
+      if (!video.poster && video.paused && !video.currentTime) captureVideoPoster(video);
+      ready();
       probeAudio();
       syncTime();
     });
@@ -4866,17 +4944,45 @@ function buildGenuiBridgeScript(
           var directCaption = String(el.getAttribute("data-caption") || el.getAttribute("data-note") || "").trim();
           var directPoster = String(el.getAttribute("data-poster") || "").trim();
           var keepNative = el.getAttribute("data-native-controls") === "true";
+          var wrapStage, directWait;
           el.setAttribute("data-rm-media-state", "loading");
-          loadMediaViaHost(rawPath, { segmented: !isAudio }).then(function(res) {
+          if (!isAudio && !keepNative && el.parentNode) {
+            wrapStage = document.createElement("div");
+            wrapStage.className = "rm-media-stage is-direct";
+            el.parentNode.insertBefore(wrapStage, el);
+            wrapStage.appendChild(el);
+            if (!el.poster) {
+              directWait = document.createElement("span");
+              directWait.className = "rm-video-wait";
+              wrapStage.setAttribute("aria-busy", "true");
+              showVideoPlaceholder(wrapStage, directWait);
+              wrapStage.appendChild(directWait);
+            }
+          }
+          if (!isAudio) prepareVideoPoster(el, directPoster);
+          function directError() {
+            if (!el.isConnected) return;
+            el.setAttribute("data-rm-media-state", "error");
+            if (!wrapStage) return;
+            wrapStage.classList.remove("is-awaiting-frame");
+            wrapStage.setAttribute("aria-busy", "false");
+            var status = wrapStage.querySelector(".rm-video-wait") || document.createElement("div");
+            status.className = "rm-media-status is-error";
+            status.hidden = false;
+            status.setAttribute("role", "status");
+            status.textContent = lbl("mediaUnavailable", "Media preview unavailable");
+            wrapStage.appendChild(status);
+          }
+          Promise.resolve().then(function() {
+            return loadMediaViaHost(rawPath, { segmented: !isAudio });
+          }).then(function(res) {
             if (!el.isConnected) return;
             el.setAttribute("data-rm-media-state", "ready");
-            attachVideoSource(el, rawPath, res, function() { el.setAttribute("data-rm-media-state", "error"); });
-            if (!isAudio && !keepNative && el.parentNode) {
-              var wrapStage = document.createElement("div");
-              wrapStage.className = "rm-media-stage";
-              el.parentNode.insertBefore(wrapStage, el);
-              wrapStage.appendChild(el);
+            if (wrapStage && !el.poster) el.preload = "auto";
+            attachVideoSource(el, rawPath, res, directError);
+            if (wrapStage) {
               mountRamulusVideoPlayer(wrapStage, el, {
+                loadingStatus: directWait,
                 rawPath: rawPath,
                 title: mediaTitle,
                 caption: directCaption,
@@ -4885,10 +4991,7 @@ function buildGenuiBridgeScript(
               });
             }
             scheduleMeasure();
-          }).catch(function() {
-            if (!el.isConnected) return;
-            el.setAttribute("data-rm-media-state", "error");
-          });
+          }).catch(directError);
           return;
         }
 
@@ -4903,10 +5006,6 @@ function buildGenuiBridgeScript(
 
         var stage = document.createElement("div");
         if (!isAudio) stage.className = "rm-media-stage is-empty";
-        var statusEl = document.createElement("div");
-        statusEl.className = "rm-media-status";
-        statusEl.textContent = lbl("loadingMedia", "Loading media…");
-        stage.appendChild(statusEl);
         el.appendChild(stage);
 
         var bar = document.createElement("div");
@@ -4998,26 +5097,26 @@ function buildGenuiBridgeScript(
           stEl.className = isAudio ? "rm-media-status" : "rm-media-status rm-video-wait";
           stage.setAttribute("aria-busy", "true");
           stEl.setAttribute("role", "status");
-          stEl.textContent = lbl("loadingMedia", "Loading media…");
+          var media = document.createElement(isAudio ? "audio" : "video");
+          if (isAudio) stEl.textContent = lbl("loadingMedia", "Loading media…");
+          else {
+            media.playsInline = true;
+            if (muted) media.muted = true;
+            showVideoPlaceholder(stage, stEl);
+            stage.appendChild(media);
+            prepareVideoPoster(media, posterPath);
+          }
           stage.appendChild(stEl);
           scheduleMeasure();
-          loadMediaViaHost(rawPath, { allowLarge: allowLarge, force: force, segmented: !isAudio }).then(function(res) {
-            if (!el.isConnected) return;
-            var media = document.createElement(isAudio ? "audio" : "video");
-            media.preload = isAudio || posterPath ? "metadata" : "auto";
+          // Let the queued thumbnail RPC start first, without waiting for it.
+          Promise.resolve().then(function() {
+            return loadMediaViaHost(rawPath, { allowLarge: allowLarge, force: force, segmented: !isAudio });
+          }).then(function(res) {
+            if (!stEl.isConnected) return;
+            // A slow or unavailable poster must not stall the first frame.
+            media.preload = isAudio || media.poster ? "metadata" : "auto";
             media.playbackRate = activeRate;
             if (loop) media.loop = true;
-            if (!isAudio) {
-              media.playsInline = true;
-              if (muted) media.muted = true;
-              if (posterPath) {
-                // Never block playback on an optional poster or let a late
-                // poster replace a frame the user is already watching.
-                loadImageViaHost(posterPath, { maxEdge: 960 }).then(function(poster) {
-                  if (mediaElRef === media && media.readyState < 2 && media.paused && !media.currentTime) media.poster = poster.url;
-                }).catch(function() {});
-              }
-            }
             if (isAudio) stage.innerHTML = "";
             mediaElRef = media;
             attachVideoSource(media, rawPath, res, function(err) {
@@ -5031,7 +5130,6 @@ function buildGenuiBridgeScript(
                 caption: caption,
               });
             } else {
-              stage.appendChild(media);
               mountRamulusVideoPlayer(stage, media, {
                 loadingStatus: stEl,
                 rateButton: rateBtn,
@@ -5053,7 +5151,7 @@ function buildGenuiBridgeScript(
             stage.removeAttribute("tabindex");
             mediaElRef = null;
             stage.innerHTML = "";
-            stage.classList.remove("is-cover");
+            stage.classList.remove("is-cover", "is-awaiting-frame");
             if (!isAudio) stage.classList.add("is-empty");
             var fb = document.createElement("div");
             stage.setAttribute("aria-busy", "false");
@@ -6554,7 +6652,23 @@ function buildGenuiBridgeScript(
 })(window);`;
 }
 
+// Only the message surface needs thumbnail bounds. Keep fullscreen, exports,
+// and images with author-specified dimensions at their original scale.
+const GENUI_INLINE_IMAGE_CSS = `
+:where(body, #__rm_stream_root__, .rm-card) > img[data-rm-img]:where(:not([width],[height],[style])){
+  max-width:min(100%,360px);max-height:260px;object-fit:contain;
+}
+.rm-sc-stage{max-height:320px;}
+.rm-cmp-stage{max-height:300px;}
+@media(max-width:480px){
+  :where(body, #__rm_stream_root__, .rm-card) > img[data-rm-img]:where(:not([width],[height],[style])){
+    max-width:min(100%,260px);max-height:196px;
+  }
+}
+`;
+
 export interface BuildGenuiDocOptions {
+  inline?: boolean;
   nonce: string;
   snapshot: RamulusVisualSnapshot;
   initialState?: Record<string, string> | undefined;
@@ -6596,7 +6710,7 @@ export function buildGenuiSrcDoc(html: string, opts: BuildGenuiDocOptions): stri
     `<meta charset="utf-8">`,
     `<meta name="viewport" content="width=device-width,initial-scale=1">`,
     `<meta http-equiv="Content-Security-Policy" content="${GENUI_OFFLINE_CSP}">`,
-    `<style>${tokenCss}\n${GENUI_NATIVE_KIT_CSS}</style>`,
+    `<style>${tokenCss}\n${GENUI_NATIVE_KIT_CSS}${opts.inline ? GENUI_INLINE_IMAGE_CSS : ""}</style>`,
     `<script>${escapeInlineScript(bridgeScript)}</script>`,
     injectedLibs,
     preparedHtml,
@@ -6639,7 +6753,7 @@ export function buildGenuiStreamingShellDoc(opts: BuildGenuiDocOptions): string 
     `<meta charset="utf-8">`,
     `<meta name="viewport" content="width=device-width,initial-scale=1">`,
     `<meta http-equiv="Content-Security-Policy" content="${strictStreamCsp}">`,
-    `<style>${tokenCss}\n${GENUI_NATIVE_KIT_CSS}</style>`,
+    `<style>${tokenCss}\n${GENUI_NATIVE_KIT_CSS}${opts.inline ? GENUI_INLINE_IMAGE_CSS : ""}</style>`,
     `<script nonce="${scriptNonce}">${escapeInlineScript(bridgeScript)}</script>`,
     `</head>`,
     `<body><div id="__rm_stream_root__"></div></body>`,
