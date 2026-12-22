@@ -27,6 +27,10 @@ Use `ramulus worktree link <workspaceId> --agent <agentId>` to associate a sessi
 
 Use `ramulus commands agent --json` to check available views. In a bound session, `ramulus agent delegate "Review the changes" --permission-mode read-only --wait` inherits the workspace and parent. Pass `--executor` when there is no parent. If a Suite requires a role, include `--profile`. Inline waiting requires a version that advertises it. For scripts, `--output-version 1` overrides a process-wide summary preference. Use `-q` for IDs on supported lists. Check the scope before using those IDs in a pipeline.
 
+For same-Host launches, omit `--permission-mode` on `agent create` or `agent delegate`, or omit both `permissionMode` and `permission` on an `assignment apply` node, to use the target workspace’s saved defaults. The Cautious, Smooth daily and Full autopilot presets start at `ask`, `auto` and `full` respectively. Explicit `auto` remains a choice. Caller limits, read-only roles, Host policy and native support still apply. An outstanding Full access confirmation reduces an implicit request to `ask` or a supported lower mode. Cross-Host delegation retains its capped `auto` fallback.
+
+Older CLIs that send `auto` explicitly keep that behavior. Older Hosts can reject an omitted creation mode or default delegated and batch work to `auto`. Specify a supported mode for mixed versions. The CLI does not retry a rejection with a different mode.
+
 Unknown options now fail with exit code 2. Use `library target --global` to request a global change outside a bound workspace. Give `agent reports` one ID per invocation or use a coordination filter. Read `skills get <name>` for the entry alone, `--ref <file.md>` for a specific reference or `--full` for the complete guide.
 
 `ramulus context` and `ramulus agent context` show the current delegation depth. Use `ramulus graph tree --full` for the full tree. Its `--depth` option limits only the layers shown in that query.

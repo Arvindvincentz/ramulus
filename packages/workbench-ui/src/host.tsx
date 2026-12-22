@@ -210,36 +210,28 @@ export function useConversationItem(
   return useConversationSnapshot(store, agentId, select, useTabHidden());
 }
 
-function selectStreamingItem<T extends Item | undefined>(
-  conversation: ConversationState | undefined,
-  item: T,
-  active: boolean,
-): T {
-  if (!item || !active) return item;
-  const findLive = () => {
-    const live = conversation?.items.findLast((candidate) => candidate.id === item.id);
-    return live?.kind === item.kind ? (live as T) : item;
-  };
-  const hint = conversationChangeHint(conversation);
-  if (hint?.itemIds && !hint.itemIds.includes(item.id)) return item;
-  if (hint?.itemId) {
-    if (hint.itemId !== item.id) return item;
-    if (hint.itemIndex !== undefined && hint.itemIndex >= 0) {
-      const indexed = conversation?.items[hint.itemIndex];
-      if (indexed?.id === item.id && indexed.kind === item.kind) return indexed as T;
-      // An upsert can reorder the item after the Store records its pre-update index.
-      return findLive();
-    }
-    return findLive();
-  }
-  return findLive();
-}
-
 /** Subscribe a live row to its own text or output without invalidating the thread layout. */
 export function useStreamingItem<T extends Item | undefined>(item: T, active: boolean): T {
   const store = useContext(HostContext);
+  const position = useRef(-1);
   const select = useCallback(
-    (conversation: ConversationState | undefined) => selectStreamingItem(conversation, item, active),
+    (conversation: ConversationState | undefined): T => {
+      if (!active || !item || !conversation) return item;
+      // The layout item can predate many deltas, and the last change hint
+      // can belong to a sibling. Read this row from the current snapshot.
+      // Only cache its position, validating it after prepends and reorders.
+      const { items } = conversation;
+      if (items[position.current]?.id !== item.id) {
+        const hint = conversationChangeHint(conversation);
+        const index = hint?.itemId === item.id ? hint.itemIndex : undefined;
+        position.current =
+          index !== undefined && items[index]?.id === item.id
+            ? index
+            : items.findLastIndex((candidate) => candidate.id === item.id);
+      }
+      const live = items[position.current];
+      return live?.kind === item.kind ? (live as T) : item;
+    },
     [active, item],
   );
   return useConversationSnapshot(store, active ? item?.agentId : undefined, select, useStreamHidden(active && !!item));

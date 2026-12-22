@@ -32,6 +32,7 @@ import {
   handoffMobileCreate,
   isTabletTurn,
   layoutTopologySignature,
+  mergedPaneRect,
   type PaneRectSnap,
   SIDEBAR_DOCK_EXIT_MS,
 } from "./stage-motion.ts";
@@ -135,7 +136,7 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
     expect(layoutTopologySignature(split50)).not.toBe(layoutTopologySignature(a));
   });
 
-  it("animates split open, split close (with transient non-.pane exit ghost), split swap, and tab strip FLIP", () => {
+  it("animates split open, unobscured split collapse, split swap, and tab strip FLIP", () => {
     const animatedCalls: Array<{ el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions }> = [];
     const origAnimate = Element.prototype.animate;
     const origMatchMedia = window.matchMedia;
@@ -171,6 +172,8 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       const p1 = document.createElement("section");
       p1.className = "pane";
       p1.dataset.pane = "p1";
+      const body = p1.appendChild(document.createElement("div"));
+      body.className = "pane-body";
       const p2 = document.createElement("section");
       p2.className = "pane";
       p2.dataset.pane = "p2";
@@ -190,28 +193,28 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       expect(animatedCalls.some((c) => c.el === p2)).toBe(true);
       expect(animatedCalls.some((c) => c.el === divider)).toBe(true);
 
-      // 2. Split close: p2 unmounted synchronously; transient .pane-exit-ghost is NOT .pane and cleans up on finish.
+      // 2. No exit surface over the expanded page, even when interrupted by a new split.
       animatedCalls.length = 0;
       p2.remove();
       divider.remove();
+      expect(mergedPaneRect(nextOpen, "p1")).toEqual(prevOpen);
       animateStageLayoutChange(grp, nextOpen, prevOpen);
-      expect(grp.querySelectorAll(".pane")).toHaveLength(1);
-      const ghost = grp.querySelector<HTMLElement>(".pane-exit-ghost");
-      expect(ghost).toBeTruthy();
-      expect(ghost?.classList.contains("pane")).toBe(false);
-      // Finish the ghost animation -> removes ghost from DOM.
-      for (const a of createdAnims) a.onfinish?.({} as AnimationPlaybackEvent);
-      expect(grp.querySelector(".pane-exit-ghost")).toBeNull();
+      expect(grp.childElementCount).toBe(1);
+      expect(animatedCalls.map((call) => call.el)).toEqual([body]);
+      expect(animatedCalls[0]?.frames[0]?.transform).toContain("-16px");
+      const settle = createdAnims.at(-1)!;
+      animateStageLayoutChange(grp, prevOpen, nextOpen);
+      expect(settle.cancel).toHaveBeenCalled();
 
-      // Glass keeps the surviving text in place instead of covering it with an exit veil.
+      // Glass keeps the pane border stationary during the same content settle.
       for (const attr of ["data-backdrop-active", "data-native-translucency"]) {
         document.documentElement.setAttribute(attr, "true");
         try {
           animatedCalls.length = 0;
           animateStageLayoutChange(grp, nextOpen, prevOpen);
           expect(grp.querySelector(".pane-exit-ghost")).toBeNull();
-          expect(animatedCalls.map((call) => call.el)).toEqual([p1]);
-          expect(animatedCalls[0]?.frames.every((frame) => !frame.transform)).toBe(true);
+          expect(animatedCalls.map((call) => call.el)).toEqual([body]);
+          expect(animatedCalls[0]?.frames.every((frame) => Number(frame.opacity) > 0.9)).toBe(true);
           const split = document.createElement("div");
           split.append(divider, p2);
           animateDividerReset(split, 0.68, 0.5);

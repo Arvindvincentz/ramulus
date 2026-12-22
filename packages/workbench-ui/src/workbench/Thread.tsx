@@ -5,6 +5,7 @@
 import {
   type Agent,
   type AttachmentRef,
+  automaticApprovalOption,
   type ContextCarryPreset,
   classifyApprovalRisk,
   type FileDiff,
@@ -14,7 +15,7 @@ import {
   type Turn,
   type TurnCheckpoint,
 } from "@ramulus/core";
-import { formatList, formatNumber, joinLocalizedClauses, type MessageKey } from "@ramulus/i18n/runtime";
+import { formatList, formatNumber, joinLocalizedClauses } from "@ramulus/i18n/runtime";
 import { elementScroll, observeElementOffset, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import {
   createContext,
@@ -47,6 +48,7 @@ import {
   workbenchPerfStart,
 } from "../perf-instrumentation.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
+import { markThreadScrollWrite } from "../shell/dock-thread.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { useUi } from "../state/ui-store.ts";
@@ -73,7 +75,12 @@ import { InlineDiff } from "./InlineDiff.tsx";
 import { agentKey } from "./keys.ts";
 import { LazyComposerEditor as ComposerEditor, type ComposerEditorHandle } from "./LazyComposerEditor.tsx";
 import { formatCompactDuration, formatHumanDuration, formatWorkCounts, verbKey } from "./labels.ts";
-import { approvalGuidanceKey, localizePermissionOption } from "./model/approval-guidance.ts";
+import {
+  approvalGuidanceKey,
+  approvalReason,
+  approvalSummary,
+  localizePermissionOption,
+} from "./model/approval-guidance.ts";
 import { isCodemodeToolCall } from "./model/codemode.ts";
 import {
   buildEntries,
@@ -152,7 +159,12 @@ import type { WorkspacePathCandidate } from "./rich/workspace-href.ts";
 import { ThreadIcon, type ThreadIconKind } from "./ThreadIcons.tsx";
 import { useNow, useStreamHidden } from "./use-now.ts";
 import { LIVE_MIN_DWELL_MS, useSettledActivity } from "./use-settled-activity.ts";
-import { type ThreadReadingAnchor, threadScrollScale } from "./use-thread-scroll.ts";
+import {
+  followReplyLines,
+  rememberVirtualCorrection,
+  type ThreadReadingAnchor,
+  threadScrollScale,
+} from "./use-thread-scroll.ts";
 import {
   primeVoiceConfig,
   speakEntryMarkdown,
@@ -183,7 +195,7 @@ export interface ThreadActions {
   openDiff: (path: string, workspaceId?: string) => void;
   workspaces?: readonly WorkspacePathCandidate[] | null | undefined;
   answerPermission: (item: ItemOf<"permission_request">, optionId: string) => void;
-  /** Target higher mode for 1-click "Full access & continue" right on a pending approval card. */
+  /** Host-wide Full autopilot or a conversation-level Auto fallback. */
   upgradeApprovalTarget?: "full" | "auto" | null | undefined;
   upgradeAndApprovePermission?: ((item: ItemOf<"permission_request">, mode: "full" | "auto") => void) | undefined;
   canAnswer?: boolean;
@@ -264,6 +276,7 @@ export interface ThreadViewHandle {
 /** Per-entry dynamic metadata passed only to the specific entries that depend on it. */
 export interface ThreadMeta {
   nativeTasks?: ThreadTasks | undefined;
+  reconnecting?: boolean;
   unresolvedTurnId: string | null;
   checkingTurn: string | null;
   restorableTurnId: string | null;
@@ -1425,8 +1438,8 @@ function ToolJsonInput({ text }: { text: string }) {
   return <pre className="tool-in">{text}</pre>;
 }
 
-/** Keep brief steps on their status line. A settled step drops the preview in
- * the reply's layout pass, while explicit disclosure still animates normally. */
+/** Skip brief steps. Retain visible output only through the closing transition
+ * so the status line doesn't jump when a tool finishes. */
 function LiveStepPreview({
   startedAt,
   open,
@@ -1457,6 +1470,78 @@ function BackgroundStatus({ count, live }: { count: number; live: boolean }) {
     </span>
   );
 }
+
+// Keep file resolution and input formatting inside the disclosure. The
+// output changes independently, even while the same detail panel is open.
+const ToolLocations = memo(function ToolLocations({
+  locations,
+  actions,
+}: {
+  locations: ToolCallItem["locations"];
+  actions: ThreadActions;
+}) {
+  const seenLocs = new Map<string, number>();
+  return (
+    <div className="tool-locs">
+      {locations.map((loc) => {
+        const target = resolveToolPathTarget(loc.path, loc.external, actions.agent.workspaceId, actions.workspaces);
+        const display = target ? target.displayPath : loc.path;
+        const base = `${loc.path}:${loc.line ?? ""}:${loc.external ? "ext" : "ws"}`;
+        const count = (seenLocs.get(base) ?? 0) + 1;
+        seenLocs.set(base, count);
+        const locKey = count === 1 ? base : `${base}#${count}`;
+        return (
+          <button
+            key={locKey}
+            type="button"
+            className={`inline-material is-file${target?.crossWorkspace ? " is-cross-ws" : ""}`}
+            disabled={!target}
+            title={target?.crossWorkspace && target.workspaceLabel ? `${target.workspaceLabel} · ${display}` : loc.path}
+            onClick={() => {
+              if (!target) return;
+              if (target.crossWorkspace) {
+                actions.openFile(target.path, loc.line ?? undefined, { workspaceId: target.workspaceId });
+              } else {
+                actions.openFile(target.path, loc.line ?? undefined);
+              }
+            }}
+          >
+            <Icon name={target?.crossWorkspace && target.isSiblingWorktree ? "branch" : "file"} />
+            {target?.crossWorkspace && target.workspaceLabel ? (
+              <span className="wt-loc-chip">{target.workspaceLabel}</span>
+            ) : null}
+            <span className="mono">
+              {display}
+              {loc.line != null ? `:${loc.line}` : ""}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+});
+
+const ToolInput = memo(function ToolInput({
+  execute,
+  input,
+  title,
+}: Pick<ToolCallItem, "input" | "title"> & { execute: boolean }) {
+  if (!execute) {
+    const formatted = formatToolInput(input);
+    return formatted ? <ToolJsonInput text={formatted} /> : null;
+  }
+  const { command, cwd, extraJson } = extractExecuteInput({ input, title });
+  return (
+    <>
+      {command ? (
+        <pre className="tool-in">
+          {cwd ? `# ${cwd}\n` : ""}$ {command}
+        </pre>
+      ) : null}
+      {extraJson ? <ToolJsonInput text={extraJson} /> : null}
+    </>
+  );
+});
 
 type ToolRowProps = {
   backgroundCount?: number | undefined;
@@ -1527,10 +1612,6 @@ const ToolRowBody = memo(function ToolRowBody({
   const shownTail = tail.length > 0 ? tail : lastTailRef.current;
   const isCodemode = useMemo(() => isCodemodeToolCall(item), [item]);
   const argPreview = useMemo(() => (isCodemode ? null : toolInputPreview(item)), [isCodemode, item]);
-  const formattedInput = useMemo(
-    () => (open && !isCodemode ? formatToolInput(item.input) : null),
-    [isCodemode, item.input, open],
-  );
   const imageArtifactSources = useMemo<InlineImageSource[]>(() => {
     if (running || item.diffs.length || !item.locations.length) return [];
     const seen = new Set<string>();
@@ -1569,7 +1650,6 @@ const ToolRowBody = memo(function ToolRowBody({
     actions.loadItemDetail,
   );
   const isExec = item.toolKind === "execute";
-  const executeInput = useMemo(() => (open && isExec ? extractExecuteInput(item) : null), [isExec, item, open]);
   const verb = isExec ? "" : t(verbKey(item.toolKind));
   const displayTitle = isExec ? item.title : stripLeadingVerb(item.title, verb);
   const showVerb = !isExec && displayTitle.toLowerCase() !== verb.toLowerCase();
@@ -1749,7 +1829,7 @@ const ToolRowBody = memo(function ToolRowBody({
         )}
         {expandable ? <Icon name="chev" cls="chv xs" /> : null}
       </button>
-      {running && live && shownTail.length > 0 ? (
+      {shownTail.length > 0 ? (
         <LiveStepPreview startedAt={item.createdAt} open={tail.length > 0} className="tail-collapse">
           <div className="tool-tail" aria-live="off">
             {shownTail.map((l) => (
@@ -1766,58 +1846,8 @@ const ToolRowBody = memo(function ToolRowBody({
       {expandable ? (
         <Collapsible open={open} className="tool-out-collapse">
           <div className="tool-detail">
-            {item.locations.length > 0 ? (
-              <div className="tool-locs">
-                {(() => {
-                  const seenLocs = new Map<string, number>();
-                  return item.locations.map((loc) => {
-                    const target = resolveToolPathTarget(loc.path, loc.external, actions.agent.workspaceId, workspaces);
-                    const display = target ? target.displayPath : loc.path;
-                    const base = `${loc.path}:${loc.line ?? ""}:${loc.external ? "ext" : "ws"}`;
-                    const count = (seenLocs.get(base) ?? 0) + 1;
-                    seenLocs.set(base, count);
-                    const locKey = count === 1 ? base : `${base}#${count}`;
-                    return (
-                      <button
-                        key={locKey}
-                        type="button"
-                        className={`inline-material is-file${target?.crossWorkspace ? " is-cross-ws" : ""}`}
-                        disabled={!target}
-                        title={
-                          target?.crossWorkspace && target.workspaceLabel
-                            ? `${target.workspaceLabel} · ${display}`
-                            : loc.path
-                        }
-                        onClick={() => {
-                          if (!target) return;
-                          if (target.crossWorkspace) {
-                            actions.openFile(target.path, loc.line ?? undefined, { workspaceId: target.workspaceId });
-                          } else {
-                            actions.openFile(target.path, loc.line ?? undefined);
-                          }
-                        }}
-                      >
-                        <Icon name={target?.crossWorkspace && target.isSiblingWorktree ? "branch" : "file"} />
-                        {target?.crossWorkspace && target.workspaceLabel ? (
-                          <span className="wt-loc-chip">{target.workspaceLabel}</span>
-                        ) : null}
-                        <span className="mono">
-                          {display}
-                          {loc.line != null ? `:${loc.line}` : ""}
-                        </span>
-                      </button>
-                    );
-                  });
-                })()}
-              </div>
-            ) : null}
-            {executeInput?.command ? (
-              <pre className="tool-in">
-                {executeInput.cwd ? `# ${executeInput.cwd}\n` : ""}$ {executeInput.command}
-              </pre>
-            ) : null}
-            {executeInput?.extraJson ? <ToolJsonInput text={executeInput.extraJson} /> : null}
-            {formattedInput && !isExec ? <ToolJsonInput text={formattedInput} /> : null}
+            {item.locations.length > 0 ? <ToolLocations locations={item.locations} actions={actions} /> : null}
+            <ToolInput execute={isExec} input={item.input} title={item.title} />
             {renderedOutput ? <AnsiOutput text={renderedOutput} /> : null}
             {item.diffs.length > 0 && !running
               ? groupDiffsByPath(item.diffs).map((g) => {
@@ -2018,7 +2048,7 @@ const ThinkBody = memo(function ThinkBody({
           <Icon name="chev" cls="chv xs" />
         </span>
       </button>
-      {live && shownPeek.length > 0 ? (
+      {shownPeek.length > 0 ? (
         <LiveStepPreview startedAt={item.createdAt} open={livePeek.length > 0} className="peek-collapse">
           <div className="think-peek" aria-live="off">
             <div className="think-peek-lines">
@@ -2039,6 +2069,54 @@ const ThinkBody = memo(function ThinkBody({
     </div>
   );
 });
+
+// Collapsible owns the lifetime of the rows, including the exit transition.
+// Closed groups can render their summary without building each child element.
+function ProcessSteps({
+  steps,
+  actions,
+  meta,
+  seenSteps,
+}: {
+  steps: readonly ProcessStep[];
+  actions: ThreadActions;
+  meta: ThreadMeta;
+  seenSteps: ReadonlySet<string> | null;
+}) {
+  const tasks = meta.nativeTasks;
+  return (
+    <div className="act-body proc-body">
+      {steps.map((step) => {
+        const isFresh = seenSteps !== null && !seenSteps.has(step.id);
+        return step.k === "tool" ? (
+          <ToolRow
+            key={step.id}
+            backgroundCount={tasks?.byItem.get(step.id)}
+            connected={tasks?.live}
+            item={step.item}
+            actions={actions}
+            live={step.item.status === "running"}
+            fresh={isFresh}
+            findState={itemFindState(step.id, meta)}
+            autoExpandKey={itemAutoExpandKey(step.id, meta)}
+          />
+        ) : step.k === "plan" ? (
+          <Plan key={step.id} item={step.item} fresh={isFresh} findState={itemFindState(step.id, meta)} nested />
+        ) : (
+          <Think
+            key={step.id}
+            e={step}
+            actions={actions}
+            fresh={isFresh}
+            nested
+            findState={itemFindState(step.id, meta)}
+            autoExpandKey={itemAutoExpandKey(step.id, meta)}
+          />
+        );
+      })}
+    </div>
+  );
+}
 
 function ProcessGroup({
   e,
@@ -2086,21 +2164,24 @@ function ProcessGroup({
   // Track which step IDs existed on first sight so newly spawned steps glide in once,
   // then retire into `seenSteps` so virtualizer remounts never replay entrance animations.
   const seenStepsRef = useRef<Set<string> | null>(null);
-  if (seenStepsRef.current === null) {
-    seenStepsRef.current = new Set(e.steps.map((s) => s.id));
+  if (e.active && seenStepsRef.current === null) {
+    // When a single row becomes a group, keep that first row visible and
+    // let the second arrive like any later step. History mounts stay still.
+    const promoting = fresh && e.steps.length === 2;
+    seenStepsRef.current = new Set((promoting ? e.steps.slice(0, 1) : e.steps).map((s) => s.id));
   }
-  const seenSteps = seenStepsRef.current;
+  const seenSteps = e.active ? seenStepsRef.current : null;
   const hidden = useStreamHidden(e.active);
   const wasHidden = useRef(hidden);
   const catchingUp = hidden || wasHidden.current;
   const unseenStepIds = useMemo(
-    () => e.steps.filter((s) => !seenSteps.has(s.id)).map((s) => s.id),
+    () => (seenSteps ? e.steps.filter((s) => !seenSteps.has(s.id)).map((s) => s.id) : []),
     [e.steps, seenSteps],
   );
   const [, setSeenStepsEpoch] = useState(0);
   useEffect(() => {
     wasHidden.current = hidden;
-    if (unseenStepIds.length === 0) return;
+    if (!seenSteps || unseenStepIds.length === 0) return;
     if (catchingUp) {
       for (const id of unseenStepIds) seenSteps.add(id);
       return;
@@ -2153,33 +2234,6 @@ function ProcessGroup({
     secondaryDigest = "";
   }
 
-  const renderStep = (step: ProcessStep, isFresh: boolean) =>
-    step.k === "tool" ? (
-      <ToolRow
-        key={step.id}
-        backgroundCount={tasks?.byItem.get(step.id)}
-        connected={tasks?.live}
-        item={step.item}
-        actions={actions}
-        live={step.item.status === "running"}
-        fresh={isFresh}
-        findState={itemFindState(step.id, meta)}
-        autoExpandKey={itemAutoExpandKey(step.id, meta)}
-      />
-    ) : step.k === "plan" ? (
-      <Plan key={step.id} item={step.item} fresh={isFresh} findState={itemFindState(step.id, meta)} nested />
-    ) : (
-      <Think
-        key={step.id}
-        e={step}
-        actions={actions}
-        fresh={isFresh}
-        nested
-        findState={itemFindState(step.id, meta)}
-        autoExpandKey={itemAutoExpandKey(step.id, meta)}
-      />
-    );
-
   return (
     <div
       className="m tight turn-group"
@@ -2192,15 +2246,17 @@ function ProcessGroup({
       data-fresh={fresh ? "true" : undefined}
     >
       <button
-        ref={e.live ? trackMotionVisibility : undefined}
+        ref={e.active ? trackMotionVisibility : undefined}
         type="button"
-        className={`act-line work-head${e.live ? " is-live" : ""}`}
+        className={`act-line work-head${e.active ? " is-live" : ""}`}
         aria-expanded={open}
         onClick={toggle}
       >
         <span className="act-ico">
           {e.active ? (
-            <ThreadIcon kind={isPureReasoning ? "think" : "cluster"} live={e.live} />
+            // Keep the same orbit between calls. Individual rows still stop
+            // as soon as their tool completes, even during a long idle gap.
+            <ThreadIcon kind={isPureReasoning ? "think" : "cluster"} live />
           ) : isPureReasoning ? (
             <ThreadIcon kind="think" />
           ) : (
@@ -2208,7 +2264,7 @@ function ProcessGroup({
           )}
         </span>
         <span className="work-dur" title={primaryTitle}>
-          <ActivityLabel active={e.live && !open}>{primaryTitle}</ActivityLabel>
+          <ActivityLabel active={e.active && !open}>{primaryTitle}</ActivityLabel>
         </span>
         {secondaryDigest ? (
           <span className="work-digest ell" title={secondaryDigest}>
@@ -2228,9 +2284,7 @@ function ProcessGroup({
         }
         startingStyle
       >
-        <div className="act-body proc-body">
-          {e.steps.map((step) => renderStep(step, e.active && !catchingUp && !seenSteps.has(step.id)))}
-        </div>
+        <ProcessSteps steps={e.steps} actions={actions} meta={meta} seenSteps={catchingUp ? null : seenSteps} />
       </Collapsible>
     </div>
   );
@@ -2343,13 +2397,7 @@ function Approval({
     () => item.riskView ?? classifyApprovalRisk({ title: item.title, detail: item.detail }),
     [item.detail, item.riskView, item.title],
   );
-  const summaryText = useMemo(() => {
-    if (riskView.summaryKey) {
-      const translated = t(riskView.summaryKey as MessageKey, riskView.summaryParams);
-      if (translated && translated !== riskView.summaryKey) return translated;
-    }
-    return riskView.summaryFallback || t("approval.request", { title: item.title });
-  }, [item.title, riskView.summaryFallback, riskView.summaryKey, riskView.summaryParams, t]);
+  const summaryText = approvalSummary(riskView, item.title, t);
   const technicalDetail = riskView.technicalDetail ?? item.detail;
 
   if (item.status !== "pending") return null;
@@ -2419,18 +2467,20 @@ function Approval({
     }
   }
 
-  if (upgradeTarget && actions.upgradeAndApprovePermission && canAnswer) {
+  if (upgradeTarget && actions.upgradeAndApprovePermission && canAnswer && automaticApprovalOption(item.options)) {
     const upgradeId = `__upgrade_${upgradeTarget}`;
-    const upgradeLabel = t(upgradeTarget === "full" ? "approval.upgradeFull" : "approval.upgradeAuto");
-    const upgradeHint = t(upgradeTarget === "full" ? "approval.optHint.upgradeFull" : "approval.optHint.upgradeAuto");
+    const upgradeLabel = t(upgradeTarget === "full" ? "set.perm.preset.unrestricted" : "approval.upgradeAuto");
+    const upgradeHint = t(
+      upgradeTarget === "full" ? "set.perm.preset.unrestrictedDesc" : "approval.optHint.upgradeAuto",
+    );
     const upgradeIcon: IconName = upgradeTarget === "full" ? "unlock" : "checks";
     const runUpgrade = () => {
       if (busy) return;
       setPickedOptionId(upgradeId);
       actions.upgradeAndApprovePermission?.(item, upgradeTarget);
     };
-    // Guardrail: never expose 1-click "Full access & continue" right beside Approve on a high-risk operation.
-    if (isHighRisk) {
+    // Full autopilot always confirms the Host-wide scope.
+    if (isHighRisk && upgradeTarget !== "full") {
       overflowActions.push({
         label: upgradeLabel,
         sub: upgradeHint,
@@ -2443,6 +2493,7 @@ function Approval({
         id: upgradeId,
         label: upgradeLabel,
         hint: upgradeHint,
+        scopeLabel: upgradeTarget === "full" ? t("set.perm.projectScopeAll") : undefined,
         icon: upgradeIcon,
         variant: "default",
         busy: busy && pickedOptionId === upgradeId,
@@ -2483,6 +2534,7 @@ function Approval({
     <ApprovalRequestCard
       riskTier={riskView.riskTier}
       summary={summaryText}
+      reason={approvalReason(item.detail, riskView.command)}
       guide={t(approvalGuidanceKey(riskView.riskTier))}
       when={clock(t, item.createdAt)}
       command={riskView.command}
@@ -2700,20 +2752,24 @@ function CompactNote({
 }
 
 /** Rich single-line live execution strip: settled phase icon & label, active target, progress stats & 0s+ clock. */
-function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: ThreadActions | undefined }) {
+function Live({
+  e,
+  actions,
+  reconnecting = false,
+}: {
+  e: Extract<Entry, { k: "live" }>;
+  actions?: ThreadActions | undefined;
+  reconnecting?: boolean;
+}) {
   const t = useT();
   const a = useSettledActivity(e.activity);
+  const showReconnect = useDelayedPending(reconnecting, LIVE_MIN_DWELL_MS);
+  // A held phase may outlive its tool. Don't borrow the next phase's
+  // visibility flag and flash the old path again between calls.
+  const showDetail = a === e.activity && !e.detailVisibleAbove;
   const reasoning = useStreamingItem(e.reasoning, a.kind === "thinking");
-  const waiting = a.kind === "approval" || a.kind === "question";
+  const waiting = showReconnect || a.kind === "approval" || a.kind === "question";
   const replying = a.kind === "replying";
-  const { triggerProps: liveHoverProps } = useHoverCard({
-    key: `live-peek:${e.turn.id}`,
-    disabled: Boolean(!actions || e.optimistic || replying),
-    side: "auto",
-    size: "wide",
-    ariaLabel: t("live.working"),
-    render: (ctx) => (actions ? <LiveActivityHoverPeek entry={e} actions={actions} ctx={ctx} /> : null),
-  });
 
   let verbLabel: string;
   let phaseIcon: ThreadIconKind;
@@ -2724,10 +2780,12 @@ function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: Thre
       phaseIcon = "sending";
       verbLabel = t("live.sending");
       break;
+    case "working":
     case "thinking":
       phaseIcon = "think";
       verbLabel = t("live.thinking");
-      detailText = e.detailVisibleAbove ? null : reasoning ? textExcerpt(reasoning.text, true, 72) : a.preview;
+      if (a.kind === "thinking" && showDetail)
+        detailText = reasoning ? textExcerpt(reasoning.text, true, 72) : a.preview;
       break;
     case "replying":
       phaseIcon = "reply";
@@ -2736,7 +2794,7 @@ function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: Thre
     case "tool": {
       phaseIcon = a.toolKind;
       verbLabel = t(verbKey(a.toolKind));
-      if (!e.detailVisibleAbove) {
+      if (showDetail) {
         const stripped = stripLeadingVerb(a.title, verbLabel);
         detailText = stripped.toLowerCase() === verbLabel.toLowerCase() ? null : stripped;
         detailMono = true;
@@ -2762,14 +2820,23 @@ function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: Thre
             : t("live.retrying");
       detailText = a.message || null;
       break;
-    case "working":
-      phaseIcon = "work";
-      verbLabel = t("live.working");
-      break;
   }
 
+  if (showReconnect) {
+    phaseIcon = "waiting";
+    verbLabel = t("conn.reconnecting");
+    detailText = null;
+  }
   const ariaLabel = detailText ? `${verbLabel} · ${detailText}` : verbLabel;
-  const hasStats = !replying && e.stats.stepCount > 0;
+  const { triggerProps: liveHoverProps } = useHoverCard({
+    key: `live-peek:${e.turn.id}`,
+    disabled: Boolean(!actions || e.optimistic || replying || reconnecting),
+    side: "auto",
+    size: "wide",
+    ariaLabel: verbLabel,
+    render: (ctx) => (actions ? <LiveActivityHoverPeek entry={e} actions={actions} ctx={ctx} /> : null),
+  });
+  const hasStats = !replying && !showReconnect && e.stats.stepCount > 0;
   const hasDiff = e.stats.diffStats.add > 0 || e.stats.diffStats.del > 0;
 
   return (
@@ -2777,7 +2844,7 @@ function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: Thre
       ref={waiting ? undefined : trackMotionVisibility}
       className="live"
       data-s={waiting ? "waiting" : "running"}
-      data-kind={a.kind}
+      data-kind={showReconnect ? "reconnecting" : a.kind}
       data-optimistic={e.optimistic ? "true" : undefined}
       role="status"
       aria-label={ariaLabel}
@@ -2791,12 +2858,14 @@ function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: Thre
         <span className="live-mark">
           <span className="live-halo" aria-hidden="true" />
           <span className="live-ti-swap">
-            <ThreadIcon kind={phaseIcon} live cls="live-ti" />
+            <span key={phaseIcon} className="live-glyph">
+              <ThreadIcon kind={phaseIcon} live cls="live-ti" />
+            </span>
           </span>
         </span>
       )}
       <span className="live-activity">
-        <b>
+        <b key={phaseIcon}>
           <ActivityLabel active={!waiting && !replying && !e.optimistic}>{verbLabel}</ActivityLabel>
         </b>
         {detailText ? <span className={`live-detail${detailMono ? " mono" : ""}`}>{detailText}</span> : null}
@@ -2813,7 +2882,7 @@ function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: Thre
           ) : null}
         </span>
       ) : null}
-      {replying ? null : <Elapsed since={e.startedAt} cls="el" />}
+      {replying || showReconnect ? null : <Elapsed since={e.startedAt} cls="el" />}
     </div>
   );
 }
@@ -3571,7 +3640,8 @@ type ProseEntryProps = {
 function LiveProseEntry(props: ProseEntryProps) {
   const item = useStreamingItem(props.e.item, props.e.item.streaming);
   const e = item === props.e.item ? props.e : { ...props.e, item };
-  return <ProseEntryBody {...props} e={e} />;
+  const hidden = useStreamHidden(item.streaming);
+  return <ProseEntryBody {...props} e={e} followLines={item.streaming && !hidden} />;
 }
 
 const ProseEntry = memo(function ProseEntry(props: ProseEntryProps) {
@@ -3591,7 +3661,8 @@ const ProseEntryBody = memo(function ProseEntryBody({
   canRestore,
   findState,
   forkingTurn,
-}: ProseEntryProps) {
+  followLines,
+}: ProseEntryProps & { followLines?: boolean }) {
   const api = useShell();
   const t = useT();
   const locale = useLocale();
@@ -3631,6 +3702,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
   return (
     <div
       className="m prose"
+      ref={followLines ? followReplyLines : undefined}
       data-msg-turn-id={e.item.turnId}
       data-msg-entry-id={e.id}
       data-msg-role="assistant"
@@ -3638,6 +3710,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
       data-find-hit={findState}
       data-has-foot={e.foot ? "true" : undefined}
       data-streaming={e.item.streaming ? "true" : undefined}
+      data-stream-start={fresh && wasStreamingRef.current && !e.foot ? "true" : undefined}
       data-fresh={fresh && !wasStreamingRef.current ? "true" : undefined}
       data-forking-turn={forkingTurn ? "true" : undefined}
     >
@@ -3668,7 +3741,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
         <div
           className="turn-foot"
           data-latest={e.foot.latest ? "true" : undefined}
-          data-fresh-foot={fresh && !wasStreamingRef.current ? "true" : undefined}
+          data-fresh-foot={fresh || (e.foot.latest && wasStreamingRef.current) ? "true" : undefined}
         >
           <fieldset className="msg-acts" aria-label={t("msg.answerActions")}>
             <CopyButton text={e.item.text} label={t("msg.copyAnswer")} onCopy={actions.copyRich ?? actions.copy} />
@@ -4037,7 +4110,7 @@ const EntryView = memo(
           />
         );
       case "live":
-        return <Live e={e} actions={actions} />;
+        return <Live e={e} actions={actions} reconnecting={!!meta.reconnecting && !e.optimistic} />;
     }
   },
   (prev, next) =>
@@ -4060,6 +4133,7 @@ const EntryView = memo(
     (next.e.k !== "prose" ||
       prev.meta.checkpointsByTurn?.get(next.e.item.turnId) === next.meta.checkpointsByTurn?.get(next.e.item.turnId)) &&
     (next.e.k !== "approval" || prev.meta.pendingApprovalCount === next.meta.pendingApprovalCount) &&
+    (next.e.k !== "live" || prev.meta.reconnecting === next.meta.reconnecting) &&
     (next.e.k !== "unknownTurn" || (prev.meta.checkingTurn !== null) === (next.meta.checkingTurn !== null)) &&
     sameEntry(prev.e, next.e) &&
     sameTaskStatus(next.e, prev.meta.nativeTasks, next.meta.nativeTasks),
@@ -4077,6 +4151,7 @@ function sameTaskStatus(entry: Entry, a?: ThreadTasks, b?: ThreadTasks) {
 // ThreadMeta is shared by the list, but each entry consumes only a small subset of it. Compare
 // those inputs per unit so an active task or find highlight does not invalidate the whole history.
 function sameEntryMeta(entry: Entry, previous: ThreadMeta, next: ThreadMeta): boolean {
+  if (entry.k === "live" && previous.reconnecting !== next.reconnecting) return false;
   if (findStateOfEntry(entry, previous) !== findStateOfEntry(entry, next)) return false;
   if (findAutoExpandTargetInEntry(entry, previous) !== findAutoExpandTargetInEntry(entry, next)) return false;
   if (findSubSignature(entry, previous) !== findSubSignature(entry, next)) return false;
@@ -4208,6 +4283,10 @@ function sameThreadUnit(previous: ThreadUnit, next: ThreadUnit): boolean {
 const VIRTUALIZE_ENTER_THRESHOLD = 36;
 const VIRTUALIZE_FORCE_THRESHOLD = 96;
 const DEFAULT_VIRTUAL_RECT = { width: 780, height: 800 };
+// Only the virtual spacer is allowed to trail an expanding tool group.
+// Keep that difference below one compact tool row and settle it on idle.
+const TOOL_MEASUREMENT_STEP_PX = 28;
+const TOOL_MEASUREMENT_IDLE_MS = 80;
 const MAX_THREAD_HEIGHT_CACHE = 4000;
 const THREAD_ROW_HEIGHT_CACHE = new Map<string, number>();
 
@@ -4708,7 +4787,7 @@ const VirtualizedThreadUnits = forwardRef<
   const scrollToFn = useCallback<typeof elementScroll>(
     (offset, options, instance) => {
       const scroller = scrollRef.current;
-      if (scroller) scroller.dataset.virtScrollWriteAt = String(Date.now());
+      if (scroller) markThreadScrollWrite(scroller);
       // A page can arrive after the browser moved but before its scroll event.
       // Carry just that unreported motion through the prepend and its measurement
       // corrections until the next native read. Explicit navigation owns its target.
@@ -4723,15 +4802,24 @@ const VirtualizedThreadUnits = forwardRef<
         observedTop.current = null;
       }
       elementScroll(offset + pendingTravel.current, options, instance);
+      if (scroller && pinned) rememberVirtualCorrection(scroller);
     },
     [firstKey, pinned, scrollRef],
   );
+  const pendingTail = useRef<{ node: Element; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const cancelTail = useCallback(() => {
+    if (pendingTail.current) clearTimeout(pendingTail.current.timer);
+    pendingTail.current = null;
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: queued measurements belong to one visible conversation.
+  useLayoutEffect(() => cancelTail, [cancelTail, tabHidden, actions.agent.id]);
   const measureRowElement = useCallback(
     (
       el: Element,
       entry: ResizeObserverEntry | undefined,
       instance: {
         indexFromElement: (node: Element) => number;
+        resizeItem: (index: number, height: number) => void;
         options: {
           getItemKey: (idx: number) => string | number | bigint;
           estimateSize: (idx: number) => number;
@@ -4739,6 +4827,8 @@ const VirtualizedThreadUnits = forwardRef<
         itemSizeCache: Map<string | number | bigint, number>;
       },
     ) => {
+      // A subsequent measurement (including a reversal) supersedes the queued one.
+      if (entry && pendingTail.current?.node === el) cancelTail();
       const zoom = cssZoomRef.current || 1;
       let rawHeight: number;
       if (entry?.borderBoxSize?.[0]) {
@@ -4770,11 +4860,43 @@ const VirtualizedThreadUnits = forwardRef<
         // Publishing a height before resizeItem compares it with the old estimate
         // would erase that row's scroll correction. Keep the whole batch consistent.
         const key = threadHeightCacheKey(agentIdRef.current, widthBucketRef.current, unitKey);
+        // The final open group is in normal flow. The column observer follows
+        // its exact height every frame. Avoid committing a second React layout
+        // for every fractional pixel of the entrance animation.
+        const prior = instance.itemSizeCache.get(unitKey);
+        if (
+          entry &&
+          prior !== undefined &&
+          rawHeight > prior &&
+          rawHeight - prior < TOOL_MEASUREMENT_STEP_PX &&
+          el.firstElementChild?.matches(".turn-group[data-active][data-open]") &&
+          el.nextElementSibling?.firstElementChild?.classList.contains("live") &&
+          el.nextElementSibling === listRef.current?.lastElementChild &&
+          scrollRef.current?.dataset.pin === "latest" &&
+          !isKeyboardAnimating()
+        ) {
+          const timer = setTimeout(() => {
+            pendingTail.current = null;
+            if (!el.isConnected || el.parentElement !== listRef.current) return;
+            const index = instance.indexFromElement(el);
+            if (
+              index < 0 ||
+              instance.options.getItemKey(index) !== unitKey ||
+              instance.itemSizeCache.get(unitKey) !== prior
+            )
+              return;
+            instance.resizeItem(index, rawHeight);
+            setCachedUnitHeight(key, rawHeight);
+          }, TOOL_MEASUREMENT_IDLE_MS);
+          cancelTail();
+          pendingTail.current = { node: el, timer };
+          return prior;
+        }
         queueMicrotask(() => setCachedUnitHeight(key, rawHeight));
       }
       return rawHeight;
     },
-    [],
+    [cancelTail, scrollRef],
   );
 
   // When entering a pinned conversation at scrollTop=0, seed both virtualizer initialOffset AND the DOM
@@ -4800,7 +4922,7 @@ const VirtualizedThreadUnits = forwardRef<
     if (scroller.scrollTop > 0) return;
     const target = computeEstimatedTailOffset();
     if (target > 0) {
-      scroller.dataset.virtScrollWriteAt = String(Date.now());
+      markThreadScrollWrite(scroller);
       scroller.scrollTop = target;
     }
   }, [
@@ -4828,6 +4950,10 @@ const VirtualizedThreadUnits = forwardRef<
     measureElement: measureRowElement,
     getItemKey,
     overscan: 6,
+    // A row correction can resize the enclosing column. Batch it outside
+    // the observer delivery. History prepends (including readers that don't
+    // report which items were prepended) still need synchronous anchoring.
+    useAnimationFrameWithResizeObserver: pinned || prependedIds?.size === 0,
     scrollMargin,
     initialRect,
     initialOffset: computeInitialOffset,
@@ -4857,7 +4983,7 @@ const VirtualizedThreadUnits = forwardRef<
     // inside or spanning the viewport still return false so `useThreadScroll` owns live tail growth.
     const shouldAdjust = isFirstMeasure ? item.start < scrollOffset : item.end <= scrollOffset + 1;
     if (shouldAdjust) {
-      scroller.dataset.virtScrollWriteAt = String(Date.now());
+      markThreadScrollWrite(scroller);
     }
     return shouldAdjust;
   };
@@ -4929,45 +5055,65 @@ const VirtualizedThreadUnits = forwardRef<
   const last = vItems.at(-1);
   const before = first ? first.start - scrollMargin : 0;
   const after = last ? Math.max(0, totalHeight - (last.end - scrollMargin)) : totalHeight;
-  const tailRevealStart = Math.max(0, units.length - 4);
+  // The virtualizer publishes new measurements on each frame of a row
+  // transition. Its index list stays stable until the visible range changes.
+  // Only the outer spacer needs the changing heights, except for iOS holds.
+  const indexes = liveItems.length ? virtualizer.getVirtualIndexes() : vItems.map((vi) => vi.index);
+  const firstMargin = Math.min(0, before);
+  const measureElement = virtualizer.measureElement;
+  const rows = useMemo(() => {
+    const tailRevealStart = Math.max(0, units.length - 4);
+    return indexes.map((index, position) => {
+      const unit = units[index];
+      if (!unit) return null;
+      const prevUnit = index > 0 ? units[index - 1] : undefined;
+      const prevHasProseFoot =
+        prevUnit?.kind === "single" && prevUnit.entry.k === "prose" && Boolean(prevUnit.entry.foot);
+      const isPrepended = unitIsPrepended(unit, prependedIds);
+      const tailSlot = revealTail && index >= tailRevealStart ? String(index - tailRevealStart) : undefined;
+      return (
+        <div
+          key={unit.key}
+          className="thread-vrow"
+          data-index={index}
+          data-unit-key={unit.key}
+          data-vrow-first={index === 0 ? "true" : undefined}
+          data-after-prose-foot={prevHasProseFoot ? "true" : undefined}
+          data-prepended={isPrepended ? "true" : undefined}
+          data-tail-reveal={tailSlot}
+          ref={measureElement}
+          // A held prepend correction on iOS can make the first offset negative.
+          style={position === 0 && firstMargin < 0 ? { marginTop: firstMargin } : undefined}
+        >
+          <ThreadUnitContent
+            unit={unit}
+            actions={actions}
+            meta={meta}
+            freshIds={freshIds}
+            turnsWithProseFoot={turnsWithProseFoot}
+          />
+        </div>
+      );
+    });
+  }, [
+    indexes,
+    units,
+    prependedIds,
+    revealTail,
+    measureElement,
+    firstMargin,
+    actions,
+    meta,
+    freshIds,
+    turnsWithProseFoot,
+  ]);
   return (
     <div
       ref={listRef}
       className="thread-vlist"
       style={{ minHeight: totalHeight, paddingTop: Math.max(0, before), paddingBottom: after }}
     >
-      {vItems.map((vi) => {
-        const unit = units[vi.index];
-        if (!unit) return null;
-        const prevUnit = vi.index > 0 ? units[vi.index - 1] : undefined;
-        const prevHasProseFoot =
-          prevUnit?.kind === "single" && prevUnit.entry.k === "prose" && Boolean(prevUnit.entry.foot);
-        const isPrepended = unitIsPrepended(unit, prependedIds);
-        const tailSlot = revealTail && vi.index >= tailRevealStart ? String(vi.index - tailRevealStart) : undefined;
-        return (
-          <div
-            key={unit.key}
-            className="thread-vrow"
-            data-index={vi.index}
-            data-unit-key={unit.key}
-            data-vrow-first={vi.index === 0 ? "true" : undefined}
-            data-after-prose-foot={prevHasProseFoot ? "true" : undefined}
-            data-prepended={isPrepended ? "true" : undefined}
-            data-tail-reveal={tailSlot}
-            ref={virtualizer.measureElement}
-            // A held prepend correction on iOS can make the first offset negative.
-            style={vi === first && before < 0 ? { marginTop: before } : undefined}
-          >
-            <ThreadUnitContent
-              unit={unit}
-              actions={actions}
-              meta={meta}
-              freshIds={freshIds}
-              turnsWithProseFoot={turnsWithProseFoot}
-            />
-          </div>
-        );
-      })}
+      {rows}
     </div>
   );
 });
@@ -5069,7 +5215,7 @@ export function updateThreadFootState(entries: readonly Entry[], previous: Threa
 /** Renders entries, stacking adjacent think/tools rows as one connected activity timeline. */
 function VoiceConfigPrimer({ hasProse }: { hasProse: boolean }) {
   const { host } = useShell();
-  const hidden = useTabHidden();
+  const hidden = useStreamHidden(hasProse);
   useEffect(() => {
     if (!hidden && hasProse) void primeVoiceConfig(host?.client);
   }, [hasProse, hidden, host?.client]);

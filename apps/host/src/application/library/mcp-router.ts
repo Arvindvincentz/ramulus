@@ -230,6 +230,7 @@ export class McpRouterService {
   readonly #repo: CommandStore;
   readonly #vault: SecretVault;
   readonly #oauth: McpOAuthService;
+  readonly #httpFetch: typeof fetch | undefined;
   readonly #mcpHealth: Pick<McpHealthService, "getAllHealth"> | undefined;
   readonly #getHostBaseUrl: (() => string | null) | undefined;
   readonly #getEnv: () => NodeJS.ProcessEnv;
@@ -247,6 +248,7 @@ export class McpRouterService {
     repo: CommandStore;
     vault: SecretVault;
     oauth: McpOAuthService;
+    httpFetch?: typeof fetch;
     mcpHealth?: Pick<McpHealthService, "getAllHealth">;
     getHostBaseUrl?: () => string | null;
     dataDir?: string;
@@ -259,6 +261,7 @@ export class McpRouterService {
     this.#repo = options.repo;
     this.#vault = options.vault;
     this.#oauth = options.oauth;
+    this.#httpFetch = options.httpFetch;
     this.#mcpHealth = options.mcpHealth;
     this.#getHostBaseUrl = options.getHostBaseUrl;
     this.#cardsPath = options.dataDir ? join(options.dataDir, "library", "mcp-hub-cards.json") : null;
@@ -393,6 +396,7 @@ export class McpRouterService {
             : LIST_TIMEOUT_MS;
           const conn = await connectMcpServer(entry.resource.name, resolved.config, {
             baseEnv: resolved.baseEnv,
+            httpFetch: this.#httpFetch,
             timeoutMs,
           });
           if (this.#pool.get(key) !== slot) {

@@ -103,10 +103,19 @@ function resolveDynamicSecretsRegex(): RegExp | null {
 /** Strip common credential shapes and any registered active Vault secret values from text. */
 export function redact(value: string): string {
   if (!value) return value;
-  let out = value
-    .replace(AUTH_HEADER_RE, "$1 [REDACTED]")
-    .replace(KNOWN_TOKEN_RE, "[REDACTED]")
-    .replace(KEY_VALUE_SECRET_RE, "$1=[REDACTED]");
+  return redactDynamicSecrets(maskCredentials(value).replace(KEY_VALUE_SECRET_RE, "$1=[REDACTED]"));
+}
+
+/** Approval text masks assignments separately so shell operators survive redaction. */
+export function redactCredentials(value: string): string {
+  return redactDynamicSecrets(maskCredentials(value));
+}
+
+function maskCredentials(value: string): string {
+  return value.replace(AUTH_HEADER_RE, "$1 [REDACTED]").replace(KNOWN_TOKEN_RE, "[REDACTED]");
+}
+
+function redactDynamicSecrets(out: string): string {
   const dynamicRe = resolveDynamicSecretsRegex();
   if (dynamicRe) {
     out = out.replace(dynamicRe, "[REDACTED]");

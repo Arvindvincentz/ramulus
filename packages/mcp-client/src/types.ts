@@ -54,6 +54,8 @@ export type McpServerConfig =
     };
 
 export interface McpConnectionOptions {
+  /** Streamable HTTP transport for requests and session cleanup. */
+  httpFetch?: typeof fetch | undefined;
   clientName?: string | undefined;
   clientVersion?: string | undefined;
   timeoutMs?: number | undefined;

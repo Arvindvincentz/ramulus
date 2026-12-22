@@ -68,7 +68,9 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     const mobile = readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8");
     expect(mobile).toMatch(/\.mob-bnav\s*\{[^}]*var\(--glass-sheen-pop\), var\(--mob-glass-bg\)/);
     expect(baseCss).toMatch(/:root:is\(\.tab-dragging[^}]*--glass-bnav: var\(--raised\) !important/);
-    expect(mobile).toMatch(/\.is-swiping-back\s*\{[^}]*--mob-glass-blur: none;[^}]*--mob-glass-bg: var\(--raised\)/);
+    expect(mobile).toMatch(
+      /\.is-swiping-back > :is\(\.mob-top,[^{]*\{[^}]*--mob-glass-blur: none;[^}]*--mob-glass-bg: var\(--raised\)/,
+    );
   });
 
   it("anchors one reading tint to the third grid column and retires outgoing content on glass", () => {
@@ -204,7 +206,7 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
       [".companion-msg-user-bubble", "--companion-user-bg"],
       [".companion-msg-bubble", "--companion-reply-bg"],
     ] as const) {
-      const rule = companion.split(`${selector} {`)[1]?.split("}")[0];
+      const rule = companion.split(`\n${selector} {`)[1]?.split("}")[0];
       expect(rule).toContain(`var(${tone}) var(--message-density)`);
       expect(rule).not.toMatch(/backdrop-filter:|\bopacity:/);
     }

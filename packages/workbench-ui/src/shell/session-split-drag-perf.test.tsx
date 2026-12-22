@@ -408,6 +408,39 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       expect(unmounts.get("browser:b1") ?? 0).toBe(0);
       expect(seenPaneByKey.get("browser:b1")).toEqual(["p1", p2Id]);
 
+      // Mouse release at the edge joins both strips. Cancelling the gesture leaves them intact.
+      const handle = document.querySelector<HTMLElement>(".divider")!;
+      mockRect(handle.parentElement!, { left: 0, top: 0, width: 1000, height: 700 });
+      mockRect(handle, { left: 497, top: 0, width: 6, height: 700 });
+      const layer = handle.closest(".grp-stage")!.querySelector<HTMLElement>(".grp-panes")!;
+      const ratioVar = `--sr-${handle.parentElement!.dataset.split}`;
+      expect(handle.closest<HTMLElement>(".grp")!.style.getPropertyValue(ratioVar)).toBe("");
+      const mouse = { pointerId: 18, pointerType: "mouse", button: 0, buttons: 1, clientY: 300 };
+      for (const cancel of [true, false]) {
+        fireEvent.pointerDown(handle, { ...mouse, clientX: 500 });
+        fireEvent.pointerMove(window, { ...mouse, clientX: 960 });
+        expect(handle.dataset.snapClose).toBe("b");
+        act(flushRaf);
+        expect(layer.style.getPropertyValue(ratioVar)).not.toBe("");
+        if (cancel) {
+          fireEvent.keyDown(window, { key: "Escape" });
+          expect(panes(api.group().root)).toHaveLength(2);
+        } else fireEvent.pointerUp(window, { ...mouse, clientX: 960, buttons: 0 });
+        expect(layer.style.getPropertyValue(ratioVar)).toBe("");
+      }
+      expect(panes(api.group().root)).toHaveLength(1);
+      expect(origBrowserHost.isConnected).toBe(true);
+      expect(origBrowserHost.dataset.inactive).toBe("true");
+      expect(document.querySelector(".pane-body > [data-tab-panel]:not([data-inactive])")).toBeTruthy();
+      fireEvent.click(document.querySelector('.tab[data-key="browser:b1"]')!);
+      expect(origBrowserHost.dataset.inactive).toBeUndefined();
+      expect(unmounts.get("browser:b1") ?? 0).toBe(0);
+      act(() => {
+        api.updateGroup((g) =>
+          splitWith(g, "browser:b1", "right", "p1", (prefix) => (prefix === "p" ? p2Id : "s-again")),
+        );
+      });
+
       // Move term:t1 and computer:c1 into p2 via layout dropKey -> both preserve DOM and zero unmounts!
       act(() => {
         api.updateGroup((g) => ({
@@ -421,6 +454,16 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
         ),
       ).toBe(origTermNode);
       expect(mounts.get("term:t1")).toBe(1);
+      expect(unmounts.get("term:t1") ?? 0).toBe(0);
+
+      // Even a temporary flex child here can hold half of the Electron stage after commit.
+      const parked = new MutationObserver(() => {});
+      parked.observe(origTermNode.closest(".grp")!, { childList: true });
+      fireEvent.click(document.querySelector(`[data-pane="${termPane.id}"] [data-act="merge-panes"]`)!);
+      expect(parked.takeRecords().flatMap((record) => Array.from(record.addedNodes))).toEqual([]);
+      parked.disconnect();
+      expect(origTermNode.isConnected).toBe(true);
+      expect(origTermNode.closest("[data-tab-panel]")?.getAttribute("data-inactive")).toBe("true");
       expect(unmounts.get("term:t1") ?? 0).toBe(0);
 
       // Open an explicit second copy of `agent:a1` in another pane -> gets its own independent instance!
@@ -462,6 +505,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       fireEvent.pointerUp(window, { pointerId: 19, pointerType: "mouse", clientX: 650, clientY: 300 });
       expect(isShellResizing()).toBe(false);
       expect(splitEl.style.getPropertyValue("--a")).toBe(`${0.5 + (650 - 492) / 994}fr`);
+      expect(layer.style.getPropertyValue(`--sr-${splitEl.dataset.split}`)).toBe("");
     } finally {
       vi.stubGlobal("requestAnimationFrame", origRaf);
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
@@ -905,10 +949,9 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
     const origMoveBefore = (Element.prototype as unknown as { moveBefore?: (n: Node, ref: Node | null) => void })
       .moveBefore;
 
-    let trackedWebview: HTMLElement | null = null;
+    const trackedWebviews = new Set<HTMLElement>();
     const touchesTracked = (node: Node) =>
-      trackedWebview !== null &&
-      (node === trackedWebview || (node instanceof Element && node.contains(trackedWebview)));
+      [...trackedWebviews].some((view) => node === view || (node instanceof Element && node.contains(view)));
 
     try {
       render(
@@ -934,7 +977,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       const wv = document.querySelector<HTMLElement>('[data-browser="browser:b1"]')!;
       expect(wv).toBeTruthy();
       expect(document.querySelector('.grp[data-flat-panes="true"]')).toBeTruthy();
-      trackedWebview = wv;
+      trackedWebviews.add(wv);
 
       const nodeLabel = (n: Node) => (n instanceof HTMLElement && n.className ? n.className : n.nodeName);
       // Spy on ALL DOM tree mutations that would destroy/reload an Electron <webview> guest.
@@ -979,7 +1022,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       expect(wv.isConnected).toBe(true);
       const leftPane = panes(api.group().root).find((p) => p.tabs.includes("file:w:left.ts"))!;
       const leftHost = document.querySelector<HTMLElement>(`.pane-host[data-pane-host="${leftPane.id}"]`)!;
-      expect(leftHost.style.getPropertyValue("--p-l")).toBe("0px");
+      expect(leftHost.style.left).toBe("0px");
 
       // 3. Swap split children.
       const rootSplit = api.group().root;
@@ -1012,7 +1055,7 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       expect(domMoves).toEqual([]);
       expect(wv.isConnected).toBe(true);
 
-      // 6. Drag/split browser:b1 OUT of p1 into a brand-new pane p2 -> browser-sticky slot inheritance keeps 0 DOM moves!
+      // 6. Drag/split browser:b1 OUT of p1 into a brand-new pane p2 -> stationary browser layer keeps 0 DOM moves!
       act(() => {
         api.updateGroup((g) => dropKey(g, "browser:b1", "p1", { pane: "p1", dir: "right" }, (p) => `${p}-b`).group);
       });
@@ -1020,31 +1063,50 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       const browserPane = splitAfterBrowserMove.find((p) => p.tabs.includes("browser:b1"))!;
       expect(browserPane.id).not.toBe("p1");
       expect(
-        document.querySelector(`.pane[data-pane="${browserPane.id}"] .pane-body > [data-tab-panel="browser:b1"]`),
+        document.querySelector(`.native-browser-body[data-pane="${browserPane.id}"] > [data-tab-panel="browser:b1"]`),
       ).toBeTruthy();
       expect(domMoves).toEqual([]);
       expect(wv.isConnected).toBe(true);
 
-      // 7. Merge browser:b1 BACK from browserPane into p1 -> browser-sticky slot inheritance STILL keeps 0 DOM moves!
+      // 7. Merge browser:b1 BACK from browserPane into p1 -> stationary browser layer STILL keeps 0 DOM moves!
       act(() => {
         api.updateGroup(
           (g) => dropKey(g, "browser:b1", browserPane.id, { pane: "p1", dir: "center" }, () => "x").group,
         );
       });
       expect(panes(api.group().root)).toHaveLength(1);
-      expect(document.querySelector('.pane[data-pane="p1"] .pane-body > [data-tab-panel="browser:b1"]')).toBeTruthy();
+      expect(
+        document.querySelector('.native-browser-body[data-pane="p1"] > [data-tab-panel="browser:b1"]'),
+      ).toBeTruthy();
       expect(domMoves).toEqual([]);
       expect(wv.isConnected).toBe(true);
 
-      // 8. Verify up to 6 browser tabs stay mounted simultaneously in one desktop pane (MAX_KEEP_ALIVE_BROWSERS = 6).
-      for (const id of ["b2", "b3", "b4", "b5", "b6"]) {
+      // Collapsing a split keeps p1 active. The incoming browser must survive as an inactive tab.
+      act(() => {
+        api.updateGroup((g) => splitWith(g, "browser:b2", "right", "p1", (prefix) => `${prefix}-second`));
+      });
+      const second = document.querySelector<HTMLElement>('[data-browser="browser:b2"]')!;
+      expect(second).toBeTruthy();
+      trackedWebviews.add(second);
+      const secondBody = second.closest<HTMLElement>(".native-browser-body")!;
+      expect(secondBody.dataset.pane).toBe(api.group().focus);
+      act(() => api.collapsePane(api.group().focus));
+      expect(secondBody.dataset.pane).toBe("p1");
+      expect(second.closest(".native-browser-body")).toBe(secondBody);
+      expect(second.isConnected).toBe(true);
+      expect(second.closest("[data-tab-panel]")?.getAttribute("data-inactive")).toBe("true");
+      fireEvent.click(document.querySelector<HTMLElement>('.tab[data-key="browser:b2"]')!);
+      expect(document.querySelector('[data-browser="browser:b2"]')).toBe(second);
+
+      // Keep up to 6 browser tabs mounted simultaneously in one desktop pane.
+      for (const id of ["b3", "b4", "b5", "b6"]) {
         act(() => {
           api.openTab(`browser:${id}`, { dest: "workbench", paneId: "p1" });
         });
       }
-      expect(document.querySelectorAll('.pane[data-pane="p1"] .pane-body > [data-tab-panel^="browser:"]')).toHaveLength(
-        6,
-      );
+      expect(
+        document.querySelectorAll('.native-browser-body[data-pane="p1"] > [data-tab-panel^="browser:"]'),
+      ).toHaveLength(6);
       expect(domMoves).toEqual([]);
       expect(wv.isConnected).toBe(true);
     } finally {

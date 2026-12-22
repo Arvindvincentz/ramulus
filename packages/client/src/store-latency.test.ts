@@ -938,6 +938,35 @@ it("protects each reader's selection, the anchor and streaming turns from histor
   expect(store.getConversation?.("a")).toMatchObject({ newestTurnIndex: 431, hasNewer: false });
 });
 
+it.each([true, false])("reuses a history page across live tail updates (settled: %s)", async (settled) => {
+  const page = deferred<Conversation>();
+  const conversation = vi.fn<HostClient["conversation"]>(paginated);
+  const { store, send } = await start({ conversation });
+  await store.loadConversation("a");
+  if (!settled) conversation.mockReturnValueOnce(page.promise);
+  store.prefetchOlderTurns?.("a");
+  await advance();
+  await send({ type: "item.upserted", seq: 4, item: { ...reply("live"), id: "i430", turnId: "t430" } });
+  const older = store.loadOlderTurns?.("a");
+  if (settled) expect(store.getConversation?.("a")?.oldestTurnIndex).toBe(361);
+  page.resolve(await paginated("a", { beforeTurn: 401, limit: 40 }));
+  await older;
+  expect(conversation).toHaveBeenCalledTimes(2);
+  expect(store.getConversation?.("a")?.items.at(-1)).toMatchObject({ text: "live" });
+});
+
+it("discards a prefetched page when an older turn changes", async () => {
+  const conversation = vi.fn(paginated);
+  const { store, send } = await start({ conversation });
+  await store.loadConversation("a");
+  store.prefetchOlderTurns?.("a");
+  await advance();
+  const turn = (await paginated("a", { beforeTurn: 401, limit: 1 })).turns[0]!;
+  await send({ type: "turn.upserted", seq: 4, turn });
+  await store.loadOlderTurns?.("a");
+  expect(conversation).toHaveBeenCalledTimes(3);
+});
+
 it("promotes an idle-gated older page without waiting for an unrelated conversation", async () => {
   const busy = deferred<Conversation>();
   const { store } = await start({
@@ -1287,6 +1316,66 @@ const preview = {
   detailOmitted: true,
 } satisfies Item;
 const fullTool = { ...preview, detailOmitted: undefined, output: "long" };
+
+it("keeps hydrated tools and streamed text when a resume snapshot overlaps paged history", async () => {
+  const tail = await paginated("a", { limit: 1 });
+  const message = { ...reply("already visible", true), turnId: "t430", order: 2 };
+  const conversation = vi
+    .fn<HostClient["conversation"]>(paginated)
+    .mockResolvedValueOnce({ ...tail, items: [{ ...fullTool, turnId: "t430" }, message] });
+  const { store, resume } = await start({ conversation }, { getProfile: () => "lan" });
+  await store.loadConversation("a");
+  store.setObservedAgents?.(["a"]);
+  await store.loadOlderTurns?.("a");
+  const first = store.getConversation?.("a")?.turns[0];
+  conversation.mockResolvedValueOnce({
+    ...tail,
+    seq: 4,
+    items: [
+      { ...preview, turnId: "t430" },
+      { ...message, text: "already" },
+    ],
+  });
+  await resume();
+  expect(conversation).toHaveBeenLastCalledWith("a", expect.objectContaining({ sinceSeq: 3, incremental: true }));
+  const next = store.getConversation?.("a");
+  expect(next?.turns[0]).toBe(first);
+  expect(next?.items.slice(-2)).toMatchObject([{ output: "long" }, { text: "already visible" }]);
+});
+
+it.each(["unchanged", "empty", "item"])(
+  "resumes %s without rebuilding unrelated rows or hiding a pending page",
+  async (mode) => {
+    const page = deferred<Conversation>();
+    const conversation = vi.fn<HostClient["conversation"]>(paginated);
+    const { store, resume } = await start({ conversation }, { getProfile: () => "lan" });
+    await store.loadConversation("a");
+    store.setObservedAgents?.(["a"]);
+    const before = store.getState().conversations.a!;
+    conversation.mockReturnValueOnce(page.promise).mockResolvedValueOnce({
+      agentId: "a",
+      seq: 4,
+      turns: [],
+      ...(mode === "unchanged" ? { unchanged: true } : { incremental: true }),
+      items: mode === "item" ? [{ ...reply("updated"), id: "i430", turnId: "t430" }] : [],
+    });
+    const older = store.loadOlderTurns?.("a");
+    await advance();
+    await resume();
+    const next = store.getState().conversations.a!;
+    expect(next.seq).toBe(4);
+    expect(next.turns).toBe(before.turns);
+    if (mode === "item") expect(next.items.at(-1)).toMatchObject({ text: "updated" });
+    else expect(next.items).toBe(before.items);
+    expect(next.loadingOlder).toBe(true);
+    page.resolve(await paginated("a", { beforeTurn: before.oldestTurnIndex!, limit: 2 }));
+    await older;
+    expect(store.getConversation?.("a")).toMatchObject({
+      loadingOlder: false,
+      oldestTurnIndex: before.oldestTurnIndex! - 2,
+    });
+  },
+);
 
 it("keeps a shared tool detail until the last reader leaves, then retries without stale data", async () => {
   const response = deferred<Item>();

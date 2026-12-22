@@ -11,7 +11,7 @@ export interface AddGraphNodeInput {
   title: string;
   objective: string;
   executor?: ExecutorId | undefined;
-  permissionMode: PermissionMode;
+  permissionMode?: PermissionMode;
   dependsOn: string[];
   gate: "auto" | "human";
   createWorktree: WorktreeInlineCreateSpec | null;
@@ -140,7 +140,7 @@ export function GraphAddNodeForm({
   const [title, setTitle] = useState("");
   const [objective, setObjective] = useState("");
   const [executor, setExecutor] = useState<string>("");
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>("auto");
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>();
   const [wtMode, setWtMode] = useState<"same" | "new">("same");
   const [branch, setBranch] = useState("");
   const [selectedDeps, setSelectedDeps] = useState<string[]>(() => [...(initialDependsOn ?? [])]);
@@ -189,7 +189,7 @@ export function GraphAddNodeForm({
         title: cleanTitle,
         objective: objective.trim() || cleanTitle,
         ...(executor ? { executor } : {}),
-        permissionMode,
+        ...(permissionMode ? { permissionMode } : {}),
         dependsOn: selectedDeps,
         gate: holdGate ? "human" : "auto",
         createWorktree,
@@ -259,6 +259,14 @@ export function GraphAddNodeForm({
         <div className="graph-edit-field">
           <span className="graph-edit-k">{t("perm.pickerTitle")}</span>
           <fieldset className="graph-edit-seg" aria-label={t("perm.pickerTitle")}>
+            <button
+              type="button"
+              aria-pressed={permissionMode === undefined}
+              className={`graph-edit-seg-btn${permissionMode === undefined ? " is-active" : ""}`}
+              onClick={() => setPermissionMode(undefined)}
+            >
+              {t("draft.orch.defaultShort")}
+            </button>
             {PERM_CHOICES.map((mode) => (
               <button
                 key={mode}
@@ -425,7 +433,7 @@ export function GraphNodeInlineEditor({
         title: cleanTitle,
         objective: cleanObjective,
         ...(executor && executor !== (asgn?.executor ?? item.node.executor) ? { executor } : {}),
-        permissionMode,
+        ...(permissionMode !== (asgn?.permissionMode ?? "auto") ? { permissionMode } : {}),
         ...(asgn?.graphConfirmGate ? {} : { gate: holdGate ? "human" : "auto" }),
         ...(nextCreateWt !== undefined ? { createWorktree: nextCreateWt } : {}),
       });

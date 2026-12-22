@@ -696,6 +696,10 @@
   transform: scale(0.99);
 }
 
+.companion-orow:focus {
+  background: var(--chrome-selection);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .companion-orow:hover,
   .companion-orow:focus-within {

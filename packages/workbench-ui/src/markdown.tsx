@@ -152,6 +152,10 @@ const EMPTY_LINKS: MarkdownLinks = Object.create(null);
 
 const MAX_LIVE_INK_SPANS = 48;
 const INK_SETTLE_FALLBACK_MS = 320;
+// Share the very beginning of a fade across adjacent deliveries. The text
+// still updates on every reveal, including on high-refresh-rate displays.
+const INK_JOIN_MS = 40;
+const inkStartedAt = new WeakMap<Node, number>();
 const ALERT_RE = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n|$)/i;
 const ALERT_LABELS: Record<string, string> = {
   note: "Note",
@@ -1833,12 +1837,12 @@ function isTextOrInk(node: Node): boolean {
 function createInkSpan(doc: Document, delta: string): HTMLSpanElement {
   const span = doc.createElement("span");
   span.className = "stream-ink";
-  span.dataset.inkAt = String(Date.now());
+  inkStartedAt.set(span, Date.now());
   span.textContent = delta;
   span.addEventListener(
     "animationend",
     (ev) => {
-      if (ev.target === span) span.dataset.settled = "1";
+      if (ev.target === span) inkStartedAt.delete(span);
     },
     { once: true },
   );
@@ -1883,9 +1887,9 @@ function compactTextRun(parent: Node, run: Node[], forceSettled = false): Node[]
       i++;
       continue;
     }
-    const bornAt = Number(node.dataset.inkAt ?? 0);
+    const bornAt = inkStartedAt.get(node);
     const isSettled =
-      forceSettled || node.dataset.settled === "1" || (bornAt > 0 && now - bornAt >= INK_SETTLE_FALLBACK_MS);
+      forceSettled || bornAt === undefined || node.dataset.settled === "1" || now - bornAt >= INK_SETTLE_FALLBACK_MS;
     if (!isSettled && inkCount <= MAX_LIVE_INK_SPANS) {
       i++;
       continue;
@@ -1968,6 +1972,17 @@ export function appendParagraphText(host: HTMLElement, previous: string, html: s
   const paragraph = host.firstElementChild;
   if (host.childElementCount !== 1 || paragraph?.tagName !== "P") return false;
 
+  const last = paragraph.lastChild;
+  const start = last && animate ? inkStartedAt.get(last) : undefined;
+  if (start !== undefined && last && isInkSpan(last) && last.dataset.settled !== "1") {
+    const age = Date.now() - start;
+    const text = last.firstChild;
+    // Keep the existing Text (including any selection endpoints) alive.
+    if (age >= 0 && age < INK_JOIN_MS && text?.nodeType === 3 && text === last.lastChild) {
+      (text as Text).appendData(delta);
+      return true;
+    }
+  }
   const run: Node[] = [];
   for (let node = paragraph.lastChild; node && isTextOrInk(node); node = node.previousSibling) run.push(node);
   if (run.length) compactTextRun(paragraph, run.reverse());
@@ -2232,7 +2247,15 @@ const UnifiedHtmlBlock = memo(
 
     const cls = `md-block${isLiveTail ? " md-tail" : ""}${enterOnce.current ? " md-block-enter" : ""}`;
     const isHeading = token.type === "heading" && (token as Tokens.Heading).depth <= 4;
-    return <div ref={hostRef} className={cls} data-heading={isHeading ? "true" : undefined} />;
+    const flowingText = isLiveTail && (token.type === "paragraph" || token.type === "list" || token.type === "text");
+    return (
+      <div
+        ref={hostRef}
+        className={cls}
+        data-heading={isHeading ? "true" : undefined}
+        data-flow-text={flowingText || undefined}
+      />
+    );
   },
   (prev, next) =>
     prev.raw === next.raw &&
@@ -2870,7 +2893,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
 
 function StreamingMarkdownShell(props: MarkdownProps) {
   const streaming = Boolean(props.streaming);
-  const { text: smoothed, instant } = useSmoothStreamFrame(props.text, streaming);
+  const { text: smoothed, instant } = useSmoothStreamFrame(props.text, streaming, props.animateInitial);
   // Treat the short post-stream smooth-reveal drain as still streaming so fences/Mermaid/HTML/Math/Images
   // never flash broken half-typed markup or churn iframes/fetches while draining.
   const effectiveStreaming = streaming || smoothed !== props.text;

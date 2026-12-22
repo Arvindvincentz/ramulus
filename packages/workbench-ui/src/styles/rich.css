@@ -1334,6 +1334,30 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   max-width: 520px;
 }
+/* Keep message previews compact without shrinking documents or the lightbox.
+   Width follows the reserved aspect ratio so portraits don't get side gutters. */
+:is(.conv .col, .companion-stream-scroll) {
+  --message-image-height: 240px;
+  --message-image-width: 320px;
+}
+@container pane (max-width: 590px) {
+  :is(.conv .col, .companion-stream-scroll) {
+    --message-image-height: 180px;
+    --message-image-width: 240px;
+  }
+}
+:is(.conv .col, .companion-stream-scroll) .inline-img-frame.is-single {
+  width: min(100%, var(--message-image-width), calc(var(--message-image-height) * var(--image-ratio)));
+}
+:is(.conv .col, .companion-stream-scroll) .img-gallery:not(.is-single) {
+  max-width: min(100%, calc(var(--message-image-width) + 64px));
+}
+:is(.conv .col, .companion-stream-scroll) .img-gallery.is-row[data-count="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:is(.conv .col, .companion-stream-scroll) .img-gallery.is-row[data-count="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .m.user .img-gallery {
   justify-content: end;
   margin: 0;

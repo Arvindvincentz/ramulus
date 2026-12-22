@@ -1,4 +1,11 @@
-import { type AgentAuthClient, type ConversationState, createHostStore, type HostClient } from "@ramulus/client";
+import {
+  type AgentAuthClient,
+  applyDelta,
+  type ConversationState,
+  createHostStore,
+  type HostClient,
+  type HostState,
+} from "@ramulus/client";
 import type {
   Agent,
   AuthSessionView,
@@ -22,6 +29,7 @@ import { webPlatform } from "../platform.ts";
 import { openAuthWizard } from "../settings/agents/AuthWizard.tsx";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext, TabVisibilityContext } from "../shell/context.ts";
+import { lastThreadScrollWrite, markThreadScrollWrite } from "../shell/dock-thread.ts";
 import { bumpKeyboardMotionCount } from "../shell/keyboard-anim-state.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
@@ -40,6 +48,8 @@ import { setWindowInactive } from "./use-now.ts";
 import {
   advanceThreadFollow,
   clearScrollMemoryForTests,
+  followReplyLines,
+  rememberVirtualCorrection,
   useLiveArrivals,
   useThreadArrivals,
   useThreadScroll,
@@ -120,6 +130,85 @@ it("suspends layout and row subscriptions in a kept-alive tab and reads the curr
   } finally {
     ui.unmount();
     setWindowInactive(false);
+    store.dispose?.();
+    client.dispose();
+  }
+});
+
+it("keeps each parallel tool on its latest output without rendering on sibling deltas", () => {
+  const client = createFixtureClient({ script: false });
+  const store = createHostStore(client);
+  const makeTool = (id: string, order: number): ItemOf<"tool_call"> => ({
+    id,
+    order,
+    agentId: "agent",
+    turnId: "turn",
+    createdAt: 1,
+    kind: "tool_call",
+    callId: id,
+    toolKind: "execute",
+    status: "running",
+    title: id,
+    input: {},
+    output: "",
+    exitCode: null,
+    locations: [],
+    diffs: [],
+  });
+  const first = makeTool("a", 0);
+  const second = makeTool("b", 1);
+  const conversation: ConversationState = { status: "ready", turns: [], items: [first, second], error: null };
+  let state: HostState = { ...store.getState(), conversations: { agent: conversation } };
+  store.getConversation = (id) => state.conversations[id];
+  const listeners = new Set<() => void>();
+  store.subscribeConversation = (_id, listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const publish = () =>
+    act(() => {
+      for (const listener of listeners) listener();
+    });
+  const append = (itemId: string, offset: number, delta: string) => {
+    state = applyDelta(state, { type: "item.delta", agentId: "agent", itemId, field: "output", offset, delta });
+    publish();
+  };
+  const renders = [0, 0];
+  function Row({ item }: { item: typeof first }) {
+    const live = useStreamingItem(item, true);
+    renders[item.order] = (renders[item.order] ?? 0) + 1;
+    return <span data-testid={item.id}>{live.output}</span>;
+  }
+  const view = (hidden = false) => (
+    <HostProvider store={store}>
+      <TabVisibilityContext.Provider value={hidden}>
+        <Row item={first} />
+        <Row item={second} />
+      </TabVisibilityContext.Provider>
+    </HostProvider>
+  );
+  const ui = render(view());
+  try {
+    append("a", 0, "one");
+    const afterFirst = renders[0];
+    append("b", 0, "two");
+    expect(ui.getByTestId("a").textContent).toBe("one");
+    expect(renders[0]).toBe(afterFirst);
+    ui.rerender(view(true));
+    append("a", 3, " more");
+    append("b", 3, " more");
+    ui.rerender(view());
+    expect(ui.getByTestId("a").textContent).toBe("one more");
+    expect(ui.getByTestId("b").textContent).toBe("two more");
+    // A history prepend invalidates both cached positions.
+    const current = state.conversations.agent!;
+    state = { ...state, conversations: { agent: { ...current, items: [makeTool("old", -1), ...current.items] } } };
+    publish();
+    append("b", 8, "!");
+    expect(ui.getByTestId("a").textContent).toBe("one more");
+    expect(ui.getByTestId("b").textContent).toBe("two more!");
+  } finally {
+    ui.unmount();
     store.dispose?.();
     client.dispose();
   }
@@ -922,6 +1011,94 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     return { column, scroller, metrics, resize, view, rerender, controller: () => ctrl };
   }
 
+  it("opens space only for small prose wraps at the live edge and releases height on detach", () => {
+    vi.useFakeTimers();
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    const { container } = render(
+      <div className="scroll" data-pin="latest">
+        <div className="m prose">
+          <Markdown text="Live reply" cls="prose-a" streaming />
+        </div>
+      </div>,
+    );
+    const scroller = container.querySelector<HTMLElement>(".scroll")!;
+    const row = container.querySelector<HTMLDivElement>(".prose")!;
+    const body = row.querySelector(".md")!;
+    const detach = followReplyLines(row)!;
+    const ro = MockResizeObserver.instances.find((observer) => observer.targets.has(body))!;
+    const measure = (height: number, width = 350) => {
+      const entry: ResizeObserverEntry = {
+        target: body,
+        contentRect: new DOMRect(0, 0, width, height),
+        borderBoxSize: [],
+        contentBoxSize: [],
+        devicePixelContentBoxSize: [],
+      };
+      ro.cb([entry], ro as unknown as ResizeObserver);
+    };
+    const paint = () => act(() => vi.advanceTimersToNextFrame());
+    measure(24);
+    paint();
+    expect(row.dataset.lineWrap).toBe("ready");
+    measure(48);
+    expect(row.style.getPropertyValue("--reply-height")).toBe("24px");
+    paint();
+    expect(row.dataset.lineWrap).toBe("glide");
+    expect(row.style.getPropertyValue("--reply-height")).toBe("48px");
+    measure(72, 280);
+    paint();
+    expect(row.dataset.lineWrap).toBe("ready");
+    measure(96, 280);
+    measure(216, 280);
+    paint();
+    expect(row.dataset.lineWrap).toBe("ready");
+    scroller.dataset.pin = "reading";
+    measure(240, 280);
+    paint();
+    expect(row.dataset.lineWrap).toBeUndefined();
+    scroller.dataset.pin = "latest";
+    measure(264, 280);
+    paint();
+    expect(row.dataset.lineWrap).toBe("ready");
+    measure(288, 280);
+    detach();
+    paint();
+    expect(ro.targets.size).toBe(0);
+    expect(row.style.getPropertyValue("--reply-height")).toBe("");
+    expect(row.dataset.lineWrap).toBeUndefined();
+  });
+
+  it("eases only the space displaced by a new short prompt and yields to upward input", () => {
+    vi.useFakeTimers();
+    const { column, metrics, resize, scroller } = renderPreviewThread();
+    const cancel = vi.fn();
+    const animate = vi.fn(() => ({ cancel }));
+    Object.defineProperty(scroller, "animate", { value: animate });
+    scroller.style.setProperty("--motion-sheet", "300ms");
+    scroller.dataset.alignTail = "true";
+    metrics.set({ scrollTop: 0, scrollHeight: 440 });
+    resize(320);
+    const prompt = document.createElement("div");
+    prompt.className = "m user";
+    prompt.dataset.optimistic = "true";
+    const live = document.createElement("div");
+    live.className = "live";
+    column.append(prompt, live);
+    metrics.set({ scrollHeight: 465 });
+    resize(465);
+    expect(animate).toHaveBeenCalledWith(
+      [{ translate: "0 120px" }, { translate: "0 0" }],
+      expect.objectContaining({ duration: 300 }),
+    );
+    fireEvent.wheel(scroller, { deltaY: -25 });
+    expect(cancel).toHaveBeenCalled();
+    resize(300);
+    resize(335);
+    column.insertBefore(prompt.cloneNode(), live);
+    resize(610);
+    expect(animate).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the latest reply in view through a split reflow and leaves a detached reader alone", () => {
     vi.useFakeTimers();
     const { metrics, resize, scroller, controller } = renderPreviewThread();
@@ -1034,6 +1211,85 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(metrics.getTop()).toBe(1080);
   });
 
+  it("recognizes a delayed virtual correction without ignoring the next upward gesture", () => {
+    vi.useFakeTimers();
+    const { scroller, metrics, controller } = renderPreviewThread();
+    metrics.set({ scrollTop: 920 });
+    rememberVirtualCorrection(scroller);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+      metrics.set({ scrollHeight: 1590 });
+      fireEvent.scroll(scroller);
+    });
+    expect(controller().pinned).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(500);
+      metrics.set({ scrollTop: 920 });
+      fireEvent.scroll(scroller);
+    });
+    expect(controller().pinned).toBe(false);
+  });
+
+  it("tracks small animated row increments directly but glides to a new line of text", () => {
+    vi.useFakeTimers();
+    const { column, metrics, resize } = renderPreviewThread();
+    act(() => vi.advanceTimersByTime(500));
+    for (const height of [1442, 1449, 1460, 1467, 1470]) {
+      metrics.set({ scrollHeight: height });
+      resize(height);
+      expect(metrics.getTop()).toBe(height - 440);
+    }
+    metrics.set({ scrollHeight: 1495 });
+    resize(1495);
+    expect(metrics.getTop()).toBe(1030);
+    act(() => vi.advanceTimersByTime(400));
+    expect(metrics.getTop()).toBe(1055);
+    // One delayed frame in a line already being eased by CSS.
+    const row = document.createElement("div");
+    row.dataset.lineWrap = "glide";
+    column.append(row);
+    metrics.set({ scrollHeight: 1518 });
+    resize(1518);
+    expect(metrics.getTop()).toBe(1078);
+    metrics.set({ scrollHeight: 1600 });
+    resize(1600);
+    expect(metrics.getTop()).toBe(1078);
+  });
+
+  it("skips preview scans on prose resizes and notices a preview inserted later", () => {
+    const { column, metrics, resize } = renderPreviewThread();
+    column.replaceChildren();
+    resize(1440);
+    const query = vi.spyOn(column, "querySelector");
+    for (let height = 1442; height <= 1460; height += 2) {
+      metrics.set({ scrollHeight: height });
+      resize(height);
+    }
+    expect(query).not.toHaveBeenCalled();
+    const step = document.createElement("div");
+    Object.defineProperty(step, "offsetHeight", { value: 120 });
+    const peek = document.createElement("div");
+    peek.className = "think-peek";
+    step.append(peek);
+    column.append(step);
+    metrics.set({ scrollHeight: 1580 });
+    resize(1580);
+    step.remove();
+    expect(resize(1460)).toBe("120px");
+  });
+
+  it("does not double-count the remaining height of an animated log exit", () => {
+    const { column, metrics, resize } = renderPreviewThread();
+    resize(1440);
+    const closing = column.firstElementChild!;
+    closing.classList.add("tail-collapse");
+    closing.setAttribute("data-open", "false");
+    for (const height of [1437, 1410, 1390]) {
+      metrics.set({ scrollHeight: height });
+      expect(resize(height)).toBe("");
+    }
+  });
+
   it("lets a closing tool group absorb a new reply without bouncing a pinned conversation", () => {
     const { column, metrics, resize, controller } = renderPreviewThread();
     const track = document.createElement("div");
@@ -1054,7 +1310,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(metrics.getTop()).toBe(1110);
   });
 
-  it("keeps the same bottom when a preview vanishes just before automatic process collapse", () => {
+  it("absorbs a missing preview without accumulating the full height of a folding group", () => {
     vi.useFakeTimers();
     const { column, scroller, metrics, resize, view, rerender } = renderPreviewThread();
     act(() => vi.advanceTimersByTime(500));
@@ -1071,15 +1327,83 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     group.className = "proc-closing proc-auto-closing";
     column.append(group);
     expect(resize(1397)).toBe("43px");
-    expect(resize(1310)).toBe("130px");
-    expect(resize(1220)).toBe("220px");
+    expect(resize(1310)).toBe("43px");
+    expect(resize(1220)).toBe("43px");
     group.remove();
-    expect(resize(1280)).toBe("160px");
+    expect(resize(1280)).toBe("");
     act(() => vi.advanceTimersByTime(500));
     expect(metrics.getTop()).toBe(1000);
     rerender(view({ running: false }));
     expect(scroller.style.getPropertyValue("--thread-preview-floor")).toBe("");
     expect(scroller.style.getPropertyValue("--thread-preview-space")).toBe("");
+  });
+
+  it("keeps the latest status near the composer throughout a large auto-fold", () => {
+    vi.useFakeTimers();
+    const { column, scroller, metrics, resize } = renderPreviewThread();
+    const closing = document.createElement("div");
+    closing.className = "proc-closing proc-auto-closing";
+    column.replaceChildren(closing);
+    for (const height of [1400, 1290, 1200, 480, 451, 436, 412]) {
+      metrics.set({ scrollHeight: Math.max(440, height), scrollTop: Math.max(0, height - 440) });
+      expect(resize(height)).toBe("");
+      expect(scroller.style.getPropertyValue("--thread-preview-floor")).toBe("");
+    }
+    closing.remove();
+    act(() => vi.advanceTimersByTime(750));
+    expect(scroller.style.getPropertyValue("--thread-preview-space")).toBe("");
+    expect(scroller.style.getPropertyValue("--thread-preview-floor")).toBe("");
+  });
+
+  it("releases unused fold space while work continues and handles another preview in the same turn", () => {
+    vi.useFakeTimers();
+    const { scroller, resize, controller } = renderPreviewThread();
+    resize(1440);
+    expect(resize(1284)).toBe("156px");
+    act(() => vi.advanceTimersByTime(100));
+    expect(resize(1324)).toBe("116px");
+    act(() => vi.advanceTimersByTime(600));
+    expect(scroller.style.getPropertyValue("--thread-preview-space")).toBe("");
+    expect(scroller.style.getPropertyValue("--thread-preview-floor")).toBe("");
+    expect(controller().pinned).toBe(true);
+    resize(1510);
+    expect(scroller.dataset.holdPreview).toBe("true");
+    expect(resize(1450)).toBe("60px");
+  });
+
+  it("settles a completed turn when a slight upward gesture only reveals reserved space", () => {
+    vi.useFakeTimers();
+    const { scroller, metrics, resize, controller, view, rerender } = renderPreviewThread();
+    resize(1440);
+    expect(resize(1284)).toBe("156px");
+    act(() => {
+      fireEvent.wheel(scroller, { deltaY: -76 });
+      metrics.set({ scrollTop: 924 });
+      fireEvent.scroll(scroller);
+    });
+    rerender(view({ running: false }));
+    expect(controller().pinned).toBe(false);
+    act(() => vi.advanceTimersByTime(800));
+    expect(scroller.style.getPropertyValue("--thread-preview-space")).toBe("");
+    expect(controller().pinned).toBe(true);
+    expect(controller().showJump).toBe(false);
+  });
+
+  it("leaves a reader above the true tail in place when a fold settles", () => {
+    vi.useFakeTimers();
+    const { scroller, metrics, resize, controller, view, rerender } = renderPreviewThread();
+    resize(1440);
+    expect(resize(1284)).toBe("156px");
+    act(() => {
+      fireEvent.wheel(scroller, { deltaY: -360 });
+      metrics.set({ scrollTop: 640 });
+      fireEvent.scroll(scroller);
+    });
+    rerender(view({ running: false }));
+    act(() => vi.advanceTimersByTime(800));
+    expect(scroller.scrollTop).toBe(640);
+    expect(controller().pinned).toBe(false);
+    expect(controller().showJump).toBe(true);
   });
 
   it("bounds the preview floor by available reading space in a short viewport", () => {
@@ -1251,7 +1575,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
       act(() => {
         // During rotation a virtual row correction can report its scroll
         // after the width changed but before the viewport observer runs.
-        el.dataset.virtScrollWriteAt = String(Date.now());
+        markThreadScrollWrite(el);
         vi.advanceTimersByTime(500);
         metrics.set({ scrollTop: el.scrollTop + 12 });
         metrics.set({ clientWidth: width });
@@ -2190,6 +2514,109 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(scroller.scrollTop).toBeCloseTo(measured + 6);
   });
 
+  it("coalesces virtual tool growth only at the pinned tail and never replays a stale measurement", () => {
+    vi.useFakeTimers();
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    const scroller = document.createElement("div");
+    scroller.dataset.pin = "latest";
+    document.body.append(scroller);
+    mockScrollMetrics(scroller, { clientHeight: 480, scrollHeight: 900 });
+    const scrollRef = { current: scroller };
+    const turn: Turn = {
+      id: "t",
+      agentId: "tool-measure",
+      index: 1,
+      status: "running",
+      startedAt: 0,
+      endedAt: null,
+      message: null,
+    };
+    const items = Array.from(
+      { length: 4 },
+      (_, i): Item => ({
+        id: `tool-${i}`,
+        agentId: turn.agentId,
+        turnId: turn.id,
+        order: i,
+        createdAt: i,
+        kind: "tool_call",
+        callId: `call-${i}`,
+        toolKind: "read",
+        title: `File ${i}`,
+        input: {},
+        output: "",
+        status: "completed",
+        exitCode: 0,
+        locations: [],
+        diffs: [],
+      }),
+    );
+    const ui = createUiStore(null);
+    const { unmount } = render(
+      <I18nProvider i18n={createI18n("en")}>
+        <UiContext.Provider value={ui}>
+          <ShellContext.Provider value={{ ui } as ShellApi}>
+            <ThreadView
+              entries={buildEntries([turn], items)}
+              actions={{ agent: { id: turn.agentId } } as ThreadActions}
+              meta={{
+                unresolvedTurnId: null,
+                checkingTurn: null,
+                restorableTurnId: null,
+                requestErrors: {},
+                pendingRequests: new Set(),
+              }}
+              freshIds={new Set()}
+              hasMore
+              scrollRef={scrollRef}
+            />
+          </ShellContext.Provider>
+        </UiContext.Provider>
+      </I18nProvider>,
+      { container: scroller },
+    );
+    const group = scroller.querySelector(".turn-group")!;
+    const row = group.closest(".thread-vrow")!;
+    const list = row.closest<HTMLElement>(".thread-vlist")!;
+    const height = () => Number.parseFloat(list.style.minHeight);
+    const ro = MockResizeObserver.instances.find((observer) => observer.targets.has(row))!;
+    const measure = (blockSize: number) => {
+      const entry: ResizeObserverEntry = {
+        target: row,
+        borderBoxSize: [{ blockSize, inlineSize: scroller.clientWidth }],
+        contentBoxSize: [],
+        contentRect: row.getBoundingClientRect(),
+        devicePixelContentBoxSize: [],
+      };
+      act(() => {
+        ro.cb([entry], ro as unknown as ResizeObserver);
+        vi.advanceTimersToNextFrame();
+      });
+    };
+    measure(220);
+    const initial = height();
+    measure(224);
+    measure(229.5);
+    expect(height()).toBe(initial);
+    act(() => vi.advanceTimersByTime(100));
+    expect(height()).toBeCloseTo(initial + 9.5);
+    measure(235);
+    measure(210);
+    expect(height()).toBeCloseTo(initial - 10);
+    act(() => vi.advanceTimersByTime(100));
+    expect(height()).toBeCloseTo(initial - 10);
+    measure(260);
+    expect(height()).toBeCloseTo(initial + 40);
+    scroller.dataset.pin = "reading";
+    measure(265);
+    expect(height()).toBeCloseTo(initial + 45);
+    scroller.dataset.pin = "latest";
+    measure(271);
+    unmount();
+    act(() => vi.advanceTimersByTime(100));
+    expect(height()).toBeCloseTo(initial + 45);
+  });
+
   it("starts paginated threads at the tail and keeps the reply in flow while a worktree card awaits measurement", () => {
     globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
     const cjkText = "这是一段用于测试手机端 H5 中文换行的长回复内容。".repeat(12);
@@ -2272,6 +2699,8 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     const ui = createUiStore(null);
 
     let paneWidth = 390;
+    const prependedIds = new Set(["older"]);
+    const checkPrepended = vi.spyOn(prependedIds, "has");
     function Harness() {
       const overlays = useOverlays();
       const scrollRef = useRef<HTMLDivElement>(null);
@@ -2323,6 +2752,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
               actions={actions}
               meta={meta}
               freshIds={new Set()}
+              prependedIds={prependedIds}
               initialPinned={true}
               hasMore={true}
               scrollRef={scrollRef}
@@ -2373,11 +2803,36 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(container.querySelector(".thread-vlist")).toBe(list);
     expect(list.style.paddingTop).toBe(before);
 
+    // As the tail grows, the virtual extent should advance without rebuilding
+    // surrounding rows (and repeating their prepend membership checks).
+    vi.useFakeTimers();
+    const ro = MockResizeObserver.instances.find((observer) => observer.targets.has(reply!))!;
+    const measure = (blockSize: number) => {
+      const entry: ResizeObserverEntry = {
+        target: reply!,
+        borderBoxSize: [{ blockSize, inlineSize: paneWidth }],
+        contentBoxSize: [],
+        contentRect: reply!.getBoundingClientRect(),
+        devicePixelContentBoxSize: [],
+      };
+      act(() => {
+        ro.cb([entry], ro as unknown as ResizeObserver);
+        vi.advanceTimersToNextFrame();
+      });
+    };
+    expect(checkPrepended).toHaveBeenCalled();
+    measure(720);
+    const measured = Number.parseFloat(list.style.minHeight);
+    checkPrepended.mockClear();
+    measure(728);
+    expect(Number.parseFloat(list.style.minHeight)).toBeCloseTo(measured + 8);
+    expect(checkPrepended).not.toHaveBeenCalled();
+
     store.stop();
     client.dispose();
   });
 
-  it("defers pinToLatest across active keyboard motion, stamps threadScrollWriteAt, and tolerates fractional-DPR bottom clamping", () => {
+  it("defers pinToLatest across active keyboard motion, records programmatic scrolls off the DOM, and tolerates fractional-DPR bottom clamping", () => {
     vi.useFakeTimers();
     globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
     let ctrl!: ReturnType<typeof useThreadScroll>;
@@ -2425,12 +2880,14 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     });
     expect(scrollTopSetter).not.toHaveBeenCalled();
 
-    // Once keyboard animation finishes, pinned scroll settles cleanly and stamps threadScrollWriteAt.
+    // Once keyboard animation finishes, pinned scroll settles cleanly and records a programmatic write for the keyboard.
     act(() => {
       bumpKeyboardMotionCount(-1);
     });
     expect(currentTop).toBe(690);
-    expect(Number(scrollEl.dataset.threadScrollWriteAt)).toBeGreaterThan(0);
+    expect(lastThreadScrollWrite(scrollEl)).toBeGreaterThan(0);
+    expect(scrollEl.dataset.threadScrollWriteAt).toBeUndefined();
+    expect(lastThreadScrollWrite(document.createElement("div"))).toBe(0);
 
     // Fractional-DPR bottom clamping (browser caps scrollTop 0.64px shy of integer scrollHeight - clientHeight)
     // must NOT be misclassified as upward user scroll (`movedUp`).

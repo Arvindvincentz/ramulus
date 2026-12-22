@@ -1,9 +1,9 @@
 import {
   type Agent,
   type ExecutorInfo,
+  type HostPolicyProvider,
   isAllBuiltinSkillsEnabled,
   normalizeBuiltinSkillsPolicy,
-  PERMISSION_MODE_RANK,
   permissionModeAvailable,
   type Schedule,
   type TerminalInfo,
@@ -20,10 +20,12 @@ import { buildCarriedContextBundle, estimateTokens, extractPreviewLines } from "
 import { collectWorkspaceEnvContext } from "./env-context.ts";
 import { readComposerMemory, resolveExecutionWithRouting, resolveSuitePreview } from "./execution-defaults.ts";
 import type { Executors } from "./executors.ts";
+import { launchPermission } from "./launch-permission.ts";
 import { findEffectiveBinding } from "./library-account.ts";
 import type { AgentRuntime, TurnStartMeta } from "./runtime.ts";
 
 export interface DispatchContext {
+  policyProvider?: HostPolicyProvider | undefined;
   repo: CommandStore;
   executors: Executors;
   runtime: AgentRuntime;
@@ -104,7 +106,7 @@ export function prepareWork({ repo, executors, runtime }: DispatchContext, comma
       )
         throw new CommandError("invalid", "A goal requires a text objective");
     }
-    if (!permissionModeAvailable(info.capabilities, command.permissionMode)) {
+    if (command.permissionMode && !permissionModeAvailable(info.capabilities, command.permissionMode)) {
       throw new CommandError("unsupported", `${info.name} does not support this permission mode`);
     }
     if (command.parentId) {
@@ -210,11 +212,16 @@ export function dispatchWork(
     command.coordinationId ??
     (parentAgent ? (parentAgent.coordinationId ?? parentAgent.id) : (callerPrincipal?.rootAgentId ?? null));
 
-  const effectivePermissionMode: Agent["permissionMode"] =
-    callerPrincipal &&
-    PERMISSION_MODE_RANK[command.permissionMode] > PERMISSION_MODE_RANK[callerPrincipal.permissionMode]
-      ? callerPrincipal.permissionMode
-      : command.permissionMode;
+  if (command.pairedDispatch && !command.permissionMode)
+    throw new CommandError("invalid", "Paired dispatch requires a permission mode");
+  const effectivePermissionMode = launchPermission(repo, ctx.executors, ctx.policyProvider, {
+    action: command.type,
+    workspaceId: command.workspaceId,
+    executor: execution.executor,
+    explicit: command.permissionMode,
+    ceiling: callerPrincipal?.permissionMode,
+    readOnly: profile?.access === "read-only",
+  });
 
   let allowedPeerHostIds: string[] | undefined;
   if (command.allowedPeerHostIds && command.allowedPeerHostIds.length > 0) {

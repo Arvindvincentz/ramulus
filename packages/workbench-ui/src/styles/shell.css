@@ -1481,10 +1481,10 @@
   --peek-trigger-w: 14px;
 }
 .sidebar-peek-zone[data-side="right"] {
-  --peek-trigger-w: 10px;
+  --peek-trigger-w: 100%;
   top: calc(var(--chrome-header-h, 44px) + var(--sat) + 16px);
   bottom: calc(16px + var(--sab));
-  width: 12px;
+  width: 4px;
   right: var(--sar);
 }
 .sidebar-peek-aura {
@@ -1567,8 +1567,11 @@
     box-shadow var(--motion-surface) var(--ease-standard),
     opacity var(--motion-feedback) var(--ease-standard);
 }
-.sidebar-peek-zone[data-near="true"] .sidebar-peek-handle {
+/* The expanding right hint must never take clicks from the adjacent pane. */
+.sidebar-peek-zone[data-side="left"]:is([data-near="true"], [data-armed="true"]) .sidebar-peek-handle {
   pointer-events: auto;
+}
+.sidebar-peek-zone[data-near="true"] .sidebar-peek-handle {
   transition-duration:
     150ms, var(--motion-surface), var(--motion-surface), var(--motion-feedback), var(--motion-feedback),
     var(--motion-surface), var(--motion-feedback);
@@ -1578,7 +1581,7 @@
 }
 .sidebar-peek-zone[data-side="right"] .sidebar-peek-handle {
   left: auto;
-  right: 50%;
+  right: 3px;
   transform: translate3d(calc(50% + var(--peek-nudge)), calc(-50% + var(--peek-dy)), 0);
 }
 .sidebar-peek-pill {
@@ -1621,7 +1624,6 @@
   --peek-nudge: 6px;
   width: 20px;
   height: 50px;
-  pointer-events: auto;
   background: var(--raised);
   border-color: color-mix(in oklab, var(--brand-accent) 30%, var(--border));
   box-shadow:
@@ -2779,6 +2781,7 @@ img.wm {
   margin: 4px 8px;
 }
 .grp {
+  --pane-gap: 6px;
   position: relative;
   flex: 1;
   display: flex;
@@ -2787,7 +2790,7 @@ img.wm {
   gap: 0;
 }
 /* Flat permanent pane layer for Desktop/non-touch Stages: panes stay stationary in `.grp-panes`
-   positioned via exact `calc()` boxes driven by `--sr-*` ratio variables while `.grp-layout`
+   positioned via `calc()` boxes with drag-only ratio overrides while `.grp-layout`
    renders `.split` + `.divider` handles over the gaps. Splitting, unsplitting, closing a sibling,
    swapping splits, or dragging a browser tab across splits never reparents any live `<webview>`. */
 .grp-stage {
@@ -2799,16 +2802,13 @@ img.wm {
 }
 .grp-panes {
   position: relative;
+  anchor-scope: all;
   flex: 1;
   min-width: 0;
   min-height: 0;
 }
 .grp[data-flat-panes="true"] > .grp-stage > .grp-panes > .pane-host {
   position: absolute;
-  left: var(--p-l, 0px);
-  top: var(--p-t, 0px);
-  width: var(--p-w, 100%);
-  height: var(--p-h, 100%);
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -2831,16 +2831,6 @@ img.wm {
 }
 .grp-layout .divider {
   pointer-events: auto;
-}
-.pane-exit-ghost {
-  position: absolute;
-  z-index: 4;
-  pointer-events: none;
-  background: var(--stage-fill);
-  border: 1px solid var(--stage-border);
-  border-radius: var(--radius-menu);
-  box-shadow: var(--stage-shadow);
-  will-change: transform, opacity;
 }
 .pane-slot {
   display: contents;
@@ -2893,7 +2883,7 @@ img.wm {
   background: color-mix(in oklab, var(--focus) 45%, transparent);
 }
 .divider[data-snap-close]::after {
-  background: color-mix(in oklab, var(--status-error) 55%, transparent);
+  background: color-mix(in oklab, var(--focus) 55%, transparent);
 }
 .divider-grip {
   --grip-thickness: 4px;
@@ -2937,7 +2927,7 @@ img.wm {
   outline-offset: var(--focus-ring-offset);
 }
 .divider[data-snap-close] > .divider-grip {
-  background: var(--status-error);
+  background: var(--focus);
 }
 .divider-snap-pill {
   position: absolute;
@@ -2950,9 +2940,9 @@ img.wm {
   background: var(--glass-sheen-pop), var(--glass-pop);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  border: 1px solid color-mix(in oklab, var(--status-error) 55%, var(--glass-border));
+  border: 1px solid color-mix(in oklab, var(--focus) 55%, var(--glass-border));
   box-shadow: var(--elevation-overlay), var(--glass-highlight);
-  color: var(--status-error);
+  color: var(--text);
   font-size: var(--text-caption);
   font-weight: 600;
   white-space: nowrap;
@@ -2994,13 +2984,12 @@ img.wm {
     border-color var(--motion-surface) var(--ease-standard),
     box-shadow var(--motion-surface) var(--ease-standard);
 }
-.grp[data-multi="true"] {
-  --pane-gap: 6px;
-  padding: 0;
-}
 .grp[data-multi="true"] .pane {
   border: 1px solid var(--stage-border);
   border-radius: var(--radius-menu);
+}
+.pane:not([data-split-col]) [data-act="merge-panes"] > .i {
+  rotate: 90deg;
 }
 .pane-more {
   display: none;
@@ -3539,6 +3528,14 @@ img.wm {
   flex-direction: column;
   overflow: clip;
 }
+.pane-body.native-browser-body {
+  position: absolute;
+  top: anchor(top);
+  left: anchor(left);
+  width: anchor-size(width);
+  height: anchor-size(height);
+  border-radius: 0 0 calc(var(--radius-menu) - 1px) calc(var(--radius-menu) - 1px);
+}
 /* Keep-alive tab panels preserve Blink layout & computed-style caches via
    content-visibility: hidden instead of display: none teardown on tab switch. */
 .pane-body > [data-tab-panel] {
@@ -3554,6 +3551,17 @@ img.wm {
   content-visibility: hidden;
   transition: var(--defer-content-skip);
   contain-intrinsic-size: auto 600px;
+}
+/* A retiring pane is already offscreen. Skip its layout at the new width
+   immediately so a long transcript doesn't rewrap behind the visible one. */
+.pane-body > [data-tab-panel][data-inactive="true"][data-merged] {
+  transition: none;
+}
+/* Chromium can lay out a moved transcript a second time after the merge.
+   Keep the React tree and its reading position, but leave the conversation
+   out of layout until the user selects it. Embedded browser panels stay live. */
+.pane-body > [data-tab-panel][data-inactive="true"][data-merged] > .conv {
+  display: none;
 }
 /* Embedded Browser `<webview>` panels keep their exact pane box while hidden instead of collapsing
    through `content-visibility: hidden` + `contain-intrinsic-size: auto 600px`, eliminating OOPIF

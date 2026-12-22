@@ -10,6 +10,7 @@ import {
   type AgentProtocolLoginHandle,
   type AgentSession,
   type AuthMethodDescriptor,
+  approvalCommandSummary,
   canonicalizeEffort,
   type FileDiff,
   isManagedPreferencesFailure,
@@ -43,6 +44,7 @@ import {
   extractApprovalCommand,
   extractApprovalCwd,
   extractApprovalPaths,
+  redactApproval,
 } from "./internal/approval.ts";
 import { composeTurnText, isImageAttachment } from "./internal/attachments.ts";
 import { classifyCodexCommand } from "./internal/codex-commands.ts";
@@ -800,7 +802,7 @@ export function changeDiffs(changes: unknown, cwd = ""): FileDiff[] {
 function toolTitle(item: JsonObject, cwd = ""): string {
   switch (str(item.type)) {
     case "commandExecution":
-      return classifyCodexCommand(item, cwd).title;
+      return redactApproval(classifyCodexCommand(item, cwd).title);
     case "fileChange": {
       const paths = arr(item.changes).map((c) => normalizeWorkspacePath(str(obj(c).path), cwd).path);
       return paths.length ? `Edit ${paths.join(", ")}` : "Edit files";
@@ -831,7 +833,15 @@ function toolTitle(item: JsonObject, cwd = ""): string {
 function toolInput(item: JsonObject): unknown {
   switch (str(item.type)) {
     case "commandExecution":
-      return { command: item.command, cwd: item.cwd };
+      return {
+        command:
+          typeof item.command === "string"
+            ? redactApproval(item.command)
+            : Array.isArray(item.command)
+              ? item.command.map((arg) => (typeof arg === "string" ? redactApproval(arg) : arg))
+              : item.command,
+        cwd: item.cwd,
+      };
     case "fileChange":
       return { changes: item.changes };
     case "mcpToolCall":
@@ -897,7 +907,7 @@ function toolDetails(item: JsonObject, cwd: string): { toolKind: ToolKind; title
   if (type === "webSearch") return webSearchDetails(item);
   if (type === "commandExecution") {
     const classified = classifyCodexCommand(item, cwd);
-    return { toolKind: classified.toolKind, title: classified.title, input: toolInput(item) };
+    return { toolKind: classified.toolKind, title: redactApproval(classified.title), input: toolInput(item) };
   }
   if (type === "imageGeneration") return imageGenerationDetails(item);
   return { toolKind: toolKindOf(type), title: toolTitle(item, cwd), input: toolInput(item) };
@@ -2319,8 +2329,8 @@ class CodexSession implements AgentSession {
           type: "permission.requested",
           requestId,
           toolCallId: str(params.itemId) || null,
-          title,
-          detail: detail || null,
+          title: riskView.command ? approvalCommandSummary(riskView.command) : redactApproval(title),
+          detail: detail ? redactApproval(detail) : null,
           options,
           riskView,
           ...subProp,
@@ -2461,7 +2471,12 @@ class CodexSession implements AgentSession {
         const canAccept = mode === "url" || (mode === "form" && arr(schema.required).length === 0);
         const options: PermissionOption[] = [];
         if (canAccept)
-          options.push({ id: "accept", label: mode === "url" ? "Completed" : "Allow once", kind: "allow_once" });
+          options.push({
+            id: "accept",
+            label: mode === "url" ? "Completed" : "Allow once",
+            kind: "allow_once",
+            requiresUserInput: true,
+          });
         options.push(
           { id: "decline", label: "Deny", kind: "reject_once" },
           { id: "cancel", label: "Cancel", kind: "reject_once" },

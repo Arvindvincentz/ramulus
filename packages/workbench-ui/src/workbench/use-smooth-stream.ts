@@ -159,6 +159,14 @@ export function snapWordBoundary(text: string, index: number): number {
   return snapGraphemeEnd(text, safe);
 }
 
+/** Show the first grapheme or short word right away. Keep the opening
+ * fence together so visual previews can take their existing fast path. */
+function firstRevealEnd(text: string): number {
+  const fence = /^ {0,3}(?:`{3,}|~{3,})[^\n]*(?:\n|$)/.exec(text);
+  if (fence) return advancePastActiveVisualFence(text, fence[0].length);
+  return snapWordBoundary(text, 1);
+}
+
 const PREFIX_WINDOW = 32;
 
 /**
@@ -188,13 +196,16 @@ export const STREAM_MIN_CPS = 28;
 export const STREAM_MAX_CPS = 420;
 const STREAM_SETTLE_MS = 140;
 const EWMA_ALPHA = 0.25;
+const RATE_SAMPLE_MS = 100;
+const SOFT_TAIL_SECONDS = 0.16;
 const DEFAULT_ARRIVAL_CPS = 72;
 const VELOCITY_TAU_MS = 95;
 // Keep the normal reading cadence for small deltas. For a large buffered burst,
 // consume the excess over a short time window instead of queuing seconds of animation.
 const BURST_CATCHUP_MS = 140;
 const NORMAL_BACKLOG_CHARS = 80;
-const READING_BUFFER_MS = 360;
+const READING_BUFFER_MS = 300;
+const MAX_PACKET_GAP_MS = 1000;
 // Let a foreground 120 Hz display advance on every frame, including on touch devices.
 const MIN_STEP_INTERVAL_MS = 8;
 const MAX_OVERSHOOT_DEBT = 2.5;
@@ -202,10 +213,13 @@ const MAX_OVERSHOOT_DEBT = 2.5;
 /** Updates the EWMA character arrival rate (chars/sec) from an incoming streaming delta. */
 export function updateArrivalRateEwma(prevCps: number | null, deltaChars: number, deltaMs: number): number {
   if (deltaChars <= 0) return prevCps ?? DEFAULT_ARRIVAL_CPS;
-  const clampedMs = Math.min(2000, Math.max(40, deltaMs));
+  const clampedMs = Math.min(2000, Math.max(16, deltaMs));
   const sample = Math.min(STREAM_MAX_CPS, Math.max(STREAM_MIN_CPS, (deltaChars * 1000) / clampedMs));
   if (prevCps === null) return sample;
-  return prevCps * (1 - EWMA_ALPHA) + sample * EWMA_ALPHA;
+  // A cluster of short packets should not outweigh the slower interval
+  // between bursts just because it had more callbacks.
+  const alpha = 1 - (1 - EWMA_ALPHA) ** (clampedMs / RATE_SAMPLE_MS);
+  return prevCps + (sample - prevCps) * alpha;
 }
 
 /**
@@ -219,6 +233,7 @@ export function computeSmoothStreamCps(opts: {
   arrivalCps: number;
   draining: boolean;
   drainRemainingMs?: number;
+  deliveryGapMs?: number;
 }): number {
   const { backlog, arrivalCps, draining, drainRemainingMs = 0 } = opts;
   if (backlog <= 0) return STREAM_MIN_CPS;
@@ -226,19 +241,27 @@ export function computeSmoothStreamCps(opts: {
     if (drainRemainingMs <= 16) return Math.max(STREAM_MAX_CPS, backlog * 60);
     return Math.max(STREAM_MIN_CPS, (backlog * 1000) / drainRemainingMs);
   }
-  // A normal packet is already accounted for by the measured arrival rate.
-  // Accelerating for each one drains the buffer too early, then leaves a
-  // visible pause before the next packet. Only catch up when lag builds.
+  // Ease off as the buffer empties. Spread the last few glyphs over the gap
+  // between packets without waiting for a second packet to arrive.
+  const fill = Math.min(1, backlog / (Math.max(STREAM_MIN_CPS, arrivalCps) * SOFT_TAIL_SECONDS));
+  // On a link that batches small updates, a fixed catch-up window can
+  // empty the buffer well before the next packet. Leave headroom for
+  // jitter and never stretch the reveal to match a connection outage.
+  const gap = opts.deliveryGapMs ?? 0;
+  const bufferMs =
+    gap > 0 && gap < MAX_PACKET_GAP_MS && backlog <= NORMAL_BACKLOG_CHARS
+      ? Math.max(READING_BUFFER_MS, Math.min(READING_BUFFER_MS * 2, (gap * 2) / 3))
+      : READING_BUFFER_MS;
   const readingCps = Math.min(
     STREAM_MAX_CPS,
-    Math.max(STREAM_MIN_CPS, arrivalCps, (backlog * 1000) / READING_BUFFER_MS),
+    Math.max(STREAM_MIN_CPS, arrivalCps * (0.6 + 0.4 * fill), (backlog * 1000) / bufferMs),
   );
   return Math.max(readingCps, ((backlog - NORMAL_BACKLOG_CHARS) * 1000) / BURST_CATCHUP_MS);
 }
 
 /**
  * Smoothly paces newly appended streaming text across animation frames.
- * - Initial text already present on mount renders immediately (no replay when switching tabs).
+ * - Only newly arriving messages pace their first packet. History and resumed streams paint immediately.
  * - Adapts reveal cadence with an EWMA arrival-rate + velocity-damped pacer
  *   so CJK and English streams flow evenly without stop-start stalls or cellular burst-dumping.
  * - Uses the display cadence down to 8ms per step while visible.
@@ -247,8 +270,8 @@ export function computeSmoothStreamCps(opts: {
  * - Runs one stable RAF loop started on demand and cancelled only on catch-up, reset, or unmount
  *   so rapid SSE deltas never starve animation frames.
  */
-export function useSmoothStreamFrame(text: string, streaming: boolean) {
-  const [shownLen, setShownLen] = useState(() => text.length);
+export function useSmoothStreamFrame(text: string, streaming: boolean, animateInitial = false) {
+  const [shownLen, setShownLen] = useState(() => (streaming && animateInitial ? firstRevealEnd(text) : text.length));
   const shownRef = useRef(shownLen);
   const targetTextRef = useRef(text);
   const committedTargetRef = useRef(text);
@@ -258,6 +281,7 @@ export function useSmoothStreamFrame(text: string, streaming: boolean) {
   const arrivalCpsRef = useRef<number | null>(null);
   const velocityCpsRef = useRef<number | null>(null);
   const lastArrivalTsRef = useRef<number | null>(null);
+  const deliveryGapMsRef = useRef(0);
   const wasStreamingRef = useRef(streaming);
   const drainEndAtRef = useRef<number | null>(null);
 
@@ -357,6 +381,7 @@ export function useSmoothStreamFrame(text: string, streaming: boolean) {
     const targetCps = computeSmoothStreamCps({
       backlog,
       arrivalCps: arrivalCpsRef.current ?? DEFAULT_ARRIVAL_CPS,
+      deliveryGapMs: deliveryGapMsRef.current,
       draining,
       drainRemainingMs,
     });
@@ -403,6 +428,8 @@ export function useSmoothStreamFrame(text: string, streaming: boolean) {
     if (streaming && isAppend && text.length > prevLen) {
       const deltaChars = text.length - prevLen;
       const deltaMs = lastArrivalTsRef.current === null ? 250 : now - lastArrivalTsRef.current;
+      // If the next delivery overtook us, go back to catching up immediately.
+      deliveryGapMsRef.current = shownRef.current >= prevLen && deltaChars <= NORMAL_BACKLOG_CHARS ? deltaMs : 0;
       // Catch-up speed belongs to the old backlog. Do not dump the next
       // packet in one frame after the buffer has drained.
       if (shownRef.current >= prevLen && velocityCpsRef.current !== null) {
@@ -420,6 +447,7 @@ export function useSmoothStreamFrame(text: string, streaming: boolean) {
       arrivalCpsRef.current = null;
       velocityCpsRef.current = null;
       lastArrivalTsRef.current = null;
+      deliveryGapMsRef.current = 0;
       if (shownRef.current !== text.length) {
         shownRef.current = text.length;
         setShownLen(text.length);
@@ -458,7 +486,7 @@ export function useSmoothStreamFrame(text: string, streaming: boolean) {
 
     // Immediate first-token reveal: don't hold the initial glyph behind an extra rAF frame (~16.7ms).
     if (shownRef.current === 0 && text.length > 0) {
-      const initialLen = snapWordBoundary(text, Math.min(text.length, 6));
+      const initialLen = firstRevealEnd(text);
       shownRef.current = initialLen;
       setShownLen(initialLen);
       if (initialLen >= text.length) {

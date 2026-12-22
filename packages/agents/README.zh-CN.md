@@ -154,6 +154,8 @@ Codex 手动与自动压缩均从 `thread/tokenUsage/updated` 读取重新计算
 
 ## 权限模式
 
+Codex 和 Claude Code 使用 `requiresUserInput` 标记 MCP 的交互确认。即使原生提示只提供一个接受按钮，也需要用户本人确认已完成外部操作。
+
 输入框中的权限选择器（始终询问 `ask` / 自动判断 `auto` / 完全访问 `full`）用于选择 Agent 自身的模式。`capabilities().permissionModes` 仅列出该 Agent 原生可表达的模式；`start()` 对其他模式会以 `unsupported` 拒绝。只有当用户显式选择了 `full` 时才会传递绕过确认的设置。
 
 | Ramulus         | Codex（审批预设）                                               | Claude Code（`--permission-mode`） | Gemini CLI（`session/set_mode`） | OpenCode（`OPENCODE_CONFIG_CONTENT`） | Pi                   |

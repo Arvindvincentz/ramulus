@@ -70,7 +70,34 @@ export function attachMediaParts(
   const cacheLimit = 4;
   let buffer: SourceBuffer | undefined;
   let stopped = false;
-  let ended = false;
+
+  // A single dropped response should not tear down the decoder or invalidate
+  // already buffered parts. Backoff belongs to the seek window too.
+  const read = async (index: number, signal: AbortSignal) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await playback.readPart(index, signal);
+      } catch (err) {
+        const status = (err as { status?: number } | null)?.status;
+        if (
+          signal.aborted ||
+          attempt >= 2 ||
+          (status && status >= 400 && status < 500 && status !== 408 && status !== 429)
+        )
+          throw err;
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", done);
+            resolve();
+          };
+          const timer = setTimeout(done, 250 * (attempt + 1));
+          signal.addEventListener("abort", done, { once: true });
+        });
+        signal.throwIfAborted();
+      }
+    }
+  };
   const pending = new Map<number, AbortController>();
   const ready = new Map<number, ArrayBuffer>();
   const cache = new Map<number, ArrayBuffer>();
@@ -152,9 +179,10 @@ export function attachMediaParts(
           }
         }
         if (firstMissing < 0) {
-          if (!ended && end === last && contains(ranges, probeTime(last)) && pending.size === 0 && ready.size === 0) {
-            ended = true;
-            if (source.readyState === "open") source.endOfStream();
+          // Evicting old ranges can reopen a previously ended MediaSource. Use
+          // its current state so playback still finishes after the last trim.
+          if (source.readyState === "open" && end === last && pending.size === 0 && ready.size === 0) {
+            source.endOfStream();
           }
           continue;
         }
@@ -174,7 +202,6 @@ export function attachMediaParts(
             buffer.appendWindowStart = 0;
             buffer.appendWindowEnd = start + partSeconds + 0.001;
             buffer.appendWindowStart = Math.max(0, start - 0.001);
-            ended = false;
             buffer.appendBuffer(next);
           } catch {
             decodeError();
@@ -191,7 +218,7 @@ export function attachMediaParts(
           }
           const controller = new AbortController();
           pending.set(index, controller);
-          void playback.readPart(index, controller.signal).then(
+          void read(index, controller.signal).then(
             (bytes) => {
               if (controller.signal.aborted || stopped) return;
               pending.delete(index);
@@ -226,7 +253,7 @@ export function attachMediaParts(
       decodeError();
     }
   };
-  const events = ["play", "pause", "seeking", "timeupdate", "waiting"];
+  const events = ["play", "pause", "seeking", "timeupdate", "waiting", "ratechange"];
   for (const event of events) media.addEventListener(event, pump);
   source.addEventListener("sourceopen", open);
   source.addEventListener("startstreaming", pump);

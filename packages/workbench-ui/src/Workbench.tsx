@@ -40,6 +40,7 @@ import { specDestination } from "./destinations/spec.tsx";
 import { HostProvider, runCommand, useHostStore, useHostTree } from "./host.tsx";
 import { I18nProvider, useResolvedLocale, useT } from "./i18n.tsx";
 import { useStableAgents } from "./model/agent-projection.ts";
+import { isVirtualFileRoot } from "./model/file-reference.ts";
 import { purgeGitHubAvatars } from "./model/github-avatar.ts";
 import { findDeepLinkCompanion, findDeepLinkSchedule, openRamulusUri } from "./model/ramulus-navigation.ts";
 import {
@@ -1071,12 +1072,13 @@ const WorkbenchEffects = memo(function WorkbenchEffects({
       hostSources?.some((src) => src.enabled && (src.connection === "connecting" || src.connection === "reconnecting")),
     );
     if (s.ws && !matched && anySourceConnecting) return;
-    // Keep an explicitly opened archived-workspace conversation/file tab intact (e.g. from History or Show archived).
-    if (matched?.archived && s.dest === "workbench") {
+    // A file link can open before the first workspace snapshot. Choosing a default workspace
+    // then would hide the preview, as it would for an explicitly opened archived workspace.
+    if (s.dest === "workbench") {
       const currentTab = activeKey(api.group(s, "workbench"));
       if (currentTab && !currentTab.startsWith(DRAFT_PREFIX)) {
         const currentTabWs = destinations.workbench.tabs?.wsOf?.(currentTab, store.getState(), s) ?? null;
-        if (currentTabWs === matched.id) return;
+        if (isVirtualFileRoot(currentTabWs) || (matched?.archived && currentTabWs === matched.id)) return;
       }
     }
     if (workspaces.length && (connection !== "connecting" || workspaces.some((w) => !w.archived && !w.unavailable))) {

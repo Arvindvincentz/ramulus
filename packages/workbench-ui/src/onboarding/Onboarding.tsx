@@ -52,12 +52,7 @@ import { openAuthWizard } from "../settings/agents/AuthWizard.tsx";
 import { statusChip } from "../settings/agents/readiness.ts";
 import { canManageAgentAuth } from "../settings/agents/use-agent-software.ts";
 import { useWebStepUpStatus } from "../settings/agents/use-step-up.ts";
-import {
-  GitHubMark,
-  GoogleMark,
-  openCloudSignInDialog,
-  startCloudOAuthProvider,
-} from "../settings/host/CloudSignInDialog.tsx";
+import { openCloudSignInDialog } from "../settings/host/CloudSignInDialog.tsx";
 import { HostNetworkGuide, HostQrCameraViewfinder, PairHostFlow } from "../settings/host/HostConnections.tsx";
 import { useCssZoom, useFormTier, useShell } from "../shell/context.ts";
 import {
@@ -98,6 +93,7 @@ import { canUseBrowserCameraQrScanner, decodeQrFromVideoFrame } from "../ui/qr-d
 import { TranslucencySlider } from "../ui/TranslucencySlider.tsx";
 import { archetypeIcon, archetypeLabel, openLibrarySection, ROLE_ARCHETYPES } from "../workbench/DraftOrchPickers.tsx";
 import { useExecutorInventory } from "../workbench/use-executor-catalog.ts";
+import { useListScrollFade } from "../workbench/use-list-scroll-fade.ts";
 import {
   AtmospherePreview,
   CompanionSanctuaryArt,
@@ -354,9 +350,10 @@ export function Onboarding() {
   const { patted, bubble, pat } = usePatReaction(selectedSpecies.id, companionSummary.locale);
 
   const activeWorkspaces = useMemo(() => workspaces.filter((w) => !w.archived && w.role !== "companion"), [workspaces]);
+  const welcomeExecutors = useMemo(() => sortExecutorsForWelcome(executors), [executors]);
   const readyExecutorsCount = useMemo(
-    () => executors.filter((e) => e.readiness.status === "ready" || e.readiness.status === "partial").length,
-    [executors],
+    () => welcomeExecutors.filter((e) => e.readiness.status === "ready" || e.readiness.status === "partial").length,
+    [welcomeExecutors],
   );
 
   const setPrefs = useCallback(
@@ -797,7 +794,7 @@ export function Onboarding() {
     const target = e.target as Element | null;
     if (
       target?.closest?.(
-        "button, a, input, textarea, select, [contenteditable], [role='slider'], .ob-species-grid, .rdir, .ob-connect-form, .host-pair-flow, .ob-rpv-frame, .ob-foot",
+        "button, a, input, textarea, select, [contenteditable], [role='slider'], .ob-ai-list, .ob-species-grid, .rdir, .ob-connect-form, .host-pair-flow, .ob-rpv-frame, .ob-foot",
       )
     ) {
       return;
@@ -894,6 +891,14 @@ export function Onboarding() {
     finish(() => {
       if (activeWorkspaces.length > 0) api.actions.newAgent();
     });
+  };
+
+  const handleConfigureProviders = () => {
+    if (canAuth && targetClient.vault) {
+      openAddCredentialDialog(api, { client: targetClient, isRemote: targetRemote });
+    } else {
+      finish(() => api.openSettings("providers"));
+    }
   };
 
   const handleSignInExecutor = (exec: ExecutorInfo) => {
@@ -1012,23 +1017,13 @@ export function Onboarding() {
                   isHostConnected={isHostConnected}
                   hostName={hostDisplayName}
                   canManageProviders={canAuth && connected}
-                  executors={executors}
+                  executors={welcomeExecutors}
                   readyCount={readyExecutorsCount}
                   refreshing={refreshingExec}
                   compact={isPhone}
                   railVisible={prefs.rail.visible}
                   onRefresh={() => void refreshExecutors()}
                   onSignInExecutor={handleSignInExecutor}
-                  onConfigureProviders={() => {
-                    if (canAuth && targetClient.vault) {
-                      openAddCredentialDialog(api, {
-                        client: targetClient,
-                        isRemote: targetRemote,
-                      });
-                      return;
-                    }
-                    finish(() => api.openSettings("providers"));
-                  }}
                   pendingLocalServices={pendingLocalServices}
                   adoptingLocalId={adoptingLocalId}
                   onAdoptLocalService={async (svc) => {
@@ -1050,7 +1045,6 @@ export function Onboarding() {
                       setAdoptingLocalId(null);
                     }
                   }}
-                  onManageAgents={() => finish(() => api.openSettings("agents"))}
                 />
               ) : null}
 
@@ -1196,6 +1190,14 @@ export function Onboarding() {
                   onExploreSuites={() => finish(() => openLibrarySection(api, "suites"))}
                   onHapticTap={() => triggerHaptic(api.platform, api.ui, "light")}
                   onJump={(idx) => go(idx)}
+                  agentSetup={
+                    !isMobileRemote || (isHostConnected && canAuth)
+                      ? {
+                          configureKey: handleConfigureProviders,
+                          manageAgents: () => finish(() => api.openSettings("agents")),
+                        }
+                      : undefined
+                  }
                   onAddFolder={() => finish(() => api.actions.addWorkspace())}
                   onPairDevice={() => {
                     if (hasConnectStep) {
@@ -1257,6 +1259,39 @@ export function Onboarding() {
 
 /* ── Step 1: Welcome + Connect AI ────────────────────────────────────────────── */
 
+function WelcomeAccount() {
+  const api = useShell();
+  const t = useT();
+  const account = useCloudAccountState();
+  if (account.hostStatus?.enabled === false) return null;
+  const user = activeCloudUser(account);
+
+  return (
+    <div className="ob-welcome-account">
+      {user ? (
+        <>
+          <Icon name="shield" cls="sm" />
+          <b className="ell">{user.displayName}</b>
+          <span className="rm-acct-badge">{user.plan.toUpperCase()}</span>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="btn primary"
+            aria-haspopup="dialog"
+            onClick={() => openCloudSignInDialog(api)}
+          >
+            <Icon name="user" cls="sm" />
+            <span>{t("cloudAccount.signInCta")}</span>
+          </button>
+          <span>{t("cloudAccount.optionalBadge")}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
 function WelcomeStep({
   profile,
   isMobileRemote,
@@ -1270,8 +1305,6 @@ function WelcomeStep({
   railVisible,
   onRefresh,
   onSignInExecutor,
-  onConfigureProviders,
-  onManageAgents,
   pendingLocalServices,
   adoptingLocalId,
   onAdoptLocalService,
@@ -1288,16 +1321,18 @@ function WelcomeStep({
   railVisible: boolean;
   onRefresh: () => void;
   onSignInExecutor: (exec: ExecutorInfo) => void;
-  onConfigureProviders: () => void;
-  onManageAgents: () => void;
   pendingLocalServices: readonly DiscoveredLocalService[];
   adoptingLocalId: string | null;
   onAdoptLocalService: (svc: DiscoveredLocalService) => void | Promise<void>;
 }) {
   const t = useT();
   const nightly = useShell().platform.distribution === "nightly";
-  const checking = !executors.length || executors.some((e) => e.readiness.status === "probing");
-  const shownExecutors = useMemo(() => sortExecutorsForWelcome(executors).slice(0, 4), [executors]);
+  const checking = refreshing || executors.some((e) => e.readiness.status === "probing");
+  const listRef = useRef<HTMLDivElement>(null);
+  const { fade, onScroll } = useListScrollFade(
+    listRef,
+    `${isHostConnected}:${executors.length}:${pendingLocalServices.length}`,
+  );
 
   return (
     <div className="ob-welcome-grid">
@@ -1313,6 +1348,7 @@ function WelcomeStep({
         </span>
         <h1 tabIndex={-1}>{t(nightly ? "nightly.firstRun.title" : "ob.welcome.title")}</h1>
         <p className="ob-lead">{t(isMobileRemote ? "ob.welcome.mobileLead" : "ob.welcome.lead")}</p>
+        <WelcomeAccount />
 
         {isMobileRemote && !isHostConnected ? (
           <section
@@ -1362,14 +1398,16 @@ function WelcomeStep({
             </ul>
           </section>
         ) : (
-          <section className="ob-ai-card" aria-label={t("ob.welcome.aiTitle")}>
+          <section className="ob-ai-card" aria-label={t("set.agents")}>
             <div className="ob-ai-head">
-              <b>{isMobileRemote ? t("ob.connect.connected", { name: hostName }) : t("ob.welcome.aiTitle")}</b>
+              <b>{isMobileRemote ? t("ob.connect.connected", { name: hostName }) : t("set.agents")}</b>
               {isMobileRemote ? (
                 <span className="tag ok">{t("conn.live")}</span>
-              ) : executors.length > 0 ? (
+              ) : executors.length > 0 || checking ? (
                 <span className={`tag${readyCount > 0 ? " ok" : " att"}`}>
-                  {checking && !readyCount ? t("agents.store.probing") : t("ob.welcome.aiReady", { n: readyCount })}
+                  {checking && !readyCount
+                    ? t("agents.store.probing")
+                    : t("ob.agents.readyCount", { ready: readyCount, total: executors.length })}
                 </span>
               ) : null}
               <button
@@ -1387,37 +1425,43 @@ function WelcomeStep({
               <p className="ob-ai-empty">{t("ob.welcome.mobileConnectedHint", { name: hostName })}</p>
             ) : null}
 
-            {shownExecutors.length > 0 ? (
-              <div className="ob-ai-list">
-                {shownExecutors.map((exec) => {
-                  const [chipLabel, chipTone] = statusChip(t, exec);
-                  const needsLogin = exec.readiness.status === "needs-login";
-                  return (
-                    <div key={exec.id} className="ob-ai-row">
-                      <span className="ob-exec-ic" aria-hidden="true">
-                        <ExecLogo executor={exec.id} />
-                      </span>
-                      <span className="ob-row-t">
-                        <b>
-                          <span className="ell">{exec.name}</span>
-                        </b>
-                      </span>
-                      {needsLogin && (!isMobileRemote || canManageProviders) ? (
-                        <button type="button" className="btn xs primary" onClick={() => onSignInExecutor(exec)}>
-                          {t("agents.store.pill.signIn")}
-                        </button>
-                      ) : (
-                        <span className={`set-status ${chipTone}`}>{chipLabel}</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-
-            {pendingLocalServices.length > 0 ? (
-              <div className="ob-ai-list ob-ai-disc-list">
-                {pendingLocalServices.slice(0, 2).map((svc) => (
+            {executors.length > 0 || pendingLocalServices.length > 0 ? (
+              <div
+                className="ob-ai-list"
+                ref={listRef}
+                tabIndex={fade.top || fade.bottom ? 0 : undefined}
+                data-fade-top={fade.top}
+                data-fade-bottom={fade.bottom}
+                onScroll={onScroll}
+              >
+                {executors.length > 0 ? (
+                  <ul aria-label={t("ob.agents.detected")}>
+                    {executors.map((exec) => {
+                      const [chipLabel, chipTone] = statusChip(t, exec);
+                      const needsLogin = exec.readiness.status === "needs-login";
+                      return (
+                        <li key={exec.id} className="ob-ai-row">
+                          <span className="ob-exec-ic" aria-hidden="true">
+                            <ExecLogo executor={exec.id} />
+                          </span>
+                          <span className="ob-row-t">
+                            <b>
+                              <span className="ell">{exec.name}</span>
+                            </b>
+                          </span>
+                          {needsLogin && (!isMobileRemote || canManageProviders) ? (
+                            <button type="button" className="btn xs" onClick={() => onSignInExecutor(exec)}>
+                              {t("agents.store.pill.signIn")}
+                            </button>
+                          ) : (
+                            <span className={`set-status ${chipTone}`}>{chipLabel}</span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+                {pendingLocalServices.map((svc) => (
                   <div key={svc.id} className="ob-ai-row ob-ai-row-disc">
                     <span className="ob-exec-ic" aria-hidden="true">
                       <ProviderLogo provider={svc.kind} kind="custom_gateway" />
@@ -1429,7 +1473,7 @@ function WelcomeStep({
                     </span>
                     <button
                       type="button"
-                      className="btn xs primary"
+                      className="btn xs"
                       disabled={adoptingLocalId !== null}
                       onClick={() => void onAdoptLocalService(svc)}
                     >
@@ -1438,27 +1482,8 @@ function WelcomeStep({
                   </div>
                 ))}
               </div>
-            ) : null}
-
-            {!isMobileRemote && readyCount === 0 && !checking ? (
-              <p className="ob-ai-empty">{t("ob.welcome.aiEmpty")}</p>
-            ) : null}
-
-            {!isMobileRemote || canManageProviders ? (
-              <div className="ob-ai-acts">
-                <button
-                  type="button"
-                  className={`btn xs${readyCount === 0 ? " primary" : ""}`}
-                  onClick={onConfigureProviders}
-                >
-                  <Icon name="key" cls="xs" />
-                  <span>{t("ob.welcome.configureKey")}</span>
-                </button>
-                <button type="button" className="btn xs ghost" onClick={onManageAgents}>
-                  <Icon name="agent" cls="xs" />
-                  <span>{t("ob.welcome.manageAgents")}</span>
-                </button>
-              </div>
+            ) : !checking ? (
+              <p className="ob-ai-empty">{t("ob.agents.empty")}</p>
             ) : null}
           </section>
         )}
@@ -2596,6 +2621,7 @@ function ReadyStep({
   onExploreSuites,
   onHapticTap,
   onJump,
+  agentSetup,
   onAddFolder,
   onPairDevice,
   onGoCompanion,
@@ -2626,6 +2652,7 @@ function ReadyStep({
   onExploreSuites: () => void;
   onHapticTap: () => void;
   onJump: (idx: number) => void;
+  agentSetup: { configureKey: () => void; manageAgents: () => void } | undefined;
   onAddFolder: () => void;
   onPairDevice: () => void;
   onGoCompanion: () => void;
@@ -2750,6 +2777,18 @@ function ReadyStep({
                 <Icon name="companion" cls="xs" />
                 <span>{showCompanion ? t("ob.ready.goCompanion", { name: companionName }) : t("rail.companion")}</span>
               </button>
+              {agentSetup ? (
+                <>
+                  <button type="button" className="btn ghost sm" onClick={agentSetup.configureKey}>
+                    <Icon name="key" cls="xs" />
+                    <span>{t("ob.welcome.configureKey")}</span>
+                  </button>
+                  <button type="button" className="btn ghost sm" onClick={agentSetup.manageAgents}>
+                    <Icon name="agent" cls="xs" />
+                    <span>{t("ob.welcome.manageAgents")}</span>
+                  </button>
+                </>
+              ) : null}
               {onOpenCliAndSkills ? (
                 <button type="button" className="btn ghost sm" onClick={onOpenCliAndSkills}>
                   <Icon name="term" cls="xs" />
@@ -2759,55 +2798,18 @@ function ReadyStep({
             </div>
           </div>
 
-          {!cloudDisabled ? (
+          {!cloudDisabled && cloudUser ? (
             <div className="ob-ready-cloud-card">
               <div className="ob-ready-cloud-copy">
                 <div className="ob-ready-cloud-head">
-                  <Icon name={cloudUser ? "shield" : "user"} cls="xs" />
-                  <b>{cloudUser ? cloudUser.displayName : t("cloudAccount.obReadyTitle")}</b>
-                  {cloudUser ? <span className="rm-acct-badge">{cloudUser.plan.toUpperCase()}</span> : null}
+                  <Icon name="shield" cls="xs" />
+                  <b>{cloudUser.displayName}</b>
+                  <span className="rm-acct-badge">{cloudUser.plan.toUpperCase()}</span>
                 </div>
-                <p>
-                  {cloudUser
-                    ? cloudAcct.syncState === "locked"
-                      ? t("cloudSync.unlockSub")
-                      : t("cloudAccount.obReadySignedInSub")
-                    : t("cloudAccount.obReadySub")}
-                </p>
+                <p>{t(cloudAcct.syncState === "locked" ? "cloudSync.unlockSub" : "cloudAccount.obReadySignedInSub")}</p>
               </div>
               <div className="ob-ready-cloud-acts">
-                {!cloudUser ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn xs"
-                      onClick={() =>
-                        void startCloudOAuthProvider(api, "github").catch(() => openCloudSignInDialog(api))
-                      }
-                    >
-                      <GitHubMark size={13} />
-                      <span>GitHub</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn xs"
-                      onClick={() =>
-                        void startCloudOAuthProvider(api, "google").catch(() => openCloudSignInDialog(api))
-                      }
-                    >
-                      <GoogleMark size={13} />
-                      <span>Google</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn xs primary"
-                      onClick={() => openCloudSignInDialog(api, { initialEmailOpen: true })}
-                    >
-                      <Icon name="at" cls="xs" />
-                      <span>{t("cloudAccount.emailShort")}</span>
-                    </button>
-                  </>
-                ) : cloudAcct.syncState === "locked" ? (
+                {cloudAcct.syncState === "locked" ? (
                   <button
                     type="button"
                     className="btn xs primary"

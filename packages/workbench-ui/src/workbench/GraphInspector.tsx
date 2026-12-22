@@ -23,7 +23,7 @@ import {
 } from "./GraphEditorControls.tsx";
 import { InlineAgentQuestion, type InlineQuestionHandler } from "./InlineAgentQuestion.tsx";
 import { formatCompactDuration } from "./labels.ts";
-import { localizePermissionOption } from "./model/approval-guidance.ts";
+import { localizePermissionOption, pendingApprovalText } from "./model/approval-guidance.ts";
 import type { DisplayGraphStatus, EnrichedGraph, EnrichedGraphNode } from "./model/delegation-graph.ts";
 import { parsePathWithLocation } from "./rich/workspace-href.ts";
 import { useNow } from "./use-now.ts";
@@ -505,9 +505,7 @@ function GraphInlineApproval({
 
   if (!pendingPerm || !onAnswerPermission) return null;
   const opts = pendingPerm.options.slice(0, 3);
-  const titleText = pendingPerm.detail
-    ? `${pendingPerm.title}: ${pendingPerm.detail}`
-    : pendingPerm.title || blockerSummary || t("attn.approval");
+  const titleText = pendingApprovalText(pendingPerm, t);
 
   return (
     <div className="orch-inline-approval">

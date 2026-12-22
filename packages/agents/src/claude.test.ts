@@ -1561,6 +1561,7 @@ rl.on("line", (line) => {
     await session.answer(qReq.requestId, { kind: "question", answers: { env: ["prod"], replicas: ["3"] } });
 
     const pReq = await events.waitFor("permission.requested");
+    expect(pReq.options[0]?.requiresUserInput).toBe(true);
     expect(pReq).toMatchObject({
       requestId: "el-url-1",
       title: "stripe-mcp: Authorize billing",

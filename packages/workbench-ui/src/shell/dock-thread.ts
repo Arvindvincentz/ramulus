@@ -1,3 +1,15 @@
+// Following a reply can write scrollTop every frame. Keep the timestamp
+// off the DOM while sharing it with the keyboard and virtualizer.
+const threadScrollWrites = new WeakMap<HTMLElement, number>();
+
+export function markThreadScrollWrite(scroller: HTMLElement, at = Date.now()) {
+  threadScrollWrites.set(scroller, at);
+}
+
+export function lastThreadScrollWrite(scroller: HTMLElement | null): number {
+  return scroller ? (threadScrollWrites.get(scroller) ?? 0) : 0;
+}
+
 // Keyboard lift and composer expansion must target the same layers, including when
 // a Companion stream is mounted inside its host and when a jump button is hidden.
 export function findDockThread(stage: HTMLElement | null) {

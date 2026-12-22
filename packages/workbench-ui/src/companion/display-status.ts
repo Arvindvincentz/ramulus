@@ -1,10 +1,21 @@
 // One Companion status resolver for every surface (Ramulbot `botStatus` model):
 // a single tone drives the avatar expression, the sidebar row's dot + word, the header capsule badge
 // and the right sidebar header, so they never disagree. Status always pairs a word with a glyph.
-import type { CompanionPublicMessage, CompanionStreamPhase, CompanionSummary, CompanionTurn } from "@ramulus/core";
+import type {
+  CompanionPublicMessage,
+  CompanionStreamPhase,
+  CompanionSummary,
+  CompanionTurn,
+  CompanionWorkerSession,
+} from "@ramulus/core";
 import type { MessageKey } from "@ramulus/i18n";
 import type { HostDotState } from "../host/use-connection-state.ts";
 import type { CompanionPoseState } from "./species.tsx";
+
+/** A Worker can release its slot without delivering a final report. */
+export function workerDisplayStatus(worker: Pick<CompanionWorkerSession, "status" | "reportSummary">) {
+  return worker.status === "idle" && worker.reportSummary === null ? "unreported" : worker.status;
+}
 
 /** Ready and brief reconnects stay quiet. Announced states pair a dot with a word. */
 type CompanionStatusTone = "ready" | "working" | "attention" | "error" | "muted" | "offline";

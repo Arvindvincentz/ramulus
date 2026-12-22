@@ -33,6 +33,8 @@ async function run() {
   Reflect.set(DIRECT_STUN_URLS, "length", 0);
   const {
     invitation,
+    stunUrls,
+    blip,
     duplex,
     dip,
     repeatDirect,
@@ -49,6 +51,7 @@ async function run() {
     parallel,
     projectId,
   } = await (await fetch("/invite")).json();
+  for (const [index, url] of stunUrls.entries()) Reflect.set(DIRECT_STUN_URLS, index, url);
   const inspected = await inspectHostInvitation(invitation, defaultRouteFetch);
   const pending = await prepareDeviceRedemption(inspected, "Browser pilot");
   const binding = await redeemHostInvitation(invitation, pending, defaultRouteFetch);
@@ -193,6 +196,18 @@ async function run() {
         )
           throw new Error("A healthy Direct channel was replaced after notification");
       }
+      let fallbackMs: number | undefined;
+      let recoveredMs: number | undefined;
+      if (blip) {
+        await report("/blip");
+        const began = performance.now();
+        fallbackMs = await read();
+        await new Promise((done) => setTimeout(done, Math.max(0, 2000 - (performance.now() - began))));
+        await until(() => conn.directState() === "active");
+        await read();
+        recoveredMs = Math.round(performance.now() - began);
+        if (conn.directDiagnostics()?.attemptCount !== 1) throw new Error("Direct mapping was replaced");
+      }
       if (repeatDirect) {
         for (let i = 0; i < 4; i++) await measurePreview();
         await read();
@@ -209,6 +224,7 @@ async function run() {
         pathP95,
         setup,
         verifiedBytes: text.length,
+        ...(blip ? { fallbackMs, recoveredMs } : {}),
         ...(repeatDirect ? { fileTimes } : {}),
         drainedBytes,
         ...(remoteWake ? { hints, restoreMs } : {}),

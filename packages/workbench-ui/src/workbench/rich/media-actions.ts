@@ -1,7 +1,8 @@
 // Unified media & attachment download, Save As, original file/image clipboard, and filename resolution.
 // Shared across ImageLightbox, InlineImage, Thread, AttachmentPreviewModal, MediaPreview,
 // FileView, DocumentPreview, CompanionStream, CompanionArtifactPreviewModal, InlineGenui, and Files tree.
-import type { HostStore } from "@ramulus/client";
+import type { HostStore, OriginalDownload } from "@ramulus/client";
+import { MAX_BUFFERED_DOWNLOAD_BYTES } from "@ramulus/core";
 import type { T } from "../../i18n.tsx";
 import type {
   CopyClientImageMode,
@@ -12,6 +13,7 @@ import type {
 import { copyClientText, saveClientDownload, saveClientFileDetailed } from "../../platform-io.ts";
 import { copyImageBlobToClipboard, transcodeImageBlobToPng } from "./image-clipboard.ts";
 import { isLocalMediaHost } from "./image-policy.ts";
+import type { MediaTransfer } from "./media-transfer.ts";
 
 const MIME_TO_EXT: Record<string, string> = {
   "image/png": "png",
@@ -308,7 +310,8 @@ export function resolveLocalWorkspaceFilePath(
 }
 
 export interface SaveMediaFileOptions {
-  openDownload?: (() => Promise<{ size: number; body: ReadableStream<Uint8Array> }>) | undefined;
+  openDownload?: (() => Promise<OriginalDownload>) | undefined;
+  transfer?: MediaTransfer | undefined;
   filename: string;
   mimeType?: string | null | undefined;
   mode?: SaveClientFileMode | undefined;
@@ -334,6 +337,7 @@ export async function saveMediaFile(opts: SaveMediaFileOptions): Promise<SaveCli
   const isDesktopNative = Boolean(platform?.kind === "desktop" && platform.device?.saveFile);
   const includeMode = isDesktopNative || opts.mode === "save-as";
   let resolvedFilename = opts.filename;
+  if (opts.transfer && !opts.transfer.begin()) return { saved: false, canceled: true };
 
   try {
     let result: SaveClientFileResult | null = null;
@@ -351,6 +355,33 @@ export async function saveMediaFile(opts: SaveMediaFileOptions): Promise<SaveCli
       );
     }
 
+    // A player can keep its destination open and resume verified ranges.
+    // Keep direct tickets for older Hosts and large files without a streaming sink.
+    let opened: OriginalDownload | undefined;
+    if (!result && opts.transfer && opts.openDownload && !opts.blob && opts.text === undefined) {
+      opened = await opts.openDownload().catch((err: unknown) => {
+        if (!opts.loadStreamUrl) throw err;
+        return undefined;
+      });
+      if (
+        opened?.readChunk &&
+        (opened.size <= MAX_BUFFERED_DOWNLOAD_BYTES ||
+          (platform?.kind === "mobile" && platform.device?.saveFile) ||
+          (platform?.kind !== "desktop" && typeof window !== "undefined" && "showSaveFilePicker" in window))
+      ) {
+        try {
+          result = await saveClientDownload(
+            resolvedFilename,
+            { size: opened.size, body: opts.transfer.stream(opened) },
+            includeMode ? mode : undefined,
+            platform,
+          );
+        } finally {
+          await opened.body.cancel().catch(() => {});
+        }
+      }
+    }
+
     // 2. Signed `/media-stream/` streaming path (zero renderer heap on Desktop, Web, and Mobile).
     if (!result) {
       let streamUrl = isMediaStreamUrl(opts.url) ? opts.url : null;
@@ -358,6 +389,7 @@ export async function saveMediaFile(opts: SaveMediaFileOptions): Promise<SaveCli
         streamUrl = await opts.loadStreamUrl().catch(() => null);
       }
       if (streamUrl) {
+        await opened?.body.cancel().catch(() => {});
         result = await saveClientFileDetailed(
           {
             filename: resolvedFilename,
@@ -373,7 +405,7 @@ export async function saveMediaFile(opts: SaveMediaFileOptions): Promise<SaveCli
     if (!result && !opts.blob && opts.text === undefined && opts.openDownload) {
       result = await saveClientDownload(
         resolvedFilename,
-        await opts.openDownload(),
+        opened ?? (await opts.openDownload()),
         includeMode ? mode : undefined,
         platform,
       );
@@ -453,9 +485,12 @@ export async function saveMediaFile(opts: SaveMediaFileOptions): Promise<SaveCli
     }
     return result;
   } catch (error) {
+    if (opts.transfer && error instanceof Error && error.name === "AbortError") return { saved: false, canceled: true };
     const unavailable = error instanceof Error && error.name === "NotSupportedError";
     overlays?.toast(t(unavailable ? "export.downloadUnavailable" : "media.downloadFailed"), { kind: "err" });
     return { saved: false };
+  } finally {
+    opts.transfer?.finish();
   }
 }
 

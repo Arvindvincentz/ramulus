@@ -15,10 +15,13 @@ import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { createWorkbenchActions } from "./actions.tsx";
 import { Composer } from "./Composer.tsx";
 import { workbenchDest } from "./index.tsx";
+import { primeVoiceConfig } from "./voice-player.ts";
 import {
   invalidateCachedVoiceStatus,
   notifyVoiceStatusUpdated,
+  peekCachedVoiceStatus,
   peekVoiceDictationPlan,
+  primeHostVoiceStatus,
   resolveVoiceDictationPlan,
 } from "./voice-stt-router.ts";
 
@@ -152,6 +155,46 @@ describe("Remote & Multi-Host Voice Dictation", () => {
     vi.unstubAllGlobals();
     Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
     Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+  });
+
+  it("shares voice status across read-aloud and dictation without extending the original freshness window", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const status = makeVoiceStatus();
+    const probe = vi.spyOn(client, "getVoiceStatus").mockResolvedValue(status);
+    vi.useFakeTimers();
+    try {
+      await Promise.all([primeVoiceConfig(client), primeHostVoiceStatus(client)]);
+      expect(probe).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(16_000);
+      await primeHostVoiceStatus(client);
+      expect(probe).toHaveBeenCalledTimes(1);
+      await primeVoiceConfig(client);
+      expect(probe).toHaveBeenCalledTimes(2);
+      await primeHostVoiceStatus(client, { force: true });
+      expect(probe).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+      client.dispose();
+    }
+  });
+
+  it("never restores a superseded voice response after a settings update or invalidation", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const stale = makeVoiceStatus();
+    const latest = makeVoiceStatus({ models: [] });
+    vi.spyOn(client, "getVoiceStatus").mockResolvedValue(stale);
+    try {
+      const beforeSave = primeHostVoiceStatus(client);
+      notifyVoiceStatusUpdated(client, latest);
+      expect(await beforeSave).toBe(latest);
+      expect(peekCachedVoiceStatus(client)).toBe(latest);
+      const beforeReset = primeHostVoiceStatus(client, { force: true });
+      invalidateCachedVoiceStatus(client);
+      expect(await beforeReset).toBeNull();
+      expect(peekCachedVoiceStatus(client)).toBeNull();
+    } finally {
+      client.dispose();
+    }
   });
 
   it("starts with a ready local model while a backup is pending, but waits for the owner's preference", async () => {

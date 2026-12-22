@@ -12,6 +12,8 @@ Ramulus does not invent its own permission or plan behavior on top of an externa
 4. **The Host records, the Agent enforces.** The Host keeps each request, the decision, who made it and when, and delivers it. Enforcement stays inside the Agent.
 5. **Pending requests survive the client.** A request waits in the Host until answered, cancelled or the turn ends, so any client can answer it.
 
+On an approval card, **Full autopilot · All projects** applies the unrestricted preset on the Agent’s Host after administrator confirmation. The Workbench then sends the existing configuration command to each eligible Agent in the confirmed set, starting with the current conversation. When a CLI needs to resume on the next turn, the Host can still forward eligible one-off approvals for the rest of this turn. The approval card stays closed while those replies are delivered. Questions, MCP confirmations and choices that would create a persistent rule still need a person.
+
 ## Mapping per Agent
 
 The table describes adapter contracts. Local readiness probes on 2026-12-12 covered Codex 0.177.1, Claude Code 2.1.341, Pi 1.9.1, OpenCode 2.3.2, Gemini CLI 0.73.0, GitHub Copilot CLI 1.0.125, Cline 3.0.76, Grok Build 1.0.106, Qoder 1.1.110, Goose 1.62.0, Oh My Pi 19.4.11, DeepSeek Harness 0.2.2-rc.5, Devin 3000.17.16, Antigravity 1.5.26, Kiro 3.10.2, Kimi Code 2.8.1, CodeBuddy 2.191.0, Hermes Agent 1.0.2. Kiro required sign-in. A handshake verifies protocol availability only. Check each operation against the current runtime and session.

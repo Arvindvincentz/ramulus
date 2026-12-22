@@ -154,6 +154,8 @@ When a native catalog reports both `priority` and `fast`, the adapter exposes on
 
 ## Permission modes
 
+Codex and Claude Code mark MCP elicitation confirmations with `requiresUserInput`. Even when the native prompt offers a single accept button, only the user can confirm that they completed an external step.
+
 The composer chip (Always ask `ask` / Auto `auto` / Full access `full`) selects the Agent's own mode. `capabilities().permissionModes` lists only modes the Agent can express natively; `start()` rejects others with `unsupported`. Bypass settings are sent only when the user chose `full`.
 
 | Ramulus              | Codex (approval preset)                                         | Claude Code (`--permission-mode`) | Gemini CLI (`session/set_mode`) | OpenCode (`OPENCODE_CONFIG_CONTENT`) | Pi                       |

@@ -177,6 +177,7 @@ export class McpHealthService {
   readonly #repo: CommandStore;
   readonly #vault: SecretVault;
   readonly #oauth: McpOAuthService;
+  readonly #httpFetch: typeof fetch | undefined;
   readonly #getEnv: () => NodeJS.ProcessEnv;
   readonly #now: () => number;
   readonly #cache = new Map<string, CachedHealth>();
@@ -186,12 +187,14 @@ export class McpHealthService {
     repo: CommandStore;
     vault: SecretVault;
     oauth: McpOAuthService;
+    httpFetch?: typeof fetch;
     env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
     now?: () => number;
   }) {
     this.#repo = options.repo;
     this.#vault = options.vault;
     this.#oauth = options.oauth;
+    this.#httpFetch = options.httpFetch;
     const envOpt = options.env;
     this.#getEnv = typeof envOpt === "function" ? envOpt : () => envOpt ?? process.env;
     this.#now = options.now ?? (() => Date.now());
@@ -281,6 +284,7 @@ export class McpHealthService {
             : 60_000;
         const probe = await probeMcpServer(srv.name, resolved.config, {
           baseEnv: resolved.baseEnv,
+          httpFetch: this.#httpFetch,
           timeoutMs,
           signal,
         });

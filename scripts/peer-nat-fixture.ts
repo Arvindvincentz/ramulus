@@ -6,11 +6,13 @@
 import { createSocket, type RemoteInfo, type Socket } from "node:dgram";
 import { once } from "node:events";
 import { createRequire } from "node:module";
+import { networkInterfaces } from "node:os";
 
 const ip = "127.0.0.1";
 type Mode = "normal" | "symmetric" | "mixed";
 interface Endpoint {
   local: RemoteInfo;
+  answering: boolean;
   policy: "restricted" | "open" | "dependent";
   ports: Map<number, Mapping>;
 }
@@ -21,12 +23,25 @@ interface Mapping {
   allowed: Set<number>;
 }
 
-export async function localPeerNat(mode: Mode = "normal") {
+export function localIceAddresses(browser: boolean) {
+  // Chromium binds ICE sockets to local interfaces even for a loopback
+  // STUN server. Keep every listener on loopback and only reply on this machine.
+  const localAddresses = new Set([ip]);
+  if (browser) {
+    for (const entry of Object.values(networkInterfaces()).flat()) {
+      if (entry?.family === "IPv4") localAddresses.add(entry.address);
+    }
+  }
+  return localAddresses;
+}
+
+export async function localPeerNat(mode: Mode = "normal", answerStunDelayMs = 0, localAddresses = new Set([ip])) {
   const { Message, classes, methods, parseMessage } = createRequire(
     new URL("../apps/host/package.json", import.meta.url),
   )("werift");
   const stuns: Socket[] = [];
-  const byLocal = new Map<number, Endpoint>();
+  const keyOf = (r: RemoteInfo) => `${r.address}:${r.port}`;
+  const byLocal = new Map<string, Endpoint>();
   const sockets = new Set<Socket>();
   const translated = new Set<number>();
   let filtered = 0,
@@ -36,7 +51,7 @@ export async function localPeerNat(mode: Mode = "normal") {
   let closed = false;
   let schedule: (packet: Buffer, deliver: () => void) => void = (_, deliver) => deliver();
   const directions = new Set<number>();
-  const reflexive = new Map<number, Set<number>>();
+  const reflexive = new Map<string, Set<number>>();
   let learned = 0;
   function mapping(owner: Endpoint, destination: number, ready: (external: number) => void) {
     const key = owner.policy === "dependent" ? destination : 0;
@@ -51,8 +66,8 @@ export async function localPeerNat(mode: Mode = "normal") {
     const leg: Mapping = { socket, owner, ready: false, allowed: new Set() };
     owner.ports.set(key, leg);
     socket.on("message", (data, from) => {
-      if (closed || from.address !== ip || data.length > 2048 || byLocal.get(owner.local.port) !== owner) return;
-      const src = byLocal.get(from.port);
+      if (closed || data.length > 2048 || byLocal.get(keyOf(owner.local)) !== owner) return;
+      const src = byLocal.get(keyOf(from));
       if (!src || src === owner) return;
       const dst = leg.socket.address().port;
       mapping(src, dst, (external) => {
@@ -64,10 +79,10 @@ export async function localPeerNat(mode: Mode = "normal") {
           return;
         }
         schedule(data, () => {
-          if (closed || blocked || byLocal.get(owner.local.port) !== owner || byLocal.get(src.local.port) !== src)
+          if (closed || blocked || byLocal.get(keyOf(owner.local)) !== owner || byLocal.get(keyOf(src.local)) !== src)
             return;
           if (!translated.has(external)) learned++;
-          source.socket.send(data, owner.local.port, ip);
+          source.socket.send(data, owner.local.port, owner.local.address);
           directions.add(external);
           forwarded++;
         });
@@ -83,7 +98,7 @@ export async function localPeerNat(mode: Mode = "normal") {
     const stun = createSocket("udp4");
     stuns.push(stun);
     stun.on("message", (packet, local) => {
-      if (closed || local.address !== ip || packet.length > 512 || packet.length < 20) return;
+      if (closed || !localAddresses.has(local.address) || packet.length > 512 || packet.length < 20) return;
       const msg = parseMessage(packet);
       if (
         !msg ||
@@ -92,26 +107,33 @@ export async function localPeerNat(mode: Mode = "normal") {
         msg.getAttributeValue("USERNAME")
       )
         return;
-      let endpoint = byLocal.get(local.port);
+      const key = keyOf(local);
+      let endpoint = byLocal.get(key);
       if (!endpoint) {
         if (byLocal.size >= 48) return;
         endpoint = {
           local,
+          answering,
           policy: mode === "normal" ? "restricted" : mode === "mixed" && answering ? "open" : "dependent",
           ports: new Map(),
         };
-        byLocal.set(local.port, endpoint);
+        byLocal.set(key, endpoint);
       }
+      const delayed = endpoint.answering && answerStunDelayMs > 0;
       mapping(endpoint, stun.address().port, (external) => {
         if (closed) return;
         translated.add(external);
-        const ports = reflexive.get(local.port) ?? new Set<number>();
+        const ports = reflexive.get(key) ?? new Set<number>();
         ports.add(external);
-        reflexive.set(local.port, ports);
+        reflexive.set(key, ports);
         const response = new Message(methods.BINDING, classes.RESPONSE, msg.transactionId)
           .setAttribute("XOR-MAPPED-ADDRESS", [ip, external])
           .addFingerprint();
-        stun.send(response.bytes, local.port, ip);
+        const respond = () => {
+          if (!closed) stun.send(response.bytes, local.port, local.address);
+        };
+        if (delayed) setTimeout(respond, answerStunDelayMs).unref();
+        else respond();
       });
     });
     const listening = once(stun, "listening");

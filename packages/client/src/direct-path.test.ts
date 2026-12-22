@@ -16,10 +16,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function setup(open = true, capabilities?: { trickleIce?: boolean }) {
+function setup(open = true, capabilities?: { trickleIce?: boolean }, offerSdp = sdp) {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0);
   const peerCreated = vi.fn();
+  let peer!: EventTarget & { iceConnectionState: string };
   const peerClosed = vi.fn();
   const addIceCandidateSpy = vi.fn(async () => {});
   const dc = Object.assign(new EventTarget(), { readyState: open ? "open" : "connecting" });
@@ -29,11 +30,12 @@ function setup(open = true, capabilities?: { trickleIce?: boolean }) {
     class extends EventTarget {
       constructor(options: RTCConfiguration) {
         super();
+        peer = this;
         peerCreated(options);
       }
       iceGatheringState = "complete";
       iceConnectionState = "new";
-      localDescription = { type: "offer", sdp };
+      localDescription = { type: "offer", sdp: offerSdp };
       createOffer = () => this.localDescription;
       setLocalDescription = vi.fn();
       setRemoteDescription = vi.fn();
@@ -81,6 +83,10 @@ function setup(open = true, capabilities?: { trickleIce?: boolean }) {
     changed,
     relay,
     peerCreated,
+    iceState(state: RTCIceConnectionState) {
+      peer.iceConnectionState = state;
+      peer.dispatchEvent(new Event("iceconnectionstatechange"));
+    },
     peerClosed,
     channel,
     confirmFallback,
@@ -90,8 +96,113 @@ function setup(open = true, capabilities?: { trickleIce?: boolean }) {
 }
 
 describe("automatic direct path", () => {
-  it("keeps polling until the Host publishes late ICE candidates", async () => {
+  it("rechecks a missed STUN mapping once before parking on repeated failure", async () => {
+    const local = `${sdp}a=candidate:1 1 UDP 1 10.0.0.2 41010 typ host\r\n`;
+    const { path, peerCreated } = setup(false, undefined, local);
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(15_150);
+    expect(path.diagnostics()).toMatchObject({ reason: "udp_blocked", retryAt: Date.now() + 30_000 });
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+    expect(path.diagnostics()).toMatchObject({ reason: "udp_blocked", retryAt: Date.now() + 600_000 });
+    path.foreground(false);
+    await vi.advanceTimersByTimeAsync(610_000);
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(peerCreated).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["stalled", "connected", "background"] as const)(
+    "arms a single refresh from a late acknowledged mapping after native pre-gather (%s)",
+    async (mode) => {
+      const local = `${sdp}a=candidate:1 1 UDP 1 203.0.113.9 41010 typ srflx\r\n`;
+      const { path, peerCreated, iceState, relay, addIceCandidate } = setup(false, { trickleIce: true }, local);
+      let polls = 0;
+      relay.mockImplementation(async (input) => {
+        if (new URL(String(input)).pathname === HostAccessRoutes.directOffer) {
+          // Native gathering can complete on an empty ICE checklist
+          // before the answer arrives.
+          iceState("completed");
+          iceState("checking");
+          return Response.json({ type: "answer", sdp, sessionId: "session" });
+        }
+        if (++polls === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1_800));
+          return Response.json({ candidates: [] });
+        }
+        if (polls === 2) {
+          await new Promise((resolve) => setTimeout(resolve, 1_800));
+          return Response.json({ candidates: ["candidate:2 1 UDP 1 203.0.113.10 40100 typ srflx"] });
+        }
+        return Response.json({ candidates: [], endOfCandidates: true });
+      });
+      path.foreground(true);
+      await vi.advanceTimersByTimeAsync(4_200);
+      expect(addIceCandidate).toHaveBeenCalledOnce();
+      if (mode === "connected") iceState("connected");
+      if (mode === "background") path.foreground(false);
+      await vi.advanceTimersByTimeAsync(2_200);
+      expect(peerCreated).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(peerCreated).toHaveBeenCalledTimes(mode === "stalled" ? 2 : 1);
+    },
+  );
+
+  it.each([401, 403, 409, 404, 405, 501])(
+    "distinguishes a refused session from missing trickle support (%i)",
+    async (status) => {
+      const { path, relay } = setup(false, { trickleIce: true });
+      relay
+        .mockResolvedValueOnce(Response.json({ type: "answer", sdp, sessionId: "session" }))
+        .mockResolvedValueOnce(new Response(null, { status }));
+      path.foreground(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const legacy = [404, 405, 501].includes(status);
+      const offers = relay.mock.calls.filter(
+        ([input]) => new URL(String(input)).pathname === HostAccessRoutes.directOffer,
+      );
+      expect(offers).toHaveLength(legacy ? 2 : 1);
+      expect(relay).toHaveBeenCalledTimes(offers.length + 1);
+      if (legacy) {
+        expect(JSON.parse(String(offers[0]?.[1]?.body)).trickle).toBe(true);
+        expect(JSON.parse(String(offers[1]?.[1]?.body)).trickle).toBeUndefined();
+        path.roamReset();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(JSON.parse(String(relay.mock.calls[3]?.[1]?.body)).trickle).toBe(true);
+      } else expect(path.diagnostics().reason).toBe("signaling_error");
+    },
+  );
+  it.each(["ready", "incomplete", "private", "background"] as const)(
+    "bounds a fresh ICE attempt without a UDP Relay when mappings are %s",
+    async (scenario) => {
+      const candidate =
+        scenario === "private"
+          ? "candidate:8 1 UDP 1 10.0.0.4 39000 typ host"
+          : "candidate:8 1 UDP 1 203.0.113.4 41010 typ srflx raddr 10.0.0.4 rport 39000";
+      const { path, peerCreated, relay } = setup(false, { trickleIce: true }, `${sdp}a=${candidate}\r\n`);
+      if (scenario === "incomplete")
+        relay.mockImplementation(async (input) =>
+          new URL(String(input)).pathname === HostAccessRoutes.directOffer
+            ? Response.json({
+                type: "answer",
+                sdp: `${sdp}a=candidate:2 1 UDP 1 203.0.113.5 41000 typ srflx\r\n`,
+                sessionId: "ds-test",
+              })
+            : Response.json({ candidates: [], endOfCandidates: false }),
+        );
+      path.foreground(true);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(peerCreated).toHaveBeenCalledOnce();
+      if (scenario === "background") path.foreground(false);
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(peerCreated).toHaveBeenCalledTimes(scenario === "ready" ? 2 : 1);
+      expect(path.active).toBeNull();
+    },
+  );
+  it.each(["0", "data"])("uses the negotiated MID %s for late Host candidates", async (mid) => {
     const { path, relay, addIceCandidate, iceBodies } = setup(true, { trickleIce: true });
+    relay.mockResolvedValueOnce(Response.json({ type: "answer", sdp: `${sdp}a=mid:${mid}\r\n`, sessionId: "ds-test" }));
     path.foreground(true);
     await vi.advanceTimersByTimeAsync(1_000);
 
@@ -101,15 +212,19 @@ describe("automatic direct path", () => {
     expect(iceCalls.length).toBeGreaterThanOrEqual(2);
     expect(addIceCandidate).toHaveBeenCalledWith({
       candidate: "candidate:2 1 udp 1 203.0.113.5 41000 typ srflx",
-      sdpMid: "0",
+      sdpMid: mid,
       sdpMLineIndex: 0,
     });
     expect(iceBodies[1]?.receivedCandidates).toEqual(["candidate:2 1 udp 1 203.0.113.5 41000 typ srflx"]);
   });
 
-  it.each([false, true])(
-    "retries a late ICE candidate after a transient failure with remote end %s",
-    async (remoteEnd) => {
+  it.each([
+    { remoteEnd: false, stalled: false },
+    { remoteEnd: true, stalled: false },
+    { remoteEnd: true, stalled: true },
+  ])(
+    "retries the same late ICE candidate within one handshake when remoteEnd=$remoteEnd and stalled=$stalled",
+    async ({ remoteEnd, stalled }) => {
       vi.useFakeTimers();
       vi.spyOn(Math, "random").mockReturnValue(0);
       const dc = Object.assign(new EventTarget(), { readyState: "open" });
@@ -147,6 +262,13 @@ describe("automatic direct path", () => {
           iceBodies.push(body);
           if (body.candidates.includes(late) && !failedCandidateBatch) {
             failedCandidateBatch = true;
+            if (stalled) {
+              const signal = init?.signal;
+              if (!signal) throw new Error("Missing ICE request signal");
+              return new Promise<Response>((_, reject) => {
+                signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+              });
+            }
             return new Response(null, { status: 503 });
           }
           return Response.json({
@@ -174,7 +296,7 @@ describe("automatic direct path", () => {
       await vi.advanceTimersByTimeAsync(900);
       peer.iceGatheringState = "complete";
       peer.dispatchEvent(Object.assign(new Event("icecandidate"), { candidate: { candidate: late } }));
-      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.advanceTimersByTimeAsync(stalled ? 5_000 : 2_000);
       const firstCandidateBatch = iceBodies.findIndex((body) => body.candidates.includes(late));
       expect(firstCandidateBatch).toBeGreaterThanOrEqual(0);
       const candidateBatches = iceBodies.filter((body) => body.candidates.includes(late));

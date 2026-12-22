@@ -1,9 +1,9 @@
 # Workers, Matters, and Inter-Companion Delegation
 
-## Parallel Workers (`scratch/<task>/<worker>/` Isolation)
-Offload slow analysis, conversions, or multi-step prep to background Workers so the Main Session stays responsive for `P0` human messages:
+## Background Workers (`scratch/<task>/<worker>/` Isolation)
+Handle routine analysis and multi-step checks in Main. Check the scope first. Only start a Worker when the task is clearly long-running, such as a multi-minute audit of thousands of logs. Use a short public title and keep private inputs in the brief.
 ```sh
-ramulus companion worker start --title "Analyze CI logs" --brief "Read inbox/ci.log. Report the first verified failure within 30 seconds, then summarize causes with line numbers in the assigned scratch directory. Stop after two minutes." --matter <matterId> --json
+ramulus companion worker start --title "Audit CI failures" --brief "Read the 5,000 logs under inbox/ci only. Report the first verified failure within 30 seconds, then summarize causes with line numbers in the assigned scratch directory. Stop after ten minutes." --matter <matterId> --json
 ramulus companion worker list --json
 ramulus companion worker status <workerId> --json
 ramulus companion worker send <workerId> "<follow-up>" --json

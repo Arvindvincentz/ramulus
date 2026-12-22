@@ -13,6 +13,8 @@ import { agentKey, graphKey } from "../workbench/keys.ts";
 import { CompanionOfflineBanner } from "./CompanionCreateWizard.tsx";
 import { CompanionDelegationCard } from "./CompanionDelegationCard.tsx";
 import { openCompanionDelegationWizard } from "./CompanionDelegationWizard.tsx";
+import { CompanionWorkAvatar } from "./CompanionWorkAvatar.tsx";
+import { workerDisplayStatus } from "./display-status.ts";
 import {
   rawCompanionId,
   resolveCompanionFromList,
@@ -409,6 +411,7 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                   }}
                 >
                   <div className="companion-matter-item-head">
+                    <CompanionWorkAvatar companion={companion} status={matter.status} />
                     <b>{matter.title}</b>
                     <span className={`tag${matter.status === "blocked" ? " att" : ""}`}>
                       {t(`companion.matter.status.${matter.status}`)}
@@ -586,11 +589,12 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                         return (
                           <div key={w.workerId} className="companion-linked-card">
                             <div className="companion-matter-item-head">
+                              <CompanionWorkAvatar companion={companion} status={workerDisplayStatus(w)} />
                               <b>{w.title}</b>
                               <span
                                 className={`tag${w.status === "running" ? " run" : w.status === "failed" ? " err" : ""}`}
                               >
-                                {t(`companion.worker.status.${w.status}`)}
+                                {t(`companion.worker.status.${workerDisplayStatus(w)}`)}
                               </span>
                             </div>
                             <span className="muted mono" style={{ fontSize: "var(--text-caption)" }}>

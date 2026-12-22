@@ -188,7 +188,7 @@ describe("Companion Mode Ramulbot parity UI utilities", () => {
       /\.dock\.companion-composer-dock\s*>\s*\.dock-in\s*\{[^}]*align-items:\s*stretch;/,
     );
 
-    // 3. Companion composer always defaults to capsule form across Desktop, Tablet, and Mobile (pure-GPU FLIP bloom/fold)
+    // Desktop uses the Companion capsule. Phones use the shared compact composer.
     expect(companionComposerTsx).toContain('data-companion-capsule={companionCapsuleEnabled ? "true" : undefined}');
     expect(companionComposerTsx).toContain("alwaysCompact: true");
     expect(companionComposerTsx).toContain("expandOnFocus: false");
@@ -197,10 +197,19 @@ describe("Companion Mode Ramulbot parity UI utilities", () => {
       '.composer.companion-composer[data-companion-capsule="true"]:not([data-companion-expanded="true"])',
     );
     expect(companionStreamCss).toContain("border-radius: var(--radius-pill);");
-    expect(companionStreamCss).toContain("--companion-col-width: var(--reading-width, 780px);");
     expect(companionStreamCss).toContain('.companion-talk-stage[data-empty="true"]');
+    // The dock and transcript share the pane's measure even for wide/full reading
+    // preferences. A separate resting width would move both edges on expansion.
     expect(companionStreamCss).toMatch(
-      /\.composer\.companion-composer\[data-companion-capsule="true"\]:not\(\[data-companion-expanded="true"\]\)\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*var\(--companion-capsule-max-w\);/,
+      /\.companion-stream-inner,\s*\.dock\.companion-composer-dock > \.dock-in\s*\{[^}]*max-width: var\(--companion-col-width\);/,
+    );
+    expect(companionStreamCss).toContain("--companion-measure: var(--reading-width, 780px)");
+    expect(companionStreamCss).toContain("--companion-col-width: min(var(--companion-measure), 100cqi");
+    expect(companionStreamCss).not.toMatch(
+      /\.companion-composer\[data-companion-capsule="true"\](?::not\(\[data-companion-expanded="true"\]\))?\s*\{[^}]*max-width:/,
+    );
+    expect(companionStreamCss).toMatch(
+      /@container pane \(max-width: 520px\)\s*\{\s*\.composer\.companion-composer[^}]*grid-template-areas:\s*"editor editor"\s*"add actions"/,
     );
     expect(companionCapsuleMotionTs).toContain("translate3d(");
     expect(companionCapsuleMotionTs).not.toContain("borderRadius:");
@@ -210,6 +219,22 @@ describe("Companion Mode Ramulbot parity UI utilities", () => {
       /\.companion-msg-side-tools,\s*\.companion-msg-side-meta\s*\{[^}]*position:\s*absolute;/,
     );
     expect(companionStreamCss).toContain("@container pane (max-width: 540px)");
+  });
+
+  it("shares a bubble width across speakers, quoted replies and recovery actions", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "companion-stream.css"), "utf8");
+    for (const selector of [
+      "companion-msg-user-bubble",
+      "companion-msg-bubble",
+      "companion-msg-quote-chip",
+      "companion-outbox-recovery",
+    ]) {
+      const rule = new RegExp(`^\\.${selector}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[1];
+      expect(rule, selector).toContain("max-width: var(--companion-bubble-width)");
+    }
+    expect(css).toContain("--companion-measure: 768px");
+    expect(css).toContain("--companion-bubble-width: min(80%, 560px)");
+    expect(css).toContain("--companion-bubble-width: min(85%, 760px)");
   });
 
   it("keeps the Companion file sub-tabs balanced when only Files and Artifacts are present", () => {

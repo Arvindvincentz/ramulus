@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createResourceCache, type HostStore } from "@ramulus/client";
 import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
-import { useRef, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { TabVisibilityContext, useTabHidden } from "../shell/context.ts";
@@ -365,6 +365,41 @@ describe("useSlidingThumb", () => {
 });
 
 describe("useHostResource keepPreviousData", () => {
+  it("dispatches one cold read across effect replay and none for a discarded reader", async () => {
+    const resources = createResourceCache();
+    const host = { resources } as HostStore;
+    const read = vi.fn(async () => "profile");
+    const mount = () => renderHook(() => useHostResource(host, "profiles", read), { wrapper: StrictMode });
+    const discarded = mount();
+    discarded.unmount();
+    await act(async () => {});
+    expect(read).not.toHaveBeenCalled();
+    const live = mount();
+    await act(async () => {});
+    expect(live.result.current.data).toBe("profile");
+    expect(read).toHaveBeenCalledTimes(1);
+    let refreshed!: Promise<boolean>;
+    await act(async () => {
+      refreshed = live.result.current.refresh();
+    });
+    await expect(refreshed).resolves.toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a shared cold read alive until the last reader leaves", async () => {
+    const host = { resources: createResourceCache() } as HostStore;
+    const read = vi.fn((_: AbortSignal) => new Promise<string>(() => {}));
+    const first = renderHook(() => useHostResource(host, "suites", read));
+    const second = renderHook(() => useHostResource(host, "suites", read));
+    first.unmount();
+    await act(async () => {});
+    expect(read).toHaveBeenCalledTimes(1);
+    const signal = read.mock.calls[0]![0];
+    expect(signal.aborted).toBe(false);
+    second.unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
   it("retains previous key data while the next key fetches instead of flashing null/loading", async () => {
     const resources = createResourceCache();
     const host = { resources } as unknown as HostStore;

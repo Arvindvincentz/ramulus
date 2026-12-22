@@ -10,6 +10,7 @@ import {
   dropKey,
   fitStage,
   type Group,
+  mergePane,
   moveTab,
   openTab,
   panes,
@@ -100,6 +101,25 @@ describe("window group layout", () => {
     g = dropKey(g, "a", bottom, { pane: "p1", dir: "right" }, id).group;
     expect(keys(g)).toEqual([["a"], ["a"], [], []]);
     expect(keys(closePane(g, right, fill).group)).toEqual([["a"], ["a"], []]);
+  });
+
+  it("merges both tab strips, keeping the survivor's selection and only one copy of shared tabs", () => {
+    const left = openTab(createGroup(["a", "b"]), "b");
+    const split = openTab(openTab(splitEmptyPane(left, "p1", "right", id), "c"), "a");
+    expect(mergePane(split, split.focus)).toEqual({ ...left, root: { ...left.root, tabs: ["a", "b", "c"] } });
+    const back = mergePane(split, "p1");
+    expect(keys(back)).toEqual([["c", "a", "b"]]);
+    expect(activeKey(back)).toBe("a");
+    expect(mergePane(back, back.focus)).toBe(back);
+  });
+
+  it("joins a manually split pair on a last-tab drop without leaving an empty side", () => {
+    const g = openTab(splitEmptyPane(createGroup(["a"]), "p1", "right", id), "b");
+    const joined = dropKey(g, "b", g.focus, { pane: "p1", dir: "center", before: "a" }, id).group;
+    expect(joined).toEqual(createGroup(["b", "a"]));
+    expect(keys(closeTab(g, "b", g.focus))).toEqual([["a"], []]);
+    const several = openTab(g, "c");
+    expect(keys(dropKey(several, "c", g.focus, { pane: "p1", dir: "center" }, id).group)).toEqual([["a", "c"], ["b"]]);
   });
 
   it("collapses a split when a side empties and moves focus to the sibling", () => {

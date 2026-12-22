@@ -80,7 +80,7 @@ import { DataPortabilityService } from "./application/data-portability.ts";
 import { ConversationSearchIndexer } from "./application/history/indexer.ts";
 import { HistoryService } from "./application/history/service.ts";
 import { LibraryCatalogService, resolveEntryResource, resolveInstructionText } from "./application/library/catalog.ts";
-import { ComposioService } from "./application/library/composio.ts";
+import { COMPOSIO_PROXY_ORIGINS, ComposioService } from "./application/library/composio.ts";
 import { McpHealthService } from "./application/library/mcp-health.ts";
 import { McpMarketService } from "./application/library/mcp-market.ts";
 import { McpOAuthService } from "./application/library/mcp-oauth.ts";
@@ -161,6 +161,7 @@ import {
 import { GitCloneTracker, runGitClone } from "./workspace/git-clone.ts";
 import { hostGitLimiter } from "./workspace/git-limiter.ts";
 import { GitHubAvatarService } from "./workspace/github-avatar.ts";
+import { createProxyAwareFetch } from "./workspace/proxy-fetch.ts";
 import { WorkspaceServiceProxy } from "./workspace/service-proxy.ts";
 import { type ResolveHostFn, SiteIconService } from "./workspace/site-icon.ts";
 import { TerminalWsGateway } from "./workspace/terminal-ws.ts";
@@ -1121,11 +1122,16 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     getHostBaseUrl: getLocalHostBaseUrl,
   });
   const projectSync = nativeSync.projectSync;
-  const mcpOAuth = new McpOAuthService(repo, vault, options.runtime?.now, getRuntimeEnv, () => "system");
+  const mcpFetch = createProxyAwareFetch({
+    getEnv: getRuntimeEnv,
+    proxyOrigins: COMPOSIO_PROXY_ORIGINS,
+  });
+  const mcpOAuth = new McpOAuthService(repo, vault, options.runtime?.now, getRuntimeEnv, () => "system", mcpFetch);
   const mcpHealth = new McpHealthService({
     repo,
     vault,
     oauth: mcpOAuth,
+    httpFetch: mcpFetch,
     env: getRuntimeEnv,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
@@ -1156,6 +1162,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     repo,
     vault,
     oauth: mcpOAuth,
+    httpFetch: mcpFetch,
     mcpHealth,
     getHostBaseUrl: getLocalHostBaseUrl,
     dataDir: config.dataDir,
@@ -1247,6 +1254,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   const composio = new ComposioService({
+    fetchImpl: mcpFetch,
     repo,
     vault,
     mcpOAuth,
@@ -1605,6 +1613,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const scheduler = new Scheduler(
     schedulingRepo,
     {
+      policyProvider: options.policyProvider,
       repo,
       runtime,
       executors,
@@ -1830,6 +1839,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.pushFetch ? { fetchImpl: options.pushFetch } : {}),
   });
   const orchestration = new OrchestrationService({
+    policyProvider: options.policyProvider,
     repo,
     executors,
     runtime,

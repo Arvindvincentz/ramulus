@@ -34,7 +34,7 @@ import {
 import { DIRECT_STUN_URLS, DirectFailureReason } from "../packages/core/src/index.ts";
 import { relayPublicKey } from "../packages/relay-transport/src/index.ts";
 import { measureDownloads } from "./peer-download-fixture.ts";
-import { localPeerNat } from "./peer-nat-fixture.ts";
+import { localIceAddresses, localPeerNat } from "./peer-nat-fixture.ts";
 import { measureUploads } from "./peer-upload-fixture.ts";
 
 const browser = process.argv.includes("--browser");
@@ -50,7 +50,13 @@ const mixed = process.argv.includes("--mixed");
 const lostMapping = process.argv.includes("--lost-mapping");
 const wakeDuringWrite = process.argv.includes("--wake-write");
 const useNat = process.argv.includes("--nat") || symmetric || mixed || lostMapping || wakeDuringWrite;
-const nat = useNat ? await localPeerNat(symmetric ? "symmetric" : mixed ? "mixed" : "normal") : undefined;
+const answerStunDelayMs = Number(process.argv.find((v) => v.startsWith("--answer-stun-delay="))?.split("=")[1] ?? 0);
+assert(Number.isInteger(answerStunDelayMs) && answerStunDelayMs >= 0 && answerStunDelayMs <= 5000);
+if (answerStunDelayMs) assert(useNat);
+const localAddresses = localIceAddresses(browser);
+const nat = useNat
+  ? await localPeerNat(symmetric ? "symmetric" : mixed ? "mixed" : "normal", answerStunDelayMs, localAddresses)
+  : undefined;
 nat?.setBlocked(reclaim);
 let directAvailable = direct || process.argv.includes("--direct-only") || !!nat || twoHosts;
 // Same-process STUN only. Tests never contact public discovery servers.
@@ -59,6 +65,25 @@ nat?.urls.forEach((url, i) => {
   Reflect.set(DIRECT_STUN_URLS, i, url);
 });
 const directOnly = process.argv.includes("--direct-only");
+const silentStun = process.argv.includes("--silent-stun") ? createSocket("udp4") : undefined;
+if (silentStun) {
+  assert(nat);
+  const bound = once(silentStun, "listening");
+  silentStun.bind(0, "127.0.0.1");
+  await bound;
+  Reflect.set(DIRECT_STUN_URLS, DIRECT_STUN_URLS.length, `stun:127.0.0.1:${silentStun.address().port}`);
+}
+const blip = process.argv.includes("--direct-blip");
+const sustainDirect = process.argv.includes("--sustain-direct");
+const staleMapping = process.argv.includes("--stale-mapping");
+const delayedIce = process.argv.includes("--delayed-ice");
+const noTrickle = process.argv.includes("--no-trickle");
+const relayChain = process.argv.includes("--relay-chain");
+if (delayedIce || noTrickle) assert(staleMapping && !(delayedIce && noTrickle));
+if (relayChain) assert(twoHosts && reclaim && nat && !directOnly && !symmetric);
+if (staleMapping) assert(nat && directOnly && twoHosts && !symmetric && !reclaim);
+if (blip) assert(nat && directOnly && (twoHosts || (browser && direct)));
+if (sustainDirect) assert(nat && directOnly && twoHosts);
 const root = mkdtempSync(join(tmpdir(), "peer-udp-"));
 if (upload) {
   if (process.platform === "win32") throw new Error("The terminal fixture requires a POSIX shell");
@@ -156,10 +181,13 @@ const queuePeaks = () => {
 };
 let queueMs = 0;
 const delayMs = Number(process.argv.find((v) => v.startsWith("--delay="))?.slice(8) ?? 25);
-assert(Number.isInteger(delayMs) && delayMs >= 0 && delayMs <= 250);
-let latency = equal ? 0 : 25;
+assert(Number.isInteger(delayMs) && delayMs >= 0 && delayMs <= (browser && direct ? 350 : 250));
+let latency = equal ? 0 : browser && direct ? delayMs : 25;
 const proofDelayMs = Number(process.argv.find((v) => v.startsWith("--direct-proof-delay="))?.split("=")[1] ?? 0);
 const slowDirect = process.argv.includes("--slow-direct");
+const directDelay = Number(process.argv.find((arg) => arg.startsWith("--direct-delay="))?.split("=")[1] ?? 0);
+assert(Number.isInteger(directDelay) && directDelay >= 0 && directDelay <= 100);
+if (directDelay) assert(nat && browser && direct && directOnly && !slowDirect);
 const repeatDirect = process.argv.includes("--repeat-direct");
 if (repeatDirect) assert(!bulk && !twoHosts && !reclaim && !slowDirect && (direct || directOnly));
 const awaitRetry = process.argv.includes("--await-retry");
@@ -168,9 +196,9 @@ if (proofDelayMs) assert(!bulk && (direct || directOnly || twoHosts || reclaim))
 if (awaitRetry) assert(proofDelayMs && !browser && !twoHosts && directOnly && nat && !slowDirect);
 if (slowDirect) assert(!bulk && !browser && !twoHosts && directOnly && nat && !reclaim);
 let directProofs = 0;
-let datagramDelay = slowDirect ? 55 : 0;
+let datagramDelay = slowDirect ? 55 : directDelay;
 const tap = directOnly ? null : createSocket("udp4");
-const legs = new Map<number, UdpSocket>();
+const legs = new Map<string, UdpSocket>();
 let lossEvery = 0;
 let packets = 0;
 let dropped = 0;
@@ -276,13 +304,15 @@ try {
     tap.bind(0, ip);
     await bound;
     tap.on("message", (msg, remote) => {
-      let leg = legs.get(remote.port);
+      if (!localAddresses.has(remote.address)) return;
+      const key = `${remote.address}:${remote.port}`;
+      let leg = legs.get(key);
       if (!leg) {
         leg = createSocket("udp4");
-        legs.set(remote.port, leg);
+        legs.set(key, leg);
         leg.on("message", (bytes, from) => {
           if (from.port !== udpPort || from.address !== ip || blackhole) return;
-          deliverDatagram(bytes, () => tap.send(bytes, remote.port, ip));
+          deliverDatagram(bytes, () => tap.send(bytes, remote.port, remote.address));
         });
         leg.bind(0, ip);
       }
@@ -294,6 +324,7 @@ try {
   const tokens = provisioning.deriveTokens(host.hostId, publicKey);
   const app = createApp(host, { relay: true });
   const paths: string[] = [];
+  let fullOffers = 0;
   const resumeOffsets: number[] = [];
   const binaryRoute = (path: string) =>
     useAttachment ? path.includes("/api/attachments/") : path.endsWith("/file-preview");
@@ -335,6 +366,14 @@ try {
       paths.push((peer ? "ws" : isDirectPeerRequest(req) ? "direct" : "udp") + path);
       if (!directAvailable && path.endsWith("/session/direct")) return new Response(null, { status: 403 });
       if (nat && path.startsWith("/api/host/session/direct")) {
+        if (path.endsWith("/ice")) {
+          if (noTrickle) return new Response(null, { status: 405 });
+          // Hold the first three polls across the initial refresh window.
+          if (delayedIce && paths.filter((p) => p === "ws/api/host/session/direct/ice").length <= 3) {
+            await sleep(1_200);
+            return Response.json({ candidates: [], endOfCandidates: false });
+          }
+        } else if (noTrickle && !(await req.clone().json()).trickle) fullOffers++;
         return nat.response(await app.fetch(await nat.request(req), { relayPeer: peer }));
       }
       const response = await app.fetch(req, { relayPeer: peer });
@@ -532,6 +571,13 @@ try {
       let peerMs: number | undefined;
       let restoredAt = 0;
       let peerSetupMs: number | undefined;
+      if (staleMapping && nat) {
+        await until(() => count("ws/api/host/session/direct") === 1 && nat.stats().mappings > 0);
+        // Invalidate the first offer's ports while signaling is in flight.
+        // No wake notification and no UDP relay to trigger a retry.
+        nat.switchToNormal();
+        await read("ws");
+      }
       if (symmetric && nat) {
         await until(() => nat.stats().varied >= 2 && nat.stats().filtered > 0);
         if (!directOnly) {
@@ -555,13 +601,44 @@ try {
       }
       if (reclaim) {
         await until(() => count("udp/api/events") === 1);
+        peerSetupMs = Math.round(performance.now() - began);
         peerMs = await read("udp");
         assert(nat && nat.stats().forwarded === 0 && relayPackets() > 0);
+        if (relayChain) {
+          // Lose the UDP fallback while Direct is still blocked. Only the
+          // authenticated WebSocket may carry new work until recovery.
+          blackhole = true;
+          const fallbackMs = await read("ws");
+          await until(() => count("ws/api/events") === 2);
+          await read("ws");
+          console.log(
+            JSON.stringify({
+              phase: "websocket",
+              peerSetupMs,
+              fallbackMs,
+              offers: count("ws/api/host/session/direct"),
+            }),
+          );
+        }
         restoredAt = performance.now();
         nat.setBlocked(false);
       }
       await until(() => count("direct/api/events") === 1);
       const setupMs = Math.round(performance.now() - began);
+      if (staleMapping) assert.equal(count("ws/api/host/session/direct"), 2);
+      if (noTrickle) {
+        assert.equal(count("ws/api/host/session/direct/ice"), 1);
+        assert.equal(fullOffers, 1);
+      }
+      if (staleMapping || relayChain)
+        console.log(
+          JSON.stringify({
+            phase: "restored",
+            setupMs,
+            iceRequests: count("ws/api/host/session/direct/ice"),
+            fullOffers,
+          }),
+        );
       const restoreMs = restoredAt ? Math.round(performance.now() - restoredAt) : undefined;
       if (nat) assert((mixed || nat.stats().filtered > 0) && nat.stats().directions >= 2);
       if (mixed) assert(nat && nat.stats().varied > 0 && nat.stats().learned > 0);
@@ -584,6 +661,49 @@ try {
       assert.equal(count("direct/api/commands"), 1);
       let fallbackMs: number | undefined;
       let recoveredMs: number | undefined;
+      if (sustainDirect) {
+        // Cross the five-minute signed revalidation with idle intervals
+        // long enough to require real ICE consent and mux health checks.
+        const start = performance.now();
+        const proofs = directProofs;
+        const offers = count("ws/api/host/session/direct");
+        const streams = count("direct/api/events");
+        for (let n = 1; n <= 8; n++) {
+          await sleep(40_000);
+          await read("direct");
+          assert.equal(count("ws/api/host/session/direct"), offers);
+          assert.equal(count("direct/api/events"), streams);
+          console.log(
+            JSON.stringify({
+              phase: "sustained",
+              seconds: Math.round((performance.now() - start) / 1000),
+              offers,
+              streams,
+              revalidated: directProofs > proofs,
+            }),
+          );
+        }
+        assert(directProofs > proofs);
+      }
+      if (blip) {
+        assert(nat);
+        const prior = count("ws/api/host/session/direct");
+        const start = performance.now();
+        nat.setBlocked(true);
+        const resume = setTimeout(() => nat.setBlocked(false), 1_800);
+        try {
+          fallbackMs = await read("ws");
+          await until(() => count("direct/api/events") === 2);
+          recoveredMs = Math.round(performance.now() - start);
+          await read("direct");
+        } finally {
+          clearTimeout(resume);
+          nat.setBlocked(false);
+        }
+        const extraOffers = count("ws/api/host/session/direct") - prior;
+        console.log(JSON.stringify({ phase: "blip", fallbackMs, recoveredMs, extraOffers }));
+        assert.equal(extraOffers, 0, "a brief interruption replaced the authenticated Direct channel");
+      }
       if (lostMapping) {
         assert(nat);
         nat.switchToNormal();
@@ -624,6 +744,7 @@ try {
       console.log(
         JSON.stringify({
           hosts: 2,
+          silentStun: !!silentStun,
           remoteWake,
           symmetric,
           mixed,
@@ -715,6 +836,8 @@ try {
         return res.writeHead(200, { "content-type": "application/json" }).end(
           JSON.stringify({
             invitation,
+            stunUrls: DIRECT_STUN_URLS,
+            blip,
             duplex,
             dip: !!dipMbps,
             repeatDirect,
@@ -737,6 +860,14 @@ try {
         );
       }
       if (req.method !== "POST") return res.writeHead(204).end();
+      if (blip && req.url === "/blip") {
+        nat?.setBlocked(true);
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          nat?.setBlocked(false);
+        }, 1_800);
+        timers.add(timer);
+      }
       if (req.url === "/arm-dip" && dipMbps && !Number.isFinite(dipStart)) armDip();
       if (req.url === "/direct") {
         directAvailable = true;
@@ -798,7 +929,7 @@ try {
     assert(address && typeof address !== "string");
     console.log(`Browser test http://${ip}:${address.port}/`);
     const ice = relay.peerIce;
-    assert(ice);
+    assert(ice || (directOnly && direct));
     try {
       for (let n = 0; n < 1800 && !done; n++) await sleep(100);
       const counts = {
@@ -808,7 +939,7 @@ try {
         directOffers: paths.filter((p) => p === "ws/api/host/session/direct").length,
         proofs: paths.filter((p) => p.endsWith("/api/host/identity")).length,
         offers: paths.filter((p) => p === "ws/api/host/session/peer-relay").length,
-        forwarded: ice.forwardedPackets,
+        forwarded: ice?.forwardedPackets ?? 0,
         writes: paths.filter((p) => p.endsWith("/files/create")).length,
         resumeAt: resumeOffsets[0],
         hostDigests,
@@ -854,6 +985,9 @@ try {
           JSON.stringify({
             mode,
             roam: process.argv.includes("--roam"),
+            ...(nat
+              ? { answerStunDelayMs, wsDelayEachWayMs: latency, directDelayEachWayMs: directDelay, nat: nat.stats() }
+              : {}),
             ...(proofDelayMs ? { proofDelayMs, directProofs } : {}),
             ...(repeatDirect && result ? repeatedFileRoutes() : {}),
             ...counts,
@@ -884,7 +1018,11 @@ try {
           assert.equal(result.verifiedBytes, 48000);
         } else assert(counts.forwarded > 0 && counts.offers > 0);
         if (mode === "equal") assert.equal(counts.directReads + counts.peerReads, 0);
-        else if (mode === "direct") assert.equal(counts.directReads, repeatDirect ? 21 : 20);
+        else if (mode === "direct" && blip) {
+          assert.equal(counts.directOffers, 1);
+          assert.equal(counts.webSocket, 21);
+          assert(counts.directReads >= 21);
+        } else if (mode === "direct") assert.equal(counts.directReads, repeatDirect ? 21 : 20);
         else assert(counts.peerReads >= 20);
         if (mode === "bulk") {
           assert(held && resumeOffsets.length === 1 && (resumeOffsets[0] ?? 0) > 0);
@@ -904,7 +1042,7 @@ try {
           }
         }
       }
-      await until(() => ice.activeFlowCount === 0);
+      if (ice) await until(() => ice.activeFlowCount === 0);
     } finally {
       releaseBody();
       monitor.close();
@@ -1199,7 +1337,7 @@ try {
             standbyReadMs = await read("ws");
           }
         }
-        await until(() => active.directState() === "active", awaitRetry ? 22000 : 10000);
+        await until(() => active.directState() === "active", awaitRetry ? 22000 : answerStunDelayMs ? 16000 : 10000);
         const attempts = active.directDiagnostics()?.attemptCount;
         const proofsAtPromotion = directProofs;
         if (proofDelayMs) {
@@ -1267,6 +1405,7 @@ try {
           JSON.stringify({
             nat: nat?.stats(),
             directOnly,
+            ...(answerStunDelayMs ? { answerStunDelayMs, attempts } : {}),
             reclaim,
             transportMode,
             ...(proofDelayMs
@@ -1415,6 +1554,7 @@ try {
   tap?.close();
   proxy.close();
   nat?.close();
+  silentStun?.close();
   await relay.close();
   await host.close();
   rmSync(root, { recursive: true, force: true });

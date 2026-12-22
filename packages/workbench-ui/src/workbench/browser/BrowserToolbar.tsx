@@ -11,6 +11,7 @@ import {
   useShortcutChord,
   useUi,
 } from "../../state/ui-store.ts";
+import { watchEmbeddedFocus } from "../../ui/embedded-focus.ts";
 import { buildOmniboxSuggestions, SEARCH_ENGINES } from "./model.ts";
 import type { CaptureMode, OmniboxSuggestion } from "./types.ts";
 
@@ -98,16 +99,22 @@ export const BrowserToolbar = memo(function BrowserToolbar(p: BrowserToolbarProp
 
   useEffect(() => {
     if (!dropdownOpen) return;
-    const onOutsidePointer = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (!target || formRef.current?.contains(target)) return;
+    const dismissOutside = (target: Node) => {
+      if (formRef.current?.contains(target)) return;
       dropInteractingRef.current = false;
       dirtyRef.current = false;
       setDropdownOpen(false);
       setEditing(false);
     };
+    const onOutsidePointer = (e: PointerEvent) => {
+      if (e.target instanceof Node) dismissOutside(e.target);
+    };
+    const stopWatching = watchEmbeddedFocus(dismissOutside);
     window.addEventListener("pointerdown", onOutsidePointer, true);
-    return () => window.removeEventListener("pointerdown", onOutsidePointer, true);
+    return () => {
+      stopWatching();
+      window.removeEventListener("pointerdown", onOutsidePointer, true);
+    };
   }, [dropdownOpen]);
 
   useEffect(

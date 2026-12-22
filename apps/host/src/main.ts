@@ -453,6 +453,7 @@ interface LanListenerEntry {
 }
 const lanListeners = new Map<string, LanListenerEntry>();
 let lanSyncChain: Promise<void> = Promise.resolve();
+let lanRetry: ReturnType<typeof setTimeout> | undefined;
 
 async function closeLanServer(entry: LanListenerEntry): Promise<void> {
   entry.detachUpgrade();
@@ -462,10 +463,11 @@ async function closeLanServer(entry: LanListenerEntry): Promise<void> {
   });
 }
 
-function syncLanListeners(enabled: boolean): Promise<void> {
+function syncLanListeners(enabled: boolean, attempt = 0): Promise<void> {
   lanSyncChain = lanSyncChain
     .catch(() => {})
     .then(async () => {
+      clearTimeout(lanRetry);
       if (closing) return;
       if (!isPrimaryLoopback) {
         host.remoteAccess.setLanActive(true);
@@ -478,7 +480,24 @@ function syncLanListeners(enabled: boolean): Promise<void> {
         host.remoteAccess.setLanActive(false);
         return;
       }
-      const targetIps = new Set(listLanIps());
+      // A just-resumed interface can be listed before it accepts binds. The
+      // network fingerprint need not change again when it becomes usable.
+      const retry = () => {
+        const delay = [2_000, 10_000, 60_000][attempt];
+        if (closing || delay === undefined) return;
+        lanRetry = setTimeout(() => {
+          if (!closing && host.remoteAccess.getConfig().lanEnabled) void syncLanListeners(true, attempt + 1);
+        }, delay).unref();
+      };
+      let targetIps: Set<string>;
+      try {
+        targetIps = new Set(listLanIps());
+      } catch (err) {
+        console.warn("[host] Could not enumerate LAN interfaces:", err);
+        host.remoteAccess.setLanActive(lanListeners.size > 0, [...lanListeners.keys()]);
+        retry();
+        return;
+      }
       for (const [ip, entry] of [...lanListeners.entries()]) {
         if (!targetIps.has(ip)) {
           lanListeners.delete(ip);
@@ -487,16 +506,18 @@ function syncLanListeners(enabled: boolean): Promise<void> {
       }
       for (const ip of targetIps) {
         if (lanListeners.has(ip) || closing) continue;
-        const lanServer = serve({
-          fetch(request, context) {
-            if (!app) return new Response("Host is starting", { status: 503 });
-            const current = app;
-            return dispatch(request, () => current.fetch(request, context));
-          },
-          hostname: ip,
-          port: boundPort,
-        });
+        let pending: LanListenerEntry["server"] | undefined;
         try {
+          const lanServer = serve({
+            fetch(request, context) {
+              if (!app) return new Response("Host is starting", { status: 503 });
+              const current = app;
+              return dispatch(request, () => current.fetch(request, context));
+            },
+            hostname: ip,
+            port: boundPort,
+          });
+          pending = lanServer;
           await new Promise<void>((resolve, reject) => {
             const onListening = () => {
               lanServer.off("error", onError);
@@ -526,15 +547,18 @@ function syncLanListeners(enabled: boolean): Promise<void> {
           lanListeners.set(ip, { server: lanServer, detachUpgrade: lanDetach });
         } catch (err) {
           console.warn(`[host] Could not bind LAN listener on ${ip}:${boundPort}:`, err);
-          lanServer.close();
+          pending?.close();
         }
       }
-      host.remoteAccess.setLanActive(lanListeners.size > 0);
+      const bound = [...targetIps].filter((ip) => lanListeners.has(ip));
+      host.remoteAccess.setLanActive(bound.length > 0, bound);
+      if (bound.length < targetIps.size) retry();
     });
   return lanSyncChain;
 }
 
 async function closeAllLanListeners(): Promise<void> {
+  clearTimeout(lanRetry);
   await lanSyncChain.catch(() => {});
   const entries = [...lanListeners.values()];
   lanListeners.clear();

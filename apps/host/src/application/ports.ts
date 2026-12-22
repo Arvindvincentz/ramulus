@@ -212,6 +212,7 @@ interface CompanionStore extends UnitOfWork {
     maxEventScan?: number,
   ): CompanionMessagesDelta | null;
   companionMessage(messageId: string): CompanionPublicMessage | null;
+  latestCompanionTurnMessageId(companionId: string, turnId: string): string | null;
   nextCompanionMessageSeq(companionId: string): number;
   saveCompanionMessage(message: CompanionPublicMessage): void;
   deleteCompanionMessage(companionId: string, messageId: string): boolean;

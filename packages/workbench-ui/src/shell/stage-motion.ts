@@ -8,7 +8,6 @@ import type { Seats } from "./context.ts";
 const EASE_EXPO = "cubic-bezier(0.16, 1, 0.3, 1)";
 const SPLIT_ENTER_MS = 240;
 const SPLIT_SETTLE_MS = 220;
-const SPLIT_EXIT_MS = 165;
 const SPLIT_SWAP_MS = 240;
 const TAB_FLIP_MS = 190;
 const TAB_REVEAL_MS = 140;
@@ -151,7 +150,9 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 function hasEmbeddedSurface(paneEl: HTMLElement): boolean {
-  return Boolean(paneEl.querySelector("webview, iframe, .wbb-webview, .wbb-dt-webview"));
+  return Boolean(
+    paneEl.querySelector('webview, iframe, .wbb-webview, .wbb-dt-webview, .pane-body[data-key^="browser:"]'),
+  );
 }
 
 /**
@@ -184,14 +185,6 @@ export function capturePaneRects(grpEl: HTMLElement): Map<string, PaneRectSnap> 
   return out;
 }
 
-/** Removes any transient exit phantom veils inside `grpEl`. */
-export function clearPaneExitGhosts(grpEl: HTMLElement | null): void {
-  if (!grpEl) return;
-  for (const ghost of grpEl.querySelectorAll(".pane-exit-ghost")) {
-    ghost.remove();
-  }
-}
-
 function findPaneElement(grpEl: HTMLElement, paneId: string): HTMLElement | null {
   const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(paneId) : paneId;
   return grpEl.querySelector<HTMLElement>(`.pane[data-pane="${escaped}"]`);
@@ -206,17 +199,25 @@ function resolveEnterVector(next: PaneRectSnap, ref: PaneRectSnap | undefined): 
   return [0, 10];
 }
 
-function resolveExitVector(prev: PaneRectSnap, surviving: readonly PaneRectSnap[]): [number, number] {
-  const ref = surviving[0];
-  if (!ref) return [0, 8];
-  const prevCx = prev.left + prev.width / 2;
-  const prevCy = prev.top + prev.height / 2;
-  const refCx = ref.left + ref.width / 2;
-  const refCy = ref.top + ref.height / 2;
-  const dx = prevCx - refCx;
-  const dy = prevCy - refCy;
-  if (Math.abs(dx) >= Math.abs(dy)) return [dx >= 0 ? 12 : -12, 0];
-  return [0, dy >= 0 ? 10 : -10];
+/** A pair fills the stage. Its union is already cached, so merging doesn't need
+ * a synchronous layout of the newly widened editor or conversation. */
+export function mergedPaneRect(rects: ReadonlyMap<string, PaneRectSnap>, id: string) {
+  if (rects.size !== 2 || !rects.has(id)) return;
+  const [a, b] = rects.values();
+  if (!a || !b) return;
+  const left = Math.min(a.left, b.left);
+  const top = Math.min(a.top, b.top);
+  return new Map([
+    [
+      id,
+      {
+        left,
+        top,
+        width: Math.max(a.left + a.width, b.left + b.width) - left,
+        height: Math.max(a.top + a.height, b.top + b.height) - top,
+      },
+    ],
+  ]);
 }
 
 /**
@@ -242,10 +243,35 @@ export function animateStageLayoutChange(
     if (!nextRects.has(id)) removedIds.push(id);
   }
 
+  // Keep the frame and its tint at the final size. Settle the content from its
+  // former side without covering the vacated area or stretching text.
+  for (const id of persistedIds) {
+    const pane = findPaneElement(grpEl, id);
+    const body = pane?.querySelector<HTMLElement>(":scope > .pane-body");
+    if (!body || !pane) continue;
+    cancelStageMotion(body);
+    if (!removedIds.length || addedIds.length) continue;
+    cancelStageMotion(pane);
+    const prev = prevRects.get(id);
+    const next = nextRects.get(id);
+    if (!prev || !next || hasEmbeddedSurface(body)) continue;
+    const dx = clamp(prev.left - next.left + (prev.width - next.width) / 2, -16, 16);
+    const dy = clamp(prev.top - next.top + (prev.height - next.height) / 2, -12, 12);
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+    runAnimation(
+      body,
+      [
+        { transform: `translate3d(${dx}px, ${dy}px, 0)`, opacity: 0.94 },
+        { transform: "none", opacity: 1 },
+      ],
+      { duration: SPLIT_SETTLE_MS, easing: EASE_EXPO },
+    );
+  }
+  if (removedIds.length && !addedIds.length) return;
+
   // Moving transparent panes across one another superimposes their contents.
   // Reveal the changed panes in place and never overlay a second exit tint.
   if (hasGlassBackdrop()) {
-    clearPaneExitGhosts(grpEl);
     for (const [id, next] of nextRects) {
       const prev = prevRects.get(id);
       if (!prev || prev.left !== next.left || prev.top !== next.top || removedIds.length) {
@@ -255,7 +281,7 @@ export function animateStageLayoutChange(
     return;
   }
 
-  // 1. Split Open: glide new pane(s) out from the split seam + settle shifted sibling(s) + reveal divider(s).
+  // Split open: glide new pane(s) out from the split seam + settle shifted sibling(s) + reveal divider(s).
   if (addedIds.length > 0) {
     const firstPersisted = persistedIds[0];
     const refRect = firstPersisted !== undefined ? nextRects.get(firstPersisted) : undefined;
@@ -313,65 +339,7 @@ export function animateStageLayoutChange(
     return;
   }
 
-  // 2. Split Close: closed `.pane` is already unmounted synchronously; paint a transient aria-hidden
-  // receding veil in its vacated rect while surviving pane(s) glide cleanly into reclaimed space.
-  if (removedIds.length > 0) {
-    clearPaneExitGhosts(grpEl);
-    const survivingRects = persistedIds.map((id) => nextRects.get(id)).filter((r): r is PaneRectSnap => Boolean(r));
-    for (const id of removedIds.slice(0, 2)) {
-      const prev = prevRects.get(id);
-      if (!prev) continue;
-      const [exitX, exitY] = resolveExitVector(prev, survivingRects);
-      const ghost = document.createElement("div");
-      ghost.className = "pane-exit-ghost";
-      ghost.setAttribute("aria-hidden", "true");
-      ghost.style.left = `${Math.round(prev.left)}px`;
-      ghost.style.top = `${Math.round(prev.top)}px`;
-      ghost.style.width = `${Math.round(prev.width)}px`;
-      ghost.style.height = `${Math.round(prev.height)}px`;
-      grpEl.appendChild(ghost);
-      const removeGhost = () => {
-        if (ghost.isConnected) ghost.remove();
-      };
-      const anim = runAnimation(
-        ghost,
-        [
-          { opacity: 0.72, transform: "translate3d(0, 0, 0) scale(1)" },
-          { opacity: 0, transform: `translate3d(${exitX}px, ${exitY}px, 0) scale(0.972)` },
-        ],
-        { duration: SPLIT_EXIT_MS, easing: EASE_EXPO },
-      );
-      if (anim) {
-        anim.onfinish = removeGhost;
-        anim.oncancel = removeGhost;
-        setTimeout(removeGhost, SPLIT_EXIT_MS + 80);
-      } else {
-        removeGhost();
-      }
-    }
-
-    for (const id of persistedIds) {
-      const el = findPaneElement(grpEl, id);
-      const prev = prevRects.get(id);
-      const next = nextRects.get(id);
-      if (!el || !prev || !next || hasEmbeddedSurface(el)) continue;
-      const dx = prev.left - next.left;
-      const dy = prev.top - next.top;
-      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
-        runAnimation(
-          el,
-          [
-            { transform: `translate3d(${clamp(dx, -72, 72)}px, ${clamp(dy, -72, 72)}px, 0)` },
-            { transform: "translate3d(0, 0, 0)" },
-          ],
-          { duration: SPLIT_SETTLE_MS, easing: EASE_EXPO },
-        );
-      }
-    }
-    return;
-  }
-
-  // 3. Split Swap / Reorder: exact GPU FLIP glide when persisted panes exchange positions.
+  // Split swap / Reorder: exact GPU FLIP glide when persisted panes exchange positions.
   for (const id of persistedIds) {
     const el = findPaneElement(grpEl, id);
     const prev = prevRects.get(id);
@@ -422,6 +390,22 @@ export function animateDividerReset(splitEl: HTMLElement | null, prevRatio: numb
   });
 }
 
+/** Newly joined tabs settle into the strip without measuring the widened stage. */
+export function animateJoinedTabs(strip: HTMLElement, previous: ReadonlyMap<string, TabOffsetSnap>) {
+  if (!canAnimateStage() || !previous.size) return;
+  for (const tab of strip.querySelectorAll<HTMLElement>(".tab[data-key]")) {
+    if (!tab.dataset.key || previous.has(tab.dataset.key)) continue;
+    runAnimation(
+      tab,
+      [
+        { opacity: 0.68, transform: "translate3d(10px, 0, 0)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: SPLIT_SETTLE_MS, easing: EASE_EXPO },
+    );
+  }
+}
+
 /** Captures current scroll-independent tab offsets without starting any animations. */
 export function measureTabStripOffsets(stripEl: HTMLElement): Map<string, TabOffsetSnap> {
   const nextOffsets = new Map<string, TabOffsetSnap>();
@@ -442,16 +426,17 @@ export function animateTabStripFlip(
   prevOffsets: ReadonlyMap<string, TabOffsetSnap>,
   replacedKey?: string | null,
 ): Map<string, TabOffsetSnap> {
-  const nextOffsets = new Map<string, TabOffsetSnap>();
+  // Read the entire strip before starting any motion. Alternating offset reads
+  // with animations forces style resolution per tab when two large groups join.
+  const nextOffsets = measureTabStripOffsets(stripEl);
   const tabs = stripEl.querySelectorAll<HTMLElement>(".tab[data-key]");
   const canAnimate = canAnimateStage() && prevOffsets.size > 0;
 
   for (const el of tabs) {
     const key = el.dataset.key;
     if (!key) continue;
-    const next: TabOffsetSnap = { left: el.offsetLeft, top: el.offsetTop };
-    nextOffsets.set(key, next);
-    if (!canAnimate) continue;
+    const next = nextOffsets.get(key);
+    if (!canAnimate || !next) continue;
 
     const prev = prevOffsets.get(key);
     if (!prev) {

@@ -62,7 +62,7 @@ export function CompanionTalkCapsule({
         api.overlays.menu(event.currentTarget, items, { align: "center", side: "bottom" });
       }}
     >
-      <CompanionAvatar companionId={companionId} appearance={appearance} followWork state={pose} size={26} />
+      <CompanionAvatar companionId={companionId} appearance={appearance} followWork state={pose} size={32} />
       <CompanionActivityLabel name={name} status={status} phase={phase} />
       <Icon name="chev" cls="xs companion-talk-chevron" />
     </button>

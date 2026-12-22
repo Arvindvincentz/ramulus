@@ -178,6 +178,63 @@ describe("in-stream approval, error, and unknown-turn guidance", () => {
     ).toBe(false);
   });
 
+  it("rebuilds an older Host preview while retaining the risk, reason and complete masked command", () => {
+    const now = Date.now();
+    const command = `/bin/zsh -lc 'export PATH=${"/a/bin:".repeat(30)}$PATH; pnpm install > /tmp/log && sudo rm -rf dist'`;
+    const turn: Turn = {
+      id: "t",
+      agentId: "a-guidance",
+      index: 1,
+      status: "running",
+      startedAt: now,
+      endedAt: null,
+      message: null,
+    };
+    const item: Item = {
+      id: "p",
+      agentId: turn.agentId,
+      turnId: turn.id,
+      order: 1,
+      createdAt: now,
+      kind: "permission_request",
+      requestId: "r",
+      toolCallId: null,
+      title: command,
+      detail: "Install dependencies. TOKEN=private-value\ncwd: /repo",
+      riskView: {
+        riskTier: "high_risk",
+        actionKind: "run_command",
+        targetPaths: [],
+        command,
+        cwd: "/repo",
+        summaryKey: "approval.summary.highRiskCommand",
+        summaryParams: { command: command.slice(0, 80) },
+        summaryFallback: "old",
+        technicalDetail: command,
+      },
+      options: [{ id: "deny", label: "Deny", kind: "reject_once" }],
+      status: "pending",
+      decision: null,
+      decidedAt: null,
+    };
+    const copy = vi.fn();
+    const { container, dispose } = renderThread([turn], [item], { actions: { copy } });
+    try {
+      const card = container.querySelector<HTMLElement>('.approval-card[data-risk="high_risk"]')!;
+      expect(card.querySelector(".approval-summary")?.textContent).toContain(
+        "pnpm install > /tmp/log && sudo rm -rf dist",
+      );
+      expect(card.textContent).toContain("Agent 给出的原因");
+      expect(card.textContent).toContain("Install dependencies.");
+      expect(card.textContent).not.toContain("private-value");
+      expect(card.querySelector(".approval-cmd-code")?.textContent).toBe(command);
+      fireEvent.click(within(card).getByRole("button", { name: "复制命令" }));
+      expect(copy.mock.calls[0]?.[0]).toBe(command);
+    } finally {
+      dispose();
+    }
+  });
+
   it("renders friendly localized approval cards with clickable file pills, high-risk guardrails, and offline hints", () => {
     const now = Date.now();
     const openFile = vi.fn();
@@ -267,7 +324,7 @@ describe("in-stream approval, error, and unknown-turn guidance", () => {
       expect(within(execCard).getByRole("button", { name: "允许一次" })).toBeTruthy();
       expect(within(execCard).getByRole("button", { name: "拒绝" })).toBeTruthy();
       expect(within(execCard).getByRole("button", { name: "本次会话允许" })).toBeTruthy();
-      expect(within(execCard).getByRole("button", { name: "全开并继续" })).toBeTruthy();
+      expect(within(execCard).getByRole("button", { name: /全开畅行.*全部项目/ })).toBeTruthy();
       expect(execCard.querySelector("details.approval-tech")).toBeNull();
       expect(execCard.textContent).toContain("+1 待审批");
       expect(execCard.textContent).toContain("将在工作目录运行该命令");
@@ -281,17 +338,33 @@ describe("in-stream approval, error, and unknown-turn guidance", () => {
       fireEvent.click(within(execCard).getByRole("button", { name: "复制命令" }));
       expect(copy).toHaveBeenCalledWith("git status");
 
-      // High-risk card renders dedicated caution callout, clickable file pill, and tucks `全开并继续` into overflow
+      // High-risk card renders dedicated caution callout, clickable file pill, and a visible, scoped Full autopilot action
       expect(highCard.querySelector(".approval-caution")?.textContent).toContain("高风险提示");
-      expect(within(highCard).queryByRole("button", { name: "全开并继续" })).toBeNull();
       fireEvent.click(within(highCard).getByRole("button", { name: "src/config/.env" }));
       expect(openFile).toHaveBeenCalledWith("src/config/.env");
 
-      fireEvent.click(within(highCard).getByRole("button", { name: "更多审批选项" }));
-      fireEvent.click(screen.getByRole("menuitem", { name: /全开并继续/ }));
+      fireEvent.click(within(highCard).getByRole("button", { name: /全开畅行.*全部项目/ }));
       expect(upgradeAndApprovePermission).toHaveBeenCalledWith(expect.objectContaining({ id: "perm-high" }), "full");
     } finally {
       dispose();
+    }
+
+    const first = items[0]!;
+    if (first.kind !== "permission_request") throw new Error("Expected a permission request");
+    for (const options of [
+      [{ id: "deny", label: "Deny", kind: "reject_once" as const }],
+      [{ id: "login", label: "Completed", kind: "allow_once" as const, requiresUserInput: true }],
+      [{ id: "always", label: "Allow always", kind: "allow_always" as const }],
+    ]) {
+      const manual = renderThread([turn], [{ ...first, options }], {
+        locale: "en",
+        actions: { upgradeApprovalTarget: "full", upgradeAndApprovePermission },
+      });
+      try {
+        expect(within(manual.container).queryByRole("button", { name: /Full autopilot/ })).toBeNull();
+      } finally {
+        manual.dispose();
+      }
     }
 
     // Offline / read-only approval renders explicit disabled guidance notice

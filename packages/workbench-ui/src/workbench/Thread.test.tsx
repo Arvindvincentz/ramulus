@@ -350,6 +350,45 @@ describe("streaming markdown and morphing", () => {
     expect(host.textContent?.trim()).toBe("Results are available");
   });
 
+  it("shares a fresh fade without delaying text, extending its lifetime or replacing selected text", () => {
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const selection = window.getSelection()!;
+    let html = "<p><strong>Wiki</strong> </p>\n";
+    host.innerHTML = html;
+    const append = (delta: string) => {
+      const next = html.replace("</p>", `${delta}</p>`);
+      expect(appendParagraphText(host, html, next, true)).toBe(true);
+      html = next;
+    };
+    try {
+      append("文");
+      const first = host.querySelector(".stream-ink")!;
+      const node = first.firstChild!;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      selection.addRange(range);
+      vi.advanceTimersByTime(25);
+      append("档");
+      expect(first.firstChild).toBe(node);
+      expect(first.textContent).toBe("文档");
+      expect(selection.toString()).toBe("文");
+      vi.advanceTimersByTime(25);
+      append("已");
+      expect(host.querySelectorAll(".stream-ink")).toHaveLength(2);
+      const second = host.querySelector(".stream-ink:last-child")!;
+      fireEvent.animationEnd(second);
+      append("更新");
+      expect(second.textContent).toBe("已");
+      expect(host.textContent?.trim()).toBe("Wiki 文档已更新");
+      expect(selection.toString()).toBe("文");
+    } finally {
+      selection.removeAllRanges();
+      host.remove();
+    }
+  });
+
   it("does not stack ink fades inside an arriving inline element", () => {
     const host = document.createElement("div");
     const step = document.createElement("template");
@@ -1370,8 +1409,14 @@ describe("Conversation stream surface", () => {
       expect(container.querySelector(".live .live-detail")).toBeNull();
 
       // A short idle gap between steps keeps the last concrete step mounted without flickering.
+      const orbit = container.querySelector(".work-head .ti-cluster.is-live > .ti-orbit");
+      const readIcon = iconSlot?.querySelector(".ti-read");
+      expect(orbit).toBeTruthy();
       const idleItems = toolItems.map((it) => (it.kind === "tool_call" ? { ...it, status: "completed" as const } : it));
       renderItems(idleItems);
+      expect(container.querySelector(".work-head .ti-orbit")).toBe(orbit);
+      expect(iconSlot?.querySelector(".ti-read")).toBe(readIcon);
+      expect(activity?.querySelector(".live-detail")).toBeNull();
       expect(container.querySelector('.proc-body .tool-wrap[data-find-entry="tc1"]')).toBe(toolRow);
       expect(toolRow?.querySelectorAll(".ti-read > svg")).toHaveLength(1);
       expect(toolRow?.querySelector(".ti-read.is-live")).toBeNull();
@@ -1380,19 +1425,20 @@ describe("Conversation stream surface", () => {
         vi.advanceTimersByTime(LIVE_IDLE_GRACE_MS - 1);
       });
       expect(container.querySelector(".live-ti-swap .ti-read")).toBeTruthy();
+      expect(activity?.querySelector(".live-detail")).toBeNull();
       act(() => {
         vi.advanceTimersByTime(1);
       });
-      const rotor = container.querySelector(".live-ti-swap .ti-work > span.ti-chrono-rotor");
-      expect(rotor?.querySelector(".ti-chrono-arc")).toBeTruthy();
-      expect(rotor?.querySelector(".ti-hand, .ti-track")).toBeNull();
+      const spark = iconSlot?.querySelector(".ti-think.is-live > .ti-spark");
+      expect(spark).toBeTruthy();
+      expect(container.querySelector(".live .ti-chrono-rotor")).toBeNull();
       const label = container.querySelector(".live .shine");
-      expect(label?.textContent).toBe("正在处理");
+      expect(label?.textContent).toBe("正在思考");
       expect(label?.querySelector('[aria-hidden="true"]')?.getAttribute("data-label")).toBe(label?.textContent);
       act(() => {
         vi.advanceTimersByTime(1000);
       });
-      expect(container.querySelector(".live .ti-chrono-rotor")).toBe(rotor);
+      expect(iconSlot?.querySelector(".ti-spark")).toBe(spark);
       expect(container.querySelector(".live .shine")).toBe(label);
       const reply: Extract<Item, { kind: "agent_message" }> = {
         id: "reply",
@@ -1418,6 +1464,7 @@ describe("Conversation stream surface", () => {
         output: "indexing",
       };
       renderItems([...idleItems, secondCall]);
+      expect(container.querySelector(".work-head .ti-orbit")).toBe(orbit);
       // The just-finished call stays beside the newly running one.
       expect(container.querySelector('.proc-body .tool-wrap[data-find-entry="tc1"]')).toBeTruthy();
       expect(container.querySelector('.proc-body .tool-wrap[data-find-entry="tc2"]')).toBeTruthy();
@@ -1425,6 +1472,8 @@ describe("Conversation stream surface", () => {
       act(() => vi.advanceTimersByTime(LIVE_MIN_DWELL_MS + 50));
       expect(container.querySelector(".tool-tail")?.textContent).toBe("indexing");
       renderItems([...idleItems, { ...secondCall, status: "completed" }]);
+      expect(container.querySelector(".tail-collapse")?.getAttribute("aria-hidden")).toBe("true");
+      act(() => vi.advanceTimersByTime(300));
       expect(container.querySelector(".tool-tail")).toBeNull();
       renderItems([...idleItems, secondCall]);
       // Later calls must not evict earlier images or hide finished steps behind the running command.
@@ -1451,6 +1500,7 @@ describe("Conversation stream surface", () => {
       expect(container.querySelector('[data-msg-entry-id="reply"]')).toBeTruthy();
       expect(header.getAttribute("aria-expanded")).toBe("false");
       expect(header.querySelector(".work-digest")).toBeTruthy();
+      expect(header.querySelector(".ti.is-live")).toBeNull();
       expect(timeline.closest(".proc-closing")).toBeTruthy();
       act(() => vi.advanceTimersByTime(350));
       expect(container.querySelector(".proc-body")).toBeNull();
@@ -1480,10 +1530,10 @@ describe("Conversation stream surface", () => {
 
       const finalItems = [...idleItems, { ...reply, streaming: false }];
       renderItems(finalItems);
-      const workingStatus = screen.getByRole("status", { name: "正在处理" });
+      const workingStatus = screen.getByRole("status", { name: "正在思考" });
       expect(workingStatus).toBe(replyStatus);
       expect(workingStatus.querySelector(".live-mark")).toBe(mark1);
-      expect(workingStatus.querySelector(".live-ti-swap .ti-work")).toBeTruthy();
+      expect(workingStatus.querySelector(".live-ti-swap .ti-think.is-live")).toBeTruthy();
       expect(workingStatus.querySelector(".live-digest")?.textContent).toContain("1 步");
       expect(workingStatus.querySelector(".el")?.textContent).toBeTruthy();
       const response = container.querySelector('[data-msg-entry-id="reply"]');
@@ -1663,6 +1713,7 @@ describe("Conversation stream surface", () => {
   });
 
   it("hides .tool-tail when expanding a running tool_call and restores it on collapse", async () => {
+    const readPath = vi.fn(() => "docs/cli.md");
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client);
     await store.start();
@@ -1706,7 +1757,14 @@ describe("Conversation stream surface", () => {
           "ramulus agent — header line\nSubcommands:\n  list\n  stop\nramulus agent stop <agentId> [--cascade]\nRequired Agent Capabilities: agent.control",
         status: "running",
         exitCode: null,
-        locations: [],
+        locations: [
+          {
+            get path() {
+              return readPath();
+            },
+            line: 12,
+          },
+        ],
         diffs: [],
       },
     ];
@@ -1762,6 +1820,7 @@ describe("Conversation stream surface", () => {
 
     const row = container.querySelector<HTMLElement>('.tool-wrap[data-find-entry="tc-tail"]')!;
     expect(row).toBeTruthy();
+    expect(readPath).not.toHaveBeenCalled();
     expect(row.querySelector(".tail-collapse")?.getAttribute("data-open")).toBe("true");
     expect(row.querySelector(".tool-detail")).toBeNull();
 
@@ -1771,6 +1830,11 @@ describe("Conversation stream surface", () => {
       expect(row.querySelector(".tail-collapse")).toBeNull();
       expect(row.querySelector(".tool-detail .out")?.textContent).toContain("ramulus agent — header line");
     });
+    expect(row.querySelector(".tool-detail .tool-in")?.textContent).toContain("ramulus agent --help");
+    const location = row.querySelector<HTMLButtonElement>(".tool-locs button")!;
+    expect(location.textContent).toContain("docs/cli.md:12");
+    fireEvent.click(location);
+    expect(actions.openFile).toHaveBeenCalledWith("docs/cli.md", 12);
 
     fireEvent.click(toggleBtn);
     await waitFor(() => {
