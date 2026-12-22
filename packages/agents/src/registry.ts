@@ -38,6 +38,8 @@ export interface NativeInstallerSpec {
   windowsPsUrl?: string;
   /** Optional safe arguments passed to the Windows PowerShell installer script. */
   windowsPsArgs?: string[];
+  /** Non-interactive options scoped to the installer process. */
+  scriptEnv?: Record<string, string>;
   /** Human-readable command shown for confirmation / documentation. */
   displayCommand: string;
   /** Optional Windows-specific display command when different from Unix `displayCommand`. */
@@ -48,6 +50,8 @@ export interface NativeInstallerSpec {
   npmPackage?: string;
   /** Native CLI self-update command args (run against the detected binary itself). */
   selfUpdateArgs?: string[];
+  /** Official JSON release feed with a version field for native self-updates. */
+  nativeVersionUrl?: string;
   /** Native CLI update check args (if supported without mutating). */
   checkUpdateArgs?: string[];
   /** Native CLI rollback args (if supported). */
@@ -485,6 +489,7 @@ const RAW_AGENT_MANIFESTS: readonly AgentManifestEntry[] = [
     tags: ["Open Source", "Multi-Provider", "ACP", "MCP"],
     installer: {
       unixScriptUrl: "https://github.com/block/goose/releases/download/stable/download_cli.sh",
+      scriptEnv: { CONFIGURE: "false" },
       windowsPsUrl: "https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1",
       displayCommand: "brew install block-goose-cli",
       windowsDisplayCommand: "irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 | iex",
@@ -598,6 +603,7 @@ const RAW_AGENT_MANIFESTS: readonly AgentManifestEntry[] = [
     tags: ["Devin", "Cloud Collaboration", "ACP"],
     installer: {
       unixScriptUrl: "https://cli.devin.ai/install.sh",
+      nativeVersionUrl: "https://static.devin.ai/cli/current/manifest.json",
       windowsPsUrl: "https://static.devin.ai/cli/setup.ps1",
       displayCommand: "curl -fsSL https://cli.devin.ai/install.sh | sh",
       windowsDisplayCommand: "irm https://static.devin.ai/cli/setup.ps1 | iex",
@@ -635,7 +641,13 @@ const RAW_AGENT_MANIFESTS: readonly AgentManifestEntry[] = [
     manualLoginCommand: "agy acp --login",
     tags: ["Google", "Antigravity", "ACP"],
     installer: {
-      displayCommand: "agy update",
+      unixScriptUrl: "https://antigravity.google/cli/install.sh",
+      windowsPsUrl: "https://antigravity.google/cli/install.ps1",
+      displayCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      windowsDisplayCommand: "irm https://antigravity.google/cli/install.ps1 | iex",
+      nativeVersionUrl:
+        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{platform}.json",
+      usesRemoteScript: true,
       selfUpdateArgs: ["update"],
       preferredStrategies: ["native_default"],
     },
@@ -671,8 +683,10 @@ const RAW_AGENT_MANIFESTS: readonly AgentManifestEntry[] = [
     tags: ["AWS", "Kiro", "Spec-Driven", "ACP"],
     installer: {
       unixScriptUrl: "https://cli.kiro.dev/install",
+      windowsPsUrl: "https://cli.kiro.dev/install.ps1",
+      nativeVersionUrl: "https://prod.download.cli.kiro.dev/stable/latest/manifest.json",
       displayCommand: "brew install --cask kiro-cli",
-      windowsDisplayCommand: "https://kiro.dev/docs/cli/installation/",
+      windowsDisplayCommand: "irm https://cli.kiro.dev/install.ps1 | iex",
       homebrewCask: "kiro-cli",
       selfUpdateArgs: ["update"],
       checkUpdateArgs: ["update", "--check"],
@@ -716,7 +730,9 @@ const RAW_AGENT_MANIFESTS: readonly AgentManifestEntry[] = [
       displayCommand: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
       windowsDisplayCommand: "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
       npmPackage: "@moonshot-ai/kimi-code",
-      selfUpdateArgs: ["upgrade"],
+      nativeVersionUrl: "https://code.kimi.com/kimi-code/latest.json",
+      // Without --yes a non-TTY upgrade prints manual instructions and exits 0.
+      selfUpdateArgs: ["upgrade", "--yes"],
       githubRepo: "MoonshotAI/kimi-code",
       preferredStrategies: ["native_default", "npm_global"],
       usesRemoteScript: true,

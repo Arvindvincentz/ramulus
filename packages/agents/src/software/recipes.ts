@@ -15,6 +15,7 @@ import {
 } from "../internal/process.ts";
 import { windowsEnv } from "../internal/windows-launch.ts";
 import { type AgentManifestEntry, getAgentManifest } from "../registry.ts";
+import { fetchRelease } from "./release-fetch.ts";
 
 export interface DetectedToolchains {
   brew: string | null;
@@ -185,9 +186,6 @@ export function describeUpdateStrategy(
       }
       return null;
     case "custom_override":
-      if (inst.selfUpdateArgs?.length && manifest.command) {
-        return `${manifest.command} ${inst.selfUpdateArgs.join(" ")} (custom path)`;
-      }
       return null;
   }
 }
@@ -281,8 +279,9 @@ export function resolveSoftwareCapabilities(
         canUninstall = Boolean(inst.uninstallArgs?.length);
         break;
       }
-      case "standalone_binary":
       case "custom_override":
+        break;
+      case "standalone_binary":
         canUpdate = Boolean(inst.selfUpdateArgs?.length);
         canRollback = Boolean(inst.rollbackArgs?.length);
         canUninstall = Boolean(inst.uninstallArgs?.length);
@@ -303,7 +302,7 @@ export function resolveSoftwareCapabilities(
 }
 
 function resolveRegistryBase(env: NodeJS.ProcessEnv): string {
-  const candidate = env.npm_config_registry?.trim();
+  const candidate = (env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY)?.trim();
   if (candidate) {
     try {
       const parsed = new URL(candidate);
@@ -315,15 +314,10 @@ function resolveRegistryBase(env: NodeJS.ProcessEnv): string {
   return npmRegistry;
 }
 
-async function fetchNpmLatestFromRegistry(
-  base: string,
-  packageName: string,
-  signal: AbortSignal,
-): Promise<string | null> {
-  const url = `${base}/${encodeURIComponent(packageName)}/latest`;
-  const response = await fetch(url, {
+async function fetchVersionJson(url: string, signal: AbortSignal, accept = "application/json"): Promise<string | null> {
+  const response = await fetchRelease(url, {
     signal,
-    headers: { Accept: "application/vnd.npm.install-v1+json, application/json" },
+    headers: { Accept: accept },
   });
   if (!response.ok) {
     await response.body?.cancel();
@@ -340,10 +334,12 @@ async function fetchNpmLatestVersion(
   signal: AbortSignal,
 ): Promise<string | null> {
   const base = resolveRegistryBase(env);
-  const primary = await fetchNpmLatestFromRegistry(base, packageName, signal).catch(() => null);
+  const path = `/${encodeURIComponent(packageName)}/latest`;
+  const accept = "application/vnd.npm.install-v1+json, application/json";
+  const primary = await fetchVersionJson(base + path, signal, accept).catch(() => null);
   if (primary) return primary;
   if (base !== npmRegistry) {
-    return fetchNpmLatestFromRegistry(npmRegistry, packageName, signal).catch(() => null);
+    return fetchVersionJson(npmRegistry + path, signal, accept).catch(() => null);
   }
   return null;
 }
@@ -356,7 +352,7 @@ async function fetchHomebrewLatestVersion(
   const endpoint = isCask
     ? `https://formulae.brew.sh/api/cask/${encodeURIComponent(formula)}.json`
     : `https://formulae.brew.sh/api/formula/${encodeURIComponent(formula)}.json`;
-  const response = await fetch(endpoint, {
+  const response = await fetchRelease(endpoint, {
     signal,
     headers: { Accept: "application/json", "User-Agent": "Ramulus-Host" },
   });
@@ -462,6 +458,7 @@ export async function checkLatestAgentVersion(
   options: {
     env: NodeJS.ProcessEnv;
     binary?: string | null;
+    provenance?: InstallProvenance | null;
     signal?: AbortSignal;
   },
 ): Promise<string | null> {
@@ -472,9 +469,23 @@ export async function checkLatestAgentVersion(
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
   try {
+    // Different channels can publish at different times. An in-place updater
+    // cannot install a release that is only available on another channel.
+    const source = options.provenance;
+    if (source?.kind === "homebrew") {
+      return await fetchHomebrewLatestVersion(source.formula, source.isCask, signal);
+    }
+    if (
+      inst.nativeVersionUrl &&
+      (source?.kind === "native_self_managed" || (!source && !inst.npmPackage && !inst.homebrewCask))
+    ) {
+      const os = process.platform === "win32" ? "windows" : process.platform;
+      const arch = process.arch === "x64" ? "amd64" : process.arch;
+      return await fetchVersionJson(inst.nativeVersionUrl.replace("{platform}", `${os}_${arch}`), signal);
+    }
     if (inst.npmPackage) {
       const fromNpm = await fetchNpmLatestVersion(inst.npmPackage, options.env, signal);
-      if (fromNpm) return fromNpm;
+      if (fromNpm || source?.kind === "package_manager" || source?.kind === "ramulus_managed") return fromNpm;
     }
     if (inst.githubRepo) {
       const fromGh = await fetchGithubLatestVersion(inst.githubRepo, options.env, signal);

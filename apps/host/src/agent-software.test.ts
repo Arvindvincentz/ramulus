@@ -1,8 +1,8 @@
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { getRequestListener } from "@hono/node-server";
 import { AGENT_MANIFESTS, type AgentRelease, findAgentBinary } from "@ramulus/agents";
 import { AgentSoftwareRoutes, AgentSoftwareStatus, deviceProofPayload, type HostInvitation } from "@ramulus/core";
@@ -152,6 +152,8 @@ it("installs the checked release and only activates a verified upgrade", async (
     canRollback: true,
   });
   expect((await findAgentBinary("codex", "codex", h.env, h.root))?.path).not.toBe(installed?.path);
+  const cliLink = join(h.env.HOME, ".local", "bin", "codex");
+  expect(await realpath(cliLink)).toBe((await findAgentBinary("codex", "codex", h.env, h.root))?.path);
   expect((await readdir(join(h.root, "codex"))).filter((entry) => entry.startsWith("version-"))).toHaveLength(2);
 
   // Rollback restores previous managed version 1.0.0
@@ -162,6 +164,18 @@ it("installs the checked release and only activates a verified upgrade", async (
     installedVersion: "1.0.0",
     source: "managed",
   });
+  expect(await realpath(cliLink)).toBe(installed?.path);
+
+  // After rolling back a bad release, retain the working version even
+  // though the bad one has a newer directory timestamp.
+  next = release("3.0.0");
+  await h.post({ action: "check" });
+  await h.wait("complete");
+  await h.post({ action: "update", version: "3.0.0" });
+  expect(await h.wait("complete")).toMatchObject({ installedVersion: "3.0.0" });
+  await h.post({ action: "rollback" });
+  expect(await h.wait("complete")).toMatchObject({ installedVersion: "1.0.0" });
+  expect(await realpath(cliLink)).toBe(installed?.path);
 
   // Uninstall removes managed binary
   expect((await h.post({ action: "uninstall" })).status).toBe(202);
@@ -199,6 +213,27 @@ it("reports an unreadable managed selection without hiding other executors", asy
   const response = await fetch(h.origin + AgentSoftwareRoutes.list, { headers: h.operator });
   const expectedExternalCount = AGENT_MANIFESTS.filter((m) => m.tier !== "builtin").length;
   expect(AgentSoftwareStatus.array().parse(await response.json())).toHaveLength(expectedExternalCount);
+});
+
+it("allows recovery from a missing managed executable using a retained release", async () => {
+  let version = "1.0.0";
+  const h = await setup({
+    resolve: async () => release(version),
+    stage: async (_id, _release, dir) => stageExecutable(dir),
+  });
+  await h.post({ action: "install", strategy: "ramulus_managed" });
+  await h.wait("complete");
+  const first = await findAgentBinary("codex", "codex", h.env, h.root);
+  version = "2.0.0";
+  await h.post({ action: "update" });
+  await h.wait("complete");
+  const second = await findAgentBinary("codex", "codex", h.env, h.root);
+  await rm(second!.path);
+  findAgentBinary.invalidateCache();
+  expect(await h.status()).toMatchObject({ canRollback: true, canUpdate: false, error: expect.any(String) });
+  await h.post({ action: "rollback" });
+  expect(await h.wait("complete")).toMatchObject({ installedVersion: "1.0.0", error: null });
+  expect(await realpath(join(h.env.HOME, ".local", "bin", "codex"))).toBe(first?.path);
 });
 
 it("preserves a CLI installed outside Ramulus", async () => {
@@ -326,6 +361,108 @@ it("protects custom_override binaries from in-place update with 409 custom_overr
   expect(body.error.code).toBe("custom_override_protected");
 });
 
+it.each(process.platform === "win32" ? ["win32"] : [process.platform, "win32"])(
+  "runs Kimi upgrade once and rechecks a delayed native swap on %s",
+  async (platform) => {
+    // Exercise the Windows forwarding shim with a real Node child on Unix too.
+    if (platform !== process.platform) {
+      vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
+      disposers.push(() => vi.unstubAllGlobals());
+    }
+    const home = await mkdtemp(join(tmpdir(), "kimi upgrade "));
+    disposers.push(() => rm(home, { force: true, recursive: true }));
+    const bin = join(home, ".kimi-code", "bin");
+    await mkdir(bin, { recursive: true });
+    const calls = join(home, "calls.txt");
+    // Reproduce the non-TTY exit-0 no-op without --yes, then a staged
+    // executable that first reports the old version on the next launch.
+    const script = `#!/usr/bin/env node
+const fs = require("node:fs");
+const file = process.env.CALLS;
+const args = process.argv.slice(2).join(" ");
+fs.appendFileSync(file, args + "\\n");
+const calls = fs.readFileSync(file, "utf8");
+if (args === "--version") {
+  const swapped = calls.startsWith("upgrade --yes\\n--version\\n--version\\n");
+  console.log(swapped ? "2.10.2" : "2.10.1");
+}
+`;
+    if (process.platform === "win32") {
+      await writeFile(join(bin, "kimi.cmd"), '@echo off\r\nnode "%~dp0fake.cjs" %*\r\n');
+      await writeFile(join(bin, "fake.cjs"), script);
+    } else {
+      await writeFile(join(bin, "kimi"), script, { mode: 0o700 });
+    }
+    const activated = vi.fn();
+    const checkLatest = vi.fn<AgentSoftwareTools["checkLatest"]>(async () => "2.10.2");
+    const software = new AgentSoftware(
+      join(home, "executors"),
+      {
+        env: { HOME: home, PATH: [bin, dirname(process.execPath)].join(delimiter), CALLS: calls },
+        tools: { checkLatest },
+      },
+      () => null,
+      activated,
+    );
+    disposers.push(() => software.close());
+    await software.request("kimi", { action: "check" });
+    await vi.waitFor(async () => expect((await software.status("kimi"))?.phase).toBe("complete"));
+    expect(checkLatest.mock.calls[0]?.[1].provenance?.kind).toBe("native_self_managed");
+    await software.request("kimi", { action: "update" });
+    await vi.waitFor(
+      async () => {
+        expect(await software.status("kimi")).toMatchObject({
+          phase: "complete",
+          installedVersion: "2.10.2",
+          comparison: "current",
+          error: null,
+        });
+      },
+      { timeout: 5000 },
+    );
+    expect(await readFile(calls, "utf8")).toBe("upgrade --yes\n--version\n--version\n");
+    expect(activated).toHaveBeenCalledExactlyOnceWith("kimi");
+  },
+);
+
+it("discards the cached Kimi upgrade target when PATH switches from npm to native", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agent-channel-"));
+  disposers.push(() => rm(home, { force: true, recursive: true }));
+  const npm = join(home, "lib", "node_modules", "@moonshot-ai", "kimi-code", "bin");
+  const native = join(home, ".kimi-code", "bin");
+  for (const bin of [npm, native]) {
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, process.platform === "win32" ? "kimi.exe" : "kimi"), "", { mode: 0o700 });
+  }
+  const env = { HOME: home, PATH: npm };
+  const software = new AgentSoftware(
+    join(home, "executors"),
+    { env, tools: { checkLatest: vi.fn().mockResolvedValueOnce("2.10.3").mockResolvedValue(null) } },
+    () => null,
+    () => {},
+  );
+  disposers.push(() => software.close());
+  await software.request("kimi", { action: "check" });
+  await vi.waitFor(async () => expect((await software.status("kimi"))?.latestVersion).toBe("2.10.3"));
+  const checkedAt = (await software.status("kimi"))?.checkedAt;
+  await software.request("kimi", { action: "check" });
+  await vi.waitFor(async () =>
+    expect(await software.status("kimi")).toMatchObject({
+      phase: "complete",
+      latestVersion: "2.10.3",
+      checkedAt,
+      stepLabel: "Last known version 2.10.3",
+    }),
+  );
+  env.PATH = native;
+  expect(await software.status("kimi")).toMatchObject({
+    provenance: { kind: "native_self_managed" },
+    latestVersion: null,
+    checkedAt: null,
+    updateAvailable: false,
+  });
+});
+
 it("verifies active binary version after native update and surfaces transfer byte progress", async () => {
   const binRoot = await mkdtemp(join(tmpdir(), "ramulus-native-verify-"));
   disposers.push(() => rm(binRoot, { force: true, recursive: true }));
@@ -380,14 +517,26 @@ it("verifies active binary version after native update and surfaces transfer byt
   );
   disposers.push(() => host.close());
 
-  // Seed probed readiness at 0.172.0 via a check first, then fake shadowed update (version unchanged -> must fail!)
   const software = host.agentSoftware;
   if (!software) throw new Error("Missing agentSoftware");
   await software.request("codex", { action: "check" });
   await vi.waitFor(async () => expect((await software.status("codex"))?.phase).toBe("complete"));
 
-  // First update without advancing binary: verifyActiveBinary checks when previousVersion is known;
-  // advance once to seed verifiedVersion, then simulate a newer target that doesn't advance.
+  // A cold Host has no previous probe. The target still has to be verified.
+  expect((await software.status("codex"))?.installedVersion).toBeNull();
+  await software.request("codex", { action: "update" });
+  await vi.waitFor(
+    async () => {
+      expect(await software.status("codex")).toMatchObject({
+        phase: "failed",
+        installedVersion: "0.172.0",
+        updateAvailable: true,
+        error: expect.stringContaining("0.173.0"),
+      });
+    },
+    { timeout: 5000 },
+  );
+
   shouldAdvance = true;
   await software.request("codex", { action: "update", version: "0.173.0" });
   const upgraded = await vi.waitFor(
@@ -412,9 +561,10 @@ it("verifies active binary version after native update and surfaces transfer byt
     ),
   ).toBe(true);
 
-  // Now simulate a shadowed/no-op update to 0.174.0 where active binary stays at 0.173.0 -> must fail honestly!
+  // Advancing partway to the requested version is not sufficient either.
+  await writeVersionedCodex("0.174.0");
   shouldAdvance = false;
-  await software.request("codex", { action: "update", version: "0.174.0" });
+  await software.request("codex", { action: "update", version: "0.175.0" });
   const failed = await vi.waitFor(
     async () => {
       const st = await software.status("codex");
@@ -424,8 +574,8 @@ it("verifies active binary version after native update and surfaces transfer byt
     },
     { timeout: 5_000 },
   );
-  expect(failed.error).toContain("0.173.0");
   expect(failed.error).toContain("0.174.0");
+  expect(failed.error).toContain("0.175.0");
 });
 
 it("reflects resolveBinaryOverride in software status and protects it from in-place update", async () => {

@@ -2,13 +2,13 @@
 // Every command is derived from the trusted declarative manifest — never arbitrary user shell strings.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readlink, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { ExecutorId, InstallProvenance, InstallStrategy } from "@ramulus/core";
 import { npmRegistry } from "../distribution/npm.ts";
 import { redact } from "../internal/json.ts";
-import { prepareAgentSpawn, resolveSafeTempDir } from "../internal/process.ts";
+import { findAgentBinary, prepareAgentSpawn, resolveSafeTempDir } from "../internal/process.ts";
 import { type AgentManifestEntry, getAgentManifest } from "../registry.ts";
 import {
   createNpmCacheByteMonitor,
@@ -19,6 +19,7 @@ import {
   stripAnsi,
 } from "./progress.ts";
 import { type DetectedToolchains, detectToolchains, preferredGlobalNodeManager } from "./recipes.ts";
+import { fetchRelease } from "./release-fetch.ts";
 
 export interface SoftwareRunCallbacks {
   /** Report creation of a real installer process, independently of progress messages. */
@@ -41,14 +42,15 @@ interface StreamedCommandResult {
 }
 
 const PERMISSION_ERROR_RE = /\b(EACCES|EPERM|EROFS)\b|permission denied|access is denied/i;
+const REGISTRY_ERROR_RE =
+  /\b(?:EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ETARGET|E404|E50[0234]|ERR_PNPM_FETCH_404)\b/i;
 // A failed Windows wrapper can leave an installer running. Only retry a
 // completed process with a known permission or registry failure.
 function mayRetry(result: StreamedCommandResult) {
+  if (result.signal !== null) return false;
   if (process.platform !== "win32") return true;
   return (
-    result.code !== null &&
-    (PERMISSION_ERROR_RE.test(result.outputTail) ||
-      /\b(?:EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|E404|ERR_PNPM_FETCH_404)\b/i.test(result.outputTail))
+    result.code !== null && (PERMISSION_ERROR_RE.test(result.outputTail) || REGISTRY_ERROR_RE.test(result.outputTail))
   );
 }
 
@@ -137,7 +139,7 @@ function runStreamingCommand(
   if (options.signal.aborted) {
     return Promise.resolve({ ok: false, code: null, signal: null, error: "Operation cancelled", outputTail: "" });
   }
-  return new Promise((done) => {
+  return new Promise((done, reject) => {
     const resolved = prepareAgentSpawn(binary, args, options.env);
     const child = spawn(resolved.binary, resolved.args, {
       cwd: options.cwd ?? homedir(),
@@ -150,6 +152,8 @@ function runStreamingCommand(
 
     child.once("spawn", () => options.onSpawn?.());
     let settled = false;
+    let interrupted: DOMException | undefined;
+    let killTimer: NodeJS.Timeout | undefined;
     const speedTracker = new SpeedTracker();
     let lastProgressAt = 0;
     const tailLines: string[] = [];
@@ -163,7 +167,10 @@ function runStreamingCommand(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(killTimer);
       options.signal.removeEventListener("abort", onAbort);
+      if (interrupted) return reject(interrupted);
+      if (result.signal) return reject(new DOMException(`Installer interrupted by ${result.signal}`, "AbortError"));
       done({ ...result, outputTail: buildTail() });
     };
 
@@ -181,27 +188,23 @@ function runStreamingCommand(
       }
     };
 
-    const onAbort = () => {
+    // Wait for close before cleaning the cache, restoring an executable or
+    // accepting another operation. Bound the wait for a stuck wrapper.
+    const stop = (timeout: boolean) => {
+      if (settled || interrupted) return;
+      interrupted = timeout
+        ? new DOMException("Command timed out", "TimeoutError")
+        : new DOMException("Operation cancelled", "AbortError");
       killTree("SIGTERM");
-      setTimeout(() => killTree("SIGKILL"), 1500).unref();
-      const isTimeout = options.signal.reason instanceof Error && options.signal.reason.name === "TimeoutError";
-      finish({
-        ok: false,
-        code: null,
-        signal: "SIGTERM",
-        error: isTimeout ? "Command timed out" : "Operation cancelled",
-      });
+      killTimer = setTimeout(() => {
+        killTree("SIGKILL");
+        killTimer = setTimeout(() => finish({ ok: false, code: null, signal: "SIGKILL", error: "Interrupted" }), 1000);
+      }, 1500);
     };
+    const onAbort = () => stop(options.signal.reason?.name === "TimeoutError");
     options.signal.addEventListener("abort", onAbort, { once: true });
 
-    const timer = setTimeout(
-      () => {
-        killTree("SIGTERM");
-        setTimeout(() => killTree("SIGKILL"), 1500).unref();
-        finish({ ok: false, code: null, signal: "SIGKILL", error: "Command timed out" });
-      },
-      options.timeoutMs ?? 12 * 60_000,
-    );
+    const timer = setTimeout(() => stop(true), options.timeoutMs ?? 12 * 60_000);
     timer.unref();
 
     const emitParsedProgress = (raw: string, force = false) => {
@@ -309,7 +312,7 @@ async function runVendorInstallerScript(
   callbacks.onPhase?.("resolving", `Fetching official ${manifest.name} installer script...`, null);
   callbacks.onLog?.(`Downloading official installer from ${parsedUrl.origin}${parsedUrl.pathname}`);
 
-  const response = await fetch(scriptUrl, {
+  const response = await fetchRelease(scriptUrl, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     redirect: "follow",
   });
@@ -345,7 +348,12 @@ async function runVendorInstallerScript(
     }
   }
   const body = Buffer.concat(chunks).toString("utf8");
-  if (!body.trim() || body.length > 512 * 1024) {
+  if (
+    !body.trim() ||
+    body.includes("\0") ||
+    /^\s*<(?:!doctype|html|head|body)\b/i.test(body) ||
+    response.headers.get("content-type")?.toLowerCase().startsWith("text/html")
+  ) {
     throw new Error("Official installer script payload is invalid");
   }
 
@@ -368,13 +376,14 @@ async function runVendorInstallerScript(
     const unixArgs = inst?.unixScriptArgs ?? [];
     const winArgs = inst?.windowsPsArgs ?? [];
     const shellBinary = resolveInstallerShell(toolchains);
+    const scriptEnv = { ...env, ...inst?.scriptEnv };
     const result =
       process.platform === "win32"
         ? await runStreamingCommand(
             shellBinary,
-            ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath, ...winArgs],
+            ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, ...winArgs],
             {
-              env,
+              env: scriptEnv,
               signal,
               onSpawn: callbacks.onSpawn,
               onLog: callbacks.onLog,
@@ -382,7 +391,7 @@ async function runVendorInstallerScript(
             },
           )
         : await runStreamingCommand(shellBinary, [scriptPath, ...unixArgs], {
-            env,
+            env: scriptEnv,
             signal,
             onSpawn: callbacks.onSpawn,
             onLog: callbacks.onLog,
@@ -426,7 +435,7 @@ function packageManagerInstallCommand(
     args.push(packageSpec);
     return { binary: toolchains.yarn, args };
   }
-  if (toolchains.npm) {
+  if (manager === "npm" && toolchains.npm) {
     const args = ["install"];
     if (options.scope !== "local") args.push("-g");
     if (options.prefix) args.push("--prefix", options.prefix);
@@ -443,7 +452,7 @@ function packageManagerInstallCommand(
       ...(options.scope === "local" && options.prefix ? { cwd: options.prefix } : {}),
     };
   }
-  throw new Error(`${manager} or npm was not found on PATH`);
+  throw new Error(`${manager} was not found on PATH`);
 }
 
 function packageManagerUninstallCommand(
@@ -461,7 +470,7 @@ function packageManagerUninstallCommand(
   if (manager === "yarn" && toolchains.yarn) {
     return { binary: toolchains.yarn, args: ["global", "remove", packageName] };
   }
-  if (toolchains.npm) {
+  if (manager === "npm" && toolchains.npm) {
     const args = ["uninstall"];
     if (options.scope !== "local") args.push("-g");
     if (options.prefix) args.push("--prefix", options.prefix);
@@ -472,7 +481,7 @@ function packageManagerUninstallCommand(
       ...(options.scope === "local" && options.prefix ? { cwd: options.prefix } : {}),
     };
   }
-  throw new Error(`${manager} or npm was not found on PATH`);
+  throw new Error(`${manager} was not found on PATH`);
 }
 
 /**
@@ -558,52 +567,32 @@ async function runNpmWithResilientFallbacks(
     signal: AbortSignal;
     prefix?: string | null;
     scope?: "global" | "local";
-    allowUserPrefixFallback: boolean;
+    beforeInstallRetry?: () => Promise<void>;
     stepLabel: string;
     callbacks: SoftwareRunCallbacks;
   },
 ): Promise<StreamedCommandResult> {
-  let result = await runNpmWithByteProgress(packageName, version, toolchains, options);
-  if (result.ok || options.signal.aborted || !mayRetry(result)) return result;
-
-  // Fallback 1: If global npm install failed due to permissions (e.g. root-owned `/usr/local`),
-  // automatically retry into the user-writable `~/.local` prefix (already on Ramulus's bin search path).
-  if (
-    options.allowUserPrefixFallback &&
-    !options.prefix &&
-    options.scope !== "local" &&
-    PERMISSION_ERROR_RE.test(`${result.error ?? ""}\n${result.outputTail}`)
-  ) {
-    const userPrefix = resolveUserNpmPrefix(options.env);
-    if (userPrefix) {
-      await mkdir(join(userPrefix, process.platform === "win32" ? "" : "bin"), { recursive: true }).catch(() => {});
-      options.callbacks.onLog?.(
-        `Global npm directory is not writable; retrying with user-local prefix (${userPrefix})…`,
-      );
-      resetTransferProgress(options.callbacks, `Retrying npm install in user directory (${userPrefix})…`);
-      result = await runNpmWithByteProgress(packageName, version, toolchains, {
-        ...options,
-        prefix: userPrefix,
-        stepLabel: `Installing ${packageName} into ${userPrefix}…`,
-      });
-      if (result.ok || options.signal.aborted || !mayRetry(result)) return result;
+  // Both failures can occur, in either order. Each fallback is used once,
+  // retaining the previous choice and the exact requested package version.
+  const attempt: Parameters<typeof runNpmWithByteProgress>[3] = { ...options };
+  const userPrefix = options.beforeInstallRetry && options.scope !== "local" ? resolveUserNpmPrefix(options.env) : null;
+  for (;;) {
+    const result = await runNpmWithByteProgress(packageName, version, toolchains, attempt);
+    if (result.ok || options.signal.aborted || !mayRetry(result)) return result;
+    if (userPrefix && !attempt.prefix && PERMISSION_ERROR_RE.test(result.outputTail)) {
+      await options.beforeInstallRetry?.();
+      attempt.prefix = userPrefix;
+      attempt.stepLabel = `Retrying npm install in user directory (${userPrefix})…`;
+    } else if (!attempt.registry && hasCustomNpmRegistry(options.env) && REGISTRY_ERROR_RE.test(result.outputTail)) {
+      await options.beforeInstallRetry?.();
+      attempt.registry = npmRegistry;
+      attempt.stepLabel = `Retrying ${packageName} from official npm registry…`;
+    } else {
+      return result;
     }
+    options.callbacks.onLog?.(attempt.stepLabel);
+    resetTransferProgress(options.callbacks, attempt.stepLabel);
   }
-
-  // Fallback 2: If a custom npm registry mirror failed, retry once against the official npm registry.
-  if (hasCustomNpmRegistry(options.env)) {
-    options.callbacks.onLog?.(
-      `Custom npm registry failed (${result.error ?? "error"}); retrying against official registry.npmjs.org…`,
-    );
-    resetTransferProgress(options.callbacks, `Retrying ${packageName} from official npm registry…`);
-    result = await runNpmWithByteProgress(packageName, version, toolchains, {
-      ...options,
-      registry: npmRegistry,
-      stepLabel: `Installing ${packageName} from official npm registry…`,
-    });
-  }
-
-  return result;
 }
 
 async function runBrewCommandWithFallback(
@@ -734,8 +723,16 @@ export async function runNativeInstall(
     }
 
     let lastError = "Global package installation failed";
+    const beforeInstallRetry = async () => {
+      options.signal.throwIfAborted();
+      findAgentBinary.invalidateCache();
+      if (manifest.command && (await findAgentBinary(executor, manifest.command, options.env))) {
+        throw new Error(`${manifest.name} appeared on PATH during installation. Check it before retrying.`);
+      }
+    };
     for (const [i, manager] of orderedManagers.entries()) {
       if (i > 0) {
+        await beforeInstallRetry();
         callbacks.onLog?.(`${orderedManagers[i - 1]} failed (${lastError}); falling back to ${manager}…`);
         resetTransferProgress(callbacks, `Falling back to ${manager} for ${spec}…`);
       }
@@ -743,7 +740,7 @@ export async function runNativeInstall(
         const result = await runNpmWithResilientFallbacks(inst.npmPackage, options.version, toolchains, {
           env: options.env,
           signal: options.signal,
-          allowUserPrefixFallback: true,
+          beforeInstallRetry,
           stepLabel: `Installing ${spec} globally via npm...`,
           callbacks,
         });
@@ -762,7 +759,14 @@ export async function runNativeInstall(
         onLog: callbacks.onLog,
         onProgress: callbacks.onProgress,
       });
-      if (!result.ok && mayRetry(result) && !options.signal.aborted && hasCustomNpmRegistry(options.env)) {
+      if (
+        !result.ok &&
+        mayRetry(result) &&
+        !options.signal.aborted &&
+        hasCustomNpmRegistry(options.env) &&
+        REGISTRY_ERROR_RE.test(result.outputTail)
+      ) {
+        await beforeInstallRetry();
         callbacks.onLog?.(`Custom registry failed with ${manager}; retrying against official registry.npmjs.org…`);
         resetTransferProgress(callbacks, `Retrying ${spec} via ${manager} (official registry)…`);
         const officialCmd = packageManagerInstallCommand(manager, spec, toolchains, { registry: npmRegistry });
@@ -827,13 +831,11 @@ export async function runNativeUpdate(
 
   const nativeScriptUrl = process.platform === "win32" ? inst.windowsPsUrl : inst.unixScriptUrl;
 
-  // Prefer the CLI's own native self-update subcommand for native/standalone installs;
-  // fall back to the official vendor installer script if self-update fails on a native_self_managed install.
+  // A failed self-update may already have moved the executable. Only use
+  // the legacy installer fallback when the CLI rejected the command itself.
   if (
     inst.selfUpdateArgs?.length &&
-    (provenance.kind === "native_self_managed" ||
-      provenance.kind === "standalone_binary" ||
-      provenance.kind === "custom_override")
+    (provenance.kind === "native_self_managed" || provenance.kind === "standalone_binary")
   ) {
     const args =
       executor === "opencode" && options.version ? [...inst.selfUpdateArgs, options.version] : [...inst.selfUpdateArgs];
@@ -848,7 +850,10 @@ export async function runNativeUpdate(
     });
     if (result.ok) return;
     if (
-      mayRetry(result) &&
+      result.code !== null &&
+      /(?:unknown|unrecognized|unsupported|invalid) (?:subcommand|command|option|argument)\b/i.test(
+        result.outputTail,
+      ) &&
       !options.signal.aborted &&
       provenance.kind === "native_self_managed" &&
       nativeScriptUrl &&
@@ -882,59 +887,61 @@ export async function runNativeUpdate(
           signal: options.signal,
           prefix: provenance.prefix,
           scope: isLocal ? "local" : "global",
-          allowUserPrefixFallback: false,
           stepLabel: isLocal ? `Updating ${spec} in isolated npm directory...` : `Updating ${spec} in place via npm...`,
           callbacks,
         });
         if (result.ok) return;
         if (!mayRetry(result)) throw new Error(result.error ?? "npm update failed");
         pmError = result.error ?? "npm update failed";
-      } else {
-        try {
-          const cmd = packageManagerInstallCommand(provenance.manager, spec, toolchains, {
+      } else if (toolchains[provenance.manager]) {
+        const cmd = packageManagerInstallCommand(provenance.manager, spec, toolchains, {
+          prefix: provenance.prefix,
+          scope: provenance.scope,
+        });
+        callbacks.onPhase?.("downloading", `Updating ${spec} in place via ${provenance.manager}...`, null);
+        callbacks.onLog?.(`$ ${provenance.manager} ${cmd.args.join(" ")}`);
+        let result = await runStreamingCommand(cmd.binary, cmd.args, {
+          env: options.env,
+          ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
+          signal: options.signal,
+          onSpawn: callbacks.onSpawn,
+          onLog: callbacks.onLog,
+          onProgress: callbacks.onProgress,
+        });
+        if (
+          !result.ok &&
+          mayRetry(result) &&
+          !options.signal.aborted &&
+          hasCustomNpmRegistry(options.env) &&
+          REGISTRY_ERROR_RE.test(result.outputTail)
+        ) {
+          callbacks.onLog?.(
+            `Custom registry failed with ${provenance.manager}; retrying update against official registry.npmjs.org…`,
+          );
+          resetTransferProgress(callbacks, `Retrying ${spec} update via ${provenance.manager} (official registry)…`);
+          const officialCmd = packageManagerInstallCommand(provenance.manager, spec, toolchains, {
             prefix: provenance.prefix,
             scope: provenance.scope,
+            registry: npmRegistry,
           });
-          callbacks.onPhase?.("downloading", `Updating ${spec} in place via ${provenance.manager}...`, null);
-          callbacks.onLog?.(`$ ${provenance.manager} ${cmd.args.join(" ")}`);
-          let result = await runStreamingCommand(cmd.binary, cmd.args, {
-            env: options.env,
-            ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
+          result = await runStreamingCommand(officialCmd.binary, officialCmd.args, {
+            env: withOfficialNpmRegistry(options.env),
+            ...(officialCmd.cwd ? { cwd: officialCmd.cwd } : {}),
             signal: options.signal,
             onSpawn: callbacks.onSpawn,
             onLog: callbacks.onLog,
             onProgress: callbacks.onProgress,
           });
-          if (!result.ok && mayRetry(result) && !options.signal.aborted && hasCustomNpmRegistry(options.env)) {
-            callbacks.onLog?.(
-              `Custom registry failed with ${provenance.manager}; retrying update against official registry.npmjs.org…`,
-            );
-            resetTransferProgress(callbacks, `Retrying ${spec} update via ${provenance.manager} (official registry)…`);
-            const officialCmd = packageManagerInstallCommand(provenance.manager, spec, toolchains, {
-              prefix: provenance.prefix,
-              scope: provenance.scope,
-              registry: npmRegistry,
-            });
-            result = await runStreamingCommand(officialCmd.binary, officialCmd.args, {
-              env: withOfficialNpmRegistry(options.env),
-              ...(officialCmd.cwd ? { cwd: officialCmd.cwd } : {}),
-              signal: options.signal,
-              onSpawn: callbacks.onSpawn,
-              onLog: callbacks.onLog,
-              onProgress: callbacks.onProgress,
-            });
-          }
-          if (result.ok) return;
-          if (!mayRetry(result)) throw new Error(result.error ?? "Package manager update failed");
-          pmError = result.error ?? `${provenance.manager} update failed`;
-        } catch (err) {
-          if (process.platform === "win32") throw err;
-          pmError = err instanceof Error ? err.message : `${provenance.manager} update failed`;
         }
+        if (result.ok) return;
+        if (!mayRetry(result)) throw new Error(result.error ?? "Package manager update failed");
+        pmError = result.error ?? `${provenance.manager} update failed`;
+      } else {
+        pmError = `${provenance.manager} was not found on PATH`;
       }
 
       // Fallback to native CLI self-update if the package manager update failed (e.g. EACCES or missing PM).
-      if (!options.signal.aborted && inst.selfUpdateArgs?.length) {
+      if (!options.signal.aborted && inst.selfUpdateArgs?.length && provenance.scope !== "local") {
         callbacks.onLog?.(
           `${provenance.manager} update failed (${pmError}); falling back to ${manifest.command ?? manifest.name} self-update…`,
         );
@@ -1074,6 +1081,8 @@ export async function ensureUserBinSymlink(
   command: string,
   targetBinary: string,
   env: NodeJS.ProcessEnv,
+  previousBinary?: string | null,
+  rollbackRoot?: string,
 ): Promise<string | null> {
   if (process.platform === "win32") return null;
   const home = env.HOME;
@@ -1086,8 +1095,25 @@ export async function ensureUserBinSymlink(
     await symlink(targetBinary, linkPath);
     return linkPath;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
-    return null;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST" || (!previousBinary && !rollbackRoot)) return null;
+  }
+  // Only advance a link we previously published. Preserve user launchers
+  // and links redirected to another installation.
+  const temp = join(binDir, `.${command}-${randomUUID()}`);
+  try {
+    await symlink(targetBinary, temp);
+    const target = resolve(binDir, await readlink(linkPath));
+    const resolved = await realpath(target).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (resolved ? resolved !== previousBinary : !rollbackRoot || !target.startsWith(resolve(rollbackRoot) + sep))
+      return null;
+    if (resolve(binDir, await readlink(linkPath)) !== target) return null;
+    await rename(temp, linkPath);
+    return linkPath;
+  } finally {
+    await unlink(temp).catch(() => undefined);
   }
 }
 
@@ -1099,11 +1125,8 @@ export async function removeUserBinSymlinkIfPointingTo(
   if (process.platform === "win32" || !env.HOME) return;
   const linkPath = join(env.HOME, ".local", "bin", command);
   try {
-    const { lstat, readlink } = await import("node:fs/promises");
-    const info = await lstat(linkPath);
-    if (!info.isSymbolicLink()) return;
     const target = await readlink(linkPath);
-    if (target.startsWith(managedRoot)) {
+    if (target.startsWith(resolve(managedRoot) + sep)) {
       await unlink(linkPath);
     }
   } catch {

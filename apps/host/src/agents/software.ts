@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   AGENT_MANIFESTS,
   type AgentRelease,
@@ -50,6 +51,7 @@ import {
   type Readiness,
   type SoftwareStreamEvent,
 } from "@ramulus/core";
+import { prepareExecutableRecovery } from "./software-recovery.ts";
 
 const CHECK_AGE_MS = 15 * 60_000;
 const DISK_CHECK_CACHE_TTL_MS = 6 * 60 * 60_000;
@@ -96,6 +98,15 @@ export interface AgentSoftwareOptions {
 
 type Operation = Exclude<AgentSoftwareRequest, { action: "cancel" }>;
 type Job = { controller: AbortController; done: Promise<void> };
+type VersionCheck = { version: string; at: number; source: string };
+
+function versionSource(provenance: InstallProvenance | null): string {
+  if (provenance?.kind === "homebrew") {
+    return `brew:${provenance.isCask ? "cask" : "formula"}:${provenance.formula}`;
+  }
+  if (provenance?.kind === "package_manager") return `${provenance.manager}:${provenance.packageName}`;
+  return provenance?.kind ?? "missing";
+}
 
 interface State {
   phase: AgentSoftwareStatus["phase"];
@@ -107,7 +118,7 @@ interface State {
   bytesPerSecond: number | null;
   stepLabel: string | null;
   logTail: string[];
-  checked: { version: string; release: AgentRelease | null; at: number } | null;
+  checked: (VersionCheck & { release: AgentRelease | null }) | null;
   verifiedVersion: { path: string; version: string } | null;
   queuedUpdate: { version?: string | undefined; channel?: "stable" | "prerelease" | "canary" | undefined } | null;
   error: string | null;
@@ -192,15 +203,15 @@ export class AgentSoftware {
     try {
       const raw = JSON.parse(await readFile(this.cachePath, "utf8")) as {
         checkedAt?: number;
-        entries?: Record<string, { version: string; at: number }>;
+        entries?: Record<string, VersionCheck>;
       };
       const now = Date.now();
       let anyFresh = false;
       for (const [id, entry] of Object.entries(raw.entries ?? {})) {
         const state = this.states.get(id as AgentSoftwareExecutor);
-        if (!state || !entry?.version || typeof entry.at !== "number") continue;
+        if (!state || !entry?.version || typeof entry.at !== "number" || typeof entry.source !== "string") continue;
         if (now - entry.at <= DISK_CHECK_CACHE_TTL_MS && AgentVersion.safeParse(entry.version).success) {
-          state.checked = { version: entry.version, release: null, at: entry.at };
+          state.checked = { version: entry.version, release: null, at: entry.at, source: entry.source };
           anyFresh = true;
         }
       }
@@ -215,9 +226,12 @@ export class AgentSoftware {
     const cachePath = this.cachePath;
     const write = async () => {
       if (this.closed) return;
-      const entries: Record<string, { version: string; at: number }> = {};
+      const entries: Record<string, VersionCheck> = {};
       for (const [id, state] of this.states) {
-        if (state.checked) entries[id] = { version: state.checked.version, at: state.checked.at };
+        if (state.checked) {
+          const { version, at, source } = state.checked;
+          entries[id] = { version, at, source };
+        }
       }
       const tmp = `${cachePath}.${randomUUID()}.tmp`;
       try {
@@ -471,20 +485,34 @@ export class AgentSoftware {
       return this.view(id, state, toolchains);
     }
 
-    if (state.job)
+    if (state.job || state.queuedUpdate)
       throw new AgentSoftwareError(409, "software_busy", "A software operation is already running for this executor");
 
+    const previousOperation = state.operationId;
     const current = await this.installed(id);
-    if (input.action === "update" && current.provenance?.kind === "custom_override") {
+    if (input.action !== "check" && current.provenance?.kind === "custom_override") {
       throw new AgentSoftwareError(
         409,
         "custom_override_protected",
-        "This executor uses a custom path override; remove the override or update manually",
+        "This executor uses a custom path override. Manage this installation manually.",
       );
     }
     const hasManagedRollback = ManagedNpmExecutor.safeParse(id).success
       ? (await listManagedVersions(this.root, id)).length > 1
       : false;
+    // Another caller can win admission while the filesystem checks above are pending.
+    if (this.closed) throw new AgentSoftwareError(503, "host_closing", "Host is shutting down");
+    if (state.operationId !== previousOperation || state.job || state.queuedUpdate)
+      throw new AgentSoftwareError(409, "software_busy", "A software operation is already running for this executor");
+    if (state.checked && state.checked.source !== versionSource(current.provenance)) {
+      state.checked = null;
+      if (input.action === "update" && input.version)
+        throw new AgentSoftwareError(
+          409,
+          "installation_changed",
+          "Installation source changed. Check for updates again.",
+        );
+    }
     const caps = resolveSoftwareCapabilities(id, current.provenance, toolchains, hasManagedRollback);
 
     // Handle `whenIdle` graceful deferral while an agent has live turns running
@@ -609,6 +637,13 @@ export class AgentSoftware {
     if (input.action !== "install") return "native_default";
     const requested = input.strategy ?? caps.availableStrategies[0] ?? "native_default";
     if (caps.availableStrategies.includes(requested)) return requested;
+    if (input.strategy) {
+      throw new AgentSoftwareError(
+        409,
+        "software_unsupported",
+        "The selected installation method is unavailable on this Host.",
+      );
+    }
     const firstAvailable = caps.availableStrategies[0];
     if (firstAvailable) return firstAvailable;
     if (ManagedNpmExecutor.safeParse(id).success && this.tools.supported(this.currentEnv())) return "ramulus_managed";
@@ -735,7 +770,8 @@ export class AgentSoftware {
       error: state.error,
     };
     const { source, version, provenance, error } = await this.installed(id);
-    const latestVersion = snap.checked?.version ?? null;
+    const checked = snap.checked?.source === versionSource(provenance) ? snap.checked : null;
+    const latestVersion = checked?.version ?? null;
     const order = version && latestVersion ? compareAgentVersions(version, latestVersion) : null;
     const comparison =
       source === "missing"
@@ -749,22 +785,22 @@ export class AgentSoftware {
               : "current";
     const hasManagedRollback =
       source === "managed" && ManagedNpmExecutor.safeParse(id).success
-        ? (await listManagedVersions(this.root, id)).length > 1
+        ? (await listManagedVersions(this.root, id)).some((item) => !item.isCurrent)
         : false;
     const caps = resolveSoftwareCapabilities(id, provenance, toolchains, hasManagedRollback);
     const activeRunCount = this.options.activeRunsFor?.(id) ?? 0;
+    const canRollback = !this.closed && (hasManagedRollback || (!error && source !== "missing" && caps.canRollback));
 
     return {
       executor: id,
       source,
       provenance,
       available:
-        !this.closed &&
-        !error &&
-        (source === "missing" ? caps.canInstall : caps.canUpdate || caps.canRollback || caps.canUninstall),
+        canRollback ||
+        (!this.closed && !error && (source === "missing" ? caps.canInstall : caps.canUpdate || caps.canUninstall)),
       canInstall: !this.closed && !error && source === "missing" && caps.canInstall,
       canUpdate: !this.closed && !error && source !== "missing" && caps.canUpdate,
-      canRollback: !this.closed && !error && source !== "missing" && caps.canRollback,
+      canRollback,
       canUninstall: !this.closed && !error && source !== "missing" && caps.canUninstall,
       requiresInstallConfirmation: caps.requiresInstallConfirmation,
       installSummary: caps.installSummary,
@@ -784,7 +820,7 @@ export class AgentSoftware {
       bytesPerSecond: snap.bytesPerSecond,
       stepLabel: snap.stepLabel,
       logTail: snap.logTail,
-      checkedAt: snap.checked?.at ?? null,
+      checkedAt: checked?.at ?? null,
       error: snap.error ?? error,
     };
   }
@@ -851,79 +887,111 @@ export class AgentSoftware {
       }
     };
 
-    const verifyNativeBinary = async (
-      action: "install" | "update",
-      previousVersion: string | null,
-      targetVersion: string | null,
-    ): Promise<string | null> => {
+    const verifyNativeBinary = async (action: "install" | "update", targetVersion: string | null = null) => {
       setPhase("verifying", `Verifying ${manifest.name} ${action === "install" ? "installation" : "upgrade"}…`, 96);
-      findAgentBinary.invalidateCache();
       state.verifiedVersion = null;
-      const after = await this.installed(id);
-      if (!after.path) {
-        throw new Error(
-          `${action === "install" ? "Install" : "Upgrade"} command exited, but ${manifest.command ?? manifest.name} was not found on PATH; check logs for the install location.`,
-        );
-      }
-      const verRes = await runCommand(after.path, ["--version"], {
-        env,
-        timeoutMs: 20_000,
-        signal,
-      });
-      if (process.platform === "win32" && verRes.failure) {
-        throw new Error(`Windows launcher verification failed: ${verRes.failure}`);
-      }
-      const verifiedVersion =
-        (verRes.ok ? parseVersion(verRes.stdout || verRes.stderr) : null) ??
-        (await detectInstalledVersionFromPath(after.path, {
-          source:
-            after.provenance?.kind === "custom_override" ? "override" : after.source === "managed" ? "managed" : "path",
-        }).catch(() => null));
-      if (verifiedVersion) {
-        state.verifiedVersion = { path: after.path, version: verifiedVersion };
-        this.appendLog(id, state, `Verified active binary: ${after.path} (v${verifiedVersion})`);
-      }
-      if (action === "update" && previousVersion && targetVersion && verifiedVersion) {
-        const expectedAdvance = compareAgentVersions(previousVersion, targetVersion);
-        const actualAdvance = compareAgentVersions(verifiedVersion, previousVersion);
-        if (expectedAdvance !== null && expectedAdvance < 0 && actualAdvance !== null && actualAdvance <= 0) {
-          throw new Error(
-            `Upgrade completed, but active ${manifest.name} (${after.path}) is still v${verifiedVersion} (target v${targetVersion}); it may have been installed elsewhere or shadowed on PATH.`,
-          );
+      // A native updater may swap and relaunch the executable on first use.
+      // Recheck only the active command, within one budget across attempts.
+      const budget = action === "update" ? 45_000 : 20_000;
+      const deadline = Date.now() + budget;
+      let problem = "";
+      for (const wait of [0, 250, 750]) {
+        if (wait) {
+          this.appendLog(id, state, `Rechecking the active ${manifest.name} executable…`);
+          await delay(wait, undefined, { signal });
         }
+        signal.throwIfAborted();
+        findAgentBinary.invalidateCache();
+        const after = await this.installed(id);
+        const path = after.path;
+        if (!path) {
+          problem = `Could not find ${manifest.command ?? manifest.name} on PATH. Check the install location in the logs.`;
+          continue;
+        }
+
+        const result = await runCommand(path, ["--version"], {
+          env,
+          timeoutMs: Math.max(1, deadline - Date.now()),
+          signal,
+        });
+        signal.throwIfAborted();
+        if (!result.ok) {
+          if (result.failure === "timed out") throw new Error(`Timed out verifying ${manifest.name} (${path}).`);
+          problem = `Could not verify ${manifest.name} (${path}) with --version. ${result.failure ?? "Check the installation log."}`;
+          continue;
+        }
+
+        const reported = parseVersion(result.stdout.trim() || result.stderr);
+        const version = AgentVersion.safeParse(reported).success
+          ? reported
+          : await detectInstalledVersionFromPath(path, {
+              source:
+                after.provenance?.kind === "custom_override"
+                  ? "override"
+                  : after.source === "managed"
+                    ? "managed"
+                    : "path",
+            }).catch(() => null);
+        signal.throwIfAborted();
+        if (!version) {
+          problem = `Could not determine the active ${manifest.name} version (${path}). Check the installation log.`;
+          continue;
+        }
+        state.verifiedVersion = { path, version };
+        if (targetVersion && version !== targetVersion && (compareAgentVersions(version, targetVersion) ?? -1) < 0) {
+          problem = `Active ${manifest.name} (${path}) reports v${version}, expected v${targetVersion}. Check the installation log and the active installation.`;
+          continue;
+        }
+        this.appendLog(id, state, `Verified active binary: ${path} (v${version})`);
+        return;
       }
-      return verifiedVersion;
+      throw new Error(problem);
     };
 
     if (op.action === "check") {
       const managedId = ManagedNpmExecutor.safeParse(id);
+      const current = await this.installed(id);
+      const source = versionSource(current.provenance);
       if (managedId.success && this.options.tools?.resolve) {
         const release = await this.tools.resolve(managedId.data, signal);
         signal.throwIfAborted();
         AgentVersion.parse(release.version);
-        state.checked = { version: release.version, release, at: Date.now() };
+        state.checked = { version: release.version, source, release, at: Date.now() };
       } else {
-        const current = await this.installed(id);
-        let latest = await this.tools.checkLatest(id, { env, binary: current.path, signal });
+        let latest = await this.tools.checkLatest(id, {
+          env,
+          binary: current.path,
+          provenance: current.provenance,
+          signal,
+        });
         let release: AgentRelease | null = null;
-        if (!latest && managedId.success && this.tools.supported(env)) {
+        if (!latest && current.source !== "external" && managedId.success && this.tools.supported(env)) {
           release = await this.tools.resolve(managedId.data, signal).catch(() => null);
           latest = release?.version ?? null;
         }
         signal.throwIfAborted();
         if (latest && AgentVersion.safeParse(latest).success) {
-          state.checked = { version: latest, release, at: Date.now() };
+          state.checked = { version: latest, source, release, at: Date.now() };
+        } else if (checkedSnapshot?.source === source && Date.now() - checkedSnapshot.at <= DISK_CHECK_CACHE_TTL_MS) {
+          state.checked = checkedSnapshot;
+          this.appendLog(id, state, "Version check unavailable. Keeping the last check for this installation source.");
         }
       }
       state.phase = "complete";
       state.progress = 100;
-      state.stepLabel = state.checked ? `Latest version ${state.checked.version}` : "Checked";
+      state.stepLabel = !state.checked
+        ? "Version check unavailable"
+        : state.checked === checkedSnapshot
+          ? `Last known version ${state.checked.version}`
+          : `Latest version ${state.checked.version}`;
       if (!deferCacheSave) void this.saveCheckCache();
       return;
     }
 
     const current = await this.installed(id);
-    if (current.error) throw new AgentSoftwareError(409, "invalid_installation", current.error);
+    if (current.error && !(current.source === "managed" && op.action === "rollback")) {
+      throw new AgentSoftwareError(409, "invalid_installation", current.error);
+    }
 
     if (op.action === "install") {
       if (current.source !== "missing") {
@@ -937,6 +1005,7 @@ export class AgentSoftware {
       const failures: Array<{ strategy: InstallStrategy; error: unknown }> = [];
       let succeeded = false;
       for (const [idx, candidate] of plan.entries()) {
+        signal.throwIfAborted();
         const prev = idx > 0 ? failures[failures.length - 1] : undefined;
         if (prev) {
           const prevReason = prev.error instanceof Error ? redact(prev.error.message) : String(prev.error);
@@ -948,15 +1017,15 @@ export class AgentSoftware {
           setPhase("resolving", `Retrying ${manifest.name} install via ${candidate}…`, null);
         }
         let installerStarted = false;
+        let installerFinished = false;
         try {
           if (candidate === "ramulus_managed") {
             const pinnedRelease = idx === 0 ? (checkedSnapshot?.release ?? null) : null;
-            const pinnedVersion = idx === 0 ? op.version : undefined;
             await this.runManagedStage(
               id,
               state,
               pinnedRelease,
-              pinnedVersion,
+              op.version,
               current,
               env,
               signal,
@@ -977,20 +1046,19 @@ export class AgentSoftware {
                 onLog: (line) => this.appendLog(id, state, line),
               },
             });
-            installerStarted = true;
-            await verifyNativeBinary("install", null, op.version ?? checkedSnapshot?.version ?? null);
+            installerFinished = true;
+            await verifyNativeBinary("install", op.version ?? null);
             this.markActivated(id);
           }
           succeeded = true;
           break;
         } catch (err) {
-          // A Windows wrapper may have installed the CLI before verification failed.
-          if (
-            signal.aborted ||
-            (process.platform === "win32" &&
-              (installerStarted || (err instanceof Error && ["TimeoutError", "AbortError"].includes(err.name))))
-          )
-            throw err;
+          // Never stack a second installer over a partial installation or
+          // replay a command whose wrapper might still be running.
+          if (signal.aborted || (err instanceof Error && ["TimeoutError", "AbortError"].includes(err.name))) throw err;
+          if (installerFinished || (installerStarted && process.platform === "win32")) throw err;
+          findAgentBinary.invalidateCache();
+          if ((await this.installed(id)).source !== "missing") throw err;
           failures.push({ strategy: candidate, error: err });
         }
       }
@@ -1028,17 +1096,28 @@ export class AgentSoftware {
           applyProgress,
         );
       } else {
-        await this.tools.nativeUpdate(id, current.path, current.provenance, {
-          env,
-          ...(op.version ? { version: op.version } : {}),
-          signal,
-          callbacks: {
-            onPhase: (p, label, pct) => setPhase(p, label, pct),
-            onProgress: applyProgress,
-            onLog: (line) => this.appendLog(id, state, line),
-          },
-        });
-        await verifyNativeBinary("update", current.version, op.version ?? checkedSnapshot?.version ?? null);
+        const log = (line: string) => this.appendLog(id, state, line);
+        const recovery =
+          current.provenance.kind === "native_self_managed" ? await prepareExecutableRecovery(current.path, env) : null;
+        try {
+          signal.throwIfAborted();
+          await this.tools.nativeUpdate(id, current.path, current.provenance, {
+            env,
+            ...(op.version ? { version: op.version } : {}),
+            signal,
+            callbacks: {
+              onPhase: (p, label, pct) => setPhase(p, label, pct),
+              onProgress: applyProgress,
+              onLog: log,
+            },
+          });
+          await verifyNativeBinary("update", op.version ?? checkedSnapshot?.version ?? null);
+        } catch (error) {
+          await recovery?.recover(log);
+          findAgentBinary.invalidateCache();
+          throw error;
+        }
+        await recovery?.discard().catch(() => log("Could not remove the previous executable backup."));
         this.markActivated(id);
       }
       state.phase = "complete";
@@ -1054,6 +1133,11 @@ export class AgentSoftware {
       if (current.source === "managed") {
         setPhase("activating", `Rolling back managed ${manifest.name}…`, 60);
         const rolled = await rollbackManagedBinary(this.root, id, op.version);
+        if (manifest.command) {
+          await ensureUserBinSymlink(manifest.command, rolled.path, env, current.path, join(this.root, id)).catch(
+            () => undefined,
+          );
+        }
         this.appendLog(id, state, `Rolled back ${manifest.name} to ${rolled.version}`);
         this.markActivated(id);
         state.phase = "complete";
@@ -1201,12 +1285,12 @@ export class AgentSoftware {
       const entry = relative(parent, binary).split(sep).join("/");
       await recordManagedStageMeta(stage, release.version, entry);
       await publishManagedBinary(this.root, id, release.version, binary);
-      await pruneOldManagedVersions(this.root, id, 2).catch(() => undefined);
+      activated = true;
       const cmd = getAgentManifest(id)?.command;
       if (cmd) {
-        await ensureUserBinSymlink(cmd, binary, env).catch(() => undefined);
+        await ensureUserBinSymlink(cmd, binary, env, current.path).catch(() => undefined);
       }
-      activated = true;
+      await pruneOldManagedVersions(this.root, id, 2, current.path).catch(() => undefined);
       this.markActivated(id);
     } finally {
       if (!activated) await rm(stage, { recursive: true, force: true }).catch(() => undefined);

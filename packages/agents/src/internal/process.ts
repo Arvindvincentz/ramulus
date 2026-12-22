@@ -247,6 +247,7 @@ export function collectExtraUserBinDirs(env: NodeJS.ProcessEnv): string[] {
       [env.LOCALAPPDATA, "Microsoft/WinGet/Links"],
       [env.LOCALAPPDATA, "Programs/nodejs"],
       [env.PROGRAMFILES, "nodejs"],
+      [env.PROGRAMFILES, "Kiro-Cli"],
     ] as const) {
       if (dir && isAbsolute(dir)) add(resolve(dir, sub));
     }
@@ -285,6 +286,11 @@ export function collectExtraUserBinDirs(env: NodeJS.ProcessEnv): string[] {
         resolve(userHome, "bin"),
         resolve(appData, "npm"),
         resolve(localAppData, "pnpm"),
+        resolve(localAppData, "agy", "bin"),
+        resolve(localAppData, "devin", "cli", "bin"),
+        resolve(localAppData, "hermes", "bin"),
+        resolve(localAppData, "omp"),
+        resolve(localAppData, "Programs", "Kiro-Cli"),
         resolve(localAppData, "Microsoft", "WinGet", "Links"),
       );
     } else {

@@ -230,6 +230,53 @@ describe("agent manifest, provenance, redaction and mentions", () => {
     expect(pnpm?.progress).toBeGreaterThan(0);
   });
 
+  it.each([
+    ["darwin", "/Users/Example User/.kimi-code/bin/kimi"],
+    ["linux", "/home/example/.kimi-code/bin/kimi"],
+    ["win32", "C:\\Users\\Example User\\.kimi-code\\bin\\kimi.exe"],
+  ] as const)("requests a noninteractive Kimi upgrade on %s", (platform, binary) => {
+    const args = getAgentManifest("kimi")!.installer!.selfUpdateArgs!;
+    expect(resolveStreamingSpawn(binary, args, {}, platform)).toEqual({
+      binary,
+      args: ["upgrade", "--yes"],
+      windowsVerbatimArguments: false,
+    });
+  });
+
+  it("checks the release channel that will perform the upgrade", async () => {
+    const request = vi.spyOn(globalThis, "fetch");
+    try {
+      const native = { kind: "native_self_managed", root: "/bin", label: "Native" } as const;
+      const npm = {
+        kind: "package_manager",
+        manager: "npm",
+        packageName: "@moonshot-ai/kimi-code",
+        prefix: null,
+        scope: "global",
+        label: "npm",
+      } as const;
+      const brew = { kind: "homebrew", formula: "codex", isCask: true, label: "Homebrew" } as const;
+      request.mockResolvedValueOnce(Response.json({ version: "2.10.2" }));
+      expect(await checkLatestAgentVersion("kimi", { env: {}, provenance: native })).toBe("2.10.2");
+      expect(request.mock.calls[0]?.[0]).toBe("https://code.kimi.com/kimi-code/latest.json");
+      request.mockResolvedValueOnce(Response.json({ version: "2.10.3" }));
+      expect(await checkLatestAgentVersion("kimi", { env: {}, provenance: npm })).toBe("2.10.3");
+      expect(request.mock.calls[1]?.[0]).toBe("https://registry.npmjs.org/%40moonshot-ai%2Fkimi-code/latest");
+      request.mockResolvedValueOnce(Response.json({ version: "0.179.0" }));
+      expect(await checkLatestAgentVersion("codex", { env: {}, provenance: brew })).toBe("0.179.0");
+      expect(request.mock.calls[2]?.[0]).toBe("https://formulae.brew.sh/api/cask/codex.json");
+
+      // An unavailable channel cannot be verified by borrowing another channel's target.
+      request.mockImplementation(async () => Response.json({ version: "invalid" }));
+      expect(await checkLatestAgentVersion("kimi", { env: {}, provenance: native })).toBeNull();
+      expect(await checkLatestAgentVersion("kimi", { env: {}, provenance: npm })).toBeNull();
+      expect(await checkLatestAgentVersion("codex", { env: {}, provenance: brew })).toBeNull();
+      expect(request).toHaveBeenCalledTimes(6);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it("runs native self-update even when latestVersion is supplied and streams CR progress updates", async () => {
     const dir = await makeTempDir();
     const argsLog = join(dir, "args.txt");

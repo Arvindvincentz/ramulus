@@ -164,7 +164,7 @@ export async function listManagedVersions(root: string, id: string): Promise<Man
     }
     const version = AgentVersion.safeParse(meta.version);
     const entry = typeof meta.entry === "string" ? meta.entry : null;
-    if (!version.success || !entry) continue;
+    if (!version.success || !entry?.startsWith(`${dirent.name}/`)) continue;
     try {
       const binaryPath = await executableInStage(directory, entry);
       const info = await stat(stageDir);
@@ -207,13 +207,21 @@ export async function rollbackManagedBinary(
 }
 
 /** Retain the active release plus up to `keep - 1` most recent inactive releases. */
-export async function pruneOldManagedVersions(root: string, id: string, keep = 2): Promise<string[]> {
+export async function pruneOldManagedVersions(
+  root: string,
+  id: string,
+  keep = 2,
+  previousPath?: string | null,
+): Promise<string[]> {
   const directory = agentDirectory(root, id);
   const releases = await listManagedVersions(root, id);
   const retained = new Set<string>();
   for (const item of releases) {
     if (item.isCurrent) retained.add(item.stageName);
   }
+  // After a rollback the most recently written stage may be the broken one.
+  const previous = releases.find((item) => item.path === previousPath);
+  if (previous && retained.size < keep) retained.add(previous.stageName);
   for (const item of releases) {
     if (retained.size >= Math.max(1, keep)) break;
     retained.add(item.stageName);

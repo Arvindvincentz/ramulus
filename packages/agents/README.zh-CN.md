@@ -120,6 +120,8 @@ Gemini CLI 的 ACP 路径会派发 `AfterAgent` 并使用自身的工具执行�
 
 `src/software/` 实现了来源探测（`provenance.ts`）、声明式安装/升级/卸载/版本检查配方（`recipes.ts`）以及白名单进程运行器（`runner.ts`，`shell: false`、脱敏日志尾部、中止与进程组回收）。安装默认走官方全局渠道（`native_default`：Homebrew / 全局 npm / 官方安装器）；升级沿已探测的来源原地执行。Kilo 和 Factory Droid 还支持从官方 npm 包锁定的依赖中选择对应平台的发行包，校验后安装，无需运行安装后脚本。MiniMax Code 通过官方 npm 安装流程准备原生 SQLite 依赖。沙箱化的 `ramulus_managed` 发行版（`src/managed-binary.ts`）仍保留用于原子切换与版本回滚。二进制解析器按以下顺序查找：显式覆盖（`RAMULUS_AGENT_<ID>_BIN`）、托管版本选择、PATH 与用户的 `.local/bin`。参见 [CLI 命令](../../apps/cli/README.zh-CN.md)。
 
+有专用版本源时，按实际安装渠道检查版本，覆盖 Homebrew 的公式和桶、npm 包以及 Antigravity、Devin、Kimi Code 和 Kiro 的原生版本源。运行器使用各 CLI 支持的非交互参数。读取版本或安装脚本遇到临时网络错误时，会在时限内重试一次。首次用 npm 安装时，可按需切换至用户目录和官方源，两种回退可以任意顺序组合。升级保留原安装目录。换用其他包管理器前会先检查命令是否已经安装。
+
 ## 会话行为
 
 实时协同中改口时，Codex 通过 `turn/steer` 的 `clientUserMessageId` 传递 Host 消息标识。原生用户消息出现 `clientId` 字段后，即便首条消息的值为空，会话也会声明 `expectsSteerEcho`。旧版服务端省略此字段时，仍沿用原生确认机制。适配器等待同一线程和回合中匹配的 `userMessage.clientId`，再等新的助手消息开始。输入匹配时适配器会立即发出 `turn.steerEcho`，无须等待追加指令调用返回。只有新的助手消息能携带 `afterInputId`。再次改口会重置关联。普通追加指令不发送此标识。

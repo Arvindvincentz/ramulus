@@ -12,6 +12,7 @@ import {
 } from "./distribution/npm.ts";
 import { isAgentVersion } from "./distribution/version.ts";
 import type { SoftwareProgressUpdate } from "./software/progress.ts";
+import { fetchRelease } from "./software/release-fetch.ts";
 
 export { compareAgentVersions } from "./distribution/version.ts";
 
@@ -63,7 +64,7 @@ export function agentDistributionSupported(env: NodeJS.ProcessEnv = process.env)
 
 async function readMetadata(name: string, version: string, signal: AbortSignal) {
   const url = `${npmRegistry}/${encodeURIComponent(name)}/${encodeURIComponent(version)}`;
-  const response = await fetch(url, { signal, redirect: "error" });
+  const response = await fetchRelease(url, { signal, redirect: "error" });
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(`Could not resolve the npm release for ${name} (HTTP ${response.status})`);

@@ -84,7 +84,9 @@ async function detectPackageManagerFromPath(
 ): Promise<Extract<InstallProvenance, { kind: "package_manager" }> | null> {
   const normalized = realPath.replaceAll("\\", "/");
   // Extract scoped or unscoped package name after node_modules/
-  const nmMatch = normalized.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)(?:\/|$)/);
+  // pnpm stores packages under node_modules/.pnpm/<key>/node_modules/<name>.
+  // The store directory is never a package to upgrade.
+  const nmMatch = [...normalized.matchAll(/\/node_modules\/((?:@[^/]+\/)?[^/]+)(?=\/|$)/g)].at(-1);
   const pkgName = nmMatch?.[1] ?? defaultPackageName;
 
   if (normalized.includes("/pnpm/") || normalized.includes("/.pnpm/") || normalized.includes("/pnpm-global/")) {
