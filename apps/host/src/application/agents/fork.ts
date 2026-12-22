@@ -83,7 +83,7 @@ interface ForkRuntimeAdapter {
     ref: NativeRef,
     opts: { cwd: string; fromNativeTurnId?: string; fromNativeEntryId?: string; fromTurnIndex?: number },
   ): Promise<NativeRef | null>;
-  closeDetachedSession?(session: AgentSession): void;
+  releaseDetachedFork(opening: Promise<AgentSession>): Promise<NativeRef | null>;
   items(agentId: string): Item[];
   flushLiveState(): void;
   buildStartOptions(agent: Agent): StartOptions;
@@ -525,6 +525,15 @@ export async function executeAgentFork(
     hasAdapterFork: Boolean(srcAdapter?.fork),
   });
 
+  const rawPermissionMode =
+    plan.effectiveExecutor !== src.executor
+      ? resolvePermissionModeForTarget(src, targetExecutorInfo)
+      : src.permissionMode;
+  const effectivePermissionMode =
+    callerPrincipal && PERMISSION_MODE_RANK[rawPermissionMode] > PERMISSION_MODE_RANK[callerPrincipal.permissionMode]
+      ? callerPrincipal.permissionMode
+      : rawPermissionMode;
+
   // Perform eager native protocol fork outside the SQLite write transaction.
   let forkedRef: NativeRef | null = null;
   if (plan.strategy === "native_head" || plan.strategy === "native_turn") {
@@ -545,35 +554,28 @@ export async function executeAgentFork(
       if (!crossWorkspace && runtime.tryWarmFork) {
         forkedRef = await runtime.tryWarmFork(src.id, plan.sourceNativeRef, {
           cwd: targetWs.path,
-          ...(plan.strategy === "native_turn" && plan.fromNativeTurnId
-            ? { fromNativeTurnId: plan.fromNativeTurnId }
-            : {}),
-          ...(plan.strategy === "native_turn" && plan.fromNativeEntryId
-            ? { fromNativeEntryId: plan.fromNativeEntryId }
-            : {}),
-          ...(plan.strategy === "native_turn" && plan.fromTurnIndex !== undefined
-            ? { fromTurnIndex: plan.fromTurnIndex }
-            : {}),
+          ...turnForkAnchors,
         });
       }
       if (!forkedRef) {
+        runtime.assertOpen();
+        if (runtime.isActive(src.id)) throw new RuntimeError("busy", "Source Agent started running during fork");
         const startOpts = runtime.buildStartOptions(crossWorkspace ? { ...src, workspaceId: targetWs.id } : src);
         const forkOpts = {
           ...startOpts,
+          permissionMode: effectivePermissionMode,
           ...(crossWorkspace ? { cwd: targetWs.path } : {}),
           ...turnForkAnchors,
           forkOnly: true,
         };
-        const forkedSession = await srcAdapter.fork(plan.sourceNativeRef, forkOpts);
-        forkedRef = forkedSession.nativeRef();
-        if (runtime.closeDetachedSession) {
-          runtime.closeDetachedSession(forkedSession);
-        } else {
-          await forkedSession.close().catch(() => {});
-        }
+        forkedRef = await runtime.releaseDetachedFork(srcAdapter.fork(plan.sourceNativeRef, forkOpts));
       }
       // Hard invariant: native fork MUST yield a distinct new session ID to protect parent isolation.
-      if (!forkedRef || !forkedRef.nativeId || forkedRef.nativeId === plan.sourceNativeRef.nativeId) {
+      if (
+        !forkedRef?.nativeId?.trim() ||
+        forkedRef.executor !== plan.sourceNativeRef.executor ||
+        forkedRef.nativeId.trim() === plan.sourceNativeRef.nativeId.trim()
+      ) {
         throw new RuntimeError("protocol_error", "Native session fork did not return a distinct new session reference");
       }
     } catch (err) {
@@ -588,12 +590,20 @@ export async function executeAgentFork(
           targetIdx: plan.targetIdx,
           isHead: plan.isHead,
         };
-      } else {
+      } else if (err instanceof AgentFailure || err instanceof RuntimeError || err instanceof CommandError) {
         throw err;
+      } else {
+        const failure = new AgentFailure(
+          "protocol_error",
+          "Native fork failed. Check the executor or use context carry.",
+        );
+        failure.cause = err;
+        throw failure;
       }
     }
   }
 
+  runtime.assertOpen();
   // Flush spilled tool outputs in parallel before entering the SQLite write transaction for native copies.
   if (plan.forkMode === "native" && toolOutputs) {
     const cutoffIdx = plan.targetTurn.index;
@@ -609,6 +619,7 @@ export async function executeAgentFork(
         .map((item) => toolOutputs.flushItem(src.id, item.id));
       if (flushTasks.length > 0) {
         await Promise.all(flushTasks);
+        runtime.assertOpen();
       }
     }
   }
@@ -628,13 +639,6 @@ export async function executeAgentFork(
         : null;
   const effectiveFast = !crossExecutor && effectiveModel === src.model ? src.fast : undefined;
   const effectiveAuthBindingOverride = crossExecutor ? null : src.authBindingOverride;
-  const rawPermissionMode = crossExecutor
-    ? resolvePermissionModeForTarget(src, targetExecutorInfo)
-    : src.permissionMode;
-  const effectivePermissionMode =
-    callerPrincipal && PERMISSION_MODE_RANK[rawPermissionMode] > PERMISSION_MODE_RANK[callerPrincipal.permissionMode]
-      ? callerPrincipal.permissionMode
-      : rawPermissionMode;
   const forkedAllowedPeers =
     effectivePermissionMode === "read-only"
       ? undefined

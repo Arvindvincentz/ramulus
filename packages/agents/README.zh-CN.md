@@ -273,6 +273,12 @@ RAMULUS_LIVE_AGENTS=1 pnpm --filter @ramulus/agents test   # 附加已安装 CLI
 
 夹具 CLI（`fixtures/fake-{codex,claude,acp,pi}.mjs`）按各协议的帧结构通信，并记录收到的每一帧。实时检查仅读取版本、登录汇报与模型目录并执行 ACP 初始化，不会发送任何提示词。
 
+使用支持独占写锁的 Codex CLI 单独运行以下回归。它使用临时主目录、独立工作区和本机回环 Responses 服务，无需账号或真实模型。用例先确认子线程写锁阻止第二个进程恢复，再关闭创建进程，立即恢复子线程并验证父子会话都能继续。
+
+```sh
+RAMULUS_CODEX_WRITER_TEST=1 pnpm --filter @ramulus/agents test src/codex-writer.live.test.ts --maxWorkers=1
+```
+
 ## 已知限制
 
 - 本包测试不覆盖真实对话回合、真实权限往返与真实中断；夹具基于已安装版本的源码与类型定义建模（Codex 0.172.0 生成绑定、Claude Code 2.1.332 控制 Schema、ACP SDK 2.0.1、Pi 1.6.0 `rpc-types`）。

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAcpAdapter, opencodeConfig } from "./acp.ts";
 import { createClaudeAdapter } from "./claude.ts";
 import { codexPermissionMode, codexWireEffort, createCodexAdapter, resolveCodexSelection } from "./codex.ts";
-import { binaryOverrideVar } from "./internal/process.ts";
+import { AgentProcess, binaryOverrideVar } from "./internal/process.ts";
 import {
   discoveredSkillsFromCommands,
   parseAcpCommandsWithSkills,
@@ -1109,29 +1109,116 @@ rl.on("line", (line) => {
     expect(compEvents.of("turn.nativeAnchor")).toEqual([{ type: "turn.nativeAnchor", nativeTurnId: "turn-1" }]);
   });
 
-  it("supports warm in-session forkSession and lightweight forkOnly skipping skills/list and MCP config", async () => {
-    const warmFx = fixtureEnv("codex", "fake-codex.mjs");
-    const warmAdapter = createCodexAdapter({ env: warmFx.env });
-    const warmSession = await warmAdapter.start(startOptions(warmFx.dir));
-    sessions.push(warmSession);
-    const parentRef = warmSession.nativeRef();
-    expect(parentRef).toBeTruthy();
-    expect(warmSession.forkSession).toBeTypeOf("function");
+  it.skipIf(process.platform === "win32").each([
+    ["read-only", "ramulus_ask", "never"],
+    ["ask", "ramulus_ask", "on-request"],
+    ["auto", "ramulus_auto", "on-request"],
+  ] as const)(
+    "rebuilds the %s socket profile on forkOnly and resume",
+    async (permissionMode, profile, approvalPolicy) => {
+      const fx = fixtureEnv("codex", "fake-codex.mjs");
+      const adapter = createCodexAdapter({ env: fx.env });
+      const socket = join(fx.dir, "host.sock");
+      const git = join(fx.dir, "git-common");
+      const opts = startOptions(fx.dir, {
+        permissionMode,
+        writableRoots: [git],
+        env: { RAMULUS_HOST_SOCKET: socket },
+      });
+      const parent = await adapter.start(opts);
+      sessions.push(parent);
+      const writer = await adapter.fork!(parent.nativeRef()!, { ...opts, forkOnly: true });
+      sessions.push(writer);
+      const child = writer.nativeRef()!;
+      await writer.close();
+      sessions.push(await adapter.resume(child, opts));
+      for (const method of ["thread/start", "thread/fork", "thread/resume"]) {
+        const params = fx.inbound().find((f) => f.method === method)?.params;
+        expect(params).toMatchObject({
+          approvalPolicy,
+          permissions: profile,
+          config: {
+            default_permissions: profile,
+            "features.network_proxy": true,
+            "permissions.ramulus_ask.extends": ":read-only",
+            "permissions.ramulus_ask.network.unix_sockets": { [socket]: "allow" },
+            "permissions.ramulus_auto.extends": ":workspace",
+            "permissions.ramulus_auto.network.unix_sockets": { [socket]: "allow" },
+            "permissions.ramulus_auto.filesystem": { [git]: "write" },
+          },
+        });
+        expect(params).not.toHaveProperty("sandbox");
+        expect(params).not.toHaveProperty(["config", "permissions.ramulus_ask.filesystem"]);
+      }
+    },
+  );
 
-    const warmForked = await warmSession.forkSession!(parentRef!, {
-      cwd: warmFx.dir,
-      fromNativeTurnId: "turn-2",
-    });
-    expect(warmForked.executor).toBe("codex");
-    expect(warmForked.nativeId).toBe(`${parentRef!.nativeId}-fork`);
-    expect(warmFx.inbound().filter((f) => f.method === "initialize")).toHaveLength(1);
-    expect(warmFx.inbound().find((f) => f.method === "thread/fork")?.params).toMatchObject({
-      threadId: parentRef!.nativeId,
+  it("keeps the warm parent separate from a lightweight fork writer and resumes after close", async () => {
+    const fx = fixtureEnv("codex", "fake-codex.mjs");
+    const adapter = createCodexAdapter({ env: fx.env });
+    const opts = startOptions(fx.dir);
+    const parent = await adapter.start(opts);
+    sessions.push(parent);
+    const ref = parent.nativeRef()!;
+    expect(parent.forkSession).toBeUndefined();
+    const writer = await adapter.fork!(ref, { ...opts, fromNativeTurnId: "turn-2", forkOnly: true });
+    sessions.push(writer);
+    const child = writer.nativeRef()!;
+    expect(child).toEqual({ executor: "codex", nativeId: `${ref.nativeId}-fork` });
+    expect(fx.inbound().filter((f) => f.method === "initialize")).toHaveLength(2);
+    expect(fx.inbound().find((f) => f.method === "thread/fork")?.params).toEqual({
+      cwd: fx.dir,
+      sandbox: "read-only",
+      approvalPolicy: "on-request",
+      threadId: ref.nativeId,
       excludeTurns: true,
       deferGoalContinuation: true,
       lastTurnId: "turn-2",
     });
+    await writer.close();
+    const resumed = await adapter.resume(child, opts);
+    sessions.push(resumed);
+    expect(resumed.nativeRef()).toEqual(child);
+    const parentEvents = new EventLog(parent);
+    await parent.send(text("other"));
+    await parentEvents.waitFor("turn.done");
+    expect(fx.inbound().find((f) => f.method === "turn/start")?.params).toMatchObject({ threadId: ref.nativeId });
+  });
 
+  it("keeps an active writer retryable without replacing or expiring the thread", async () => {
+    const fx = fixtureEnv("codex", "fake-codex.mjs");
+    const adapter = createCodexAdapter({ env: fx.env });
+    const ref = { executor: "codex", nativeId: "busy" };
+    await expect(adapter.resume(ref, startOptions(fx.dir))).rejects.toMatchObject({
+      code: "start_failed",
+      retryable: true,
+      message: expect.stringMatching(/retry.*active writer/i),
+    });
+    expect(fx.inbound().filter((f) => f.method === "thread/start")).toHaveLength(0);
+  });
+
+  it("reports unconfirmed fork cleanup even when the original rollout was missing", async () => {
+    const fx = fixtureEnv("codex", "fake-codex.mjs");
+    const adapter = createCodexAdapter({ env: fx.env });
+    const exit = vi.spyOn(AgentProcess.prototype, "exitInfo", "get").mockReturnValue({
+      code: null,
+      signal: null,
+      error: "launcher disconnected",
+    });
+    try {
+      await expect(
+        adapter.fork!({ executor: "codex", nativeId: "missing" }, { ...startOptions(fx.dir), forkOnly: true }),
+      ).rejects.toMatchObject({
+        code: "start_failed",
+        retryable: true,
+        cause: { errors: [expect.objectContaining({ code: "session_expired" }), expect.any(Error)] },
+      });
+    } finally {
+      exit.mockRestore();
+    }
+  });
+
+  it("skips discovery and MCP configuration during forkOnly", async () => {
     const coldFx = fixtureEnv("codex", "fake-codex.mjs");
     const coldAdapter = createCodexAdapter({ env: coldFx.env });
     const coldForked = await coldAdapter.fork!(
@@ -1144,6 +1231,8 @@ rl.on("line", (line) => {
     expect(coldFx.inbound().some((f) => f.method === "skills/extraRoots/set")).toBe(false);
     expect(coldFx.inbound().find((f) => f.method === "thread/fork")?.params).toEqual({
       cwd: coldFx.dir,
+      sandbox: "read-only",
+      approvalPolicy: "on-request",
       threadId: "thread-99",
       excludeTurns: true,
       deferGoalContinuation: true,

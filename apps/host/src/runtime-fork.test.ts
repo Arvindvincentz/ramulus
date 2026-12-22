@@ -14,7 +14,7 @@ import {
   type TurnInput,
 } from "@ramulus/core";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "./application/commands.ts";
 import { createHost } from "./host.ts";
 import { createApp } from "./server.ts";
@@ -653,6 +653,194 @@ async function setupHost(adapters: AgentAdapter[], existingRoot?: string) {
   await host.executors.refresh();
   return { root, host };
 }
+
+describe("Native fork writer handoff", () => {
+  async function setupWriter() {
+    const codex = makeTestAdapter({
+      id: "codex",
+      name: "Codex",
+      caps: { fork: true, forkMaterialization: "eager" },
+    });
+    const { host, root } = await setupHost([codex.adapter]);
+    cleanups.push(async () => {
+      await host.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const created = await executeCommand(
+      { ...host },
+      {
+        type: "agent.create",
+        commandId: "writer-parent",
+        workspaceId: host.repo.workspaces()[0]!.id,
+        executor: "codex",
+        model: null,
+        effort: null,
+        permissionMode: "auto",
+        parentId: null,
+        text: "parent history",
+        mentions: [],
+      },
+    );
+    const agentId = created.result!.agentId!;
+    await waitFor(() => host.repo.turns(agentId)[0]?.status === "completed");
+    const open = codex.adapter.fork!;
+    const fork = (commandId: string) => executeCommand({ ...host }, { type: "agent.fork", commandId, agentId });
+    return { host, codex, agentId, open, fork };
+  }
+
+  it("publishes only after close and immediately resumes the child without replacing the parent", async () => {
+    const { host, codex, agentId, open, fork } = await setupWriter();
+    const parent = host.repo.agent(agentId)!.nativeRef!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let closing = false;
+    codex.adapter.fork = async (ref, opts) => {
+      expect(opts.forkOnly).toBe(true);
+      const session = await open(ref, opts);
+      return {
+        ...session,
+        async close() {
+          closing = true;
+          await gate;
+          await session.close();
+        },
+      };
+    };
+    const seq = host.repo.lastSeq();
+    const result = fork("writer-fork");
+    try {
+      await waitFor(() => closing);
+      expect(host.repo.agents().some((a) => a.forkOf === agentId)).toBe(false);
+      expect(host.repo.eventsSince(seq).some((e) => e.type === "agent.upserted" && e.agent.forkOf === agentId)).toBe(
+        false,
+      );
+    } finally {
+      release();
+    }
+    const childId = (await result).result!.agentId!;
+    const child = host.repo.agent(childId)!.nativeRef!;
+    expect(child.nativeId).not.toBe(parent.nativeId);
+    for (const id of [childId, agentId]) {
+      host.runtime.startTurn(id, { text: "continue", mentions: [] });
+      await waitFor(() => host.repo.turns(id).some((t) => t.index === 2 && t.status === "completed"));
+    }
+    expect(codex.resumes).toEqual([child.nativeId]);
+    expect(codex.sends.map((send) => send.nativeId)).toEqual([parent.nativeId, child.nativeId, parent.nativeId]);
+  });
+
+  it("rejects unconfirmed release, preserves the receipt and permits a new fork", async () => {
+    const { host, codex, agentId, open, fork } = await setupWriter();
+    codex.adapter.fork = async (ref, opts) => ({
+      ...(await open(ref, opts)),
+      async close() {
+        throw new AgentFailure("session_expired", "cleanup failed");
+      },
+    });
+    const rejected = await fork("writer-rejected");
+    expect(rejected).toMatchObject({
+      status: "rejected",
+      error: { code: "start_failed", message: expect.stringMatching(/shutdown/) },
+    });
+    expect(await fork("writer-rejected")).toEqual(rejected);
+    expect(codex.forks).toHaveLength(1);
+    expect(host.repo.agents().some((a) => a.forkOf === agentId)).toBe(false);
+    codex.adapter.fork = open;
+    expect((await fork("writer-retry")).result?.strategy).toBe("native_head");
+  });
+
+  it("applies the caller's permission ceiling to the writer as well as the child", async () => {
+    const { host, codex, agentId, open } = await setupWriter();
+    const principal = host.agentAccess.principalForAgent(agentId)!;
+    const modes: PermissionMode[] = [];
+    codex.adapter.fork = (ref, opts) => {
+      modes.push(opts.permissionMode);
+      return open(ref, opts);
+    };
+    const result = await executeCommand(
+      { ...host, authority: { id: "caller", agentPrincipal: { ...principal, permissionMode: "ask" } } },
+      { type: "agent.fork", commandId: "limited-writer", agentId, mode: "native" },
+    );
+    expect(modes).toEqual(["ask"]);
+    expect(host.repo.agent(result.result!.agentId!)?.permissionMode).toBe("ask");
+    expect(host.repo.agent(agentId)?.permissionMode).toBe("auto");
+  });
+
+  it("closes a malformed writer even when nativeRef throws", async () => {
+    const { host, codex, agentId, open, fork } = await setupWriter();
+    const closed = vi.fn(async () => {});
+    codex.adapter.fork = async (ref, opts) => ({
+      ...(await open(ref, opts)),
+      nativeRef() {
+        throw new Error("invalid reference");
+      },
+      close: closed,
+    });
+    expect(await fork("invalid-ref")).toMatchObject({ status: "rejected", error: { code: "protocol_error" } });
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(host.repo.agents().some((a) => a.forkOf === agentId)).toBe(false);
+  });
+
+  it("retains a previously locked child for retry on the same native thread", async () => {
+    const { host, codex, fork } = await setupWriter();
+    const childId = (await fork("retry-writer")).result!.agentId!;
+    const ref = host.repo.agent(childId)!.nativeRef!;
+    const resume = codex.adapter.resume;
+    codex.adapter.resume = async () => {
+      throw new AgentFailure("start_failed", "already has an active writer", true);
+    };
+    host.runtime.startTurn(childId, { text: "locked", mentions: [] });
+    await waitFor(() => host.repo.turns(childId).some((t) => t.index === 2 && t.status === "failed"));
+    expect(host.repo.agent(childId)?.nativeRef).toEqual(ref);
+    codex.adapter.resume = resume;
+    host.runtime.startTurn(childId, { text: "retry", mentions: [] });
+    await waitFor(() => host.repo.turns(childId).some((t) => t.index === 3 && t.status === "completed"));
+    expect(codex.resumes).toEqual([ref.nativeId]);
+    expect(codex.starts).toHaveLength(1);
+  });
+
+  it("bounds a stalled close and never publishes a late success", async () => {
+    const { host, codex, agentId, open, fork } = await setupWriter();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    codex.adapter.fork = async (ref, opts) => ({ ...(await open(ref, opts)), close: () => gate });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const result = fork("writer-timeout");
+      await vi.advanceTimersByTimeAsync(10_001);
+      expect(await result).toMatchObject({ status: "rejected", error: { code: "start_failed" } });
+    } finally {
+      release();
+      vi.useRealTimers();
+    }
+    expect(host.repo.agents().some((a) => a.forkOf === agentId)).toBe(false);
+  });
+
+  it("drains a still-opening fork during shutdown without committing its reference", async () => {
+    const { host, codex, agentId, open } = await setupWriter();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const closed = vi.fn(async () => {});
+    codex.adapter.fork = async (ref, opts) => {
+      const session = await open(ref, opts);
+      await gate;
+      return { ...session, close: closed };
+    };
+    const result = host.runtime.forkAgent(agentId);
+    await waitFor(() => codex.forks.length === 1);
+    const shutdown = host.runtime.closeAll();
+    release();
+    await expect(result).rejects.toMatchObject({ code: "host_closing" });
+    await shutdown;
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(host.repo.agents().some((a) => a.forkOf === agentId)).toBe(false);
+  });
+});
 
 describe("Unified Conversation Fork, Deferred Materialization & Context Carry", () => {
   it("executes native_head and native_turn for Codex, Pi (off-by-one next entryId), and Built-in (fromTurnIndex)", async () => {
@@ -2248,6 +2436,7 @@ describe("prepareLibraryLaunch, isolated profile HTTP routes, and isolated usage
     const home = join(root, "home");
     const dataDir = join(home, "host");
     let warmForkCalls = 0;
+    let warmError: AgentFailure | null = null;
     let coldForkCalls = 0;
     let lastColdForkOnly: boolean | undefined;
     let coldClosedCount = 0;
@@ -2275,6 +2464,7 @@ describe("prepareLibraryLaunch, isolated profile HTTP routes, and isolated usage
           ? {
               async forkSession(ref: NativeRef) {
                 warmForkCalls++;
+                if (warmError) throw warmError;
                 return { executor: ref.executor, nativeId: `${ref.nativeId}-warm-${++sessionSeq}` };
               },
             }
@@ -2443,7 +2633,13 @@ describe("prepareLibraryLaunch, isolated profile HTTP routes, and isolated usage
     expect(warmForkedAgent?.nativeRef?.nativeId).toMatch(/^thread-warm-parent-warm-/);
     expect(warmForkedAgent?.nativeRef?.nativeId).not.toBe("thread-warm-parent");
 
+    warmError = new AgentFailure("transport_lost", "Fork outcome unknown");
+    await expect(host.runtime.forkAgent(srcId)).rejects.toBe(warmError);
+    expect(coldForkCalls).toBe(1);
+    warmError = new AgentFailure("unsupported", "No warm fork capability");
+    expect((await host.runtime.forkAgent(srcId)).strategy).toBe("native_head");
+    expect(coldForkCalls).toBe(2);
     await host.close();
-    expect(coldClosedCount).toBe(1);
+    expect(coldClosedCount).toBe(2);
   });
 });

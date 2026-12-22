@@ -273,6 +273,12 @@ RAMULUS_LIVE_AGENTS=1 pnpm --filter @ramulus/agents test   # + handshake-only ch
 
 Fixture CLIs (`fixtures/fake-{codex,claude,acp,pi}.mjs`) speak each protocol's frame shapes and log every frame they receive. The live checks read versions, login reports and model catalogs and run ACP initialization. They send no prompts.
 
+Run the following regression separately with a Codex CLI that enforces exclusive writers. It uses disposable homes, an isolated workspace and a loopback Responses fixture without an account or live model. It first requires a competing resume to fail while the child writer is held, then closes the writer, immediately resumes the child and continues both sessions.
+
+```sh
+RAMULUS_CODEX_WRITER_TEST=1 pnpm --filter @ramulus/agents test src/codex-writer.live.test.ts --maxWorkers=1
+```
+
 ## Known limits
 
 - Live turns, live permission round-trips and live interrupts are not covered here; fixtures model the protocols from the installed versions' sources and typings (Codex 0.172.0 generated bindings, Claude Code 2.1.332 control schema, ACP SDK 2.0.1, Pi 1.6.0 `rpc-types`).

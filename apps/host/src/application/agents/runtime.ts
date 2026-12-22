@@ -446,8 +446,8 @@ export class AgentRuntime {
   private readonly maxWarmIdleSessions: number;
   private memoryPressure: MemoryPressureLevel = "normal";
   private prewarmingCount = 0;
-  /** Background closures of detached short-lived sessions (e.g. cold `forkOnly` sessions), awaited on shutdown. */
-  private readonly detachedClosings = new Set<Promise<void>>();
+  /** Track the entire fork operation, including a CLI still opening when shutdown begins. */
+  private readonly detachedForks = new Set<Promise<NativeRef | null>>();
   private readonly stopTimeoutMs: number;
   private readonly goalStartTimeoutMs: number;
   private readonly shutdownCancelTimeoutMs: number;
@@ -785,27 +785,58 @@ export class AgentRuntime {
     }
     const session = r.session;
     if (!session || !session.forkSession || r.sessionExecutor !== ref.executor) return null;
+    if (session.nativeRef()?.nativeId !== ref.nativeId) return null;
     try {
       const forkedRef = await session.forkSession(ref, opts);
       this.touchIdle(agentId);
       return forkedRef;
     } catch (error) {
-      if ((error instanceof AgentFailure || error instanceof RuntimeError) && error.code === "session_expired") {
-        throw error;
-      }
-      return null;
+      // Only a capability miss is safe to retry. A lost reply may already have created a child.
+      if (error instanceof AgentFailure && error.code === "unsupported") return null;
+      throw error;
     }
   }
 
-  /** Closes a short-lived detached session in the background while tracking it for clean Host shutdown. */
-  closeDetachedSession(session: AgentSession): void {
-    const p = session
-      .close()
-      .catch(() => {})
-      .finally(() => {
-        this.detachedClosings.delete(p);
-      });
-    this.detachedClosings.add(p);
+  /** Follow a detached writer from launch through confirmed release, including during Host shutdown. */
+  async releaseDetachedFork(opening: Promise<AgentSession>): Promise<NativeRef | null> {
+    const fork = opening.then(async (session) => {
+      try {
+        return session.nativeRef();
+      } finally {
+        await this.closeForkWriter(session);
+      }
+    });
+    this.detachedForks.add(fork);
+    try {
+      return await fork;
+    } finally {
+      this.detachedForks.delete(fork);
+    }
+  }
+
+  private async closeForkWriter(session: AgentSession): Promise<void> {
+    // Allow the adapter's graceful close and process kill escalation to finish. If neither
+    // confirms exit, fail the command without exposing the ID to SQLite, SSE or a first send.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        session.close(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Fork session close timed out")), 10_000);
+          timer.unref?.();
+        }),
+      ]);
+    } catch (cause) {
+      const error = new AgentFailure(
+        "start_failed",
+        "Could not confirm native fork session shutdown. Check the executor and retry or use context carry.",
+        true,
+      );
+      error.cause = cause;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   isStopping(agentId: string): boolean {
@@ -5310,11 +5341,10 @@ export class AgentRuntime {
     }
     this.runs.clear();
     this.subagentByChildId.clear();
-    const detached = [...this.detachedClosings];
-    this.detachedClosings.clear();
+
     const results = await Promise.allSettled([
       ...closing,
-      ...detached,
+      ...this.detachedForks,
       ...(this.toolOutputs ? [this.toolOutputs.flushAll()] : []),
     ]);
     const errors = results.flatMap((result) => (result.status === "rejected" ? [result.reason as unknown] : []));

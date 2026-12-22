@@ -792,6 +792,8 @@ onFrames((frame) => {
         approvalPolicy: params.approvalPolicy,
       });
     case "thread/resume":
+      if (params.threadId === "busy")
+        return send({ id, error: { code: -32600, message: "thread busy already has an active writer" } });
       if (params.threadId === "missing")
         return send({ id, error: { code: -32600, message: "no rollout found for thread id missing" } });
       threadId = params.threadId;

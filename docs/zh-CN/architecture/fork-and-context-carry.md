@@ -117,6 +117,8 @@ flowchart TD
 - 声明 `capabilities: { fork: true, forkFromTurn: true, forkMaterialization: "eager" }`。
 
 #### 2. Codex（`packages/agents/src/codex.ts`）
+- 无论父会话是否预热，均由独立的轻量 app-server 通过 `thread/fork` 读取持久化的父线程。创建进程持有子线程写锁，`thread/unsubscribe` 回执只描述订阅状态。Host 等待创建进程退出，父会话继续可用。若已有线程仍被占用，先让原写入方退出，再用原 ID 重试。
+- 启动、分叉和恢复都显式选择当前权限策略，并按需重建已保存的命名权限配置与 Host 套接字白名单。只读模式使用 `approvalPolicy: never` 和只读沙箱。
 - 在 `turn/started` / `turn/completed` 通知中捕获 Codex 原生 `turn.id`，回传 Host 持久化到 `Turn.nativeTurnId`。
 - `thread/fork` 请求参数补齐：
   - 始终传入 `excludeTurns: true`（与 `thread/resume` 一致，避免回传整段历史 payload 后被丢弃）；
@@ -341,7 +343,7 @@ Host 新增领域模块 `apps/host/src/application/agents/context-bundle.ts`，�
 - **只读上下文接口**：`GET /api/agents/:id/context-bundle?upToTurnId=<id>&preset=<compact|standard|full>&targetExecutor=<id>&targetModel=<m>`（操作者或在 `agentVisible` 工作区/同仓库家族范围内的 `Ramulus-Agent` 可访问）。
 - **统一分叉服务（`apps/host/src/application/agents/fork.ts`）**：
   - 收拢此前分散在 [commands.ts](../../../apps/host/src/application/commands.ts)、[runtime.ts](../../../apps/host/src/application/agents/runtime.ts) 与 [orchestration.ts](../../../apps/host/src/application/agents/orchestration.ts) 的三条分叉逻辑；
-  - **低延迟即时原生分叉**：优先复用空闲或预热中的源会话 `AgentSession.forkSession()`（`tryWarmFork()`），直接在现有 RPC 连接上发起 ACP `session/fork` 或 Codex `thread/fork`，避免重复冷启外部 CLI 子进程（同时区分推测性 `prewarm()` 与运行中轮次，避免空闲预热期误判 `running_source`）；冷启路径传入 `forkOnly: true`，让 ACP、Codex、Pi 跳过 MCP 服务启动（`mcpServers: []`）、库与子 Agent 暂存、`skills/list`、`get_commands` 及模式/模型初始化，并将一次性子进程的销毁卸载到后台跟踪（`closeDetachedSession()`，Host 关闭时统一等待）；
+  - **即时原生分叉的所有权交接**。仅在空闲或预热完成的适配器能够直接交付可恢复的 ID 时使用 `AgentSession.forkSession()`，例如支持 `session/fork` 的 ACP。只有明确不支持该操作时才改走独立进程。协议请求失败且结果不明时不自动重发。独立的 `forkOnly` 会话跳过非必要的发现与暂存，Host 在事务外等候关闭确认后才写入子 Agent 并发布事件。关闭失败或超时会拒绝命令，可检查执行器后重试或选择 `context_carry`。
   - 单次 `repo.write()` 原子写入 Agent（含 `permissionMode`）、通过批量 `repo.saveForkedHistory()` 复制的历史（并行复制溢出工具日志、单次更新 `agents` 聚合列、单次 SAVEPOINT 批量索引 FTS5，且避免向 SSE 重放窗口刷入数百条未打开会话的 `turn.upserted`/`item.upserted` 帧）或 `carried_context` + `fork_marker` 与 `libraryAdoption`；
   - 强拦截 `forkedRef.nativeId === source.nativeRef.nativeId`（抛 `protocol_error`）；
   - 统一分叉标题后缀，彻底消除 `(分支)` 与 `(fork)` 混用。
