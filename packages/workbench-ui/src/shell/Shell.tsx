@@ -3961,7 +3961,7 @@ function useShortcuts(seats: Seats, rightShown: boolean, rememberOpener: () => v
             if (!focused || focused.tabs.length < 2) return;
             // Release the old editor before its panel becomes inert and aria-hidden.
             const active = document.activeElement;
-            if (active instanceof HTMLElement && active.closest('.pane[data-focus="true"] [data-tab-panel]')) {
+            if (active instanceof HTMLElement && active.closest('[data-pane][data-focus="true"] [data-tab-panel]')) {
               active.blur();
             }
             api.cycleTab(action === "next-tab" ? 1 : -1);

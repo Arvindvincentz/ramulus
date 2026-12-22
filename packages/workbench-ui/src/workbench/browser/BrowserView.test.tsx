@@ -1432,6 +1432,71 @@ describe("BrowserView end-to-end interactions", () => {
     client.dispose();
   });
 
+  it("shares the Host profile list across browser tabs and revalidates after invalidation", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const browser = client.browser!;
+    const list = vi.spyOn(browser, "listProfiles").mockResolvedValue([]);
+    const workspaceId = (await client.snapshot()).workspaces[0]!.id;
+    const page = { workspaceId, url: "https://example.com/", lazy: true };
+    const first = await browser.openSession({ ...page, name: "Preview A" });
+    const second = await browser.openSession({ ...page, name: "Preview B" });
+    const platform = { ...webPlatform(), browser: { ...makeMockAdapter(), nativeWebview: true } };
+    const { container } = render(<Workbench store={store} platform={platform} storageKey={null} />);
+    try {
+      const open = async ({ name, id }: BrowserSession) => {
+        fireEvent.keyDown(await screen.findByRole("treeitem", { name: name! }), { key: "Enter" });
+        await waitFor(() => {
+          expect(container.querySelector(`[data-tab-panel="browser:${id}"]:not([inert]) .wbb-webview`)).toBeTruthy();
+        });
+      };
+      await open(first);
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+      await open(second);
+      await open(first);
+      expect(list).toHaveBeenCalledTimes(1);
+      act(() => store.resources.invalidate("browser:profiles:", { hard: true }));
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("waits for a restored session before discovering servers and still handles local workspace keys", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const host = createHostStore(client);
+    const ui = createUiStore(null);
+    const browser = { ...makeMockAdapter(), nativeWebview: true };
+    const discover = vi.spyOn(client, "discoverDevServers").mockResolvedValue([]);
+    const shell = { ui, host, platform: { ...webPlatform(), browser }, overlays: {} };
+    const view = (tabKey: string) => (
+      <I18nProvider i18n={createI18n("en")}>
+        <HostProvider store={host}>
+          <UiContext.Provider value={ui}>
+            <ShellContext.Provider value={shell as never}>
+              <BrowserView tabKey={tabKey} paneId="p1" />
+            </ShellContext.Provider>
+          </UiContext.Provider>
+        </HostProvider>
+      </I18nProvider>
+    );
+    try {
+      await host.start();
+      await waitFor(() => expect(host.getState().connection).toBe("live"));
+      const { rerender } = render(view("browser:br-pending"));
+      await screen.findByRole("combobox");
+      expect(discover).not.toHaveBeenCalled();
+      expect(browser.discoverServers).not.toHaveBeenCalled();
+      const ws = host.getState().workspaces[0]!.id;
+      rerender(view(`browser:${ws}:local`));
+      await waitFor(() => expect(discover).toHaveBeenCalledWith(ws));
+    } finally {
+      host.stop();
+      client.dispose();
+    }
+  });
+
   it("retains unstored Host-backed BrowserView webview across transient Host session absence and cross-tab profile changes", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const hostStore = createHostStore(client, { reconnectDelayMs: 50 });
