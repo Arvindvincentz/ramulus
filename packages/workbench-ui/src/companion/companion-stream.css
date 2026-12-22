@@ -109,6 +109,8 @@
 
 /* ── 2. Virtualized Stream, Ambient Backdrops & Empty Companion Sanctuary ─ */
 .companion-stream-host {
+  --talk-capsule-height: 40px;
+  --talk-capsule-gap: 12px;
   position: relative;
   flex: 1;
   min-height: 0;
@@ -188,9 +190,7 @@
   opacity: 1;
 }
 
-/* On desktop & tablet stages (solid, translucent glass, or ambient backdrop), use a
-   perceptually eased alpha mask anchored behind the floating composer dock so cards glide
-   cleanly behind the capsule's top rim without an ugly fade band hovering above it. */
+/* Fade the transcript itself so the stage and any backdrop stay continuous. */
 :root:not([data-tier="mobile"]) .companion-stream-wrap::before,
 :root:not([data-tier="mobile"]) .companion-stream-wrap::after,
 .companion-stream-wrap.has-backdrop::before,
@@ -198,9 +198,15 @@
   display: none;
 }
 
-:root:not([data-tier="mobile"]) .companion-stream-wrap[data-scroll-top="true"] > .companion-stream-scroll,
-.companion-stream-wrap.has-backdrop[data-scroll-top="true"] > .companion-stream-scroll {
-  --companion-mask-top: 14px;
+.companion-stream-wrap[data-scroll-top="true"] > .companion-stream-scroll {
+  --companion-top-fade: rgb(0 0 0 / 0.28) 4px, rgb(0 0 0 / 0.72) 9px, #000 14px;
+}
+
+/* The desktop and tablet dock overlaps the last 12px of the scroller. */
+:root:not([data-tier="mobile"]) .companion-stream-wrap[data-scroll-bottom="true"] > .companion-stream-scroll {
+  --thread-dock-fade:
+    #000 calc(100% - 40px), rgb(0 0 0 / 0.8) calc(100% - 30px), rgb(0 0 0 / 0.24) calc(100% - 18px),
+    transparent calc(100% - 8px);
 }
 
 :root:not([data-tier="mobile"])
@@ -211,13 +217,47 @@
   --stream-mask: linear-gradient(
     to bottom,
     transparent 0px,
-    rgb(0 0 0 / 0.28) calc(var(--companion-mask-top, 0px) * 0.28),
-    rgb(0 0 0 / 0.72) calc(var(--companion-mask-top, 0px) * 0.62),
-    #000 var(--companion-mask-top, 0px),
+    var(--companion-top-fade, #000 0px),
     var(--thread-dock-fade, #000 100%)
   );
   -webkit-mask-image: var(--stream-mask);
   mask-image: var(--stream-mask);
+}
+
+/* Scroll behind the name without moving the first row or the scroll limits.
+   When a reconnect or error banner comes first, keep it below the capsule. */
+:root:not([data-tier="mobile"]) .companion-talk-capsule + .companion-stream-wrap {
+  --capsule-edge: calc(var(--talk-capsule-gap) + var(--talk-capsule-height));
+
+  & > .companion-stream-scroll:first-child {
+    margin-top: calc(-1 * var(--capsule-edge));
+    padding-top: calc(var(--capsule-edge) + 12px);
+    scroll-padding-top: var(--capsule-edge);
+  }
+
+  &[data-scroll-top="true"] > .companion-stream-scroll:first-child {
+    --companion-top-fade:
+      rgb(0 0 0 / 0.1) calc(var(--capsule-edge) * 0.3), rgb(0 0 0 / 0.4) calc(var(--capsule-edge) * 0.65),
+      #000 calc(var(--capsule-edge) + 4px);
+  }
+
+  /* Soften text next to the floating controls without dimming the whole row. */
+  @supports (mask-composite: intersect) {
+    &[data-scroll-top="true"] > .companion-stream-scroll:first-child {
+      --capsule-mask:
+        var(--stream-mask),
+        radial-gradient(ellipse 10em 36px at 50% calc(var(--capsule-edge) - 22px), transparent 48%, #000);
+      mask-image: var(--capsule-mask);
+      mask-composite: intersect;
+    }
+
+    &[data-scroll-bottom="true"] > .companion-stream-scroll:has(+ .jump-dock[data-visible="true"]) {
+      mask-image:
+        var(--capsule-mask, var(--stream-mask)),
+        radial-gradient(ellipse 8.5em 32px at 50% calc(100% - 36px), transparent 48%, #000);
+      mask-composite: intersect;
+    }
+  }
 }
 
 :root[data-appearance="dark"] .companion-stream-wrap {
@@ -466,14 +506,15 @@
 }
 
 .companion-talk-capsule {
+  z-index: 1;
   flex: none;
   align-self: center;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   max-width: calc(100% - 32px);
-  min-height: 40px;
-  margin: 12px 0 0;
+  min-height: var(--talk-capsule-height);
+  margin: var(--talk-capsule-gap) 0 0;
   padding: 3px 9px 3px 4px;
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-pill);
@@ -531,12 +572,12 @@
   }
 }
 @media (pointer: coarse) {
-  .companion-talk-capsule {
-    min-height: 44px;
+  .companion-stream-host {
+    --talk-capsule-height: 44px;
   }
 }
-:root[data-pointer="coarse"] .companion-talk-capsule {
-  min-height: 44px;
+:root[data-pointer="coarse"] .companion-stream-host {
+  --talk-capsule-height: 44px;
 }
 
 .companion-reply-status {
