@@ -5075,6 +5075,9 @@ export const de: Record<keyof typeof zhCN, string> = {
   "pair.failed": "Kopplung fehlgeschlagen",
   "pair.retryHint":
     "Ein Kopplungscode funktioniert nur einmal und läuft schnell ab. Führe ramulus host pair erneut auf dem Host aus.",
+  "keys.group.agentDrafts": "Neuer Agent nach Laufzeit",
+  "keys.agentUnavailable":
+    "{name} ist in diesem Arbeitsbereich nicht verfügbar. Prüfe die Agent-Einstellungen des Hosts.",
   "keys.group.tabs": "Tabs & Fenstergruppen",
   "keys.group.layout": "Layout & Bereiche",
   "keys.group.commands": "Befehle & Arbeitsbereiche",

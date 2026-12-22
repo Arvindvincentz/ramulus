@@ -15,6 +15,7 @@ import type { WorkbenchPlatform } from "../platform.ts";
 import type { SettingPageId } from "../settings/registry.ts";
 import { preloadSettingsPage } from "../settings/SettingsPages.tsx";
 import { revokeDraftMaterialUrls } from "../state/draft-store.ts";
+import type { NativeExecutor } from "../state/executor-names.ts";
 import {
   activeKey,
   adjacentPanes,
@@ -119,7 +120,7 @@ export interface ShellApi {
 }
 
 export interface WorkbenchActions {
-  newAgent(ws?: string | null, opts?: { paneId?: string }): void;
+  newAgent(ws?: string | null, opts?: { paneId?: string; executor?: NativeExecutor }): void;
   newTerminal(ws?: string | null, opts?: { paneId?: string }): void;
   newBrowser(
     ws?: string | null,

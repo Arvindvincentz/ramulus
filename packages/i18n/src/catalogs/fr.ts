@@ -5092,6 +5092,9 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "pair.failed": "L’association a échoué",
   "pair.retryHint":
     "Un code d’association ne fonctionne qu’une seule fois et expire rapidement. Exécutez de nouveau ramulus host pair sur le Host.",
+  "keys.group.agentDrafts": "Nouvel Agent par environnement d’exécution",
+  "keys.agentUnavailable":
+    "{name} est indisponible dans cet espace de travail. Vérifiez les réglages des Agents sur l’hôte.",
   "keys.group.tabs": "Onglets et groupes de fenêtres",
   "keys.group.layout": "Disposition et panneaux",
   "keys.group.commands": "Commandes et espaces de travail",

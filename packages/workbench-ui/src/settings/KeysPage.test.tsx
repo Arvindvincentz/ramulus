@@ -1,11 +1,12 @@
 import { createHostStore } from "@ramulus/client";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
 import { primaryModifier } from "../shell/navigation.test-support.ts";
 import { formatChordText } from "../state/shortcuts.ts";
 import { Workbench } from "../Workbench.tsx";
+import { NewAgentDraft } from "../workbench/lazy-surfaces.ts";
 
 afterEach(() => cleanup());
 
@@ -73,7 +74,7 @@ describe("Settings › Keyboard shortcuts", () => {
       fireEvent.click(within(dlg).getByRole("button", { name: "全部" }));
 
       // Assign a conflicting chord to "新建浏览器" (⌘O is owned by 打开文件夹) and resolve by moving it
-      fireEvent.click(screen.getByRole("button", { name: `修改「新建浏览器」的快捷键 ${formatChordText("⌥⌘/")}` }));
+      fireEvent.click(screen.getByRole("button", { name: `修改「新建浏览器」的快捷键 ${formatChordText("⌥⌘T")}` }));
       fireEvent.keyDown(window, { key: "o", code: "KeyO", ...primaryModifier() });
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toContain("已用于「打开文件夹」");
@@ -118,6 +119,36 @@ describe("Settings › Keyboard shortcuts", () => {
         expect(screen.getByRole("button", { name: `修改「按文件名打开」的快捷键 ${cmdP}` })).toBeTruthy(),
       );
       expect(screen.queryByRole("button", { name: "全部恢复默认" })).toBeNull();
+    } finally {
+      app.dispose();
+    }
+  }, 15_000);
+
+  it("binds separate Agent drafts and opens the selected runtime without replacing another draft", async () => {
+    const app = mountWorkbench();
+    try {
+      await openShortcutsSettings();
+      const key = (letter: string) => ({ key: letter, code: `Key${letter}`, ...primaryModifier(), shiftKey: true });
+      for (const [name, letter] of [
+        ["Claude Code", "J"],
+        ["Codex", "U"],
+      ] as const) {
+        fireEvent.change(screen.getByRole("textbox", { name: "搜索快捷键" }), { target: { value: name } });
+        fireEvent.click(screen.getByRole("button", { name: `为「新建 Agent · ${name}」设置快捷键` }));
+        fireEvent.keyDown(window, key(letter));
+      }
+      fireEvent.click(screen.getByRole("button", { name: "关闭设置" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "设置" })).toBeNull());
+      await act(async () => NewAgentDraft.preload());
+      const active = () => document.querySelector('[data-tab-panel]:not([aria-hidden="true"]) .newwrap');
+      fireEvent.keyDown(window, key("J"));
+      await waitFor(() => expect(active()?.querySelector(".chip.prof")?.textContent).toContain("Claude Code"));
+      const claude = active()?.closest("[data-tab-panel]")?.getAttribute("data-tab-panel");
+      expect(claude).toMatch(/^new:/);
+      fireEvent.keyDown(window, key("U"));
+      await waitFor(() => expect(active()?.querySelector(".chip.prof")?.textContent).toContain("Codex"));
+      fireEvent.keyDown(window, key("J"));
+      await waitFor(() => expect(active()?.closest("[data-tab-panel]")?.getAttribute("data-tab-panel")).toBe(claude));
     } finally {
       app.dispose();
     }

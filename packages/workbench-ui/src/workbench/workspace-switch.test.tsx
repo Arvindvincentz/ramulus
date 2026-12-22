@@ -117,6 +117,44 @@ describe("workspace switching reliability and performance", () => {
     }
   });
 
+  it("scopes Agent shortcuts to the workspace and leaves unsent and stashed prompts alone", async () => {
+    const { api, ui, host, client } = makeMultiWorkspaceApi();
+    try {
+      host.start();
+      await waitFor(() => expect(host.getState().connection).toBe("live"));
+      const codex = host.getState().executors.find((e) => e.id === "codex")!;
+      host.executorsForWorkspace = (id) => (id === "w-main" ? [{ ...codex, id: "remote~codex" }] : []);
+      const toast = vi.spyOn(api.overlays, "toast");
+      const stash = { text: "restore later", materials: [], savedAt: Date.now() };
+      ui.getState().set(() => ({
+        ws: "w-main",
+        dest: "workbench",
+        onboarded: true,
+        newDraftStash: { "w-main": stash },
+      }));
+      api.actions.newAgent(undefined, { executor: "codex" });
+      const first = api.activeKey()!;
+      expect(ui.getState().comp[first]).toMatchObject({
+        workspaceId: "w-main",
+        executor: "remote~codex",
+        executorTouched: true,
+      });
+      expect(ui.getState().drafts[first]).toBeUndefined();
+      ui.getState().set((s) => ({ drafts: { ...s.drafts, [first]: "still editing" } }));
+      api.actions.newAgent(undefined, { executor: "codex" });
+      const next = api.activeKey();
+      expect(next).not.toBe(first);
+      expect(ui.getState().drafts[first]).toBe("still editing");
+      expect(ui.getState().newDraftStash["w-main"]).toBe(stash);
+      api.actions.newAgent(undefined, { executor: "claude" });
+      expect(api.activeKey()).toBe(next);
+      expect(toast).toHaveBeenCalledWith(expect.stringContaining("Claude Code"), { kind: "err" });
+    } finally {
+      host.stop();
+      client.dispose();
+    }
+  });
+
   it("escapes cross-workspace splits cleanly via switchWorkspace and primary openTab without no-op traps", async () => {
     setViewport(1440, 900);
     const { api, ui, host, client } = makeMultiWorkspaceApi();

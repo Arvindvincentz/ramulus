@@ -4067,7 +4067,12 @@ function useShortcuts(seats: Seats, rightShown: boolean, rememberOpener: () => v
           api.navigateHistory(1);
           return;
         default: {
-          const targetDest = SHORTCUT_BY_ID[action].dest;
+          const { executor, dest: targetDest } = SHORTCUT_BY_ID[action];
+          if (executor) {
+            handled();
+            if (!e.repeat) api.actions.newAgent(undefined, { executor });
+            return;
+          }
           if (targetDest) {
             handled();
             api.go(targetDest);

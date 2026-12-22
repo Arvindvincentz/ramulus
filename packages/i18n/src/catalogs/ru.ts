@@ -4862,6 +4862,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "pair.wait": "Обмен одноразового кода на сессию.",
   "pair.failed": "Не удалось выполнить привязку",
   "pair.retryHint": "Код привязки действует один раз и быстро устаревает. Снова выполните ramulus host pair на Host.",
+  "keys.group.agentDrafts": "Новый Агент по типу среды выполнения",
+  "keys.agentUnavailable": "{name} недоступен в этой рабочей области. Проверьте настройки Агентов на хосте.",
   "keys.group.tabs": "Вкладки и группы окон",
   "keys.group.layout": "Макет и панели",
   "keys.group.commands": "Команды и рабочие области",
