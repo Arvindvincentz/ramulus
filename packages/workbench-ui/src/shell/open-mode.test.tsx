@@ -555,6 +555,103 @@ describe("Workbench default split opening (openMode)", () => {
     }
   });
 
+  it.each(["cold", "live"])("keeps a phone HTML preview open across workspace updates (%s start)", async (start) => {
+    setViewport(390, 844);
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const read = vi.spyOn(client, "readFile").mockResolvedValue({
+      path: "reports/trail.html",
+      text: "<p>Trail report</p>",
+      size: 19,
+      truncated: false,
+      version: "v1",
+    });
+    try {
+      const detail = { url: "ramulus://file/hostfs_root/reports/trail.html" };
+      const pending = start === "cold" ? [detail] : [];
+      const platform = { ...webPlatform(), consumePendingDeepLinks: () => pending.splice(0) };
+      render(<Workbench store={store} platform={platform} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      if (start === "live") fireEvent(window, new CustomEvent("ramulus:deep-link", { detail }));
+      const frame = await screen.findByTitle("reports/trail.html");
+      expect(read).toHaveBeenCalledWith("hostfs_root", "reports/trail.html", expect.anything());
+
+      await act(async () => {
+        await store.command("workspace.rename", { workspaceId: "w-main", name: "Renamed" });
+      });
+      await waitFor(() => expect(store.getState().workspaces.find((w) => w.id === "w-main")?.name).toBe("Renamed"));
+      expect(document.querySelector(".mob-title-btn")?.textContent).toContain("trail.html");
+      expect(document.querySelector(".preview-html-frame")).toBe(frame);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it.each(["hostfs_root:report.html", "peer~hostfs_c:chart.png", "specfs_demo:notes.md", "companionfs_demo:data.csv"])(
+    "keeps the virtual file address %s in the current tab group",
+    (address) => {
+      setViewport(390, 844);
+      const { api, ui, client } = makeTestApi();
+      try {
+        const file = `file:${address}`;
+        api.openTab(file, { dest: "workbench", beside: { paneId: "p1" } });
+        expect(ui.getState().ws).toBe("ws-1");
+        expect(api.activeKey()).toBe(file);
+        expect(panes(api.group().root)[0]?.tabs).toEqual(["agent:a1", file]);
+        api.closeTab(file);
+        expect(api.activeKey()).toBe("agent:a1");
+        api.openTab("file:ws-2:report.html", { dest: "workbench", beside: true });
+        expect(ui.getState().ws).toBe("ws-2");
+      } finally {
+        client.dispose();
+      }
+    },
+  );
+
+  it("unwinds fullscreen and the media viewer before leaving a phone conversation", () => {
+    setViewport(390, 844);
+    const { api, ui, client } = makeTestApi();
+    const frame = document.createElement("iframe");
+    frame.className = "genui-frame";
+    const shell = document.createElement("section");
+    shell.className = "preview-video-shell";
+    const modal = document.createElement("div");
+    modal.dataset.mediaPreviewModal = "true";
+    const close = vi.fn((event: KeyboardEvent) => {
+      if (event.key === "Escape") modal.remove();
+    });
+    const exit = vi.fn().mockResolvedValue(undefined);
+    let fullscreen: Element | null = frame;
+    Object.defineProperties(document, {
+      fullscreenElement: { configurable: true, get: () => fullscreen },
+      exitFullscreen: { configurable: true, value: exit },
+    });
+    window.addEventListener("keydown", close);
+    try {
+      api.openTab("agent:a1");
+      expect(api.handleBackNavigation()).toBe(true);
+      expect(exit).toHaveBeenCalledOnce();
+      document.body.append(modal);
+      fullscreen = shell;
+      expect(api.handleBackNavigation()).toBe(true);
+      expect(exit).toHaveBeenCalledTimes(2);
+      expect(close).not.toHaveBeenCalled();
+      fullscreen = null;
+      expect(api.handleBackNavigation()).toBe(true);
+      expect(modal.isConnected).toBe(false);
+      expect(ui.getState().mobileView).toBe("detail");
+      expect(api.handleBackNavigation()).toBe(true);
+      expect(ui.getState().mobileView).toBe("hub");
+    } finally {
+      window.removeEventListener("keydown", close);
+      modal.remove();
+      Reflect.deleteProperty(document, "fullscreenElement");
+      Reflect.deleteProperty(document, "exitFullscreen");
+      client.dispose();
+    }
+  });
+
   it("exposes Workbench opening setting in Settings › General (desktop/tablet), wires search, and hides it on phone", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });
