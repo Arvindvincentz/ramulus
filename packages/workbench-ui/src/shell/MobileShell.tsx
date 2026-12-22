@@ -17,6 +17,7 @@ import {
 } from "@ramulus/core";
 import { formatRelativeShort, getLocaleMeta, type MessageKey } from "@ramulus/i18n/runtime";
 import {
+  Activity,
   memo,
   type ReactNode,
   type Ref,
@@ -1773,9 +1774,17 @@ export function MobileHubOverlay({ peeking = false }: { peeking?: boolean }) {
   if (mobileTab === "companion") {
     return <CompanionInbox visible={mobileView === "hub"} peeking={peeking} />;
   }
-  if (mobileView !== "hub" && !peeking) return null;
   const visibleTab = mobileView === "hub" ? mobileTab : returnTab;
-  if (visibleTab === "workbench") return <MobileWorkbenchHub peeking={peeking && mobileView !== "hub"} />;
+  if (visibleTab === "workbench") {
+    // Keep the list and its scroll position ready for the first drag frame, with effects
+    // and subscriptions disconnected while the conversation covers it.
+    return (
+      <Activity mode={mobileView === "hub" || peeking ? "visible" : "hidden"}>
+        <MobileWorkbenchHub peeking={mobileView !== "hub"} />
+      </Activity>
+    );
+  }
+  if (mobileView !== "hub" && !peeking) return null;
   if (visibleTab === "create") return <MobileCreateHub peeking={peeking && mobileView !== "hub"} />;
   if (visibleTab === "more") return <MobileMoreHub peeking={peeking && mobileView !== "hub"} />;
   return null;

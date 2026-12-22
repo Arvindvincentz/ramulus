@@ -2664,12 +2664,8 @@
 }
 
 /* ── 13. Interactive Parallax Swipe-Back ─────────────────────────────────── */
-.app.is-swiping-back {
-  overflow: hidden;
-  touch-action: none;
-  -webkit-user-select: none;
-  user-select: none;
-}
+/* Shell prevents native panning on axis lock. Keep the mobile viewport clipped
+   and its touch and selection policies stable for the entire contact. */
 
 /* Keep the list below the moving detail, including on translucent canvases. */
 .app.is-swiping-back > .stage {
@@ -2678,7 +2674,7 @@
 }
 
 .app.is-swiping-back > :is(.stage, .mob-top[data-mode="detail"], .mob-substrip) {
-  translate: var(--swipe-back-x, 0px) 0;
+  will-change: translate;
   transition: none;
 }
 
@@ -2690,44 +2686,42 @@
   pointer-events: none;
 }
 .app.is-swiping-back > .mob-hub {
-  transform: translate3d(calc(-24% * var(--swipe-back-depth, 1)), 0, 0);
   transition: none;
 }
 
 .app.is-swiping-back > .mob-hub > .mob-hub-scroll {
-  transform: scale(calc(1 - 0.015 * var(--swipe-back-depth, 1)));
+  will-change: transform;
 }
 
 /* Only the list content springs. The page edge and its shadow stop at the viewport. */
-.app.is-swiping-back[data-swipe-settle] {
-  --back-duration: var(--motion-sheet);
-}
-.app.is-swiping-back[data-swipe-settle="return"] {
-  --back-duration: var(--motion-overlay);
-}
 .app.is-swiping-back[data-swipe-settle] > :is(.stage, .mob-top[data-mode="detail"], .mob-substrip, .mob-swipe-shadow) {
   transition:
-    translate var(--back-duration) var(--ease-sheet),
-    opacity var(--back-duration) var(--ease-standard);
+    translate var(--motion-sheet) var(--ease-sheet),
+    opacity var(--motion-sheet) var(--ease-standard);
 }
 .app.is-swiping-back[data-swipe-settle] > .mob-hub {
-  transition: transform var(--back-duration) var(--ease-sheet);
+  transition: transform var(--motion-sheet) var(--ease-sheet);
 }
 .app.is-swiping-back[data-swipe-settle] > .mob-hub > .mob-hub-scroll {
-  transition: transform var(--back-duration) var(--ease-spring);
+  transition: transform var(--motion-sheet) var(--ease-spring);
+}
+.app.is-swiping-back[data-swipe-settle="return"]
+  > :is(.stage, .mob-top[data-mode="detail"], .mob-substrip, .mob-swipe-shadow, .mob-hub),
+.app.is-swiping-back[data-swipe-settle="return"] > .mob-hub > .mob-hub-scroll {
+  transition-duration: var(--motion-overlay);
 }
 
 .mob-swipe-shadow {
   position: fixed;
   top: 0;
   bottom: 0;
-  left: 0;
+  right: 100%;
   width: 22px;
   pointer-events: none;
   z-index: var(--z-chrome, 30);
   background: linear-gradient(90deg, transparent, color-mix(in oklab, #000000 18%, transparent));
-  opacity: var(--swipe-back-shadow-opacity, 0);
-  translate: calc(var(--swipe-back-x, 0px) - 100%) 0;
+  opacity: 0;
+  will-change: translate, opacity;
 }
 
 /* ── 13b. Remote Host Directory Browser, QR Card & Welcome Banner ────────── */

@@ -407,15 +407,37 @@ describe("responsive shell transitions and mobile-native UX", () => {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
       const app = document.querySelector<HTMLElement>(".app")!;
       await waitFor(() => expect(app.querySelector(".mob-agent-main")).toBeTruthy());
+      const list = app.querySelector<HTMLElement>(".mob-hub-scroll")!;
+      list.scrollTop = 128;
       fireEvent.click(app.querySelector(".mob-agent-main")!);
       const stage = app.querySelector<HTMLElement>(".stage")!;
       await waitFor(() => expect(stage.querySelector("[data-shell-swipe=reading]")).toBeTruthy());
+      const top = app.querySelector<HTMLElement>('.mob-top[data-mode="detail"]')!;
       const reading = stage.querySelector("[data-shell-swipe=reading]")!;
       const finger = (clientX: number) => ({ identifier: 31, clientX, clientY: 240 });
+      const move = (dx: number) =>
+        fireEvent.touchMove(reading, { touches: [finger(80 + dx)], changedTouches: [finger(80 + dx)] });
+      fireEvent.touchStart(reading, { touches: [finger(80)] });
+      move(100);
+      move(130);
+      move(72);
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(stage.style.translate).toBe("72px");
+      expect(top.style.translate).toBe(stage.style.translate);
+      expect(app.querySelector<HTMLElement>(".mob-swipe-shadow")?.style.translate).toBe(stage.style.translate);
+      expect(app.style.cssText).not.toContain("--swipe-back-");
+      fireEvent.touchCancel(reading, { touches: [], changedTouches: [finger(152)] });
+      expect(stage.style.translate).toBe("");
+      expect(top.style.translate).toBe("");
+      expect(list.style.transform).toBe("");
+      expect(app.dataset.mobileView).toBe("detail");
+
       const swipe = (dx: number) => {
         fireEvent.touchStart(reading, { touches: [finger(80)] });
-        fireEvent.touchMove(reading, { touches: [finger(80 + dx)], changedTouches: [finger(80 + dx)] });
-        expect(app.querySelector(".mob-hub[inert]")).toBeTruthy();
+        move(dx);
+        expect(app.querySelector(".mob-hub[inert] .mob-hub-scroll")).toBe(list);
+        expect(list.scrollTop).toBe(128);
+        expect(stage.style.translate).toBe(`${dx}px`);
         fireEvent.touchEnd(reading, { touches: [], changedTouches: [finger(80 + dx)] });
       };
       const finishes: Array<() => void> = [];
@@ -430,17 +452,19 @@ describe("responsive shell transitions and mobile-native UX", () => {
       swipe(38);
       expect(app.dataset.mobileView).toBe("detail");
       expect(app.dataset.swipeSettle).toBe("return");
-      expect(app.style.getPropertyValue("--swipe-back-x")).toBe("0px");
+      expect(stage.style.translate).toBe("0px");
       swipe(180);
       expect(app.dataset.mobileView).toBe("hub");
       expect(app.dataset.swipeSettle).toBe("commit");
-      expect(app.style.getPropertyValue("--swipe-back-x")).toBe("390px");
+      expect(stage.style.translate).toBe("390px");
       await act(async () => finishes[0]!());
       expect(app.dataset.swipeSettle).toBe("commit");
       await act(async () => finishes[1]!());
       expect(app.dataset.swipeSettle).toBeUndefined();
       expect(app.classList.contains("is-swiping-back")).toBe(false);
-      expect(app.style.getPropertyValue("--swipe-back-x")).toBe("");
+      expect(stage.style.translate).toBe("");
+      expect(list.style.transform).toBe("");
+      expect(list.scrollTop).toBe(128);
       expect(app.querySelector(".mob-swipe-shadow")).toBeNull();
       expect(app.querySelector(".mob-hub:not([inert])")).toBeTruthy();
     } finally {

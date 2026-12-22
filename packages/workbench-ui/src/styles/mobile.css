@@ -122,19 +122,23 @@
   }
 }
 
-.app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back) .stage *,
-.app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back) .stage *::before,
-.app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back) .stage *::after {
+/* Pause once navigation commits. A drag alone must not invalidate every message. */
+.app[data-tier="mobile"][data-mobile-hub-cover="true"] .stage *,
+.app[data-tier="mobile"][data-mobile-hub-cover="true"] .stage *::before,
+.app[data-tier="mobile"][data-mobile-hub-cover="true"] .stage *::after {
   animation-play-state: paused;
 }
 
-.app[data-tier="mobile"].is-swiping-back {
+/* Scope the glass overrides to the floating controls that use them. */
+.app[data-tier="mobile"].is-swiping-back > :is(.mob-top, .mob-substrip, .mob-bnav-wrap, .rsheet),
+.app[data-tier="mobile"].is-swiping-back .companion-mobile-header {
   --glass-blur: none;
   --glass-blur-sheet: none;
   --glass-tip-blur: none;
   --mob-glass-blur: none;
   --mob-glass-bg: var(--raised);
   --mob-glass-bg-strong: var(--raised);
+  --talk-glass: var(--raised);
 }
 
 .app[data-tier="mobile"] .pane {
@@ -4898,7 +4902,9 @@ button.mob-title-btn:active {
     inset 0 -1px 0 var(--mob-glass-rim-bottom);
 }
 
-.app[data-tier="mobile"][data-mobile-hub-cover="true"] .stage :is(.jump, .conv-findbar, .conv-history-pill, .conn-tag) {
+.app[data-tier="mobile"]:is([data-mobile-hub-cover="true"], .is-swiping-back)
+  .stage
+  :is(.jump, .conv-findbar, .conv-history-pill, .conn-tag, .conv-worker-strip, .conv-fork-pill) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
