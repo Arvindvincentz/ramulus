@@ -1683,7 +1683,12 @@
   width: 100%;
   height: 100%;
   max-height: none;
+  padding: var(--sat) var(--sar) var(--sab) var(--sal);
   border-radius: 0;
+  background: var(--surface);
+}
+.preview-video-shell.is-fullscreen :is(.preview-video-el, .preview-video-hud) {
+  background: var(--video-background);
 }
 .preview-video-el,
 .preview-video-status-pill,

@@ -2320,7 +2320,7 @@ export const InlineGenui = memo(function InlineGenui({
     // Keep the authenticated reader and its credentials in the Workbench, scoped to the requesting frame.
     const readers = new Map<
       string,
-      { source: Window; playback: FilePlayback; pending: Map<number, AbortController> }
+      { source: Window; playback: FilePlayback; pending: Map<string, AbortController> }
     >();
     const mediaRequests = new WeakMap<Window, Set<string>>();
     const downloads = new Set<string>();
@@ -2491,7 +2491,7 @@ export const InlineGenui = memo(function InlineGenui({
             );
           return;
         }
-        if (data.method === "mediaPart") {
+        if (data.method === "mediaPart" || data.method === "cancelMediaPart") {
           const path = data.payload?.path;
           const index = data.payload?.index;
           const player = data.payload?.player;
@@ -2501,7 +2501,6 @@ export const InlineGenui = memo(function InlineGenui({
             sourceWin !== reader.source ||
             typeof player !== "number" ||
             !Number.isSafeInteger(player) ||
-            (!reader.pending.has(player) && reader.pending.size >= MAX_GENUI_RPC_MEDIA_PER_FRAME) ||
             typeof index !== "number" ||
             !Number.isInteger(index) ||
             index < 0 ||
@@ -2510,10 +2509,25 @@ export const InlineGenui = memo(function InlineGenui({
             reply({ ok: false, error: "Invalid media part" });
             return;
           }
-          // Only supersede a seek from this element. Other players can share the same file.
-          reader.pending.get(player)?.abort();
+          // Adjacent parts can be in flight together. The player owns its
+          // prefetch window and explicitly withdraws obsolete reads on seek.
+          const partKey = `${player}:${index}`;
+          if (data.method === "cancelMediaPart") {
+            reader.pending.get(partKey)?.abort();
+            reader.pending.delete(partKey);
+            reply({ ok: true });
+            return;
+          }
+          if (
+            reader.pending.has(partKey) ||
+            reader.pending.size >= MAX_GENUI_RPC_MEDIA_PER_FRAME * 2 ||
+            [...reader.pending.keys()].filter((key) => key.startsWith(`${player}:`)).length >= 2
+          ) {
+            reply({ ok: false, error: "Too many media reads" });
+            return;
+          }
           const ac = new AbortController();
-          reader.pending.set(player, ac);
+          reader.pending.set(partKey, ac);
           void reader.playback
             .readPart(index, ac.signal)
             .then(
@@ -2521,7 +2535,7 @@ export const InlineGenui = memo(function InlineGenui({
               () => reply({ ok: false, error: "Media part unavailable" }),
             )
             .finally(() => {
-              if (reader.pending.get(player) === ac) reader.pending.delete(player);
+              if (reader.pending.get(partKey) === ac) reader.pending.delete(partKey);
             });
           return;
         }

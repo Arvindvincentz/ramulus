@@ -1519,10 +1519,13 @@ export function createShellApi(o: {
       return true;
     },
     handleBackNavigation() {
-      // 1. Lightbox or custom fullscreen overlay
+      // 1. Leave video fullscreen before dismissing its viewer or navigating the underlying conversation.
       if (typeof document !== "undefined") {
-        const lightbox = document.querySelector(".img-lightbox");
-        if (lightbox) {
+        if (document.fullscreenElement?.matches(".preview-video-shell, iframe.genui-frame, iframe.genui-modal-frame")) {
+          void document.exitFullscreen().catch(() => {});
+          return true;
+        }
+        if (document.querySelector(".img-lightbox, [data-media-preview-modal=true], .genui-modal")) {
           document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
           return true;
         }
