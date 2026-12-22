@@ -2704,9 +2704,15 @@ export function createRemoteHostConnection(
 
   // Private HTTP addresses are reused across Wi-Fi networks. Challenge
   // without a device token or an inline read before trusting this address.
-  async function challengeLan(route: HostRoute, signal: AbortSignal): Promise<void> {
+  async function challengeLan(route: HostRoute, signal: AbortSignal, interactive = false): Promise<void> {
     const network = lanNetwork;
     const scope = AbortSignal.any([signal, network.signal]);
+    // Even a credential-free probe requires native LAN access. Preserve the
+    // device's denial separately from errors returned by an unverified address.
+    if (local && route.kind === "lan" && needsLocalNetwork(route.origin)) {
+      await waitForLocalAccess(local.access, interactive, scope);
+      scope.throwIfAborted();
+    }
     try {
       await prove(route, binding, fetchRoute, scope);
       signal.throwIfAborted();
@@ -2773,9 +2779,11 @@ export function createRemoteHostConnection(
     // credential-free LAN liveness check within the local discovery budget.
     const timeoutMs = skipAuth && isPrivateLanRoute(route) ? routeTimeoutMs(route) : adaptiveRouteTimeoutMs(route);
     try {
-      if (plainLan(route)) {
+      // A fresh challenge and its authenticated proof share one access decision.
+      const challengeRequired = plainLan(route) && (!current || current.lanCheck !== undefined);
+      if (challengeRequired) {
         if (current) await confirmLanNetwork(current);
-        else await challengeLan(route, signal);
+        else await challengeLan(route, signal, opts?.interactive);
         signal.throwIfAborted();
       }
       // Serve ports can be reassigned to a different Host. Challenge a newly learned origin
@@ -2813,7 +2821,7 @@ export function createRemoteHostConnection(
         initial = opts.initial();
       }
       const run = (limit: number, read?: InitialRead) =>
-        prove(route, binding, scopedFetch, signal, {
+        prove(route, binding, challengeRequired ? fetchRoute : scopedFetch, signal, {
           ...(skipAuth ? {} : { headers: deviceHeaders(binding) }),
           timeoutMs: limit,
           interactive: opts?.interactive ?? false,

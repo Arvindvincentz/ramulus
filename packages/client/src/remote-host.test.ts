@@ -130,7 +130,13 @@ describe("native local network access", () => {
     const send: typeof fetch = async (input, init) => {
       const url = new URL(String(input));
       expect(url.origin).toBe(origin);
-      expect(new Headers(init?.headers).get("authorization")).toBe(`Ramulus-Device ${binding.token}`);
+      const authorization = new Headers(init?.headers).get("authorization");
+      if (url.pathname === HostAccessRoutes.proof && !authorization) {
+        expect(url.searchParams.has("initialRead")).toBe(false);
+        calls.push("challenge");
+        return Response.json(await signProof(url.searchParams.get("nonce")!));
+      }
+      expect(authorization).toBe(`Ramulus-Device ${binding.token}`);
       calls.push(url.pathname);
       if (url.pathname === HostAccessRoutes.proof)
         return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
@@ -168,6 +174,8 @@ describe("native local network access", () => {
     expect(calls).toEqual([]);
     gate.resolve();
     await expect(request).resolves.toEqual([]);
+    expect(calls.slice(0, 2)).toEqual(["challenge", HostAccessRoutes.proof]);
+    const beforeResume = calls.length;
     conn.suspend();
     conn.start();
     const events = conn.client.observe(3, new AbortController().signal);
@@ -175,7 +183,8 @@ describe("native local network access", () => {
     const writer = body.writable.getWriter();
     await writer.write(new TextEncoder().encode('event: host\ndata: {"type":"host.cursor","seq":4}\n\n'));
     await expect(nextEvent).resolves.toMatchObject({ value: { seq: 4 } });
-    expect(ensureAccess).toHaveBeenCalledTimes(2);
+    expect(ensureAccess.mock.calls).toEqual([[false], [false]]);
+    expect(calls.slice(beforeResume, beforeResume + 2)).toEqual(["challenge", HostAccessRoutes.proof]);
     expect(conn.path()).toBe("lan");
     const opened = vi.fn();
     class Socket extends EventTarget {
@@ -220,8 +229,9 @@ describe("native local network access", () => {
       .fn(async () => {})
       .mockRejectedValueOnce(new HostRequestError(503, "local_network_denied", "denied"));
     const dialed: string[] = [];
-    const transport: RouteFetch = (route) => async (input) => {
-      dialed.push(route.kind);
+    const transport: RouteFetch = (route) => async (input, init) => {
+      const auth = new Headers(init?.headers).has("authorization");
+      dialed.push(auth ? route.kind : `${route.kind}-challenge`);
       return Response.json(await signProof(new URL(String(input)).searchParams.get("nonce")!, { sessionOk: true }));
     };
     const conn = createRemoteHostConnection(
@@ -236,7 +246,8 @@ describe("native local network access", () => {
     expect(dialed).toEqual(["relay"]);
     await conn.setMode("lan");
     expect(conn.path()).toBe("lan");
-    expect(dialed).toEqual(["relay", "lan"]);
+    expect(ensureAccess.mock.calls).toEqual([[false], [true]]);
+    expect(dialed).toEqual(["relay", "lan-challenge", "lan"]);
   });
 
   it("preserves the actionable denial when other authorized routes are offline", async () => {
