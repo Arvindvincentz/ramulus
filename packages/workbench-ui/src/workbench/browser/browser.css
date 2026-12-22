@@ -2221,6 +2221,10 @@
     width: 26px;
     height: 26px;
   }
+  /* Keep the address editable in the narrowest splits. More still offers Open in default browser. */
+  .wbb-nav-btn[data-wbb-act="open-external"] {
+    display: none;
+  }
   .wbb-omnibox {
     padding: 0 7px;
   }
