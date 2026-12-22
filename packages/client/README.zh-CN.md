@@ -60,6 +60,8 @@ Host 目录在工作区树、Agent 详情和会话读取中，为当前会话、
 
 下载 GenUI 归档音视频时，`createGenuiAssetDownloadTicket` 请求直连下载票据。通过 Relay 或连接旧版 Host 时，`openGenuiAssetDownload` 分段读取原件。两种方式均通过卡片所属的 Host 访问资源。
 
+两个下载接口都可以在返回值中提供可选的 `readChunk(offset, signal)`。调用方可用它替代 `body`，从上一次已确认的字节偏移继续读取同一版本，每次最多读取 1 MiB。每次读取都校验 ETag、范围和长度。原文件变化后，调用方必须丢弃已读部分。
+
 `agent.commands.updated` 事件仅更新对应会话或草稿。命令缓存按 Host、工作区、执行器和 Agent 标识区分。原生线程、执行器或认证变化后，原目录失效。并发读取复用同一请求。冷启动探测的时限为 60 秒，支持取消。
 
 实时存储将最新的 Agent 报告与显式任务指派引用维持为投影视图。查询历史交接请使用 `listReports({ reportId })`，历史筛选可使用报告列表过滤参数，或通过 `snapshot(signal, { reports: "all" })` 在同一 Host 序列号上读取全部可见历史。默认快照与完整快照使用各自独立的条件缓存条目。实时存储会在收到引用旧报告的新交接时，结合当前已授权的 Host 快照进行对账。

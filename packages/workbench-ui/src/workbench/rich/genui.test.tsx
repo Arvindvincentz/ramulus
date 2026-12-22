@@ -2486,7 +2486,11 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       rpc("mediaPart", { path, player: 1, index: 4 });
       rpc("mediaPart", { path, player: 2, index: 6 });
       rpc("mediaPart", { path, player: 1, index: 7 });
+      expect(readPart.mock.calls[1]![1].aborted).toBe(false);
+      expect(readPart.mock.calls[3]![1].aborted).toBe(false);
+      rpc("cancelMediaPart", { path, player: 1, index: 4 });
       expect(readPart.mock.calls[1]![1].aborted).toBe(true);
+      expect(readPart.mock.calls[3]![1].aborted).toBe(false);
       expect(readPart.mock.calls[2]![1].aborted).toBe(false);
       rpc("loadMedia", { path, segmented: false });
       await waitFor(() => expect(post.mock.calls.at(-1)?.[0]).toMatchObject({ ok: true, size }));

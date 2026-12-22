@@ -1052,7 +1052,10 @@ describe("performance & virtualization regressions", () => {
     expect(pause).toHaveBeenCalledTimes(1);
     expect(document.querySelector(".preview-scrub-tip")?.textContent).toBe("0:10");
     fireEvent.pointerMove(seek, { pointerId: 2, clientX: 14 });
-    expect(video.currentTime).toBe(10);
+    expect(video.currentTime).toBe(9);
+    fireEvent.pointerMove(seek, { pointerId: 1, clientX: 120 });
+    expect(document.querySelector(".preview-scrub-tip")?.textContent).toBe("0:12");
+    expect(video.currentTime).toBe(9);
     fireEvent.pointerUp(seek, { pointerId: 1, clientX: 140 });
     expect(video.currentTime).toBe(14);
     expect(writeRate).not.toHaveBeenCalled();

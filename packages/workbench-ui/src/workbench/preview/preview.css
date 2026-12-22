@@ -1685,6 +1685,98 @@
   max-height: none;
   border-radius: 0;
 }
+.preview-video-shell .preview-video-download {
+  grid-area: 1 / 1;
+  justify-self: end;
+  align-self: start;
+  position: relative;
+  z-index: 3;
+  --video-target: 44px;
+  margin: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right));
+  transition: opacity var(--motion-surface) var(--ease-standard);
+  background: var(--video-background);
+}
+.preview-video-shell[data-resting] .preview-video-download:not(.is-active, :focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+.preview-video-download.is-active {
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 20px);
+  padding: 2px 4px 2px 14px;
+  border-radius: var(--radius-pill);
+  color: white;
+  font-size: var(--text-meta);
+  box-shadow: var(--elevation-raised);
+}
+.preview-video-download .num {
+  margin-inline-end: 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.preview-video-shell.is-fullscreen .preview-video-el {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.preview-video-shell.is-fullscreen .preview-video-hud {
+  --video-target: 44px;
+  --brand-accent: color-mix(in oklab, var(--focus) 45%, white);
+  grid-area: 1 / 1;
+  align-self: end;
+  padding: 0 max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.82) 45%);
+  isolation: isolate;
+}
+.preview-video-shell.is-fullscreen .preview-video-hud::before {
+  content: "";
+  position: absolute;
+  inset: -54px 0 0;
+  pointer-events: none;
+  z-index: -1;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.58) 55%, transparent);
+}
+.preview-video-shell.is-fullscreen .preview-video-time,
+.preview-video-shell.is-fullscreen .preview-hud-pill {
+  font-size: var(--text-body);
+}
+.preview-video-shell.is-fullscreen .preview-hud-btn .i {
+  width: 21px;
+  height: 21px;
+}
+.preview-video-shell.is-fullscreen .preview-scrub {
+  height: 44px;
+}
+.preview-video-shell.is-fullscreen[data-resting] .preview-video-hud:not(:has(:focus-visible, .is-scrubbing)) {
+  opacity: 0;
+  pointer-events: none;
+}
+.preview-video-shell.is-fullscreen[data-resting] video {
+  cursor: none;
+}
+.preview-video-shell > .video-gesture-badge:not([hidden]) {
+  position: relative;
+  grid-area: 1 / 1;
+  pointer-events: none;
+  border-radius: var(--radius-pill);
+  background: var(--video-background);
+  color: white;
+  padding: 10px 18px;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .preview-video-shell.is-fullscreen .preview-video-hud {
+    background: var(--video-background);
+  }
+  .preview-video-shell.is-fullscreen .preview-video-hud::before {
+    display: none;
+  }
+}
 .preview-video-el,
 .preview-video-status-pill,
 .preview-video-center-play,
@@ -1806,7 +1898,7 @@
   box-shadow: var(--focus-glow);
 }
 @media (hover: hover) and (pointer: fine) {
-  .preview-video-shell[data-hud="hidden"] .preview-video-hud:not(:hover, :has(:focus-visible)) {
+  .preview-video-shell:not(.is-fullscreen)[data-hud="hidden"] .preview-video-hud:not(:hover, :has(:focus-visible)) {
     opacity: 0.52;
   }
   .preview-video-shell[data-hud="hidden"] .preview-scrub:not(:focus-visible, :hover) .preview-scrub-thumb {

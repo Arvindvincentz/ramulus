@@ -110,6 +110,7 @@ import { parseMarkdownDocument, toggleMarkdownTask } from "./preview/markdown-do
 import { playbackSource } from "./preview/media-playback.ts";
 import { buildSelectionTargetMenuItems } from "./preview/SelectionHandoffBar.tsx";
 import type { SourceSelection } from "./preview/SourcePreview.tsx";
+import { useVideoTransfer } from "./preview/VideoDownload.tsx";
 import { FileActions, fileTransferMenu, workspaceFileSource } from "./rich/FileActions.tsx";
 import { type LightboxImageItem, useImageLightbox } from "./rich/ImageLightbox.tsx";
 import { warmPreviewImageBlob } from "./rich/image-decode-cache.ts";
@@ -1099,6 +1100,7 @@ export function FileView({
   // Only an editable draft or a complete offline snapshot can substitute for original bytes.
   // Never serialize a truncated text preview or the displayed frame of a neighboring image.
   const useDraft = session && !session.truncated && (session.dirty || session.snapshot || disconnected);
+  const transfer = useVideoTransfer(format?.kind === "video" ? targetKey : null);
   const downloadSource = useDraft
     ? {
         filename: name,
@@ -1108,7 +1110,7 @@ export function FileView({
         overlays: api.overlays,
         t,
       }
-    : { ...original, mimeType: format?.mime, blob: read?.kind === "binary" ? read.content : null };
+    : { ...original, transfer, mimeType: format?.mime, blob: read?.kind === "binary" ? read.content : null };
   const downloadFile = (mode: SaveClientFileMode = "downloads") => {
     void saveMediaFile({ ...downloadSource, mode });
   };
@@ -1885,6 +1887,7 @@ export function FileView({
                   streamUrl={read.kind === "stream" ? read.url : undefined}
                   streamSize={read.kind === "stream" ? read.size : read.playback.size}
                   playback={read.kind === "playback" ? read.playback : undefined}
+                  transfer={transfer}
                   hasAudioHint={read.kind === "playback" ? read.playback.hasAudio : undefined}
                   onDownload={downloadFile}
                   recoverPlayback={read.kind === "stream" ? recoverPlayback : undefined}
@@ -1938,6 +1941,7 @@ export function FileView({
                 key={attempt}
                 blob={read.content}
                 rawBlob={read.content}
+                transfer={transfer}
                 onDownload={downloadFile}
                 recoverPlayback={recoverPlayback}
                 localPath={localFilePath}

@@ -58,6 +58,8 @@ When a direct stream ticket is unavailable, `openFileDownload` reads metadata on
 
 For archived GenUI media, `createGenuiAssetDownloadTicket` requests a direct download. On Relay or an older Host, `openGenuiAssetDownload` reads the original in bounded ranges. Both methods route through the surface owner.
 
+Both download methods can return an optional `readChunk(offset, signal)` alongside `body`. Use it in place of consuming the stream to resume the same revision at the last confirmed byte offset. Each read returns up to 1 MiB after checking the ETag, range and length. Discard partial data if the file changes.
+
 An `agent.commands.updated` event primes only its own session or draft. Command entries use Host-scoped resource keys with workspace, executor and Agent identifiers. A change of native thread, executor or authentication invalidates the Agent’s catalog. Concurrent reads share a request. Cold discovery has a 60-second deadline and supports cancellation.
 
 The live store keeps the latest Agent reports and explicit assignment references as a projection. Use `listReports({ reportId })` for a historical handoff, the report list filters for history, or `snapshot(signal, { reports: "all" })` to read complete visible history at one Host sequence. The default snapshot and the full snapshot use separate conditional cache entries. The live store reconciles new handoffs that reference older reports with the current authorized Host snapshot.
