@@ -15,7 +15,7 @@ import {
   prepareDeviceRedemption,
   redeemHostInvitation,
 } from "@ramulus/client";
-import { ContextBundle } from "@ramulus/core";
+import { ContextBundle, Routes } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHost } from "./host.ts";
 import { createApp } from "./server.ts";
@@ -70,6 +70,189 @@ async function runCliBinary(
 }
 
 describe("Live CLI-to-Host E2E & anti-abuse invariants", () => {
+  it("resolves omitted CLI modes on the target Host for parallel peers, delegation and graph nodes", async () => {
+    const home = mkdtempSync(join(tmpdir(), "permission-defaults-"));
+    const work = join(home, "source");
+    mkdirSync(work);
+    git(work, ["init", "-b", "main"]);
+    git(work, ["commit", "--allow-empty", "-m", "Initial"]);
+    const adapter = createControlledAdapter("codex");
+    let restricted = false;
+    const checked: string[] = [];
+    const host = createHost(
+      {
+        host: "127.0.0.1",
+        port: 0,
+        home,
+        dataDir: join(home, "host"),
+        personalDir: join(home, "personal"),
+        hostName: "Permissions",
+        webDist: null,
+      },
+      {
+        adapters: [adapter],
+        probeOnStart: false,
+        env: { RAMULUS_VAULT_FILE_ONLY: "1", PATH: process.env.PATH, HOME: home },
+        policyProvider: {
+          getBaseline: () => (restricted ? { maxPermissionMode: "auto" } : null),
+          checkAction(ctx) {
+            if (ctx.action === "assignment.apply")
+              checked.push([ctx.workspaceId, ctx.executor, ctx.permissionMode].join("/"));
+            return { allowed: true };
+          },
+        },
+      },
+    );
+    await host.executors.refresh();
+    const server = serve({ fetch: createApp(host).fetch, hostname: "127.0.0.1", port: 0 });
+    await new Promise<void>((done) => server.once("listening", done));
+    cleanups.push(async () => {
+      await new Promise<void>((done) => server.close(() => done()));
+      await host.close();
+      rmSync(home, { recursive: true, force: true });
+    });
+    const { port } = server.address() as AddressInfo;
+    host.setBoundPort(port);
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const operator = createHostClient({ baseUrl, token: host.token });
+    const source = await operator.command("workspace.add", { path: work, name: "Source", projectId: null });
+    const workspaceId = source.result!.workspaceId!;
+    const targets: string[] = [];
+    for (const branch of ["one", "two", "three"]) {
+      const tree = await operator.command("worktree.create", {
+        sourceWorkspaceId: workspaceId,
+        branch,
+        baseRef: "main",
+        createBranch: true,
+        path: join(home, branch),
+        name: null,
+        projectId: null,
+        grantToCaller: true,
+        runBootstrap: false,
+      });
+      expect(tree.status, tree.error?.message).toBe("accepted");
+      targets.push(tree.result!.workspaceId!);
+    }
+    const input = {
+      workspaceId,
+      executor: adapter.id,
+      model: null,
+      effort: null,
+      parentId: null,
+      mentions: [],
+      text: "Coordinate",
+    };
+    const root = await operator.command("agent.create", { ...input, permissionMode: "full" });
+    const agentId = root.result!.agentId!;
+    await adapter.waitForSend(1);
+    const env = {
+      HOME: home,
+      TMPDIR: home,
+      RAMULUS_HOST_URL: baseUrl,
+      RAMULUS_AGENT_ID: agentId,
+      RAMULUS_AGENT_TOKEN: host.agentAccess.issueSessionToken(agentId)!,
+    };
+    const headers = { Authorization: `Ramulus-Agent ${env.RAMULUS_AGENT_TOKEN}` };
+    expect((await fetch(baseUrl + Routes.hostPermissionSettings, { headers })).status).toBe(403);
+    const snapshot = await fetch(baseUrl + Routes.snapshot, { headers });
+    expect(snapshot.status).toBe(200);
+    expect(await snapshot.json()).not.toHaveProperty("permissionSettings");
+    const run = async (...args: string[]) => {
+      const result = await runCliBinary([...args, "--json"], env);
+      expect(result.exitCode, result.stderr).toBe(0);
+      return JSON.parse(result.stdout).data as Record<string, string>;
+    };
+    let ids: string[] = [];
+    for (const [preset, expected] of [
+      ["safe", "ask"],
+      ["smooth", "auto"],
+      ["unrestricted", "full"],
+    ] as const) {
+      await operator.updatePermissionSettings!({ ...host.repo.permissionSettings(), preset });
+      const offset = adapter.sessions.length;
+      await Promise.all(
+        targets.map(async (id) => {
+          const peer = await run("agent", "create", "--executor", adapter.id, "--workspace", id, "Inspect");
+          expect(host.repo.agent(peer.agentId!)).toMatchObject({
+            workspaceId: id,
+            spawnedByAgentId: agentId,
+            parentId: null,
+            permissionMode: expected,
+          });
+        }),
+      );
+      await adapter.waitForSend(offset + 3);
+      expect(adapter.sessions.slice(offset).map((s) => s.options.permissionMode)).toEqual([
+        expected,
+        expected,
+        expected,
+      ]);
+      expect(host.repo.agent(agentId)?.permissionMode).toBe("full");
+      const delegated = await run("agent", "delegate", "--workspace", targets[0]!, "Review");
+      expect(host.repo.agent(delegated.agentId!)?.permissionMode).toBe(expected);
+      expect((await adapter.waitForSend(offset + 4)).options.permissionMode).toBe(expected);
+      checked.length = 0;
+      const nodes = targets.map((id, i) => ({
+        key: String(i),
+        targetWorkspaceId: id,
+        objective: "Inspect",
+        gate: "human",
+        ...(i === 1 ? { permission: "auto" } : i === 2 ? { permissionMode: "read-only" } : {}),
+      }));
+      const batch = await run("assignment", "apply", "--input", JSON.stringify(nodes));
+      ids = batch.assignmentIds!.split(",");
+      const modes = [expected, "auto", "read-only"];
+      expect(ids.map((id) => host.repo.assignment(id)?.permissionMode)).toEqual(modes);
+      expect(checked).toEqual(targets.map((target, i) => [target, adapter.id, modes[i]].join("/")));
+    }
+    const explicit = await run(
+      "agent",
+      "create",
+      "--executor",
+      adapter.id,
+      "--workspace",
+      targets[0]!,
+      "--permission-mode",
+      "auto",
+      "Inspect",
+    );
+    expect(host.repo.agent(explicit.agentId!)?.permissionMode).toBe("auto");
+
+    const reviewer = await run(
+      "agent",
+      "create",
+      "--executor",
+      adapter.id,
+      "--workspace",
+      targets[1]!,
+      "--profile",
+      "reviewer",
+      "Inspect",
+    );
+    expect(host.repo.agent(reviewer.agentId!)?.permissionMode).toBe("read-only");
+    const capped = await runCliBinary(
+      ["agent", "create", "--workspace", targets[2]!, "--executor", adapter.id, "Inspect", "--json"],
+      {
+        ...env,
+        RAMULUS_AGENT_ID: explicit.agentId!,
+        RAMULUS_AGENT_TOKEN: host.agentAccess.issueSessionToken(explicit.agentId!)!,
+      },
+    );
+    expect(capped.exitCode, capped.stderr).toBe(0);
+    expect(host.repo.agent(JSON.parse(capped.stdout).data.agentId)?.permissionMode).toBe("auto");
+
+    const initial = await operator.command("agent.create", input, "permission-replay");
+    expect(initial.status).toBe("accepted");
+    restricted = true;
+    expect((await operator.command("agent.create", input)).error?.code).toBe("policy_permission_exceeded");
+    await operator.updatePermissionSettings!({ ...host.repo.permissionSettings(), preset: "safe" });
+    expect(await operator.command("agent.create", input, "permission-replay")).toEqual(initial);
+    expect(
+      (await operator.command("agent.create", { ...input, permissionMode: "auto" }, "permission-replay")).error?.code,
+    ).toBe("command_conflict");
+    expect(host.repo.assignment(ids[0]!)?.permissionMode).toBe("full");
+  }, 45_000);
+
   it("uses live device permissions for headless pairing, gated delegation, and revocation", async () => {
     const launch = async (name: string) => {
       const home = mkdtempSync(join(tmpdir(), "paired-cli-"));

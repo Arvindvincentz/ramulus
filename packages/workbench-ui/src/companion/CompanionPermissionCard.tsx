@@ -8,7 +8,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { type ApprovalActionOption, ApprovalRequestCard } from "../ui/ApprovalRequestCard.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
 import { writeClipboardText } from "../workbench/actions.tsx";
-import { approvalGuidanceKey } from "../workbench/model/approval-guidance.ts";
+import { approvalGuidanceKey, approvalReason, approvalSummary } from "../workbench/model/approval-guidance.ts";
 
 export interface CompanionPermissionCardProps {
   permission: CompanionPendingPermission;
@@ -34,7 +34,8 @@ export function CompanionPermissionCard({
       permission.risk ??
       classifyApprovalRisk({
         title: permission.action,
-        detail: permission.command || permission.detail || undefined,
+        command: permission.command,
+        detail: permission.detail,
       }),
     [permission.action, permission.command, permission.detail, permission.risk],
   );
@@ -42,8 +43,8 @@ export function CompanionPermissionCard({
   const riskTier: ApprovalRiskTier = VALID_TIERS.has(risk.riskTier as ApprovalRiskTier)
     ? (risk.riskTier as ApprovalRiskTier)
     : "execute";
-  const summaryText = risk.summaryFallback || permission.action;
-  const command = permission.command || risk.command || null;
+  const summaryText = approvalSummary(risk, permission.action, t);
+  const command = risk.command || permission.command || null;
   const techDetail = permission.detail || risk.technicalDetail || null;
 
   const submit = async (decision: "allow" | "allow_always" | "deny") => {
@@ -140,6 +141,7 @@ export function CompanionPermissionCard({
     <ApprovalRequestCard
       riskTier={riskTier}
       summary={summaryText}
+      reason={approvalReason(permission.detail, command)}
       guide={t(approvalGuidanceKey(riskTier))}
       command={command}
       targetPaths={risk.targetPaths}

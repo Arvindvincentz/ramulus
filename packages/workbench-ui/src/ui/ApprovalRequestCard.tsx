@@ -1,7 +1,7 @@
 // Unified inline permission approval card shared by Workbench Agent threads and Companion streams.
 // Surfaces risk tier with concentric icon tile, plain-language impact guidance, inspectable command/file/cwd
 // metadata, non-redundant Disclosure technical details, and clear approve/deny/scope actions.
-import type { ApprovalRiskTier } from "@ramulus/core";
+import { type ApprovalRiskTier, redactApprovalText } from "@ramulus/core";
 import type { MessageKey } from "@ramulus/i18n";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n.tsx";
@@ -33,6 +33,7 @@ export interface ApprovalActionOption {
 export interface ApprovalRequestCardProps {
   riskTier: ApprovalRiskTier;
   summary: string;
+  reason?: string | null | undefined;
   when?: string | null | undefined;
   command?: string | null | undefined;
   targetPaths?: readonly string[] | undefined;
@@ -105,11 +106,12 @@ function InlineCopyButton({
 export function ApprovalRequestCard({
   riskTier,
   summary,
+  reason,
   when,
-  command,
+  command: originalCommand,
   targetPaths = [],
   cwd,
-  technicalDetail,
+  technicalDetail: originalDetail,
   technicalDefaultOpen,
   guide,
   note,
@@ -128,6 +130,8 @@ export function ApprovalRequestCard({
 }: ApprovalRequestCardProps) {
   const t = useT();
   const api = useShell();
+  const command = originalCommand && redactApprovalText(originalCommand);
+  const technicalDetail = originalDetail && redactApprovalText(originalDetail);
   const riskLabel = t(`approval.risk.${riskTier}` as MessageKey);
   const hasStructuredMeta = Boolean(command || targetPaths.length > 0 || cwd);
   const showTechnicalDetail = Boolean(
@@ -158,6 +162,11 @@ export function ApprovalRequestCard({
             {when ? <span className="card-when">{when}</span> : null}
           </div>
           <h5 className="grow approval-summary">{summary}</h5>
+          {reason ? (
+            <p className="approval-guide">
+              <strong>{t("approval.reason")}</strong> · {reason}
+            </p>
+          ) : null}
           {guide && !isHighRisk ? <p className="approval-guide">{guide}</p> : null}
         </div>
       </div>

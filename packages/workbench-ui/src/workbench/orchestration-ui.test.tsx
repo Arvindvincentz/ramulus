@@ -1322,7 +1322,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
             requestId: "req-unopened-1",
             toolCallId: null,
             title: "Run npm test",
-            detail: "npm test",
+            detail: "command: /bin/zsh -lc 'export PATH=/opt/bin:$PATH; npm test > /tmp/test.log'",
             options: [
               { id: "allow_once", label: "Allow once", kind: "allow_once" as const },
               { id: "reject_once", label: "Deny", kind: "reject_once" as const },
@@ -1383,6 +1383,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
         </HostProvider>,
       );
       const allowBtn = await screen.findByRole("button", { name: "Allow once" });
+      expect(screen.getByText(/PATH=…; npm test > \/tmp\/test.log/)).toBeTruthy();
       fireEvent.click(allowBtn);
       await waitFor(() => {
         expect(answerChildPermission).toHaveBeenCalledWith("a-unopened-child", "req-unopened-1", "allow_once");

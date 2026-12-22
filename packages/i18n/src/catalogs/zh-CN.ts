@@ -8257,6 +8257,7 @@ export const zhCN = {
   "artifact.reactLabel": "React 交互组件",
   "artifact.reactError": "无法渲染 React 预览：{message}",
   "approval.targetFiles": "涉及文件",
+  "approval.reason": "Agent 给出的原因",
   "approval.command": "执行命令",
   "approval.workingDir": "工作目录",
   "locale.en": "English",

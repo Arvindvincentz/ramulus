@@ -8562,6 +8562,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "artifact.reactLabel": "React コンポーネント",
   "artifact.reactError": "React プレビューを表示できませんでした：{message}",
   "approval.targetFiles": "対象ファイル",
+  "approval.reason": "エージェントの理由",
   "approval.command": "実行コマンド",
   "approval.workingDir": "作業ディレクトリ",
   "locale.en": "English",

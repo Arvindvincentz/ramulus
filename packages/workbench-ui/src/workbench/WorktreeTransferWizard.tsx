@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { ExecMark, Icon } from "../icons.tsx";
+import { confirmLaunchFullAccess, permissionHostKey } from "../model/host-permission-settings.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import type { ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
@@ -417,7 +418,7 @@ function DelegateAgentModal({
   const [branch, setBranch] = useState(() => slugifySuggestion("task"));
   const [profile, setProfile] = useState<string>("");
   const [executorId, setExecutorId] = useState<string>("");
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>(sourceAgent.permissionMode);
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>();
   const [title, setTitle] = useState("");
   const [objective, setObjective] = useState("");
   const [gate, setGate] = useState<"auto" | "human">("auto");
@@ -499,6 +500,18 @@ function DelegateAgentModal({
     if (!canSubmit) return;
     setBusy(true);
     setError(null);
+    if (
+      permissionMode === "full" &&
+      !(await confirmLaunchFullAccess(
+        api,
+        t,
+        permissionHostKey(api.host, { workspaceId: effectiveTargetWsId }),
+        createWt && canCreateWt ? null : unscopeIdentifier(effectiveTargetWsId),
+      ))
+    ) {
+      setBusy(false);
+      return;
+    }
     const effectiveTitle = title.trim() || objective.trim().slice(0, 72);
     const res = await runCommand(api.host, "agent.delegate", {
       fromAgentId: sourceAgent.id,
@@ -522,7 +535,7 @@ function DelegateAgentModal({
       ...(executorId ? { executor: executorId as ExecutorId } : {}),
       model: null,
       effort: null,
-      permissionMode,
+      ...(permissionMode ? { permissionMode } : {}),
       dependsOn: [],
       gate,
       context: {
@@ -763,6 +776,13 @@ function DelegateAgentModal({
 
         {allowedPermissionModes.length > 1 ? (
           <WizardOptionGroup label={t("orch.delegateWiz.permission")} layout="grid">
+            <WizardOptionCard
+              compact
+              icon="sparkles"
+              title={t("draft.orch.defaultShort")}
+              selected={permissionMode === undefined}
+              onSelect={() => setPermissionMode(undefined)}
+            />
             {allowedPermissionModes.map((mode) => (
               <WizardOptionCard
                 key={mode}

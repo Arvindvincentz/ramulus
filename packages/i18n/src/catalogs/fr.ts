@@ -8788,6 +8788,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "artifact.reactLabel": "Composant React",
   "artifact.reactError": "Impossible d’afficher l’aperçu React : {message}",
   "approval.targetFiles": "Fichiers cibles",
+  "approval.reason": "Motif de l’agent",
   "approval.command": "Commande",
   "approval.workingDir": "Répertoire de travail",
   "locale.en": "English",

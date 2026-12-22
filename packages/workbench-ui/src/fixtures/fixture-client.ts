@@ -216,6 +216,7 @@ import {
   type RuntimeInstallResult,
   type RuntimeStatusEntry,
   resolveLibraryTarget,
+  resolvePermission,
   resolveTimeBucketRange,
   type SherpaRuntimeStatus,
   type SkillPackage,
@@ -232,6 +233,7 @@ import {
   type SuitePreviewRole,
   type SystemDoctorReport,
   sanitizeHostWorktreeDiscoverySettings,
+  shouldConfirmFullAccess,
   suggestWorktreeDisplayName,
   type TerminalInfo,
   type ToolOutputChunk,
@@ -1036,6 +1038,11 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
   let commitCounter = 1;
   let userPreferences: UserPreferencesDocument | null = null;
   let permissionSettings = { revision: 0, prefs: defaultPermissionPrefs() };
+  function defaultMode(workspaceId: string, executorId: string) {
+    const { prefs } = permissionSettings;
+    const { desired } = resolvePermission({ prefs, workspaceId, executorId, surface: "workbench" });
+    return desired === "full" && shouldConfirmFullAccess(prefs, workspaceId) ? "ask" : desired;
+  }
   let autoResumeSettings: AutoResumeSettings = { ...DEFAULT_AUTO_RESUME_SETTINGS };
   let worktreeDiscoverySettings: HostWorktreeDiscoverySettings = clone(DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS);
   const fixturePrimaryRepoKey = state.workspaces.find((w) => w.id === "w-main")?.git?.repoKey ?? "aaaa1111bbbb2222";
@@ -2401,7 +2408,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           executor,
           model,
           effort,
-          permissionMode: cmd.permissionMode,
+          permissionMode: cmd.permissionMode ?? defaultMode(ws.id, executor),
           parentId: from.id,
           forkOf: null,
           state: "running",
@@ -2519,6 +2526,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             routingReason: node.executor ? `Explicit node (${executor})` : `Inherited from ${from.title}`,
             heterogeneousWith: null,
             degradedReason: null,
+            permissionMode: node.permissionMode ?? defaultMode(node.targetWorkspaceId, executor),
             dependsOn: node.dependsOnKeys,
             gate: node.gate,
             context: node.context,
@@ -3130,7 +3138,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         if (w.unavailable) reject("workspace_unavailable", w.unavailable);
         const exec = executorOf(cmd.executor);
         if (exec.readiness.status !== "ready") reject("executor_not_ready", exec.readiness.message ?? "执行器不可用");
-        if (!permissionModeAvailable(exec.capabilities, cmd.permissionMode))
+        const permissionMode = cmd.permissionMode ?? defaultMode(w.id, exec.id);
+        if (!permissionModeAvailable(exec.capabilities, permissionMode))
           reject("permission_mode_unsupported", "此 Agent 不支持这个权限模式");
         if (cmd.parentId) agentOf(cmd.parentId);
         const carriedBundle = cmd.carriedContext
@@ -3155,7 +3164,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           effort: cmd.effort ?? def?.defaultEffort ?? null,
           ...(cmd.fast !== undefined ? { fast: cmd.fast } : {}),
           ...(cmd.authBindingOverride !== undefined ? { authBindingOverride: cmd.authBindingOverride } : {}),
-          permissionMode: cmd.permissionMode,
+          permissionMode,
           parentId: cmd.parentId,
           forkOf: carriedBundle ? carriedBundle.sourceAgentId : null,
           ...(cmd.suite !== undefined ? { suite: cmd.suite } : {}),

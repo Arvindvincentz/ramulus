@@ -115,7 +115,7 @@ import { agentKey, keyArg, keyType, termKey } from "../workbench/keys.ts";
 import { useAgentLabel } from "../workbench/labels.ts";
 import { NewAgentDraft } from "../workbench/lazy-surfaces.ts";
 import { sidebarAgentWorktrees, summarizeOwnedSessions } from "../workbench/model/agent-ownership.ts";
-import { localizePermissionOption } from "../workbench/model/approval-guidance.ts";
+import { localizePermissionOption, pendingApprovalText } from "../workbench/model/approval-guidance.ts";
 import { sameCrumbName } from "../workbench/model/crumb.ts";
 import {
   collectAllRuntimeSessions,
@@ -1956,13 +1956,7 @@ const MobileQuickApprovalBar = memo(function MobileQuickApprovalBar({
 
   const queuedAnswer = queuedAnswers.find((a) => a.requestId === pending.requestId);
 
-  const summaryText = (() => {
-    if (riskView.summaryKey) {
-      const translated = t(riskView.summaryKey as MessageKey, riskView.summaryParams);
-      if (translated && translated !== riskView.summaryKey) return translated;
-    }
-    return riskView.summaryFallback || t("approval.request", { title: pending.title });
-  })();
+  const summaryText = pendingApprovalText(pending, t, riskView);
 
   const allowOpt =
     pending.options.find((o) => o.kind === "allow_once") ??
@@ -2023,15 +2017,11 @@ const MobileQuickApprovalBar = memo(function MobileQuickApprovalBar({
       });
   };
 
-  const detailSnippet = (riskView.command || pending.detail || "").replace(/\s+/g, " ").trim();
-  const displaySummary =
-    detailSnippet && !summaryText.includes(detailSnippet) ? `${summaryText} · ${detailSnippet}` : summaryText;
-
   return (
     <div className="mob-quick-approval" data-risk={riskView.riskTier}>
       <div className="mob-quick-approval-summary">
         <span className="mob-quick-approval-dot" aria-hidden="true" />
-        <span className="ell">{displaySummary}</span>
+        <span className="ell">{summaryText}</span>
       </div>
       {queuedAnswer ? (
         <div className="mob-quick-approval-queued">

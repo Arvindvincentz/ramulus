@@ -8428,6 +8428,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "artifact.reactLabel": "React 컴포넌트",
   "artifact.reactError": "React 미리보기를 렌더링할 수 없습니다: {message}",
   "approval.targetFiles": "대상 파일",
+  "approval.reason": "에이전트의 요청 이유",
   "approval.command": "실행 명령",
   "approval.workingDir": "작업 디렉터리",
   "locale.en": "English",

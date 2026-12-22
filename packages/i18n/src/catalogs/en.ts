@@ -8552,6 +8552,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "artifact.reactLabel": "React component",
   "artifact.reactError": "Couldn’t render React preview: {message}",
   "approval.targetFiles": "Target files",
+  "approval.reason": "Agent’s reason",
   "approval.command": "Command",
   "approval.workingDir": "Working directory",
   "locale.en": "English",
