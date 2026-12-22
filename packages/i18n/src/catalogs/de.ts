@@ -1208,6 +1208,11 @@ export const de: Record<keyof typeof zhCN, string> = {
   "approval.request": "Freigabe angefordert: {title}",
   "approval.native":
     "Diese Optionen stammen direkt aus der Berechtigungsanfrage des Agents; deine Auswahl wird unverändert zurückgegeben.",
+  "approval.autopilotScope":
+    "Auf {host} erhalten {count, plural, one {# bestehender Agent} other {# bestehende Agenten}} projektübergreifend Vollzugriff. Geeignete offene Anfragen werden sofort genehmigt.",
+  "approval.autopilotPartial":
+    "Host-Standards gespeichert. Wechsel für {count, plural, one {# Chat} other {# Chats}} nicht bestätigt.",
+  "approval.autopilotChanged": "Berechtigungen oder Chats wurden geändert. Bitte erneut prüfen.",
   "approval.upgradeFull": "Vollzugriff & fortfahren",
   "approval.upgradeAuto": "Automatisch entscheiden & fortfahren",
   "approval.upgradeDone": "Auf „{mode}“ umgestellt und freigegeben — wird automatisch fortgesetzt.",
@@ -1817,6 +1822,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "perm.appliedNow": "Berechtigungen sofort aktualisiert: {label}",
   "perm.appliedAutoApproved":
     "Zu {label} gewechselt und {count, plural, one {# ausstehende Anfrage} other {# ausstehende Anfragen}} genehmigt",
+  "perm.approvedBeforeSwitch":
+    "{count, plural, one {# Anfrage wurde} other {# Anfragen wurden}} genehmigt. Der Agent wechselt in der nächsten Runde zu „{label}“.",
   "perm.appliedNextTurn": "Als {label} gespeichert; wird nach der aktuellen Runde wirksam",
   "model.label": "Modell",
   "model.none": "Kein Modell",

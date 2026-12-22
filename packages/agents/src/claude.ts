@@ -1859,7 +1859,12 @@ class ClaudeSession implements AgentSession {
       const canAccept = mode === "url" || (mode === "form" && arr(schema.required).length === 0);
       const options: PermissionOption[] = [];
       if (canAccept) {
-        options.push({ id: "accept", label: mode === "url" ? "Completed" : "Allow once", kind: "allow_once" });
+        options.push({
+          id: "accept",
+          label: mode === "url" ? "Completed" : "Allow once",
+          kind: "allow_once",
+          requiresUserInput: true,
+        });
       }
       options.push(
         { id: "decline", label: "Deny", kind: "reject_once" },

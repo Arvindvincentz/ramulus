@@ -1185,6 +1185,10 @@ export const zhCN = {
   "plan.collapse": "收起计划",
   "approval.request": "请求批准：{title}",
   "approval.native": "选项来自 Agent 自己的权限请求；你的选择会原样交还给它。",
+  "approval.autopilotScope":
+    "将为「{host}」全部项目中支持此模式的 {count} 个现有 Agent 开启完全访问，并立即放行符合条件的待审批操作。",
+  "approval.autopilotPartial": "全局默认权限已保存，{count} 个会话未能确认切换。",
+  "approval.autopilotChanged": "权限或会话已更改，请重新检查后再试。",
   "approval.upgradeFull": "全开并继续",
   "approval.upgradeAuto": "自动判断并继续",
   "approval.upgradeDone": "已切换为「{mode}」并放行，后续将自动继续推进。",
@@ -1783,6 +1787,7 @@ export const zhCN = {
   "perm.memoryClearedToast": "已清除本工作区的权限记忆",
   "perm.appliedNow": "权限已立即生效：{label}",
   "perm.appliedAutoApproved": "已切到「{label}」，并立即放行 {count} 项待审批操作",
+  "perm.approvedBeforeSwitch": "已放行 {count} 项操作。Agent 将从下一轮起使用「{label}」。",
   "perm.appliedNextTurn": "已保存为「{label}」，当前轮次结束后自动生效",
   "model.label": "模型",
   "model.none": "无模型",

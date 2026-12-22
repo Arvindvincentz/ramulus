@@ -1200,6 +1200,11 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "approval.request": "Aprovação solicitada: {title}",
   "approval.native":
     "Estas opções vêm da própria solicitação de permissão do Agente; sua escolha é devolvida sem alterações.",
+  "approval.autopilotScope":
+    "Conceder acesso total a {count, plural, one {# agente existente} other {# agentes existentes}} em todos os projetos de {host} e aprovar imediatamente as solicitações pendentes qualificadas.",
+  "approval.autopilotPartial":
+    "Padrões do host salvos. Não foi possível confirmar a mudança em {count, plural, one {# conversa} other {# conversas}}.",
+  "approval.autopilotChanged": "As permissões ou conversas mudaram. Confira e tente novamente.",
   "approval.upgradeFull": "Acesso total e continuar",
   "approval.upgradeAuto": "Decidir automaticamente e continuar",
   "approval.upgradeDone": "Alternado para {mode} e aprovado — continuando automaticamente.",
@@ -1807,6 +1812,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "perm.appliedNow": "Permissões atualizadas agora: {label}",
   "perm.appliedAutoApproved":
     "Alterado para {label} e {count, plural, one {# solicitação pendente aprovada} other {# solicitações pendentes aprovadas}}",
+  "perm.approvedBeforeSwitch":
+    "{count, plural, one {# solicitação aprovada} other {# solicitações aprovadas}}. O agente usará “{label}” no próximo turno.",
   "perm.appliedNextTurn": "Salvo como {label}; entra em vigor após o turno atual",
   "model.label": "Modelo",
   "model.none": "Sem modelo",

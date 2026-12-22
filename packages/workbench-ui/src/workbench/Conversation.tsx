@@ -22,13 +22,12 @@ import type {
 } from "@ramulus/core";
 import {
   agentArchiveHasActiveWork,
+  automaticApprovalOption,
   computeHighlightRanges,
-  markFullAccessConfirmed,
   normalizeBuiltinSkillsPolicy,
   parseHistoryQuery,
   pendingFollowUps,
   permissionModeAvailable,
-  recordPermissionChoice,
   unscopeIdentifier,
 } from "@ramulus/core";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -38,7 +37,7 @@ import { runCommand, useConversation, useHostStore, useVisibleHostTree } from ".
 import { useT } from "../i18n.tsx";
 import { Icon, ProviderLogo } from "../icons.tsx";
 import { agentCopyItems } from "../model/entity-copy.ts";
-import { permissionHostKey, rememberHostPermission } from "../model/host-permission-settings.ts";
+import { notifyPermissionChange } from "../model/host-permission-settings.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useWindowForeground } from "../model/window-foreground.ts";
 import { useWorkspaceFiles, WorkspaceFileLookupContext, workspaceReferencePaths } from "../model/workspace-files.ts";
@@ -80,6 +79,7 @@ import {
   resolveSuiteChoices,
 } from "./draft-orch-model.ts";
 import { FollowUpQueue, type QueueOptimisticLaunch } from "./FollowUpQueue.tsx";
+import { canEnableFullAutopilot, enableFullAutopilot } from "./full-autopilot.tsx";
 import { HostChip, useWorkspaceHostSource } from "./HostChip.tsx";
 import { JumpToLatest } from "./JumpToLatest.tsx";
 import { agentKey, diffKey, goalKey, graphKey, wtDiffKey } from "./keys.ts";
@@ -3119,11 +3119,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   }, [allWorkspaces]);
 
   const agentPermMode = agent?.permissionMode ?? null;
+  const canUseAutopilot = useVisibleHostTree(() =>
+    Boolean(ws && !ws.archived && !agent?.scopeFence && canEnableFullAutopilot(api.host, ws.id)),
+  );
   const execSupportsFull = exec ? permissionModeAvailable(exec.capabilities, "full") : false;
   const execSupportsAuto = exec ? permissionModeAvailable(exec.capabilities, "auto") : false;
   const upgradeApprovalTarget: "full" | "auto" | null =
-    agentPermMode && canAnswer && agentPermMode !== "full"
-      ? execSupportsFull
+    agentPermMode && canAnswer && canRun && !agent?.archived && agentPermMode !== "full"
+      ? execSupportsFull && canUseAutopilot
         ? "full"
         : agentPermMode !== "auto" && execSupportsAuto
           ? "auto"
@@ -3133,58 +3136,40 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const upgradeAndApprovePermission = useCallback(
     (item: ItemOf<"permission_request">, mode: "full" | "auto") => {
       const cur = agentRef.current;
-      if (!canAnswer || !cur) return;
+      const allowOpt = automaticApprovalOption(item.options);
+      if (!canAnswer || !cur || !allowOpt) return;
       setBusyReq((s) => new Set(s).add(item.requestId));
       void (async () => {
         try {
-          const cfg = await runCommand(api.host, "agent.configure", {
-            agentId,
-            model: cur.model,
-            effort: cur.effort,
-            permissionMode: mode,
-            ...(cur.fast !== undefined ? { fast: cur.fast } : {}),
-          });
+          const cfg =
+            mode === "full"
+              ? await enableFullAutopilot(api, cur, item)
+              : await runCommand(api.host, "agent.configure", {
+                  agentId,
+                  model: cur.model,
+                  effort: cur.effort,
+                  permissionMode: mode,
+                });
+          if (!cfg) return;
           const cfgErr = cfg.error;
           if (cfgErr) {
             setReqErr((e) => ({ ...e, [item.requestId]: cfgErr }));
             return;
           }
-          const workspaceId = unscopeIdentifier(cur.workspaceId);
-          void rememberHostPermission(
-            api,
-            t,
-            permissionHostKey(api.host, { workspaceId: cur.workspaceId }),
-            (prefs) => {
-              const next = recordPermissionChoice(prefs, {
-                mode,
-                workspaceId,
-                origin: "conversation",
-              });
-              return mode === "full" && next.fullConfirm === "once" ? markFullAccessConfirmed(next, workspaceId) : next;
-            },
-          );
-          const autoApproved = Number(cfg.receipt?.result?.autoApprovedCount ?? 0);
-          if (autoApproved <= 0) {
-            const allowOpt =
-              item.options.find((o) => o.kind === "allow_always") ??
-              item.options.find((o) => o.kind === "allow_once") ??
-              item.options[0];
-            if (allowOpt) {
-              const ans = await answerRequest(
-                api,
-                {
-                  agentId,
-                  requestId: item.requestId,
-                  answer: { kind: "permission", optionId: allowOpt.id },
-                },
-                allowOpt.label,
-              );
-              const ansErr = ans.error;
-              if (ansErr) {
-                setReqErr((e) => ({ ...e, [item.requestId]: ansErr }));
-                return;
-              }
+          const outcome = configureOutcomeFromCommand(cfg);
+          // Only Auto needs an explicit one-off answer. Never retry a Full grant the Host did not confirm.
+          if (mode === "auto" && !outcome.autoApprovedCount) {
+            const ans = await answerRequest(
+              api,
+              { agentId, requestId: item.requestId, answer: { kind: "permission", optionId: allowOpt.id } },
+              allowOpt.label,
+            );
+            const error = ans.error;
+            if (error) {
+              setReqErr((e) => ({ ...e, [item.requestId]: error }));
+              return;
             }
+            outcome.autoApprovedCount = 1;
           }
           setReqErr((e) => {
             const n = { ...e };
@@ -3192,7 +3177,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             return n;
           });
           triggerHaptic(api.platform, api.ui, "success");
-          api.overlays.toast(t("approval.upgradeDone", { mode: t(`perm.${mode}`) }), { kind: "ok" });
+          notifyPermissionChange(api, t, mode, outcome);
         } finally {
           setBusyReq((s) => {
             const n = new Set(s);
@@ -3690,6 +3675,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     [controls],
   );
   const hasPendingApproval = pendingApprovalCount > 0;
+  const eligibleApprovalCount = useMemo(
+    () =>
+      controls.filter(
+        (it) => it.kind === "permission_request" && it.status === "pending" && automaticApprovalOption(it.options),
+      ).length,
+    [controls],
+  );
   const hasPendingNativeFork = Boolean(agent?.pendingNativeFork);
   const forkingTurnId = activeFork?.fromTurnId ?? null;
   const completedGoal =
@@ -5665,7 +5657,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           usage={agent.usage ?? null}
           historyPrompts={historyPrompts}
           questions={composerQuestions}
-          pendingApprovals={pendingApprovalCount}
+          pendingApprovals={eligibleApprovalCount}
           followUps={followUpsNode}
           plan={activePlan}
           onRetryOutbox={onRetryOutbox}

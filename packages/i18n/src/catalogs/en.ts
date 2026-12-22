@@ -1200,6 +1200,11 @@ export const en: Record<keyof typeof zhCN, string> = {
   "approval.request": "Approval requested: {title}",
   "approval.native":
     "These options come from the Agent’s own permission request; your choice is handed back unchanged.",
+  "approval.autopilotScope":
+    "Give full access to {count, plural, one {# existing Agent} other {# existing Agents}} across all projects on {host} and immediately approve eligible pending requests.",
+  "approval.autopilotPartial":
+    "Host defaults saved. Couldn’t confirm the switch for {count, plural, one {# chat} other {# chats}}.",
+  "approval.autopilotChanged": "Permissions or chats changed. Review them and try again.",
   "approval.upgradeFull": "Full access & continue",
   "approval.upgradeAuto": "Auto-decide & continue",
   "approval.upgradeDone": "Switched to {mode} and approved — continuing automatically.",
@@ -1804,6 +1809,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "perm.appliedNow": "Permissions updated now: {label}",
   "perm.appliedAutoApproved":
     "Switched to {label} and approved {count, plural, one {# pending request} other {# pending requests}}",
+  "perm.approvedBeforeSwitch":
+    "Approved {count, plural, one {# request} other {# requests}} now. The Agent switches to {label} next turn.",
   "perm.appliedNextTurn": "Saved as {label}; takes effect after the current turn",
   "model.label": "Model",
   "model.none": "No model",

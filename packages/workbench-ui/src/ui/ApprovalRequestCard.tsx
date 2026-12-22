@@ -25,6 +25,7 @@ export interface ApprovalActionOption {
   hint?: string | undefined;
   icon?: IconName | undefined;
   variant?: "primary" | "reject" | "default" | "ghost" | undefined;
+  scopeLabel?: string | undefined;
   busy?: boolean | undefined;
   disabled?: boolean | undefined;
   onClick: () => void;
@@ -262,7 +263,7 @@ export function ApprovalRequestCard({
             <button
               key={opt.id}
               type="button"
-              className={`btn ${compact ? "xs" : "sm"}${variantCls}`}
+              className={`btn ${compact ? "xs" : "sm"}${variantCls}${opt.scopeLabel ? " approval-mode" : ""}`}
               disabled={opt.disabled}
               aria-busy={opt.busy || undefined}
               data-tip={opt.hint}
@@ -270,6 +271,7 @@ export function ApprovalRequestCard({
             >
               {opt.busy ? <span className="spin" /> : opt.icon ? <Icon name={opt.icon} cls="xs" /> : null}
               <span>{opt.label}</span>
+              {opt.scopeLabel ? <span className="approval-mode-scope">{opt.scopeLabel}</span> : null}
             </button>
           );
         })}

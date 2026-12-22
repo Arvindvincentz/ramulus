@@ -1206,6 +1206,11 @@ export const es: Record<keyof typeof zhCN, string> = {
   "approval.request": "Aprobación solicitada: {title}",
   "approval.native":
     "Estas opciones proceden de la solicitud de permisos del propio agente; tu elección se devuelve sin cambios.",
+  "approval.autopilotScope":
+    "Dar acceso total a {count, plural, one {# agente existente} other {# agentes existentes}} en todos los proyectos de {host} y aprobar de inmediato las solicitudes pendientes que cumplan los requisitos.",
+  "approval.autopilotPartial":
+    "Valores del host guardados. No se pudo confirmar el cambio en {count, plural, one {# chat} other {# chats}}.",
+  "approval.autopilotChanged": "Los permisos o chats han cambiado. Revísalos e inténtalo de nuevo.",
   "approval.upgradeFull": "Acceso total y continuar",
   "approval.upgradeAuto": "Decisión automática y continuar",
   "approval.upgradeDone": "Se cambió a {mode} y se aprobó; continuando automáticamente.",
@@ -1814,6 +1819,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "perm.appliedNow": "Permisos actualizados ahora: {label}",
   "perm.appliedAutoApproved":
     "Se cambió a {label} y se {count, plural, one {aprobó # solicitud pendiente} other {aprobaron # solicitudes pendientes}}",
+  "perm.approvedBeforeSwitch":
+    "{count, plural, one {Se aprobó # solicitud} other {Se aprobaron # solicitudes}}. El agente usará «{label}» en el próximo turno.",
   "perm.appliedNextTurn": "Guardado como {label}; entra en vigor después del turno actual",
   "model.label": "Modelo",
   "model.none": "Sin modelo",

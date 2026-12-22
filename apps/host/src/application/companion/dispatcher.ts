@@ -25,6 +25,7 @@ import {
   type AgentEvent,
   type AgentSession,
   type AttachmentRef,
+  automaticApprovalOption,
   type CommandOf,
   type CompanionArtifact,
   type CompanionInstanceConfig,
@@ -2407,14 +2408,9 @@ export class CompanionDispatcher {
           flushCoalescedDelta();
           await closeTraceStream();
           const autoAllow = resolved.permissionMode === "full" || resolved.permissionMode === "auto";
-          if (autoAllow) {
-            const allowOpt =
-              ev.options.find((o) => o.kind === "allow_once") ??
-              ev.options.find((o) => o.kind === "allow_always") ??
-              ev.options[0];
-            if (allowOpt) {
-              await warm.session.answer(ev.requestId, { kind: "permission", optionId: allowOpt.id }).catch(() => {});
-            }
+          const allowOpt = autoAllow && automaticApprovalOption(ev.options);
+          if (allowOpt) {
+            await warm.session.answer(ev.requestId, { kind: "permission", optionId: allowOpt.id });
             appendTraceLine({
               type: "permission.auto_allowed",
               requestId: ev.requestId,

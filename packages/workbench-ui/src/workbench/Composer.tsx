@@ -45,6 +45,7 @@ import { FileIcon, Icon, type IconName } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
 import {
   confirmHostFullAccess,
+  notifyPermissionChange,
   permissionHostKey,
   rememberHostPermission,
   useHostPermissionPrefs,
@@ -2197,18 +2198,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             }),
           );
         }
-        if (opts?.notifyPerm) {
-          const label = t(`perm.${c.perm}`);
-          if (outcome.autoApprovedCount && outcome.autoApprovedCount > 0) {
-            api.overlays.toast(t("perm.appliedAutoApproved", { label, count: outcome.autoApprovedCount }), {
-              kind: "ok",
-            });
-          } else if (outcome.permissionEffect === "deferred_to_next_turn") {
-            api.overlays.toast(t("perm.appliedNextTurn", { label }), { kind: "info" });
-          } else {
-            api.overlays.toast(t("perm.appliedNow", { label }), { kind: "ok" });
-          }
-        }
+        if (opts?.notifyPerm) notifyPermissionChange(api, t, c.perm, outcome);
       }
       return outcome;
     } else {

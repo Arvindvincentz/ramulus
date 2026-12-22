@@ -1895,6 +1895,12 @@ rl.on("line", (line) => {
       },
     });
   } else if (!f.method && f.id === 302) {
+    send({
+      id: 303,
+      method: "mcpServer/elicitation/request",
+      params: { threadId: rootId, mode: "url", serverName: "login", message: "Sign in", url: "https://example.com" },
+    });
+  } else if (!f.method && f.id === 303) {
     send({ method: "turn/completed", params: { threadId: rootId, turn: { id: "turn-1", status: "completed", items: [] } } });
   }
 });
@@ -1914,6 +1920,9 @@ rl.on("line", (line) => {
     await EventLog.until(() => events.of("question.requested").length === 2);
     const second = events.of("question.requested")[1]!;
     await session.answer(second.requestId, { kind: "question", answers: { note: ["only optional"] } });
+    const login = await events.waitFor("permission.requested");
+    expect(login.options[0]).toMatchObject({ id: "accept", requiresUserInput: true });
+    await session.answer(login.requestId, { kind: "permission", optionId: "decline" });
     await events.waitFor("turn.done");
 
     const responses = readFileSync(logFile, "utf8")
@@ -1924,6 +1933,7 @@ rl.on("line", (line) => {
     expect(responses).toEqual([
       { id: 301, result: { action: "accept", content: {}, _meta: null } },
       { id: 302, result: { action: "decline", content: null, _meta: null } },
+      { id: 303, result: { action: "decline", content: null, _meta: null } },
     ]);
   });
 

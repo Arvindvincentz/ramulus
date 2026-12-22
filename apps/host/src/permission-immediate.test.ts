@@ -35,6 +35,7 @@ async function until(pred: () => boolean, timeoutMs = 2_000): Promise<void> {
 function makeControlledAdapter(config?: {
   modeSwitchResult?: (mode: PermissionMode) => boolean | "reject";
   autoApproveCheck?: (requestId: string, mode: PermissionMode) => boolean;
+  onAnswer?: (requestId: string) => Promise<void>;
   delayStart?: () => Promise<void>;
 }) {
   let seq = 0;
@@ -66,6 +67,7 @@ function makeControlledAdapter(config?: {
       async cancel() {},
       async answer(requestId, answer) {
         answers.push({ requestId, answer });
+        await config?.onAnswer?.(requestId);
       },
       async setPermissionMode(mode) {
         modeCalls.push(mode);
@@ -251,6 +253,11 @@ describe("Immediate permission mode switching (Host runtime + agent.configure)",
     const req1Item = host.repo.items(agentId).find((i) => i.kind === "permission_request" && i.requestId === "req-1");
     expect(req1Item?.kind === "permission_request" && req1Item.status).toBe("answered");
 
+    const changes: string[] = [];
+    const unsubscribe = host.repo.subscribe((ev) => {
+      if (ev.type === "item.upserted" && ev.item.kind === "permission_request") changes.push(ev.item.status);
+      if (ev.type === "agent.upserted" && ev.agent.attention === "approval") changes.push(ev.agent.state);
+    });
     // A residual approval arriving later in the SAME already-running turn also auto-approves immediately.
     ctl.emit({
       type: "permission.requested",
@@ -266,6 +273,9 @@ describe("Immediate permission mode switching (Host runtime + agent.configure)",
     await until(() => ctl.answers.length === 2);
     expect(ctl.answers[1]).toEqual({ requestId: "req-2", answer: { kind: "permission", optionId: "accept" } });
     expect(host.repo.agent(agentId)?.attention).toBeNull();
+
+    unsubscribe();
+    expect(changes).toEqual(["answered"]);
 
     // Downgrading back to `ask` mid-turn immediately stops auto-approval for subsequent requests.
     const downReceipt = await executeCommand(
@@ -295,6 +305,77 @@ describe("Immediate permission mode switching (Host runtime + agent.configure)",
     await until(() => host.repo.agent(agentId)?.attention === "approval");
     expect(ctl.answers).toHaveLength(2);
 
+    ctl.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => host.repo.agent(agentId)?.state === "idle");
+  });
+
+  it("keeps automatic replies private through slow delivery, cancellation and failure", async () => {
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const ctl = makeControlledAdapter({
+      modeSwitchResult: () => false,
+      autoApproveCheck: (id) => id !== "manual",
+      onAnswer: async (id) => {
+        if (id === "slow") await slow;
+        if (id === "failed") throw new Error("transport closed");
+      },
+    });
+    const host = setupHost(ctl.adapter);
+    await host.executors.refresh();
+    const agentId = seedAgent(host);
+    host.runtime.startTurn(agentId, { text: "run work", mentions: [] });
+    await until(() => ctl.sendCount() === 1);
+    const result = await host.runtime.applyPermissionMode(agentId, "full", () =>
+      host.repo.write(() => host.repo.saveAgent({ ...host.repo.agent(agentId)!, permissionMode: "full" })),
+    );
+    expect(result.effect).toBe("deferred_to_next_turn");
+    const request = {
+      type: "permission.requested",
+      toolCallId: null,
+      title: "Edit file",
+      detail: null,
+      options: [
+        { id: "always", label: "Always allow", kind: "allow_always" },
+        { id: "once", label: "Allow once", kind: "allow_once" },
+      ],
+    } as const;
+    const statuses: string[] = [];
+    host.repo.subscribe((ev) => {
+      if (ev.type === "item.upserted" && ev.item.kind === "permission_request") {
+        statuses.push(`${ev.item.requestId}/${ev.item.status}`);
+      }
+    });
+    ctl.emit({ ...request, requestId: "slow", options: [...request.options] });
+    await until(() => ctl.answers.length === 1);
+    expect(host.runtime.openRequestKind(agentId)).toBeNull();
+    expect(host.repo.openRequests(agentId)).toEqual([]);
+    expect(host.repo.agent(agentId)?.state).toBe("running");
+    ctl.emit({ type: "request.cancelled", requestId: "slow" });
+    ctl.emit({ ...request, requestId: "failed", options: [...request.options] });
+    await until(() => statuses.includes("failed/expired"));
+    release();
+    ctl.emit({ ...request, requestId: "manual", options: [...request.options] });
+    ctl.emit({ ...request, requestId: "persistent", options: [request.options[0]] });
+    ctl.emit({ ...request, requestId: "login", options: [{ ...request.options[1], requiresUserInput: true }] });
+    ctl.emit({ ...request, requestId: "deny", options: [{ id: "no", label: "Deny", kind: "reject_once" }] });
+    await until(() => host.repo.openRequests(agentId).length === 4);
+    expect(host.repo.agent(agentId)?.attention).toBe("approval");
+    expect(statuses).toEqual([
+      "slow/cancelled",
+      "failed/expired",
+      "manual/pending",
+      "persistent/pending",
+      "login/pending",
+      "deny/pending",
+    ]);
+    expect(ctl.answers).toEqual(
+      ["slow", "failed"].map((requestId) => ({
+        requestId,
+        answer: { kind: "permission", optionId: "once" },
+      })),
+    );
     ctl.emit({ type: "turn.done", status: "completed", message: null });
     await until(() => host.repo.agent(agentId)?.state === "idle");
   });

@@ -32,6 +32,8 @@ Library previews carry optional entry IDs and revisions. Native delivery status 
 
 `EXECUTOR_DISPLAY_ORDER` includes `kilo`, `factory-droid` and `minimax-code`. `AgentCapabilities.readOnlyEnforcement` describes the adapter's protection for read-only tasks. Treat missing values as unknown. `AuthSessionView.requiresLogin` can signal a separate native account requirement after a gateway is saved. Custom ACP definitions can opt into `isolateHome`. The optional `HostCredential.gatewayAuth` hint distinguishes anonymous catalogs from gateway or Agent keys without exposing values. Older records may omit these fields.
 
+An adapter can set `PermissionOption.requiresUserInput` on a native confirmation such as completing a sign-in. `automaticApprovalOption` selects only an `allow_once` option without that flag. Older options without the field remain readable.
+
 The optional `QuestionMode` on `question.requested` and conversation questions distinguishes blocking native requests (the default), `non_blocking` requests and `message` replies. The latter carry a Host-bound `replyTo` native reference. All three use the same human-only `agent.answer` command.
 
 `projectQuestionAnswer` builds the question history shared by the Host and Client. It masks secret values and preserves skipped fields. The Host validates answers before saving them. The Client can use the same projection after a successful command receipt.
