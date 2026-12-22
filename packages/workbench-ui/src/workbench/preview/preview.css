@@ -1692,7 +1692,7 @@
   position: relative;
   z-index: 3;
   --video-target: 44px;
-  margin: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right));
+  margin: max(10px, var(--sat-eff)) max(10px, var(--sar));
   transition: opacity var(--motion-surface) var(--ease-standard);
   background: var(--video-background);
 }
@@ -1726,8 +1726,7 @@
   --brand-accent: color-mix(in oklab, var(--focus) 45%, white);
   grid-area: 1 / 1;
   align-self: end;
-  padding: 0 max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
-    max(12px, env(safe-area-inset-left));
+  padding: 0 max(12px, var(--sar)) max(16px, var(--sab-eff)) max(12px, var(--sal));
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.82) 45%);
   isolation: isolate;
 }

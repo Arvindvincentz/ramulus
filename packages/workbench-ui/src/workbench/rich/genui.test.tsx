@@ -105,6 +105,20 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     expect(snapshot.tokens["--stage-card"]).toContain("var(--raised)");
   });
 
+  it("passes the shell's effective safe areas to fullscreen video controls", () => {
+    const style = document.documentElement.style;
+    const before = style.cssText;
+    const insets = { "--sat-eff": "28px", "--sar": "12px", "--sab-eff": "34px", "--sal": "16px" };
+    try {
+      for (const [key, value] of Object.entries(insets)) style.setProperty(key, value);
+      expect(readRamulusVisualSnapshot().tokens).toMatchObject(insets);
+      style.setProperty("--sab-eff", "20px");
+      expect(readRamulusVisualSnapshot().tokens["--sab-eff"]).toBe("20px");
+    } finally {
+      style.cssText = before;
+    }
+  });
+
   it("resizes inline video when the shell height changes without changing the layout tier", async () => {
     const root = document.documentElement;
     const notify = vi.fn();
