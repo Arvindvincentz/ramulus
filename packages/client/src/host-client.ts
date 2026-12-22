@@ -1002,6 +1002,13 @@ export type GitHubAvatarFetchResult =
   | { status: "not_found" }
   | { status: "error"; retryAfterMs?: number | undefined };
 
+export interface OriginalDownload {
+  size: number;
+  body: ReadableStream<Uint8Array>;
+  /** Alternative to consuming body. Reads up to 1 MiB from the same revision. */
+  readChunk?(offset: number, signal: AbortSignal): Promise<Uint8Array>;
+}
+
 export interface FilePlayback extends MediaPlaybackInfo {
   readPart(index: number, signal: AbortSignal): Promise<ArrayBuffer>;
 }
@@ -1658,11 +1665,7 @@ export interface HostClient {
     filename: string,
     options?: GenuiReadOptions,
   ): Promise<ResolvedMediaStream | null>;
-  openGenuiAssetDownload?(
-    genuiId: string,
-    assetKey: string,
-    options?: GenuiReadOptions,
-  ): Promise<{ size: number; body: ReadableStream<Uint8Array> }>;
+  openGenuiAssetDownload?(genuiId: string, assetKey: string, options?: GenuiReadOptions): Promise<OriginalDownload>;
   openGenuiAssetPlayback?(
     genuiId: string,
     assetKey: string,
@@ -1721,11 +1724,7 @@ export interface HostClient {
     opts?: { allowLarge?: boolean; download?: boolean },
   ): Promise<Blob>;
   /** Authenticated, bounded reads for original files when a direct download ticket is unavailable. */
-  openFileDownload?(
-    workspaceId: string,
-    path: string,
-    signal?: AbortSignal,
-  ): Promise<{ size: number; body: ReadableStream<Uint8Array> }>;
+  openFileDownload?(workspaceId: string, path: string, signal?: AbortSignal): Promise<OriginalDownload>;
   openFilePlayback?(
     workspaceId: string,
     path: string,
@@ -2940,34 +2939,41 @@ export function createHostClient(options: HostClientOptions): HostClient {
       throw new HostRequestError(400, "invalid_preview", "Invalid file download metadata");
     }
     const size = Number(length);
+    const read = async (offset: number, limit: number, partSignal: AbortSignal) => {
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size)
+        throw new RangeError("Invalid download offset");
+      const readSignal = signal ? AbortSignal.any([signal, partSignal]) : partSignal;
+      const end = Math.min(offset + limit, size) - 1;
+      const res = await request(url, {
+        signal: readSignal,
+        timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
+        headers: { range: `bytes=${offset}-${end}` },
+      });
+      const count = end - offset + 1;
+      if (
+        res.status !== 206 ||
+        res.headers.get("etag") !== etag ||
+        res.headers.get("content-type") !== mime ||
+        res.headers.get("content-length") !== String(count) ||
+        res.headers.get("content-range") !== `bytes ${offset}-${end}/${size}`
+      ) {
+        await res.body?.cancel().catch(() => {});
+        throw new HostRequestError(409, "file_changed", "Invalid range or file changed during download");
+      }
+      const data = await measureBody(res, res.arrayBuffer());
+      if (data.byteLength !== count) throw new HostRequestError(502, "invalid_preview", "Incomplete download");
+
+      return new Uint8Array(data);
+    };
     const abort = new AbortController();
-    const readSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     let offset = 0;
     const body = new ReadableStream<Uint8Array>(
       {
         async pull(controller) {
           if (offset === size) return controller.close();
-          const end = Math.min(offset + 4 * 1024 * 1024, size) - 1;
-          const res = await request(url, {
-            signal: readSignal,
-            timeoutMs: BINARY_TRANSFER_TIMEOUT_MS,
-            headers: { range: `bytes=${offset}-${end}` },
-          });
-          const count = end - offset + 1;
-          if (
-            res.status !== 206 ||
-            res.headers.get("etag") !== etag ||
-            res.headers.get("content-type") !== mime ||
-            res.headers.get("content-length") !== String(count) ||
-            res.headers.get("content-range") !== `bytes ${offset}-${end}/${size}`
-          ) {
-            await res.body?.cancel().catch(() => {});
-            throw new HostRequestError(409, "file_changed", "Invalid range or file changed during download");
-          }
-          const data = await measureBody(res, res.arrayBuffer());
-          if (data.byteLength !== count) throw new HostRequestError(502, "invalid_preview", "Incomplete download");
-          offset += count;
-          controller.enqueue(new Uint8Array(data));
+          const bytes = await read(offset, 4 * 1024 * 1024, abort.signal);
+          offset += bytes.byteLength;
+          controller.enqueue(bytes);
           if (offset === size) controller.close();
         },
         cancel() {
@@ -2976,7 +2982,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       },
       { highWaterMark: 0 },
     );
-    return { size, body };
+    return { size, body, readChunk: (start: number, partSignal: AbortSignal) => read(start, 1024 * 1024, partSignal) };
   }
 
   function genuiReadUrl(route: string, opts?: GenuiReadOptions) {

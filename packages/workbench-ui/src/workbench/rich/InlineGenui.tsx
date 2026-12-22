@@ -62,6 +62,7 @@ import {
   type SaveMediaFileOptions,
   saveMediaFile,
 } from "./media-actions.ts";
+import { MediaTransfer } from "./media-transfer.ts";
 import { useSandboxedFrameSrc } from "./use-sandbox-frame.ts";
 import { resolveFileTarget, type WorkspacePathCandidate } from "./workspace-href.ts";
 
@@ -98,8 +99,6 @@ const MAX_LIGHTBOX_GALLERY_ITEMS = 24;
 const MAX_LIGHTBOX_GALLERY_CHARS = 24_000_000;
 const MAX_GENUI_RPC_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_GENUI_RPC_IMAGES_PER_FRAME = 32;
-// Prefer the bounded, seekable Host player for large recordings. Smaller originals retain their native resolution.
-const GENUI_STREAM_THRESHOLD = 25 * 1024 * 1024;
 const MAX_GENUI_RPC_MEDIA_PER_FRAME = 8;
 const MAX_GENUI_RPC_TEXT_BYTES = 64 * 1024;
 const MAX_GENUI_RPC_TEXT_LINES = 400;
@@ -782,7 +781,7 @@ export const InlineGenui = memo(function InlineGenui({
   );
 
   const downloadMedia = useCallback(
-    async (path: string, title: string, saveAs: boolean) => {
+    async (path: string, title: string, saveAs: boolean, transfer: MediaTransfer) => {
       if (!api) return false;
       let source: SaveMediaFileOptions | null = null;
       const key = parseGenuiAssetKey(path);
@@ -805,8 +804,8 @@ export const InlineGenui = memo(function InlineGenui({
         if (file) source = workspaceFileSource(api, file.targetWsId, file.targetPath);
       }
       if (!source) return false;
-      const result = await saveMediaFile({ ...source, mode: saveAs ? "save-as" : "downloads" });
-      return result.saved || Boolean(result.canceled);
+      const result = await saveMediaFile({ ...source, transfer, mode: saveAs ? "save-as" : "downloads" });
+      return result.canceled ? "cancelled" : result.saved;
     },
     [api, archivedMediaSource, resolveMediaFile, doc?.title, t],
   );
@@ -868,27 +867,19 @@ export const InlineGenui = memo(function InlineGenui({
         const client = api?.host.client;
         if (!client?.readFilePreview) throw new Error("Host media preview unavailable");
         const isRelayRoute = isResourceRelayRoute(targetWsId);
-        const segmented =
-          opts.segmented && inferred?.kind === "video" && client.openFilePlayback && playbackSource("video");
-        let size: number | undefined;
-        // A confirmed relay retry can go straight to largeOnly playback. Direct
-        // routes still probe for the higher native-resolution cutoff.
-        if (isRelayRoute ? !allowLarge : segmented) {
-          // A HEAD above the original Blob preview limit can return 413 even when streaming is available.
-          size = await client.probeFilePreview?.(targetWsId, targetPath, opts.signal).then(
+        // The playback endpoint already filters small originals before probing.
+        // Only preflight Relay, where we must obtain consent before a large read.
+        if (isRelayRoute && !allowLarge) {
+          const size = await client.probeFilePreview?.(targetWsId, targetPath, opts.signal).then(
             (info) => info?.size,
             (err: unknown) => (err instanceof HostRequestError && err.status === 413 ? Infinity : undefined),
           );
           opts.signal.throwIfAborted();
-          if (isRelayRoute && !allowLarge && size !== undefined && size > RELAY_FREE_AUTO_PREVIEW_MAX_BYTES) {
+          if (size !== undefined && size > RELAY_FREE_AUTO_PREVIEW_MAX_BYTES) {
             throw new HostRequestError(413, "relay_large_media", "Large media requires confirmation over Relay");
           }
         }
-        if (
-          segmented &&
-          client.openFilePlayback &&
-          (size === undefined || size > (isRelayRoute ? RELAY_FREE_AUTO_PREVIEW_MAX_BYTES : GENUI_STREAM_THRESHOLD))
-        ) {
+        if (opts.segmented && inferred?.kind === "video" && client.openFilePlayback && playbackSource("video")) {
           const playback = await client
             .openFilePlayback(targetWsId, targetPath, {
               signal: opts.signal,
@@ -1406,6 +1397,14 @@ export const InlineGenui = memo(function InlineGenui({
       downloadImage: t("media.lightbox.download"),
       downloadMedia: t("preview.download"),
       downloading: t("browser.downloading"),
+      saving: t("file.saving"),
+      resumeDownload: t("updater.resumeDownload"),
+      paused: t("state.paused"),
+      cancel: t("common.cancel"),
+      retrying: t("live.retrying"),
+      interrupted: t("state.interrupted"),
+      transferFailed: t("media.downloadFailed"),
+      exitFullscreen: t("preview.exitFullscreen"),
       sideBySide: t("genui.kit.sideBySide"),
       zoom: t("genui.kit.zoom"),
       dragCompare: t("genui.kit.dragCompare"),
@@ -2327,7 +2326,7 @@ export const InlineGenui = memo(function InlineGenui({
       { source: Window; playback: FilePlayback; pending: Map<string, AbortController> }
     >();
     const mediaRequests = new WeakMap<Window, Set<string>>();
-    const downloads = new Set<string>();
+    const downloads = new Map<string, MediaTransfer>();
     const onMessage = (ev: MessageEvent) => {
       const fromInline = Boolean(iframeRef.current && ev.source === iframeRef.current.contentWindow);
       const fromStream = Boolean(streamIframeRef.current && ev.source === streamIframeRef.current.contentWindow);
@@ -2536,14 +2535,19 @@ export const InlineGenui = memo(function InlineGenui({
             .readPart(index, ac.signal)
             .then(
               (buffer) => reply({ ok: true, buffer }, [buffer]),
-              () => reply({ ok: false, error: "Media part unavailable" }),
+              (error: unknown) =>
+                reply({
+                  ok: false,
+                  error: "Media part unavailable",
+                  status: error instanceof HostRequestError ? error.status : undefined,
+                }),
             )
             .finally(() => {
               if (reader.pending.get(partKey) === ac) reader.pending.delete(partKey);
             });
           return;
         }
-        if (data.method === "downloadMedia") {
+        if (data.method === "downloadMedia" || data.method === "controlDownload") {
           const path = typeof data.payload?.path === "string" ? data.payload.path.trim() : "";
           const embedded = /^data:(?:video|audio)\//i.test(path);
           const key = embedded ? expectedNonce : `${expectedNonce}:${path}`;
@@ -2551,19 +2555,39 @@ export const InlineGenui = memo(function InlineGenui({
           if (
             streamingRef.current ||
             navigator.userActivation?.isActive === false ||
-            downloads.has(key) ||
+            !path ||
             !sourceWin ||
             (!embedded && !mediaRequests.get(sourceWin)?.has(path))
           ) {
             reply({ ok: false });
             return;
           }
-          downloads.add(key);
+          const active = downloads.get(key);
+          if (data.method === "controlDownload") {
+            if (!active) return reply({ ok: false });
+            switch (data.payload?.action) {
+              case "pause":
+                active.pause();
+                break;
+              case "resume":
+                active.resume();
+                break;
+              case "cancel":
+                active.cancel();
+                break;
+              default:
+                return reply({ ok: false });
+            }
+            return reply({ ok: true });
+          }
+          if (active) return reply({ ok: false });
+          const transfer = new MediaTransfer((progress) => reply({ progress }));
+          downloads.set(key, transfer);
           const title = typeof data.payload?.title === "string" ? data.payload.title.slice(0, 120) : "";
           void b
-            .downloadMedia(path, title, data.payload?.saveAs === true)
+            .downloadMedia(path, title, data.payload?.saveAs === true, transfer)
             .then(
-              (ok) => reply({ ok }),
+              (ok) => reply({ ok: Boolean(ok), cancelled: ok === "cancelled" }),
               () => reply({ ok: false }),
             )
             .finally(() => downloads.delete(key));
@@ -2684,6 +2708,7 @@ export const InlineGenui = memo(function InlineGenui({
     window.addEventListener("message", onMessage);
     return () => {
       lifetime.abort();
+      for (const transfer of downloads.values()) transfer.cancel();
       for (const reader of readers.values()) {
         for (const pending of reader.pending.values()) pending.abort();
       }

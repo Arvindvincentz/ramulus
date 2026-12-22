@@ -543,6 +543,45 @@ describe("getToken caching, 401 refresh retry, and workspaceTree ETag", () => {
     expect(client.observedRttMs?.()).toBeGreaterThanOrEqual(0);
   });
 
+  it("resumes bounded chunks at the requested byte of the original revision", async () => {
+    const chunk = 1024 * 1024;
+    const size = chunk + 3;
+    const meta = { "content-type": "application/octet-stream", "content-length": String(size), etag: "v1" };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { headers: meta }))
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array(chunk), {
+          status: 206,
+          headers: { ...meta, "content-length": String(chunk), "content-range": `bytes 0-${chunk - 1}/${size}` },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([1, 2, 3]), {
+          status: 206,
+          headers: { ...meta, "content-length": "3", "content-range": `bytes ${chunk}-${size - 1}/${size}` },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Uint8Array([4, 5, 6]), {
+          status: 206,
+          headers: {
+            ...meta,
+            etag: "v2",
+            "content-length": "3",
+            "content-range": `bytes ${chunk}-${size - 1}/${size}`,
+          },
+        }),
+      );
+    const download = await clientFor(fetch).openFileDownload!("ws", "demo.mp4");
+    const signal = new AbortController().signal;
+    await expect(download.readChunk!(-1, signal)).rejects.toThrow(RangeError);
+    expect((await download.readChunk!(0, signal)).byteLength).toBe(chunk);
+    expect(await download.readChunk!(chunk, signal)).toEqual(new Uint8Array([1, 2, 3]));
+    expect(new Headers(fetch.mock.calls[2]?.[1]?.headers).get("range")).toBe(`bytes=${chunk}-${size - 1}`);
+    await expect(download.readChunk!(chunk, signal)).rejects.toMatchObject({ code: "file_changed" });
+  });
+
   it("pulls large downloads one bounded range at a time and refuses to combine file versions", async () => {
     const block = 4 * 1024 * 1024;
     const size = block * 250;

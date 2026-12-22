@@ -6,6 +6,7 @@
 //   PiP, fullscreen, full keyboard shortcuts, tab-hidden auto-pause & codec error fallback.
 // - Audio: Ramulus acoustic card with subtle waveform bars, buffered pill scrubber,
 //   seek ±10s, volume, speed, loop, tab-hidden auto-pause & download.
+
 import type { FilePlayback } from "@ramulus/client";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -42,6 +43,7 @@ import {
   saveMediaFile,
 } from "../rich/media-actions.ts";
 import { mediaUrlPool } from "../rich/media-pool.ts";
+import type { MediaTransfer } from "../rich/media-transfer.ts";
 import { getPreparedImageBlobSync, isSvgBlob, prepareImageBlobForImg } from "../rich/svg-utils.ts";
 import { PreviewStatus, type PreviewZoom, stepZoom, VideoLoadingStatus } from "./Controls.tsx";
 import { PreviewHeaderControls, usePreviewHeaderMenu, usePreviewHeaderState } from "./header-slot.tsx";
@@ -53,6 +55,8 @@ import {
   diagnoseMediaFailure,
 } from "./media-tracks.ts";
 import { usePreviewKeyboard } from "./use-preview-keyboard.ts";
+import { VideoDownload } from "./VideoDownload.tsx";
+import { bindVideoGestures } from "./video-gestures.ts";
 
 // Retain a paused decoder through brief tab switches. A long-hidden tab keeps
 // the seek position and user controls, without a live stream or decode buffer.
@@ -162,7 +166,7 @@ interface BufferedRange {
 
 function formatMediaTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
-  const total = Math.floor(seconds);
+  const total = Math.floor(seconds + 0.00001);
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
@@ -268,7 +272,7 @@ function MediaScrubber({
         if (pointer.current === e.pointerId) {
           setScrubTime(pt.time);
           setHoverPos(pt);
-          onSeek(pt.time);
+          if (variant === "audio") onSeek(pt.time);
         } else if (e.pointerType !== "touch") {
           setHoverPos(pt);
         }
@@ -292,7 +296,7 @@ function MediaScrubber({
         setScrubTime(start.time);
         setHoverPos(start);
         onScrubStateChange?.(true);
-        onSeek(start.time);
+        if (variant === "audio") onSeek(start.time);
       }}
       onPointerUp={(e) => {
         if (pointer.current !== e.pointerId) return;
@@ -328,7 +332,7 @@ function MediaScrubber({
         <span className="preview-scrub-thumb" style={{ left: `var(--playing-position, ${progressPct}%)` }} />
       </div>
       {hoverPos ? (
-        <span className="preview-scrub-tip num" style={{ left: `${Math.max(4, Math.min(96, hoverPos.pct))}%` }}>
+        <span className="preview-scrub-tip num" style={{ left: `clamp(36px, ${hoverPos.pct}%, 100% - 36px)` }}>
           {formatMediaTime(hoverPos.time)}
         </span>
       ) : null}
@@ -345,6 +349,7 @@ export default function MediaPreview({
   streamSize,
   playback,
   recoverPlayback,
+  transfer,
   onDownload,
   mime,
   kind,
@@ -378,6 +383,7 @@ export default function MediaPreview({
   streamSize?: number | null | undefined;
   playback?: FilePlayback | undefined;
   recoverPlayback?: ((signal: AbortSignal) => Promise<boolean>) | undefined;
+  transfer?: MediaTransfer | undefined;
   onDownload?: ((mode: SaveClientFileMode) => void) | undefined;
   mime?: string | null | undefined;
   kind: "image" | "audio" | "video";
@@ -795,6 +801,14 @@ export default function MediaPreview({
     const video = mediaRef.current;
     const rail = videoShellRef.current?.querySelector<HTMLElement>(".preview-scrub-rail");
     if (mediaSource && !error && video instanceof HTMLVideoElement && rail) return followVideoProgress(video, rail);
+  }, [mediaSource, error]);
+
+  useEffect(() => {
+    const video = mediaRef.current;
+    const stage = videoShellRef.current;
+    const hud = stage?.querySelector<HTMLElement>(".preview-video-hud");
+    if (mediaSource && !error && video instanceof HTMLVideoElement && stage && hud)
+      return bindVideoGestures(stage, video, hud, () => setVideoPanel(null));
   }, [mediaSource, error]);
 
   // Sync fullscreen & Picture-in-Picture status when changed via Esc or OS chrome.
@@ -1565,8 +1579,8 @@ export default function MediaPreview({
               playsInline
               preload="metadata"
               onClick={() => {
-                setVideoPanel(null);
-                togglePlay(true);
+                if (videoPanel) setVideoPanel(null);
+                else togglePlay(true);
               }}
               onDoubleClick={() => void toggleFullscreen()}
               onLoadedMetadata={(e) => {
@@ -1612,6 +1626,9 @@ export default function MediaPreview({
               onPlaying={(e) => handleMediaReady(e.currentTarget)}
             />
 
+            {transfer && onDownload ? (
+              <VideoDownload transfer={transfer} fullscreen={isFullscreen} save={onDownload} />
+            ) : null}
             {pending ? (
               <VideoLoadingStatus />
             ) : buffering ? (
