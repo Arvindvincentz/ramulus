@@ -541,6 +541,7 @@ export function PairHostFlow({
   const shortCodeId = useId();
   const aliasId = useId();
   const formRef = useRef<HTMLFormElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const shortCodeInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -604,6 +605,20 @@ export function PairHostFlow({
     const scroller = formRef.current?.closest<HTMLElement>(".dlg-b, .ob-scroll");
     if (scroller) scroller.scrollTop = 0;
   }, [visualStepKey]);
+
+  useLayoutEffect(() => {
+    if (!error || env.runtime !== "capacitor-android") return;
+    const notice = errorRef.current;
+    const scroller = notice?.closest<HTMLElement>(".dlg-b, .ob-scroll");
+    if (!notice || !scroller) return;
+    // A sticky footer can hide an alert that is already inside the scrollport.
+    const footer = formRef.current?.querySelector(":scope > .wiz-f");
+    const bounds = scroller.getBoundingClientRect();
+    const bottom = Math.min(bounds.bottom, footer?.getBoundingClientRect().top ?? bounds.bottom);
+    const rect = notice.getBoundingClientRect();
+    const offset = Math.min(rect.bottom - bottom, rect.top - bounds.top);
+    if (offset > 0) scroller.scrollTop += offset;
+  }, [error, env.runtime]);
 
   const stopCamera = useCallback(() => {
     if (camTimerRef.current !== null) {
@@ -1176,7 +1191,7 @@ export function PairHostFlow({
             <span>{t("host.registrationPending", { name: pending.name })}</span>
           </div>
           {error ? (
-            <div className="notice err" role="alert">
+            <div ref={errorRef} className="notice err" role="alert">
               <Icon name="info" cls="sm" />
               <span>{error}</span>
             </div>
@@ -1964,7 +1979,7 @@ export function PairHostFlow({
       )}
 
       {error ? (
-        <div className="notice err" role="alert">
+        <div ref={errorRef} className="notice err" role="alert">
           <Icon name="info" cls="sm" />
           <span>{error}</span>
         </div>

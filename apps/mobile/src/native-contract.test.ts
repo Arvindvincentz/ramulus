@@ -145,6 +145,20 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
     expect(capacitorConfig.plugins?.SplashScreen?.launchShowDuration).toBeGreaterThan(0);
   });
 
+  it("registers Android 17 LAN permission in every build without changing the secure WebView origin", () => {
+    const plugin = readFileSync(resolve(androidRoot, "java/dev/ramulus/mobile/RamulusLocalNetworkPlugin.java"), "utf8");
+    expect(manifestXml).toContain('android:name="android.permission.ACCESS_LOCAL_NETWORK"');
+    expect(mainActivityJava).toContain("registerPlugin(RamulusLocalNetworkPlugin.class)");
+    expect(proguardRules).toContain("dev.ramulus.mobile.RamulusLocalNetworkPlugin");
+    expect(plugin).toContain("Manifest.permission.ACCESS_LOCAL_NETWORK");
+    expect(plugin).toContain("Build.VERSION.SDK_INT >= 37");
+    expect(plugin).toContain('requestPermissionForAlias("lan", call, "accessResult")');
+    expect(plugin).toContain("@PermissionCallback");
+    expect(capacitorConfig.server?.androidScheme).toBe("https");
+    expect(capacitorConfig.android?.allowMixedContent).toBe(true);
+    expect(capacitorConfig.plugins?.CapacitorHttp?.enabled).not.toBe(true);
+  });
+
   it("enforces Android Manifest permissions, adjustNothing IME mode, and Light/Dark splash & windowBackground SSOT", () => {
     // Capacitor BridgeWebChromeClient requires BOTH RECORD_AUDIO and MODIFY_AUDIO_SETTINGS for WebView mic capture.
     expect(manifestXml).toContain("android.permission.RECORD_AUDIO");

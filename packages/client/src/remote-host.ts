@@ -12,6 +12,7 @@ import {
   HostRoute,
   hostProofPayload,
   InvitePreview,
+  isLoopbackHostname,
   isPrivateOrLocalHostname,
   isTailscaleIpv4Hostname,
   normalizeShortInviteCode,
@@ -630,6 +631,44 @@ export const defaultRouteFetch: RouteFetch = (route, hostId) => {
   return async (input, init) => (await getRelayTransport(route, hostId))(input, init);
 };
 
+/** Native shell permission checks run before the proof/claim deadline, independently of other routes. */
+export interface LocalNetworkAccess {
+  ensureAccess(interactive: boolean): Promise<void>;
+  allowLanWebSocket: boolean;
+}
+
+const localAccess = new WeakMap<RouteFetch, { transport: RouteFetch; access: LocalNetworkAccess }>();
+
+export function withLocalNetworkAccess(transport: RouteFetch, access: LocalNetworkAccess): RouteFetch {
+  const scoped = Object.assign((route: HostRoute, hostId: string) => transport(route, hostId), transport);
+  localAccess.set(scoped, { transport, access });
+  return scoped;
+}
+
+// Cancelling one probe must leave the system prompt available to other callers.
+function waitForLocalAccess(access: LocalNetworkAccess, interactive: boolean, signal?: AbortSignal | null) {
+  signal?.throwIfAborted();
+  if (!signal) return access.ensureAccess(interactive);
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    access
+      .ensureAccess(interactive)
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+function needsLocalNetwork(origin: string): boolean {
+  const { hostname } = new URL(origin);
+  return (
+    isPrivateOrLocalHostname(hostname) &&
+    !isLoopbackHostname(hostname) &&
+    !/^127\.\d+\.\d+\.\d+$/.test(hostname) &&
+    !isTailscaleIpv4Hostname(hostname)
+  );
+}
+
 const verifiedKeyCache = new Map<string, Promise<CryptoKey>>();
 const MAX_VERIFIED_KEYS = 64;
 
@@ -692,8 +731,18 @@ async function prove(
   binding: BoundIdentity,
   fetchRoute: RouteFetch,
   signal?: AbortSignal | null,
-  options?: { headers?: Record<string, string>; timeoutMs?: number; initial?: InitialRead | undefined },
+  options?: {
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    initial?: InitialRead | undefined;
+    interactive?: boolean;
+  },
 ) {
+  const access = localAccess.get(fetchRoute)?.access;
+  if (access && route.kind === "lan" && needsLocalNetwork(route.origin)) {
+    await waitForLocalAccess(access, options?.interactive ?? true, signal);
+    signal?.throwIfAborted();
+  }
   const nonce = secret();
   const initial = options?.initial;
   const limit = options?.timeoutMs ?? routeTimeoutMs(route);
@@ -868,6 +917,15 @@ function writeRememberedRelayRttHint(hostId: string, netType: string, key: strin
   }
 }
 
+function isLocalNetworkDenial(error: unknown): error is HostRequestError {
+  return error instanceof HostRequestError && error.code === "local_network_denied";
+}
+
+function exhaustedRoutes(cause: unknown): Error {
+  if (isLocalNetworkDenial(cause)) return cause;
+  return new Error("Unable to reach any authorized route for this Host", { cause });
+}
+
 /**
  * Staggered Happy Eyeballs route selection:
  * launches candidates with network-specific head starts,
@@ -901,7 +959,7 @@ async function selectRoute<T>(
       return { route: only, result };
     } catch (error) {
       if (!routeUnavailable(error)) throw error;
-      throw new Error("Unable to reach any authorized route for this Host", { cause: error });
+      throw exhaustedRoutes(error);
     } finally {
       signal?.removeEventListener("abort", onParentAbort);
     }
@@ -1057,13 +1115,14 @@ async function selectRoute<T>(
               finishReject(error);
               return;
             }
-            lastCause = error;
+            // A later transport timeout must not hide the permission recovery action.
+            if (!isLocalNetworkDenial(lastCause)) lastCause = error;
             if (best) {
               maybeSettleBest();
               return;
             }
             if (states.every((st) => st === "failed")) {
-              finishReject(new Error("Unable to reach any authorized route for this Host", { cause: lastCause }));
+              finishReject(exhaustedRoutes(lastCause));
               return;
             }
             maybeLaunchNextEarly();
@@ -1174,6 +1233,7 @@ export async function claimHostInvitationByShortCode(
   shortCode: string,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
+  access?: LocalNetworkAccess,
 ): Promise<{ invitation: HostInvitation; matchedOrigin: string }> {
   const normalized = normalizeShortInviteCode(shortCode);
   if (!normalized) {
@@ -1187,6 +1247,8 @@ export async function claimHostInvitationByShortCode(
       "Enter a valid Host address (IP, Tailscale name, or HTTPS URL)",
     );
   }
+  const local = access && origins.some(needsLocalNetwork);
+  if (local) await waitForLocalAccess(access, true, signal);
   let lastError: unknown = null;
   for (const origin of origins) {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
@@ -1221,7 +1283,7 @@ export async function claimHostInvitationByShortCode(
     }
   }
   const pageIsHttps = typeof globalThis.location?.protocol === "string" && globalThis.location.protocol === "https:";
-  if (pageIsHttps && origins.every((o) => o.startsWith("http://"))) {
+  if (!local && pageIsHttps && origins.every((o) => o.startsWith("http://"))) {
     throw new HostRequestError(
       503,
       "mixed_content_blocked",
@@ -1242,7 +1304,13 @@ export async function inspectHostByShortCode(
   fetchRoute: RouteFetch,
   signal?: AbortSignal,
 ): Promise<InspectedInvitation> {
-  const { invitation, matchedOrigin } = await claimHostInvitationByShortCode(addressInput, shortCode, fetch, signal);
+  const { invitation, matchedOrigin } = await claimHostInvitationByShortCode(
+    addressInput,
+    shortCode,
+    fetch,
+    signal,
+    localAccess.get(fetchRoute)?.access,
+  );
   const hasMatched = invitation.routes.some((r) => r.kind !== "relay" && r.origin === matchedOrigin);
   let effectiveInvitation = invitation;
   if (!hasMatched) {
@@ -1679,9 +1747,12 @@ function fetchWithDirectHedge(
 
 export function createRemoteHostConnection(
   binding: RemoteHostBinding,
-  fetchRoute: RouteFetch,
+  scopedFetch: RouteFetch,
   onTailscaleRoute?: (origin: string | null) => void,
 ) {
+  // Relay capabilities depend on the original transport identity.
+  const local = localAccess.get(scopedFetch);
+  const fetchRoute = local?.transport ?? scopedFetch;
   // Keep the transport's candidate list independent of the directory's persisted binding.
   binding = { ...binding };
   let routeRevision = 0;
@@ -2590,7 +2661,7 @@ export function createRemoteHostConnection(
     route: HostRoute,
     signal: AbortSignal,
     current?: ActiveRoute,
-    opts?: { skipAuth?: boolean; initial?: (() => InitialRead | undefined) | undefined },
+    opts?: { skipAuth?: boolean; initial?: (() => InitialRead | undefined) | undefined; interactive?: boolean },
   ): Promise<HostProof> {
     const record = (row: Omit<RouteObservation, "kind" | "checkedAt">) => {
       if (signal.aborted || !binding.routes.some((r) => routeKey(r) === routeKey(route))) return;
@@ -2624,7 +2695,7 @@ export function createRemoteHostConnection(
       // without device headers before sending this device's credential for the first time.
       if (route.kind === "tailscale" && route.origin === syncedOrigin && !verifiedOrigins.has(route)) {
         try {
-          const result = await prove(route, binding, fetchRoute, signal, { timeoutMs });
+          const result = await prove(route, binding, scopedFetch, signal, { timeoutMs });
           signal.throwIfAborted();
           if (active) assertMatchingInstance(active, result.proof);
         } catch (error) {
@@ -2655,9 +2726,10 @@ export function createRemoteHostConnection(
         initial = opts.initial();
       }
       const run = (limit: number, read?: InitialRead) =>
-        prove(route, binding, fetchRoute, signal, {
+        prove(route, binding, scopedFetch, signal, {
           ...(skipAuth ? {} : { headers: deviceHeaders(binding) }),
           timeoutMs: limit,
+          interactive: opts?.interactive ?? false,
           initial: read,
         });
       const { proof, rttMs } = await run(budget, initial).catch((error) => {
@@ -3534,6 +3606,10 @@ export function createRemoteHostConnection(
     isRelayMetered,
     supportsTerminalDuplex: () => Boolean(active?.relayCapabilities?.terminalDuplex),
     getDirectBaseUrl: activeDirectOrigin,
+    ...(local?.access.allowLanWebSocket && {
+      getLanSocketOrigin: () =>
+        active?.route.kind === "lan" && needsLocalNetwork(active.route.origin) ? active.route.origin : null,
+    }),
     getLinkQuality: currentLinkQuality,
     getLowBandwidthMode: () => lowBandwidthMode,
     onRouteChange(restart, lifetime) {
@@ -3788,7 +3864,11 @@ export function createRemoteHostConnection(
       };
       try {
         if (current && next !== "auto" && (current.route.kind !== next || current.direct?.active)) {
-          target = await selectRoute(ordered(binding.routes, next), (route, scope) => check(route, scope), signal);
+          target = await selectRoute(
+            ordered(binding.routes, next),
+            (route, scope) => check(route, scope, undefined, { interactive: true }),
+            signal,
+          );
           signal = deadline(signal, ROUTE_PROBE_FRESH_MS);
           validate();
         }

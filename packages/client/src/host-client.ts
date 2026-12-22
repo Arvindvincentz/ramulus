@@ -376,6 +376,7 @@ export interface HostClientOptions {
   supportsTerminalDuplex?: () => boolean;
   /** Optional direct origin resolver when the active route is LAN or Tailscale. */
   getDirectBaseUrl?: () => string | null;
+  getLanSocketOrigin?: () => string | null;
   /** Optional live RFC 6298 link-quality telemetry provider (for adaptive concurrency, timeouts & coalescing). */
   getLinkQuality?: () => LinkQualitySummary;
   /** Optional weak-network data-saver preference resolver (`"auto" | "on" | "off"`). */
@@ -4704,6 +4705,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       ...(options.getRouteKind ? { getRouteKind: options.getRouteKind } : {}),
       ...(options.onRouteChange ? { onRouteChange: options.onRouteChange } : {}),
       ...(options.getDirectBaseUrl ? { getDirectBaseUrl: options.getDirectBaseUrl } : {}),
+      ...(options.getLanSocketOrigin ? { getLanSocketOrigin: options.getLanSocketOrigin } : {}),
     }),
     browser: createBrowserClient({
       baseUrl: base,
@@ -4713,6 +4715,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       ...(options.isRelayMetered ? { isRelayMetered: options.isRelayMetered } : {}),
       ...(options.onRouteChange ? { onRouteChange: options.onRouteChange } : {}),
       ...(options.getDirectBaseUrl ? { getDirectBaseUrl: options.getDirectBaseUrl } : {}),
+      ...(options.getLanSocketOrigin ? { getLanSocketOrigin: options.getLanSocketOrigin } : {}),
     }),
     ...(adminAvailable && {
       agentSoftware: {
@@ -6097,6 +6100,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         {
           getBaseUrl: () => base,
           ...(options.getDirectBaseUrl ? { getDirectBaseUrl: options.getDirectBaseUrl } : {}),
+          ...(options.getLanSocketOrigin ? { getLanSocketOrigin: options.getLanSocketOrigin } : {}),
           ...(options.getRouteKind ? { getRouteKind: options.getRouteKind } : {}),
           ...(options.onRouteChange ? { onRouteChange: options.onRouteChange } : {}),
           issueTicket,

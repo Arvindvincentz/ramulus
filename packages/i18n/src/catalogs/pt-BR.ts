@@ -405,6 +405,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "mobile.aiConsent.title": "Permitir compartilhamento com IA",
   "mobile.aiConsent.body":
     "Os Hosts pareados agora e no futuro poderão enviar mensagens, arquivos, código e resultados de ferramentas aos serviços de IA de terceiros configurados.",
+  "mobile.localNetworkDenied":
+    "Permita que o Ramulus acesse a rede local nas permissões do aplicativo no Android e tente novamente na mesma rede do Host.",
   "mobile.aiConsent.disabled": "Ative o compartilhamento com IA em Configurações → Meus Hosts.",
   "common.cancel": "Cancelar",
   "common.clear": "Limpar",

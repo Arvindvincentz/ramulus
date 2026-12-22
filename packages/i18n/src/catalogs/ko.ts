@@ -399,6 +399,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "mobile.aiConsent.title": "AI와 공유 허용",
   "mobile.aiConsent.body":
     "현재 및 향후 페어링된 Host가 메시지, 파일, 코드 및 도구 결과를 설정된 타사 AI 서비스에 보낼 수 있습니다.",
+  "mobile.localNetworkDenied":
+    "Android 앱 권한에서 Ramulus의 로컬 네트워크 접근을 허용한 후 Host와 같은 네트워크에서 다시 시도하세요.",
   "mobile.aiConsent.disabled": "설정 → 내 Host에서 AI와 공유를 허용하세요.",
   "common.cancel": "취소",
   "common.clear": "지우기",

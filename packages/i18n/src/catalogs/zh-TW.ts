@@ -394,6 +394,8 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "mobile.aiConsent.allow": "配對並允許",
   "mobile.aiConsent.title": "允許 AI 分享",
   "mobile.aiConsent.body": "已配對及日後配對的 Host 可將訊息、檔案、程式碼和工具結果傳給各自設定的第三方 AI 服務。",
+  "mobile.localNetworkDenied":
+    "請在 Android 應用程式權限中允許 Ramulus 存取區域網路，確認與 Host 在同一網路後再試一次。",
   "mobile.aiConsent.disabled": "請在「設定 → 我的 Host」中開啟 AI 分享後重試。",
   "common.cancel": "取消",
   "common.clear": "清除",

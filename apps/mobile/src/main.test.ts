@@ -1,5 +1,6 @@
 import { Capacitor } from "@capacitor/core";
-import { type HostBindingsDocument, hostProofPayload } from "@ramulus/core";
+import { encodeHostInvitationDeepLink, parseHostInvitation } from "@ramulus/client";
+import { HostAccessRoutes, type HostBindingsDocument, hostProofPayload } from "@ramulus/core";
 import { saveClientFile } from "@ramulus/workbench-ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MobileNightlyBuildMetadata } from "./build-metadata.ts";
@@ -84,6 +85,7 @@ describe("@ramulus/mobile", () => {
     setCapacitorPlugins(undefined);
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   describe("syncMobileSystemChrome & syncMobileStatusBar", () => {
@@ -979,6 +981,116 @@ describe("@ramulus/mobile", () => {
   });
 
   describe("createMobileRemoteHosts", () => {
+    it("waits for one Android LAN prompt before QR proof or short-code claim, then recovers the saved redemption", async () => {
+      vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+      vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+      let deny!: () => void;
+      const prompt = new Promise<{ granted: boolean }>((resolve) => {
+        deny = () => resolve({ granted: false });
+      });
+      const ensureAccess = vi.fn(async () => ({ granted: true })).mockReturnValueOnce(prompt);
+      setCapacitorPlugins({ RamulusLocalNetwork: { ensureAccess } });
+      const keys = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+      const { binding } = sampleBindingsDocument().hosts[0]!;
+      const origin = "http://192.168.1.42:4317";
+      const identity = {
+        hostId: binding.hostId,
+        dataEpoch: binding.dataEpoch,
+        instanceId: "instance",
+        publicKey: Buffer.from(await crypto.subtle.exportKey("spki", keys.publicKey)).toString("base64url"),
+      };
+      const invitation = parseHostInvitation(
+        encodeHostInvitationDeepLink({
+          ...identity,
+          id: "invite-1",
+          expiresAt: Date.now() + 60000,
+          code: VALID_TOKEN,
+          routes: [{ kind: "lan", origin }],
+        }),
+      );
+      const add = vi.fn(async () => {});
+      const directory = { add } as unknown as Parameters<typeof createMobileRemoteHosts>[0];
+      const storage = createMobileBindingsStorage();
+      const { remoteHosts } = createMobileRemoteHosts(directory, storage);
+      const seen: string[] = [];
+      const send: typeof fetch = async (input, init) => {
+        const url = new URL(String(input));
+        expect(url.origin).toBe(origin);
+        expect(init).toMatchObject({ credentials: "omit", redirect: "error" });
+        expect(new Headers(init?.headers).has("authorization")).toBe(false);
+        seen.push(url.pathname);
+        if (url.pathname === HostAccessRoutes.claim) return Response.json(invitation);
+        if (url.pathname === HostAccessRoutes.proof) {
+          const nonce = url.searchParams.get("nonce")!;
+          const signature = await crypto.subtle.sign("Ed25519", keys.privateKey, hostProofPayload(identity, nonce));
+          return Response.json({ ...identity, nonce, signature: Buffer.from(signature).toString("base64url") });
+        }
+        if (url.pathname === HostAccessRoutes.preview) {
+          return Response.json({ ...binding.grant, hostId: binding.hostId, id: invitation.id });
+        }
+        expect(url.pathname).toBe(HostAccessRoutes.redeem);
+        const body = JSON.parse(String(init?.body));
+        expect(body.deviceToken).toBe((await storage.load()).pending?.input.deviceToken);
+        return Response.json({ ...binding.grant, devicePublicKey: body.devicePublicKey });
+      };
+      vi.stubGlobal("fetch", send);
+      const qr = remoteHosts.inspect(invitation);
+      const manual = remoteHosts.claimByShortCode!("192.168.1.42", "K7M4-9P2X");
+      expect(ensureAccess).toHaveBeenCalledExactlyOnceWith({ interactive: true });
+      expect(seen).toEqual([]);
+      const denied = Promise.all(
+        [qr, manual].map((result) => expect(result).rejects.toMatchObject({ code: "local_network_denied" })),
+      );
+      const cancelled = new AbortController();
+      const other = remoteHosts.inspect(invitation, cancelled.signal);
+      cancelled.abort();
+      await expect(other).rejects.toMatchObject({ name: "AbortError" });
+      expect(ensureAccess).toHaveBeenCalledTimes(1);
+      deny();
+      await denied;
+      expect(seen).toEqual([]);
+      const inspected = await remoteHosts.claimByShortCode!(origin, "K7M4-9P2X");
+      expect(seen).toEqual([HostAccessRoutes.claim, HostAccessRoutes.proof, HostAccessRoutes.preview]);
+      expect(add).not.toHaveBeenCalled();
+      expect((await remoteHosts.inspect(invitation)).preview).toEqual(inspected.preview);
+      ensureAccess.mockResolvedValueOnce({ granted: false });
+      await expect(remoteHosts.pair(inspected, "Android")).rejects.toMatchObject({ code: "local_network_denied" });
+      expect(seen).not.toContain(HostAccessRoutes.redeem);
+      const initialBindings = await storage.load();
+      expect(initialBindings.pending).toBeTruthy();
+      const restored = createMobileRemoteHosts(directory, storage, { initialBindings });
+      await expect(restored.remoteHosts.resume()).resolves.toBe(binding.hostId);
+      expect(seen.slice(-2)).toEqual([HostAccessRoutes.proof, HostAccessRoutes.redeem]);
+      expect(add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ routes: invitation.routes }), true);
+      expect((await storage.load()).pending).toBeNull();
+    });
+
+    it("does not send a cancelled claim after permission, prompt for public HTTP or downgrade explicit HTTPS", async () => {
+      vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+      vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+      const ensureAccess = vi.fn(async () => ({ granted: true }));
+      setCapacitorPlugins({ RamulusLocalNetwork: { ensureAccess } });
+      const directory = {} as Parameters<typeof createMobileRemoteHosts>[0];
+      const { remoteHosts } = createMobileRemoteHosts(directory, createMobileBindingsStorage());
+      const send = vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      });
+      vi.stubGlobal("fetch", send);
+      const claim = remoteHosts.claimByShortCode!;
+      await expect(claim("http://public.example", "K7M4-9P2X")).rejects.toMatchObject({ code: "invalid_host_address" });
+      expect(ensureAccess).not.toHaveBeenCalled();
+      const controller = new AbortController();
+      const aborted = claim("studio.local", "K7M4-9P2X", controller.signal);
+      controller.abort();
+      await expect(aborted).rejects.toMatchObject({ name: "AbortError" });
+      expect(send).not.toHaveBeenCalled();
+      await expect(claim("https://studio.local", "K7M4-9P2X")).rejects.toMatchObject({ code: "host_unreachable" });
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        "https://studio.local/api/host/invitations/claim",
+        expect.anything(),
+      );
+    });
+
     it.each([
       ["ios", true, true],
       ["android", true, false],

@@ -234,6 +234,7 @@ export interface BrowserClientDeps {
   baseUrl?: string;
   getBaseUrl?: () => string;
   getDirectBaseUrl?: () => string | null;
+  getLanSocketOrigin?: () => string | null;
   /** Rebind live viewers only after a verified switch on the same Host instance. */
   onRouteChange?: (restart: () => void, lifetime: AbortSignal) => void;
   getRouteKind?: () => RouteKind | null;
@@ -615,7 +616,10 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
         const attempt = ++generation;
         const stale = () => closed || generation !== attempt;
         const directBase = deps.getDirectBaseUrl?.() ?? deps.getBaseUrl?.() ?? deps.baseUrl ?? "";
-        const streamBase = viewerSocketBase(directBase || globalThis.location?.origin || "");
+        const streamBase = viewerSocketBase(
+          directBase || globalThis.location?.origin || "",
+          deps.getLanSocketOrigin?.(),
+        );
         const isRelay = deps.getRouteKind?.() === "relay";
         if (!WsCtor || isRelay || !streamBase) {
           startHttpFallback(isRelay);

@@ -402,6 +402,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "mobile.aiConsent.title": "KI-Freigabe erlauben",
   "mobile.aiConsent.body":
     "Aktuelle und künftig gekoppelte Hosts können Nachrichten, Dateien, Code und Werkzeugergebnisse an die eingerichteten KI-Dienste Dritter senden.",
+  "mobile.localNetworkDenied":
+    "Erlaube Ramulus in den Android-App-Berechtigungen den Zugriff auf das lokale Netzwerk und versuche es im selben Netzwerk wie der Host erneut.",
   "mobile.aiConsent.disabled": "Aktiviere die KI-Freigabe unter Einstellungen → Meine Hosts.",
   "common.cancel": "Abbrechen",
   "common.clear": "Leeren",

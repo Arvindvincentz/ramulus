@@ -1,11 +1,12 @@
-import { isLoopbackHostname } from "@ramulus/core";
+import { isLoopbackHostname, isPrivateOrLocalHostname } from "@ramulus/core";
 
 /** Chromium can mark an HTTPS page insecure as soon as it attempts a LAN ws:// connection. */
-export function viewerSocketBase(origin: string): URL | null {
+export function viewerSocketBase(origin: string, verifiedLanOrigin?: string | null): URL | null {
   const base = URL.parse(origin);
   if (!base || (base.protocol !== "https:" && base.protocol !== "http:")) return null;
   if (base.protocol === "http:" && globalThis.location?.protocol === "https:" && !isLoopbackHostname(base.hostname)) {
-    return null;
+    if (base.origin !== verifiedLanOrigin || !isPrivateOrLocalHostname(base.hostname) || base.username || base.password)
+      return null;
   }
   return base;
 }

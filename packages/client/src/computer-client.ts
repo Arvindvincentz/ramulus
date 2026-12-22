@@ -548,6 +548,7 @@ export interface ComputerClientDeps {
   request: ComputerTransportRequest;
   getRouteKind?: () => RouteKind | null;
   getDirectBaseUrl?: () => string | null;
+  getLanSocketOrigin?: () => string | null;
   /** Rebind live viewers only after a verified switch on the same Host instance. */
   onRouteChange?: (restart: () => void, lifetime: AbortSignal) => void;
 }
@@ -2549,7 +2550,10 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           }
           const socketBase = isRelayBaseUrl(origin)
             ? null
-            : viewerSocketBase(origin || globalThis.location?.origin || "http://127.0.0.1:4317");
+            : viewerSocketBase(
+                origin || globalThis.location?.origin || "http://127.0.0.1:4317",
+                deps.getLanSocketOrigin?.(),
+              );
           if (lock === "local_ws") {
             if (socketBase) await connectLocalWs(signal, socketBase);
             else await connectRelayHttp(signal);

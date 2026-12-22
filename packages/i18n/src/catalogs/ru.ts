@@ -404,6 +404,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "mobile.aiConsent.title": "Разрешить передачу данных ИИ",
   "mobile.aiConsent.body":
     "Текущие и будущие Host смогут отправлять сообщения, файлы, код и результаты работы инструментов настроенным сторонним сервисам ИИ.",
+  "mobile.localNetworkDenied":
+    "Разрешите Ramulus доступ к локальной сети в настройках разрешений приложения Android и повторите попытку в той же сети, что и Host.",
   "mobile.aiConsent.disabled": "Разрешите передачу данных ИИ в разделе «Настройки → Мои Host».",
   "common.cancel": "Отмена",
   "common.clear": "Очистить",

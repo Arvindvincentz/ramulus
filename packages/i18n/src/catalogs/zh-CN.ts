@@ -392,6 +392,7 @@ export const zhCN = {
   "mobile.aiConsent.allow": "配对并允许",
   "mobile.aiConsent.title": "允许 AI 共享",
   "mobile.aiConsent.body": "已配对及以后配对的 Host 可将消息、文件、代码和工具结果发送给各自配置的第三方 AI 服务。",
+  "mobile.localNetworkDenied": "请在 Android 应用权限中允许 Ramulus 访问本地网络，确认与 Host 在同一网络后重试。",
   "mobile.aiConsent.disabled": "请在「设置 → 我的 Host」中开启 AI 共享后重试。",
   "common.cancel": "取消",
   "common.clear": "清除",

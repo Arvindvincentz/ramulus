@@ -60,6 +60,7 @@ export interface TerminalDuplexHandle {
 export interface ConnectTerminalDeps {
   getBaseUrl: () => string;
   getDirectBaseUrl?: () => string | null;
+  getLanSocketOrigin?: () => string | null;
   getRouteKind?: () => "local" | "lan" | "tailscale" | "relay" | null;
   onRouteChange?: (listener: () => void, signal: AbortSignal) => void;
   issueTicket: (terminalId: string, signal?: AbortSignal) => Promise<TerminalStreamTicket>;
@@ -348,7 +349,7 @@ export function connectTerminalSession(
     const WsCtor = options.WebSocketImpl ?? (typeof WebSocket !== "undefined" ? WebSocket : undefined);
     const isRelay = deps.getRouteKind?.() === "relay";
     const directBase = deps.getDirectBaseUrl?.() ?? deps.getBaseUrl() ?? "";
-    const streamBase = viewerSocketBase(directBase || globalThis.location?.origin || "");
+    const streamBase = viewerSocketBase(directBase || globalThis.location?.origin || "", deps.getLanSocketOrigin?.());
 
     if (!WsCtor || isRelay || !streamBase) {
       // Over Relay (or WebRTC Direct DataChannel), prefer full-duplex binary stream over RelayMux!

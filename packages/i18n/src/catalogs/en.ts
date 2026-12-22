@@ -401,6 +401,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "mobile.aiConsent.title": "Allow AI sharing",
   "mobile.aiConsent.body":
     "Current and future paired Hosts may send messages, files, code and tool results to their configured AI providers.",
+  "mobile.localNetworkDenied":
+    "Allow Ramulus to access the local network in Android app permissions, then try again on the same network as the Host.",
   "mobile.aiConsent.disabled": "Enable AI sharing in Settings → My Hosts to run AI tasks.",
   "common.cancel": "Cancel",
   "common.clear": "Clear",

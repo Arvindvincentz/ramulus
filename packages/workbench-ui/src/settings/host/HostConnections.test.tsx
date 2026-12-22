@@ -17,6 +17,7 @@ import { I18nProvider } from "../../i18n.tsx";
 import { type WorkbenchPlatform, webPlatform } from "../../platform.ts";
 import { createShellApi, type ShellApi } from "../../shell/api.ts";
 import { ShellContext } from "../../shell/context.ts";
+import { buildDeviceEnvironment, DeviceEnvironmentContext } from "../../shell/environment.ts";
 import { createUiStore, UiContext } from "../../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../../ui/overlays.tsx";
 import { createWorkbenchActions } from "../../workbench/actions.tsx";
@@ -642,6 +643,62 @@ describe("HostConnections Fleet Cards, Detail Sheet & per-Host concurrency", () 
 });
 
 describe("PairHostFlow smart parsing, multi-method import, security review & recovery", () => {
+  it.each([
+    ["dialog", "dlg-b", 790, 110],
+    ["embedded", "ob-scroll", 914, 0],
+  ] as const)("reveals new Android pairing errors only when obscured in the %s", async (mode, cls, bottom, delta) => {
+    const phone = buildDeviceEnvironment(
+      "mobile",
+      "mobile",
+      {
+        primaryPointer: "coarse",
+        canHover: false,
+        lastInput: "touch",
+        keyboardMode: "virtual",
+      },
+      "android",
+    );
+    const inspect = vi.fn().mockRejectedValue(new Error("Local network access denied"));
+    const platform: WorkbenchPlatform = {
+      ...webPlatform(),
+      kind: "mobile",
+      remoteHosts: {
+        inspect,
+        pair: vi.fn(),
+        pending: () => null,
+        pendingRotation: () => null,
+        resume: vi.fn(),
+        discardPending: vi.fn(),
+        rotate: vi.fn(),
+      },
+    };
+    // Both the alert and sticky footer fit inside the viewport, but they can overlap.
+    let alertBottom = 900;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.matches(".notice.err")) return new DOMRect(0, alertBottom - 80, 400, 80);
+      if (this.matches(".wiz-f")) return new DOMRect(0, bottom, 400, 914 - bottom);
+      return new DOMRect(0, 0, 400, 914);
+    });
+    const { container } = render(
+      <DeviceEnvironmentContext.Provider value={phone}>
+        <Harness directory={makeDirectory()} platform={platform}>
+          <div className={cls}>
+            <PairHostFlow mode={mode} initialInvite={encodeHostInvitation(makeSampleInvitation())} />
+          </div>
+        </Harness>
+      </DeviceEnvironmentContext.Provider>,
+    );
+    const scroller = container.querySelector<HTMLElement>(`.${cls}`)!;
+    await screen.findByRole("alert");
+    expect(scroller.scrollTop).toBe(delta);
+    scroller.scrollTop = 12;
+    alertBottom = bottom + 64;
+    fireEvent.submit(scroller.querySelector("form")!);
+    await waitFor(() => expect(scroller.scrollTop).toBe(76));
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(document.documentElement.scrollTop).toBe(0);
+  });
+
   it("handles clipboard detection, browser pair link / bare URL guidance, QR photo fallback, Step 2 review with existing-Host notice, and Step 3 completion", async () => {
     const sampleInv = makeSampleInvitation();
     const deepLink = encodeHostInvitationDeepLink(sampleInv);

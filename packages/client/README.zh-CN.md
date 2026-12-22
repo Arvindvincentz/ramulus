@@ -38,6 +38,8 @@ Host 目录根据条目所属的 Host 路由 Library 命令，包括 `library.ed
 
 调用 `libraryProjectMcpPreview` 时传入支持的执行器及最多 200 个已保存条目的修订号。所属 Host 返回安全片段、目标文件、变量名和跳过项。执行 `library.switchInstructionSet` 前先调用 `libraryInstructionSetPreview`。版本失效时须重新核对。两种预览都不会应用改动。
 
+Android 原生客户端通过 `withLocalNetworkAccess` 在私网短码领取和局域网 Host 身份验证前检查权限。等待系统授权不占用这些请求的网络超时，其他已授权路径仍可并行尝试。HTTP 和 SSE 沿用原有传输。仅当前已验证的私网 LAN 地址可在该客户端使用同源明文 WebSocket。HTTPS 仍使用 WSS，Web 和 iOS 沿用原有策略。
+
 使用 `defaultRouteFetch` 的已配对前台会话在自动模式下可将应用请求与 SSE 从 Relay 切换到已验证的 WebRTC 数据通道。双方默认允许打洞。`directory.setNatTraversal(key, false)` 可为单个 Host 关闭打洞，并保留 LAN 和 Tailscale 自动选路。手动选择 Relay 也会跳过打洞。授权路径仍是 `relay`，`HostSourceSummary.directState` 标记验证中、重试中、不可用或已直连。SDK 在切换前验证双方 Noise 身份、Host 签名、数据代次、运行实例和授权。普通读取在收到响应头前失败可重试一次，命令仍以原 ID 恢复回执。参见[Relay 路由](../../docs/zh-CN/architecture/relay-modernization.md)。
 
 本机回环操作端通过 `localCloudAccess` 获取同一次桌面登录的访问凭据。本地持久化的 `hostManaged` 标记防止将原始登录凭据再次用于直接向云端续期。独立登录的浏览器和移动端仍分别续期。

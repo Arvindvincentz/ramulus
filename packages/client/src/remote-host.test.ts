@@ -1,4 +1,6 @@
 import {
+  BrowserRoutes,
+  ComputerRoutes,
   deviceProofPayload,
   HostAccessRoutes,
   HostBindingsDocument,
@@ -29,8 +31,10 @@ import {
   redeemHostInvitation,
   resolveCandidateHostOrigins,
   routeUnavailable,
+  withLocalNetworkAccess,
 } from "./remote-host.ts";
 import { SseTimeoutError } from "./sse.ts";
+import { viewerSocketBase, viewerSocketUrl } from "./viewer-websocket.ts";
 
 const b64u = (bytes: Uint8Array) =>
   btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))
@@ -110,6 +114,158 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("native local network access", () => {
+  const origin = "http://192.168.1.42:4317";
+  const lan = { kind: "lan", origin } as const;
+
+  it("checks saved LAN grants on reconnect, then uses streamed HTTP and same-origin socket tickets", async () => {
+    vi.stubGlobal("location", new URL("https://localhost"));
+    const { binding, signProof } = await makeKeyAndBinding([lan]);
+    const gate = deferred<void>();
+    const ensureAccess = vi.fn(async (_interactive: boolean) => gate.promise);
+    const calls: string[] = [];
+    const body = new TransformStream<Uint8Array>();
+    const send: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      expect(url.origin).toBe(origin);
+      expect(new Headers(init?.headers).get("authorization")).toBe(`Ramulus-Device ${binding.token}`);
+      calls.push(url.pathname);
+      if (url.pathname === HostAccessRoutes.proof)
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+      if (url.pathname === Routes.events)
+        return new Response(body.readable, { headers: { "content-type": "text/event-stream" } });
+      if (url.pathname === Routes.terminalStreamTicket("term"))
+        return Response.json({ ticket: "one-time", expiresAt: Date.now() + 30_000, wsPath: "/api/terminals/term/ws" });
+      if (url.pathname === BrowserRoutes.streamTicket("browser"))
+        return Response.json({
+          id: "browser-ticket",
+          sessionId: "browser",
+          expiresAt: Date.now() + 30_000,
+          wsPath: BrowserRoutes.stream("browser"),
+        });
+      if (url.pathname === ComputerRoutes.streamTicket("computer"))
+        return Response.json({
+          ticket: "computer-ticket",
+          expiresAt: Date.now() + 30_000,
+          wsPath: ComputerRoutes.stream("computer"),
+        });
+      return Response.json([]);
+    };
+    vi.stubGlobal("fetch", send);
+    const conn = createRemoteHostConnection(
+      binding,
+      withLocalNetworkAccess(defaultRouteFetch, {
+        ensureAccess,
+        allowLanWebSocket: true,
+      }),
+    );
+    cleanup.push(() => conn.stop());
+    conn.start();
+    const request = conn.client.listFiles("w1", "");
+    await vi.waitFor(() => expect(ensureAccess).toHaveBeenCalledExactlyOnceWith(false));
+    expect(calls).toEqual([]);
+    gate.resolve();
+    await expect(request).resolves.toEqual([]);
+    conn.suspend();
+    conn.start();
+    const events = conn.client.observe(3, new AbortController().signal);
+    const nextEvent = events.next();
+    const writer = body.writable.getWriter();
+    await writer.write(new TextEncoder().encode('event: host\ndata: {"type":"host.cursor","seq":4}\n\n'));
+    await expect(nextEvent).resolves.toMatchObject({ value: { seq: 4 } });
+    expect(ensureAccess).toHaveBeenCalledTimes(2);
+    expect(conn.path()).toBe("lan");
+    const opened = vi.fn();
+    class Socket extends EventTarget {
+      constructor(url: string, protocols: string[]) {
+        super();
+        opened(url, protocols);
+      }
+      close() {}
+    }
+    const WebSocketImpl = Socket as unknown as typeof WebSocket;
+    const term = conn.client.connectTerminal!("term", { onData: vi.fn(), onExit: vi.fn() }, { WebSocketImpl });
+    cleanup.push(() => term.close());
+    const browser = conn.client.browser!.connectStream!("browser", { onFrame: vi.fn() }, { WebSocketImpl });
+    cleanup.push(() => browser.close());
+    const computer = conn.client.computer.connectStream(
+      "computer",
+      { onFrame: vi.fn() },
+      { WebSocketImpl, transportLock: "local_ws", reconnect: false },
+    );
+    cleanup.push(() => computer.close());
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(3));
+    expect(opened).toHaveBeenCalledWith(
+      `ws://192.168.1.42:4317${BrowserRoutes.stream("browser")}?ticket=browser-ticket`,
+      undefined,
+    );
+    expect(opened).toHaveBeenCalledWith(
+      `ws://192.168.1.42:4317${ComputerRoutes.stream("computer")}`,
+      expect.arrayContaining(["ramulus-stream-ticket.computer-ticket"]),
+    );
+    expect(opened).toHaveBeenCalledWith(
+      "ws://192.168.1.42:4317/api/terminals/term/ws",
+      expect.arrayContaining(["ramulus-terminal-v1", "ramulus-terminal-ticket.one-time"]),
+    );
+    expect(ensureAccess).toHaveBeenCalledTimes(2);
+    await events.return(undefined);
+    writer.releaseLock();
+  });
+
+  it("keeps Relay available after permission denial and retries LAN on the same network", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([lan, ROUTES[2]]);
+    const ensureAccess = vi
+      .fn(async () => {})
+      .mockRejectedValueOnce(new HostRequestError(503, "local_network_denied", "denied"));
+    const dialed: string[] = [];
+    const transport: RouteFetch = (route) => async (input) => {
+      dialed.push(route.kind);
+      return Response.json(await signProof(new URL(String(input)).searchParams.get("nonce")!, { sessionOk: true }));
+    };
+    const conn = createRemoteHostConnection(
+      binding,
+      withLocalNetworkAccess(transport, { ensureAccess, allowLanWebSocket: true }),
+    );
+    cleanup.push(() => conn.stop());
+    conn.start();
+    conn.setNetworkType("wifi");
+    await conn.client.prepareRoute();
+    expect(conn.path()).toBe("relay");
+    expect(dialed).toEqual(["relay"]);
+    await conn.setMode("lan");
+    expect(conn.path()).toBe("lan");
+    expect(dialed).toEqual(["relay", "lan"]);
+  });
+
+  it("preserves the actionable denial when other authorized routes are offline", async () => {
+    const { binding } = await makeKeyAndBinding([lan, ROUTES[1]]);
+    const denied = new HostRequestError(503, "local_network_denied", "denied");
+    const transport: RouteFetch = (route) => async () => {
+      expect(route.kind).toBe("tailscale");
+      throw new TypeError("fetch failed");
+    };
+    const conn = createRemoteHostConnection(
+      binding,
+      withLocalNetworkAccess(transport, { ensureAccess: vi.fn().mockRejectedValue(denied), allowLanWebSocket: true }),
+    );
+    cleanup.push(() => conn.stop());
+    conn.start();
+    await expect(conn.client.prepareRoute()).rejects.toBe(denied);
+    expect(conn.path()).toBeNull();
+  });
+
+  it("limits a native socket exception to the verified private origin without downgrading TLS", () => {
+    vi.stubGlobal("location", new URL("https://localhost"));
+    expect(viewerSocketBase(origin)).toBeNull();
+    expect(viewerSocketBase(origin, "http://192.168.1.42:4318")).toBeNull();
+    expect(viewerSocketBase("http://public.example", "http://public.example")).toBeNull();
+    const base = viewerSocketBase(origin, origin)!;
+    expect(() => viewerSocketUrl(base, "//other.local/media")).toThrow("Unexpected viewer stream origin");
+    expect(viewerSocketUrl(new URL("https://studio.local"), "/stream").protocol).toBe("wss:");
+    expect(() => viewerSocketUrl(new URL("https://studio.local"), "http://studio.local/stream")).toThrow();
+  });
 });
 
 describe("routeUnavailable", () => {

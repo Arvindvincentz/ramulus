@@ -27,6 +27,7 @@ import {
   type RouteFetch,
   redeemHostInvitation,
   rotateHostToken,
+  withLocalNetworkAccess,
 } from "@ramulus/client";
 import {
   type CachedHostTree,
@@ -36,7 +37,13 @@ import {
   parseRamulusUri,
   type RemoteHostBinding,
 } from "@ramulus/core";
-import { type Locale, resolveLocalePreference } from "@ramulus/i18n/runtime";
+import {
+  type Locale,
+  loadCatalog,
+  resolveLocalePreference,
+  resolveSavedLocale,
+  translateLoaded,
+} from "@ramulus/i18n/runtime";
 import {
   type DesktopQuickEntryPayload,
   type DisplayCorners,
@@ -344,6 +351,9 @@ type CapacitorPreferencesPlugin = Partial<PreferencesPlugin> & {
 
 interface CapacitorPluginsMap {
   RamulusNativeChrome?: RamulusNativeChromePlugin;
+  RamulusLocalNetwork?: {
+    ensureAccess(options: { interactive: boolean }): Promise<{ granted: boolean }>;
+  };
   SystemBars?: CapacitorSystemBarsPlugin;
   Haptics?: CapacitorHapticsPlugin;
   App?: CapacitorAppPlugin;
@@ -2137,6 +2147,34 @@ export function createMobileBindingsStorage(options: { storageKey?: string } = {
   };
 }
 
+// Android presents one permission dialog for all candidate addresses and paired Hosts.
+// Never cache a denial or grant across attempts (the user can change it in Settings).
+let localNetworkRequest: Promise<void> | undefined;
+
+function mobileRouteFetch(transport: RouteFetch): RouteFetch {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return transport;
+  const plugin = getBridgePlugin("RamulusLocalNetwork");
+  if (!plugin) return transport;
+  return withLocalNetworkAccess(transport, {
+    allowLanWebSocket: true,
+    ensureAccess(interactive) {
+      localNetworkRequest ??= plugin
+        .ensureAccess({ interactive })
+        .catch(() => ({ granted: false }))
+        .then(async ({ granted }) => {
+          if (granted) return;
+          const locale = resolveSavedLocale();
+          await loadCatalog(locale);
+          throw new HostRequestError(503, "local_network_denied", translateLoaded(locale, "mobile.localNetworkDenied"));
+        })
+        .finally(() => {
+          localNetworkRequest = undefined;
+        });
+      return localNetworkRequest;
+    },
+  });
+}
+
 function usesIosAiSharing(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
 }
@@ -2158,7 +2196,7 @@ export function createMobileRemoteHosts(
     fetchRoute?: RouteFetch;
   } = {},
 ): MobileBindingsStateController {
-  const fetchRoute = options.fetchRoute ?? defaultRouteFetch;
+  const fetchRoute = mobileRouteFetch(options.fetchRoute ?? defaultRouteFetch);
   let bindings: HostBindingsDocument = options.initialBindings ?? emptyBindingsDocument();
   let saveQueue: Promise<void> = Promise.resolve();
   let storageError: unknown = options.initialStorageError;
@@ -2320,7 +2358,7 @@ export async function startMobileWorkbench(
   // Late-bound callbacks so `createHostDirectoryStore` and `createMobileRemoteHosts` share one durable state.
   // Tree + Snapshot ETag persistence is handled by HostDirectory's IndexedDB (`ramulus-tree-v1`), keeping Keychain writes minimal.
   let manager: MobileBindingsStateController | null = null;
-  const store = createHostDirectoryStore(noLocalClient, fetchRoute, {
+  const store = createHostDirectoryStore(noLocalClient, mobileRouteFetch(fetchRoute), {
     ...(usesIosAiSharing() && {
       beforeRemoteCommand: (context) => checkAiSharing(context, manager?.remoteHosts.aiSharing?.decision() === true),
     }),
