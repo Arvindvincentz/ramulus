@@ -169,9 +169,15 @@ Peer Relay 是独立的数据面能力。它不能把普通 Host 变成任意设
 5. **撤销与故障。** grant 撤销、Host 重启、Peer Relay 丢失、token 过期和身份变化都会关闭两条腿。客户端回到温连接的区域 Relay，不重放请求。中继按源、目标和设备限制流数量，暴露队列年龄与字节数，并在消费者卡死时只关闭对应流。
 6. **传输顺序。** Native 客户端可以使用已认证的 UDP 或 QUIC Peer Relay。浏览器 H5 在可用时使用 WebRTC 或 WebTransport candidate，最后回退到 WSS。Peer Relay 是 Direct 与区域 Relay 之间的高吞吐 fallback，不替代区域 Relay control path。
 
-**Node Host 直连。** 两台已配对的 Node Host 在现有的认证 Relay 会话上交换提议和应答。直连无需 UDP Relay。发起方提供有序数据通道、现有 Relay 密钥和可中止的本地穿透策略。SDK 复用浏览器的验证和选路逻辑。参考 [magicsock 持续探测路径的方式](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go)，当 ICE 一直处于初始或检查状态且 UDP 中继已在承载请求时，SDK 每分钟最多提前刷新一次候选。慢请求期间 Host 回显正常时，保持原备用读取时限。回显也停滞时，可以提前发起一次备用 GET 或 HEAD。写入保留原始提交。
+**Node Host 直连。** 两台已配对的 Node Host 在现有的认证 Relay 会话上交换提议和应答。直连无需 UDP Relay。发起方提供有序数据通道、现有 Relay 密钥和可中止的本地穿透策略。SDK 复用浏览器的验证和选路逻辑。参考 [magicsock 持续探测路径的方式](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go)，当 ICE 一直处于初始或检查状态时，SDK 最多每分钟提前刷新一次候选。已验证的 UDP 中继可以支持这次重试。只有 WebSocket 时，双方须完成增量候选交换，存在同一地址族的映射或公网 IPv6 候选，并且至少 2.5 秒没有新候选。重试至少等待 3.2 秒和八个参考往返时间，且须复核授权。慢请求期间 Host 回显正常时，保持原备用读取时限。回显也停滞时，可以提前发起一次备用 GET 或 HEAD。写入保留原始提交。
 
 运行 `pnpm exec node scripts/bench-peer-relay.ts --hosts --nat --direct-only`，用关闭 UDP 的 Relay 配对两台隔离 Node Host。测试仅在自身进程中替换 STUN 列表，只保留本地服务返回的映射候选。每个回环映射向对应端口发出数据后才接受该端口的回包。将 `--direct-only` 替换为 `--reclaim` 可测试初始直连受阻，替换为 `--outage` 可测试直连中途断流。测试覆盖实际对等 Host 管理器、事件流切换、两端的穿透开关、命令计数和撤权。映射不随目标变化，入站按地址和端口过滤。
+
+使用 `pnpm exec node scripts/bench-peer-relay.ts --hosts --nat --direct-only --silent-stun --sustain-direct --direct-blip` 模拟一个 STUN 服务不应答。连续 320 秒检查直连和事件流，跨过五分钟签名复核后再中断直连 1.8 秒。用 `--stale-mapping` 替换最后三个选项，可以使首次提议中的映射在信令途中失效，检查无换网通知时的重试。
+
+**降级与恢复。** 已认证的 WebSocket 始终可以承载首批请求。直连优先窗口随 WebSocket 往返时间缩短，超过 200 毫秒后每多 1 毫秒缩短 2 毫秒，最短 450 毫秒。对等中继仍需获准并通过三轮配对测速。即使增量候选迟于首次检查窗口到达，SDK 也会在双方完成交换后，根据最后一批已确认的候选重新计算停滞时间。缺少会话标识或候选接口返回 404、405、501 时，先让原始地址继续尝试。若停滞，仍按每分钟一次的限额改用非增量提议，重新验证授权。401、403 或 409 会终止本次直连，不触发兼容回退。
+
+在 `--hosts --nat --direct-only --stale-mapping` 后加 `--delayed-ice` 可让前三次候选轮询各延迟 1.2 秒，改加 `--no-trickle` 可模拟候选接口返回 405。另用 `--hosts --nat --reclaim --relay-chain` 验证直连受阻时先由对等中继承载，再中断 UDP 验证 WebSocket 上的读取和事件流，最后恢复直连。
 
 **换网恢复。** SDK 参考 [Tailscale netcheck](https://github.com/tailscale/tailscale/blob/main/net/netcheck/netcheck.go#L681-L696) 的映射比较方法安排探测。ICE 可能省略探测目标或去掉重复映射，因此只比较组件、本地关联地址和有效关联端口相同的 UDP 候选。原生通配套接字还要求 ICE 基础标识一致。若双方在 SDP 或增量候选中各自出现不同映射，立即启动符合条件的 Peer Relay 协商，保留原 ICE 搜索直到正常时限，跳过推测性重试。只有一侧受限时，仍可能通过对端实际发包的地址建立直连。
 
@@ -183,7 +189,7 @@ SDK 将连续换网或唤醒通知合并到 150 毫秒的窗口，取消尚未�
 
 **Node Host 间的 UDP 中继。** 双方配置相同的 IPv4 UDP 入口并允许穿透时，自动模式在已认证的 WebSocket 上协商。Relay 在注册连接上公布进程公钥，用签名挑战核对两端的地址与角色。两端只向自己的回环 ICE 套接字转交数据，SCTP 在 DTLS 上恢复丢包并按序交付。Noise 再次核对设备和 Host 的身份。60 秒的绑定在到期前约 15 秒通过原控制连接续签。旧绑定独立到期，续签不重建 SCTP。Rust 试运行版本保留原有路径。
 
-**浏览器试点。** [显式启用](../../../apps/relay/README.zh-CN.md#端点一览)并验证 Host 身份后，SDK 优先尝试直连，1.2 秒后可开启第二路协商，直连提前失败或两端映射均出现变化时立即尝试。专用 WebRTC 连接指向单个 IPv4 UDP 地址。双方在本地替换远端候选，专用连接不使用公共 STUN 服务器。Host 通过已认证的控制连接为该设备会话注册双方的短期 ICE 用户名和密码。Relay 分别验证两个地址的 STUN 消息完整性和反向事务，成功后才转发 STUN 和 DTLS。Relay 能看到这些临时凭据和端点元数据。SDP、DTLS 密钥、Noise 私钥和应用凭据由端点持有。注册每 40 秒续期，60 秒到期，会话关闭时立即移除。参考 [Tailscale 的路径选择逻辑](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go)，中继承载请求时继续探测直连。UDP 实际可用时清除因缺少 STUN 应答而推断的阻断状态。浏览器网速估计变化只触发限频探测，正常连接保持打开。
+**浏览器试点。** [显式启用](../../../apps/relay/README.zh-CN.md#端点一览)并验证 Host 身份后，SDK 依据 WebSocket 往返耗时给直连 450 至 1,200 毫秒的优先窗口。直连失败、两端映射均随目标变化、增量候选交换不可用或结束后没有可匹配的公网候选时，可立即启动第二路协商。专用 WebRTC 连接指向单个 IPv4 UDP 地址。双方在本地替换远端候选，专用连接不使用公共 STUN 服务器。Host 通过已认证的控制连接为该设备会话注册双方的短期 ICE 用户名和密码。Relay 分别验证两个地址的 STUN 消息完整性和反向事务，成功后才转发 STUN 和 DTLS。Relay 能看到这些临时凭据和端点元数据。SDP、DTLS 密钥、Noise 私钥和应用凭据由端点持有。注册每 40 秒续期，60 秒到期，会话关闭时立即移除。参考 [Tailscale 的路径选择逻辑](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go)，中继承载请求时继续探测直连。UDP 实际可用时清除因缺少 STUN 应答而推断的阻断状态。浏览器网速估计变化只触发限频探测，正常连接保持打开。
 
 运行 `pnpm exec node scripts/bench-peer-relay.ts --browser`，用新的浏览器会话打开一次输出的回环地址。默认测试拒绝直连，验证中继路径、文件完整性、丢包、恢复和撤权。测试前台路径发现时保持标签页可见。添加 `--renew` 检查网速变化并跨过首次注册期限，`--resume` 验证 SDK 在后台暂停探测并在前台恢复，`--direct` 验证直连读写 48,000 字节，`--direct --roam` 在健康通道上注入换网通知，`--reclaim` 在中继下载过半时暂停，恢复直连并写入一次，最后校验两次传输的内容，`--reclaim --remote-wake` 靠目标端的提示在该传输中自动恢复直连，`--equal` 验证无额外延迟的 WebSocket 基线。
 
@@ -199,11 +205,14 @@ SDK 将连续换网或唤醒通知合并到 150 毫秒的窗口，取消尚未�
 - **地址可见性。** 配对后，仅当处于前台的客户端使用已认证的 Relay 路径且收到 Host 明确支持的答复，才会启动 ICE。[配置的 STUN 服务](../../../packages/core/src/connectivity.ts)由 Cloudflare 和 Google 提供，能收到源地址。配对双方可能通过 [WebRTC](https://www.w3.org/TR/webrtc/#revealing-ip-addresses) 看到彼此的公网或内网 IP 地址。候选地址通过加密会话交换，不写入保存的路由。遇到旧版 Host、缺少 WebRTC 支持或 UDP 受限时继续使用 WSS。此过程不会申请 TURN 凭据。
 - **原生 Rust 媒体与 RelayMux 隐私强制。** 原生 Rust `IceDriver`（`ramulus-media-rtc/src/stun_turn.rs`）取代旧版 `werift` 后，`IcePolicy::LanOnly` 仅枚举私网 LAN/Tailscale 接口且零公网 STUN 探测，`IcePolicy::PublicDirect` 仅在双向同意后查询 STUN，`IcePolicy::ManagedTurnRelayOnly` 仅产出 TURN 中继候选（已通过零 host/srflx 泄露单测）。Host 侧 Relay 复用由 `ramulus-relay-core`（`RAMULUS_RUST_RELAY_MUX=1`）执行 Noise XX 与 9 字节 `RelayMux` 及 4 级加密前优先级调度（24 KiB 大流分片），完整保留 Cloudflare DO Hibernation 保活与 Node.js Hono 权威鉴权。 [WebRTC 策略](https://www.w3.org/TR/webrtc/)
 - **接入。** [Host](../../../apps/host/src/connections/direct.ts) 仅通过 Relay 设备会话接收数据通道提议。新通道以相同的双方密钥执行 Noise XX，或使用明确协商的 DTLS 通道绑定，每次请求沿用原 Relay 授权及检查规则。关闭 Host 开关、修改授权或轮换令牌会断开通道。[SDK](../../../packages/client/src/direct-path.ts) 验证同一运行实例的签名响应。参考 [Tailscale 的路径测量](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go#L1875-L1918)，SDK 可以使用已认证通道的回显计时。签名请求和 100 毫秒后的多路复用回显都应满足可用参考耗时的 95% 门槛，门槛最低为 15 毫秒。只有签名请求偏慢时，100 毫秒后再做一次回显，要求两次回显都通过。缺少回显能力时仍间隔 350 毫秒检查两次签名。等待已发出的写请求返回响应头后，新请求一同切换，SSE 从最后应用的游标继续。命令响应丢失时仍须使用原 ID 恢复回执。
-- **恢复。** 通道关闭后新请求回到 Relay。若已验证的直连意外中断，前台可在约 2.5 秒后快速重试一次，每分钟最多一次。一般失败按 15 秒、1 分钟、5 分钟退避，附加最高 20% 的随机延迟。网络变化会重置探测。Trickle ICE 在信令失败后重试原候选批次，Host 会保留候选，直到客户端确认已经应用。
-- **主动复查。** 前台直连每 15 秒检查一次。普通请求迟迟收不到响应头时，可提前发起独立的签名探测，五秒内只触发一组。两次签名探测均慢，或原请求和独立探测同时停滞时，SDK 会验证备用路径。只有确认 Relay 当前可用且更快，才会从仍可用的直连切换过去。
-- **流式输出。** 参考 [Tailscale 按会话活跃度调整心跳的方式](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go)，SDK 也会关注应用事件突然停顿的情况。停顿两秒后可在直连通道上发起签名检查。持续输出会推迟检查，距离上次事件八秒后停止额外检查。探测无响应时可验证备用路径，期间恢复输出则取消这次提前切换。切到后台后停止监测停顿。
+- **地址发现。** Node 对等端最多等待 1.5 秒接收 STUN 回包。支持增量候选时，首个映射或可匹配的公网 IPv6 地址可提前启动连通性检查。缺少 STUN 映射可能与解析、代理或网络限制有关，不能据此断定 UDP 全部被阻断。超时后的回包即使启用 Trickle ICE 也无法生成候选地址。SDK 使用协商好的媒体标识处理迟到的候选。在原有的 15 秒握手时限内，SDK 根据 Relay 延迟为每轮候选交换预留 2 至 4 秒。候选交换超时或暂时不可用时，按 150、300、600、1,200、2,400 毫秒逐步退避，在最后一级保持间隔，并遵守当前交换的 `Retry-After`。迟到的候选在本批次之后发送。Host 会保留候选，直到客户端确认已经应用。
+- **恢复。** ICE 短暂断开时，新请求和事件流转到备用路径。客户端给原通道六秒恢复，Host 等待 6.5 秒，明确失败或关闭立即生效。忙碌通道的回显停滞时，若已确认备用路径更快，也可先切换并保留原连接。切回前重新验证签名，确认速度并等待在途写入响应头。若签名请求受重传积压影响，须连续两次新回显达标。若已验证的直连意外中断，前台可在约 2.5 秒后快速重试一次，每分钟最多一次。首次收集到本地地址却缺少 STUN 映射和公网 IPv6 地址时，约 30 秒后复查一次。再次缺失或确认映射随目标变化时，退避十分钟。容易穿透的网络按 8、25、90 秒退避，其他网络按 15 秒、1 分钟、5 分钟退避。各级附加最高 20% 的随机延迟。网络变化会重置探测。
+- **主动复查。** 前台直连每 15 秒检查一次，每五分钟复核签名。单次空闲回显超时后可发起一次签名检查。普通请求迟迟收不到响应头时，可提前发起独立探测，五秒内只触发一组。两次探测均慢，或原请求和独立探测同时停滞时，SDK 会验证备用路径。只有确认 Relay 当前可用且更快，才会从仍可用的直连切换过去。
+- **流式输出。** 参考 [Tailscale 按会话活跃度调整心跳的方式](https://github.com/tailscale/tailscale/blob/main/wgengine/magicsock/endpoint.go)，SDK 也会关注应用事件突然停顿的情况。停顿两秒后可在直连通道上发起健康检查。持续输出会推迟检查，距离上次事件八秒后停止额外检查。探测无响应时可验证备用路径，期间恢复输出则取消这次提前切换。切到后台后停止监测停顿。
 - **连接建立与恢复。** 对于唯一剩余的 Relay 路径，快照或事件流可与身份验证合并。旧 Host 仍返回独立的身份响应。客户端挂起时可保留空闲的 WebSocket 至多 60 秒，恢复时复核身份与授权。延迟读数从已认证通道提交请求开始，覆盖到 Host 的整个往返。单独记录建连和首个可用事件的耗时。
 - 验证家庭 NAT、移动网络、双重 NAT、IPv6、封 UDP 办公网与网络切换。试点只统计合资格且同意的会话，记录成功比例、直连持续占比、回退时间及节省的计费量。
+
+运行 `pnpm exec node scripts/bench-peer-relay.ts --browser --nat --direct --direct-only --answer-stun-delay=650 --delay=300 --roam`，打开一次输出的本机地址，即可重复验证弱网场景。测试为应答 Host 的 STUN 回包增加 650 毫秒延迟，为 WebSocket 两个方向各增加 300 毫秒延迟，只放行经过地址转换的候选。测试检查网络变化通知是否保留健康连接，以及文件是否只写入一次。加上 `--silent-stun --direct-delay=35 --direct-blip` 可使一个 STUN 服务不应答，给直连每个方向增加 35 毫秒延迟，并中断直连 1.8 秒。浏览器报告的恢复时间包含检查前的等待，直到成功完成一次直连读取。直连流量留在测试机内，测得的时延无法预测蜂窝网络表现。
 
 ### 分别检查初次选路和大文件读取
 

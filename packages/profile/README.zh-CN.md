@@ -63,7 +63,7 @@ Agent 按需读取 Skill 正文和参考文件。Skill 正文超过 2,400 个估
 - 一条委派指令，引导 Agent 在调用 `"$RAMULUS_CLI_BIN" assignment apply` 或 `agent delegate` 时传入 `--profile <role>` 并省略 `--executor`/`--model`/`--effort`，从而交由 Host 能力路由与用户默认值决定子任务派发；
 - 对于声明了 `requiresSkills: [ramulus-spec]` 的 Suite（如 `spec-driven`），L0 编排引导还会强调 `ramulus-spec`、人工审批前的 Planning Boundary 以及 `ramulus spec task check`。
 
-Companion 主会话的 L0 指示把首次回复目标设为 3–5 秒。超过一次快速查询的工作，主会话先发布简短进度，随即异步派发给 Companion Worker，逐一核对已接受的 Worker ID 后结束当前对话轮次。若派发受阻，主会话说明原因和下一步，不轮询或中断其他任务。Worker 争取在 30 秒内回报初步证据，主会话争取在第一分钟内给出已核实的发现或具体阻碍。这些是行为目标，实际耗时取决于执行器和可用名额。
+Companion 主会话的首次回复目标是 3–5 秒。日常查询、多个文件的小规模对比、计算和追问由主会话直接完成。发布进度后仍可继续处理。耗时不明时先核实工作量，仅在确认需要长时间等待或大规模处理时才启动一个后台 Worker。主会话核对 Host 接受的 Worker ID 后向用户确认，并在收到私有回报后核实和发布结果。Worker 争取在 30 秒内提供初步证据，主会话争取在第一分钟内给出已核实的发现或具体阻碍。实际耗时取决于执行器和可用名额。
 
 确定性裁剪链（`withoutCustom` → `withConciseDelegation` → `withoutRoster` → `withoutEnv` → 最小形态）让大型角色阵容的提示也保持在对应场景的预算内。仅用于 Companion 回合内部的 `ramulus-companion-{main,worker,delegate}` Skill 会从非 Companion 会话中排除，并按 `companionRole` 严格互斥。用户的 Workspace Library、Profile 与 Suite Skill 会以覆盖优先级合并在内置 Skill 之前；`summary` 会上报 `guidanceScenario` 与 `systemRouter`。
 

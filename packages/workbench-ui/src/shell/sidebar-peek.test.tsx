@@ -11,8 +11,7 @@ import {
   PEEK_EXIT_UNMOUNT_MS,
   PEEK_RAIL_EDGE_OPEN_DELAY_MS,
   PEEK_RECATCH_DELAY_MS,
-  PEEK_RIGHT_EDGE_OPEN_DELAY_MS,
-  PEEK_RIGHT_SEAM_OPEN_DELAY_MS,
+  PEEK_RIGHT_OPEN_DELAY_MS,
   PEEK_TOGGLE_OPEN_DELAY_MS,
   PEEK_WHEEL_QUIET_MS,
 } from "./use-sidebar-peek.ts";
@@ -50,7 +49,7 @@ const leftEdge = '.sidebar-peek-zone[data-side="left"]';
 function mockEdge(side: "left" | "right") {
   const edge = document.querySelector<HTMLElement>(`.sidebar-peek-zone[data-side="${side}"]`);
   if (!edge) throw new Error(`Expected ${side} hover band`);
-  const width = side === "left" ? 28 : 12;
+  const width = side === "left" ? 28 : 4;
   const x = side === "left" ? 54 : window.innerWidth - width;
   edge.getBoundingClientRect = () => new DOMRect(x, 60, width, window.innerHeight - 76);
   return edge;
@@ -63,8 +62,7 @@ function moveInStage(clientX: number, pointerType: string) {
 }
 
 function hoverEdge(side: "left" | "right" = "left", pointerType = "mouse") {
-  // Aim within the hover band but outside the outermost seam.
-  moveInStage(side === "left" ? 74 : window.innerWidth - 9, pointerType);
+  moveInStage(side === "left" ? 74 : window.innerWidth - 2, pointerType);
 }
 
 function moveOffEdge() {
@@ -349,12 +347,12 @@ describe("sidebar hover-peek when collapsed", () => {
       hoverEdge("right");
       expect(edge.dataset.armed).toBe("true");
       fireEvent.pointerDown(stage, { pointerType: "mouse" });
-      act(() => vi.advanceTimersByTime(PEEK_RIGHT_EDGE_OPEN_DELAY_MS));
+      act(() => vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS));
       expect(app.dataset.rightPeek).toBe("off");
 
       moveOffEdge();
       hoverEdge("right");
-      act(() => vi.advanceTimersByTime(PEEK_RIGHT_EDGE_OPEN_DELAY_MS));
+      act(() => vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS));
       expect(app.dataset.rightPeek).toBe("on");
       expect(app.dataset.right).toBe("off");
       expect(app.dataset.left).toBe("on");
@@ -405,7 +403,7 @@ describe("sidebar hover-peek when collapsed", () => {
       const stage = document.querySelector<HTMLElement>(".stage") as HTMLElement;
 
       // Approaching within 64px of the right edge wakes magnetic proximity and tracks cursor Y.
-      fireEvent.pointerMove(stage, { clientX: 1380, clientY: 220, pointerType: "mouse", buttons: 0 });
+      fireEvent.pointerMove(stage, { clientX: 1390, clientY: 220, pointerType: "mouse", buttons: 0 });
       expect(rightZone.dataset.near).toBe("true");
       expect(rightZone.dataset.armed).toBeUndefined();
       expect(Number.parseFloat(rightZone.style.getPropertyValue("--peek-dy"))).toBeLessThan(0);
@@ -421,19 +419,18 @@ describe("sidebar hover-peek when collapsed", () => {
       hoverEdge("right");
       expect(rightZone.dataset.armed).toBeUndefined();
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_EDGE_OPEN_DELAY_MS + 20);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS + 20);
       });
       expect(app.dataset.rightPeek).toBe("off");
 
-      // After wheel quiet window elapses, nudging inside the edge WITHOUT leaving it re-arms cleanly,
-      // and pushing into the outermost seam opens with the faster seam dwell.
+      // After the wheel quiet window, nudging inside the edge re-arms without leaving it.
       act(() => {
         vi.advanceTimersByTime(PEEK_WHEEL_QUIET_MS);
       });
       fireEvent.pointerMove(stage, { clientX: 1436, clientY: 240, pointerType: "mouse", buttons: 0 });
       expect(rightZone.dataset.armed).toBe("true");
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_SEAM_OPEN_DELAY_MS + 10);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS + 10);
       });
       expect(app.dataset.rightPeek).toBe("on");
       expect(right.dataset.peekSource).toBe("edge");
@@ -489,6 +486,49 @@ describe("sidebar hover-peek when collapsed", () => {
     }
   });
 
+  it("requires a settled right hover even on the toggle and cancels pending previews on press", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const { app, dispose } = await mountWorkbench();
+    try {
+      vi.useFakeTimers();
+      const toggle = app.querySelector<HTMLElement>('.topbar [data-act="toggle-right"]')!;
+      const edge = mockEdge("right");
+      const trigger = edge.querySelector<HTMLElement>(".sidebar-peek-trigger")!;
+
+      // Crossing straight into the browser produces no further stage pointer moves.
+      hoverEdge("right");
+      fireEvent.pointerLeave(edge, { pointerType: "mouse", relatedTarget: document.createElement("iframe") });
+      act(() => vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS));
+      expect(app.dataset.rightPeek).toBe("off");
+
+      hoverEdge("right");
+      act(() => vi.advanceTimersByTime(400));
+      expect(app.dataset.rightPeek).toBe("off");
+      fireEvent.pointerDown(trigger, { pointerType: "mouse", buttons: 1 });
+      act(() => vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS));
+      expect(app.dataset.rightPeek).toBe("off");
+      fireEvent.pointerUp(trigger, { pointerType: "mouse" });
+
+      fireEvent.pointerEnter(toggle, { pointerType: "mouse" });
+      act(() => vi.advanceTimersByTime(400));
+      expect(app.dataset.rightPeek).toBe("off");
+      fireEvent.pointerLeave(toggle, { pointerType: "mouse" });
+      act(() => vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS));
+      expect(app.dataset.rightPeek).toBe("off");
+      fireEvent.pointerEnter(toggle, { pointerType: "mouse" });
+      act(() => vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS));
+      expect(app.dataset.rightPeek).toBe("on");
+      fireEvent.click(toggle);
+      expect(app.dataset.rightPeek).toBe("off");
+      expect(app.dataset.right).toBe("on");
+    } finally {
+      vi.useRealTimers();
+      setViewport(prevW, prevH);
+      dispose();
+    }
+  });
+
   it("keeps the right edge calm against scrollbar hovers, brief brushes, vertical edge travel, and drag releases", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
@@ -498,12 +538,12 @@ describe("sidebar hover-peek when collapsed", () => {
       const rightZone = mockEdge("right");
       const stage = document.querySelector<HTMLElement>(".stage") as HTMLElement;
 
-      // Resting on the stage scrollbar (15px from the right edge) wakes proximity subtly but never arms or opens peek.
-      fireEvent.pointerMove(stage, { clientX: 1425, clientY: 360, pointerType: "mouse", buttons: 0 });
+      // Resting on the stage scrollbar (8px from the right edge) wakes proximity subtly but never arms or opens peek.
+      fireEvent.pointerMove(stage, { clientX: 1432, clientY: 360, pointerType: "mouse", buttons: 0 });
       expect(rightZone.dataset.near).toBe("true");
       expect(rightZone.dataset.armed).toBeUndefined();
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_EDGE_OPEN_DELAY_MS + 100);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS + 100);
       });
       expect(app.dataset.rightPeek).toBe("off");
 
@@ -511,12 +551,12 @@ describe("sidebar hover-peek when collapsed", () => {
       fireEvent.pointerMove(stage, { clientX: 1437, clientY: 360, pointerType: "mouse", buttons: 0 });
       expect(rightZone.dataset.armed).toBe("true");
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_SEAM_OPEN_DELAY_MS - 40);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS - 40);
       });
       expect(app.dataset.rightPeek).toBe("off");
       moveOffEdge();
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_EDGE_OPEN_DELAY_MS);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS);
       });
       expect(app.dataset.rightPeek).toBe("off");
 
@@ -524,11 +564,11 @@ describe("sidebar hover-peek when collapsed", () => {
       fireEvent.pointerMove(stage, { clientX: 1437, clientY: 500, pointerType: "mouse", buttons: 0 });
       expect(rightZone.dataset.armed).toBe("true");
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_SEAM_OPEN_DELAY_MS - 30);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS - 30);
       });
-      fireEvent.pointerMove(stage, { clientX: 1437, clientY: 420, pointerType: "mouse", buttons: 0 });
+      fireEvent.pointerMove(stage, { clientX: 1437, clientY: 490, pointerType: "mouse", buttons: 0 });
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_SEAM_OPEN_DELAY_MS - 30);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS - 30);
       });
       expect(app.dataset.rightPeek).toBe("off");
       act(() => {
@@ -547,7 +587,7 @@ describe("sidebar hover-peek when collapsed", () => {
       fireEvent.pointerMove(stage, { clientX: 1436, clientY: 442, pointerType: "mouse", buttons: 0 });
       expect(rightZone.dataset.armed).toBeUndefined();
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_SEAM_OPEN_DELAY_MS + 20);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS + 20);
       });
       expect(app.dataset.rightPeek).toBe("off");
 
@@ -558,7 +598,7 @@ describe("sidebar hover-peek when collapsed", () => {
       fireEvent.pointerMove(stage, { clientX: 1436, clientY: 444, pointerType: "mouse", buttons: 0 });
       expect(rightZone.dataset.armed).toBe("true");
       act(() => {
-        vi.advanceTimersByTime(PEEK_RIGHT_SEAM_OPEN_DELAY_MS + 10);
+        vi.advanceTimersByTime(PEEK_RIGHT_OPEN_DELAY_MS + 10);
       });
       expect(app.dataset.rightPeek).toBe("on");
     } finally {

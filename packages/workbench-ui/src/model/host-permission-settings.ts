@@ -3,6 +3,7 @@ import {
   defaultPermissionPrefs,
   type HostPermissionSettings,
   markFullAccessConfirmed,
+  type PermissionMode,
   type PermissionPrefs,
   type PermissionPresetId,
   shouldConfirmFullAccess,
@@ -103,16 +104,41 @@ export function rememberHostPermission(
   });
 }
 
+export function notifyPermissionChange(
+  api: ShellApi,
+  t: T,
+  mode: PermissionMode,
+  outcome: { permissionEffect?: "applied" | "deferred_to_next_turn"; autoApprovedCount?: number },
+) {
+  const label = t(`perm.${mode}`);
+  const count = outcome.autoApprovedCount ?? 0;
+  if (outcome.permissionEffect === "deferred_to_next_turn") {
+    api.overlays.toast(
+      count > 0 ? t("perm.approvedBeforeSwitch", { label, count }) : t("perm.appliedNextTurn", { label }),
+      { kind: "info" },
+    );
+  } else {
+    api.overlays.toast(count > 0 ? t("perm.appliedAutoApproved", { label, count }) : t("perm.appliedNow", { label }), {
+      kind: "ok",
+    });
+  }
+}
+
 export async function confirmHostFullAccess(api: ShellApi, t: T, hostKey: HostKey, scope: string) {
+  return confirmLaunchFullAccess(api, t, hostKey, scope);
+}
+
+/** A pending worktree has no workspace ID yet. Never read or save consent against its source. */
+export async function confirmLaunchFullAccess(api: ShellApi, t: T, hostKey: HostKey, scope: string | null) {
   const prefs = readPermissionSettings(api.host.getState(), hostKey)?.prefs ?? DEFAULT_PREFS;
-  if (!shouldConfirmFullAccess(prefs, scope)) return true;
+  if (scope === null ? prefs.fullConfirm === "never" : !shouldConfirmFullAccess(prefs, scope)) return true;
   const ok = await api.overlays.confirm({
     title: t("perm.fullConfirmTitle"),
     body: t("perm.fullConfirmBody"),
     ok: t("perm.fullConfirmOk"),
     danger: true,
   });
-  if (ok && prefs.fullConfirm === "once") {
+  if (ok && scope !== null && prefs.fullConfirm === "once") {
     await rememberHostPermission(api, t, hostKey, (latest) =>
       latest.fullConfirm === "once" ? markFullAccessConfirmed(latest, scope) : latest,
     );

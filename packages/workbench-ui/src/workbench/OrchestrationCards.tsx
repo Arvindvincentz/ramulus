@@ -26,7 +26,7 @@ import { archetypeLabel, routingSourceLabel } from "./DraftOrchPickers.tsx";
 import { EntityIdChip, SessionIdBadge } from "./EntityIdChip.tsx";
 import { InlineAgentQuestion } from "./InlineAgentQuestion.tsx";
 import { formatCompactDuration, verbKey } from "./labels.ts";
-import { localizePermissionOption } from "./model/approval-guidance.ts";
+import { localizePermissionOption, pendingApprovalText } from "./model/approval-guidance.ts";
 import { activityOf } from "./model/entries.ts";
 import { parsePathWithLocation } from "./rich/workspace-href.ts";
 import type { ThreadActions } from "./Thread.tsx";
@@ -320,9 +320,7 @@ function DelegationInlineApproval({
   if (!pendingPerm || !actions.answerChildPermission) return null;
 
   const opts = pendingPerm.options.slice(0, 3);
-  const titleText = pendingPerm.detail
-    ? `${pendingPerm.title}: ${pendingPerm.detail}`
-    : pendingPerm.title || blockerSummary || t("attn.approval");
+  const titleText = pendingApprovalText(pendingPerm, t);
 
   return (
     <div className="orch-inline-approval" data-assignment-id={assignmentId}>

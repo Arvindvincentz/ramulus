@@ -2,9 +2,8 @@
 .conv {
   --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-ink: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-spring: cubic-bezier(0.22, 1.25, 0.36, 1);
-  --motion-stream-ink: var(--motion-overlay);
+  --motion-stream-ink: var(--motion-sheet);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -96,6 +95,25 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--text) 18%, transparent) transparent;
+}
+/* Free space belongs above a short conversation. An auto margin vanishes
+   at overflow without reversing scroll coordinates or clipping the first row. */
+.scroll[data-align-tail] {
+  display: flex;
+  flex-direction: column;
+}
+.scroll[data-align-tail] > .col {
+  flex: none;
+  margin-block-start: auto;
+}
+.scroll[data-align-tail]::after {
+  flex: none;
+}
+/* The two spacers belong to the scroller's pseudo-elements. Stop their
+   changing heights from invalidating every message when a split folds. */
+.conv .scroll > .col {
+  --thread-preview-space: initial;
+  --thread-preview-floor: initial;
 }
 /* Keep the last preview edge in the scroll range even between the DOM
    removal and ResizeObserver delivery. This box never sizes the column. */
@@ -485,6 +503,14 @@
 .peek-collapse > .collapsible-inner {
   transform: none;
 }
+/* Output can arrive after the dwell time has already elapsed. Give that
+   first mount the same reveal as a preview which was present from the start. */
+@starting-style {
+  :is(.tail-collapse, .peek-collapse)[data-open="true"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
 .fork-marker {
   display: flex;
   align-items: center;
@@ -582,7 +608,7 @@
 }
 .m.user[data-fresh="true"] > .bubble,
 .m.user[data-fresh="true"] > .message-materials {
-  animation: bubble-send-in 280ms var(--ease-soft) both;
+  animation: bubble-send-in var(--motion-sheet) var(--ease-standard) both;
 }
 .m.user[data-optimistic="true"] > .bubble,
 .m.user[data-optimistic="true"] > .message-materials {
@@ -590,8 +616,8 @@
 }
 @keyframes bubble-send-in {
   from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    opacity: 0.36;
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -1639,9 +1665,9 @@ button.inline-material:active {
   .m.prose > .turn-foot {
     transition: opacity var(--motion-feedback) var(--ease-standard);
   }
-}
-.turn-foot[data-fresh-foot="true"] {
-  animation: turn-foot-in 240ms var(--ease-soft) both;
+  .md:not([data-streaming="true"]) ~ .turn-foot[data-fresh-foot="true"] {
+    animation: turn-foot-in var(--motion-overlay) var(--ease-standard);
+  }
 }
 @keyframes turn-foot-in {
   from {
@@ -1811,6 +1837,12 @@ button.inline-material:active {
     height: 16px;
   }
 }
+/* A line wrap changes the height of the row, not the styles of every
+   paragraph and rich block inside it. */
+@property --reply-height {
+  syntax: "*";
+  inherits: false;
+}
 /* An answer uses the full column like the activity, plan and cards around it; the document-page
    `.prose` measure would otherwise leave its right edge short of theirs. */
 .m.prose {
@@ -1818,8 +1850,26 @@ button.inline-material:active {
   max-width: 100%;
   contain: layout style;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .scroll[data-pin="latest"] .m.prose[data-line-wrap]:not(:focus-within) {
+    max-height: var(--reply-height, none);
+    /* Let the leading glyph fade into the existing gap as the row grows. */
+    overflow-y: clip;
+    overflow-clip-margin: 0.85em;
+  }
+  .scroll[data-pin="latest"] .m.prose[data-line-wrap="glide"]:not(:focus-within) {
+    transition: max-height var(--motion-surface) var(--ease-standard);
+  }
+  .scroll[data-pin="latest"] .prose-a > .md-block-enter[data-flow-text]:not(:first-child) {
+    --md-entry-opacity: 0;
+    animation-timing-function: var(--ease-theme);
+  }
+  .m.prose[data-stream-start="true"] > .prose-a {
+    align-self: start;
+  }
+}
 .m.prose[data-fresh="true"]:not([data-streaming="true"]) {
-  animation: md-block-in 260ms var(--ease-expo) both;
+  animation: md-block-in var(--motion-sheet) var(--ease-standard) both;
 }
 .prose-a {
   font-family: var(--font-prose);
@@ -1988,20 +2038,27 @@ button.inline-material:active {
 }
 @keyframes md-block-in {
   from {
-    opacity: 0.55;
+    opacity: var(--md-entry-opacity, 0.55);
   }
   to {
     opacity: 1;
   }
 }
-/* Cursorless soft ink-bloom reveal across newly streamed text slices and inline elements. */
+/* Let the last few glyphs settle in place without moving the baseline or
+   blurring earlier text. The opacity ramp is shared by plain and rich runs. */
 .stream-ink,
 .stream-ink-el {
-  animation: stream-ink-in var(--motion-stream-ink, var(--motion-overlay)) var(--ease-ink, var(--ease-standard));
+  animation: stream-ink-in var(--motion-stream-ink, var(--motion-overlay)) linear;
 }
 @keyframes stream-ink-in {
   from {
-    opacity: 0.48;
+    opacity: 0.3;
+  }
+  35% {
+    opacity: 0.74;
+  }
+  70% {
+    opacity: 0.95;
   }
   to {
     opacity: 1;
@@ -2268,17 +2325,17 @@ button.compact-pill:active {
 }
 
 .m.tight[data-fresh="true"]:not(.turn-group) {
-  animation: act-row-in 240ms var(--ease-soft) both;
+  animation: act-row-in var(--motion-sheet) var(--ease-soft) both;
 }
 /* A second step promotes the already visible first row into a group.
    Only its heading is new. Keep the existing log at full opacity. */
 .turn-group[data-fresh="true"] > .work-head {
-  animation: fold-settle 260ms var(--ease-soft) both;
+  animation: fold-settle var(--motion-sheet) var(--ease-standard) both;
 }
 @keyframes act-row-in {
   from {
-    opacity: 0;
-    transform: translateY(3px);
+    opacity: 0.35;
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
@@ -2287,8 +2344,7 @@ button.compact-pill:active {
 }
 @keyframes fold-settle {
   from {
-    opacity: 0;
-    transform: translateY(-2px);
+    opacity: 0.25;
   }
   to {
     opacity: 1;
@@ -2339,11 +2395,29 @@ button.compact-pill:active {
   color: var(--text);
   background: color-mix(in oklab, var(--text) 3.5%, transparent);
 }
+.turn-group[data-active="true"][data-open="true"] > .work-head {
+  background: color-mix(in oklab, var(--status-running) 4%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .turn-group[data-active="true"][data-open="true"] > .work-head:hover {
+    background: color-mix(in oklab, var(--status-running) 7%, transparent);
+  }
+}
+.work-head .act-ico,
+.work-head .work-dur {
+  transition: color var(--motion-overlay) var(--ease-standard);
+}
 /* Clip a single track. Keep the images and text at full size and move the
    header gap with the body so neither edge jumps on a direction change. */
 .turn-group > .act-collapse {
   opacity: 1;
-  transition: grid-template-rows var(--motion-sheet) var(--ease-theme);
+  transition:
+    grid-template-rows var(--motion-sheet) var(--ease-theme),
+    opacity var(--motion-overlay) var(--ease-standard);
+}
+.turn-group > .proc-auto-closing {
+  opacity: 0;
+  transition-timing-function: var(--ease-theme), var(--ease-theme);
 }
 .turn-group > .act-collapse:not([data-settled]) {
   overflow: clip;
@@ -2446,7 +2520,7 @@ button.compact-pill:active {
   max-width: 100%;
 }
 .think-wrap[data-fresh="true"] {
-  animation: act-row-in 220ms var(--ease-soft) both;
+  animation: act-row-in var(--motion-sheet) var(--ease-soft) both;
 }
 :root[data-pointer="coarse"] {
   --thread-hit-size: 44px;
@@ -2471,16 +2545,81 @@ button.compact-pill:active {
 }
 .tool-wrap[data-fresh="true"],
 .tool-diff[data-fresh="true"] {
-  animation: tool-row-in 220ms var(--ease-soft) both;
+  animation: act-row-in var(--motion-sheet) var(--ease-soft) both;
 }
-@keyframes tool-row-in {
+/* Open a single line of space under new steps. The previous row doesn't
+   fade again when a second call promotes it into a group. Keep output,
+   attachments, expanded rows and historical groups at their natural size. */
+@media (prefers-reduced-motion: no-preference) {
+  .m.prose[data-stream-start="true"],
+  .proc-body > :is(.tool-wrap, .think-wrap)[data-fresh="true"]:has(> button:only-child),
+  .m.tight[data-fresh="true"]:has(> .tool-wrap:only-child) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    animation: step-arrive var(--motion-sheet) var(--ease-theme);
+  }
+  .m.prose[data-stream-start="true"] {
+    animation: stream-start var(--motion-overlay) var(--ease-theme);
+  }
+  .turn-group[data-fresh="true"][data-active="true"] > .work-head {
+    animation: group-arrive var(--motion-sheet) var(--ease-theme);
+  }
+  .turn-group[data-fresh="true"][data-active="true"] .proc-body {
+    animation: group-indent var(--motion-sheet) var(--ease-theme);
+  }
+  .turn-group:has(> .proc-auto-closing) > .work-head :is(.act-ico, .work-digest) {
+    animation: fold-settle var(--motion-sheet) var(--ease-standard);
+  }
+}
+/* Let the Markdown ink own opacity. The row just makes room for it. */
+@keyframes stream-start {
   from {
-    opacity: 0;
-    transform: translateY(3px);
+    grid-template-rows: minmax(0, 0fr);
+    margin-bottom: 0;
+    overflow-y: clip;
   }
   to {
+    grid-template-rows: minmax(0, 1fr);
+    overflow-y: clip;
+  }
+}
+@keyframes step-arrive {
+  from {
+    grid-template-rows: minmax(0, 0fr);
+    overflow-y: clip;
+    opacity: 0;
+  }
+  36% {
+    opacity: 0.06;
+  }
+  to {
+    grid-template-rows: minmax(0, 1fr);
+    overflow-y: clip;
     opacity: 1;
-    transform: none;
+  }
+}
+@keyframes group-indent {
+  from {
+    margin-block: 0;
+    gap: 0;
+    transform: translateX(-22px);
+    border-color: transparent;
+  }
+}
+@keyframes group-arrive {
+  from {
+    min-height: 0;
+    padding-block: 0;
+    height: 0;
+    overflow-y: clip;
+    opacity: 0;
+  }
+  to {
+    min-height: 0;
+    height: 32px;
+    overflow-y: clip;
+    opacity: 1;
   }
 }
 .tool-row-shell {
@@ -2503,8 +2642,8 @@ button.compact-pill:active {
   margin: 0 -7px;
   text-align: left;
   transition:
-    background 220ms var(--ease-standard),
-    box-shadow 220ms var(--ease-standard),
+    background var(--motion-sheet) var(--ease-standard),
+    box-shadow var(--motion-sheet) var(--ease-standard),
     transform var(--motion-feedback) var(--ease-standard);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -2516,8 +2655,8 @@ button.compact-pill:active {
   transform: scale(0.994);
 }
 .tool[data-status="running"] {
-  background: color-mix(in oklab, var(--status-running) 5.5%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--status-running) 12%, transparent);
+  background: color-mix(in oklab, var(--status-running) 4%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--status-running) 7%, transparent);
 }
 @media (hover: hover) and (pointer: fine) {
   .tool[data-status="running"]:hover {
@@ -3706,11 +3845,10 @@ button.compact-pill:active {
   z-index: 1;
   display: inline-grid;
   place-items: center;
-  animation: live-icon-fade 220ms var(--ease-soft) both;
 }
 @keyframes live-icon-fade {
   from {
-    opacity: 0;
+    opacity: 0.45;
     transform: scale(0.96);
   }
   to {
@@ -3997,7 +4135,9 @@ button.compact-pill:active {
     transform-origin: 71% 74%;
     animation: ti-star-breathe 1.8s ease-in-out infinite;
   }
-  .ti-cluster.is-live > .ti-orbit,
+  .ti-cluster.is-live > .ti-orbit {
+    animation: ti-spin calc(4 * var(--motion-activity)) linear infinite;
+  }
   .ti-mcp.is-live > .ti-orbit,
   .ti-other.is-live > .ti-orbit {
     animation: ti-spin 5.2s linear infinite;
@@ -4181,12 +4321,16 @@ button.compact-pill:active {
   white-space: pre;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .live-ti-swap > .live-glyph {
+    display: grid;
+    animation: live-icon-fade var(--motion-overlay) var(--ease-standard);
+  }
   .live-halo {
     animation: live-halo-breathe 4.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
   }
-  .live .live-activity,
+  .live[data-s="running"] .live-activity > b,
   .live-digest {
-    animation: live-activity-fade var(--motion-overlay) var(--ease-soft) both;
+    animation: live-activity-fade var(--motion-overlay) var(--ease-standard);
   }
   /* GPU-composited traveling light pulse gliding down the 1px activity spine (zero background-position repaint). */
   .activity-stack[data-live="true"] > .m.tight:not(:last-child)::before {
@@ -4241,7 +4385,7 @@ button.compact-pill:active {
 }
 @keyframes live-activity-fade {
   from {
-    opacity: 0.3;
+    opacity: 0.62;
   }
   to {
     opacity: 1;

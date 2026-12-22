@@ -111,11 +111,21 @@ rl.on("line", (line) => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Expected TCP address");
 
-    const conn = await connectMcpServer("remote", {
-      transport: "http",
-      url: `http://127.0.0.1:${address.port}/mcp`,
-      headers: { Authorization: "Bearer test-secret" },
-    });
+    const methods: string[] = [];
+    const conn = await connectMcpServer(
+      "remote",
+      {
+        transport: "http",
+        url: `http://127.0.0.1:${address.port}/mcp`,
+        headers: { Authorization: "Bearer test-secret" },
+      },
+      {
+        httpFetch: (input, init) => {
+          methods.push(init?.method ?? "GET");
+          return fetch(input, init);
+        },
+      },
+    );
     const tools = await conn.listTools();
     expect(tools.map((t) => t.name)).toEqual(["ping"]);
     const out = await conn.callTool("ping", {});
@@ -123,6 +133,7 @@ rl.on("line", (line) => {
     expect(seenAuth).toBe("Bearer test-secret");
     await conn.close();
     expect(deletedSession).toBe("sess-xyz");
+    expect(methods).toEqual(["POST", "POST", "POST", "POST", "DELETE"]);
   });
 
   it("forwards enriched baseEnv PATH to stdio MCP servers and surfaces helpful ENOENT errors", async () => {

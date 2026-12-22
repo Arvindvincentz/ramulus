@@ -2,6 +2,7 @@
 // Composer, CompanionComposer, ComputerLiveCard, and CompanionStream.
 import type { HostStore } from "@ramulus/client";
 import type { PlatformKind } from "../../platform.ts";
+import type { ShellApi } from "../../shell/api.ts";
 
 const LOCAL_INLINE_FULL_MAX_BYTES = 8 * 1024 * 1024;
 const REMOTE_EXTREME_ASPECT_FULL_MAX_BYTES = 2 * 1024 * 1024;
@@ -21,6 +22,31 @@ export function isSaveDataEnabled(): boolean {
 function isSlowCellularNetwork(): boolean {
   const effectiveType = readNetworkInfo()?.effectiveType;
   return effectiveType === "slow-2g" || effectiveType === "2g" || effectiveType === "3g";
+}
+
+/** Check the owning Host when the slide becomes a neighbor. A gallery can
+ * stay open across a Wi-Fi handoff, route failover or data-saver change. */
+export function adjacentImagePrefetch(
+  api: Pick<ShellApi, "host" | "ui"> | null,
+  resourceId: string,
+  load: (signal: AbortSignal) => Promise<Blob>,
+) {
+  return async (signal: AbortSignal): Promise<Blob | undefined> => {
+    if (!api || signal.aborted || isSaveDataEnabled()) return;
+    const { host } = api;
+    const route = host.routeKindForResource ? host.routeKindForResource(resourceId) : host.client.getRouteKind?.();
+    if (route === "relay") return;
+    if (!isLocalMediaHost(host, resourceId)) {
+      const mode = api.ui?.getState().prefs.lowBandwidthMode ?? "auto";
+      if (mode === "on") return;
+      const hostId = host.scopeForResource?.(resourceId)?.hostId;
+      const owner = hostId ? host.getState().hostSources?.find((source) => source.host?.id === hostId) : undefined;
+      if (owner && owner.connection !== "live") return;
+      const quality = owner?.linkQuality ?? (host.directory ? undefined : host.client.getLinkQuality?.());
+      if (mode === "auto" && (quality?.constrained ?? isSlowCellularNetwork())) return;
+    }
+    return load(signal);
+  };
 }
 
 export function effectiveDevicePixelRatio(): number {

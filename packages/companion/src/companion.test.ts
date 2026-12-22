@@ -119,6 +119,9 @@ describe("@ramulus/companion workspace files, managed AGENTS.md block & collisio
     expect(inserted.content).toContain("Host recovery only");
     expect(inserted.content).toContain("read first and publish once");
     expect(inserted.content).toContain("Reply within seconds");
+    expect(inserted.content).toContain("Do ordinary work yourself");
+    expect(inserted.content).toContain("Only for confirmed long-running work");
+    expect(inserted.content).not.toContain("Use separate Companion Workers");
     expect(inserted.content).toContain("companion worker start --title");
     expect(inserted.content).toContain("within 60 seconds");
     expect(inserted.content).toContain("Do not wait or poll");

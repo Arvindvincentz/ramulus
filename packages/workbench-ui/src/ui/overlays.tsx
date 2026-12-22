@@ -1,7 +1,6 @@
 // Anchored popovers and menus, dialogs, confirm, toasts and tooltips.
 import {
   type CSSProperties,
-  createContext,
   memo,
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
@@ -22,7 +21,15 @@ import { getInputModality, readSafeAreaInsets, triggerHaptic } from "../shell/en
 import { getKeyboardState, isEditableElement } from "../shell/keyboard.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { BottomSheet, rubberBandOffset } from "./BottomSheet.tsx";
+import { watchEmbeddedFocus } from "./embedded-focus.ts";
 import { HoverCardLayer, hoverCard } from "./HoverCard.tsx";
+import {
+  DismissContext,
+  dismissHandlers,
+  OverlayContext,
+  OverlayStackContext,
+  OverlayToastContext,
+} from "./overlay-context.ts";
 import { watchSingleTouch } from "./single-touch.ts";
 
 export interface MenuItem {
@@ -107,7 +114,7 @@ interface PopEntry {
   opts: PopOptions;
   render: (close: () => void) => ReactNode;
 }
-interface DialogEntry {
+export interface DialogEntry {
   kind: "dlg";
   id: number;
   opts: DialogOptions;
@@ -117,8 +124,6 @@ type Entry = PopEntry | DialogEntry;
 
 // Nested readers and draft forms can consume a user dismissal before their
 // owning dialog leaves. A successful save can still call the explicit close.
-const DismissContext = createContext<DialogEntry | null>(null);
-const dismissHandlers = new WeakMap<DialogEntry, () => boolean>();
 export function useDialogDismiss(handler: (() => boolean) | undefined) {
   const entry = useContext(DismissContext);
   useLayoutEffect(() => {
@@ -368,8 +373,6 @@ export interface Overlays {
   closeAll(): void;
   hasOverlay(): boolean;
 }
-
-const OverlayContext = createContext<Overlays | null>(null);
 
 export function useOverlays(): Overlays {
   const o = useContext(OverlayContext);
@@ -2075,11 +2078,10 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
         e.preventDefault();
       }
     };
-    const down = (e: PointerEvent) => {
+    const dismissOutside = (target: Element) => {
       const pop = [...stackRef.current].reverse().find((x): x is PopEntry => x.kind === "pop");
       if (!pop) return;
       const el = document.querySelector(`[data-pop-id="${pop.id}"]`);
-      const target = e.target as Element;
       if (
         el?.contains(target) ||
         target.closest(".pop-scrim, .rsheet-scrim") ||
@@ -2089,9 +2091,14 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
       if (stackRef.current.some((x) => x.kind === "dlg") && !target.closest(".veil")) return;
       remove(pop.id, true);
     };
+    const down = (e: PointerEvent) => {
+      if (e.target instanceof Element) dismissOutside(e.target);
+    };
+    const stopWatching = watchEmbeddedFocus(dismissOutside);
     document.addEventListener("keydown", key, true);
     document.addEventListener("pointerdown", down);
     return () => {
+      stopWatching();
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("pointerdown", down);
     };
@@ -2122,18 +2129,16 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
   );
 }
 
-interface StackLayerState {
+export interface StackLayerState {
   stack: Entry[];
   getClose: (id: number) => (silent?: boolean) => void;
 }
-interface ToastLayerState {
+export interface ToastLayerState {
   toasts: Toast[];
   toastsPaused: boolean;
   setToastsPaused: (paused: boolean) => void;
   dismissToast: (id: number, reason?: ToastLeaveReason, dragY?: number) => void;
 }
-const OverlayStackContext = createContext<StackLayerState | null>(null);
-const OverlayToastContext = createContext<ToastLayerState | null>(null);
 
 const OverlayStackLayer = memo(function OverlayStackLayer() {
   const layer = useContext(OverlayStackContext);

@@ -18,6 +18,8 @@
 
 `BrowserCursorEvent` 用归一化视口坐标表示单个会话和控制租约中的 Agent 动作。`agentCursorLabel` 优先采用显式任务标题，排除从提示词截取的默认 Agent 标题。`ComputerCursorSettings.idle` 为可选项，缺省时停留 30 秒，`short` 为 15 秒，`control` 表示显示至控制结束。
 
+`CompanionWorkerSession.originMessageId` 可选，由 Host 记录聊天或 CLI 主轮次派发任务时对应的公开消息。旧记录、手动启动的 Worker 和后台任务可省略此字段。
+
 `companion.matter.update` 支持可选字段 `expectedVersion`，取自完整读取伙伴文件时返回的版本。支持该字段的 Host 会以 `conflict` 拒绝过期编辑。旧调用方可以省略此字段。`notes` 只包含 Markdown 正文。
 
 Library 按执行器和可选工作区分配资源。`library.assign` 命令对单条资源的多个目标一次提交一个修订。Hook 仍需按当前修订确认。`changeLibraryTarget` 投影保留其他分配。原生写入记录可通过可选字段 `shared` 标识共享目录中的文件，区分共享可见与直接分配。
@@ -31,6 +33,8 @@ Library 预览可携带条目 ID 与修订号。原生交付状态可包含已�
 `AgentCapabilities.fastTier` 和 `ModelOption.supportsFast` 表示执行器和模型是否支持加速。速度设置只用 `ModelSelection.fast` 表示。原生速度标识仅在 Agent 适配器内部使用。
 
 `EXECUTOR_DISPLAY_ORDER` 包含 `kilo`、`factory-droid` 和 `minimax-code`。`AgentCapabilities.readOnlyEnforcement` 描述适配器如何约束只读任务，缺失时视为未知。`AuthSessionView.requiresLogin` 表示保存网关后仍需登录原生账号。自定义 ACP 可选择启用 `isolateHome`。可选字段 `HostCredential.gatewayAuth` 区分匿名目录、网关密钥和 Agent 密钥，不暴露密钥内容。旧记录可以缺少这些字段。
+
+适配器可以为完成登录等需要本人确认的操作设置 `PermissionOption.requiresUserInput`。`automaticApprovalOption` 只选择未标记为需要本人确认的 `allow_once` 选项。旧版选项缺少该字段时仍可读取。
 
 `question.requested` 和会话问题通过可选的 `QuestionMode` 区分阻塞式原生请求（默认）、`non_blocking` 非阻塞请求和 `message` 消息回复。消息回复由 Host 通过 `replyTo` 绑定原生会话。三者共用仅限人工操作的 `agent.answer` 命令。
 
@@ -97,6 +101,8 @@ Host 在 `LocalVoiceStatus.ttsModels` 中声明支持的离线 TTS 模型。Qwen
 `Host.compatibility` 可选地报告本机 Host 协议、最低客户端协议和支持的功能。`Host.buildSha` 可选地携带 40 或 64 位小写完整构建修订号；旧 Host 摘要可以省略这两个字段。CLI 安装状态会标明所选可执行文件是 `ramulus`、`ramulus-nightly` 还是 `ramulus-computer`。
 
 `permission-settings.ts` 定义 Host 的 Agent 默认权限（含 `agentProjectScope`：默认及 `smooth`/`unrestricted` 为 `"all_projects"`，`safe` 为 `"current_project"`，并投影至 `ActorContext.scope.projectScope` 与 `AgentAccessSummary.projectScope`）、工作区记忆、「完全访问」确认状态与版本化更新。客户端通过快照与事件解码读取这些设置；缺少 `agentProjectScope` 的旧存储记录默认回退为 `"all_projects"`。
+
+`resolvePermission` 让工作台与 Host 共用权限偏好优先级。`approval.ts` 先用原始请求判断风险，再缩短摘要中以字面量设置的环境变量。命令字段保留完整命令并遮盖可识别的凭据。摘要和 Agent 提供的原因仅供核对，不授予权限。
 
 工作区和工作树条目的可选字段 `linkedAgentId` 记录关联的顶层会话。`worktree.linkAgent` 仅允许关联同一 Host、项目和仓库中另一工作区的可用会话。传入 `agentId: null` 可解除关联。创建者 `createdByAgentId` 和会话的 `workspaceId` 均保持原值。
 

@@ -81,3 +81,35 @@ export function ownsHorizontalScroll(target: Element, root: Element | null, iosB
   }
   return false;
 }
+
+/** Bind once after the preview mounts. Inherited properties on .app would invalidate
+ * the conversation and Hub subtrees on every frame of the drag. */
+export function mobileBackMotion(app: HTMLElement) {
+  const detail = app.querySelectorAll<HTMLElement>(':scope > :is(.stage, .mob-top[data-mode="detail"], .mob-substrip)');
+  const shadow = app.querySelector<HTMLElement>(":scope > .mob-swipe-shadow");
+  const hub = app.querySelector<HTMLElement>(":scope > .mob-hub");
+  const list = hub?.querySelector<HTMLElement>(":scope > .mob-hub-scroll");
+  return {
+    hub,
+    paint(distance: number, width: number, zoom: number) {
+      const progress = Math.max(0, Math.min(1, distance / width));
+      const x = `${(progress * width) / zoom}px`;
+      for (const el of detail) el.style.translate = x;
+      if (shadow) {
+        shadow.style.translate = x;
+        shadow.style.opacity = String(Math.min(1, progress / 0.08) * (1 - progress));
+      }
+      // The list travels less than the leading edge and slows as it comes into focus.
+      const depth = (1 - progress) ** 1.28;
+      if (hub) hub.style.transform = `translate3d(${-24 * depth}%, 0, 0)`;
+      if (list) list.style.transform = `scale(${1 - 0.015 * depth})`;
+    },
+    clear() {
+      for (const el of detail) el.style.removeProperty("translate");
+      shadow?.style.removeProperty("translate");
+      shadow?.style.removeProperty("opacity");
+      hub?.style.removeProperty("transform");
+      list?.style.removeProperty("transform");
+    },
+  };
+}

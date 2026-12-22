@@ -2063,9 +2063,7 @@ export const CompanionComposer = memo(function CompanionComposer({
               {!isCompactSurface ? (
                 <>
                   {execPicker ? <ExecChip {...execPicker} className="chip prof companion-exec-chip" /> : null}
-                  {modelPicker ? (
-                    <ModelChip {...modelPicker} className="companion-model-chip" compactLabel={compactModelName} />
-                  ) : null}
+                  {modelPicker ? <ModelChip {...modelPicker} className="companion-model-chip" /> : null}
                 </>
               ) : null}
               {voiceNode}

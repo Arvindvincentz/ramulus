@@ -3,7 +3,6 @@ import {
   DIRECT_STUN_URLS,
   DirectAnswer,
   type DirectFailureReason,
-  DirectIceResponse,
   type DirectOffer,
   HostAccessRoutes,
   type HostProofDirectCapabilities,
@@ -11,6 +10,7 @@ import {
   peerIceSdp,
 } from "@ramulus/core";
 import type { BinaryChannel } from "@ramulus/relay-transport";
+import { createIceExchange } from "./direct-ice.ts";
 
 type RtcEvents = Pick<EventTarget, "addEventListener" | "removeEventListener">;
 
@@ -30,11 +30,12 @@ export interface DirectRtc {
   };
   dc: RtcEvents & { readonly readyState: string };
   channel: BinaryChannel;
-  prepareOffer(signal: AbortSignal): Promise<void>;
+  prepareOffer(signal: AbortSignal, trickle?: boolean): Promise<void>;
 }
 
 const RETRY_MS = [15_000, 60_000, 300_000] as const;
 const EASY_NAT_RETRY_MS = [8_000, 25_000, 90_000] as const;
+const STUN_RECHECK_MS = 30_000;
 const HARD_NAT_PARK_MS = 600_000;
 const CHECK_MS = 15_000;
 const DIRECT_AUTH_REVALIDATE_MS = 5 * 60_000;
@@ -44,8 +45,8 @@ const DIRECT_PROOF_CONFIRM_DELAY_MS = 350;
 const GATHER_TRICKLE_CAP_MS = 450;
 const GATHER_LEGACY_CAP_MS = 1_100;
 const SRFLX_GRACE_MS = 100;
-const TRICKLE_BATCH_MS = 50;
-const DISCONNECTED_GRACE_MS = 2_500;
+const CANDIDATE_QUIET_MS = 2_500;
+const DISCONNECTED_GRACE_MS = 6_000;
 const BUSY_PROBE_COOLDOWN_MS = 5_000;
 const EVENT_GAP_MS = 2_000;
 const RECENT_EVENTS_MS = 8_000;
@@ -55,6 +56,25 @@ const DISCO_WINDOW_SIZE = 8;
 const directRttLimit = (reference: number | null) => (reference === null ? Infinity : Math.max(15, reference * 0.95));
 const usableRtt = (ms: number) => Number.isFinite(ms) && ms >= 0;
 const slowerThanRelay = (ms: number, relay: number) => ms > relay * 1.25 + 20;
+
+// Scheduling evidence only. Do not infer reachability or NAT type from a
+// hidden related address, a local interface name, or a TCP candidate.
+function hasMappingPair(local: readonly string[], remote: Set<string>) {
+  function families(lines: Iterable<string>) {
+    const result = new Set<number>();
+    for (const line of lines) {
+      const parts = line.trim().split(/\s+/);
+      if (parts[2]?.toLowerCase() !== "udp" || !/^[1-9]\d{0,4}$/.test(parts[5] ?? "") || Number(parts[5]) > 65535)
+        continue;
+      const address = parts[4] ?? "";
+      if (parts[7] === "srflx" && address) result.add(address.includes(":") ? 6 : 4);
+      else if (parts[7] === "host" && /^[23][\da-f]{3}:/i.test(address)) result.add(6);
+    }
+    return result;
+  }
+  const ours = families(local);
+  return [...families(remote)].some((family) => ours.has(family));
+}
 
 export interface DirectPathDiagnostics {
   state: "active" | "checking" | "retrying" | "unavailable";
@@ -83,6 +103,7 @@ export interface DirectPathDiagnostics {
  */
 export function classifyNatCandidates(candidates: readonly string[], gatherFinished: boolean): NatMappingProfile {
   let hostCount = 0;
+  let hasGlobalIpv6 = false;
   let srflxCount = 0;
   const portsByBase = new Map<string, Set<string>>();
   let hasVisibleBase = false;
@@ -99,6 +120,7 @@ export function classifyNatCandidates(candidates: readonly string[], gatherFinis
     if (proto !== "udp" || !extIp || !extPort || !/^[1-9]\d{0,4}$/.test(extPort) || Number(extPort) > 65535) continue;
     if (candType === "host") {
       hostCount++;
+      if (/^[23][\da-f]{3}:/i.test(extIp)) hasGlobalIpv6 = true;
       continue;
     }
     if (candType !== "srflx") continue;
@@ -128,7 +150,8 @@ export function classifyNatCandidates(candidates: readonly string[], gatherFinis
     if (mapped.size >= 2) return "hard_symmetric";
   }
   if (srflxCount > 0) return hasVisibleBase ? "easy" : "unknown";
-  if (gatherFinished && hostCount > 0) return "udp_blocked";
+  // No server-reflexive candidate is expected on some public IPv6 paths.
+  if (gatherFinished && hostCount > 0 && !hasGlobalIpv6) return "udp_blocked";
   return "unknown";
 }
 
@@ -214,20 +237,25 @@ function gatherInitialCandidates(
     let srflxTimer: ReturnType<typeof setTimeout> | undefined;
     const capTimer = setTimeout(() => finish(false), trickle ? GATHER_TRICKLE_CAP_MS : GATHER_LEGACY_CAP_MS);
 
+    function detach() {
+      pc.removeEventListener("icecandidate", onCandidate);
+      pc.removeEventListener("icegatheringstatechange", onState);
+      signal.removeEventListener("abort", onAbort);
+    }
+
     function finish(gatherCompleted: boolean) {
       if (settled) return;
       settled = true;
       clearTimeout(capTimer);
       clearTimeout(srflxTimer);
-      if (gatherCompleted || signal.aborted) pc.removeEventListener("icecandidate", onCandidate);
-      pc.removeEventListener("icegatheringstatechange", onState);
-      signal.removeEventListener("abort", onAbort);
+      if (gatherCompleted || signal.aborted) detach();
       if (signal.aborted) reject(signal.reason);
       else resolve({ gatherCompleted });
     }
 
     function onAbort() {
-      finish(false);
+      if (settled) detach();
+      else finish(false);
     }
 
     function onCandidate(ev: Event) {
@@ -236,28 +264,43 @@ function gatherInitialCandidates(
       if (settled) {
         // A non-trickle negotiation still needs the terminal event to classify gather completion.
         if (trickle || !cand) onLateCandidate(cand?.candidate || null);
-        if (!cand) pc.removeEventListener("icecandidate", onCandidate);
+        if (!cand) detach();
         return;
       }
       if (!cand) {
         finish(true);
         return;
       }
-      // Early-offer optimization: once the first srflx candidate arrives on trickle-capable Hosts,
-      // wait only 100ms for sibling interfaces instead of stalling for full 1200ms gather completion!
-      if (trickle && srflxTimer === undefined && /\btyp srflx\b/.test(cand.candidate)) {
+      // Give other interfaces a short chance to join the initial offer.
+      if (
+        trickle &&
+        srflxTimer === undefined &&
+        (/\btyp srflx\b/.test(cand.candidate) || /^candidate:\S+ \d+ udp \d+ [23][\da-f]{3}:/i.test(cand.candidate))
+      ) {
         srflxTimer = setTimeout(() => finish(false), SRFLX_GRACE_MS);
       }
     }
 
     function onState() {
-      if (pc.iceGatheringState === "complete") finish(true);
+      if (pc.iceGatheringState !== "complete") return;
+      if (settled) {
+        // Some adapters end gathering with only the state event.
+        detach();
+        onLateCandidate(null);
+      } else finish(true);
     }
 
     pc.addEventListener("icecandidate", onCandidate);
 
     pc.addEventListener("icegatheringstatechange", onState);
     signal.addEventListener("abort", onAbort, { once: true });
+    // A native offer can already contain a public mapping. Keep observing
+    // late candidates without waiting for another gathering event.
+    if (
+      trickle &&
+      /^a=candidate:\S+ \d+ udp \d+ (?:[23][\da-f]{3}:|.*\btyp srflx\b)/im.test(pc.localDescription?.sdp ?? "")
+    )
+      finish(false);
   });
 }
 
@@ -287,7 +330,7 @@ async function openChannel(
   onTransientDegraded: (degraded: boolean) => void,
   onNatProfile: (profile: NatMappingProfile) => void,
   onStalledIce: () => void,
-  onSymmetricPair: () => void,
+  onFallback: (reason: "symmetric" | "no_pair" | "legacy") => void,
 ): Promise<{
   send: typeof fetch;
   transportMode: "noise" | "dtls-bound";
@@ -297,30 +340,22 @@ async function openChannel(
 }> {
   const { pc, dc, channel, relay, prepareOffer } = options.createNativeRtc?.() ?? browserDirectRtc(options.relay);
   let disconnectGraceTimer: ReturnType<typeof setTimeout> | undefined;
-  let trickleTimer: ReturnType<typeof setTimeout> | undefined;
-  let tricklePollTimer: ReturnType<typeof setTimeout> | undefined;
-  let tricklePollDelayMs = 100;
-  let trickleInFlight = false;
-  let remoteEndOfCandidates = false;
+  let refresh: ReturnType<typeof setTimeout> | undefined;
+  let refreshAfter: number | undefined;
+  let exchange: ReturnType<typeof createIceExchange> | undefined;
+  const stopDiscovery = () => {
+    clearTimeout(refresh);
+    exchange?.close();
+  };
   const clearDisconnectGrace = () => {
     if (disconnectGraceTimer !== undefined) {
       clearTimeout(disconnectGraceTimer);
       disconnectGraceTimer = undefined;
     }
   };
-  const clearTricklePoll = () => {
-    if (tricklePollTimer !== undefined) {
-      clearTimeout(tricklePollTimer);
-      tricklePollTimer = undefined;
-    }
-  };
   const cleanup = () => {
     clearDisconnectGrace();
-    if (trickleTimer !== undefined) {
-      clearTimeout(trickleTimer);
-      trickleTimer = undefined;
-    }
-    clearTricklePoll();
+    stopDiscovery();
     void Promise.resolve(pc.close()).catch(() => {});
   };
   signal.addEventListener("abort", cleanup, { once: true });
@@ -329,16 +364,18 @@ async function openChannel(
     const st = pc.iceConnectionState;
     if (st === "connected" || st === "completed") {
       clearDisconnectGrace();
-      clearTricklePoll();
+      // The native adapter may emit "completed" on the empty checklist
+      // before it has a remote description. It still needs the exchange.
+      if (refreshAfter !== undefined) stopDiscovery();
       onTransientDegraded(false);
     } else if (st === "disconnected") {
-      // Transient 2.5s grace lets mobile Wi-Fi roam / NAT rebinds recover without dropping P2P;
-      // while degraded, new reads route over standby Relay automatically!
+      // Keep the mapping across short mobile stalls. The standby carries
+      // new work while ICE checks the original address pair.
       onTransientDegraded(true);
       if (disconnectGraceTimer === undefined) {
         disconnectGraceTimer = setTimeout(() => {
           disconnectGraceTimer = undefined;
-          if (!signal.aborted && pc.iceConnectionState === "disconnected") {
+          if (!signal.aborted && pc.iceConnectionState !== "connected" && pc.iceConnectionState !== "completed") {
             close("nat_blocked");
           }
         }, DISCONNECTED_GRACE_MS);
@@ -361,110 +398,27 @@ async function openChannel(
   const trickle = Boolean(options.capabilities?.trickleIce);
   const wantDtlsBound = Boolean(options.capabilities?.dtlsBound);
   const clientBinding = wantDtlsBound ? randomBase64Url(32) : undefined;
-  let activeSessionId: string | null = null;
-  const pendingTrickle: string[] = [];
-  let localEndAcknowledged = false;
-  const pendingRemoteAcknowledgements: string[] = [];
-  const appliedRemoteCandidates = new Set<string>();
-
-  // Each side finishes gathering independently. The Host may already be
-  // done while our final reflexive candidate is still in flight.
-  const trickleComplete = () =>
-    remoteEndOfCandidates &&
-    pendingTrickle.length === 0 &&
-    pendingRemoteAcknowledgements.length === 0 &&
-    (pc.iceGatheringState !== "complete" || localEndAcknowledged);
-  const scheduleTricklePoll = (delayMs = tricklePollDelayMs) => {
-    if (
-      !trickle ||
-      !activeSessionId ||
-      signal.aborted ||
-      trickleComplete() ||
-      pc.iceConnectionState === "connected" ||
-      pc.iceConnectionState === "completed"
-    )
-      return;
-    if (tricklePollTimer !== undefined) return;
-    tricklePollTimer = setTimeout(() => {
-      tricklePollTimer = undefined;
-      void flushTrickle();
-    }, delayMs);
-  };
-
   const observedRemote = new Set<string>();
-  const noteRemote = (line: string) => {
+  function noteRemote(line: string) {
     if (observedRemote.size < 64 && /^(?:a=)?candidate:/.test(line)) observedRemote.add(line);
-  };
-  const flushTrickle = async () => {
-    if (trickleTimer !== undefined) {
-      clearTimeout(trickleTimer);
-      trickleTimer = undefined;
-    }
-    if (!trickle || !activeSessionId || signal.aborted || trickleComplete() || trickleInFlight) return;
-    const batch = pendingTrickle.splice(0, 32);
-    const announceLocalEnd = pc.iceGatheringState === "complete" && !pendingTrickle.length && !localEndAcknowledged;
-    const acknowledgedCandidates = pendingRemoteAcknowledgements.slice(0, 8);
-    const retryBatch = () => {
-      if (!signal.aborted && batch.length > 0) pendingTrickle.unshift(...batch);
-      tricklePollDelayMs = 100;
-      scheduleTricklePoll(150);
-    };
-    trickleInFlight = true;
-    try {
-      const res = await options.relay(options.origin + HostAccessRoutes.directIce, {
-        method: "POST",
-        headers: { ...options.headers, "content-type": "application/json" },
-        body: JSON.stringify({
-          sessionId: activeSessionId,
-          instanceId: options.instanceId,
-          grantId: options.grantId,
-          candidates: batch,
-          ...(acknowledgedCandidates.length > 0 ? { receivedCandidates: acknowledgedCandidates } : {}),
-          ...(announceLocalEnd ? { endOfCandidates: true } : {}),
-        }),
-        signal,
-        credentials: "omit",
-        redirect: "error",
-      });
-      if (!res.ok) {
-        void res.body?.cancel().catch(() => {});
-        retryBatch();
-        return;
-      }
-      const parsed = DirectIceResponse.safeParse(await res.json().catch(() => null));
-      if (!parsed.success || signal.aborted) {
-        retryBatch();
-        return;
-      }
-      if (acknowledgedCandidates.length > 0) {
-        pendingRemoteAcknowledgements.splice(0, acknowledgedCandidates.length);
-      }
-      if (announceLocalEnd) localEndAcknowledged = true;
-      remoteEndOfCandidates = parsed.data.endOfCandidates === true;
-      tricklePollDelayMs = parsed.data.candidates.length > 0 ? 100 : Math.min(500, tricklePollDelayMs * 2);
-      for (const candidate of parsed.data.candidates) {
-        if (appliedRemoteCandidates.has(candidate)) {
-          if (!pendingRemoteAcknowledgements.includes(candidate)) pendingRemoteAcknowledgements.push(candidate);
-          continue;
-        }
-        try {
-          await pc.addIceCandidate({ candidate, sdpMid: "0", sdpMLineIndex: 0 });
-          appliedRemoteCandidates.add(candidate);
-          noteRemote(candidate);
-          if (!pendingRemoteAcknowledgements.includes(candidate)) pendingRemoteAcknowledgements.push(candidate);
-        } catch {
-          // Keep an unsupported candidate unacknowledged so a transient parser failure can be retried.
-        }
-      }
-      updateNatProfile();
-      scheduleTricklePoll();
-    } catch {
-      /* Retry the exact batch so a transient signaling failure cannot discard a required candidate. */
-      retryBatch();
-    } finally {
-      trickleInFlight = false;
-    }
-  };
+  }
+  const checkingIce = () =>
+    !signal.aborted &&
+    dc.readyState !== "open" &&
+    (pc.iceConnectionState === "checking" || pc.iceConnectionState === "new");
+  // Arm from the last acknowledged progress, including exchanges that
+  // finished *after* the initial refresh window. Never interrupt DTLS.
+  function planRefresh(lastProgress: number, requirePeer = false) {
+    clearTimeout(refresh);
+    if (refreshAfter === undefined || !checkingIce()) return;
+    const due = Math.max(refreshAfter, lastProgress + CANDIDATE_QUIET_MS);
+    refresh = setTimeout(
+      () => {
+        if (checkingIce() && (!requirePeer || options.hasPeerUdp?.())) onStalledIce();
+      },
+      Math.max(0, due - Date.now()),
+    );
+  }
 
   const observedCandidates: string[] = [];
   let gatherFinished = false;
@@ -472,22 +426,57 @@ async function openChannel(
     const profile = classifyNatCandidates(observedCandidates, gatherFinished);
     if (profile !== "unknown") onNatProfile(profile);
     if (profile === "hard_symmetric" && classifyNatCandidates([...observedRemote], false) === "hard_symmetric")
-      onSymmetricPair();
+      onFallback("symmetric");
   };
+  let remoteMid = "0";
+  const legacy = () => {
+    // A mixed-version pair can still connect on the original SDP. If
+    // it stalls, gather a complete offer for the next authorized attempt.
+    exchange?.close();
+    onFallback("legacy");
+    planRefresh(Date.now());
+  };
+  if (trickle) {
+    exchange = createIceExchange({
+      signal,
+      relayLatency: options.relayLatency,
+      localComplete: () => gatherFinished || pc.iceGatheringState === "complete",
+      send: (batch, requestSignal) =>
+        options.relay(options.origin + HostAccessRoutes.directIce, {
+          method: "POST",
+          headers: { ...options.headers, "content-type": "application/json" },
+          body: JSON.stringify(batch),
+          signal: requestSignal,
+          credentials: "omit",
+          redirect: "error",
+        }),
+      async apply(candidate) {
+        await pc.addIceCandidate({ candidate, sdpMid: remoteMid, sdpMLineIndex: 0 });
+        noteRemote(candidate);
+        updateNatProfile();
+      },
+      onComplete(lastProgress) {
+        if (!checkingIce()) return;
+        if (!hasMappingPair(observedCandidates, observedRemote)) {
+          // LAN and peer-reflexive checks may still succeed. Give an eligible
+          // relay a head start without discarding the original sockets.
+          onFallback("no_pair");
+          return;
+        }
+        planRefresh(lastProgress);
+      },
+      onUnsupported: legacy,
+      onRejected: () => close("signaling_error"),
+    });
+  }
   const enqueueLateCandidate = (candidate: string | null) => {
-    if (candidate) {
-      pendingTrickle.push(candidate);
-      observedCandidates.push(candidate);
-    } else {
-      gatherFinished = true;
-    }
+    if (candidate && exchange?.accepting) clearTimeout(refresh);
+    if (!candidate) gatherFinished = true;
     updateNatProfile();
-    if (activeSessionId && trickleTimer === undefined && !signal.aborted) {
-      trickleTimer = setTimeout(() => void flushTrickle(), TRICKLE_BATCH_MS);
-    }
+    exchange?.enqueue(candidate);
   };
 
-  await prepareOffer(signal);
+  await prepareOffer(signal, trickle);
   signal.throwIfAborted();
   const { gatherCompleted } = await gatherInitialCandidates(pc, signal, trickle, enqueueLateCandidate, (cand) => {
     observedCandidates.push(cand);
@@ -532,30 +521,17 @@ async function openChannel(
   signal.throwIfAborted();
   for (const line of answer.sdp.split(/\r?\n/)) noteRemote(line);
   updateNatProfile();
-  if (trickle && answer.sessionId) {
-    activeSessionId = answer.sessionId;
-    // Poll even when this side has no new candidates. The Host may finish gathering
-    // its final srflx/relay candidate after the offer response has already returned.
-    void flushTrickle();
-  }
-  // With a working fallback, allow one early refresh of a stalled ICE
-  // checklist. Never interrupt connected ICE, DTLS or identity verification.
-  const retryDelay = Math.max(3200, (options.relayLatency() ?? 0) * 8);
-  const stale =
-    options.hasPeerUdp && retryDelay < OPEN_MS
-      ? setTimeout(() => {
-          if (
-            !signal.aborted &&
-            options.hasPeerUdp?.() &&
-            (pc.iceConnectionState === "checking" || pc.iceConnectionState === "new")
-          )
-            onStalledIce();
-        }, retryDelay)
-      : undefined;
+  const now = Date.now();
+  refreshAfter = now + Math.max(3_200, (options.relayLatency() ?? 0) * 8);
+  if (exchange && answer.sessionId) {
+    remoteMid = /^a=mid:(\S+)/m.exec(answer.sdp)?.[1] ?? "0";
+    exchange.start({ sessionId: answer.sessionId, instanceId: options.instanceId, grantId: options.grantId });
+  } else if (exchange) legacy();
+  else planRefresh(now, true);
   try {
     await waitFor(signal, undefined, { target: dc, event: "open", ready: () => dc.readyState === "open" });
   } finally {
-    clearTimeout(stale);
+    clearTimeout(refresh);
   }
   if (pc.sctp && pc.sctp.maxMessageSize > 0 && pc.sctp.maxMessageSize < 16 * 1024) {
     throw new DirectFailureError("nat_blocked", "Direct channel messages too small");
@@ -601,6 +577,8 @@ interface DirectLink {
   discoPing?: ((timeoutMs: number) => Promise<number | null>) | undefined;
   waitForIdle?: (() => Promise<void> | undefined) | undefined;
   degraded: boolean;
+  /** A proven standby owns new requests while this channel revalidates. */
+  recovering: boolean;
   lastEventAt?: number;
 }
 
@@ -617,7 +595,8 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
   let lastFailureAt: number | undefined;
   let lastFailureReason: DirectFailureReason | undefined;
   let natProfile: NatMappingProfile = "unknown";
-  let symmetricPair = false;
+  let fallbackHint: "symmetric" | "no_pair" | "legacy" | undefined;
+  let completeOffer = false;
   let hedgedFallbackCount = 0;
   const probeOutcomes: boolean[] = [];
   let nextRecovery = 0;
@@ -651,8 +630,12 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
 
   function nextBackoffMs(recover: boolean): number {
     if (recover) return RECOVERY_RETRY_MS;
-    // Tailscale netcheck optimization: park direct retries on confirmed symmetric NAT or UDP-blocked
-    // networks until a network roam (`roamReset()`) or manual user retry avoids battery & relay waste.
+    // A missed STUN reply can be transient. Allow one foreground recheck
+    // before parking. Explicit varying mappings need no such confirmation.
+    if (natProfile === "udp_blocked" && failures === 0) {
+      failures++;
+      return STUN_RECHECK_MS;
+    }
     if (natProfile === "hard_symmetric" || natProfile === "udp_blocked") {
       failures++;
       return HARD_NAT_PARK_MS;
@@ -701,7 +684,7 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
     const previous = active;
     const lostAfterRoam = previous !== null && previous === roamProbe;
     roamProbe = null;
-    const handoff = !!active;
+    const handoff = !!previous && !previous.recovering;
     const retry = reason !== "cancel" && reason !== "retire";
     stopWatchingEvents();
     active = null;
@@ -717,7 +700,7 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
       // soon, then respect the normal backoff even if the link keeps flapping.
       // Background tabs never dial. Let the recovery delay elapse while
       // hidden so foregrounding does not add a full failed-dial backoff.
-      const recover = handoff && reason === "failure" && lastFailureAt >= nextRecovery;
+      const recover = previous !== null && reason === "failure" && lastFailureAt >= nextRecovery;
       if (recover) nextRecovery = lastFailureAt + RECOVERY_COOLDOWN_MS;
       // A failed probe immediately after an interface change already has a
       // reason to regather. Keep the ordinary recovery cooldown for flaps.
@@ -726,15 +709,40 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
       retryAt = lastFailureAt + wait;
       schedule(wait);
     }
-    if (reason === "cancel") connectingPromise = null;
+    // A pending route proof can outlive its aborted owner. It must not
+    // swallow the next scheduled attempt when the deadline fires.
+    connectingPromise = null;
     if (!closed && (handoff || retry)) options.changed(handoff);
+  }
+
+  // A first signed exchange can include setup or a retransmission backlog.
+  // Keep its authorization result. Only two fresh, fast echoes on this same
+  // channel can replace the timing, both on first use and after a stall.
+  async function confirmDirectSpeed(first: number, second: number, ping: DirectLink["discoPing"], signal: AbortSignal) {
+    if (!usableRtt(first) || !usableRtt(second)) return null;
+    let limit = directRttLimit(options.relayLatency());
+    if (ping && first > limit && second <= limit) {
+      await waitFor(signal, DIRECT_DISCO_CONFIRM_DELAY_MS);
+      first = second;
+      second = (await ping(3_500)) ?? Infinity;
+      signal.throwIfAborted();
+      limit = Math.min(limit, directRttLimit(options.relayLatency()));
+    }
+    const worst = Math.max(first, second);
+    if (!usableRtt(second) || !(worst <= limit)) return null;
+    return { worst, rttMs: Math.round((first + second) / 2), jitterMs: Math.round(Math.abs(second - first) / 2) };
+  }
+
+  function resetDiscoveryEvidence() {
+    fallbackHint = undefined;
+    natProfile = "unknown";
   }
 
   async function connectOnce() {
     if (paused || closed || attempt) return;
     const owner = new AbortController();
     attempt = owner;
-    symmetricPair = false;
+    resetDiscoveryEvidence();
     attemptCount++;
     if (lastFailureAt !== undefined) options.changed(false);
     const { signal } = owner;
@@ -748,16 +756,20 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
       await options.beforeConnect?.(lastFailureAt);
       signal.throwIfAborted();
       let promotedLink: DirectLink | null = null;
+      let iceDisconnected = false;
       const channel = options.openPeerRelay
         ? await options.openPeerRelay(signal, fail)
         : await openChannel(
-            options,
+            completeOffer ? { ...options, capabilities: { ...options.capabilities, trickleIce: false } } : options,
             signal,
             fail,
             (degraded) => {
+              iceDisconnected = degraded;
               if (promotedLink && active === promotedLink && promotedLink.degraded !== degraded) {
                 promotedLink.degraded = degraded;
-                options.changed(false);
+                if (degraded) {
+                  if (!promotedLink.recovering) routeToStandby(promotedLink);
+                } else if (!paused) void check(promotedLink);
               }
             },
             (profile) => {
@@ -769,14 +781,23 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
               }
             },
             () => {
-              if (attempt !== owner || active || paused || closed || symmetricPair || Date.now() < nextIceRefresh)
+              if (
+                attempt !== owner ||
+                active ||
+                paused ||
+                closed ||
+                fallbackHint === "symmetric" ||
+                Date.now() < nextIceRefresh
+              )
                 return;
               nextIceRefresh = Date.now() + RECOVERY_COOLDOWN_MS;
               disconnect("refresh", "timeout");
             },
-            () => {
-              if (signal.aborted || attempt !== owner || symmetricPair || active) return;
-              symmetricPair = true;
+            (reason) => {
+              if (signal.aborted || attempt !== owner || active) return;
+              if (reason === "legacy") completeOffer = true;
+              if (fallbackHint === "symmetric" || fallbackHint === reason) return;
+              fallbackHint = reason;
               options.changed(false);
             },
           );
@@ -814,31 +835,20 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
         signal.throwIfAborted();
         const echo = discoPing ? await discoPing(3_500) : null;
         signal.throwIfAborted();
-        let first = verified;
-        let second = echo ?? (await options.verify(send, signal));
+        const secondSample = echo ?? (await options.verify(send, signal));
         signal.throwIfAborted();
-        let limit = directRttLimit(options.relayLatency());
-        // The signed request can include one-time setup costs. Keep its
-        // authorization result. Only a fast authenticated echo can earn
-        // a second measurement on this same channel, before any handoff.
-        if (discoPing && echo !== null && usableRtt(verified) && verified > limit && usableRtt(echo) && echo <= limit) {
-          await waitFor(signal, DIRECT_DISCO_CONFIRM_DELAY_MS);
-          signal.throwIfAborted();
-          first = echo;
-          second = (await discoPing(3_500)) ?? Infinity;
-          signal.throwIfAborted();
-          limit = Math.min(limit, directRttLimit(options.relayLatency()));
-        }
-        directWorst = Math.max(first, second);
-        if (!usableRtt(first) || !usableRtt(second) || !(directWorst <= limit)) {
+        const speed = await confirmDirectSpeed(verified, secondSample, echo !== null ? discoPing : undefined, signal);
+        if (!speed) {
           disconnect("slower", "slower_than_relay");
           return;
         }
-        rttMs = Math.round((first + second) / 2);
-        jitterMs = Math.round(Math.abs(second - first) / 2);
+        directWorst = speed.worst;
+        rttMs = speed.rttMs;
+        jitterMs = speed.jitterMs;
       }
       await options.beforePromotion?.(signal);
       signal.throwIfAborted();
+      if (iceDisconnected) throw new DirectFailureError("nat_blocked", "ICE disconnected before handoff");
       // A faster UDP standby can take over while a write awaits headers.
       if (directWorst !== undefined && directWorst > directRttLimit(options.relayLatency())) {
         disconnect("slower", "slower_than_relay");
@@ -856,9 +866,11 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
         discoPing,
         waitForIdle: channel.waitForIdle,
         degraded: false,
+        recovering: false,
       };
       // A working channel supersedes a blocked guess from missing STUN replies.
       if (!options.openPeerRelay && natProfile === "udp_blocked") natProfile = "unknown";
+      fallbackHint = undefined;
       active = promotedLink;
       recordProbeOutcome(true);
       failures = 0;
@@ -898,48 +910,114 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
     return run;
   }
 
+  function routeToStandby(link: DirectLink) {
+    stopWatchingEvents();
+    link.recovering = true;
+    options.changed(true);
+  }
+
+  async function tryResume(link: DirectLink, lifetime: AbortSignal) {
+    // The delayed echo only tells us to try. Use fresh proof and timing
+    // samples on the same channel before moving traffic back.
+    const interrupted = () => paused || link.degraded || active !== link;
+    if (interrupted()) return;
+    const signal = AbortSignal.any([lifetime, AbortSignal.timeout(4_000)]);
+    const proof = await options.verify(link.send, signal);
+    signal.throwIfAborted();
+    if (interrupted()) return;
+    await waitFor(signal, link.discoPing ? DIRECT_DISCO_CONFIRM_DELAY_MS : DIRECT_PROOF_CONFIRM_DELAY_MS);
+    if (interrupted()) return;
+    const second = link.discoPing ? await link.discoPing(2_000) : await options.verify(link.send, signal);
+    signal.throwIfAborted();
+    if (interrupted()) return;
+    if (second === null) throw new Error("Missing Direct confirmation");
+    const speed = await confirmDirectSpeed(proof, second, link.discoPing, signal);
+    if (interrupted()) return;
+    if (speed) await options.beforePromotion?.(signal);
+    signal.throwIfAborted();
+    if (interrupted()) return;
+    if (!speed || speed.worst > directRttLimit(options.relayLatency())) {
+      disconnect("slower", "slower_than_relay");
+      return;
+    }
+    link.recovering = false;
+    link.lastAuthAt = Date.now();
+    link.checkedAt = link.lastAuthAt;
+    link.rttMs = speed.rttMs;
+    link.srttMs = speed.rttMs;
+    link.jitterMs = speed.jitterMs;
+    roamProbe = null;
+    slower = false;
+    recordProbeOutcome(true);
+    schedule(CHECK_MS);
+    options.changed(true);
+  }
+
   async function check(link: DirectLink, busy = false) {
-    if (!attempt || paused || closed || active !== link || checking === link) return;
+    if (!attempt || paused || closed || active !== link || link.degraded || checking === link) return;
     clearTimeout(timer);
     timer = undefined;
     checking = link;
     let pending = true;
     const eventAtStart = link.lastEventAt;
     const stalledMs = Math.min(3_000, Math.max(1_000, 3 * link.rttMs, 2 * (options.relayLatency() ?? 0)));
-    const stalled = busy
-      ? setTimeout(async () => {
-          if (paused || active !== link || !pending || link.lastEventAt !== eventAtStart) return;
-          const standby = await options.confirmFallback().catch(() => null);
-          if (
-            active === link &&
-            !paused &&
-            pending &&
-            link.lastEventAt === eventAtStart &&
-            standby !== null &&
-            slowerThanRelay(stalledMs, standby)
-          ) {
-            recordProbeOutcome(false);
-            disconnect("failure", "nat_blocked");
-          }
-        }, stalledMs)
-      : undefined;
+    const owner = attempt;
+    const stalled =
+      busy && !link.recovering
+        ? setTimeout(async () => {
+            if (paused || active !== link || link.recovering || !pending || link.lastEventAt !== eventAtStart) return;
+            const standby = await options.confirmFallback().catch(() => null);
+            if (
+              active === link &&
+              !link.recovering &&
+              !paused &&
+              pending &&
+              link.lastEventAt === eventAtStart &&
+              standby !== null &&
+              slowerThanRelay(stalledMs, standby)
+            ) {
+              recordProbeOutcome(false);
+              if (!options.openPeerRelay && echoPending === link && roamProbe !== link) {
+                // A blocked ordered channel can still recover through SCTP
+                // retransmission. Move traffic now, without destroying its ICE
+                // mapping or waiting for the old echo to finish.
+                routeToStandby(link);
+              } else {
+                disconnect("failure", "nat_blocked");
+              }
+            }
+          }, stalledMs)
+        : undefined;
     try {
       const now = Date.now();
       const authFresh = now - link.lastAuthAt < DIRECT_AUTH_REVALIDATE_MS;
       // Tailscale `disco`-style lightweight binary PING/PONG on established DTLS-bound channels
       // avoids full HTTP + Ed25519 proof overhead on every 15s check while still re-validating auth every 5 min.
       let sample: number | null = null;
-      if (authFresh && link.discoPing) {
+      if (!link.recovering && authFresh && link.discoPing) {
         echoPending = link;
         try {
           sample = await link.discoPing(3_500);
+        } catch (error) {
+          // A missing echo alone is not evidence of a closed data channel.
+          // Allow one signed check, never retry an explicit rejection.
+          if (options.openPeerRelay || !(error instanceof Error && error.name === "TimeoutError")) throw error;
+          if (owner.signal.aborted || active !== link || paused) return;
+          if (!link.recovering) recordProbeOutcome(false);
         } finally {
           if (echoPending === link) echoPending = null;
         }
       }
+      if (active !== link || owner.signal.aborted) return;
+      if (link.recovering) {
+        pending = false;
+        await tryResume(link, owner.signal);
+        return;
+      }
       if (sample === null) {
-        const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(4_000)]);
+        const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(4_000)]);
         sample = await options.verify(link.send, signal);
+        if (link.recovering) return;
         link.lastAuthAt = Date.now();
       }
       pending = false;
@@ -976,7 +1054,8 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
       pending = false;
       clearTimeout(stalled);
       if (checking === link) checking = null;
-      watchSilence(link);
+      if (active === link && link.recovering && !link.degraded && !paused) schedule(0);
+      else watchSilence(link);
     }
   }
 
@@ -984,18 +1063,22 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
     get active() {
       // While in transient ICE `disconnected` grace, let new requests route via standby Relay
       // without tearing down the PeerConnection while ICE recovers!
-      return active && !active.degraded ? active : null;
+      return active && !active.degraded && !active.recovering ? active : null;
     },
-    get symmetricPair() {
-      return symmetricPair;
+    get expediteFallback() {
+      return fallbackHint !== undefined;
     },
     get state(): "active" | "checking" | "retrying" {
-      if (active && !active.degraded) return "active";
+      if (active && !active.degraded && !active.recovering) return "active";
       return !attempt && lastFailureReason !== undefined ? "retrying" : "checking";
     },
     diagnostics(): DirectPathDiagnostics {
       const state: DirectPathDiagnostics["state"] =
-        active && !active.degraded ? "active" : !attempt && lastFailureReason !== undefined ? "retrying" : "checking";
+        active && !active.degraded && !active.recovering
+          ? "active"
+          : !attempt && lastFailureReason !== undefined
+            ? "retrying"
+            : "checking";
       const relayMs = options.relayLatency();
       const loss = currentDiscoLossRate();
       return {
@@ -1036,10 +1119,10 @@ function createSinglePath(options: Options, retire: (link: DirectLink, controlle
     },
     roamReset() {
       if (closed) return;
-      natProfile = "unknown";
+      resetDiscoveryEvidence();
       probeOutcomes.length = 0;
       slower = false;
-      symmetricPair = false;
+      completeOffer = false;
       failures = 0;
       retryAt = 0;
       lastFailureReason = undefined;
@@ -1234,7 +1317,7 @@ export function createDirectPath(options: Options) {
     if (peer?.active) primary.notePeerUdp();
     const switched = last !== next;
     last = next;
-    if (timer !== undefined && (primary.active || primary.state === "retrying" || primary.symmetricPair)) {
+    if (timer !== undefined && (primary.active || primary.state === "retrying" || primary.expediteFallback)) {
       clearTimeout(timer);
       timer = undefined;
     }
@@ -1246,29 +1329,33 @@ export function createDirectPath(options: Options) {
     plan();
     options.changed(switched);
   }
+  function peerDelay() {
+    if (primary.state === "retrying" || primary.expediteFallback) return 0;
+    // A slow WebSocket also delays the paired peer probes. Overlap more
+    // of that work without racing a healthy fast Direct dial on every LAN.
+    const rtt = options.relayLatency() ?? 0;
+    return Math.max(450, 1_200 - 2 * Math.max(0, rtt - 200));
+  }
   function plan() {
     if (!fallback || closed || !visible || primary.active || peer || timer !== undefined) return;
-    timer = setTimeout(
-      () => {
-        timer = undefined;
-        if (closed || !visible || primary.active || peer) return;
-        peer = createSinglePath(
-          {
-            ...options,
-            changed: notify,
-            openPeerRelay: fallback,
-            async beforePromotion(signal) {
-              await options.beforePromotion?.(signal);
-              if (primary.active || !visible || closed) throw new Error("Peer Relay superseded");
-            },
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (closed || !visible || primary.active || peer) return;
+      peer = createSinglePath(
+        {
+          ...options,
+          changed: notify,
+          openPeerRelay: fallback,
+          async beforePromotion(signal) {
+            await options.beforePromotion?.(signal);
+            if (primary.active || !visible || closed) throw new Error("Peer Relay superseded");
           },
-          retire,
-        );
-        peer.foreground(true);
-        if (primary.state === "retrying" || primary.symmetricPair) void peer.retry();
-      },
-      primary.state === "retrying" || primary.symmetricPair ? 0 : 1200,
-    );
+        },
+        retire,
+      );
+      peer.foreground(true);
+      if (primary.state === "retrying" || primary.expediteFallback) void peer.retry();
+    }, peerDelay());
   }
   function owner(link: DirectLink) {
     return peer?.active === link ? peer : primary;

@@ -25,6 +25,7 @@ import {
   type AgentEvent,
   type AgentSession,
   type AttachmentRef,
+  automaticApprovalOption,
   type CommandOf,
   type CompanionArtifact,
   type CompanionInstanceConfig,
@@ -197,6 +198,7 @@ interface PendingPermissionEntry {
 }
 
 interface ActiveTurnRuntime {
+  workerFollowUp?: string;
   turnId: string;
   companionId: string;
   role: "main" | "worker" | "delegate";
@@ -223,6 +225,7 @@ interface WorkerUpdate {
   title: string;
   status: CommandOf<"companion.worker.report">["status"] | "unreported";
   summary: string;
+  followUp?: string;
   artifacts?: string[];
 }
 
@@ -235,6 +238,7 @@ function appendWorkerReport(reports: WorkerUpdate[], report: WorkerUpdate): void
   const previous = reports.findLast((item) => item.workerId === report.workerId);
   if (
     previous?.status === report.status &&
+    previous.followUp === report.followUp &&
     previous.summary === report.summary &&
     JSON.stringify(previous.artifacts) === JSON.stringify(report.artifacts)
   )
@@ -250,7 +254,8 @@ function workerWakePrompt(reports: readonly WorkerUpdate[], availableSlots: numb
     hasOutcome
       ? 'For user-requested work, verify and deliver the outcome NOW via `"$RAMULUS_CLI_BIN" companion publish --intent answer --text "…"`. Report each completed part even when another part was blocked. Include any remaining gaps. Use `--intent progress` if other parts are still running.'
       : 'For a new verified finding, immediately run `"$RAMULUS_CLI_BIN" companion publish --intent progress --text "…"`. For a start notice or repeated status alone, run `"$RAMULUS_CLI_BIN" companion turn silence --reason "…"`.',
-    "Keep raw reports private. Plain text on this wake does not reach the user.",
+    "Keep raw reports, internal IDs and scratch paths private. Plain text on this wake does not reach the user.",
+    "When followUp is present, check that the evidence answers that specific question. Publish the new answer or the precise gap. Do not repeat the previous answer. If a user task ends unreported, explain the gap.",
     "Check the current request against both new and earlier results. Reconcile changed definitions, signs and units before combining them. Flag unsupported assumptions.",
     "Send one message for this wake. Lead with the actual finding or blocker. Skip acknowledgments and superseded checkpoints. Never repeat a job, poll or retry blocked dispatch on a partial report.",
     `Private capacity snapshot: ${availableSlots} free Worker slot${availableSlots === 1 ? "" : "s"}. Rejected work was never queued. Respect the requested scope and ask before changing it.`,
@@ -1309,6 +1314,7 @@ export class CompanionDispatcher {
   startWorker(
     cmd: CommandOf<"companion.worker.start">,
     internalOpts?: {
+      mainTurnId?: string;
       scratchRelDir?: string;
       grantCap?: "readonly_triage" | "standard";
       priority?: CompanionPriority;
@@ -1350,9 +1356,18 @@ export class CompanionDispatcher {
     });
 
     const ts = this.now();
+    // A queued follow-up can already be at the tail. Bind once to this Main
+    // turn's last public message, never to another turn or a private wake.
+    const mainTurn = internalOpts?.mainTurnId ? this.repo.companionTurn(internalOpts.mainTurnId) : null;
+    const originMessageId =
+      mainTurn?.companionId === companion.companionId &&
+      (mainTurn.sourceKind === "chat" || mainTurn.sourceKind === "cli")
+        ? (this.repo.latestCompanionTurnMessageId(companion.companionId, mainTurn.turnId) ?? mainTurn.originMessageId)
+        : null;
     const worker: CompanionWorkerSession = {
       workerId,
       companionId: companion.companionId,
+      ...(originMessageId ? { originMessageId } : {}),
       taskId,
       matterId: cmd.matterId ?? null,
       coordinationId: cmd.coordinationId ?? null,
@@ -1501,6 +1516,7 @@ export class CompanionDispatcher {
       companionId: companion.companionId,
       role: "worker",
       workerId: worker.workerId,
+      ...(worker.originMessageId ? { workerFollowUp: cmd.text } : {}),
       turnId,
       priority: "P3",
       sourceKind: "internal_wake",
@@ -1572,6 +1588,25 @@ export class CompanionDispatcher {
     return archived;
   }
 
+  // A direct follow-up is not in Main's chat history. Pair it with this turn's
+  // evidence only, even if more instructions are already queued for this Worker.
+  workerReported(
+    worker: CompanionWorkerSession,
+    status: CommandOf<"companion.worker.report">["status"],
+    turnId: string,
+  ) {
+    const turn = this.activeTurns.get(turnId);
+    const followUp = turn?.workerId === worker.workerId ? turn.workerFollowUp : undefined;
+    this.schedulePrivateWake(worker.companionId, {
+      workerId: worker.workerId,
+      title: worker.title,
+      status,
+      summary: worker.reportSummary ?? "",
+      ...(followUp ? { followUp } : {}),
+      ...(worker.reportArtifacts.length ? { artifacts: worker.reportArtifacts } : {}),
+    });
+  }
+
   /** Coalesces multiple Worker completions/reports into a single `P2 private_wake` Main turn. */
   schedulePrivateWake(companionId: string, report: WorkerUpdate): void {
     if (this.closed) return;
@@ -1629,6 +1664,7 @@ export class CompanionDispatcher {
     companionId: string;
     role: "main" | "worker" | "delegate";
     workerId?: string;
+    workerFollowUp?: string;
     workerReports?: WorkerUpdate[];
     delegationId?: string;
     delegationDir?: string | null;
@@ -1741,6 +1777,7 @@ export class CompanionDispatcher {
       companionId: string;
       role: "main" | "worker" | "delegate";
       workerId?: string;
+      workerFollowUp?: string;
       workerReports?: WorkerUpdate[];
       delegationId?: string;
       delegationDir?: string | null;
@@ -1778,6 +1815,7 @@ export class CompanionDispatcher {
       turnId,
       companionId,
       role,
+      ...(input.workerFollowUp ? { workerFollowUp: input.workerFollowUp } : {}),
       ...(workerId ? { workerId } : {}),
       ...(delegationId ? { delegationId } : {}),
       ...(input.triggerId !== undefined ? { triggerId: input.triggerId } : {}),
@@ -1839,7 +1877,7 @@ export class CompanionDispatcher {
       this.activeTurns.delete(turnId);
       this.turnContextCache.delete(turnId);
       signal.removeEventListener("abort", onExternalAbort);
-      if (role === "worker" && workerId) this.finalizeWorkerTurn(workerId, "failed", errMsg, ts);
+      if (role === "worker" && workerId) this.finalizeWorkerTurn(workerId, "failed", errMsg, ts, input.workerFollowUp);
       input.onTurnDone?.("failed", errMsg);
       if (role === "delegate" && delegationId) {
         this.onDelegateTurnFinished?.(delegationId, "failed", errMsg);
@@ -2407,14 +2445,9 @@ export class CompanionDispatcher {
           flushCoalescedDelta();
           await closeTraceStream();
           const autoAllow = resolved.permissionMode === "full" || resolved.permissionMode === "auto";
-          if (autoAllow) {
-            const allowOpt =
-              ev.options.find((o) => o.kind === "allow_once") ??
-              ev.options.find((o) => o.kind === "allow_always") ??
-              ev.options[0];
-            if (allowOpt) {
-              await warm.session.answer(ev.requestId, { kind: "permission", optionId: allowOpt.id }).catch(() => {});
-            }
+          const allowOpt = autoAllow && automaticApprovalOption(ev.options);
+          if (allowOpt) {
+            await warm.session.answer(ev.requestId, { kind: "permission", optionId: allowOpt.id });
             appendTraceLine({
               type: "permission.auto_allowed",
               requestId: ev.requestId,
@@ -2885,7 +2918,7 @@ export class CompanionDispatcher {
       }
 
       if (role === "worker" && workerId) {
-        this.finalizeWorkerTurn(workerId, turnStatus, turnError, endTs);
+        this.finalizeWorkerTurn(workerId, turnStatus, turnError, endTs, input.workerFollowUp);
       }
       if (role === "delegate" && delegationId) {
         this.onDelegateTurnFinished?.(delegationId, turnStatus, turnError);
@@ -3022,6 +3055,7 @@ export class CompanionDispatcher {
     turnStatus: CompanionTurn["status"],
     turnError: string | null,
     endTs: number,
+    workerFollowUp?: string,
   ): void {
     const worker = this.repo.companionWorker(workerId);
     if (!worker) return;
@@ -3043,6 +3077,8 @@ export class CompanionDispatcher {
     const updated: CompanionWorkerSession = {
       ...worker,
       status: nextStatus,
+      // Keep the last checkpoint in latestProgress, but never present it as a final result.
+      ...(nextStatus === "idle" && !reported ? { reportSummary: null } : {}),
       ...(turnError ? { latestProgress: turnError } : {}),
       ...(followUp ? { latestProgress: null, reportSummary: null, reportArtifacts: [], endedAt: null } : {}),
       updatedAt: endTs,
@@ -3056,6 +3092,7 @@ export class CompanionDispatcher {
         workerId,
         title: worker.title,
         status: failed ? "failed" : "unreported",
+        ...(workerFollowUp ? { followUp: workerFollowUp } : {}),
         summary: turnError ?? `Turn ended without a final report (scratch: ${worker.scratchRelDir}).`,
       });
     }

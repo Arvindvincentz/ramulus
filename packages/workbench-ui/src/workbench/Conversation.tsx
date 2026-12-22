@@ -22,13 +22,12 @@ import type {
 } from "@ramulus/core";
 import {
   agentArchiveHasActiveWork,
+  automaticApprovalOption,
   computeHighlightRanges,
-  markFullAccessConfirmed,
   normalizeBuiltinSkillsPolicy,
   parseHistoryQuery,
   pendingFollowUps,
   permissionModeAvailable,
-  recordPermissionChoice,
   unscopeIdentifier,
 } from "@ramulus/core";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -38,7 +37,7 @@ import { runCommand, useConversation, useHostStore, useVisibleHostTree } from ".
 import { useT } from "../i18n.tsx";
 import { Icon, ProviderLogo } from "../icons.tsx";
 import { agentCopyItems } from "../model/entity-copy.ts";
-import { permissionHostKey, rememberHostPermission } from "../model/host-permission-settings.ts";
+import { notifyPermissionChange } from "../model/host-permission-settings.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useWindowForeground } from "../model/window-foreground.ts";
 import { useWorkspaceFiles, WorkspaceFileLookupContext, workspaceReferencePaths } from "../model/workspace-files.ts";
@@ -80,6 +79,7 @@ import {
   resolveSuiteChoices,
 } from "./draft-orch-model.ts";
 import { FollowUpQueue, type QueueOptimisticLaunch } from "./FollowUpQueue.tsx";
+import { canEnableFullAutopilot, enableFullAutopilot } from "./full-autopilot.tsx";
 import { HostChip, useWorkspaceHostSource } from "./HostChip.tsx";
 import { JumpToLatest } from "./JumpToLatest.tsx";
 import { agentKey, diffKey, goalKey, graphKey, wtDiffKey } from "./keys.ts";
@@ -115,6 +115,7 @@ import { openWorkspaceFile, openWorkspaceFileLink, toWorkspaceCandidates } from 
 import { fileMentions } from "./model/mentions.ts";
 import { sameThreadTasks, threadTasks } from "./model/native-tasks.ts";
 import { usePendingForks } from "./model/pending-forks.ts";
+import { deriveTurnBranches, getTurn1Siblings, recordTurn1Sibling } from "./model/turn-branches.ts";
 import { PlanDock } from "./PlanDock.tsx";
 import { copyRichMarkdown } from "./rich-copy.ts";
 import {
@@ -172,147 +173,6 @@ function computeAutoLoadEdgePx(clientHeight: number, maxTop: number): number {
   const viewportEdge = Math.min(AUTO_LOAD_EDGE_MAX_PX, Math.max(AUTO_LOAD_EDGE_MIN_PX, Math.round(clientHeight * 0.3)));
   if (maxTop <= 0) return viewportEdge;
   return Math.min(viewportEdge, Math.max(48, Math.round(maxTop * 0.45)));
-}
-
-// Session registry tracking Turn-1 edit sibling groups (where no prior turn exists for `agent.fork`).
-const MAX_TURN1_SIBLING_ENTRIES = 128;
-const turn1SiblingGroups = new Map<string, string[]>();
-
-export function recordTurn1Sibling(existingAgentId: string, newAgentId: string): void {
-  const group = turn1SiblingGroups.get(existingAgentId) ?? [existingAgentId];
-  if (!group.includes(newAgentId)) group.push(newAgentId);
-  for (const id of group) {
-    turn1SiblingGroups.delete(id);
-    turn1SiblingGroups.set(id, group);
-  }
-  while (turn1SiblingGroups.size > MAX_TURN1_SIBLING_ENTRIES) {
-    const oldest = turn1SiblingGroups.keys().next().value;
-    if (oldest === undefined) break;
-    turn1SiblingGroups.delete(oldest);
-  }
-}
-
-function getTurn1Siblings(agentId: string): readonly string[] {
-  return turn1SiblingGroups.get(agentId) ?? [];
-}
-
-function isVersionBranchFork(agent: Agent): boolean {
-  return agent.forkReason === "edit_resend";
-}
-
-/**
- * Derives per-turn `< 1 / N >` sibling version switcher state strictly from Edit & Resend
- * branches (`forkReason === "edit_resend"`) plus Turn-1 sibling edits.
- * Standalone conversation forks (`forkReason === "fork"` or legacy unmarked forks) stay independent.
- */
-export function deriveTurnBranches(input: {
-  agent: Agent;
-  allAgents: readonly Agent[];
-  turns: readonly Turn[];
-  items: readonly Item[];
-  conversations?: Readonly<Record<string, { turns: readonly Turn[] } | undefined>> | undefined;
-  turn1Siblings?: readonly string[] | undefined;
-}): Map<string, TurnBranchInfo> {
-  const { agent, allAgents, turns, items, conversations, turn1Siblings } = input;
-  const result = new Map<string, TurnBranchInfo>();
-  const realTurns = [...turns].filter((tr) => tr.index > 0).sort((a, b) => a.index - b.index);
-  if (realTurns.length === 0) return result;
-
-  const visibleAgents = allAgents.filter((a) => !a.archived || a.id === agent.id);
-  const byId = new Map(visibleAgents.map((a) => [a.id, a]));
-
-  const setBranch = (turnId: string, branchIds: readonly string[]) => {
-    const unique = [...new Set(branchIds)].filter((id) => byId.has(id));
-    if (unique.length < 2) return;
-    const idx = unique.indexOf(agent.id);
-    if (idx < 0) return;
-    const existing = result.get(turnId);
-    if (existing && existing.total >= unique.length) return;
-    result.set(turnId, {
-      current: idx + 1,
-      total: unique.length,
-      prevAgentId: idx > 0 ? (unique[idx - 1] ?? null) : null,
-      nextAgentId: idx + 1 < unique.length ? (unique[idx + 1] ?? null) : null,
-      branchIds: unique,
-    });
-  };
-
-  // 1. Turn-1 sibling group (when Turn 1 was edited into a fresh sibling agent).
-  if (turn1Siblings && turn1Siblings.length >= 2 && realTurns[0]) {
-    setBranch(realTurns[0].id, turn1Siblings);
-  }
-
-  // 2. Edit version branches forked directly FROM this agent, grouped by `forkSourceTurnId`.
-  const childGroups = new Map<string, Agent[]>();
-  for (const candidate of visibleAgents) {
-    if (candidate.forkOf !== agent.id || candidate.id === agent.id) continue;
-    if (!isVersionBranchFork(candidate)) continue;
-    const key = candidate.forkSourceTurnId ?? "__head__";
-    const list = childGroups.get(key);
-    if (list) list.push(candidate);
-    else childGroups.set(key, [candidate]);
-  }
-  for (const [sourceTurnKey, children] of childGroups) {
-    children.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-    let targetTurn: Turn | undefined;
-    if (sourceTurnKey === "__head__") {
-      targetTurn = realTurns.at(-1);
-    } else {
-      const srcIdx = realTurns.findIndex((tr) => tr.id === sourceTurnKey);
-      if (srcIdx >= 0) targetTurn = realTurns[srcIdx + 1] ?? realTurns[srcIdx];
-    }
-    if (targetTurn) {
-      setBranch(targetTurn.id, [agent.id, ...children.map((c) => c.id)]);
-    }
-  }
-
-  // 3. When this agent itself is an edit version branch, group with parent + siblings at the same turn.
-  if (agent.forkOf && isVersionBranchFork(agent)) {
-    const parentAgent = byId.get(agent.forkOf);
-    const samePointSiblings = visibleAgents
-      .filter(
-        (candidate) =>
-          candidate.forkOf === agent.forkOf &&
-          isVersionBranchFork(candidate) &&
-          (candidate.forkSourceTurnId ?? null) === (agent.forkSourceTurnId ?? null),
-      )
-      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-    const orderedIds = [...(parentAgent ? [parentAgent.id] : []), ...samePointSiblings.map((s) => s.id)];
-    if (orderedIds.length >= 2) {
-      let targetTurn: Turn | undefined;
-      if (agent.forkMode === "context_carry") {
-        targetTurn = realTurns[0];
-      } else {
-        const marker = items.find((it): it is ItemOf<"fork_marker"> => it.kind === "fork_marker");
-        if (marker) {
-          const markerTurnIdx = realTurns.findIndex((tr) => tr.id === marker.turnId);
-          if (markerTurnIdx >= 0) {
-            targetTurn = realTurns[markerTurnIdx + 1] ?? realTurns[markerTurnIdx];
-          }
-        }
-        if (!targetTurn && agent.pendingNativeFork?.capturedTurnCount != null) {
-          targetTurn = realTurns[agent.pendingNativeFork.capturedTurnCount] ?? realTurns.at(-1);
-        }
-        if (!targetTurn && agent.forkSourceTurnId && parentAgent) {
-          const parentTurns = conversations?.[parentAgent.id]?.turns;
-          const srcTurn = parentTurns?.find((tr) => tr.id === agent.forkSourceTurnId);
-          if (srcTurn) {
-            targetTurn =
-              realTurns.find((tr) => tr.index === srcTurn.index + 1) ??
-              realTurns.find((tr) => tr.index === srcTurn.index);
-          }
-        }
-        if (!targetTurn) {
-          targetTurn = realTurns.at(-1) ?? realTurns[0];
-        }
-      }
-      if (targetTurn) {
-        setBranch(targetTurn.id, orderedIds);
-      }
-    }
-  }
-
-  return result;
 }
 
 interface FindHit {
@@ -1068,7 +928,11 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     agent?.state === "running" ||
     agent?.state === "waiting" ||
     Boolean(agent && latestTurn?.status === "running" && latestTurn.startedAt > agent.updatedAt);
-  const liveTurnId = live && hostRunning && !conv?.cached && latestTurn?.status === "running" ? latestTurn.id : null;
+  // Keep the status row in flow during a transport retry. A cached or
+  // historical window alone cannot establish a currently running turn.
+  const reconnecting = connection === "reconnecting";
+  const liveTurnId =
+    (live || reconnecting) && hostRunning && !conv?.cached && latestTurn?.status === "running" ? latestTurn.id : null;
   const agentRef = useRef(agent);
   agentRef.current = agent;
   const hostRunningRef = useRef(hostRunning);
@@ -3119,11 +2983,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   }, [allWorkspaces]);
 
   const agentPermMode = agent?.permissionMode ?? null;
+  const canUseAutopilot = useVisibleHostTree(() =>
+    Boolean(ws && !ws.archived && !agent?.scopeFence && canEnableFullAutopilot(api.host, ws.id)),
+  );
   const execSupportsFull = exec ? permissionModeAvailable(exec.capabilities, "full") : false;
   const execSupportsAuto = exec ? permissionModeAvailable(exec.capabilities, "auto") : false;
   const upgradeApprovalTarget: "full" | "auto" | null =
-    agentPermMode && canAnswer && agentPermMode !== "full"
-      ? execSupportsFull
+    agentPermMode && canAnswer && canRun && !agent?.archived && agentPermMode !== "full"
+      ? execSupportsFull && canUseAutopilot
         ? "full"
         : agentPermMode !== "auto" && execSupportsAuto
           ? "auto"
@@ -3133,58 +3000,40 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const upgradeAndApprovePermission = useCallback(
     (item: ItemOf<"permission_request">, mode: "full" | "auto") => {
       const cur = agentRef.current;
-      if (!canAnswer || !cur) return;
+      const allowOpt = automaticApprovalOption(item.options);
+      if (!canAnswer || !cur || !allowOpt) return;
       setBusyReq((s) => new Set(s).add(item.requestId));
       void (async () => {
         try {
-          const cfg = await runCommand(api.host, "agent.configure", {
-            agentId,
-            model: cur.model,
-            effort: cur.effort,
-            permissionMode: mode,
-            ...(cur.fast !== undefined ? { fast: cur.fast } : {}),
-          });
+          const cfg =
+            mode === "full"
+              ? await enableFullAutopilot(api, cur, item)
+              : await runCommand(api.host, "agent.configure", {
+                  agentId,
+                  model: cur.model,
+                  effort: cur.effort,
+                  permissionMode: mode,
+                });
+          if (!cfg) return;
           const cfgErr = cfg.error;
           if (cfgErr) {
             setReqErr((e) => ({ ...e, [item.requestId]: cfgErr }));
             return;
           }
-          const workspaceId = unscopeIdentifier(cur.workspaceId);
-          void rememberHostPermission(
-            api,
-            t,
-            permissionHostKey(api.host, { workspaceId: cur.workspaceId }),
-            (prefs) => {
-              const next = recordPermissionChoice(prefs, {
-                mode,
-                workspaceId,
-                origin: "conversation",
-              });
-              return mode === "full" && next.fullConfirm === "once" ? markFullAccessConfirmed(next, workspaceId) : next;
-            },
-          );
-          const autoApproved = Number(cfg.receipt?.result?.autoApprovedCount ?? 0);
-          if (autoApproved <= 0) {
-            const allowOpt =
-              item.options.find((o) => o.kind === "allow_always") ??
-              item.options.find((o) => o.kind === "allow_once") ??
-              item.options[0];
-            if (allowOpt) {
-              const ans = await answerRequest(
-                api,
-                {
-                  agentId,
-                  requestId: item.requestId,
-                  answer: { kind: "permission", optionId: allowOpt.id },
-                },
-                allowOpt.label,
-              );
-              const ansErr = ans.error;
-              if (ansErr) {
-                setReqErr((e) => ({ ...e, [item.requestId]: ansErr }));
-                return;
-              }
+          const outcome = configureOutcomeFromCommand(cfg);
+          // Only Auto needs an explicit one-off answer. Never retry a Full grant the Host did not confirm.
+          if (mode === "auto" && !outcome.autoApprovedCount) {
+            const ans = await answerRequest(
+              api,
+              { agentId, requestId: item.requestId, answer: { kind: "permission", optionId: allowOpt.id } },
+              allowOpt.label,
+            );
+            const error = ans.error;
+            if (error) {
+              setReqErr((e) => ({ ...e, [item.requestId]: error }));
+              return;
             }
+            outcome.autoApprovedCount = 1;
           }
           setReqErr((e) => {
             const n = { ...e };
@@ -3192,7 +3041,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             return n;
           });
           triggerHaptic(api.platform, api.ui, "success");
-          api.overlays.toast(t("approval.upgradeDone", { mode: t(`perm.${mode}`) }), { kind: "ok" });
+          notifyPermissionChange(api, t, mode, outcome);
         } finally {
           setBusyReq((s) => {
             const n = new Set(s);
@@ -3690,6 +3539,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     [controls],
   );
   const hasPendingApproval = pendingApprovalCount > 0;
+  const eligibleApprovalCount = useMemo(
+    () =>
+      controls.filter(
+        (it) => it.kind === "permission_request" && it.status === "pending" && automaticApprovalOption(it.options),
+      ).length,
+    [controls],
+  );
   const hasPendingNativeFork = Boolean(agent?.pendingNativeFork);
   const forkingTurnId = activeFork?.fromTurnId ?? null;
   const completedGoal =
@@ -3699,6 +3555,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const meta: ThreadMeta = useMemo(
     () => ({
       unresolvedTurnId: unresolvedRun?.turnId ?? null,
+      reconnecting,
       checkingTurn,
       restorableTurnId,
       recoveredAuthTurns,
@@ -3725,6 +3582,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       hasPendingNativeFork,
       nativeTasks,
       pendingApprovalCount,
+      reconnecting,
       recoveredAuthTurns,
       reqErr,
       restorableTurnId,
@@ -5088,9 +4946,100 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         ) : (
           readNotice
         )}
+        {attentionWorkers.length > 0
+          ? (() => {
+              const safeIdx =
+                ((workerCursor % attentionWorkers.length) + attentionWorkers.length) % attentionWorkers.length;
+              const activeWorker = attentionWorkers[safeIdx];
+              if (!activeWorker) return null;
+              const activeAssignmentId = activeWorker.assignmentId;
+              const activeWorkerAgentId = activeWorker.agentId;
+              const gateBusy = Boolean(activeAssignmentId && approvingGateId === activeAssignmentId);
+              return (
+                <div className={`conv-worker-strip${mobile ? " is-mobile" : ""}`} role="status" aria-live="polite">
+                  <span className="conv-worker-strip-dot" aria-hidden="true" />
+                  <span className="conv-worker-strip-copy ell">
+                    <strong>{t("orch.inline.workerNeedsAttention", { count: attentionWorkers.length })}</strong>
+                    <span>
+                      {" "}
+                      · {activeWorker.title}: {activeWorker.summary}
+                    </span>
+                  </span>
+                  <div className="conv-worker-strip-acts">
+                    {attentionWorkers.length > 1 ? (
+                      <span className="conv-worker-strip-cycle">
+                        <button
+                          type="button"
+                          className="conv-stepper-btn"
+                          aria-label={t("orch.inline.prevWorker")}
+                          onClick={() =>
+                            setWorkerCursor((c) => (c - 1 + attentionWorkers.length) % attentionWorkers.length)
+                          }
+                        >
+                          <Icon name="back" cls="xs" />
+                        </button>
+                        <span className="conv-stepper-pos num">
+                          {safeIdx + 1}/{attentionWorkers.length}
+                        </span>
+                        <button
+                          type="button"
+                          className="conv-stepper-btn"
+                          aria-label={t("orch.inline.nextWorker")}
+                          onClick={() => setWorkerCursor((c) => (c + 1) % attentionWorkers.length)}
+                        >
+                          <Icon name="fwd" cls="xs" />
+                        </button>
+                      </span>
+                    ) : null}
+                    {activeWorker.isGate && activeAssignmentId ? (
+                      <button
+                        type="button"
+                        className="btn xs primary"
+                        disabled={gateBusy || !live}
+                        aria-busy={gateBusy || undefined}
+                        onClick={() => {
+                          if (gateBusy) return;
+                          setApprovingGateId(activeAssignmentId);
+                          void runCommand(api.host, "assignment.approve", {
+                            assignmentId: activeAssignmentId,
+                          })
+                            .then((r) => {
+                              if (r.error) api.overlays.toast(r.error, { kind: "err" });
+                              else api.overlays.toast(t("orch.gateApproved"), { kind: "ok" });
+                            })
+                            .finally(() => {
+                              setApprovingGateId((cur) => (cur === activeAssignmentId ? null : cur));
+                            });
+                        }}
+                      >
+                        {gateBusy ? <span className="spin" /> : <Icon name="check" cls="xs" />}
+                        <span>{t("orch.approveGate")}</span>
+                      </button>
+                    ) : null}
+                    {activeWorkerAgentId ? (
+                      <button
+                        type="button"
+                        className="btn xs"
+                        onClick={() =>
+                          api.openTab(agentKey(activeWorkerAgentId), {
+                            dest: linkedDestination(api),
+                            ...(mobile ? {} : { beside: { paneId, force: true } }),
+                          })
+                        }
+                      >
+                        <span>{t(mobile ? "orch.openAgent" : "orch.inline.openBeside")}</span>
+                        <Icon name="arrowR" cls="xs" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })()
+          : null}
         <div
           className="scroll"
           ref={scrollRef}
+          data-align-tail={(convReady && entries.length > 0 && !conv?.hasNewer && !conv?.hasMore) || undefined}
           data-auto-scroll={(pinned && !conv?.hasNewer) || undefined}
           data-pin={pinned && !conv?.hasNewer ? "latest" : "reading"}
         >
@@ -5166,96 +5115,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                 </div>
               </div>
             ) : null}
-            {attentionWorkers.length > 0
-              ? (() => {
-                  const safeIdx =
-                    ((workerCursor % attentionWorkers.length) + attentionWorkers.length) % attentionWorkers.length;
-                  const activeWorker = attentionWorkers[safeIdx];
-                  if (!activeWorker) return null;
-                  const activeAssignmentId = activeWorker.assignmentId;
-                  const activeWorkerAgentId = activeWorker.agentId;
-                  const gateBusy = Boolean(activeAssignmentId && approvingGateId === activeAssignmentId);
-                  return (
-                    <div className={`conv-worker-strip${mobile ? " is-mobile" : ""}`} role="status" aria-live="polite">
-                      <span className="conv-worker-strip-dot" aria-hidden="true" />
-                      <span className="conv-worker-strip-copy ell">
-                        <strong>{t("orch.inline.workerNeedsAttention", { count: attentionWorkers.length })}</strong>
-                        <span>
-                          {" "}
-                          · {activeWorker.title}: {activeWorker.summary}
-                        </span>
-                      </span>
-                      <div className="conv-worker-strip-acts">
-                        {attentionWorkers.length > 1 ? (
-                          <span className="conv-worker-strip-cycle">
-                            <button
-                              type="button"
-                              className="conv-stepper-btn"
-                              aria-label={t("orch.inline.prevWorker")}
-                              onClick={() =>
-                                setWorkerCursor((c) => (c - 1 + attentionWorkers.length) % attentionWorkers.length)
-                              }
-                            >
-                              <Icon name="back" cls="xs" />
-                            </button>
-                            <span className="conv-stepper-pos num">
-                              {safeIdx + 1}/{attentionWorkers.length}
-                            </span>
-                            <button
-                              type="button"
-                              className="conv-stepper-btn"
-                              aria-label={t("orch.inline.nextWorker")}
-                              onClick={() => setWorkerCursor((c) => (c + 1) % attentionWorkers.length)}
-                            >
-                              <Icon name="fwd" cls="xs" />
-                            </button>
-                          </span>
-                        ) : null}
-                        {activeWorker.isGate && activeAssignmentId ? (
-                          <button
-                            type="button"
-                            className="btn xs primary"
-                            disabled={gateBusy || !live}
-                            aria-busy={gateBusy || undefined}
-                            onClick={() => {
-                              if (gateBusy) return;
-                              setApprovingGateId(activeAssignmentId);
-                              void runCommand(api.host, "assignment.approve", {
-                                assignmentId: activeAssignmentId,
-                              })
-                                .then((r) => {
-                                  if (r.error) api.overlays.toast(r.error, { kind: "err" });
-                                  else api.overlays.toast(t("orch.gateApproved"), { kind: "ok" });
-                                })
-                                .finally(() => {
-                                  setApprovingGateId((cur) => (cur === activeAssignmentId ? null : cur));
-                                });
-                            }}
-                          >
-                            {gateBusy ? <span className="spin" /> : <Icon name="check" cls="xs" />}
-                            <span>{t("orch.approveGate")}</span>
-                          </button>
-                        ) : null}
-                        {activeWorkerAgentId ? (
-                          <button
-                            type="button"
-                            className="btn xs"
-                            onClick={() =>
-                              api.openTab(agentKey(activeWorkerAgentId), {
-                                dest: linkedDestination(api),
-                                ...(mobile ? {} : { beside: { paneId, force: true } }),
-                              })
-                            }
-                          >
-                            <span>{t(mobile ? "orch.openAgent" : "orch.inline.openBeside")}</span>
-                            <Icon name="arrowR" cls="xs" />
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })()
-              : null}
             {showThreadHost ||
             parent ||
             isNativeSubagent ||
@@ -5665,7 +5524,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           usage={agent.usage ?? null}
           historyPrompts={historyPrompts}
           questions={composerQuestions}
-          pendingApprovals={pendingApprovalCount}
+          pendingApprovals={eligibleApprovalCount}
           followUps={followUpsNode}
           plan={activePlan}
           onRetryOutbox={onRetryOutbox}

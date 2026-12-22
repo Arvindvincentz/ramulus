@@ -1016,6 +1016,7 @@ function CreateProfileBody({
     setCreating(true);
     try {
       await api.host.client.browser?.createProfile?.({ id, name: trimmed });
+      api.host.resources.invalidate("browser:profiles:", { hard: true });
     } catch (err) {
       setError(formatUserError(err, t));
       setCreating(false);
@@ -1211,6 +1212,7 @@ function BrowserSettingsBody({
                         return;
                       try {
                         await api.host.client.browser?.deleteProfile?.(prof.id);
+                        api.host.resources.invalidate("browser:profiles:", { hard: true });
                         await api.platform.browser?.deleteProfile?.(prof.id);
                         api.ui.getState().set((s) => {
                           const libraries = { ...s.browserData.libraries };

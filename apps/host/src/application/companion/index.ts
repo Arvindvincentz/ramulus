@@ -427,15 +427,7 @@ export function createCompanionHostModule(options: {
 
   publication.attachCallbacks({
     hasWorkerFollowUp: (workerId) => dispatcher.hasWorkerFollowUp(workerId),
-    onWorkerReported: (worker, status) => {
-      dispatcher.schedulePrivateWake(worker.companionId, {
-        workerId: worker.workerId,
-        title: worker.title,
-        status,
-        summary: worker.reportSummary ?? "",
-        ...(worker.reportArtifacts.length ? { artifacts: worker.reportArtifacts } : {}),
-      });
-    },
+    onWorkerReported: (worker, status, turnId) => dispatcher.workerReported(worker, status, turnId),
     onChoiceAnswered: (companionId, label, matterId) => {
       const companion = registry.getCompanion(companionId);
       if (!companion || companion.status !== "active") return;
@@ -635,7 +627,10 @@ export function createCompanionHostModule(options: {
         case "companion.choice.answer":
           return publication.answerChoice(cmd);
         case "companion.worker.start": {
-          const worker = dispatcher.startWorker(cmd);
+          const worker = dispatcher.startWorker(
+            cmd,
+            principal?.role === "main" ? { mainTurnId: principal.turnId } : undefined,
+          );
           return { workerId: worker.workerId, taskId: worker.taskId, scratchRelDir: worker.scratchRelDir };
         }
         case "companion.worker.send":

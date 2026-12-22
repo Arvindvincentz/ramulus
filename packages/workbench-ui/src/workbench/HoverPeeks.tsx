@@ -46,7 +46,7 @@ export interface ParsedExecuteInput {
 }
 
 /** Extracts the complete untruncated shell command, cwd, and extra options from an `execute` tool_call. */
-export function extractExecuteInput(item: ToolCallItem): ParsedExecuteInput {
+export function extractExecuteInput(item: Pick<ToolCallItem, "input" | "title">): ParsedExecuteInput {
   const raw = item.input;
   if (typeof raw === "string" && raw.trim()) {
     return { command: raw.trim(), cwd: null, extraJson: null };
@@ -628,12 +628,13 @@ export const LiveActivityHoverPeek = memo(function LiveActivityHoverPeek({
     );
   }
 
+  const thinking = entry.activity.kind === "working" || entry.activity.kind === "thinking";
   return (
     <HoverCardShell
       ctx={ctx}
-      icon={<ThreadIcon kind="work" live />}
+      icon={<ThreadIcon kind={thinking ? "think" : "work"} live />}
       iconTone="run"
-      title={t("live.working")}
+      title={t(thinking ? "live.thinking" : "live.working")}
       subtitle={t("live.stepsDone", { n: entry.stats.stepCount })}
       badge={<span className="hcard-badge is-run">{t("hover.running")}</span>}
     >

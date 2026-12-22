@@ -60,14 +60,15 @@ import { keyboardVisible, useKeyboardValue } from "./keyboard.ts";
 import { beginShellResize, isShellResizing, subscribeShellResizing } from "./resize-phase.ts";
 import {
   animateDividerReset,
+  animateJoinedTabs,
   animateStageLayoutChange,
   animateTabPanelReveal,
   animateTabStripFlip,
   cancelStageMotion,
   capturePaneRects,
-  clearPaneExitGhosts,
   layoutTopologySignature,
   measureTabStripOffsets,
+  mergedPaneRect,
   type PaneRectSnap,
   type TabOffsetSnap,
 } from "./stage-motion.ts";
@@ -82,13 +83,9 @@ import {
 } from "./touch-drag.ts";
 import type { DestDef } from "./types.ts";
 
-const LazyRemoteStartSurface = deferredSurface(() =>
+export const LazyRemoteStartSurface = deferredSurface(() =>
   import("../host/RemoteStartSurface.tsx").then((m) => ({ default: m.RemoteStartSurface })),
 );
-
-export function preloadRemoteStartSurface(): Promise<unknown> {
-  return LazyRemoteStartSurface.preload();
-}
 
 type Hint = {
   pane: string;
@@ -382,13 +379,6 @@ function splitRatioVar(splitId: string): string {
   return `--sr-${splitId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 }
 
-function collectSplitRatioVars(node: LayoutNode, out: Record<string, string>): void {
-  if (node.kind === "pane") return;
-  out[splitRatioVar(node.id)] = String(node.ratio);
-  collectSplitRatioVars(node.a, out);
-  collectSplitRatioVars(node.b, out);
-}
-
 function collectColSplitPaneIds(node: LayoutNode, inCol: boolean, out: Set<string>): void {
   if (node.kind === "pane") {
     if (inCol) out.add(node.id);
@@ -489,7 +479,7 @@ function resolveFlatPaneSlots(
 
   // Priority 2: when a mounted browser tab moves across panes (drag-to-split, move, or merge)
   // and its source pane did not retain another mounted browser tab, let the destination pane
-  // inherit the source pane's DOM slot so the live `<webview>` never moves in the DOM.
+  // inherit the source pane's DOM slot. Native guests have their own stationary layer.
   const prioritizedEdges = [...movedBrowserEdges].sort((a, b) => Number(b.isActive) - Number(a.isActive));
   for (const edge of prioritizedEdges) {
     if (!currentPaneIds.has(edge.toPaneId) || paneToSlot.has(edge.toPaneId)) continue;
@@ -652,6 +642,7 @@ export const Stage = memo(function Stage({
     keyboardVisible,
   );
   const topoSig = layoutTopologySignature(group.root);
+  const singlePaneId = group.root.kind === "pane" ? group.root.id : null;
   useLayoutEffect(() => {
     const ids = new Set(panes(group.root).map((pane) => pane.id));
     for (const [id, host] of paneHosts) {
@@ -702,7 +693,6 @@ export const Stage = memo(function Stage({
   useLayoutEffect(() => {
     const grpEl = grpRef.current;
     if (!grpEl || hidden || dest.Single) {
-      clearPaneExitGhosts(grpEl);
       prevTopoRef.current = null;
       paneRectsRef.current = new Map();
       return;
@@ -720,13 +710,14 @@ export const Stage = memo(function Stage({
       paneRectsRef.current = capturePaneRects(grpEl);
       return;
     }
-    const nextRects = capturePaneRects(grpEl);
+    const nextRects =
+      (singlePaneId ? mergedPaneRect(paneRectsRef.current, singlePaneId) : undefined) ?? capturePaneRects(grpEl);
     if (prevTopoRef.current !== topoSig) {
       animateStageLayoutChange(grpEl, paneRectsRef.current, nextRects);
     }
     prevTopoRef.current = topoSig;
     paneRectsRef.current = nextRects;
-  }, [dest.Single, hidden, topoSig]);
+  }, [dest.Single, hidden, topoSig, singlePaneId]);
 
   // Keep cached pane rects accurate after window/sidebar/divider resizes settle (zero hot-path layout reads).
   useEffect(() => {
@@ -757,7 +748,6 @@ export const Stage = memo(function Stage({
       if (rafId !== null) cancelAnimationFrame(rafId);
       ro.disconnect();
       stopResize();
-      clearPaneExitGhosts(grpEl);
     };
   }, [dest.Single, hidden]);
   const [hint, setHintState] = useState<Hint | null>(null);
@@ -803,8 +793,12 @@ export const Stage = memo(function Stage({
     const root = grpRef.current;
     if (!root || hidden || dest.Single || group.root.kind !== "split") return;
     const focusOwner = (target: EventTarget | null) => {
-      if (!(target instanceof Element) || target.closest("[inert]")) return;
-      const pane = target.closest<HTMLElement>(".pane[data-pane]");
+      if (
+        !(target instanceof Element) ||
+        target.closest('[inert], [data-act="merge-panes"], [data-act="mob-close-split"]')
+      )
+        return;
+      const pane = target.closest<HTMLElement>("[data-pane]");
       const id = pane?.dataset.pane;
       if (!id || pane.dataset.mobileFolded || !root.contains(pane)) return;
       const state = api.ui.getState();
@@ -1193,9 +1187,8 @@ export const Stage = memo(function Stage({
   const Render = tabsDef?.Render;
 
   // Stage-level persistent tab host pool:
-  // Reconciles mounted tabs across all panes so dragging a Browser (`<webview>`), Terminal (`xterm`),
-  // Computer (`WebCodecs`), or File/Conversation tab into a split or another pane moves its live DOM
-  // via `moveBefore` without unmounting React state or destroying/reloading the underlying session.
+  // Match portals across panes before attaching their hosts. Native browser hosts stay
+  // in the flat layer because even a state-preserving DOM move recreates an Electron guest.
   const desiredTabs: Array<{
     paneId: string;
     tabKey: string;
@@ -1210,6 +1203,9 @@ export const Stage = memo(function Stage({
   const poolLimit = tier === "mobile" ? 2 : MAX_KEEP_ALIVE_TABS;
   const maxBrowsers = tier === "mobile" ? 3 : MAX_KEEP_ALIVE_BROWSERS;
 
+  // A collapsed pane's active and recently visited tabs are still open. Carry their
+  // order into the receiving pool before matching instances, without mounting cold tabs.
+  const retiring = [...paneMruRef.current].filter(([id]) => !allPanes.some((pane) => pane.id === id));
   for (const pane of allPanes) {
     const key = pane.tabs[pane.act];
     const mobileHidden = mobile ? !mobileVisibleIds.has(pane.id) : tucked.has(pane.id);
@@ -1254,6 +1250,19 @@ export const Stage = memo(function Stage({
     mru.prevTabs = pane.tabs;
 
     const nextMru = mru.pool.filter((k) => openSet.has(k) && isKeepAlivePoolTab(k));
+    const nextBrowserMru = mru.browsers.filter((k) => openSet.has(k) && k.startsWith("browser:"));
+    for (const [, previous] of retiring) {
+      for (const [pool, incoming] of [
+        [nextMru, previous.pool],
+        [nextBrowserMru, previous.browsers],
+      ] as const) {
+        const moved = incoming.filter((tab) => openSet.has(tab) && !pool.includes(tab));
+        // Retain the other side's most recent surface even when our own pool is full.
+        const recent = moved.shift();
+        if (recent) pool.unshift(recent);
+        pool.push(...moved);
+      }
+    }
     if (key && isKeepAlivePoolTab(key)) {
       const idx = nextMru.indexOf(key);
       if (idx !== -1) nextMru.splice(idx, 1);
@@ -1263,7 +1272,6 @@ export const Stage = memo(function Stage({
     if (nextMru.length > maxKeep) nextMru.length = maxKeep;
     mru.pool = nextMru;
 
-    const nextBrowserMru = mru.browsers.filter((k) => openSet.has(k) && k.startsWith("browser:"));
     if (browserLanding) {
       for (const tab of pane.tabs)
         if (browserLanding.tabs[tab] && !nextBrowserMru.includes(tab)) nextBrowserMru.unshift(tab);
@@ -1364,6 +1372,8 @@ export const Stage = memo(function Stage({
   const paneHostLists = new Map<string, HTMLDivElement[]>();
   const paneHostSigs = new Map<string, string[]>();
   const activeEntries: ActiveTabRenderEntry[] = [];
+  const nativeBrowsers: ActiveTabRenderEntry[] = [];
+  const paneBrowsers: ActiveTabRenderEntry[] = [];
 
   for (let i = 0; i < desiredTabs.length; i++) {
     const req = desiredTabs[i];
@@ -1383,6 +1393,10 @@ export const Stage = memo(function Stage({
         animateOnMount: req.hasSwitched && req.tabKey !== req.replacedTo,
       };
     }
+    const previous = prevInstances.get(entry.instanceId);
+    if (entry.isActive) {
+      if (entry.hostEl.dataset.merged !== undefined) delete entry.hostEl.dataset.merged;
+    } else if (previous && previous.paneId !== entry.paneId) entry.hostEl.dataset.merged = "";
     applyTabHostAttrs(entry.hostEl, entry.tabKey, entry.isActive, entry.isFlex);
     nextInstances.set(entry.instanceId, {
       instanceId: entry.instanceId,
@@ -1392,6 +1406,13 @@ export const Stage = memo(function Stage({
     });
     liveHostSet.add(entry.hostEl);
     activeEntries.push(entry);
+    if (flatPanes && entry.tabKey.startsWith("browser:")) {
+      if (api.platform.browser?.nativeWebview) {
+        nativeBrowsers.push(entry);
+        continue;
+      }
+      paneBrowsers.push(entry);
+    }
     const list = paneHostLists.get(entry.paneId);
     if (list) list.push(entry.hostEl);
     else paneHostLists.set(entry.paneId, [entry.hostEl]);
@@ -1432,22 +1453,16 @@ export const Stage = memo(function Stage({
   const colSplitPaneIds = new Set<string>();
   collectColSplitPaneIds(fitted.root, false, colSplitPaneIds);
 
-  let grpStyle: CSSProperties | undefined;
   let flatSlots: FlatPaneSlotAssignment | null = null;
   let flatNormalRects: Map<string, CssRectExpr> | null = null;
   const paneById = new Map<string, PaneNode>();
   for (const pane of allPanes) paneById.set(pane.id, pane);
 
   if (flatPanes) {
-    const ratioVars: Record<string, string> = {};
-    collectSplitRatioVars(fitted.root, ratioVars);
-    if (Object.keys(ratioVars).length > 0) grpStyle = ratioVars as CSSProperties;
-
     const committedTabs = committedTabPanesRef.current;
     const samePaneBrowserPanes = new Set<string>();
     const movedBrowserEdges: MovedBrowserEdge[] = [];
-    for (const entry of activeEntries) {
-      if (!entry.tabKey.startsWith("browser:")) continue;
+    for (const entry of paneBrowsers) {
       const prevPaneId = committedTabs.get(entry.instanceId);
       if (!prevPaneId) continue;
       if (prevPaneId === entry.paneId) {
@@ -1544,7 +1559,6 @@ export const Stage = memo(function Stage({
       data-mobile-single={mobile && !mobilePair && group.root.kind === "split" ? "true" : undefined}
       data-mobile-pair={mobilePair ? mobileSplitDir : undefined}
       data-mobile-kb-folded={mobileKbFolded ? "true" : undefined}
-      style={grpStyle}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes(TAB_DRAG_TYPE)) return;
         htmlDragSnapshotRef.current ??= captureDragPaneSnapshots(grpRef.current);
@@ -1588,22 +1602,14 @@ export const Stage = memo(function Stage({
               const mobileHidden = mobile ? !mobileVisibleIds.has(pane.id) : tucked.has(pane.id);
               const slotsSig = paneHostSigs.get(pane.id)?.join("\0") ?? "";
               const rect = flatNormalRects?.get(pane.id);
-              const hostStyle: CSSProperties = {
-                ...(rect
-                  ? {
-                      "--p-l": rect.left,
-                      "--p-t": rect.top,
-                      "--p-w": rect.width,
-                      "--p-h": rect.height,
-                    }
-                  : {}),
-
-                ...(mobileHidden ? { display: "none" } : {}),
-              } as CSSProperties;
+              // Keep geometry on the host. Inherited custom properties otherwise
+              // invalidate the entire transcript when its pane changes size.
+              const hostStyle: CSSProperties = { ...rect, display: mobileHidden ? "none" : undefined };
               return (
                 <div key={slotId} className="pane-host" data-pane-host={pane.id} style={hostStyle}>
                   <Pane
                     pane={pane}
+                    browserAnchor={nativeBrowsers.length ? `--browser-${slotId}` : undefined}
                     foldedTabs={fitted.folded.get(pane.id)}
                     focused={group.focus === pane.id}
                     multi={allPanes.length > 1}
@@ -1625,6 +1631,26 @@ export const Stage = memo(function Stage({
                 </div>
               );
             })}
+            {/* Electron destroys a guest even on moveBefore. Keep both the parent and
+                sibling order fixed and let CSS follow the current pane's content box. */}
+            {nativeBrowsers
+              .sort((a, b) => a.instanceId.localeCompare(b.instanceId))
+              .map(({ instanceId, paneId, hostEl, isActive, tabHidden }) => (
+                <div
+                  key={instanceId}
+                  className="pane-body flex native-browser-body"
+                  data-pane={paneId}
+                  data-focus={String(group.focus === paneId)}
+                  inert={tabHidden}
+                  style={{
+                    positionAnchor: `--browser-${flatSlots.paneToSlot.get(paneId)}`,
+                    visibility: isActive && !tabHidden ? undefined : "hidden",
+                  }}
+                  ref={(body) => {
+                    if (body && hostEl.parentNode !== body) body.appendChild(hostEl);
+                  }}
+                />
+              ))}
           </div>
           <div className="grp-layout">
             <NodeView
@@ -1762,7 +1788,7 @@ const SplitView = memo(function SplitView(
       const target = panes(branch)[0];
       if (target) {
         triggerHaptic(api.platform, api.ui, "medium");
-        api.closeGroup(target.id);
+        api.collapsePane(target.id);
       }
     },
     [api, node.a, node.b],
@@ -1787,7 +1813,7 @@ const SplitView = memo(function SplitView(
         hidden={dividerHidden}
         mobilePair={isActiveMobilePairSplit}
         axisOverride={isActiveMobilePairSplit ? effectiveDir : undefined}
-        onEdgeClose={handleEdgeClose}
+        onEdgeClose={node.a.kind === "pane" && node.b.kind === "pane" ? handleEdgeClose : undefined}
       />
       <NodeView {...p} node={node.b} />
     </div>
@@ -1822,7 +1848,14 @@ const EDGE_CLOSE_HIGH = 0.88;
 // while the parent is moving. Keep the grid, flat pane hosts and ARIA in sync
 // without measuring layout or updating the store on each frame.
 function dividerPainter(id: string, split: HTMLElement, el: HTMLElement, fitted: ReturnType<typeof fitStage>) {
-  const grp = split.closest<HTMLElement>(".grp");
+  // The saved ratio lives in the calc() fallback. Override it only during
+  // the drag, and only in the flat pane layer that consumes the preview.
+  const layer = split.closest(".grp-stage")?.querySelector<HTMLElement>(":scope > .grp-panes");
+  const overrides = new Set<string>();
+  const clearPreview = () => {
+    for (const key of overrides) layer?.style.removeProperty(key);
+    overrides.clear();
+  };
   const target = (splitId: string, grid: HTMLElement, handle: HTMLElement) => {
     const key = splitRatioVar(splitId);
     let painted: number | undefined;
@@ -1831,28 +1864,34 @@ function dividerPainter(id: string, split: HTMLElement, el: HTMLElement, fitted:
       painted = value;
       grid.style.setProperty("--a", `${value}fr`);
       grid.style.setProperty("--b", `${1 - value}fr`);
-      grp?.style.setProperty(key, String(value));
+      if (layer) {
+        overrides.add(key);
+        layer.style.setProperty(key, String(value));
+      }
       handle.setAttribute("aria-valuenow", String(Math.round(value * 100)));
     };
   };
   const paint = target(id, split, el);
-  if (!fitted.limits.has(id)) return paint;
+  if (!fitted.limits.has(id)) return { paint, clearPreview };
   const children = new Map<string, (value: number) => void>();
   for (const grid of split.querySelectorAll<HTMLElement>(".split[data-split]")) {
     const handle = grid.querySelector<HTMLElement>(":scope > .divider");
     const childId = grid.dataset.split;
     if (childId && handle) children.set(childId, target(childId, grid, handle));
   }
-  if (!children.size) return paint;
+  if (!children.size) return { paint, clearPreview };
   const visit = (node: LayoutNode) => {
     if (node.kind === "pane") return;
     children.get(node.id)?.(node.ratio);
     visit(node.a);
     visit(node.b);
   };
-  return (value: number) => {
-    paint(value);
-    visit(fitted.preview(id, value));
+  return {
+    clearPreview,
+    paint(value: number) {
+      paint(value);
+      visit(fitted.preview(id, value));
+    },
   };
 }
 
@@ -1873,7 +1912,7 @@ const Divider = memo(function Divider({
   hidden?: boolean;
   mobilePair?: boolean;
   axisOverride?: "row" | "col" | undefined;
-  onEdgeClose?: (which: "a" | "b") => void;
+  onEdgeClose?: ((which: "a" | "b") => void) | undefined;
 }) {
   const api = useShell();
   const limits = fitted.limits.get(splitId);
@@ -1885,10 +1924,10 @@ const Divider = memo(function Divider({
   const snapCloseRef = useRef<"a" | "b" | null>(null);
   const drag = useRef<{
     id: number;
-    pointerType: string;
     bounds: DOMRect;
     vertical: boolean;
     paint: (value: number) => void;
+    clearPreview: () => void;
     el: HTMLDivElement;
     ratio: number | null;
     paintedRatio: number | null;
@@ -1929,6 +1968,7 @@ const Divider = memo(function Divider({
         drag.current = null;
         if (active.rafId !== null) cancelAnimationFrame(active.rafId);
         active.cleanupListeners();
+        active.clearPreview();
         active.endShellResize();
         snapCloseRef.current = null;
         divider.classList.remove("on");
@@ -1953,30 +1993,28 @@ const Divider = memo(function Divider({
     } catch {
       // Ignore capture release errors on detached elements
     }
-    if (shouldCommit && current.ratio !== null && current.ratio !== current.paintedRatio) {
+    const pendingClose = allowEdgeClose ? snapCloseRef.current : null;
+    if (shouldCommit && !pendingClose && current.ratio !== null && current.ratio !== current.paintedRatio) {
       current.paint(current.ratio);
     }
     current.endShellResize();
-    const pendingClose = snapCloseRef.current;
     snapCloseRef.current = null;
     setSnapClose(null);
     current.el.classList.remove("on");
     if (!isShellResizing()) current.el.closest(".app")?.classList.remove("resizing");
-    if (allowEdgeClose && pendingClose && onEdgeClose) {
-      onEdgeClose(pendingClose);
-      return;
-    }
-    if (shouldCommit && current.ratio !== null) {
-      commit(current.ratio);
-    } else if (!shouldCommit) {
-      current.paint(ratio);
+    try {
+      if (pendingClose && onEdgeClose) onEdgeClose(pendingClose);
+      else if (shouldCommit && current.ratio !== null) commit(current.ratio);
+      else if (!shouldCommit) current.paint(ratio);
+    } finally {
+      current.clearPreview();
     }
   };
   const snapLabel =
     snapClose === "a"
-      ? t(vertical ? "shell.releaseCloseLeft" : "shell.releaseCloseTop")
+      ? t(vertical ? "shell.releaseMergeRight" : "shell.releaseMergeBottom")
       : snapClose === "b"
-        ? t(vertical ? "shell.releaseCloseRight" : "shell.releaseCloseBottom")
+        ? t(vertical ? "shell.releaseMergeLeft" : "shell.releaseMergeTop")
         : null;
   return (
     // biome-ignore lint/a11y/useSemanticElements: focusable pane splitter with role="separator"
@@ -2037,11 +2075,10 @@ const Divider = memo(function Divider({
             finishDrag(true, false);
             return;
           }
-          const { bounds, vertical: isV, pointerType } = current;
+          const { bounds, vertical: isV } = current;
           const span = isV ? bounds.width : bounds.height;
           const raw = span > 0 ? (isV ? (ev.clientX - bounds.left) / span : (ev.clientY - bounds.top) / span) : 0.5;
-          const allowEdgeClose = Boolean(onEdgeClose && (mobilePair || pointerType !== "mouse"));
-          const nextSnap: "a" | "b" | null = allowEdgeClose
+          const nextSnap: "a" | "b" | null = onEdgeClose
             ? raw < EDGE_CLOSE_LOW
               ? "a"
               : raw > EDGE_CLOSE_HIGH
@@ -2100,10 +2137,9 @@ const Divider = memo(function Divider({
         };
         drag.current = {
           id: activePointerId,
-          pointerType: e.pointerType,
           bounds: split.getBoundingClientRect(),
           vertical: isVert,
-          paint: dividerPainter(splitId, split, el, fitted),
+          ...dividerPainter(splitId, split, el, fitted),
           el,
           ratio: null,
           paintedRatio: null,
@@ -2201,6 +2237,7 @@ const TabPanelContent = memo(function TabPanelContent({
 
 const Pane = memo(function Pane(p: {
   pane: PaneNode;
+  browserAnchor?: string | undefined;
   foldedTabs: PaneNode[] | undefined;
   focused: boolean;
   multi: boolean;
@@ -2253,11 +2290,13 @@ const Pane = memo(function Pane(p: {
   const headerHeightRef = useRef(0);
   const tabOffsetsRef = useRef<Map<string, TabOffsetSnap>>(new Map());
   const prevPaneIdRef = useRef(pane.id);
+  const wasSplitRef = useRef(multi);
   const tabRows = useUi((s) => s.prefs.tabRows);
   const tabOrderSig = pane.tabs.join("\0");
 
-  // Rescue still-alive tab panel hosts into `.grp` via `moveBefore` synchronously during React's
-  // mutation phase before an unmounting pane detaches from the document (keeps `<webview>` / xterm / WebCodecs alive).
+  // Move directly into a surviving pane during a merge. Parking a flex panel
+  // under .grp for even part of a commit can leave Chromium's stage at half
+  // width after the panel moves again. Only a new destination needs parking.
   const attachPaneBody = useCallback(
     (node: HTMLDivElement | null) => {
       paneBodyRef.current = node;
@@ -2266,14 +2305,20 @@ const Pane = memo(function Pane(p: {
         const grp = stageGrpRef.current;
         if (!grp?.isConnected) return;
         const activeHosts = activeTabHostSetRef.current;
+        const destinations = new Map<HTMLDivElement, HTMLElement>();
+        for (const body of grp.querySelectorAll<HTMLElement>(".pane[data-pane] > .pane-body")) {
+          if (body === node) continue;
+          const id = body.parentElement?.dataset.pane;
+          if (id) for (const host of paneSlotsByPaneRef.current.get(id) ?? []) destinations.set(host, body);
+        }
         for (const child of Array.from(node.children)) {
           if (child instanceof HTMLDivElement && activeHosts.has(child)) {
-            attachPreservingState(grp, child, null);
+            attachPreservingState(destinations.get(child) ?? grp, child, null);
           }
         }
       };
     },
-    [activeTabHostSetRef, stageGrpRef],
+    [activeTabHostSetRef, paneSlotsByPaneRef, stageGrpRef],
   );
 
   // Attach Stage-owned `[data-tab-panel]` hosts directly inside `.pane-body` using `moveBefore`,
@@ -2282,38 +2327,28 @@ const Pane = memo(function Pane(p: {
   useLayoutEffect(() => {
     const body = paneBodyRef.current;
     if (!body) return;
-    if (!key || !Render) {
-      const grp = stageGrpRef.current;
-      const activeHosts = activeTabHostSetRef.current;
-      for (const child of Array.from(body.children)) {
-        if (child instanceof HTMLDivElement && child.hasAttribute("data-tab-panel")) {
-          if (grp?.isConnected && activeHosts.has(child)) attachPreservingState(grp, child, null);
-          else child.remove();
-        }
-      }
-      return;
-    }
     const desired = paneSlotsByPaneRef.current.get(pane.id) ?? [];
-    const desiredSet = new Set(desired);
-    const grp = stageGrpRef.current;
+    // Leave live outgoing panels attached until their receiving pane moves them.
+    // This also covers moves into a new split whose body mounted in this commit.
     const activeHosts = activeTabHostSetRef.current;
     for (const child of Array.from(body.children)) {
-      if (child instanceof HTMLDivElement && child.hasAttribute("data-tab-panel") && !desiredSet.has(child)) {
-        if (grp?.isConnected && activeHosts.has(child)) attachPreservingState(grp, child, null);
-        else child.remove();
+      if (child instanceof HTMLDivElement && child.hasAttribute("data-tab-panel") && !activeHosts.has(child)) {
+        child.remove();
       }
     }
     // Append-only attachment: inactive `[data-tab-panel]` siblings are `position: absolute; inset: 0`,
     // so DOM sibling order has zero visual effect while skipping already-attached hosts guarantees
-    // reordering tabs never triggers same-parent `moveBefore` reloads on Electron `<webview>` guests.
+    // reordering tabs never triggers unnecessary same-parent DOM moves.
     for (const hostEl of desired) {
       if (hostEl.parentNode === body) continue;
       attachPreservingState(body, hostEl, null);
     }
-  }, [activeTabHostSetRef, key, pane.id, paneSlotsByPaneRef, Render, slotsSig, stageGrpRef]);
+  }, [activeTabHostSetRef, key, pane.id, paneSlotsByPaneRef, slotsSig]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure and FLIP-animate tab strip whenever tabOrderSig, pane.id, or tabRows changes
   useLayoutEffect(() => {
+    const joining = wasSplitRef.current && !multi;
+    wasSplitRef.current = multi;
     if (prevPaneIdRef.current !== pane.id) {
       prevPaneIdRef.current = pane.id;
       tabOffsetsRef.current = new Map();
@@ -2321,6 +2356,13 @@ const Pane = memo(function Pane(p: {
     const strip = stripRef.current;
     if (!strip || paneHidden || tier === "mobile") {
       tabOffsetsRef.current = new Map();
+      return;
+    }
+    // The survivor is changing width. Avoid forcing a synchronous reflow of the
+    // entire stage for tab offsets. ResizeObserver will refresh the strip cache.
+    if (joining) {
+      animateJoinedTabs(strip, tabOffsetsRef.current);
+      tabOffsetsRef.current.clear();
       return;
     }
     if (tabOffsetsRef.current.size === 0 && typeof requestAnimationFrame === "function") {
@@ -2334,7 +2376,7 @@ const Pane = memo(function Pane(p: {
     }
     headerHeightRef.current = strip.parentElement?.offsetHeight ?? headerHeightRef.current;
     tabOffsetsRef.current = animateTabStripFlip(strip, tabOffsetsRef.current, replacedTo);
-  }, [pane.id, paneHidden, replacedTo, tabOrderSig, tabRows, tier]);
+  }, [pane.id, paneHidden, replacedTo, tabOrderSig, tabRows, tier, multi]);
 
   const updateStripOverflow = useCallback(() => {
     const strip = stripRef.current;
@@ -2429,6 +2471,7 @@ const Pane = memo(function Pane(p: {
     return () => cancelAnimationFrame(raf);
   }, [key, paneHidden, tier, updateStripOverflow]);
 
+  const mergeLabel = t(key ? "shell.mergePanes" : "shell.closeSplitPane");
   const split = (side: "right" | "down") => api.splitPane(side, pane.id);
   const myHint = hint?.pane === pane.id ? hint : null;
   const box = myHint && myHint.at === undefined ? ZONE_BOX[myHint.dir] : null;
@@ -2494,9 +2537,7 @@ const Pane = memo(function Pane(p: {
       },
       { sep: true },
       ...groupTransferItems(api, pane.id, pane.tabs),
-      ...(multi
-        ? [{ label: t("shell.closeSplitPane"), icon: "panels" as const, run: () => api.collapsePane(pane.id) }]
-        : []),
+      ...(multi ? [{ label: mergeLabel, icon: "collapseAll" as const, run: () => api.collapsePane(pane.id) }] : []),
       {
         label: t("shell.closeGroup"),
         icon: "x",
@@ -2630,14 +2671,18 @@ const Pane = memo(function Pane(p: {
           <button
             type="button"
             className="ibtn"
-            data-act="close-group"
-            data-tip={t(multi ? "shell.closeSplitPane" : "shell.closeGroupTip")}
+            key={multi ? "merge" : "close"}
+            data-act={multi ? "merge-panes" : "close-group"}
+            data-tip={multi ? mergeLabel : t("shell.closeGroupTip")}
             data-kbd={multi ? undefined : closeGroupKbd}
-            aria-label={t(multi ? "shell.closeSplitPane" : "shell.closeGroup")}
+            aria-label={multi ? mergeLabel : t("shell.closeGroup")}
             disabled={!pane.tabs.length && !multi}
-            onClick={() => (multi ? api.collapsePane(pane.id) : api.closeGroup(pane.id))}
+            onClick={(e) => {
+              if (multi) api.collapsePane(pane.id);
+              else if (e.detail < 2) api.closeGroup(pane.id);
+            }}
           >
-            <Icon name="x" cls="sm" />
+            <Icon name={multi ? "collapseAll" : "x"} cls="sm" />
           </button>
         </div>
       </div>
@@ -2645,7 +2690,7 @@ const Pane = memo(function Pane(p: {
         ref={attachPaneBody}
         className={`pane-body${!key || tabs?.bodyFlex?.(key) ? " flex" : ""}`}
         data-key={key}
-        style={mobileFolded ? { display: "none" } : undefined}
+        style={{ anchorName: p.browserAnchor, display: mobileFolded ? "none" : undefined }}
       >
         {key && Render ? null : pane.keepEmpty ? (
           <SplitPaneStart dest={dest} paneId={pane.id} focused={focused && !paneHidden} />
@@ -2735,8 +2780,8 @@ function MobilePaneBar({
           run: () => api.updateGroup((g) => swapSplitChildren(g, splitId)),
         },
         {
-          label: t("shell.closeSplitPane"),
-          icon: "x",
+          label: t(tabKey ? "shell.mergePanes" : "shell.closeSplitPane"),
+          icon: "collapseAll",
           run: () => api.collapsePane(pane.id),
         },
       ];
@@ -2797,14 +2842,14 @@ function MobilePaneBar({
           type="button"
           className="mob-pane-btn"
           data-act="mob-close-split"
-          aria-label={t("shell.closeSplitPane")}
+          aria-label={t(tabKey ? "shell.mergePanes" : "shell.closeSplitPane")}
           onClick={(e) => {
             e.stopPropagation();
             triggerHaptic(api.platform, api.ui, "light");
             api.collapsePane(pane.id);
           }}
         >
-          <Icon name="x" cls="xs" />
+          <Icon name="collapseAll" cls="xs" />
         </button>
       </div>
     </div>

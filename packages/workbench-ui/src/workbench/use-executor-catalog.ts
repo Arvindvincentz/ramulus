@@ -1,28 +1,51 @@
+import type { HostClient } from "@ramulus/client";
 import { type ExecutorInfo, executorCatalogNeedsRefresh } from "@ramulus/core";
 import { useEffect, useReducer, useState } from "react";
 import { useOptionalHostStore, useOptionalHostTree } from "../host.tsx";
-import { usePageHidden } from "./use-now.ts";
+import { useStreamHidden } from "./use-now.ts";
 
 function useVisibleHost(enabled: boolean, executor?: string, hostKey?: string) {
   const store = useOptionalHostStore();
-  const hidden = usePageHidden();
+  const hidden = useStreamHidden(enabled);
   const directory = store?.directory;
   const key = directory && hostKey ? hostKey : executor ? directory?.unscopeExecutorId?.(executor).hostKey : undefined;
   const live = useOptionalHostTree((s) => (key ? directory?.hostState?.(key) : s)?.connection === "live", false);
-  return { store, key, connected: enabled && live, active: enabled && live && !hidden };
+  return { store, key, live, connected: enabled && live, active: enabled && live && !hidden };
+}
+
+const INVENTORY_REUSE_MS = 30_000;
+const inventoryChecks = new WeakMap<HostClient, { pending: boolean; until: number }>();
+
+function checkInventory(client: HostClient, reuse: boolean) {
+  if (!client.checkExecutorChanges) return;
+  const previous = inventoryChecks.get(client);
+  if (previous?.pending || (reuse && previous && previous.until > Date.now())) return;
+  const check = { pending: true, until: 0 };
+  inventoryChecks.set(client, check);
+  void client.checkExecutorChanges().then(
+    () => {
+      check.pending = false;
+      check.until = Date.now() + INVENTORY_REUSE_MS;
+    },
+    () => {
+      if (inventoryChecks.get(client) === check) inventoryChecks.delete(client);
+    },
+  );
 }
 
 /** The Host compares installations. Opening a picker never asks for a full native sweep. */
-export function useExecutorInventory(enabled: boolean, executor?: string, hostKey?: string) {
-  const { store, key, active } = useVisibleHost(enabled, executor, hostKey);
+export function useExecutorInventory(enabled: boolean, executor?: string, hostKey?: string, reuse = false) {
+  const { store, key, live, active } = useVisibleHost(enabled, executor, hostKey);
   const client = key ? store?.directory?.clientForHost?.(key) : store?.client;
   useEffect(() => {
-    if (!active || !client?.checkExecutorChanges) return;
-    const check = () => void client.checkExecutorChanges?.().catch(() => {});
-    check();
-    window.addEventListener("focus", check);
-    return () => window.removeEventListener("focus", check);
-  }, [active, client]);
+    if (!client?.checkExecutorChanges) return;
+    if (!live) inventoryChecks.delete(client);
+    if (!active) return;
+    checkInventory(client, reuse);
+    const onFocus = () => checkInventory(client, false);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [active, client, live, reuse]);
 }
 
 /** React to interest, not to every new object published by a probe. The SDK joins

@@ -122,19 +122,23 @@
   }
 }
 
-.app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back) .stage *,
-.app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back) .stage *::before,
-.app[data-tier="mobile"][data-mobile-hub-cover="true"]:not(.is-swiping-back) .stage *::after {
+/* Pause once navigation commits. A drag alone must not invalidate every message. */
+.app[data-tier="mobile"][data-mobile-hub-cover="true"] .stage *,
+.app[data-tier="mobile"][data-mobile-hub-cover="true"] .stage *::before,
+.app[data-tier="mobile"][data-mobile-hub-cover="true"] .stage *::after {
   animation-play-state: paused;
 }
 
-.app[data-tier="mobile"].is-swiping-back {
+/* Scope the glass overrides to the floating controls that use them. */
+.app[data-tier="mobile"].is-swiping-back > :is(.mob-top, .mob-substrip, .mob-bnav-wrap, .rsheet),
+.app[data-tier="mobile"].is-swiping-back .companion-mobile-header {
   --glass-blur: none;
   --glass-blur-sheet: none;
   --glass-tip-blur: none;
   --mob-glass-blur: none;
   --mob-glass-bg: var(--raised);
   --mob-glass-bg-strong: var(--raised);
+  --talk-glass: var(--raised);
 }
 
 .app[data-tier="mobile"] .pane {
@@ -497,7 +501,15 @@
   scroll-padding-top: calc(var(--mob-top-total) + 8px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] .conv-worker-strip.is-mobile {
-  top: calc(var(--mob-top-total) + 8px);
+  margin-top: calc(var(--mob-top-total) + 4px);
+}
+.app[data-tier="mobile"][data-mob-top-floating="true"] .conv .conv-worker-strip + .scroll {
+  scroll-padding-top: 0;
+  -webkit-mask-image: var(--thread-mask, none);
+  mask-image: var(--thread-mask, none);
+}
+.app[data-tier="mobile"][data-mob-top-floating="true"] .conv .conv-worker-strip + .scroll .col {
+  padding-top: 12px;
 }
 .app[data-tier="mobile"] :is(.conv, .mob-create-stage) .col {
   padding-inline: calc(12px + var(--sal)) calc(12px + var(--sar));
@@ -2745,6 +2757,16 @@ button.mob-title-btn:active {
   color: var(--secondary);
 }
 
+.mob-host-card .mob-host-copy > .ell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.4;
+}
+
 .mob-host-act {
   position: relative;
   flex: none;
@@ -4154,8 +4176,12 @@ button.mob-title-btn:active {
   font-size: var(--text-nav);
 }
 
+.pop.is-sheet.conn-pop .conn-pop-row-main,
 .pop.is-sheet.conn-pop .conn-pop-head > .btn.xs {
-  min-height: 36px;
+  min-height: 44px;
+}
+
+.pop.is-sheet.conn-pop .conn-pop-head > .btn.xs {
   padding: 0 14px;
   font-size: var(--text-meta);
 }
@@ -4636,6 +4662,18 @@ button.mob-title-btn:active {
   overscroll-behavior: contain;
   scroll-padding-bottom: 10px;
 }
+/* Keep the line above a question visible even on a landscape phone. */
+@media (max-height: 500px) {
+  .app[data-tier="mobile"] .conv .qdock[data-variant="dock"]:not([data-collapsed]) {
+    max-height: clamp(116px, 32dvh, 160px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .app[data-tier="mobile"] .conv .qdock[data-variant="dock"] .qdock-stage {
+    flex: none;
+    overflow: visible;
+  }
+}
 
 /* Keyboard-aware composer dock: single-pass layout commit paired with GPU-composited translate3d glide
    (zero per-frame padding/margin reflow, zero post-settle horizontal width snap, zero blur flicker). */
@@ -4727,10 +4765,11 @@ button.mob-title-btn:active {
     & .newwrap > :not(.dock) {
       display: none;
     }
+    /* Normal flow ignores the split offset. The minimum width takes precedence
+       over the inline pane width without changing the saved divider ratio. */
     & > .pane-host:focus-within {
-      inset: 0;
-      width: 100%;
-      height: 100%;
+      position: static;
+      min-width: 100%;
     }
     & .pane.is-mobile-pair {
       grid-column: 1 / -1;
@@ -4898,7 +4937,9 @@ button.mob-title-btn:active {
     inset 0 -1px 0 var(--mob-glass-rim-bottom);
 }
 
-.app[data-tier="mobile"][data-mobile-hub-cover="true"] .stage :is(.jump, .conv-findbar, .conv-history-pill, .conn-tag) {
+.app[data-tier="mobile"]:is([data-mobile-hub-cover="true"], .is-swiping-back)
+  .stage
+  :is(.jump, .conv-findbar, .conv-history-pill, .conn-tag, .conv-worker-strip, .conv-fork-pill) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }

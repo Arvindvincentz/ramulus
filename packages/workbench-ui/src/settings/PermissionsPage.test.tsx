@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createHostStore } from "@ramulus/client";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
 import { preloadSettings, Workbench } from "../Workbench.tsx";
@@ -271,12 +271,34 @@ describe("Permissions settings tab, icon-only PermChip, and preference memory", 
     }
   });
 
-  it("applies 1-click Full autopilot preset across Agents & Companion, and supports 1-click Full access & continue on pending approval cards", async () => {
+  it("keeps the approval open when the Host rejects the global preset", async () => {
+    const app = mountWorkbench();
+    try {
+      await waitFor(() => expect(app.store.getState().connection).toBe("live"));
+      const agent = app.store.getState().agents.find((a) => a.attention === "approval")!;
+      const save = vi.spyOn(app.store.client, "updatePermissionSettings").mockRejectedValueOnce(new Error("conflict"));
+      fireEvent.click(await screen.findByText(agent.title));
+      fireEvent.click(await screen.findByRole("button", { name: /全开畅行.*全部项目/ }));
+      const dialog = await screen.findByRole("dialog", { name: "开启「全开畅行」？" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "一键开启畅行" }));
+      await waitFor(() => expect(document.querySelector(".approval-inline-err")).toBeTruthy());
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(app.store.getState().permissionSettings?.revision).toBe(0);
+      expect(app.store.getState().agents.find((a) => a.id === agent.id)).toMatchObject({
+        permissionMode: "ask",
+        attention: "approval",
+      });
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it("applies Full autopilot from an approval to this Host’s existing Agents and defaults", async () => {
     const app = mountWorkbench();
     try {
       await waitFor(() => expect(app.store.getState().connection).toBe("live"));
 
-      // 1. Open an Agent with a pending approval card and click "全开并继续" right on the card!
+      // Confirm the full Host scope even if the user previously confirmed access in one chat.
       const approvalAgent = app.store.getState().agents.find((a) => a.attention === "approval");
       if (!approvalAgent) throw new Error("Expected approval agent in fixtures");
       fireEvent.click(await screen.findByText(approvalAgent.title));
@@ -284,27 +306,54 @@ describe("Permissions settings tab, icon-only PermChip, and preference memory", 
       await waitFor(() => {
         expect(document.querySelector(".approval-card")).toBeTruthy();
       });
-      const upgradeBtn = await screen.findByRole("button", { name: "全开并继续" });
+      const upgradeBtn = await screen.findByRole("button", { name: /全开畅行.*全部项目/ });
       fireEvent.click(upgradeBtn);
 
-      // Zero extra modal confirmation: immediately upgrades to full and resolves the pending approval card!
-      expect(screen.queryByRole("dialog", { name: "允许完全访问？" })).toBeNull();
+      const cancel = await screen.findByRole("dialog", { name: "开启「全开畅行」？" });
+      expect(cancel.textContent).toContain("全部项目");
+      fireEvent.click(within(cancel).getByRole("button", { name: "取消" }));
+      await waitFor(() => expect(upgradeBtn.hasAttribute("disabled")).toBe(false));
+      expect(app.store.getState().agents.find((a) => a.id === approvalAgent.id)?.permissionMode).toBe("ask");
+      expect(app.store.getState().permissionSettings?.revision).toBe(0);
+      fireEvent.click(upgradeBtn);
+      const confirm = await screen.findByRole("dialog", { name: "开启「全开畅行」？" });
+      fireEvent.click(within(confirm).getByRole("button", { name: "一键开启畅行" }));
+      // The store can show the last batch optimistically before the fixture Host accepts it.
+      const state = await waitFor(
+        async () => {
+          const snapshot = await app.store.client.snapshot();
+          expect(snapshot.agents.find((agent) => agent.id === "a-ch3")?.permissionMode).toBe("full");
+          return snapshot;
+        },
+        { timeout: 5_000 },
+      );
       await waitFor(
         () => {
           expect(document.querySelector(".approval-card")).toBeNull();
           expect(screen.getByRole("button", { name: "权限：完全访问" })).toBeTruthy();
-          expect(screen.getByText(/已切换为「完全访问」并放行/)).toBeTruthy();
+          expect(app.store.getState().agents.find((agent) => agent.id === "a-ch3")?.permissionMode).toBe("full");
+          expect(app.store.getState().agents.find((agent) => agent.id === "a-cite")?.attention).not.toBe("approval");
         },
         { timeout: 5_000 },
       );
 
-      // 2. Open Settings › Permissions and apply 1-click "全开畅行" preset -> updates both Workbench defaults and Host Companion defaults
+      expect(state.permissionSettings?.prefs).toMatchObject({
+        defaultMode: "full",
+        fullConfirm: "never",
+        agentProjectScope: "all_projects",
+        surfaceDefaults: { plans: "full" },
+        autoDispatchPeers: true,
+        byWorkspace: {},
+        executorDefaults: {},
+      });
+      const mode = (id: string) => state.agents.find((a) => a.id === id)?.permissionMode;
+      expect(mode("a-ch3")).toBe("full");
+      expect(mode("a-scroll")).toBe("full");
+      expect(mode("a-linux")).toBe("ask");
+      expect(mode("a-sub2")).toBe("ask");
+      expect(mode("a-old")).toBe("ask");
       const dlg = await openPermissionsSettings();
       const presetGroup = within(dlg).getByRole("radiogroup", { name: "一键权限方案" });
-      fireEvent.click(within(presetGroup).getByRole("radio", { name: /全开畅行/ }));
-      const confirmDlg = await screen.findByRole("dialog", { name: "开启「全开畅行」？" });
-      fireEvent.click(within(confirmDlg).getByRole("button", { name: "一键开启畅行" }));
-
       await waitFor(() => {
         expect(
           within(presetGroup)

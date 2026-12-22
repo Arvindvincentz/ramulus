@@ -11,7 +11,7 @@
 // 4. Seamless mid-flight retargeting, reversals, and `waapi <-> stream` handoffs with zero snap-to-0 glitches.
 // 5. Supports discrete WAAPI curves (iOS native UIKit spring / Web H5 jump / pre-API-30 Android) and
 //    frame-synced streaming (Android API 30+ WindowInsetsAnimationCompat / streaming H5 visualViewport).
-import { findDockThread, threadContentHeight } from "./dock-thread.ts";
+import { findDockThread, lastThreadScrollWrite, threadContentHeight } from "./dock-thread.ts";
 import { isEditableElement, type KeyboardState } from "./keyboard.ts";
 import {
   bumpKeyboardMotionCount,
@@ -938,13 +938,10 @@ export function createKeyboardMotionController({
       const now = Date.now();
       const ds = surface.scroller?.dataset;
       const kbWrittenAt = Number(ds?.kbScrollWriteAt || 0);
-      const threadWrittenAt = Number(ds?.threadScrollWriteAt || 0);
-      const virtWrittenAt = Number(ds?.virtScrollWriteAt || 0);
+      const threadWrittenAt = lastThreadScrollWrite(surface.scroller);
       if (
         ds?.pin !== "reading" &&
-        ((kbWrittenAt && now - kbWrittenAt < 120) ||
-          (threadWrittenAt && now - threadWrittenAt < 120) ||
-          (virtWrittenAt && now - virtWrittenAt < 120))
+        ((kbWrittenAt && now - kbWrittenAt < 120) || (threadWrittenAt && now - threadWrittenAt < 120))
       ) {
         return;
       }

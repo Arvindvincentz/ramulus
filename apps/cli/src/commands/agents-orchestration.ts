@@ -389,8 +389,8 @@ function normalizeDagNodesInput(
     }
     const rawTargetHost = node.targetHostId !== undefined ? node.targetHostId : node.hostId;
     const rawPerm = node.permissionMode !== undefined ? node.permissionMode : node.permission;
-    let permissionMode: PermissionMode = "auto";
-    if (rawPerm !== undefined && rawPerm !== null) {
+    let permissionMode: PermissionMode | undefined;
+    if (rawPerm !== undefined) {
       const parsedPerm = PermissionMode.safeParse(rawPerm);
       if (!parsedPerm.success) {
         throw new CliError({
@@ -480,7 +480,7 @@ function normalizeDagNodesInput(
       targetWorkspaceId,
       model: node.model !== undefined ? node.model : null,
       effort: node.effort !== undefined ? node.effort : null,
-      permissionMode,
+      ...(permissionMode !== undefined ? { permissionMode } : {}),
       dependsOnKeys,
       gate: rawGate,
       context,
@@ -1175,8 +1175,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           message: "Usage: ramulus agent create --executor <exec> <prompt> [--workspace <wsId>]",
         });
       }
-      const permRaw = flagStr(parsed, "permission-mode", "permission") ?? "auto";
-      const parsedPerm = PermissionMode.safeParse(permRaw);
+      const permRaw = flagStr(parsed, "permission-mode", "permission");
+      const parsedPerm = PermissionMode.optional().safeParse(permRaw);
       if (!parsedPerm.success) {
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -1243,7 +1243,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
               model: flagStr(parsed, "model") ?? null,
               effort: flagStr(parsed, "effort") ?? null,
               ...(flagBool(parsed, "fast") ? { fast: true } : {}),
-              permissionMode,
+              ...(permissionMode !== undefined ? { permissionMode } : {}),
               parentId,
               ...(guidanceScenario ? { guidanceScenario } : {}),
               ...(browserSessionId ? { browserSessionId } : {}),
@@ -1972,8 +1972,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
             : "Provide --executor <exec> when delegating without a parent Agent (--from / RAMULUS_AGENT_ID)",
         });
       }
-      const permRaw = flagStr(parsed, "permission-mode", "permission") ?? "auto";
-      const parsedPerm = PermissionMode.safeParse(permRaw);
+      const permRaw = flagStr(parsed, "permission-mode", "permission");
+      const parsedPerm = PermissionMode.optional().safeParse(permRaw);
       if (!parsedPerm.success) {
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -2077,7 +2077,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
               model: flagStr(parsed, "model") ?? null,
               effort: flagStr(parsed, "effort") ?? null,
               ...(flagBool(parsed, "fast") ? { fast: true } : {}),
-              permissionMode,
+              ...(permissionMode !== undefined ? { permissionMode } : {}),
               dependsOn: flagList(parsed, "depends-on"),
               gate,
               ...(flagBool(parsed, "confirm-graph") ? { confirmGraph: true } : {}),

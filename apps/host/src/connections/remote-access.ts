@@ -236,18 +236,29 @@ function isNonReachableVirtualIp(ip: string): boolean {
 
 /** Enumerates non-internal IPv4 addresses on this machine, prioritizing RFC1918 LAN addresses. */
 export function listLanIps(ifaces: ReturnType<typeof networkInterfaces> = networkInterfaces()): string[] {
-  const seen = new Set<string>();
-  for (const entries of Object.values(ifaces)) {
+  const priorities = new Map<string, number>();
+  for (const [name, entries] of Object.entries(ifaces)) {
     if (!entries) continue;
+    // Automatic invitations only have room for three LAN addresses. Prefer
+    // Wi-Fi/Ethernet over known guest-only bridges and tunnels, but keep
+    // virtual networks usable when they are the only way to reach the Host.
+    const virtual =
+      /^(?:docker\d+|br-[a-f0-9]+|veth\w+|vmnet\d+|vboxnet\d+|utun\d+|tun\d+|tap\d+|vEthernet\b|VMware\b|VirtualBox\b)/i.test(
+        name,
+      );
     for (const entry of entries) {
       const family = String(entry.family);
       if (family !== "IPv4" && family !== "4") continue;
       if (entry.internal) continue;
       if (!entry.address || isNonReachableVirtualIp(entry.address)) continue;
-      seen.add(entry.address);
+      const rank = ipSortPriority(entry.address);
+      const priority = rank < 3 && !virtual ? rank : rank + 3;
+      priorities.set(entry.address, Math.min(priority, priorities.get(entry.address) ?? Infinity));
     }
   }
-  return [...seen].sort((a, b) => ipSortPriority(a) - ipSortPriority(b) || a.localeCompare(b));
+  return [...priorities]
+    .sort(([a, rankA], [b, rankB]) => rankA - rankB || a.localeCompare(b))
+    .map(([address]) => address);
 }
 
 /** Bounds each CLI call while discovering the Tailscale DNS name and local Serve routes. */
@@ -508,6 +519,7 @@ export class RemoteAccessService {
   private onRelayConfigChanged: (() => Promise<void> | void) | undefined;
   private onRelayPowerWake: (() => Promise<void> | void) | undefined;
   private lanListenerActive: boolean;
+  private boundLanIps: readonly string[] | undefined;
   private natTraversal = new AbortController();
   private readonly pathWatchers = new Set<() => void>();
   private nextPathHintAt = 0;
@@ -620,9 +632,10 @@ export class RemoteAccessService {
     }
   }
 
-  setLanActive(active: boolean): void {
+  setLanActive(active: boolean, boundIps?: readonly string[]): void {
     const next = Boolean(active) || !isLoopbackBindHost(this.listenHost);
-    if (this.lanListenerActive === next) return;
+    if (this.lanListenerActive === next && this.boundLanIps?.join(",") === boundIps?.join(",")) return;
+    this.boundLanIps = boundIps?.slice();
     this.lanListenerActive = next;
     this.onRoutesChanged?.(this.effectiveDirectRoutes());
   }
@@ -936,7 +949,7 @@ export class RemoteAccessService {
       if (parsed.success) pushUnique(tailscaleRoutes, parsed.data);
     }
     if (this.lanListenerActive && cfg.lanEnabled && this.boundPort > 0) {
-      const ips = this.listLanIpsFn();
+      const ips = this.boundLanIps ?? this.listLanIpsFn();
       let addedAutoLan = 0;
       let addedAutoTs = 0;
       for (const ip of ips) {
@@ -973,7 +986,7 @@ export class RemoteAccessService {
   }
 
   private lanInfo(): LanHostInfo {
-    const lanIps = this.listLanIpsFn();
+    const lanIps = this.boundLanIps?.slice() ?? this.listLanIpsFn();
     const port = this.boundPort;
     const suggestedHttpUrls = port > 0 ? lanIps.map((ip) => `http://${ip}:${port}`) : [];
     return {

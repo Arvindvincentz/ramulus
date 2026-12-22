@@ -18,6 +18,8 @@ Workspace downloads support up to 4 GiB when writing to disk. The 100 MiB buffer
 
 `BrowserCursorEvent` describes an Agent action at normalized viewport coordinates for one session and control lease. `agentCursorLabel` prefers an explicit task title and excludes default prompt-derived Agent titles. `ComputerCursorSettings.idle` is optional. Omission means 30 seconds, `short` means 15 seconds and `control` keeps the cursor visible until control ends.
 
+The optional `CompanionWorkerSession.originMessageId` identifies the public message at dispatch on a chat or CLI Main turn. Legacy records, manually started Workers and background launches can omit it.
+
 `companion.matter.update` accepts an optional `expectedVersion` from a complete Companion file read. A supporting Host rejects a stale edit with `conflict`. Existing callers may omit the field. The `notes` field contains the Markdown body only.
 
 Library assignments are keyed by executor and optional workspace. The `library.assign` command commits multiple changes to a single entry in one revision. Hook approval still requires the current revision. The `changeLibraryTarget` projection preserves unrelated assignments. The optional `shared` flag in native write records distinguishes files in shared directories from direct assignments.
@@ -31,6 +33,8 @@ Library previews carry optional entry IDs and revisions. Native delivery status 
 `AgentCapabilities.fastTier` and `ModelOption.supportsFast` describe Fast availability. `ModelSelection.fast` is the single speed setting. Native speed identifiers stay inside Agent adapters.
 
 `EXECUTOR_DISPLAY_ORDER` includes `kilo`, `factory-droid` and `minimax-code`. `AgentCapabilities.readOnlyEnforcement` describes the adapter's protection for read-only tasks. Treat missing values as unknown. `AuthSessionView.requiresLogin` can signal a separate native account requirement after a gateway is saved. Custom ACP definitions can opt into `isolateHome`. The optional `HostCredential.gatewayAuth` hint distinguishes anonymous catalogs from gateway or Agent keys without exposing values. Older records may omit these fields.
+
+An adapter can set `PermissionOption.requiresUserInput` on a native confirmation such as completing a sign-in. `automaticApprovalOption` selects only an `allow_once` option without that flag. Older options without the field remain readable.
 
 The optional `QuestionMode` on `question.requested` and conversation questions distinguishes blocking native requests (the default), `non_blocking` requests and `message` replies. The latter carry a Host-bound `replyTo` native reference. All three use the same human-only `agent.answer` command.
 
@@ -97,6 +101,8 @@ Pure domain rules, contract schemas (zod), identity and ownership model.
 `Host.compatibility` optionally reports the local Host protocol, minimum client protocol and supported features. `Host.buildSha` optionally carries the full lowercase 40- or 64-character build revision; older Host summaries may omit both fields. CLI install status identifies its selected executable as `ramulus`, `ramulus-nightly` or `ramulus-computer`.
 
 `permission-settings.ts` defines Host Agent permission defaults (including `agentProjectScope`: `"all_projects"` by default and in `smooth`/`unrestricted`, or `"current_project"` in `safe`, exposed on `ActorContext.scope.projectScope` and `AgentAccessSummary.projectScope`), workspace memory, Full access confirmation state, and revisioned updates. The snapshot and event decoders carry those settings to consumers, and older stored settings omitting `agentProjectScope` default to `"all_projects"`.
+
+`resolvePermission` shares the preference order between the Workbench and Host. `approval.ts` classifies the original request before shortening literal shell setup for display. The command field retains the full command with recognized credentials masked. The preview and the Agent’s reason are informational and grant no permission.
 
 The optional `linkedAgentId` on workspaces and worktree entries identifies a linked top-level session. `worktree.linkAgent` accepts an active session from a different checkout on the same Host, project and repository. Pass `agentId: null` to clear the link. The creator (`createdByAgentId`) and session workspace (`workspaceId`) remain unchanged.
 

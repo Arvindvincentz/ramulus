@@ -1,7 +1,12 @@
 // Live Interactive Remote Browser Canvas for Web/H5, Tablet, and Phone clients.
 // Streams CDP frames over an authenticated WebSocket or a binary Relay response
 // and forwards pointer/touch clicks, drags, scrolls, keyboard, IME, and Voice input directly to the Host Browser.
-import type { BrowserStreamFrame } from "@ramulus/client";
+import {
+  type BrowserStreamCallbacks,
+  type BrowserStreamConnection,
+  type BrowserStreamFrame,
+  HostRequestError,
+} from "@ramulus/client";
 import type { BrowserRawInputAction, BrowserSession, BrowserStreamMode } from "@ramulus/core";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { formatUserError } from "../../errors.ts";
@@ -545,7 +550,8 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         if (!disposed) conn.sendCapabilities?.({ h264: false });
       });
     };
-    const conn = api.host.client.browser.connectStream(session.id, {
+    let conn: BrowserStreamConnection;
+    const callbacks: BrowserStreamCallbacks = {
       onVideoTrack: ({ track, width, height, signal, presented, failed }) => {
         if (disposed || signal.aborted) return;
         const video = document.createElement("video");
@@ -642,7 +648,21 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         }
         setStreamClosed(true);
       },
-    });
+    };
+    try {
+      conn = api.host.client.browser.connectStream(session.id, callbacks);
+    } catch (error) {
+      // A restored session can precede its Host directory entry. Route a
+      // synchronous failure through the same bounded recovery as a socket close.
+      if (!(error instanceof HostRequestError && error.code === "host_resource_missing")) {
+        callbacks.onError?.(error instanceof Error ? error : new Error(String(error)));
+      }
+      callbacks.onClose?.();
+      return () => {
+        disposed = true;
+        clearAutoReconnect();
+      };
+    }
     if (conn.sendCapabilities) {
       void probeBrowserH264Codec().then((codec) => {
         if (disposed || !codec || videoFailed) return;

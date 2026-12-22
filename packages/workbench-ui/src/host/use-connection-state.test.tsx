@@ -1687,9 +1687,9 @@ describe("Mobile & Tablet connection guidance UI", () => {
       local: false,
       enabled: true,
       path: "relay",
-      directState: "unavailable",
+      directState: "retrying",
       directDiagnostics: {
-        state: "unavailable",
+        state: "retrying",
         reason: "nat_blocked",
         relayRttMs: 132,
         retryAt: Date.now() + 60_000,
@@ -1745,6 +1745,9 @@ describe("Mobile & Tablet connection guidance UI", () => {
 
       // Direct P2P failure reason + 1-tap retry button
       expect(pop.querySelector(".conn-pop-direct")).toBeTruthy();
+      expect(pop.querySelector('[role="timer"]')?.textContent).toMatch(/\d+:\d\d/);
+      expect(pop.querySelector(".conn-live-path")?.textContent).toMatch(/Relay|中继/);
+      expect(pop.querySelector(".conn-pop-route-disc .conn-pop-forget")).toBeTruthy();
       const retryDirectBtn = pop.querySelector<HTMLButtonElement>(".conn-pop-direct-retry");
       expect(retryDirectBtn).toBeTruthy();
       fireEvent.click(retryDirectBtn!);
@@ -1757,8 +1760,13 @@ describe("Mobile & Tablet connection guidance UI", () => {
         /Relay|中继/.test(b.textContent ?? ""),
       );
       expect(relayModeBtn).toBeTruthy();
+      setModeSpy.mockRejectedValueOnce(new Error("Network unavailable"));
       fireEvent.click(relayModeBtn!);
       await waitFor(() => expect(setModeSpy).toHaveBeenCalledWith("host-relay", "relay"));
+      await waitFor(() => expect(pop.querySelector('[role="alert"]')?.textContent).toMatch(/保留|unchanged/));
+      expect(relayModeBtn?.getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(relayModeBtn!);
+      await waitFor(() => expect(pop.querySelector('[role="alert"]')).toBeNull());
     } finally {
       setViewport(prevW, prevH);
       baseStore.stop();
@@ -1854,7 +1862,10 @@ describe("Mobile & Tablet connection guidance UI", () => {
       });
 
       // Live jitter + weak quality pill + symmetric NAT diagnosis
-      expect(pop.querySelector(".host-chip-rtt")?.textContent).toContain("±145");
+      expect(pop.querySelector(".host-chip-rtt")?.textContent).toBe("620ms");
+      expect(pop.querySelector(".conn-metrics")?.textContent).toContain("±145ms");
+      expect(pop.querySelector(".conn-metrics")?.textContent).toContain("25%");
+      expect(pop.querySelector(".conn-bw-hint")).toBeTruthy();
       expect(pop.querySelector(".conn-pop-quality-pill")).toBeTruthy();
       expect(pop.querySelector(".conn-pop-direct")?.textContent).toMatch(/NAT/i);
 

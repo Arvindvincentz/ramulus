@@ -31,6 +31,7 @@ import { CompanionComposer } from "./CompanionComposer.tsx";
 import { CompanionOfflineBanner } from "./CompanionCreateWizard.tsx";
 import { CompanionStream } from "./CompanionStream.tsx";
 import { CompanionTalkCapsule } from "./CompanionTalkCapsule.tsx";
+import { CompanionWorkAvatar } from "./CompanionWorkAvatar.tsx";
 import { useCompanionBackdrop } from "./companion-backdrop.ts";
 import { deriveStageContextRef } from "./companion-composer-refs.ts";
 import type { CompanionReplyQuote } from "./companion-reply-quote.ts";
@@ -593,7 +594,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
 
       {activeMatter ? (
         <section className="companion-matter-banner" aria-label={activeMatter.title}>
-          <span className="companion-matter-banner-dot" data-status={activeMatter.status} aria-hidden="true" />
+          <CompanionWorkAvatar companion={companion} status={activeMatter.status} />
           <span className="companion-matter-banner-copy">
             <b className="ell">{activeMatter.title}</b>
             <span className="mono companion-matter-banner-slug">@{activeMatter.slug}</span>

@@ -1,6 +1,6 @@
 // Shared extraction and risk-view enrichment for native Agent permission approval requests.
-import { type ApprovalRiskView, classifyApprovalRisk, type PermissionOption } from "@ramulus/core";
-import { arr, type JsonObject, obj, redact, str } from "./json.ts";
+import { type ApprovalRiskView, classifyApprovalRisk, type PermissionOption, redactApprovalText } from "@ramulus/core";
+import { arr, type JsonObject, obj, redactCredentials, str } from "./json.ts";
 
 const MAX_TECHNICAL_DETAIL_CHARS = 4_000;
 
@@ -162,6 +162,10 @@ export function extractApprovalPaths(...sources: unknown[]): string[] {
   return out;
 }
 
+export function redactApproval(value: string): string {
+  return redactApprovalText(redactCredentials(value));
+}
+
 /** Safely serialize raw protocol payloads for collapsible Technical Details, redacted and bounded. */
 function formatTechnicalDetail(summaryDetail: string | null | undefined, rawPayload?: unknown): string | null {
   const summary = summaryDetail?.trim() || "";
@@ -174,7 +178,11 @@ function formatTechnicalDetail(summaryDetail: string | null | undefined, rawPayl
       const isEmptyArr = Array.isArray(rawPayload) && rawPayload.length === 0;
       if (!isEmptyObj && !isEmptyArr) {
         try {
-          rawText = JSON.stringify(rawPayload, null, 2);
+          rawText = JSON.stringify(
+            rawPayload,
+            (_key, v: unknown) => (typeof v === "string" ? redactApproval(v) : v),
+            2,
+          );
         } catch {
           rawText = "";
         }
@@ -183,7 +191,7 @@ function formatTechnicalDetail(summaryDetail: string | null | undefined, rawPayl
   }
   const combined = summary && rawText && !summary.includes(rawText) ? `${summary}\n\n${rawText}` : rawText || summary;
   if (!combined) return null;
-  const cleaned = redact(combined);
+  const cleaned = redactApproval(combined);
   return cleaned.length > MAX_TECHNICAL_DETAIL_CHARS ? `${cleaned.slice(0, MAX_TECHNICAL_DETAIL_CHARS - 1)}…` : cleaned;
 }
 
@@ -198,15 +206,18 @@ export interface BuildApprovalRiskViewInput {
 }
 
 export function buildApprovalRiskView(input: BuildApprovalRiskViewInput): ApprovalRiskView {
-  const riskView = classifyApprovalRisk({
-    title: input.title,
-    detail: input.detail ?? null,
-    toolKind: input.toolKind ?? null,
-    command: input.command ?? null,
-    cwd: input.cwd ?? null,
-    // Omit empty array so `classifyApprovalRisk` can fall back to extracting paths from title/detail.
-    ...(input.paths && input.paths.length > 0 ? { paths: input.paths } : {}),
-  });
+  const riskView = classifyApprovalRisk(
+    {
+      title: input.title,
+      detail: input.detail ?? null,
+      toolKind: input.toolKind ?? null,
+      command: input.command ?? null,
+      cwd: input.cwd ?? null,
+      // Omit empty array so `classifyApprovalRisk` can fall back to extracting paths from title/detail.
+      ...(input.paths && input.paths.length > 0 ? { paths: input.paths } : {}),
+    },
+    redactApproval,
+  );
   const technicalDetail = formatTechnicalDetail(input.detail, input.rawPayload);
   if (technicalDetail) {
     return { ...riskView, technicalDetail };

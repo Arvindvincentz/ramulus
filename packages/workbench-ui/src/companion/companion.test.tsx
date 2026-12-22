@@ -41,6 +41,7 @@ import { CompanionSettingsView } from "./CompanionSettingsView.tsx";
 import { CompanionStream } from "./CompanionStream.tsx";
 import { CompanionTalkCapsule } from "./CompanionTalkCapsule.tsx";
 import { CompanionTurnDetailView } from "./CompanionTurnDetailView.tsx";
+import { CompanionWorkAvatar } from "./CompanionWorkAvatar.tsx";
 import { normalizeCompanionTraceEntries } from "./companion-trace.ts";
 import { companionProgressLabel, companionReplyKey, findCompanionMessageMatches } from "./companion-transcript.ts";
 import {
@@ -48,6 +49,7 @@ import {
   resolveCompanionDisplayStatus,
   resolveForegroundPhase,
   turnActionKey,
+  workerDisplayStatus,
 } from "./display-status.ts";
 import { MobileCompanionHeader } from "./MobileCompanionHeader.tsx";
 import {
@@ -138,7 +140,7 @@ function mountWithShell(
     fixture.dispose();
   });
 
-  return { ...utils, host, ui, fixture, go, openTab, openExternal, setRight, openSettings };
+  return { ...utils, host, ui, fixture, go, openTab, openExternal, setRight, setRtab, openSettings };
 }
 
 it("keeps capability selection local to the open Companion", async () => {
@@ -230,6 +232,12 @@ describe("Companion note ownership", () => {
     fireEvent.click(edit);
     const area = () => container.querySelector<HTMLTextAreaElement>(".companion-note-editor textarea");
     const choices = () => container.querySelectorAll<HTMLButtonElement>(".companion-matter-item");
+    expect(choices()[0]?.querySelector('.companion-work-avatar[data-status="active"] .companion-avatar')).toBeTruthy();
+    expect(
+      choices()[1]?.querySelector(
+        '.companion-work-avatar[data-status="blocked"] .companion-avatar[data-state="waiting"]',
+      ),
+    ).toBeTruthy();
     fireEvent.change(area()!, { target: { value: "Only for A" } });
     fireEvent.click(choices()[0]!);
     expect(area()?.value).toBe("Only for A");
@@ -309,6 +317,22 @@ describe("CompanionAvatar layered SVG engine", () => {
       expect(container.querySelector(".companion-avatar.is-svg")?.getAttribute("data-species")).toBe(species.id);
     }
   });
+});
+
+it("keeps the owner's portrait while each task follows its own state", () => {
+  const companion = {
+    companionId: "companion-owl",
+    appearance: { ...DEFAULT_COMPANION_APPEARANCE, speciesId: "owl", colorwayId: "pinecone" },
+  };
+  const { container, rerender } = render(<CompanionWorkAvatar companion={companion} status="failed" />);
+  const portrait = () => container.querySelector('.companion-avatar[data-species="owl"]');
+  expect(portrait()?.getAttribute("data-state")).toBe("failed");
+  rerender(<CompanionWorkAvatar companion={companion} status="unreported" />);
+  expect(portrait()?.getAttribute("data-state")).toBe("waiting");
+  expect(container.querySelector(".companion-work-done")).toBeNull();
+  rerender(<CompanionWorkAvatar companion={companion} status="idle" />);
+  expect(portrait()?.getAttribute("data-state")).toBe("idle");
+  expect(container.querySelector(".companion-work-done")).toBeTruthy();
 });
 
 describe("Plans destination All / Workbench / Companion source filter", () => {
@@ -511,7 +535,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     const capsule = await screen.findByRole("button", { name: /Ramulus/ });
     expect(capsule.getAttribute("aria-haspopup")).toBe("menu");
     expect(capsule.textContent).toContain("Ramulus");
-    expect(capsule.querySelector(".companion-avatar")?.getAttribute("style")).toContain("--pw: 26px");
+    expect(capsule.querySelector(".companion-avatar")?.getAttribute("style")).toContain("--pw: 32px");
     fireEvent.click(capsule.querySelector(".companion-avatar")!);
     const find = await screen.findByRole("menuitem", { name: "搜索对话" });
     expect(screen.queryByRole("menuitem", { name: /查看进度/ })).toBeNull();
@@ -706,6 +730,7 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
     expect(rowCount()).toBe(1);
     const name = shelf.querySelectorAll(".companion-pin-name")[1]!.textContent;
     const search = screen.getByRole("textbox", { name: "搜索伙伴" });
+    expect(search.closest(".sb-filter.lead")).toBeNull();
     fireEvent.change(search, { target: { value: name } });
     expect(screen.queryByRole("list", { name: "已置顶" })).toBeNull();
     expect(rowCount()).toBe(1);
@@ -868,6 +893,9 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
 
     await waitFor(() => expect(ctx.host.getState().companions.length).toBeGreaterThanOrEqual(3));
 
+    const filter = await screen.findByRole("textbox", { name: "筛选 Companion…" });
+    expect(filter.closest(".sb-filter.lead")).toBeTruthy();
+
     // Sidebar list should not render the redundant bottom `+ 创建新 Companion` button (header `+` and Host section `+` already exist).
     expect(document.querySelector(".companion-list-add-btn")).toBeNull();
     expect(screen.queryByRole("button", { name: "创建新 Companion" })).toBeNull();
@@ -925,6 +953,12 @@ describe("Companion status, list, header, right sidebar panel & Settings search 
 });
 
 describe("CompanionStream virtualizer, published progress & Outbox / silent reconnect grace", () => {
+  it("distinguishes a missing final report from a reported result without changing slot state", () => {
+    expect(workerDisplayStatus({ status: "idle", reportSummary: null })).toBe("unreported");
+    expect(workerDisplayStatus({ status: "idle", reportSummary: "Done" })).toBe("idle");
+    expect(workerDisplayStatus({ status: "running", reportSummary: "Partial" })).toBe("running");
+  });
+
   it("renders virtualized public rows, keeps each update and restarts the dots for its next reply, and displays Outbox & silent reconnect grace banner", async () => {
     const origRect = HTMLElement.prototype.getBoundingClientRect;
     const origClientH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
@@ -1110,6 +1144,64 @@ describe("CompanionStream virtualizer, published progress & Outbox / silent reco
       expect(document.querySelector(".companion-milestones")).toBeNull();
       expect(document.querySelector(".companion-milestones-toggle")).toBeNull();
       await waitFor(() => expect(document.querySelector('[data-row-key="pm-ram-2"]')).toBeTruthy());
+      const card = await screen.findByRole("group", { name: "E2E 日志分诊" });
+      expect(card.querySelector('.companion-avatar[data-species="ramulus"][data-state="running"]')).toBeTruthy();
+      expect(card.closest(".companion-vrow")?.getAttribute("data-row-key")).toBe("pm-ram-2");
+      expect(document.querySelectorAll(".companion-worker-card")).toHaveLength(1);
+      expect(card.textContent).not.toContain("超时日志");
+      expect(card.textContent).not.toContain("滚动延迟样本");
+      expect(within(card).getByRole("status").textContent).toBe("Running");
+      fireEvent.click(within(card).getByRole("button", { name: /E2E 日志分诊/ }));
+      expect(ctx.setRtab).toHaveBeenCalledWith("work");
+      expect(ctx.ui.getState().companionWorkerTarget).toEqual({
+        companionId: "companion-ramulus",
+        workerId: "wrk-e2e-triage",
+      });
+      const command = vi.spyOn(ctx.host, "command");
+      expect(within(card).queryByRole("button", { name: "Stop worker" })).toBeNull();
+      const more = within(card).getByRole("button", { name: "More actions" });
+      fireEvent.click(more);
+      const instruction = await screen.findByLabelText("Send instruction");
+      expect(instruction.closest("form")?.textContent).toContain("Running in background");
+      expect(instruction.closest("form")?.querySelector('.companion-avatar[data-state="running"]')).toBeTruthy();
+      expect(document.activeElement).toBe(instruction);
+      const submit = screen.getByRole("button", { name: "Send" });
+      expect(submit.hasAttribute("disabled")).toBe(true);
+      fireEvent.change(instruction, { target: { value: "  " } });
+      expect(submit.hasAttribute("disabled")).toBe(true);
+      fireEvent.change(instruction, { target: { value: "Check the last batch" } });
+      fireEvent.keyDown(instruction, { key: "Enter", isComposing: true, keyCode: 229 });
+      expect(command).not.toHaveBeenCalledWith("companion.worker.send", expect.anything(), expect.anything());
+      fireEvent.keyDown(instruction, { key: "Enter" });
+      await waitFor(() =>
+        expect(command).toHaveBeenCalledWith(
+          "companion.worker.send",
+          {
+            companionId: "companion-ramulus",
+            workerId: "wrk-e2e-triage",
+            text: "Check the last batch",
+          },
+          expect.any(String),
+        ),
+      );
+      await waitFor(() => expect(instruction.isConnected).toBe(false));
+      fireEvent.click(more);
+      fireEvent.click(await screen.findByRole("button", { name: "Stop worker" }));
+      const stopped = await screen.findByText("Stopped");
+      expect(
+        stopped.closest(".companion-worker-card")?.querySelector('.companion-avatar[data-state="sleeping"]'),
+      ).toBeTruthy();
+      expect(stopped.closest(".companion-vrow")?.getAttribute("data-row-key")).toBe("pm-ram-2");
+      expect(stopped.closest(".companion-worker-card")?.querySelector("button")).toBeNull();
+      expect(command).toHaveBeenCalledWith(
+        "companion.worker.stop",
+        {
+          companionId: "companion-ramulus",
+          workerId: "wrk-e2e-triage",
+        },
+        undefined,
+      );
+      command.mockRestore();
       expect(document.querySelector('[data-row-key="pm-ram-3"]')).toBeTruthy();
       expect(screen.getByText(/已完成主工作区巡检|Workspace looks clean/)).toBeTruthy();
       for (const selector of [".companion-msg-user-bubble", ".companion-msg-body"]) {

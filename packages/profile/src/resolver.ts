@@ -488,10 +488,10 @@ function scenarioGuidanceLine(
       if (companionRole === "main" && capabilities.hasBuiltin(companionSkill)) {
         return [
           "- **Companion Main** — aim for 3–5 seconds in the user’s language. Skip setup and probes. Keep reasoning and logs private. Plain text is for Host recovery only.",
-          '- **Known answer** — run `"$RAMULUS_CLI_BIN" companion publish --intent answer --text "…"` now. **One lookup** — read first. Publish only the result.',
-          '- **Beyond one quick check** — first run `"$RAMULUS_CLI_BIN" companion publish --intent progress --text "…"` as a standalone call. Name the next step before reading files or drafting Worker briefs.',
+          '- **Do it yourself by default**, including follow-ups, several lookups, calculations and small comparisons. Publish only the result via `"$RAMULUS_CLI_BIN" companion publish --intent answer --text "…"`.',
+          '- If work takes time, send `"$RAMULUS_CLI_BIN" companion publish --intent progress --text "…"` as a standalone call and continue yourself. If unsure, check scope first.',
           '- Recover missing context via `"$RAMULUS_CLI_BIN" companion chat history --limit 8 --json`. Latest instructions override history. Ask if scope is unclear. Check operand order and signs for every subtotal.',
-          '- **Dispatch slow work asynchronously now** via `"$RAMULUS_CLI_BIN" companion worker start --title "…" --brief "…" --json`. Never use native subagents for checks. Parallelize within grants and capacity. Specify exact inputs, scope, method and first evidence within 30 seconds.',
+          '- **Only for confirmed long-running work** (large batches, sustained waits) within grants, start one Worker via `"$RAMULUS_CLI_BIN" companion worker start --title "…" --brief "…" --json`. Use a public title. Request evidence within 30 seconds. Never use native subagents.',
           "- **Handoff** — check accepted `workerId` receipts privately, then confirm via `--intent answer`. If blocked, publish the reason and next step immediately. End this turn. Never poll, take over or stop other work.",
           "- **Brief updates and handoffs** — one short sentence without jargon, rules or file lists.",
           "- **Within 60 seconds** deliver a verified finding or blocker beyond the handoff. On wake, verify and publish each result immediately even if others are blocked. Combine related updates. Finish with a complete, self-contained answer.",
@@ -502,8 +502,8 @@ function scenarioGuidanceLine(
       if (companionRole === "worker") {
         return [
           '- **Worker** — first run `"$RAMULUS_CLI_BIN" companion turn context --json`. Do the assigned work yourself within grants. Never delegate or reply to users.',
-          '- Read only assigned inputs. Report unclear scope as blocked. Never guess. Use scratch. Report privately via `"$RAMULUS_CLI_BIN" companion worker report --status <done|failed> --summary "…"`.',
-          "- Within 30 seconds send verified evidence or a blocker. Use `--status partial` only if still working, then finish. Never report plans.",
+          '- Read only assigned files. Keep inputs read-only. Write only in scratch unless explicitly authorized. Report unclear scope as blocked. Report privately via `"$RAMULUS_CLI_BIN" companion worker report --status <done|failed> --summary "…"`.',
+          "- Use the default working directory. Within 30 seconds send evidence or a blocker. Use `--status partial` only while working. Verify final report acceptance on every turn, including follow-ups. Never report plans.",
           '- Skip setup and help. If needed, read `"$RAMULUS_SKILLS_DIR/ramulus-env/.skills/ramulus-companion-worker/SKILL.md"` or `load_skill`.',
         ].join("\n");
       }

@@ -95,7 +95,7 @@
   color: var(--status-error);
 }
 .pop.conn-pop {
-  width: min(356px, calc(var(--vp-w) - 24px));
+  width: min(392px, calc(var(--vp-w) - 24px));
   padding: 8px;
 }
 .conn-pop-body {
@@ -256,60 +256,198 @@
 .conn-pop-route-pill[data-status="rejected"] .conn-pop-route-dot {
   background: var(--status-error);
 }
+.conn-pop-row[data-remote-card] {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px 14px 6px;
+  border-radius: var(--radius-card);
+  background: var(--stage-card);
+  border: 1px solid var(--stage-border);
+  row-gap: 10px;
+}
+.conn-pop-row[data-remote-card] .conn-pop-title {
+  display: grid;
+  gap: 3px;
+}
+.conn-pop-row[data-remote-card] .conn-pop-title > b {
+  font-size: var(--text-control);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.conn-pop-row[data-remote-card] .conn-pop-row-main > .i {
+  color: var(--secondary);
+}
+.conn-live-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+.conn-live-path .host-chip-route {
+  color: var(--secondary);
+  font-size: inherit;
+}
+.conn-pop-row[data-remote-card] .conn-pop-copy {
+  padding: 0;
+  gap: 10px;
+}
+.conn-metrics {
+  margin: 0;
+  display: flex;
+  background: var(--inset);
+  padding: 10px 0;
+  border-radius: var(--radius-nav);
+}
+.conn-metrics > div {
+  min-width: 0;
+  flex: 1;
+  padding-inline: 5px;
+  text-align: center;
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: end;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.conn-metrics > div + div {
+  border-inline-start: 1px solid var(--hairline);
+}
+.conn-metrics dt,
+.conn-capacity,
+.conn-bw-hint,
+.conn-retry-time {
+  font-size: var(--text-caption);
+  line-height: 1.4;
+  color: var(--secondary);
+}
+.conn-metrics dd {
+  margin: 0;
+  height: auto;
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-nav);
+  line-height: 1.2;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.conn-metrics .host-chip-rtt:is([data-quality="slow"], [data-quality="poor"]) {
+  color: var(--status-attention);
+}
 .conn-pop-direct {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
+  min-height: 44px;
+  gap: 6px;
+}
+.conn-direct-info {
+  flex: 1 1 148px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-meta);
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+  color: var(--secondary);
+}
+.conn-retry-time {
+  font-variant-numeric: tabular-nums;
+}
+.conn-direct-message {
+  color: var(--text);
+  display: flex;
   align-items: center;
   gap: 6px;
 }
-.conn-pop-direct-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text) 6%, transparent);
-  color: var(--secondary);
-  font-size: var(--text-micro);
-  line-height: 1.35;
+.conn-pop-direct[data-direct="active"] .i {
+  color: var(--status-accepted);
 }
-.conn-pop-direct-pill .spin {
-  width: 9px;
-  height: 9px;
-}
-.conn-pop-direct-pill.is-active {
-  background: color-mix(in oklab, var(--status-live) 12%, transparent);
-  color: var(--status-live);
-}
-.conn-pop-direct-pill.is-muted {
-  color: var(--secondary);
-}
-.conn-pop-direct-retry {
-  padding-inline: 9px;
-  min-height: 22px;
-  font-size: var(--text-micro);
+.conn-pop-direct .conn-pop-direct-retry {
+  margin-inline-start: auto;
   color: var(--brand-accent);
+  font-size: var(--text-caption);
 }
 .conn-pop-route-disc {
   width: 100%;
   max-width: 100%;
 }
+.conn-pop-row[data-remote-card] .conn-pop-route-disc {
+  border-top: 1px solid var(--hairline);
+  padding-top: 4px;
+}
 .conn-pop-route-disc.is-pill > .rm-disc-sum {
-  font-size: var(--text-micro);
-  padding: 3px 9px 3px 7px;
-  min-height: 24px;
-  white-space: nowrap;
+  width: 100%;
+  padding: 5px 4px;
+  margin: 0;
+  min-height: 32px;
+  color: var(--text);
+  font-size: var(--text-meta);
 }
-.conn-pop-route-disc.is-pill[open] > .rm-disc-sum {
-  background: color-mix(in oklab, var(--text) 5.5%, transparent);
-}
-.conn-pop-route-disc[open] > .rm-disc-sum > .rm-disc-chev {
-  transform: rotate(90deg);
+.conn-pop-route-disc .rm-disc-trail {
+  color: var(--secondary);
+  font-weight: var(--weight-regular);
 }
 .conn-pop-route-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 6px;
+}
+.conn-pop-route-modes > :first-child:nth-last-child(odd) {
+  grid-column: 1 / -1;
+}
+.conn-pop-route-modes [data-in-use] small {
+  color: var(--status-accepted);
+}
+.conn-pop-route-disc[open] ~ .conn-pop-routes {
+  display: none;
+}
+.conn-last-active {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+.conn-metrics > div:only-child {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+.conn-pop-route-modes .conn-pop-mode-pill {
+  min-height: 46px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 6px 12px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-meta);
+}
+.conn-pop-route-modes :is(.i, .spin) {
+  grid-area: 1 / 2 / span 2;
+}
+.conn-pop-route-modes small {
+  grid-column: 1;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+}
+.conn-pop-route-disc .conn-pop-row-acts {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  justify-content: flex-end;
+  padding: 4px 0;
+}
+.conn-pop-route-disc .conn-pop-forget {
+  color: var(--secondary);
+}
+.pop.conn-pop .conn-pop-row-acts .ibtn {
+  width: 44px;
+  height: 44px;
+}
+.conn-capacity {
+  display: block;
+  margin-top: 10px;
 }
 .conn-pop-relay-tip {
   display: flex;
@@ -377,6 +515,8 @@
 }
 .conn-pop-bw {
   display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -397,10 +537,39 @@
   color: var(--secondary);
 }
 .conn-pop-bw-seg {
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 164px;
   align-items: center;
-  gap: 4px;
+  padding: 3px;
+  background: var(--inset);
+  border-radius: var(--radius-pill);
+  max-width: 100%;
 }
+.conn-pop-bw-seg .conn-pop-mode-pill {
+  min-height: 27px;
+  justify-content: center;
+  flex: 1 0 auto;
+  background: none;
+  border: 0;
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.conn-pop-bw-seg .conn-pop-mode-pill.is-active {
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--elevation-raised);
+}
+.conn-bw-hint {
+  flex-basis: 100%;
+}
+.pop.conn-pop:is(.is-sheet, :root[data-pointer="coarse"] *) :is(.conn-pop-mode-pill, .btn.xs, .rm-disc-sum) {
+  min-height: 44px;
+  height: auto;
+}
+.pop.conn-pop:is(.is-sheet, :root[data-pointer="coarse"] *) .conn-pop-bw {
+  padding-inline: 6px;
+}
+
 .conn-pop-outbox {
   display: flex;
   flex-direction: column;
@@ -2853,6 +3022,25 @@ button.approval-path-pill.is-clickable {
     color: var(--status-error);
   }
 }
+.approval-acts .approval-mode {
+  margin-inline-start: auto;
+  max-width: 100%;
+  min-height: var(--approval-hit, var(--ctl-h-sm));
+  height: auto;
+  white-space: normal;
+  flex-wrap: wrap;
+  border-color: color-mix(in oklab, var(--brand-accent) 32%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--control-fill));
+}
+.approval-mode-scope {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border);
+  font-weight: var(--weight-regular);
+  color: var(--secondary);
+}
+.approval-mode + .approval-more-btn {
+  margin-inline-start: 0;
+}
 .approval-more-btn {
   margin-inline-start: auto;
   color: var(--secondary);
@@ -2862,6 +3050,13 @@ button.approval-path-pill.is-clickable {
   margin-inline-start: 43px;
 }
 @container (max-width: 460px) {
+  .approval-acts:has(.approval-mode) .btn {
+    padding-inline: 9px;
+  }
+  .approval-acts .approval-mode {
+    flex: 1 1 calc(100% - 52px);
+    margin-inline-start: 0;
+  }
   .approval-caution,
   .approval-meta,
   .approval-tech,
@@ -2877,10 +3072,21 @@ button.approval-path-pill.is-clickable {
     min-height: 36px;
     padding: 4px 12px;
   }
-  .approval-acts .btn,
   .err-recovery-bar .btn {
     min-height: 40px;
   }
+  .approval-acts {
+    --approval-hit: 44px;
+  }
+}
+:root[data-tier="mobile"] .approval-acts {
+  --approval-hit: 44px;
+}
+.approval-acts :where(.btn, .approval-more-btn) {
+  min-height: var(--approval-hit, 0px);
+}
+.approval-acts .approval-more-btn {
+  min-width: var(--approval-hit, 0px);
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-voice-status.voice-dock,
